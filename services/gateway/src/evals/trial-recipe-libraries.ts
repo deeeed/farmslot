@@ -28,7 +28,7 @@ import {
 } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 import { workerShellPrefix } from '../runners/launch-command.js';
-import { getRun } from '../runs/store.js';
+import { getRun, updateRun } from '../runs/store.js';
 import {
   type BoundTaskLibraries,
   boundTaskLibraries,
@@ -40,6 +40,9 @@ import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
 
 /** Packs list a domain's libraries here, the provider's bundled one first. */
 const LIBRARY_LIST_ENV = 'MM_HARNESS_LIBRARIES';
+
+/** What a selected trial's worker gets. */
+const SELECTION_ENV = ['RECIPE_LIBRARY_PATH', 'RECIPE_LIBRARY_SELECTION', LIBRARY_LIST_ENV];
 
 const declarationDigest = (name: string, declaration: unknown) =>
   sha256Text(stableJson({ name, declaration }));
@@ -81,7 +84,12 @@ function bundledLibraryName(
   domain: string | undefined,
 ): string | undefined {
   if (!project.recipe?.provider) return undefined;
-  return domainEnv(project, domain, LIBRARY_LIST_ENV)?.split(',')[0]?.trim() || undefined;
+  return harnessLibraryNames(project, domain)[0];
+}
+
+function harnessLibraryNames(project: RawProjectJson, domain: string | undefined): string[] {
+  const names = domainEnv(project, domain, LIBRARY_LIST_ENV)?.split(',') ?? [];
+  return names.map((name) => name.trim()).filter(Boolean);
 }
 
 /** Every library the project declares for a domain, read from its configuration only. */
@@ -124,10 +132,10 @@ export function declaredRecipeLibraries(
   return [...sources.values()];
 }
 
-/** Pool env is exported after the project's, so its library path would replace the selection. */
-function refusePoolLibraryPath(vars: Pick<SlotVars, 'machine' | 'machineEnv'>): void {
-  if (vars.machineEnv?.RECIPE_LIBRARY_PATH !== undefined)
-    refuse(`cannot apply on ${vars.machine}, whose pool env sets RECIPE_LIBRARY_PATH`);
+/** Pool env is exported after the project's, so its values would replace the selection. */
+function refusePoolLibraries(vars: Pick<SlotVars, 'machine' | 'machineEnv'>): void {
+  const name = SELECTION_ENV.find((entry) => vars.machineEnv?.[entry] !== undefined);
+  if (name) refuse(`cannot apply on ${vars.machine}, whose pool env sets ${name}`);
 }
 
 /** The admitted selection as trial, package and run metadata; empty when the trial makes none. */
@@ -138,7 +146,7 @@ export async function resolveTrialRecipeLibraries(
   if (!requested) return {};
   const { projectJson } = await loadProjectVars(params.project);
   const slot = params.slotId ? await loadSlotVars(params.slotId) : undefined;
-  if (slot) refusePoolLibraryPath(slot);
+  if (slot) refusePoolLibraries(slot);
   const domain =
     resolveEffectiveDomain(params.domain, slot?.domain) ?? projectJson.default_domain ?? undefined;
   const declared = declaredRecipeLibraries(projectJson, domain);
@@ -150,12 +158,15 @@ export async function resolveTrialRecipeLibraries(
   const bundled = bundledLibraryName(projectJson, domain);
   if (bundled && !requested.includes(bundled))
     refuse(`must include ${bundled}, which the recipe provider of ${scope} bundles`);
-  return {
-    recipeLibraries: {
-      requested,
-      resolved: declared.filter(({ name }) => requested.includes(name)),
-    },
-  };
+  const resolved = declared.filter(({ name }) => requested.includes(name));
+  const ordered = [
+    ...harnessLibraryNames(projectJson, domain),
+    ...resolved.map(({ name }) => name),
+  ];
+  const harnessLibraries = [...new Set(ordered)]
+    .filter((name) => requested.includes(name))
+    .join(',');
+  return { recipeLibraries: { requested, resolved, harnessLibraries } };
 }
 
 type TrialRun = Partial<Pick<Run, 'engineState' | 'taskFile'>> | null | undefined;
@@ -194,6 +205,16 @@ export function assertTrialLibrariesBound(run: TrialRun): void {
     throw new Error(
       `The node's project declares recipe library ${changed.name} differently from the trial's start; update its project configuration or start a new trial.`,
     );
+}
+
+/** Adds the pinned content to the run's start record, before its worker starts. */
+export function recordPinnedTrialLibraries(run: Run): void {
+  const { engineState } = getRun(run.id) ?? run;
+  if (!run.taskFile || !engineState?.evalExperiment?.recipeLibraries) return;
+  const pinned = withPinnedRecipeLibraries(engineState.evalExperiment, path.dirname(run.taskFile));
+  updateRun(run.id, {
+    engineState: { ...engineState, evalExperiment: { ...engineState.evalExperiment, ...pinned } },
+  });
 }
 
 /** The selection with the content its task pinned, for the package. */
@@ -245,11 +266,11 @@ export function trialLibraryBindings(
 ): Pick<ProjectCommandEnvOptions, 'selectedLibraries'> {
   const selection = run?.engineState?.evalExperiment?.recipeLibraries;
   if (!selection || role === 'review') return {};
-  refusePoolLibraryPath(vars);
+  refusePoolLibraries(vars);
   const bound = boundLibraries(run);
   return {
     selectedLibraries: {
-      names: selection.requested,
+      names: selection.harnessLibraries.split(','),
       bound: new Map(bound?.libraries.map(({ name, path: root }) => [name, root])),
     },
   };
@@ -282,7 +303,5 @@ async function trialLibraryShellPrefix(
     ...projectCommandEnvOptions(vars, project, resolveEffectiveDomain(run.domain, vars.domain)),
     ...bindings,
   });
-  return ['RECIPE_LIBRARY_PATH', 'RECIPE_LIBRARY_SELECTION']
-    .map((name) => `export ${name}=${shellQuote(set[name] ?? '')} && `)
-    .join('');
+  return SELECTION_ENV.map((name) => `export ${name}=${shellQuote(set[name] ?? '')} && `).join('');
 }

@@ -27,7 +27,9 @@ export interface EvalPinnedRecipeLibrary {
 export interface EvalRecipeLibrarySelection {
   requested: string[];
   resolved: EvalRecipeLibrarySource[];
-  /** Absent until the task is initialized on its node. */
+  /** The worker's `MM_HARNESS_LIBRARIES`: the selection in the order its domain lists libraries. */
+  harnessLibraries: string;
+  /** Absent until the task is initialized on its node, before its worker starts. */
   pinned?: EvalPinnedRecipeLibrary[];
 }
 
@@ -58,6 +60,7 @@ export function isEvalRecipeLibrarySelection(value: unknown): value is EvalRecip
         isOptionalString(entry.revision) &&
         isDigest(entry.declarationSha256),
     ) &&
+    typeof value.harnessLibraries === 'string' &&
     (value.pinned === undefined ||
       (Array.isArray(value.pinned) &&
         value.pinned.every(

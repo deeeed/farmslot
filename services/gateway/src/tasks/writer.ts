@@ -79,7 +79,11 @@ import {
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
-import { assertTrialLibrariesBound, trialTaskLibraries } from '../evals/trial-recipe-libraries.js';
+import {
+  assertTrialLibrariesBound,
+  recordPinnedTrialLibraries,
+  trialTaskLibraries,
+} from '../evals/trial-recipe-libraries.js';
 import { blindIsolation, blindReferences } from '../evals/worker-isolation.js';
 import {
   buildFollowUpScopeContractSection,
@@ -1734,6 +1738,7 @@ export async function initializeWrittenTask(
     { deferSidecars: true },
   );
   assertTrialLibrariesBound(run);
+  recordPinnedTrialLibraries(run);
   let deliveredSidecars: readonly string[] = [];
   if (run.acceptanceContractVersion === 1) {
     const taskDir = opts?.initializeTask ? taskAbsDir : frozen.input.task.taskDir;

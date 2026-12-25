@@ -229,6 +229,7 @@ test('a trial selection leaves only its libraries in RECIPE_LIBRARY_PATH', () =>
   assert.deepEqual(resolve(['core']).set, {
     RECIPE_LIBRARY_PATH: 'core=/lib/core',
     RECIPE_LIBRARY_SELECTION: 'core',
+    MM_HARNESS_LIBRARIES: 'core',
     KEPT: 'yes',
   });
   assert.equal(

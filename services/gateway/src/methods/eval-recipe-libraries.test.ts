@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
@@ -204,7 +204,10 @@ const { loadProjectVars, loadSlotVars } = await import('../core/config.js');
 const { projectCommandEnvOptions, resolveProjectCommandEnv } =
   await import('../core/project-env.js');
 const { boundTaskLibraries, pinnedTaskLibraries } = await import('../tasks/pinned-libraries.js');
-const { wrapWorkerShellCommand } = await import('../runners/launch-command.js');
+const { blindTrialWorkerBoundary, withBlindTrialBoundary } = await import('../evals/blind-git.js');
+const { blindNativeLaunch } = await import('../evals/blind-native-worker.js');
+const { blindLaunchEnvironment, wrapWorkerShellCommand } =
+  await import('../runners/launch-command.js');
 const { respawnRetained } = await import('../runners/session-reactivation-options.js');
 const { launchColdContinuationWorker } = await import('../machine-parking/cold-continuation.js');
 const { evalTrialStart } = await import('./eval.js');
@@ -307,7 +310,12 @@ async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets
     taskLibraries: pinnedTaskLibraries(taskDir),
     ...trialLibraryBindings(run, vars),
   });
-  const { RECIPE_LIBRARY_PATH, RECIPE_LIBRARY_SELECTION: selection, ...environment } = set;
+  const {
+    RECIPE_LIBRARY_PATH,
+    RECIPE_LIBRARY_SELECTION: selection,
+    MM_HARNESS_LIBRARIES: harness,
+    ...environment
+  } = set;
   const shell = wrapWorkerShellCommand('true', {
     projectJson: projectVars.projectJson,
     projectVars,
@@ -324,6 +332,7 @@ async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets
     environment,
     libraryPath: RECIPE_LIBRARY_PATH,
     selection,
+    harness,
     relaunch: await relaunchShellPrefix(vars, id),
     pin: receipt.pin as string,
     retained: (receipt.retainedInputs as Array<{ source: string }>).map(({ source }) => source),
@@ -411,9 +420,17 @@ test('two arms differ only in the recipe libraries their workers get', async (t)
   for (const value of [core, both])
     assert.ok(value.relaunch.startsWith(`export RECIPE_LIBRARY_PATH='${value.libraryPath}' && `));
 
+  assert.deepEqual(
+    [baseline, core, both].map(({ harness }) => harness),
+    ['core,assets', 'core', 'core,assets'],
+    'the harness loads every bundled library when its list is unset',
+  );
+  assert.ok(core.relaunch.includes(`export MM_HARNESS_LIBRARIES='core' && `));
+
   // The start receipt names the selection and its declared sources.
   const receipt = both.started.candidatePackage.recipeLibraries;
   assert.deepEqual(receipt?.requested, ['core', 'assets']);
+  assert.equal(receipt?.harnessLibraries, 'core,assets');
   assert.deepEqual(
     receipt?.resolved.map(({ name, kind, revision }) => ({ name, kind, revision })),
     [
@@ -435,6 +452,13 @@ test('two arms differ only in the recipe libraries their workers get', async (t)
   assert.equal(new Set(fingerprints).size, 3);
   const reordered = await start({ trialId: 'ab', recipeLibraries: ['assets', 'core'] });
   assert.equal(reordered.deduped, true, 'the order of the selection is not a new trial');
+
+  // Once its task is bound, and before the worker starts, the run records what it pinned.
+  for (const value of [core, both])
+    assert.deepEqual(
+      store.getRun(value.run.id)?.engineState?.evalExperiment?.recipeLibraries?.pinned,
+      value.bound.map(({ name, head, sourceFingerprint }) => ({ name, head, sourceFingerprint })),
+    );
 
   // The final package adds the content each task pinned.
   for (const value of [core, both]) {
@@ -508,8 +532,11 @@ test('a task bound to other libraries than the trial selected is refused before 
       /differ from the trial's selection/,
     );
   const { evalExperiment } = both.run.engineState!;
-  const { requested, resolved } = evalExperiment!.recipeLibraries!;
-  const admitted = resolved.map((source) => ({ ...source, declarationSha256: 'a'.repeat(64) }));
+  const selected = evalExperiment!.recipeLibraries!;
+  const admitted = selected.resolved.map((source) => ({
+    ...source,
+    declarationSha256: 'a'.repeat(64),
+  }));
   assert.throws(
     () =>
       assertTrialLibrariesBound({
@@ -518,7 +545,7 @@ test('a task bound to other libraries than the trial selected is refused before 
           ...both.run.engineState!,
           evalExperiment: {
             ...evalExperiment!,
-            recipeLibraries: { requested, resolved: admitted },
+            recipeLibraries: { ...selected, resolved: admitted },
           },
         },
       }),
@@ -612,14 +639,67 @@ test('a library the project declares only in RECIPE_LIBRARY_PATH is pinned too',
   assert.equal(both.libraryPath?.includes(notesRoot), false);
 });
 
-test("a pool that sets RECIPE_LIBRARY_PATH refuses a selected trial's worker", async (t) => {
+test("a blind worker gets the trial's library list and never the host's", async (t) => {
+  const both = await arm('blind', ['assets', 'core']);
+  t.after(both.finish);
+  const plain = await arm('blind');
+  t.after(plain.finish);
+  const capsule = path.join(root, 'capsule');
+  await mkdir(path.join(capsule, 'boundary'), { recursive: true });
+  await symlink(root, path.join(capsule, 'boundary/tmp'));
+  const names = ['MM_HARNESS_LIBRARIES', 'RECIPE_LIBRARY_SELECTION'];
+  const host = Object.fromEntries(names.map((name) => [name, 'core,perps,terminal']));
+  const vars = await loadSlotVars(slotId);
+  for (const [value, expected] of [
+    [both, 'core,assets'],
+    [plain, undefined],
+  ] as const) {
+    const run = structuredClone(store.getRun(value.run.id)!);
+    run.engineState!.evalExperiment!.blind = {
+      version: 1,
+      baseSha,
+      problemDigest: 'problem',
+      referencePatchId: 'patch',
+      referenceCommits: [],
+      forbiddenInputs: [],
+      isolation: { slotId, slotEpoch: 1, capsulePath: capsule },
+    };
+    const boundary = blindTrialWorkerBoundary(run);
+    assert.ok(boundary);
+    // The real wrapper of every tmux launch and relaunch, over a pane that carries host values.
+    const output = execFileSync('/bin/sh', ['-c', withBlindTrialBoundary('env', boundary)], {
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', ...host },
+    });
+    const worker = new Map(
+      output.split('\n').map((line) => [line.split('=', 1)[0], line.slice(line.indexOf('=') + 1)]),
+    );
+    const { blind } = blindNativeLaunch({
+      boundary,
+      vars,
+      runner: 'codex',
+      model: 'gpt-5.5',
+      environment: { set: host, unset: [] },
+    });
+    for (const name of names) {
+      assert.equal(worker.get(name), expected, name);
+      assert.equal(blind?.environment[name], expected, name);
+      assert.equal(blind?.environmentNames.includes(name), expected !== undefined, name);
+      assert.equal(blindLaunchEnvironment(vars, 'codex', 'gpt-5.5').includes(name), false, name);
+    }
+  }
+});
+
+test("a pool that sets a library variable refuses a selected trial's worker", async (t) => {
   const core = await arm('pool', ['core']);
   t.after(core.finish);
-  const vars = { ...(await loadSlotVars(slotId)), machineEnv: { RECIPE_LIBRARY_PATH: '/pool' } };
-  const refused = /cannot apply on local, whose pool env sets RECIPE_LIBRARY_PATH/;
-  assert.throws(() => trialLibraryBindings(core.run, vars), refused);
-  await assert.rejects(relaunchShellPrefix(vars, core.run.id), refused);
   const plain = await arm('pool');
   t.after(plain.finish);
-  assert.deepEqual(trialLibraryBindings(plain.run, vars), {});
+  for (const name of ['RECIPE_LIBRARY_PATH', 'MM_HARNESS_LIBRARIES']) {
+    const vars = { ...(await loadSlotVars(slotId)), machineEnv: { [name]: 'pool' } };
+    const refused = new RegExp(`cannot apply on local, whose pool env sets ${name}`);
+    assert.throws(() => trialLibraryBindings(core.run, vars), refused);
+    await assert.rejects(relaunchShellPrefix(vars, core.run.id), refused);
+    assert.deepEqual(trialLibraryBindings(plain.run, vars), {});
+  }
 });
