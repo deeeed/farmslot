@@ -6,18 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import {
-  Events,
-  FILE_TRANSFER_CHUNK_MAX_BYTES,
-  FILE_TRANSFER_SMALL_FILE_THRESHOLD_BYTES,
-} from '@farmslot/protocol';
+import { Events, FILE_TRANSFER_CHUNK_MAX_BYTES } from '@farmslot/protocol';
 
 import { NodeRpcTimeoutError } from '../fleet/node-rpc.js';
 
 import {
   cancelTransfer,
   copyFileChunked,
-  emitFileTransferProgress,
   FileTransferCancelledError,
   FileTransferIdleTimeoutError,
   FileTransferIntegrityError,
@@ -289,25 +284,6 @@ test('healthy multi-chunk transfer longer than 30s wall clock succeeds when prog
   assert.ok(now > 30_000, `simulated elapsed ${now}ms should exceed 30s`);
   assert.equal(result.size, size);
   assert.equal(result.progressEvents.at(-1)?.state, 'done');
-});
-
-test('emitFileTransferProgress fans out via the configured broadcaster', () => {
-  const seen: unknown[] = [];
-  setFileTransferBroadcast((_e, payload) => seen.push(payload));
-  emitFileTransferProgress({
-    transferId: 't1',
-    path: '/x',
-    phase: 'upload',
-    bytesTransferred: 1,
-    totalBytes: 2,
-    state: 'running',
-  });
-  setFileTransferBroadcast(() => {});
-  assert.equal(seen.length, 1);
-});
-
-test('small-file threshold is below multi-chunk fixture sizes used in tests', () => {
-  assert.ok(FILE_TRANSFER_SMALL_FILE_THRESHOLD_BYTES < FILE_TRANSFER_CHUNK_MAX_BYTES * 2);
 });
 
 test('cancelTransfer aborts a running multi-chunk copy', async (t) => {

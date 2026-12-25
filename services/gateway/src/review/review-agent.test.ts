@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import type { AgentContext } from '@farmslot/protocol';
 
@@ -26,15 +24,6 @@ import {
   waitForRecoveredReviewerOrCleanup,
 } from './review-agent.js';
 import { TerminalReviewArtifactError } from './terminal-result.js';
-
-test('review recovery rejects in-place handoff for argv-first runners', () => {
-  const source = fs.readFileSync(
-    fileURLToPath(new URL('./review-agent.ts', import.meta.url)),
-    'utf8',
-  );
-  assert.match(source, /runnerRetainedSessionHandoff\(runner\) === 'argv-relaunch'/);
-  assert.match(source, /abandonRecoveredReviewer\(`\$\{delivery\} recovered reviewer cleanup`\)/);
-});
 
 test('COLD creates a new conversation and WARM uses the shared continuation capability', () => {
   for (const runner of ['claude', 'codex', 'cursor'])

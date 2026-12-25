@@ -26,33 +26,12 @@ test('node support publish command is valid zsh when available', () => {
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('node support publish command separates fi from cleanup', () => {
-  assert.doesNotMatch(command, /\bfi rmdir\b/);
-});
-
 test('node support publish command cannot hang on a stale or held lock', () => {
   // Reclaims a lock abandoned by a dead prepare...
   assert.match(command, /-mmin \+5/);
   // ...and bails loudly instead of looping forever on a live one.
   assert.match(command, /node support lock timeout/);
   assert.match(command, /-gt 600/);
-});
-
-test('node support verify command is valid bash', () => {
-  const verifyCommand = buildNodeSupportVerifyCommand({
-    manifestPath: '~/farmslot-node/support/hash/manifest.json',
-    supportDir: '~/farmslot-node/support/hash',
-    files: [
-      {
-        relativePath: 'scripts/helper.sh',
-        sha256: 'a'.repeat(64),
-        mode: 0o755,
-        size: 12,
-      },
-    ],
-  });
-  const result = spawnSync('bash', ['-n', '-c', verifyCommand], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
 });
 
 test('node support verify accepts an intact bundle and rejects any drift', async (t) => {

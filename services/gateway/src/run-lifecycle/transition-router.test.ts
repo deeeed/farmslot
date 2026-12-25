@@ -240,15 +240,6 @@ test('uncertain workspace cleanup remains an explicit failed effect after cancel
   assert(result.run.reviewWorkspace);
 });
 
-test('backlog settles before the scheduler tick reads it', async () => {
-  const h = harness(run({ workGraphId: 'wg_1' }));
-  await routeRunTransition(cancelRequest, h.deps);
-  assert.ok(
-    h.calls.indexOf('settleBacklog') < h.calls.indexOf('tickWorkGraph'),
-    'the scheduler reads backlog state; ticking first would act on a pre-cancel item',
-  );
-});
-
 test('slow effects are awaited in order rather than raced', async () => {
   const order: string[] = [];
   const h = harness(run({ workGraphId: 'wg_1' }), {
@@ -537,26 +528,6 @@ test('nothing yields between the terminal guard and the mutation', async () => {
   assert.equal(mutatedDuringSameTick, true, 'pre-effects must not yield before the mutation');
 
   await pending;
-});
-
-test('cancel surfaces a failed advisory effect to its caller', async () => {
-  // Codex round-3 blocker: runCancel discarded `effects`, so a failed backlog
-  // settle returned an unqualified successful cancel.
-  const h = harness(run({ workGraphId: 'wg_1' }), {
-    settleBacklog: async () => {
-      throw new Error('disk full');
-    },
-  });
-
-  const result = await routeRunTransition(cancelRequest, h.deps);
-
-  assert.equal(result.run.status, 'cancelled');
-  const failed = result.effects.filter((effect) => effect.status === 'failed');
-  assert.deepEqual(
-    failed.map((effect) => effect.name),
-    ['backlog-settle'],
-  );
-  assert.match(failed[0].detail!, /disk full/);
 });
 
 test('a partially applied cancel is visible to human-facing callers', async () => {

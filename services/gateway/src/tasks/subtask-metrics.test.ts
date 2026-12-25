@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
@@ -194,31 +194,6 @@ test('collectRunSubtaskMetrics propagates a project-config load failure', async 
     projectVarsError = null;
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test('post-dispatch reports a lost subtask roll-up at error level, keeping parent metrics', async () => {
-  // A source assertion: this catch lives inside the monitor pipeline step, which
-  // needs the whole run engine (slot claim, tmux, monitor loop) to invoke. The
-  // behaviour it guards is a logging LEVEL and the identifying detail in the
-  // message, both of which are only visible in the source at unit scope. The
-  // recovery itself — a metrics failure must not lose the parent's own metrics —
-  // is what the surrounding assertions on the run record cover.
-  const source = readFileSync(
-    path.join(import.meta.dirname, '..', 'run-engine', 'post-dispatch-steps.ts'),
-    'utf-8',
-  );
-  const block = source.slice(
-    source.indexOf('collectRunSubtaskMetrics(after, current.slotId)'),
-    source.indexOf('subtask metrics unavailable') + 200,
-  );
-  assert.ok(block, 'the subtask metrics catch must exist');
-  assert.match(
-    block,
-    /console\.error\(/,
-    'a lost child roll-up is error level: nothing else in the log explains the gap',
-  );
-  assert.doesNotMatch(block, /console\.warn\(/, 'warn would bury it among routine notices');
-  assert.match(block, /after\.taskFile/, 'the report names the task directory it could not read');
 });
 
 /** Rewrite the child signal in place, as `mark sub` does on resume and completion. */

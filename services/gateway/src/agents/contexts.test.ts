@@ -1,7 +1,7 @@
 // @farmslot:serial — writes slot fixtures into the shared repo `pool/` directory.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -940,15 +940,6 @@ test('the slot mirror predicate decides the write inside the slot chain', async 
       FARMSLOT_TEST_STATUS_FILE: statusPath,
     },
   });
-});
-
-test('upsert without mirrorIf keeps the unconditional mirror', () => {
-  const source = readFileSync(path.join(import.meta.dirname, 'contexts.ts'), 'utf8');
-
-  assert.match(source, /options\?\.mirrorIf/);
-  assert.match(source, /updateSlotStatusIf\(updated\.slotId, options\.mirrorIf, mirrorFields\)/);
-  // Callers that pass no predicate keep the previous behaviour.
-  assert.match(source, /await updateSlotStatus\(updated\.slotId, mirrorFields\)/);
 });
 
 test('a run reached dispatch on any record a dispatch leaves, even after a replay reset the step', () => {

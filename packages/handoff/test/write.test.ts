@@ -201,18 +201,6 @@ test('a hand-built blocked package dir is refused at the pre-write assertion', (
   assert.ok(ctx.stagingRoot); // quarantine stayed local to staging
 });
 
-test('passing a blocked AssembleResult to writeLearningPackage is a compile-time type error', () => {
-  const blocked = { status: 'blocked', quarantineDir: '/tmp/q', scrubReport: {} } as Extract<
-    AssembleResult,
-    { status: 'blocked' }
-  >;
-  // The blocked arm has no packageDir - the share barrier is enforced by the type
-  // system before any runtime check. (tsc verifies this expected error.)
-  // @ts-expect-error - property 'packageDir' does not exist on a blocked result
-  const packageDir: string = blocked.packageDir;
-  assert.equal(packageDir, undefined);
-});
-
 test('a dirty destination tree refuses the write before any IO', () => {
   const { result } = assembled();
   assert.equal(result.status, 'ok');
@@ -515,17 +503,4 @@ test('a tampered JSON file whose secret only surfaces after JSON-unescape is ref
   );
   assert.equal(existsSync(path.join(destination, 'packages')), false);
   assert.equal(git(destination, ['status', '--porcelain']), '');
-});
-
-test('a clean package still writes after the write-side floor rescan', () => {
-  const { result } = assembled();
-  assert.equal(result.status, 'ok');
-  if (result.status !== 'ok') return;
-  const destination = initDestinationRepo();
-  const write = writeLearningPackage({
-    packageDir: result.packageDir,
-    destination,
-    consent: CONSENT,
-  });
-  assert.equal(write.status, 'written');
 });

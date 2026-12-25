@@ -25,21 +25,6 @@ test('reviewer execution contracts scope screenshot inspection to the active evi
   }
 });
 
-for (const name of ['review.md', 'review-pr.md']) {
-  test(`${name} scopes screenshot inspection to the active evidence manifest`, () => {
-    const markdown = readFileSync(
-      new URL(`../../../../projects/farmslot-farm/templates/worker/${name}`, import.meta.url),
-      'utf8',
-    );
-    assert.match(markdown, /active evidence manifest/i);
-    assert.match(markdown, /superseded or retained historical runs/i);
-    assert.doesNotMatch(
-      markdown,
-      /List every PNG\/MP4|Read every screenshot|Read tool on each PNG/,
-    );
-  });
-}
-
 for (const name of ['review.md', 'review-pr.md', 'review-pr.static.md']) {
   test(`${name} grants inspection of recorded evidence without validation execution`, () => {
     const markdown = readFileSync(

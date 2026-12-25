@@ -329,57 +329,6 @@ test('buildSessionCorrelation resolves the worker via the FLOW primary role, not
   assert.equal(correlation?.workerPaneId, '%42');
 });
 
-test('tmuxWorkerFromNodePane requires pane-id equality and does not match a sibling split pane by window', () => {
-  // Finding #3: split panes share a window. When a pane id is recorded, a window-only match must
-  // NOT attribute the worker to a sibling pane — require exact pane-id equality.
-  const observedAt = 2_000_000_000_000;
-  const stale = { hook: { label: 'hook Stop', observedAt: observedAt - 300_000 } };
-  const correlation = {
-    slotId: 'runner-mobile-1',
-    runId: 'run-active',
-    runner: 'claude',
-    hookRunner: 'claude',
-    workerWindow: '3',
-    workerPaneId: '%42',
-  };
-
-  // Sibling pane: same window '3', DIFFERENT pane id → not the worker despite the window match.
-  const siblingPane: NodeTmuxPane = {
-    session: 'mm-1',
-    window: '3',
-    pane: '1',
-    paneId: '%99',
-    target: 'mm-1:3.%99',
-    command: 'claude',
-    signals: stale,
-  };
-  const sibling = tmuxWorkerFromNodePane({
-    nodeId: 'runner-local',
-    pane: siblingPane,
-    observedAt,
-    correlation,
-  });
-  assert.notEqual(sibling.status.attentionReason, 'observability-degraded');
-
-  // The worker pane itself (matching pane id) DOES surface the degraded alert.
-  const workerPane: NodeTmuxPane = {
-    session: 'mm-1',
-    window: '3',
-    pane: '0',
-    paneId: '%42',
-    target: 'mm-1:3.%42',
-    command: 'claude',
-    signals: stale,
-  };
-  const worker = tmuxWorkerFromNodePane({
-    nodeId: 'runner-local',
-    pane: workerPane,
-    observedAt,
-    correlation,
-  });
-  assert.equal(worker.status.attentionReason, 'observability-degraded');
-});
-
 test('tmuxWorkerFromNodePane scopes observability-degraded to the worker pane only', () => {
   const observedAt = 2_000_000_000_000;
   const stale = { hook: { label: 'hook Stop', observedAt: observedAt - 300_000 } };

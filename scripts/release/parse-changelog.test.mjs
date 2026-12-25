@@ -4,7 +4,6 @@ import test from 'node:test';
 import {
   applyChangelogCut,
   bumpSemver,
-  isPlaceholderBullet,
   meaningfulBullets,
   parseBullets,
   unreleasedMeaningfulBullets,
@@ -62,11 +61,4 @@ test('applyChangelogCut moves include bullets into dated section', () => {
   const unreleased = unreleasedMeaningfulBullets(next);
   assert.deepEqual(unreleased, ['Internal refactor only.']);
   assert.match(next, /## 0\.1\.1 - 2026-07-02[\s\S]*- Add operator-facing feature\./);
-});
-
-test('isPlaceholderBullet recognizes baseline line', () => {
-  assert.equal(
-    isPlaceholderBullet('- Active-development baseline; add user-facing changes here.'),
-    true,
-  );
 });

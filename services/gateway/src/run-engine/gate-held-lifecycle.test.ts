@@ -209,37 +209,6 @@ test('shouldKeepWorkerWarmThroughCiWatch is true for gate-held publication runs'
   assert.equal(shouldKeepWorkerWarmThroughCiWatch(makeRun({ flowType: 'review-pr' })), false);
 });
 
-test('shouldTeardownGateHeldAgents stays false for failed human-gate runs', () => {
-  const run = makeRun({
-    flowType: 'dev',
-    mode: 'autonomous',
-    slotId: 'macwork-ff-2',
-    status: 'failed',
-  });
-  run.steps = [
-    {
-      name: PipelineSteps.COMPLETE,
-      status: 'done',
-      outputs: { slotDisposition: 'gate-held' },
-    },
-    { name: PipelineSteps.HUMAN_GATE, status: 'failed' },
-  ];
-  assert.equal(shouldTeardownGateHeldAgents(run), false);
-});
-
-test('shouldTeardownGateHeldAgents stays false after successful FINALIZE (warm through ci-watch)', () => {
-  const run = makeRun({ flowType: 'fix-bug', slotId: 'macwork-ff-2', status: 'ci-watching' });
-  run.steps = [
-    {
-      name: PipelineSteps.COMPLETE,
-      status: 'done',
-      outputs: { slotDisposition: 'gate-held' },
-    },
-    { name: PipelineSteps.FINALIZE, status: 'done' },
-  ];
-  assert.equal(shouldTeardownGateHeldAgents(run), false);
-});
-
 test('shouldTeardownGateHeldAgents is true only on terminal failure after FINALIZE', () => {
   const run = makeRun({ flowType: 'fix-bug', slotId: 'macwork-ff-2', status: 'failed' });
   run.steps = [

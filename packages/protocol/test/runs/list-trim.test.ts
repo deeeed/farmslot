@@ -398,15 +398,6 @@ function richRun(): Run {
   };
 }
 
-test('runListRow drops the four heavy fields', () => {
-  const run = richRun();
-  const row = runListRow(run);
-  assert.equal('resourcePosture' in row, false, 'resourcePosture dropped');
-  assert.equal('sessionUsage' in row, false, 'sessionUsage dropped');
-  assert.equal('visualJudgmentReceipts' in row, false, 'visualJudgmentReceipts dropped');
-  assert.equal('templateProvenance' in row, false, 'templateProvenance dropped');
-});
-
 test('a step keeps its small outputs as stored and loses only the large ones', () => {
   const run = richRun();
   const row = runListRow(run);

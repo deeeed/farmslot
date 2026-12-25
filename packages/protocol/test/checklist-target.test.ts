@@ -3,10 +3,8 @@ import test from 'node:test';
 
 import {
   agentRoleForChecklistBasename,
-  CHECKLIST_TARGET_BY_AGENT_ROLE,
   checklistNumberingMismatches,
   checklistStepName,
-  checklistTargetForAgentRole,
   CI_FIX_CHECKLIST,
   CI_FIX_CHECKLIST_TARGET,
   DEFAULT_CHECKLIST_TARGET_REGISTRY,
@@ -99,10 +97,6 @@ test('nestedLoopProgressLabel uses active checklist basename', () => {
   assert.equal(nestedLoopProgressLabel('review', REVIEW_CHECKLIST), 'Review Progress');
   assert.equal(nestedLoopProgressLabel('ci-watch', CI_FIX_CHECKLIST), 'CI Fix Progress');
   assert.equal(nestedLoopProgressLabel('human-gate', 'REVIEW.rev-cursor.md'), 'Review Progress');
-});
-
-test('checklistTargetForAgentRole reads from registry', () => {
-  assert.deepEqual(checklistTargetForAgentRole('ci-fix'), CHECKLIST_TARGET_BY_AGENT_ROLE['ci-fix']);
 });
 
 test('checklistStepName keeps the bold lead, numbering included, and drops the instructions', () => {

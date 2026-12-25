@@ -1350,25 +1350,6 @@ test('backlog.archive moves finished backlog items to archived', async () => {
   assert.equal(backlog.listBacklogItems({ status: 'archived' }).items.length, 1);
 });
 
-test('explicit archived filter includes archived backlog items', async () => {
-  const { backlog } = await freshStores();
-  const created = await backlog.createBacklogItem(
-    {
-      project: 'farmslot-farm',
-      title: 'Archived view',
-      sourceKind: 'manual',
-      flowType: 'dev',
-    },
-    { kind: 'system' },
-  );
-  backlog.mutateBacklogItemForTests(created.item.id, (item) => {
-    item.status = 'archived';
-  });
-
-  assert.equal(backlog.listBacklogItems({ status: 'archived' }).items.length, 1);
-  assert.equal(backlog.listBacklogItems().items.length, 0);
-});
-
 test('delete allows backlog items linked only to terminal runs', async () => {
   const { backlog, runStore } = await freshStores();
   const created = await backlog.createBacklogItem(

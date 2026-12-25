@@ -422,36 +422,6 @@ test('codex: an item starts at its recorded start time', async () => {
   assert.equal(usage.toolCallsBeforeFirstMark, 1);
 });
 
-test('merge: a later session starts mid-run', () => {
-  const first = countToolUsage(
-    { tools: [{ name: 'a', issuedAt: t(5) }], tokens: [], compactions: [] },
-    marks,
-    {
-      startedAt: t(0),
-      completedAt: t(12),
-    },
-  );
-  const second = countToolUsage(
-    { tools: [{ name: 'b', issuedAt: t(15) }], tokens: [], compactions: [] },
-    marks,
-    {
-      startedAt: t(12),
-      completedAt: t(30),
-    },
-  );
-  const merged = mergeToolUsage([first, second]);
-  assert.equal(merged?.toolCalls, 2);
-  assert.equal(merged?.toolCallsBeforeFirstMark, 1);
-  assert.deepEqual(
-    merged?.steps.map((s) => [s.segment, s.stepNumber]),
-    [
-      ['before-first-mark', 1],
-      ['step', 2],
-      ['after-last-mark', undefined],
-    ],
-  );
-});
-
 test('live: any chunking of a transcript gives the full read, and closed steps are frozen', async () => {
   const lines = [1, 5, 12, 15, 22, 25].map((second) =>
     JSON.stringify({

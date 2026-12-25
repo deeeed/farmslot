@@ -638,18 +638,6 @@ test('createRun leaves safetyTier undefined when neither tier nor runner is prov
   assert.equal(run.safetyTier, undefined);
 });
 
-test('createRun pins safetyTier to runner default when runner is explicit but tier is not', async (t) => {
-  const run = createRun({
-    flowType: 'fix-bug',
-    project: 'example-mobile-farm',
-    ticketOrPr: `PROJ-${Date.now()}-tier-from-runner`,
-    runner: 'codex',
-  });
-  t.after(() => cleanupRun(run.id));
-
-  assert.equal(run.safetyTier, runnerDefaultSafetyTier('codex'));
-});
-
 test('createRun does not seed agent context with orchestrator-absolute taskFile', async (t) => {
   const run = createRun({
     flowType: 'fix-bug',

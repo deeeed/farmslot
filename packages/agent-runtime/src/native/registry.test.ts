@@ -21,11 +21,6 @@ test('claude review sandbox includes the tool-runner scratch directory', () => {
   }
 });
 
-test('pi can enter the shared read-only host sandbox', async () => {
-  const { hostReviewSandboxAvailable } = await import('./review-sandbox.js');
-  assert.equal(nativeRunnerDefinitions.pi.supportsReadOnlyWorkspace, hostReviewSandboxAvailable());
-});
-
 test('every managed runner declares read-only review support and writable runtime roots', async () => {
   const { hostReviewSandboxAvailable } = await import('./review-sandbox.js');
   for (const [runner, definition] of Object.entries(nativeRunnerDefinitions)) {

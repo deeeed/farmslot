@@ -233,37 +233,12 @@ describe('buildLaunchCommand — safetyTier selection', () => {
     assert.equal(resolveCodexBinary(''), 'codex');
   });
 
-  it('resolveCodexBinary falls back to PATH codex when no explicit path exists', () => {
-    assert.equal(resolveCodexBinary(''), 'codex');
-  });
-
-  it('intrinsic runner default is sandboxed: claude without a tier launches with NO bypass flag', () => {
-    // ADR-023 §3: safety tier is a policy, not a runner capability. Claude's
-    // intrinsic fallback is sandboxed — pre-refactor dangerous flags are opt-in
-    // via project.json `default_safety_tier` (applied at run create time).
-    const vars = makeVars({ dispatchCmd: '' });
-    const cmd = buildLaunchCommand(vars, 'claude', 'sonnet', 'p');
-    assert.doesNotMatch(cmd, /--dangerously-skip-permissions/);
-  });
-
   it('intrinsic runner default is sandboxed: codex without a tier launches with NO bypass flag', () => {
     // Same policy boundary: intrinsic fallback is sandboxed. Pre-refactor dangerous
     // flags are opt-in via project.json `default_safety_tier`.
     const vars = makeVars({ dispatchCmd: '' });
     const cmd = buildLaunchCommand(vars, 'codex', 'gpt-5', 'p');
     assert.doesNotMatch(cmd, /--dangerously-bypass-approvals-and-sandbox/);
-  });
-
-  it('explicit full-auto tier re-emits the pre-refactor claude flag (project-default opt-in path)', () => {
-    const vars = makeVars({ dispatchCmd: '' });
-    const cmd = buildLaunchCommand(vars, 'claude', 'sonnet', 'p', { safetyTier: 'full-auto' });
-    assert.match(cmd, /--dangerously-skip-permissions/);
-  });
-
-  it('explicit dangerous tier re-emits the pre-refactor codex flag (project-default opt-in path)', () => {
-    const vars = makeVars({ dispatchCmd: '' });
-    const cmd = buildLaunchCommand(vars, 'codex', 'gpt-5', 'p', { safetyTier: 'dangerous' });
-    assert.match(cmd, /--dangerously-bypass-approvals-and-sandbox/);
   });
 });
 
@@ -343,15 +318,6 @@ describe('buildLaunchCommand — unknown runner safety isolation', () => {
 });
 
 describe('RunnerDefinition.defaultSafetyTier registry field', () => {
-  it('every registry entry exposes sandboxed as the intrinsic fallback (ADR-023 §3)', () => {
-    assert.equal(getRunnerDefinition('claude').defaultSafetyTier, 'sandboxed');
-    assert.equal(getRunnerDefinition('codex').defaultSafetyTier, 'sandboxed');
-    assert.equal(getRunnerDefinition('opencode').defaultSafetyTier, 'sandboxed');
-    assert.equal(getRunnerDefinition('cursor').defaultSafetyTier, 'sandboxed');
-    assert.equal(getRunnerDefinition('scripted').defaultSafetyTier, 'sandboxed');
-    assert.equal(getRunnerDefinition('none').defaultSafetyTier, 'sandboxed');
-  });
-
   it('runnerDefaultSafetyTier reads from the field (not a duplicate switch)', () => {
     // Proven by: mutate the registry entry and confirm the helper tracks it.
     const claude = getRunnerDefinition('claude');

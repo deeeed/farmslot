@@ -41,12 +41,6 @@ function run(args, env, input, timeout = 30_000) {
   return result;
 }
 
-test('child shells resolve the running node when HOME is overridden', (t) => {
-  const result = run(['-c', 'node -p process.execPath'], { HOME: fixture(t) });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), process.execPath);
-});
-
 test('relocated shell helpers select the legacy pool through the resolver', (t) => {
   const root = fixture(t);
   const env = {

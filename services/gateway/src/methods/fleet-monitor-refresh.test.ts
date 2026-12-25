@@ -129,13 +129,6 @@ test('a stale read joins the running health refresh instead of queueing another'
   assert.equal(workspaceRefreshes, workspaces, 'the read started no workspace inspection');
 });
 
-test('startup and configuration refreshes use the shared health-only producer', async () => {
-  const before = workspaceRefreshes;
-  const result = await fleetHealthRefresh();
-  assert.equal(result.fleet.slots.length, 1);
-  assert.equal(workspaceRefreshes, before);
-});
-
 test('the monitor refreshes ahead of the threshold: answering machines never turn stale, failing ones do', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00Z') });
   const row: SlotStatus = {

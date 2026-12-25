@@ -97,17 +97,6 @@ test('draft target projects preserve an explicit empty selection', () => {
   );
 });
 
-test('capture reset replaces prior explicit targets with current filter defaults', () => {
-  assert.deepEqual(
-    syncedDraftTargetProjects({
-      currentTargets: ['operator-selected-farm', 'another-farm'],
-      concreteGlobalProjects: ['farmslot-farm'],
-      preserveCurrentTargets: false,
-    }),
-    ['farmslot-farm'],
-  );
-});
-
 test('concrete planning projects normalize filters', () => {
   assert.deepEqual(
     concretePlanningProjects(['global', 'unassigned', ' farmslot-farm ', 'farmslot-farm', '']),

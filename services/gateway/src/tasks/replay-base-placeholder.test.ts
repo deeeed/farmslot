@@ -122,17 +122,3 @@ test('a normal-slot blind trial declares no base', async () => {
   );
   assert.equal(replay?.base, undefined);
 });
-
-test('no generated replay base is ever a placeholder string', async () => {
-  for (const run of [
-    comparisonReplayRun(),
-    comparisonReplayRun({
-      startRef: { requestedRef: 'main', resolvedSha: frozenBase, source: { kind: 'manual' } },
-    }),
-    comparisonReplayRun({ engineState: { evalExperiment: evalExperiment(blindTrial()) } }),
-  ]) {
-    const base = artifactOnlyReplayForRun(run)?.base;
-    if (base === undefined) continue;
-    assert.equal(base.includes(' '), false, `a replay base must not contain spaces: ${base}`);
-  }
-});

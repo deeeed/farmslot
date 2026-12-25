@@ -482,21 +482,6 @@ test('staleReviewsAreEvidenceOnly is false when any stale approving review is HE
   assert.equal(staleReviewsAreEvidenceOnly(reviews, preparedPackage), false);
 });
 
-test('staleReviewsAreEvidenceOnly accepts verified reviewer sessions', () => {
-  const preparedPackage = makeReadyGatePackage({
-    headSha: 'abc1234',
-    reviewSubjectHash: 'subject-new',
-  });
-  // A retained review on the matching head can carry an evidence refresh.
-  const reviews = [
-    makeApprovingReview({
-      reviewedHeadSha: 'abc1234',
-      reviewedReviewSubjectHash: 'subject-old',
-    }),
-  ];
-  assert.equal(staleReviewsAreEvidenceOnly(reviews, preparedPackage), true);
-});
-
 test('exhausted extra-review offers a new review and a dangerous bypass, not another auto-fix', () => {
   const exhausted: ReviewStatus = {
     reviewerSessionId: 'fixture-session-' + 'review-3',

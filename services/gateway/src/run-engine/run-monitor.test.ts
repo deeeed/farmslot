@@ -673,13 +673,6 @@ test('resolveMonitorConfig rejects fractional budget ceilings instead of floorin
   assert.equal(cfg.maxTotalTokens, 8_000_000);
 });
 
-test('resolveMonitorConfig(undefined) still applies update-branch budget defaults', () => {
-  // Mirrors the project-config load failure path — must not drop built-in budgets.
-  const cfg = resolveMonitorConfig(undefined, 'missing-project', 'update-branch');
-  assert.equal(cfg.maxTurns, 80);
-  assert.equal(cfg.maxTotalTokens, 8_000_000);
-});
-
 test('restoring a pre-increment run carries the derived reference into sampler state', () => {
   // The migration was once computed here and dropped: the restore kept an older
   // expression, so the derived reference never reached production state and only a

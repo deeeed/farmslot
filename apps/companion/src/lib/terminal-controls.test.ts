@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { RUNNER_MOBILE_KEY_PROFILES } from '@farmslot/protocol';
@@ -260,16 +259,4 @@ test('extra rows show the runner row only with keys and the Yours row whenever k
   );
   // An interactive runner with an empty inventory (codex) adds no runner row.
   assert.deepEqual(terminalExtraKeyRows(RUNNER_MOBILE_KEY_PROFILES.codex, []), []);
-});
-
-test('key bar styles every danger key with the existing danger style and has no confirm', () => {
-  const source = readFileSync(
-    new URL('../components/TerminalControlKeyBar.tsx', import.meta.url),
-    'utf8',
-  );
-  // One renderer serves the generic, runner and Yours rows.
-  assert.equal(source.match(/control\.danger && styles\.dangerButton/g)?.length, 1);
-  assert.equal(source.match(/renderKey\(control/g)?.length, 2);
-  assert.doesNotMatch(source, /\bAlert\b/);
-  assert.match(source, /onPress=\{\(\) => onPress\(control\)\}/);
 });

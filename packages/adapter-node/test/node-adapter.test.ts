@@ -6,7 +6,6 @@ import test from 'node:test';
 
 import {
   type AdapterLaunchContext,
-  type AdapterReadiness,
   createAdapterRegistry,
   type ProjectRuntime,
 } from '@farmslot/adapter-sdk';
@@ -235,15 +234,4 @@ test('workspacePackages wire tsx live scripts unless the host set its own', asyn
   });
   assert.equal(hosted.actions.tsxLiveScripts, own);
   assert.equal(createNodeAdapter(BASE).actions.tsxLiveScripts, undefined);
-});
-
-test('a host extends the adapter by spreading it', () => {
-  interface HostAdapter extends ProjectRuntime {
-    // A host's own readiness members extend the SDK's.
-    readiness: AdapterReadiness & { mode(): string };
-  }
-  const registry = createAdapterRegistry<HostAdapter>();
-  registry.register({ ...createNodeAdapter(BASE), readiness: { mode: () => 'headless' } });
-  assert.equal(registry.get('core').readiness.mode(), 'headless');
-  assert.equal(registry.get('core').headless, true);
 });

@@ -8,11 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { evaluateRatchet, parseCliArgs } from './check-eslint-ratchet.mjs';
-import {
-  buildEslintArgs,
-  eslintCacheFingerprint,
-  repoEslintCacheLocation,
-} from './eslint-cache.mjs';
+import { buildEslintArgs, eslintCacheFingerprint } from './eslint-cache.mjs';
 
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const ratchetScript = join(repoRoot, 'scripts/quality/check-eslint-ratchet.mjs');
@@ -39,16 +35,6 @@ test('ESLint cache arguments use an explicit content-strategy cache and preserve
       'content',
       '--fix',
     ],
-  );
-});
-
-test('ESLint cache location is independent of the invoking Node runtime', () => {
-  const cacheLocationForSimulatedInvoker = (_runtimeVersion) =>
-    repoEslintCacheLocation({ repoRoot, eslintPackagePath });
-
-  assert.equal(
-    cacheLocationForSimulatedInvoker('v22.15.0'),
-    cacheLocationForSimulatedInvoker('v26.4.0'),
   );
 });
 

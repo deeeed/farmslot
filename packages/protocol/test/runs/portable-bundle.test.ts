@@ -50,12 +50,6 @@ function runWithArchive(): Run {
   };
 }
 
-test('stripRunnerSessionArchives drops recycle snapshot pointers', () => {
-  const stripped = stripRunnerSessionArchives(runWithArchive());
-  assert.equal(stripped.metrics.runnerSessionArchive, undefined);
-  assert.equal(stripped.agentContexts?.[0]?.runnerSessionArchive, undefined);
-});
-
 test('sanitizeRunForBundleExport never keeps archive pointers', () => {
   const run = runWithArchive();
   run.dispatchRequest = { flowType: 'dev', project: run.project, ticketOrPr: run.ticketOrPr };

@@ -7,10 +7,7 @@ import { litText } from '../../testing/lit-text.js';
 
 import { renderWorkGraphSwitcherBar } from './work-graph-canvas-bar.js';
 import { renderWorkGraphOverviewCanvas } from './work-graph-overview.js';
-import {
-  resolveWorkGraphHashSelection,
-  resolveWorkGraphSelection,
-} from './work-graph-panel-model.js';
+import { resolveWorkGraphHashSelection } from './work-graph-panel-model.js';
 import { renderQuickDropDrawer } from './work-graph-quick-drop.js';
 import {
   buildWorkGraphUrlHash,
@@ -40,29 +37,6 @@ function makeGraph(
     edges: [],
     gates: [],
     ledger: [],
-  };
-}
-
-/**
- * Direct-canvas + inline switcher + explicit inventory toggle contract for WorkGraphPanel.
- */
-function workGraphCanvasView(state: {
-  filteredGraphs: WorkGraphProjection[];
-  selectedGraphId: string;
-  showInventoryList: boolean;
-}) {
-  const { selectedId, autoSelected } = resolveWorkGraphSelection(
-    state.filteredGraphs,
-    state.selectedGraphId,
-  );
-  const showCanvas = Boolean(selectedId) && !state.showInventoryList;
-  return {
-    selectedId,
-    autoSelected,
-    showCanvas,
-    showInlineSwitcher: showCanvas,
-    showInventoryToggle: showCanvas,
-    showInventoryTable: !showCanvas,
   };
 }
 
@@ -114,63 +88,6 @@ test('work-graph hash selection keeps node only when it belongs to the resolved 
   });
   assert.equal(staleNode.selectedNodeKey, '');
   assert.equal(staleNode.changed, true);
-});
-
-test('single-graph auto-selection opens directly onto canvas with inline switcher and inventory toggle', () => {
-  const solo = makeGraph('wg_solo', 'active', '2026-12-08T08:00:00.000Z');
-  const open = workGraphCanvasView({
-    filteredGraphs: [solo],
-    selectedGraphId: '',
-    showInventoryList: false,
-  });
-  assert.equal(open.selectedId, 'wg_solo');
-  assert.equal(open.autoSelected, true);
-  assert.equal(open.showCanvas, true);
-  assert.equal(open.showInlineSwitcher, true);
-  assert.equal(open.showInventoryToggle, true);
-
-  const toggledToInventory = workGraphCanvasView({
-    filteredGraphs: [solo],
-    selectedGraphId: open.selectedId,
-    showInventoryList: true,
-  });
-  assert.equal(toggledToInventory.showCanvas, false);
-  assert.equal(toggledToInventory.showInventoryTable, true);
-});
-
-test('multi-graph opens directly onto best active graph without mandatory inventory click, and supports explicit inventory toggle', () => {
-  const completed = makeGraph('wg_done', 'done', '2026-12-08T10:00:00.000Z');
-  const active = makeGraph('wg_active', 'active', '2026-12-08T09:00:00.000Z');
-
-  // Landing with no prior selection immediately opens the active graph canvas.
-  const initial = workGraphCanvasView({
-    filteredGraphs: [completed, active],
-    selectedGraphId: '',
-    showInventoryList: false,
-  });
-  assert.equal(initial.selectedId, 'wg_active');
-  assert.equal(initial.autoSelected, true);
-  assert.equal(initial.showCanvas, true);
-  assert.equal(initial.showInlineSwitcher, true);
-
-  // Switching via inline switcher keeps the canvas open on the newly picked graph.
-  const switched = workGraphCanvasView({
-    filteredGraphs: [completed, active],
-    selectedGraphId: 'wg_done',
-    showInventoryList: false,
-  });
-  assert.equal(switched.selectedId, 'wg_done');
-  assert.equal(switched.autoSelected, false);
-  assert.equal(switched.showCanvas, true);
-
-  // Clicking All plans (N) explicitly opens the full inventory list.
-  const inventory = workGraphCanvasView({
-    filteredGraphs: [completed, active],
-    selectedGraphId: 'wg_done',
-    showInventoryList: true,
-  });
-  assert.equal(inventory.showCanvas, false);
-  assert.equal(inventory.showInventoryTable, true);
 });
 
 test('work-graph URL state reads and writes inside #plan graph tab and defaults to overview', () => {

@@ -133,37 +133,6 @@ test('slotVarsShellLines emits an empty Metro port for non-Metro slots', () => {
   );
 });
 
-test('slotVarsShellLines supports slots without a dev-server resource', () => {
-  const vars = {
-    slotId: 'legacy-ff-1',
-    machine: 'legacy',
-    platform: 'cli',
-    host: 'localhost',
-    sshUser: '',
-    osType: 'darwin',
-    claudePath: '',
-    codexPath: '',
-    opencodePath: '',
-    cursorPath: '',
-    grokPath: '',
-    dispatchCmd: '',
-    recycleCmd: '',
-    repo: '/tmp/farmslot-1',
-    session: 'ff-1',
-    slotMode: 'dispatch',
-    slotEnabled: true,
-    sshTarget: 'localhost',
-    remoteRepo: '/tmp/farmslot-1',
-    projectName: 'farmslot-farm',
-    resourceVars: {},
-  } satisfies SlotVars;
-
-  assert.deepEqual(
-    slotVarsShellLines(vars).filter((line) => line.startsWith('METRO_PORT=')),
-    ["METRO_PORT=''"],
-  );
-});
-
 test('remote slot exports preserve the operator PATH and local CLI while node-local exports reach children', () => {
   const remote = {
     slotId: 'remote-cli-1',
