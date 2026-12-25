@@ -136,6 +136,12 @@ function ensureShadowSymlink(
     if (readdirSync(link).length === 0) {
       rmdirSync(link);
       symlinkSync(target, link);
+      return;
+    }
+    if (entryName === 'sessions' || entryName === 'archived_sessions') {
+      throw new Error(
+        `Codex shadow home '${shadowHomePath}' has a non-empty local '${entryName}' directory; migrate or remove it before sharing '${target}'`,
+      );
     }
   }
 }

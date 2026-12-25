@@ -32,6 +32,7 @@ import {
   resolvePrivacyTier,
   selectProviderFallbacks,
 } from '../runners/provider-account-select.js';
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { collectProviderFallbackCandidates } from '../runners/provider-fallback-candidates.js';
 import { normalizeRunner } from '../runners/registry.js';
 import { getRunnerStatusProvider } from '../runners/status-provider.js';
@@ -181,20 +182,25 @@ export async function offerProviderFallback(
     !run.metrics.providerAccountLabel?.trim() &&
     getRunnerStatusProvider(runner)?.supportsAccountBinding
   ) {
-    slotDefaultLabel = await hostResolveProviderAccount({
+    // Fail closed if the slot's default seat cannot be resolved (tryOfferProviderFallback handles errors).
+    const resolved = await hostResolveProviderAccount({
       vars,
       slotId: vars.slotId,
       provider: runner,
-    })
-      .then((resolved) => resolved.label)
-      .catch((error: unknown) => {
-        console.warn(
-          `[provider-fallback] run ${input.runId.slice(0, 8)}: default seat lookup skipped: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        return null;
-      });
+    });
+    slotDefaultLabel = resolved.label;
   }
   const requested = requestedProvider(run, machineSnapshot, slotDefaultLabel);
+  // Fail closed when a named source seat is missing from the snapshot so its scope never defaults to personal.
+  if (
+    requested.accountLabel &&
+    requested.accountLabel !== AMBIENT_ACCOUNT_LABEL &&
+    !machineSnapshot?.runners
+      .find((entry) => entry.runner === runner)
+      ?.seats?.some((seat) => seat.seat?.profile === requested.accountLabel)
+  ) {
+    return null;
+  }
   const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
   const { allowed, refused } = selectProviderFallbacks({
     privacy,

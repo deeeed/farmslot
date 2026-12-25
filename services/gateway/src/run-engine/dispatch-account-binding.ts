@@ -12,6 +12,7 @@ import {
   hostResolveProviderAccount,
 } from '../runners/provider-account-host.js';
 import {
+  getRunnerStatusProvider,
   listRunnerFailoverCandidates,
   resolveRunnerAccountForDispatch,
 } from '../runners/status-provider.js';
@@ -40,6 +41,7 @@ export async function inferSeatPrivacyTier(options: {
   preferredLabel?: string | null;
 }): Promise<PrivacyTier | undefined> {
   if (options.explicitTier !== undefined) return options.explicitTier;
+  if (!getRunnerStatusProvider(options.runnerId)?.supportsAccountBinding) return undefined;
   const label =
     options.preferredLabel?.trim() ||
     (
