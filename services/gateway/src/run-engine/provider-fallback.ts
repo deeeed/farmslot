@@ -72,35 +72,39 @@ async function resolveAuthoritativeSourceSeat(
   if (!pinnedOrRecorded && !getRunnerStatusProvider(runner)?.supportsAccountBinding) {
     return { label: null, verified: true };
   }
+  let resolvedLabel = pinnedOrRecorded;
   try {
-    const label =
-      pinnedOrRecorded ??
-      (
+    if (!resolvedLabel) {
+      resolvedLabel = (
         await hostResolveProviderAccount({
           vars,
           slotId: vars.slotId,
           provider: runner,
         })
       ).label;
-    if (!label || label === AMBIENT_ACCOUNT_LABEL) {
+    }
+    if (!resolvedLabel || resolvedLabel === AMBIENT_ACCOUNT_LABEL) {
       return { label: AMBIENT_ACCOUNT_LABEL, verified: true };
     }
     const seats = await hostListProviderSeats({ vars, provider: runner });
-    const matched = seats.find((seat) => seat.label === label);
+    const matched = seats.find((seat) => seat.label === resolvedLabel);
     if (!matched) {
       return {
-        label,
+        label: resolvedLabel,
         verified: false,
-        reason: `source seat "${label}" could not be verified on ${vars.machine}`,
+        reason: `source seat "${resolvedLabel}" could not be verified on ${vars.machine}`,
       };
     }
-    return { label, scope: matched.scope, verified: true };
+    return { label: resolvedLabel, scope: matched.scope, verified: true };
   } catch (error) {
-    // Expected host/binding lookup failure: fail closed and record an unverified no_target receipt.
+    // Expected host/binding lookup failure: log diagnostics locally and persist a sanitized reason.
+    console.warn(
+      `[provider-fallback] source seat lookup failed on ${vars.machine} (${runner}): ${error instanceof Error ? error.message : String(error)}`,
+    );
     return {
-      label: pinnedOrRecorded,
+      label: resolvedLabel,
       verified: false,
-      reason: `source seat lookup failed on ${vars.machine}: ${error instanceof Error ? error.message : String(error)}`,
+      reason: `source seat lookup failed on ${vars.machine}`,
     };
   }
 }
@@ -112,25 +116,34 @@ function requestedProvider(
 ): ProviderFallbackReceipt['requested'] {
   const runner = normalizeRunner(run.metrics.runner);
   const model = run.metrics.model ?? null;
-  const accountLabel =
-    authoritativeSeat?.label ??
-    run.nativeProfile?.profileId?.trim() ??
-    run.metrics.providerAccountLabel?.trim() ??
-    null;
+  const unverifiedWithoutLabel = authoritativeSeat?.verified === false && !authoritativeSeat.label;
+  const accountLabel = unverifiedWithoutLabel
+    ? null
+    : (authoritativeSeat?.label ??
+      run.nativeProfile?.profileId?.trim() ??
+      run.metrics.providerAccountLabel?.trim() ??
+      null);
   const runnerRow = machineSnapshot?.runners.find((entry) => entry.runner === runner);
-  const matchedSeat = accountLabel
-    ? runnerRow?.seats?.find((entry) => entry.seat?.profile === accountLabel)
-    : runnerRow?.seats?.find((entry) => entry.seat?.active);
-  // Never attribute an explicit pinned profile to the host ambient seat when absent from snapshot.
-  const usage = accountLabel ? matchedSeat : (matchedSeat ?? runnerRow?.usage);
+  const matchedSeat = unverifiedWithoutLabel
+    ? undefined
+    : accountLabel
+      ? runnerRow?.seats?.find((entry) => entry.seat?.profile === accountLabel)
+      : runnerRow?.seats?.find((entry) => entry.seat?.active);
+  // Never attribute an explicit or unverified seat to the host ambient seat when absent from snapshot.
+  const usage = unverifiedWithoutLabel
+    ? undefined
+    : accountLabel
+      ? matchedSeat
+      : (matchedSeat ?? runnerRow?.usage);
   const profileScope = authoritativeSeat ? authoritativeSeat.scope : matchedSeat?.seat?.scope;
   const identities = new Set<string>();
   if (usage?.accountIdentity) identities.add(usage.accountIdentity.trim().toLowerCase());
   for (const key of canonicalAccountIdentities(runner, { email: usage?.accountEmail })) {
     identities.add(key);
   }
-  const effectiveLabel =
-    accountLabel ?? matchedSeat?.seat?.profile ?? runnerRow?.activeLabel ?? null;
+  const effectiveLabel = unverifiedWithoutLabel
+    ? null
+    : (accountLabel ?? matchedSeat?.seat?.profile ?? runnerRow?.activeLabel ?? null);
   return {
     runner,
     model,
@@ -232,7 +245,6 @@ export async function offerProviderFallback(
   const authoritativeSeat = await resolveAuthoritativeSourceSeat(run, vars, runner);
   const requested = requestedProvider(run, machineSnapshot, authoritativeSeat);
   if (!authoritativeSeat.verified) {
-    if ((getRun(input.runId)?.engineState?.generation ?? 0) !== generation) return null;
     const project = await loadProjectVars(run.project);
     const projectTier = parsePrivacyTier(
       project.projectJson.privacy_tier,
@@ -244,6 +256,7 @@ export async function offerProviderFallback(
       requestedProvider: null,
       outcome: run.privacyTier || projectTier ? 'resolved' : 'unknown',
     };
+    if ((getRun(input.runId)?.engineState?.generation ?? 0) !== generation) return null;
     saveFallbackReceipt(
       input.runId,
       {
