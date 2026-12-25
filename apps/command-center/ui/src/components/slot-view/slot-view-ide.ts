@@ -2,7 +2,13 @@ import type { ReactiveControllerHost } from 'lit';
 
 import { panelStateScope } from '../../utils/panel-state-scope.js';
 import type { WorkbenchLayout } from '../../utils/panel-state-storage.js';
-import { buildHash, hashParams, hashRoute, navigateHash } from '../../utils/url-state.js';
+import {
+  buildHash,
+  hashParams,
+  hashRoute,
+  navigateHash,
+  readHashField,
+} from '../../utils/url-state.js';
 import {
   readWorkbenchPrefs,
   saveWorkbenchPrefs,
@@ -104,7 +110,7 @@ export class SlotLayout extends WorkbenchPanes {
   // --- Mode ---
 
   get mode(): SlotMode {
-    return SLOT_MODE_VIEW.read(hashParams()) || this.ownMode;
+    return readHashField(SLOT_MODE_VIEW) || this.ownMode;
   }
 
   get ide(): boolean {

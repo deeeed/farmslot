@@ -1,9 +1,9 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import type { SlotHealth } from '@farmslot/protocol';
 import {
-  canActivateRunOnSlot,
   Methods,
   type RunListResult,
   type RunListRow,
@@ -16,17 +16,10 @@ import '../shared/slot-prepare-options.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
-import { tintedPill } from '../../styles/control-styles.js';
 import { spacing } from '../../styles/theme-tokens.js';
-import { formatCreatedAt, routeForRun, runStatusColor } from '../runs/run-utils.js';
 import type { PrepareProgressState } from '../shared/prepare-progress-model.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
-import { renderRunTitle } from '../shared/run-title.js';
-import {
-  navigateToPreparedSlot,
-  runSlotPrepareForRun,
-  shouldBindOnlyForLoadRun,
-} from '../shared/slot-prepare-client.js';
+import { navigateToPreparedSlot, runSlotPrepareForRun } from '../shared/slot-prepare-client.js';
 import type { SlotPrepareOptionsChangeDetail } from '../shared/slot-prepare-options.js';
 import {
   DEFAULT_SLOT_PREPARE_OPTIONS,
@@ -34,6 +27,7 @@ import {
 } from '../shared/slot-prepare-options-model.js';
 import { activeSlotPrepare, subscribeSlotPrepareTracker } from '../shared/slot-prepare-tracker.js';
 
+import { loadRunBlocker, type LoadRunRowContext, renderLoadRunRow } from './load-run-row.js';
 import { RunListToolbar } from './run-list-toolbar.js';
 import { slotModalStyles } from './slot-modal-styles.js';
 
@@ -138,7 +132,7 @@ export class SlotLoadRunModal extends LitElement {
       (this.project && run.project !== this.project) ||
       run.branch !== expected.branch ||
       run.project !== expected.project ||
-      this._loadReason(run)
+      loadRunBlocker(run)
     )
       throw new Error('The selected run changed. Review the current list before loading it.');
     return run;
@@ -199,11 +193,6 @@ export class SlotLoadRunModal extends LitElement {
     this._actionRequest = undefined;
     this._actionBusy = false;
     this.dispatchEvent(new CustomEvent('close', { bubbles: true, composed: true }));
-  }
-
-  private _bindOnlyHint(run: RunListRow): string {
-    if (!shouldBindOnlyForLoadRun(run.branch, this.slotBranch, this._forcePrepare)) return '';
-    return `Slot is already on ${run.branch} — load will bind only (no checkout). Health/deps checks are skipped; run ensure-js-runtime prepare if recipe replay fails.`;
   }
 
   private _onPrepareOptionsChange(event: CustomEvent<SlotPrepareOptionsChangeDetail>) {
@@ -290,18 +279,8 @@ export class SlotLoadRunModal extends LitElement {
     );
   }
 
-  private _short(id: string): string {
-    return id.slice(0, 8);
-  }
-
-  private _loadReason(run: RunListRow): string {
-    if (!run.branch) return 'no-branch';
-    if (!canActivateRunOnSlot(run.status)) return 'mid-pipeline';
-    return '';
-  }
-
   private async _onLoadClick(run: RunListRow) {
-    if (this._loadReason(run) || this._actionBusy || this._actionRequest) return;
+    if (loadRunBlocker(run) || this._actionBusy || this._actionRequest) return;
     const scope = this._scope;
     const options = this._prepareOptions();
     try {
@@ -321,53 +300,16 @@ export class SlotLoadRunModal extends LitElement {
     }
   }
 
-  private _renderRow(run: RunListRow) {
-    const reason = this._loadReason(run);
-    const loadable = !reason;
-    const confirming = this._pendingConfirm === run.id;
-    const disabledTitle =
-      reason === 'no-branch'
-        ? 'Run has no branch to check out'
-        : reason === 'mid-pipeline'
-          ? 'Run is mid-pipeline; only terminal or blocked runs can be loaded'
-          : '';
-    return html`
-      <div class="sm-row sm-row-main slrm-row" data-run-id=${run.id}>
-        <span class="sm-id">${this._short(run.id)}</span>
-        <span class="sm-status" style=${tintedPill(runStatusColor(run.status))}>${run.status}</span>
-        <span class="sm-run-info">
-          ${renderRunTitle(run, 'sm-run-title')}
-          <span class="sm-run-meta">
-            <span>${run.flowType}</span>
-            <span class="sm-meta-strong">${run.ticketOrPr}</span>
-            <span>${run.project}</span>
-            <span>${run.branch ?? 'no branch'}</span>
-            <span>${run.metrics.runner ?? '-'} / ${run.metrics.model ?? '-'}</span>
-            <span>updated ${formatCreatedAt(run.updatedAt)}</span>
-          </span>
-        </span>
-        <span class="sm-actions">
-          <a class="sm-btn slrm-link" href=${`#${routeForRun({ id: run.id })}`}>Open</a>
-          ${loadable
-            ? html`<button
-                class="sm-btn primary slrm-load ${confirming ? 'confirm' : ''}"
-                ?disabled=${this._actionBusy || !this._commandsReady}
-                title=${this._bindOnlyHint(run) ||
-                `Warm-switch ${this.slotId} onto this run's branch and bind the run. No new run is created.`}
-                @click=${() => this._onLoadClick(run)}
-              >
-                ${this._actionBusy && confirming
-                  ? 'Loading…'
-                  : confirming
-                    ? 'Confirm?'
-                    : `Load onto ${this.slotId} →`}
-              </button>`
-            : html`<button class="sm-btn slrm-load" disabled title=${disabledTitle}>
-                Load onto ${this.slotId} →
-              </button>`}
-        </span>
-      </div>
-    `;
+  private _rowContext(): LoadRunRowContext {
+    return {
+      slotId: this.slotId,
+      slotBranch: this.slotBranch,
+      pendingRunId: this._pendingConfirm,
+      busy: this._actionBusy,
+      ready: this._commandsReady,
+      forcePrepare: this._forcePrepare,
+      load: (run) => void this._onLoadClick(run),
+    };
   }
 
   private _renderToolbar(shown: number) {
@@ -390,6 +332,7 @@ export class SlotLoadRunModal extends LitElement {
   override render() {
     if (!this.open) return nothing;
     const filtered = this._filtered();
+    const row = this._rowContext();
     return html`
       <div
         class="sm-backdrop"
@@ -488,7 +431,11 @@ export class SlotLoadRunModal extends LitElement {
                       ${filtered.length === 0
                         ? html`<div class="sm-state">No runs match the current filters.</div>`
                         : html`<div class="sm-list">
-                            ${filtered.map((run) => this._renderRow(run))}
+                            ${repeat(
+                              filtered,
+                              (run) => run.id,
+                              (run) => renderLoadRunRow(run, row),
+                            )}
                           </div>`}
                     `}
           </div>
