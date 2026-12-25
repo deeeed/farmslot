@@ -1,7 +1,7 @@
 // Seeds the private gateway of prove-session-rollover.mjs before it boots, as the journals a host
 // left behind: two lanes under the lead that closed days ago, and two Antigravity sessions 34 hours
 // old with a 61 MB log, one with a healthy context and one nearly full.
-import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -41,7 +41,6 @@ const oldSession = (id: string, name: string, percent: number): string => {
     accountContextId: `native-local:${owner}`,
     runner: 'antigravity',
     name,
-    startedAt: at,
     turnCount: 1,
   });
   const file = writeJournal(state, info, 1, (sequence) => ({
@@ -55,6 +54,8 @@ const oldSession = (id: string, name: string, percent: number): string => {
   }));
   // An entry that records nothing, so only the size of the log changes.
   appendFileSync(file, `{${' '.repeat(LOG_BYTES - statSync(file).size - 3)}}\n`);
+  // A session starts when its journal was born; macOS moves the birth time back with the mtime.
+  utimesSync(file, new Date(at), new Date(at));
   return id;
 };
 writeFileSync(
