@@ -272,8 +272,10 @@ export const reload = ({ page }) => load(page, 'Page.reload', {});
  * `ui/dist` as it was last built, or the build at that path, instead of the sources. `slots` join this machine's pool.
  */
 export async function runProof(seedScript, stateBody, prove, { built = false, slots = [] } = {}) {
+  let passed = false;
   try {
     await withStack(seedScript, stateBody, prove, built, slots);
+    passed = true;
     log('PASS', output);
   } finally {
     try {
@@ -284,7 +286,9 @@ export async function runProof(seedScript, stateBody, prove, { built = false, sl
       spawnSync('pkill', ['-f', fixture.cwd]);
       spawnSync('pkill', ['-f', path.join(temporary, 'node-native')]);
       await stopNativeStack(fixture);
-      if (!process.env.WORKBENCH_PROOF_OUTPUT) rmSync(temporary, { recursive: true, force: true });
+      // Kept only for a failure whose evidence is kept too.
+      if (passed || !process.env.WORKBENCH_PROOF_OUTPUT)
+        rmSync(temporary, { recursive: true, force: true });
     }
   }
 }
