@@ -1,1 +1,1 @@
-- Long-running or costly sessions with healthy context no longer show the `Replace session` banner. A growing session log shows a small pill, with `Replace session` in its details.
+- The session rollover proof also covers old Antigravity sessions: healthy context shows no health banner, 88% context does.
