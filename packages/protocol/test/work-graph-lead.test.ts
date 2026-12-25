@@ -244,12 +244,12 @@ test('live plan sections project graph, sessions and runs into four sections', (
   );
   assert.deepEqual(
     sections.inFlight.map((row) => row.key),
-    ['session:local/lead-s', 'pr:deeeed/farmslot#31', 'run:r3'],
+    ['session:local/lead-s', 'run:r3', 'pr:deeeed/farmslot#31'],
   );
   assert.equal(sections.inFlight.find((row) => row.key === 'run:r3')?.badge, 'awaiting merge');
-  assert.equal(sections.inFlight[1]?.badge, 'linked');
+  assert.equal(sections.inFlight[2]?.badge, 'linked');
   assert.equal(
-    livePlanTargetRoute(sections.inFlight[1]!.target!),
+    livePlanTargetRoute(sections.inFlight[2]!.target!),
     'https://github.com/deeeed/farmslot/pull/31',
   );
   assert.equal(sections.upNext[0]?.detail, 'Waits on Lead');
