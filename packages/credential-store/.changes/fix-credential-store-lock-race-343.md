@@ -1,0 +1,1 @@
+- Stop concurrent processes from losing credential writes: the store lock is never visible without its holder, and cleaning up after a crashed process no longer deletes a live process's lock.
