@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { nothing } from 'lit';
 
-import { isSubagentTimelineLive } from '../chat/native-session-view/native-session-view-subagent-effects.js';
+import { isSubagentTimelineLive } from '@farmslot/protocol';
 
 import { renderLiveSubagents, subagentElapsed } from './live-subagents.js';
 

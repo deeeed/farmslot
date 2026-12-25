@@ -1,6 +1,7 @@
 import type {
   NativeSessionAnalyticsAccumulator,
   NativeSessionInfo,
+  NativeSessionSubagentMetric,
 } from '../rpc/native-session.js';
 import type {
   NativeSessionActiveSubagent,
@@ -11,6 +12,21 @@ import { isSubagentActiveInSession } from './session-analytics-subagent-classify
 
 /** Rows a session carries; `activeSubagentCount` counts the rest retained in host analytics. */
 export const NATIVE_SESSION_MAX_ACTIVE_SUBAGENTS = 12;
+
+/** Whether the selected subagent is still running, including one evicted from retained analytics. */
+export function isSubagentTimelineLive(
+  id: string,
+  session: Pick<NativeSessionInfo, 'state' | 'activeSubagents'>,
+  analytics: { subagents?: readonly NativeSessionSubagentMetric[] } | null | undefined,
+): boolean {
+  const child = analytics?.subagents?.find((item) => item.id === id);
+  if (child) return isSubagentActiveInSession(child, session.state);
+  return (
+    session.state !== 'closed' &&
+    session.state !== 'failed' &&
+    Boolean(session.activeSubagents?.some((item) => item.id === id))
+  );
+}
 
 /**
  * The subagents a session is running now, from its folded analytics and never from a journal read

@@ -1,7 +1,10 @@
 import { html, nothing } from 'lit';
 
-import type { NativeSessionAnalytics, NativeSessionInfo } from '@farmslot/protocol';
-import { isSubagentActiveInSession } from '@farmslot/protocol/native-session-models/session-analytics-format';
+import {
+  isSubagentTimelineLive,
+  type NativeSessionAnalytics,
+  type NativeSessionInfo,
+} from '@farmslot/protocol';
 
 import '../native-subagent-switcher.js';
 import '../native-subagent-timeline.js';
@@ -96,21 +99,6 @@ export function renderSubagentSwitcher(
     .selectedId=${host.subagentView?.id ?? ''}
     .onSelect=${(id: string | undefined) => selectSubagentView(host, id)}
   ></native-subagent-switcher>`;
-}
-
-/** Whether the selected subagent is still running, including one evicted from retained analytics. */
-export function isSubagentTimelineLive(
-  id: string,
-  session: Pick<NativeSessionInfo, 'state' | 'activeSubagents'>,
-  analytics: Pick<NativeSessionAnalytics, 'subagents'> | null,
-): boolean {
-  const child = analytics?.subagents?.find((item) => item.id === id);
-  if (child) return isSubagentActiveInSession(child, session.state);
-  return (
-    session.state !== 'closed' &&
-    session.state !== 'failed' &&
-    Boolean(session.activeSubagents?.some((item) => item.id === id))
-  );
 }
 
 /** The selected subagent's live timeline, drawn with the parent's entry renderer. */

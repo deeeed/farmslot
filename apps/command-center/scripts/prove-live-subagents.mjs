@@ -63,9 +63,10 @@ const STATE = `
       border:paint(pill,getComputedStyle(pill).borderTopColor,behind(up(pill))),
       inside:box.left>=0&&box.right<=innerWidth+1&&words.every(w=>w.getBoundingClientRect().right<=box.right+1)};});
   const view=all.find(e=>e.tagName==='NATIVE-SUBAGENT-TIMELINE'&&shown(e));
+  const nav=all.find(e=>e.matches?.('farm-app > nav'));
   return {live,mode:all.find(e=>e.dataset?.dirView)?.dataset.dirView,
     cards:ids('session-card-name').map(text),viewing:view?.subagentId??'',
-    sidebar:all.find(e=>e.matches?.('.fa-nav-toggle'))?.title==='Collapse sidebar'};`;
+    sidebar:all.find(e=>e.matches?.('.fa-nav-toggle'))?.title==='Collapse sidebar'&&(nav?.getBoundingClientRect().width??0)>=200};`;
 
 const element = (surface) =>
   `all.find(e=>e.tagName==='LIVE-SUBAGENTS'&&e.surface==='${surface}'&&shown(e))?.shadowRoot`;
@@ -83,7 +84,7 @@ async function prove({ call, create, page, drive }) {
     for (const item of live) {
       assert.ok(item.text >= 4.5, `${name}: text contrast ${item.text}`);
       assert.ok(item.border >= 3, `${name}: border contrast ${item.border}`);
-      assert.ok(item.inside, `${name}: fits its row`);
+      assert.ok(item.inside, `${name}: fits its row (${JSON.stringify(item)})`);
       measured.push({ name, ...item });
     }
     await drive.shot(name);
