@@ -74,6 +74,7 @@ export interface StreamResult {
   eventLoopDelayMs: { p50: number; p99: number };
   inOrder: boolean;
   fleetDelivered: boolean;
+  teardownErrors: string[];
 }
 export function streamMetrics(result: StreamResult): Metrics {
   const metrics: Metrics = {};

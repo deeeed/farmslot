@@ -1,7 +1,8 @@
 // Nightly performance suite: measures, appends to $CANARY_HOME/perf-history.jsonl, compares with the
 // last clean runs on this host, and renders and drops the trend board. No model is called.
 //
-//   node --import tsx scripts/runner-validation/canary/perf-nightly.mts [--home <dir>] [--no-publish]
+//   TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
+//     scripts/runner-validation/canary/perf-nightly.mts [--home <dir>] [--no-publish]
 //     [--render-only]   compare, render and publish the last stored run without measuring
 //
 // Exit status: 0 quiet, 1 a regression or budget breach, 2 a suite could not measure.
@@ -22,7 +23,14 @@ import { freePort, poll, startReaper, stopProcess } from '../lib/isolated-stack.
 import { bundleMetrics, canaryMetrics, slotMetrics, streamMetrics } from './perf-metrics.mjs';
 import type { StreamResult } from './perf-metrics.mjs';
 import { renderBoard } from './perf-board.mjs';
-import { alertsOf, compareRun, describeAlert, hostState, type PerfRun } from './perf-trend.mjs';
+import {
+  alertsOf,
+  compareRun,
+  describeAlert,
+  hostState,
+  type PerfRun,
+  unmeasured,
+} from './perf-trend.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -72,6 +80,15 @@ function start(command: string, argv: string[], logFile: string, env: NodeJS.Pro
   return child;
 }
 
+function killGroup(child: ChildProcess) {
+  try {
+    if (child.pid) process.kill(-child.pid, 'SIGKILL');
+  } catch (error) {
+    // The whole group already exited, as it does after nearly every command.
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+}
+
 /** Exit code of a command in its own process group, stopped after `minutes`. */
 async function run(
   command: string,
@@ -91,6 +108,7 @@ async function run(
   } finally {
     clearTimeout(timer);
     active = undefined;
+    killGroup(child); // A command can exit and leave the ones it started, as a stopped build does.
   }
 }
 async function mustRun(...options: Parameters<typeof run>) {
@@ -98,16 +116,17 @@ async function mustRun(...options: Parameters<typeof run>) {
   if (code !== 0) throw new Error(`${path.basename(options[2])}: exit ${code}, see ${options[2]}`);
 }
 
-/** A suite's metrics, unless its command failed for a reason other than a budget they show. */
-function accounted(code: number | null, metrics: PerfRun['metrics'], evidence: string) {
+/** Fails a command that exited for a reason other than a budget its metrics show. */
+function assertAccounted(code: number | null, metrics: PerfRun['metrics'], evidence: string) {
   const missed = Object.values(metrics).some(({ verdict }) => verdict === 'fail');
-  if (code === 0 || (code === 1 && missed)) return metrics;
-  throw new Error(`exit ${code} without a missed budget, see ${evidence}`);
+  if (code !== 0 && !(code === 1 && missed))
+    throw new Error(`exit ${code} without a missed budget, see ${evidence}`);
 }
 
-type Suite = (out: string) => Promise<PerfRun['metrics']>;
+/** Records what it measured as it goes: a later failure must not lose a breach already seen. */
+type Suite = (out: string, record: (metrics: PerfRun['metrics']) => void) => Promise<void>;
 
-const canary: Suite = async (out) => {
+const canary: Suite = async (out, record) => {
   const script = 'scripts/runner-validation/canary/canary.mts';
   const only = ['--profile', 'nightly', '--target', 'isolated', '--only', 'performance'];
   const code = await run(
@@ -119,15 +138,15 @@ const canary: Suite = async (out) => {
   const { cleanupErrors } = await readJson(path.join(out, 'results.json'));
   if (cleanupErrors.length) throw new Error(`cleanup failed: ${cleanupErrors.join('; ')}`);
   const metrics = canaryMetrics(await readJson(path.join(out, 'performance/snapshot.json')));
-  return accounted(code, metrics, path.join(out, 'canary.log'));
+  record(metrics);
+  assertAccounted(code, metrics, path.join(out, 'canary.log'));
 };
 
-const stream: Suite = async (out) => {
+const stream: Suite = async (out, record) => {
   const recipe = await readJson(
     path.join(root, 'scripts/runner-validation/native-stream-latency.recipe.json'),
   );
   const { entry, nodes } = recipe.workflow;
-  let metrics: PerfRun['metrics'] = {};
   // The recipe owns the commands and their budgets. Unlike a recipe run, a missed budget does not
   // stop the next node: its numbers belong in the history too.
   for (let name = entry; nodes[name].action === 'command'; name = nodes[name].next) {
@@ -135,14 +154,17 @@ const stream: Suite = async (out) => {
     const file = path.join(out, `${name}.log`);
     const code = await run('bash', ['-c', nodes[name].cmd], file, env);
     const result: StreamResult = await readJson(path.join(out, `${name}.json`));
+    if (result.teardownErrors.length)
+      throw new Error(`${name}: teardown failed: ${result.teardownErrors.join('; ')}`);
     if (!result.inOrder || !result.fleetDelivered)
       throw new Error(`${name}: lost or late deltas or broadcasts, see ${out}/${name}.json`);
-    metrics = { ...metrics, ...accounted(code, streamMetrics(result), file) };
+    const metrics = streamMetrics(result);
+    record(metrics);
+    assertAccounted(code, metrics, file);
   }
-  return metrics;
 };
 
-const slotView: Suite = async (out) => {
+const slotView: Suite = async (out, record) => {
   const port = await freePort();
   const profile = await mkdtemp(path.join(tmpdir(), 'perf-nightly-chrome-'));
   reaper.path(profile);
@@ -186,10 +208,12 @@ const slotView: Suite = async (out) => {
     await stopProcess(chrome);
     await rm(profile, { recursive: true, force: true, maxRetries: 5 });
   }
-  return slotMetrics((await readJson(path.join(out, 'results.json'))).results);
+  const metrics = slotMetrics((await readJson(path.join(out, 'results.json'))).results);
+  if (!Object.keys(metrics).length) throw new Error('no Slot View part ran: check PERF_SLOT_PARTS');
+  record(metrics);
 };
 
-const bundle: Suite = async () => {
+const bundle: Suite = async (_out, record) => {
   const script = 'scripts/quality/check-bundle-budget.mjs';
   const { stdout, stderr } = spawnSync(process.execPath, [script, '--json'], {
     cwd: root,
@@ -198,7 +222,7 @@ const bundle: Suite = async () => {
   });
   if (!stdout) throw new Error(stderr);
   const { budgets } = await readJson(path.join(root, 'scripts/quality/bundle-budget.json'));
-  return bundleMetrics(JSON.parse(stdout), budgets);
+  record(bundleMetrics(JSON.parse(stdout), budgets));
 };
 
 /** Workers and proofs import built packages. */
@@ -208,13 +232,11 @@ const packages: Suite = async (out) => {
     .map(([name]) => name);
   const script = 'scripts/build-dist-atomic.mjs';
   await mustRun(process.execPath, [script, root, ...names], path.join(out, 'build.log'));
-  return {};
 };
 /** Slot View and the bundle budget measure the built UI. */
 const ui: Suite = async (out) => {
   const argv = ['--cwd', 'apps/command-center/ui', 'build'];
   await mustRun('yarn', argv, path.join(out, 'build.log'));
-  return {};
 };
 
 const BUILDS = { 'build-packages': packages, 'build-ui': ui };
@@ -258,7 +280,7 @@ async function measure(): Promise<PerfRun> {
       log(`${name}: ${status} in ${durationS}s${error ? `, ${error}` : ''}`);
     };
     try {
-      Object.assign(result.metrics, await suite(out));
+      await suite(out, (metrics) => Object.assign(result.metrics, metrics));
       outcome('ok');
     } catch (error) {
       // The other suites still measure; the board and the exit status show the lost one.
@@ -299,10 +321,11 @@ if (!args['render-only']) {
 const history = await readHistory();
 const latest = history.at(-1);
 if (!latest) throw new Error(`No runs in ${historyFile}`);
-const comparisons = compareRun(latest, history.slice(0, -1));
+const earlier = history.slice(0, -1);
+const comparisons = compareRun(latest, earlier);
 const alerts = alertsOf(comparisons);
 const failed = Object.values(latest.suites).filter(({ status }) => status === 'error').length;
-await writeFile(boardFile, renderBoard(history, comparisons));
+await writeFile(boardFile, renderBoard(history, [...comparisons, ...unmeasured(latest, earlier)]));
 log(
   `${latest.status} ${latest.sha.slice(0, 8)}: ${comparisons.length} metrics, ${alerts.length} alerts, ${failed} failed suites`,
 );

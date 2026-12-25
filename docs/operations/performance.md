@@ -70,7 +70,8 @@ at a time: the canary's `performance` case, the native stream latency recipe, Sl
 
 ```bash
 scripts/runner-validation/canary/install-perf-nightly.sh   # LaunchAgent; --uninstall removes it
-node --import tsx scripts/runner-validation/canary/perf-nightly.mts --home /tmp/perf --no-publish
+TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
+  scripts/runner-validation/canary/perf-nightly.mts --home /tmp/perf --no-publish
 ```
 
 Each run appends one line to `$CANARY_HOME/perf-history.jsonl` (`~/farmslot-canary`),

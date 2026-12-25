@@ -10,7 +10,7 @@
     <!-- A login shell: the run needs the host's asdf node, yarn and farmslot on PATH. -->
     <string>/bin/zsh</string>
     <string>-lc</string>
-    <string>exec __CHECKOUT__/scripts/runner-validation/canary/perf-nightly.sh</string>
+    <string>exec "$CANARY_CHECKOUT/scripts/runner-validation/canary/perf-nightly.sh"</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

@@ -8,6 +8,7 @@ import {
   median,
   type PerfMetric,
   type PerfRun,
+  unmeasured,
 } from './perf-trend.mjs';
 
 const run = (value: number, extra: Partial<PerfRun> = {}, metric: Partial<PerfMetric> = {}) => {
@@ -83,6 +84,21 @@ test('a bundle near its budget warns without an alert', () => {
   const near = run(96, {}, { unit: 'bytes', budget: 100, verdict: 'pass' });
   assert.equal(compare(near, []).state, 'warning');
   assert.equal(alertsOf(compareRun(near, [])).length, 0);
+});
+
+test('a skipped night keeps the last numbers of every suite without an alert', () => {
+  const skipped = run(0, { status: 'skipped', metrics: {} });
+  const rows = unmeasured(skipped, [
+    run(90),
+    run(100, {}, { verdict: 'fail' }),
+    run(5, { host: 'x' }),
+  ]);
+  assert.deepEqual(
+    rows.map(({ value, state }) => [value, state]),
+    [[100, 'missing']],
+  );
+  assert.equal(alertsOf(rows).length, 0);
+  assert.equal(unmeasured(run(1), steady).length, 0);
 });
 
 test('host load per CPU decides quiet, noisy or skip', () => {

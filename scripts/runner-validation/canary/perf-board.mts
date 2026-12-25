@@ -25,6 +25,7 @@ const STATES: Record<MetricComparison['state'], string> = {
   regression: '▲ Regression',
   warning: '! Near budget',
   noisy: '~ Busy host',
+  missing: '– Not measured, last value',
   new: '· No baseline yet',
   ok: '✓ OK',
 };
@@ -78,7 +79,7 @@ function row(metric: MetricComparison, runs: PerfRun[]): string {
   const flagged = ['breach', 'regression', 'warning'].includes(metric.state);
   const detail = metric.trackOnly
     ? 'tracked, no alert'
-    : metric.verdict !== 'pass' && metric.verdictDetail;
+    : metric.state !== 'missing' && metric.verdict !== 'pass' && metric.verdictDetail;
   const note = detail ? ` <small>${escape(detail)}</small>` : '';
   return (
     `<tr data-flagged="${flagged}"><th scope="row">${escape(metric.label)}${note}</th>` +
@@ -109,7 +110,7 @@ function banner(latest: PerfRun, comparisons: MetricComparison[]): string {
   const load = `load ${latest.load[0]!.toFixed(1)} on ${latest.cpus} CPUs`;
   if (latest.status === 'skipped')
     parts.push(
-      `<section class="banner"><h2>! Skipped: the host was too busy</h2><p>${load}. Nothing was measured.</p></section>`,
+      `<section class="banner"><h2>! Skipped: the host was too busy</h2><p>${load}. Nothing was measured; the tables hold the last values.</p></section>`,
     );
   if (latest.status === 'noisy')
     parts.push(

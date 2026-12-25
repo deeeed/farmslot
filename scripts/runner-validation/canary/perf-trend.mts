@@ -44,7 +44,7 @@ export const BUDGET_WARNING_RATIO = 0.95;
 export const NOISY_LOAD_PER_CPU = 0.5;
 export const SKIP_LOAD_PER_CPU = 1.5;
 
-export type MetricState = 'breach' | 'regression' | 'warning' | 'noisy' | 'new' | 'ok';
+export type MetricState = 'breach' | 'regression' | 'warning' | 'noisy' | 'missing' | 'new' | 'ok';
 export interface MetricComparison extends PerfMetric {
   id: string;
   baseline: number | null;
@@ -101,6 +101,19 @@ export function compareRun(run: PerfRun, earlier: PerfRun[]): MetricComparison[]
       state: stateOf(metric, baseline, run.status === 'noisy'),
     };
   });
+}
+
+/** The last numbers of each suite `run` lost, so a skipped or partial night keeps its trends. */
+export function unmeasured(run: PerfRun, earlier: PerfRun[]): MetricComparison[] {
+  const seen = new Set(Object.values(run.metrics).map(({ suite }) => suite));
+  return earlier
+    .filter(({ host }) => host === run.host)
+    .toReversed()
+    .flatMap((past) => {
+      const rows = compareRun(past, []).filter(({ suite }) => !seen.has(suite));
+      for (const { suite } of rows) seen.add(suite);
+      return rows.map((row) => ({ ...row, state: 'missing' as const }));
+    });
 }
 
 export const alertsOf = (comparisons: MetricComparison[]) =>
