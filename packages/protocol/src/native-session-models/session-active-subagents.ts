@@ -41,7 +41,8 @@ export function activeSubagentSummary(
   const evicted = Object.values(analytics?.evictedSubagentTotals?.evictedActiveSnapshots ?? {});
   const activeSubagents: NativeSessionActiveSubagent[] = [];
   let activeSubagentCount = 0;
-  for (const child of [...evicted, ...(analytics?.subagents ?? [])]) {
+  // List retained analytics subagents first so clickable rows stay in the chat's subagent switcher.
+  for (const child of [...(analytics?.subagents ?? []), ...evicted]) {
     if (!isSubagentActiveInSession({ ...child, status: child.status ?? 'running' }, state))
       continue;
     activeSubagentCount += 1;

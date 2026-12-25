@@ -81,12 +81,13 @@ test('a listed session names its running subagents, and only a changed set notif
   assert.equal(conversationSession()?.activeSubagentCount, undefined);
 });
 
-test('a list never reads the journal, and caps its rows but not its count', (t) => {
+test('a list never reads the journal, caps its rows but not its count, and prefers retained rows', (t) => {
   const { state, child, row } = start(t);
   for (let index = 0; index < 30; index++) child('subagent.started', `n${index}`);
   rmSync(join(state.root, `${ID}.journal`));
   assert.equal(row().activeSubagentCount, 30);
   assert.equal(row().activeSubagents!.length, NATIVE_SESSION_MAX_ACTIVE_SUBAGENTS);
+  assert.equal(row().activeSubagents![0]!.label, 'Child n6');
 });
 
 test('a turn end settles its own subagents, and a session end every one, also after a restart', (t) => {

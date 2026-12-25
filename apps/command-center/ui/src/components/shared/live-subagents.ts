@@ -21,6 +21,7 @@ type SubagentSession = Pick<
 const TICK_MS = 1_000;
 /** Unfolded lists, kept while a row moves between layouts; a reload starts folded. */
 const unfolded = new Set<string>();
+const mounted = new Set<LiveSubagents>();
 
 /** Whole seconds since `startedAt`, never negative when the host's clock runs ahead. */
 export function subagentElapsed(startedAt: string | undefined, now: number): string {
@@ -127,11 +128,13 @@ export class LiveSubagents extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    mounted.add(this);
     this.requestUpdate();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    mounted.delete(this);
     this.syncTimer();
   }
 
@@ -140,8 +143,9 @@ export class LiveSubagents extends LitElement {
   }
 
   private readonly toggle = (): void => {
-    if (!unfolded.delete(this.foldKey)) unfolded.add(this.foldKey);
-    this.requestUpdate();
+    const key = this.foldKey;
+    if (!unfolded.delete(key)) unfolded.add(key);
+    for (const instance of mounted) if (instance.foldKey === key) instance.requestUpdate();
   };
 
   private renderRow(session: SubagentSession, child: NativeSessionActiveSubagent, now: number) {
