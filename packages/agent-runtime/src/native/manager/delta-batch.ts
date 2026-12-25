@@ -20,20 +20,9 @@ interface HeldDelta {
 
 const heldDeltas = new Map<SessionRecord, HeldDelta>();
 const lastWrites = new WeakMap<SessionRecord, number>();
-/** Memory may be ahead of the disk. Only replay can reconcile it. */
+/** A failed append may have advanced memory but not disk. Only replay can reconcile it. */
 const failures = new WeakMap<SessionRecord, { error: unknown }>();
 let failedWrite = false;
-
-/**
- * After an event or a flush that failed, every read and write of the session fails until it is
- * replayed. Text still held has no journal to go to.
- */
-export function fenceRecord(record: SessionRecord, error: unknown): void {
-  clearTimeout(heldDeltas.get(record)?.timer);
-  heldDeltas.delete(record);
-  failedWrite = true;
-  failures.set(record, { error });
-}
 
 function deltaField(event: NativeEventInput): 'text' | 'chunk' | undefined {
   if (event.type === 'text.delta' || event.type === 'thinking.delta') return 'text';
@@ -60,7 +49,8 @@ function writeDelta(
   try {
     write(event);
   } catch (error) {
-    fenceRecord(record, error);
+    failedWrite = true;
+    failures.set(record, { error });
     throw error;
   }
 }

@@ -1,24 +1,25 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs, { appendFileSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeEventInput } from '../types.js';
 
 import { openConversation } from './conversation-view.js';
-import { fenceRecord, flushAllDeltas, flushDeltas } from './delta-batch.js';
+import { flushAllDeltas } from './delta-batch.js';
 import { appendSessionEvent } from './events.js';
 import { archiveSessions, persistRecord } from './journal.js';
 import { replayJournal } from './journal-replay.js';
-import { readSession, readWorkerSession, waitCommandStatus } from './session-control.js';
+import { readSession, readWorkerSession } from './session-control.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import { recordProcessSnapshot } from './startup-launch.js';
 import { reserveSessionRecord } from './startup-record.js';
-import type { SessionRecord } from './types.js';
 
 const child = (pid: number): ProcessIdentity => ({
   pid,
@@ -83,16 +84,11 @@ async function liveSession(t: TestContext) {
   return { ...session, disk };
 }
 
-/** Wait until a failed background flush has fenced the record. */
-const fenced = (record: SessionRecord) =>
-  flushedInBackground(() => {
-    try {
-      flushDeltas(record);
-      return false;
-    } catch {
-      return true;
-    }
-  });
+/** How often the host's log has reported `error`; journals of finished tests report others. */
+function reports(t: TestContext, error: string): () => number {
+  const { mock } = t.mock.method(process.stderr, 'write', () => true);
+  return () => mock.calls.filter((call) => String(call.arguments[0]).includes(error)).length;
+}
 
 async function flushedInBackground(done: () => boolean): Promise<void> {
   const deadline = performance.now() + 4_000;
@@ -222,42 +218,9 @@ test('no viewer keeps a position a power loss could take back', async (t) => {
   assert.equal(resumed.kind === 'reset' && resumed.cursor.sequence, 2);
 });
 
-test('a failed background flush blocks the session until it is replayed', async (t) => {
-  const { state, record, journal, append, stream } = await liveSession(t);
-  const other = reserveSessionRecord(state, makeInfo('other', { state: 'running' }), {}, []);
-  stream('text');
-  fs.renameSync(journal, `${journal}.gone`);
-  await fenced(record);
-  fs.renameSync(`${journal}.gone`, journal);
-  assert.throws(() => readSession(state, OWNER, 'live'), /ENOENT/);
-  assert.throws(() => append({ type: 'turn.completed', status: 'completed' }), /ENOENT/);
-  assert.throws(() => stream('later'), /ENOENT/);
-  appendSessionEvent(state, other, { type: 'text.delta', text: 'unaffected' });
-  assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 1);
-});
-
-test('a pending command observation fails with the session, not the host', async (t) => {
-  const { state, record, journal, stream } = startSession(t);
-  const { setTimeout: real } = globalThis;
-  let deadline = () => {};
-  // The observation's 30 s deadline, run by hand once the session is fenced.
-  const timers = t.mock.method(globalThis, 'setTimeout', ((work: () => void, ms: number) => {
-    if (ms === 30_000) deadline = work;
-    return real(work, ms);
-  }) as typeof setTimeout);
-  const observed = waitCommandStatus(state, OWNER, 'live', 'c1', new AbortController().signal);
-  const rejected = assert.rejects(observed, /ENOENT/);
-  timers.mock.restore();
-  stream('text');
-  fs.renameSync(journal, `${journal}.gone`);
-  await fenced(record);
-  assert.doesNotThrow(deadline);
-  await rejected;
-  assert.ok([...record.conversations.values()].every((open) => !open.listenerCount));
-});
-
 test('a flush overtaken by a close and an archive is not a failure', async (t) => {
-  const { state, record, append, stream } = startSession(t);
+  const { state, append, stream } = startSession(t);
+  const reported = reports(t, 'EIO');
   const handles = await fileHandles();
   let overtaken = false;
   t.mock.method(handles, 'sync', () => {
@@ -265,86 +228,67 @@ test('a flush overtaken by a close and an archive is not a failure', async (t) =
     const [receipt] = archiveSessions(state, OWNER, ['live']);
     assert.equal(receipt?.outcome, 'archived');
     overtaken = true;
-    return Promise.reject(new Error('obsolete flush'));
+    return Promise.reject(new Error('EIO'));
   });
   stream('text');
   await flushedInBackground(() => overtaken);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.doesNotThrow(() => flushDeltas(record));
+  assert.equal(reported(), 0);
 });
 
-test('text appended while a background flush runs is not a damaged journal', async (t) => {
-  const { record, journal, disk, stream } = await liveSession(t);
+test('after a failed background flush, the next append or read flushes and reports', async (t) => {
+  const { state, journal, disk, append, stream } = await liveSession(t);
   const handles = await fileHandles();
-  const { stat } = handles;
-  let appends = 0;
-  t.mock.method(handles, 'stat', async function (this: typeof handles) {
-    const found = await stat.call(this);
-    if (!appends++) stream('meanwhile');
-    return found;
-  });
-  stream('text');
-  await flushedInBackground(() => appends > 0 && disk.bytes === statSync(journal).size);
-  assert.doesNotThrow(() => flushDeltas(record));
-});
-
-for (const [name, damage] of [
-  [
-    'replaced',
-    (path: string) => (fs.copyFileSync(path, `${path}.2`), fs.renameSync(`${path}.2`, path)),
-  ],
-  ['truncated', (path: string) => fs.truncateSync(path, statSync(path).size - 1)],
-] as const)
-  test(`a ${name} journal fails the next read, append and background flush`, async (t) => {
-    for (const waiting of [true, false]) {
-      const read = startSession(t);
-      read.stream('text');
-      if (!waiting) readSession(read.state, OWNER, 'live');
-      damage(read.journal);
-      assert.throws(() => readSession(read.state, OWNER, 'live'), /replaced or truncated/);
-
-      const write = startSession(t);
-      write.stream('text');
-      if (!waiting) readSession(write.state, OWNER, 'live');
-      damage(write.journal);
-      const { size } = statSync(write.journal);
-      assert.throws(() => write.append({ type: 'turn.started' }), /replaced or truncated/);
-      assert.equal(statSync(write.journal).size, size);
-    }
-    const background = startSession(t);
-    background.stream('text');
-    damage(background.journal);
-    await fenced(background.record);
-  });
-
-test('a fenced session drops the text it held and refuses more', (t) => {
-  const { record, journal, append, stream } = startSession(t);
-  stream('text');
-  append({ type: 'text.delta', text: 'held' });
-  const size = statSync(journal).size;
-  fenceRecord(record, new Error('fenced'));
-  assert.throws(() => append({ type: 'text.delta', text: 'more' }), /fenced/);
-  assert.doesNotThrow(flushAllDeltas);
-  assert.equal(statSync(journal).size, size);
-});
-
-test('an event that could not be flushed blocks the session; changed state is written again', (t) => {
-  const { state, record, journal, append } = startSession(t);
-  const failing = (work: () => void) => {
-    const fault = t.mock.method(fs, 'fsyncSync', () => {
-      throw Object.assign(new Error('disk error'), { code: 'EIO' });
-    });
-    syncBuiltinESMExports();
-    assert.throws(work, /disk error/);
+  const reported = reports(t, 'live failed to flush its journal: Error: EIO');
+  const failOnce = async () => {
+    const before = reported();
+    const fault = t.mock.method(handles, 'sync', () => Promise.reject(new Error('EIO')));
+    stream('text');
+    assert.ok(disk.bytes < statSync(journal).size);
+    await flushedInBackground(() => reported() > before);
+    // Other sessions' flushes do not try this journal again.
+    const other = reserveSessionRecord(state, makeInfo(`other-${before}`), {}, []);
+    const tries = fault.mock.callCount();
+    appendSessionEvent(state, other, { type: 'text.delta', text: 'text' });
+    await flushedInBackground(() => fault.mock.callCount() > tries);
+    await new Promise((resolve) => setImmediate(resolve));
     fault.mock.restore();
-    syncBuiltinESMExports();
   };
-  record.info.name = 'renamed';
-  failing(() => persistRecord(state, record));
-  persistRecord(state, record);
-  assert.equal(readSession(state, OWNER, 'live').cursor, 0);
-  assert.equal(replayJournal(makeState(state.root), journal)!.info.name, 'renamed');
+  const flushes = () => assert.equal(disk.bytes, statSync(journal).size);
 
-  failing(() => append({ type: 'tool.started', nativeId: 't1', tool: { name: 'Bash' } }));
-  assert.throws(() => readSession(state, OWNER, 'live'), /disk error/);
+  await failOnce();
+  // The read reports a disk that still fails, and works again once it does not.
+  const fault = t.mock.method(fs, 'fsyncSync', () => {
+    throw new Error('still failing');
+  });
+  syncBuiltinESMExports();
+  for (let read = 0; read < 2; read++)
+    assert.throws(() => readSession(state, OWNER, 'live'), /still failing/);
+  fault.mock.restore();
+  syncBuiltinESMExports();
+  assert.equal(readSession(state, OWNER, 'live').cursor, 1);
+  flushes();
+
+  await failOnce();
+  stream('more');
+  flushes();
+  await failOnce();
+  append({ type: 'turn.completed', status: 'completed' });
+  flushes();
+  assert.equal(reported(), 3, 'each failure is reported once');
+  assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 5);
 });
+
+for (const [name, scenario] of [
+  ['a queued message whose submission was not flushed', 'submission'],
+  ['a background flush that failed before an ACP turn ended', 'background'],
+] as const)
+  test(`a host survives ${name}`, () => {
+    const host = fileURLToPath(new URL('./flush-failure.test-support.ts', import.meta.url));
+    const run = spawnSync(process.execPath, ['--import', 'tsx', host, scenario], {
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /survived/);
+  });

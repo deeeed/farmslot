@@ -11,7 +11,6 @@ import {
   extractAcpSubagentSpawnResult,
   type IncrementalTranscriptReader,
 } from './acp-subagent-transcript.js';
-import { reportTimerFailure } from './timer-failure.js';
 import type { NativeEventInput } from './types.js';
 
 export {
@@ -194,7 +193,7 @@ class AcpSubagentTrackerImpl implements AcpSubagentTracker {
     }
     if (this.pollTimer !== undefined) return;
     this.pollTimer = setInterval(() => {
-      this.pollAll().catch(reportTimerFailure);
+      void this.pollAll();
     }, this.pollIntervalMs);
     this.pollTimer.unref?.();
   }
