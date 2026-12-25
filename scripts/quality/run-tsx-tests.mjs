@@ -19,6 +19,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { compileCacheEnv } from './lib/compile-cache.mjs';
+import { acquireHostLease } from './lib/host-lease.mjs';
 import { envWithNodeBin, resolveConfiguredNode22 } from './lib/node22-runtime.mjs';
 import {
   finish,
@@ -1246,6 +1247,9 @@ async function main() {
     classify: (file) => classifyTest(source(file)),
     usesMocks: (file) => usesModuleMocks(source(file)),
   });
+
+  // One file is one process at a time: too light to queue behind a full gate.
+  if (tests.length > 1) acquireHostLease();
 
   // Every file's state and private TMPDIR live here; removed when the run ends,
   // interrupted or not, together with any per-file tmux sandbox still open.

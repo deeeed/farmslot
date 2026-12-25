@@ -6,6 +6,7 @@ import path from 'node:path';
 import { staleDists, workspacePackages } from '../build-dist-atomic.mjs';
 
 import { compileCacheEnv } from './lib/compile-cache.mjs';
+import { acquireHostLease } from './lib/host-lease.mjs';
 import { isMainModule, renderTimingSummary, runTimedSteps } from './lib/step-timing.mjs';
 import { formatCheckCommand } from './format.mjs';
 
@@ -187,6 +188,7 @@ function changedFiles(cwd) {
 if (isMainModule(import.meta.url)) {
   const cwd = process.cwd();
   Object.assign(process.env, compileCacheEnv());
+  acquireHostLease();
   const files = changedFiles(cwd);
   const steps = [...localPreflightSteps(files, cwd), ...ciParitySteps(files, cwd)];
   const { records, failure } = runTimedSteps(steps, {

@@ -7,6 +7,8 @@ import path, { dirname } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+import { acquireHostLease } from './lib/host-lease.mjs';
+
 const scriptPath = fileURLToPath(import.meta.url);
 const defaultRepoRoot = path.resolve(dirname(scriptPath), '../..');
 
@@ -356,6 +358,8 @@ async function main() {
     }
     return;
   }
+
+  acquireHostLease();
 
   // Keep the command-center auto-recovery authority contract check covered by root `yarn typecheck`.
   const authorityScript = path.join(

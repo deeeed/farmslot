@@ -69,6 +69,8 @@ yarn ci:local                                  # runs dependency-affected checks
 yarn quality                                   # full aggregate local quality gate
 ```
 
+`yarn quality`, `yarn ci:local`, `yarn typecheck` and multi-file `run-tsx-tests.mjs` runs share one slot per four cores (at least two) across every checkout on a machine. A queued command prints the holder's PID and command, and the slot frees when that process ends. `FARMSLOT_HEAVY_SLOTS` changes the limit (`0` turns it off); CI ignores it.
+
 ## Layer 2: Independent cross-model review and living recipes
 
 Static checks prove structural invariants. Runtime behavior and design quality rely on two additional checks:

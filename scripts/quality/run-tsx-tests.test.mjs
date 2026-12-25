@@ -58,6 +58,9 @@ import {
   WORKERS_ENV,
 } from './run-tsx-tests.mjs';
 
+// The runners these tests start must not queue behind real checks on this machine.
+process.env.FARMSLOT_HEAVY_SLOTS = '0';
+
 const WORKER_SHELL_KEYS = [
   'FARMSLOT_NODE_TOKEN',
   'FARMSLOT_GATEWAY_TOKEN',
