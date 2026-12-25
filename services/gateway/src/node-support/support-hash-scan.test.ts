@@ -78,18 +78,6 @@ test('a replaced record is scanned again, even with the same id and stamp', () =
   assert.deepEqual(referencedNodeSupportHashes([reloaded], '/farm/support'), [hash(7)]);
 });
 
-test('a run that leaves the list is evicted and scanned again when it comes back', () => {
-  const a = countedRun('cache-evicted-a', { dir: `/farm/support/${hash(8)}` });
-  const b = countedRun('cache-evicted-b', { dir: `/farm/support/${hash(9)}` });
-  referencedNodeSupportHashes([a.run, b.run], '/farm/support');
-  assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support'), [hash(8)]);
-  assert.deepEqual(referencedNodeSupportHashes([a.run, b.run], '/farm/support'), [
-    hash(8),
-    hash(9),
-  ]);
-  assert.deepEqual([a.scans(), b.scans()], [1, 2]);
-});
-
 test('each support root keeps its own scans and gives its own hashes', () => {
   const a = countedRun('cache-roots', {
     farm: `/farm/support/${hash(10)}`,
@@ -204,7 +192,7 @@ test('a scan among given hashes returns the ones the runs reference', () => {
   const a = countedRun('among-a', { bare: hash(300), dir: `/farm/support/${hash(301)}` });
   assert.deepEqual(
     referencedNodeSupportHashes([a.run], '/farm/support', [hash(301), hash(302), hash(300)]),
-    [hash(301), hash(300)],
+    [hash(300), hash(301)],
   );
   assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support', []), []);
 });
@@ -230,4 +218,44 @@ test('a scan that expired since the sliced pass is not trusted, however recent t
   a.run.steps[0].outputs = { dir: `/farm/support/${hash(403)}` };
   clock.tick(RUN_SUPPORT_SCAN_MAX_AGE_MS);
   assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support'), [hash(403)]);
+});
+
+test('the listed hashes are walked once, not once per run', () => {
+  const runs = Array.from({ length: 50 }, (_, index) =>
+    makeRun({
+      id: `large-${index}`,
+      steps: [{ name: 'prepare', status: 'done', outputs: { dir: hash(500 + index) } }],
+    }),
+  );
+  const among = Array.from({ length: 1_000 }, (_, index) => hash(500 + index));
+  let walked = 0;
+  among[Symbol.iterator] = function* () {
+    for (let index = 0; index < among.length; index++) {
+      walked++;
+      yield among[index];
+    }
+    return undefined;
+  };
+  assert.equal(referencedNodeSupportHashes(runs, '/farm/support', among).length, 50);
+  assert.equal(walked, among.length);
+});
+
+test('concurrent passes over separate reads of the same runs keep their own scans', async (t) => {
+  let now = 1_000_000;
+  // Every clock read moves on, so each run fills its slice and the two passes alternate.
+  t.mock.method(performance, 'now', () => (now += 10));
+  const snapshot = () =>
+    Array.from({ length: 5 }, (_, index) =>
+      countedRun(`concurrent-${index}`, { dir: `/farm/support/${hash(600 + index)}` }),
+    );
+  const inventory = async (counted: ReturnType<typeof snapshot>) => {
+    const runs = counted.map(({ run }) => run);
+    await scanNodeSupportHashes(runs, '/farm/support');
+    assert.equal(referencedNodeSupportHashes(runs, '/farm/support').length, 5);
+    return counted.map(({ scans }) => scans());
+  };
+  assert.deepEqual(await Promise.all([inventory(snapshot()), inventory(snapshot())]), [
+    [1, 1, 1, 1, 1],
+    [1, 1, 1, 1, 1],
+  ]);
 });

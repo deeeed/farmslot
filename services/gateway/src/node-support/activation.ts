@@ -203,7 +203,7 @@ export async function nodeSupportRetentionReferences(
     selected.map((run) => run.id).filter((id) => journalled.has(id));
   const capturedThrough = await nextInventoryGeneration(runsDirectory());
   // Last, after everything that can fail: the lookup below follows with no turn in between, so
-  // it finds the scans fresh, rescans what changed meanwhile and evicts the runs that left.
+  // it finds the scans fresh and rescans only what changed meanwhile.
   const supportRoot = farmPathsForSlot(vars).code.support;
   await scanNodeSupportHashes(runs, supportRoot);
   const scanned = [...new Map([...runs, ...getAllRuns()].map((run) => [run.id, run])).values()];

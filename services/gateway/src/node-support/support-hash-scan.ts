@@ -51,8 +51,6 @@ function supportHashes(value: unknown, { roots, pattern }: SupportPathMatcher): 
 }
 
 interface RunSupportHashScan {
-  /** The record that was read: a load, archive read or disk read gives a new object. */
-  run: Run;
   stamp: string;
   /** `performance.now()` before the scan. */
   scannedAt: number;
@@ -71,15 +69,21 @@ const SCAN_REFRESH_AHEAD_MS = 60_000;
 /** How long a sliced scan holds the event loop before it yields. */
 const SCAN_SLICE_MS = 8;
 
-/** Each support pattern's last scan of each run, kept until the run changes or leaves the list. */
-const runSupportHashScans = new Map<string, Map<string, RunSupportHashScan>>();
+/**
+ * Keyed by the record that was read: a load, archive read or disk read gives a new object, so
+ * concurrent inventories keep their own scans, and a scan goes with its record.
+ */
+type RunSupportHashScans = WeakMap<Run, RunSupportHashScan>;
+
+/** Each support pattern's last scan of each record. */
+const runSupportHashScans = new Map<string, RunSupportHashScans>();
 
 /**
- * Most recently used last: a retired root's scans, and the records they hold, go once
+ * Most recently used last: a retired root's scans go once
  * RUN_SUPPORT_SCAN_PATTERNS more recent patterns are in use.
  */
-function scansFor({ pattern }: SupportPathMatcher): Map<string, RunSupportHashScan> {
-  const scans = runSupportHashScans.get(pattern.source) ?? new Map<string, RunSupportHashScan>();
+function scansFor({ pattern }: SupportPathMatcher): RunSupportHashScans {
+  const scans = runSupportHashScans.get(pattern.source) ?? new WeakMap<Run, RunSupportHashScan>();
   runSupportHashScans.delete(pattern.source);
   runSupportHashScans.set(pattern.source, scans);
   for (const source of runSupportHashScans.keys()) {
@@ -92,11 +96,12 @@ function scansFor({ pattern }: SupportPathMatcher): Map<string, RunSupportHashSc
 const isScanned = (run: Run): boolean => !run.archivedAt && !isHistoricalRun(run);
 
 /**
- * A run is scanned again when its record object or its change stamp differs from the last scan
- * (resources/run-changes.ts), or when that scan is maxAgeMs old: a stale entry would let retention prune a referenced bundle.
+ * A record is scanned again when its change stamp differs from the last scan
+ * (resources/run-changes.ts), or when that scan is maxAgeMs old: a stale entry would let
+ * retention prune a referenced bundle.
  */
 function currentScan(
-  scans: Map<string, RunSupportHashScan>,
+  scans: RunSupportHashScans,
   run: Run,
   matcher: SupportPathMatcher,
   maxAgeMs: number,
@@ -104,10 +109,10 @@ function currentScan(
   // Monotonic: a wall-clock step back must not stretch the age bound.
   const now = performance.now();
   const stamp = runChangeStamp(run);
-  const last = scans.get(run.id);
-  if (last?.run === run && last.stamp === stamp && now - last.scannedAt < maxAgeMs) return last;
-  const scan = { run, stamp, scannedAt: now, hashes: supportHashes(run, matcher) };
-  scans.set(run.id, scan);
+  const last = scans.get(run);
+  if (last?.stamp === stamp && now - last.scannedAt < maxAgeMs) return last;
+  const scan = { stamp, scannedAt: now, hashes: supportHashes(run, matcher) };
+  scans.set(run, scan);
   return scan;
 }
 
@@ -141,15 +146,14 @@ export function referencedNodeSupportHashes(
   const matcher = supportPathMatcher(supportRoot);
   const scans = scansFor(matcher);
   const hashes = new Set<string>();
-  const listed = new Set<string>();
+  const wanted = among && new Set(among);
   for (const run of runs) {
     if (!isScanned(run)) continue;
-    listed.add(run.id);
     const scan = currentScan(scans, run, matcher, RUN_SUPPORT_SCAN_MAX_AGE_MS);
-    if (among) {
-      for (const hash of among) if (scan.hashes.has(hash)) hashes.add(hash);
-    } else for (const hash of scan.hashes) hashes.add(hash);
+    // Walk the smaller side: runs times listed bundles would block on a large farm.
+    const [walked, other] =
+      wanted && wanted.size < scan.hashes.size ? [wanted, scan.hashes] : [scan.hashes, wanted];
+    for (const hash of walked) if (!other || other.has(hash)) hashes.add(hash);
   }
-  for (const id of scans.keys()) if (!listed.has(id)) scans.delete(id);
   return [...hashes];
 }
