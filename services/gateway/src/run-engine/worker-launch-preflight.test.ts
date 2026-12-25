@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,6 +72,8 @@ let observedBundleHash: string | undefined;
 let retryWaits = 0;
 let selectedVars = vars;
 const commands: string[] = [];
+/** What each command was given on stdin, index-aligned with `commands`. */
+const inputs: (string | undefined)[] = [];
 let currentRun: Run | undefined;
 let observedToolchain: ToolchainObservation | undefined;
 let nodeFailed: Record<string, unknown> | undefined;
@@ -78,6 +90,7 @@ beforeEach(() => {
   nodeFailed = undefined;
   duringSlotRead = undefined;
   commands.length = 0;
+  inputs.length = 0;
 });
 function runFixture(): Run {
   return {
@@ -169,8 +182,9 @@ mock.module('../tasks/agent-runtime-script.js', {
 mock.module('../core/exec.js', {
   namedExports: {
     ...execution,
-    execOnSlot: async (_vars: unknown, command: string) => {
+    execOnSlot: async (_vars: unknown, command: string, options?: { stdin?: string }) => {
       commands.push(command);
+      inputs.push(options?.stdin);
       if (!command.includes('nodeMissing') && sourceFailures-- > 0)
         return { exitCode: 255, stderr: 'temporary transport failure', stdout: '' };
       return {
@@ -269,7 +283,11 @@ test('a native launch probe resolves the same Node as the native worker environm
     encoding: 'utf8',
   });
   assert.equal(worker.stdout.trim(), path.join(shims, 'node'));
-  const result = spawnSync('/bin/sh', ['-c', probe], { env: host, encoding: 'utf8' });
+  const result = spawnSync('/bin/sh', ['-c', probe], {
+    env: host,
+    input: inputs[commands.indexOf(probe)],
+    encoding: 'utf8',
+  });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).tools.node.version, process.version);
 });
@@ -314,18 +332,22 @@ exec ${process.execPath} "$@"
     encoding: 'utf8',
   });
   assert.equal(worker.status, 0, worker.stderr);
-  const observed = spawnSync('/bin/sh', ['-c', probe], { cwd: repo, env: host, encoding: 'utf8' });
+  const observed = spawnSync('/bin/sh', ['-c', probe], {
+    cwd: repo,
+    env: host,
+    input: inputs[commands.indexOf(probe)],
+    encoding: 'utf8',
+  });
   assert.equal(observed.status, 0, observed.stderr);
   assert.equal(JSON.parse(observed.stdout).tools.node.version, worker.stdout.trim());
 });
 
 test('the native worker environment wrapper keeps a probe output, status and missing Node', () => {
   const run = (environment: object, command: string) =>
-    spawnSync(
-      process.execPath,
-      [workerEnvironmentScript, JSON.stringify(environment), '/bin/sh', '-c', command],
-      { encoding: 'utf8' },
-    );
+    spawnSync(process.execPath, [workerEnvironmentScript, '-', '/bin/sh', '-c', command], {
+      input: JSON.stringify(environment),
+      encoding: 'utf8',
+    });
   const failed = run({ set: {}, unset: [] }, 'printf probe-output; exit 3');
   assert.equal(failed.stdout, 'probe-output');
   assert.equal(failed.status, 3);
@@ -335,6 +357,52 @@ test('the native worker environment wrapper keeps a probe output, status and mis
     "command -v node >/dev/null 2>&1 && echo found || printf '%s' '{\"nodeMissing\":true}'",
   );
   assert.deepEqual(JSON.parse(missing.stdout), { nodeMissing: true });
+  // The retired form, environment JSON on argv, is refused without echoing it.
+  const retired = spawnSync(
+    process.execPath,
+    [workerEnvironmentScript, '{"set":{"KEY":"retired-canary"},"unset":[]}', '/bin/sh', '-c', ':'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(retired.status, 2);
+  assert.doesNotMatch(retired.stdout + retired.stderr, /retired-canary/);
+});
+
+test('a native launch probe receives its environment without any process argv showing it', async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'native-probe-argv-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  // Quotes and a newline prove the stdin framing keeps the value intact.
+  const canary = `canary-${randomUUID()}'"\n$(false)`;
+  const marker = canary.slice(0, 43);
+  const node = path.join(home, 'node');
+  // The probe's own Node: it lists every process while the whole command tree is alive.
+  await writeFile(
+    node,
+    `#!/bin/sh\nprintf '%s' "$PROBE_SECRET" > '${home}/env'\nps -axww -o pid=,args= > '${home}/ps'\nexec '${process.execPath}' "$@"\n`,
+  );
+  await chmod(node, 0o755);
+  await (
+    await admitWorkerLaunch({
+      vars,
+      projectVars: project,
+      environment: {
+        set: { PROBE_SECRET: canary, PATH: `${home}:/usr/bin:/bin`, ASDF_DATA_DIR: home },
+        unset: [],
+      },
+    })
+  )();
+  assert.equal(commands.length, 2);
+  for (const command of commands) assert.equal(command.includes(marker), false);
+  const probe = commands.findIndex((command) => command.includes('nodeMissing'));
+  const result = await execution.execOnSlot(
+    makeVars({ remoteRepo: checkout, host: 'localhost' }),
+    commands[probe],
+    { stdin: inputs[probe], timeout: 10_000 },
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(await readFile(path.join(home, 'env'), 'utf8'), canary);
+  const processes = await readFile(path.join(home, 'ps'), 'utf8');
+  assert.match(processes, /native-worker-env\.cjs - \/bin\/sh/);
+  assert.equal(processes.includes(marker), false);
 });
 
 test('a returned relaunch fence rejects cancellation during its last asynchronous read', async () => {
@@ -453,6 +521,7 @@ test('a native probe reports a project Node that cannot start instead of dying o
   // The host's own PATH may put the shims first too; the farm's Node still runs the helper.
   const result = spawnSync('/bin/sh', ['-c', probe], {
     env: { HOME: home, PATH: `${shims}:/usr/bin:/bin`, FARMSLOT_NODE_BIN: process.execPath },
+    input: inputs[commands.indexOf(probe)],
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);

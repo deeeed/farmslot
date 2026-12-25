@@ -2,7 +2,7 @@
 // with it, and the gateway's launch preflight runs its probes through this file on the same node,
 // so a probe resolves Node and the package manager exactly as the worker will (F318).
 const { spawnSync } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { constants, homedir } = require('node:os');
 const { delimiter, join } = require('node:path');
 const { stripSecrets } = require('./secret-env.cjs');
@@ -41,13 +41,17 @@ function nativeWorkerProcessEnvironment(environment, base = process.env) {
 
 module.exports = { nativeWorkerProcessEnvironment, projectToolsFirst };
 
-// `node native-worker-env.cjs <environment-json> <command> [args...]` runs the command in that
-// environment and exits with its status.
+// `node native-worker-env.cjs - <command> [args...]` reads the environment JSON from stdin, runs
+// the command in it and exits with its status. The JSON may hold credentials, so argv never does.
 if (require.main === module) {
-  const [environment, command, ...args] = process.argv.slice(2);
+  const [source, command, ...args] = process.argv.slice(2);
+  if (source !== '-') {
+    console.error('native-worker-env: pass "-" and the environment JSON on stdin');
+    process.exit(2);
+  }
   const result = spawnSync(command, args, {
-    env: nativeWorkerProcessEnvironment(JSON.parse(environment)),
-    stdio: 'inherit',
+    env: nativeWorkerProcessEnvironment(JSON.parse(readFileSync(0, 'utf8'))),
+    stdio: ['ignore', 'inherit', 'inherit'],
   });
   if (result.error) {
     console.error(result.error.message);

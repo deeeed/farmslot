@@ -23,7 +23,7 @@ import {
 } from '../core/config.js';
 import { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } from '../core/exec.js';
 import { farmNodeCommand } from '../core/farm-node.js';
-import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
+import { buildProjectCommandEnvPrefix, withMachineEnv } from '../core/project-env.js';
 import { readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
@@ -140,6 +140,26 @@ export interface WorkerLaunchPreflightInput {
   environment?: { set: Record<string, string>; unset: string[] };
 }
 
+/**
+ * Stdin for `workerEnvironmentCommand`. The environment may hold credentials, so it never goes on
+ * argv, where `ps` shows it: line one is the helper's JSON, the rest the exports that the helper's
+ * own Node needs.
+ */
+function workerEnvironmentInput(
+  environment: WorkerLaunchPreflightInput['environment'],
+): string | undefined {
+  return (
+    environment &&
+    `${JSON.stringify(environment)}\n${buildProjectCommandEnvPrefix({ command_env: environment })}`
+  );
+}
+
+/** The helper is the farm's: on the project's Node, a broken pin would hide its own failure. */
+function workerEnvironmentCommand(script: string, body: string, vars: SlotVars): string {
+  const helper = `${shellQuote(script)} - /bin/sh -c ${shellQuote(body)}`;
+  return `IFS= read -r _fs_env; eval "$(cat)"; printf '%s' "$_fs_env" | ${farmNodeCommand(helper, vars)}`;
+}
+
 /** Returns the same binding fence for the launch owner's final irreversible boundary. */
 export async function admitWorkerLaunch(
   input: WorkerLaunchPreflightInput,
@@ -208,14 +228,7 @@ export async function admitWorkerLaunch(
   const inShell = (command: string): string => {
     const body = `cd ${shellQuote(input.vars.remoteRepo)} && ${command}`;
     if (workerEnvironmentScript)
-      return applyProjectCommandEnv(
-        { command_env: input.environment },
-        // The helper is the farm's: on the project's Node, a broken pin would hide its own failure.
-        farmNodeCommand(
-          `${shellQuote(workerEnvironmentScript)} ${shellQuote(JSON.stringify(input.environment))} /bin/sh -c ${shellQuote(body)}`,
-          input.vars,
-        ),
-      );
+      return workerEnvironmentCommand(workerEnvironmentScript, body, input.vars);
     if (input.wrapCommand) return input.wrapCommand(body);
     return wrapWorkerShellCommand(withMachineEnv(body, input.vars), {
       vars: input.vars,
@@ -229,6 +242,7 @@ export async function admitWorkerLaunch(
       signal,
       timeout,
       selectNodeSupport: false,
+      stdin: workerEnvironmentInput(input.environment),
     });
     if (result.exitCode === EXEC_TIMEOUT_EXIT_CODE || signal.aborted)
       return {

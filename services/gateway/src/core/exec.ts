@@ -237,7 +237,6 @@ export function signalProcessGroup(pgid: number, signal: NodeJS.Signals): boolea
   }
 }
 
-// ─── execLocal ───
 // Run a command locally via child_process.spawn.
 // When onOutput is provided, invokes it per chunk (streaming).
 export function execLocal(cmd: string, opts?: ExecOptions): Promise<ExecResult> {
@@ -440,7 +439,6 @@ export function runsInGatewayProcess(slotVars: SlotVars): boolean {
 
 // ─── execOnSlot ───
 // Run a command on the slot's host — locally or via agent-rpc.
-// Mirrors bash remote() function.
 // Accepts string 3rd arg (cwd) for backward compat, or options object.
 
 export async function execOnSlot(
@@ -480,6 +478,7 @@ export async function execOnSlot(
   if (runsInGatewayProcess(slotVars)) {
     return execLocal(cmd, {
       cwd,
+      stdin: opts.stdin,
       timeout: opts.timeout,
       onOutput: opts.onOutput,
       onSpawn: opts.onDispatch ? () => opts.onDispatch?.(undefined) : undefined,
@@ -506,7 +505,8 @@ export async function execOnSlot(
       return pendingDeliveryTimeoutResult(EXEC_TIMEOUT_EXIT_CODE, error);
     }
   }
-  if (usesNodeLink(slotVars.machine)) {
+  // The link saves each command's input to disk, so private stdin takes the direct exec request.
+  if (usesNodeLink(slotVars.machine) && opts.stdin === undefined) {
     const { execThroughNodeLink } = await loadNodeLinkProcess();
     const shell =
       slotVars.osType === 'darwin' || slotVars.osType === 'macos' ? '/bin/zsh' : '/bin/bash';
@@ -514,11 +514,11 @@ export async function execOnSlot(
     return execThroughNodeLink(slotVars, [shell, ...args, cmd], { ...opts, cwd, signal }, 'login');
   }
   // The timeout belongs to the command after its support bundle is ready,
-  // just as execLocal starts its timer at spawn. Resolution has its own
-  // bounded delivery wait; a slow local hash must not turn a hook into a 1ms exec.
+  // just as execLocal starts its timer at spawn. Resolution has its own bounded delivery wait.
   assertCleanupCurrent();
   return trackCleanupCommand(
     nodeExec(slotVars.machine, cmd, cwd, {
+      stdin: opts.stdin,
       timeout,
       onOutput: opts.onOutput,
       onDispatch: opts.onDispatch,
