@@ -2,9 +2,13 @@ import type { Run } from '@farmslot/protocol';
 
 import type { loadSlotVars } from '../../core/config.js';
 import { shellQuote } from '../../core/tmux.js';
-import { resolveEffectiveRunPrivacyTier } from '../../run-engine/dispatch-account-binding.js';
+import {
+  inferSeatPrivacyTier,
+  resolveEffectiveRunPrivacyTier,
+} from '../../run-engine/dispatch-account-binding.js';
 import {
   type AccountBindSpec,
+  getRunnerStatusProvider,
   type ResolvedProviderAccount,
   resolveRunnerAccountForDispatch,
 } from '../../runners/status-provider.js';
@@ -14,10 +18,21 @@ export async function resolveDispatchAccountBind(options: {
   runner: string;
   slotId: string;
   forcedLabel: string | null;
-  run: Pick<Run, 'privacyTier' | 'project'> | null | undefined;
+  run: Pick<Run, 'privacyTier' | 'project' | 'nativeProfile' | 'metrics'> | null | undefined;
   rawProjectPrivacyTier: unknown;
 }): Promise<{ account: ResolvedProviderAccount; bind: AccountBindSpec } | null> {
-  const privacyTier = resolveEffectiveRunPrivacyTier(options.run, options.rawProjectPrivacyTier);
+  const provider = getRunnerStatusProvider(options.runner);
+  if (!provider?.supportsAccountBinding) return null;
+  const explicitTier = resolveEffectiveRunPrivacyTier(options.run, options.rawProjectPrivacyTier);
+  const privacyTier = await inferSeatPrivacyTier({
+    explicitTier,
+    vars: options.vars,
+    runnerId: options.runner,
+    preferredLabel:
+      options.forcedLabel ??
+      options.run?.nativeProfile?.profileId ??
+      options.run?.metrics?.providerAccountLabel,
+  });
   const accountBind = await resolveRunnerAccountForDispatch({
     vars: options.vars,
     runnerId: options.runner,

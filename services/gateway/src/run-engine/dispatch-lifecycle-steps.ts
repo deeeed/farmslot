@@ -54,6 +54,7 @@ import { taskExecutionAtDispatch } from '../runs/task-execution.js';
 
 import { prepareConfiguredRunCapabilities } from './declared-capabilities.js';
 import {
+  initialNativeFallbackAccountLabel,
   resolveDispatchBindingPrivacyTier,
   selectInitialDispatchAccountLabel,
 } from './dispatch-account-binding.js';
@@ -1091,10 +1092,10 @@ export async function executeDispatchStep(
     current.transport !== 'native' && Boolean(statusProvider?.supportsAccountBinding);
   const triedLabels: string[] = [];
   let rebindDone = false;
-  let forcedLabel: string | undefined =
-    current.transport === 'native' && !current.nativeProfile
-      ? current.metrics.providerAccountLabel?.trim() || undefined
-      : undefined;
+  let forcedLabel: string | undefined = initialNativeFallbackAccountLabel(
+    current,
+    Boolean(statusProvider?.supportsAccountBinding),
+  );
   let dispatchResult: Awaited<ReturnType<typeof methodPorts.dispatchExecute>>;
   const slotVars = supportsBind ? await loadSlotVars(current.slotId) : null;
   const dispatchPrivacyTier =

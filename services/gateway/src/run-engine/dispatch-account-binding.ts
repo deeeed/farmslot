@@ -6,7 +6,11 @@ import {
 } from '@farmslot/protocol';
 
 import { loadProjectVars, type loadSlotVars } from '../core/config.js';
-import { hostListEligibleLabels, hostListProviderSeats } from '../runners/provider-account-host.js';
+import {
+  hostListEligibleLabels,
+  hostListProviderSeats,
+  hostResolveProviderAccount,
+} from '../runners/provider-account-host.js';
 import {
   listRunnerFailoverCandidates,
   resolveRunnerAccountForDispatch,
@@ -29,6 +33,29 @@ export function resolveEffectiveRunPrivacyTier(
   return runTier ?? projectTier;
 }
 
+export async function inferSeatPrivacyTier(options: {
+  explicitTier: PrivacyTier | undefined;
+  vars: SlotVars;
+  runnerId: string;
+  preferredLabel?: string | null;
+}): Promise<PrivacyTier | undefined> {
+  if (options.explicitTier !== undefined) return options.explicitTier;
+  const label =
+    options.preferredLabel?.trim() ||
+    (
+      await hostResolveProviderAccount({
+        vars: options.vars,
+        slotId: options.vars.slotId,
+        provider: options.runnerId,
+      })
+    ).label;
+  if (!label) return undefined;
+  const seats = await hostListProviderSeats({ vars: options.vars, provider: options.runnerId });
+  const matched = seats.find((seat) => seat.label === label);
+  if (!matched?.scope) return undefined;
+  return nativeProfileScopeToPrivacyTier(matched.scope) === 'employer' ? 'employer' : undefined;
+}
+
 export async function resolveDispatchBindingPrivacyTier(
   run: Pick<Run, 'project' | 'privacyTier' | 'nativeProfile' | 'metrics'>,
   slotVars?: SlotVars,
@@ -37,14 +64,20 @@ export async function resolveDispatchBindingPrivacyTier(
   const project = await loadProjectVars(run.project);
   const explicit = resolveEffectiveRunPrivacyTier(run, project.projectJson.privacy_tier);
   if (explicit !== undefined || !slotVars || !runnerId) return explicit;
-  const currentLabel =
-    run.nativeProfile?.profileId?.trim() || run.metrics?.providerAccountLabel?.trim();
-  if (!currentLabel) return undefined;
-  const seats = await hostListProviderSeats({ vars: slotVars, provider: runnerId });
-  const matched = seats.find((seat) => seat.label === currentLabel);
-  if (!matched?.scope) return undefined;
-  const seatTier = nativeProfileScopeToPrivacyTier(matched.scope);
-  return seatTier === 'employer' ? 'employer' : undefined;
+  return inferSeatPrivacyTier({
+    explicitTier: explicit,
+    vars: slotVars,
+    runnerId,
+    preferredLabel: run.nativeProfile?.profileId ?? run.metrics?.providerAccountLabel,
+  });
+}
+
+export function initialNativeFallbackAccountLabel(
+  run: Pick<Run, 'transport' | 'nativeProfile' | 'metrics'>,
+  supportsAccountBinding: boolean,
+): string | undefined {
+  if (run.transport !== 'native' || run.nativeProfile || !supportsAccountBinding) return undefined;
+  return run.metrics.providerAccountLabel?.trim() || undefined;
 }
 
 /**

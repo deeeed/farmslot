@@ -1,6 +1,5 @@
 import {
   chmodSync,
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -132,14 +131,15 @@ function ensureShadowSymlink(
     return;
   }
   if (existing.isDirectory()) {
+    if (readdirSync(link).length === 0) {
+      rmSync(link, { recursive: true, force: true });
+      symlinkSync(target, link);
+      return;
+    }
     if (entryName === 'sessions' || entryName === 'archived_sessions') {
-      // Merge any pre-existing local threads into the shared home without clobbering newer copies.
-      cpSync(link, target, { recursive: true, force: false, errorOnExist: false });
-      rmSync(link, { recursive: true, force: true });
-      symlinkSync(target, link);
-    } else if (readdirSync(link).length === 0) {
-      rmSync(link, { recursive: true, force: true });
-      symlinkSync(target, link);
+      throw new Error(
+        `Codex shadow home '${shadowHomePath}' has a non-empty local '${entryName}' directory; migrate or remove it before sharing '${target}'`,
+      );
     }
   }
 }
