@@ -70,7 +70,8 @@ const ROUTE_CONTENT_RENDERERS: Partial<Record<ShellRoute, (host: AppShellHost) =
             .initialExecutionNodeId=${host.nativeNodeParam}
           ></native-session-view>`,
       ),
-    fleet: () => html`<fleet-canvas></fleet-canvas>`,
+    fleet: () =>
+      renderLazyView(shellLazyPanels, 'fleet', () => html`<fleet-canvas></fleet-canvas>`),
     terminal: renderTerminalRoute,
     devices: () =>
       renderLazyView(shellLazyPanels, 'devices', () => html`<device-hub></device-hub>`),

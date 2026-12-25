@@ -1,5 +1,6 @@
-// What Command Center loads on first use: conversation code, the fleet panels (Node Setup and the
-// slot cards), the shell's menus and dialogs, and every lazy route, with real clicks and keys at 1280x860 and 375x812 on the private stack of
+// What Command Center loads on first use: conversation code, the Fleet view and its panels (Node
+// Setup and the slot cards), the shell's menus and dialogs, and every lazy route, with real clicks
+// and keys at 1280x860 and 375x812 on the private stack of
 // prove-shell-redesign.mjs. Run it against the built bundle, where the real chunks are:
 //   yarn --cwd apps/command-center/ui build
 //   SHELL_PROOF_DIST=1 FARMSLOT_CDP_PORT=<port> \
@@ -236,8 +237,28 @@ async function slotCards(drive, name) {
   await route('#fleet', `!${CARDS}.length&&${TABLE}`);
 }
 
+/** Fleet comes with its own route only: other pages leave it out, and a failed load can retry. */
+async function fleetRoute(drive, page, name) {
+  const { read, reach, click, shot, block, route } = drive;
+  await route('#devices');
+  await fresh(drive, "Boolean(tag('DEVICE-HUB'))");
+  assert.equal(await read(`return ${fetched('fleet-canvas')};`), false, `${name} no fleet code`);
+  await block('*fleet-canvas*');
+  const failed = await watchFailures(page, 'fleet-canvas');
+  await failed.next(() => page.evaluate("location.hash='#fleet'"), 'the fleet load fails');
+  failed.stop();
+  const retry = "all.find(e=>e.dataset?.lazyViewRetry==='fleet'&&shown(e))";
+  await reach(`return Boolean(${retry});`, 'a failed fleet offers Retry');
+  await shot(`${name}-6-fleet-blocked`);
+  await block();
+  await click(retry);
+  await reach(`return ${TABLE};`, 'Retry draws the fleet');
+  await fresh(drive, TABLE); // A link to the fleet opens on it.
+}
+
 /** Every route with its own loader in the shell's `lazy-panels.ts`. */
 const ROUTES = {
+  fleet: 'FLEET-CANVAS',
   native: 'NATIVE-SESSION-VIEW',
   copilot: 'CHAT-PANEL',
   terminal: 'TERMINAL-SPLIT-VIEW',
@@ -427,6 +448,8 @@ async function main() {
     log(`${name} Node Setup`);
     await slotCards(drive, name);
     log(`${name} slot cards`);
+    await fleetRoute(drive, page, name);
+    log(`${name} fleet on demand`);
     await overlays(drive, name);
     log(`${name} menus and dialogs`);
     await showAlphaScreens(drive);

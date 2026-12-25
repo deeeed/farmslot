@@ -19,6 +19,7 @@ import type { AppShellHost } from './types.js';
 
 export type ShellLazyPanelKey =
   | 'home'
+  | 'fleet'
   | 'terminal-split'
   | 'terminal-launch'
   | 'dispatch'
@@ -60,6 +61,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'Home',
     tagName: 'progress-home',
     load: () => import('../front-door/progress-home.js'),
+  },
+  fleet: {
+    label: 'Fleet',
+    tagName: 'fleet-canvas',
+    load: () => import('../fleet-map/fleet-canvas.js'),
   },
   'terminal-split': {
     label: 'Terminal',
@@ -265,6 +271,7 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
 
 const STATIC_ROUTE_LAZY_KEYS: Partial<Record<ShellRoute, ShellLazyPanelKey>> = {
   home: 'home',
+  fleet: 'fleet',
   copilot: 'copilot',
   native: 'native',
   devices: 'devices',

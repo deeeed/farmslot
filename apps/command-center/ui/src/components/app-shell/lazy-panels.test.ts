@@ -12,8 +12,7 @@ import {
 } from './lazy-modal-bridges.js';
 import { lazyPanelKeyForRoute, type ShellLazyPanelKey, shellLazyPanels } from './lazy-panels.js';
 
-test('maps every non-default shell route to its lazy panel key while keeping fleet eager', () => {
-  assert.equal(lazyPanelKeyForRoute('fleet'), null);
+test('maps every shell route to its lazy panel key', () => {
   assert.equal(lazyPanelKeyForRoute('onboarding'), null);
   assert.equal(lazyPanelKeyForRoute('dev'), null);
 
@@ -21,6 +20,7 @@ test('maps every non-default shell route to its lazy panel key while keeping fle
   assert.equal(lazyPanelKeyForRoute('terminal', 'new-session'), 'terminal-launch');
 
   const expected: Array<[ShellRoute, string]> = [
+    ['fleet', 'fleet'],
     ['copilot', 'copilot'],
     ['native', 'native'],
     ['devices', 'devices'],
