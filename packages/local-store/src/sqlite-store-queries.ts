@@ -1,11 +1,13 @@
-import type {
-  ContentKey,
-  ResourceContentCohort,
-  ResourceContentOrigin,
-  ResourceStoreQueryStats,
-  ResourceStoreQueryStatsOptions,
-  StoredResourceContentInfo,
-  StoredResourceQueryInfo,
+import {
+  aliasedArtifactBatch,
+  type ContentKey,
+  type ResourceContentCohort,
+  type ResourceContentOrigin,
+  type ResourceStoreQueryStats,
+  type ResourceStoreQueryStatsOptions,
+  type StoredResourceContent,
+  type StoredResourceContentInfo,
+  type StoredResourceQueryInfo,
 } from '@farmslot/protocol/client-cache';
 
 import type { ResourceSqliteDatabase, SqliteValue } from './sqlite-store.js';
@@ -72,6 +74,18 @@ function groupContentAliases(names: readonly ContentAliasInfo[]): Map<string, st
   return byId;
 }
 
+export async function listSqliteQueries(
+  db: ResourceSqliteDatabase,
+  storeId: number,
+): Promise<StoredResourceQueryInfo[]> {
+  const queries = await db.all<QueryInfoRow>(
+    `SELECT id, observed_at AS observedAt, accessed_at AS accessedAt, bytes, origin, cohort
+      FROM resource_queries WHERE store_id = ?`,
+    [storeId],
+  );
+  return queries.map(queryInfoFromRow);
+}
+
 export async function selectSqliteQueryInfo(
   db: ResourceSqliteDatabase,
   storeId: number,
@@ -100,22 +114,62 @@ export async function querySqliteCohortStats(
 export async function listSqliteContent(
   db: ResourceSqliteDatabase,
   storeId: number,
-  kind?: ContentKey['kind'],
 ): Promise<StoredResourceContentInfo[]> {
-  const filter = kind ? ' AND kind = ?' : '';
-  const params = kind ? [storeId, kind] : [storeId];
   const content = await db.all<StoredResourceContentInfo>(
     `SELECT kind, id, bytes, origin, cohort, accessed_at AS accessedAt
-      FROM resource_content WHERE store_id = ?${filter}`,
-    params,
+      FROM resource_content WHERE store_id = ?`,
+    [storeId],
   );
   const names = await db.all<ContentAliasInfo>(
-    `SELECT kind, id, alias FROM resource_content_aliases WHERE store_id = ?${filter}`,
-    params,
+    'SELECT kind, id, alias FROM resource_content_aliases WHERE store_id = ?',
+    [storeId],
   );
   const byId = groupContentAliases(names);
   return content.map((info) => {
     const aliases = byId.get(`${info.kind}:${info.id}`);
     return { ...info, ...(aliases?.length ? { aliases } : {}) };
+  });
+}
+
+/**
+ * SQLite keeps a row's size and recency behind its body, so listing the whole table reads every
+ * stored byte. Going through the aliases reads only the artifacts that can be resident.
+ */
+export async function readSqliteAliasedArtifacts(
+  db: ResourceSqliteDatabase,
+  storeId: number,
+  maxBytes: number,
+): Promise<StoredResourceContent[]> {
+  const names = await db.all<ContentAliasInfo>(
+    `SELECT kind, id, alias FROM resource_content_aliases
+      WHERE store_id = ? AND kind = 'artifact'`,
+    [storeId],
+  );
+  const content = await db.all<StoredResourceContentInfo>(
+    `SELECT kind, id, bytes, origin, cohort, accessed_at AS accessedAt FROM resource_content
+      WHERE store_id = ? AND kind = 'artifact' AND id IN
+        (SELECT id FROM resource_content_aliases WHERE store_id = ? AND kind = 'artifact')
+      ORDER BY id`,
+    [storeId, storeId],
+  );
+  const byId = groupContentAliases(names);
+  const selected = aliasedArtifactBatch(
+    content.map((info) => ({ ...info, aliases: byId.get(`${info.kind}:${info.id}`) })),
+    maxBytes,
+  );
+  const bodies = new Map<string, Uint8Array>();
+  for (let offset = 0; offset < selected.length; offset += 400) {
+    const ids = selected.slice(offset, offset + 400).map((entry) => entry.id);
+    // A native driver may bind an empty array as NULL.
+    const batch = await db.all<{ id: string; data: Uint8Array | null }>(
+      `SELECT id, data FROM resource_content
+        WHERE store_id = ? AND kind = 'artifact' AND id IN (${ids.map(() => '?').join(',')})`,
+      [storeId, ...ids],
+    );
+    for (const { id, data } of batch) bodies.set(id, new Uint8Array(data ?? []));
+  }
+  return selected.flatMap((info) => {
+    const data = bodies.get(info.id);
+    return data ? [{ ...info, data }] : [];
   });
 }

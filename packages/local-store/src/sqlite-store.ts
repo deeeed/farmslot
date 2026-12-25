@@ -1,5 +1,4 @@
 import {
-  aliasedArtifactBatch,
   type ResourceContentCohort,
   type ResourceContentOrigin,
   type ResourceStore,
@@ -8,7 +7,6 @@ import {
   type ResourceStoreScope,
   resourceStoreScopeId,
   storedQueryBatch,
-  type StoredResourceContent,
   type StoredResourceContentInfo,
   type StoredResourceQuery,
   type StoredResourceQueryInfo,
@@ -17,7 +15,9 @@ import {
 
 import {
   listSqliteContent,
+  listSqliteQueries,
   querySqliteCohortStats,
+  readSqliteAliasedArtifacts,
   selectSqliteQueryInfo,
 } from './sqlite-store-queries.js';
 import { sqliteTransaction } from './sqlite-transaction.js';
@@ -255,12 +255,6 @@ class DatabaseOwner {
         FOREIGN KEY (store_id, kind, id)
           REFERENCES resource_content(store_id, kind, id) ON DELETE CASCADE
       )`);
-      // Sizes and recency sit behind the bodies, so listing or summing them from the tables walks
-      // every stored page. Additive: a client without these keeps them current and never reads them.
-      await db.run(`CREATE INDEX IF NOT EXISTS resource_queries_info ON resource_queries
-        (store_id, id, bytes, observed_at, accessed_at, origin, cohort)`);
-      await db.run(`CREATE INDEX IF NOT EXISTS resource_content_info ON resource_content
-        (store_id, kind, id, bytes, origin, cohort, accessed_at)`);
       await db.run(`PRAGMA user_version = ${version}`);
     });
     this.schemaVersion = version;
@@ -513,12 +507,7 @@ export async function createSqliteResourceStore(
     },
     getQueries(maxBytes) {
       return read(async () => {
-        const info = await db.all<QueryInfoRow>(
-          `SELECT id, observed_at AS observedAt, accessed_at AS accessedAt, bytes, origin, cohort
-          FROM resource_queries WHERE store_id = ?`,
-          [row.id],
-        );
-        const selected = storedQueryBatch(info.map(queryInfo), maxBytes);
+        const selected = storedQueryBatch(await listSqliteQueries(db, row.id), maxBytes);
         const result: StoredResourceQuery[] = [];
         // One serial store operation and one worker reply, with bounded SQLite bind lists.
         for (let offset = 0; offset < selected.length; offset += 400) {
@@ -612,17 +601,7 @@ export async function createSqliteResourceStore(
       return write('DELETE FROM resource_queries WHERE store_id = ? AND id = ?', [row.id, id]);
     },
     listQueries() {
-      return read(
-        async () =>
-          (
-            await db.all<QueryInfoRow>(
-              `SELECT id, observed_at AS observedAt, accessed_at AS accessedAt, bytes, origin, cohort
-          FROM resource_queries WHERE store_id = ?`,
-              [row.id],
-            )
-          ).map(queryInfo),
-        [],
-      );
+      return read(() => listSqliteQueries(db, row.id), []);
     },
     queryCohortStats(statsOptions: ResourceStoreQueryStatsOptions) {
       if (!statsOptions.prefixes.length) return Promise.resolve({ count: 0, bytes: 0 });
@@ -710,26 +689,7 @@ export async function createSqliteResourceStore(
       return read(() => listSqliteContent(db, row.id), []);
     },
     getAliasedArtifacts(maxBytes) {
-      return read(async () => {
-        const selected = aliasedArtifactBatch(
-          await listSqliteContent(db, row.id, 'artifact'),
-          maxBytes,
-        );
-        const bodies = new Map<string, Uint8Array>();
-        for (let offset = 0; offset < selected.length; offset += 400) {
-          const ids = selected.slice(offset, offset + 400).map((entry) => entry.id);
-          const batch = await db.all<Pick<ContentRow, 'id' | 'data'>>(
-            `SELECT id, data FROM resource_content
-            WHERE store_id = ? AND kind = 'artifact' AND id IN (${ids.map(() => '?').join(',')})`,
-            [row.id, ...ids],
-          );
-          for (const { id, data } of batch) bodies.set(id, new Uint8Array(data ?? []));
-        }
-        return selected.flatMap((info): StoredResourceContent[] => {
-          const data = bodies.get(info.id);
-          return data ? [{ ...info, data }] : [];
-        });
-      }, []);
+      return read(() => readSqliteAliasedArtifacts(db, row.id, maxBytes), []);
     },
     byteTotals() {
       return read(

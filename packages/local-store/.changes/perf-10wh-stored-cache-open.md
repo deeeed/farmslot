@@ -1,0 +1,1 @@
+- Read the saved reports a client keeps in memory with one store request instead of one per report, without scanning every stored body.
