@@ -19,12 +19,14 @@ import {
 
 import {
   AMBIENT_ACCOUNT_LABEL,
+  loadActiveProviderProfiles,
   loadProviderAccountsConfig,
   type ProviderAccountsConfig,
   providerFailoverCandidates,
   type ResolvedProviderAccount,
   resolveProviderAccountByLabel,
   resolveProviderAccountForSlot,
+  resolveSlotBindingForProvider,
 } from './provider-accounts.js';
 import { consultQuotaGuard, type GuardSpawnFn } from './quota-guard.js';
 import { getRunnerDefinition, isKnownRunner } from './registry.js';
@@ -85,8 +87,18 @@ export async function selectEligibleProviderAccount(options: {
     options.privacyTier === undefined ||
     privacyTierAllows(options.privacyTier, nativeProfileScopeToPrivacyTier(preferredScope));
 
+  const hasExplicitBinding = Boolean(
+    options.preferredLabel?.trim() ||
+    (config &&
+      (resolveSlotBindingForProvider(config, options.slotId, provider) ||
+        loadActiveProviderProfiles(home)[provider]?.trim())),
+  );
+  const includePreferred =
+    preferredAllowed &&
+    (hasExplicitBinding || allowedCandidates.length === 0 || allowedCandidates.includes(preferred));
+
   const ordered = [
-    ...(preferredAllowed ? [preferred] : []),
+    ...(includePreferred ? [preferred] : []),
     ...allowedCandidates.filter((l) => l !== preferred),
   ].filter((l) => !exclude.has(l));
 

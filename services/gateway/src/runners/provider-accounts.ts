@@ -235,7 +235,7 @@ export function coolingDurations(config: ProviderAccountsConfig | null): {
   };
 }
 
-function resolveSlotBindingForProvider(
+export function resolveSlotBindingForProvider(
   config: ProviderAccountsConfig,
   slotId: string,
   provider: ProviderKind,

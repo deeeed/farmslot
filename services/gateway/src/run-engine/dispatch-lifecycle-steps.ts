@@ -1156,7 +1156,7 @@ export async function executeDispatchStep(
         });
         continue;
       }
-      if (!supportsBind || !isProviderUsageLimitError(err) || !slotVars) {
+      if (!supportsBind || !isProviderUsageLimitError(err) || err.selectionExhausted || !slotVars) {
         throw err;
       }
       const failedLabel = err.accountLabel || forcedLabel || 'ambient';

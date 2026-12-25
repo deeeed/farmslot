@@ -11,6 +11,8 @@ export interface ProviderUsageLimitError extends Error {
   provider: string;
   triedLabels?: string[];
   earliestExpiry?: string | null;
+  /** True when all candidates were already exhausted during selection (no new launch limit hit). */
+  selectionExhausted?: boolean;
 }
 
 export function createProviderUsageLimitError(options: {
@@ -58,13 +60,15 @@ export function createNoEligibleProviderAccountError(options: {
   const expiry = options.earliestExpiry
     ? ` Earliest cooling expiry: ${options.earliestExpiry}.`
     : '';
-  return createProviderUsageLimitError({
+  const err = createProviderUsageLimitError({
     accountLabel: options.triedLabels[0] ?? 'none',
     provider,
     summary: `No eligible ${provider} provider account remains. Accounts considered: ${list}.${expiry}`,
     triedLabels: options.triedLabels,
     earliestExpiry: options.earliestExpiry,
   });
+  err.selectionExhausted = true;
+  return err;
 }
 
 /** Translate a structured `no-eligible` host CLI payload into a typed ProviderUsageLimitError. */
