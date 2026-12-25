@@ -616,11 +616,9 @@ export function signalFromAttempt(
 }
 
 /**
- * The runner's own record that an interrupted DISPATCH's prompt arrived. The attempt's node-clock
- * stamp is the lower bound, since the node dates the evidence. A context without one (an older
- * gateway, an unreadable clock) waited for a session file before its prompt, so the gateway stamp
- * bounds it: ignoring its evidence would send finished work out again. A signal in the task's own
- * file counts, as the lost in-memory send would see it.
+ * The runner's own record that an interrupted DISPATCH's prompt arrived, dated by the node. Without
+ * its clock (an older gateway, a failed read) the gateway stamp bounds it: ignoring that evidence
+ * would send finished work again. A signal counts, as the lost in-memory send would have seen.
  */
 export async function dispatchPromptHandoffProven(
   run: Run,
