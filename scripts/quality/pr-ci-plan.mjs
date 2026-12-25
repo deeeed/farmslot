@@ -4,6 +4,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 import { commandCenterPrTasks, pinnedParityTests } from './lib/pr-ci-command-center-tasks.mjs';
+import { repositoryGuardPrTasks } from './lib/pr-ci-repository-guard-tasks.mjs';
 import { isMainModule } from './lib/step-timing.mjs';
 import { ownerOf, readGraph, selectAffectedTests } from './affected-tests.mjs';
 import { ciParitySteps } from './ci-local.mjs';
@@ -329,6 +330,7 @@ export function createPrPlan({
     tasks.push(
       command('ci-selection-contracts', ['node', '--test', ...CI_SELECTION_CONTRACT_TESTS], 15),
     );
+  tasks.push(...repositoryGuardPrTasks(command, changed));
   if (touches(['services/node/', 'scripts/deploy-node', 'scripts/lib/launchd-reload', '.github/']))
     tasks.push(
       command(

@@ -440,6 +440,39 @@ test('inline plan works without an artifact and keeps selection scoped to suite 
   }
 });
 
+test('PRs run the main-only shell and typecheck discovery guards when their inputs change', async () => {
+  const { createPrPlan } = await import('./pr-ci-plan.mjs');
+  const typecheckTest = 'scripts/quality/run-typecheck.test.mjs';
+  const guards = (changed, selected = []) => {
+    const plan = createPrPlan({ root: process.cwd(), changed, workspaces: [], selected });
+    return plan.jobs
+      .flatMap(({ tasks }) => tasks.map(({ id }) => id))
+      .filter((id) => ['shell-script-tests', 'typecheck-discovery'].includes(id))
+      .sort();
+  };
+  for (const file of [
+    'scripts/deploy-node.sh',
+    'scripts/quality/nested/check.sh',
+    'scripts/lib/deploy-paths.mts',
+    'scripts/tests/deploy-node-path.test.sh',
+  ])
+    assert.deepEqual(guards([file]), ['shell-script-tests'], file);
+  for (const file of [
+    'package.json',
+    'packages/new-workspace/package.json',
+    'services/node/tsconfig.json',
+    'apps/command-center/ui/tsconfig.json',
+  ])
+    assert.deepEqual(guards([file]), ['typecheck-discovery'], file);
+  for (const file of ['scripts/build-meta.mjs', 'apps/docs/package.json.md', 'install.sh'])
+    assert.deepEqual(guards([file]), [], file);
+  assert.deepEqual(guards(null), ['shell-script-tests', 'typecheck-discovery']);
+  // The import graph can select the suite too; it still has one owner.
+  assert.deepEqual(guards(['package.json', typecheckTest], [typecheckTest]), [
+    'typecheck-discovery',
+  ]);
+});
+
 test('script batches keep native Node tests separate from typed tests', async () => {
   const { createPrPlan } = await import('./pr-ci-plan.mjs');
   const path = await import('node:path');
