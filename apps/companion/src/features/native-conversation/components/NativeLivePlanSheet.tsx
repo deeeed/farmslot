@@ -1,18 +1,24 @@
 // MANUAL-000245 Live Plan sheet, loaded on first open so the conversation header stays light.
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { Fragment, useContext, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   buildLivePlanSections,
+  type LivePlanChatCard,
   livePlanGraphForSession,
   type LivePlanRow,
   type LivePlanSession,
   livePlanSessionTree,
   livePlanStartOfDay,
   type LivePlanTarget,
+  Methods,
   type NativeSessionInfo,
+  type PRWatchListResult,
+  withLivePlanChatCards,
+  type WorkGraphCardListResult,
 } from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { BOTTOM_SHEET_DEFAULT_DETENTS } from '../../../components/bottom-sheet-model';
 import {
@@ -27,41 +33,75 @@ import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../../lib/use-workspace-render-access';
 import { useRunStore } from '../../../store/runs';
 import { openLivePlanTarget } from '../../planning/live-plan-navigation';
-import { workGraphsPlanningQuery } from '../../planning/planning-resources';
+import { backlogPlanningQuery, workGraphsPlanningQuery } from '../../planning/planning-resources';
 import { nativeStyles } from '../styles/native-conversation.styles';
+
+import { LivePlanCardsContext } from './live-plan-cards-context';
+
+const prMonitorsQuery = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST);
 
 const TONE_COLOR: Readonly<Record<LivePlanRow['tone'], string>> = {
   attention: colors.statusWarn,
-  active: colors.accent,
+  // The base accent is too dark for small text on a card.
+  active: colors.accentHover,
   muted: colors.textMuted,
   success: colors.statusOk,
 };
 
-function PlanRow({ row, onOpen }: { row: LivePlanRow; onOpen: (target: LivePlanTarget) => void }) {
-  const target = row.target;
+interface PlanRowActions {
+  onOpen: (target: LivePlanTarget) => void;
+  onOpenCard: (cardKey: string) => void;
+}
+
+function PlanRow({ row, actions }: { row: LivePlanRow; actions: PlanRowActions }) {
+  const { target, cardKey } = row;
+  const press = cardKey
+    ? () => actions.onOpenCard(cardKey)
+    : target
+      ? () => actions.onOpen(target)
+      : undefined;
   return (
-    <Pressable
-      testID={`companion-live-plan-row-${row.key}`}
-      accessibilityRole={target ? 'link' : undefined}
-      disabled={!target}
-      style={styles.row}
-      onPress={target ? () => onOpen(target) : undefined}
-    >
-      <View style={[styles.dot, { backgroundColor: TONE_COLOR[row.tone] }]} />
-      <View style={styles.rowBody}>
-        <Text style={styles.rowLabel} numberOfLines={1}>
-          {row.label}
-        </Text>
-        {row.detail ? (
-          <Text style={styles.rowDetail} numberOfLines={2}>
-            {row.detail}
+    <View style={styles.row}>
+      <Pressable
+        testID={`companion-live-plan-row-${row.key}`}
+        accessibilityRole={cardKey ? 'button' : target ? 'link' : undefined}
+        disabled={!press}
+        style={styles.rowMain}
+        onPress={press}
+      >
+        <View style={[styles.dot, { backgroundColor: TONE_COLOR[row.tone] }]} />
+        <View style={styles.rowBody}>
+          <Text style={styles.rowLabel} numberOfLines={1}>
+            {row.label}
           </Text>
+          {row.detail ? (
+            <Text style={styles.rowDetail} numberOfLines={3}>
+              {row.detail}
+            </Text>
+          ) : null}
+        </View>
+        {row.badge ? (
+          <Text style={[styles.badge, { color: TONE_COLOR[row.tone] }]}>{row.badge}</Text>
         ) : null}
-      </View>
-      {row.badge ? (
-        <Text style={[styles.badge, { color: TONE_COLOR[row.tone] }]}>{row.badge}</Text>
+      </Pressable>
+      {row.links?.length ? (
+        <View style={styles.jumps}>
+          {row.links.map((link) => (
+            <Pressable
+              key={link.label}
+              testID={`companion-live-plan-jump-${row.key}-${link.label}`}
+              accessibilityRole="link"
+              accessibilityLabel={`Open ${link.label} for ${row.label}`}
+              hitSlop={6}
+              style={styles.jump}
+              onPress={() => actions.onOpen(link.target)}
+            >
+              <Text style={styles.jumpText}>{link.label}</Text>
+            </Pressable>
+          ))}
+        </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -69,31 +109,40 @@ function Section({
   id,
   title,
   rows,
+  hidden,
   empty,
-  onOpen,
+  actions,
 }: {
   id: string;
   title: string;
   rows: readonly LivePlanRow[];
+  hidden: number;
   empty: string;
-  onOpen: (target: LivePlanTarget) => void;
+  actions: PlanRowActions;
 }) {
   return (
     <View style={styles.section} testID={`companion-live-plan-${id}`}>
       <Text style={styles.sectionTitle}>
-        {title} ({rows.length})
+        {title} ({rows.length + hidden})
       </Text>
-      {rows.length ? (
-        rows.map((row) => <PlanRow key={row.key} row={row} onOpen={onOpen} />)
-      ) : (
-        <Text style={styles.empty}>{empty}</Text>
-      )}
+      {rows.map((row, index) => (
+        <Fragment key={row.key}>
+          {row.group && row.group !== rows[index - 1]?.group ? (
+            <Text style={styles.group} numberOfLines={1}>
+              {row.group}
+            </Text>
+          ) : null}
+          <PlanRow row={row} actions={actions} />
+        </Fragment>
+      ))}
+      {rows.length ? null : <Text style={styles.empty}>{empty}</Text>}
+      {hidden ? <Text style={styles.empty}>{hidden} more not shown</Text> : null}
     </View>
   );
 }
 
 /** Live sections for the open session: its graph, ADR-079 child sessions and their runs. */
-function useLivePlanSections(session: NativeSessionInfo) {
+function useLivePlanSections(session: NativeSessionInfo, chatCards: readonly LivePlanChatCard[]) {
   const access = useWorkspaceRenderAccess();
   const farm = access === 'farm';
   const graphs = useResourceQuery(farm ? workGraphsPlanningQuery : undefined).data?.graphs;
@@ -102,8 +151,22 @@ function useLivePlanSections(session: NativeSessionInfo) {
     [],
   );
   const inventory = useResourceQuery(inventoryQuery).data?.sessions;
+  const monitors = useResourceQuery(farm ? prMonitorsQuery : undefined).data?.monitors;
+  const backlog = useResourceQuery(farm ? backlogPlanningQuery : undefined).data?.items;
   const runs = useRunStore((state) => state.runs);
   const graph = useMemo(() => livePlanGraphForSession(graphs, session.id), [graphs, session.id]);
+  // The list row only counts pinned cards; read them when there are any.
+  const cardsGraphId = graph?.cardCount ? graph.graph.id : undefined;
+  const cardsQuery = useMemo(
+    () =>
+      cardsGraphId
+        ? resourceQuery<WorkGraphCardListResult>(Methods.WORK_GRAPH_CARD_LIST, {
+            graphId: cardsGraphId,
+          })
+        : undefined,
+    [cardsGraphId],
+  );
+  const graphCards = useResourceQuery(cardsQuery).data?.cards;
   const sections = useMemo(() => {
     const known: LivePlanSession[] = [
       session,
@@ -113,10 +176,17 @@ function useLivePlanSections(session: NativeSessionInfo) {
       graph,
       sessions: livePlanSessionTree(known, session.id),
       runs,
+      monitors,
+      backlog,
+      graphCards,
       startOfDayMs: livePlanStartOfDay(Date.now()),
     });
-  }, [graph, inventory, runs, session]);
-  return { farm, graph, sections };
+  }, [graph, inventory, runs, session, monitors, backlog, graphCards]);
+  const withCards = useMemo(
+    () => withLivePlanChatCards(sections, chatCards),
+    [sections, chatCards],
+  );
+  return { farm, graph, sections: withCards };
 }
 
 export function NativeLivePlanSheet({
@@ -127,7 +197,8 @@ export function NativeLivePlanSheet({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const { farm, graph, sections } = useLivePlanSections(session);
+  const { cards, onSelect } = useContext(LivePlanCardsContext);
+  const { farm, graph, sections } = useLivePlanSections(session, cards);
   const [showShipped, setShowShipped] = useState(false);
   const [error, setError] = useState('');
   const open = (target: LivePlanTarget) => {
@@ -136,6 +207,14 @@ export function NativeLivePlanSheet({
     openLivePlanTarget(router, target, (cause) =>
       setError(cause instanceof Error ? cause.message : String(cause)),
     );
+  };
+  const actions: PlanRowActions = {
+    onOpen: open,
+    onOpenCard: (cardKey) => {
+      onClose();
+      const item = cards.find((card) => card.cardKey === cardKey);
+      if (item) onSelect?.(item);
+    },
   };
   return (
     <BottomSheet
@@ -163,7 +242,7 @@ export function NativeLivePlanSheet({
                 style={nativeStyles.compactAction}
                 onPress={() => open({ kind: 'graph', graphId: graph.graph.id })}
               >
-                <Text style={nativeStyles.compactActionText}>Plan</Text>
+                <Text style={styles.jumpText}>Plan</Text>
               </Pressable>
             ) : null
           }
@@ -191,22 +270,25 @@ export function NativeLivePlanSheet({
           id="needs-call"
           title="Needs your call"
           rows={sections.needsYourCall}
+          hidden={sections.hidden.needsYourCall}
           empty="Nothing waiting on you"
-          onOpen={open}
+          actions={actions}
         />
         <Section
           id="in-flight"
           title="In flight"
           rows={sections.inFlight}
+          hidden={sections.hidden.inFlight}
           empty="Nothing running"
-          onOpen={open}
+          actions={actions}
         />
         <Section
           id="up-next"
           title="Dependencies & up next"
           rows={sections.upNext}
+          hidden={sections.hidden.upNext}
           empty="Nothing queued"
-          onOpen={open}
+          actions={actions}
         />
         <Pressable
           testID="companion-live-plan-shipped"
@@ -216,9 +298,10 @@ export function NativeLivePlanSheet({
         >
           <Text style={styles.sectionTitle}>Shipped today ({sections.shippedToday.count})</Text>
         </Pressable>
+        {showShipped ? <Text style={styles.empty}>{sections.shippedToday.summary}</Text> : null}
         {showShipped
           ? sections.shippedToday.recent.map((row) => (
-              <PlanRow key={row.key} row={row} onOpen={open} />
+              <PlanRow key={row.key} row={row} actions={actions} />
             ))
           : null}
       </BottomSheetScrollView>
@@ -234,14 +317,23 @@ const styles = StyleSheet.create({
   empty: { color: colors.textMuted, fontSize: fonts.sizeXs },
   error: { color: colors.statusFail, fontSize: fonts.sizeXs },
   goal: { fontFamily: fonts.mono, fontSize: fonts.sizeXs },
+  group: { color: colors.textSecondary, fontSize: fonts.sizeXs, fontWeight: '700' },
   row: {
-    alignItems: 'center',
     backgroundColor: colors.bgCard,
     borderRadius: radii.md,
-    flexDirection: 'row',
     gap: spacing.sm,
     padding: spacing.sm,
   },
+  rowMain: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
+  jumps: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, paddingLeft: spacing.xl },
+  jump: {
+    borderColor: colors.accentHover,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  jumpText: { color: colors.textPrimary, fontSize: fonts.sizeXs, fontWeight: '700' },
   dot: { borderRadius: 4, height: 8, width: 8 },
   rowBody: { flex: 1, gap: 2 },
   rowLabel: { color: colors.textPrimary, fontSize: fonts.sizeXs, fontWeight: '700' },
