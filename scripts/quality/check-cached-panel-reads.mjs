@@ -281,7 +281,16 @@ export function analyzeCachedPanelReads({ repoRoot = defaultRoot, files } = {}) 
   const imperativeCalls = new Map();
   const modified = new Set();
   const modifiedProperties = new Set();
+  // The checker does not cache name resolution per node, and the evaluator asks for the same
+  // nodes many times; resolving each node once keeps the guard off the critical path.
+  const symbols = new Map();
   const symbol = (node) => {
+    if (symbols.has(node)) return symbols.get(node);
+    const resolved = resolveSymbol(node);
+    symbols.set(node, resolved);
+    return resolved;
+  };
+  const resolveSymbol = (node) => {
     const shorthand =
       node?.parent && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
         ? node.parent
