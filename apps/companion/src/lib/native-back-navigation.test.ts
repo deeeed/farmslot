@@ -100,7 +100,8 @@ mock.module('./operator-lists', { namedExports: { startOperatorLists: () => () =
 mock.module('./resource-cache', {
   namedExports: {
     getResourceNativeOwnerId: () => 'operator',
-    getResourceWorkspaceKey: () => 'workspace',
+    // The real key names the access too, so an access change remounts the navigators.
+    getResourceWorkspaceKey: () => useConnectionStore.getState().workspaceAccess,
     initializeNativeResourceCache: () => () => {},
     subscribeResourceCache: () => () => {},
   },
@@ -244,6 +245,19 @@ test('a link into the tabs and back keeps the origin under the conversation', as
   assert.deepEqual(app.stack(), ['tab:workers?sessionQuery=deploy']);
 });
 
+test('tabs opened between two conversations return between them', async (t) => {
+  const app = await open(t, '/home');
+  await app.go(() => app.router.push(chat('a')));
+  await app.go(() => app.router.push('/(tabs)/copilot'));
+  await app.go(() => app.router.push(chat('b')));
+  await app.go(() => app.router.push('/(tabs)/settings'));
+  await app.go(() => app.router.dismiss());
+  assert.deepEqual(app.stack(), ['native:a', 'tab:copilot', 'native:b']);
+  await app.go(() => app.router.dismiss());
+  await app.go(() => app.router.dismiss());
+  assert.deepEqual(app.stack(), ['tab:home', 'native:a']);
+});
+
 test('a reconnect and a changed access keep Back working', async (t) => {
   const app = await open(t, '/home');
   await app.go(() => app.router.navigate('/(tabs)/plan'));
@@ -251,14 +265,24 @@ test('a reconnect and a changed access keep Back working', async (t) => {
   await app.go(() => useConnectionStore.setState({ status: 'disconnected' }));
   await app.go(() => useConnectionStore.setState({ status: 'connected', authorityEpoch: 1 }));
   assert.deepEqual(app.stack(), ['tab:plan', 'native:a']);
-  // Chat-only access has no tabs; farm access brings them back.
+  // Chat-only access has no tabs. Farm access brings them back, on Home after the remount.
   await app.go(() => useConnectionStore.setState({ workspaceAccess: 'native' }));
   assert.deepEqual(app.stack(), ['native:a']);
   await app.go(() => useConnectionStore.setState({ workspaceAccess: 'farm' }));
-  assert.deepEqual(app.stack(), ['tab:plan', 'native:a']);
+  assert.deepEqual(app.stack(), ['tab:home', 'native:a']);
   await app.go(() => app.router.back());
-  assert.deepEqual(app.stack(), ['tab:plan']);
+  assert.deepEqual(app.stack(), ['tab:home']);
 });
+
+for (const access of ['native', 'member'] as const)
+  test(`${access} access finishes a cold start on a chat link`, async (t) => {
+    const app = await open(t, '/native', 'none');
+    assert.deepEqual(app.stack(), ['index']);
+    await app.go(() =>
+      useConnectionStore.setState({ status: 'connected', workspaceAccess: access }),
+    );
+    assert.deepEqual(app.stack(), ['native']);
+  });
 
 test('chat-only access gets no tabs under its conversation', async (t) => {
   const app = await open(t, chat('a'), 'native');

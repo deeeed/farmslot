@@ -4,7 +4,7 @@ import { withViewState } from '../components/view-state';
 import { NativeConversation } from '../features/native-conversation/NativeConversation';
 import { type NativeConversationParams } from '../features/native-conversation/use-native-conversation-controller';
 import { routeParamString } from '../features/workspace-shared/route-params';
-import { useTabsBeneath } from '../lib/use-tabs-beneath';
+import { useTabsBeneath } from '../hooks/useTabsBeneath';
 import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
 import { canOpenNativeConversation, workspaceHome } from '../lib/workspace-access';
 import { useConnectionStore } from '../store/connection';

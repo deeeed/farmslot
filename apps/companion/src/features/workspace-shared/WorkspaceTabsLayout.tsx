@@ -13,8 +13,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { HeaderBackButton } from '../../components/FallbackHeaderBack';
 import { viewStateHref } from '../../components/view-state';
+import { useTabsBeneath } from '../../hooks/useTabsBeneath';
 import { colors, floatingCopilotGutter, fonts, spacing } from '../../lib/theme';
-import { useTabsBeneath } from '../../lib/use-tabs-beneath';
 
 export interface WorkspaceTabDefinition {
   href: Href;
