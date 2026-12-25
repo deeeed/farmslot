@@ -498,6 +498,7 @@ export async function runRetentionPass(
           archiveFiles.filter((file) => file.store === 'task-dirs').map((file) => file.source),
         );
         const keptPaths = new Set<string>();
+        const selected = new Set(files.map((file) => file.source));
         await stageStoragePaths(
           roots.archiveRoot,
           run.id,
@@ -509,7 +510,6 @@ export async function runRetentionPass(
             const sources = indexActiveSources(liveNow);
             if (currentRetentionHold(latest, context, sources)) return false;
             const current = owners.view(() => liveNow, keeps);
-            const selected = new Set(files.map((file) => file.source));
             const eligible = current.owned(run, (file) => selected.has(file));
             if (
               !files.every(
