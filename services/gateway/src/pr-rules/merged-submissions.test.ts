@@ -12,6 +12,7 @@ import {
 
 import { PRRuleService } from './service.js';
 import { PRRuleStore } from './store.js';
+import { submissionAwaitsStart } from './submissions.js';
 
 const repo = 'owner/repo';
 const base = 'c'.repeat(40);
@@ -304,4 +305,51 @@ test('a merged PR requested and read during a sweep is remembered after it', asy
   assert.equal(await sweep(f.service), 4);
   assert.equal(f.service.mergedSubmissions.size, 1);
   assert.equal(await sweep(f.service), 2, 'only the open PR is read again');
+});
+
+test('a merged read that a reload overtook does not hold back the PR now requested', async (t) => {
+  const f = await fixture(t);
+  states.set(1, 'MERGED');
+  // The source review is gone, so the read of the merged PR ends in a refusal that names no PR.
+  const sourceReview = { runId: 'gone', headSha: head };
+  const { id } = await f.store.submit(
+    'owner',
+    {
+      teamId: f.team.id,
+      pr: { host: 'github.com', repo, number: 1 },
+      autoStart: false,
+      idempotencyKey: 'request',
+      source: { client: 'test' },
+      sourceReviewRunId: sourceReview.runId,
+      review: { mode: 'cold', workflow: 'qa' },
+    },
+    sourceReview,
+  );
+  duringRead = async () => {
+    duringRead = undefined;
+    const replacement = JSON.parse(await readFile(f.file, 'utf8'));
+    const [submission] = replacement.submissions;
+    submission.request.pr.number = 2;
+    delete submission.request.sourceReviewRunId;
+    delete submission.sourceReview;
+    await writeFile(f.file, JSON.stringify(replacement));
+    await f.service.reload();
+  };
+  await sweep(f.service);
+  assert.match(f.store.submission(id, 'owner').error ?? '', /Source review is unavailable/);
+  assert.equal(await sweep(f.service), 2);
+  const admitted = f.store.submission(id, 'owner');
+  assert.equal(admitted.error, undefined);
+  assert.equal(f.store.intent(admitted.intentId!)?.pr.number, 2);
+});
+
+test('an ended request is recognised without looking up its intent', async (t) => {
+  const f = await fixture(t);
+  const { id } = await f.submit(1);
+  await sweep(f.service);
+  const { revision } = f.store.submission(id, 'owner');
+  const cancelled = await f.store.cancelSubmission('owner', id, revision);
+  assert(cancelled.intentId);
+  const store = { committedIntent: () => assert.fail('looked up the intent') };
+  assert.equal(submissionAwaitsStart(cancelled, store), false);
 });

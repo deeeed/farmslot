@@ -29,10 +29,6 @@ export class MergedSubmissions {
     for (const id of this.reads.keys()) if (!ids.has(id)) this.reads.delete(id);
   }
 
-  clear(): void {
-    this.reads.clear();
-  }
-
   get size(): number {
     return this.reads.size;
   }

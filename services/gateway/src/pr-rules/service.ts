@@ -84,7 +84,7 @@ export class PRRuleService {
   private sweep?: Promise<void>;
   private readonly scanning = new Map<string, Promise<PRRulePreview>>();
   private readonly submissionReads = new Map<string, Promise<PRReviewSubmission>>();
-  readonly mergedSubmissions = new MergedSubmissions();
+  mergedSubmissions = new MergedSubmissions();
   private actionDelivery?: Promise<void>;
   private qaFollowUps?: Promise<void>;
   private previousAudience = new Map<string, PrincipalOwner>();
@@ -1068,18 +1068,18 @@ export class PRRuleService {
   }
   /** The scheduled read: a request already refused for a merged PR keeps its stored result. */
   private async recheckSubmission(submission: PRReviewSubmission): Promise<PRReviewSubmission> {
-    const { id, ownerId, request } = submission;
-    const { revision } = this.store.team(request.teamId, ownerId);
-    if (this.mergedSubmissions.has(submission, revision)) return submission;
-    return this.refreshSubmission(ownerId, id);
+    const team = this.store.team(submission.request.teamId, submission.ownerId);
+    if (this.mergedSubmissions.has(submission, team.revision)) return submission;
+    return this.refreshSubmission(submission.ownerId, submission.id);
   }
-  /** Loads a changed rule file. What was read for the replaced data no longer counts. */
+  /** Loads a changed rule file. Reads made for the replaced data, finished or not, do not count. */
   async reload(): Promise<void> {
     if (!(await this.store.reloadFromFile())) return;
-    this.mergedSubmissions.clear();
+    this.mergedSubmissions = new MergedSubmissions();
     this.notifyChanges();
   }
   private async refreshSubmissionOnce(ownerId: string, id: string): Promise<PRReviewSubmission> {
+    const { mergedSubmissions } = this;
     const submission = this.store.submission(id, ownerId);
     if (!submissionAwaitsStart(submission, this.store)) return submission;
     const team = this.store.team(submission.request.teamId, ownerId);
@@ -1175,7 +1175,7 @@ export class PRRuleService {
       team.revision,
       result,
     );
-    this.mergedSubmissions.record(current, team.revision, subject);
+    mergedSubmissions.record(current, team.revision, subject);
     this.notifyChanges();
     return current;
   }

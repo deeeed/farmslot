@@ -136,11 +136,11 @@ export function submissionEnded(submission: PRReviewSubmission): boolean {
 /** Whether no run has claimed the request and it was not cancelled or superseded. */
 export function submissionAwaitsStart(
   submission: PRReviewSubmission,
-  store: Pick<PRRuleStore, 'intent'>,
+  store: Pick<PRRuleStore, 'committedIntent'>,
 ): boolean {
-  const intent = submission.intentId ? store.intent(submission.intentId) : undefined;
-  const started = ['running', 'completed', 'failed'].includes(intent?.status ?? '');
-  return !submissionEnded(submission) && !intent?.runId && !started;
+  if (submissionEnded(submission)) return false;
+  const intent = submission.intentId ? store.committedIntent(submission.intentId) : undefined;
+  return !intent?.runId && !['running', 'completed', 'failed'].includes(intent?.status ?? '');
 }
 
 /** Updates the same intent collection used by rules; submission receipts retain replay identity. */
