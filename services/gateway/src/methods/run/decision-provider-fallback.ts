@@ -5,7 +5,9 @@ import {
   Methods,
   type NativeProfileListResult,
   type NativeProfileReference,
+  nativeProfileScopeToPrivacyTier,
   PipelineSteps,
+  privacyTierAllows,
   type ProviderFallbackReceipt,
   type ProviderFallbackTarget,
   type Run,
@@ -16,6 +18,7 @@ import {
 import { loadSlotVars } from '../../core/config.js';
 import { isLocal } from '../../core/locality.js';
 import { pendingDecisionForRun } from '../../run-engine/decision-projection.js';
+import { resolveDispatchBindingPrivacyTier } from '../../run-engine/dispatch-account-binding.js';
 import { resolveEngineDecision } from '../../run-engine/engine-decisions.js';
 import {
   bindReceiptDispatch,
@@ -27,6 +30,7 @@ import {
 import { resolveMonitorDecision } from '../../run-engine/run-monitor.js';
 import { CANCEL_RUN_ACTION } from '../../run-engine/worker-left-running.js';
 import { routeNativeExecution } from '../../runners/native/node.js';
+import { hostListProviderSeats } from '../../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../../runners/provider-accounts.js';
 import { getRun, updateRun } from '../../runs/store.js';
 
@@ -99,8 +103,16 @@ async function resolveNativeFallbackProfile(
   target: ProviderFallbackTarget,
 ): Promise<NativeProfileReference | undefined> {
   if (run.transport !== 'native') return run.nativeProfile;
+  const effectiveTier = await resolveDispatchBindingPrivacyTier(run);
   const label = target.accountLabel?.trim();
-  if (!label || label === AMBIENT_ACCOUNT_LABEL) return undefined;
+  if (!label || label === AMBIENT_ACCOUNT_LABEL) {
+    if (effectiveTier !== undefined && !privacyTierAllows(effectiveTier, 'personal')) {
+      throw new Error(
+        `Fallback ambient account is not permitted for privacy tier "${effectiveTier}"`,
+      );
+    }
+    return undefined;
+  }
   const owner = run.nativeOwnerPrincipalId;
   if (!owner || !run.slotId) {
     throw new Error(`Cannot bind native fallback profile "${label}" without run owner and slot`);
@@ -114,15 +126,37 @@ async function resolveNativeFallbackProfile(
     (profile) =>
       profile.id === label && profile.runner === target.runner && profile.state === 'active',
   );
-  if (!matched) {
-    throw new Error(`Fallback native profile "${label}" is no longer active on ${executionNodeId}`);
+  if (matched) {
+    if (
+      effectiveTier !== undefined &&
+      !privacyTierAllows(effectiveTier, nativeProfileScopeToPrivacyTier(matched.scope))
+    ) {
+      throw new Error(
+        `Fallback native profile "${label}" scope "${matched.scope ?? 'personal'}" is not permitted for privacy tier "${effectiveTier}"`,
+      );
+    }
+    return {
+      executionNodeId,
+      runner: matched.runner,
+      profileId: matched.id,
+      accountContextId: matched.accountContextId,
+    };
   }
-  return {
-    executionNodeId,
-    runner: matched.runner,
-    profileId: matched.id,
-    accountContextId: matched.accountContextId,
-  };
+  // Legacy credential-home seats bind via `providerAccountLabel` without a `nativeProfile` ref.
+  const seats = await hostListProviderSeats({ vars, provider: target.runner });
+  const legacySeat = seats.find((seat) => seat.label === label && seat.kind === 'account');
+  if (legacySeat) {
+    if (
+      effectiveTier !== undefined &&
+      !privacyTierAllows(effectiveTier, nativeProfileScopeToPrivacyTier(legacySeat.scope))
+    ) {
+      throw new Error(
+        `Fallback account "${label}" is not permitted for privacy tier "${effectiveTier}"`,
+      );
+    }
+    return undefined;
+  }
+  throw new Error(`Fallback seat "${label}" is no longer active on ${executionNodeId}`);
 }
 
 /**

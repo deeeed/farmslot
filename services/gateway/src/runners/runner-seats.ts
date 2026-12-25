@@ -24,6 +24,7 @@ import { getNode } from '../fleet/machine-registry.js';
 import { hostListProviderSeats, hostMarkAccountExhausted } from './provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL, type ConfiguredProviderSeat } from './provider-accounts.js';
 import { observeRemoteRunnerAccount } from './remote-runner-account.js';
+import { getSeatIdentitiesByLabel } from './seat-identity-cache.js';
 
 type SlotVars = Awaited<ReturnType<typeof loadSlotVars>>;
 
@@ -286,6 +287,39 @@ export function joinSeatUsage(
   };
 }
 
+async function observeExhaustedSeat(
+  vars: SlotVars,
+  runner: string,
+  label: string,
+): Promise<{ resetsAt: string | null; accountIdentities: string[] }> {
+  const keys = new Set<string>(getSeatIdentitiesByLabel(vars.machine, runner).get(label) ?? []);
+  if (!reportsSeatQuota(runner)) return { resetsAt: null, accountIdentities: [...keys] };
+  try {
+    const binding = (await seatBindings(vars, runner)).find((seat) => seat.label === label);
+    if (!binding) return { resetsAt: null, accountIdentities: [...keys] };
+    const { observation } = await observeSeat(vars, runner, binding);
+    const primary = observation
+      ? canonicalAccountIdentity(runner, {
+          organizationId: observation.identity?.organizationId,
+          email: observation.identity?.email,
+        })
+      : null;
+    if (primary) keys.add(primary);
+    const byEmail = observation?.identity?.email
+      ? canonicalAccountIdentity(runner, { email: observation.identity.email })
+      : null;
+    if (byEmail) keys.add(byEmail);
+    return {
+      resetsAt: exhaustedWindowResetsAt(observation?.quota?.windows ?? [], Date.now()),
+      accountIdentities: [...keys],
+    };
+  } catch (error) {
+    // An unreadable reset only loses precision: the ledger applies its fixed cooling window.
+    console.warn(`[runner-seats] ${vars.machine}/${runner} reset read failed: ${String(error)}`);
+    return { resetsAt: null, accountIdentities: [...keys] };
+  }
+}
+
 /**
  * Exact provider reset for a seat that just hit its usage limit, read fresh from the
  * native channel. Null (→ fixed cooling) when no exhausted window reports a reset.
@@ -295,25 +329,19 @@ export async function exhaustedSeatResetsAt(
   runner: string,
   label: string,
 ): Promise<string | null> {
-  if (!reportsSeatQuota(runner)) return null;
-  try {
-    const binding = (await seatBindings(vars, runner)).find((seat) => seat.label === label);
-    if (!binding) return null;
-    const { observation } = await observeSeat(vars, runner, binding);
-    return exhaustedWindowResetsAt(observation?.quota?.windows ?? [], Date.now());
-  } catch (error) {
-    // An unreadable reset only loses precision: the ledger applies its fixed cooling window.
-    console.warn(`[runner-seats] ${vars.machine}/${runner} reset read failed: ${String(error)}`);
-    return null;
-  }
+  return (await observeExhaustedSeat(vars, runner, label)).resetsAt;
 }
 
-/** Ledger an exhausted seat with its exact provider reset (fixed cooling when unreported). */
+/** Ledger an exhausted seat with its exact provider reset and canonical identity fences. */
 export async function markSeatExhausted(options: {
   vars: SlotVars;
   label: string;
   provider: string;
 }): Promise<void> {
-  const resetsAt = await exhaustedSeatResetsAt(options.vars, options.provider, options.label);
-  await hostMarkAccountExhausted({ ...options, resetsAt });
+  const { resetsAt, accountIdentities } = await observeExhaustedSeat(
+    options.vars,
+    options.provider,
+    options.label,
+  );
+  await hostMarkAccountExhausted({ ...options, resetsAt, accountIdentities });
 }

@@ -388,12 +388,30 @@ export async function hostMarkAccountExhausted(options: {
   provider?: string;
   /** Exact provider reset of the exhausted window; fixed cooling applies when absent. */
   resetsAt?: string | null;
+  /** Canonical account identities to fence immediately across alias labels and hosts. */
+  accountIdentities?: readonly string[];
 }): Promise<void> {
   const provider = options.provider ?? 'codex';
   const resetsAt = options.resetsAt ?? null;
+  const identities = options.accountIdentities?.length
+    ? [...options.accountIdentities]
+    : [...(getSeatIdentitiesByLabel(options.vars.machine, provider).get(options.label) ?? [])];
   if (useInProcessLocal(options.vars)) {
-    markAccountExhausted({ label: options.label, provider, resetsAt });
+    markAccountExhausted({
+      label: options.label,
+      provider,
+      resetsAt,
+      ...(identities.length ? { accountIdentities: identities } : {}),
+    });
     return;
+  }
+  if (identities.length) {
+    markAccountExhausted({
+      label: identities[0]!,
+      provider,
+      accountIdentities: identities,
+      resetsAt,
+    });
   }
   await runHostCli(options.vars, [
     'mark-exhausted',

@@ -97,6 +97,64 @@ function assertPrivacyAndScopeAllowed(
   }
 }
 
+async function bridgeClaudeTranscriptIfNeeded(
+  record: SessionRecord,
+  profile: NativeProfileInfo | undefined,
+): Promise<{ bridgedTranscript: boolean; subagentsCopied: number }> {
+  if (record.info.runner !== 'claude' || !record.info.nativeSessionId) {
+    return { bridgedTranscript: false, subagentsCopied: 0 };
+  }
+  const sourceConfigDir = record.context.claudeConfigDir || claudeSeatDirectory(process.env);
+  const targetConfigDir = profile ? profile.directory : claudeSeatDirectory(process.env);
+  const result = await bridgeClaudeTranscript({
+    sourceConfigDir,
+    targetConfigDir,
+    cwd: record.info.cwd,
+    nativeSessionId: record.info.nativeSessionId,
+  });
+  const sameConfigDir = path.resolve(sourceConfigDir) === path.resolve(targetConfigDir);
+  const hasPriorInput =
+    record.info.nativeSessionHasInput !== false ||
+    record.events.some(
+      (event) => event.type === 'turn.started' || event.type === 'command.submitted',
+    );
+  if (hasPriorInput && !sameConfigDir && !result.bridged) {
+    throw new Error(
+      'Cannot switch Claude profile: source session transcript was not found for bridging',
+    );
+  }
+  return { bridgedTranscript: result.bridged, subagentsCopied: result.subagentsCopied };
+}
+
+function assertSwitchTargetUnchanged(
+  state: ManagerState,
+  id: string,
+  record: SessionRecord,
+  startGeneration: string,
+  knownSessionIds: ReadonlySet<string>,
+): void {
+  const supersededByResume =
+    Boolean(record.info.nativeSessionId) &&
+    [...state.sessions.values()].some(
+      (candidate) =>
+        candidate !== record &&
+        !knownSessionIds.has(candidate.info.id) &&
+        candidate.info.runner === record.info.runner &&
+        candidate.info.nativeSessionId === record.info.nativeSessionId,
+    );
+  if (
+    state.sessions.get(id) !== record ||
+    record.info.generation !== startGeneration ||
+    !isEndedState(record.info.state) ||
+    supersededByResume
+  ) {
+    throw Object.assign(
+      new Error('Session state changed while switching account profiles; retry between turns'),
+      { code: 'NATIVE_SESSION_BUSY' },
+    );
+  }
+}
+
 /**
  * Switch a standalone native session to another account profile (or back to the node default)
  * strictly between turns. Closes the active child process cleanly, atomically bridges Claude's
@@ -113,6 +171,12 @@ export async function switchSessionProfile(
   const record = ownedRecord(state, owner, id);
   assertUnmanagedSession(state, owner, id);
   assertBetweenTurns(record);
+  if (record.context.sessionEnvDigest) {
+    throw Object.assign(
+      new Error('Cannot switch account profiles on a session with custom environment overrides'),
+      { code: 'INVALID_PARAMS' },
+    );
+  }
 
   const profile = resolveTargetProfile(record.info.runner, target);
   assertPrivacyAndScopeAllowed(target.privacyTier, profile);
@@ -127,6 +191,8 @@ export async function switchSessionProfile(
     return snapshotSession(record);
   }
 
+  const startGeneration = record.info.generation;
+  const knownSessionIds = new Set(state.sessions.keys());
   record.configuring = true;
   try {
     if (!isEndedState(record.info.state)) {
@@ -136,31 +202,11 @@ export async function switchSessionProfile(
       throw new Error('Native process cleanup is unconfirmed; profile switch is blocked');
     }
 
-    let bridgedTranscript = false;
-    let subagentsCopied = 0;
-    if (record.info.runner === 'claude' && record.info.nativeSessionId) {
-      const sourceConfigDir = record.context.claudeConfigDir || claudeSeatDirectory(process.env);
-      const targetConfigDir = profile ? profile.directory : claudeSeatDirectory(process.env);
-      const result = await bridgeClaudeTranscript({
-        sourceConfigDir,
-        targetConfigDir,
-        cwd: record.info.cwd,
-        nativeSessionId: record.info.nativeSessionId,
-      });
-      const sameConfigDir = path.resolve(sourceConfigDir) === path.resolve(targetConfigDir);
-      const hasPriorInput =
-        record.info.nativeSessionHasInput !== false ||
-        record.events.some(
-          (event) => event.type === 'turn.started' || event.type === 'command.submitted',
-        );
-      if (hasPriorInput && !sameConfigDir && !result.bridged) {
-        throw new Error(
-          'Cannot switch Claude profile: source session transcript was not found for bridging',
-        );
-      }
-      bridgedTranscript = result.bridged;
-      subagentsCopied = result.subagentsCopied;
-    }
+    const { bridgedTranscript, subagentsCopied } = await bridgeClaudeTranscriptIfNeeded(
+      record,
+      profile,
+    );
+    assertSwitchTargetUnchanged(state, id, record, startGeneration, knownSessionIds);
 
     const fromProfileId = record.info.profileId ?? null;
     const fromAccountContextId = record.info.accountContextId;
@@ -171,9 +217,6 @@ export async function switchSessionProfile(
       undefined,
       record.context,
     );
-    if (record.context.sessionEnvDigest) {
-      nextContext.sessionEnvDigest = record.context.sessionEnvDigest;
-    }
     nextContext.accountSwitchPending = '1';
 
     record.context = nextContext;

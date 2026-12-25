@@ -210,11 +210,17 @@ export function resolveProviderAccountForSlot({
   }
 
   const knownLabels = Object.keys(config.accounts);
+  const rawSlotBinding = config.slotBindings?.[slotId]?.trim() || null;
+  const slotBindingForOtherProvider =
+    rawSlotBinding !== null &&
+    rawSlotBinding !== AMBIENT_ACCOUNT_LABEL &&
+    ((config.accounts[rawSlotBinding] && config.accounts[rawSlotBinding].provider !== provider) ||
+      (!config.accounts[rawSlotBinding] &&
+        config.nativeProfiles?.[rawSlotBinding] &&
+        config.nativeProfiles[rawSlotBinding].runner !== provider));
+  const slotBinding = slotBindingForOtherProvider ? null : rawSlotBinding;
   const boundLabel =
-    (forcedLabel && String(forcedLabel).trim()) ||
-    config.slotBindings?.[slotId]?.trim() ||
-    active[provider]?.trim() ||
-    null;
+    (forcedLabel && String(forcedLabel).trim()) || slotBinding || active[provider]?.trim() || null;
 
   // Selection feeds the implicit ambient label back as a forced label. Native
   // profile registrations can create this file without defining legacy accounts.
@@ -324,13 +330,18 @@ export function providerFailoverCandidates({
     : nativeProfiles.length
       ? [AMBIENT_ACCOUNT_LABEL, ...nativeProfiles]
       : [AMBIENT_ACCOUNT_LABEL];
-  const pool = config.failoverPool ?? defaultPool;
-  return pool.filter((label) => {
-    if (excluded.has(label)) return false;
+  const belongsToProvider = (label) => {
     if (label === AMBIENT_ACCOUNT_LABEL && !Object.hasOwn(config.accounts, label)) return true;
     if (nativeSet.has(label)) return true;
     const def = config.accounts[label];
     return Boolean(def && def.provider === provider);
+  };
+  const configuredForProvider = config.failoverPool?.filter(belongsToProvider);
+  const pool =
+    configuredForProvider && configuredForProvider.length > 0 ? configuredForProvider : defaultPool;
+  return pool.filter((label) => {
+    if (excluded.has(label)) return false;
+    return belongsToProvider(label);
   });
 }
 

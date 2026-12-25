@@ -235,6 +235,20 @@ export function coolingDurations(config: ProviderAccountsConfig | null): {
   };
 }
 
+function resolveSlotBindingForProvider(
+  config: ProviderAccountsConfig,
+  slotId: string,
+  provider: ProviderKind,
+): string | null {
+  const raw = config.slotBindings?.[slotId]?.trim() || null;
+  if (!raw || raw === AMBIENT_ACCOUNT_LABEL) return raw;
+  const account = config.accounts[raw];
+  if (account) return account.provider === provider ? raw : null;
+  const native = config.nativeProfiles?.[raw];
+  if (native) return native.runner === provider ? raw : null;
+  return raw;
+}
+
 /**
  * Resolve the account a slot should launch under for a provider.
  * Missing config → ambient home. Unknown binding label → throw (slot id + known labels).
@@ -267,11 +281,9 @@ export function resolveProviderAccountForSlot(options: {
 
   const knownLabels = Object.keys(config.accounts);
   const activeProfiles = loadActiveProviderProfiles(home);
+  const slotBinding = resolveSlotBindingForProvider(config, options.slotId, provider);
   const boundLabel =
-    options.forcedLabel?.trim() ||
-    config.slotBindings?.[options.slotId]?.trim() ||
-    activeProfiles[provider]?.trim() ||
-    null;
+    options.forcedLabel?.trim() || slotBinding || activeProfiles[provider]?.trim() || null;
 
   // Selection feeds the implicit ambient label back as a forced label. Native
   // profile registrations can create this file without defining legacy accounts.
@@ -377,7 +389,15 @@ export function providerFailoverCandidates(options: {
     : nativeProfiles.length
       ? [AMBIENT_ACCOUNT_LABEL, ...nativeProfiles]
       : [AMBIENT_ACCOUNT_LABEL];
-  const pool = config.failoverPool ?? defaultPool;
+  const belongsToProvider = (label: string): boolean => {
+    if (label === AMBIENT_ACCOUNT_LABEL && !Object.hasOwn(config.accounts, label)) return true;
+    if (nativeByLabel.has(label)) return true;
+    const def = config.accounts[label];
+    return Boolean(def && def.provider === provider);
+  };
+  const configuredForProvider = config.failoverPool?.filter(belongsToProvider);
+  const pool =
+    configuredForProvider && configuredForProvider.length > 0 ? configuredForProvider : defaultPool;
 
   return pool.filter((label) => {
     if (excluded.has(label)) return false;

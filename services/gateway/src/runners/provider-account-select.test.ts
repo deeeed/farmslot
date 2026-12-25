@@ -248,5 +248,26 @@ describe('provider account select + failover', () => {
     assert.ok(cached.get('claude-work')?.includes('claude:org:org-1'));
     assert.ok(cached.get('claude-work')?.includes('claude:shared@corp.example'));
     clearSeatIdentityCache();
+
+    // A Codex slot binding and Codex-only failoverPool must not break Claude resolution or candidates.
+    const codexBoundHome = mkdtempSync(path.join(tmpdir(), 'select-codex-bound-claude-'));
+    const codexAuth = path.join(codexBoundHome, 'codex-a.json');
+    writeFileSync(codexAuth, '{}');
+    writeConfig(codexBoundHome, {
+      version: 1,
+      accounts: { 'codex-a': { provider: 'codex', authPath: codexAuth } },
+      slotBindings: { 'slot-1': 'codex-a' },
+      failoverPool: ['codex-a'],
+    });
+    assert.deepEqual(providerFailoverCandidates({ provider: 'claude', home: codexBoundHome }), [
+      'ambient',
+    ]);
+    const claudeOnCodexSlot = await selectEligibleProviderAccount({
+      slotId: 'slot-1',
+      provider: 'claude',
+      home: codexBoundHome,
+    });
+    assert.equal(claudeOnCodexSlot.label, 'ambient');
+    assert.equal(claudeOnCodexSlot.ambient, true);
   });
 });

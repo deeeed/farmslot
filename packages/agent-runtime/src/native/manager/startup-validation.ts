@@ -285,6 +285,11 @@ export async function resolveResumePrevious(
   if (previous.info.workerManaged && !workerLaunch)
     throw new Error('Worker recovery requires pinned worker controls');
   reconcileMissingProcess(state, previous);
+  if (previous.configuring)
+    throw Object.assign(
+      new Error('Wait for the profile switch to finish before resuming this session'),
+      { code: 'NATIVE_SESSION_BUSY' },
+    );
   const unavailable = transport.adapter.resumeUnavailableReason?.(previous.info.version);
   if (unavailable) throw new Error(unavailable);
   if (!['closed', 'failed'].includes(previous.info.state))

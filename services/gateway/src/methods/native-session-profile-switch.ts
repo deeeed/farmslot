@@ -4,7 +4,7 @@ import { isPrivacyTier, Methods, type PrivacyTier } from '@farmslot/protocol';
 
 import { isLocal } from '../core/locality.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { loadFleetStatus, loadProjectConfigs } from '../fleet/state.js';
+import { loadFleetStatus, loadPoolConfigs, loadProjectConfigs } from '../fleet/state.js';
 
 function isSameOrChildPath(candidate: string, root: string): boolean {
   const normRoot = path.resolve(root);
@@ -25,8 +25,13 @@ async function resolveWorkspacePrivacyTier(
 ): Promise<PrivacyTier | undefined> {
   let fleet: Awaited<ReturnType<typeof loadFleetStatus>>;
   let projects: Awaited<ReturnType<typeof loadProjectConfigs>>;
+  let pools: Awaited<ReturnType<typeof loadPoolConfigs>>;
   try {
-    [fleet, projects] = await Promise.all([loadFleetStatus(false, true), loadProjectConfigs(true)]);
+    [fleet, projects, pools] = await Promise.all([
+      loadFleetStatus(false, true),
+      loadProjectConfigs(true),
+      loadPoolConfigs(),
+    ]);
   } catch (err) {
     throw new GatewayMethodError(
       'NATIVE_SESSION_ERROR',
@@ -34,11 +39,12 @@ async function resolveWorkspacePrivacyTier(
     );
   }
   const byProject = new Map(projects.map((project) => [project.name, project]));
+  const hostByMachine = new Map(pools.map((pool) => [pool.machine, pool.host]));
 
   const matchedSlot = fleet.slots.find((slot) => {
     const sameNode =
       executionNodeId === 'local'
-        ? isLocal(undefined, slot.machine)
+        ? isLocal(hostByMachine.get(slot.machine), slot.machine)
         : slot.machine === executionNodeId;
     if (!sameNode) return false;
     const slotRoot = slot.repo?.trim();
