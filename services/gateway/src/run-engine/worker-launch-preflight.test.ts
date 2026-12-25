@@ -23,6 +23,7 @@ import type { ProjectVars } from '../core/config.js';
 import { gatewayPeerVersions } from '../fleet/peer-versions.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
+import { workerEnvironmentCommand } from './worker-environment-command.js';
 import type { ToolchainObservation } from './worker-toolchain-preflight.js';
 
 await import('../runtime/mock-pty.test-support.js');
@@ -262,7 +263,7 @@ test('a native launch probe resolves the same Node as the native worker environm
   await mkdir(shims, { recursive: true });
   await writeFile(
     path.join(brew, 'node'),
-    `#!/bin/sh\ncase "$1" in */native-worker-env.cjs) exec ${process.execPath} "$@";; esac\necho homebrew node answered >&2\nexit 97\n`,
+    `#!/bin/sh\ncase "$*" in *native-worker-env.cjs*) exec ${process.execPath} "$@";; esac\necho homebrew node answered >&2\nexit 97\n`,
   );
   await writeFile(path.join(shims, 'node'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`);
   await chmod(path.join(brew, 'node'), 0o755);
@@ -343,11 +344,14 @@ exec ${process.execPath} "$@"
 });
 
 test('the native worker environment wrapper keeps a probe output, status and missing Node', () => {
-  const run = (environment: object, command: string) =>
-    spawnSync(process.execPath, [workerEnvironmentScript, '-', '/bin/sh', '-c', command], {
-      input: JSON.stringify(environment),
+  const run = (environment: { set: Record<string, string>; unset: string[] }, body: string) => {
+    const shell = workerEnvironmentCommand(workerEnvironmentScript, environment, body);
+    return spawnSync('/bin/sh', ['-c', shell.command], {
+      env: { ...process.env, FARMSLOT_NODE_BIN: process.execPath },
+      input: shell.stdin,
       encoding: 'utf8',
     });
+  };
   const failed = run({ set: {}, unset: [] }, 'printf probe-output; exit 3');
   assert.equal(failed.stdout, 'probe-output');
   assert.equal(failed.status, 3);
@@ -357,14 +361,10 @@ test('the native worker environment wrapper keeps a probe output, status and mis
     "command -v node >/dev/null 2>&1 && echo found || printf '%s' '{\"nodeMissing\":true}'",
   );
   assert.deepEqual(JSON.parse(missing.stdout), { nodeMissing: true });
-  // The retired form, environment JSON on argv, is refused without echoing it.
-  const retired = spawnSync(
-    process.execPath,
-    [workerEnvironmentScript, '{"set":{"KEY":"retired-canary"},"unset":[]}', '/bin/sh', '-c', ':'],
-    { encoding: 'utf8' },
-  );
-  assert.equal(retired.status, 2);
-  assert.doesNotMatch(retired.stdout + retired.stderr, /retired-canary/);
+  // A worker variable may share a name with the wrapper's own shell variable.
+  const show = 'printf %s "${_fs_env-absent}"';
+  assert.equal(run({ set: { _fs_env: 'mine' }, unset: [] }, show).stdout, 'mine');
+  assert.equal(run({ set: {}, unset: ['_fs_env'] }, show).stdout, 'absent');
 });
 
 test('a native launch probe receives its environment without any process argv showing it', async (t) => {
@@ -401,7 +401,7 @@ test('a native launch probe receives its environment without any process argv sh
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(await readFile(path.join(home, 'env'), 'utf8'), canary);
   const processes = await readFile(path.join(home, 'ps'), 'utf8');
-  assert.match(processes, /native-worker-env\.cjs - \/bin\/sh/);
+  assert.match(processes, /native-worker-env\.cjs'? \/bin\/sh/);
   assert.equal(processes.includes(marker), false);
 });
 

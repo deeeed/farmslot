@@ -22,8 +22,7 @@ import {
   type SlotVars,
 } from '../core/config.js';
 import { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } from '../core/exec.js';
-import { farmNodeCommand } from '../core/farm-node.js';
-import { buildProjectCommandEnvPrefix, withMachineEnv } from '../core/project-env.js';
+import { withMachineEnv } from '../core/project-env.js';
 import { readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
@@ -41,6 +40,7 @@ import { agentRuntimeScriptForSlot } from '../tasks/agent-runtime-script.js';
 
 import { needsExecutionReadiness } from './execution-readiness.js';
 import { isTerminalTeardownInFlight } from './terminal-teardown-registry.js';
+import { workerEnvironmentCommand } from './worker-environment-command.js';
 import { inspectWorkerLaunchLeftovers } from './worker-leftovers-preflight.js';
 import { type LaunchProbeResult, runLaunchPreflight } from './worker-preflight.js';
 import {
@@ -140,26 +140,6 @@ export interface WorkerLaunchPreflightInput {
   environment?: { set: Record<string, string>; unset: string[] };
 }
 
-/**
- * Stdin for `workerEnvironmentCommand`. The environment may hold credentials, so it never goes on
- * argv, where `ps` shows it: line one is the helper's JSON, the rest the exports that the helper's
- * own Node needs.
- */
-function workerEnvironmentInput(
-  environment: WorkerLaunchPreflightInput['environment'],
-): string | undefined {
-  return (
-    environment &&
-    `${JSON.stringify(environment)}\n${buildProjectCommandEnvPrefix({ command_env: environment })}`
-  );
-}
-
-/** The helper is the farm's: on the project's Node, a broken pin would hide its own failure. */
-function workerEnvironmentCommand(script: string, body: string, vars: SlotVars): string {
-  const helper = `${shellQuote(script)} - /bin/sh -c ${shellQuote(body)}`;
-  return `IFS= read -r _fs_env; eval "$(cat)"; printf '%s' "$_fs_env" | ${farmNodeCommand(helper, vars)}`;
-}
-
 /** Returns the same binding fence for the launch owner's final irreversible boundary. */
 export async function admitWorkerLaunch(
   input: WorkerLaunchPreflightInput,
@@ -225,24 +205,27 @@ export async function admitWorkerLaunch(
   const workerEnvironmentScript = input.environment
     ? await agentRuntimeScriptForSlot(input.vars, 'native-worker-env.cjs')
     : undefined;
-  const inShell = (command: string): string => {
+  const inShell = (command: string): { command: string; stdin?: string } => {
     const body = `cd ${shellQuote(input.vars.remoteRepo)} && ${command}`;
-    if (workerEnvironmentScript)
-      return workerEnvironmentCommand(workerEnvironmentScript, body, input.vars);
-    if (input.wrapCommand) return input.wrapCommand(body);
-    return wrapWorkerShellCommand(withMachineEnv(body, input.vars), {
-      vars: input.vars,
-      projectVars: project,
-      projectJson: project.projectJson,
-      runDomain: initial?.domain,
-    });
+    if (workerEnvironmentScript && input.environment)
+      return workerEnvironmentCommand(workerEnvironmentScript, input.environment, body, input.vars);
+    if (input.wrapCommand) return { command: input.wrapCommand(body) };
+    return {
+      command: wrapWorkerShellCommand(withMachineEnv(body, input.vars), {
+        vars: input.vars,
+        projectVars: project,
+        projectJson: project.projectJson,
+        runDomain: initial?.domain,
+      }),
+    };
   };
   const execute = async (command: string, signal: AbortSignal, timeout: number) => {
-    const result = await execOnSlot(input.vars, inShell(command), {
+    const shell = inShell(command);
+    const result = await execOnSlot(input.vars, shell.command, {
       signal,
       timeout,
       selectNodeSupport: false,
-      stdin: workerEnvironmentInput(input.environment),
+      stdin: shell.stdin,
     });
     if (result.exitCode === EXEC_TIMEOUT_EXIT_CODE || signal.aborted)
       return {

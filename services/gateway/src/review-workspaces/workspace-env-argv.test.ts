@@ -13,7 +13,7 @@ import { REVIEW_WORKSPACE_SCRIPT } from './workspace-node.js';
  * the supervised fetch, the secret it received and every process argv alive at that moment.
  */
 function canaryAllocator(
-  t: { after: (fn: () => void) => void },
+  t: { after: (fn: () => void | Promise<void>) => void },
   options: { block?: boolean; script?: string } = {},
 ) {
   const f = workspaceGitFixture(t);
@@ -49,7 +49,19 @@ process.exit(spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'}).status
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
-  t.after(() => child.kill('SIGKILL'));
+  t.after(async () => {
+    child.kill('SIGKILL');
+    // The supervisor leads its own process group, which outlives a killed allocator.
+    if (existsSync(seen)) {
+      try {
+        process.kill(-observed().supervisor, 'SIGKILL');
+      } catch (error) {
+        // ESRCH: the group already stopped, which is the expected outcome.
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      }
+    }
+    await closed;
+  });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
   child.stdout.resume();

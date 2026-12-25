@@ -1,1 +1,0 @@
-- `native-worker-env.cjs` reads the environment JSON from stdin (`node native-worker-env.cjs - <command>`) and refuses it as an argument, so credentials never appear in `ps`.
