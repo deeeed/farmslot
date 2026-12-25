@@ -97,9 +97,10 @@ async function resolveAuthoritativeSourceSeat(
     }
     return { label: resolvedLabel, scope: matched.scope, verified: true };
   } catch (error) {
-    // Expected host/binding lookup failure: log diagnostics locally and persist a sanitized reason.
+    // Expected host/binding lookup failure: log only a bounded category (never raw host stdout/stderr).
+    const category = error instanceof Error && error.name ? error.name : 'LookupError';
     console.warn(
-      `[provider-fallback] source seat lookup failed on ${vars.machine} (${runner}): ${error instanceof Error ? error.message : String(error)}`,
+      `[provider-fallback] source seat lookup failed on ${vars.machine} (${runner}): ${category}`,
     );
     return {
       label: resolvedLabel,
