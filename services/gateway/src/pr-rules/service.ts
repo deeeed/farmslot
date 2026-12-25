@@ -67,6 +67,7 @@ import {
   collectPRRuleTarget,
   collectPRSubmissionSources,
 } from './github-sources.js';
+import { MergedSubmissions } from './merged-submissions.js';
 import { teamNotificationAudience } from './notification-audience.js';
 import { buildPRReviewPreviewItem, buildPRRulePreview, type PRSourceScan } from './preview.js';
 import { hasPublicationAuthorityConflict } from './publication-policy.js';
@@ -82,8 +83,7 @@ export class PRRuleService {
   private sweep?: Promise<void>;
   private readonly scanning = new Map<string, Promise<PRRulePreview>>();
   private readonly submissionReads = new Map<string, Promise<PRReviewSubmission>>();
-  /** Submission id to the stored result of a merged read. A merged PR never reopens. */
-  private readonly mergedReads = new Map<string, { revision: number; teamRevision: number }>();
+  readonly mergedSubmissions = new MergedSubmissions();
   private actionDelivery?: Promise<void>;
   private qaFollowUps?: Promise<void>;
   private previousAudience = new Map<string, PrincipalOwner>();
@@ -172,6 +172,7 @@ export class PRRuleService {
         if (!rule.enabled || (nextScanAt && Date.parse(nextScanAt) > now)) continue;
         await runWithPrincipalOwner(rule, () => this.scan(rule.ownerId, rule.id));
       }
+      const swept = new Set<string>();
       for (const submission of this.store.snapshot((data) => data.submissions ?? [])) {
         if (await automaticQaSource(submission)) continue;
         if (
@@ -182,10 +183,14 @@ export class PRRuleService {
         const intent = submission.intentId ? this.store.intent(submission.intentId) : undefined;
         if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
           continue;
+        swept.add(submission.id);
+        const team = this.store.team(submission.request.teamId, submission.ownerId);
+        if (this.mergedSubmissions.has(submission, team.revision)) continue;
         await runWithPrincipalOwner(submission, () =>
           this.refreshSubmission(submission.ownerId, submission.id),
         );
       }
+      this.mergedSubmissions.retain(swept);
       await this.deliverActions();
     }).finally(() => {
       this.sweep = undefined;
@@ -1074,10 +1079,6 @@ export class PRRuleService {
     if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
       return submission;
     const team = this.store.team(submission.request.teamId, ownerId);
-    // A policy edit or a replaced store changes a revision, so the next sweep reads again.
-    const settled = this.mergedReads.get(id);
-    if (settled?.revision === submission.revision && settled.teamRevision === team.revision)
-      return submission;
     let result: Parameters<PRRuleStore['applySubmission']>[4];
     try {
       this.assertAuthorized(ownerId);
@@ -1168,10 +1169,7 @@ export class PRRuleService {
       team.revision,
       result,
     );
-    // Only a stored refusal is final: a run may have claimed the review during this read.
-    const state = 'item' in result ? result.item.subject.facts.state : undefined;
-    if (current.error && state?.state === 'known' && state.value === 'merged')
-      this.mergedReads.set(id, { revision: current.revision, teamRevision: team.revision });
+    this.mergedSubmissions.record(current, team.revision, result);
     this.notifyChanges();
     return current;
   }

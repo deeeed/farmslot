@@ -94,32 +94,50 @@ async function fixture(t: TestContext) {
   return { file, store, team, submit, service: serviceFor(store), serviceFor };
 }
 
-/** GraphQL queries the next 30 s sweep sends. */
-async function sweep(service: PRRuleService): Promise<number> {
+/** GraphQL queries GitHub receives during `work`. */
+async function queriesDuring(work: () => Promise<unknown>): Promise<number> {
   const count = () => github.requests.filter((request) => request.path === '/graphql').length;
   const before = count();
-  mock.timers.tick(30_000);
-  await service.tick();
+  await work();
   return count() - before;
 }
 
-test('merged PRs are read once per gateway start, however many are stuck', async (t) => {
+/** GraphQL queries the next 30 s sweep sends. */
+function sweep(service: PRRuleService): Promise<number> {
+  mock.timers.tick(30_000);
+  return queriesDuring(() => service.tick());
+}
+
+test('merged PRs are read once, however many are stuck, and forgotten when they end', async (t) => {
   const f = await fixture(t);
   const merged = [];
-  for (let number = 1; number <= 20; number += 1) {
+  for (let number = 1; number <= 8; number += 1) {
     states.set(number, 'MERGED');
     merged.push(await f.submit(number));
   }
   const open = await f.submit(100);
-  assert.equal(await sweep(f.service), 42);
+  assert.equal(await sweep(f.service), 18);
   assert.equal(await sweep(f.service), 2, 'only the open PR keeps its cadence');
   assert.equal(await sweep(f.service), 2);
   for (const { id } of merged)
     assert.match(f.store.submission(id, 'owner').error ?? '', /state equals: did not match/);
   assert.equal(f.store.submission(open.id, 'owner').error, undefined);
 
+  assert.equal(f.service.mergedSubmissions.size, 8);
+  for (const { id } of merged)
+    await f.store.cancelSubmission('owner', id, f.store.submission(id, 'owner').revision);
+  assert.equal(await sweep(f.service), 2);
+  assert.equal(f.service.mergedSubmissions.size, 0, 'ended requests are forgotten');
+});
+
+test('a restart reads each merged PR once more', async (t) => {
+  const f = await fixture(t);
+  states.set(1, 'MERGED');
+  await f.submit(1);
+  await f.submit(2);
+  await sweep(f.service);
   const restarted = f.serviceFor(await PRRuleStore.load(f.file));
-  assert.equal(await sweep(restarted), 42);
+  assert.equal(await sweep(restarted), 4);
   assert.equal(await sweep(restarted), 2);
 });
 
@@ -214,4 +232,33 @@ test('a merged read that a starting run overtook does not settle the submission'
   await f.store.updateDispatch(intentId, { status: 'held', runId: undefined });
   assert.equal(await sweep(f.service), 2, 'released work is checked again before it can start');
   assert.equal(f.store.intent(intentId)?.contributions[0].eligible, false);
+});
+
+test('only the sweep skips a merged PR: a requested read still asks GitHub', async (t) => {
+  const f = await fixture(t);
+  states.set(1, 'MERGED');
+  const { id } = await f.submit(1);
+  await sweep(f.service);
+  assert.equal(await sweep(f.service), 0);
+  const refresh = () => f.service.refreshSubmission('owner', id);
+  assert.equal(await queriesDuring(refresh), 2);
+  assert.equal(await sweep(f.service), 0, 'the requested read is final too');
+
+  outage = { status: 502, body: { message: 'Bad gateway' } };
+  await refresh();
+  outage = undefined;
+  assert.equal(await sweep(f.service), 2, 'a failed read puts it back on the schedule');
+  assert.equal(await sweep(f.service), 0);
+});
+
+test('starting a review reads the PR and refuses one that merged since the last sweep', async (t) => {
+  const f = await fixture(t);
+  const { id } = await f.submit(1);
+  await sweep(f.service);
+  const intentId = f.store.submission(id, 'owner').intentId!;
+  states.set(1, 'MERGED');
+  const start = () =>
+    assert.rejects(f.service.decideReview('owner', intentId, 'accept'), /state equals/);
+  assert.equal(await queriesDuring(start), 2);
+  assert.equal(await sweep(f.service), 0);
 });
