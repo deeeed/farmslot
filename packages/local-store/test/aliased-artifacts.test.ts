@@ -198,6 +198,44 @@ test('browser worker: the same batch, and startup reads it with one store reques
   }
 });
 
+/** Two connections to one file; `during` runs on the second after a matching read on the first. */
+async function openTwoConnections(t: TestContext, afterReading: string) {
+  const directory = mkdtempSync(join(tmpdir(), 'aliased-artifacts-'));
+  let pending: (() => Promise<void>) | undefined;
+  const open = () => {
+    const sqlite = new DatabaseSync(join(directory, 'store.sqlite'));
+    t.after(() => sqlite.close());
+    const database: ResourceSqliteDatabase = {
+      run: async (sql, params = []) => void sqlite.prepare(sql).run(...params),
+      async all<T>(sql: string, params: readonly SqliteValue[] = []) {
+        const rows = sqlite.prepare(sql).all(...params) as T[];
+        if (pending && sql.includes(afterReading)) {
+          const change = pending;
+          pending = undefined;
+          await change();
+        }
+        return rows;
+      },
+    };
+    return createSqliteResourceStore({ database, scope });
+  };
+  t.after(() => rmSync(directory, { recursive: true }));
+  const store = await open();
+  const other = await open();
+  await put(store, { kind: 'artifact', id: 'newest' }, 4, 9, ['newest']);
+  await put(store, { kind: 'artifact', id: 'older' }, 4, 8, ['older']);
+  await put(store, { kind: 'artifact', id: 'large' }, 10_000, 7, []);
+  return {
+    store,
+    other,
+    reopen: open,
+    during(change: () => Promise<void>) {
+      pending = change;
+    },
+    assertChanged: () => assert.equal(pending, undefined, 'the second connection wrote'),
+  };
+}
+
 for (const [name, afterReading, change, expectedIds] of [
   [
     'an alias added after the listing cannot bring in an uncharged body',
@@ -213,37 +251,45 @@ for (const [name, afterReading, change, expectedIds] of [
   ],
 ] as const) {
   test(`two connections: ${name}`, async (t) => {
-    const directory = mkdtempSync(join(tmpdir(), 'aliased-artifacts-'));
-    let afterFirstRead: (() => Promise<void>) | undefined;
-    const open = (onRead?: () => Promise<void>) => {
-      const sqlite = new DatabaseSync(join(directory, 'store.sqlite'));
-      t.after(() => sqlite.close());
-      const database: ResourceSqliteDatabase = {
-        run: async (sql, params = []) => void sqlite.prepare(sql).run(...params),
-        async all<T>(sql: string, params: readonly SqliteValue[] = []) {
-          const rows = sqlite.prepare(sql).all(...params) as T[];
-          if (sql.includes(afterReading)) await onRead?.();
-          return rows;
-        },
-      };
-      return createSqliteResourceStore({ database, scope });
-    };
-    t.after(() => rmSync(directory, { recursive: true }));
-    const store = await open(async () => {
-      const once = afterFirstRead;
-      afterFirstRead = undefined;
-      await once?.();
-    });
-    const other = await open();
-    await put(store, { kind: 'artifact', id: 'newest' }, 4, 9, ['newest']);
-    await put(store, { kind: 'artifact', id: 'older' }, 4, 8, ['older']);
-    await put(store, { kind: 'artifact', id: 'large' }, 10_000, 7, []);
-    afterFirstRead = () => change(other);
+    const { store, other, during, assertChanged } = await openTwoConnections(t, afterReading);
+    during(() => change(other));
     const batch = await readAliasedArtifacts(store, 4, () => true);
-    assert.equal(afterFirstRead, undefined, 'the other connection wrote during the read');
+    assertChanged();
     assert.deepEqual(
       batch.map(({ id }) => id),
       expectedIds,
     );
+  });
+}
+
+for (const [name, recreate] of [
+  ['deleted', false],
+  ['deleted and created again', true],
+] as const) {
+  test(`two connections: a scope ${name} between two bodies publishes nothing`, async (t) => {
+    const { store, other, reopen, during, assertChanged } = await openTwoConnections(
+      t,
+      'SELECT data',
+    );
+    await store.setMetadata({ scope, authority });
+    const query = resourceQuery<{ projects: string[] }>('config.projects');
+    await store.putQuery({ id: query.id, data: { projects: ['x'] }, bytes: 18, observedAt: 1 });
+    during(async () => {
+      await other.deleteAll();
+      if (recreate) await reopen();
+    });
+    const transport = new ResourceCacheConformanceTransport(scope);
+    transport.connection.authority = authority;
+    const cache = createGatewayResourceCache({ transport, store });
+    try {
+      for (let i = 0; i < 50; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+      assertChanged();
+      assert.equal(store.deleted, true, 'the reader is sealed');
+      assert.equal(cache.peekContentByAlias?.('newest'), undefined);
+      assert.equal(cache.peekContentByAlias?.('older'), undefined);
+      assert.equal(cache.read(query).data, undefined);
+    } finally {
+      await cache.dispose();
+    }
   });
 }

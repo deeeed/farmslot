@@ -700,8 +700,15 @@ export async function createSqliteResourceStore(
       ]);
     },
     listContent: () => read(() => listSqliteContent(db, row.id), []),
-    getAliasedArtifacts: (max) =>
-      read(() => readSqliteAliasedArtifacts(db, row.id, max, available), []),
+    getAliasedArtifacts(maxBytes) {
+      return read(async () => {
+        const batch = await readSqliteAliasedArtifacts(db, row.id, maxBytes, available);
+        // Another connection may delete the scope between bodies. This seals the handle, and a
+        // sealed read returns nothing.
+        await sameIncarnation();
+        return batch;
+      }, []);
+    },
     byteTotals() {
       return read(
         async () => {
