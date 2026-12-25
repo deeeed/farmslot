@@ -263,7 +263,7 @@ export async function relaunchWorkerForFix(
       projectJson: projectVars.projectJson,
       runDomain: parentRun?.domain,
       runId,
-      ...trialLibraryBindings(parentRun),
+      ...trialLibraryBindings(parentRun, vars),
     });
   const effectiveModel = resolveWorkerModel(parentRun, runner, model);
   const roleWindowName =

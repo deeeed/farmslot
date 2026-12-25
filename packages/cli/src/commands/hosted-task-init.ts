@@ -47,6 +47,8 @@ import { isLocalPool } from '../slot-context.js';
 import {
   artifactOnlyReplay,
   optional,
+  type SelectedTaskLibraries,
+  selectedTaskLibraries,
   string,
   stringFields,
   strings,
@@ -73,7 +75,7 @@ export interface HostedTaskInitRequest {
     candidate?: { relativePath: string; markdown: string };
   };
   /** An eval trial's library selection; a node that cannot apply it refuses the request. */
-  recipeLibraries?: string[];
+  recipeLibraries?: SelectedTaskLibraries;
   taskDocumentAdditions?: string;
   templateProvenance?: HandoffMetadata['templateProvenance'];
 }
@@ -181,9 +183,7 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
       'linkedDescriptionsMarkdown',
       'commentSummaryMarkdown',
     ]) ||
-    ![task.task.acceptanceCriteria, value.recipeLibraries].every((entry) =>
-      optional(entry, strings),
-    ) ||
+    !optional(task.task.acceptanceCriteria, strings) ||
     !isRecord(task.handoff) ||
     !string(task.handoff.surface) ||
     !string(task.handoff.project) ||
@@ -220,8 +220,8 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
   )
     return false;
   return (
-    optional(value.templateProvenance, provenance) &&
-    optional(task.handoff.templateProvenance, provenance) &&
+    optional(value.recipeLibraries, selectedTaskLibraries) &&
+    [value, task.handoff].every((entry) => optional(entry.templateProvenance, provenance)) &&
     selectionReasons.includes(String(value.template.selectionReason))
   );
 }
@@ -400,11 +400,12 @@ export function selectHostedTaskTemplate(
  * targeting does. Other pool platforms (`chrome-extension`, `cli`, `web`) name a
  * slot kind, not an adapter, so the shared slot context applies the pack's.
  */
-export function hostedTaskRecipeHostOptions(
+export async function hostedTaskRecipeHostOptions(
   slot: Pick<SlotVars, 'remoteRepo' | 'projectName' | 'slotId' | 'platform' | 'resourceVars'>,
   domain?: string,
-): ReturnType<typeof projectRecipeHostOptions> {
-  return projectRecipeHostOptions('task', slot.remoteRepo, {
+  libraries?: SelectedTaskLibraries,
+): Promise<Awaited<ReturnType<typeof projectRecipeHostOptions>>> {
+  const host = await projectRecipeHostOptions('task', slot.remoteRepo, {
     project: slot.projectName,
     slot: slot.slotId,
     ...(DEVICE_INVENTORY_PLATFORMS.some((platform) => platform === slot.platform)
@@ -413,6 +414,10 @@ export function hostedTaskRecipeHostOptions(
     app: slot.resourceVars.app,
     ...(domain ? { domain } : {}),
   });
+  if (!libraries) return host;
+  // A selection binds what the project declares, never this node's own library path.
+  const env = { ...(host.load?.env ?? process.env), RECIPE_LIBRARY_PATH: libraries.path };
+  return { ...host, recipeLibraries: libraries.names, load: { ...host.load, env } };
 }
 
 /**
@@ -596,20 +601,20 @@ export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResu
         selectedConfiguration: '{"identity":null}',
       });
     }
-    const host = await hostedTaskRecipeHostOptions(slot, request.task.domain);
-    const { recipeLibraries } = request;
-    return await shared.withProjectRecipeHost(
-      { ...host, recipeLibraries },
-      async (selectedHost) => {
-        if (
-          !selectedHost.provider.commandOptions?.task ||
-          !Array.isArray(selectedHost.provider.commandOptions.task.stepGates)
-        )
-          throw refusal('The selected provider does not declare task gates.');
-        const execution = await shared.projectTaskExecution(selectedHost, installation);
-        return produce(execution);
-      },
+    const host = await hostedTaskRecipeHostOptions(
+      slot,
+      request.task.domain,
+      request.recipeLibraries,
     );
+    return await shared.withProjectRecipeHost(host, async (selectedHost) => {
+      if (
+        !selectedHost.provider.commandOptions?.task ||
+        !Array.isArray(selectedHost.provider.commandOptions.task.stepGates)
+      )
+        throw refusal('The selected provider does not declare task gates.');
+      const execution = await shared.projectTaskExecution(selectedHost, installation);
+      return produce(execution);
+    });
   } finally {
     if (candidateSourceDir) fs.rmSync(candidateSourceDir, { recursive: true, force: true });
     if (stat.isFile() || stat.isSymbolicLink()) fs.rmSync(file, { force: true });

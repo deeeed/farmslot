@@ -194,7 +194,7 @@ export async function rehomeNativeParkHandle(
     harnessProfileId: explicitPiHarnessProfileForRun(run, handle.runnerId),
     vars,
     taskLibraries: runTaskLibraries(run),
-    ...trialLibraryBindings(run, owner.context.role),
+    ...trialLibraryBindings(run, vars, owner.context.role),
     blind: blindTrialWorkerBoundary(run, owner.context.role),
     project: projectVars.projectJson,
     projectVars,

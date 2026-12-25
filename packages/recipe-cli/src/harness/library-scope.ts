@@ -59,3 +59,18 @@ export function parseBoundLibraries(
     throw new Error('Invalid retained library selection.');
   return { libraryOwners, recipeLibraries };
 }
+
+/**
+ * What a binding records of a selection: its names, and the commit of each source, which the
+ * task's pinned copies no longer have.
+ */
+export function recordedSelection(
+  recipeLibraries: readonly string[] | undefined,
+  libraries: readonly { name: string; head: string | null }[],
+) {
+  if (!recipeLibraries) return {};
+  return {
+    recipeLibraries,
+    libraryHeads: Object.fromEntries(libraries.map(({ name, head }) => [name, head])),
+  };
+}

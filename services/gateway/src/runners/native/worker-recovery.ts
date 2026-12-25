@@ -424,7 +424,7 @@ async function resumeNativeWorkerExclusive(
           harnessProfileId: explicitPiHarnessProfileForRun(run, context.runner),
           vars,
           taskLibraries: runTaskLibraries(run),
-          ...trialLibraryBindings(run, context.role),
+          ...trialLibraryBindings(run, vars, context.role),
           blind: blindTrialWorkerBoundary(run, context.role),
           project: projectVars.projectJson,
           projectVars,

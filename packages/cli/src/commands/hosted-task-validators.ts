@@ -71,3 +71,18 @@ export function terminalContract(value: unknown): value is WorkerTerminalContrac
     )
   );
 }
+
+export interface SelectedTaskLibraries {
+  names: string[];
+  /** RECIPE_LIBRARY_PATH entries of the selected libraries the project declares only there. */
+  path: string;
+}
+
+export function selectedTaskLibraries(value: unknown): value is SelectedTaskLibraries {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every((key) => key === 'names' || key === 'path') &&
+    strings(value.names) &&
+    typeof value.path === 'string'
+  );
+}

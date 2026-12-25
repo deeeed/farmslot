@@ -812,7 +812,7 @@ export async function dispatchNativeWorker(input: {
     harnessProfileId: explicitPiHarnessProfileForRun(run, input.runner),
     vars,
     taskLibraries: runTaskLibraries(run),
-    ...trialLibraryBindings(run, input.role),
+    ...trialLibraryBindings(run, vars, input.role),
     blind: blindTrialWorkerBoundary(run, input.role),
     taskDir: path.posix.dirname(input.taskFile),
     leaseId: binding.leaseId,

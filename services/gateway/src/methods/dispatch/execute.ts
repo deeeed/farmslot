@@ -1839,7 +1839,7 @@ export async function dispatchExecute(
     projectVars,
     runDomain: currentRun?.domain,
     taskLibraries: pinnedTaskLibraries(taskDir),
-    ...trialLibraryBindings(currentRun),
+    ...trialLibraryBindings(currentRun, vars),
     runId: params.runId,
   });
 

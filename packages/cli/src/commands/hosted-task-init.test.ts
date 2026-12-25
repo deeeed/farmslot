@@ -78,9 +78,9 @@ test('private request accepts the declared grammar and rejects executable or gat
 });
 
 test('a library selection is part of the request grammar, so a node cannot ignore it', () => {
-  const selected = { ...request(), recipeLibraries: ['core'] };
+  const selected = { ...request(), recipeLibraries: { names: ['core'], path: '' } };
   assert.deepEqual(parseHostedTaskInitRequest(selected), selected);
-  for (const recipeLibraries of ['core', [1]])
+  for (const recipeLibraries of [['core'], { names: [1], path: '' }, { names: ['core'] }])
     assert.throws(
       () => parseHostedTaskInitRequest({ ...request(), recipeLibraries }),
       /invalid or forbidden/,
@@ -387,6 +387,29 @@ test('hostedTaskRecipeHostOptions forwards the task domain to scope recipe libra
   );
   assert.equal(host.domain, 'confirmations');
   assert.equal(host.options?.domain, 'confirmations');
+});
+
+test("a library selection replaces the node's own library path", async (t) => {
+  const inherited = process.env.RECIPE_LIBRARY_PATH;
+  process.env.RECIPE_LIBRARY_PATH = 'assets=/node/assets';
+  t.after(() => {
+    if (inherited === undefined) delete process.env.RECIPE_LIBRARY_PATH;
+    else process.env.RECIPE_LIBRARY_PATH = inherited;
+  });
+  const slot = {
+    remoteRepo: '/fixture/checkout',
+    projectName: 'example',
+    slotId: 'fixture-1',
+    platform: 'cli',
+    resourceVars: {},
+  };
+  const selected = await hostedTaskRecipeHostOptions(slot, 'assets', {
+    names: ['core', 'notes'],
+    path: 'notes=/pack/notes',
+  });
+  assert.deepEqual(selected.recipeLibraries, ['core', 'notes']);
+  assert.equal(selected.load?.env?.RECIPE_LIBRARY_PATH, 'notes=/pack/notes');
+  assert.equal('recipeLibraries' in (await hostedTaskRecipeHostOptions(slot)), false);
 });
 
 test('normal hosted tasks cannot weaken configured terminal gates', async () => {

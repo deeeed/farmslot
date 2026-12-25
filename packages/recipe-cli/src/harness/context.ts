@@ -994,7 +994,12 @@ export async function resolveProjectContext(
       cliEntries: optionValues(options.tokens, '--library'),
       ...(options.load?.env ? { env: options.load.env } : {}),
     })
-  ).filter((entry) => isSelectedLibrary(libraryName(entry), options.recipeLibraries));
+  ).filter(
+    (entry) =>
+      isSelectedLibrary(libraryName(entry), options.recipeLibraries) &&
+      // The personal library is the operator's, even under a selected name.
+      !(options.recipeLibraries && entry.origin === 'default'),
+  );
   if (options.resolveSourceBinding && overrides.length)
     throw new ProjectBindingError(
       'SOURCE_UNDECLARED',

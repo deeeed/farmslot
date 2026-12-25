@@ -23,7 +23,7 @@ import {
   resolveHarnessContext,
 } from './context.js';
 import { ProjectBindingError } from './context-state.js';
-import { boundLibraryOptions, parseBoundLibraries } from './library-scope.js';
+import { boundLibraryOptions, parseBoundLibraries, recordedSelection } from './library-scope.js';
 import { isPathWithin } from './paths.js';
 import {
   type ProjectRecipeHost,
@@ -226,7 +226,7 @@ export async function projectTaskExecution(
   const selection: TaskProjectSelection = {
     ...(binding.manifest ? { manifest: binding.manifest } : {}),
     bundledLibrary: host.engine.bundledLibrary.name,
-    ...(binding.recipeLibraries ? { recipeLibraries: binding.recipeLibraries } : {}),
+    ...recordedSelection(binding.recipeLibraries, libraries),
     libraryOwners: Object.fromEntries(
       binding.libraries.map((entry) => [
         entry.name,

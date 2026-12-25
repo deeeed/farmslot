@@ -23,6 +23,8 @@ const pack = path.join(root, 'projects', project);
 const installed = path.join(root, 'installed');
 const provider = path.join(root, 'provider');
 const libraryRoots = { assets: path.join(root, 'assets'), perps: path.join(root, 'perps') };
+// Declared only in its domain's RECIPE_LIBRARY_PATH, which also gives `core` a checkout.
+const notesRoot = path.join(root, 'notes');
 Object.assign(process.env, {
   NODE_TEST_CONTEXT: '1',
   FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
@@ -58,6 +60,7 @@ const revisions = {
   assets: commitRepo(libraryRoots.assets, 'recipes/send.md', 'assets recipe\n'),
   perps: commitRepo(libraryRoots.perps, 'recipes/trade.md', 'perps recipe\n'),
 };
+const notesRevision = commitRepo(notesRoot, 'recipes/note.md', 'notes recipe\n');
 const domainEnv = (name: 'assets' | 'perps') => ({
   set: {
     SKILL_DOMAINS: `${name},agentic`,
@@ -73,7 +76,18 @@ const projectJson = {
   paths: { runtimeDir: 'runtime', artifactDir: 'tasks' },
   hooks: {},
   execution_templates: { sources: [] },
-  command_env: { domains: { assets: domainEnv('assets'), perps: domainEnv('perps') } },
+  command_env: {
+    domains: {
+      assets: domainEnv('assets'),
+      perps: domainEnv('perps'),
+      notes: {
+        set: {
+          MM_HARNESS_LIBRARIES: 'core,notes',
+          RECIPE_LIBRARY_PATH: `notes=${notesRoot}:core=${libraryRoots.perps}`,
+        },
+      },
+    },
+  },
   recipe: {
     adapter: 'headless',
     provider: { module: 'provider.mjs', root: { env: 'EVAL_LIBRARY_PROVIDER_ROOT' } },
@@ -150,7 +164,11 @@ const initialize: typeof hosted.initializeHostedTaskOnSlot = async (_slot, direc
       tokens: ['--project', project],
       projects: [{ root: pack, config: projectJson }],
       domain: input.task.domain,
-      recipeLibraries: input.recipeLibraries,
+      // As the node's `internal task-init` does.
+      ...(input.recipeLibraries && {
+        recipeLibraries: input.recipeLibraries.names,
+        load: { env: { ...process.env, RECIPE_LIBRARY_PATH: input.recipeLibraries.path } },
+      }),
     },
     (host) =>
       projectTaskExecution(host, {
@@ -185,7 +203,7 @@ const { assertTrialLibrariesBound, trialLibraryBindings, relaunchShellPrefix } =
 const { loadProjectVars, loadSlotVars } = await import('../core/config.js');
 const { projectCommandEnvOptions, resolveProjectCommandEnv } =
   await import('../core/project-env.js');
-const { pinnedTaskLibraries } = await import('../tasks/pinned-libraries.js');
+const { boundTaskLibraries, pinnedTaskLibraries } = await import('../tasks/pinned-libraries.js');
 const { wrapWorkerShellCommand } = await import('../runners/launch-command.js');
 const { respawnRetained } = await import('../runners/session-reactivation-options.js');
 const { launchColdContinuationWorker } = await import('../machine-parking/cold-continuation.js');
@@ -270,8 +288,8 @@ const start = (extra: Partial<EvalTrialStartParams> = {}) =>
   );
 
 /** Starts one arm, authors its task on the slot and reads what its worker would get. */
-async function arm(trialId: string, recipeLibraries?: string[]) {
-  const started = await start({ trialId, ...(recipeLibraries ? { recipeLibraries } : {}) });
+async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets') {
+  const started = await start({ trialId, domain, ...(recipeLibraries ? { recipeLibraries } : {}) });
   assert.ok(started.run);
   const { id } = started.run;
   store.updateRun(id, { slotId, status: 'writing-task' });
@@ -287,7 +305,7 @@ async function arm(trialId: string, recipeLibraries?: string[]) {
   const { set } = resolveProjectCommandEnv(projectVars.projectJson, {
     ...projectCommandEnvOptions(vars, projectVars, run.domain),
     taskLibraries: pinnedTaskLibraries(taskDir),
-    ...trialLibraryBindings(run),
+    ...trialLibraryBindings(run, vars),
   });
   const { RECIPE_LIBRARY_PATH, ...environment } = set;
   const shell = wrapWorkerShellCommand('true', {
@@ -296,7 +314,7 @@ async function arm(trialId: string, recipeLibraries?: string[]) {
     vars,
     runDomain: run.domain,
     taskLibraries: pinnedTaskLibraries(taskDir),
-    ...trialLibraryBindings(run),
+    ...trialLibraryBindings(run, vars),
   });
   assert.ok(shell.includes(`export RECIPE_LIBRARY_PATH='${RECIPE_LIBRARY_PATH}'`));
   return {
@@ -308,12 +326,7 @@ async function arm(trialId: string, recipeLibraries?: string[]) {
     relaunch: await relaunchShellPrefix(vars, id),
     pin: receipt.pin as string,
     retained: (receipt.retainedInputs as Array<{ source: string }>).map(({ source }) => source),
-    bound: receipt.bindingIdentity.libraries as Array<{
-      name: string;
-      path: string;
-      head: string | null;
-      sourceFingerprint: string;
-    }>,
+    bound: boundTaskLibraries(taskDir)!.libraries,
     checklist: await readFile(path.join(taskDir, 'CHECKLIST.md'), 'utf8'),
     handoffDomain: (await json('inputs/handoff.json')).domain as string,
     finish: () => {
@@ -383,7 +396,10 @@ test('two arms differ only in the recipe libraries their workers get', async (t)
   assert.ok(core.retained.every((source) => !source.startsWith(libraryRoots.assets)));
   assert.deepEqual([...byName(both).keys()].sort(), ['assets', project]);
   const pinnedAssets = byName(both).get('assets')!;
-  assert.ok(pinnedAssets.path.startsWith(both.pin));
+  assert.equal(pinnedAssets.head, revisions.assets, 'the pinned copy keeps its source commit');
+  for (const value of [core, both])
+    for (const library of value.bound)
+      assert.ok(library.path.startsWith(`${value.pin}/`), `${library.name} is the task's copy`);
   assert.equal(
     both.libraryPath,
     `assets=${pinnedAssets.path}:${project}=${byName(both).get(project)!.path}`,
@@ -474,6 +490,10 @@ test('a task bound to other libraries than the trial selected is refused before 
   const both = await arm('bound', ['core', 'assets']);
   t.after(both.finish);
   assert.doesNotThrow(() => assertTrialLibrariesBound(core.run));
+  assert.throws(
+    () => assertTrialLibrariesBound({ ...core.run, taskFile: path.join(root, 'none/TASK.md') }),
+    /bound none/,
+  );
   for (const [run, taskFile] of [
     [core.run, both.taskFile],
     [both.run, core.taskFile],
@@ -482,7 +502,11 @@ test('a task bound to other libraries than the trial selected is refused before 
       () => assertTrialLibrariesBound({ ...run, taskFile }),
       /differ from the trial's selection/,
     );
-  assert.deepEqual(trialLibraryBindings(core.run, 'review'), {}, 'the judge is not an arm');
+  assert.deepEqual(
+    trialLibraryBindings(core.run, await loadSlotVars(slotId), 'review'),
+    {},
+    'the judge is not an arm',
+  );
 });
 
 test('a relaunched worker keeps the selection, and one without a selection is unchanged', async (t) => {
@@ -526,4 +550,39 @@ test('a relaunched worker keeps the selection, and one without a selection is un
       else assert.equal(respawned.includes('RECIPE_LIBRARY_PATH'), false, name);
     }
   }
+});
+
+test("a node's own library path cannot replace a selected library", async (t) => {
+  process.env.RECIPE_LIBRARY_PATH = `assets=${libraryRoots.perps}`;
+  t.after(() => delete process.env.RECIPE_LIBRARY_PATH);
+  const both = await arm('ambient', ['core', 'assets']);
+  t.after(both.finish);
+  assert.equal(both.bound.find(({ name }) => name === 'assets')?.head, revisions.assets);
+});
+
+test('a library the project declares only in RECIPE_LIBRARY_PATH is pinned too', async (t) => {
+  await assert.rejects(
+    start({ trialId: 'path', domain: 'notes', recipeLibraries: ['notes'] }),
+    /must include core/,
+    'a path entry named like the bundled library does not lift its requirement',
+  );
+  const both = await arm('path', ['core', 'notes'], 'notes');
+  t.after(both.finish);
+  const notes = both.bound.find(({ name }) => name === 'notes');
+  assert.equal(notes?.head, notesRevision);
+  assert.ok(notes?.path.startsWith(`${both.pin}/`));
+  assert.ok(both.libraryPath?.startsWith(`notes=${notes.path}:`));
+  assert.equal(both.libraryPath?.includes(notesRoot), false);
+});
+
+test("a pool that sets RECIPE_LIBRARY_PATH refuses a selected trial's worker", async (t) => {
+  const core = await arm('pool', ['core']);
+  t.after(core.finish);
+  const vars = { ...(await loadSlotVars(slotId)), machineEnv: { RECIPE_LIBRARY_PATH: '/pool' } };
+  const refused = /cannot apply on local, whose pool env sets RECIPE_LIBRARY_PATH/;
+  assert.throws(() => trialLibraryBindings(core.run, vars), refused);
+  await assert.rejects(relaunchShellPrefix(vars, core.run.id), refused);
+  const plain = await arm('pool');
+  t.after(plain.finish);
+  assert.deepEqual(trialLibraryBindings(plain.run, vars), {});
 });

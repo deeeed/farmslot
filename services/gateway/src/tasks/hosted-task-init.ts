@@ -62,6 +62,7 @@ import { runSupersededSince } from '../run-engine/run-generation.js';
 import { getRun } from '../runs/store.js';
 
 import { farmslotDirectoryForSlot } from './agent-runtime-script.js';
+import type { SelectedTaskLibraries } from './pinned-libraries.js';
 import { copyPreparedTaskRootSidecars, copyTaskDirSubdirectories } from './sidecars.js';
 
 const producedTaskFiles = [
@@ -183,7 +184,7 @@ export interface HostedTaskInput {
   task: Omit<TaskInitSpec, 'execution' | 'markCommand' | 'template'>;
   template: SelectedExecutionTemplate;
   /** An eval trial's library selection; an older node refuses the request over the unknown field. */
-  recipeLibraries?: string[];
+  recipeLibraries?: SelectedTaskLibraries;
   /** Frozen bytes for an experiment-local template, transported to the task runtime. */
   candidateTemplateMarkdown?: string;
 }
