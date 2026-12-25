@@ -10,6 +10,7 @@ import {
   readdir,
   readFile,
   rm,
+  symlink,
   unlink,
   utimes,
   writeFile,
@@ -332,6 +333,21 @@ test('sharing leaves a pin its own writable content-check record, and removal ta
   assert.deepEqual((await sweepTaskPins(input)).removed, [path.basename(receipts[0]!.pin)]);
   assert.equal(readFileSync(unknown, 'utf8'), 'not a directory');
   assert.equal((await listOrEmpty(receipts[0]!.pin)).length, 0);
+});
+
+test('whatever sits in the place of a content-check record, the rest of the pin is shared', async (t) => {
+  const { root, tasks, receipts } = await realPins(t);
+  const [directory, linked] = receipts.map((receipt) => path.join(receipt.pin, '.content-check'));
+  await unlink(directory!);
+  await mkdir(directory!);
+  await writeFile(path.join(directory!, 'entry'), 'x');
+  await unlink(linked!);
+  await symlink('nowhere', linked!);
+  const result = await shareTaskPins({ root });
+  assert.deepEqual([result.pins.length, result.failed, result.unverified], [2, [], []]);
+  assert.ok(result.shared > 0);
+  assert.equal(readFileSync(path.join(directory!, 'entry'), 'utf8'), 'x');
+  for (const [index, task] of tasks.entries()) verifiesExactly(task, receipts[index]!);
 });
 
 test('the shipped node program shares pins through the real command boundary', async (t) => {

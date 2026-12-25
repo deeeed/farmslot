@@ -117,8 +117,13 @@ export async function runTaskCommand(
   if (action !== 'init') {
     // Verify, closeout and a mark that can end the task read every retained byte. A mark along
     // the way accepts the last such check while nothing in the pin has changed since.
-    const reuseContentCheck = action === 'mark' && !shared.markCanEndTask([action, ...argv]);
-    const receipt = shared.verifySelectedTask(taskDir, { reuseContentCheck });
+    let contentCheckReused = false;
+    const receipt = shared.verifySelectedTask(taskDir, {
+      reuseContentCheck: action === 'mark' && !shared.markCanEndTask([action, ...argv]),
+      onContentCheckReused: () => {
+        contentCheckReused = true;
+      },
+    });
     if (action === 'verify') {
       process.stdout.write(
         options.json ? `${JSON.stringify(receipt, null, 2)}\n` : `${receipt.resolvedExecutable}\n`,
@@ -129,7 +134,7 @@ export async function runTaskCommand(
     // @farmslot/handoff, so its copy is the default; an explicit HANDOFF_BIN still wins.
     process.env.HANDOFF_BIN ||= fileURLToPath(new URL('../../bin/handoff.mjs', import.meta.url));
     if (receipt.bindingIdentity === null)
-      return shared.handleChecklist([action, ...argv], {}, reuseContentCheck);
+      return shared.handleChecklist([action, ...argv], {}, contentCheckReused);
     return shared.withTaskProjectHost(
       await projectRecipeHostOptions('task', undefined, options),
       taskDir,
@@ -137,7 +142,7 @@ export async function runTaskCommand(
         const policy = provider.commandOptions?.task;
         if (!policy || !Array.isArray(policy.stepGates))
           throw shared.usageError('The selected provider does not declare task gates.');
-        return shared.handleChecklist([action, ...argv], policy, reuseContentCheck);
+        return shared.handleChecklist([action, ...argv], policy, contentCheckReused);
       },
       receipt,
     );

@@ -291,7 +291,7 @@ export async function projectTaskExecution(
 /** Byte verification never executes a path supplied by the task. */
 export function verifySelectedTask(
   taskDir: string,
-  context: { reuseContentCheck?: boolean } = {},
+  context: { reuseContentCheck?: boolean; onContentCheckReused?: () => void } = {},
 ): TaskExecutionProvenance {
   return verifyTaskExecutionProvenance(taskDir, readSelection(taskDir).identity, context);
 }

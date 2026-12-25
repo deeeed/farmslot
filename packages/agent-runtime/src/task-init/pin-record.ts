@@ -80,11 +80,18 @@ function storeChangeTime(pin: string): bigint | undefined {
   });
 }
 
+export interface ContentCheckReuse {
+  /** Accept the pin's last content check while nothing in the pin has changed since. */
+  reuseContentCheck?: boolean;
+  /** Called when the verification passed on that earlier check, so read no pinned tree. */
+  onContentCheckReused?: () => void;
+}
+
 interface PinRecord {
   /** Nothing in the pin has changed since the content check it records. */
   unchanged: boolean;
-  /** Record a passed content check. Call it only once every check of the task has passed. */
-  save(): void;
+  /** Call once every check of the task has passed: records this one, or reports the reuse. */
+  accept(): void;
 }
 
 /**
@@ -100,7 +107,7 @@ function ensurePrivateRecord(pin: string): void {
 }
 
 /** Compare a pin with its record, before any of its content is read, so a later write shows. */
-function readPinRecord(pin: string): PinRecord {
+function readPinRecord(pin: string, onReused?: () => void): PinRecord {
   ifStoreAllows(() => ensurePrivateRecord(pin));
   const now = ifStoreAllows(() => storeChangeTime(pin));
   const recorded = ifStoreAllows(() => fs.readFileSync(path.join(pin, PIN_RECORD), 'utf8'));
@@ -108,7 +115,8 @@ function readPinRecord(pin: string): PinRecord {
   const unchanged = current !== undefined && current.digest === recorded;
   return {
     unchanged,
-    save() {
+    accept() {
+      if (unchanged) onReused?.();
       if (unchanged || !current || now === undefined) return;
       // A write in the same clock tick as an entry's last change would leave its ctime equal.
       // Record only once every entry is older than a tick: up to 2 s where times are whole seconds.
@@ -127,17 +135,18 @@ function readPinRecord(pin: string): PinRecord {
 
 /**
  * Compare every retained tree with its receipt digest: the first changed input's path, or
- * `package`. With `reuse`, trees inside a pin that is unchanged since its record are not read,
- * and `record.save()` keeps this check for the next mark. `installation` is a scripted task's
+ * `package`. With `reuseContentCheck`, trees inside a pin that is unchanged since its record are not read,
+ * and `record.accept()` keeps this check for the next mark. `installation` is a scripted task's
  * linked CLI, whose files are outside the pin and so have no record.
  */
 export function checkRetainedTrees(
   pin: string,
   receipt: TaskExecutionProvenance,
   installation: string | undefined,
-  reuse: boolean,
+  { reuseContentCheck, onContentCheckReused }: ContentCheckReuse,
 ): { changed: string | undefined; record: PinRecord | undefined } {
-  const record = reuse && !installation ? readPinRecord(pin) : undefined;
+  const record =
+    reuseContentCheck && !installation ? readPinRecord(pin, onContentCheckReused) : undefined;
   // The entry itself must live in the pin, not only what a link there points to.
   const covered = (file: string): boolean =>
     record?.unchanged === true &&

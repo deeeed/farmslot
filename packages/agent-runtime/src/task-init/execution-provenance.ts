@@ -17,7 +17,7 @@ import {
   taskInputDigest,
   taskInstallationDigests,
 } from './pin.js';
-import { checkRetainedTrees, installPin } from './pin-record.js';
+import { checkRetainedTrees, type ContentCheckReuse, installPin } from './pin-record.js';
 
 export type TaskRecipeBindingIdentity = Pick<
   RecipeConformanceIdentity,
@@ -260,7 +260,7 @@ function isReceipt(value: unknown): value is TaskExecutionProvenance {
 export function verifyTaskExecutionProvenance(
   taskDir: string,
   expectedBindingIdentity: TaskRecipeBindingIdentity | null,
-  context: { runId?: string; reuseContentCheck?: boolean } = {},
+  context: { runId?: string } & ContentCheckReuse = {},
 ): TaskExecutionProvenance {
   const value: unknown = JSON.parse(fs.readFileSync(path.join(taskDir, receiptFile), 'utf8'));
   if (isRecord(value) && !('bindingIdentity' in value)) {
@@ -361,7 +361,7 @@ export function verifyTaskExecutionProvenance(
     pin,
     value,
     installed ? distribution : undefined,
-    context.reuseContentCheck === true,
+    context,
   );
   if (changed && changed !== 'package')
     throw new TaskProvenanceError('TASK_INPUT_CHANGED', `Retained task input changed: ${changed}`);
@@ -380,7 +380,7 @@ export function verifyTaskExecutionProvenance(
       'The retained task executable or its package changed.',
     );
   }
-  record?.save();
+  record?.accept();
   return value;
 }
 

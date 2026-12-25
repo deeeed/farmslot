@@ -478,3 +478,20 @@ test('a numbered mark that completes the run reads every pinned byte first', asy
   assert.deepEqual(await markStep(t, task, '2'), { status: 0, reads: 1 });
   assert.equal(signal(), 'complete');
 });
+
+test('a mark that did read every pinned byte completes a run whose checklist changed', async (t) => {
+  restoreHandoffBin(t, undefined);
+  const task = retainedUnboundTask(t);
+  const checklist = path.join(task, 'CHECKLIST.md');
+  const rows = '- [x] one\n- [ ] Finish with `./mark complete --mark-last --skip-learnings`\n';
+  fs.writeFileSync(checklist, `${rows}- [ ] three\n`);
+  fs.writeFileSync(path.join(task, 'artifacts/report.md'), 'Done.\n');
+  fs.writeFileSync(path.join(task, 'SIGNAL.json'), '{"status":"running"}\n');
+  // No record yet: allowed to reuse one, this mark had to read everything instead.
+  const shorten = () => fs.writeFileSync(checklist, rows);
+  assert.deepEqual(await markStep(t, task, '2', shorten), { status: 0, reads: 1 });
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(task, 'SIGNAL.json'), 'utf8')).status,
+    'complete',
+  );
+});

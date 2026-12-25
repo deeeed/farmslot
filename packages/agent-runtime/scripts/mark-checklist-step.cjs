@@ -113,6 +113,20 @@ function usage() {
   process.exit(2);
 }
 
+// The caller accepted an earlier content check of the task's pinned tooling for this mark.
+const contentCheckReused = process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED === '1';
+delete process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED;
+
+/** Ending the run, or a child of it, takes a full check. Call before any write. */
+function refuseOnReusedContentCheck() {
+  if (!contentCheckReused) return;
+  console.error(
+    'This mark ends work, which needs a full check of the pinned tooling, but it reused an ' +
+      'earlier check. Nothing was marked. Run the same command again, with the same arguments.',
+  );
+  process.exit(1);
+}
+
 function isMarkStepToken(token) {
   if (token === '--help' || token === '-h') return true;
   const lower = String(token).toLowerCase();
@@ -136,6 +150,8 @@ function resolveMarkInvocation(rawArgs) {
     // Child-unit verbs own their own argument grammar (`sub start <id> …`), so
     // they are routed before the parent step parser sees a non-step token.
     if (rawArgs[1] === 'sub') {
+      // A blocked child blocks its parent's run.
+      if (['complete', 'blocked'].includes(rawArgs[3])) refuseOnReusedContentCheck();
       process.exit(runSubtaskCommand(firstPath, rawArgs.slice(2)));
     }
     const parsed = parseTaskDirMarkArgs(firstPath, rawArgs.slice(1), {
@@ -747,20 +763,10 @@ function completionRowFlags() {
   );
 }
 
-// The caller saw a mark that could not complete the run and so accepted the pin's last content
-// check. Only the decision made here counts: the checklist can have changed since.
-const contentCheckReused = process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED === '1';
-delete process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED;
 const completionFlags = completionRowFlags();
+// Decided on the checklist read here, which can have changed since the caller read it.
+if (terminalCommand || completionFlags) refuseOnReusedContentCheck();
 if (completionFlags) {
-  if (contentCheckReused) {
-    console.error(
-      `step ${stepNumber} became the completion row while this mark was checked, and completing a ` +
-        'run needs a full check of its pinned tooling. Nothing was marked. ' +
-        `Run the same mark again: ${path.join(taskDir, 'mark')} ${stepNumber}`,
-    );
-    process.exit(1);
-  }
   // Marking the row again restates its claim, as on any other row: completion ticks an open row
   // only, so without this a proof rewritten after the row's mark would be refused every time.
   try {

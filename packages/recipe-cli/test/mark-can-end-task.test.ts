@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { markCanEndTask } from '../src/harness/index.js';
+import { handleChecklist, markCanEndTask } from '../src/harness/index.js';
 
 test('only a mark that cannot end the task may reuse a content check', (t) => {
   const taskDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mark-can-end-'));
@@ -40,3 +40,49 @@ test('only a mark that cannot end the task may reuse a content check', (t) => {
   fs.appendFileSync(path.join(taskDir, 'CHECKLIST.md'), '```\n- [ ] an example\n```\n');
   assert.equal(canEnd('3'), true);
 });
+
+const ending = {
+  complete: ['complete', '--mark-last', '--skip-learnings'],
+  'complete in capitals': ['COMPLETE', '--mark-last', '--skip-learnings'],
+  'no-change': ['no-change', '--reason', 'checked', '--mark-last', '--skip-learnings'],
+  blocked: ['blocked', '--reason', 'waiting'],
+  'a blocked child': ['sub', 'unit', 'blocked', '--reason', 'waiting'],
+  'a completed child': ['sub', 'unit', 'complete', '--mark-last'],
+  'the completion row': ['2'],
+};
+for (const [name, args] of Object.entries(ending))
+  test(`a reused content check cannot end the task: ${name}`, async (t) => {
+    const taskDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mark-reused-'));
+    t.after(() => fs.rmSync(taskDir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(taskDir, 'artifacts'));
+    fs.writeFileSync(path.join(taskDir, 'artifacts/report.md'), 'Done.\n');
+    fs.writeFileSync(path.join(taskDir, 'artifacts/no-change-report.md'), 'None needed.\n');
+    fs.writeFileSync(
+      path.join(taskDir, 'CHECKLIST.md'),
+      '- [ ] one\n- [ ] Finish with `./mark complete --mark-last --skip-learnings`\n',
+    );
+    const child = args[0] === 'sub';
+    const step = (...rest: string[]) => handleChecklist(['mark', taskDir, ...rest]);
+    assert.equal(await step('start'), 0);
+    if (child)
+      assert.equal(
+        await step('sub', 'start', 'unit', '--step', '1', '--from', 'inline:- [ ] only'),
+        0,
+      );
+    else assert.equal(await step('1'), 0);
+    const files = () =>
+      fs
+        .readdirSync(taskDir, { recursive: true, encoding: 'utf8' })
+        .sort()
+        .map((file) => path.join(taskDir, file))
+        .map((file) => [file, fs.statSync(file).isFile() && fs.readFileSync(file, 'utf8')]);
+    const before = files();
+    let hooks = 0;
+    const options = { beforeComplete: () => void (hooks += 1) };
+    assert.equal(await handleChecklist(['mark', taskDir, ...args], options, true), 1);
+    assert.deepEqual(files(), before);
+    assert.equal(hooks, 0);
+    // The refusal is about the check alone: the same command passes with a full one.
+    assert.equal(await handleChecklist(['mark', taskDir, ...args], options, false), 0);
+    assert.notDeepEqual(files(), before);
+  });

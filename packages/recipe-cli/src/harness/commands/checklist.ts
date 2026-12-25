@@ -355,7 +355,7 @@ function subtaskParentGates(
   }
 }
 
-/** On a reused content check of the task's pin the engine refuses to complete the run. */
+/** On a reused content check of the task's pin the engine refuses to end the run. */
 function spawnMark(args: string[], contentCheckReused: boolean): SpawnSyncReturns<Buffer> {
   return spawnSync(process.execPath, [MARK_SCRIPT, ...args], {
     stdio: 'inherit',
@@ -410,7 +410,8 @@ export async function handleChecklist(
     if (refused !== null) return refused;
   }
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
-  if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
+  // The engine refuses to complete on a reused check, so there is nothing to prepare.
+  if (step === 'complete' && !contentCheckReused) options.beforeComplete?.(resolvedTaskDir);
 
   const result = spawnMark([resolvedTaskDir, ...forwarded], contentCheckReused);
   if (result.error) {

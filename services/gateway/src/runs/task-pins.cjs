@@ -410,10 +410,11 @@ async function sharePin(pin, context) {
   const after = new Map();
   const walk = async (dir) => {
     for (const name of await fs.readdir(dir)) {
+      if (dir === pin && ['provenance.json', PIN_RECORD].includes(name)) continue;
       const file = path.join(dir, name);
       const info = await fs.lstat(file);
       if (info.isDirectory()) await walk(file);
-      else if (info.isFile() && !(dir === pin && ['provenance.json', PIN_RECORD].includes(name))) {
+      else if (info.isFile()) {
         const relative = path.relative(pin, file);
         const hash = await shareFile(file, info, before.hashes.get(relative), context);
         if (hash) after.set(relative, hash);

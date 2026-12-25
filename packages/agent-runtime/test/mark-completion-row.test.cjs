@@ -155,7 +155,10 @@ test('a mark on a reused content check never completes the run, and changes noth
   const before = [checklist(dir), signal(dir)];
   const refused = reused('2');
   assert.equal(refused.status, 1, refused.stdout);
-  assert.match(refused.stderr, /Nothing was marked\. Run the same mark again: .*\/mark 2/);
+  assert.match(
+    refused.stderr,
+    /Nothing was marked\. Run the same command again, with the same arguments\./,
+  );
   assert.deepEqual([checklist(dir), signal(dir)], before);
   assert.equal(mark(dir, '2').status, 0);
   assert.equal(signal(dir).status, 'complete');

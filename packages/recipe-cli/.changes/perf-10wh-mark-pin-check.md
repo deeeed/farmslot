@@ -1,1 +1,1 @@
-- `verifySelectedTask` accepts `reuseContentCheck`, `markCanEndTask` tells a caller when a mark needs the full check instead, and `handleChecklist` refuses to complete a run on a reused check.
+- `verifySelectedTask` accepts `reuseContentCheck`, `markCanEndTask` tells a caller when a mark needs the full check instead, and `handleChecklist` refuses to end a run on a reused check.
