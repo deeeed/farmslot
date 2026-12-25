@@ -212,7 +212,7 @@ export async function refreshSlotViewDrafts(view: SlotView): Promise<void> {
   const store = view._draftStore;
   const scopeId = getEditorDraftScopeId();
   if (!store || !scopeId) {
-    view._slotDrafts = [];
+    if (view._slotDrafts.length) view._slotDrafts = [];
     return;
   }
   const writer = draftScopeWriter(scopeId);
@@ -231,6 +231,8 @@ export async function refreshSlotViewDrafts(view: SlotView): Promise<void> {
   await store.sweep();
   const drafts = await store.list(scopeId, view.slotId);
   if (refresh !== view._draftRefresh || scopeId !== getEditorDraftScopeId()) return;
+  // Without a draft before or after, as on most slots, the view has nothing to render again.
+  if (!drafts.length && !view._slotDrafts.length && !view._fileDrafts.size) return;
   view._slotDrafts = drafts.filter((draft) => draft.state !== 'hidden');
   const runId = view._slot?.currentRunId ?? null;
   view._fileDrafts = new Map(

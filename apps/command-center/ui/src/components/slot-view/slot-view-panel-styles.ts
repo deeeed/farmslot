@@ -1,7 +1,6 @@
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
-import type { RecoveryPhase } from '../../utils/reconnect.js';
 
-export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string {
+export function renderSlotViewPanelStyles(): string {
   return `
       /* --- Toolbar, gate card and workbench tabs --- */
       slot-view .sv-toolbar {
@@ -325,7 +324,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         font-size: ${fonts.sizeXs};
         letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: ${recoveryPhase === 'error' ? colors.statusFail : colors.accent};
+        color: ${colors.accent};
       }
       slot-view .sv-recovery-title {
         font-size: ${fonts.sizeMd};

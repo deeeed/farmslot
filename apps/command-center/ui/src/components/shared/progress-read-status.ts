@@ -6,11 +6,21 @@ import type { ProgressReadNotice } from '../../utils/progress-read-status.js';
 
 import { ReadNoticeDelay } from './read-notice-delay.js';
 
+function noticeChanged(next?: ProgressReadNotice, previous?: ProgressReadNotice): boolean {
+  return (
+    next?.kind !== previous?.kind ||
+    next?.text !== previous?.text ||
+    next?.detail !== previous?.detail
+  );
+}
+
 /** Shared read notice and retry control; an absent notice occupies no space. */
 @customElement('progress-read-status')
 export class ProgressReadStatus extends LitElement {
-  @property({ attribute: false }) notice?: ProgressReadNotice;
-  @property({ attribute: false }) retry?: () => void;
+  @property({ attribute: false, hasChanged: noticeChanged }) notice?: ProgressReadNotice;
+  /** Called when pressed, so another function in its place needs no render. */
+  @property({ attribute: false, hasChanged: (next, previous) => !next !== !previous })
+  retry?: () => void;
   @property({ type: Boolean }) connected = true;
   @property({ type: Boolean }) delayRefresh = false;
   @property() scopeKey = '';

@@ -2,7 +2,12 @@ import { LitElement, nothing, type ReactiveController, type ReactiveControllerHo
 import { AsyncDirective } from 'lit/async-directive.js';
 import { Directive, directive, type Part, PartType } from 'lit/directive.js';
 
-import { createViewStateContext, type ViewStateContext, viewToggleField } from '@farmslot/protocol';
+import {
+  createViewStateContext,
+  type ViewStateContext,
+  type ViewStateValues,
+  viewToggleField,
+} from '@farmslot/protocol';
 
 import { buildHash, hashParams, hashRoute } from './url-state.js';
 
@@ -138,9 +143,17 @@ export class ViewStateBindings implements ReactiveController {
     this.unsubscribe = browserViewState.subscribe(this.restore);
   }
   hostUpdate(): void {
-    browserViewState.update((values) => {
-      for (const binding of this.bindings) binding.persist(values);
-    });
+    // Runs on every render of the host, which seldom changes one: only a change reads the address.
+    const changes: Array<(values: ViewStateValues) => void> = [];
+    const recorder: ViewStateValues = {
+      get: (field) => browserViewState.get(field),
+      set: (field, value) => changes.push((values) => values.set(field, value)),
+    };
+    for (const binding of this.bindings) binding.persist(recorder);
+    if (changes.length)
+      browserViewState.update((values) => {
+        for (const change of changes) change(values);
+      });
   }
   hostDisconnected(): void {
     this.unsubscribe?.();

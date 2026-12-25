@@ -181,7 +181,7 @@ export function renderRecoveryOverlay(view: SlotView) {
     ? html`
         <div class="sv-recovery-overlay" role="status" aria-live="polite">
           <div class="sv-recovery-card">
-            <div class="sv-recovery-eyebrow">
+            <div class="sv-recovery-eyebrow ${view._recoveryPhase === 'error' ? 'error' : ''}">
               ${view._recoveryPhase === 'error'
                 ? 'Recovery blocked'
                 : view._recoveryPhase === 'stale'
