@@ -11,6 +11,8 @@
 
 import { observeAntigravityAccount } from '@farmslot/agent-runtime/native/antigravity';
 import {
+  canonicalAccountIdentity,
+  type NativeAccountAuthHealth,
   type NativeAccountObservation,
   type ProviderUsageWindow,
   providerUsageWindows,
@@ -26,7 +28,12 @@ import { shellQuote } from '../core/tmux.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
 
 import { probeOpenCodeAccounts, probePiAccounts } from './account-inventory.js';
-import { formatClaudeAuthLoginMethod, probeClaudeAuthStatus } from './claude-auth-status.js';
+import {
+  claudeSubscriptionError,
+  claudeSubscriptionSource,
+  formatClaudeAuthLoginMethod,
+  probeClaudeAuthStatus,
+} from './claude-auth-status.js';
 import { claudeHookObservability } from './claude-observability.js';
 import { formatCodexAuthLoginMethod, probeCodexAuthStatus } from './codex-auth-status.js';
 import { probeCodexBarUsageForRunner, RUNNER_TO_CODEXBAR_PROVIDER } from './codexbar-usage.js';
@@ -96,6 +103,12 @@ export interface RunnerActiveSubscription {
   authPath?: string | null;
   /** Email / identity from CodexBar (or null when unknown). */
   accountEmail: string | null;
+  /** Canonical account identity (`<runner>:<orgId|email>`) when reported. */
+  accountIdentity?: string | null;
+  /** ISO timestamp when the active login expires, when reported. */
+  loginExpiresAt?: string | null;
+  /** Auth health derived from login state and `loginExpiresAt`. */
+  authHealth?: NativeAccountAuthHealth;
   remainingPercent: number | null;
   usedPercent: number | null;
   resetsAt: string | null;
@@ -254,31 +267,42 @@ const claudeStatusProvider: RunnerStatusProvider = {
       probeClaudeAuthStatus({ vars }),
       codexBarFields(vars, 'claude'),
     ]);
+    if (auth.authHealth === 'signed_out') {
+      return {
+        runner: 'claude',
+        accountLabel: null,
+        accountEmail: null,
+        loginExpiresAt: null,
+        authHealth: 'signed_out',
+        remainingPercent: null,
+        usedPercent: null,
+        resetsAt: null,
+        loginMethod: null,
+        source: 'claude-auth',
+        supportsAccountBinding: false,
+        codexBarProviderId: RUNNER_TO_CODEXBAR_PROVIDER.claude ?? null,
+        outcome: { identity: 'observed', quota: 'absent' },
+      };
+    }
     const accountEmail = auth.email ?? usage.accountEmail;
-    const loginMethod = formatClaudeAuthLoginMethod(auth) ?? usage.loginMethod;
+    const accountIdentity = canonicalAccountIdentity('claude', {
+      organizationId: auth.orgId,
+      email: accountEmail,
+    });
     const hasIdentity = Boolean(
       accountEmail || auth.loggedIn || usage.usedPercent != null || usage.remainingPercent != null,
     );
-    let source: RunnerSubscriptionSource = 'unsupported';
-    if (auth.email || auth.loggedIn) source = 'claude-auth';
-    else if (usage.accountEmail || usage.usedPercent != null || usage.remainingPercent != null) {
-      source = 'codexbar';
-    } else if (auth.error || usage.error) {
-      source = 'error';
-    }
-    const error =
-      !accountEmail && (auth.error || usage.error)
-        ? [auth.error, usage.error].filter(Boolean).join('; ')
-        : usage.error && accountEmail
-          ? undefined // identity ok; drop quota-only noise from Setup row
-          : usage.error;
+    const error = claudeSubscriptionError(accountEmail, auth.error, usage.error);
     return {
       runner: 'claude',
       accountLabel: hasIdentity ? AMBIENT_ACCOUNT_LABEL : null,
       accountEmail,
+      ...(accountIdentity ? { accountIdentity } : {}),
+      ...(auth.loginExpiresAt !== undefined ? { loginExpiresAt: auth.loginExpiresAt } : {}),
+      ...(auth.authHealth ? { authHealth: auth.authHealth } : {}),
       ...quotaFields(usage),
-      loginMethod,
-      source,
+      loginMethod: formatClaudeAuthLoginMethod(auth) ?? usage.loginMethod,
+      source: claudeSubscriptionSource(auth, usage),
       supportsAccountBinding: false,
       codexBarProviderId: RUNNER_TO_CODEXBAR_PROVIDER.claude ?? null,
       ...(error ? { error } : {}),

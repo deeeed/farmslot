@@ -6,6 +6,8 @@
 
 import { spawn } from 'node:child_process';
 
+import { deriveAuthHealth, type NativeAccountAuthHealth } from '@farmslot/protocol';
+
 import type { loadSlotVars } from '../core/config.js';
 import { execOnSlot, isLocal } from '../core/exec.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
@@ -16,7 +18,10 @@ export interface ClaudeAuthStatus {
   /** e.g. max, pro, team — maps to loginMethod in the UI. */
   subscriptionType: string | null;
   authMethod: string | null;
+  orgId?: string | null;
   orgName: string | null;
+  loginExpiresAt?: string | null;
+  authHealth?: NativeAccountAuthHealth;
   error?: string;
 }
 
@@ -25,47 +30,67 @@ const EMPTY: ClaudeAuthStatus = {
   email: null,
   subscriptionType: null,
   authMethod: null,
+  orgId: null,
   orgName: null,
+  loginExpiresAt: null,
 };
 
-/** Parse `claude auth status --json` stdout (tokens never present). */
-export function parseClaudeAuthStatusJson(stdout: string): ClaudeAuthStatus {
-  const trimmed = stdout.trim();
-  if (!trimmed) {
-    return { ...EMPTY, error: 'empty-output' };
-  }
+function parseLoginExpiresAt(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
+function trimmedString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function parseTrailingJsonObject(
+  trimmed: string,
+): { row: Record<string, unknown> } | { error: string } {
   let data: unknown;
   try {
     data = JSON.parse(trimmed);
   } catch {
     const start = trimmed.lastIndexOf('{');
-    if (start < 0) return { ...EMPTY, error: 'unparseable' };
+    if (start < 0) return { error: 'unparseable' };
     try {
       data = JSON.parse(trimmed.slice(start));
     } catch {
-      return { ...EMPTY, error: 'unparseable' };
+      return { error: 'unparseable' };
     }
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return { ...EMPTY, error: 'empty-row' };
+    return { error: 'empty-row' };
   }
-  const row = data as Record<string, unknown>;
-  const email = typeof row.email === 'string' && row.email.trim() ? row.email.trim() : null;
-  const subscriptionType =
-    typeof row.subscriptionType === 'string' && row.subscriptionType.trim()
-      ? row.subscriptionType.trim()
-      : null;
-  const authMethod =
-    typeof row.authMethod === 'string' && row.authMethod.trim() ? row.authMethod.trim() : null;
-  const orgName = typeof row.orgName === 'string' && row.orgName.trim() ? row.orgName.trim() : null;
-  const loggedIn = row.loggedIn === true || Boolean(email);
+  return { row: data as Record<string, unknown> };
+}
 
+/** Parse `claude auth status --json` stdout (tokens never present). */
+export function parseClaudeAuthStatusJson(stdout: string, nowMs = Date.now()): ClaudeAuthStatus {
+  const trimmed = stdout.trim();
+  if (!trimmed) return { ...EMPTY, error: 'empty-output' };
+  const parsed = parseTrailingJsonObject(trimmed);
+  if ('error' in parsed) return { ...EMPTY, error: parsed.error };
+  const { row } = parsed;
+  const loggedIn = row.loggedIn === true;
+  const loginExpiresAt = loggedIn ? parseLoginExpiresAt(row.loginExpiresAt) : null;
+  const authHealth = deriveAuthHealth(
+    { login: loggedIn ? 'authenticated' : 'signed-out', loginExpiresAt },
+    nowMs,
+  );
+  if (!loggedIn) {
+    return { ...EMPTY, ...(authHealth ? { authHealth } : {}) };
+  }
   return {
-    loggedIn,
-    email,
-    subscriptionType,
-    authMethod,
-    orgName,
+    loggedIn: true,
+    email: trimmedString(row.email),
+    subscriptionType: trimmedString(row.subscriptionType),
+    authMethod: trimmedString(row.authMethod),
+    orgId: trimmedString(row.orgId),
+    orgName: trimmedString(row.orgName),
+    loginExpiresAt,
+    ...(authHealth ? { authHealth } : {}),
   };
 }
 
@@ -75,6 +100,33 @@ export function formatClaudeAuthLoginMethod(status: ClaudeAuthStatus): string | 
   if (status.subscriptionType) parts.push(status.subscriptionType);
   if (status.authMethod) parts.push(status.authMethod);
   return parts.length ? parts.join(' · ') : null;
+}
+
+export function claudeSubscriptionSource(
+  auth: ClaudeAuthStatus,
+  usage: {
+    accountEmail: string | null;
+    usedPercent: number | null;
+    remainingPercent: number | null;
+    error?: string;
+  },
+): 'claude-auth' | 'codexbar' | 'error' | 'unsupported' {
+  if (auth.email || auth.loggedIn) return 'claude-auth';
+  if (usage.accountEmail || usage.usedPercent != null || usage.remainingPercent != null) {
+    return 'codexbar';
+  }
+  return auth.error || usage.error ? 'error' : 'unsupported';
+}
+
+export function claudeSubscriptionError(
+  accountEmail: string | null,
+  authError: string | undefined,
+  usageError: string | undefined,
+): string | undefined {
+  if (!accountEmail && (authError || usageError)) {
+    return [authError, usageError].filter(Boolean).join('; ');
+  }
+  return accountEmail ? undefined : usageError;
 }
 
 function spawnClaudeAuthLocal(

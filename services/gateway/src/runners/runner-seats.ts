@@ -9,6 +9,7 @@
  */
 import { nativeRunnerDefinitions } from '@farmslot/agent-runtime/native/registry';
 import {
+  canonicalAccountIdentity,
   exhaustedWindowResetsAt,
   type NativeAccountObservation,
   type ProviderRunnerUsageMirror,
@@ -99,6 +100,12 @@ export function seatUsage(
   const observation = result.observation;
   const windows = observation?.quota?.windows ?? [];
   const primary = windows.find((window) => window.kind === 'primary') ?? windows[0];
+  const accountIdentity = observation
+    ? canonicalAccountIdentity(observation.runner, {
+        organizationId: observation.identity?.organizationId,
+        email: observation.identity?.email,
+      })
+    : null;
   const error =
     result.error ??
     (observation && observation.login !== 'authenticated' && !windows.length
@@ -106,6 +113,11 @@ export function seatUsage(
       : undefined);
   return {
     accountEmail: observation?.identity?.email ?? null,
+    ...(accountIdentity ? { accountIdentity } : {}),
+    ...(observation?.loginExpiresAt !== undefined
+      ? { loginExpiresAt: observation.loginExpiresAt }
+      : {}),
+    ...(observation?.authHealth ? { authHealth: observation.authHealth } : {}),
     remainingPercent: primary?.remainingPercent ?? null,
     usedPercent: primary?.usedPercent ?? null,
     resetsAt: primary?.resetsAt ?? null,
@@ -167,6 +179,21 @@ function seatDescribedBy(
   );
 }
 
+function mergedAuthMeta(
+  primary: ProviderRunnerUsageMirror | null | undefined,
+  fallback: ProviderRunnerUsageMirror | null | undefined,
+): Pick<ProviderRunnerUsageMirror, 'accountIdentity' | 'loginExpiresAt' | 'authHealth'> {
+  const accountIdentity = primary?.accountIdentity ?? fallback?.accountIdentity;
+  const loginExpiresAt =
+    primary?.loginExpiresAt !== undefined ? primary.loginExpiresAt : fallback?.loginExpiresAt;
+  const authHealth = primary?.authHealth ?? fallback?.authHealth;
+  return {
+    ...(accountIdentity ? { accountIdentity } : {}),
+    ...(loginExpiresAt !== undefined ? { loginExpiresAt } : {}),
+    ...(authHealth ? { authHealth } : {}),
+  };
+}
+
 /**
  * Joins the host-level probe (CodexBar) with the native seats. A live native read wins; the
  * probe's live quota fills or replaces an event sample on the seat it describes. The runner's
@@ -201,14 +228,30 @@ export function joinSeatUsage(
       observedAt: now.toISOString(),
     };
   });
-  const active = rows.find((row) => row.seat?.active && row.windows?.length);
-  if (!active) return { usage, seats: rows, nativeRead: false };
+  const activeSeat = rows.find((row) => row.seat?.active);
+  const active = activeSeat?.windows?.length ? activeSeat : undefined;
+  if (!active) {
+    const authMeta = mergedAuthMeta(usage, activeSeat);
+    if (!activeSeat || !Object.keys(authMeta).length) {
+      return { usage, seats: rows, nativeRead: false };
+    }
+    const base: ProviderRunnerUsageMirror = usage ?? {
+      accountEmail: activeSeat.accountEmail,
+      remainingPercent: null,
+      usedPercent: null,
+      resetsAt: null,
+      loginMethod: activeSeat.loginMethod,
+      source: activeSeat.source,
+    };
+    return { usage: { ...base, ...authMeta }, seats: rows, nativeRead: false };
+  }
   const { seat: _seat, error: _error, ...quota } = active;
   const host = described?.row.seat?.active ? usage : null;
   return {
     usage: {
       ...quota,
       accountEmail: active.accountEmail ?? host?.accountEmail ?? null,
+      ...mergedAuthMeta(active, host),
       loginMethod: host?.loginMethod ?? active.loginMethod,
       source: host?.source ?? active.source,
     },

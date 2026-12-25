@@ -30,10 +30,50 @@ describe('parseClaudeAuthStatusJson', () => {
     assert.equal(parsed.error, 'unparseable');
   });
 
-  it('handles logged-out payload', () => {
-    const parsed = parseClaudeAuthStatusJson(JSON.stringify({ loggedIn: false }));
+  it('handles logged-out payload without letting cached email mask signed-out state', () => {
+    const parsed = parseClaudeAuthStatusJson(
+      JSON.stringify({ loggedIn: false, email: 'cached@example.com', orgId: 'org-cached' }),
+    );
     assert.equal(parsed.loggedIn, false);
     assert.equal(parsed.email, null);
+    assert.equal(parsed.orgId, null);
+    assert.equal(parsed.authHealth, 'signed_out');
+  });
+
+  it('derives authHealth from loginExpiresAt (ok, expiring_soon, expired)', () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00.000Z');
+    const ok = parseClaudeAuthStatusJson(
+      JSON.stringify({
+        loggedIn: true,
+        email: 'a@b.com',
+        orgId: 'org-1',
+        loginExpiresAt: '2027-01-16T14:55:49.913Z',
+      }),
+      nowMs,
+    );
+    assert.equal(ok.authHealth, 'ok');
+    assert.equal(ok.orgId, 'org-1');
+    assert.equal(ok.loginExpiresAt, '2027-01-16T14:55:49.913Z');
+
+    const expiring = parseClaudeAuthStatusJson(
+      JSON.stringify({
+        loggedIn: true,
+        email: 'a@b.com',
+        loginExpiresAt: '2026-12-26T06:00:00.000Z',
+      }),
+      nowMs,
+    );
+    assert.equal(expiring.authHealth, 'expiring_soon');
+
+    const expired = parseClaudeAuthStatusJson(
+      JSON.stringify({
+        loggedIn: true,
+        email: 'a@b.com',
+        loginExpiresAt: '2026-12-25T11:00:00.000Z',
+      }),
+      nowMs,
+    );
+    assert.equal(expired.authHealth, 'expired');
   });
 });
 

@@ -1,0 +1,1 @@
+- Surface 5h/7d quota utilization bars, `loginExpiresAt` expiry warnings, and fleet-deduplicated account status in Fleet machine setup and Machine Config runner accounts views.

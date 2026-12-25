@@ -1,11 +1,15 @@
 /**
  * Pure view model for subscription quota windows, shared by Command Center, Companion
- * and `farmslot quota`: compact reset countdowns, window labels, and one row per seat.
+ * and `farmslot quota`: compact reset countdowns, window labels, auth expiry warnings,
+ * fleet-deduplicated account status, and one row per seat.
  */
-import type {
-  ProviderAccountsSnapshot,
-  ProviderRunnerAccountStatus,
-  ProviderRunnerUsageMirror,
+import type { NativeAccountAuthHealth } from '../rpc/native-profile.js';
+
+import {
+  canonicalAccountIdentity,
+  type ProviderAccountsSnapshot,
+  type ProviderRunnerAccountStatus,
+  type ProviderRunnerUsageMirror,
 } from './provider-accounts.js';
 import { type ProviderUsageWindow, providerUsageWindow } from './provider-usage-windows.js';
 
@@ -17,6 +21,8 @@ export interface SeatQuotaWindowModel {
   group: string | null;
   /** 0–100 remaining, or null when the provider reports no percentage. */
   remaining: number | null;
+  /** 0–100 used, or null when the provider reports no percentage. */
+  used: number | null;
   /** Live countdown to the provider reset ("3h 12m"), or null when unreported. */
   resetIn: string | null;
   /** Exact provider ISO reset, or null when unreported. */
@@ -26,6 +32,11 @@ export interface SeatQuotaWindowModel {
 export interface SeatQuotaRowModel {
   profile: string;
   email: string | null;
+  accountIdentity: string | null;
+  loginExpiresAt: string | null;
+  authHealth: NativeAccountAuthHealth | null;
+  /** Compact countdown while `authHealth === 'expiring_soon'`, else null. */
+  expiresIn: string | null;
   state: 'active' | 'cooling' | 'idle';
   /** Countdown to the cooling expiry while the seat cools. */
   coolingFor: string | null;
@@ -39,6 +50,30 @@ export interface SeatQuotaRowModel {
 export interface ProviderQuotaRowModel extends SeatQuotaRowModel {
   machine: string;
   runner: string;
+}
+
+/** Fleet-deduplicated account status grouped by canonical identity per runner. */
+export interface FleetAccountSummary {
+  key: string;
+  runner: string;
+  email: string | null;
+  machines: string[];
+  windows: SeatQuotaWindowModel[];
+  authHealth: NativeAccountAuthHealth | null;
+  loginExpiresAt: string | null;
+  expiresIn: string | null;
+  cooling: boolean;
+  coolingFor: string | null;
+}
+
+export interface AuthExpiryWarning {
+  tone: 'fail' | 'warn';
+  label: string;
+}
+
+export interface MachineAccountAttention {
+  tone: 'fail' | 'warn' | 'ok' | 'muted';
+  badge: string | null;
 }
 
 /** Compact countdown: "2d 4h", "3h 12m", "12m", "<1m"; "now" once passed; null when absent. */
@@ -73,6 +108,30 @@ export function quotaTone(remaining: number | null): 'ok' | 'warn' | 'fail' | 'u
   return remaining > 50 ? 'ok' : remaining > 15 ? 'warn' : 'fail';
 }
 
+/** Utilization tone for used-percentage bars: <80% ok, <95% warn, >=95% fail. */
+export function utilizationTone(used: number | null): 'ok' | 'warn' | 'fail' | 'unknown' {
+  if (used === null) return 'unknown';
+  return used < 80 ? 'ok' : used < 95 ? 'warn' : 'fail';
+}
+
+/** Human warning badge for expiring (<24h), expired, or signed-out logins; null when healthy. */
+export function formatAuthExpiryWarning(
+  authHealth: NativeAccountAuthHealth | null | undefined,
+  loginExpiresAt: string | null | undefined,
+  nowMs: number,
+): AuthExpiryWarning | null {
+  if (authHealth === 'expired') return { tone: 'fail', label: 'auth expired' };
+  if (authHealth === 'signed_out') return { tone: 'fail', label: 'signed out' };
+  if (authHealth === 'expiring_soon') {
+    const countdown = formatResetCountdown(loginExpiresAt, nowMs);
+    return {
+      tone: 'warn',
+      label: countdown && countdown !== 'now' ? `expires in ${countdown}` : 'expiring <24h',
+    };
+  }
+  return null;
+}
+
 /** Window label with its quota pool, e.g. "Gemini Models 7d". */
 export function quotaWindowTitle(window: Pick<SeatQuotaWindowModel, 'label' | 'group'>): string {
   return window.group ? `${window.group} ${window.label}` : window.label;
@@ -94,11 +153,21 @@ export function quotaWindowModels(
   return windows.map((window) => {
     const resetIn = formatResetCountdown(window.resetsAt, nowMs);
     const remaining = resetIn === 'now' ? null : window.remainingPercent;
+    const roundedRemaining = remaining === null ? null : Math.round(remaining);
+    const used =
+      resetIn === 'now'
+        ? null
+        : window.usedPercent !== null
+          ? Math.round(window.usedPercent)
+          : roundedRemaining !== null
+            ? Math.max(0, 100 - roundedRemaining)
+            : null;
     return {
       kind: window.kind,
       label: windowLabel(window),
       group: window.group ?? null,
-      remaining: remaining === null ? null : Math.round(remaining),
+      remaining: roundedRemaining,
+      used,
       resetIn,
       resetsAt: window.resetsAt,
     };
@@ -116,22 +185,60 @@ function hostQuotaShown(runner: Pick<ProviderRunnerAccountStatus, 'seats' | 'usa
   );
 }
 
-/** One row per configured seat; cooling comes from the host ledger, not the quota sample. */
+function matchingCooling(
+  runner: Pick<ProviderRunnerAccountStatus, 'cooling'>,
+  keys: readonly (string | null | undefined)[],
+  nowMs: number,
+) {
+  const set = new Set(keys.filter((k): k is string => Boolean(k)).map((k) => k.toLowerCase()));
+  return runner.cooling?.find(
+    (entry) =>
+      set.has(entry.label.toLowerCase()) &&
+      (!entry.expiresAt || Date.parse(entry.expiresAt) > nowMs),
+  );
+}
+
+function effectiveAuthHealth(
+  mirror: Pick<ProviderRunnerUsageMirror, 'authHealth' | 'loginExpiresAt'> | null | undefined,
+  nowMs: number,
+): NativeAccountAuthHealth | null {
+  if (!mirror) return null;
+  if (mirror.authHealth === 'signed_out') return 'signed_out';
+  if (mirror.loginExpiresAt) {
+    const at = Date.parse(mirror.loginExpiresAt);
+    if (Number.isFinite(at)) {
+      if (at <= nowMs) return 'expired';
+      if (at - nowMs < 24 * 60 * 60_000) return 'expiring_soon';
+      return 'ok';
+    }
+  }
+  return mirror.authHealth ?? null;
+}
+
+/** One row per configured seat; cooling comes from the host or gateway identity ledger. */
 export function seatQuotaRows(
-  runner: Pick<ProviderRunnerAccountStatus, 'seats' | 'cooling'>,
+  runner: Pick<ProviderRunnerAccountStatus, 'seats' | 'cooling'> & { runner?: string },
   nowMs: number,
 ): SeatQuotaRowModel[] {
   return (runner.seats ?? []).flatMap((seat) => {
     if (!seat.seat) return [];
     const profile = seat.seat.profile;
-    const cooling = runner.cooling?.find(
-      (entry) =>
-        entry.label === profile && (!entry.expiresAt || Date.parse(entry.expiresAt) > nowMs),
-    );
+    const identity =
+      seat.accountIdentity ??
+      (runner.runner
+        ? canonicalAccountIdentity(runner.runner, { email: seat.accountEmail })
+        : null);
+    const cooling = matchingCooling(runner, [profile, identity], nowMs);
+    const authHealth = effectiveAuthHealth(seat, nowMs);
     return [
       {
         profile,
         email: seat.accountEmail,
+        accountIdentity: identity,
+        loginExpiresAt: seat.loginExpiresAt ?? null,
+        authHealth,
+        expiresIn:
+          authHealth === 'expiring_soon' ? formatResetCountdown(seat.loginExpiresAt, nowMs) : null,
         state: cooling ? 'cooling' : seat.seat.active ? 'active' : 'idle',
         coolingFor: cooling ? formatResetCountdown(cooling.expiresAt, nowMs) : null,
         windows: quotaWindowModels(seat.windows ?? [], nowMs),
@@ -151,8 +258,8 @@ function hostWindows(usage: ProviderRunnerUsageMirror): ProviderUsageWindow[] {
 
 /**
  * Seat rows for one runner, plus a `host` row when the host-level probe read an account no seat
- * row shows. Without seats, the host login is the only row when it has an account or quota;
- * runners with neither (not installed, unsupported) yield nothing.
+ * row shows. Without seats, the host login is the only row when it has an account, auth health
+ * warning, or quota; runners with none (not installed, unsupported) yield nothing.
  */
 export function runnerQuotaRows(
   runner: ProviderRunnerAccountStatus,
@@ -161,11 +268,25 @@ export function runnerQuotaRows(
   const seats = seatQuotaRows(runner, nowMs);
   const usage = runner.usage;
   const windows = usage ? hostWindows(usage) : [];
+  const hostIdentity =
+    usage?.accountIdentity ??
+    canonicalAccountIdentity(runner.runner, { email: usage?.accountEmail });
+  const hostCooling = matchingCooling(
+    runner,
+    [runner.activeLabel ?? 'ambient', hostIdentity],
+    nowMs,
+  );
+  const authHealth = effectiveAuthHealth(usage, nowMs);
   const hostRow = (profile: string, state: SeatQuotaRowModel['state']): SeatQuotaRowModel => ({
     profile,
     email: usage?.accountEmail ?? null,
-    state,
-    coolingFor: null,
+    accountIdentity: hostIdentity,
+    loginExpiresAt: usage?.loginExpiresAt ?? null,
+    authHealth,
+    expiresIn:
+      authHealth === 'expiring_soon' ? formatResetCountdown(usage?.loginExpiresAt, nowMs) : null,
+    state: hostCooling ? 'cooling' : state,
+    coolingFor: hostCooling ? formatResetCountdown(hostCooling.expiresAt, nowMs) : null,
     windows: quotaWindowModels(windows, nowMs),
     sampleAge: windows.length ? sampleAge(usage?.observedAt, nowMs) : null,
     error: usage?.error ?? runner.error ?? null,
@@ -173,7 +294,8 @@ export function runnerQuotaRows(
   if (seats.length)
     return windows.length && !hostQuotaShown(runner) ? [...seats, hostRow('host', 'idle')] : seats;
   const hasAccount = runner.status === 'bound' || runner.status === 'ambient';
-  if (!windows.length && !hasAccount) return [];
+  const hasAuthAlert = authHealth !== null && authHealth !== 'ok';
+  if (!windows.length && !hasAccount && !hasAuthAlert) return [];
   return [hostRow(runner.activeLabel ?? 'ambient', 'active')];
 }
 
@@ -193,6 +315,170 @@ export function providerQuotaRows(
         })),
       ),
     );
+}
+
+const AUTH_SEVERITY: Record<NativeAccountAuthHealth, number> = {
+  expired: 3,
+  signed_out: 2,
+  expiring_soon: 1,
+  ok: 0,
+};
+
+function worseAuthHealth(
+  left: NativeAccountAuthHealth | null,
+  right: NativeAccountAuthHealth | null,
+): NativeAccountAuthHealth | null {
+  if (!left) return right;
+  if (!right) return left;
+  return AUTH_SEVERITY[right] > AUTH_SEVERITY[left] ? right : left;
+}
+
+function mergeWindowList(
+  existing: SeatQuotaWindowModel[],
+  incoming: readonly SeatQuotaWindowModel[],
+): SeatQuotaWindowModel[] {
+  const byKey = new Map<string, SeatQuotaWindowModel>();
+  for (const w of existing) byKey.set(`${w.group ?? ''}:${w.label}`, w);
+  for (const w of incoming) {
+    const key = `${w.group ?? ''}:${w.label}`;
+    const prev = byKey.get(key);
+    if (!prev || (w.used !== null && (prev.used === null || w.used > prev.used))) {
+      byKey.set(key, w);
+    }
+  }
+  const merged = [...byKey.values()];
+  // Drop untimed legacy fallback windows (`primary`/`secondary`) when timed windows exist in the same pool.
+  const timedGroups = new Set(
+    merged
+      .filter((w) => w.label !== 'primary' && w.label !== 'secondary')
+      .map((w) => w.group ?? ''),
+  );
+  return merged
+    .filter(
+      (w) => (w.label !== 'primary' && w.label !== 'secondary') || !timedGroups.has(w.group ?? ''),
+    )
+    .sort((a, b) => {
+      const order = (label: string) => (label === '5h' ? 0 : label === '7d' ? 1 : 2);
+      return order(a.label) - order(b.label) || a.label.localeCompare(b.label);
+    });
+}
+
+/**
+ * Deduplicate accounts across fleet machines by canonical identity (`claude:<orgId|email>`).
+ * Reconciles email aliases onto org-keyed identities before grouping so an orgId-reported node
+ * and an email-only node sharing one subscription collapse into a single summary row.
+ */
+export function fleetDeduplicatedAccounts(
+  snapshot: Pick<ProviderAccountsSnapshot, 'machines'>,
+  nowMs: number,
+): FleetAccountSummary[] {
+  const rows = providerQuotaRows(snapshot, nowMs);
+  const emailToOrgKeys = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
+    const id = row.accountIdentity?.trim().toLowerCase();
+    if (emailKey && id && id !== emailKey) {
+      let orgs = emailToOrgKeys.get(emailKey);
+      if (!orgs) {
+        orgs = new Set();
+        emailToOrgKeys.set(emailKey, orgs);
+      }
+      orgs.add(id);
+    }
+  }
+  const grouped = new Map<string, FleetAccountSummary>();
+  for (const row of rows) {
+    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
+    const rawKey =
+      row.accountIdentity?.trim().toLowerCase() ??
+      emailKey ??
+      `${row.runner}:${row.machine}:${row.profile}`;
+    // Always preserve explicit org IDs; only promote email-keyed rows (with or without email field)
+    // when one org matches unambiguously.
+    const lookupKey = emailKey && rawKey === emailKey ? emailKey : !emailKey ? rawKey : undefined;
+    const matchingOrgs = lookupKey ? emailToOrgKeys.get(lookupKey) : undefined;
+    const unambiguousOrg = matchingOrgs?.size === 1 ? [...matchingOrgs][0] : undefined;
+    const canonical = unambiguousOrg ?? rawKey;
+    const existing = grouped.get(canonical);
+    if (!existing) {
+      grouped.set(canonical, {
+        key: canonical,
+        runner: row.runner,
+        email: row.email,
+        machines: [row.machine],
+        windows: mergeWindowList([], row.windows),
+        authHealth: row.authHealth,
+        loginExpiresAt: row.loginExpiresAt,
+        expiresIn: row.expiresIn,
+        cooling: row.state === 'cooling',
+        coolingFor: row.coolingFor,
+      });
+      continue;
+    }
+    if (!existing.machines.includes(row.machine)) existing.machines.push(row.machine);
+    if (!existing.email && row.email) existing.email = row.email;
+    existing.windows = mergeWindowList(existing.windows, row.windows);
+    existing.authHealth = worseAuthHealth(existing.authHealth, row.authHealth);
+    if (
+      row.loginExpiresAt &&
+      (!existing.loginExpiresAt ||
+        Date.parse(row.loginExpiresAt) < Date.parse(existing.loginExpiresAt))
+    ) {
+      existing.loginExpiresAt = row.loginExpiresAt;
+      existing.expiresIn =
+        existing.authHealth === 'expiring_soon'
+          ? formatResetCountdown(existing.loginExpiresAt, nowMs)
+          : null;
+    }
+    if (row.state === 'cooling') {
+      existing.cooling = true;
+      existing.coolingFor ??= row.coolingFor;
+    }
+  }
+  const rank = (entry: FleetAccountSummary) => {
+    if (entry.authHealth === 'expired' || entry.authHealth === 'signed_out') return 0;
+    if (entry.cooling || entry.windows.some((w) => w.used !== null && w.used >= 100)) return 1;
+    if (entry.authHealth === 'expiring_soon') return 2;
+    if (entry.windows.some((w) => w.used !== null && w.used >= 80)) return 3;
+    return 4;
+  };
+  return [...grouped.values()]
+    .map((entry) => ({ ...entry, machines: [...entry.machines].sort() }))
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        a.runner.localeCompare(b.runner) ||
+        (a.email ?? a.key).localeCompare(b.email ?? b.key),
+    );
+}
+
+/** Compact attention state for a machine's Fleet header Setup button. */
+export function machineAccountAttention(
+  runners: readonly ProviderRunnerAccountStatus[],
+  nowMs: number,
+): MachineAccountAttention {
+  if (!runners.length) return { tone: 'muted', badge: null };
+  const rows = runners.flatMap((runner) => runnerQuotaRows(runner, nowMs));
+  if (rows.some((row) => row.authHealth === 'expired'))
+    return { tone: 'fail', badge: 'auth expired' };
+  if (rows.some((row) => row.authHealth === 'signed_out'))
+    return { tone: 'fail', badge: 'signed out' };
+  const exhausted = rows
+    .flatMap((row) => row.windows)
+    .find((window) => window.used !== null && window.used >= 100);
+  if (exhausted) return { tone: 'fail', badge: `${exhausted.label} 100%` };
+  if (rows.some((row) => row.authHealth === 'expiring_soon'))
+    return { tone: 'warn', badge: 'exp <24h' };
+  if (runners.some((r) => r.cooling?.length) || rows.some((row) => row.state === 'cooling'))
+    return { tone: 'warn', badge: 'cool' };
+  const high = rows
+    .flatMap((row) => row.windows)
+    .filter((window) => window.used !== null && window.used >= 80)
+    .sort((a, b) => (b.used ?? 0) - (a.used ?? 0))[0];
+  if (high) return { tone: 'warn', badge: `${high.label} ${high.used}%` };
+  if (runners.some((r) => r.usage?.accountEmail || r.status === 'bound'))
+    return { tone: 'ok', badge: null };
+  return { tone: 'muted', badge: null };
 }
 
 /** The window with the least left: the limit an operator hits first. */

@@ -3,13 +3,16 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   cancelledRunSlotHold,
+  fleetDeduplicatedAccounts,
   type FleetPRRepairWorktreeHost,
   type GatewayBuildFacts,
   isTerminalRunStatus,
+  machineAccountAttention,
   type MachineHealth,
   type MachineProviderAccountsSnapshot,
   Methods,
   type NodeInfo,
+  type ProviderAccountsSnapshot,
   type ProviderRunnerAccountStatus,
   type RunGetResult,
   type RunListRow,
@@ -95,6 +98,8 @@ export class MachineGroup extends LitElement {
   @property({ attribute: false }) selectedSlotIds: ReadonlySet<string> = new Set();
   /** Per-machine provider subscription seats (bind + CodexBar mirror). */
   @property({ attribute: false }) providerAccounts?: MachineProviderAccountsSnapshot;
+  /** Fleet-wide provider accounts snapshot for deduplicated cross-machine status. */
+  @property({ attribute: false }) fleetProviderAccounts?: ProviderAccountsSnapshot;
   /** Last snapshot-fetch failure from the canvas; shown in the Setup modal's empty state. */
   @property({ attribute: false }) providerAccountsError?: string;
   /** True while the canvas has a seat-snapshot fetch in flight for this machine. */
@@ -517,14 +522,11 @@ export class MachineGroup extends LitElement {
   }
 
   private accountsSummaryDotClass(): string {
-    const runners = this.orderedRunners();
-    if (!runners.length) return 'muted';
-    if (runners.some((r) => r.cooling?.length)) return 'warn';
-    if (runners.some((r) => r.usage?.accountEmail || r.status === 'bound')) return '';
-    return 'muted';
+    const attention = machineAccountAttention(this.orderedRunners(), Date.now());
+    return attention.tone === 'ok' ? '' : attention.tone;
   }
 
-  /** Compact header control — no fleet chrome dump of emails/quota. */
+  /** Compact header control — surfaces critical auth/quota alerts without dumping full tables. */
   private setupButtonLabel(): string {
     return 'Setup';
   }
@@ -590,6 +592,11 @@ export class MachineGroup extends LitElement {
   private renderProviderAccounts() {
     this.syncProviderAccountAttrs();
     const runners = this.orderedRunners();
+    const nowMs = Date.now();
+    const attention = machineAccountAttention(runners, nowMs);
+    const fleetAccounts = this.fleetProviderAccounts
+      ? fleetDeduplicatedAccounts(this.fleetProviderAccounts, nowMs)
+      : [];
     // The button renders even with no snapshot. Hiding it when the fetch failed
     // (or hadn't run) made a merged feature invisible with no trace — the modal
     // is where an empty/failed snapshot gets explained and retried, and a modal
@@ -608,11 +615,17 @@ export class MachineGroup extends LitElement {
       >
         <span class="dot ${this.accountsSummaryDotClass()}"></span>
         ${this.setupButtonLabel()}
+        ${attention.badge
+          ? html`<span class="attn ${attention.tone}" data-testid="machine-accounts-attention"
+              >${attention.badge}</span
+            >`
+          : nothing}
       </button>
       ${this.accountsOpen
         ? renderLazyMachineSetupModal({
             machine: this.machine,
             runners,
+            fleetAccounts,
             checkedAt: this.providerAccounts?.checkedAt,
             fetching: this.providerAccountsFetching,
             error: this.providerAccountsError,

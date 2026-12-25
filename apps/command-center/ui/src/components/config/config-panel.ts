@@ -18,6 +18,7 @@ import type {
   SlotStatus,
 } from '@farmslot/protocol';
 import {
+  fleetDeduplicatedAccounts,
   isNotificationSnoozed,
   Methods,
   NOTIFICATION_CATEGORY_DEFINITIONS,
@@ -55,6 +56,7 @@ import {
   snoozeNotifications,
 } from '../../utils/notifications.js';
 import { navigateHash } from '../../utils/url-state.js';
+import { fleetSeatsQuery } from '../fleet-map/fleet-seats-query.js';
 import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
@@ -81,7 +83,7 @@ import type { ConfigSidebarPolicyId } from './config-search-model.js';
 import { renderSettingsOverview } from './config-settings-overview.js';
 import { renderConfigSidebar } from './config-sidebar.js';
 import { CONFIG_TIP_CSS, renderConfigHelp } from './config-tooltip.js';
-import { renderRunnerQuota } from './seat-quota-rows.js';
+import { renderFleetAccountsSummary, renderRunnerQuota } from './seat-quota-rows.js';
 import {
   SETTING_SPOTLIGHT_CSS,
   SettingSpotlightController,
@@ -291,13 +293,14 @@ export class ConfigPanel extends LitElement {
 
   willUpdate(changed: Map<string, unknown>) {
     if (changed.has('_selection')) this._seatsRefreshError = '';
-    // Observe seats only while a machine's pool page is selected.
+    // Observe seats only while a machine's pool page is selected; reuse the fleet query when known.
     const machine = this._selection?.kind === 'pool' ? this._selection.machine : undefined;
     this._seatsQuery.setQuery(
       machine
-        ? resourceQuery<ProviderAccountsSnapshotResult>(Methods.PROVIDER_ACCOUNTS_SNAPSHOT, {
-            machines: [machine],
-          })
+        ? (fleetSeatsQuery(this._fleetSlots) ??
+            resourceQuery<ProviderAccountsSnapshotResult>(Methods.PROVIDER_ACCOUNTS_SNAPSHOT, {
+              machines: [machine],
+            }))
         : undefined,
     );
   }
@@ -683,8 +686,10 @@ export class ConfigPanel extends LitElement {
 
   /** Same seat data as the fleet map's Setup modal, in the machine's config page. */
   private renderRunnerSeats(machine: string) {
-    const snap = this._seatsQuery.state.data?.machines.find((row) => row.machine === machine);
+    const snapshot = this._seatsQuery.state.data;
+    const snap = snapshot?.machines.find((row) => row.machine === machine);
     const runners = snap?.runners ?? [];
+    const fleetAccounts = snapshot ? fleetDeduplicatedAccounts(snapshot, Date.now()) : [];
     const fetching = this._seatsQuery.state.status === 'loading' || this._seatsRefreshing;
     const error = this._seatsRefreshError || this._seatsQuery.state.error?.message;
     return html`
@@ -731,6 +736,7 @@ export class ConfigPanel extends LitElement {
             </div>
           `,
         )}
+        ${renderFleetAccountsSummary(fleetAccounts)}
         <config-native-profiles-section
           .machine=${machine}
           .fleetSlots=${this._fleetSlots}

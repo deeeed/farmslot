@@ -29,10 +29,30 @@ test('native status parsers allowlist identity fields and preserve differing ide
   });
   assert.deepEqual(claude, {
     login: 'authenticated',
+    authHealth: 'ok',
     mode: 'subscription',
     identity: { email: 'one@example.test', organizationId: 'org-a' },
     identityQuality: 'display-only',
   });
+  const nowMs = Date.parse('2026-12-25T12:00:00.000Z');
+  assert.equal(
+    claudeAccountState(
+      { loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2026-12-26T00:00:00.000Z' },
+      nowMs,
+    ).authHealth,
+    'expiring_soon',
+  );
+  assert.equal(
+    claudeAccountState(
+      { loggedIn: true, authMethod: 'claude.ai', loginExpiresAt: '2026-12-25T11:59:59.000Z' },
+      nowMs,
+    ).authHealth,
+    'expired',
+  );
+  assert.equal(
+    claudeAccountState({ loggedIn: false, email: 'stale@example.test' }, nowMs).authHealth,
+    'signed_out',
+  );
   const cursor = cursorAccountState({
     isAuthenticated: true,
     hasAccessToken: true,

@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { ProviderRunnerAccountStatus } from '@farmslot/protocol';
 
 import {
+  PROVIDER_ACCOUNTS_BACKGROUND_FLOOR_MS,
   PROVIDER_ACCOUNTS_LEGACY_INTEREST_MS,
   PROVIDER_ACCOUNTS_READY_MS,
   PROVIDER_ACCOUNTS_TTL_MS,
@@ -44,6 +45,7 @@ function harness(
   options: {
     sample?: (machine: string) => Promise<ProviderSeatSample>;
     hasInterest?: (machine: string) => boolean;
+    isConnected?: (machine: string) => boolean;
   } = {},
 ) {
   const state = {
@@ -64,6 +66,7 @@ function harness(
     },
     unknown: (machine) => ({ machine, checkedAt: '', reachable: false, runners: [] }),
     hasInterest: options.hasInterest ?? (() => false),
+    ...(options.isConnected ? { isConnected: options.isConnected } : {}),
     changed: (machine) => state.changes.push(machine),
   });
   return { owner, state };
@@ -344,9 +347,16 @@ const WINDOW = {
   resetsAt: '2099-01-01T00:00:00.000Z',
   windowMinutes: 300,
 };
-function seatRow(profile: string, active: boolean, email: string | null, quota = false) {
+function seatRow(
+  profile: string,
+  active: boolean,
+  email: string | null,
+  quota = false,
+  accountIdentity?: string,
+) {
   return {
     accountEmail: email,
+    ...(accountIdentity ? { accountIdentity } : {}),
     remainingPercent: quota ? 70 : null,
     usedPercent: quota ? 30 : null,
     resetsAt: quota ? WINDOW.resetsAt : null,
@@ -417,4 +427,121 @@ test('a retained quota is dropped once another account becomes active', async ()
   assert.equal(machine?.runners[0]?.usage?.accountEmail, 'w@x.test');
   assert.equal(machine?.runners[0]?.usage?.remainingPercent, null);
   assert.equal(machine?.runners[0]?.observations?.quota.status, 'error');
+});
+
+test('connected nodes observe a 15-minute background probe floor even with no UI interest', async () => {
+  const { owner, state } = harness({
+    isConnected: (machine) => machine === 'alpha',
+  });
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha'], 'only connected nodes probe without UI interest');
+  state.now += PROVIDER_ACCOUNTS_TTL_MS;
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha'], '5m UI cadence does not fire without UI interest');
+  state.now += PROVIDER_ACCOUNTS_BACKGROUND_FLOOR_MS - PROVIDER_ACCOUNTS_TTL_MS - 1;
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha']);
+  state.now += 1;
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha', 'alpha'], '15m background floor triggers next probe');
+});
+
+test('syncCooling immediately publishes canonical fences across retained sibling machines', async () => {
+  const { owner, state } = harness({ hasInterest: () => true });
+  await owner.tick();
+  state.changes.length = 0;
+  owner.syncCooling((_machine, row) =>
+    row.runner === 'claude'
+      ? [{ label: 'ambient', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' }]
+      : row.cooling,
+  );
+  assert.deepEqual(state.changes.sort(), ['alpha', 'beta']);
+  const snap = await owner.read({}, false, managed);
+  assert.equal(snap.machines[0]?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
+  assert.equal(snap.machines[1]?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
+});
+
+test('a failed cooling sample preserves previously retained cooling fences while publishing fresh quota', async () => {
+  const first = seat('codex', 0, { cooling: 'observed' });
+  first.row.cooling = [
+    { label: 'ambient', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' },
+    { label: 'stale', tier: 'session', expiresAt: '1999-01-01T00:00:00.000Z' },
+  ];
+  const second = seat('codex', 10, { cooling: 'failed' });
+  second.row.cooling = [
+    { label: 'seat-b', tier: 'session', expiresAt: '2026-12-26T16:00:00.000Z' },
+    { label: 'stale' },
+  ];
+  const switched = seat('codex', 90, { cooling: 'failed' });
+  switched.row.usage = { ...switched.row.usage!, accountEmail: 'other@example.com' };
+  const samples: ProviderSeatSample[] = [
+    { runners: [first] },
+    { runners: [second] },
+    { runners: [switched] },
+  ];
+  const { owner, state } = harness({ sample: async () => samples.shift()! });
+  state.now = Date.parse('2026-12-25T12:00:00.000Z');
+  await owner.read({ machines: ['alpha'] }, false, managed);
+  const [sameAcc] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+  assert.equal(sameAcc?.runners[0]?.usage?.remainingPercent, 10);
+  assert.deepEqual(
+    sameAcc?.runners[0]?.cooling?.map((entry) => [entry.label, entry.expiresAt ?? null]).sort(),
+    [
+      ['ambient', '2026-12-26T15:00:00.000Z'],
+      ['seat-b', '2026-12-26T16:00:00.000Z'],
+      ['stale', null],
+    ],
+    'partial failure merges fresh entries and lets label-only remote evidence replace expired fences',
+  );
+  assert.equal(sameAcc?.runners[0]?.observations?.cooling?.status, 'stale');
+  const [newAcc] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+  assert.equal(newAcc?.runners[0]?.usage?.accountEmail, 'other@example.com');
+  assert.deepEqual(
+    newAcc?.runners[0]?.cooling?.map((entry) => entry.label).sort(),
+    ['seat-b', 'stale'],
+    'switching the active account drops its old fence even when previous cooling succeeded',
+  );
+});
+
+test('seat-level identity takes precedence over host usage and failed seat probes retain cooling', async () => {
+  const seatA = withSeats(
+    'work',
+    [seatRow('work', true, 'work@example.com', true, 'claude:org-work')],
+    { cooling: 'observed' },
+  );
+  seatA.row.cooling = [{ label: 'work', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' }];
+  // Sample 2: CodexBar email-only fallback (no canonical identity) while host usage changed.
+  const seatEmailOnly = withSeats('work', [seatRow('work', true, 'work@example.com', true)], {
+    cooling: 'failed',
+  });
+  seatEmailOnly.row.usage = {
+    ...seatEmailOnly.row.usage!,
+    accountEmail: 'host-changed@example.com',
+  };
+  // Sample 3: Seat identity unavailable (null email).
+  const seatFailed = withSeats('work', [seatRow('work', true, null, false)], {
+    cooling: 'failed',
+  });
+  // Sample 4: Seat identity recovers to the same account while cooling still fails.
+  const seatRecovered = withSeats(
+    'work',
+    [seatRow('work', true, 'work@example.com', true, 'claude:org-work')],
+    { cooling: 'failed' },
+  );
+  const samples: ProviderSeatSample[] = [
+    { runners: [seatA] },
+    { runners: [seatEmailOnly] },
+    { runners: [seatFailed] },
+    { runners: [seatRecovered] },
+  ];
+  const { owner, state } = harness({ sample: async () => samples.shift()! });
+  state.now = Date.parse('2026-12-25T12:00:00.000Z');
+  await owner.read({ machines: ['alpha'] }, false, managed);
+  for (let i = 0; i < 3; i++) {
+    const [next] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+    assert.deepEqual(
+      next?.runners[0]?.cooling?.map((entry) => entry.label),
+      ['work'],
+    );
+  }
 });

@@ -1,4 +1,5 @@
 import type { HarnessProfile } from '../contracts/harness-profile.js';
+import type { NativeSeatQuota } from '../contracts/provider-usage-windows.js';
 import type { LiveSessionUsage } from '../contracts/runs/session-usage.js';
 import type { NativeSessionPlanCardClaim } from '../contracts/work-graph-cards.js';
 import type {
@@ -29,6 +30,12 @@ import type {
 } from './native-session-links.js';
 import type { NativeSessionObservableWorkRequest } from './native-session-observable-work.js';
 import type { NativeSessionHostReport, NativeSessionSummary } from './native-session-summary.js';
+import type {
+  NativeSessionCompactionEvent,
+  NativeTurnChanges,
+  NativeTurnFile,
+} from './native-session-turn-changes.js';
+export type { NativeSessionCompactionEvent, NativeTurnChanges, NativeTurnFile };
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 export type {
@@ -357,6 +364,8 @@ export interface NativeSessionInfo
   hostUpdatePending?: boolean;
   /** Provisional cumulative live session usage and cost summary, when observed by the host. */
   liveUsage?: LiveSessionUsage;
+  /** Latest runner-reported seat quota windows emitted during this session (e.g. Claude rate_limit_event). */
+  latestQuota?: NativeSeatQuota;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
   closedAt?: string; // When `state` became `closed`; absent on sessions older hosts closed.
 }
@@ -379,20 +388,13 @@ export const NativeSessionEventTypes = {
   QUESTION_REQUESTED: 'question.requested',
   PLAN_UPDATED: 'plan.updated',
   TURN_USAGE: 'turn.usage',
+  QUOTA_UPDATED: 'quota.updated',
   TURN_COMPLETED: 'turn.completed',
   TURN_CHANGES: 'turn.changes',
   CONTEXT_COMPACTED: 'context.compacted',
   SESSION_CLOSED: 'session.closed',
   ERROR: 'error',
 } as const;
-
-/** Normalized compaction metadata carried on `context.compacted` session events. */
-export interface NativeSessionCompactionEvent {
-  trigger: 'auto' | 'manual';
-  boundaryId?: string;
-  preTokens?: number;
-  postTokens?: number;
-}
 
 /** What a tool call does, normalized by the runner adapter. Absent: an older host, or unknown. */
 export type NativeToolKind = 'command' | 'file-edit' | 'file-read' | 'search' | 'web' | 'other';
@@ -433,27 +435,6 @@ export type NativeSessionPlan =
   | { kind: 'checklist'; steps: NativePlanStep[]; text?: string }
   /** A plan proposed before acting, as markdown. */
   | { kind: 'proposal'; text: string };
-export interface NativeTurnFile {
-  /** Relative to the repository root. */
-  path: string;
-  status: 'added' | 'modified' | 'deleted';
-  /** Absent for a binary file. */
-  additions?: number;
-  deletions?: number;
-}
-/**
- * What a turn changed in the session's Git working tree: the host's checkpoints before and after
- * it (`from`, `to`) and the files that differ. `unavailable` says why there are none to show.
- */
-export interface NativeTurnChanges {
-  from?: string;
-  to?: string;
-  files: NativeTurnFile[];
-  /** More files changed than are listed. */
-  truncated?: boolean;
-  unavailable?: string;
-}
-
 export interface NativeSessionEvent {
   sessionId: string;
   sequence: number;
@@ -499,6 +480,8 @@ export interface NativeSessionEvent {
   structuredResult?: NativeStructuredResult;
   /** On `turn.usage` and `turn.completed`: what the runner reported the turn used. */
   usage?: NativeTurnUsage;
+  /** On `quota.updated`: structured seat quota windows reported by the runner. */
+  quota?: NativeSeatQuota;
   /** On `context.compacted`: normalized compaction metadata across runners. */
   compaction?: NativeSessionCompactionEvent;
   /** On `subagent.*`: normalized subagent lifecycle, activity, and usage metadata. */

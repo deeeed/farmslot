@@ -3,16 +3,20 @@
  * Built via {@link getHostRunnerSubscriptions} on {@link RunnerStatusProvider}.
  */
 
-import type {
-  ProviderAccountsSnapshotParams,
-  ProviderAccountsSnapshotResult,
-  ProviderRunnerAccountStatus,
-  ProviderRunnerCoolingEntry,
-  ProviderRunnerUsageMirror,
+import {
+  canonicalAccountIdentity,
+  exhaustedWindowResetsAt,
+  type NativeSeatQuota,
+  type ProviderAccountsSnapshotParams,
+  type ProviderAccountsSnapshotResult,
+  type ProviderRunnerAccountStatus,
+  type ProviderRunnerCoolingEntry,
+  type ProviderRunnerUsageMirror,
 } from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/config.js';
 import { isLocal } from '../core/exec.js';
+import { getNode } from '../fleet/machine-registry.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import {
   ProviderAccountObservation,
@@ -21,13 +25,20 @@ import {
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
 import {
   FLEET_SUBSCRIPTION_RUNNERS,
   getHostRunnerSubscriptions,
   type RunnerActiveSubscription,
 } from '../runners/status-provider.js';
-import { loadExhaustionLedger } from '../runners/usage-exhaustion-ledger.js';
+import {
+  findActiveExhaustion,
+  loadExhaustionLedger,
+  markAccountExhausted,
+} from '../runners/usage-exhaustion-ledger.js';
+
+import { startLiveQuotaWatcher } from './provider-accounts-live-quota.js';
 
 function statusFromSubscription(
   sub: RunnerActiveSubscription,
@@ -54,6 +65,7 @@ function statusFromSubscription(
 function usageFromSubscription(sub: RunnerActiveSubscription): ProviderRunnerUsageMirror | null {
   if (
     !sub.accountEmail &&
+    !sub.authHealth &&
     sub.remainingPercent == null &&
     sub.usedPercent == null &&
     !sub.resetsAt &&
@@ -62,8 +74,13 @@ function usageFromSubscription(sub: RunnerActiveSubscription): ProviderRunnerUsa
   ) {
     return null;
   }
+  const accountIdentity =
+    sub.accountIdentity ?? canonicalAccountIdentity(sub.runner, { email: sub.accountEmail });
   return {
     accountEmail: sub.accountEmail,
+    ...(accountIdentity ? { accountIdentity } : {}),
+    ...(sub.loginExpiresAt !== undefined ? { loginExpiresAt: sub.loginExpiresAt } : {}),
+    ...(sub.authHealth ? { authHealth: sub.authHealth } : {}),
     remainingPercent: sub.remainingPercent,
     usedPercent: sub.usedPercent,
     resetsAt: sub.resetsAt,
@@ -88,16 +105,112 @@ function usageFromSubscription(sub: RunnerActiveSubscription): ProviderRunnerUsa
   };
 }
 
+function canonicalKeysForUsage(
+  runner: string,
+  usage: Pick<ProviderRunnerUsageMirror, 'accountIdentity' | 'accountEmail'> | null | undefined,
+): string[] {
+  if (!usage) return [];
+  const keys = new Set<string>();
+  const primary = usage.accountIdentity?.trim().toLowerCase();
+  if (primary) keys.add(primary);
+  const byEmail = canonicalAccountIdentity(runner, { email: usage.accountEmail });
+  if (byEmail) keys.add(byEmail);
+  return [...keys];
+}
+
+function recordExhaustedMirror(
+  runner: string,
+  label: string,
+  mirror: ProviderRunnerUsageMirror | null | undefined,
+  nowMs: number,
+  home?: string,
+): 'written' | 'none' | 'failed' {
+  const resetsAt = mirror?.windows?.length ? exhaustedWindowResetsAt(mirror.windows, nowMs) : null;
+  if (!resetsAt) return 'none';
+  const accountIdentities = canonicalKeysForUsage(runner, mirror);
+  if (!accountIdentities.length && label === AMBIENT_ACCOUNT_LABEL && runner !== 'codex') {
+    return 'none';
+  }
+  try {
+    markAccountExhausted({
+      label: accountIdentities[0] ?? label,
+      provider: runner,
+      accountIdentities,
+      resetsAt,
+      ...(home ? { home } : {}),
+      now: () => nowMs,
+    });
+    return 'written';
+  } catch (err) {
+    // Optional exhaustion-ledger write: preserve fresh identity/quota and mark cooling as failed.
+    console.warn(
+      `[providerAccounts.snapshot] exhaustion ledger write failed: ${(err as Error).message}`,
+    );
+    return 'failed';
+  }
+}
+
+function mergeIdentityCoolingWithStatus(
+  row: Pick<ProviderRunnerAccountStatus, 'runner' | 'activeLabel' | 'usage' | 'seats'>,
+  localCooling: readonly ProviderRunnerCoolingEntry[] = [],
+  options: { home?: string; now?: () => number } = {},
+): { entries: ProviderRunnerCoolingEntry[]; failed: boolean } {
+  const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
+  for (const entry of localCooling) byLabel.set(entry.label, entry);
+  try {
+    const ledger = loadExhaustionLedger(options.home, { strict: true });
+    const now = options.now ?? Date.now;
+    const check = (label: string, keys: readonly string[]) => {
+      if (!keys.length) return;
+      const hit = findActiveExhaustion(keys, { provider: row.runner, ledger, now });
+      if (!hit) return;
+      const existing = byLabel.get(label);
+      if (
+        !existing ||
+        (hit.expiresAt && (!existing.expiresAt || hit.expiresAt > existing.expiresAt))
+      ) {
+        byLabel.set(label, { label, tier: hit.tier, expiresAt: hit.expiresAt });
+      }
+    };
+    const hostKeys = canonicalKeysForUsage(row.runner, row.usage);
+    check(row.activeLabel ?? AMBIENT_ACCOUNT_LABEL, hostKeys);
+    for (const seat of row.seats ?? []) {
+      if (!seat.seat) continue;
+      const seatKeys = canonicalKeysForUsage(row.runner, seat);
+      check(seat.seat.profile, seatKeys);
+    }
+    return { entries: [...byLabel.values()], failed: false };
+  } catch (err) {
+    // Optional enrichment: keep local host cooling and report cooling failed so retained fences survive.
+    console.warn(
+      `[providerAccounts.snapshot] identity cooling read failed: ${(err as Error).message}`,
+    );
+    return { entries: [...byLabel.values()], failed: true };
+  }
+}
+
+/** Merge local host cooling with gateway canonical-identity exhaustion fences for any runner. */
+export function mergeIdentityCooling(
+  row: Pick<ProviderRunnerAccountStatus, 'runner' | 'activeLabel' | 'usage' | 'seats'>,
+  localCooling: readonly ProviderRunnerCoolingEntry[] = [],
+  options: { home?: string; now?: () => number } = {},
+): ProviderRunnerCoolingEntry[] {
+  return mergeIdentityCoolingWithStatus(row, localCooling, options).entries;
+}
+
 async function coolingForCodex(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
 ): Promise<{ entries: ProviderRunnerCoolingEntry[] } | { failed: true }> {
   try {
     if (isLocal(vars.host, vars.machine)) {
-      const ledger = loadExhaustionLedger();
+      const ledger = loadExhaustionLedger(undefined, { strict: true });
       const now = Date.now();
       return {
         entries: Object.values(ledger.entries)
-          .filter((e) => e.provider === 'codex' && Date.parse(e.expiresAt) > now)
+          .filter(
+            (e) =>
+              e.provider === 'codex' && !e.label.includes(':') && Date.parse(e.expiresAt) > now,
+          )
           .map((e) => ({ label: e.label, tier: e.tier, expiresAt: e.expiresAt })),
       };
     }
@@ -156,32 +269,67 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
   const seatRows = await Promise.all(
     subs.map((sub) => collectRunnerSeats(vars, sub.runner, sub.accountLabel)),
   );
-  return {
-    runners: subs.map((sub, index): ProviderSeatRunnerSample => {
-      const status = statusFromSubscription(sub);
-      const entries = 'entries' in cooling ? cooling.entries : undefined;
-      const seats = seatRows[index];
-      const joined = joinSeatUsage(usageFromSubscription(sub), seats ?? []);
-      return {
-        row: {
-          runner: sub.runner,
-          ...(sub.inventory ? { inventory: sub.inventory } : {}),
-          status,
-          activeLabel: sub.accountLabel,
-          source: sub.source,
-          cooling: sub.runner === 'codex' && entries?.length ? entries : undefined,
-          usage: joined.usage,
-          ...(joined.seats.length ? { seats: joined.seats } : {}),
-          ...(sub.error && status === 'error' ? { error: sub.error } : {}),
-        },
-        ...sub.outcome,
-        // A live native read is the active seat's quota; a failed host-level probe is then moot.
-        ...(joined.nativeRead ? { quota: 'observed' as const } : {}),
-        ...(seats ? {} : { seats: 'failed' as const }),
-        ...(sub.runner === 'codex' ? { cooling: entries ? 'observed' : 'failed' } : {}),
-      };
-    }),
-  };
+  const nowMs = Date.now();
+  let recordedFleetFence = false;
+  const runners = subs.map((sub, index): ProviderSeatRunnerSample => {
+    const status = statusFromSubscription(sub);
+    const localCodexEntries = sub.runner === 'codex' && 'entries' in cooling ? cooling.entries : [];
+    const seats = seatRows[index];
+    const joined = joinSeatUsage(usageFromSubscription(sub), seats ?? []);
+    let coolingWriteFailed = false;
+    const hostWrite = recordExhaustedMirror(
+      sub.runner,
+      sub.accountLabel ?? AMBIENT_ACCOUNT_LABEL,
+      joined.usage,
+      nowMs,
+    );
+    if (hostWrite === 'written') recordedFleetFence = true;
+    else if (hostWrite === 'failed') coolingWriteFailed = true;
+    for (const seat of joined.seats) {
+      const seatWrite = recordExhaustedMirror(
+        sub.runner,
+        seat.seat?.profile ?? AMBIENT_ACCOUNT_LABEL,
+        seat,
+        nowMs,
+      );
+      if (seatWrite === 'written') recordedFleetFence = true;
+      else if (seatWrite === 'failed') coolingWriteFailed = true;
+    }
+    const baseRow: ProviderRunnerAccountStatus = {
+      runner: sub.runner,
+      ...(sub.inventory ? { inventory: sub.inventory } : {}),
+      status,
+      activeLabel: sub.accountLabel,
+      source: sub.source,
+      usage: joined.usage,
+      ...(joined.seats.length ? { seats: joined.seats } : {}),
+      ...(sub.error && status === 'error' ? { error: sub.error } : {}),
+    };
+    const mergedCooling = mergeIdentityCoolingWithStatus(baseRow, localCodexEntries, {
+      now: () => nowMs,
+    });
+    const coolingFailed =
+      coolingWriteFailed ||
+      mergedCooling.failed ||
+      (sub.runner === 'codex' && !('entries' in cooling));
+    return {
+      row: {
+        ...baseRow,
+        ...(mergedCooling.entries.length ? { cooling: mergedCooling.entries } : {}),
+      },
+      ...sub.outcome,
+      // A live native read is the active seat's quota; a failed host-level probe is then moot.
+      ...(joined.nativeRead ? { quota: 'observed' as const } : {}),
+      ...(seats ? {} : { seats: 'failed' as const }),
+      ...(sub.runner === 'codex' || coolingFailed
+        ? { cooling: coolingFailed ? ('failed' as const) : ('observed' as const) }
+        : {}),
+    };
+  });
+  if (recordedFleetFence) {
+    observation.syncCooling((_m, row) => mergeIdentityCooling(row, row.cooling));
+  }
+  return { runners };
 }
 
 let hasVisibleInterest: (machine: string) => boolean = () => false;
@@ -208,8 +356,68 @@ const observation = new ProviderAccountObservation({
     runners: unavailableRunners('unknown'),
   }),
   hasInterest: (machine) => hasVisibleInterest(machine),
+  isConnected: (machine) => isLocal(undefined, machine) || Boolean(getNode(machine)),
   changed: (machine) => notifyChanged(machine),
 });
+
+function resolveCanonicalIdentitiesFromSnapshots(
+  machine: string,
+  runner: string,
+  profileId?: string,
+): string[] {
+  const snapshots = observation.retainedSnapshots();
+  const snap =
+    snapshots.find((item) => item.machine === machine) ??
+    (machine === 'local' ? snapshots.find((item) => isLocal(undefined, item.machine)) : undefined);
+  const row = snap?.runners.find((item) => item.runner === runner);
+  if (!row) return [];
+  const namedProfile = Boolean(profileId && profileId !== AMBIENT_ACCOUNT_LABEL);
+  const label = profileId ?? AMBIENT_ACCOUNT_LABEL;
+  const seat = row.seats?.find((entry) => entry.seat?.profile === label);
+  const keys = canonicalKeysForUsage(runner, seat);
+  if (keys.length) return keys;
+  // Never fall back to the host default account when a named profile could not be matched.
+  return namedProfile ? [] : canonicalKeysForUsage(runner, row.usage);
+}
+
+/**
+ * Ingest a live quota update emitted by a running native session (e.g. Claude `rate_limit_event`).
+ * Requires a confirmed canonical account identity before writing to the gateway exhaustion ledger
+ * so an unresolved or named profile never fences an unrelated seat.
+ */
+export function ingestLiveQuotaUpdate(options: {
+  machine: string;
+  runner: string;
+  profileId?: string;
+  accountIdentities?: readonly string[];
+  quota: NativeSeatQuota;
+  home?: string;
+  now?: () => number;
+}): { fenced: boolean; resetsAt: string | null; identities: string[] } {
+  const now = options.now ?? Date.now;
+  const nowMs = now();
+  const resetsAt = exhaustedWindowResetsAt(options.quota.windows, nowMs);
+  if (!resetsAt) return { fenced: false, resetsAt: null, identities: [] };
+  const identities = options.accountIdentities?.length
+    ? [...options.accountIdentities]
+    : resolveCanonicalIdentitiesFromSnapshots(options.machine, options.runner, options.profileId);
+  if (!identities.length) return { fenced: false, resetsAt, identities: [] };
+  markAccountExhausted({
+    label: identities[0]!,
+    provider: options.runner,
+    accountIdentities: identities,
+    resetsAt,
+    ...(options.home ? { home: options.home } : {}),
+    now,
+  });
+  observation.syncCooling((_m, row) =>
+    mergeIdentityCooling(row, row.cooling, {
+      ...(options.home ? { home: options.home } : {}),
+      now,
+    }),
+  );
+  return { fenced: true, resetsAt, identities };
+}
 
 /** Legacy reads keep their TTL; managed observers share per-machine work without renewing it. */
 export function providerAccountsSnapshot(
@@ -242,12 +450,14 @@ export function startProviderAccountsObservation(options: {
   hasVisibleInterest = options.hasInterest;
   notifyChanged = options.changed;
   observation.start();
-  // Ticks check due owners each minute; each owner's attempts stay PROVIDER_ACCOUNTS_TTL_MS apart.
+  const stopLiveQuota = startLiveQuotaWatcher((input) => ingestLiveQuotaUpdate(input));
+  // Ticks check due owners each minute; active observers stay 5m apart, connected nodes 15m floor.
   const timer = setInterval(() => void observation.tick(), 60_000);
   timer.unref();
   return async () => {
     if (activeObservation !== owner) return;
     clearInterval(timer);
+    stopLiveQuota();
     hasVisibleInterest = () => false;
     await observation.stop();
     notifyChanged = () => {};

@@ -3,18 +3,30 @@ import type {
   ProviderAccountsSnapshotParams,
   ProviderAccountsSnapshotResult,
   ProviderRunnerAccountStatus,
-  ProviderRunnerUsageMirror,
+  ProviderRunnerCoolingEntry,
   UpstreamObservation,
 } from '@farmslot/protocol';
 
-import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
-import type { RunnerComponentOutcome } from '../runners/status-provider.js';
+import {
+  conservativeObservation,
+  HOST_UNAVAILABLE,
+  isoTimestamp,
+  mergeRunnerSeat,
+  type ProviderSeatRunnerSample,
+  type ProviderSeatSample,
+  type RunnerSeat,
+  type Source,
+} from './provider-account-observation-merge.js';
+
+export type { ProviderSeatRunnerSample, ProviderSeatSample };
 
 /**
  * Legacy stale-while-revalidate age and the minimum gap between passive attempts. Each attempt
  * runs every runner's CLI probe on the machine, so an open fleet view samples slowly.
  */
 export const PROVIDER_ACCOUNTS_TTL_MS = 5 * 60_000;
+/** Always-on background probe floor for connected nodes even when no UI tab is open. */
+export const PROVIDER_ACCOUNTS_BACKGROUND_FLOOR_MS = 15 * 60_000;
 /** A due probe starts within one 60s tick and takes ~20s, so readiness outlasts one cycle. */
 export const PROVIDER_ACCOUNTS_READY_MS = 7 * 60_000;
 export const PROVIDER_ACCOUNTS_LEGACY_INTEREST_MS = 6 * 60_000;
@@ -26,23 +38,6 @@ export interface ProviderAccountsReadInterest {
   legacyInterest?: boolean;
 }
 
-export interface ProviderSeatRunnerSample {
-  /** Live row from this attempt, including copy-only inspection and raw diagnostics. */
-  row: ProviderRunnerAccountStatus;
-  identity: RunnerComponentOutcome;
-  quota: RunnerComponentOutcome;
-  /** Only for runners whose host keeps a cooling ledger. */
-  cooling?: RunnerComponentOutcome;
-  /** Set when the host's seat list could not be read; absent seats are otherwise gone. */
-  seats?: 'failed';
-}
-
-export interface ProviderSeatSample {
-  /** The execution host could not be resolved; every component failed with it. */
-  hostUnavailable?: boolean;
-  runners: ProviderSeatRunnerSample[];
-}
-
 interface ObservationOptions {
   /** Machine -> slot used to reach it. Rejects when fleet state is unreadable. */
   topology(): Promise<Map<string, string>>;
@@ -50,17 +45,11 @@ interface ObservationOptions {
   /** Explicit row for a requested machine outside the fleet. */
   unknown(machine: string): MachineProviderAccountsSnapshot;
   hasInterest(machine: string): boolean;
+  /** Connected nodes eligible for the 15-minute background probe floor when no UI tab is open. */
+  isConnected?(machine: string): boolean;
+  backgroundFloorMs?: number;
   changed(machine: string): void;
   now?: () => number;
-}
-
-type Source = Pick<UpstreamObservation, 'observedAt' | 'error'>;
-
-interface RunnerSeat {
-  row: ProviderRunnerAccountStatus;
-  identity: Source;
-  quota: Source;
-  cooling?: Source;
 }
 
 interface MachineSeats {
@@ -73,170 +62,6 @@ interface MachineSeats {
   retired?: boolean;
   published?: string;
   legacy: Map<string | symbol, number>;
-}
-
-const HOST_UNAVAILABLE = {
-  code: 'PROVIDER_HOST_UNAVAILABLE',
-  message: 'Execution host unavailable',
-};
-
-function settle(
-  previous: Source | undefined,
-  outcome: RunnerComponentOutcome,
-  at: number,
-  error: NonNullable<Source['error']>,
-): Source {
-  // Absence is a definitive answer; only a failed probe keeps the earlier success age.
-  if (outcome !== 'failed') return { observedAt: at };
-  return previous?.observedAt === undefined
-    ? { error }
-    : { observedAt: previous.observedAt, error };
-}
-
-function usage(
-  identity: ProviderRunnerUsageMirror | null | undefined,
-  quota: ProviderRunnerUsageMirror | null | undefined,
-  error: string | undefined,
-): ProviderRunnerUsageMirror | null {
-  const merged = {
-    accountEmail: identity?.accountEmail ?? null,
-    remainingPercent: quota?.remainingPercent ?? null,
-    usedPercent: quota?.usedPercent ?? null,
-    resetsAt: quota?.resetsAt ?? null,
-    loginMethod: identity?.loginMethod ?? null,
-    source: identity?.source ?? null,
-    ...(quota?.windows?.length ? { windows: quota.windows } : {}),
-    ...(quota?.observedAt ? { observedAt: quota.observedAt } : {}),
-    ...(error ? { error } : {}),
-  };
-  return Object.entries(merged).some(([key, value]) => key !== 'source' && value != null)
-    ? merged
-    : null;
-}
-
-/** A retained quota belongs to the account it was read from, never to a newly active one. */
-function sameAccount(previous: RunnerSeat | undefined, sample: ProviderSeatRunnerSample): boolean {
-  return (
-    sample.identity === 'failed' ||
-    (previous?.row.activeLabel === sample.row.activeLabel &&
-      (previous.row.usage?.accountEmail ?? null) === (sample.row.usage?.accountEmail ?? null))
-  );
-}
-
-/**
- * The sampled seat list and active flags are authoritative. A seat whose quota read came back
- * empty keeps its last windows until they reset, but only for the same profile and login.
- */
-function mergeSeats(
-  previous: readonly ProviderRunnerUsageMirror[] = [],
-  sample: ProviderSeatRunnerSample,
-  activeLabel: string | null,
-  at: number,
-  hostUnavailable: boolean,
-): ProviderRunnerUsageMirror[] {
-  if (hostUnavailable || sample.seats === 'failed')
-    return previous.map((row) => ({
-      ...row,
-      ...(row.seat
-        ? {
-            seat: {
-              ...row.seat,
-              active: row.seat.profile === (activeLabel ?? AMBIENT_ACCOUNT_LABEL),
-            },
-          }
-        : {}),
-    }));
-  return (sample.row.seats ?? []).map((row) => {
-    if (row.windows?.length || !row.accountEmail) return row;
-    const last = previous.find(
-      (entry) =>
-        entry.seat?.profile === row.seat?.profile && entry.accountEmail === row.accountEmail,
-    );
-    const windows = last?.windows?.filter(
-      (window) => window.resetsAt && Date.parse(window.resetsAt) > at,
-    );
-    if (!last || !windows?.length) return row;
-    const primary = windows.find((window) => window.kind === 'primary') ?? windows[0]!;
-    return {
-      ...row,
-      remainingPercent: primary.remainingPercent,
-      usedPercent: primary.usedPercent,
-      resetsAt: primary.resetsAt,
-      source: last.source,
-      windows,
-      ...(last.observedAt ? { observedAt: last.observedAt } : {}),
-    };
-  });
-}
-
-/** A failed component keeps its last successful fields; an independent success still lands. */
-function merge(
-  previous: RunnerSeat | undefined,
-  sample: ProviderSeatRunnerSample,
-  at: number,
-  hostUnavailable: boolean,
-): RunnerSeat {
-  const { runner } = sample.row;
-  const failure = (code: string, part: string) =>
-    hostUnavailable ? HOST_UNAVAILABLE : { code, message: `${runner} ${part} unavailable` };
-  const identity = settle(
-    previous?.identity,
-    sample.identity,
-    at,
-    failure('PROVIDER_IDENTITY_UNAVAILABLE', 'identity'),
-  );
-  const quotaHistory = sameAccount(previous, sample) ? previous : undefined;
-  const quota = settle(
-    quotaHistory?.quota,
-    sample.quota,
-    at,
-    failure('PROVIDER_QUOTA_UNAVAILABLE', 'usage'),
-  );
-  const cooling =
-    sample.cooling &&
-    settle(
-      previous?.cooling,
-      sample.cooling,
-      at,
-      failure('PROVIDER_COOLING_UNAVAILABLE', 'cooling'),
-    );
-  const keep = (outcome: RunnerComponentOutcome | undefined, source: Source | undefined) =>
-    previous !== undefined && outcome === 'failed' && source?.observedAt !== undefined;
-  const identityRow = keep(sample.identity, previous?.identity) ? previous!.row : sample.row;
-  const quotaRow = keep(sample.quota, quotaHistory?.quota) ? previous!.row : sample.row;
-  const seats = mergeSeats(
-    previous?.row.seats,
-    sample,
-    identityRow.activeLabel,
-    at,
-    hostUnavailable,
-  );
-  const coolingRow = keep(sample.cooling, previous?.cooling) ? previous!.row : sample.row;
-  return {
-    row: {
-      ...identityRow,
-      cooling: coolingRow.cooling,
-      usage: usage(identityRow.usage, quotaRow.usage, sample.row.usage?.error),
-      seats: seats.length ? seats : undefined,
-    },
-    identity,
-    quota,
-    ...(cooling ? { cooling } : {}),
-  };
-}
-
-/** Ready only when every part is; otherwise the oldest known success, never an invented one. */
-function conservative(parts: UpstreamObservation[]): UpstreamObservation {
-  const known = parts.flatMap((part) => (part.observedAt === undefined ? [] : [part.observedAt]));
-  const error = parts.find((part) => part.error)?.error;
-  if (parts.length && parts.every((part) => part.status === 'ready'))
-    return { status: 'ready', observedAt: Math.min(...known) };
-  if (!known.length) return { status: 'error', error: error ?? HOST_UNAVAILABLE };
-  return { status: 'stale', observedAt: Math.min(...known), ...(error ? { error } : {}) };
-}
-
-function iso(at: number | undefined): string {
-  return at === undefined ? '' : new Date(at).toISOString();
 }
 
 /** One bounded owner per machine, shared by every selector that names or spans it. */
@@ -284,7 +109,7 @@ export class ProviderAccountObservation {
       }),
     );
     const observation = machines.length
-      ? conservative(machines.map((machine) => machine.observation!))
+      ? conservativeObservation(machines.map((machine) => machine.observation!))
       : topology
         ? // A readable empty fleet is a definitive absence.
           { status: 'ready' as const, observedAt: this.now() }
@@ -292,7 +117,7 @@ export class ProviderAccountObservation {
             status: 'error' as const,
             error: { code: 'PROVIDER_FLEET_UNAVAILABLE', message: 'Fleet state unavailable' },
           };
-    return { machines, checkedAt: iso(observation.observedAt), observation };
+    return { machines, checkedAt: isoTimestamp(observation.observedAt), observation };
   }
 
   forget(clientId: string): void {
@@ -318,11 +143,16 @@ export class ProviderAccountObservation {
     for (const [machine, slotId] of topology) {
       const existing = this.machines.get(machine);
       if (existing) this.publish(existing);
-      if (!(existing && this.hasLegacyInterest(existing)) && !this.options.hasInterest(machine))
-        continue;
+      const hasDirectInterest = Boolean(
+        (existing && this.hasLegacyInterest(existing)) || this.options.hasInterest(machine),
+      );
+      const connectedBackground =
+        !hasDirectInterest && Boolean(this.options.isConnected?.(machine));
+      if (!hasDirectInterest && !connectedBackground) continue;
       active.add(machine);
       const seats = existing ?? this.owner(machine, slotId);
-      if (this.due(seats)) work.push(this.refresh(seats));
+      const due = hasDirectInterest ? this.due(seats) : this.backgroundDue(seats);
+      if (due) work.push(this.refresh(seats));
     }
     // Bound retained owners nobody observes; active and in-flight owners stay.
     const idle = [...this.machines.values()].filter(
@@ -331,6 +161,45 @@ export class ProviderAccountObservation {
     for (const seats of idle.slice(0, Math.max(0, idle.length - MAX_IDLE_MACHINES)))
       this.machines.delete(seats.machine);
     await Promise.all(work);
+  }
+
+  /** Retained snapshots currently held in memory (read-only view for live fencing). */
+  retainedSnapshots(): MachineProviderAccountsSnapshot[] {
+    return [...this.machines.values()]
+      .filter((seats) => seats.attemptedAt !== undefined && !seats.retired)
+      .map((seats) => this.snapshot(seats));
+  }
+
+  /**
+   * Immediately recompute cooling entries across every retained machine after a live
+   * exhaustion event, publishing only machines whose snapshot actually changed.
+   */
+  syncCooling(
+    compute: (
+      machine: string,
+      row: ProviderRunnerAccountStatus,
+    ) => ProviderRunnerCoolingEntry[] | undefined,
+  ): void {
+    if (this.stopped) return;
+    for (const seats of this.machines.values()) {
+      if (seats.retired || seats.attemptedAt === undefined) continue;
+      let changed = false;
+      seats.seats = seats.seats.map((seat) => {
+        const nextCooling = compute(seats.machine, seat.row);
+        const prevJson = JSON.stringify(seat.row.cooling ?? []);
+        const nextJson = JSON.stringify(nextCooling ?? []);
+        if (prevJson === nextJson) return seat;
+        changed = true;
+        return {
+          ...seat,
+          row: {
+            ...seat.row,
+            ...(nextCooling?.length ? { cooling: nextCooling } : { cooling: undefined }),
+          },
+        };
+      });
+      if (changed) this.publish(seats);
+    }
   }
 
   private async topology(): Promise<Map<string, string> | undefined> {
@@ -387,6 +256,11 @@ export class ProviderAccountObservation {
     );
   }
 
+  private backgroundDue(seats: MachineSeats): boolean {
+    const floorMs = this.options.backgroundFloorMs ?? PROVIDER_ACCOUNTS_BACKGROUND_FLOOR_MS;
+    return seats.attemptedAt === undefined || this.now() - seats.attemptedAt >= floorMs;
+  }
+
   /** Explicit force and cold reads join the in-flight probe rather than stacking CLIs. */
   private refresh(seats: MachineSeats): Promise<void> {
     if (this.stopped || seats.retired) return Promise.resolve();
@@ -412,7 +286,12 @@ export class ProviderAccountObservation {
       const at = this.now();
       const previous = new Map(seats.seats.map((seat) => [seat.row.runner, seat]));
       seats.seats = sample.runners.map((runner) =>
-        merge(previous.get(runner.row.runner), runner, at, sample.hostUnavailable === true),
+        mergeRunnerSeat(
+          previous.get(runner.row.runner),
+          runner,
+          at,
+          sample.hostUnavailable === true,
+        ),
       );
       seats.reachable = sample.hostUnavailable !== true;
       seats.attemptedAt = at;
@@ -447,12 +326,12 @@ export class ProviderAccountObservation {
         ...(seat.cooling ? { cooling: observe(seat.cooling) } : {}),
       },
     }));
-    const observation = conservative(
+    const observation = conservativeObservation(
       runners.flatMap(({ observations }) => Object.values(observations)),
     );
     return {
       machine: seats.machine,
-      checkedAt: iso(observation.observedAt ?? seats.attemptedAt),
+      checkedAt: isoTimestamp(observation.observedAt ?? seats.attemptedAt),
       reachable: seats.reachable,
       runners,
       observation,
@@ -467,3 +346,5 @@ export class ProviderAccountObservation {
     this.options.changed(seats.machine);
   }
 }
+
+export { HOST_UNAVAILABLE };

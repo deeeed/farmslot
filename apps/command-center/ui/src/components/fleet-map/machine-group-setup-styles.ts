@@ -38,7 +38,27 @@ export const machineGroupSetupStyles = css`
   .setup-btn .dot.warn {
     background: ${unsafeCSS(colors.statusWarn)};
   }
+  .setup-btn .dot.fail {
+    background: ${unsafeCSS(colors.statusFail)};
+  }
   .setup-btn .dot.muted {
     background: ${unsafeCSS(colors.textMuted)};
+  }
+  .setup-btn .attn {
+    padding: 0 5px;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 1.45;
+  }
+  .setup-btn .attn.warn {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fde047;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+  }
+  .setup-btn .attn.fail {
+    background: rgba(239, 68, 68, 0.2);
+    color: #ff9b9b;
+    border: 1px solid rgba(239, 68, 68, 0.45);
   }
 `;
