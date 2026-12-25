@@ -1,4 +1,4 @@
-import { type Href, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { type Href, useLocalSearchParams, useNavigation } from 'expo-router';
 import {
   defaultTabsSlotRender,
   TabList,
@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBackButton } from '../../components/FallbackHeaderBack';
 import { viewStateHref } from '../../components/view-state';
 import { colors, floatingCopilotGutter, fonts, spacing } from '../../lib/theme';
+import { useTabsBeneath } from '../../lib/use-tabs-beneath';
 
 export interface WorkspaceTabDefinition {
   href: Href;
@@ -66,13 +67,14 @@ export function WorkspaceSectionTabs({
 }
 
 export function WorkspaceTabsLayout({
-  fallbackHref,
+  fallbackTab,
   headerRight,
   hideTabList = false,
   tabs,
   title,
 }: {
-  fallbackHref: Href;
+  /** The tab Back returns to when the workspace opened without one under it. */
+  fallbackTab: 'fleet' | 'runs';
   headerRight?: ReactNode;
   hideTabList?: boolean;
   tabs: WorkspaceTabDefinition[];
@@ -80,21 +82,12 @@ export function WorkspaceTabsLayout({
 }) {
   const viewParams = useLocalSearchParams();
   const navigation = useNavigation();
-  const router = useRouter();
-
-  const exitWorkspace = () => {
-    const parent = navigation.getParent();
-    if (parent?.canGoBack()) {
-      parent.goBack();
-      return;
-    }
-    router.replace(fallbackHref);
-  };
+  useTabsBeneath(true, fallbackTab);
 
   return (
     <View style={styles.container}>
       <SafeAreaView edges={['top']} style={styles.header}>
-        <HeaderBackButton onPress={exitWorkspace} />
+        <HeaderBackButton onPress={() => navigation.goBack()} />
         <Text
           style={[styles.headerTitle, headerRight ? styles.headerTitleWithAction : undefined]}
           numberOfLines={1}
