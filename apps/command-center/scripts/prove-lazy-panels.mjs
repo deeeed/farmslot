@@ -1,5 +1,6 @@
-// What Command Center loads on first use: conversation code, the fleet panels (Node Setup and the
-// slot cards), the shell's menus and dialogs, and every lazy route, with real clicks and keys at 1280x860 and 375x812 on the private stack of
+// What Command Center loads on first use: conversation code, the Fleet view and its panels (Node
+// Setup and the slot cards), the shell's menus and dialogs, and every lazy route, with real clicks
+// and keys at 1280x860 and 375x812 on the private stack of
 // prove-shell-redesign.mjs. Run it against the built bundle, where the real chunks are:
 //   yarn --cwd apps/command-center/ui build
 //   SHELL_PROOF_DIST=1 FARMSLOT_CDP_PORT=<port> \
@@ -236,8 +237,40 @@ async function slotCards(drive, name) {
   await route('#fleet', `!${CARDS}.length&&${TABLE}`);
 }
 
+/** Fleet comes with its own route only: other pages leave it out, and a failed load can retry. */
+async function fleetRoute(drive, page, name) {
+  const { read, reach, click, shot, block, route } = drive;
+  await route('#devices');
+  await fresh(drive, "Boolean(tag('DEVICE-HUB'))");
+  assert.equal(await read(`return ${fetched('fleet-canvas')};`), false, `${name} no fleet code`);
+  const slow = await hold(page, 'fleet-canvas');
+  await page.evaluate("location.hash='#fleet'");
+  await slow.waiting();
+  await reach(
+    "const e=tag('FARM-HYDRATING');return Boolean(e)&&getComputedStyle(e).visibility==='visible';",
+    'a slow fleet draws its skeleton',
+  );
+  await shot(`${name}-6-fleet-loading`);
+  await slow.release();
+  await reach(`return ${TABLE}&&!tag('FARM-HYDRATING');`, 'the fleet replaces its skeleton');
+  await route('#devices');
+  await fresh(drive, "Boolean(tag('DEVICE-HUB'))");
+  await block('*fleet-canvas*');
+  const failed = await watchFailures(page, 'fleet-canvas');
+  await failed.next(() => page.evaluate("location.hash='#fleet'"), 'the fleet load fails');
+  failed.stop();
+  const retry = "all.find(e=>e.dataset?.lazyViewRetry==='fleet'&&shown(e))";
+  await reach(`return Boolean(${retry});`, 'a failed fleet offers Retry');
+  await shot(`${name}-6-fleet-blocked`);
+  await block();
+  await click(retry);
+  await reach(`return ${TABLE};`, 'Retry draws the fleet');
+  await fresh(drive, TABLE); // A link to the fleet opens on it.
+}
+
 /** Every route with its own loader in the shell's `lazy-panels.ts`. */
 const ROUTES = {
+  fleet: 'FLEET-CANVAS',
   native: 'NATIVE-SESSION-VIEW',
   copilot: 'CHAT-PANEL',
   terminal: 'TERMINAL-SPLIT-VIEW',
@@ -373,7 +406,7 @@ async function overlays({ reach, click, key, route, shot }, name) {
   await route('#fleet', TABLE);
   const version = "document.querySelector('.fa-version-footer')";
   const dialogs = [
-    ['palette', () => key('k', 'KeyK', 75, 4), "id('cc-command-palette')"],
+    ['palette', () => key('K', 'KeyK', 75, 12), "id('cc-command-palette')"],
     ['shortcuts', () => key('?', 'Slash', 191, 8), "id('keyboard-shortcuts-modal')"],
     ['version', () => click(version), "document.querySelector('.fa-version-modal')"],
     [
@@ -399,7 +432,7 @@ async function overlays({ reach, click, key, route, shot }, name) {
       () => click("id('account-menu')"),
     ],
     ['quick-actions', () => click("id('cc-copilot-overlay-trigger')"), "id('quick-actions-menu')"],
-    ['copilot-drawer', () => key('j', 'KeyJ', 74, 4), "id('cc-copilot-overlay-drawer')"],
+    ['copilot-drawer', () => key('J', 'KeyJ', 74, 12), "id('cc-copilot-overlay-drawer')"],
   ];
   for (const [label, open, dialog, close = () => escape(key)] of dialogs) {
     await open();
@@ -427,6 +460,8 @@ async function main() {
     log(`${name} Node Setup`);
     await slotCards(drive, name);
     log(`${name} slot cards`);
+    await fleetRoute(drive, page, name);
+    log(`${name} fleet on demand`);
     await overlays(drive, name);
     log(`${name} menus and dialogs`);
     await showAlphaScreens(drive);

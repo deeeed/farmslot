@@ -14,6 +14,7 @@ import {
   nativeProfileSessionParams,
   type NativeSessionInfo,
   type NativeSessionListResult,
+  type NativeWorkerAccountSwitch,
   type NativeWorkerSessionBinding,
 } from '@farmslot/protocol';
 
@@ -30,6 +31,7 @@ import {
   waitForNativeHostReady,
 } from './host-wait.js';
 import { routeNativeExecution } from './node.js';
+import { assertAccountSwitchStillAllowed } from './worker-account-switch.js';
 import { NativeWorkerOperationUncertainError } from './worker-error.js';
 
 function isAbortError(error: unknown): boolean {
@@ -302,6 +304,14 @@ export type ResumeNativeWorkerOptions = (
     }
   | { purpose: 'blocked-worker'; commandId: string; assertCurrent: () => void }
   | {
+      /** Continue on another account after `failedCommandId` ran out of quota. */
+      purpose: 'account-switch';
+      commandId: string;
+      failedCommandId: string;
+      accountSwitch: NativeWorkerAccountSwitch;
+      assertCurrent: () => void;
+    }
+  | {
       purpose: 'handoff';
       contextId: string;
       assertCurrent: () => void;
@@ -396,6 +406,7 @@ export async function callRecoveryResume(input: {
   checkCancel: () => void;
   assertCurrent: () => Promise<void>;
 }): Promise<{ session: NativeSessionInfo }> {
+  await assertAccountSwitchStillAllowed(input.runId, input.binding);
   try {
     return await resumeNativeWorkerCallWithSkewWait({
       runId: input.runId,

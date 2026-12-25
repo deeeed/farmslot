@@ -284,6 +284,24 @@ A native session or worker without `profileId` runs on the node's own login for 
 - `native.profile.add` refuses the standard directory with "This is the node's own login; no profile is needed". It compares canonical paths (`~/` expanded, symlinks resolved), before the existing-profile check.
 - Profiles register additional configuration directories only.
 
+### Profiles on every node
+
+`farmslot profile bootstrap --all-nodes` (or `--machine <id>`) registers one Claude and one Codex profile per connected node and prints how to sign in to each on that node.
+
+- `--label`, `--scope`, `--priority` and a repeatable `--runner` set the profile's ID (`<runner>-<label>`), scope, failover order and runner. Running it again keeps existing profiles.
+- Farmslot creates the directory with mode `0700`; regular files directly in it are kept at `0600`. A directory the operator named is left as it is.
+- `authOverlay` on `native.profile.add` marks a Codex profile that keeps its own login over the node's shared Codex home.
+- No credential passes through the command, the gateway or `provider-accounts.json`. The operator signs in with the runner's own command.
+
+### Moving a stopped worker to another account
+
+A worker resume may name an `accountSwitch`: the launch the worker had, and the scope and privacy tier it must stay in. The host refuses it unless the worker is a stopped producing worker, that launch matches the recorded digest, only the account differs, and the target profile has the same scope and an allowed tier.
+
+- Claude and Codex conversations are copied to the target account's directory with mode `0600` when it does not already share them.
+- `native.worker.close` accepts `ifFailedCommandId`. The host then closes only between turns, while that failed command is still the worker's last input.
+- The session keeps its ID and conversation, starts a new generation, and records `account.switched` with both accounts, the trigger and the cost before the switch.
+- Hosts declare `supportsWorkerAccountSwitch`. An older host refuses, and the gateway asks the operator instead.
+
 ## Pi and OpenCode native sessions
 
 Pi and OpenCode run natively for chat and workers (ADR-057 Amendment 12).

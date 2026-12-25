@@ -24,10 +24,7 @@ import {
 import '../../config/dispatch-preferences-section.js';
 import '../native-subagents-ui.js';
 
-import {
-  countConversationArtifactDecisions,
-  renderConversationArtifactsDrawer,
-} from '../native-artifacts-drawer.js';
+import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
 import {
   resolveCommandCenterComposerState,
   resolveNativeQueuedFollowUps,
@@ -442,7 +439,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const headerContext = buildHeaderContext(
     host,
     session,
-    countConversationArtifactDecisions(artifacts),
+    artifacts,
     contextFill,
     readError,
     sessionAnalytics,

@@ -1,0 +1,1 @@
+- Load the Fleet view on demand, so other Command Center pages start with about 13% less compressed JavaScript.

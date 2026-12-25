@@ -1,0 +1,1 @@
+- Document automatic account failover for stopped workers and `farmslot profile bootstrap`.

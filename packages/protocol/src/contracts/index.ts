@@ -4,6 +4,7 @@ export * from './agents.js';
 export * from './analytics.js';
 export * from './analytics-cost.js';
 export * from './assessment.js';
+export * from './auto-failover.js';
 export * from './backlog.js';
 export * from './bug-input.js';
 export * from './bug-score.js';
