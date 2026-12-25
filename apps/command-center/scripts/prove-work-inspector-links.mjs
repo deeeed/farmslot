@@ -62,7 +62,7 @@ const CONTRAST = `
 const STATE = `const panel=id('work-inspector');const one=n=>text(id(n));
   return {inspector:Boolean(panel),proof:one('work-inspector-proof'),
     workspace:one('work-workspace'),project:one('work-project'),slot:one('work-open-slot'),
-    dirty:one('work-dirty'),
+    dirty:one('work-dirty'),filter:one('diff-hide-tests'),
     prs:ids('work-pr').map(e=>({name:text(e.querySelector('a')),proof:text(e.querySelector('[data-testid=work-pr-proof]')),
       drops:text(e.querySelector('[data-testid=work-pr-drop-count]')),
       links:[...e.querySelectorAll('.evidence a')].map(text)})),
@@ -210,6 +210,7 @@ async function prove({ call, create, page, drive }) {
       const { prs, ...seen } = await drive.reach(
         (s) =>
           s.project &&
+          s.filter &&
           s.dirty.includes('later.md') &&
           s.prs[0]?.proof &&
           s.prs[0].links.length === 2,
