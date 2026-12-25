@@ -1,0 +1,1 @@
+- Session lists show the subagents each session is running, from host memory, and update when one starts, finishes, fails or its session ends.

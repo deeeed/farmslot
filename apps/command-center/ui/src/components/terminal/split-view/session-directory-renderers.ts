@@ -17,6 +17,7 @@ import {
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
+import { renderLiveSubagents } from '../../shared/live-subagents.js';
 import { renderObservableWork } from '../../shared/observable-work-strip.js';
 import { renderTerminalGlyph } from '../../shared/terminal-icon.js';
 import {
@@ -213,6 +214,7 @@ function renderChatRow(
           facts: { prs: session.workLinks?.prs, journalBytes: session.journalBytes },
         })
       : nothing}
+    ${renderLiveSubagents(session, 'sessions')}
   </div>`;
 }
 

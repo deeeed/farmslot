@@ -7,6 +7,7 @@ export * from './jump-target.js';
 export * from './lane-title.js';
 export * from './ops-dock.js';
 export * from './queued-followups.js';
+export * from './session-active-subagents.js';
 export * from './session-analytics.js';
 export * from './session-health.js';
 export * from './session-health-explain.js';

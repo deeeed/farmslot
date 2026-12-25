@@ -297,6 +297,8 @@ export function persistRecord(
   state: ManagerState,
   record: SessionRecord,
   event?: NativeSessionEvent,
+  /** The event changed something a session row shows that is not journaled as `info`. */
+  rowChanged = false,
 ): void {
   // A late event from an archived session's stopped adapter must not recreate its journal.
   if (state.archived.has(record)) return;
@@ -337,8 +339,9 @@ export function persistRecord(
     availableCommands,
   });
   record.workerHistory.observe(entry.info ? { ...entry, info: record.info } : entry);
-  if (entry.info || entry.commands || entry.pending) commitSessionsRevision(state);
-  updateConversation(state, record, event, Boolean(entry.info || entry.commands || entry.pending));
+  const listOrMetaChanged = Boolean(rowChanged || entry.info || entry.commands || entry.pending);
+  if (listOrMetaChanged) commitSessionsRevision(state);
+  updateConversation(state, record, event, listOrMetaChanged);
   if (isSettledState(record.info, record.pendingRequests.size)) {
     writeSummary(state, record, journal);
   } else if (entry.info || entry.pending) {

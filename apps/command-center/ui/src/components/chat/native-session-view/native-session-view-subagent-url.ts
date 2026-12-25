@@ -11,6 +11,26 @@ export function scopedSubagentSelectionField(scope: string): ViewStateField<stri
   return viewScopedTextField('subagent', 'subagentScope', scope);
 }
 
+/** The scope of a standalone session's own view. */
+export function standaloneSubagentScope(executionNodeId: string, sessionId: string): string {
+  return `${executionNodeId || 'local'}:${sessionId}`;
+}
+
+/** Opens a standalone session on one of its subagents. */
+export function nativeSubagentHref(
+  session: { id: string; executionNodeId: string },
+  subagentId: string,
+): string {
+  const { id: sessionId } = session;
+  const executionNodeId = session.executionNodeId || 'local';
+  const params = new URLSearchParams({ sessionId, executionNodeId });
+  scopedSubagentSelectionField(standaloneSubagentScope(executionNodeId, sessionId)).write(
+    params,
+    subagentId,
+  );
+  return `#native?${params}`;
+}
+
 /** Drop any view's subagent selection, so the next view opens on its Parent. */
 export function clearSubagentSelection(values: ViewStateValues): void {
   values.set(scopedSubagentSelectionField(''), '');

@@ -46,6 +46,7 @@ export * from './native-session-models/context-too-large.js';
 export * from './native-session-models/interactive-card-summaries.js';
 export * from './native-session-models/lane-title.js';
 export * from './native-session-models/ops-dock.js';
+export * from './native-session-models/session-active-subagents.js';
 export * from './native-session-models/session-activity.js';
 export * from './native-session-models/session-analytics.js';
 export * from './native-session-models/session-liveness.js';

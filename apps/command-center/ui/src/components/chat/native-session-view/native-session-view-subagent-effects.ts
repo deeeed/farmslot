@@ -1,7 +1,10 @@
 import { html, nothing } from 'lit';
 
-import type { NativeSessionAnalytics, NativeSessionInfo } from '@farmslot/protocol';
-import { isSubagentActiveInSession } from '@farmslot/protocol/native-session-models/session-analytics-format';
+import {
+  isSubagentTimelineLive,
+  type NativeSessionAnalytics,
+  type NativeSessionInfo,
+} from '@farmslot/protocol';
 
 import '../native-subagent-switcher.js';
 import '../native-subagent-timeline.js';
@@ -106,8 +109,7 @@ export function renderSubagentTimeline(
 ) {
   const id = host.subagentView?.id;
   if (!id) return nothing;
-  const child = analytics?.subagents?.find((item) => item.id === id);
-  const live = child ? isSubagentActiveInSession(child, session.state) : false;
+  const live = isSubagentTimelineLive(id, session, analytics);
   return html`<native-subagent-timeline
     .api=${host.api}
     .target=${{

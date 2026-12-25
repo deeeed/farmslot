@@ -63,13 +63,24 @@ function unpinFromSidebar(pin: PinnedWorkspacePreference | typeof COPILOT_PIN_KE
   );
 }
 
-/** Child lanes under a pinned session; none until the lanes module has loaded. */
-function pinnedChildLanes(
-  sessions: ReadonlyMap<string, NativeSessionInfo>,
+interface PinnedChildren {
+  lanes: readonly Lane[];
+  session?: NativeSessionInfo;
+  onToggle: () => void;
+}
+
+/** A pinned session and its child lanes; none until the lanes module has loaded. */
+function pinnedChildren(
+  host: Pick<AppShellHost, 'requestUpdate' | 'pinnedNativeSessionsByKey'>,
   executionNodeId: string,
   sessionId: string,
-): readonly Lane[] {
-  return extras?.lanes.pinnedChildLanes(sessions, executionNodeId, sessionId) ?? NO_LANE_LIST;
+): PinnedChildren {
+  const at = [host.pinnedNativeSessionsByKey, executionNodeId, sessionId] as const;
+  return {
+    lanes: extras?.lanes.pinnedChildLanes(...at) ?? NO_LANE_LIST,
+    session: extras?.lanes.pinnedSession(...at),
+    onToggle: () => host.requestUpdate(),
+  };
 }
 
 /**
@@ -105,30 +116,22 @@ export function renderPinnedNativeSessionShortcut(
     nativeSessionParam: host.nativeSessionParam,
     nativeNodeParam: host.nativeNodeParam,
   });
-  return renderPinnedSessionCard(view, host.route, pin, pin.nativeSessionId, {
-    lanes: pinnedChildLanes(
-      host.pinnedNativeSessionsByKey,
-      pin.executionNodeId,
-      pin.nativeSessionId,
-    ),
-    onToggle: () => host.requestUpdate(),
-  });
+  return renderPinnedSessionCard(
+    view,
+    host.route,
+    pin,
+    pin.nativeSessionId,
+    pinnedChildren(host, pin.executionNodeId, pin.nativeSessionId),
+  );
 }
 
-const NO_LANES = { lanes: NO_LANE_LIST, onToggle: () => undefined };
+const NO_LANES: PinnedChildren = { lanes: NO_LANE_LIST, onToggle: () => undefined };
 
 /** Co-Pilot lanes hang off whichever native session the runtime currently drives. */
 function copilotLanes(host: AppShellHost) {
   const target = host.pinnedCopilotSession?.nativeSession;
   if (!target?.sessionId) return NO_LANES;
-  return {
-    lanes: pinnedChildLanes(
-      host.pinnedNativeSessionsByKey,
-      target.executionNodeId ?? 'local',
-      target.sessionId,
-    ),
-    onToggle: () => host.requestUpdate(),
-  };
+  return pinnedChildren(host, target.executionNodeId ?? 'local', target.sessionId);
 }
 
 /** Shared card for pinned chats and the Co-Pilot shortcut; `pin` names what its × unpins. */
@@ -137,13 +140,15 @@ export function renderPinnedSessionCard(
   route: string,
   pin: PinnedNativeSessionPreference | typeof COPILOT_PIN_KEY | null,
   key: string,
-  children: { lanes: readonly Lane[]; onToggle: () => void } = NO_LANES,
+  children: PinnedChildren = NO_LANES,
 ) {
   const ariaCurrent = pinnedAriaCurrent(view.selected, view.href, route);
   return guard(
     [
       pin ?? key,
       children.lanes,
+      children.session?.activeSubagents,
+      children.session?.activeSubagentCount,
       extras?.lanes.pinnedLaneDisclosure(key),
       extras?.lanes.pinnedArchivedCount(key, children.lanes),
       ariaCurrent,
@@ -188,6 +193,7 @@ export function renderPinnedSessionCard(
             <span>${view.executionNodeId}</span>
           </div>
         </a>
+        ${extras?.lanes.renderPinnedSubagents(children.session) ?? nothing}
         ${extras?.lanes.renderPinnedChildLanes(key, children.lanes, children.onToggle) ?? nothing}
         ${pin
           ? html`<button
