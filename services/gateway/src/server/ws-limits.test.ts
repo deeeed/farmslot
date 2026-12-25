@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import test from 'node:test';
 
 import { WebSocket, WebSocketServer } from 'ws';
@@ -24,10 +25,12 @@ test('only clients on another machine get compression, and it cannot hide a larg
   });
   const address = httpServer.address();
   assert(address && typeof address === 'object');
-  const connect = async (remoteAddress: string) => {
+  const connect = async (remoteAddress: string, forwardedFor?: string) => {
     from = remoteAddress;
     const accepted = new Promise<WebSocket>((resolve) => wss.once('connection', resolve));
-    const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    const client = new WebSocket(`ws://127.0.0.1:${address.port}`, {
+      headers: forwardedFor === undefined ? {} : { 'X-Forwarded-For': forwardedFor },
+    });
     const closed = new Promise<number>((resolve) => client.once('close', resolve));
     const server = await accepted;
     server.on('error', () => undefined); // An oversized frame; the close code is what counts.
@@ -38,6 +41,14 @@ test('only clients on another machine get compression, and it cannot hide a larg
   const text = 'x'.repeat(100 * 1024);
 
   assert.equal((await connect('')).client.extensions, '');
+
+  const own = Object.values(networkInterfaces()).flatMap((nic) => nic?.map((n) => n.address) ?? []);
+  const mapped = own.filter((address) => address.includes('.')).map((ip) => `::FFFF:${ip}`);
+  const spelled = ['0:0:0:0:0:0:0:1', '::ffff:7f00:1', ...mapped];
+  for (const local of ['', '127.0.0.1', '::1', ...spelled, ...own])
+    assert.equal((await connect('', local)).client.extensions, '', `via proxy from ${local}`);
+  for (const remote of ['192.0.2.1', '2001:db8::1', '127.0.0.1, 192.0.2.1', '192.0.2.1, 127.0.0.1'])
+    assert.match((await connect('', remote)).client.extensions, /permessage-deflate/, remote);
 
   const stranger = await connect('192.0.2.1');
   assert.match(stranger.client.extensions, /permessage-deflate/);
