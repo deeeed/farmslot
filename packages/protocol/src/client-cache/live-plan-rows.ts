@@ -3,6 +3,7 @@ import { collectPinnedPlanCards } from '../contracts/work-graph-cards.js';
 import { nativeSessionPrKey, type NativeSessionPrLink } from '../rpc/native-session-links.js';
 
 import type {
+  LivePlanChatCard,
   LivePlanInput,
   LivePlanRow,
   LivePlanRun,
@@ -11,6 +12,7 @@ import type {
   LivePlanTarget,
 } from './live-plan-panel.js';
 import {
+  livePlanDistinctLinks,
   type LivePlanMonitor,
   type LivePlanPrFacts,
   livePlanPrLink,
@@ -72,7 +74,9 @@ function sessionRow(
     session.workLinks?.repo ??
     session.project?.repo ??
     scope.facts.repoForProject(session.workLinks?.project);
-  const links = openPrs(session, scope).slice(0, PRS_PER_SESSION).map(livePlanPrLink);
+  const links = livePlanDistinctLinks(
+    openPrs(session, scope).slice(0, PRS_PER_SESSION).map(livePlanPrLink),
+  );
   return {
     key: `session:${session.executionNodeId}/${session.id}`,
     label: sessionLabel(session),
@@ -130,6 +134,12 @@ function openPrs(
   );
 }
 
+/** Work under way, or finished work whose PR is still open. */
+function runInFlight(run: LivePlanRun, facts: LivePlanPrFacts): boolean {
+  if (run.status !== 'done') return ACTIVE_RUN.has(run.status);
+  return Boolean(run.prNumber) && !run.mergedAt && livePlanPrOpen(facts.monitorForRun(run));
+}
+
 /** A linked run that has its own row already shows this PR, its status and the jump to this chat. */
 function shownByLinkedRun(
   session: LivePlanSession,
@@ -138,7 +148,7 @@ function shownByLinkedRun(
 ): boolean {
   return (session.workLinks?.runIds ?? []).some((runId) => {
     const run = sessionByRun.get(runId) === session ? runsById.get(runId) : undefined;
-    if (!run || !(ACTIVE_RUN.has(run.status) || CALL_RUN.has(run.status))) return false;
+    if (!run || !(CALL_RUN.has(run.status) || runInFlight(run, facts))) return false;
     const runPr = facts.prForRun(run);
     return runPr !== undefined && nativeSessionPrKey(runPr) === nativeSessionPrKey(pr);
   });
@@ -209,33 +219,32 @@ export function addRunRows(
       const gate = run.decisions?.filter(({ resolvedAt }) => !resolvedAt).at(-1)?.title;
       const detail = [gate, row.detail].filter(Boolean).join(' · ');
       buckets.needsYourCall.push(detail ? { ...row, detail } : row);
-    } else if (ACTIVE_RUN.has(run.status)) buckets.inFlight.push(runRow(run, 'active', scope));
-    else if (
-      run.status === 'done' &&
-      run.prNumber &&
-      !run.mergedAt &&
-      livePlanPrOpen(scope.facts.monitorForRun(run))
-    )
-      buckets.inFlight.push({ ...runRow(run, 'active', scope), badge: 'awaiting merge' });
+    } else if (runInFlight(run, scope.facts)) {
+      const row = runRow(run, 'active', scope);
+      buckets.inFlight.push(run.status === 'done' ? { ...row, badge: 'awaiting merge' } : row);
+    }
   }
 }
 
-/** Only `open` decisions wait on the operator; a queued reply (`pendingCommand`) already has one. */
-export function addCardRows(
-  buckets: LivePlanBuckets,
-  { chatCards = [], graphCards, graph }: LivePlanInput,
-): void {
-  for (const card of chatCards) {
-    if (card.decisionState !== 'open') continue;
-    buckets.needsYourCall.push({
+/** Only `open` decisions wait on the operator. */
+export function chatCardRows(chatCards: readonly LivePlanChatCard[]): LivePlanRow[] {
+  return chatCards
+    .filter(({ decisionState }) => decisionState === 'open')
+    .map((card) => ({
       key: `card:${card.cardKey}`,
       label: card.title || card.kindLabel,
       ...(card.summary ? { detail: card.summary } : {}),
       badge: card.kindLabel,
       tone: 'attention',
       cardKey: card.cardKey,
-    });
-  }
+    }));
+}
+
+/** Open cards pinned to Plan; a queued reply (`pendingCommand`) already has an answer. */
+export function addGraphCardRows(
+  buckets: LivePlanBuckets,
+  { graphCards, graph }: LivePlanInput,
+): void {
   // Plan shows only pinned cards of a live graph, so only those can be answered there.
   const pinned = graph ? collectPinnedPlanCards([{ graph: graph.graph, cards: graphCards }]) : [];
   for (const { graphId, card: pin } of pinned) {

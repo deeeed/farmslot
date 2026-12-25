@@ -7,6 +7,7 @@ import {
   type LivePlanMonitor,
   type LivePlanRun,
   type LivePlanSession,
+  withLivePlanChatCards,
 } from '../src/client-cache/live-plan-panel.js';
 import type { PRMonitorCheck, PRMonitorObservation } from '../src/contracts/pr-monitoring.js';
 import type { WorkGraphCard, WorkGraphProjection } from '../src/contracts/work-graph.js';
@@ -153,6 +154,7 @@ test("an idle chat's PR is listed once when its linked run shows it, and stays w
       monitors: [monitor(7)],
     }).inFlight.map((row) => [row.key, row.links?.map((link) => link.label)]);
   assert.deepEqual(keys('reviewing'), [['run:r1', ['PR #7', 'Chat']]]);
+  assert.deepEqual(keys('done'), [['run:r1', ['PR #7', 'Chat']]]);
   assert.deepEqual(keys('failed'), [['pr:acme/app#7', ['Chat']]]);
 });
 
@@ -176,7 +178,7 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
     ...extra,
   });
   const chatCard = { kindLabel: 'Choice', title: 'Pick', summary: 'A or B' };
-  const { needsYourCall } = build({
+  const sections = build({
     graph: graphOf([], []),
     sessions: [
       lane('asks', 'running', [5], {
@@ -189,11 +191,6 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
           ask: { text: 'Which port?' },
         },
       }),
-    ],
-    chatCards: [
-      { ...chatCard, cardKey: 'c1', decisionState: 'open' },
-      { ...chatCard, cardKey: 'c2', decisionState: 'handled' },
-      { ...chatCard, cardKey: 'c3', decisionState: 'superseded' },
     ],
     graphCards: [
       graphCard('k1', 'confirm'),
@@ -224,6 +221,11 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
       ),
     ],
   });
+  const { needsYourCall } = withLivePlanChatCards(sections, [
+    { ...chatCard, cardKey: 'c1', decisionState: 'open' },
+    { ...chatCard, cardKey: 'c2', decisionState: 'handled' },
+    { ...chatCard, cardKey: 'c3', decisionState: 'superseded' },
+  ]);
   assert.deepEqual(
     needsYourCall.map((row) => [row.key, row.detail]),
     [
@@ -407,6 +409,10 @@ test('a run that published twice follows its latest PR', () => {
   assert.deepEqual(jumps([run]), latest);
   assert.deepEqual(jumps([{ ...run, status: 'ci-watching', prNumber: undefined }]), latest);
   assert.deepEqual(jumps([{ ...run, prPublications: undefined }]), latest);
+  // Same number in another repo, not monitored: the old monitor must not lend its identity.
+  const moved = [{ pr: { ...pr(5), repo: 'acme/new' }, publishedAt: TODAY }];
+  const { inFlight } = build({ ...input, runs: [{ ...run, prNumber: 5, prPublications: moved }] });
+  assert.equal(inFlight[0]?.group, 'acme/new');
 });
 
 test('a pending maintenance round does not advance the review round of a dev run', () => {
@@ -426,4 +432,65 @@ test('a pending maintenance round does not advance the review round of a dev run
     ],
   });
   assert.equal(inFlight[0]?.detail, 'review round 1/5');
+});
+
+test('finished work still names the merge it waits on', () => {
+  const graph = graphOf(
+    [
+      { id: 'a', status: 'running', runId: 'r1' },
+      { id: 'b', status: 'waiting', runId: 'r2' },
+    ],
+    [['a', 'b', 'merged']],
+  );
+  graph.edges[0]!.blocks = 'completion';
+  graph.nodes[1]!.waitingOn.push({
+    kind: 'upstream',
+    edgeId: 'e0',
+    upstreamNodeId: 'a',
+    detail: 'Waiting on upstream node a',
+  });
+  const run = { project: 'app-farm', workGraphId: 'g' };
+  const { inFlight } = build({
+    graph,
+    runs: [
+      { ...run, id: 'r1', status: 'reviewing', ticketOrPr: 'T-1', prNumber: 5 },
+      { ...run, id: 'r2', status: 'done', ticketOrPr: 'T-2', prNumber: 6 },
+    ],
+    monitors: [monitor(5), monitor(6)],
+  });
+  const row = inFlight.find(({ key }) => key === 'run:r2');
+  assert.equal(row?.detail, 'app-farm · Waits on PR #5 to merge');
+  assert.deepEqual(
+    row?.links?.map(({ label }) => label),
+    ['PR #6', 'PR #5'],
+  );
+});
+
+test('jumps to two PRs with one number name their repo', () => {
+  const session = lane('ui', 'running', [7]);
+  const [link] = session.workLinks!.prs;
+  session.workLinks!.prs.push({
+    ...link!,
+    repo: 'acme/docs',
+    url: 'https://github.com/acme/docs/pull/7',
+  });
+  assert.deepEqual(
+    build({ sessions: [session] }).inFlight[0]?.links?.map(({ label }) => label),
+    ['acme/app #7', 'acme/docs #7'],
+  );
+});
+
+test('chat cards keep the hidden count exact when they push rows past the limit', () => {
+  const waiting = ['a', 'b', 'c'].map((id) => lane(id, 'waiting'));
+  const card = { kindLabel: 'Choice', title: 'Pick', summary: '', decisionState: 'open' } as const;
+  const sections = withLivePlanChatCards(
+    build({ sessions: waiting, limit: 2 }),
+    [{ ...card, cardKey: 'c1' }],
+    2,
+  );
+  assert.deepEqual(
+    sections.needsYourCall.map(({ key }) => key),
+    ['card:c1', 'session:local/a'],
+  );
+  assert.equal(sections.hidden.needsYourCall, 2);
 });

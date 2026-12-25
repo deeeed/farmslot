@@ -16,6 +16,7 @@ import {
   type NativeSessionSummary,
   type PRWatchListResult,
   type RunListRow,
+  withLivePlanChatCards,
   type WorkGraphCardListResult,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
@@ -154,6 +155,11 @@ export class NativeLivePlanDrawer extends LitElement {
   private readonly monitorsQuery = new ResourceQueryController<PRWatchListResult>(this);
   private readonly cardsQuery = new ResourceQueryController<WorkGraphCardListResult>(this);
   private cardsGraphId?: string;
+  private farm?: {
+    inputs: readonly unknown[];
+    graph?: WorkGraphProjection;
+    plan: LivePlanSections;
+  };
 
   protected override createRenderRoot() {
     return this;
@@ -195,20 +201,35 @@ export class NativeLivePlanDrawer extends LitElement {
     );
   }
 
-  private sections(): { graph?: WorkGraphProjection; sections: LivePlanSections } {
-    const graph = livePlanGraphForSession(this.graphs, this.sessionId);
-    const sessions = livePlanSessionTree(this.sessions, this.sessionId);
-    const sections = buildLivePlanSections({
-      graph,
+  /** The farm projection is kept while its inputs are: a streamed chat delta must not rebuild it. */
+  private farmPlan() {
+    const { sessionId, graphs, sessions, runs, backlog } = this;
+    const monitors = this.monitorsQuery.state.data?.monitors;
+    const graphCards = this.cardsGraphId ? this.cardsQuery.state.data?.cards : undefined;
+    const startOfDayMs = livePlanStartOfDay(Date.now());
+    const inputs = [
+      sessionId,
+      graphs,
       sessions,
-      runs: this.runs,
-      monitors: this.monitorsQuery.state.data?.monitors,
-      backlog: this.backlog,
-      chatCards: this.chatCards,
-      graphCards: this.cardsGraphId ? this.cardsQuery.state.data?.cards : undefined,
-      startOfDayMs: livePlanStartOfDay(Date.now()),
+      runs,
+      backlog,
+      monitors,
+      graphCards,
+      startOfDayMs,
+    ] as const;
+    if (this.farm?.inputs.every((input, index) => input === inputs[index])) return this.farm;
+    const graph = livePlanGraphForSession(graphs, sessionId);
+    const plan = buildLivePlanSections({
+      graph,
+      sessions: livePlanSessionTree(sessions, sessionId),
+      runs,
+      monitors,
+      backlog,
+      graphCards,
+      startOfDayMs,
     });
-    return graph ? { graph, sections } : { sections };
+    this.farm = { inputs, graph, plan };
+    return this.farm;
   }
 
   private openCard(cardKey: string): void {
@@ -284,7 +305,8 @@ export class NativeLivePlanDrawer extends LitElement {
   }
 
   override render() {
-    const { graph, sections } = this.sections();
+    const { graph, plan } = this.farmPlan();
+    const sections = withLivePlanChatCards(plan, this.chatCards);
     const shipped = sections.shippedToday;
     return html`${DRAWER_STYLE}
       <aside

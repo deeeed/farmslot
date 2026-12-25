@@ -15,9 +15,10 @@ import {
 } from './live-plan-pr-facts.js';
 import {
   addBlockedRepairRows,
-  addCardRows,
+  addGraphCardRows,
   addRunRows,
   addSessionRows,
+  chatCardRows,
   type LivePlanBuckets,
   type LivePlanScope,
   shippedRows,
@@ -122,8 +123,6 @@ export interface LivePlanInput {
   monitors?: readonly LivePlanMonitor[];
   /** Titles for queued backlog nodes. */
   backlog?: readonly Pick<BacklogItem, 'id' | 'title'>[];
-  /** Decision cards of the open chat; only `open` ones are listed. */
-  chatCards?: readonly LivePlanChatCard[];
   /** Lead cards pinned to the graph (`workGraph.card.list`). */
   graphCards?: readonly WorkGraphCard[];
   /** Local day boundary used for "Shipped Today" (ms since epoch). */
@@ -207,8 +206,30 @@ function scopedMonitors(
   ];
 }
 
+const SECTION_LIMIT = 8;
+
+/**
+ * Puts the open decision cards of the chat first under Needs Your Call. Separate from the farm
+ * projection because a chat hands over new cards on every streamed delta.
+ */
+export function withLivePlanChatCards(
+  sections: LivePlanSections,
+  chatCards: readonly LivePlanChatCard[],
+  limit = SECTION_LIMIT,
+): LivePlanSections {
+  const cards = chatCardRows(chatCards);
+  if (!cards.length) return sections;
+  const rows = [...cards, ...sections.needsYourCall];
+  const needsYourCall = sections.hidden.needsYourCall + Math.max(0, rows.length - limit);
+  return {
+    ...sections,
+    needsYourCall: rows.slice(0, limit),
+    hidden: { ...sections.hidden, needsYourCall },
+  };
+}
+
 export function buildLivePlanSections(input: LivePlanInput): LivePlanSections {
-  const limit = input.limit ?? 8;
+  const limit = input.limit ?? SECTION_LIMIT;
   const graph = input.graph ?? null;
   const sessionByRun = new Map(
     input.sessions.flatMap((session) =>
@@ -225,7 +246,7 @@ export function buildLivePlanSections(input: LivePlanInput): LivePlanSections {
   );
   const monitors = scopedMonitors(input.sessions, runs, scope.facts);
   const buckets: LivePlanBuckets = { needsYourCall: [], inFlight: [], upNext: [] };
-  addCardRows(buckets, input);
+  addGraphCardRows(buckets, input);
   addSessionRows(buckets, input.sessions, scope);
   addRunRows(buckets, runs, scope);
   addBlockedRepairRows(buckets, monitors);

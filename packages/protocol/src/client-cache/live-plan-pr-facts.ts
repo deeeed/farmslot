@@ -4,6 +4,7 @@ import {
   reviewRoundAdmissionsInScope,
   reviewRoundBudgetForRun,
   type ReviewRoundBudgetSource,
+  reviewRoundSettlementsForRun,
 } from '../runs/review-retries.js';
 
 import type { LivePlanLink, LivePlanRun, LivePlanSession } from './live-plan-panel.js';
@@ -45,31 +46,30 @@ export function livePlanPrFacts(
   }
   for (const { project } of sessions)
     if (project?.repo) repos.set(project.id, { host: 'github.com', repo: project.repo });
+  const recordedPr = ({ prNumber, prPublications }: LivePlanRun): LivePlanPr | undefined =>
+    prPublications?.filter(({ pr }) => !prNumber || pr.number === prNumber).at(-1)?.pr;
   // A run may record only its PR number; its project then names the repo.
-  const publishedPr = (run: LivePlanRun): LivePlanPr | undefined => {
-    const { prNumber: number } = run;
-    const published = run.prPublications
-      ?.filter(({ pr }) => !number || pr.number === number)
-      .at(-1)?.pr;
-    const repo = repos.get(run.project ?? '');
-    return published ?? (number && repo ? { host: repo.host, repo: repo.repo, number } : undefined);
+  const projectPr = ({ prNumber: number, project }: LivePlanRun): LivePlanPr | undefined => {
+    const repo = repos.get(project ?? '');
+    return number && repo ? { host: repo.host, repo: repo.repo, number } : undefined;
   };
   // A run can publish more than once: the monitor of an earlier PR must not stand in for this one.
   const monitorForRun = (run: LivePlanRun) => {
-    const pr = publishedPr(run);
-    const number = pr?.number ?? run.prNumber;
+    const recorded = recordedPr(run);
+    if (recorded) return byPr.get(nativeSessionPrKey(recorded));
+    const pr = projectPr(run);
     return (
       (pr && byPr.get(nativeSessionPrKey(pr))) ??
       byRun
         .get(run.id)
-        ?.filter(({ config }) => !number || config.pr.number === number)
+        ?.filter(({ config }) => !run.prNumber || config.pr.number === run.prNumber)
         .at(-1)
     );
   };
   return {
     monitorFor: (pr) => byPr.get(nativeSessionPrKey(pr)),
     monitorForRun,
-    prForRun: (run) => monitorForRun(run)?.config.pr ?? publishedPr(run),
+    prForRun: (run) => monitorForRun(run)?.config.pr ?? recordedPr(run) ?? projectPr(run),
     repoForProject: (project) => (project ? (repos.get(project)?.repo ?? project) : undefined),
   };
 }
@@ -83,6 +83,22 @@ export function livePlanPrLink(pr: LivePlanPr): LivePlanLink {
       number: pr.number,
     },
   };
+}
+
+/** One jump per destination; two PRs with the same number are told apart by their repo. */
+export function livePlanDistinctLinks(links: readonly LivePlanLink[]): LivePlanLink[] {
+  const byTarget = new Map(
+    links.map((link) => [link.target.kind === 'pr' ? link.target.url : link.label, link]),
+  );
+  const distinct = [...byTarget.values()];
+  return distinct.map((link) =>
+    link.target.kind === 'pr' && distinct.filter(({ label }) => label === link.label).length > 1
+      ? {
+          ...link,
+          label: new URL(link.target.url).pathname.slice(1).replace('/pull/', ' #'),
+        }
+      : link,
+  );
 }
 
 /** `CI 28/30, 1 failed, 1 pending`. Skipped checks are not part of the total. */
@@ -132,8 +148,9 @@ function livePlanReviewRound(run: LivePlanRun): string | undefined {
   const source: ReviewRoundBudgetSource = { flowType: 'dev', ...run };
   const { used, limit } = reviewRoundBudgetForRun(source);
   // An admitted round without a verdict yet is the one under way.
+  const settlements = reviewRoundSettlementsForRun(source);
   const pending = reviewRoundAdmissionsInScope(source).some(
-    (id) => run.reviewRoundSettlements?.[id]?.kind === 'pending',
+    (id) => settlements[id]?.kind === 'pending',
   );
   const round = pending ? used + 1 : used;
   return round ? `review round ${round}/${limit}` : undefined;

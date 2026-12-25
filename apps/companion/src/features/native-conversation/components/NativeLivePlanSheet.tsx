@@ -15,6 +15,7 @@ import {
   Methods,
   type NativeSessionInfo,
   type PRWatchListResult,
+  withLivePlanChatCards,
   type WorkGraphCardListResult,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -177,12 +178,15 @@ function useLivePlanSections(session: NativeSessionInfo, chatCards: readonly Liv
       runs,
       monitors,
       backlog,
-      chatCards,
       graphCards,
       startOfDayMs: livePlanStartOfDay(Date.now()),
     });
-  }, [graph, inventory, runs, session, monitors, backlog, chatCards, graphCards]);
-  return { farm, graph, sections };
+  }, [graph, inventory, runs, session, monitors, backlog, graphCards]);
+  const withCards = useMemo(
+    () => withLivePlanChatCards(sections, chatCards),
+    [sections, chatCards],
+  );
+  return { farm, graph, sections: withCards };
 }
 
 export function NativeLivePlanSheet({

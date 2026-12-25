@@ -2,7 +2,11 @@ import type { BacklogItem } from '../contracts/backlog.js';
 import type { WorkEdge, WorkGraphProjection, WorkNode } from '../contracts/work-graph.js';
 
 import type { LivePlanLink, LivePlanRow, LivePlanRun, LivePlanTarget } from './live-plan-panel.js';
-import { type LivePlanPrFacts, livePlanPrLink } from './live-plan-pr-facts.js';
+import {
+  livePlanDistinctLinks,
+  type LivePlanPrFacts,
+  livePlanPrLink,
+} from './live-plan-pr-facts.js';
 import type { LivePlanBuckets } from './live-plan-rows.js';
 
 interface GraphScope {
@@ -92,12 +96,26 @@ function upNextRow(row: LivePlanRow, node: WorkNode, index: GraphIndex): LivePla
   const waits = blockers.length
     ? `Waits on ${blockers.map(({ text }) => text).join(', ')}`
     : (node.waitingOn[0]?.detail ?? (node.status === 'planned' ? 'Planned' : 'Ready to start'));
-  const links = blockers.flatMap(({ link }) => link);
+  const links = livePlanDistinctLinks(blockers.flatMap(({ link }) => link));
   return {
     ...row,
     detail: unblocks.length ? `${waits} · unblocks ${unblocks.join(', ')}` : waits,
     ...(links.length ? { links } : {}),
   };
+}
+
+/** The run's own row cannot know what its node waits on: an earlier merge, or a shared device. */
+function addHolds(row: LivePlanRow, node: WorkNode, index: GraphIndex): void {
+  const holds = node.waitingOn.map(({ upstreamNodeId, edgeId, detail }) => {
+    const upstream = index.nodes.get(upstreamNodeId ?? '');
+    if (!upstream) return { text: detail, link: [] };
+    const { text, link } = blocker(upstream, index.edges.get(edgeId ?? ''), index);
+    return { text: `Waits on ${text}`, link };
+  });
+  if (!holds.length) return;
+  row.detail = [row.detail, ...holds.map(({ text }) => text)].filter(Boolean).join(' · ');
+  const links = livePlanDistinctLinks([...(row.links ?? []), ...holds.flatMap(({ link }) => link)]);
+  if (links.length) row.links = links;
 }
 
 /** What can start next comes first; a plan that is not started yet comes last. */
@@ -140,9 +158,7 @@ export function addGraphRows(
     if (keys.some((key) => asking.has(key))) continue;
     const flight = keys.map((key) => flying.get(key)).find((row) => row !== undefined);
     if (flight && !calls) {
-      // The run's own row cannot know what the scheduler holds it for, such as a shared device.
-      const hold = node.waitingOn.find(({ kind }) => kind !== 'upstream')?.detail;
-      if (hold) flight.detail = [flight.detail, hold].filter(Boolean).join(' · ');
+      addHolds(flight, node, index);
       continue;
     }
     const row: LivePlanRow = {
