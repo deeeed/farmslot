@@ -66,3 +66,21 @@ export function createNoEligibleProviderAccountError(options: {
     earliestExpiry: options.earliestExpiry,
   });
 }
+
+/** Translate a structured `no-eligible` host CLI payload into a typed ProviderUsageLimitError. */
+export function noEligibleErrorFromHostCli(
+  parsed: Record<string, unknown>,
+  argvTail: readonly string[],
+): ProviderUsageLimitError | null {
+  if (parsed.error !== 'no-eligible') return null;
+  const providerIdx = argvTail.indexOf('--provider');
+  const provider =
+    providerIdx >= 0 && typeof argvTail[providerIdx + 1] === 'string'
+      ? argvTail[providerIdx + 1]
+      : undefined;
+  return createNoEligibleProviderAccountError({
+    triedLabels: Array.isArray(parsed.triedLabels) ? parsed.triedLabels.map(String) : [],
+    earliestExpiry: typeof parsed.earliestExpiry === 'string' ? parsed.earliestExpiry : null,
+    provider,
+  });
+}

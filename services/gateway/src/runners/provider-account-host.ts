@@ -43,7 +43,10 @@ import {
   markAccountExhausted,
   recordAccountSuccess,
 } from './usage-exhaustion-ledger.js';
-import { createNoEligibleProviderAccountError } from './usage-limit-error.js';
+import {
+  createNoEligibleProviderAccountError,
+  noEligibleErrorFromHostCli,
+} from './usage-limit-error.js';
 
 const CLI_REL = 'scripts/provider-account-cli.mjs';
 const GATEWAY_CHECKOUT_CLI = fileURLToPath(
@@ -177,6 +180,8 @@ async function runHostCli(
     );
   }
   if (result.exitCode !== 0 || parsed.ok === false) {
+    const noEligible = noEligibleErrorFromHostCli(parsed, argvTail);
+    if (noEligible) throw noEligible;
     throw new Error(
       String(parsed.error || result.stderr || result.stdout || `exit ${result.exitCode}`),
     );
@@ -187,7 +192,6 @@ async function runHostCli(
 function useInProcessLocal(vars: Awaited<ReturnType<typeof loadSlotVars>>): boolean {
   return isLocal(vars.host, vars.machine);
 }
-
 export async function hostResolveProviderAccount(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   slotId: string;
@@ -284,39 +288,27 @@ export async function hostSelectProviderAccount(options: {
   };
 }
 
+interface HostProbeIdentity {
+  loggedIn: boolean;
+  email: string | null;
+  planType: string | null;
+  authMode: string | null;
+  displayName: string | null;
+  error?: string;
+}
+
 /** Redacted identity probe on the execution host — never returns tokens. */
 export async function hostProbeIdentity(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   provider: 'codex' | 'grok';
-}): Promise<{
-  loggedIn: boolean;
-  email: string | null;
-  planType: string | null;
-  authMode: string | null;
-  displayName: string | null;
-  error?: string;
-}> {
-  if (useInProcessLocal(options.vars)) {
-    // Local callers should use in-process parsers; keep for symmetry.
-    const parsed = await runHostCli(options.vars, [
-      'probe-identity',
-      '--provider',
-      options.provider,
-    ]).catch((err: Error) => ({ ok: false, error: err.message }));
-    return normalizeProbeIdentity(parsed);
-  }
-  const parsed = await runHostCli(options.vars, ['probe-identity', '--provider', options.provider]);
-  return normalizeProbeIdentity(parsed);
-}
-
-function normalizeProbeIdentity(parsed: Record<string, unknown>): {
-  loggedIn: boolean;
-  email: string | null;
-  planType: string | null;
-  authMode: string | null;
-  displayName: string | null;
-  error?: string;
-} {
+}): Promise<HostProbeIdentity> {
+  const args = ['probe-identity', '--provider', options.provider];
+  const parsed: Record<string, unknown> = useInProcessLocal(options.vars)
+    ? await runHostCli(options.vars, args).catch((err: Error) => ({
+        ok: false,
+        error: err.message,
+      }))
+    : await runHostCli(options.vars, args);
   return {
     loggedIn: Boolean(parsed.loggedIn || parsed.email),
     email: typeof parsed.email === 'string' ? parsed.email : null,

@@ -87,7 +87,8 @@ export function initialNativeFallbackAccountLabel(
  * operator-approved fallback account label (`run.metrics.providerAccountLabel`)
  * while strictly enforcing the run/project privacy tier. Evaluates the primary
  * binding independently so an explicit empty `failoverPool: []` still launches
- * a healthy primary seat while blocking rotation when that seat is exhausted.
+ * a healthy primary seat while blocking rotation when that seat is exhausted,
+ * and unbound slots still prefer configured named accounts over implicit ambient.
  */
 export async function selectInitialDispatchAccountLabel(options: {
   run: Run;
@@ -97,6 +98,14 @@ export async function selectInitialDispatchAccountLabel(options: {
 }): Promise<string> {
   const { run, slotVars, runnerId, privacyTier } = options;
   const approvedLabel = run.metrics.providerAccountLabel?.trim() || null;
+  const eligible = await listRunnerFailoverCandidates({
+    vars: slotVars,
+    runnerId,
+    privacyTier,
+  });
+  if (approvedLabel && eligible.includes(approvedLabel)) {
+    return approvedLabel;
+  }
   const selected = await resolveRunnerAccountForDispatch({
     vars: slotVars,
     runnerId,
@@ -105,15 +114,17 @@ export async function selectInitialDispatchAccountLabel(options: {
     privacyTier,
   });
   if (selected?.bind.accountLabel) {
-    return selected.bind.accountLabel;
+    if (
+      !eligible.length ||
+      eligible.includes(selected.bind.accountLabel) ||
+      !selected.account.ambient
+    ) {
+      return selected.bind.accountLabel;
+    }
+    return eligible[0]!;
   }
-  const eligible = await listRunnerFailoverCandidates({
-    vars: slotVars,
-    runnerId,
-    privacyTier,
-  });
   if (eligible.length) {
-    return approvedLabel && eligible.includes(approvedLabel) ? approvedLabel : eligible[0]!;
+    return eligible[0]!;
   }
   const listed = await hostListEligibleLabels({
     vars: slotVars,
