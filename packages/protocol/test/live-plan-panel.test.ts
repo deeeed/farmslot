@@ -177,6 +177,7 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
   });
   const chatCard = { kindLabel: 'Choice', title: 'Pick', summary: 'A or B' };
   const { needsYourCall } = build({
+    graph: graphOf([], []),
     sessions: [
       lane('asks', 'running', [5], {
         observableWork: {
@@ -199,6 +200,7 @@ test('Needs Your Call lists only open decisions, a lane question and a stopped r
       graphCard('k2', 'confirm', { receiptStatus: 'past' }),
       graphCard('k3', 'confirm', { pendingCommand: { commandId: 'x', summary: 'Yes' } }),
       graphCard('k4', 'visual'),
+      graphCard('k5', 'confirm', { pinned: false }),
     ],
     monitors: [
       monitor(
@@ -350,4 +352,78 @@ test('a manual gate still asks while its run is in flight', () => {
     needsYourCall.map((row) => [row.key, row.detail]),
     [['node:a', 'Approve rollout']],
   );
+});
+
+test('a run held on a shared resource says so on its own row', () => {
+  const graph = graphOf([{ id: 'a', status: 'waiting', runId: 'r1' }], []);
+  graph.nodes[0]!.waitingOn.push({ kind: 'resource', detail: 'Waiting on capture-helper' });
+  const { inFlight, upNext } = build({
+    graph,
+    runs: [{ id: 'r1', status: 'monitoring', ticketOrPr: 'T-1', workGraphId: 'g' }],
+  });
+  assert.deepEqual(
+    inFlight.map((row) => [row.key, row.detail]),
+    [['run:r1', 'Waiting on capture-helper']],
+  );
+  assert.deepEqual(upNext, []);
+});
+
+test('a completion edge does not hold back a start', () => {
+  const graph = graphOf(
+    [
+      { id: 'a', status: 'running' },
+      { id: 'b', status: 'ready' },
+    ],
+    [['a', 'b', 'merged']],
+  );
+  graph.edges[0]!.blocks = 'completion';
+  assert.deepEqual(
+    build({ graph }).upNext.map((row) => row.detail),
+    ['Ready to start'],
+  );
+});
+
+test('a run that published twice follows its latest PR', () => {
+  const pr = (number: number) => ({ host: 'github.com', repo: 'acme/app', number });
+  const run: LivePlanRun = {
+    id: 'r1',
+    status: 'done',
+    ticketOrPr: 'T-1',
+    workGraphId: 'g',
+    prNumber: 6,
+    prPublications: [5, 6].map((number) => ({ pr: pr(number), publishedAt: TODAY })),
+  };
+  const origin = { originatingRunIds: ['r1'] };
+  const input = {
+    graph: graphOf([], []),
+    monitors: [monitor(6, {}, origin), monitor(5, { state: 'merged' }, origin)],
+  };
+  const latest = [['run:r1', 6]];
+  const jumps = (runs: LivePlanRun[]) =>
+    build({ ...input, runs }).inFlight.map(({ key, links }) => {
+      const target = links?.[0]?.target;
+      return [key, target?.kind === 'pr' ? target.number : undefined];
+    });
+  assert.deepEqual(jumps([run]), latest);
+  assert.deepEqual(jumps([{ ...run, status: 'ci-watching', prNumber: undefined }]), latest);
+  assert.deepEqual(jumps([{ ...run, prPublications: undefined }]), latest);
+});
+
+test('a pending maintenance round does not advance the review round of a dev run', () => {
+  const settled = { kind: 'verdict', reason: '', at: YESTERDAY } as const;
+  const { inFlight } = build({
+    graph: graphOf([], []),
+    runs: [
+      {
+        id: 'r1',
+        status: 'reviewing',
+        ticketOrPr: 'T-1',
+        workGraphId: 'g',
+        reviewRoundAdmissions: ['a', 'b'],
+        reviewRoundOwners: { b: 'maintenance' },
+        reviewRoundSettlements: { a: settled, b: { ...settled, kind: 'pending' } },
+      },
+    ],
+  });
+  assert.equal(inFlight[0]?.detail, 'review round 1/5');
 });

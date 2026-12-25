@@ -280,6 +280,20 @@ function currentObservableWork(
   };
 }
 
+/** Decision counts for the header, and the same cards for the Live Plan to list and jump to. */
+function headerCards(host: NativeSessionViewState, artifacts: readonly ConversationArtifactItem[]) {
+  const counts = countConversationArtifactDecisions(artifacts);
+  return {
+    artifactCount: counts.total,
+    openDecisionCount: counts.openDecisionCount,
+    chatCards: artifacts,
+    onOpenCard: ({ detail }: CustomEvent<string>) => {
+      const item = artifacts.find(({ cardKey }) => cardKey === detail);
+      if (item) scrollToArtifact(host, item);
+    },
+  };
+}
+
 export function buildHeaderContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
@@ -289,7 +303,6 @@ export function buildHeaderContext(
   sessionAnalytics?: NativeSessionAnalytics | null,
   historyWindow?: NativeHistoryWindowSummary | null,
 ) {
-  const artifactCounts = countConversationArtifactDecisions(artifacts);
   const livenessSummary = resolveCachedLivenessSummary(host, session);
   const hostUpdatePending = isNativeSessionHostUpdatePending(session, host.catalog?.executionNodes);
   const omissionNotice =
@@ -358,13 +371,7 @@ export function buildHeaderContext(
     },
     displayMode: host.displayMode,
     onCycleDisplayMode: () => cycleDisplayMode(host),
-    artifactCount: artifactCounts.total,
-    openDecisionCount: artifactCounts.openDecisionCount,
-    chatCards: artifacts,
-    onOpenCard: ({ detail }: CustomEvent<string>) => {
-      const item = artifacts.find(({ cardKey }) => cardKey === detail);
-      if (item) scrollToArtifact(host, item);
-    },
+    ...headerCards(host, artifacts),
     artifactsOpen: host.artifactsDrawerOpen,
     onToggleArtifacts: () => {
       host.artifactsDrawerOpen = !host.artifactsDrawerOpen;

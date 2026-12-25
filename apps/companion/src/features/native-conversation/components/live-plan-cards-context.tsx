@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createContext, type ReactNode, useMemo } from 'react';
 
 import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
 
@@ -11,3 +11,16 @@ export const LivePlanCardsContext = createContext<{
   /** Scrolls the chat to a card, where it is answered. */
   onSelect?: (item: ConversationArtifactItem) => void;
 }>({ cards: [] });
+
+export function LivePlanCardsProvider({
+  cards,
+  onSelect,
+  children,
+}: {
+  cards: readonly ConversationArtifactItem[];
+  onSelect: (item: ConversationArtifactItem) => void;
+  children: ReactNode;
+}) {
+  const value = useMemo(() => ({ cards, onSelect }), [cards, onSelect]);
+  return <LivePlanCardsContext.Provider value={value}>{children}</LivePlanCardsContext.Provider>;
+}

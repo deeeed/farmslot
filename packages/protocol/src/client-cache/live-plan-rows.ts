@@ -1,4 +1,5 @@
 import type { RunStatus } from '../contracts/runs/status.js';
+import { collectPinnedPlanCards } from '../contracts/work-graph-cards.js';
 import { nativeSessionPrKey, type NativeSessionPrLink } from '../rpc/native-session-links.js';
 
 import type {
@@ -222,7 +223,7 @@ export function addRunRows(
 /** Only `open` decisions wait on the operator; a queued reply (`pendingCommand`) already has one. */
 export function addCardRows(
   buckets: LivePlanBuckets,
-  { chatCards = [], graphCards = [] }: LivePlanInput,
+  { chatCards = [], graphCards, graph }: LivePlanInput,
 ): void {
   for (const card of chatCards) {
     if (card.decisionState !== 'open') continue;
@@ -235,7 +236,10 @@ export function addCardRows(
       cardKey: card.cardKey,
     });
   }
-  for (const { id, graphId, card, receiptStatus, pendingCommand } of graphCards) {
+  // Plan shows only pinned cards of a live graph, so only those can be answered there.
+  const pinned = graph ? collectPinnedPlanCards([{ graph: graph.graph, cards: graphCards }]) : [];
+  for (const { graphId, card: pin } of pinned) {
+    const { id, card, receiptStatus, pendingCommand } = pin;
     const kind = CARD_KIND_LABELS.get(card.kind);
     if (!kind || receiptStatus !== 'open' || pendingCommand) continue;
     buckets.needsYourCall.push({

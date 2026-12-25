@@ -12,9 +12,12 @@ interface GraphScope {
 }
 
 interface GraphIndex extends GraphScope {
-  graph: WorkGraphProjection;
   nodes: ReadonlyMap<string, WorkNode>;
   titles: ReadonlyMap<string, string>;
+  edges: ReadonlyMap<string, WorkEdge>;
+  /** Pending edges that hold back a start, by each end. A completion edge lets its child run. */
+  inbound: ReadonlyMap<string, WorkEdge[]>;
+  outbound: ReadonlyMap<string, WorkEdge[]>;
 }
 
 function nodeRun(node: WorkNode, { runsById }: GraphScope): LivePlanRun | undefined {
@@ -39,9 +42,23 @@ function nodeTarget(graphId: string, node: WorkNode): LivePlanTarget {
   return { kind: 'graph', graphId, nodeId: node.id };
 }
 
-/** Pending edges that hold a node back. */
-const pending = (edges: readonly WorkEdge[]) =>
-  edges.filter((edge) => edge.required && edge.status === 'pending');
+function graphIndex(graph: WorkGraphProjection, scope: GraphScope): GraphIndex {
+  const inbound = new Map<string, WorkEdge[]>(graph.nodes.map(({ id }) => [id, []]));
+  const outbound = new Map<string, WorkEdge[]>(graph.nodes.map(({ id }) => [id, []]));
+  for (const edge of graph.edges) {
+    if (!edge.required || edge.status !== 'pending' || edge.blocks === 'completion') continue;
+    inbound.get(edge.toNodeId)?.push(edge);
+    outbound.get(edge.fromNodeId)?.push(edge);
+  }
+  return {
+    ...scope,
+    nodes: new Map(graph.nodes.map((node) => [node.id, node])),
+    titles: new Map(scope.backlog.map(({ id, title }) => [id, title])),
+    edges: new Map(graph.edges.map((edge) => [edge.id, edge])),
+    inbound,
+    outbound,
+  };
+}
 
 /** `PR #12 to merge` when the edge waits on a known PR, else the upstream node's title. */
 function blocker(upstream: WorkNode, edge: WorkEdge | undefined, index: GraphIndex) {
@@ -57,23 +74,19 @@ function blocker(upstream: WorkNode, edge: WorkEdge | undefined, index: GraphInd
 }
 
 function upNextRow(row: LivePlanRow, node: WorkNode, index: GraphIndex): LivePlanRow {
-  const edges = pending(index.graph.edges);
   const byUpstream = new Map<string, WorkEdge | undefined>(
     node.waitingOn.flatMap(({ upstreamNodeId, edgeId }) =>
-      upstreamNodeId
-        ? [[upstreamNodeId, index.graph.edges.find((edge) => edge.id === edgeId)] as const]
-        : [],
+      upstreamNodeId ? [[upstreamNodeId, index.edges.get(edgeId ?? '')] as const] : [],
     ),
   );
-  for (const edge of edges)
-    if (edge.toNodeId === node.id && !byUpstream.get(edge.fromNodeId))
-      byUpstream.set(edge.fromNodeId, edge);
+  for (const edge of index.inbound.get(node.id) ?? [])
+    if (!byUpstream.get(edge.fromNodeId)) byUpstream.set(edge.fromNodeId, edge);
   const blockers = [...byUpstream].flatMap(([id, edge]) => {
     const upstream = index.nodes.get(id);
     return upstream ? [blocker(upstream, edge, index)] : [];
   });
-  const unblocks = edges.flatMap((edge) => {
-    const downstream = edge.fromNodeId === node.id ? index.nodes.get(edge.toNodeId) : undefined;
+  const unblocks = (index.outbound.get(node.id) ?? []).flatMap((edge) => {
+    const downstream = index.nodes.get(edge.toNodeId);
     return downstream ? [nodeLabel(downstream, index)] : [];
   });
   const waits = blockers.length
@@ -111,15 +124,10 @@ export function addGraphRows(
 ): void {
   const graphId = graph.graph.id;
   addGoalApproval(buckets, graph);
-  const index: GraphIndex = {
-    ...scope,
-    graph,
-    nodes: new Map(graph.nodes.map((node) => [node.id, node])),
-    titles: new Map(scope.backlog.map(({ id, title }) => [id, title])),
-  };
+  const index = graphIndex(graph, scope);
   // A node whose run or chat already has a row is not listed a second time, unless it now asks.
   const asking = new Set(buckets.needsYourCall.map(({ key }) => key));
-  const flying = new Set(buckets.inFlight.map(({ key }) => key));
+  const flying = new Map(buckets.inFlight.map((row) => [row.key, row]));
   const upNext: { order: number; row: LivePlanRow }[] = [];
   for (const node of graph.nodes) {
     const { session } = node;
@@ -129,7 +137,14 @@ export function addGraphRows(
     ];
     const manualGate = node.waitingOn.find((reason) => reason.kind === 'manual-gate');
     const calls = CALL_STATUSES.has(node.status) || manualGate;
-    if (keys.some((key) => asking.has(key) || (!calls && flying.has(key)))) continue;
+    if (keys.some((key) => asking.has(key))) continue;
+    const flight = keys.map((key) => flying.get(key)).find((row) => row !== undefined);
+    if (flight && !calls) {
+      // The run's own row cannot know what the scheduler holds it for, such as a shared device.
+      const hold = node.waitingOn.find(({ kind }) => kind !== 'upstream')?.detail;
+      if (hold) flight.detail = [flight.detail, hold].filter(Boolean).join(' · ');
+      continue;
+    }
     const row: LivePlanRow = {
       key: `node:${node.id}`,
       label: nodeLabel(node, index),

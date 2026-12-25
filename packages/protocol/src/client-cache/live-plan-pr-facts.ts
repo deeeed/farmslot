@@ -1,6 +1,10 @@
 import type { PRMonitor } from '../contracts/pr-monitoring.js';
 import { nativeSessionPrKey } from '../rpc/native-session-links.js';
-import { reviewRoundBudgetForRun, type ReviewRoundBudgetSource } from '../runs/review-retries.js';
+import {
+  reviewRoundAdmissionsInScope,
+  reviewRoundBudgetForRun,
+  type ReviewRoundBudgetSource,
+} from '../runs/review-retries.js';
 
 import type { LivePlanLink, LivePlanRun, LivePlanSession } from './live-plan-panel.js';
 
@@ -31,11 +35,12 @@ export function livePlanPrFacts(
   sessions: readonly LivePlanSession[],
 ): LivePlanPrFacts {
   const byPr = new Map<string, LivePlanMonitor>();
-  const byRun = new Map<string, LivePlanMonitor>();
+  const byRun = new Map<string, LivePlanMonitor[]>();
   const repos = new Map<string, Pick<LivePlanPr, 'host' | 'repo'>>();
   for (const monitor of monitors) {
     byPr.set(nativeSessionPrKey(monitor.config.pr), monitor);
-    for (const runId of monitor.originatingRunIds) byRun.set(runId, monitor);
+    for (const runId of monitor.originatingRunIds)
+      byRun.set(runId, [...(byRun.get(runId) ?? []), monitor]);
     if (monitor.config.project) repos.set(monitor.config.project, monitor.config.pr);
   }
   for (const { project } of sessions)
@@ -43,13 +48,23 @@ export function livePlanPrFacts(
   // A run may record only its PR number; its project then names the repo.
   const publishedPr = (run: LivePlanRun): LivePlanPr | undefined => {
     const { prNumber: number } = run;
-    const published = run.prPublications?.find(({ pr }) => !number || pr.number === number)?.pr;
+    const published = run.prPublications
+      ?.filter(({ pr }) => !number || pr.number === number)
+      .at(-1)?.pr;
     const repo = repos.get(run.project ?? '');
     return published ?? (number && repo ? { host: repo.host, repo: repo.repo, number } : undefined);
   };
+  // A run can publish more than once: the monitor of an earlier PR must not stand in for this one.
   const monitorForRun = (run: LivePlanRun) => {
     const pr = publishedPr(run);
-    return byRun.get(run.id) ?? (pr && byPr.get(nativeSessionPrKey(pr)));
+    const number = pr?.number ?? run.prNumber;
+    return (
+      (pr && byPr.get(nativeSessionPrKey(pr))) ??
+      byRun
+        .get(run.id)
+        ?.filter(({ config }) => !number || config.pr.number === number)
+        .at(-1)
+    );
   };
   return {
     monitorFor: (pr) => byPr.get(nativeSessionPrKey(pr)),
@@ -117,8 +132,8 @@ function livePlanReviewRound(run: LivePlanRun): string | undefined {
   const source: ReviewRoundBudgetSource = { flowType: 'dev', ...run };
   const { used, limit } = reviewRoundBudgetForRun(source);
   // An admitted round without a verdict yet is the one under way.
-  const pending = Object.values(run.reviewRoundSettlements ?? {}).some(
-    ({ kind }) => kind === 'pending',
+  const pending = reviewRoundAdmissionsInScope(source).some(
+    (id) => run.reviewRoundSettlements?.[id]?.kind === 'pending',
   );
   const round = pending ? used + 1 : used;
   return round ? `review round ${round}/${limit}` : undefined;
