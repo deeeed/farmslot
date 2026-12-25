@@ -5,6 +5,7 @@ import { gzipSync } from 'node:zlib';
 
 import { commandCenterPrTasks, pinnedParityTests } from './lib/pr-ci-command-center-tasks.mjs';
 import { repositoryGuardPrTasks } from './lib/pr-ci-repository-guard-tasks.mjs';
+import { workspaceSuiteTasks } from './lib/pr-ci-suite-tasks.mjs';
 import { isMainModule } from './lib/step-timing.mjs';
 import { ownerOf, readGraph, selectAffectedTests } from './affected-tests.mjs';
 import { ciParitySteps } from './ci-local.mjs';
@@ -251,15 +252,8 @@ export function createPrPlan({
         const suite = selected.filter((file) => ownerOf(file, workspaces)?.name === workspace.name);
         // Custom suites may load runtime fixtures or shell commands outside an
         // import graph. Keep the declared suite whenever its workspace is affected.
-        const task = command(
-          `tests-${workspace.name}`,
-          ['yarn', 'exec', 'bash', '-e', '-o', 'pipefail', '-c', withoutBuilds(script)],
-          workspace.dir === 'packages/cli' ? 135 : 60,
-          workspace.dir,
-        );
-        task.tests = suite;
+        tasks.push(...workspaceSuiteTasks(command, workspace, withoutBuilds(script), suite));
         suite.forEach((file) => assigned.add(file));
-        tasks.push(task);
       }
     }
   }
@@ -416,15 +410,14 @@ export function createPrPlan({
     const sample = taskDurations[task.id];
     if (!sample) continue;
     let ms = sample.ms;
-    if (sample.referenceFiles && task.tests) {
-      const reference = estimateTestMs(sample.referenceFiles, sample.workers, durations, lanes);
+    if (sample.referenceMs && task.tests) {
       const current = estimateTestMs(
         task.tests.filter((file) => file.endsWith('.test.ts')),
         sample.workers,
         durations,
         lanes,
       );
-      ms = sample.fixedMs + (reference ? ((sample.ms - sample.fixedMs) * current) / reference : 0);
+      ms = sample.fixedMs + ((sample.ms - sample.fixedMs) * current) / sample.referenceMs;
     }
     task.seconds = Math.max(1, Math.ceil(ms / 1000));
   }

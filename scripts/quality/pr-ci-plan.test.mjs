@@ -248,6 +248,34 @@ test('full workspace inventory has one test owner and splits the critical app su
     assert.deepEqual(task.args.slice(0, 3), ['yarn', 'exec', 'bash']);
 });
 
+test('agent-runtime native and tsx tests are separate tasks that cover the declared suite once', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createPrPlan } = await import('./pr-ci-plan.mjs');
+  const { workspaceSuiteFiles, workspaceTestCatalog } =
+    await import('./workspace-test-targets.mjs');
+  const root = process.cwd();
+  const name = '@farmslot/agent-runtime';
+  const workspace = workspaceTestCatalog(root).find((entry) => entry.name === name);
+  const selected = [...workspaceSuiteFiles([workspace], root)].filter((file) =>
+    file.startsWith(`${workspace.dir}/`),
+  );
+  const { tasks: taskDurations } = JSON.parse(
+    readFileSync('scripts/quality/pr-ci-durations.json', 'utf8'),
+  );
+  const changed = [`${workspace.dir}/package.json`];
+  const plan = createPrPlan({ root, changed, workspaces: [workspace], selected, taskDurations });
+  const tasks = plan.jobs.flatMap((job) => job.tasks);
+  const native = tasks.find(({ id }) => id === `tests-${name}-native`);
+  const tsx = tasks.find(({ id }) => id === `tests-${name}`);
+  assert.deepEqual([...native.tests, ...tsx.tests].sort(), [...selected].sort());
+  for (const file of selected)
+    assert.equal(plan.testOwners[file], file.endsWith('.ts') ? tsx.id : native.id, file);
+  const commands = (task) => task.args.at(-1).split(' && ');
+  assert.deepEqual([...commands(native), ...commands(tsx)], workspace.test.split(' && '));
+  assert.ok(commands(native).every((part) => part.startsWith('node --test ')));
+  assert.ok(taskDurations[native.id].ms < taskDurations[tsx.id].ms);
+});
+
 test('subset cost calibration retains the fixed work of a declared workspace suite', async () => {
   const { createPrPlan } = await import('./pr-ci-plan.mjs');
   const { workspaceSuiteFiles, workspaceTestCatalog } =
@@ -262,7 +290,7 @@ test('subset cost calibration retains the fixed work of a declared workspace sui
     workspaces: [workspace],
     durations: { [files[0]]: 1000, [files[1]]: 3000 },
     taskDurations: {
-      'tests-@farmslot/cli': { ms: 10000, fixedMs: 2000, workers: 2, referenceFiles: files },
+      'tests-@farmslot/cli': { ms: 10000, fixedMs: 2000, workers: 2, referenceMs: 4000 },
     },
   };
   const suite = (plan) =>
