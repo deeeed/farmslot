@@ -5,8 +5,10 @@ import { ResourceCacheConformanceTransport } from '../../src/client-cache/confor
 import {
   createGatewayResourceCache,
   createMemoryResourceStore,
+  readAliasedArtifacts,
   readStoredQueryBatch,
   resourceQuery,
+  type ResourceStore,
   storedQueryBatch,
 } from '../../src/client-cache/index.js';
 
@@ -229,3 +231,95 @@ test('revocation during cold report hydration cannot restore the previous owner 
     await cache.dispose();
   }
 });
+
+async function storeWithReports(sizes: Record<string, number>): Promise<ResourceStore> {
+  const backing = createMemoryResourceStore();
+  await backing.setMetadata({ scope, authority });
+  let accessedAt = 100;
+  for (const [id, bytes] of Object.entries(sizes)) {
+    await backing.putContent({
+      kind: 'artifact',
+      id,
+      data: new Uint8Array(bytes),
+      bytes,
+      origin: 'prefetch',
+      cohort: 'gate',
+      accessedAt: accessedAt--,
+    });
+    await backing.putContentAlias(`name-${id}`, { kind: 'artifact', id });
+  }
+  return backing;
+}
+
+test('a report evicted between listing and reading does not use up the byte budget', async () => {
+  const backing = await storeWithReports({ evicted: 4, held: 4 });
+  const store: ResourceStore = {
+    ...backing,
+    getContent: async (key) => (key.id === 'evicted' ? undefined : backing.getContent(key)),
+  };
+  const batch = await readAliasedArtifacts(store, 4, () => true);
+  assert.deepEqual(
+    batch?.map(({ id }) => id),
+    ['held'],
+  );
+});
+
+for (const [name, firstReadFails, pending] of [
+  ['the read after the listing would fail', false, 'listing'],
+  ['the next report read would fail', false, 'newer'],
+  ['the pending report read fails', true, 'newer'],
+  ['the pending batch read fails', true, 'batch'],
+] as const) {
+  test(`sign-out during startup still deletes the saved reports when ${name}`, async () => {
+    const backing = await storeWithReports({ newer: 4, older: 4 });
+    const reads: string[] = [];
+    let started!: () => void;
+    let finish!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const read = async (id: string) => {
+      reads.push(id);
+      started();
+      await held;
+      if (firstReadFails || reads.length > 1) throw new Error('disk I/O error');
+    };
+    const store: ResourceStore = {
+      ...backing,
+      persistent: true,
+      async listContent() {
+        if (pending === 'listing') await read('listing');
+        return backing.listContent();
+      },
+      async getContent(key) {
+        await read(key.id);
+        return backing.getContent(key);
+      },
+      ...(pending === 'batch'
+        ? {
+            async getAliasedArtifacts() {
+              await read('batch');
+              return [];
+            },
+          }
+        : {}),
+    };
+    const transport = new ResourceCacheConformanceTransport(scope);
+    transport.connection.authority = authority;
+    const cache = createGatewayResourceCache({ transport, store });
+    try {
+      await reading;
+      transport.setConnection({ connected: false }, 'sign-out');
+      finish();
+      for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(reads, [pending], 'nothing is read after sign-out');
+      assert.equal(backing.deleted, true, 'the store that holds the reports is the one deleted');
+    } finally {
+      finish();
+      await cache.dispose();
+    }
+  });
+}

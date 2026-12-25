@@ -15,7 +15,6 @@ import {
 
 import {
   listSqliteContent,
-  listSqliteQueries,
   querySqliteCohortStats,
   readSqliteAliasedArtifacts,
   selectSqliteQueryInfo,
@@ -507,7 +506,12 @@ export async function createSqliteResourceStore(
     },
     getQueries(maxBytes) {
       return read(async () => {
-        const selected = storedQueryBatch(await listSqliteQueries(db, row.id), maxBytes);
+        const info = await db.all<QueryInfoRow>(
+          `SELECT id, observed_at AS observedAt, accessed_at AS accessedAt, bytes, origin, cohort
+          FROM resource_queries WHERE store_id = ?`,
+          [row.id],
+        );
+        const selected = storedQueryBatch(info.map(queryInfo), maxBytes);
         const result: StoredResourceQuery[] = [];
         // One serial store operation and one worker reply, with bounded SQLite bind lists.
         for (let offset = 0; offset < selected.length; offset += 400) {
@@ -601,7 +605,17 @@ export async function createSqliteResourceStore(
       return write('DELETE FROM resource_queries WHERE store_id = ? AND id = ?', [row.id, id]);
     },
     listQueries() {
-      return read(() => listSqliteQueries(db, row.id), []);
+      return read(
+        async () =>
+          (
+            await db.all<QueryInfoRow>(
+              `SELECT id, observed_at AS observedAt, accessed_at AS accessedAt, bytes, origin, cohort
+          FROM resource_queries WHERE store_id = ?`,
+              [row.id],
+            )
+          ).map(queryInfo),
+        [],
+      );
     },
     queryCohortStats(statsOptions: ResourceStoreQueryStatsOptions) {
       if (!statsOptions.prefixes.length) return Promise.resolve({ count: 0, bytes: 0 });
@@ -685,12 +699,8 @@ export async function createSqliteResourceStore(
         key.id,
       ]);
     },
-    listContent() {
-      return read(() => listSqliteContent(db, row.id), []);
-    },
-    getAliasedArtifacts(maxBytes) {
-      return read(() => readSqliteAliasedArtifacts(db, row.id, maxBytes), []);
-    },
+    listContent: () => read(() => listSqliteContent(db, row.id), []),
+    getAliasedArtifacts: (max) => read(() => readSqliteAliasedArtifacts(db, row.id, max), []),
     byteTotals() {
       return read(
         async () => {

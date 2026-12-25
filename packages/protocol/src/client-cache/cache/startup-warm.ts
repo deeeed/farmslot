@@ -30,8 +30,8 @@ async function warmResidentArtifacts(
 ): Promise<boolean> {
   // Restore small aliased report bodies before exposing their cached run. Network
   // prefetch can be queued behind other gates, even when these bytes are already held.
-  const content = await readAliasedArtifacts(readingStore, resident.limit);
-  if (!current()) return false;
+  const content = await readAliasedArtifacts(readingStore, resident.limit, current);
+  if (!content) return false;
   for (const saved of content)
     for (const name of saved.aliases ?? []) resident.remember(name, saved, saved.data);
   return true;
@@ -74,6 +74,9 @@ export async function warmStoredQueries(
     state.startupStore = readingStore;
     state.startupOwnerVersion = ownerVersion;
   } catch (error) {
+    // The owner that asked is gone. Recovery would swap in a memory store, and the queued
+    // sign-out would then delete that one and leave the saved data behind.
+    if (!current()) return;
     await recoverStore(error, readingStore);
   }
 }

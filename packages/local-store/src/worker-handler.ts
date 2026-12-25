@@ -1,6 +1,5 @@
 import {
   type ContentKey,
-  readAliasedArtifacts,
   readStoredQueryBatch,
   type ResourceStore,
   type StoredResourceContent,
@@ -86,7 +85,7 @@ async function dispatchStoreOperation(
     case 'listContent':
       return store.listContent();
     case 'getAliasedArtifacts':
-      return readAliasedArtifacts(store, request.maxBytes);
+      return store.getAliasedArtifacts?.(request.maxBytes);
     case 'byteTotals':
       return store.byteTotals();
     case 'deleteAll':

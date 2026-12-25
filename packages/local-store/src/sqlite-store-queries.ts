@@ -1,13 +1,12 @@
-import {
-  aliasedArtifactBatch,
-  type ContentKey,
-  type ResourceContentCohort,
-  type ResourceContentOrigin,
-  type ResourceStoreQueryStats,
-  type ResourceStoreQueryStatsOptions,
-  type StoredResourceContent,
-  type StoredResourceContentInfo,
-  type StoredResourceQueryInfo,
+import type {
+  ContentKey,
+  ResourceContentCohort,
+  ResourceContentOrigin,
+  ResourceStoreQueryStats,
+  ResourceStoreQueryStatsOptions,
+  StoredResourceContent,
+  StoredResourceContentInfo,
+  StoredResourceQueryInfo,
 } from '@farmslot/protocol/client-cache';
 
 import type { ResourceSqliteDatabase, SqliteValue } from './sqlite-store.js';
@@ -74,18 +73,6 @@ function groupContentAliases(names: readonly ContentAliasInfo[]): Map<string, st
   return byId;
 }
 
-export async function listSqliteQueries(
-  db: ResourceSqliteDatabase,
-  storeId: number,
-): Promise<StoredResourceQueryInfo[]> {
-  const queries = await db.all<QueryInfoRow>(
-    `SELECT id, observed_at AS observedAt, accessed_at AS accessedAt, bytes, origin, cohort
-      FROM resource_queries WHERE store_id = ?`,
-    [storeId],
-  );
-  return queries.map(queryInfoFromRow);
-}
-
 export async function selectSqliteQueryInfo(
   db: ResourceSqliteDatabase,
   storeId: number,
@@ -145,18 +132,25 @@ export async function readSqliteAliasedArtifacts(
       WHERE store_id = ? AND kind = 'artifact'`,
     [storeId],
   );
-  const content = await db.all<StoredResourceContentInfo>(
-    `SELECT kind, id, bytes, origin, cohort, accessed_at AS accessedAt FROM resource_content
+  // length() of a BLOB comes from the row header; the body is not loaded.
+  const content = await db.all<StoredResourceContentInfo & { size: number }>(
+    `SELECT kind, id, bytes, origin, cohort, accessed_at AS accessedAt,
+        COALESCE(length(data), 0) AS size FROM resource_content
       WHERE store_id = ? AND kind = 'artifact' AND id IN
         (SELECT id FROM resource_content_aliases WHERE store_id = ? AND kind = 'artifact')
-      ORDER BY id`,
+      ORDER BY accessed_at DESC, id`,
     [storeId, storeId],
   );
   const byId = groupContentAliases(names);
-  const selected = aliasedArtifactBatch(
-    content.map((info) => ({ ...info, aliases: byId.get(`${info.kind}:${info.id}`) })),
-    maxBytes,
-  );
+  const selected: StoredResourceContentInfo[] = [];
+  let remaining = maxBytes;
+  for (const { size, ...info } of content) {
+    const aliases = byId.get(`${info.kind}:${info.id}`) ?? [];
+    // The recorded size is not trusted: a row that is larger than it says must not pass.
+    if (Math.max(info.bytes, size) * aliases.length > remaining) continue;
+    remaining -= size * aliases.length;
+    selected.push({ ...info, aliases });
+  }
   const bodies = new Map<string, Uint8Array>();
   for (let offset = 0; offset < selected.length; offset += 400) {
     const ids = selected.slice(offset, offset + 400).map((entry) => entry.id);

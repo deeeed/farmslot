@@ -209,33 +209,34 @@ export async function readStoredQueryBatch(
   return values.filter((value): value is StoredResourceQuery => value !== undefined);
 }
 
-/** Newest first; an artifact costs its bytes once per alias, and one that does not fit is skipped. */
-export function aliasedArtifactBatch(
-  content: readonly StoredResourceContentInfo[],
-  maxBytes: number,
-): StoredResourceContentInfo[] {
-  const selected: StoredResourceContentInfo[] = [];
-  let remaining = maxBytes;
-  for (const info of content
-    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
-    .sort((a, b) => b.accessedAt - a.accessedAt)) {
-    const cost = info.bytes * (info.aliases?.length ?? 0);
-    if (cost > remaining) continue;
-    selected.push(info);
-    remaining -= cost;
-  }
-  return selected;
-}
-
+/**
+ * Newest first. Each artifact costs its real body once per alias; a missing or oversized one is
+ * skipped without using the budget. Undefined when `current` ends while a read is pending.
+ */
 export async function readAliasedArtifacts(
   store: ResourceStore,
   maxBytes: number,
-): Promise<StoredResourceContent[]> {
-  if (store.getAliasedArtifacts) return store.getAliasedArtifacts(maxBytes);
+  current: () => boolean,
+): Promise<StoredResourceContent[] | undefined> {
+  if (store.getAliasedArtifacts) {
+    const batch = await store.getAliasedArtifacts(maxBytes);
+    return current() ? batch : undefined;
+  }
+  const content = (await store.listContent())
+    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
+    .sort((a, b) => b.accessedAt - a.accessedAt);
+  if (!current()) return undefined;
   const result: StoredResourceContent[] = [];
-  for (const info of aliasedArtifactBatch(await store.listContent(), maxBytes)) {
+  let remaining = maxBytes;
+  for (const info of content) {
+    const count = info.aliases?.length ?? 0;
+    if (info.bytes * count > remaining) continue;
     const saved = await store.getContent(info);
-    if (saved) result.push({ ...saved, aliases: info.aliases });
+    // Another read would delay a queued sign-out, and its failure could replace the store to delete.
+    if (!current()) return undefined;
+    if (!saved || saved.data.byteLength * count > remaining) continue;
+    remaining -= saved.data.byteLength * count;
+    result.push({ ...saved, aliases: info.aliases });
   }
   return result;
 }

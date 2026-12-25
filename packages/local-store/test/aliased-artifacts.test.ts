@@ -60,15 +60,25 @@ function openWorker(t: TestContext, operations: string[]): Promise<ResourceStore
   return client.open(scope);
 }
 
+const body = (bytes: number, accessedAt: number) =>
+  new Uint8Array(bytes).map((_, index) => (index * 31 + accessedAt) % 256);
+
 async function put(
   store: ResourceStore,
   key: ContentKey,
   bytes: number,
   accessedAt: number,
   aliases: string[],
+  recordedBytes = bytes,
 ): Promise<void> {
-  const data = new Uint8Array(bytes).map((_, index) => (index * 31 + accessedAt) % 256);
-  await store.putContent({ ...key, data, bytes, origin: 'prefetch', cohort: 'gate', accessedAt });
+  await store.putContent({
+    ...key,
+    data: body(bytes, accessedAt),
+    bytes: recordedBytes,
+    origin: 'prefetch',
+    cohort: 'gate',
+    accessedAt,
+  });
   for (const alias of aliases) await store.putContentAlias(alias, key);
 }
 
@@ -92,19 +102,60 @@ const withoutBatch = (store: ResourceStore): ResourceStore => ({
   getAliasedArtifacts: undefined,
 });
 
+const small = Array.from({ length: 450 }, (_, i) => `small-${i}`).sort();
+/** Worked out by hand from `seed`: newest first, bytes charged once per alias, misfits skipped. */
+const expected: [budget: number, ids: string[]][] = [
+  [0, ['empty']],
+  [5_999, ['empty', ...small.slice(0, 299)]],
+  [6_000, ['empty', 'two-names']],
+  [20_000, ['empty', 'two-names', 'tie-a', ...small.slice(0, 250)]],
+  [40_000, ['empty', 'two-names', 'tie-a', 'tie-b', ...small, 'oldest']],
+  [1_000_000, ['too-large', 'empty', 'two-names', 'tie-a', 'tie-b', ...small, 'oldest']],
+];
+
 async function verifyBatch(store: ResourceStore): Promise<void> {
-  for (const budget of [0, 5_999, 6_000, 20_000, 40_000, 1_000_000]) {
-    const batch = await readAliasedArtifacts(store, budget);
-    const single = await readAliasedArtifacts(withoutBatch(store), budget);
-    assert.deepEqual(batch, single, `budget ${budget}`);
-  }
-  const batch = await readAliasedArtifacts(store, 40_000);
-  assert.deepEqual(
-    batch.slice(0, 4).map(({ id }) => id),
-    ['empty', 'two-names', 'tie-a', 'tie-b'],
-  );
-  assert.equal(batch.length, 455);
-  assert.deepEqual(batch[1]?.aliases, ['a-name', 'z-name']);
+  const select = async (from: ResourceStore, budget: number) => {
+    const batch = await readAliasedArtifacts(from, budget, () => true);
+    assert(batch);
+    return batch;
+  };
+  for (const [budget, ids] of expected)
+    for (const [path, from] of [
+      ['batch', store],
+      ['one by one', withoutBatch(store)],
+    ] as const)
+      assert.deepEqual(
+        (await select(from, budget)).map(({ id }) => id),
+        ids,
+        `${path}, budget ${budget}`,
+      );
+  const batch = await select(store, 1_000_000);
+  assert.deepEqual(batch, await select(withoutBatch(store), 1_000_000));
+  assert.deepEqual(batch[2], {
+    kind: 'artifact',
+    id: 'two-names',
+    bytes: 3_000,
+    origin: 'prefetch',
+    cohort: 'gate',
+    accessedAt: 7,
+    aliases: ['a-name', 'z-name'],
+    data: body(3_000, 7),
+  });
+
+  // Rows whose recorded size is wrong are charged for the body they really have.
+  await put(store, { kind: 'artifact', id: 'understated' }, 32, 22, ['understated'], 1);
+  await put(store, { kind: 'artifact', id: 'valid' }, 4, 21, ['valid']);
+  await put(store, { kind: 'artifact', id: 'next' }, 8, 20, ['next']);
+  for (const [budget, ids] of [
+    [4, ['valid', 'empty']],
+    [40, ['understated', 'valid', 'empty']],
+  ] as const)
+    for (const from of [store, withoutBatch(store)])
+      assert.deepEqual(
+        (await select(from, budget)).map(({ id }) => id),
+        ids,
+        `real sizes, budget ${budget}`,
+      );
 }
 
 test('native: one batch returns the rows, order and bytes of reading artifacts one by one', async (t) => {
