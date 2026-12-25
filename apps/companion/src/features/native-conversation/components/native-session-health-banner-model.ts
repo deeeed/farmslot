@@ -2,6 +2,7 @@ import type { NativeSessionInfo } from '@farmslot/protocol';
 import type { NativeContextFillMetrics } from '@farmslot/protocol/client-cache';
 import { formatBytes } from '@farmslot/protocol/format';
 import {
+  actionableNativeSessionHealth,
   describeNativeSessionHealth,
   evaluateNativeSessionInfoHealth,
   explainNativeSessionHealth,
@@ -49,7 +50,9 @@ export function resolveCompanionSessionHealthBannerModel(
 ): CompanionSessionHealthBannerModel | null {
   const { session, contextFill, dismissal, canCompact, canStartHere, now } = input;
   if (!session || session.workerManaged) return null;
-  const evaluation = evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, now);
+  const evaluation = actionableNativeSessionHealth(
+    evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, now),
+  );
   const displayState = resolveNativeSessionHealthBannerState(evaluation, session, dismissal);
   if (displayState === 'hidden' || evaluation.tone === 'ok') return null;
   const critical = evaluation.tone === 'critical';

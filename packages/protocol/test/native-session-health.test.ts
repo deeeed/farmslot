@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { resolveNativeSessionContextFill } from '../src/client-cache/native-context-meter.js';
 import {
+  actionableNativeSessionHealth,
   buildNativeSessionHandoverBrief,
   DEFAULT_NATIVE_SESSION_HEALTH_POLICY,
   describeNativeSessionHealth,
@@ -11,6 +12,7 @@ import {
   formatNativeSessionHealthPillLabel,
   formatNativeSessionHealthStripDetail,
   isNativeSessionHealthSnoozed,
+  isQuietNativeSessionHealthWarning,
   NATIVE_SESSION_HANDOVER_MAX_BYTES,
   nativeSessionHealthAction,
   resolveNativeSessionHealthBannerState,
@@ -128,7 +130,66 @@ test('handover readiness: a critical context compacts natively beside any growth
   assert.equal(nativeSessionHealthAction(ok, capabilities(true)), 'none');
 });
 
-test('a compacting session with healthy context starts warn as a quiet pill; context warn and critical expand', () => {
+test('age and spend alone never show a banner, at any tone, on any runner, snoozed or not', () => {
+  for (const compacts of [true, false])
+    for (const [hours, costUsd] of [
+      [34, undefined],
+      [72, undefined],
+      [1, 50],
+      [1, 200],
+      [100, 250],
+    ] as const) {
+      const evaluation = evaluateNativeSessionHealth({
+        fillPercent: 13,
+        journalBytes: 61 * MIB,
+        costUsd,
+        startedAt: new Date(NOW - hours * 3_600_000).toISOString(),
+        now: NOW,
+      });
+      const label = `${hours}h $${costUsd ?? 0} compacts=${compacts}`;
+      const session = { id: 's1', ...capabilities(compacts) };
+      assert.notEqual(evaluation.tone, 'ok', label);
+      assert.equal(isQuietNativeSessionHealthWarning(evaluation), true, label);
+      for (const dismissal of [undefined, { sessionId: 's1', tone: 'critical' as const }])
+        assert.equal(
+          resolveNativeSessionHealthBannerState(evaluation, session, dismissal),
+          'hidden',
+          label,
+        );
+      const copy = explainNativeSessionHealth(evaluation, session, { fillPercent: 13 });
+      assert.equal(copy.urgency, 'optional', label);
+      assert.match(copy.headline, /Prompt context is still healthy/, label);
+    }
+});
+
+test('critical age and spend beside a growing log or context never set the tone, the label or the urgency', () => {
+  const session = { id: 's1', ...capabilities(false) };
+  const old = { costUsd: 250, startedAt: new Date(NOW - 100 * 3_600_000).toISOString(), now: NOW };
+  const log = evaluateNativeSessionHealth({ ...old, fillPercent: 13, journalBytes: 600 * MIB });
+  assert.equal(log.tone, 'critical');
+  const quiet = actionableNativeSessionHealth(log);
+  assert.equal(quiet.tone, 'warn');
+  assert.equal(formatNativeSessionHealthPillLabel(quiet), '600 MB');
+  assert.deepEqual(
+    quiet.signals.map((entry) => [entry.kind, entry.tone]),
+    [
+      ['journal', 'warn'],
+      ['cost', 'critical'],
+      ['age', 'critical'],
+    ],
+  );
+  assert.equal(resolveNativeSessionHealthBannerState(log, session, undefined), 'collapsed');
+  assert.equal(explainNativeSessionHealth(log, session).urgency, 'optional');
+
+  const filling = evaluateNativeSessionHealth({ ...old, fillPercent: 75 });
+  assert.equal(actionableNativeSessionHealth(filling).tone, 'warn');
+  assert.equal(resolveNativeSessionHealthBannerState(filling, session, undefined), 'expanded');
+  assert.equal(explainNativeSessionHealth(filling, session).urgency, 'recommended');
+  const full = evaluateNativeSessionHealth({ ...old, fillPercent: 88 });
+  assert.equal(explainNativeSessionHealth(full, session).urgency, 'urgent');
+});
+
+test('a warn journal with healthy context is a quiet pill on any runner; context warn and critical expand', () => {
   const compacting = { id: 's1', ...capabilities(true) };
   const plain = { id: 's1', ...capabilities(false) };
   const ok = evaluateNativeSessionHealth({ fillPercent: 10, now: NOW });
@@ -143,12 +204,7 @@ test('a compacting session with healthy context starts warn as a quiet pill; con
     resolveNativeSessionHealthBannerState(journalWarn, compacting, undefined),
     'collapsed',
   );
-  assert.equal(resolveNativeSessionHealthBannerState(journalWarn, plain, undefined), 'expanded');
-  const ageWarn = evaluateNativeSessionHealth({
-    startedAt: new Date(NOW - 30 * 3_600_000).toISOString(),
-    now: NOW,
-  });
-  assert.equal(resolveNativeSessionHealthBannerState(ageWarn, compacting, undefined), 'collapsed');
+  assert.equal(resolveNativeSessionHealthBannerState(journalWarn, plain, undefined), 'collapsed');
 
   const contextWarn = evaluateNativeSessionHealth({
     fillPercent: 74,
@@ -169,7 +225,7 @@ test('a compacting session with healthy context starts warn as a quiet pill; con
 test('a snooze lasts the whole session until it turns critical, and a critical snooze keeps the pill', () => {
   const session = { id: 's1', ...capabilities(false) };
   const otherSession = { id: 's2', ...capabilities(false) };
-  const warn = evaluateNativeSessionHealth({ journalBytes: 600 * MIB, now: NOW });
+  const warn = evaluateNativeSessionHealth({ fillPercent: 75, now: NOW });
   const laterWarn = evaluateNativeSessionHealth({
     fillPercent: 80,
     journalBytes: 900 * MIB,
@@ -266,10 +322,10 @@ test('explanations are compaction-aware and describe handover as non-destructive
   // Without compaction, or with context breaching, re-sending history is the honest reason.
   const plain = { ...capabilities(false), journalBytes: 600 * MIB };
   const plainWarn = evaluateNativeSessionHealth({ journalBytes: 600 * MIB, now: NOW });
-  assert.equal(
-    explainNativeSessionHealth(plainWarn, plain, null, { now: NOW }).urgency,
-    'recommended',
-  );
+  const plainCopy = explainNativeSessionHealth(plainWarn, plain, null, { now: NOW });
+  assert.equal(plainCopy.urgency, 'optional');
+  // Neither measured nor compacted: the copy claims nothing about context.
+  assert.equal(plainCopy.headline, 'The session log is growing.');
   assert.doesNotMatch(describeNativeSessionHealth(plainWarn, plain), /re-sends/);
   assert.match(
     describeNativeSessionHealth(plainWarn, plain),
@@ -325,7 +381,7 @@ test('explanations are compaction-aware and describe handover as non-destructive
       { fillPercent: 1 },
       { now: NOW },
     );
-    assert.equal(copy.headline, 'This session has spent a lot. Consider a fresh one.');
+    assert.equal(copy.headline, 'Long-running session. Prompt context is still healthy.');
     assert.doesNotMatch(
       [copy.headline, ...copy.whyTriggered].join(' '),
       /too large|long history|re-sends/,

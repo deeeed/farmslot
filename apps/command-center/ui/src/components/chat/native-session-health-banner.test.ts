@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { nothing } from 'lit';
+import { html, nothing } from 'lit';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
@@ -215,7 +215,7 @@ test('a compacting session with only a journal warning starts as a quiet pill wh
   assert.doesNotMatch(details, /re-sends/);
   assert.equal(log.started, 0);
 
-  // Without compaction the same warning still expands.
+  // Without compaction the same warning is as quiet.
   const plain = renderHostSessionHealthBanner(
     makeHost(log),
     makeSession({
@@ -225,7 +225,44 @@ test('a compacting session with only a journal warning starts as a quiet pill wh
     }),
     null,
   );
-  assert.match(litText(plain), /data-testid="native-session-health-banner"/);
+  assert.match(litText(plain), /data-testid="native-session-health-pill"/);
+  assert.doesNotMatch(litText(plain), /data-testid="native-session-health-banner"/);
+});
+
+test('age and spend alone render nothing on any runner while context and the log are healthy', () => {
+  const healthy = buildContextFillMetrics({
+    usedTokens: 26_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+  });
+  for (const runner of ['antigravity', 'codex', 'pi', 'claude'])
+    for (const [hours, costUsd] of [
+      [34, 0],
+      [72, 0],
+      [1, 50],
+      [1, 200],
+    ] as const) {
+      const session = makeSession({
+        id: `sess-old-${runner}`,
+        runner,
+        journalBytes: 61 * MIB,
+        liveUsage: {
+          sessionKey: 'usage',
+          runner: runner,
+          final: false,
+          available: true,
+          observedAt: new Date().toISOString(),
+          costUsd,
+        },
+        startedAt: new Date(Date.now() - hours * 3_600_000).toISOString(),
+        capabilities: { ...CAPABILITIES, contextCompaction: runner === 'claude' },
+      });
+      assert.equal(
+        renderHostSessionHealthBanner(makeHost(newLog()), session, healthy, () => html`Replace`),
+        nothing,
+        `${runner} ${hours}h $${costUsd}`,
+      );
+    }
 });
 
 test('Copy handover brief opens the details first; confirming there hands over, and a snooze lasts the session until critical', async () => {

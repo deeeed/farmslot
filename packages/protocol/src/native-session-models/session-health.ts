@@ -244,15 +244,35 @@ export function formatNativeSessionHealthStripDetail(
 }
 
 /**
- * True for a mild `warn` on a session whose runner compacts natively while prompt context is
- * healthy: only the journal, age or spend crossed a warn line. Compaction keeps each turn lean,
- * so this is informational, not a reason to interrupt the user.
+ * The evaluation as the banner and gateway hygiene act on it: only context and the journal set the
+ * tone, and they lead. Age and spend stay listed as detail, but alone they leave the tone `ok`.
+ */
+export function actionableNativeSessionHealth(
+  evaluation: NativeSessionHealthEvaluation,
+): NativeSessionHealthEvaluation {
+  const passive = (entry: NativeSessionHealthSignal) =>
+    entry.kind === 'age' || entry.kind === 'cost';
+  const growth = evaluation.signals.filter((entry) => !passive(entry));
+  return {
+    tone: growth[0]?.tone ?? 'ok',
+    signals: [...growth, ...evaluation.signals.filter(passive)],
+  };
+}
+
+/**
+ * True when nothing breached needs action, on any runner: context is within its limits and the
+ * journal is below critical. What is left, a `warn` journal or any age or spend, is information.
  */
 export function isQuietNativeSessionHealthWarning(
   evaluation: NativeSessionHealthEvaluation,
-  session: Pick<NativeSessionInfo, 'capabilities'>,
 ): boolean {
-  return evaluation.tone === 'warn' && nativeSessionHealthContextIsLean(evaluation, session);
+  return (
+    evaluation.signals.length > 0 &&
+    !evaluation.signals.some(
+      (entry) =>
+        entry.kind === 'context' || (entry.kind === 'journal' && entry.tone === 'critical'),
+    )
+  );
 }
 
 /** Prompt context is healthy on a compacting session: growth is in the log, age or spend only. */
@@ -320,20 +340,21 @@ export function isNativeSessionHealthSnoozed(
 
 /**
  * Banner visibility and collapse state:
- * - `ok` is hidden.
- * - A quiet warning (see `isQuietNativeSessionHealthWarning`) starts as a collapsed pill.
- * - Other `warn` and every `critical` start expanded.
+ * - `ok`, and any age or spend without a context or journal breach, is hidden.
+ * - A `warn` journal with healthy context is a collapsed pill.
+ * - A context breach or a `critical` journal starts expanded.
  * - A snooze collapses the banner for the rest of the session; a `warn` snooze re-expands when
  *   the session escalates to `critical`. The pill keeps the risk visible and tappable.
  */
 export function resolveNativeSessionHealthBannerState(
   evaluation: NativeSessionHealthEvaluation,
-  session: Pick<NativeSessionInfo, 'id' | 'capabilities'>,
+  session: Pick<NativeSessionInfo, 'id'>,
   dismissal: NativeSessionHealthDismissal | undefined,
 ): NativeSessionHealthBannerState {
-  if (evaluation.tone === 'ok') return 'hidden';
-  if (isNativeSessionHealthSnoozed(evaluation.tone, session.id, dismissal)) return 'collapsed';
-  return isQuietNativeSessionHealthWarning(evaluation, session) ? 'collapsed' : 'expanded';
+  const { tone } = actionableNativeSessionHealth(evaluation);
+  if (tone === 'ok') return 'hidden';
+  if (isNativeSessionHealthSnoozed(tone, session.id, dismissal)) return 'collapsed';
+  return isQuietNativeSessionHealthWarning(evaluation) ? 'collapsed' : 'expanded';
 }
 
 /** One key per session turn, for the gateway's per-turn hygiene notices. */

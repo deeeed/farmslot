@@ -84,7 +84,7 @@ function HealthPill({ model, onOpenSheet, onRollOver }: SurfaceProps) {
         <View style={[styles.dot, { backgroundColor: tint }]} />
         <Text style={[styles.pillText, { color: tint }]}>{model.pillLabel}</Text>
       </Pressable>
-      <RollOverAction model={model} onRollOver={onRollOver} />
+      {model.tone === 'critical' ? <RollOverAction model={model} onRollOver={onRollOver} /> : null}
     </View>
   );
 }
@@ -151,8 +151,8 @@ function HealthStrip({ model, onOpenSheet, onCompact, onSnooze, onRollOver }: Su
 }
 
 /**
- * Sheet visibility and the copy-then-launch handover. The launcher opens only from the sheet's
- * `onDismiss`, once the modal is gone (iOS refuses a push under a closing modal). A press while a
+ * Sheet visibility and what follows it: the copy-then-launch handover, or the rollover sheet. The
+ * next screen opens only from this sheet's `onDismiss`, once the modal is gone (iOS refuses a push under a closing modal). A press while a
  * copy is in flight is ignored. A close the user starts cancels a copy still in flight; it runs
  * from `onCloseStart`, before the slide-out, because the sheet's `onClose` comes only after it.
  */
@@ -161,7 +161,7 @@ function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
   const [copyFailed, setCopyFailed] = useState(false);
   const attempt = useRef(0);
   const busy = useRef(false);
-  const launchOnDismiss = useRef(false);
+  const afterDismiss = useRef<(() => void) | undefined>(undefined);
 
   const open = () => {
     setCopyFailed(false);
@@ -170,11 +170,15 @@ function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
   const cancel = () => {
     attempt.current += 1;
     busy.current = false;
-    launchOnDismiss.current = false;
+    afterDismiss.current = undefined;
   };
   const close = () => {
     cancel();
     setSheetOpen(false);
+  };
+  const closeThen = (next: () => void) => {
+    close();
+    afterDismiss.current = next;
   };
   const confirm = (brief: string) => {
     if (busy.current) return;
@@ -191,8 +195,8 @@ function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
             busy.current = false;
             return;
           }
-          launchOnDismiss.current = Boolean(onNewSessionHere);
-          busy.current = launchOnDismiss.current;
+          afterDismiss.current = onNewSessionHere;
+          busy.current = Boolean(onNewSessionHere);
           setSheetOpen(false);
         },
         // A failed copy keeps the sheet open, with the retry prompt on the button.
@@ -205,11 +209,11 @@ function useHandoverSheet(onNewSessionHere: (() => void) | undefined) {
   };
   const onDismiss = () => {
     busy.current = false;
-    if (!launchOnDismiss.current) return;
-    launchOnDismiss.current = false;
-    onNewSessionHere?.();
+    const next = afterDismiss.current;
+    afterDismiss.current = undefined;
+    next?.();
   };
-  return { sheetOpen, copyFailed, open, close, cancel, confirm, onDismiss };
+  return { sheetOpen, copyFailed, open, close, closeThen, cancel, confirm, onDismiss };
 }
 
 type SessionBannerProps = NativeSessionHealthBannerProps & { session: NativeSessionInfo };
@@ -242,6 +246,11 @@ function EligibleHealthBanner({
         onCompact();
       }
     : undefined;
+  // A pill short of critical stays a bare pill, so its rollover action is in the sheet.
+  const rollOverFromSheet =
+    onRollOver && model.displayState === 'collapsed' && model.tone !== 'critical'
+      ? () => sheet.closeThen(onRollOver)
+      : undefined;
   const Surface = model.displayState === 'collapsed' ? HealthPill : HealthStrip;
   // The sheet stays a sibling of the strip or pill, so snoozing from it never remounts it mid-close.
   return (
@@ -264,6 +273,7 @@ function EligibleHealthBanner({
           sheet.confirm(buildNativeSessionHandoverBrief(session, model.evaluation))
         }
         onCompact={model.showCompact ? compactFromSheet : undefined}
+        onRollOver={rollOverFromSheet}
         onSnooze={snoozeHere}
       />
     </>
@@ -285,8 +295,8 @@ function SessionHealthBanner({ contextFill, ...props }: SessionBannerProps) {
 }
 
 /**
- * Compact single-line amber/red health strip for long sessions. A mild warning on a compacting
- * session starts as a pill; a snooze keeps the pill for the rest of the session until it turns
+ * Compact single-line amber/red health strip for a full context or a very large log. A growing log
+ * alone is a pill, and age or spend alone shows nothing; a snooze keeps the pill for the rest of the session until it turns
  * critical. Copy handover brief, the summary and the pill open a sheet that explains before acting.
  */
 export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner(

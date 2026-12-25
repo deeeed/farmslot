@@ -81,6 +81,34 @@ test('the gateway acts on critical only: context compacts natively, journal grow
   assert.equal(journal?.evaluation.signals[0]?.kind, 'journal');
 });
 
+test('critical age or spend alone plans nothing, and never sets the action beside a mere warning', () => {
+  for (const contextCompaction of [true, false]) {
+    const old = summary({
+      journalBytes: 61 * MIB,
+      startedAt: new Date(NOW - 100 * 3_600_000).toISOString(),
+      liveUsage: {
+        sessionKey: 'usage',
+        runner: 'claude',
+        final: false,
+        available: true,
+        observedAt: new Date(NOW).toISOString(),
+        costUsd: 250,
+      },
+      capabilities: { ...summary().capabilities, contextCompaction },
+    });
+    for (const fill of [undefined, 13, 75])
+      assert.equal(planNativeSessionHygiene(old, fill, policy, NOW), undefined, `${fill}%`);
+    assert.equal(
+      planNativeSessionHygiene({ ...old, journalBytes: 600 * MIB }, 13, policy, NOW),
+      undefined,
+    );
+    assert.equal(
+      planNativeSessionHygiene(old, 90, policy, NOW)?.action,
+      contextCompaction ? 'compact' : 'handover',
+    );
+  }
+});
+
 test('FARMSLOT_NATIVE_HEALTH_POLICY overrides thresholds and rejects unknown keys', () => {
   assert.deepEqual(nativeSessionHealthPolicyFromEnv(undefined), policy);
   const legacy = nativeSessionHealthPolicyFromEnv('{"journalCriticalBytes":209715200}');
@@ -162,8 +190,8 @@ test('a context at 95% is compacted at any journal size, age or spend', async (t
   }
   const old = await check('old', { startedAt: new Date(NOW - 100 * 3_600_000).toISOString() });
   assert.equal(old.action, 'compact');
-  // Only the critical reasons that compaction leaves behind get a brief as well.
-  assert.deepEqual(readdirSync(handoverDir).sort(), ['log-3072.md', 'old.md']);
+  // Only a critical journal, which compaction leaves behind, gets a brief as well.
+  assert.deepEqual(readdirSync(handoverDir).sort(), ['log-3072.md']);
 
   const lean = await check('lean', { journalBytes: 51 * MIB }, 20_000);
   assert.deepEqual([lean.action, lean.sent.length], [undefined, 0]);
@@ -173,4 +201,22 @@ test('a context at 95% is compacted at any journal size, age or spend', async (t
     capabilities: { ...summary().capabilities, contextCompaction: false },
   });
   assert.deepEqual([plain.action, plain.sent.length, plain.reads], ['handover', 0, 0]);
+  // Age and spend decide nothing, so its context is still read: healthy is left alone, full is not.
+  const aged: Partial<NativeSessionSummary> = {
+    startedAt: new Date(NOW - 100 * 3_600_000).toISOString(),
+    liveUsage: {
+      sessionKey: 'usage',
+      runner: 'claude',
+      final: false,
+      available: true,
+      observedAt: new Date(NOW).toISOString(),
+      costUsd: 250,
+    },
+    capabilities: { ...summary().capabilities, contextCompaction: false },
+  };
+  const agedLean = await check('aged-lean', aged, 26_000);
+  assert.deepEqual([agedLean.action, agedLean.reads], [undefined, 2]);
+  const agedFull = await check('aged-full', aged);
+  assert.deepEqual([agedFull.action, agedFull.reads], ['handover', 2]);
+  assert.deepEqual(readdirSync(handoverDir).sort(), ['aged-full.md', 'log-3072.md', 'plain.md']);
 });

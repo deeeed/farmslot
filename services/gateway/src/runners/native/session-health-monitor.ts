@@ -7,6 +7,7 @@ import {
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
 import {
+  actionableNativeSessionHealth,
   buildCompactSlashPrompt,
   buildNativeSessionHandoverBrief,
   evaluateNativeSessionInfoHealth,
@@ -51,8 +52,11 @@ export function planNativeSessionHygiene(
   policy: NativeSessionHealthPolicy,
   now: number,
 ): NativeSessionHygieneDecision | undefined {
-  const evaluation = evaluateNativeSessionInfoHealth(session, fillPercent, now, policy);
-  // Warnings are the banner's job; the gateway acts only on a critical breach.
+  // Warnings are the banner's job; the gateway acts only on a critical context or journal, never on
+  // age or spend.
+  const evaluation = actionableNativeSessionHealth(
+    evaluateNativeSessionInfoHealth(session, fillPercent, now, policy),
+  );
   if (evaluation.tone !== 'critical') return undefined;
   const action = nativeSessionHealthAction(evaluation, session);
   if (action === 'none') return undefined;
@@ -165,7 +169,8 @@ export class NativeSessionHealthMonitor {
 
   /**
    * Read the latest turn's indexed context sample, falling back to bounded paging on older hosts.
-   * Only skip the read for sessions already due for handover that cannot compact.
+   * Only skip the read for a session that cannot compact and whose critical journal is already due
+   * for handover; age and spend never are.
    */
   private async decide(
     ownerId: string,
@@ -210,8 +215,8 @@ export class NativeSessionHealthMonitor {
         buildCompactSlashPrompt('', { supportsNativeCompaction: true }),
       );
       console.info(`[native-health] compacting ${session.id}: ${reasonOf(decision)}`);
-      // Compaction does not answer the other critical reasons; the brief still covers those.
-      if (!decision.evaluation.signals.some((s) => s.tone === 'critical' && s.kind !== 'context'))
+      // Compaction does not shrink a critical journal; the brief still covers that.
+      if (!decision.evaluation.signals.some((s) => s.tone === 'critical' && s.kind === 'journal'))
         return;
     }
     mkdirSync(this.options.handoverDir, { recursive: true, mode: 0o700 });
