@@ -106,13 +106,19 @@ function tryCreateLock(lockPath: string): boolean {
   try {
     writeFileSync(partial, `${process.pid}\n`, { mode: 0o600, flag: 'wx' });
     linkSync(partial, lockPath);
-    return true;
   } catch (error) {
+    rmSync(partial, { force: true });
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     return false;
-  } finally {
-    rmSync(partial, { force: true });
   }
+  try {
+    unlinkSync(partial);
+  } catch (error) {
+    // The caller gets no release for a failed attempt, so take the lock back down.
+    unlinkSync(lockPath);
+    throw error;
+  }
+  return true;
 }
 
 /**
@@ -139,7 +145,9 @@ function lockIsStale(lockPath: string): boolean {
   const holder = readLockPid(lockPath);
   if (holder === null) return false;
   if (Number.isInteger(holder) && holder > 0) return !processIsAlive(holder);
-  // An older version creates the file first and writes its pid just after.
+  // Only older versions leave an empty lock: they create the file, then write the pid. The wait
+  // makes a live one unlikely to lose it. Sharing a home with them is not covered by the
+  // no-lost-writes guarantee, because the age of a file cannot prove that its owner is dead.
   const modifiedAt = statSync(lockPath, { throwIfNoEntry: false })?.mtimeMs;
   return modifiedAt !== undefined && Date.now() - modifiedAt > UNREADABLE_LOCK_GRACE_MS;
 }
