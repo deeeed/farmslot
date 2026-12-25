@@ -60,6 +60,7 @@ export interface WorkbenchProjectionSnapshot {
   byKey: Map<WorkbenchRowKey, WorkbenchProjectedItem>;
   leasesByRunId: Map<string, WorkbenchLeaseSummary[]>;
   prCiByKey: Map<string, WorkbenchPrPreview['ci']>;
+  prBranchByKey: ReadonlyMap<string, string>;
 }
 
 /** Run inputs indexed once per projection, so each row is a lookup. */

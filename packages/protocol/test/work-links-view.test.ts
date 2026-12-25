@@ -7,7 +7,11 @@ import {
   type NativeSessionObservableWork,
   sessionWorkLinkItems,
 } from '../src/index.js';
-import { workPrEvidence, workSlotTarget } from '../src/native-session-models/index.js';
+import {
+  workDirtyWord,
+  workPrEvidence,
+  workSlotTarget,
+} from '../src/native-session-models/index.js';
 
 const work: NativeSessionObservableWork = {
   id: 'a'.repeat(32),
@@ -63,9 +67,7 @@ test('drops go to the PRs they name, and unnamed ones to the only PR', () => {
     drop('three', 'Dark mode', { slug: 'pr-7-dark' }),
     drop('four', 'Notes'),
   ];
-  assert.deepEqual(evidence([pr(7)], drops), [
-    ['acme/app#7', 'Verified @ a1b2c3d', 'one,three,four'],
-  ]);
+  assert.deepEqual(evidence([pr(7)], drops), [['acme/app#7', '', 'one,three,four']]);
   assert.deepEqual(evidence([pr(7), pr(70)], drops), [
     ['acme/app#7', '', 'one,three'],
     ['acme/app#70', '', 'two'],
@@ -73,11 +75,24 @@ test('drops go to the PRs they name, and unnamed ones to the only PR', () => {
   assert.deepEqual(
     evidence([pr(7), pr(7, 'acme/site')], [...drops, drop('five', 'acme/site#7')]),
     [
-      ['acme/app#7', 'Verified @ a1b2c3d', ''],
+      ['acme/app#7', '', ''],
       ['acme/site#7', '', 'five'],
     ],
     'a bare number names neither of two repositories',
   );
+});
+
+test('a drop of another repository, host or an unread one belongs to no linked PR', () => {
+  const foreign = [
+    drop('fork', 'https://github.com/notacme/app/pull/7'),
+    drop('host', 'https://git.example.org/acme/app/pull/7'),
+  ];
+  assert.deepEqual(evidence([pr(7)], foreign), [['acme/app#7', '', '']]);
+  const own = [drop('own', 'See github.com/acme/app/pull/7')];
+  assert.deepEqual(evidence([pr(7)], own), [['acme/app#7', '', 'own']]);
+  const links = { ...emptyNativeSessionWorkLinks(), prs: [pr(7)], dropIds: ['gone'] };
+  const unread = workPrEvidence(links, sessionWorkLinkItems(links), [], work);
+  assert.deepEqual([...unread.values()], [{ drops: [] }]);
 });
 
 test('the verdict stands under the PR of the branch it proves, never under another', () => {
@@ -87,27 +102,36 @@ test('the verdict stands under the PR of the branch it proves, never under anoth
     ['Verified @ a1b2c3d', ''],
   );
   assert.equal(evidence([pr(8, 'acme/app', 'feat/y')], [])[0]?.[1], '');
-  assert.equal(evidence([pr(9, 'acme/site')], [])[0]?.[1], '');
+  assert.equal(evidence([pr(9, 'acme/site', 'feat/x')], [])[0]?.[1], '');
+  assert.equal(evidence([pr(9)], [])[0]?.[1], '', 'a link without a branch may be a reference');
 });
 
 test('a slot opens itself, and a project takes the PR of the branch, else the branch', () => {
-  const links = (branch: string, ...prs: ReturnType<typeof pr>[]) => ({
-    ...emptyNativeSessionWorkLinks(),
-    branch,
-    prs,
-  });
-  const target = (branch: string, ...prs: ReturnType<typeof pr>[]) => {
-    const found = workSlotTarget({ project, workLinks: links(branch, ...prs) });
-    return found?.kind === 'project' ? (found.target ?? 'none') : found;
+  type Pr = ReturnType<typeof pr>;
+  const target = (branch: string, ...prs: Pr[]) => {
+    const workLinks = { ...emptyNativeSessionWorkLinks(), branch, prs };
+    const found = workSlotTarget({ project, workLinks });
+    if (found?.kind !== 'project') return found;
+    return found.pr ? `${found.pr.repo}#${found.pr.number}` : (found.branch ?? 'none');
   };
   assert.deepEqual(workSlotTarget({ project: { ...project, slotId: 'app-1' } }), {
     kind: 'slot',
     slotId: 'app-1',
   });
-  assert.equal(workSlotTarget({ workLinks: links('feat/x') }), undefined);
+  assert.equal(workSlotTarget({ workLinks: emptyNativeSessionWorkLinks() }), undefined);
   assert.equal(target('feat/x', pr(7, 'acme/app', 'feat/x'), pr(8)), 'acme/app#7');
-  assert.equal(target('feat/x', pr(7), pr(8), pr(9, 'acme/site')), 'acme/app#8');
+  assert.equal(target('feat/x', pr(8), pr(9, 'acme/site')), 'acme/app#8');
+  assert.equal(target('feat/x', pr(7), pr(8)), 'feat/x', 'none of two unnamed PRs is guessed');
+  assert.equal(target('feat/x', pr(7, 'acme/app', 'feat/old')), 'feat/x', 'other work');
   assert.equal(target('feat/x'), 'feat/x');
   assert.equal(target('main'), 'none');
-  assert.equal(target('a1b2c3d'), 'none', 'a detached checkout has no branch to complete');
+  assert.equal(target('a1b2c3d'), 'none', 'a detached checkout has no branch to check out');
+});
+
+test('a changed file is named from either form of its status', () => {
+  const words = [' D', 'AD', 'D ', 'M', ' M', '??', 'UD', 'R '].map(workDirtyWord);
+  assert.deepEqual(words, [
+    ...['deleted', 'deleted', 'deleted', 'modified', 'modified'],
+    ...['untracked', 'conflict', 'renamed'],
+  ]);
 });

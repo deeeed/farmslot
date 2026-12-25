@@ -1,16 +1,19 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
 import {
+  NATIVE_SESSION_WORK_DIRTY_FILES,
   type NativeSessionInfo,
   nativeSessionPrKey,
   parseWorkbenchRowKey,
   sessionDropCountLabel,
+  type SlotStatus,
   WORKBENCH_POSITION_VIEW,
   type WorkPanelTab,
 } from '@farmslot/protocol';
 import {
-  WORK_DIRTY_WORDS,
+  freeProjectSlot,
   WORK_PR_CI,
+  workDirtyWord,
   workGitView,
   type WorkPrEvidence,
   workPrEvidence,
@@ -42,21 +45,37 @@ export function workspaceHref(
   return buildHash('native', params);
 }
 
-/** Dispatch offers the project's free slots, and starts nothing before the operator does. */
-export function slotTargetHref(target: WorkSlotTarget): string {
-  if (target.kind === 'slot') return `#slot/${encodeURIComponent(target.slotId)}`;
-  return buildHash(
-    'dispatch',
-    new URLSearchParams({
-      ...(target.target ? { flow: 'pr-complete', ticket: target.target } : {}),
-      project: target.project,
-    }),
-  );
+const slotHref = (slotId: string) => `#slot/${encodeURIComponent(slotId)}`;
+
+/**
+ * A PR continues in Dispatch, which offers the project's free slots and starts nothing before the
+ * operator does. No flow takes a branch without a PR, so there a free slot itself opens.
+ */
+export function slotAction(
+  target: WorkSlotTarget,
+  slots: readonly SlotStatus[] | undefined,
+): { href?: string; label: string; hint?: string } {
+  if (target.kind === 'slot')
+    return { href: slotHref(target.slotId), label: `Open slot ${target.slotId}` };
+  const { project, pr, branch } = target;
+  const label = 'Open in project slot';
+  if (pr) {
+    const ticket = `${pr.repo}#${pr.number}`;
+    const params = new URLSearchParams({ flow: 'pr-complete', ticket, project });
+    const hint = `Dispatch opens with ${ticket}. Nothing starts until you send it.`;
+    return { href: buildHash('dispatch', params), label, hint };
+  }
+  if (!slots) return { label, hint: 'Looking for a free slot…' };
+  const free = freeProjectSlot(slots, project);
+  if (!free) return { label, hint: 'No slot of this project is free now.' };
+  const next = branch ? ` Check out ${branch} there.` : '';
+  return { href: slotHref(free), label, hint: `Slot ${free} is free.${next}` };
 }
 
-function renderWorkspace({ session, links }: WorkInspectorData) {
+function renderWorkspace({ session, links, slots }: WorkInspectorData) {
   const { project } = session;
   const target = workSlotTarget(session, links?.workLinks);
+  const action = target && slotAction(target, slots);
   return card(
     'Workspace',
     html`<div class="fact">
@@ -75,26 +94,46 @@ function renderWorkspace({ session, links }: WorkInspectorData) {
           href=${workspaceHref(session, { tab: 'files' })}
           >Files</a
         >
-        ${target
-          ? html`<a class="open" data-testid="work-open-slot" href=${slotTargetHref(target)}
-              >${target.kind === 'slot' ? `Open slot ${target.slotId}` : 'Open in project slot'}</a
+        ${action?.href
+          ? html`<a class="open" data-testid="work-open-slot" href=${action.href}
+              >${action.label}</a
             >`
           : nothing}
       </div>
-      ${target?.kind === 'project' && target.target
-        ? html`<div class="muted">
-            Dispatch opens with ${target.target}. Nothing starts until you send it.
-          </div>`
+      ${action?.hint
+        ? html`<div class="muted" data-testid="work-slot-hint">${action.hint}</div>`
         : nothing}`,
     'work-workspace',
   );
 }
 
-function renderGit({ session, detail }: WorkInspectorData) {
+/** The unit's reading names files for display only; the workspace's own paths open their diff. */
+function renderDirtyFiles({ session, detail, changes }: WorkInspectorData) {
+  const git = detail?.git;
+  const files = changes?.files ?? git?.dirtyFiles ?? [];
+  if (!git?.dirtyCount || !files.length) return nothing;
+  const shown = files.slice(0, NATIVE_SESSION_WORK_DIRTY_FILES);
+  const hidden = (changes ? files.length : git.dirtyCount) - shown.length;
+  return html`<ul class="mono" data-testid="work-dirty">
+    ${shown.map(
+      ({ path, status }) =>
+        html`<li class="fact">
+          <span
+            >${changes
+              ? html`<a href=${workspaceHref(session, { file: path })}>${path}</a>`
+              : path}</span
+          ><span class="muted">${workDirtyWord(status)}</span>
+        </li>`,
+    )}
+    ${hidden > 0 ? html`<li class="muted">and ${hidden} more</li>` : nothing}
+  </ul>`;
+}
+
+function renderGit(data: WorkInspectorData) {
+  const { detail } = data;
   const git = detail?.git;
   if (!git) return card('Branch', html`<div class="muted">Not read yet.</div>`);
   const { signature, ahead, diff, dirty } = workGitView(git);
-  const hidden = git.dirtyCount - git.dirtyFiles.length;
   return card(
     'Branch',
     html`<div class="row">
@@ -117,18 +156,7 @@ function renderGit({ session, detail }: WorkInspectorData) {
               : nothing}`
         : nothing}
       <div>${dirty}</div>
-      ${git.dirtyFiles.length
-        ? html`<ul class="mono" data-testid="work-dirty">
-            ${git.dirtyFiles.map(
-              ({ path, status }) =>
-                html`<li class="fact">
-                  <span><a href=${workspaceHref(session, { file: path })}>${path}</a></span
-                  ><span class="muted">${WORK_DIRTY_WORDS[status] ?? status}</span>
-                </li>`,
-            )}
-            ${hidden > 0 ? html`<li class="muted">and ${hidden} more</li>` : nothing}
-          </ul>`
-        : nothing}`,
+      ${renderDirtyFiles(data)}`,
     'work-git',
   );
 }

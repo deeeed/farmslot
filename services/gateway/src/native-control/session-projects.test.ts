@@ -34,6 +34,19 @@ test('the very folder of a slot on its own node names the slot', () => {
   assert.equal(at('/slots/app-1/src')?.slotId, undefined);
 });
 
+test('a folder two slots share names neither of them', () => {
+  const slot = { executionNodeId: 'local', cwd: '/slots/one', project: 'app-farm' };
+  const shared = indexSessionProjects(
+    [project('app-farm', 'https://github.com/acme/app')],
+    [
+      { ...slot, slotId: 'app-1' },
+      { ...slot, slotId: 'app-2' },
+    ],
+  );
+  const row = { cwd: '/slots/one', workLinks: { repo: 'acme/app' } };
+  assert.deepEqual(resolveSessionProject(row, shared), app);
+});
+
 test('an explicitly linked project wins over the repository, if it is configured', () => {
   const linked = (name: string) =>
     resolveSessionProject({ workLinks: { project: name, repo: 'acme/site' } }, index)?.id;

@@ -100,12 +100,25 @@ mock.module('../../../components/ui/SegmentedControl', {
   },
 });
 
+const linkedDrop = {
+  id: 'drop-aaaa1111',
+  kind: 'text',
+  text: 'Proof for PR #7',
+  principalId: 'p',
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
 const pushed: unknown[] = [];
+const retried: string[] = [];
 mock.module('expo-router', {
   namedExports: { router: { push: (href: unknown) => void pushed.push(href) } },
 });
 mock.module('../../../lib/resource-cache', {
-  namedExports: { getResourceNativeOwnerId: () => 'owner-1' },
+  namedExports: {
+    getResourceNativeOwnerId: () => 'owner-1',
+    getResourceCache: () => ({
+      retry: async (query: { id: string }) => void retried.push(query.id),
+    }),
+  },
 });
 mock.module('../../native-files/NativeDiffView', {
   namedExports: {
@@ -116,7 +129,7 @@ mock.module('../../native-files/NativeDiffView', {
 mock.module('./NativeLinkedWorkRows', {
   namedExports: {
     NativeLinkedWorkRows: ({ children }: { children: (drops?: unknown) => ReactNode }) =>
-      children(undefined),
+      children([linkedDrop]),
   },
 });
 
@@ -301,7 +314,7 @@ test('a worktree outside the pool shows its diffs, its files and its PR with the
     number: 7,
     url: 'https://github.com/acme/app/pull/7',
   };
-  const linked: NativeSessionInfo = {
+  let linked: NativeSessionInfo = {
     ...session,
     project: { id: 'app-farm', label: 'app', repo: 'acme/app' },
     workLinks: {
@@ -327,14 +340,24 @@ test('a worktree outside the pool shows its diffs, its files and its PR with the
     );
   await show('proofs');
   await waitFor(() => /Attached Drops \(1\)/.test(text()), 'the Drops card');
-  assert.match(text(), /Nothing checked by the node yet.*did not check them.*drop drop-aaa/);
+  assert.match(text(), /Nothing checked by the node yet.*did not check them.*Proof for PR #7/);
   assert.doesNotMatch(text(), /No proof yet/);
 
   await show('git');
   await waitFor(() => controls.has('companion-work-change-src/a.ts'), 'the changed files');
+  assert.match(text(), /Open in project slotLooking for a free slot/);
+  press('companion-work-open-slot');
+  assert.deepEqual(pushed, [], 'nothing opens before a slot is known');
+  const slot = { slot: 'app-1', project: 'app-farm', lifecycle: 'ready', enabled: true };
+  reads.set(Methods.FLEET_STATUS, { data: { fleet: { slots: [slot] } } });
+  await show('git');
   assert.match(text(), /Project app.*src\/a\.ts\+2 −1.*acme\/app#7.*1 drop/);
   await act(async () => press('companion-work-change-src/a.ts'));
   await waitFor(() => /\+new line/.test(text()), 'the diff');
+  assert.deepEqual(retried, []);
+  linked = { ...linked, observableWork: { ...work, updatedAt: work.updatedAt + 1 } };
+  await show('git');
+  assert.equal(retried.length, 2, 'a write to the unit reads the files and the open diff again');
   await act(async () => press('companion-work-view-files'));
   press('companion-work-entry-README.md');
   press('companion-work-open-slot');
@@ -349,7 +372,7 @@ test('a worktree outside the pool shows its diffs, its files and its PR with the
         cwd: '/dev/app',
       },
     },
-    { pathname: '/(tabs)/prs', params: { pr: '7', repo: 'acme/app' } },
+    { pathname: '/workspace/slot/[slotId]/slot', params: { slotId: 'app-1' } },
   ]);
 });
 

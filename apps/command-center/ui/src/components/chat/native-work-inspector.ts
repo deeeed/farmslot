@@ -3,18 +3,20 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   type DropListResult,
+  type FleetStatusResult,
   Methods,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
   type NativeSessionWorkArtifact,
   type NativeSessionWorkReadResult,
+  type NativeWorkspaceChangesResult,
   resolveSessionWorkLinkDrops,
   WORK_PANEL_TABS,
   type WorkbenchGetResult,
   workbenchRowKey,
   type WorkPanelTab,
 } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 import {
   type HeldWork,
   heldWorkDetail,
@@ -33,6 +35,8 @@ import {
   workTabs,
 } from '@farmslot/protocol/native-session-models';
 
+import { getResourceNativeOwnerId } from '../../resource-cache.js';
+import { fleetQuery } from '../../state.js';
 import { isPrimaryUnmodifiedClick } from '../app-shell/anchor-navigation.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
@@ -89,6 +93,8 @@ export class NativeWorkInspector extends LitElement {
   );
   private readonly linksQuery = new ResourceQueryController<WorkbenchGetResult>(this);
   private readonly dropsQuery = new ResourceQueryController<DropListResult>(this);
+  private readonly changesQuery = new ResourceQueryController<NativeWorkspaceChangesResult>(this);
+  private readonly slotsQuery = new ResourceQueryController<FleetStatusResult>(this);
 
   static styles = workInspectorStyles;
 
@@ -139,6 +145,23 @@ export class NativeWorkInspector extends LitElement {
       if (session.workLinks?.dropIds.length)
         this.dropsQuery.setQuery(resourceQuery(Methods.DROP_LIST, {}));
     }
+    const git = this.tab === 'git';
+    const owner = getResourceNativeOwnerId();
+    const { id: sessionId, executionNodeId } = session;
+    this.changesQuery.setQuery(
+      git && owner
+        ? nativeObservationQuery(
+            Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
+            { sessionId, executionNodeId },
+            owner,
+          )
+        : undefined,
+    );
+    // The unit moved, so its files probably did too. An opened tab reads them by itself.
+    const last = changed.get('work');
+    if (git && last && !changed.has('tab') && last.updatedAt !== work.updatedAt)
+      void this.changesQuery.retry();
+    this.slotsQuery.setQuery(git && session.project ? fleetQuery : undefined);
   }
 
   private select(tab: WorkPanelTab): void {
@@ -259,6 +282,8 @@ export class NativeWorkInspector extends LitElement {
       ...(detail ? { detail } : {}),
       ...(links ? { links } : {}),
       drops,
+      changes: this.changesQuery.state.data,
+      slots: this.slotsQuery.state.data?.fleet.slots,
       items: resolveSessionWorkLinkDrops(
         linkedWorkItems(links?.workLinks ?? session.workLinks),
         drops,

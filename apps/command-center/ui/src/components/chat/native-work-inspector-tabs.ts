@@ -8,6 +8,8 @@ import {
   type NativeSessionWorkArtifactRef,
   type NativeSessionWorkAsk,
   type NativeSessionWorkDetail,
+  type NativeWorkspaceChangesResult,
+  type SlotStatus,
   type WorkbenchEntityDetail,
 } from '@farmslot/protocol';
 import { formatBytes } from '@farmslot/protocol/format';
@@ -38,6 +40,9 @@ export interface WorkInspectorData {
   drops?: readonly DropItem[];
   /** The chat's links with the names of its Drops, and where each opens. */
   items: readonly LinkedWorkItem[];
+  /** What changed in the session's folder, by paths its workspace opens. */
+  changes?: NativeWorkspaceChangesResult;
+  slots?: readonly SlotStatus[];
   analytics?: NativeSessionAnalytics | null;
   activeToolName?: string;
   now: number;

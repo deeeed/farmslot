@@ -22,7 +22,7 @@ import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
 import { linkedWorkItems } from './native-linked-work-bar.js';
 import { NativeWorkBar } from './native-work-bar.js';
 import { NativeWorkInspector } from './native-work-inspector.js';
-import { renderGitTab, slotTargetHref } from './native-work-inspector-git.js';
+import { renderGitTab, slotAction } from './native-work-inspector-git.js';
 import {
   renderHealthTab,
   renderProofsTab,
@@ -204,23 +204,33 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
 test('a worktree outside the pool opens its files, its diffs and a slot of its project', () => {
   const project = { id: 'app-farm', label: 'app', repo: 'acme/app' };
   const workLinks = { ...emptyNativeSessionWorkLinks(), repo: 'acme/app', branch: 'feat/x' };
-  const show = (extra: Partial<NativeSessionInfo>) =>
-    flat(renderGitTab({ ...data, session: { ...session, workLinks, ...extra } }, () => {}));
-  const own = show({ project });
+  const show = (extra: Partial<NativeSessionInfo>, more: Partial<WorkInspectorData> = {}) =>
+    flat(
+      renderGitTab({ ...data, ...more, session: { ...session, workLinks, ...extra } }, () => {}),
+    );
+  const own = show({ project }, { changes: { files: [{ path: 'src/a.ts', status: ' M' }] } });
   assert.match(
     own,
     /Project app.*work-open-changes.*workbench=side.*work-open-files.*nativeFilesTab=files/,
   );
-  assert.match(own, /href=#native\?[^ ]*nativeFile=src%2Fa\.ts/);
-  assert.match(own, /href=#dispatch\?flow=pr-complete&ticket=feat%2Fx&project=app-farm/);
+  assert.match(own, /nativeFile=src%2Fa\.ts.*modified/);
+  assert.match(own, /Looking for a free slot/);
+  assert.doesNotMatch(show({ project }), /nativeFile=/, 'display paths open nothing');
   assert.match(
     show({ project: { ...project, slotId: 'app-1' } }),
     /href=#slot\/app-1.*Open slot app-1/,
   );
   const none = show({});
   assert.match(none, /No matching project.*work-open-files/);
-  assert.doesNotMatch(none, /work-open-slot/);
-  assert.equal(slotTargetHref({ kind: 'project', project: 'a' }), '#dispatch?project=a');
+  assert.doesNotMatch(none, /work-open-slot|free slot/);
+
+  const target = { kind: 'project', project: 'app-farm' } as const;
+  assert.equal(
+    slotAction({ ...target, pr: { repo: 'acme/app', number: 7 } }, undefined).href,
+    '#dispatch?flow=pr-complete&ticket=acme%2Fapp%237&project=app-farm',
+  );
+  const full = slotAction({ ...target, branch: 'feat/x' }, []);
+  assert.deepEqual([full.href, full.hint], [undefined, 'No slot of this project is free now.']);
 });
 
 test('attached Drops stand apart from the node checks, and under the PR they are about', () => {
@@ -233,7 +243,15 @@ test('attached Drops stand apart from the node checks, and under the PR they are
   const workLinks = {
     ...emptyNativeSessionWorkLinks(),
     repo: 'acme/app',
-    prs: [{ ...pr, source: 'manual' as const, attachedAt: '2026-01-01T00:00:00.000Z' }],
+    branch: 'feat/x',
+    prs: [
+      {
+        ...pr,
+        branch: 'feat/x',
+        source: 'manual' as const,
+        attachedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
     dropIds: ['drop-aaaa1111'],
   };
   const linked = { ...data, session: { ...session, workLinks }, items: linkedWorkItems(workLinks) };
@@ -253,7 +271,14 @@ test('attached Drops stand apart from the node checks, and under the PR they are
   assert.doesNotMatch(flat(renderProofsTab(data, preview)), /work-drops/);
 
   const opened: string[] = [];
-  const tab = renderGitTab(linked, (name) => opened.push(name));
+  const drop = {
+    id: 'drop-aaaa1111',
+    kind: 'text' as const,
+    text: 'Proof for PR #7',
+    principalId: 'p',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const tab = renderGitTab({ ...linked, drops: [drop] }, (name) => opened.push(name));
   assert.match(
     flat(tab),
     /acme\/app#7.*work-pr-evidence.*Verified @ a1b2c3d.*1 drop.*drop=drop-aaaa1111/,

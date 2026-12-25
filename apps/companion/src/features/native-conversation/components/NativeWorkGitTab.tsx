@@ -174,7 +174,12 @@ export function GitTab(props: WorkInspectorTabProps & { onTab: (tab: WorkPanelTa
   return (
     <>
       <Suspense fallback={null}>
-        <NativeWorkWorkspace session={session} links={workLinks} onClose={onClose} />
+        <NativeWorkWorkspace
+          session={session}
+          links={workLinks}
+          prs={links?.prs}
+          onClose={onClose}
+        />
       </Suspense>
       <GitCard detail={detail} />
       {error ? <Text style={[styles.text, { color: TONE_COLOR.fail }]}>{error}</Text> : null}

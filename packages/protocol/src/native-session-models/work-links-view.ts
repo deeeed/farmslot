@@ -1,4 +1,5 @@
 import type { SessionWorkLinkItem } from '../client-cache/session-control-plane-view.js';
+import type { SlotStatus } from '../contracts/slots.js';
 import type { DropItem } from '../rpc/clip.js';
 import type { NativeSessionInfo } from '../rpc/native-session.js';
 import {
@@ -7,6 +8,7 @@ import {
   type NativeSessionWorkLinks,
 } from '../rpc/native-session-links.js';
 import type { NativeSessionObservableWork } from '../rpc/native-session-observable-work.js';
+import { isSlotEligibleForManualSession } from '../rpc/slot-manual.js';
 
 import { workProofPill } from './work-inspector.js';
 import type { WorkTone } from './work-tones.js';
@@ -36,21 +38,25 @@ function dropWords({ kind, label, title, slug, tags, text }: DropItem): string {
   return [label, title, slug, ...(tags ?? []), body].filter(Boolean).join('\n');
 }
 
-function namesPr(words: string, { repo, number }: NativeSessionPrLink, onlyOne: boolean): boolean {
-  if (new RegExp(`${escaped(repo)}(?:/pull/|#)${number}(?!\\d)`, 'i').test(words)) return true;
+function namesPr(
+  words: string,
+  { host, repo, number }: NativeSessionPrLink,
+  onlyOne: boolean,
+): boolean {
+  // The whole `owner/repo`, on its own or in a URL of its host: `other-acme/app#7` names another.
+  const own = `(?<![\\w./-])(?:(?:https?://)?${escaped(host)}/)?${escaped(repo)}`;
+  if (new RegExp(`${own}(?:/pull/|#)${number}(?!\\d)`, 'i').test(words)) return true;
   // A bare number says nothing once two linked repositories have a PR of that number.
   return onlyOne && new RegExp(`(?:^|[^\\w/])(?:#|pr[ _-]?#?)${number}(?!\\d)`, 'im').test(words);
 }
 
-/** The unit's own branch or, without one on the link, the only PR of the session's repository. */
+/** The PR of the unit's own branch. A link that names no branch proves nothing about its PR. */
 function provedPr(
   { prs, repo, branch }: Pick<NativeSessionWorkLinks, 'prs' | 'repo' | 'branch'>,
   unitBranch = branch,
 ): NativeSessionPrLink | undefined {
-  const own = prs.filter((pr) => !repo || pr.repo.toLowerCase() === repo.toLowerCase());
-  const named = own.find((pr) => pr.branch && pr.branch === unitBranch);
-  const [sole] = own;
-  return named ?? (own.length === 1 && !sole?.branch ? sole : undefined);
+  if (!repo || !unitBranch) return undefined;
+  return prs.find((pr) => pr.repo.toLowerCase() === repo.toLowerCase() && pr.branch === unitBranch);
 }
 
 /**
@@ -82,7 +88,9 @@ export function workPrEvidence<T extends Pick<SessionWorkLinkItem, 'kind' | 'id'
           ...(proof && pr === proved ? { proof } : {}),
           drops: items.filter(({ kind, id }) => {
             if (kind !== 'drop') return false;
-            const text = words.get(id) ?? '';
+            const text = words.get(id);
+            // Not loaded, or gone: nobody can say which PR it is about.
+            if (text === undefined) return false;
             return namesPr(text, pr, onlyOne) || (prs.length === 1 && !ANY_PR.test(text));
           }),
         },
@@ -97,10 +105,17 @@ export type WorkSlotTarget =
   | {
       kind: 'project';
       project: string;
-      /** `owner/repo#7`, or the branch without a PR. Absent on the default branch. */
-      target?: string;
       pr?: { repo: string; number: number };
+      /** The branch to check out where no PR stands for it. Absent on the default branch. */
+      branch?: string;
     };
+
+/** A slot of the project that can be taken now. */
+export const freeProjectSlot = (
+  slots: readonly SlotStatus[] | undefined,
+  project: string,
+): string | undefined =>
+  slots?.find((slot) => slot.project === project && isSlotEligibleForManualSession(slot))?.slot;
 
 const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(['main', 'master', 'HEAD']);
 /** A detached checkout reports its short commit where the branch would be. */
@@ -116,18 +131,18 @@ export function workSlotTarget(
   const repo = project.repo?.toLowerCase();
   const own = (links?.prs ?? []).filter((pr) => !repo || pr.repo.toLowerCase() === repo);
   const branch = links?.branch;
-  // Links are kept oldest first, so without a branch to go by the last one is the current work.
-  const pr = own.find((link) => link.branch && link.branch === branch) ?? own.at(-1);
-  if (pr)
-    return {
-      kind: 'project',
-      project: project.id,
-      target: `${pr.repo}#${pr.number}`,
-      pr: { repo: pr.repo, number: pr.number },
-    };
+  // A PR of another branch is other work, and of several unnamed ones none can be picked.
+  const open = own.filter((link) => !branch || !link.branch);
+  const pr =
+    own.find((link) => link.branch && link.branch === branch) ??
+    (open.length === 1 ? open[0] : undefined);
   return {
     kind: 'project',
     project: project.id,
-    ...(branch && !DEFAULT_BRANCHES.has(branch) && !COMMIT.test(branch) ? { target: branch } : {}),
+    ...(pr
+      ? { pr: { repo: pr.repo, number: pr.number } }
+      : branch && !DEFAULT_BRANCHES.has(branch) && !COMMIT.test(branch)
+        ? { branch }
+        : {}),
   };
 }

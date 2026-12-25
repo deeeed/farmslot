@@ -375,6 +375,12 @@ export const WORK_DIRTY_WORDS: Readonly<Record<string, string>> = {
   '?': 'untracked',
 };
 
+/** Both columns of `git status --porcelain`, or the one letter a unit's reading keeps. */
+export function workDirtyWord(status: string): string {
+  const letter = ['U', 'D'].find((one) => status.includes(one)) ?? status.trim()[0] ?? '';
+  return WORK_DIRTY_WORDS[letter] ?? status;
+}
+
 export const WORK_PR_CI = {
   pass: { label: 'CI passing', tone: 'ok' },
   fail: { label: 'CI failing', tone: 'fail' },

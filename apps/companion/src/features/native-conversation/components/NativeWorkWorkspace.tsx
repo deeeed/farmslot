@@ -1,10 +1,9 @@
 import { type Href, router } from 'expo-router';
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import {
   type FleetStatusResult,
-  isSlotEligibleForManualSession,
   Methods,
   type NativeSessionInfo,
   type NativeSessionWorkLinks,
@@ -12,10 +11,14 @@ import {
   type NativeWorkspaceDiffResult,
   type NativeWorkspaceDiffScope,
   type NativeWorkspaceListResult,
+  type SlotStatus,
+  type WorkbenchPrDetail,
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 import {
+  freeProjectSlot,
   WORK_DIRTY_WORDS,
+  workDirtyWord,
   type WorkSlotTarget,
   workSlotTarget,
 } from '@farmslot/protocol/native-session-models';
@@ -23,7 +26,7 @@ import {
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
 import { nativeFileRouteParams } from '../../../lib/native-workspace-target';
-import { getResourceNativeOwnerId } from '../../../lib/resource-cache';
+import { getResourceCache, getResourceNativeOwnerId } from '../../../lib/resource-cache';
 
 import { Card, TONE_COLOR, workInspectorStyles as styles } from './NativeWorkInspectorTabs';
 
@@ -34,10 +37,17 @@ const NativeDiffView = lazy(() =>
 );
 
 type WorkspaceView = NativeWorkspaceDiffScope | 'files';
-type Target = Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'cwd'>;
+type Target = Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'cwd'> & {
+  /** Moves whenever the agent writes its unit. */
+  revision?: number;
+};
 
 /** One read of the session's own folder, through the node that owns it. */
-function useWorkspaceRead<T>(session: Target, method: string, params: Record<string, string>) {
+function useWorkspaceRead<T>(
+  { revision, ...session }: Target,
+  method: string,
+  params: Record<string, string>,
+) {
   const { id: sessionId, executionNodeId } = session;
   const owner = getResourceNativeOwnerId();
   const key = JSON.stringify(params);
@@ -52,6 +62,14 @@ function useWorkspaceRead<T>(session: Target, method: string, params: Record<str
         : undefined,
     [executionNodeId, key, method, owner, sessionId],
   );
+  const read = useRef({ query, revision });
+  useEffect(() => {
+    const last = read.current;
+    read.current = { query, revision };
+    // The unit moved, so its files probably did too. A new query reads by itself.
+    if (query && last.query === query && last.revision !== revision)
+      void getResourceCache()?.retry(query);
+  }, [query, revision]);
   return useResourceQuery(query);
 }
 
@@ -121,14 +139,14 @@ function Changes({
               <Text style={[styles.mono, styles.grow]}>{path}</Text>
               <Text style={styles.muted}>
                 {additions === undefined
-                  ? (WORK_DIRTY_WORDS[status] ?? status)
+                  ? workDirtyWord(status)
                   : `+${additions} −${deletions ?? 0}`}
               </Text>
             </Pressable>
             {expanded ? (
               <>
                 <FileDiff session={session} path={path} scope={scope} />
-                {status === 'D' ? null : (
+                {workDirtyWord(status) === WORK_DIRTY_WORDS.D ? null : (
                   <Pressable
                     accessibilityRole="link"
                     style={styles.action}
@@ -187,44 +205,66 @@ function Files({ session, onFile }: { session: Target; onFile: (path: string) =>
   );
 }
 
-/** The PR board starts the PR in a slot of its project; without a PR, a free slot itself opens. */
-function slotHref(target: WorkSlotTarget, freeSlot: string | undefined): Href {
-  const slotId = target.kind === 'slot' ? target.slotId : freeSlot;
-  if (target.kind === 'project' && target.pr)
-    return {
-      pathname: '/(tabs)/prs',
-      params: { pr: String(target.pr.number), repo: target.pr.repo },
-    };
-  return slotId
-    ? { pathname: '/workspace/slot/[slotId]/slot', params: { slotId } }
-    : '/(tabs)/fleet';
+/** A free slot of the project first; else the board of a watched PR; else nothing to open. */
+function slotAction(
+  target: WorkSlotTarget,
+  { slots, failed, watched }: { slots?: readonly SlotStatus[]; failed: boolean; watched: boolean },
+): { href?: Href; hint: string } {
+  const slot = (slotId: string): Href => ({
+    pathname: '/workspace/slot/[slotId]/slot',
+    params: { slotId },
+  });
+  if (target.kind === 'slot') return { href: slot(target.slotId), hint: '' };
+  const { pr, branch } = target;
+  const free = freeProjectSlot(slots, target.project);
+  if (free) {
+    const work = pr ? `PR #${pr.number}` : branch;
+    return { href: slot(free), hint: work ? `Free: ${free}, for ${work}` : `Free: ${free}` };
+  }
+  if (!slots && !failed) return { hint: 'Looking for a free slot…' };
+  const why = slots ? 'No free slot now' : 'Slots could not be read';
+  if (!pr || !watched) return { hint: why };
+  return {
+    href: { pathname: '/(tabs)/prs', params: { pr: String(pr.number), repo: pr.repo } },
+    hint: `${why}. Opens PR #${pr.number}`,
+  };
 }
 
-function SlotAction({ target, go }: { target: WorkSlotTarget; go: (href: Href) => void }) {
-  const project = target.kind === 'project' && !target.pr ? target.project : undefined;
+function SlotAction({
+  target,
+  watchedPrs,
+  go,
+}: {
+  target: WorkSlotTarget;
+  watchedPrs: readonly WorkbenchPrDetail[];
+  go: (href: Href) => void;
+}) {
   const query = useMemo(
-    () => (project ? resourceQuery<FleetStatusResult>(Methods.FLEET_STATUS) : undefined),
-    [project],
+    () =>
+      target.kind === 'project'
+        ? resourceQuery<FleetStatusResult>(Methods.FLEET_STATUS)
+        : undefined,
+    [target.kind],
   );
-  const free = useResourceQuery(query).data?.fleet.slots.find(
-    (slot) => slot.project === project && isSlotEligibleForManualSession(slot),
-  )?.slot;
-  const hint =
-    target.kind === 'slot'
-      ? ''
-      : target.pr
-        ? `Pull requests, at ${target.target}`
-        : free
-          ? `Free slot ${free}`
-          : 'No free slot. Opens Fleet.';
+  const { data, error } = useResourceQuery(query);
+  const pr = target.kind === 'project' ? target.pr : undefined;
+  const { href, hint } = slotAction(target, {
+    slots: data?.fleet.slots,
+    failed: Boolean(error),
+    watched: watchedPrs.some(
+      ({ ci, repo, number }) => ci && pr?.repo === repo && pr.number === number,
+    ),
+  });
   return (
     <Pressable
       testID="companion-work-open-slot"
       accessibilityRole="button"
+      accessibilityState={{ disabled: !href }}
+      disabled={!href}
       style={styles.action}
-      onPress={() => go(slotHref(target, free))}
+      onPress={() => href && go(href)}
     >
-      <Text style={[styles.link, styles.grow]}>
+      <Text style={[href ? styles.link : styles.muted, styles.grow]}>
         {target.kind === 'slot' ? `Open slot ${target.slotId}` : 'Open in project slot'}
       </Text>
       <Text style={styles.muted}>{hint}</Text>
@@ -236,13 +276,17 @@ function SlotAction({ target, go }: { target: WorkSlotTarget; go: (href: Href) =
 export function NativeWorkWorkspace({
   session,
   links,
+  prs = [],
   onClose,
 }: {
   session: NativeSessionInfo;
   links?: NativeSessionWorkLinks;
+  /** The linked PRs with the CI of those a monitor watches. */
+  prs?: readonly WorkbenchPrDetail[];
   onClose: () => void;
 }) {
   const [view, setView] = useState<WorkspaceView>('working-tree');
+  const folder = { ...session, revision: session.observableWork?.updatedAt };
   const target = workSlotTarget(session, links);
   const go = (href: Href) => {
     onClose();
@@ -264,7 +308,7 @@ export function NativeWorkWorkspace({
         {session.project ? `Project ${session.project.label}` : 'No matching project'}
       </Text>
       <Text style={styles.mono}>{session.cwd}</Text>
-      {target ? <SlotAction target={target} go={go} /> : null}
+      {target ? <SlotAction target={target} watchedPrs={prs} go={go} /> : null}
       <SegmentedControl
         size="sm"
         options={[
@@ -276,9 +320,9 @@ export function NativeWorkWorkspace({
         onChange={setView}
       />
       {view === 'files' ? (
-        <Files session={session} onFile={openFile} />
+        <Files session={folder} onFile={openFile} />
       ) : (
-        <Changes key={view} session={session} scope={view} onFile={openFile} />
+        <Changes key={view} session={folder} scope={view} onFile={openFile} />
       )}
     </Card>
   );

@@ -84,6 +84,8 @@ function seedRepository() {
   git(slotRepo, 'init', '-q', '-b', 'main');
   git(slotRepo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
   writeFileSync(path.join(slotRepo, 'redirect.ts'), 'export const path = "/old";\n');
+  mkdirSync(path.join(slotRepo, 'web'));
+  writeFileSync(path.join(slotRepo, 'web', 'page.ts'), 'export const page = "first";\n');
   git(slotRepo, 'add', '.');
   git(slotRepo, 'commit', '-qm', 'first');
   const lane = path.join(temporary, 'redirect-lane');
@@ -120,6 +122,7 @@ async function prove({ call, create, page, drive }) {
     return { session, work };
   };
   const { session, work } = await start(lane, 'Fix the redirect');
+  const below = await start(path.join(lane, 'web'), 'Chat in a subfolder');
   const inSlot = await start(slotRepo, 'Chat in a slot');
   const ref = { sessionId: session.id, executionNodeId: 'local' };
 
@@ -129,6 +132,15 @@ async function prove({ call, create, page, drive }) {
   assert.deepEqual(await until(() => listed(session), 'project from the remote'), project);
   assert.deepEqual(await listed(inSlot.session), { ...project, slotId: SLOT.id });
   log('projects', 'by remote for the worktree, by folder for the slot');
+
+  // Without a PR no flow takes the branch, so the free slot of the project itself opens.
+  await resize(page, 1440, 900, false);
+  await open({ page }, `${chat(session)}&workPanel=git`);
+  const branchOnly = await drive.reach((s) => s.slot && s.workspace.includes('is free'), 'a slot');
+  assert.match(branchOnly.workspace, /Slot demo-app-1 is free\. Check out fix\/redirect there/);
+  await drive.shot('1440-branch-without-pr');
+  await drive.click("id('work-open-slot')");
+  await drive.reach((s) => s.hash.startsWith(`#slot/${SLOT.id}`), 'the free slot');
 
   const pr = (repo, number) => ({
     host: 'github.com',
@@ -159,7 +171,6 @@ async function prove({ call, create, page, drive }) {
       features: [{ name: 'prefers-color-scheme', value }],
     });
 
-  await resize(page, 1440, 900, false);
   await panel('proofs');
   const unproved = await drive.reach((s) => s.drops.includes('before and after'), 'Drops listed');
   assert.match(unproved.drops, /Attached Drops \(3\).*The node did not check them/);
@@ -176,6 +187,13 @@ async function prove({ call, create, page, drive }) {
   writeFileSync(path.join(lane, 'redirect.ts'), 'export const path = "/new-login";\n');
   await work('put', '--note', 'One more edit');
 
+  // An open tab follows the unit: the next write brings the new file without a reload.
+  await panel('git');
+  await drive.reach((s) => s.dirty.includes('redirect.ts'), 'the edit');
+  writeFileSync(path.join(lane, 'later.md'), 'later\n');
+  await work('put', '--note', 'Another file');
+  await drive.reach((s) => s.dirty.includes('later.md'), 'an open tab follows the unit');
+
   for (const [width, height, mobile] of [
     [1440, 900, false],
     [390, 844, true],
@@ -189,7 +207,11 @@ async function prove({ call, create, page, drive }) {
       await shot(`${width}-${scheme}-proofs`);
       await panel('git');
       const { prs, ...seen } = await drive.reach(
-        (s) => s.project && s.dirty && s.prs[0]?.proof && s.prs[0].links.length === 2,
+        (s) =>
+          s.project &&
+          s.dirty.includes('later.md') &&
+          s.prs[0]?.proof &&
+          s.prs[0].links.length === 2,
         'Git & PRs',
       );
       assert.equal(seen.project, 'Project demo-app');
@@ -239,6 +261,13 @@ async function prove({ call, create, page, drive }) {
   await drive.shot('1440-dispatch');
   const { runs } = await call('run.list', { limit: 5 });
   assert.ok(!runs.some((run) => run.project === PROJECT), 'and nothing was started');
+
+  // A chat below the top of its worktree: Git names files from the top, the workspace from there.
+  writeFileSync(path.join(lane, 'web', 'page.ts'), 'export const page = "changed-page";\n');
+  await panel('git', below.session);
+  await drive.reach((s) => s.dirty.includes('page.ts') && !s.dirty.includes('web/'), 'own files');
+  await drive.click("[...id('work-dirty').querySelectorAll('a')].find(e=>text(e)==='page.ts')");
+  await drive.reach((s) => s.all.includes('changed-page'), 'its diff');
 
   await panel('git', inSlot.session);
   await drive.reach((s) => s.slot === `Open slot ${SLOT.id}`, 'a slot opens itself');

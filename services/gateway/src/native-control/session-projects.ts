@@ -10,6 +10,7 @@ import type {
 import { loadSlotVars } from '../core/config.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { loadProjectConfigs } from '../fleet/state.js';
+import { isAdminPrincipal } from '../security/authorization.js';
 
 /** As long as the owning host's own repo detection may lag. */
 const TTL_MS = 15_000;
@@ -25,7 +26,8 @@ export interface SessionProjectIndex {
   byId: ReadonlyMap<string, NativeSessionProject>;
   /** Lowercase `owner/repo`; `null` once several projects declare it, so none is guessed. */
   byRepo: ReadonlyMap<string, NativeSessionProject | null>;
-  byFolder: ReadonlyMap<string, SlotFolder>;
+  /** `null` once several slots share the folder. */
+  byFolder: ReadonlyMap<string, SlotFolder | null>;
 }
 
 type ProjectRepo = Pick<ProjectConfig, 'name' | 'repoUrl'> & { ci: { repo: string } };
@@ -50,10 +52,15 @@ export function indexSessionProjects(
     for (const key of new Set(declared.map((repo) => repo!.toLowerCase())))
       byRepo.set(key, byRepo.has(key) ? null : project);
   }
+  const byFolder = new Map<string, SlotFolder | null>();
+  for (const slot of slots) {
+    const key = folderKey(slot.executionNodeId, slot.cwd);
+    byFolder.set(key, byFolder.has(key) ? null : slot);
+  }
   return {
     byId,
     byRepo,
-    byFolder: new Map(slots.map((slot) => [folderKey(slot.executionNodeId, slot.cwd), slot])),
+    byFolder,
   };
 }
 
@@ -97,10 +104,6 @@ async function slotFolders(): Promise<SlotFolder[]> {
   return folders;
 }
 
-/** Projects and slots are the farm's configuration, which `config.projects` gives to admins only. */
-const readsFarm = ({ roles }: Principal) =>
-  roles.some(({ role, scope }) => role === 'admin' && scope.kind === 'global');
-
 let held: { readAt: number; index: SessionProjectIndex } | undefined;
 let pending: Promise<SessionProjectIndex> | undefined;
 
@@ -121,7 +124,8 @@ function sessionProjectIndex(): Promise<SessionProjectIndex> {
 
 /** Adds `project` to the session or sessions of a native result, for the farm's admins. */
 export async function withSessionProjects(result: unknown, principal: Principal): Promise<unknown> {
-  if (!result || typeof result !== 'object' || !readsFarm(principal)) return result;
+  // Projects and slots are the farm's configuration, which `config.projects` gives to admins only.
+  if (!result || typeof result !== 'object' || !isAdminPrincipal(principal)) return result;
   const one = 'session' in result && result.session && typeof result.session === 'object';
   const many = 'sessions' in result && Array.isArray(result.sessions);
   if (!one && !many) return result;

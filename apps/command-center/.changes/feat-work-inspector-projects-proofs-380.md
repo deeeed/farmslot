@@ -1,1 +1,1 @@
-- The Work Inspector shows the project of a session without a slot, opens its files, diffs and a slot of that project from `Git & PRs`, and lists attached Drops apart from the checks of the node, also under the pull request they are about.
+- `prove-work-inspector-links.mjs` checks the Work Inspector of a chat outside the pool in a real browser: its project, diff, files and slot handoff, and Drops beside node-verified proofs, at 1440 and 390.
