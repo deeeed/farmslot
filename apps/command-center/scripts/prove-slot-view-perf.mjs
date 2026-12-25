@@ -375,14 +375,15 @@ async function runList(name, tag, property, rows) {
     },
     () => evaluate(`${root}.querySelector('.sm-body').scrollTop=0`),
   );
-  if (tag === 'slot-load-run-modal') await live(`${name}: 10 live run changes`, tag);
+  if (tag === 'slot-load-run-modal') await live(`${name}: 10 live run changes`);
   await evaluate(`${view}.${property}=false`);
   await delay(300);
 }
 
 /**
  * Ten changes of the slot's run, 100 ms apart: the gateway publishes each and the page rereads it.
- * A round ends when the page, and the dialog `tag` if one is open, hold the last change.
+ * A round ends when the page, and the dialog `tag`, hold the last change. Load Run gives no tag: its
+ * list is reread every 30 s at most.
  */
 async function live(name, tag) {
   await scenario(name, async (round) => {
