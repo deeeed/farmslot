@@ -113,11 +113,12 @@ async function flushWaiting(): Promise<void> {
     // A flush that did not wait covers these appends, and the journal may since be archived.
     const superseded = () => unflushed.get(record) !== file;
     if (superseded()) continue;
-    const { size } = file;
+    // More can be appended during each await; this flush answers for what is there now.
+    const before = { ...file };
     try {
       const handle = await open(file.journal, 'r');
       try {
-        assertAppended(await handle.stat(), file);
+        assertAppended(await handle.stat(), before);
         await handle.sync();
       } finally {
         await handle.close();
@@ -131,7 +132,7 @@ async function flushWaiting(): Promise<void> {
       );
       continue;
     }
-    if (!superseded() && file.size === size) unflushed.delete(record);
+    if (!superseded() && file.size === before.size) unflushed.delete(record);
   }
   scheduled = false;
   if (unflushed.size) schedule();

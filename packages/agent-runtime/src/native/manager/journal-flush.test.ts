@@ -273,6 +273,21 @@ test('a flush overtaken by a close and an archive is not a failure', async (t) =
   assert.doesNotThrow(() => flushDeltas(record));
 });
 
+test('text appended while a background flush runs is not a damaged journal', async (t) => {
+  const { record, journal, disk, stream } = await liveSession(t);
+  const handles = await fileHandles();
+  const { stat } = handles;
+  let appends = 0;
+  t.mock.method(handles, 'stat', async function (this: typeof handles) {
+    const found = await stat.call(this);
+    if (!appends++) stream('meanwhile');
+    return found;
+  });
+  stream('text');
+  await flushedInBackground(() => appends > 0 && disk.bytes === statSync(journal).size);
+  assert.doesNotThrow(() => flushDeltas(record));
+});
+
 for (const [name, damage] of [
   [
     'replaced',
