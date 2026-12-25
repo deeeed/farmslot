@@ -164,9 +164,9 @@ export class NativeSessionHealthMonitor {
   }
 
   /**
-   * Growth from the list row decides first: a session already critical on journal size, spend
-   * or age is handed over without reading its history. Only a journal below its warning size has
-   * its latest turn read to the end, a bounded number of pages, for the last context reading.
+   * The latest turn is read to its end, a bounded number of pages, for the last context reading:
+   * a full context is compacted at any journal size, spend or age. Only a session whose runner
+   * cannot compact and that its list row already hands over skips the read.
    */
   private async decide(
     ownerId: string,
@@ -174,11 +174,10 @@ export class NativeSessionHealthMonitor {
   ): Promise<NativeSessionHygieneDecision | undefined> {
     const now = this.options.now?.() ?? Date.now();
     const { policy } = this.options;
-    const fromSummary = planNativeSessionHygiene(session, undefined, policy, now);
-    if (fromSummary) return fromSummary;
-    // A journal past its warning size is judged on its summary alone: indexing its latest turn
-    // would cost the host the very scan this policy guards against.
-    if ((session.journalBytes ?? 0) >= policy.journalWarnBytes) return undefined;
+    if (session.capabilities.contextCompaction !== true) {
+      const fromSummary = planNativeSessionHygiene(session, undefined, policy, now);
+      if (fromSummary) return fromSummary;
+    }
     let fill: NativeContextFillMetrics | null = null;
     let page = await this.source.read(ownerId, session.id, 0, -1);
     for (let pages = 1; ; pages++) {
@@ -204,7 +203,9 @@ export class NativeSessionHealthMonitor {
         buildCompactSlashPrompt('', { supportsNativeCompaction: true }),
       );
       console.info(`[native-health] compacting ${session.id}: ${reasonOf(decision)}`);
-      return;
+      // Compaction does not answer the other critical reasons; the brief still covers those.
+      if (!decision.evaluation.signals.some((s) => s.tone === 'critical' && s.kind !== 'context'))
+        return;
     }
     mkdirSync(this.options.handoverDir, { recursive: true, mode: 0o700 });
     const file = join(this.options.handoverDir, `${session.id}.md`);

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   openSync,
   readdirSync,
@@ -20,13 +21,15 @@ import {
   type NativeSessionInfo,
 } from '@farmslot/protocol';
 
+import { forEachJournalLineReverseSync } from '../journal-tail.js';
 import type { ProcessIdentity } from '../process-tree.js';
 import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from '../storage.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
+import { flushDeltas } from './delta-batch.js';
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
-import { hydratedOf, keepHydrated } from './session-hydration.js';
+import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
 import {
   dormantWindows,
@@ -136,6 +139,29 @@ export function dormantRecord(state: ManagerState, journal: string): SessionReco
   const record = createDormantSessionRecord(state, journal, info, context);
   if (summary.window?.version === SAVED_WINDOW_VERSION) dormantWindows.set(record, summary.window);
   return record;
+}
+
+/** How far back `endsSettled` looks: a session's end is among its journal's last entries. */
+const SETTLED_TAIL_BYTES = 1024 * 1024;
+
+/**
+ * Whether a journal's last recorded info says its session settled, from its tail alone. Only then
+ * is a summary scan worth it; any other journal, or an unclear one, is replayed in one pass.
+ */
+function endsSettled(path: string): boolean {
+  let settled = false;
+  let bytes = 0;
+  forEachJournalLineReverseSync(
+    path,
+    (line) => {
+      const { info } = JSON.parse(line) as JournalEntry;
+      if (info) settled = isSettledState(info, 0);
+      bytes += Buffer.byteLength(line);
+      return !info && bytes < SETTLED_TAIL_BYTES;
+    },
+    { truncateIncompleteTail: true },
+  );
+  return settled;
 }
 
 export type JournalScanResult =
@@ -274,6 +300,8 @@ export function persistRecord(
 ): void {
   // A late event from an archived session's stopped adapter must not recreate its journal.
   if (state.archived.has(record)) return;
+  // Streamed text still held precedes this change. An event's own write has nothing held.
+  flushDeltas(record);
   // A write to an evicted session continues its journal from the replayed record.
   hydrateRecord(state, record, { pin: false });
   const previous = state.persisted.get(record) ?? { commands: new Map<string, string>() };
@@ -282,13 +310,16 @@ export function persistRecord(
   const { info, context, pending, processes, availableCommands } = encoded;
   const journal = join(state.root, `${record.info.id}.journal`);
   const fd = openSync(journal, 'a', 0o600);
+  let created: boolean;
   try {
+    created = fstatSync(fd).size === 0;
     writeFileSync(fd, `${JSON.stringify(entry)}\n`);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
-  fsyncDirectory(state.root);
+  // Only a new file changes the directory; later entries need just the file's own sync.
+  if (created) fsyncDirectory(state.root);
   // Release spent input only once this entry is durable: a failed append leaves a restored queued
   // message whole. The release itself is journaled by the next entry.
   for (const command of record.commands.values()) record.commands.releaseIfAged(command);
@@ -321,6 +352,8 @@ export function sessionRecord(state: ManagerState, owner: string, id: string): S
     throw Object.assign(new Error('Native session not found for this principal'), {
       code: 'NOT_FOUND',
     });
+  // A read or control sees everything the runner has sent so far.
+  flushDeltas(record);
   hydrateRecord(state, record);
   keepHydrated(state, record);
   return record;
@@ -339,9 +372,8 @@ export function loadPersistedSessions(
       state.sessions.set(dormant.info.id, dormant);
       continue;
     }
-    const scanned = scanSettledJournalSummary(state, path);
-    if (scanned.status === 'empty') continue;
-    if (scanned.status === 'settled') {
+    const scanned = endsSettled(path) ? scanSettledJournalSummary(state, path) : undefined;
+    if (scanned?.status === 'settled') {
       state.sessions.set(scanned.record.info.id, scanned.record);
       continue;
     }
@@ -349,8 +381,11 @@ export function loadPersistedSessions(
     // The first durable record precedes process launch; a torn first write owned no input.
     if (!record) continue;
     state.sessions.set(record.info.id, record);
-    if (isEndedState(record.info.state)) writeSummary(state, record, path);
-    else hostStopped(record);
+    if (isEndedState(record.info.state)) {
+      writeSummary(state, record, path);
+      // Settled, though its tail did not say so: it needs only its summary until it is read.
+      if (isSettledState(record.info, record.pendingRequests.size)) evictRecord(state, record);
+    } else hostStopped(record);
   }
   // A summary whose journal is gone (archived, or removed by hand) is not kept.
   const summaries = join(state.root, 'summaries');

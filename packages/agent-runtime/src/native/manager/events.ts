@@ -18,6 +18,7 @@ import { splitNativeText } from '../conversation.js';
 import type { NativeEventInput } from '../types.js';
 
 import { checkpointAfter } from './checkpoints.js';
+import { flushDeltas, holdDelta } from './delta-batch.js';
 import { compactEventDiagnostics } from './diagnostics.js';
 import { eventCount, retainEvent } from './event-window.js';
 import { persistRecord } from './journal.js';
@@ -288,7 +289,18 @@ function takeTurnStart(record: SessionRecord, ended: NativeEventInput): SessionR
   return start;
 }
 
+/** Journal and publish one event. A streamed delta can wait briefly to share one write. */
 export function appendSessionEvent(
+  state: ManagerState,
+  record: SessionRecord,
+  event: NativeEventInput,
+): void {
+  if (holdDelta(record, event, (held) => writeSessionEvent(state, record, held))) return;
+  flushDeltas(record);
+  writeSessionEvent(state, record, event);
+}
+
+function writeSessionEvent(
   state: ManagerState,
   record: SessionRecord,
   event: NativeEventInput,
@@ -301,7 +313,7 @@ export function appendSessionEvent(
     Buffer.byteLength(JSON.stringify(event.text)) > 60 * 1024
   ) {
     for (const text of splitNativeText(event.text))
-      appendSessionEvent(state, record, { ...event, text });
+      writeSessionEvent(state, record, { ...event, text });
     return;
   }
   if (event.type === 'tool.output.delta') {

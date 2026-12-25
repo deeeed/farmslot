@@ -5,6 +5,7 @@ import type { NativeSessionInfo } from '../rpc/native-session.js';
 import {
   formatNativeSessionHealthUsd,
   isQuietNativeSessionHealthWarning,
+  NATIVE_SESSION_LOG_COST,
   nativeSessionHealthAction,
   nativeSessionHealthContextIsLean,
   type NativeSessionHealthEvaluation,
@@ -93,14 +94,14 @@ function whyLine(entry: NativeSessionHealthSignal, compacts: boolean, lean: bool
     case 'journal':
       return `The session log is ${formatSize(entry.value)} ${thresholdNote(entry, formatSize(entry.threshold))}. ${
         lean
-          ? 'Compaction keeps prompt context lean, but the append-only session log and host memory still grow until you start a fresh session.'
-          : 'The log is append-only and the host holds more of it in memory every turn; only a fresh session resets it.'
-      }${entry.tone === 'critical' ? ' At this size the host risks an out-of-memory crash.' : ''}`;
+          ? `Compaction keeps prompt context lean. ${NATIVE_SESSION_LOG_COST}`
+          : NATIVE_SESSION_LOG_COST
+      } A fresh session starts a new log.`;
     case 'age':
       return `The session has run for ${formatAge(entry.value)} ${thresholdNote(entry, `${entry.threshold}h`)}. ${
         lean
-          ? 'Compaction keeps prompt context lean, but a long-lived session keeps adding to its log and host memory until you start a fresh one.'
-          : 'Its log and host memory keep growing until you start a fresh session.'
+          ? 'Compaction keeps prompt context lean; its log keeps growing on disk until you start a fresh session.'
+          : 'Its log keeps growing on disk until you start a fresh session.'
       }`;
     case 'cost':
       return `This session has spent ${formatNativeSessionHealthUsd(entry.value)} ${thresholdNote(entry, formatNativeSessionHealthUsd(entry.threshold))}. ${
@@ -114,7 +115,7 @@ function whyLine(entry: NativeSessionHealthSignal, compacts: boolean, lean: bool
 /** Headlines name the signal that fired, so spend or age alone never reads as a large session. */
 const CRITICAL_HEADLINE: Record<NativeSessionHealthSignalKind, string> = {
   context: 'Context is nearly full. Start a fresh session soon.',
-  journal: 'This session is too large. Start a fresh one soon.',
+  journal: 'The session log is very large. The session still works normally.',
   cost: 'This session has spent a lot. Consider a fresh one.',
   age: 'This session has run for a long time. Consider a fresh one.',
 };
@@ -216,7 +217,10 @@ export function explainNativeSessionHealth(
         : headline(evaluation, session, quiet, contextMeasured),
     urgency:
       evaluation.tone === 'critical'
-        ? 'urgent'
+        ? // A very large log alone is information: the session still works normally.
+          evaluation.signals.every((entry) => entry.tone !== 'critical' || entry.kind === 'journal')
+          ? 'recommended'
+          : 'urgent'
         : quiet || evaluation.tone === 'ok'
           ? 'optional'
           : 'recommended',

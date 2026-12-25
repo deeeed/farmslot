@@ -44,7 +44,7 @@ function evictable(state: ManagerState, record: SessionRecord): boolean {
 }
 
 /** Return a replayed settled session to the summary it started from; its journal has the rest. */
-function evictRecord(state: ManagerState, record: SessionRecord): void {
+export function evictRecord(state: ManagerState, record: SessionRecord): void {
   const journal = join(state.root, `${record.info.id}.journal`);
   if (!existsSync(journal)) return;
   if (!record.info.workerManaged) dormantWindows.set(record, savedWindow(record));

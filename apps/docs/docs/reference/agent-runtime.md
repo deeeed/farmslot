@@ -355,6 +355,14 @@ Session journals append events and changed metadata/receipts, fsyncing command
 intent before submission. Receipts distinguish pending, unknown, accepted, failed
 and completed. `submitted` records a submission attempt; only `accepted` records
 native acknowledgement. A lost reply or unknown receipt never triggers a resend.
+
+Text, thinking and tool output deltas that arrive within 32 ms of the previous delta write are
+merged and share one entry, up to 16 KiB. They are written before any other event, state change or
+read of their session, and when the host is stopped, so a turn's end, a request, an error and a
+close always follow the text before them. A killed host can lose the last batch. Viewers receive
+only journaled events. A tool event is journaled without the large raw runner fields of `data`
+that repeat its normalized `tool`.
+
 `native.session.cancel` (host method `cancelCommand`; `native.worker.cancelCommand` under
 the worker's generation and lease) removes a command still queued for the next turn. The
 host persists it as `failed`, never submitted, with outcome `cancelled`, before it replies;

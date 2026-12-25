@@ -1,6 +1,8 @@
 import type { NativeConversationOmission, NativeSessionEvent } from '@farmslot/protocol';
 import { computeProtectedProjectionWindow } from '@farmslot/protocol/client-cache';
 
+import { withoutRawToolData } from './raw-tool-data.js';
+
 export interface ProjectionEntry {
   event: NativeSessionEvent;
   lastSequence: number;
@@ -111,31 +113,6 @@ export function buildProjectionCoalescedThrough(
     }
   }
   return Object.keys(coalescedThrough).length ? coalescedThrough : undefined;
-}
-
-/** Raw runner fields up to this size stay: ids, provenance, status and usage counters. */
-const RAW_TOOL_FIELD_BYTES = 256;
-/** Read by viewers whatever their size: they join a tool's events and say whose tool it is. */
-const VIEWER_TOOL_FIELDS: ReadonlySet<string> = new Set([
-  'usage',
-  'toolCallId',
-  'subagentId',
-  'childSessionId',
-]);
-
-/**
- * A tool event as a viewer first receives it. `data` is the runner's own message, whose large
- * fields repeat what `tool` already holds normalized; `native.session.read` still returns them.
- */
-function withoutRawToolData(event: NativeSessionEvent): NativeSessionEvent {
-  if (!event.tool || !event.data || !event.type.startsWith('tool.')) return event;
-  const entries = Object.entries(event.data);
-  const kept = entries.filter(
-    ([key, value]) =>
-      VIEWER_TOOL_FIELDS.has(key) ||
-      Buffer.byteLength(JSON.stringify(value) ?? '') <= RAW_TOOL_FIELD_BYTES,
-  );
-  return kept.length === entries.length ? event : { ...event, data: Object.fromEntries(kept) };
 }
 
 /** The events of the entries after `after`, as a viewer first receives them. */

@@ -133,6 +133,8 @@ let tree: NativeProcessTree | undefined;
 const runnerCleanupTrees: NativeProcessTree[] = [];
 let stopObservingTree: (() => void) | undefined;
 let hostReleased = false;
+/** Longer than a flush, or a replay of large journals, takes; far below a client's stop timeout. */
+const HOST_STOP_GRACE_MS = 10_000;
 let stopping = false;
 let settled = false;
 let homeRemoved = false;
@@ -152,7 +154,10 @@ function stopHost(error?: unknown): void {
     // Stopping the child still takes precedence; cleanup retries the readiness removal.
     failure = `${failure ?? 'Native stop'}; readiness removal: ${(error as Error).message}`;
   }
-  if (child.pid) child.kill(error === undefined ? 'SIGTERM' : 'SIGKILL');
+  if (!child.pid) return;
+  child.kill(error === undefined ? 'SIGTERM' : 'SIGKILL');
+  // The host handles SIGTERM to flush its journals, so one that hangs needs the harder stop.
+  setTimeout(() => child.kill('SIGKILL'), HOST_STOP_GRACE_MS).unref();
 }
 
 // Register failure handlers before any post-fork filesystem or process probes.

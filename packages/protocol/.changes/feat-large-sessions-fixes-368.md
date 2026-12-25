@@ -1,0 +1,3 @@
+- Session health no longer warns that a large session log risks a host crash: the log is shown as a plain size with what it costs, disk space and host startup time, and is flagged from 512 MB instead of 50 MB.
+- A nearly full context is compacted when the runner supports it, also when the session log, spend or age is critical.
+- `workTelemetry().journal` has no `percent` any more, and `NATIVE_SESSION_LOG_COST` holds the shared session log explanation.

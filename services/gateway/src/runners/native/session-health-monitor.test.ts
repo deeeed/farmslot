@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import type { NativeSessionSummary } from '@farmslot/protocol';
@@ -6,6 +9,7 @@ import { DEFAULT_NATIVE_SESSION_HEALTH_POLICY } from '@farmslot/protocol/native-
 
 import {
   isHygieneCandidate,
+  NativeSessionHealthMonitor,
   nativeSessionHealthPolicyFromEnv,
   planNativeSessionHygiene,
 } from './session-health-monitor.js';
@@ -64,7 +68,7 @@ test('the gateway acts on critical only: context compacts natively, journal grow
     NOW,
   );
   assert.equal(noNative?.action, 'handover');
-  const journal = planNativeSessionHygiene(summary({ journalBytes: 160 * MIB }), 20, policy, NOW);
+  const journal = planNativeSessionHygiene(summary({ journalBytes: 2560 * MIB }), 20, policy, NOW);
   assert.equal(journal?.action, 'handover');
   assert.equal(journal?.evaluation.signals[0]?.kind, 'journal');
 });
@@ -84,4 +88,63 @@ test('FARMSLOT_NATIVE_HEALTH_POLICY overrides thresholds and rejects unknown key
     /unknown or non-numeric key/,
   );
   assert.throws(() => nativeSessionHealthPolicyFromEnv('[1]'), /JSON object/);
+});
+
+test('a context at 95% is compacted at any journal size, age or spend', async (t) => {
+  const handoverDir = mkdtempSync(join(tmpdir(), 'native-health-'));
+  t.after(() => rmSync(handoverDir, { recursive: true, force: true }));
+  const check = async (id: string, overrides: Partial<NativeSessionSummary>, used = 190_000) => {
+    const session = summary({ id, ...overrides });
+    const sent: string[] = [];
+    let reads = 0;
+    const monitor = new NativeSessionHealthMonitor(
+      {
+        list: async () => [session],
+        read: async () => {
+          reads++;
+          return {
+            session,
+            events: [
+              {
+                sessionId: id,
+                generation: 'gen-1',
+                sequence: 1,
+                at: '2026-12-18T11:00:00.000Z',
+                type: 'turn.usage',
+                usage: { context: { used, size: 200_000 } },
+              },
+            ],
+            cursor: 1,
+            hasMore: false,
+            commands: [],
+            pendingRequests: [],
+          };
+        },
+        send: async (_owner, _id, _commandId, text) => void sent.push(text),
+      },
+      { policy, autoCompact: true, handoverDir, ownsLocalHost: () => true, now: () => NOW },
+    );
+    const [decision] = await monitor.check('owner');
+    return { action: decision?.action, sent, reads };
+  };
+
+  for (const mib of [49, 51, 160, 3072]) {
+    const { action, sent } = await check(`log-${mib}`, { journalBytes: mib * MIB });
+    assert.equal(action, 'compact', `${mib} MiB`);
+    assert.equal(sent.length, 1, `${mib} MiB`);
+    assert.match(sent[0]!, /^\/compact/);
+  }
+  const old = await check('old', { startedAt: new Date(NOW - 100 * 3_600_000).toISOString() });
+  assert.equal(old.action, 'compact');
+  // Only the critical reasons that compaction leaves behind get a brief as well.
+  assert.deepEqual(readdirSync(handoverDir).sort(), ['log-3072.md', 'old.md']);
+
+  const lean = await check('lean', { journalBytes: 51 * MIB }, 20_000);
+  assert.deepEqual([lean.action, lean.sent.length], [undefined, 0]);
+  // A runner that cannot compact is handed over from its list row, without a history read.
+  const plain = await check('plain', {
+    journalBytes: 3072 * MIB,
+    capabilities: { ...summary().capabilities, contextCompaction: false },
+  });
+  assert.deepEqual([plain.action, plain.sent.length, plain.reads], ['handover', 0, 0]);
 });
