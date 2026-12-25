@@ -1,0 +1,1 @@
+- The gateway keeps one copy of each support file its projects' node bundles have in common, instead of one copy per project: about 22 MiB instead of 120 MiB for nine projects.
