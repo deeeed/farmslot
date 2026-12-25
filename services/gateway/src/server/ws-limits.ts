@@ -3,6 +3,8 @@ import { networkInterfaces } from 'node:os';
 
 import type { ServerOptions } from 'ws';
 
+import { normalizePeerIp } from '../core/listen-address.js';
+
 import type { ClientState } from './client-state.js';
 
 /**
@@ -36,12 +38,13 @@ function isSameHost({ socket, headers }: IncomingMessage): boolean {
     return false;
   const forwardedFor = headers['x-forwarded-for'];
   if (!forwardedFor) return true;
+  const canonical = (address: string) => normalizePeerIp(address) ?? address;
   const own = new Set(
-    Object.values(networkInterfaces()).flatMap((nic) => nic?.map((n) => n.address)),
+    Object.values(networkInterfaces()).flatMap((nic) => nic?.map((n) => canonical(n.address))),
   );
   return String(forwardedFor)
     .split(',')
-    .map((entry) => entry.trim())
+    .map((entry) => canonical(entry.trim()))
     .every((address) => !address || LOOPBACK.test(address) || own.has(address));
 }
 

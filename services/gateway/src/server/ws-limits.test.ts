@@ -43,7 +43,9 @@ test('only clients on another machine get compression, and it cannot hide a larg
   assert.equal((await connect('')).client.extensions, '');
 
   const own = Object.values(networkInterfaces()).flatMap((nic) => nic?.map((n) => n.address) ?? []);
-  for (const local of ['', '127.0.0.1', '::1', ...own])
+  const mapped = own.filter((address) => address.includes('.')).map((ip) => `::FFFF:${ip}`);
+  const spelled = ['0:0:0:0:0:0:0:1', '::ffff:7f00:1', ...mapped];
+  for (const local of ['', '127.0.0.1', '::1', ...spelled, ...own])
     assert.equal((await connect('', local)).client.extensions, '', `via proxy from ${local}`);
   for (const remote of ['192.0.2.1', '2001:db8::1', '127.0.0.1, 192.0.2.1', '192.0.2.1, 127.0.0.1'])
     assert.match((await connect('', remote)).client.extensions, /permessage-deflate/, remote);
