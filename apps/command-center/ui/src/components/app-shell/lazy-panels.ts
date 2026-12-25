@@ -313,6 +313,8 @@ export function lazyPanelKeyForRoute(
 export function preloadShellRoutePanel(
   host: Pick<AppShellHost, 'route' | 'terminalLaunchParam' | 'shownWorkspaceAccess'>,
 ): void {
+  // Until a workspace is known the address is not resolved, and `route` is only its initial value.
+  if (host.shownWorkspaceAccess === 'none') return;
   if (host.shownWorkspaceAccess === 'native' || host.shownWorkspaceAccess === 'member') {
     void shellLazyPanels.load(host.route === 'prs' ? 'member' : 'native');
     return;

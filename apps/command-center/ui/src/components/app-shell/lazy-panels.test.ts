@@ -10,7 +10,12 @@ import {
   getLoadedVersionDetailsModule,
   resetLazyModalBridgesForTests,
 } from './lazy-modal-bridges.js';
-import { lazyPanelKeyForRoute, type ShellLazyPanelKey, shellLazyPanels } from './lazy-panels.js';
+import {
+  lazyPanelKeyForRoute,
+  preloadShellRoutePanel,
+  type ShellLazyPanelKey,
+  shellLazyPanels,
+} from './lazy-panels.js';
 
 test('maps every shell route to its lazy panel key', () => {
   assert.equal(lazyPanelKeyForRoute('onboarding'), null);
@@ -73,6 +78,12 @@ test('registers on-demand shell modals and conditional chrome as idle lazy entri
   assert.equal(getLoadedVersionDetailsModule(), null);
   assert.equal(getLoadedCopilotOverlayDrawerModule(), null);
   assert.equal(getLoadedCommandPaletteBuilder(), null);
+});
+
+test('preloads no route panel before a workspace is known', () => {
+  shellLazyPanels.resetForTests();
+  preloadShellRoutePanel({ route: 'fleet', terminalLaunchParam: '', shownWorkspaceAccess: 'none' });
+  assert.equal(shellLazyPanels.getState('fleet').status, 'idle');
 });
 
 test('the decisions route panel loads and fails under its Needs You label', () => {
