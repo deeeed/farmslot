@@ -16,6 +16,7 @@ import {
 import {
   listSqliteContent,
   querySqliteCohortStats,
+  readSqliteAliasedArtifacts,
   selectSqliteQueryInfo,
 } from './sqlite-store-queries.js';
 import { sqliteTransaction } from './sqlite-transaction.js';
@@ -698,8 +699,15 @@ export async function createSqliteResourceStore(
         key.id,
       ]);
     },
-    listContent() {
-      return read(() => listSqliteContent(db, row.id), []);
+    listContent: () => read(() => listSqliteContent(db, row.id), []),
+    getAliasedArtifacts(maxBytes) {
+      return read(async () => {
+        const batch = await readSqliteAliasedArtifacts(db, row.id, maxBytes, available);
+        // Another connection may delete the scope between bodies. This seals the handle, and a
+        // sealed read returns nothing.
+        await sameIncarnation();
+        return batch;
+      }, []);
     },
     byteTotals() {
       return read(

@@ -165,6 +165,11 @@ export interface ResourceStore {
   ): Promise<void>;
   deleteContent(key: ContentKey): Promise<void>;
   listContent(): Promise<StoredResourceContentInfo[]>;
+  /**
+   * Newest aliased artifacts that fit the byte budget, bodies included, in one platform read.
+   * Optional for custom stores; callers fall back to `listContent()` and `getContent()`.
+   */
+  getAliasedArtifacts?(maxBytes: number): Promise<StoredResourceContent[]>;
   byteTotals(): Promise<ResourceStoreByteTotals>;
   deleteAll(): Promise<void>;
   close(): Promise<void>;
@@ -202,6 +207,44 @@ export async function readStoredQueryBatch(
   const rows = storedQueryBatch(await store.listQueries(), maxBytes);
   const values = await Promise.all(rows.map((row) => store.getQuery(row.id)));
   return values.filter((value): value is StoredResourceQuery => value !== undefined);
+}
+
+/**
+ * Newest first. Each artifact costs its real body once per alias; a missing or oversized one is
+ * skipped without using the budget. No read starts once `current` ends.
+ */
+export async function takeAliasedArtifacts(
+  content: readonly StoredResourceContentInfo[],
+  maxBytes: number,
+  read: (info: StoredResourceContentInfo) => Promise<{ data: Uint8Array } | undefined>,
+  current: () => boolean,
+): Promise<StoredResourceContent[]> {
+  const candidates = content
+    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
+    .sort((a, b) => b.accessedAt - a.accessedAt);
+  const result: StoredResourceContent[] = [];
+  let remaining = maxBytes;
+  for (const info of candidates) {
+    const count = info.aliases?.length ?? 0;
+    if (info.bytes * count > remaining) continue;
+    if (!current()) break;
+    const saved = await read(info);
+    if (!saved || saved.data.byteLength * count > remaining) continue;
+    remaining -= saved.data.byteLength * count;
+    result.push({ ...info, data: saved.data });
+  }
+  return result;
+}
+
+/** The caller must check `current` again before it uses the result. */
+export async function readAliasedArtifacts(
+  store: ResourceStore,
+  maxBytes: number,
+  current: () => boolean,
+): Promise<StoredResourceContent[]> {
+  if (store.getAliasedArtifacts) return store.getAliasedArtifacts(maxBytes);
+  const content = await store.listContent();
+  return takeAliasedArtifacts(content, maxBytes, (info) => store.getContent(info), current);
 }
 
 export function resourceContentId(key: ContentKey): string {
