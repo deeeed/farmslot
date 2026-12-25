@@ -164,9 +164,8 @@ export class NativeSessionHealthMonitor {
   }
 
   /**
-   * The latest turn is read to its end, a bounded number of pages, for the last context reading:
-   * a full context is compacted at any journal size, spend or age. Only a session whose runner
-   * cannot compact and that its list row already hands over skips the read.
+   * Read the latest turn's indexed context sample, falling back to bounded paging on older hosts.
+   * Only skip the read for sessions already due for handover that cannot compact.
    */
   private async decide(
     ownerId: string,
@@ -180,6 +179,14 @@ export class NativeSessionHealthMonitor {
     }
     let fill: NativeContextFillMetrics | null = null;
     let page = await this.source.read(ownerId, session.id, 0, -1);
+    // The usage sample can be thousands of events past the first page. New hosts index it
+    // while folding the journal. A sample from a previous turn is behind this page's cursor.
+    const sequence = page.analytics?.lastContextSequence;
+    if (page.hasMore && sequence && sequence > page.cursor) {
+      const sample = await this.source.read(ownerId, session.id, sequence - 1, 1);
+      fill = resolveNativeSessionContextFill(sample.session, sample.events);
+      return planNativeSessionHygiene(session, fill?.fillPercent, policy, now);
+    }
     for (let pages = 1; ; pages++) {
       fill = resolveNativeSessionContextFill(page.session ?? session, page.events, fill);
       if (!page.hasMore || pages >= MAX_TURN_PAGES) break;

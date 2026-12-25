@@ -5,6 +5,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { ClaudeTurnUsageTracker } from '@farmslot/agent-runtime/native/claude-usage';
+import { replayJournal } from '@farmslot/agent-runtime/native/manager/journal-replay';
+import { readSession } from '@farmslot/agent-runtime/native/manager/session-control';
+import {
+  makeState,
+  textEvent,
+  writeJournal,
+} from '@farmslot/agent-runtime/native/manager/session-state.test-support';
 import type { NativeSessionSummary } from '@farmslot/protocol';
 import { DEFAULT_NATIVE_SESSION_HEALTH_POLICY } from '@farmslot/protocol/native-session-models';
 
@@ -97,6 +104,8 @@ test('FARMSLOT_NATIVE_HEALTH_POLICY overrides thresholds and rejects unknown key
 test('a context at 95% is compacted at any journal size, age or spend', async (t) => {
   const handoverDir = mkdtempSync(join(tmpdir(), 'native-health-'));
   t.after(() => rmSync(handoverDir, { recursive: true, force: true }));
+  const state = makeState();
+  t.after(() => rmSync(state.root, { recursive: true, force: true }));
   const check = async (id: string, overrides: Partial<NativeSessionSummary>, used = 190_000) => {
     const session = summary({ id, ...overrides });
     const tracker = new ClaudeTurnUsageTracker();
@@ -117,44 +126,38 @@ test('a context at 95% is compacted at any journal size, age or spend', async (t
       modelUsage: { [model]: { inputTokens: 900_000, contextWindow: 200_000 } },
     });
     assert.deepEqual(usage?.context, { used, size: 200_000 });
+    // This result falls beyond the old ten-page budget. Replay must index it even after eviction.
+    const end = 5_001;
+    const journal = writeJournal(state, session, end, (sequence) => {
+      const event = textEvent(id, sequence);
+      return sequence < end
+        ? event
+        : { ...event, type: 'turn.completed', status: 'completed', usage };
+    });
+    state.sessions.set(id, replayJournal(state, journal)!);
     const sent: string[] = [];
     let reads = 0;
     const monitor = new NativeSessionHealthMonitor(
       {
         list: async () => [session],
-        read: async () => {
+        read: async (owner, sessionId, after, limit) => {
           reads++;
-          return {
-            session,
-            events: [
-              {
-                sessionId: id,
-                generation: 'gen-1',
-                sequence: 1,
-                at: '2026-12-18T11:00:00.000Z',
-                type: 'turn.completed',
-                status: 'completed',
-                usage,
-              },
-            ],
-            cursor: 1,
-            hasMore: false,
-            commands: [],
-            pendingRequests: [],
-          };
+          return readSession(state, owner, sessionId, after, limit);
         },
         send: async (_owner, _id, _commandId, text) => void sent.push(text),
       },
       { policy, autoCompact: true, handoverDir, ownsLocalHost: () => true, now: () => NOW },
     );
     const [decision] = await monitor.check('owner');
+    await monitor.check('owner');
     return { action: decision?.action, sent, reads };
   };
 
   for (const mib of [49, 51, 160, 3072]) {
-    const { action, sent } = await check(`log-${mib}`, { journalBytes: mib * MIB });
+    const { action, sent, reads } = await check(`log-${mib}`, { journalBytes: mib * MIB });
     assert.equal(action, 'compact', `${mib} MiB`);
     assert.equal(sent.length, 1, `${mib} MiB`);
+    assert.equal(reads, 2, 'one turn page and one indexed sample, even after a second wake');
     assert.match(sent[0]!, /^\/compact/);
   }
   const old = await check('old', { startedAt: new Date(NOW - 100 * 3_600_000).toISOString() });

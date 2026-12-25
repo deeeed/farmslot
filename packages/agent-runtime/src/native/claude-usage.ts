@@ -127,7 +127,7 @@ const RESUME_BASELINE_REQUEST_ID = 'farmslot-resume-usage';
 export class ClaudeTurnUsageTracker {
   private readonly seenMessages = new Map<string, MessageTokenTotals>();
   private fallbackSequence = 0;
-  private lastRequest?: { model: string; used: number };
+  private lastRequest?: { messageId: string; model: string; used: number };
   /** Process-lifetime totals, kept across turns. Cost stays undefined until it is known. */
   private cumulativeCostUsd: number | undefined;
   private cumulativeModelUsage: Record<string, SessionModelUsage> | undefined;
@@ -190,12 +190,14 @@ export class ClaudeTurnUsageTracker {
     assistant: JsonRecord,
     parent = true,
   ): { usage: NativeTurnUsage; model?: string } | null {
-    const totals = parseAnthropicUsage(assistant.usage);
-    if (!totals) return null;
     const messageId =
       typeof assistant.id === 'string' && assistant.id.trim().length > 0
         ? assistant.id.trim()
         : `anon:${++this.fallbackSequence}`;
+    // Later blocks of the same message can omit usage; a new request cannot inherit it.
+    if (parent && this.lastRequest?.messageId !== messageId) this.lastRequest = undefined;
+    const totals = parseAnthropicUsage(assistant.usage);
+    if (!totals) return null;
     const prev = this.seenMessages.get(messageId) ?? {
       input: 0,
       output: 0,
@@ -216,13 +218,19 @@ export class ClaudeTurnUsageTracker {
     const model =
       typeof assistant.model === 'string' && assistant.model.trim().length > 0
         ? assistant.model.trim()
-        : undefined;
+        : parent
+          ? this.lastRequest?.model
+          : undefined;
     // Only the last parent request describes occupancy. A turn can contain many tool calls,
     // each billed again for the same cached prefix. Never add those requests together.
     if (parent)
       this.lastRequest =
         model && latest.input + latest.cacheRead + latest.cacheWrite > 0
-          ? { model, used: latest.input + latest.cacheRead + latest.cacheWrite + latest.output }
+          ? {
+              messageId,
+              model,
+              used: latest.input + latest.cacheRead + latest.cacheWrite + latest.output,
+            }
           : undefined;
     if (deltaInput === 0 && deltaOutput === 0 && deltaCacheRead === 0 && deltaCacheWrite === 0) {
       return null;

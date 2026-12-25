@@ -233,6 +233,29 @@ test('a stopped host journals all it streamed; a killed one loses only its last 
   assert.ok(killed.sent.length - killed.kept.length <= DELTA_BATCH_BYTES);
 });
 
+test('a failed immediate tool append fences the record after the preceding batch', (t) => {
+  const { append, journal, state, durable } = liveSession(t);
+  const tool = (chunk: string) => append({ type: 'tool.output.delta', nativeId: 'tool', chunk });
+  tool('first');
+  tool('a'.repeat(12 * 1024));
+  flushAllDeltas();
+  renameSync(journal, `${journal}.saved`);
+  mkdirSync(journal);
+  assert.throws(() => tool('b'.repeat(24 * 1024)), /EISDIR/);
+  rmSync(journal, { recursive: true });
+  renameSync(`${journal}.saved`, journal);
+  assert.throws(() => readSession(state, OWNER, 'live', 0, -1), /EISDIR/);
+  assert.throws(() => tool('later'), /EISDIR/);
+  assert.equal(durable().length, 2);
+  const replay = makeState(state.root);
+  const restored = replayJournal(replay, journal)!;
+  appendSessionEvent(replay, restored, text('next'));
+  assert.deepEqual(
+    restored.events.map((event) => event.sequence),
+    [1, 2, 3],
+  );
+});
+
 test('a failed timer append fences reads and writes until replay', async (t) => {
   const { append, journal, state, durable } = liveSession(t);
   append(text('first'));

@@ -37,9 +37,17 @@ export function flushDeltas(record: SessionRecord): void {
   if (!held) return;
   clearTimeout(held.timer);
   heldDeltas.delete(record);
+  writeDelta(record, held.event, held.write);
+}
+
+function writeDelta(
+  record: SessionRecord,
+  event: NativeEventInput,
+  write: HeldDelta['write'],
+): void {
   lastWrites.set(record, performance.now());
   try {
-    held.write(held.event);
+    write(event);
   } catch (error) {
     failedWrite = true;
     failures.set(record, { error });
@@ -89,11 +97,8 @@ export function flushDeltasOnStop(): void {
   });
 }
 
-/**
- * Hold a delta that follows another within `DELTA_BATCH_MS`, merged with the ones of its stream.
- * `false` leaves the event to the caller: not a delta, or the first one in a while.
- */
-export function holdDelta(
+/** Journal a delta now or batch it with its stream. Only non-deltas go back to the caller. */
+export function appendDelta(
   record: SessionRecord,
   event: NativeEventInput,
   write: (event: NativeEventInput) => void,
@@ -123,8 +128,8 @@ export function holdDelta(
   const now = performance.now();
   const wait = (lastWrites.get(record) ?? -Infinity) + DELTA_BATCH_MS - now;
   if (wait <= 0 || bytes >= DELTA_BATCH_BYTES) {
-    lastWrites.set(record, now);
-    return false;
+    writeDelta(record, event, write);
+    return true;
   }
   const timer = setTimeout(() => flushOnTimer(record), wait);
   heldDeltas.set(record, { event, stream, bytes, deadline: now + wait, timer, write });

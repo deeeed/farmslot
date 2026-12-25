@@ -18,7 +18,7 @@ import { splitNativeText } from '../conversation.js';
 import type { NativeEventInput } from '../types.js';
 
 import { checkpointAfter } from './checkpoints.js';
-import { flushDeltas, holdDelta } from './delta-batch.js';
+import { appendDelta, flushDeltas } from './delta-batch.js';
 import { compactEventDiagnostics } from './diagnostics.js';
 import { eventCount, retainEvent } from './event-window.js';
 import { persistRecord } from './journal.js';
@@ -295,7 +295,7 @@ export function appendSessionEvent(
   record: SessionRecord,
   event: NativeEventInput,
 ): void {
-  if (holdDelta(record, event, (held) => writeSessionEvent(state, record, held))) return;
+  if (appendDelta(record, event, (delta) => writeSessionEvent(state, record, delta))) return;
   flushDeltas(record);
   writeSessionEvent(state, record, event);
 }
