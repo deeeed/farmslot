@@ -15,7 +15,7 @@ import '../shared/slot-prepare-popover.js';
 
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { tintedPill } from '../../styles/control-styles.js';
-import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { shortId } from '../../utils/short-id.js';
 import { formatCreatedAt, formatDuration, routeForRun, runStatusColor } from '../runs/run-utils.js';
 import { CopyFeedbackTimer } from '../shared/copy-feedback-model.js';
@@ -143,9 +143,6 @@ export class SlotHistoryModal extends LitElement {
         font-size: 11px;
         color: ${unsafeCSS(colors.textMuted)};
       }
-      .shm-row {
-        overflow: hidden;
-      }
       .shm-row.current {
         border-color: ${unsafeCSS(colors.accentHover)};
         box-shadow: inset 3px 0 0 ${unsafeCSS(colors.accentHover)};
@@ -157,6 +154,7 @@ export class SlotHistoryModal extends LitElement {
       .shm-row-main {
         width: 100%;
         border: 0;
+        border-radius: inherit;
         background: transparent;
         color: inherit;
         text-align: left;
@@ -181,6 +179,7 @@ export class SlotHistoryModal extends LitElement {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: ${unsafeCSS(spacing.md)} ${unsafeCSS(spacing.xl)};
         background: ${unsafeCSS(colors.bgSurface)};
+        border-radius: 0 0 ${unsafeCSS(radii.md)} ${unsafeCSS(radii.md)};
       }
       .shm-field {
         min-width: 0;
@@ -506,7 +505,7 @@ export class SlotHistoryModal extends LitElement {
   private _renderToolbar(shown: number, families: number) {
     return this._toolbar.render({
       prefix: 'shm',
-      statuses: [...new Set(this._runs.map((run) => run.status))].sort(),
+      statuses: [...new Set(this._runs.map((run) => run.status))],
       count: `Showing ${shown} of ${Math.max(this._totalCount, this._runs.length)} run(s) · ${families} family group(s)`,
     });
   }

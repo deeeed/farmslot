@@ -103,7 +103,7 @@ export class SlotPrepareOptions extends LitElement {
     .spo-recovery-btn:not(.secondary) {
       ${unsafeCSS(controlConfirmDeclarations)}
     }
-    :is(.spo-pill, .spo-recovery-btn):hover:not(:disabled) {
+    :is(.spo-pill, .spo-recovery-btn):hover:not(:disabled, .selected) {
       ${unsafeCSS(controlHoverDeclarations)}
     }
     :is(.spo-pill, .spo-recovery-btn, .spo-advanced-toggle):focus-visible {

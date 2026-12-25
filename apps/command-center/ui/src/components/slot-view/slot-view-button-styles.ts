@@ -11,7 +11,7 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 /** One look for every action button of the header, the info sidebar and the editor toolbar. */
 export function renderSlotViewButtonStyles(): string {
-  const button = `slot-view :is(.sv-run-ctrl, .sv-slot-action-btn, .sv-open-editor-btn, .sv-editor-btn, .sv-mode-choice, .sv-action-btn, .sv-slot-switcher-select, .sv-slot-switcher-step, .sv-filter-btn, .sv-search-mode-btn, .sv-mode-toggle, .sv-resource-chip, .sv-new-file-ok, .sv-new-file-cancel, .sv-recovery-btn)`;
+  const button = `slot-view :is(.sv-run-ctrl, .sv-slot-action-btn, .sv-open-editor-btn, .sv-editor-btn, .sv-mode-choice, .sv-action-btn, .sv-slot-switcher-select, .sv-slot-switcher-step, .sv-filter-btn, .sv-search-mode-btn, .sv-mode-toggle, .sv-resource-chip, .sv-new-file-ok, .sv-new-file-cancel, .sv-recovery-btn, .sv-workspace-absence-btn)`;
   return `
       ${button} {
         ${controlDeclarations}
@@ -26,7 +26,7 @@ export function renderSlotViewButtonStyles(): string {
           background 0.12s,
           border-color 0.12s;
       }
-      ${button}:is(.active, .primary, .sv-pr-link, .sv-new-file-ok, [aria-pressed='true']) {
+      ${button}:is(.active, .primary, .sv-pr-link, .sv-new-file-ok, .sv-workspace-absence-btn, [aria-pressed='true']) {
         ${controlAccentDeclarations}
       }
       ${button}.danger,
@@ -42,7 +42,7 @@ export function renderSlotViewButtonStyles(): string {
         background: color-mix(in srgb, var(--sv-tone) 14%, ${colors.bgSurface});
         color: color-mix(in srgb, var(--sv-tone) 70%, white);
       }
-      ${button}:hover:not(:disabled) {
+      ${button}:hover:not(:disabled, .active, .confirming, [aria-pressed='true']) {
         ${controlHoverDeclarations}
       }
       ${button}.confirming {

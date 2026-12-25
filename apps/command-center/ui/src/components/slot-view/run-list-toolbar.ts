@@ -70,6 +70,10 @@ export class RunListToolbar implements ReactiveController {
   /** `prefix` names the dialog's own classes; `context` stays hidden until the bar sticks. */
   render(options: { prefix: string; statuses: string[]; count: unknown; context?: unknown }) {
     const { prefix } = options;
+    // The chosen status stays listed after its last run moved on, or the filter would be invisible.
+    const statuses = [
+      ...new Set([...options.statuses, ...(this.status ? [this.status] : [])]),
+    ].sort();
     return html`<div
       class="sm-toolbar ${prefix}-filters ${this.stuck ? 'is-stuck' : ''}"
       role="search"
@@ -107,7 +111,7 @@ export class RunListToolbar implements ReactiveController {
         }}
       >
         <option value="" ?selected=${!this.status}>All statuses</option>
-        ${options.statuses.map(
+        ${statuses.map(
           (status) =>
             html`<option value=${status} ?selected=${this.status === status}>${status}</option>`,
         )}

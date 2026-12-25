@@ -841,7 +841,7 @@ export class SlotActionsPanel extends LitElement {
         slot-actions-panel .sap-btn.danger {
           ${controlDangerDeclarations}
         }
-        slot-actions-panel .sap-btn:hover:not(:disabled) {
+        slot-actions-panel .sap-btn:hover:not(:disabled, .confirming) {
           ${controlHoverDeclarations}
         }
         slot-actions-panel .sap-btn:focus-visible {

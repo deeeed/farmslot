@@ -18,5 +18,5 @@ export const controlDisabledDeclarations = `border-style: dashed; background: tr
 
 /** Status text over a tint of its own color, light enough to read for the darkest statuses. */
 export function tintedPill(color: string): string {
-  return `background: ${color}22; color: color-mix(in srgb, ${color} 70%, white);`;
+  return `background: ${color}22; color: color-mix(in srgb, ${color} 60%, white);`;
 }

@@ -45,7 +45,7 @@ export const nativeWorkspaceStyles = css`
   button.active {
     ${unsafeCSS(controlAccentDeclarations)}
   }
-  button:hover:not(:disabled) {
+  button:hover:not(:disabled, .active, [aria-selected='true'], [aria-pressed='true']) {
     ${unsafeCSS(controlHoverDeclarations)}
   }
   button:focus-visible,
@@ -120,7 +120,7 @@ export const nativeWorkspaceStyles = css`
     padding: 0 5px;
     border-radius: 8px;
     background: ${unsafeCSS(colors.accent)}2a;
-    color: ${unsafeCSS(colors.textAccent)};
+    color: ${unsafeCSS(colors.textOnAccentTint)};
     font-size: 10px;
     font-weight: 600;
   }
@@ -243,8 +243,9 @@ export const nativeWorkspaceStyles = css`
     background: transparent;
     font-size: ${unsafeCSS(fonts.sizeSm)};
   }
-  .change-row:hover {
-    background: rgba(99, 102, 241, 0.1);
+  .change-row:hover:not(:disabled) {
+    border-color: transparent;
+    background: ${unsafeCSS(colors.bgCardHover)};
   }
   .change-row.selected {
     background: rgba(99, 102, 241, 0.2);
@@ -291,7 +292,7 @@ export const nativeWorkspaceStyles = css`
     color: #22c55e;
   }
   .stat-del {
-    color: #ef4444;
+    color: ${unsafeCSS(colors.textDanger)};
   }
 
   .split-handle {

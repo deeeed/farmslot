@@ -257,9 +257,12 @@ export function renderSlotViewHeader(
             <div class="sv-slot-actions">
               ${view._slotHeaderActions().map((action) => {
                 const failed = view._failedSlotActionId === action.id;
+                const confirming = view._pendingConfirm === `slot-action:${action.id}`;
                 return html`
                   <button
-                    class="sv-slot-action-btn ${action.style} ${failed ? 'failed' : ''}"
+                    class="sv-slot-action-btn ${action.style} ${failed ? 'failed' : ''} ${confirming
+                      ? 'confirming'
+                      : ''}"
                     ?disabled=${view._runningSlotActionIds.includes(action.id) ||
                     view._isMutationBlocked}
                     @click=${() => view._runConfiguredSlotAction(action.id)}
@@ -275,7 +278,7 @@ export function renderSlotViewHeader(
                   >
                     ${view._runningSlotActionIds.includes(action.id)
                       ? '...'
-                      : view._pendingConfirm === `slot-action:${action.id}`
+                      : confirming
                         ? 'Confirm?'
                         : view._copiedSlotActionId === action.id
                           ? 'Copied'

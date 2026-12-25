@@ -214,18 +214,5 @@ export function renderSlotViewWorkspaceAbsenceStyles(): string {
       slot-view .sv-workspace-absence-copy {
         color: ${colors.textMuted};
       }
-      slot-view .sv-workspace-absence-btn {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: 5px 10px;
-        border-radius: ${radii.sm};
-        border: 1px solid ${colors.accent}44;
-        background: ${colors.accent}22;
-        color: ${colors.textAccent};
-        cursor: pointer;
-      }
-      slot-view .sv-workspace-absence-btn:hover {
-        background: ${colors.accent}33;
-      }
 `;
 }

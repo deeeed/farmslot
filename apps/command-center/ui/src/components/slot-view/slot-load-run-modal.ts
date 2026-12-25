@@ -282,10 +282,6 @@ export class SlotLoadRunModal extends LitElement {
     );
   }
 
-  private _statuses(): string[] {
-    return [...new Set(this._runs.map((run) => run.status))].sort((a, b) => a.localeCompare(b));
-  }
-
   private _filtered(): RunListRow[] {
     // The fetch is already project-scoped; this guards the override path and any stale data too.
     return this._runs.filter(
@@ -377,7 +373,7 @@ export class SlotLoadRunModal extends LitElement {
   private _renderToolbar(shown: number) {
     return this._toolbar.render({
       prefix: 'slrm',
-      statuses: this._statuses(),
+      statuses: [...new Set(this._runs.map((run) => run.status))],
       count: `Showing ${shown} of ${Math.max(this._totalCount, this._runs.length)} run(s)`,
       context: html`<button
         type="button"
