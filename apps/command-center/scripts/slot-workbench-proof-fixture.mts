@@ -180,14 +180,18 @@ const reviewGate = (slot: string) =>
       },
     ],
   }));
-const seeded = [
-  await seed('wb-chat', true, () => ({ status: 'monitoring', steps })),
-  await readyGate('wb-ready'),
-  await readyGate('wb-ready-phone'),
-  await reviewGate('wb-review'),
-  await reviewGate('wb-review-phone'),
-  await seed('wb-tmux', false, () => ({ status: 'monitoring', steps })),
-];
+const slots: Record<string, (slot: string) => ReturnType<typeof seed>> = {
+  'wb-chat': (slot) => seed(slot, true, () => ({ status: 'monitoring', steps })),
+  'wb-ready': readyGate,
+  'wb-ready-phone': readyGate,
+  'wb-review': reviewGate,
+  'wb-review-phone': reviewGate,
+  'wb-tmux': (slot) => seed(slot, false, () => ({ status: 'monitoring', steps })),
+};
+/** A proof that needs fewer slots names them, and starts fewer workers. */
+const wanted = process.env.WORKBENCH_PROOF_SLOTS?.split(',') ?? Object.keys(slots);
+const seeded = [];
+for (const slot of wanted) seeded.push(await slots[slot]!(slot));
 writeFileSync(
   statusFile,
   JSON.stringify({

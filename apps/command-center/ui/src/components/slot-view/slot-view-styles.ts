@@ -1,7 +1,6 @@
 import { html } from 'lit';
 
 import { colors } from '../../styles/theme-tokens.js';
-import type { RecoveryPhase } from '../../utils/reconnect.js';
 import { renderMediaPreviewPaneStyles } from '../shared/media-preview-pane-styles.js';
 import { workbenchStyles } from '../workbench/workbench-styles.js';
 
@@ -12,9 +11,8 @@ import { renderSlotViewShellStyles } from './slot-view-shell-styles.js';
 import { renderSlotViewWorkspaceAbsenceStyles } from './slot-view-workspace-absence.js';
 import { renderSlotViewWorkspaceStyles } from './slot-view-workspace-styles.js';
 
-export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
-  return html`
-    <style>
+/** Built once: every render of the view shows the same text, which then costs no comparison. */
+const SLOT_VIEW_CSS = `
       slot-view .sv-up-next {
         flex: none;
         padding: 4px 12px;
@@ -32,10 +30,15 @@ export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
       ${renderSlotViewShellStyles()}
       ${renderSlotViewWorkspaceStyles()}
       ${renderMediaPreviewPaneStyles('slot-view ')}
-      ${renderSlotViewPanelStyles(recoveryPhase)}
+      ${renderSlotViewPanelStyles()}
+      slot-view .sv-recovery-eyebrow.error {
+        color: ${colors.statusFail};
+      }
       ${renderSlotViewWorkspaceAbsenceStyles()}
       ${renderSlotViewIdeStyles()}
       ${renderSlotViewButtonStyles()}
-    </style>
-  `;
-}
+`;
+
+export const slotViewStyles = html`<style>
+  ${SLOT_VIEW_CSS}
+</style>`;

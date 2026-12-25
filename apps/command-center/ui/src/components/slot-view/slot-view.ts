@@ -184,7 +184,7 @@ import {
   renderSourcePanel,
 } from './slot-view-source-renderers.js';
 import { SlotViewState } from './slot-view-state.js';
-import { renderSlotViewStyles } from './slot-view-styles.js';
+import { slotViewStyles } from './slot-view-styles.js';
 import { slotViewActiveFile, slotViewOpenFiles } from './slot-view-tabs.js';
 import {
   formatSlotViewDuration,
@@ -844,8 +844,7 @@ export class SlotView extends SlotViewState {
     const lcColor = hasSlotData ? lifecycleColor(slot!.lifecycle) : colors.statusUnknown;
 
     return html`
-      ${renderSlotViewStyles(this._recoveryPhase)}
-      ${renderSlotViewHeader(this, { slot, hasSlotData, hasResources, lcColor })}
+      ${slotViewStyles} ${renderSlotViewHeader(this, { slot, hasSlotData, hasResources, lcColor })}
       <div class="sv-preconditions" tabindex="0" aria-label="Slot health">
         ${hasSlotData
           ? renderSlotPreparePreconditionStrip({

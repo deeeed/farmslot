@@ -1,0 +1,1 @@
+- Slot View does less work: opening files and live run changes no longer render the chat and terminal each time, and typing in the Load Run and Slot History search takes about a quarter of the script time.

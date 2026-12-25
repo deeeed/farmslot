@@ -1,4 +1,4 @@
-import { viewStateParams, viewTextField } from '@farmslot/protocol';
+import { type ViewStateField, viewStateParams, viewTextField } from '@farmslot/protocol';
 
 import {
   type InheritShellViewStateOptions,
@@ -27,8 +27,20 @@ export function hashParams(hash: string = location.hash): URLSearchParams {
   return new URLSearchParams(hashSearch(hash));
 }
 
+let lastRead: { hash: string; params: URLSearchParams } | undefined;
+
+/** Renders ask for the same address many times over. Never handed out: a caller could change it. */
+function readParams(hash: string): URLSearchParams {
+  if (lastRead?.hash !== hash) lastRead = { hash, params: hashParams(hash) };
+  return lastRead.params;
+}
+
 export function getHashParam(name: string, hash: string = location.hash): string | null {
-  return hashParams(hash).get(name);
+  return readParams(hash).get(name);
+}
+
+export function readHashField<T>(field: Pick<ViewStateField<T>, 'read'>): T {
+  return field.read(readParams(location.hash));
 }
 
 export function parseHashRoute(hash: string = location.hash): HashRouteState {
