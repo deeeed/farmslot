@@ -393,11 +393,11 @@ export function fleetDeduplicatedAccounts(
       row.accountIdentity?.trim().toLowerCase() ??
       emailKey ??
       `${row.runner}:${row.machine}:${row.profile}`;
-    // Always preserve explicit org IDs; only promote email-only rows when one org matches unambiguously.
-    const unambiguousOrg =
-      emailKey && rawKey === emailKey && emailToOrgKeys.get(emailKey)?.size === 1
-        ? [...emailToOrgKeys.get(emailKey)!][0]
-        : undefined;
+    // Always preserve explicit org IDs; only promote email-keyed rows (with or without email field)
+    // when one org matches unambiguously.
+    const lookupKey = emailKey && rawKey === emailKey ? emailKey : !emailKey ? rawKey : undefined;
+    const matchingOrgs = lookupKey ? emailToOrgKeys.get(lookupKey) : undefined;
+    const unambiguousOrg = matchingOrgs?.size === 1 ? [...matchingOrgs][0] : undefined;
     const canonical = unambiguousOrg ?? rawKey;
     const existing = grouped.get(canonical);
     if (!existing) {
