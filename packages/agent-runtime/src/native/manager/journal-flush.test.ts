@@ -9,12 +9,11 @@ import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeEventInput } from '../types.js';
 
 import { openConversation } from './conversation-view.js';
-import { flushAllDeltas } from './delta-batch.js';
+import { flushAllDeltas, flushDeltas } from './delta-batch.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
-import { JOURNAL_FLUSH_MS } from './journal-flush.js';
 import { replayJournal } from './journal-replay.js';
-import { readSession } from './session-control.js';
+import { readSession, readWorkerSession } from './session-control.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import { recordProcessSnapshot } from './startup-launch.js';
 import { reserveSessionRecord } from './startup-record.js';
@@ -68,7 +67,12 @@ async function liveSession(t: TestContext) {
   return { state, record, journal, disk, append, stream };
 }
 
-const nextFlush = () => new Promise((resolve) => setTimeout(resolve, JOURNAL_FLUSH_MS * 2));
+async function flushedInBackground(done: () => boolean): Promise<void> {
+  const deadline = performance.now() + 4_000;
+  while (!done() && performance.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(done(), 'the background flush ran');
+}
 
 test('a stream and its process tree never block on the disk, and one flush covers them', async (t) => {
   const { state, record, journal, disk, stream } = await liveSession(t);
@@ -79,9 +83,8 @@ test('a stream and its process tree never block on the disk, and one flush cover
   }
   assert.equal(disk.blocking, 0);
   assert.ok(disk.bytes < statSync(journal).size, 'the tail waits');
-  await nextFlush();
+  await flushedInBackground(() => disk.bytes === statSync(journal).size);
   assert.equal(disk.background, 1);
-  assert.equal(disk.bytes, statSync(journal).size);
 });
 
 test('every other entry is on the disk when its append returns, with the text before it', async (t) => {
@@ -125,7 +128,9 @@ test('every other entry is on the disk when its append returns, with the text be
     state.persisted.get(record)!.processes = undefined;
     recordProcessSnapshot(state, record, [child(999_980)]);
   });
-  durable('close', () => append({ type: 'session.closed' }));
+  durable('close', () => append({ type: 'session.closed', data: { processStopped: true } }));
+  stream('late');
+  assert.equal(disk.bytes, statSync(journal).size, 'text after the close');
 });
 
 test('a power loss keeps every flushed entry and a prefix of the streamed tail', async (t) => {
@@ -169,6 +174,14 @@ test('no viewer keeps a position a power loss could take back', async (t) => {
     assert.equal(disk.bytes, statSync(journal).size, 'the read waited for the disk');
   }
 
+  const lease = { workerManaged: true, workerLeaseId: 'lease' };
+  const worker = reserveSessionRecord(state, makeInfo('worker', lease), {}, []);
+  recordProcessSnapshot(state, worker, [child(999_970)]);
+  appendSessionEvent(state, worker, { type: 'text.delta', text: 'text' });
+  const { blocking } = disk;
+  assert.equal(readWorkerSession(state, OWNER, 'worker', 'lease').cursor, 1);
+  assert.equal(disk.blocking, blocking + 1, "a worker's read waited too");
+
   // A live stream does not wait. Its position names this host, so the next one starts it over.
   stream('lost');
   const { cursor } = openConversation(state, record).resume() as { cursor: { sequence: number } };
@@ -183,11 +196,18 @@ test('no viewer keeps a position a power loss could take back', async (t) => {
 });
 
 test('a failed background flush blocks the session until it is replayed', async (t) => {
-  const { state, journal, append, stream } = await liveSession(t);
+  const { state, record, journal, append, stream } = await liveSession(t);
   const other = reserveSessionRecord(state, makeInfo('other', { state: 'running' }), {}, []);
   stream('text');
   fs.renameSync(journal, `${journal}.gone`);
-  await nextFlush();
+  await flushedInBackground(() => {
+    try {
+      flushDeltas(record);
+      return false;
+    } catch {
+      return true; // The failed flush fenced the record.
+    }
+  });
   fs.renameSync(`${journal}.gone`, journal);
   assert.throws(() => readSession(state, OWNER, 'live'), /ENOENT/);
   assert.throws(() => append({ type: 'turn.completed', status: 'completed' }), /ENOENT/);

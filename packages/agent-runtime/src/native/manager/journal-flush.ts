@@ -7,7 +7,7 @@ import { fenceRecord } from './delta-batch.js';
 import type { JournalEntry, PersistedSessionState, SessionRecord } from './types.js';
 
 /** How long an append waits for its flush, so that one covers many of them. */
-export const JOURNAL_FLUSH_MS = 250;
+const JOURNAL_FLUSH_MS = 250;
 
 /** Journals with appends not flushed yet. */
 const unflushed = new Map<SessionRecord, { journal: string; appends: number }>();
