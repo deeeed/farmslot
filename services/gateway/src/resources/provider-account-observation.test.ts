@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { ProviderRunnerAccountStatus } from '@farmslot/protocol';
 
 import {
+  PROVIDER_ACCOUNTS_BACKGROUND_FLOOR_MS,
   PROVIDER_ACCOUNTS_LEGACY_INTEREST_MS,
   PROVIDER_ACCOUNTS_READY_MS,
   PROVIDER_ACCOUNTS_TTL_MS,
@@ -44,6 +45,7 @@ function harness(
   options: {
     sample?: (machine: string) => Promise<ProviderSeatSample>;
     hasInterest?: (machine: string) => boolean;
+    isConnected?: (machine: string) => boolean;
   } = {},
 ) {
   const state = {
@@ -64,6 +66,7 @@ function harness(
     },
     unknown: (machine) => ({ machine, checkedAt: '', reachable: false, runners: [] }),
     hasInterest: options.hasInterest ?? (() => false),
+    ...(options.isConnected ? { isConnected: options.isConnected } : {}),
     changed: (machine) => state.changes.push(machine),
   });
   return { owner, state };
@@ -417,4 +420,36 @@ test('a retained quota is dropped once another account becomes active', async ()
   assert.equal(machine?.runners[0]?.usage?.accountEmail, 'w@x.test');
   assert.equal(machine?.runners[0]?.usage?.remainingPercent, null);
   assert.equal(machine?.runners[0]?.observations?.quota.status, 'error');
+});
+
+test('connected nodes observe a 15-minute background probe floor even with no UI interest', async () => {
+  const { owner, state } = harness({
+    isConnected: (machine) => machine === 'alpha',
+  });
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha'], 'only connected nodes probe without UI interest');
+  state.now += PROVIDER_ACCOUNTS_TTL_MS;
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha'], '5m UI cadence does not fire without UI interest');
+  state.now += PROVIDER_ACCOUNTS_BACKGROUND_FLOOR_MS - PROVIDER_ACCOUNTS_TTL_MS - 1;
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha']);
+  state.now += 1;
+  await owner.tick();
+  assert.deepEqual(state.calls, ['alpha', 'alpha'], '15m background floor triggers next probe');
+});
+
+test('syncCooling immediately publishes canonical fences across retained sibling machines', async () => {
+  const { owner, state } = harness({ hasInterest: () => true });
+  await owner.tick();
+  state.changes.length = 0;
+  owner.syncCooling((_machine, row) =>
+    row.runner === 'claude'
+      ? [{ label: 'ambient', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' }]
+      : row.cooling,
+  );
+  assert.deepEqual(state.changes.sort(), ['alpha', 'beta']);
+  const snap = await owner.read({}, false, managed);
+  assert.equal(snap.machines[0]?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
+  assert.equal(snap.machines[1]?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
 });

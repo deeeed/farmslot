@@ -1,0 +1,1 @@
+- Fix `claude-auth-status` so cached email never masks `loggedIn: false`, add an always-on 15-minute connected-node background probe floor, ingest live `quota.updated` session events, and fence exhausted seats fleet-wide by canonical account identity.

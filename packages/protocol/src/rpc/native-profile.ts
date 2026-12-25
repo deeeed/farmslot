@@ -1,5 +1,25 @@
 import type { NativeSeatQuota } from '../contracts/provider-usage-windows.js';
 
+export type NativeAccountAuthHealth = 'ok' | 'expiring_soon' | 'expired' | 'signed_out';
+
+export const AUTH_EXPIRING_SOON_MS = 24 * 60 * 60_000;
+
+export function deriveAuthHealth(
+  input: {
+    login: NativeAccountObservation['login'];
+    loginExpiresAt?: string | null;
+  },
+  nowMs = Date.now(),
+): NativeAccountAuthHealth | undefined {
+  if (input.login === 'signed-out') return 'signed_out';
+  if (input.login !== 'authenticated') return undefined;
+  const expiresMs = input.loginExpiresAt ? Date.parse(input.loginExpiresAt) : Number.NaN;
+  if (!Number.isFinite(expiresMs)) return 'ok';
+  if (expiresMs <= nowMs) return 'expired';
+  if (expiresMs - nowMs < AUTH_EXPIRING_SOON_MS) return 'expiring_soon';
+  return 'ok';
+}
+
 export interface NativeAccountObservation {
   runner: string;
   installed: boolean;
@@ -7,6 +27,10 @@ export interface NativeAccountObservation {
   version?: string;
   /** Runner-reported state may use cached credentials; it does not prove online token validity. */
   login: 'authenticated' | 'signed-out' | 'unavailable';
+  /** ISO timestamp when the current native login expires, when reported by the runner. */
+  loginExpiresAt?: string | null;
+  /** Derived authentication health (`ok`, `expiring_soon` <24h, `expired`, `signed_out`). */
+  authHealth?: NativeAccountAuthHealth;
   /** Native login channel; not a claim about subscription eligibility or billed cost. */
   mode: 'subscription' | 'api' | 'other' | 'unknown';
   identity?: { subjectId?: string; email?: string; organizationId?: string };

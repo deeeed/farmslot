@@ -269,8 +269,11 @@ export const claudeNativeAdapter: NativeAdapter = {
     };
     const onMessage = (message: JsonRecord) => {
       if (protocolFailure) return;
-      if (message.type === 'rate_limit_event')
-        return recordClaudeRateLimitEvent(message, options.env ?? globalThis.process.env);
+      if (message.type === 'rate_limit_event') {
+        const quota = recordClaudeRateLimitEvent(message, options.env ?? globalThis.process.env);
+        if (quota) publish({ type: 'quota.updated', quota, data: { runner: 'claude' } });
+        return;
+      }
       // Resume startup hooks use a temporary process session before loading the
       // saved conversation. Only conversation events bind its native identity.
       const conversationEvent =

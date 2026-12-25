@@ -1494,6 +1494,7 @@ export class FleetCanvas extends LitElement {
           .providerAccounts=${this.providerAccountsQuery.state.data?.machines.find(
             (snapshot) => snapshot.machine === g.key,
           )}
+          .fleetProviderAccounts=${this.providerAccountsQuery.state.data}
           .providerAccountsError=${this.providerAccountsRefreshError ||
           this.providerAccountsQuery.state.error?.message ||
           undefined}

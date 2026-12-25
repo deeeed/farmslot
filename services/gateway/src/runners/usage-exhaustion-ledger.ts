@@ -18,6 +18,8 @@ export type ExhaustionTier = 'session' | 'extended';
 export interface ExhaustionEntry {
   label: string;
   provider: string;
+  /** Canonical account identity (`<provider>:<orgId|email>`) when known, for cross-node fencing. */
+  accountIdentity?: string;
   tier: ExhaustionTier;
   exhaustedAt: string;
   expiresAt: string;
@@ -33,6 +35,20 @@ export interface ExhaustionLedgerFile {
 }
 
 export type Clock = () => number;
+
+function normalizedIdentityKeys(options: {
+  accountIdentity?: string | null;
+  accountIdentities?: readonly string[];
+}): string[] {
+  const keys = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    const trimmed = value?.trim().toLowerCase();
+    if (trimmed) keys.add(trimmed);
+  };
+  add(options.accountIdentity);
+  for (const id of options.accountIdentities ?? []) add(id);
+  return [...keys];
+}
 
 export function exhaustionLedgerPath(home = currentFarmPaths('node').config): string {
   return path.join(home, 'provider-usage-exhaustion.json');
@@ -64,15 +80,62 @@ export function saveExhaustionLedger(
   writeFileSync(filePath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
 }
 
+export function activeExhaustionEntries(
+  options: { provider?: string; home?: string; now?: Clock; ledger?: ExhaustionLedgerFile } = {},
+): ExhaustionEntry[] {
+  const nowMs = (options.now ?? Date.now)();
+  const ledger = options.ledger ?? loadExhaustionLedger(options.home);
+  return Object.values(ledger.entries).filter(
+    (entry) =>
+      (!options.provider || entry.provider === options.provider) &&
+      Date.parse(entry.expiresAt) > nowMs,
+  );
+}
+
+/** Active exhaustion entry with the latest future expiry matching any local label or canonical identity. */
+export function findActiveExhaustion(
+  keys: readonly string[],
+  options: { provider?: string; home?: string; now?: Clock; ledger?: ExhaustionLedgerFile } = {},
+): ExhaustionEntry | undefined {
+  const nowMs = (options.now ?? Date.now)();
+  const ledger = options.ledger ?? loadExhaustionLedger(options.home);
+  const exact = new Set(keys.filter(Boolean));
+  const lowered = new Set(keys.map((k) => k.trim().toLowerCase()).filter(Boolean));
+  if (!exact.size) return undefined;
+  let best: ExhaustionEntry | undefined;
+  let bestExpiry = -Infinity;
+  const consider = (entry: ExhaustionEntry | undefined) => {
+    if (!entry) return;
+    if (options.provider && entry.provider !== options.provider) return;
+    const expiry = Date.parse(entry.expiresAt);
+    if (!Number.isFinite(expiry) || expiry <= nowMs) return;
+    if (expiry > bestExpiry) {
+      best = entry;
+      bestExpiry = expiry;
+    }
+  };
+  for (const key of exact) consider(ledger.entries[key]);
+  for (const key of lowered) consider(ledger.entries[key]);
+  for (const entry of Object.values(ledger.entries)) {
+    const id = entry.accountIdentity?.trim().toLowerCase();
+    if (id && lowered.has(id)) consider(entry);
+  }
+  return best;
+}
+
 export function isAccountExhausted(
   label: string,
-  options: { home?: string; now?: Clock; ledger?: ExhaustionLedgerFile } = {},
+  options: {
+    home?: string;
+    now?: Clock;
+    ledger?: ExhaustionLedgerFile;
+    provider?: string;
+    accountIdentity?: string | null;
+    accountIdentities?: readonly string[];
+  } = {},
 ): boolean {
-  const now = options.now ?? Date.now;
-  const ledger = options.ledger ?? loadExhaustionLedger(options.home);
-  const entry = ledger.entries[label];
-  if (!entry) return false;
-  return Date.parse(entry.expiresAt) > now();
+  const keys = [label, ...normalizedIdentityKeys(options)];
+  return findActiveExhaustion(keys, options) !== undefined;
 }
 
 export function earliestExhaustionExpiry(
@@ -105,10 +168,16 @@ export function providerResetExpiry(resetsAt: string | null | undefined, nowMs: 
  * Mark an account exhausted. First hit → session tier; re-exhaustion on the first
  * dispatch after expiry with no intervening success → extended tier. An exact
  * provider `resetsAt` sets the expiry; the tier window applies only without one.
+ * When canonical account identities (`claude:<orgId|email>`) are supplied, entries
+ * are stored alongside the local label so sibling nodes fence immediately.
  */
 export function markAccountExhausted(options: {
   label: string;
   provider?: string;
+  /** Canonical account identity (`<provider>:<orgId|email>`) for cross-node fencing. */
+  accountIdentity?: string | null;
+  /** Additional canonical identity aliases (e.g. both orgId and email keys). */
+  accountIdentities?: readonly string[];
   /** Exact provider ISO reset for the exhausted window, when reported. */
   resetsAt?: string | null;
   home?: string;
@@ -121,7 +190,11 @@ export function markAccountExhausted(options: {
   const config = options.config === undefined ? loadProviderAccountsConfig(home) : options.config;
   const { sessionMs, extendedMs } = coolingDurations(config);
   const ledger = options.ledger ?? loadExhaustionLedger(home);
-  const prev = ledger.entries[options.label];
+  const identities = normalizedIdentityKeys(options);
+  const primaryIdentity = identities[0];
+  const prev =
+    ledger.entries[options.label] ??
+    identities.map((id) => ledger.entries[id]).find((item) => item !== undefined);
 
   let tier: ExhaustionTier = 'session';
   if (prev) {
@@ -140,6 +213,7 @@ export function markAccountExhausted(options: {
   const entry: ExhaustionEntry = {
     label: options.label,
     provider: options.provider ?? 'codex',
+    ...(primaryIdentity ? { accountIdentity: primaryIdentity } : {}),
     tier,
     exhaustedAt: new Date(nowMs).toISOString(),
     expiresAt: providerExpiry ?? new Date(nowMs + duration).toISOString(),
@@ -147,30 +221,56 @@ export function markAccountExhausted(options: {
     hadSuccessSinceExhaustion: false,
   };
   ledger.entries[options.label] = entry;
+  for (const identity of identities) {
+    if (identity === options.label) continue;
+    ledger.entries[identity] = {
+      ...entry,
+      label: identity,
+      accountIdentity: primaryIdentity,
+    };
+  }
   saveExhaustionLedger(ledger, home);
   return entry;
 }
 
-/** Successful run resets tier tracking for that label. */
+/** Successful run resets tier tracking for that label and any supplied canonical identities. */
 export function recordAccountSuccess(options: {
   label: string;
+  accountIdentity?: string | null;
+  accountIdentities?: readonly string[];
   home?: string;
   now?: Clock;
   ledger?: ExhaustionLedgerFile;
 }): void {
   const home = options.home ?? currentFarmPaths('node').config;
   const ledger = options.ledger ?? loadExhaustionLedger(home);
-  const prev = ledger.entries[options.label];
-  if (!prev) return;
-  // Drop active cooling on success so the account is immediately eligible again,
-  // and record success so a later exhaustion does not escalate spuriously.
-  delete ledger.entries[options.label];
+  const keys = [options.label, ...normalizedIdentityKeys(options)];
+  let removed = false;
+  for (const key of keys) {
+    if (ledger.entries[key]) {
+      delete ledger.entries[key];
+      removed = true;
+    }
+  }
+  if (!removed) return;
   saveExhaustionLedger(ledger, home);
 }
 
 export function filterEligibleLabels(
   labels: string[],
-  options: { home?: string; now?: Clock; ledger?: ExhaustionLedgerFile } = {},
+  options: {
+    home?: string;
+    now?: Clock;
+    ledger?: ExhaustionLedgerFile;
+    provider?: string;
+    identitiesByLabel?: ReadonlyMap<string, readonly string[]>;
+  } = {},
 ): string[] {
-  return labels.filter((label) => !isAccountExhausted(label, options));
+  return labels.filter(
+    (label) =>
+      !isAccountExhausted(label, {
+        ...options,
+        accountIdentities: options.identitiesByLabel?.get(label),
+      }),
+  );
 }

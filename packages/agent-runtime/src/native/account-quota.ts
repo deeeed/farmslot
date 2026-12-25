@@ -44,18 +44,74 @@ const CLAUDE_WINDOW_MINUTES: Record<string, number> = { five_hour: 300, seven_da
 
 /**
  * Claude stream-json `rate_limit_event.rate_limit_info`. `unifiedWindows` carries
- * 0–1 utilization per window; the 5h window is primary and the 7d window secondary.
+ * 0–1 utilization per window; single-window events may carry `rateLimitType` + `utilization`.
+ * The 5h window is primary and the 7d window secondary.
  */
 export function claudeRateLimitWindows(info: unknown): ProviderUsageWindow[] {
-  const unified = object(object(info)?.unifiedWindows);
-  if (!unified) return [];
+  const infoObj = object(info);
+  const unified = object(infoObj?.unifiedWindows);
+  if (unified) {
+    const window = (name: string) => {
+      const raw = object(unified[name]);
+      if (!raw) return undefined;
+      const utilization = raw.utilization;
+      return {
+        ...(typeof utilization === 'number' ? { usedPercent: utilization * 100 } : {}),
+        resetsAt: raw.resetsAt,
+        windowMinutes: CLAUDE_WINDOW_MINUTES[name],
+      };
+    };
+    const fiveHour = window('five_hour');
+    const sevenDay = window('seven_day');
+    return windows(
+      fiveHour
+        ? [
+            ['primary', fiveHour],
+            ['secondary', sevenDay],
+          ]
+        : [['primary', sevenDay]],
+    );
+  }
+  const rateLimitType = infoObj?.rateLimitType;
+  const utilization = infoObj?.utilization;
+  if (
+    typeof rateLimitType === 'string' &&
+    Object.hasOwn(CLAUDE_WINDOW_MINUTES, rateLimitType) &&
+    typeof utilization === 'number'
+  ) {
+    return windows([
+      [
+        'primary',
+        {
+          usedPercent: utilization * 100,
+          resetsAt: infoObj?.resetsAt,
+          windowMinutes: CLAUDE_WINDOW_MINUTES[rateLimitType],
+        },
+      ],
+    ]);
+  }
+  return [];
+}
+
+/**
+ * Claude stream-json `get_usage` control response (`rate_limits_available`, `rate_limits`).
+ * Unlike `rate_limit_event`, `get_usage` reports `utilization` directly on a 0–100 scale
+ * and `resets_at` as an ISO-8601 timestamp.
+ */
+export function claudeGetUsageWindows(payload: unknown): ProviderUsageWindow[] {
+  const response = object(payload);
+  if (response?.rate_limits_available !== true) return [];
+  const rateLimits = object(response.rate_limits);
+  if (!rateLimits) return [];
   const window = (name: string) => {
-    const raw = object(unified[name]);
+    const raw = object(rateLimits[name]);
     if (!raw) return undefined;
-    const utilization = raw.utilization;
+    const utilization =
+      typeof raw.utilization_precise === 'number' ? raw.utilization_precise : raw.utilization;
+    if (typeof utilization !== 'number') return undefined;
     return {
-      ...(typeof utilization === 'number' ? { usedPercent: utilization * 100 } : {}),
-      resetsAt: raw.resetsAt,
+      usedPercent: utilization,
+      resetsAt: raw.resets_at,
       windowMinutes: CLAUDE_WINDOW_MINUTES[name],
     };
   };
@@ -168,17 +224,19 @@ export function readSeatQuota(
 export function recordClaudeRateLimitEvent(
   message: Record<string, unknown>,
   env: NodeJS.ProcessEnv,
-) {
+): NativeSeatQuota | undefined {
   const parsed = claudeRateLimitWindows(message.rate_limit_info);
-  if (!parsed.length) return;
+  if (!parsed.length) return undefined;
+  const quota: NativeSeatQuota = {
+    windows: parsed,
+    source: 'native-event',
+    observedAt: new Date().toISOString(),
+  };
   try {
-    recordSeatQuota('claude', claudeSeatDirectory(env), {
-      windows: parsed,
-      source: 'native-event',
-      observedAt: new Date().toISOString(),
-    });
+    recordSeatQuota('claude', claudeSeatDirectory(env), quota);
   } catch (error) {
     // Quota telemetry is advisory: a read-only config home must not fail the session.
     console.warn(`[native-seat-quota] claude record failed: ${(error as Error).message}`);
   }
+  return quota;
 }

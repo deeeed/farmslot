@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { observeClaudeAccount } from './account-claude.js';
 import {
+  claudeGetUsageWindows,
   claudeRateLimitWindows,
   codexRateLimitWindows,
   readSeatQuota,
@@ -126,9 +127,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   const env = (seat: string) => ({ ...process.env, CLAUDE_CONFIG_DIR: seat });
   let finishTurn = () => {};
   const completed = new Promise<void>((resolve) => (finishTurn = resolve));
+  const quotaEvents: unknown[] = [];
   const session = await claudeNativeAdapter.start(
     { cwd: root, executable, env: env(seats[0]!) },
     (event) => {
+      if (event.type === 'quota.updated') quotaEvents.push(event.quota);
       if (event.type === 'turn.completed') finishTurn();
     },
   );
@@ -140,6 +143,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   });
   await session.send('hi', 'cmd-1');
   await completed;
+  assert.equal(quotaEvents.length, 1, 'rate_limit_event emits a structured quota.updated event');
   const [used, untouched] = await Promise.all(
     seats.map((seat) =>
       observeClaudeAccount({ cwd: root, executable, env: env(seat), quota: true }),
@@ -154,4 +158,132 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   );
   assert.equal(untouched?.login, 'authenticated');
   assert.equal(untouched?.quota, undefined);
+});
+
+test('claudeGetUsageWindows maps 0-100 get_usage payloads and observeClaudeAccount fails open cleanly', async (t) => {
+  assert.deepEqual(
+    claudeGetUsageWindows({
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: null,
+        seven_day: { utilization: 100, resets_at: '2026-12-26T15:00:00+00:00' },
+      },
+    }),
+    [
+      {
+        kind: 'primary',
+        usedPercent: 100,
+        remainingPercent: 0,
+        resetsAt: '2026-12-26T15:00:00.000Z',
+        windowMinutes: 10080,
+      },
+    ],
+  );
+  assert.deepEqual(claudeGetUsageWindows({ rate_limits_available: false, rate_limits: null }), []);
+
+  const root = mkdtempSync(join(tmpdir(), 'claude-get-usage-'));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = join(root, 'farm');
+  const executable = join(root, 'claude');
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  const expiredAt = new Date(Date.now() - 60_000).toISOString();
+  writeFileSync(
+    executable,
+    `#!${process.execPath}
+if (process.argv.includes('--version')) { console.log('2.1.354 (Claude Code)'); process.exit(0); }
+if (process.argv[2] === 'auth') {
+  console.log(JSON.stringify({
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: 'probe@example.test',
+    orgId: 'org-probe',
+    loginExpiresAt: process.env.MOCK_EXPIRED === '1' ? '${expiredAt}' : '${resetsAt}',
+  }));
+  process.exit(0);
+}
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+  const m = JSON.parse(line);
+  if (m.type !== 'control_request') return;
+  if (m.request?.subtype === 'initialize') {
+    return send({type:'control_response',response:{request_id:m.request_id,subtype:'success',response:{}}});
+  }
+  if (m.request?.subtype === 'get_usage') {
+    if (process.env.MOCK_USAGE_FAIL === 'error') {
+      return send({type:'control_response',response:{request_id:m.request_id,subtype:'error',error:'unsupported'}});
+    }
+    return send({
+      type:'control_response',
+      response:{
+        request_id:m.request_id,
+        subtype:'success',
+        response:{
+          rate_limits_available:true,
+          rate_limits:{
+            five_hour:{utilization:25,resets_at:'${resetsAt}'},
+            seven_day:{utilization:100,resets_at:'${resetsAt}'},
+          },
+        },
+      },
+    });
+  }
+});
+`,
+    { mode: 0o700 },
+  );
+  const seatDir = join(root, 'seat');
+  mkdirSync(seatDir);
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  // Live get_usage returns native-rpc 5h + 7d windows without sending any prompt.
+  const live = await observeClaudeAccount({
+    cwd: root,
+    executable,
+    env: { ...process.env, CLAUDE_CONFIG_DIR: seatDir },
+    quota: true,
+  });
+  assert.equal(live.login, 'authenticated');
+  assert.equal(live.authHealth, 'expiring_soon');
+  assert.equal(live.quota?.source, 'native-rpc');
+  assert.deepEqual(
+    live.quota?.windows.map((w) => [w.kind, w.usedPercent, w.windowMinutes]),
+    [
+      ['primary', 25, 300],
+      ['secondary', 100, 10080],
+    ],
+  );
+
+  // Break-path: expired loginExpiresAt surfaces authHealth='expired', and get_usage error fails open to cached seat quota.
+  recordSeatQuota('claude', seatDir, {
+    windows: [
+      {
+        kind: 'primary',
+        usedPercent: 80,
+        remainingPercent: 20,
+        resetsAt,
+        windowMinutes: 300,
+      },
+    ],
+    source: 'native-event',
+    observedAt: new Date().toISOString(),
+  });
+  const fallback = await observeClaudeAccount({
+    cwd: root,
+    executable,
+    env: {
+      ...process.env,
+      CLAUDE_CONFIG_DIR: seatDir,
+      MOCK_EXPIRED: '1',
+      MOCK_USAGE_FAIL: 'error',
+    },
+    quota: true,
+  });
+  assert.equal(fallback.login, 'authenticated');
+  assert.equal(fallback.authHealth, 'expired');
+  assert.equal(fallback.quota?.source, 'native-event');
+  assert.equal(fallback.quota?.windows[0]?.usedPercent, 80);
 });

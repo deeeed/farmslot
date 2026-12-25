@@ -116,4 +116,47 @@ describe('usage exhaustion ledger', () => {
     assert.equal(again.expiresAt, reset);
     assert.notEqual(Date.parse(again.expiresAt), later + DEFAULT_EXTENDED_COOLING_MS);
   });
+
+  it('keys canonical account identities alongside local labels so sibling nodes fence immediately', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-identity-'));
+    const now = Date.parse('2026-12-25T10:00:00.000Z');
+    const resetsAt = '2026-12-26T15:00:00.000Z';
+    markAccountExhausted({
+      label: 'ambient',
+      provider: 'claude',
+      accountIdentities: ['claude:org-shared', 'claude:abreton@siteed.net'],
+      resetsAt,
+      home,
+      now: () => now,
+    });
+    // A sibling node with a different local label still fences by canonical orgId or email until resetsAt.
+    assert.equal(
+      isAccountExhausted('macpro-seat', {
+        home,
+        provider: 'claude',
+        accountIdentity: 'claude:org-shared',
+        now: () => now + 60_000,
+      }),
+      true,
+    );
+    assert.equal(
+      isAccountExhausted('biggy-seat', {
+        home,
+        provider: 'claude',
+        accountIdentity: 'claude:abreton@siteed.net',
+        now: () => now + 60_000,
+      }),
+      true,
+    );
+    // Clears automatically once resetsAt passes.
+    assert.equal(
+      isAccountExhausted('macpro-seat', {
+        home,
+        provider: 'claude',
+        accountIdentity: 'claude:org-shared',
+        now: () => Date.parse(resetsAt) + 1,
+      }),
+      false,
+    );
+  });
 });

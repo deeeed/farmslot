@@ -1,6 +1,14 @@
 import { css, html, nothing, unsafeCSS } from 'lit';
 
-import type { ProviderRunnerAccountStatus } from '@farmslot/protocol';
+import {
+  type FleetAccountSummary,
+  formatAuthExpiryWarning,
+  type ProviderRunnerAccountStatus,
+  quotaWindowTitle,
+  runnerQuotaRows,
+  type SeatQuotaWindowModel,
+  utilizationTone,
+} from '@farmslot/protocol';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
@@ -8,6 +16,8 @@ import { renderRunnerAccountInventory } from '../shared/runner-account-inventory
 export interface MachineSetupModalParams {
   machine: string;
   runners: ProviderRunnerAccountStatus[];
+  /** Fleet-deduplicated accounts across all connected machines. */
+  fleetAccounts?: FleetAccountSummary[];
   checkedAt?: string;
   /** A seat-snapshot fetch is in flight for this machine. */
   fetching: boolean;
@@ -19,6 +29,13 @@ export interface MachineSetupModalParams {
   onRefresh: (force: boolean) => void;
 }
 
+const BAR_FILL = {
+  ok: '#22c55e',
+  warn: '#f59e0b',
+  fail: '#ef4444',
+  unknown: colors.textMuted,
+} as const;
+
 const machineSetupModalStyles = css`
   .setup-backdrop {
     position: fixed;
@@ -27,18 +44,20 @@ const machineSetupModalStyles = css`
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding: 12vh 16px 24px;
-    background: rgba(0, 0, 0, 0.5);
+    padding: 8vh 12px 24px;
+    background: rgba(0, 0, 0, 0.55);
     font-family: ${unsafeCSS(fonts.mono)};
   }
   .setup-modal {
-    width: min(420px, 100%);
-    max-height: min(70vh, 560px);
-    overflow: auto;
+    width: min(540px, 100%);
+    max-width: 100%;
+    max-height: min(78vh, 640px);
+    overflow-y: auto;
+    overflow-x: hidden;
     border-radius: ${unsafeCSS(radii.lg)};
     border: 1px solid ${unsafeCSS(colors.bgCardHover)};
     background: ${unsafeCSS(colors.bgSurface)};
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
     color: ${unsafeCSS(colors.textPrimary)};
   }
   .setup-modal:focus {
@@ -57,7 +76,7 @@ const machineSetupModalStyles = css`
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
   }
   .setup-title {
     margin: 4px 0 0;
@@ -66,10 +85,10 @@ const machineSetupModalStyles = css`
     color: ${unsafeCSS(colors.textPrimary)};
   }
   .setup-close {
-    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    border: 1px solid ${unsafeCSS(colors.borderControl)};
     border-radius: 4px;
     background: transparent;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: 11px;
     padding: 3px 8px;
@@ -78,10 +97,10 @@ const machineSetupModalStyles = css`
   }
   .setup-close:hover:not(:disabled) {
     color: ${unsafeCSS(colors.textPrimary)};
-    border-color: ${unsafeCSS(colors.accent)};
+    border-color: ${unsafeCSS(colors.accentHover)};
   }
   .setup-close:disabled {
-    opacity: 0.4;
+    opacity: 0.45;
     cursor: not-allowed;
   }
   .setup-body {
@@ -93,23 +112,28 @@ const machineSetupModalStyles = css`
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
   }
   .setup-row {
     display: grid;
-    grid-template-columns: 64px 1fr auto;
-    gap: 8px;
-    align-items: center;
+    grid-template-columns: 76px minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    align-items: start;
     padding: 8px 8px;
     border-radius: ${unsafeCSS(radii.sm)};
   }
   .setup-row:hover {
     background: ${unsafeCSS(colors.bgCard)};
   }
+  @media (max-width: 480px) {
+    .setup-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .setup-runner {
     font-weight: 600;
     font-size: 11px;
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textAccent)};
   }
   .setup-identity {
     min-width: 0;
@@ -122,12 +146,42 @@ const machineSetupModalStyles = css`
   }
   .setup-meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     flex-shrink: 0;
     font-size: 10px;
     color: ${unsafeCSS(colors.textSecondary)};
-    white-space: nowrap;
+  }
+  .setup-windows {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-top: 5px;
+    font-size: 10px;
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
+  .setup-win {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .setup-bar {
+    display: inline-block;
+    width: 56px;
+    height: 6px;
+    border-radius: 3px;
+    background: ${unsafeCSS(colors.bgControl)};
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .setup-bar-fill {
+    display: block;
+    height: 100%;
+  }
+  .setup-reset {
+    color: ${unsafeCSS(colors.textMuted)};
   }
   .setup-badge {
     display: inline-block;
@@ -138,27 +192,54 @@ const machineSetupModalStyles = css`
     border: 1px solid transparent;
   }
   .setup-badge.bind {
-    background: rgba(34, 197, 94, 0.12);
-    color: #16a34a;
-    border-color: rgba(34, 197, 94, 0.35);
+    background: rgba(34, 197, 94, 0.16);
+    color: #4ade80;
+    border-color: rgba(34, 197, 94, 0.4);
   }
   .setup-badge.ambient {
-    background: rgba(148, 163, 184, 0.12);
+    background: rgba(148, 163, 184, 0.14);
     color: ${unsafeCSS(colors.textSecondary)};
   }
   .setup-badge.off {
     color: ${unsafeCSS(colors.textMuted)};
   }
   .setup-badge.warn {
-    background: rgba(245, 158, 11, 0.12);
-    color: #f59e0b;
-    border-color: rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.18);
+    color: #fde047;
+    border-color: rgba(245, 158, 11, 0.45);
+  }
+  .setup-badge.fail {
+    background: rgba(239, 68, 68, 0.2);
+    color: #ff9b9b;
+    border-color: rgba(239, 68, 68, 0.45);
+  }
+  .setup-fleet-section {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid ${unsafeCSS(colors.bgCard)};
+  }
+  .setup-fleet-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 6px 8px;
+    border-radius: ${unsafeCSS(radii.sm)};
+    font-size: 10px;
+    color: ${unsafeCSS(colors.textPrimary)};
+    overflow-wrap: anywhere;
+  }
+  .setup-fleet-row:hover {
+    background: ${unsafeCSS(colors.bgCard)};
+  }
+  .setup-fleet-machines {
+    color: ${unsafeCSS(colors.textSecondary)};
   }
   .setup-foot {
     padding: 0 16px 14px;
     font-size: 10px;
-    color: ${unsafeCSS(colors.textMuted)};
-    line-height: 1.35;
+    color: ${unsafeCSS(colors.textSecondary)};
+    line-height: 1.4;
   }
   .setup-empty {
     display: flex;
@@ -166,16 +247,15 @@ const machineSetupModalStyles = css`
     gap: 8px;
     align-items: flex-start;
     font-size: 11px;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
     line-height: 1.4;
     padding: 4px 0 8px;
   }
   .setup-empty-error {
-    color: ${unsafeCSS(colors.statusFail)};
+    color: ${unsafeCSS(colors.textDanger)};
   }
   .setup-age {
     margin-left: 8px;
-    opacity: 0.8;
   }
   .setup-foot button {
     margin-left: 8px;
@@ -185,7 +265,7 @@ const machineSetupModalStyles = css`
     font-size: 10px;
     font-weight: 400;
     letter-spacing: 0.4px;
-    color: ${unsafeCSS(colors.textMuted)};
+    color: ${unsafeCSS(colors.textSecondary)};
     animation: setup-loading-pulse 1.2s ease-in-out infinite;
   }
   @keyframes setup-loading-pulse {
@@ -194,23 +274,16 @@ const machineSetupModalStyles = css`
       opacity: 1;
     }
     50% {
-      opacity: 0.4;
+      opacity: 0.45;
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .setup-age {
-      margin-left: 8px;
-      opacity: 0.8;
-    }
-    .setup-foot button {
-      margin-left: 8px;
-    }
     .setup-loading {
       animation: none;
     }
   }
   .setup-foot a {
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textAccent)};
     text-decoration: none;
   }
   .setup-foot a:hover {
@@ -218,66 +291,128 @@ const machineSetupModalStyles = css`
   }
 `;
 
-function renderSetupRow(r: ProviderRunnerAccountStatus) {
+function renderUtilizationBar(window: SeatQuotaWindowModel) {
+  const used = window.used ?? 0;
+  const tone = utilizationTone(window.used);
+  return html`
+    <span class="setup-win" data-window=${window.label}>
+      <span>${quotaWindowTitle(window)}</span>
+      <span
+        class="setup-bar"
+        role="meter"
+        aria-label="${quotaWindowTitle(window)} utilization"
+        aria-valuenow=${used}
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <span class="setup-bar-fill" style="width:${used}%;background:${BAR_FILL[tone]}"></span>
+      </span>
+      <span>${window.used === null ? 'n/a' : `${window.used}%`}</span>
+      ${window.resetIn ? html`<span class="setup-reset">resets ${window.resetIn}</span>` : nothing}
+    </span>
+  `;
+}
+
+function setupRowBadge(
+  r: ProviderRunnerAccountStatus,
+  cooling: boolean,
+  email: string | null,
+): { badgeClass: string; badgeText: string } {
+  if (r.inventory && !r.usage && r.inventory.status === 'available') {
+    return {
+      badgeClass: 'ambient',
+      badgeText: r.inventory.accounts.length ? 'configured' : 'no logins',
+    };
+  }
+  if (cooling) return { badgeClass: 'warn', badgeText: 'cool' };
+  if (r.status === 'bound') return { badgeClass: 'bind', badgeText: 'bind' };
+  if (r.status === 'ambient' || email) return { badgeClass: 'ambient', badgeText: 'ambient' };
+  if (r.status === 'error' || r.usage?.error) return { badgeClass: 'off', badgeText: 'n/a' };
+  return { badgeClass: 'off', badgeText: '—' };
+}
+
+function renderSetupRow(r: ProviderRunnerAccountStatus, nowMs: number) {
   const email = r.usage?.accountEmail?.trim() || null;
   const label = r.activeLabel && r.activeLabel !== 'ambient' ? r.activeLabel : null;
   const identity = email ?? label ?? null;
+  const rows = runnerQuotaRows(r, nowMs);
+  const windows = rows.flatMap((row) => row.windows);
+  const authWarning =
+    rows
+      .map((row) => formatAuthExpiryWarning(row.authHealth, row.loginExpiresAt, nowMs))
+      .find((item) => item !== null) ??
+    formatAuthExpiryWarning(r.usage?.authHealth, r.usage?.loginExpiresAt, nowMs);
   const identityTitle = [
     email,
     label ? `label: ${label}` : null,
     r.usage?.loginMethod,
+    r.usage?.loginExpiresAt ? `login expires: ${r.usage.loginExpiresAt}` : null,
     r.usage?.error,
   ]
     .filter(Boolean)
     .join(' · ');
 
-  const quota =
-    r.usage?.remainingPercent != null
-      ? `${Math.round(r.usage.remainingPercent)}%`
-      : r.usage?.usedPercent != null
-        ? `${Math.round(r.usage.usedPercent)}% used`
-        : null;
-
-  const cooling = Boolean(r.cooling?.length);
-  let badgeClass = 'off';
-  let badgeText = '—';
-  if (r.inventory && !r.usage && r.inventory.status === 'available') {
-    badgeClass = 'ambient';
-    badgeText = r.inventory.accounts.length ? 'configured' : 'no logins';
-  } else if (cooling) {
-    badgeClass = 'warn';
-    badgeText = 'cool';
-  } else if (r.status === 'bound') {
-    badgeClass = 'bind';
-    badgeText = 'bind';
-  } else if (r.status === 'ambient' || email) {
-    badgeClass = 'ambient';
-    badgeText = 'ambient';
-  } else if (r.status === 'error' || r.usage?.error) {
-    badgeClass = 'off';
-    badgeText = 'n/a';
-  }
+  const cooling = Boolean(r.cooling?.length) || rows.some((row) => row.state === 'cooling');
+  const { badgeClass, badgeText } = setupRowBadge(r, cooling, email);
 
   return html`
     <div class="setup-row" data-runner=${r.runner}>
       <span class="setup-runner">${r.runner}</span>
       <span
         class="setup-identity ${identity || r.inventory?.accounts.length ? '' : 'muted'}"
-        title=${identityTitle || (r.usage?.error ? r.usage.error : '')}
+        title=${identityTitle || r.usage?.error || ''}
       >
         ${renderRunnerAccountInventory(r)}
+        ${windows.length
+          ? html`<div class="setup-windows" data-testid="setup-quota-windows">
+              ${windows.map(renderUtilizationBar)}
+            </div>`
+          : nothing}
       </span>
       <span class="setup-meta">
-        ${quota ? html`<span>${quota}</span>` : nothing}
+        ${authWarning
+          ? html`<span class="setup-badge ${authWarning.tone}" data-testid="setup-auth-warning"
+              >${authWarning.label}</span
+            >`
+          : nothing}
         <span class="setup-badge ${badgeClass}">${badgeText}</span>
       </span>
     </div>
   `;
 }
 
+function renderFleetAccountsSection(fleetAccounts: readonly FleetAccountSummary[], nowMs: number) {
+  if (!fleetAccounts.length) return nothing;
+  return html`
+    <div class="setup-fleet-section" data-testid="setup-fleet-accounts">
+      <div class="setup-section-label">Fleet accounts (deduplicated)</div>
+      ${fleetAccounts.map((acct) => {
+        const warning = formatAuthExpiryWarning(acct.authHealth, acct.loginExpiresAt, nowMs);
+        return html`
+          <div class="setup-fleet-row" data-testid="setup-fleet-account-row">
+            <span class="setup-runner">${acct.runner}</span>
+            <span>${acct.email ?? acct.key}</span>
+            <span class="setup-fleet-machines">(${acct.machines.join(', ')})</span>
+            ${warning
+              ? html`<span class="setup-badge ${warning.tone}">${warning.label}</span>`
+              : nothing}
+            ${acct.cooling
+              ? html`<span class="setup-badge warn"
+                  >${acct.coolingFor ? `fenced ${acct.coolingFor}` : 'fenced'}</span
+                >`
+              : nothing}
+            ${acct.windows.map(renderUtilizationBar)}
+          </div>
+        `;
+      })}
+    </div>
+  `;
+}
+
 /** Node setup, drawn in the shadow root of the machine-group that opens it, which owns Escape. */
 export function renderMachineSetupModal(params: MachineSetupModalParams) {
-  const { machine, runners, actionable, onClose, onRefresh } = params;
+  const { machine, runners, fleetAccounts = [], actionable, onClose, onRefresh } = params;
+  const nowMs = Date.now();
   return html`
     <style>
       ${machineSetupModalStyles.cssText}
@@ -316,7 +451,7 @@ export function renderMachineSetupModal(params: MachineSetupModalParams) {
               : nothing}
           </div>
           ${runners.length
-            ? runners.map((r) => renderSetupRow(r))
+            ? runners.map((r) => renderSetupRow(r, nowMs))
             : params.fetching
               ? html`<div class="setup-empty" data-testid="machine-accounts-empty">
                   Querying the node for runner accounts…
@@ -338,6 +473,7 @@ export function renderMachineSetupModal(params: MachineSetupModalParams) {
                     Retry
                   </button>
                 </div>`}
+          ${renderFleetAccountsSection(fleetAccounts, nowMs)}
         </div>
         <div class="setup-foot">
           Default host configuration; running sessions may use other accounts. Identity and quota

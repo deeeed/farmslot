@@ -1,0 +1,203 @@
+import type {
+  ProviderRunnerAccountStatus,
+  ProviderRunnerUsageMirror,
+  UpstreamObservation,
+} from '@farmslot/protocol';
+
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
+import type { RunnerComponentOutcome } from '../runners/status-provider.js';
+
+export interface ProviderSeatRunnerSample {
+  /** Live row from this attempt, including copy-only inspection and raw diagnostics. */
+  row: ProviderRunnerAccountStatus;
+  identity: RunnerComponentOutcome;
+  quota: RunnerComponentOutcome;
+  /** Only for runners whose host keeps a cooling ledger. */
+  cooling?: RunnerComponentOutcome;
+  /** Set when the host's seat list could not be read; absent seats are otherwise gone. */
+  seats?: 'failed';
+}
+
+export interface ProviderSeatSample {
+  /** The execution host could not be resolved; every component failed with it. */
+  hostUnavailable?: boolean;
+  runners: ProviderSeatRunnerSample[];
+}
+
+export type Source = Pick<UpstreamObservation, 'observedAt' | 'error'>;
+
+export interface RunnerSeat {
+  row: ProviderRunnerAccountStatus;
+  identity: Source;
+  quota: Source;
+  cooling?: Source;
+}
+
+export const HOST_UNAVAILABLE = {
+  code: 'PROVIDER_HOST_UNAVAILABLE',
+  message: 'Execution host unavailable',
+};
+
+function settle(
+  previous: Source | undefined,
+  outcome: RunnerComponentOutcome,
+  at: number,
+  error: NonNullable<Source['error']>,
+): Source {
+  // Absence is a definitive answer; only a failed probe keeps the earlier success age.
+  if (outcome !== 'failed') return { observedAt: at };
+  return previous?.observedAt === undefined
+    ? { error }
+    : { observedAt: previous.observedAt, error };
+}
+
+function mergeUsage(
+  identity: ProviderRunnerUsageMirror | null | undefined,
+  quota: ProviderRunnerUsageMirror | null | undefined,
+  error: string | undefined,
+): ProviderRunnerUsageMirror | null {
+  const merged = {
+    accountEmail: identity?.accountEmail ?? null,
+    ...(identity?.accountIdentity !== undefined
+      ? { accountIdentity: identity.accountIdentity }
+      : {}),
+    ...(identity?.loginExpiresAt !== undefined ? { loginExpiresAt: identity.loginExpiresAt } : {}),
+    ...(identity?.authHealth ? { authHealth: identity.authHealth } : {}),
+    remainingPercent: quota?.remainingPercent ?? null,
+    usedPercent: quota?.usedPercent ?? null,
+    resetsAt: quota?.resetsAt ?? null,
+    loginMethod: identity?.loginMethod ?? null,
+    source: identity?.source ?? null,
+    ...(quota?.windows?.length ? { windows: quota.windows } : {}),
+    ...(quota?.observedAt ? { observedAt: quota.observedAt } : {}),
+    ...(error ? { error } : {}),
+  };
+  return Object.entries(merged).some(([key, value]) => key !== 'source' && value != null)
+    ? merged
+    : null;
+}
+
+/** A retained quota belongs to the account it was read from, never to a newly active one. */
+function sameAccount(previous: RunnerSeat | undefined, sample: ProviderSeatRunnerSample): boolean {
+  return (
+    sample.identity === 'failed' ||
+    (previous?.row.activeLabel === sample.row.activeLabel &&
+      (previous.row.usage?.accountEmail ?? null) === (sample.row.usage?.accountEmail ?? null))
+  );
+}
+
+/**
+ * The sampled seat list and active flags are authoritative. A seat whose quota read came back
+ * empty keeps its last windows until they reset, but only for the same profile and login.
+ */
+function mergeSeats(
+  previous: readonly ProviderRunnerUsageMirror[] = [],
+  sample: ProviderSeatRunnerSample,
+  activeLabel: string | null,
+  at: number,
+  hostUnavailable: boolean,
+): ProviderRunnerUsageMirror[] {
+  if (hostUnavailable || sample.seats === 'failed')
+    return previous.map((row) => ({
+      ...row,
+      ...(row.seat
+        ? {
+            seat: {
+              ...row.seat,
+              active: row.seat.profile === (activeLabel ?? AMBIENT_ACCOUNT_LABEL),
+            },
+          }
+        : {}),
+    }));
+  return (sample.row.seats ?? []).map((row) => {
+    if (row.windows?.length || !row.accountEmail) return row;
+    const last = previous.find(
+      (entry) =>
+        entry.seat?.profile === row.seat?.profile && entry.accountEmail === row.accountEmail,
+    );
+    const windows = last?.windows?.filter(
+      (window) => window.resetsAt && Date.parse(window.resetsAt) > at,
+    );
+    if (!last || !windows?.length) return row;
+    const primary = windows.find((window) => window.kind === 'primary') ?? windows[0]!;
+    return {
+      ...row,
+      remainingPercent: primary.remainingPercent,
+      usedPercent: primary.usedPercent,
+      resetsAt: primary.resetsAt,
+      source: last.source,
+      windows,
+      ...(last.observedAt ? { observedAt: last.observedAt } : {}),
+    };
+  });
+}
+
+/** A failed component keeps its last successful fields; an independent success still lands. */
+export function mergeRunnerSeat(
+  previous: RunnerSeat | undefined,
+  sample: ProviderSeatRunnerSample,
+  at: number,
+  hostUnavailable: boolean,
+): RunnerSeat {
+  const { runner } = sample.row;
+  const failure = (code: string, part: string) =>
+    hostUnavailable ? HOST_UNAVAILABLE : { code, message: `${runner} ${part} unavailable` };
+  const identity = settle(
+    previous?.identity,
+    sample.identity,
+    at,
+    failure('PROVIDER_IDENTITY_UNAVAILABLE', 'identity'),
+  );
+  const quotaHistory = sameAccount(previous, sample) ? previous : undefined;
+  const quota = settle(
+    quotaHistory?.quota,
+    sample.quota,
+    at,
+    failure('PROVIDER_QUOTA_UNAVAILABLE', 'usage'),
+  );
+  const cooling =
+    sample.cooling &&
+    settle(
+      previous?.cooling,
+      sample.cooling,
+      at,
+      failure('PROVIDER_COOLING_UNAVAILABLE', 'cooling'),
+    );
+  const keep = (outcome: RunnerComponentOutcome | undefined, source: Source | undefined) =>
+    previous !== undefined && outcome === 'failed' && source?.observedAt !== undefined;
+  const identityRow = keep(sample.identity, previous?.identity) ? previous!.row : sample.row;
+  const quotaRow = keep(sample.quota, quotaHistory?.quota) ? previous!.row : sample.row;
+  const seats = mergeSeats(
+    previous?.row.seats,
+    sample,
+    identityRow.activeLabel,
+    at,
+    hostUnavailable,
+  );
+  const coolingRow = keep(sample.cooling, previous?.cooling) ? previous!.row : sample.row;
+  return {
+    row: {
+      ...identityRow,
+      cooling: coolingRow.cooling,
+      usage: mergeUsage(identityRow.usage, quotaRow.usage, sample.row.usage?.error),
+      seats: seats.length ? seats : undefined,
+    },
+    identity,
+    quota,
+    ...(cooling ? { cooling } : {}),
+  };
+}
+
+/** Ready only when every part is; otherwise the oldest known success, never an invented one. */
+export function conservativeObservation(parts: UpstreamObservation[]): UpstreamObservation {
+  const known = parts.flatMap((part) => (part.observedAt === undefined ? [] : [part.observedAt]));
+  const error = parts.find((part) => part.error)?.error;
+  if (parts.length && parts.every((part) => part.status === 'ready'))
+    return { status: 'ready', observedAt: Math.min(...known) };
+  if (!known.length) return { status: 'error', error: error ?? HOST_UNAVAILABLE };
+  return { status: 'stale', observedAt: Math.min(...known), ...(error ? { error } : {}) };
+}
+
+export function isoTimestamp(at: number | undefined): string {
+  return at === undefined ? '' : new Date(at).toISOString();
+}

@@ -5,6 +5,7 @@
  */
 
 import { canonicalResourceJson, type ResourceKey } from '../client-cache/keys.js';
+import type { NativeAccountAuthHealth } from '../rpc/native-profile.js';
 import { Methods } from '../rpc/registry.js';
 import type { UpstreamObservation } from '../rpc/resource-observers.js';
 
@@ -53,10 +54,16 @@ export interface RunnerAccountInventory {
   error?: string;
 }
 
-/** Live identity/quota mirrored from CodexBar on the execution host. */
+/** Live identity/quota mirrored from CodexBar or native probes on the execution host. */
 export interface ProviderRunnerUsageMirror {
-  /** Account email from CodexBar when available (not persisted on RunMetrics). */
+  /** Account email from CodexBar or native status when available (not persisted on RunMetrics). */
   accountEmail: string | null;
+  /** Canonical account identity (`<runner>:<orgId|email>`) when reported, for fleet fencing and dedup. */
+  accountIdentity?: string | null;
+  /** ISO timestamp when the runner's login expires, when reported. */
+  loginExpiresAt?: string | null;
+  /** Derived auth health (`ok`, `expiring_soon`, `expired`, `signed_out`). */
+  authHealth?: NativeAccountAuthHealth;
   /** 0–100 remaining on the primary usage window when known. */
   remainingPercent: number | null;
   /** 0–100 used when remaining is not directly reported. */
@@ -126,6 +133,37 @@ const MAX_STORED_ENTRIES = 64;
 const MAX_OBSERVED_MACHINES = 64;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EMAIL = /^[^\s@]{1,128}@[^\s@]{1,125}$/;
+const ACCOUNT_IDENTITY = /^[a-z0-9][a-z0-9._-]{0,31}:[^\s\p{Cc}]{1,255}$/u;
+const AUTH_HEALTH_VALUES = ['ok', 'expiring_soon', 'expired', 'signed_out'] as const;
+
+/** Canonical account key (`<provider>:<orgId|email>`) for fleet deduplication and exhaustion fencing. */
+export function canonicalAccountIdentity(
+  provider: string,
+  identity: { organizationId?: string | null; email?: string | null },
+): string | null {
+  const normProvider = provider.trim().toLowerCase();
+  if (!normProvider) return null;
+  const org = identity.organizationId?.trim().toLowerCase();
+  if (org) return `${normProvider}:${org}`;
+  const email = identity.email?.trim().toLowerCase();
+  if (email) return `${normProvider}:${email}`;
+  return null;
+}
+
+/** All canonical keys for an account (org-keyed primary plus email-keyed alias when both exist). */
+export function canonicalAccountIdentities(
+  provider: string,
+  identity: { organizationId?: string | null; email?: string | null },
+): string[] {
+  const normProvider = provider.trim().toLowerCase();
+  if (!normProvider) return [];
+  const keys: string[] = [];
+  const org = identity.organizationId?.trim().toLowerCase();
+  const email = identity.email?.trim().toLowerCase();
+  if (org) keys.push(`${normProvider}:${org}`);
+  if (email && email !== org) keys.push(`${normProvider}:${email}`);
+  return keys;
+}
 
 /**
  * Observer identity: never a forced probe; machines sorted and deduped. Empty and
@@ -261,12 +299,21 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
   const usage = record(value);
   if (!usage) return undefined;
   const email = typeof usage.accountEmail === 'string' && EMAIL.test(usage.accountEmail);
+  const accountIdentity =
+    typeof usage.accountIdentity === 'string' && ACCOUNT_IDENTITY.test(usage.accountIdentity)
+      ? usage.accountIdentity
+      : undefined;
+  const loginExpiresAt = usage.loginExpiresAt === null ? null : timestamp(usage.loginExpiresAt);
+  const authHealth = oneOf(usage.authHealth, AUTH_HEALTH_VALUES);
   const windows = providerUsageWindows(usage.windows);
   const seat = record(usage.seat);
   const profile = label(seat?.profile);
   const observedAt = timestamp(usage.observedAt);
   return {
     accountEmail: email ? (usage.accountEmail as string) : null,
+    ...(accountIdentity ? { accountIdentity } : {}),
+    ...(loginExpiresAt !== undefined ? { loginExpiresAt } : {}),
+    ...(authHealth ? { authHealth } : {}),
     remainingPercent: percent(usage.remainingPercent),
     usedPercent: percent(usage.usedPercent),
     resetsAt: timestamp(usage.resetsAt) ?? null,

@@ -274,6 +274,7 @@ function applyEventTransition(
   } else if (event.type === 'approval.resolved')
     applyApprovalResolved(state, record, event, enriched);
   else if (event.type === 'command.accepted') applyCommandAccepted(record, event);
+  else if (event.type === 'quota.updated' && event.quota) record.info.latestQuota = event.quota;
 }
 
 /**
