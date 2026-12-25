@@ -267,6 +267,7 @@ async function testJiraCredentialsStayOffCurlArgv() {
           ...process.env,
           PATH: `${bin}${path.delimiter}${process.env.PATH}`,
           NO_PROXY: '127.0.0.1',
+          no_proxy: '127.0.0.1',
           JIRA_EMAIL: 'cook@example.com',
           JIRA_API_TOKEN: token,
         },
