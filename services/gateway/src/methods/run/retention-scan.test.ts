@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from 'node:fs/promises';
+import fsPromises, {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,6 +19,7 @@ import test from 'node:test';
 import type { Run } from '@farmslot/protocol';
 
 import { DAY_MS, type RunRetentionRoots } from '../../runs/retention.js';
+import { storageArchiveManifest } from '../../runs/storage-archive.js';
 import {
   createRun,
   persistRunNow,
@@ -71,7 +83,7 @@ async function oldPin(roots: RunRetentionRoots, name: string, dir: string): Prom
   return path.dirname(provenance);
 }
 
-test('reading a live run does not repeat for every run archived by an earlier pass', async (t) => {
+test('working out a live run’s paths does not repeat for every run archived by an earlier pass', async (t) => {
   const { tmp, roots } = await storage(t);
   const live = await runWith('SCAN-LIVE', { status: 'monitoring' });
   const taskFile = path.join(tmp, 'tasks', 'live', 'TASK.md');
@@ -159,4 +171,96 @@ test('an unreadable task directory and its pin stay until they can be read', asy
   const second = await runRetentionPass({ apply: true, roots }, deps);
   assert.ok(second.runs.includes(run.id));
   assert.equal(existsSync(dir) || existsSync(pin), false);
+});
+
+/** Call `seen` before each async `lstat` of the run pass. */
+function onLstat(t: test.TestContext, seen: (file: string) => void) {
+  const original = fsPromises.lstat;
+  t.mock.method(fsPromises, 'lstat', (...args: Parameters<typeof fsPromises.lstat>) => {
+    seen(String(args[0]));
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+}
+
+for (const pinned of [true, false])
+  test(`a task directory ${pinned ? 'with a pin' : 'without a pin'} stays when a run takes it over through a symlink mid-pass`, async (t) => {
+    const { tmp, roots } = await storage(t);
+    const dir = path.join(tmp, 'tasks', 'aliased');
+    const taskFile = await taskDir(dir);
+    const done = await runWith('SCAN-ALIASED', { ...settled, taskFile });
+    const pin = pinned ? await oldPin(roots, 'aliased', dir) : undefined;
+    const live = await runWith('SCAN-ALIAS-OWNER', { status: 'monitoring' });
+    await symlink(path.join(tmp, 'tasks'), path.join(tmp, 'alias'));
+    const aliased = path.join(tmp, 'alias', 'aliased', 'TASK.md');
+    let turns = 0;
+    let taken = false;
+    // The pin's check, or without one the size of the selected directory.
+    onLstat(t, (file) => {
+      if (taken || turns !== 2 || file !== (pin ?? dir)) return;
+      taken = true;
+      updateRun(live.id, { taskFile: aliased });
+    });
+    const result = await runRetentionPass(
+      { apply: true, roots },
+      {
+        ...deps,
+        holdsSlot: async (run) => {
+          if (run.id === done.id) turns++;
+          return false;
+        },
+      },
+    );
+    assert.ok(taken, 'the live run took the directory over after it was selected');
+    assert.ok(existsSync(aliased), 'the live run still reads its task');
+    if (pin) assert.ok(existsSync(pin));
+    assert.equal(result.runs.includes(done.id), false);
+    // Held through the alias from the start, the directory is not selected, so no intent is written.
+    const manifest = storageArchiveManifest(roots.archiveRoot, done.id);
+    const written = (await stat(manifest)).mtimeMs;
+    await runRetentionPass({ apply: true, roots }, deps);
+    assert.equal((await stat(manifest)).mtimeMs, written);
+    assert.ok(existsSync(aliased));
+  });
+
+test('a pin another run still owns is rejected before its files are looked at', async (t) => {
+  const { tmp, roots } = await storage(t);
+  await runWith('SCAN-EMPTY', {
+    ...settled,
+    taskFile: path.join(tmp, 'tasks', 'missing', 'TASK.md'),
+  });
+  // Old pins of runs whose own turn comes later; the run above has nothing on disk.
+  const pins: string[] = [];
+  const owners: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const dir = path.join(tmp, 'tasks', `owned-${i}`);
+    owners.push((await runWith('SCAN-OWNED', { ...settled, taskFile: await taskDir(dir) })).id);
+    pins.push(await oldPin(roots, `owned-${i}`, dir));
+  }
+  // The plan asks about every slot first; the second question starts a run's own turn.
+  const asked = new Set<string>();
+  const started: string[] = [];
+  const early: string[] = [];
+  onLstat(t, (file) => {
+    const owner = owners[pins.indexOf(file)];
+    if (owner && started.length && !started.includes(owner)) early.push(file);
+  });
+  await runRetentionPass(
+    { apply: true, roots },
+    {
+      ...deps,
+      holdsSlot: async (run) => {
+        if (asked.has(run.id)) started.push(run.id);
+        asked.add(run.id);
+        return false;
+      },
+    },
+  );
+  assert.ok(owners.every((id) => started.includes(id)));
+  assert.deepEqual(early, []);
+  assert.ok(pins.every((pin) => !existsSync(pin)));
 });

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import type { Run } from '@farmslot/protocol';
@@ -42,7 +42,6 @@ import {
   DAY_MS,
   diskBytes,
   planRunRetention,
-  readTaskPinPathNow,
   readTaskPins,
   RetentionPathOwners,
   retentionStoreAction,
@@ -54,7 +53,6 @@ import {
   type RunRetentionRoots,
   type RunRetentionStore,
   type TaskPinPathResolution,
-  UNRESOLVED_TASK_PIN_PATH,
   withRealPaths,
 } from '../../runs/retention.js';
 import {
@@ -70,16 +68,15 @@ import {
   getAllRuns,
   getAllRunsWithArchived,
   getCachedRunWithArchived,
-  getRun,
   getRunWithArchived,
   isTaskDirectoryAdmitting,
   recordRunStorageArchive,
   runsDirectory,
   runSessionArchiveDir,
 } from '../../runs/store.js';
-import { pinTaskDirs, taskPinRelease } from '../../runs/task-pin-owners.js';
+import { taskPinRelease } from '../../runs/task-pin-owners.js';
 
-import { protectedPinPathsAtStage, releasablePins } from './retention-pins.js';
+import { indexTaskDirOwners, keptTaskStorage, releasablePins } from './retention-pins.js';
 
 type Emit = (event: string, payload: unknown) => void;
 const RUN_RETENTION_FIRST_PASS_MS = 10 * 60 * 1000;
@@ -377,57 +374,15 @@ export async function runRetentionPass(
   // ADR-039 Amendment 12: the task dirs held runs' pins serve, resolved once per pass. Held runs
   // are bounded (live, in the window, on open PRs); each directory resolves once via the cache.
   const realPaths = new Map<string, TaskPinPathResolution>();
-  // Which runs name each task dir, so the stage re-check can re-read their holds: a settled run
-  // that gains a hold during the pass keeps the pins of every dir it reads.
-  const dirRuns = new Map<string, Set<string>>();
-  const unresolvedOwners = new Set<string>();
-  const missingPathOwners = new Set<string>();
-  const missingOwnersByFamily = new Map<string, string[]>();
-  const activeAtIndex = new Map<string, Set<string>>();
-  if (taskPins.length) {
-    for (const other of runs) {
-      const dirs = pinTaskDirs(other);
-      if (!runIsSettled(other)) activeAtIndex.set(other.id, new Set(dirs));
-      for (const dir of dirs) {
-        const ids = dirRuns.get(dir);
-        if (ids) ids.add(other.id);
-        else dirRuns.set(dir, new Set([other.id]));
-      }
-    }
-    const recordedDirs = [...dirRuns.keys()];
-    await withRealPaths(recordedDirs, realPaths);
-    // The pin stores its canonical path. Match aliases before taking any staging turn.
-    for (const dir of recordedDirs) {
-      const canonical = realPaths.get(dir);
-      const ids = dirRuns.get(dir)!;
-      if (canonical === UNRESOLVED_TASK_PIN_PATH) {
-        for (const id of ids) unresolvedOwners.add(id);
-        continue;
-      }
-      if (canonical === null) {
-        for (const id of ids) missingPathOwners.add(id);
-        continue;
-      }
-      if (!canonical || canonical === dir) continue;
-      const combined = dirRuns.get(canonical);
-      if (combined) for (const id of ids) combined.add(id);
-      else dirRuns.set(canonical, new Set(ids));
-    }
-    for (const run of runs) {
-      if (!missingPathOwners.has(run.id)) continue;
-      const { familyId } = resolveFamilyIdentity(run);
-      const family = missingOwnersByFamily.get(familyId);
-      if (family) family.push(run.id);
-      else missingOwnersByFamily.set(familyId, [run.id]);
-    }
-  }
-  const heldPinDirs = await withRealPaths(
-    taskPinRelease(
-      runs.filter((run) => !removableIds.has(run.id)),
-      removable,
-    ).keptDirs,
-    realPaths,
-  );
+  const dirOwners = await indexTaskDirOwners(removable.length ? runs : [], realPaths);
+  const heldRuns = runs.filter((run) => !removableIds.has(run.id));
+  // The dirs of held runs, and those plus a parked run's, whose pins stay whatever its hold.
+  const heldTaskDirs = await withRealPaths(taskPinRelease(heldRuns, []).keptDirs, realPaths);
+  const heldPinDirs = await withRealPaths(taskPinRelease(heldRuns, removable).keptDirs, realPaths);
+  const heldThroughAlias = (dir: string) => {
+    const real = realPaths.get(dir);
+    return typeof real === 'string' && heldTaskDirs.paths.has(real);
+  };
   for (const candidate of removable) {
     await turn(async () => {
       try {
@@ -452,7 +407,11 @@ export async function runRetentionPass(
         const files: { source: string; store: RunRetentionStore; bytes: number }[] = [];
         for (const store of Object.keys(owned) as (keyof typeof owned)[])
           for (const source of owned[store]) {
-            if (!existsSync(source) || (store === 'task-dirs' && isTaskDirectoryAdmitting(source)))
+            if (
+              !existsSync(source) ||
+              (store === 'task-dirs' &&
+                (isTaskDirectoryAdmitting(source) || heldThroughAlias(source)))
+            )
               continue;
             files.push({ source, store, bytes: await diskBytes(source) });
           }
@@ -497,7 +456,7 @@ export async function runRetentionPass(
         const archiveTaskDirs = new Set(
           archiveFiles.filter((file) => file.store === 'task-dirs').map((file) => file.source),
         );
-        const keptPaths = new Set<string>();
+        let keptPaths: ReadonlySet<string> = new Set();
         const selected = new Set(files.map((file) => file.source));
         await stageStoragePaths(
           roots.archiveRoot,
@@ -520,76 +479,21 @@ export async function runRetentionPass(
               )
             )
               return false;
-            if (!pins.length) return true;
-
-            const isHeld = (owner: Run) =>
-              Boolean(owner.park || currentRetentionHold(owner, context, sources));
-            // An in-flight review or follow-up can start reading archived work after planning.
-            // Refresh only its missing-path owners, using the same stage lookup as live owners.
-            const sourceIds = new Set(sources.reviewPriors.keys());
-            for (const family of sources.followUps.keys())
-              for (const id of missingOwnersByFamily.get(family) ?? []) sourceIds.add(id);
-            const pinOwners = [...liveNow];
-            for (const id of sourceIds) {
-              if (!missingPathOwners.has(id) || getRun(id)) continue;
-              const owner = getCachedRunWithArchived(id);
-              if (owner) pinOwners.push(owner);
-            }
-            const protection = protectedPinPathsAtStage(
-              pinOwners,
-              activeAtIndex,
-              dirRuns,
+            if (!pins.length && !archiveTaskDirs.size) return true;
+            keptPaths = keptTaskStorage(run, {
+              pins,
+              taskDirs: archiveTaskDirs,
+              liveNow,
+              followUpFamilies: sources.followUps.keys(),
+              reviewPriors: sources.reviewPriors.keys(),
+              isHeld: (owner) =>
+                Boolean(owner.park || currentRetentionHold(owner, context, sources)),
+              dirOwners,
               realPaths,
-              isHeld,
-            );
-            let uncertain = protection.unresolved;
-            for (const id of unresolvedOwners) {
-              if (getRun(id)) continue; // Live owners were refreshed above.
-              const owner = getCachedRunWithArchived(id);
-              if (owner && isHeld(owner)) {
-                uncertain = true;
-                break;
-              }
-            }
-            // Share even a rejected check across all pins for that directory.
-            const checked = new Map<string, boolean>();
-            for (const pin of pins) {
-              const provenance: { taskDir?: unknown } = JSON.parse(
-                readFileSync(path.join(pin, 'provenance.json'), 'utf8'),
-              );
-              if (typeof provenance.taskDir !== 'string' || !path.isAbsolute(provenance.taskDir)) {
-                keptPaths.add(pin);
-                continue;
-              }
-              const dir = path.resolve(provenance.taskDir);
-              let deletable = checked.get(dir);
-              if (deletable === undefined) {
-                let held =
-                  isTaskDirectoryAdmitting(dir) ||
-                  current.keepsTaskDirectory(dir) ||
-                  pinHeld(dir) ||
-                  protection.paths.has(dir);
-                if (!held) {
-                  for (const id of dirRuns.get(dir) ?? []) {
-                    if (id === run.id) continue;
-                    const owner = getCachedRunWithArchived(id);
-                    if (owner && isHeld(owner)) {
-                      held = true;
-                      break;
-                    }
-                  }
-                }
-                if (held && archiveTaskDirs.has(dir)) keptPaths.add(dir);
-                deletable =
-                  !uncertain &&
-                  !held &&
-                  (pinReleased(dir) ||
-                    archiveTaskDirs.has(dir) ||
-                    readTaskPinPathNow(dir) === null);
-                checked.set(dir, deletable);
-              }
-              if (!deletable) keptPaths.add(pin);
-            }
+              heldTaskDirs: heldTaskDirs.paths,
+              keepsPin: (dir) => current.keepsTaskDirectory(dir) || pinHeld(dir),
+              pinReleased,
+            });
             return { keep: keptPaths };
           },
           deleteFiles,

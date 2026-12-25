@@ -266,18 +266,20 @@ export class RetentionPathOwners {
       liveFiles.set(kind, files);
       return files;
     };
-    const isKept = (kind: OwnedPathKind, file: string) =>
+    const indexed = (kind: OwnedPathKind, file: string) =>
       Boolean(this.stable.get(kind)!.get(file)?.some(keeps)) ||
       Boolean(
         this.hints
           .get(kind)!
           .get(file)
           ?.some((run) => keeps(run) && runPaths(kind, run, this.roots).includes(file)),
-      ) ||
-      (liveFiles.get(kind) ?? readLive(kind)).has(file);
+      );
+    const isKept = (kind: OwnedPathKind, file: string) =>
+      indexed(kind, file) || (liveFiles.get(kind) ?? readLive(kind)).has(file);
     return {
       owned: (run, wanted) => ownedPaths([run], isKept, this.roots, wanted),
       keepsTaskDirectory: (dir) => isKept('task-dirs', dir),
+      hasIndexedTaskOwner: (dir) => indexed('task-dirs', dir),
     };
   }
 }
@@ -291,6 +293,8 @@ export interface RetentionOwnersView {
   owned(run: Run, wanted?: (file: string) => boolean): RunOwnedPaths;
   /** Whether a kept run references task directory `dir`. */
   keepsTaskDirectory(dir: string): boolean;
+  /** True proves a kept run references `dir`; false proves nothing. Reads no other live run. */
+  hasIndexedTaskOwner(dir: string): boolean;
 }
 
 /** Shared node-local eligibility, with this gateway's in-flight task admission guard. */

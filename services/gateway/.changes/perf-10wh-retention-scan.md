@@ -1,1 +1,2 @@
-- The hourly storage cleanup reads the live runs only when a finished run still has files on disk, so it no longer uses more than a minute of gateway CPU every hour on a farm with many runs.
+- The hourly storage cleanup works out the live runs' storage paths only when a finished run still has files on disk, so it no longer uses more than a minute of gateway CPU every hour on a farm with many runs.
+- The hourly storage cleanup keeps a task directory that a live run reads through a symlink, even when the directory has no saved tool copies.
