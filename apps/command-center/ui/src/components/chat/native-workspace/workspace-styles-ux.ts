@@ -62,7 +62,6 @@ export const nativeWorkspaceUxStyles = css`
     color: ${unsafeCSS(colors.textSecondary)};
   }
   .change-dir-row:hover:not(:disabled) {
-    border-color: transparent;
     background: ${unsafeCSS(colors.bgCardHover)};
   }
   .change-dir-chevron {

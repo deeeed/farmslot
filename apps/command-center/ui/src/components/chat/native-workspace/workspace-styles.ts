@@ -244,12 +244,12 @@ export const nativeWorkspaceStyles = css`
     font-size: ${unsafeCSS(fonts.sizeSm)};
   }
   .change-row:hover:not(:disabled) {
-    border-color: transparent;
     background: ${unsafeCSS(colors.bgCardHover)};
   }
-  .change-row.selected {
+  .change-row.selected,
+  .change-row.selected:hover:not(:disabled) {
     background: rgba(99, 102, 241, 0.2);
-    border-color: ${unsafeCSS(colors.accent)}44;
+    border-color: ${unsafeCSS(colors.accentHover)};
   }
   .change-status {
     display: inline-flex;
