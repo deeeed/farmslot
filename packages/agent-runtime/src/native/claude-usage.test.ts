@@ -32,6 +32,17 @@ const answer = (session: unknown, subtype = 'success') => ({
   response: { session },
 });
 
+test('only the latest parent request can supply context occupancy', () => {
+  const tracker = new ClaudeTurnUsageTracker();
+  const result = { modelUsage: { [OPUS]: { contextWindow: 200_000 } } };
+  tracker.observeAssistantMessage({ id: 'first', model: OPUS, usage: { input_tokens: 190_000 } });
+  tracker.observeAssistantMessage({ id: 'first' });
+  tracker.observeAssistantMessage({ id: 'child' }, false);
+  assert.deepEqual(tracker.observeResult(result)?.context, { used: 190_000, size: 200_000 });
+  tracker.observeAssistantMessage({ id: 'second', model: OPUS });
+  assert.equal(tracker.observeResult(result)?.context, undefined);
+});
+
 test('cumulative result totals become per-turn cost and model usage', () => {
   const tracker = new ClaudeTurnUsageTracker();
   const turns = [

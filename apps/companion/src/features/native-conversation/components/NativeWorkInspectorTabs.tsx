@@ -20,6 +20,7 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { formatBytes } from '@farmslot/protocol/format';
 import {
+  NATIVE_SESSION_LOG_COST,
   WORK_DIRTY_WORDS,
   WORK_PR_CI,
   workAskOutcome,
@@ -417,15 +418,7 @@ export function HealthTab({ detail, onRollOver, ...input }: WorkInspectorTabProp
           <Text style={[styles.text, journal.large && { color: TONE_COLOR.warn }]}>
             {journal.label}
           </Text>
-          <View style={styles.bar}>
-            <View
-              style={{
-                backgroundColor: TONE_COLOR[journal.large ? 'warn' : 'accent'],
-                height: 5,
-                width: `${journal.percent}%`,
-              }}
-            />
-          </View>
+          {journal.large ? <Text style={styles.muted}>{NATIVE_SESSION_LOG_COST}</Text> : null}
           {journal.large && onRollOver ? (
             <Pressable
               testID="companion-work-roll-over"
@@ -493,6 +486,5 @@ export const workInspectorStyles = StyleSheet.create({
   action: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm, minHeight: 44 },
   image: { height: 240, width: '100%' },
   tile: { flexGrow: 1, minWidth: '30%' },
-  bar: { backgroundColor: colors.borderSubtle, borderRadius: 3, height: 5, overflow: 'hidden' },
 });
 const styles = workInspectorStyles;

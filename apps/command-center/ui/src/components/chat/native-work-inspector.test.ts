@@ -200,7 +200,7 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
 });
 
 test('health offers Replace session only for a large log that may be rolled over', () => {
-  const large = { ...session, journalBytes: 60 * 1024 * 1024 };
+  const large = { ...session, journalBytes: 600 * 1024 * 1024 };
   let rolled = 0;
   const roll = () => void rolled++;
   const tab = renderHealthTab({ ...data, session: large }, roll);
@@ -393,7 +393,7 @@ test('a past unit picked again is read again, not taken from the shared cache', 
 test('a row flags a stale proof and a large log, each only when it is so', () => {
   const strip = new ObservableWorkStrip();
   strip.work = { ...work, verifiedPass: false, freshness: 'stale' };
-  strip.facts = { journalBytes: 60 * 1024 * 1024 };
+  strip.facts = { journalBytes: 600 * 1024 * 1024 };
   assert.match(flat(strip.render()), /work-stale.*work-journal/);
   assert.doesNotMatch(flat(strip.render()), /work-verified/);
   strip.work = work;

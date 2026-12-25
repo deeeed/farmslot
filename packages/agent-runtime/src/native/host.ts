@@ -2,6 +2,7 @@ import { chmodSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 
+import { flushDeltasOnStop } from './manager/delta-batch.js';
 import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NativeConversationSubscription } from './conversation.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
@@ -44,6 +45,8 @@ const manager = new NativeSessionManager(
   join(root, 'sessions'),
   identity.executionNodeId ?? 'local',
 );
+
+flushDeltasOnStop();
 
 const STANDALONE_ACTION_METHODS = [
   'rename',

@@ -114,7 +114,7 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
   };
 }
 
-test('the alert offers a rollover above 50 MB and shows nothing at 50 MB', () => {
+test('the alert offers a rollover above 512 MB and shows nothing at 512 MB', () => {
   const render = (journalBytes: number) => {
     const session = makeSession('sess-limit', { journalBytes });
     const { host } = makeHost(session);
@@ -132,26 +132,26 @@ test('the alert offers a rollover above 50 MB and shows nothing at 50 MB', () =>
       (evaluation) => renderSessionRolloverButton(host, session, evaluation),
     );
   };
-  assert.equal(render(50 * MIB), nothing);
-  const alert = litText(render(50 * MIB + 1));
+  assert.equal(render(512 * MIB), nothing);
+  const alert = litText(render(512 * MIB + 1));
   assert.match(alert, /data-testid="native-session-health-pill"/);
-  assert.match(alert, /50 MB/);
+  assert.match(alert, /512 MB/);
   assert.match(alert, /data-testid="native-session-rollover-open"/);
 });
 
 test('the button leads with the journal size only when the alert shows another reason first', () => {
-  const session = makeSession('sess-label', { journalBytes: 126.4 * MIB });
+  const session = makeSession('sess-label', { journalBytes: 640.4 * MIB });
   const { host } = makeHost(session);
   const label = (fillPercent: number) =>
     litText(
       renderSessionRolloverButton(
         host,
         session,
-        evaluateNativeSessionHealth({ fillPercent, journalBytes: 126.4 * MIB, now: 0 }),
+        evaluateNativeSessionHealth({ fillPercent, journalBytes: 640.4 * MIB, now: 0 }),
       ),
     );
   assert.match(label(10), />\s*Replace session/);
-  assert.match(label(90), /126\.4 MB log · Replace session/);
+  assert.match(label(90), /640\.4 MB log · Replace session/);
 });
 
 test('workers, the Co-Pilot, compact views and closed sessions offer no rollover', () => {
@@ -170,7 +170,7 @@ test('workers, the Co-Pilot, compact views and closed sessions offer no rollover
 });
 
 test('nothing runs before the confirmation, and a double click starts one successor', async () => {
-  const session = makeSession('sess-double', { name: 'lead', journalBytes: 60 * MIB });
+  const session = makeSession('sess-double', { name: 'lead', journalBytes: 600 * MIB });
   const view = makeHost(session);
   view.open();
   assert.equal(view.calls.length, 0);

@@ -1,0 +1,1 @@
+- Describe how streamed deltas are batched into the session journal and which raw tool data it leaves out.

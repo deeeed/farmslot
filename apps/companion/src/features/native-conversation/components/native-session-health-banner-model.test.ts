@@ -62,7 +62,7 @@ test('resolveCompanionSessionHealthBannerModel hides healthy and worker-managed 
   assert.equal(
     resolveCompanionSessionHealthBannerModel({
       ...BASE,
-      session: makeSession({ workerManaged: true, journalBytes: 760 * MIB }),
+      session: makeSession({ workerManaged: true, journalBytes: 3072 * MIB }),
     }),
     null,
   );
@@ -71,7 +71,7 @@ test('resolveCompanionSessionHealthBannerModel hides healthy and worker-managed 
 test('a journal warning on a compacting session with healthy context starts as a quiet pill', () => {
   const quiet = resolveCompanionSessionHealthBannerModel({
     ...BASE,
-    session: makeSession({ journalBytes: 60 * MIB }),
+    session: makeSession({ journalBytes: 600 * MIB }),
   });
   assert.ok(quiet);
   assert.equal(quiet.displayState, 'collapsed');
@@ -84,7 +84,7 @@ test('a journal warning on a compacting session with healthy context starts as a
   const plain = resolveCompanionSessionHealthBannerModel({
     ...BASE,
     canStartHere: false,
-    session: makeSession({ journalBytes: 60 * MIB, capabilities: NO_COMPACTION }),
+    session: makeSession({ journalBytes: 600 * MIB, capabilities: NO_COMPACTION }),
   });
   assert.equal(plain?.displayState, 'expanded');
   assert.equal(plain?.showCompact, false);
@@ -92,7 +92,7 @@ test('a journal warning on a compacting session with healthy context starts as a
 });
 
 test('a snooze survives later turns until critical, and a critical snooze keeps the red pill', () => {
-  const session = makeSession({ journalBytes: 60 * MIB, capabilities: NO_COMPACTION });
+  const session = makeSession({ journalBytes: 600 * MIB, capabilities: NO_COMPACTION });
   const warn = resolveCompanionSessionHealthBannerModel({ ...BASE, session });
   assert.ok(warn);
   assert.equal(warn.displayState, 'expanded');
@@ -102,7 +102,7 @@ test('a snooze survives later turns until critical, and a critical snooze keeps 
   const laterTurn = resolveCompanionSessionHealthBannerModel({
     ...BASE,
     dismissal,
-    session: { ...session, turnCount: 30, journalBytes: 120 * MIB },
+    session: { ...session, turnCount: 30, journalBytes: 1200 * MIB },
   });
   assert.equal(laterTurn?.displayState, 'collapsed');
   assert.equal(laterTurn?.snoozed, true);
@@ -122,7 +122,7 @@ test('a snooze survives later turns until critical, and a critical snooze keeps 
   assert.equal(escalated.displayState, 'expanded');
   assert.equal(escalated.tone, 'critical');
   assert.equal(escalated.pillLabel, '92% ctx');
-  assert.equal(escalated.detailLabel, '60 MB · Session too large');
+  assert.equal(escalated.detailLabel, '600 MB · Session too large');
   assert.equal(escalated.snoozeLabel, 'Collapse');
   assert.equal(escalated.sheetSnoozeLabel, 'Collapse to pill');
 

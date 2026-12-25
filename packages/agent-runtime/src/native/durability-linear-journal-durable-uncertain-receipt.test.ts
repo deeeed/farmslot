@@ -42,12 +42,13 @@ test('linear journal, durable uncertain receipt, exact recovery and stale genera
     assert.equal(submitted.length, 1);
     assert.equal(submitted[0]?.text, 'long-prompt-marker');
     assert.equal(submitted[0]?.commandId, 'long');
-    const page = manager.read('owner', session.id, 0, 17);
-    assert.equal(page.events.length, 17);
-    assert.equal(page.cursor, 17);
+    // The streamed reply is journaled in merged batches, so page below its shortest history.
+    const page = manager.read('owner', session.id, 0, 3);
+    assert.equal(page.events.length, 3);
+    assert.equal(page.cursor, 3);
     assert.equal(page.hasMore, true);
     assert.throws(() => manager.read('owner', session.id, 0, 501), /limit/);
-    assert.equal(manager.read('owner', session.id, 17, 17).events[0]?.sequence, 18);
+    assert.equal(manager.read('owner', session.id, 3, 3).events[0]?.sequence, 4);
     await manager.send('owner', session.id, 'pending-approval', 'approval');
     await until(() => manager.read('owner', session.id).pendingRequests.length === 1);
     const request = manager.read('owner', session.id).pendingRequests[0]!;

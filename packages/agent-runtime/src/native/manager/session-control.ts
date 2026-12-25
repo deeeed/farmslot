@@ -18,6 +18,7 @@ import { buildWorkerCompactionEvent } from '../compaction-events.js';
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
 import { openConversation, snapshotSession } from './conversation-view.js';
+import { flushDeltas } from './delta-batch.js';
 import { eventCount, eventPage } from './event-window.js';
 import { appendSessionEvent } from './events.js';
 import { ensureWindow, persistRecord, sessionRecord } from './journal.js';
@@ -194,7 +195,10 @@ export function readSession(
   ) {
     if (!Number.isSafeInteger(limit)) throw new Error('Invalid native event limit');
     if (file) ensureWindow(state, candidate, file);
-    else reconcileMissingProcess(state, candidate, state.processObservations);
+    else {
+      flushDeltas(candidate);
+      reconcileMissingProcess(state, candidate, state.processObservations);
+    }
     const { queuedCount, ...page } = turnPage(candidate, file, after, limit < 0 ? -limit : 0);
     return {
       ...page,

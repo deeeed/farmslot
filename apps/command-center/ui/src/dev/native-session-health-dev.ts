@@ -7,7 +7,7 @@ const MIB = 1024 * 1024;
 
 /**
  * `#dev/native-session?replay=health` (a compacting session whose log passed the warn line while
- * context is healthy: the quiet pill) and `replay=health-critical` (a 200 MB log on a runner that
+ * context is healthy: the quiet pill) and `replay=health-critical` (a 3 GB log on a runner that
  * cannot compact: the expanded red strip).
  */
 export function createNativeHealthFixture(
@@ -21,7 +21,7 @@ export function createNativeHealthFixture(
     state: 'idle',
     hostPid: 1,
     turnCount: 412,
-    journalBytes: (variant === 'critical' ? 200 : 60) * MIB,
+    journalBytes: (variant === 'critical' ? 3072 : 600) * MIB,
     startedAt: new Date(Date.now() - 30 * 3_600_000).toISOString(),
     capabilities: { ...base.capabilities, contextCompaction: variant === 'warn' },
   };

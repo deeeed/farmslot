@@ -133,6 +133,8 @@ let tree: NativeProcessTree | undefined;
 const runnerCleanupTrees: NativeProcessTree[] = [];
 let stopObservingTree: (() => void) | undefined;
 let hostReleased = false;
+/** Leave room for descendant cleanup and confirmation inside the 10 s client deadline. */
+const HOST_STOP_GRACE_MS = 3_000;
 let stopping = false;
 let settled = false;
 let homeRemoved = false;
@@ -152,7 +154,13 @@ function stopHost(error?: unknown): void {
     // Stopping the child still takes precedence; cleanup retries the readiness removal.
     failure = `${failure ?? 'Native stop'}; readiness removal: ${(error as Error).message}`;
   }
-  if (child.pid) child.kill(error === undefined ? 'SIGTERM' : 'SIGKILL');
+  if (!child.pid) return;
+  child.kill(error === undefined ? 'SIGTERM' : 'SIGKILL');
+  // The host handles SIGTERM to flush its journals, so one that hangs needs the harder stop.
+  if (error === undefined)
+    setTimeout(() => {
+      if (!settled && child.kill('SIGKILL')) failure = 'Native host did not stop after SIGTERM';
+    }, HOST_STOP_GRACE_MS).unref();
 }
 
 // Register failure handlers before any post-fork filesystem or process probes.
@@ -197,7 +205,10 @@ function settle(): void {
     },
   );
 }
-child.once('exit', settle);
+child.once('exit', (code, signal) => {
+  if (stopping && signal !== 'SIGTERM') failure ??= `Native host exited with ${signal ?? code}`;
+  settle();
+});
 // Spawn failure may emit close without exit; no PID means no host was released.
 child.once('close', () => {
   if (!child.pid) settle();

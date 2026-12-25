@@ -1,6 +1,7 @@
 import { type NativeToolDiff, truncateUtf8Text } from '@farmslot/protocol';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
+import { withoutRawToolData } from '../raw-tool-data.js';
 import type { NativeEventInput } from '../types.js';
 
 const MAX_TOOL_DIFFS_BYTES = 128 * 1024;
@@ -129,7 +130,7 @@ function compactToolEvent(event: NativeEventInput): NativeEventInput {
 
 /** Bound observations without changing command acceptance or authoritative results. */
 export function compactEventDiagnostics(event: NativeEventInput): NativeEventInput {
-  const bounded = compactToolEvent(compactInitialToolDiffs(event));
+  const bounded = compactToolEvent(compactInitialToolDiffs(withoutRawToolData(event)));
   if (Buffer.byteLength(JSON.stringify(bounded)) <= MAX_DIAGNOSTIC_EVENT_BYTES) return bounded;
   const diffsResult = bounded.tool?.diffs?.length
     ? compactToolDiffs(bounded.tool.diffs, 64 * 1024)

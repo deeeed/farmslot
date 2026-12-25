@@ -12,7 +12,10 @@ export type NativeSessionHealthSignalKind = 'context' | 'journal' | 'cost' | 'ag
 export interface NativeSessionHealthPolicy {
   contextWarnPercent: number;
   contextCriticalPercent: number;
-  /** Unlike the other lines, a journal warns only above this size, not at it. */
+  /**
+   * Disk use and host startup time only: the host holds a bounded window of any journal in memory.
+   * Unlike the other lines, a journal warns only above this size, not at it.
+   */
   journalWarnBytes: number;
   journalCriticalBytes: number;
   costWarnUsd: number;
@@ -26,8 +29,8 @@ const MIB = 1024 * 1024;
 export const DEFAULT_NATIVE_SESSION_HEALTH_POLICY: Readonly<NativeSessionHealthPolicy> = {
   contextWarnPercent: 70,
   contextCriticalPercent: 85,
-  journalWarnBytes: 50 * MIB,
-  journalCriticalBytes: 150 * MIB,
+  journalWarnBytes: 512 * MIB,
+  journalCriticalBytes: 2048 * MIB,
   costWarnUsd: 50,
   costCriticalUsd: 200,
   ageWarnHours: 24,
@@ -73,6 +76,12 @@ export function resolveNativeSessionHealthPolicy(
   overrides: Partial<NativeSessionHealthPolicy> = {},
 ): NativeSessionHealthPolicy {
   const policy = { ...DEFAULT_NATIVE_SESSION_HEALTH_POLICY, ...overrides };
+  // A critical-only override could previously rely on the 50 MiB warning line.
+  if (
+    overrides.journalWarnBytes === undefined &&
+    policy.journalCriticalBytes <= policy.journalWarnBytes
+  )
+    policy.journalWarnBytes = 50 * MIB;
   for (const key of NATIVE_SESSION_HEALTH_POLICY_KEYS) {
     const value = policy[key];
     if (!Number.isFinite(value) || value <= 0)
@@ -183,17 +192,19 @@ export function evaluateNativeSessionInfoHealth(
 export type NativeSessionHealthAction = 'none' | 'compact' | 'handover';
 
 /**
- * Compaction shrinks the context window only: a grown journal, spend or age needs a fresh session.
- * Compact when context is the most severe reason and the runner compacts natively.
+ * Compact whenever context is among the most severe reasons and the runner compacts natively: a
+ * grown journal, spend or age beside it is no reason to leave the context full. Compaction shrinks
+ * the context window only, so without a context breach those need a fresh session.
  */
 export function nativeSessionHealthAction(
   evaluation: NativeSessionHealthEvaluation,
   session: Pick<NativeSessionInfo, 'capabilities'>,
 ): NativeSessionHealthAction {
   if (evaluation.tone === 'ok') return 'none';
-  const worst = evaluation.signals.filter((entry) => entry.tone === evaluation.tone);
-  const contextOnly = worst.every((entry) => entry.kind === 'context');
-  return contextOnly && session.capabilities.contextCompaction === true ? 'compact' : 'handover';
+  const contextIsWorst = evaluation.signals.some(
+    (entry) => entry.kind === 'context' && entry.tone === evaluation.tone,
+  );
+  return contextIsWorst && session.capabilities.contextCompaction === true ? 'compact' : 'handover';
 }
 
 function formatCompactSignalLabel(entry: NativeSessionHealthSignal): string {
@@ -223,7 +234,12 @@ export function formatNativeSessionHealthStripDetail(
 ): string {
   if (evaluation.tone === 'ok' || evaluation.signals.length === 0) return '';
   const extras = evaluation.signals.slice(1).map(formatCompactSignalLabel);
-  const status = evaluation.tone === 'critical' ? 'Session too large' : 'Session growing';
+  const status =
+    evaluation.signals[0]?.kind === 'journal'
+      ? 'Large session log'
+      : evaluation.tone === 'critical'
+        ? 'Session too large'
+        : 'Session growing';
   return [...extras, status].join(' · ');
 }
 
@@ -250,6 +266,10 @@ export function nativeSessionHealthContextIsLean(
   );
 }
 
+/** What a growing session log costs, for every surface that explains it. */
+export const NATIVE_SESSION_LOG_COST =
+  'The session log uses disk space and adds to host startup time; it does not fill host memory.';
+
 /** Why the banner shows: only a breaching context signal claims each turn re-sends more history. */
 export function describeNativeSessionHealth(
   evaluation: NativeSessionHealthEvaluation,
@@ -258,22 +278,15 @@ export function describeNativeSessionHealth(
   if (evaluation.tone === 'ok') return '';
   const reasons = evaluation.signals.map((entry) => entry.label).join(' · ');
   const critical = evaluation.tone === 'critical';
-  // Only a grown journal threatens host memory, and only a full context makes each turn re-send
-  // a long history; spend and age alone claim neither.
-  const oom = evaluation.signals.some(
-    (entry) => entry.kind === 'journal' && entry.tone === 'critical',
-  )
-    ? 'It risks a host out-of-memory crash. '
-    : '';
+  // Only a full context makes each turn re-send a long history; a journal, spend and age do not.
   const growth = evaluation.signals.some((entry) => entry.kind === 'context')
     ? critical
       ? 'Every turn re-sends a very long history.'
       : 'Each turn re-sends more history, so it costs more.'
     : nativeSessionHealthContextIsLean(evaluation, session)
-      ? 'Compaction keeps prompt context lean, but the session log and host memory keep growing until you start a fresh session.'
-      : 'The session log and host memory keep growing until you start a fresh session.';
-  const risk = `${oom}${growth}`;
-  return `${reasons}. ${risk}`;
+      ? `Compaction keeps prompt context lean. ${NATIVE_SESSION_LOG_COST}`
+      : NATIVE_SESSION_LOG_COST;
+  return `${reasons}. ${growth}`;
 }
 
 export type NativeSessionHealthBannerState = 'hidden' | 'expanded' | 'collapsed';

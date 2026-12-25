@@ -99,6 +99,11 @@ export class TurnIndex {
 
 const indexes = new WeakMap<NativeSessionEvent[], TurnIndex>();
 
+/** Hand over the index of a replay's events, so the first turn read needs no scan of its own. */
+export function keepTurnIndex(events: NativeSessionEvent[], index: TurnIndex): void {
+  indexes.set(events, index);
+}
+
 type IndexedRecord = Pick<SessionRecord, 'events' | 'eventWindow' | 'commands'>;
 
 // Indexes each event once as it arrives; earlier ones no longer retained are read from the journal.

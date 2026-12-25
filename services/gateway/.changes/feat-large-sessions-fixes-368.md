@@ -1,0 +1,1 @@
+- Automatic compaction works at any session log size: sessions over 50 MB, or old or costly ones, now get `/compact` when their context is nearly full. A handover brief is still written for the other critical reasons.

@@ -254,6 +254,7 @@ function foldUsageEvent(
     ...(observedModel ? { activeModel: observedModel } : {}),
     lastSequence: event.sequence,
     ...(event.at ? { lastUsageAt: event.at } : {}),
+    ...(usage.context ? { lastContextSequence: event.sequence } : {}),
   };
   applyParsedUsage(next, parsed, usage, alreadyRecorded, costAlreadyRecorded);
 
