@@ -1,0 +1,1 @@
+- Review requests whose pull request has merged are no longer re-read from GitHub every 30 seconds. Open and closed pull requests keep their schedule, and a refresh or review start still reads GitHub.

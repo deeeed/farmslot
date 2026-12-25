@@ -87,6 +87,7 @@ import { unsubscribeWorkerTerminalPty } from './methods/terminal-worker.js';
 import { tmuxWorkerObservedList } from './methods/tmux-workers.js';
 import { workerSessionHistorySubscriptionKey } from './methods/worker-session-history.js';
 import { metroUnsubscribeAll } from './methods/workspace.js';
+import { sessionListReply } from './native-control/session-list-delta.js';
 import {
   measureGatewayRequest,
   recordGatewayBroadcast,
@@ -1078,7 +1079,7 @@ async function dispatchMessage(
       state.ws,
       frame.id,
       !refusal,
-      refusal ? undefined : result.payload,
+      refusal ? undefined : sessionListReply(frame, reader, result.payload),
       refusal,
       result.resourceState,
     );

@@ -1,4 +1,9 @@
-import { readStoredQueryBatch, type ResourceStore } from '@farmslot/protocol/client-cache';
+import {
+  type ContentKey,
+  readStoredQueryBatch,
+  type ResourceStore,
+  type StoredResourceContent,
+} from '@farmslot/protocol/client-cache';
 
 import {
   createSqliteResourceStore,
@@ -16,6 +21,35 @@ import {
 export interface WorkerDatabase {
   database: ResourceSqliteDatabase;
   storage: BrowserStoreDiagnostics['storage'];
+}
+
+type ContentRequest = Extract<
+  StoreWorkerRequest,
+  { key: ContentKey } | { alias: string } | { entry: StoredResourceContent }
+>;
+
+async function dispatchContentOperation(
+  store: ResourceStore,
+  request: ContentRequest,
+): Promise<unknown> {
+  switch (request.operation) {
+    case 'hasContent':
+      return store.hasContent(request.key);
+    case 'getContent':
+      return store.getContent(request.key);
+    case 'putContentAlias':
+      return store.putContentAlias(request.alias, request.key);
+    case 'getContentByAlias':
+      return store.getContentByAlias(request.alias);
+    case 'putContent':
+      return store.putContent(request.entry);
+    case 'touchContent':
+      return store.touchContent(request.key, request.accessedAt, request.origin);
+    case 'retainContent':
+      return store.retainContent(request.key, request.accessedAt, request.placement);
+    case 'deleteContent':
+      return store.deleteContent(request.key);
+  }
 }
 
 async function dispatchStoreOperation(
@@ -48,24 +82,10 @@ async function dispatchStoreOperation(
       return store.getRows?.(request.key);
     case 'mergeRows':
       return store.mergeRows?.(request.key, request.merge);
-    case 'hasContent':
-      return store.hasContent(request.key);
-    case 'getContent':
-      return store.getContent(request.key);
-    case 'putContentAlias':
-      return store.putContentAlias(request.alias, request.key);
-    case 'getContentByAlias':
-      return store.getContentByAlias(request.alias);
-    case 'putContent':
-      return store.putContent(request.entry);
-    case 'touchContent':
-      return store.touchContent(request.key, request.accessedAt, request.origin);
-    case 'retainContent':
-      return store.retainContent(request.key, request.accessedAt, request.placement);
-    case 'deleteContent':
-      return store.deleteContent(request.key);
     case 'listContent':
       return store.listContent();
+    case 'getAliasedArtifacts':
+      return store.getAliasedArtifacts?.(request.maxBytes);
     case 'byteTotals':
       return store.byteTotals();
     case 'deleteAll':
@@ -75,6 +95,8 @@ async function dispatchStoreOperation(
       stores.delete(request.handle);
       return result;
     }
+    default:
+      return dispatchContentOperation(store, request);
   }
 }
 
