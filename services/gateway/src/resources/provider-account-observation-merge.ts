@@ -174,7 +174,11 @@ export function mergeRunnerSeat(
     at,
     hostUnavailable,
   );
-  const coolingRow = keep(sample.cooling, previous?.cooling) ? previous!.row : sample.row;
+  const coolingRow =
+    keep(sample.cooling, previous?.cooling) ||
+    (sample.cooling === 'failed' && Boolean(previous?.row.cooling?.length))
+      ? previous!.row
+      : sample.row;
   return {
     row: {
       ...identityRow,

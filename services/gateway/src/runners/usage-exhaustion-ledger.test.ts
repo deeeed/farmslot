@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { DEFAULT_EXTENDED_COOLING_MS, DEFAULT_SESSION_COOLING_MS } from './provider-accounts.js';
 import {
+  exhaustionLedgerPath,
+  findActiveExhaustion,
   isAccountExhausted,
   loadExhaustionLedger,
   markAccountExhausted,
@@ -205,5 +207,47 @@ describe('usage exhaustion ledger', () => {
     });
     assert.equal(replaced.expirySource, 'provider');
     assert.equal(replaced.expiresAt, shortProvider);
+  });
+
+  it('drops malformed non-object entries when loading or querying the ledger', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-malformed-'));
+    const now = Date.parse('2026-12-25T12:00:00.000Z');
+    const validReset = '2026-12-26T15:00:00.000Z';
+    writeFileSync(
+      exhaustionLedgerPath(home),
+      JSON.stringify({
+        version: 1,
+        entries: {
+          badNull: null,
+          badShape: { label: 'broken' },
+          valid: {
+            label: 'claude:org-ok',
+            provider: 'claude',
+            accountIdentity: 'claude:org-ok',
+            tier: 'session',
+            exhaustedAt: '2026-12-25T11:00:00.000Z',
+            expiresAt: validReset,
+          },
+        },
+      }),
+      'utf8',
+    );
+    const loaded = loadExhaustionLedger(home);
+    assert.deepEqual(Object.keys(loaded.entries), ['valid']);
+    const rawInMemory = JSON.parse(
+      JSON.stringify({
+        version: 1,
+        entries: {
+          ...loaded.entries,
+          injected: null,
+        },
+      }),
+    );
+    const hit = findActiveExhaustion(['claude:org-ok'], {
+      provider: 'claude',
+      ledger: rawInMemory,
+      now: () => now,
+    });
+    assert.equal(hit?.expiresAt, validReset);
   });
 });

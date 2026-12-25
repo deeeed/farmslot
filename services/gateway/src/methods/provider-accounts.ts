@@ -124,12 +124,12 @@ function recordExhaustedMirror(
   mirror: ProviderRunnerUsageMirror | null | undefined,
   nowMs: number,
   home?: string,
-): boolean {
+): 'written' | 'none' | 'failed' {
   const resetsAt = mirror?.windows?.length ? exhaustedWindowResetsAt(mirror.windows, nowMs) : null;
-  if (!resetsAt) return false;
+  if (!resetsAt) return 'none';
   const accountIdentities = canonicalKeysForUsage(runner, mirror);
   if (!accountIdentities.length && label === AMBIENT_ACCOUNT_LABEL && runner !== 'codex') {
-    return false;
+    return 'none';
   }
   try {
     markAccountExhausted({
@@ -140,13 +140,52 @@ function recordExhaustedMirror(
       ...(home ? { home } : {}),
       now: () => nowMs,
     });
-    return true;
+    return 'written';
   } catch (err) {
-    // Optional exhaustion-ledger write: never fail the read-only snapshot if the ledger is unreadable.
+    // Optional exhaustion-ledger write: preserve fresh identity/quota and mark cooling as failed.
     console.warn(
       `[providerAccounts.snapshot] exhaustion ledger write failed: ${(err as Error).message}`,
     );
-    return false;
+    return 'failed';
+  }
+}
+
+function mergeIdentityCoolingWithStatus(
+  row: Pick<ProviderRunnerAccountStatus, 'runner' | 'activeLabel' | 'usage' | 'seats'>,
+  localCooling: readonly ProviderRunnerCoolingEntry[] = [],
+  options: { home?: string; now?: () => number } = {},
+): { entries: ProviderRunnerCoolingEntry[]; failed: boolean } {
+  const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
+  for (const entry of localCooling) byLabel.set(entry.label, entry);
+  try {
+    const ledger = loadExhaustionLedger(options.home);
+    const now = options.now ?? Date.now;
+    const check = (label: string, keys: readonly string[]) => {
+      if (!keys.length) return;
+      const hit = findActiveExhaustion(keys, { provider: row.runner, ledger, now });
+      if (!hit) return;
+      const existing = byLabel.get(label);
+      if (
+        !existing ||
+        (hit.expiresAt && (!existing.expiresAt || hit.expiresAt > existing.expiresAt))
+      ) {
+        byLabel.set(label, { label, tier: hit.tier, expiresAt: hit.expiresAt });
+      }
+    };
+    const hostKeys = canonicalKeysForUsage(row.runner, row.usage);
+    check(row.activeLabel ?? AMBIENT_ACCOUNT_LABEL, hostKeys);
+    for (const seat of row.seats ?? []) {
+      if (!seat.seat) continue;
+      const seatKeys = canonicalKeysForUsage(row.runner, seat);
+      check(seat.seat.profile, seatKeys);
+    }
+    return { entries: [...byLabel.values()], failed: false };
+  } catch (err) {
+    // Optional enrichment: keep local host cooling and report cooling failed so retained fences survive.
+    console.warn(
+      `[providerAccounts.snapshot] identity cooling read failed: ${(err as Error).message}`,
+    );
+    return { entries: [...byLabel.values()], failed: true };
   }
 }
 
@@ -156,39 +195,7 @@ export function mergeIdentityCooling(
   localCooling: readonly ProviderRunnerCoolingEntry[] = [],
   options: { home?: string; now?: () => number } = {},
 ): ProviderRunnerCoolingEntry[] {
-  const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
-  for (const entry of localCooling) byLabel.set(entry.label, entry);
-  let ledger: ReturnType<typeof loadExhaustionLedger>;
-  try {
-    ledger = loadExhaustionLedger(options.home);
-  } catch (err) {
-    // Optional enrichment: an unreadable local ledger keeps existing cooling and preserves cooling error status.
-    console.warn(
-      `[providerAccounts.snapshot] identity cooling read failed: ${(err as Error).message}`,
-    );
-    return [...byLabel.values()];
-  }
-  const now = options.now ?? Date.now;
-  const check = (label: string, keys: readonly string[]) => {
-    if (!keys.length) return;
-    const hit = findActiveExhaustion(keys, { provider: row.runner, ledger, now });
-    if (!hit) return;
-    const existing = byLabel.get(label);
-    if (
-      !existing ||
-      (hit.expiresAt && (!existing.expiresAt || hit.expiresAt > existing.expiresAt))
-    ) {
-      byLabel.set(label, { label, tier: hit.tier, expiresAt: hit.expiresAt });
-    }
-  };
-  const hostKeys = canonicalKeysForUsage(row.runner, row.usage);
-  check(row.activeLabel ?? AMBIENT_ACCOUNT_LABEL, hostKeys);
-  for (const seat of row.seats ?? []) {
-    if (!seat.seat) continue;
-    const seatKeys = canonicalKeysForUsage(row.runner, seat);
-    check(seat.seat.profile, seatKeys);
-  }
-  return [...byLabel.values()];
+  return mergeIdentityCoolingWithStatus(row, localCooling, options).entries;
 }
 
 async function coolingForCodex(
@@ -269,22 +276,24 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
     const localCodexEntries = sub.runner === 'codex' && 'entries' in cooling ? cooling.entries : [];
     const seats = seatRows[index];
     const joined = joinSeatUsage(usageFromSubscription(sub), seats ?? []);
-    if (
-      recordExhaustedMirror(
-        sub.runner,
-        sub.accountLabel ?? AMBIENT_ACCOUNT_LABEL,
-        joined.usage,
-        nowMs,
-      )
-    ) {
-      recordedFleetFence = true;
-    }
+    let coolingWriteFailed = false;
+    const hostWrite = recordExhaustedMirror(
+      sub.runner,
+      sub.accountLabel ?? AMBIENT_ACCOUNT_LABEL,
+      joined.usage,
+      nowMs,
+    );
+    if (hostWrite === 'written') recordedFleetFence = true;
+    else if (hostWrite === 'failed') coolingWriteFailed = true;
     for (const seat of joined.seats) {
-      if (
-        recordExhaustedMirror(sub.runner, seat.seat?.profile ?? AMBIENT_ACCOUNT_LABEL, seat, nowMs)
-      ) {
-        recordedFleetFence = true;
-      }
+      const seatWrite = recordExhaustedMirror(
+        sub.runner,
+        seat.seat?.profile ?? AMBIENT_ACCOUNT_LABEL,
+        seat,
+        nowMs,
+      );
+      if (seatWrite === 'written') recordedFleetFence = true;
+      else if (seatWrite === 'failed') coolingWriteFailed = true;
     }
     const baseRow: ProviderRunnerAccountStatus = {
       runner: sub.runner,
@@ -296,17 +305,25 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
       ...(joined.seats.length ? { seats: joined.seats } : {}),
       ...(sub.error && status === 'error' ? { error: sub.error } : {}),
     };
-    const mergedCooling = mergeIdentityCooling(baseRow, localCodexEntries, { now: () => nowMs });
+    const mergedCooling = mergeIdentityCoolingWithStatus(baseRow, localCodexEntries, {
+      now: () => nowMs,
+    });
+    const coolingFailed =
+      coolingWriteFailed ||
+      mergedCooling.failed ||
+      (sub.runner === 'codex' && !('entries' in cooling));
     return {
       row: {
         ...baseRow,
-        ...(mergedCooling.length ? { cooling: mergedCooling } : {}),
+        ...(mergedCooling.entries.length ? { cooling: mergedCooling.entries } : {}),
       },
       ...sub.outcome,
       // A live native read is the active seat's quota; a failed host-level probe is then moot.
       ...(joined.nativeRead ? { quota: 'observed' as const } : {}),
       ...(seats ? {} : { seats: 'failed' as const }),
-      ...(sub.runner === 'codex' ? { cooling: 'entries' in cooling ? 'observed' : 'failed' } : {}),
+      ...(sub.runner === 'codex' || coolingFailed
+        ? { cooling: coolingFailed ? ('failed' as const) : ('observed' as const) }
+        : {}),
     };
   });
   if (recordedFleetFence) {

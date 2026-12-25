@@ -60,11 +60,28 @@ export function loadExhaustionLedger(home = currentFarmPaths('node').config): Ex
   try {
     const raw = readFileSync(filePath, 'utf8').trim();
     if (!raw) return { version: 1, entries: {} };
-    const data = JSON.parse(raw) as ExhaustionLedgerFile;
-    if (data.version !== 1 || typeof data.entries !== 'object' || !data.entries) {
+    const data = JSON.parse(raw) as { version?: unknown; entries?: unknown };
+    if (
+      data.version !== 1 ||
+      typeof data.entries !== 'object' ||
+      !data.entries ||
+      Array.isArray(data.entries)
+    ) {
       return { version: 1, entries: {} };
     }
-    return data;
+    const entries: Record<string, ExhaustionEntry> = {};
+    for (const [key, value] of Object.entries(data.entries)) {
+      if (
+        value &&
+        typeof value === 'object' &&
+        typeof (value as Partial<ExhaustionEntry>).label === 'string' &&
+        typeof (value as Partial<ExhaustionEntry>).provider === 'string' &&
+        typeof (value as Partial<ExhaustionEntry>).expiresAt === 'string'
+      ) {
+        entries[key] = value as ExhaustionEntry;
+      }
+    }
+    return { version: 1, entries };
   } catch {
     // Corrupt ledger must not brick dispatch — start empty and let the next write repair it.
     return { version: 1, entries: {} };
@@ -105,7 +122,7 @@ export function findActiveExhaustion(
   let best: ExhaustionEntry | undefined;
   let bestExpiry = -Infinity;
   const consider = (entry: ExhaustionEntry | undefined) => {
-    if (!entry) return;
+    if (!entry || typeof entry !== 'object') return;
     if (options.provider && entry.provider !== options.provider) return;
     const expiry = Date.parse(entry.expiresAt);
     if (!Number.isFinite(expiry) || expiry <= nowMs) return;
@@ -117,7 +134,9 @@ export function findActiveExhaustion(
   for (const key of exact) consider(ledger.entries[key]);
   for (const key of lowered) consider(ledger.entries[key]);
   for (const entry of Object.values(ledger.entries)) {
-    const id = entry.accountIdentity?.trim().toLowerCase();
+    if (!entry || typeof entry !== 'object') continue;
+    const id =
+      typeof entry.accountIdentity === 'string' ? entry.accountIdentity.trim().toLowerCase() : '';
     if (id && lowered.has(id)) consider(entry);
   }
   return best;

@@ -453,3 +453,18 @@ test('syncCooling immediately publishes canonical fences across retained sibling
   assert.equal(snap.machines[0]?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
   assert.equal(snap.machines[1]?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
 });
+
+test('a failed cooling sample preserves previously retained cooling fences while publishing fresh quota', async () => {
+  const first = seat('claude', 0);
+  first.row.cooling = [
+    { label: 'ambient', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' },
+  ];
+  const second = seat('claude', 10, { cooling: 'failed' });
+  const samples: ProviderSeatSample[] = [{ runners: [first] }, { runners: [second] }];
+  const { owner } = harness({ sample: async () => samples.shift()! });
+  await owner.read({ machines: ['alpha'] }, false, managed);
+  const [machine] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+  assert.equal(machine?.runners[0]?.usage?.remainingPercent, 10);
+  assert.equal(machine?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
+  assert.equal(machine?.runners[0]?.observations?.cooling?.status, 'error');
+});
