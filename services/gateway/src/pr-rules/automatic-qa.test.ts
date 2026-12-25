@@ -200,6 +200,7 @@ async function fixture(t: TestContext, generation?: number) {
   const file = path.join(root, `rules-${Math.random()}.json`);
   let authorized = true;
   let head = HEAD;
+  let state = 'open';
   let reads = 0;
   let onRead: (() => void) | undefined;
   const collect = async () => {
@@ -210,7 +211,7 @@ async function fixture(t: TestContext, generation?: number) {
       headSha: head,
       title: 'PR',
       observedAt: new Date().toISOString(),
-      facts: { state: { state: 'known', value: 'open' }, draft: { state: 'known', value: false } },
+      facts: { state: { state: 'known', value: state }, draft: { state: 'known', value: false } },
     };
     return { subjects: [subject], complete: true, errors: [], ignoredItems: 0 };
   };
@@ -252,6 +253,9 @@ async function fixture(t: TestContext, generation?: number) {
     },
     head: (value: string) => {
       head = value;
+    },
+    state: (value: string) => {
+      state = value;
     },
     onRead: (hook?: () => void) => {
       onRead = hook;
@@ -363,6 +367,36 @@ test('disabled and edited defaults block automatic QA without absorbing them or 
     autoStart: false,
   });
   assert.equal((await f.service.refreshSubmission('owner', manual.id)).error, undefined);
+});
+
+for (const [name, head] of [
+  ['a merged PR', HEAD],
+  ['a merged PR whose head no longer matches the source review', 'b'.repeat(40)],
+])
+  test(`automatic QA of ${name} is read once and stays blocked`, async (t) => {
+    const f = await fixture(t);
+    const run = source(t);
+    f.state('merged');
+    f.head(head);
+    await f.service.tick();
+    const { error } = run.qaAfterReview!;
+    assert(error);
+    await f.service.tick();
+    await f.service.tick();
+    assert.equal(f.reads(), 1);
+    assert.equal(run.qaAfterReview?.state, 'blocked');
+    assert.equal(run.qaAfterReview?.error, error);
+    await f.service.refreshSubmission('owner', run.qaAfterReview!.submissionId!);
+    assert.equal(f.reads(), 2, 'a requested read still asks GitHub');
+  });
+
+test('automatic QA of an open PR keeps its cadence', async (t) => {
+  const f = await fixture(t);
+  source(t);
+  for (let sweep = 1; sweep <= 3; sweep += 1) {
+    await f.service.tick();
+    assert.equal(f.reads(), sweep);
+  }
 });
 
 test('owner, team mapping and exact PR head are current prerequisites', async (t) => {

@@ -13,6 +13,7 @@ import {
   type PRRuleActionRecord,
   type PRRulePreview,
   type PRRulesListResult,
+  type PRRuleSubject,
   type PRTeamConfig,
   type PRTeamProfile,
   type PRTriggerRule,
@@ -25,7 +26,6 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { getQueueSnapshot } from '../backlog/dispatch-queue.js';
 import { resolvePRExecution } from '../backlog/pr-execution.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { loadProjectConfig } from '../fleet/state.js';
@@ -39,7 +39,6 @@ import {
 } from '../review-publication/provider.js';
 import { approvedReviewDecision } from '../review-publication/selection.js';
 import {
-  getAllRuns,
   getAllRunsWithArchived,
   getRun,
   getRunWithArchived,
@@ -69,20 +68,23 @@ import {
   collectPRRuleTarget,
   collectPRSubmissionSources,
 } from './github-sources.js';
+import { MergedSubmissions } from './merged-submissions.js';
 import { teamNotificationAudience } from './notification-audience.js';
 import { buildPRReviewPreviewItem, buildPRRulePreview, type PRSourceScan } from './preview.js';
 import { hasPublicationAuthorityConflict } from './publication-policy.js';
 import { resolvePreviewQaPreset } from './qa-preset.js';
+import { assertReviewNotStarting } from './review-start-guard.js';
 import type { PRSourceCheckpoints } from './source-checkpoints.js';
 import { requestedSourceReview, validateQaSourceReview } from './source-review.js';
 import type { PRRuleStore } from './store.js';
-import { acceptedPolicyChanged, submissionEnded } from './submissions.js';
+import { acceptedPolicyChanged, submissionAwaitsStart } from './submissions.js';
 
 export class PRRuleService {
   private timer?: ReturnType<typeof setInterval>;
   private sweep?: Promise<void>;
   private readonly scanning = new Map<string, Promise<PRRulePreview>>();
   private readonly submissionReads = new Map<string, Promise<PRReviewSubmission>>();
+  mergedSubmissions = new MergedSubmissions();
   private actionDelivery?: Promise<void>;
   private qaFollowUps?: Promise<void>;
   private previousAudience = new Map<string, PrincipalOwner>();
@@ -174,17 +176,16 @@ export class PRRuleService {
       for (const submission of this.store.snapshot((data) => data.submissions ?? [])) {
         if (await automaticQaSource(submission)) continue;
         if (
-          submissionEnded(submission) ||
+          !submissionAwaitsStart(submission, this.store) ||
           !this.authorized(submission.ownerId, submission.ownerGeneration ?? 0)
         )
           continue;
-        const intent = submission.intentId ? this.store.intent(submission.intentId) : undefined;
-        if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
-          continue;
         await runWithPrincipalOwner(submission, () =>
-          this.refreshSubmission(submission.ownerId, submission.id),
+          this.recheckSubmission(submission.ownerId, submission.id),
         );
       }
+      // Requests can arrive and be read during the loop, so this looks at the store again.
+      this.mergedSubmissions.prune(this.store);
       await this.deliverActions();
     }).finally(() => {
       this.sweep = undefined;
@@ -522,7 +523,7 @@ export class PRRuleService {
           );
         }
         receipt = await runWithPrincipalOwner(owner, () =>
-          this.refreshSubmission(receipt!.ownerId, receipt!.id),
+          this.recheckSubmission(receipt!.ownerId, receipt!.id),
         );
         const intent = receipt.intentId ? this.store.intent(receipt.intentId) : undefined;
         const source = intent?.contributions.find((entry) => entry.submissionId === receipt!.id);
@@ -1056,6 +1057,11 @@ export class PRRuleService {
     this.notifyChanges();
     return submission;
   }
+  /** The scheduled read. A request already refused for a merged PR keeps its stored result. */
+  async recheckSubmission(ownerId: string, id: string): Promise<PRReviewSubmission> {
+    const refused = this.mergedSubmissions.find(this.store, ownerId, id);
+    return refused ?? this.refreshSubmission(ownerId, id);
+  }
   refreshSubmission(ownerId: string, id: string): Promise<PRReviewSubmission> {
     const key = `${ownerId}:${id}`;
     const existing = this.submissionReads.get(key);
@@ -1066,13 +1072,18 @@ export class PRRuleService {
     this.submissionReads.set(key, work);
     return work;
   }
+  /** Loads a changed rule file. Reads made for the replaced data, finished or not, do not count. */
+  async reload(): Promise<void> {
+    if (!(await this.store.reloadFromFile())) return;
+    this.mergedSubmissions = new MergedSubmissions();
+    this.notifyChanges();
+  }
   private async refreshSubmissionOnce(ownerId: string, id: string): Promise<PRReviewSubmission> {
+    const { mergedSubmissions } = this;
     const submission = this.store.submission(id, ownerId);
-    if (submissionEnded(submission)) return submission;
-    const intent = submission.intentId ? this.store.intent(submission.intentId) : undefined;
-    if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
-      return submission;
+    if (!submissionAwaitsStart(submission, this.store)) return submission;
     const team = this.store.team(submission.request.teamId, ownerId);
+    let subject: PRRuleSubject | undefined;
     let result: Parameters<PRRuleStore['applySubmission']>[4];
     try {
       this.assertAuthorized(ownerId);
@@ -1095,6 +1106,7 @@ export class PRRuleService {
       const scan = await this.collectSubmission(team, submission.request.pr);
       if (!scan.complete || scan.subjects.length !== 1)
         throw new Error(scan.errors.join('; ') || 'Requested PR observation is incomplete');
+      [subject] = scan.subjects;
       const sourceReview = submission.request.sourceReviewRunId
         ? await validateQaSourceReview({
             runId: submission.request.sourceReviewRunId,
@@ -1163,6 +1175,7 @@ export class PRRuleService {
       team.revision,
       result,
     );
+    mergedSubmissions.record(current, team.revision, subject);
     this.notifyChanges();
     return current;
   }
@@ -1170,17 +1183,4 @@ export class PRRuleService {
     if (!this.authorized(ownerId, generation))
       throw new Error('Rule owner no longer has automation authority');
   }
-}
-
-function assertReviewNotStarting(intentId: string): void {
-  if (
-    getAllRuns().some((run) => run.prWork?.kind === 'review' && run.prWork.sourceId === intentId) ||
-    getQueueSnapshot().some(
-      (item) =>
-        item.prWork?.kind === 'review' &&
-        item.prWork.sourceId === intentId &&
-        item.status === 'dispatching',
-    )
-  )
-    throw new Error('Review execution is already starting; use the linked run controls');
 }
