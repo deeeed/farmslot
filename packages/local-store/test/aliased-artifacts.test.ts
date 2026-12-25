@@ -15,7 +15,7 @@ import { ResourceCacheConformanceTransport } from '../../protocol/src/client-cac
 import { createExpoSqliteDriver } from '../src/native.js';
 import { createSqliteResourceStore } from '../src/sqlite-store.js';
 import { ResourceStoreWorkerClient } from '../src/worker-client.js';
-import type { StoreWorkerRequest } from '../src/worker-protocol.js';
+import type { StoreWorkerPort, StoreWorkerRequest } from '../src/worker-protocol.js';
 
 const scope = { gatewayUrl: 'ws://aliased.invalid/', principalId: 'p', principalGeneration: 0 };
 const authority = { roles: [], workspaceAccess: 'farm' as const };
@@ -35,7 +35,9 @@ function openNative(t: TestContext): Promise<ResourceStore> {
 /** The Command Center path: the worker proxy over SQLite WebAssembly. */
 function openWorker(t: TestContext, operations: string[]): Promise<ResourceStore> {
   const worker = new Worker(new URL('./sqlite-worker.bootstrap.mjs', import.meta.url));
-  const client = new ResourceStoreWorkerClient({
+  // The worker compiles TypeScript when it starts; a busy host must not trip the request limit.
+  const startupLimitMs = 60_000;
+  const port: StoreWorkerPort = {
     postMessage(request: StoreWorkerRequest) {
       operations.push(request.operation);
       worker.postMessage(request);
@@ -49,7 +51,8 @@ function openWorker(t: TestContext, operations: string[]): Promise<ResourceStore
       return () => void worker.off('error', listener);
     },
     terminate: () => void worker.terminate(),
-  });
+  };
+  const client = new ResourceStoreWorkerClient(port, undefined, startupLimitMs);
   t.after(async () => {
     client.close();
     await worker.terminate();
