@@ -1,5 +1,12 @@
 const assert = require('node:assert/strict');
-const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -156,6 +163,8 @@ const needsFullCheck = {
   'a plain last row': [plainRow, '2'],
   'a last row out of order': [plainRow, '2', { open: true }],
   'the last row of a blocked run': [plainRow, '2', { ended: true }],
+  'another row of a blocked run': [plainRow, '1', { ended: true }],
+  'start on a blocked run': [plainRow, 'start', { ended: true }],
   'a skipped last row': [plainRow, '2', { flags: ['--skip', 'not needed'] }],
   complete: [undefined, 'complete', { flags: ['--mark-last'] }],
   'no-change': [undefined, 'no-change', { flags: ['--reason', 'checked'] }],
@@ -205,4 +214,49 @@ test('a row that becomes the last one just before it is marked is refused too', 
   assert.match(refused.stderr, /Nothing was marked/);
   assert.match(checklist(dir), /- \[ \] 2\. Say goodbye\n$/);
   assert.deepEqual(signal(dir), before);
+});
+
+test('commands that mark no row need no checklist on a reused check', (t) => {
+  const dir = fixRound(t);
+  assert.equal(mark(dir, 'start').status, 0);
+  rmSync(path.join(dir, 'REVIEW-FIX.md'));
+  for (const args of [
+    ['wait', '--who', 'operator', '--reason', 'a decision'],
+    ['resume'],
+    ['start'],
+  ]) {
+    const result = markOnReusedCheck(dir, ...args);
+    assert.equal(result.status, 0, `${args[0]}: ${result.stderr}`);
+    assert.equal(Boolean(signal(dir).waitingForOperator), args[0] === 'wait');
+  }
+});
+
+test('a claim is restated from the checklist text in which its row was not the last', (t) => {
+  const dir = fixRound(t, { finalRow: plainRow });
+  const list = path.join(dir, 'REVIEW-FIX.md');
+  const proof = path.join(dir, 'artifacts', 'report.md');
+  writeFileSync(list, checklist(dir).replace('reported issue', '$& [PROOF: artifacts/report.md]'));
+  assert.equal(mark(dir, 'start').status, 0);
+  assert.equal(mark(dir, '1').status, 0);
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(proof, later, later);
+  const before = checklist(dir);
+  // A second reading of the list, to judge the claim, would find row 1 the last one.
+  const preload = path.join(dir, 'shorten.cjs');
+  writeFileSync(
+    preload,
+    `const fs = require('node:fs'), read = fs.readFileSync;
+     fs.readFileSync = (file, ...rest) => {
+       if (String(file).endsWith('REVIEW-FIX.md') && new Error().stack.includes('declaredProofArtifacts'))
+         fs.writeFileSync(file, String(read(file)).replace('- [ ] 2. Say goodbye\\n', ''));
+       return read(file, ...rest);
+     };`,
+  );
+  const result = spawnSync(process.execPath, ['--require', preload, helper, dir, '1'], {
+    encoding: 'utf8',
+    env: { ...process.env, FARMSLOT_MARK_CONTENT_CHECK_REUSED: '1' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(checklist(dir), before);
+  assert.ok(signal(dir).checklistTiming.events[0].remarkedAt);
 });

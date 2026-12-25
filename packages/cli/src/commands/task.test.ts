@@ -498,3 +498,54 @@ test('a mark that did read every pinned byte completes a run whose checklist cha
     'complete',
   );
 });
+
+for (const [name, during, expected] of [
+  ['an ended run reads every pinned byte first', '', { status: 0, reads: 1 }],
+  ['a run that ends during its pin check', 'verifySelectedTask', { status: 1, reads: 0 }],
+  ['a run that ends after its last check', 'preserveTerminalSignal', { status: 1, reads: 0 }],
+] as const)
+  test(`a mark on ${name}, before it restates a claim`, async (t) => {
+    restoreHandoffBin(t, undefined);
+    const task = retainedUnboundTask(t);
+    const checklist = path.join(task, 'CHECKLIST.md');
+    const signalFile = path.join(task, 'SIGNAL.json');
+    const proof = path.join(task, 'artifacts/report.md');
+    const signal = () => JSON.parse(fs.readFileSync(signalFile, 'utf8'));
+    fs.writeFileSync(checklist, '- [ ] one [PROOF: artifacts/report.md]\n- [ ] two\n');
+    fs.writeFileSync(proof, 'Done.\n');
+    await delay(150); // Older than the record's clock tick.
+    assert.deepEqual(await markStep(t, task, 'start'), { status: 0, reads: 1 });
+    assert.deepEqual(await markStep(t, task, '1'), { status: 0, reads: 0 });
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(proof, later, later);
+    const ledger = signal().checklistTiming;
+
+    // The run is blocked. During a mark row 2 goes away as well, so that row 1 is the last one.
+    const end = () => {
+      fs.writeFileSync(signalFile, JSON.stringify({ ...signal(), status: 'blocked' }));
+      if (during) fs.writeFileSync(checklist, '- [x] one [PROOF: artifacts/report.md]\n');
+    };
+    let ended = during === '';
+    if (ended) end();
+    const read = fs.readFileSync;
+    const spy = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+      if (!ended && new Error().stack?.includes(during)) {
+        ended = true;
+        end();
+      }
+      return read(...args);
+    });
+    try {
+      assert.deepEqual(await markStep(t, task, '1'), expected);
+    } finally {
+      spy.mock.restore();
+    }
+    assert.equal(ended, true);
+    assert.equal(signal().status, 'blocked');
+    if (expected.status === 1) {
+      assert.deepEqual(signal().checklistTiming, ledger);
+      // The same mark again finds the run ended, so it cannot be refused twice for this.
+      assert.deepEqual(await markStep(t, task, '1'), { status: 0, reads: 1 });
+    }
+    assert.ok(signal().checklistTiming.events[0].remarkedAt);
+  });

@@ -8,9 +8,9 @@ const { checklistStepName, enumerateChecklistCheckboxes } = require('./checklist
 // same bytes the same way.
 
 const REUSED_CONTENT_CHECK_REFUSAL =
-  'This mark needs a full check of the pinned tooling, because it can end work or names the last ' +
-  'row, but it reused an earlier check. Nothing was marked. Run the same command again, with the ' +
-  'same arguments.';
+  'This mark needs a full check of the pinned tooling, because it can end work, names the last ' +
+  'row or finds the run already ended, but it reused an earlier check. Nothing was marked. Run ' +
+  'the same command again, with the same arguments.';
 
 function atomicWrite(file, content, mode) {
   const dir = path.dirname(file);

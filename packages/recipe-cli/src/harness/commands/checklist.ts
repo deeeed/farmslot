@@ -244,12 +244,18 @@ function preserveTerminalSignal(
   taskDir: string,
   step: string | undefined,
   overrides: ChecklistTargetOverrides,
+  contentCheckReused: boolean,
 ): number | null {
   const stepNumber = numericMarkStep(step);
   if (step !== 'start' && stepNumber === null) return null;
 
   const status = terminalSignalStatus(taskDir, overrides);
   if (!status) return null;
+  // The run has ended since markCanEndTask read its signal.
+  if (contentCheckReused) {
+    console.error(REUSED_CONTENT_CHECK_REFUSAL);
+    return EXIT.runtime;
+  }
   // A blocked run resumes through `start` in the mark script, which keeps its boxes.
   // A start on a successful verdict is ignored here and never reaches the mark
   // script, so this path already leaves a finished run's signal intact — two
@@ -284,19 +290,20 @@ function numericMarkStep(step: string | undefined): number | null {
 }
 
 /**
- * Whether `mark` can end this task: a terminal verb, or the last row, which may complete the
- * run. It holds for every mark the engine refuses on a reused check of the same
- * checklist, so a mark refused for a reused content check gets a full one when run again.
- * Undecidable counts as yes.
+ * Whether `mark` needs a full content check: it can end this task (a terminal verb, or the last
+ * row, which may complete the run) or the run has already ended, when a mark may restate a
+ * recorded claim. It holds for every mark refused on a reused check of the same checklist and
+ * signal, so a refused mark gets a full check when run again. Undecidable counts as yes.
  */
 export function markCanEndTask(argv: string[]): boolean {
   const { taskDir, step, forwarded, targetOverrides } = parseChecklistArgv(argv);
   if (!taskDir || forwarded.some((arg) => /^(complete|no-change|blocked)$/i.test(arg))) return true;
-  if (['start', 'sub', 'wait', 'resume'].includes(step ?? '')) return false;
   const stepNumber = numericMarkStep(step);
-  if (stepNumber === null) return true;
   let checklist: string;
   try {
+    if (terminalSignalStatus(path.resolve(taskDir), targetOverrides)) return true;
+    if (['start', 'sub', 'wait', 'resume'].includes(step ?? '')) return false;
+    if (stepNumber === null) return true;
     const target = resolveChecklistTargetWithOverrides(path.resolve(taskDir), targetOverrides);
     checklist = fs.readFileSync(path.join(taskDir, target.checklist), 'utf8');
   } catch {
@@ -412,8 +419,8 @@ export async function handleChecklist(
       return EXIT.usage;
     }
   }
-  const preserved = preserveTerminalSignal(resolvedTaskDir, step, targetOverrides);
-  if (preserved !== null) return preserved;
+  const ended = preserveTerminalSignal(resolvedTaskDir, step, targetOverrides, contentCheckReused);
+  if (ended !== null) return ended;
   const gates = options.stepGates ?? [];
   if (step === 'sub' && forwarded[2] === 'complete') {
     const refused = subtaskParentGates(resolvedTaskDir, forwarded[1], gates);

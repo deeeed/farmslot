@@ -41,6 +41,19 @@ test('only a mark that cannot end the task may reuse a content check', (t) => {
   // Boxes the engine does not count are no later rows.
   fs.appendFileSync(path.join(taskDir, 'CHECKLIST.md'), '```\n- [ ] an example\n```\n');
   assert.equal(canEnd('3'), true);
+
+  // A mark on an ended run can restate a claim its signal records.
+  const signalAs = (text: string) => fs.writeFileSync(path.join(taskDir, 'SIGNAL.json'), text);
+  for (const [text, expected] of [
+    ['{"status":"running"}', false],
+    ['{"status":"blo', false],
+    ['{"status":"blocked"}', true],
+    ['{"status":"complete"}', true],
+  ] as const) {
+    signalAs(text);
+    for (const argv of [['1'], ['start'], ['wait'], ['resume'], ['sub', 'unit', '1']])
+      assert.equal(canEnd(...argv), expected, `${argv.join(' ')} on ${text}`);
+  }
 });
 
 const ending = {

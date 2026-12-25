@@ -81,14 +81,14 @@ function freezeProofArtifacts(contract, markdown, checklist) {
 
 /**
  * The frozen declarations plus any the live checklist carries. A row added after
- * init still gates: the contract is the record, never the waiver.
+ * init still gates: the contract is the record, never the waiver. `markdown` is the
+ * live checklist when the caller already read it.
  */
-function declaredProofArtifacts(taskDir, checklist, contract) {
+function declaredProofArtifacts(taskDir, checklist, contract, markdown) {
   const frozen = (contract?.proofArtifacts ?? []).filter((step) => step.checklist === checklist);
   const file = path.join(taskDir, checklist);
-  const live = fs.existsSync(file)
-    ? proofDeclarations(fs.readFileSync(file, 'utf8'), checklist)
-    : [];
+  const text = markdown ?? (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+  const live = proofDeclarations(text, checklist);
   const steps = [...frozen];
   for (const step of live) {
     if (!steps.some((candidate) => candidate.stepNumber === step.stepNumber)) steps.push(step);
@@ -189,8 +189,8 @@ function pendingProofArtifact(taskDir, checklist, stepNumber, contract) {
  * completion must not decide this differently, so both callers come here. Null
  * when the step declares nothing, has no evidence, or was never marked.
  */
-function claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signalFile) {
-  const step = declaredProofArtifacts(taskDir, checklist, contract).find(
+function claimOlderThanEvidence(taskDir, checklist, stepNumber, contract, signalFile, markdown) {
+  const step = declaredProofArtifacts(taskDir, checklist, contract, markdown).find(
     (candidate) => candidate.stepNumber === stepNumber,
   );
   if (!step) return null;

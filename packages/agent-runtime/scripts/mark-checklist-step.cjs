@@ -118,7 +118,7 @@ function usage() {
 const contentCheckReused = process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED === '1';
 delete process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED;
 
-/** Ending the run or a child of it, or marking the last row, takes a full check. */
+/** Ending the run or a child, marking the last row, or marking an ended run takes a full check. */
 function refuseOnReusedContentCheck() {
   if (!contentCheckReused) return;
   console.error(REUSED_CONTENT_CHECK_REFUSAL);
@@ -289,10 +289,10 @@ function loadTerminalContract(taskDir, taskPath) {
   return flowType ? resolveWorkerTerminalContract(null, flowType) : null;
 }
 
-function staleClaim(step) {
+function staleClaim(step, markdown) {
   const [checklist, signalFile] = [path.basename(taskPath), path.basename(signalPath)];
-  const contract = loadTerminalContract(taskDir, taskPath);
-  return proofArtifacts.claimOlderThanEvidence(taskDir, checklist, step, contract, signalFile);
+  const claim = [taskDir, checklist, step, loadTerminalContract(taskDir, taskPath), signalFile];
+  return proofArtifacts.claimOlderThanEvidence(...claim, markdown);
 }
 
 function taskFileExists(taskDir, storedPath) {
@@ -724,7 +724,7 @@ function resolveTarget(taskPath, stepNumber, markLast) {
     if (updated !== original) atomicWrite(taskPath, updated);
   }
   return item
-    ? { stepNumber: item.stepNumber, label: item.label }
+    ? { stepNumber: item.stepNumber, label: item.label, markdown: updated }
     : { stepNumber: null, label: 'complete' };
 }
 
@@ -772,8 +772,8 @@ function completionRowFlags() {
 const completionFlags = completionRowFlags();
 // Decided on the checklist read here, which can have changed since the caller read it. The last
 // row counts whether or not it completes the run; resolveTarget checks it again as it marks it.
-if (terminalCommand || completionFlags || (contentCheckReused && isLastRow(readRows())))
-  refuseOnReusedContentCheck();
+const reusedOnLastRow = contentCheckReused && stepNumber != null && isLastRow(readRows());
+if (terminalCommand || completionFlags || reusedOnLastRow) refuseOnReusedContentCheck();
 if (completionFlags) {
   // Marking the row again restates its claim, as on any other row: completion ticks an open row
   // only, so without this a proof rewritten after the row's mark would be refused every time.
@@ -969,6 +969,7 @@ if (
 // proofArtifacts.remarkTerminalStep, shared with the CLI (a child owning the step answers first).
 const terminalStatus = stepNumber != null ? readJson(signalPath).status : null;
 if (terminalStatus === 'complete' || terminalStatus === 'blocked') {
+  refuseOnReusedContentCheck();
   const remark = proofArtifacts.remarkTerminalStep({
     taskDir,
     checklist: path.basename(taskPath),
@@ -1000,6 +1001,7 @@ if (terminalStatus === 'complete' || terminalStatus === 'blocked') {
 // never be present and would decide nothing.
 if (isStartCommand) {
   const existing = readJson(signalPath);
+  if (['complete', 'blocked'].includes(existing?.status)) refuseOnReusedContentCheck();
   // `blocked` stays resumable: a worker that blocked and is then told to carry
   // on calls start and keeps its checked boxes, which is the contract the
   // harness tests pin. The eval only reached that door because a premature
@@ -1096,8 +1098,9 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
 } else if (!isStartCommand && target.stepNumber != null) {
   // Re-marking stays a no-op, except for a declared proof rewritten after the first tick:
   // completion refuses evidence newer than its claim, and this re-mark restates the claim
-  // over the repaired proof (the sanctioned repair path, not a second tick).
-  const stale = staleClaim(target.stepNumber);
+  // over the repaired proof (the sanctioned repair path, not a second tick). It is judged on
+  // the text resolveTarget marked, in which a reused check has seen a later row.
+  const stale = staleClaim(target.stepNumber, target.markdown);
   // A re-mark restates the claim, so a new note replaces the old one rather
   // than leaving rationale from a statement the worker has moved past. A
   // waiver's own reason is never touched: a step skipped and then rechecked
