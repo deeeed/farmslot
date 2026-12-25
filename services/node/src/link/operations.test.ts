@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
 import { NODE_LINK_LIMITS, type NodeLinkCommand } from '@farmslot/protocol';
 
-import { parseNodeLinkOperation } from './operations.js';
+import { parseNodeLinkCommandRequest, parseNodeLinkOperation } from './operations.js';
 
 const command = (operation: string, input: unknown): NodeLinkCommand => ({
   commandId: 'typed-command',
@@ -113,4 +114,24 @@ test('typed task calls validate action, exact fields and node-local paths', () =
     assert.throws(() => parseNodeLinkOperation(command('task.runtime', { ...input, ...invalid })), {
       code: 'INVALID_PARAMS',
     });
+});
+
+test('delivered stdin must be exactly what its command declares', () => {
+  const input = { argv: ['cat'], cwd: '/workspace', timeoutMs: 1000, maxOutputBytes: 1024 };
+  const digest = (text: string) => ({
+    bytes: Buffer.byteLength(text),
+    sha256: createHash('sha256').update(text).digest('hex'),
+  });
+  const declared = command('process.run', { ...input, stdin: digest('private') });
+  assert.equal(
+    parseNodeLinkCommandRequest({ command: declared, stdin: 'private' }).stdin,
+    'private',
+  );
+  for (const request of [
+    { command: declared, stdin: 'changed' },
+    { command: declared },
+    { command: command('process.run', input), stdin: 'private' },
+    { command: command('process.run', { ...input, stdin: 'private' }), stdin: 'private' },
+  ])
+    assert.throws(() => parseNodeLinkCommandRequest(request), { code: 'INVALID_PARAMS' });
 });

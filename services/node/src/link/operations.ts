@@ -24,6 +24,8 @@ import { parseTaskRuntimeRequest } from '@farmslot/slot-config/task-runtime';
 
 import { requireInputSequence } from '../commands/terminal-input.js';
 
+import { parseDeliveredStdin, parseStdinDigest } from './stdin.js';
+
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 function invalid(message: string): never {
@@ -79,11 +81,7 @@ export function parseNodeLinkCommandRequest(
       'This operation requires a durable command receipt.',
       { admitted: false },
     );
-  if (
-    stdin !== undefined &&
-    (typeof stdin !== 'string' || parsed.operation !== 'process.run' || parsed.input.terminal)
-  )
-    invalid('Only a process without a terminal takes stdin text.');
+  const input = parseDeliveredStdin(stdin, parsed);
   const inline = grant === undefined ? undefined : parseNodeLinkGrant(grant);
   if (inline && !isGrantFor(inline, parsed))
     throw new NodeLinkFailure('POLICY_REFUSED', 'The inline grant is for another command.', {
@@ -96,7 +94,7 @@ export function parseNodeLinkCommandRequest(
     ...(streamWindow === undefined
       ? {}
       : { streamWindow: Math.min(streamWindow, NODE_LINK_LIMITS.streamWindowMaxBytes) }),
-    ...(typeof stdin === 'string' ? { stdin } : {}),
+    ...(input === undefined ? {} : { stdin: input }),
   };
 }
 
@@ -270,6 +268,7 @@ export function parseNodeLinkProcess(value: unknown): NodeLinkProcessInput {
     'maxOutputBytes',
     'environment',
     'terminal',
+    'stdin',
   ]);
   if (
     !Array.isArray(value.argv) ||
@@ -301,6 +300,7 @@ export function parseNodeLinkProcess(value: unknown): NodeLinkProcessInput {
     ...(value.terminal !== undefined
       ? { terminal: parseNodeLinkTerminalSize(value.terminal) }
       : {}),
+    ...(value.stdin !== undefined ? { stdin: parseStdinDigest(value.stdin) } : {}),
   };
 }
 

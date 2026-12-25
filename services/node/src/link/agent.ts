@@ -167,7 +167,7 @@ export class NodeLinkAgent {
           );
         return previous.result;
       }
-      const bytes = Buffer.byteLength(JSON.stringify(command));
+      const bytes = Buffer.byteLength(JSON.stringify(request));
       const priority =
         request.priority ?? (command.operation.startsWith('file.write') ? 'bulk' : 'interactive');
       const pending: PendingCommand = {

@@ -16,6 +16,11 @@ export interface NodeExecOpts {
   stdin?: string;
 }
 
+/** Permanent until the node is updated, so callers must not retry it. */
+export class NodeStdinUnsupportedError extends NodeLinkFailure {
+  override name = 'NodeStdinUnsupportedError';
+}
+
 /** An older node drops `stdin`, and the command would run without its input. */
 export function assertNodeTakesStdin(
   node: ConnectedNode,
@@ -23,7 +28,7 @@ export function assertNodeTakesStdin(
   supported: boolean | undefined,
 ): void {
   if (stdin !== undefined && !supported)
-    throw new NodeLinkFailure(
+    throw new NodeStdinUnsupportedError(
       'UNSUPPORTED_OPERATION',
       `Node ${node.machine} needs an update before it can pass command input on stdin.`,
     );

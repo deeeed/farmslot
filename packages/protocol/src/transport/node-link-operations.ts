@@ -47,6 +47,8 @@ export interface NodeLinkProcessInput {
   environment?: 'service' | 'login';
   /** Node-owned PTY attachment. Input uses the existing sequenced terminal command. */
   terminal?: NodeLinkTerminalSize;
+  /** Identifies the private stdin delivered beside this command; the text itself is never saved. */
+  stdin?: NodeLinkOutputDigest;
 }
 
 /** Exact node-local library call approved by the gateway's task owner. */

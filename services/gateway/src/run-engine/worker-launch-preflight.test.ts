@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { isRecord, type Run, type RunStep } from '@farmslot/protocol';
 
 import type { ProjectVars } from '../core/config.js';
+import { NodeStdinUnsupportedError } from '../fleet/node-exec-options.js';
 import { gatewayPeerVersions } from '../fleet/peer-versions.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
@@ -68,6 +69,7 @@ const preflight = await import('./worker-preflight.js');
 const { RUNNER_OBSERVABILITY_BUNDLE_HASH } = await import('../runners/runner-observability.js');
 let legacySourceReceipt = false;
 let sourceFailures = 0;
+let stdinUnsupported = false;
 let helperUnavailable = false;
 let observedBundleHash: string | undefined;
 let retryWaits = 0;
@@ -82,6 +84,7 @@ let duringSlotRead: (() => void) | undefined;
 beforeEach(() => {
   legacySourceReceipt = false;
   sourceFailures = 0;
+  stdinUnsupported = false;
   helperUnavailable = false;
   observedBundleHash = undefined;
   retryWaits = 0;
@@ -186,6 +189,11 @@ mock.module('../core/exec.js', {
     execOnSlot: async (_vars: unknown, command: string, options?: { stdin?: string }) => {
       commands.push(command);
       inputs.push(options?.stdin);
+      if (stdinUnsupported)
+        throw new NodeStdinUnsupportedError(
+          'UNSUPPORTED_OPERATION',
+          'fixture node needs an update',
+        );
       if (!command.includes('nodeMissing') && sourceFailures-- > 0)
         return { exitCode: 255, stderr: 'temporary transport failure', stdout: '' };
       return {
@@ -365,6 +373,25 @@ test('the native worker environment wrapper keeps a probe output, status and mis
   const show = 'printf %s "${_fs_env-absent}"';
   assert.equal(run({ set: { _fs_env: 'mine' }, unset: [] }, show).stdout, 'mine');
   assert.equal(run({ set: {}, unset: ['_fs_env'] }, show).stdout, 'absent');
+});
+
+test('a node that cannot take stdin leaves launch checks unverified without a retry wait', async () => {
+  stdinUnsupported = true;
+  const recorded: string[] = [];
+  await admitWorkerLaunch({
+    vars,
+    projectVars: project,
+    environment: { set: {}, unset: [] },
+    record: (name, detail) => recorded.push(`${name} ${detail}`),
+  });
+  assert.equal(commands.length, 2);
+  assert.equal(retryWaits, 0);
+  for (const probe of ['code', 'toolchain'])
+    assert.ok(
+      recorded.some((row) =>
+        new RegExp(`preflight-${probe} .*unverified: fixture node needs an update`).test(row),
+      ),
+    );
 });
 
 test('a native launch probe receives its environment without any process argv showing it', async (t) => {

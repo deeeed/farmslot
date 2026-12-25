@@ -20,6 +20,7 @@ import {
 
 import { NodeLinkAgent } from '../../../node/src/link/agent.js';
 import { NodeLinkCommands } from '../../../node/src/link/commands.js';
+import { NodeLinkQueue } from '../../../node/src/link/queue.js';
 
 const suiteRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-rpc-suite-')));
 const previousPool = process.env.FARMSLOT_POOL_DIR;
@@ -36,6 +37,8 @@ after(async () => {
 });
 const { getNode, registerNode, unregisterByWs } = await import('./machine-registry.js');
 const { acceptNodeLinkStream, invokeNodeLink } = await import('./node-link.js');
+const { createNodeLinkCommandId } = await import('./node-link.js');
+const { nodeLinkRequestBytes } = await import('./node-link-connection.js');
 const { handleNodeResponse, NodeExecUnconfirmedError, NodeTransportUnavailableError } =
   await import('./node-rpc.js');
 
@@ -766,6 +769,36 @@ test('a linked slot command receives private stdin that no durable record keeps'
   assert.ok(saved.length > 0);
   for (const entry of saved)
     assert.equal((await readFile(path.join(entry.parentPath, entry.name))).includes(stdin), false);
+  // Stdin is part of the command's identity: a settled key answers only for the same input.
+  const commandId = createNodeLinkCommandId();
+  const keyed = (text: string) =>
+    execOnSlot(vars, 'wc -c', { stdin: text, timeout: 5000, commandId });
+  const queued = t.mock.method(NodeLinkQueue.prototype, 'run');
+  const large = 'x'.repeat(100_000);
+  const first = await keyed(large);
+  assert.equal(first.stdout.trim(), String(large.length));
+  // The node's queue budget counts the stdin its frame carried.
+  assert.ok(queued.mock.calls.some((call) => Number(call.arguments[1]) > large.length));
+  const executed = queued.mock.callCount();
+  assert.deepEqual(await keyed(large), first);
+  await assert.rejects(keyed('y'.repeat(100_000)), { code: 'IDEMPOTENCY_CONFLICT' });
+  await assert.rejects(execOnSlot(vars, 'wc -c', { timeout: 5000, commandId }), {
+    code: 'IDEMPOTENCY_CONFLICT',
+  });
+  assert.equal(queued.mock.callCount(), executed);
+  // Stdin alone can exceed the frame, which would otherwise drop the node's connection.
+  await assert.rejects(
+    execOnSlot(vars, 'wc -c', { stdin: 'x'.repeat(NODE_LINK_LIMITS.frameBytes), timeout: 5000 }),
+    { code: 'FRAME_TOO_LARGE' },
+  );
+  const request = {
+    operation: 'process.run' as const,
+    input: { argv: ['true'], cwd: '/', timeoutMs: 1000, maxOutputBytes: 1024 },
+  };
+  assert.equal(
+    nodeLinkRequestBytes(request, large) - nodeLinkRequestBytes(request, undefined),
+    large.length + 2,
+  );
   // A node that does not take stdin is refused before anything is sent.
   delete getNode(machine)!.nodeLink!.stdin;
   const before = calls.length;
