@@ -495,3 +495,24 @@ test('a failed cooling sample preserves previously retained cooling fences while
     'switching the active account drops its old fence even when previous cooling succeeded',
   );
 });
+
+test('seat-level identity takes precedence over host usage and failed seat probes retain cooling', async () => {
+  const seatA = withSeats('work', [seatRow('work', true, 'work@example.com', true)], {
+    cooling: 'observed',
+  });
+  seatA.row.cooling = [{ label: 'work', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' }];
+  // Seat identity unavailable (null email) while host usage changed: fence stays retained.
+  const seatFailed = withSeats('work', [seatRow('work', true, null, false)], {
+    cooling: 'failed',
+  });
+  seatFailed.row.usage = { ...seatFailed.row.usage!, accountEmail: 'host-changed@example.com' };
+  const samples: ProviderSeatSample[] = [{ runners: [seatA] }, { runners: [seatFailed] }];
+  const { owner, state } = harness({ sample: async () => samples.shift()! });
+  state.now = Date.parse('2026-12-25T12:00:00.000Z');
+  await owner.read({ machines: ['alpha'] }, false, managed);
+  const [next] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+  assert.deepEqual(
+    next?.runners[0]?.cooling?.map((entry) => entry.label),
+    ['work'],
+  );
+});

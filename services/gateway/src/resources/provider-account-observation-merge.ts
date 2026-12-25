@@ -97,6 +97,12 @@ function sameAccount(previous: RunnerSeat | undefined, sample: ProviderSeatRunne
   );
 }
 
+function hasIdentity(
+  usage: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
+): boolean {
+  return Boolean(usage?.accountEmail || usage?.accountIdentity);
+}
+
 function retainedCoolingForSample(
   previous: RunnerSeat | undefined,
   sample: ProviderSeatRunnerSample,
@@ -108,12 +114,16 @@ function retainedCoolingForSample(
   return previous.row.cooling.filter((entry) => {
     if (entry.expiresAt && !(Date.parse(entry.expiresAt) > at)) return false;
     if (sample.identity === 'failed') return true;
-    if (entry.label === prevActiveLabel && nextActiveLabel === prevActiveLabel) {
-      return sameIdentity(previous.row.usage, sample.row.usage);
-    }
     const prevSeat = previous.row.seats?.find((s) => s.seat?.profile === entry.label);
     const nextSeat = sample.row.seats?.find((s) => s.seat?.profile === entry.label);
-    if (prevSeat && nextSeat) return sameIdentity(prevSeat, nextSeat);
+    if (prevSeat && nextSeat) {
+      return hasIdentity(nextSeat) ? sameIdentity(prevSeat, nextSeat) : true;
+    }
+    if (entry.label === prevActiveLabel && nextActiveLabel === prevActiveLabel) {
+      return hasIdentity(sample.row.usage)
+        ? sameIdentity(previous.row.usage, sample.row.usage)
+        : true;
+    }
     return true;
   });
 }

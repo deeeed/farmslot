@@ -2,7 +2,7 @@
  * Persisted provider usage exhaustion ledger — survives gateway restarts.
  * Session tier (default 5h) escalates to extended (default 7d) on immediate re-exhaustion.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -103,8 +103,20 @@ export function saveExhaustionLedger(
   const filePath = exhaustionLedgerPath(home);
   mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
-  renameSync(tmpPath, filePath);
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch (cleanupErr) {
+      // Preserve the original write/rename failure while reporting cleanup issues.
+      console.warn(
+        `[usage-exhaustion-ledger] temp file cleanup failed: ${(cleanupErr as Error).message}`,
+      );
+    }
+    throw err;
+  }
 }
 
 export function activeExhaustionEntries(
