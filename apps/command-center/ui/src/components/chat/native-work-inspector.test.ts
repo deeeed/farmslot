@@ -19,10 +19,11 @@ import { installFakeGateway } from '../../testing/fake-gateway.js';
 import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
 
+import { linkedWorkItems } from './native-linked-work-bar.js';
 import { NativeWorkBar } from './native-work-bar.js';
 import { NativeWorkInspector } from './native-work-inspector.js';
+import { renderGitTab, slotTargetHref } from './native-work-inspector-git.js';
 import {
-  renderGitTab,
   renderHealthTab,
   renderProofsTab,
   renderStepsTab,
@@ -120,7 +121,7 @@ const detail: NativeSessionWorkDetail = {
     signature: { kind: 'ssh', status: 'valid' },
   },
 };
-const data: WorkInspectorData = { session, work, detail, now: 2 };
+const data: WorkInspectorData = { session, work, detail, items: [], now: 2 };
 const flat = (value: unknown) => litText(value).replace(/\s+/g, ' ');
 
 test('a step opens in place to its note and files, and one with nothing more stays shut', () => {
@@ -190,13 +191,75 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
     children: [],
     prs: [{ ...pr(7), ci: 'pass' }, pr(8)],
   };
-  const text = flat(renderGitTab({ ...data, links }));
+  const items = linkedWorkItems(links.workLinks);
+  const text = flat(renderGitTab({ ...data, links, items }, () => {}));
   assert.match(text, /feat\/x @ a1b2c3d.*\+30.*−10.*src\/a\.ts.*modified.*and 2 more/);
   assert.match(
     text,
     /acme\/app#7.*data-ci=pass.*acme\/app#8.*CI not monitored.*acme\/app#7.*CI not monitored/,
   );
   assert.equal(text.match(/data-ci=pass/g)?.length, 1, 'not lent to the same number elsewhere');
+});
+
+test('a worktree outside the pool opens its files, its diffs and a slot of its project', () => {
+  const project = { id: 'app-farm', label: 'app', repo: 'acme/app' };
+  const workLinks = { ...emptyNativeSessionWorkLinks(), repo: 'acme/app', branch: 'feat/x' };
+  const show = (extra: Partial<NativeSessionInfo>) =>
+    flat(renderGitTab({ ...data, session: { ...session, workLinks, ...extra } }, () => {}));
+  const own = show({ project });
+  assert.match(
+    own,
+    /Project app.*work-open-changes.*workbench=side.*work-open-files.*nativeFilesTab=files/,
+  );
+  assert.match(own, /href=#native\?[^ ]*nativeFile=src%2Fa\.ts/);
+  assert.match(own, /href=#dispatch\?flow=pr-complete&ticket=feat%2Fx&project=app-farm/);
+  assert.match(
+    show({ project: { ...project, slotId: 'app-1' } }),
+    /href=#slot\/app-1.*Open slot app-1/,
+  );
+  const none = show({});
+  assert.match(none, /No matching project.*work-open-files/);
+  assert.doesNotMatch(none, /work-open-slot/);
+  assert.equal(slotTargetHref({ kind: 'project', project: 'a' }), '#dispatch?project=a');
+});
+
+test('attached Drops stand apart from the node checks, and under the PR they are about', () => {
+  const pr = {
+    host: 'github.com',
+    repo: 'acme/app',
+    number: 7,
+    url: 'https://github.com/acme/app/pull/7',
+  };
+  const workLinks = {
+    ...emptyNativeSessionWorkLinks(),
+    repo: 'acme/app',
+    prs: [{ ...pr, source: 'manual' as const, attachedAt: '2026-01-01T00:00:00.000Z' }],
+    dropIds: ['drop-aaaa1111'],
+  };
+  const linked = { ...data, session: { ...session, workLinks }, items: linkedWorkItems(workLinks) };
+  const preview = { toggle: () => {} };
+  assert.match(
+    flat(renderProofsTab(linked, preview)),
+    /work-node-checks.*work-reported-checks.*work-drops.*Attached Drops \(1\).*did not check them.*#drops\?drop=drop-aaaa1111/,
+  );
+  const unproved = flat(
+    renderProofsTab(
+      { ...linked, detail: undefined, work: { ...work, freshness: undefined } },
+      preview,
+    ),
+  );
+  assert.match(unproved, /Nothing checked by the node yet.*work-drops/);
+  assert.doesNotMatch(unproved, /No proof yet|Verified/);
+  assert.doesNotMatch(flat(renderProofsTab(data, preview)), /work-drops/);
+
+  const opened: string[] = [];
+  const tab = renderGitTab(linked, (name) => opened.push(name));
+  assert.match(
+    flat(tab),
+    /acme\/app#7.*work-pr-evidence.*Verified @ a1b2c3d.*1 drop.*drop=drop-aaaa1111/,
+  );
+  litButtonClick(tab, 'work-pr-proof')?.();
+  assert.deepEqual(opened, ['proofs']);
 });
 
 test('health offers Replace session only for a large log that may be rolled over', () => {

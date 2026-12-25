@@ -14,6 +14,17 @@ const GITHUB_PR_PATH_RE =
 /** Max secondary repositories serialized on list rows; full list is fetched on demand via detail. */
 export const NATIVE_SESSION_SECONDARY_REPOS_PREVIEW_CAP = 10;
 
+/** The configured project a session works on, resolved by the gateway and never stored. */
+export interface NativeSessionProject {
+  id: string;
+  /** The project's name for people: its id without the pack suffix. */
+  label: string;
+  /** `owner/repo` the project declares. */
+  repo?: string;
+  /** The pool slot whose folder is the session's. Absent for a worktree outside the pool. */
+  slotId?: string;
+}
+
 export interface NativeSessionRepoResolution {
   /** Primary repo: `explicit repo -> cwd git repo -> sole linked PR repo -> project`. */
   primaryRepo?: string;

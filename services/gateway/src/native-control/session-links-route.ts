@@ -34,6 +34,7 @@ import {
   verifySessionClaim,
 } from './session-links.js';
 import { withVisibleDrops } from './session-links-projection.js';
+import { withSessionProjects } from './session-projects.js';
 import { notifyWaitingEscalationNode } from './waiting-escalation.js';
 
 type Emit = (event: string, payload: unknown) => void;
@@ -85,7 +86,7 @@ async function launchWithLinks(
       notifyWaitingEscalationNode(session.executionNodeId, session.ownerPrincipalId);
     }
   }
-  return decorateNativeResult(result);
+  return withSessionProjects(decorateNativeResult(result), actingPrincipal);
 }
 
 async function updateNativeSessionLinks(
@@ -165,7 +166,7 @@ export async function nativeSessionLinksRoute(
   if (method === Methods.NATIVE_SESSION_RENAME && renamed) noteSessionTitle(renamed);
   const decorated = decorateNativeResult(result);
   if (method === Methods.NATIVE_SESSION_CLOSE) noteClosedChatSession(decorated);
-  return decorated;
+  return withSessionProjects(decorated, actingPrincipal);
 }
 
 /** A confirmed standalone chat close, from any route that closes one, records its spend. */

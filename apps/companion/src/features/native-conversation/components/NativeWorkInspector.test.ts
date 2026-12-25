@@ -100,6 +100,26 @@ mock.module('../../../components/ui/SegmentedControl', {
   },
 });
 
+const pushed: unknown[] = [];
+mock.module('expo-router', {
+  namedExports: { router: { push: (href: unknown) => void pushed.push(href) } },
+});
+mock.module('../../../lib/resource-cache', {
+  namedExports: { getResourceNativeOwnerId: () => 'owner-1' },
+});
+mock.module('../../native-files/NativeDiffView', {
+  namedExports: {
+    NativeDiffView: ({ diffText }: { diffText: string }) =>
+      React.createElement('span', undefined, diffText),
+  },
+});
+mock.module('./NativeLinkedWorkRows', {
+  namedExports: {
+    NativeLinkedWorkRows: ({ children }: { children: (drops?: unknown) => ReactNode }) =>
+      children(undefined),
+  },
+});
+
 mock.module('../../review-dispatch/ReviewDispatchPicker', {
   namedExports: { ReviewDispatchPicker: primitive('i') },
 });
@@ -253,6 +273,84 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   assert.equal(rolled, 1);
   act(() => dismissed?.());
   assert.equal(rolled, 1, 'a plain close rolls nothing over');
+});
+
+test('a worktree outside the pool shows its diffs, its files and its PR with the Drops', async (t) => {
+  const { NativeWorkInspectorSheet } = await import('./NativeWorkInspectorSheet');
+  const { NativeWorkWorkspace } = await import('./NativeWorkWorkspace');
+  assert.ok(NativeWorkWorkspace);
+  reads.clear();
+  pushed.length = 0;
+  reads.set(Methods.NATIVE_SESSION_WORKSPACE_CHANGES, {
+    data: { files: [{ path: 'src/a.ts', status: 'M', additions: 2, deletions: 1 }] },
+  });
+  reads.set(Methods.NATIVE_SESSION_WORKSPACE_DIFF, {
+    data: { path: 'src/a.ts', diff: '+new line' },
+  });
+  reads.set(Methods.NATIVE_SESSION_WORKSPACE_LIST, {
+    data: {
+      entries: [{ path: 'README.md', name: 'README.md', directory: false }],
+      truncated: false,
+    },
+  });
+  const { root, text } = mountDom(t);
+  const calls: string[] = [];
+  const pr = {
+    host: 'github.com',
+    repo: 'acme/app',
+    number: 7,
+    url: 'https://github.com/acme/app/pull/7',
+  };
+  const linked: NativeSessionInfo = {
+    ...session,
+    project: { id: 'app-farm', label: 'app', repo: 'acme/app' },
+    workLinks: {
+      repo: 'acme/app',
+      prs: [{ ...pr, source: 'manual', attachedAt: '2026-01-01T00:00:00.000Z' }],
+      tickets: [],
+      runIds: [],
+      dropIds: ['drop-aaaa1111'],
+    },
+  };
+  const show = (tab: 'git' | 'proofs') =>
+    act(async () =>
+      root.render(
+        React.createElement(NativeWorkInspectorSheet, {
+          session: linked,
+          work,
+          visible: true,
+          tab,
+          onTab: (next) => void calls.push(next),
+          onClose: () => void calls.push('close'),
+        }),
+      ),
+    );
+  await show('proofs');
+  await waitFor(() => /Attached Drops \(1\)/.test(text()), 'the Drops card');
+  assert.match(text(), /Nothing checked by the node yet.*did not check them.*drop drop-aaa/);
+  assert.doesNotMatch(text(), /No proof yet/);
+
+  await show('git');
+  await waitFor(() => controls.has('companion-work-change-src/a.ts'), 'the changed files');
+  assert.match(text(), /Project app.*src\/a\.ts\+2 −1.*acme\/app#7.*1 drop/);
+  await act(async () => press('companion-work-change-src/a.ts'));
+  await waitFor(() => /\+new line/.test(text()), 'the diff');
+  await act(async () => press('companion-work-view-files'));
+  press('companion-work-entry-README.md');
+  press('companion-work-open-slot');
+  assert.deepEqual(calls, ['close', 'close']);
+  assert.deepEqual(pushed, [
+    {
+      pathname: '/native-file',
+      params: {
+        sessionId: 'session-1',
+        executionNodeId: 'local',
+        path: 'README.md',
+        cwd: '/dev/app',
+      },
+    },
+    { pathname: '/(tabs)/prs', params: { pr: '7', repo: 'acme/app' } },
+  ]);
 });
 
 test('outside its chat the sheet offers Open chat, which waits until the sheet has left', async (t) => {

@@ -8,6 +8,7 @@ import {
   type NativeSessionObservableWork,
   type NativeSessionWorkArtifact,
   type NativeSessionWorkReadResult,
+  resolveSessionWorkLinkDrops,
   WORK_PANEL_TABS,
   type WorkbenchGetResult,
   workbenchRowKey,
@@ -35,10 +36,11 @@ import {
 import { isPrimaryUnmodifiedClick } from '../app-shell/anchor-navigation.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { linkedWorkItems } from './native-linked-work-bar.js';
+import { renderGitTab } from './native-work-inspector-git.js';
 import { workInspectorStyles } from './native-work-inspector-styles.js';
 import {
   renderAskOptions,
-  renderGitTab,
   renderHealthTab,
   renderProofsTab,
   renderStepsTab,
@@ -129,8 +131,8 @@ export class NativeWorkInspector extends LitElement {
           )
         : undefined,
     );
-    // The links belong to one tab, so a drawer that never shows it never asks for them.
-    if (this.tab === 'git') {
+    // The links belong to two tabs, so a drawer that shows neither never asks for them.
+    if (this.tab === 'git' || this.tab === 'proofs') {
       const { executionNodeId, id: sessionId } = session;
       const key = workbenchRowKey({ entity: 'native', executionNodeId, sessionId });
       this.linksQuery.setQuery(resourceQuery(Methods.WORKBENCH_GET, { key }));
@@ -233,7 +235,7 @@ export class NativeWorkInspector extends LitElement {
           this.openArtifact = this.openArtifact === sha256 ? undefined : sha256;
         },
       });
-    if (this.tab === 'git') return renderGitTab(data);
+    if (this.tab === 'git') return renderGitTab(data, (tab) => this.select(tab));
     if (this.tab === 'health') return renderHealthTab(data, this.rollOver);
     return renderStepsTab(data, this.openSteps, (id) => {
       const open = new Set(this.openSteps);
@@ -249,15 +251,22 @@ export class NativeWorkInspector extends LitElement {
     const work = pickedWork(current, this.picked?.id, answers);
     const detail = heldWorkDetail(work, answers.detail);
     const links = this.linksQuery.state.data?.detail;
+    const drops = this.dropsQuery.state.data?.drops;
+    const now = Date.now();
     const data: WorkInspectorData = {
       session,
       work,
       ...(detail ? { detail } : {}),
       ...(links ? { links } : {}),
-      drops: this.dropsQuery.state.data?.drops,
+      drops,
+      items: resolveSessionWorkLinkDrops(
+        linkedWorkItems(links?.workLinks ?? session.workLinks),
+        drops,
+        now,
+      ),
       analytics: this.analytics,
       activeToolName: this.activeToolName,
-      now: Date.now(),
+      now,
     };
     const problem = workDetailProblem(readFailureText(this.detailQuery), session.executionNodeId);
     const prs = links?.prs.length ?? session.workLinks?.prs.length ?? 0;
