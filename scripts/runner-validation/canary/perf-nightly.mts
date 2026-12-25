@@ -138,11 +138,11 @@ const canary: Suite = async (out, record) => {
     path.join(out, 'canary.log'),
     { TSX_TSCONFIG_PATH: path.join(root, 'services/gateway/tsconfig.json') },
   );
-  const { cleanupErrors } = await readJson(path.join(out, 'results.json'));
-  if (cleanupErrors.length) throw new Error(`cleanup failed: ${cleanupErrors.join('; ')}`);
   const snapshot = await readJson(path.join(out, 'performance/snapshot.json'));
   const metrics = canaryMetrics(snapshot);
   record(metrics);
+  const { cleanupErrors } = await readJson(path.join(out, 'results.json'));
+  if (cleanupErrors.length) throw new Error(`cleanup failed: ${cleanupErrors.join('; ')}`);
   const lost = snapshot.coverage.filter(({ measured }: { measured: boolean }) => !measured);
   if (lost.length) throw new Error(`unmeasured: ${JSON.stringify(lost)}`);
   assertAccounted(code, metrics, path.join(out, 'canary.log'));
@@ -160,11 +160,11 @@ const stream: Suite = async (out, record) => {
     const file = path.join(out, `${name}.log`);
     const code = await run('bash', ['-c', nodes[name].cmd], file, env);
     const result: StreamResult = await readJson(path.join(out, `${name}.json`));
-    if (result.teardownErrors.length)
-      throw new Error(`${name}: teardown failed: ${result.teardownErrors.join('; ')}`);
     if (!result.inOrder) throw new Error(`${name}: lost or reordered deltas, see ${file}`);
     const metrics = streamMetrics(result);
     record(metrics);
+    if (result.teardownErrors.length)
+      throw new Error(`${name}: teardown failed: ${result.teardownErrors.join('; ')}`);
     assertAccounted(code, metrics, file);
   }
 };
@@ -300,7 +300,9 @@ async function measure(): Promise<PerfRun> {
 
 async function removeOldEvidence() {
   const keep = Number(process.env.CANARY_KEEP_RUNS || 14);
-  const names = (await readdir(path.join(home, 'runs'))).filter((name) => /^perf-\d/.test(name));
+  const names = (await readdir(path.join(home, 'runs'))).filter((name) =>
+    /^perf-\d{8}T\d{6}Z$/.test(name),
+  );
   for (const name of names.sort().slice(0, -keep))
     await rm(path.join(home, 'runs', name), { recursive: true });
 }
@@ -314,7 +316,7 @@ function drop(...options: string[]) {
   const cli = ['--cwd', 'apps/command-center', 'farmslot', 'drop'];
   const argv = [...cli, ...options, '--tag', 'performance', '--json'];
   const out = execFileSync('yarn', argv, { cwd: root, encoding: 'utf8', timeout: 60_000 });
-  log(`dropped ${/"viewUrl":\s*"([^"]+)"/.exec(out)?.[1] ?? out.trim()}`);
+  log(`dropped ${/"viewUrl":\s*"([^"]+)"/.exec(out)?.[1] ?? options.at(-1)}`);
 }
 
 await mkdir(home, { recursive: true });
