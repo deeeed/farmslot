@@ -235,6 +235,54 @@ for (const [pinned, owner] of [
     assert.ok(existsSync(aliased));
   });
 
+test('a task directory recorded through a symlink stays when a live run takes over its real path', async (t) => {
+  const { tmp, roots } = await storage(t);
+  const taskFile = await taskDir(path.join(tmp, 'real', 'task'));
+  await mkdir(roots.taskRoots[0]);
+  await symlink(path.join(tmp, 'real'), path.join(roots.taskRoots[0], 'link'));
+  const dir = path.join(roots.taskRoots[0], 'link', 'task');
+  const done = await runWith('SCAN-LINKED', { ...settled, taskFile: path.join(dir, 'TASK.md') });
+  const live = await runWith('SCAN-REAL-OWNER', { status: 'monitoring' });
+  let turns = 0;
+  let taken = false;
+  onLstat(t, (file) => {
+    if (taken || turns !== 2 || file !== dir) return;
+    taken = true;
+    updateRun(live.id, { taskFile });
+  });
+  const result = await runRetentionPass(
+    { apply: true, roots },
+    {
+      ...deps,
+      holdsSlot: async (run) => {
+        if (run.id === done.id) turns++;
+        return false;
+      },
+    },
+  );
+  assert.ok(taken, 'the live run took the directory over after it was selected');
+  assert.ok(existsSync(taskFile), 'the live run still reads its task');
+  assert.deepEqual(result.paths['task-dirs'], []);
+});
+
+test('the dry run lists the task directories and pins the pass moves', async (t) => {
+  const { tmp, roots } = await storage(t);
+  await symlink(path.join(tmp, 'tasks'), path.join(tmp, 'alias'));
+  for (const name of ['free', 'read']) {
+    const dir = path.join(tmp, 'tasks', name);
+    await runWith('SCAN-PLANNED', { ...settled, taskFile: await taskDir(dir) });
+    await oldPin(roots, name, dir);
+  }
+  const aliased = path.join(tmp, 'alias', 'read', 'TASK.md');
+  await runWith('SCAN-READER', { status: 'monitoring', taskFile: aliased });
+  const planned = await runRetentionPass({ apply: false, roots }, deps);
+  const applied = await runRetentionPass({ apply: true, roots }, deps);
+  for (const store of ['task-dirs', 'task-pins'] as const)
+    assert.deepEqual(planned.paths[store], applied.paths[store], store);
+  assert.deepEqual(applied.paths['task-dirs'], [path.join(tmp, 'tasks', 'free')]);
+  assert.ok(existsSync(aliased));
+});
+
 test('a pin another run still owns is rejected before its files are looked at', async (t) => {
   const { tmp, roots } = await storage(t);
   await runWith('SCAN-EMPTY', {

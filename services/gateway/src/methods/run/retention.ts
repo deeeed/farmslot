@@ -52,8 +52,6 @@ import {
   type RunRetentionPlan,
   type RunRetentionRoots,
   type RunRetentionStore,
-  type TaskPinPathResolution,
-  withRealPaths,
 } from '../../runs/retention.js';
 import {
   assertArchiveRoot,
@@ -74,6 +72,11 @@ import {
   runsDirectory,
   runSessionArchiveDir,
 } from '../../runs/store.js';
+import {
+  isHeldThroughAlias,
+  type TaskPinPathResolution,
+  withRealPaths,
+} from '../../runs/task-dir-paths.js';
 import { taskPinRelease } from '../../runs/task-pin-owners.js';
 
 import { indexTaskDirOwners, keptTaskStorage, releasablePins } from './retention-pins.js';
@@ -379,10 +382,6 @@ export async function runRetentionPass(
   // The dirs of held runs, and those plus a parked run's, whose pins stay whatever its hold.
   const heldTaskDirs = await withRealPaths(taskPinRelease(heldRuns, []).keptDirs, realPaths);
   const heldPinDirs = await withRealPaths(taskPinRelease(heldRuns, removable).keptDirs, realPaths);
-  const heldThroughAlias = (dir: string) => {
-    const real = realPaths.get(dir);
-    return typeof real === 'string' && heldTaskDirs.paths.has(real);
-  };
   for (const candidate of removable) {
     await turn(async () => {
       try {
@@ -410,7 +409,8 @@ export async function runRetentionPass(
             if (
               !existsSync(source) ||
               (store === 'task-dirs' &&
-                (isTaskDirectoryAdmitting(source) || heldThroughAlias(source)))
+                (isTaskDirectoryAdmitting(source) ||
+                  isHeldThroughAlias(source, heldTaskDirs.paths, realPaths)))
             )
               continue;
             files.push({ source, store, bytes: await diskBytes(source) });

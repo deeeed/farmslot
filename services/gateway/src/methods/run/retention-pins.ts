@@ -6,15 +6,11 @@ import type { Run } from '@farmslot/protocol';
 import { resolveFamilyIdentity } from '../../family-observability/context.js';
 import {
   exists,
-  readTaskPinPathNow,
   type RetentionOwnersView,
   retiredTaskPinsOf,
   runIsSettled,
   type RunRetentionContext,
   type TaskPinEntry,
-  type TaskPinPathResolution,
-  UNRESOLVED_TASK_PIN_PATH,
-  withRealPaths,
 } from '../../runs/retention.js';
 import {
   getAllRuns,
@@ -22,6 +18,12 @@ import {
   getRun,
   isTaskDirectoryAdmitting,
 } from '../../runs/store.js';
+import {
+  readTaskPinPathNow,
+  type TaskPinPathResolution,
+  UNRESOLVED_TASK_PIN_PATH,
+  withRealPaths,
+} from '../../runs/task-dir-paths.js';
 import { pinTaskDirs, taskPinRelease } from '../../runs/task-pin-owners.js';
 
 type PinDirs = Awaited<ReturnType<typeof withRealPaths>>;

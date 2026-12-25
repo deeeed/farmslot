@@ -1,5 +1,4 @@
-import { realpathSync } from 'node:fs';
-import { lstat, readdir, realpath } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Run } from '@farmslot/protocol';
@@ -12,6 +11,13 @@ import {
 import { runNeedsExecutionStorage } from '../review-workspaces/storage-use.js';
 
 import { isTaskDirectoryAdmitting, runTaskDirectories } from './store.js';
+import {
+  hasPathErrorCode,
+  isHeldThroughAlias,
+  type TaskPinPathResolution,
+  UNRESOLVED_TASK_PIN_PATH,
+  withRealPaths,
+} from './task-dir-paths.js';
 import { taskDirKey, taskPinRelease } from './task-pin-owners.js';
 import { readTaskPins, retiredTaskPinsOf as retiredPins, type TaskPinEntry } from './task-pins.cjs';
 export { readTaskPins, type TaskPinEntry };
@@ -327,6 +333,7 @@ export async function retiredTaskPins(
   context: Pick<RunRetentionContext, 'now' | 'ageMs'>,
   pendingTaskDirs: ReadonlySet<string> = new Set(),
   releasedTaskDirs: ReadonlySet<string> = new Set(),
+  realPaths = new Map<string, TaskPinPathResolution>(),
 ): Promise<string[]> {
   const entries = await readTaskPins(pinRoot);
   if (!entries.length) return [];
@@ -334,7 +341,6 @@ export async function retiredTaskPins(
   // resolved, and dropping one only keeps a pin longer. Kept dirs are bounded by held runs and
   // are all resolved, so no symlinked form of a held dir is ever missed.
   const keys = new Set(entries.map((entry) => taskDirKey(entry.taskDir)));
-  const realPaths = new Map<string, TaskPinPathResolution>();
   const pending = await withRealPaths(pendingTaskDirs, realPaths);
   // A held directory that cannot be resolved could alias any pin on this gateway.
   if (pending.unresolved) return [];
@@ -350,58 +356,6 @@ export async function retiredTaskPins(
     undefined,
     released.paths,
   );
-}
-
-export const UNRESOLVED_TASK_PIN_PATH = Symbol('unresolved task pin path');
-export type TaskPinPathResolution = string | null | typeof UNRESOLVED_TASK_PIN_PATH;
-
-function hasPathErrorCode(error: unknown): error is Error & { code: string } {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string';
-}
-
-function failedTaskPinPath(error: unknown): TaskPinPathResolution {
-  if (!hasPathErrorCode(error)) throw error;
-  // A missing alias has no target now. Other filesystem errors leave its target unknown.
-  return error.code === 'ENOENT' ? null : UNRESOLVED_TASK_PIN_PATH;
-}
-
-/** Read a live owner's path in the same turn as the staging decision. */
-export function readTaskPinPathNow(dir: string): TaskPinPathResolution {
-  try {
-    return realpathSync.native(dir);
-  } catch (error) {
-    return failedTaskPinPath(error);
-  }
-}
-
-/**
- * A pin records its task directory's real path; a run may record it through a symlink. `cache`
- * resolves each directory once per pass however many candidates ask.
- */
-export async function withRealPaths(
-  dirs: Iterable<string>,
-  cache: Map<string, TaskPinPathResolution>,
-): Promise<{ paths: Set<string>; unresolved: boolean }> {
-  const paths = new Set<string>();
-  let unresolved = false;
-  for (const dir of dirs) {
-    const resolved = path.resolve(dir);
-    if (!cache.has(resolved)) {
-      try {
-        cache.set(resolved, await realpath(resolved));
-      } catch (error) {
-        cache.set(resolved, failedTaskPinPath(error));
-      }
-    }
-    const real = cache.get(resolved);
-    if (real === UNRESOLVED_TASK_PIN_PATH) {
-      unresolved = true;
-      continue;
-    }
-    paths.add(resolved);
-    if (real) paths.add(real);
-  }
-  return { paths, unresolved };
 }
 
 /** Whether `file` exists, without following a final symlink. */
@@ -483,6 +437,13 @@ export async function planRunRetention(
     } else removable.push(run);
   }
   const owned = runOwnedPaths(removable, kept, roots);
+  // As in the pass: a dir a held run reads through a symlink stays.
+  const realPaths = new Map<string, TaskPinPathResolution>();
+  const heldDirs = (await withRealPaths(taskPinRelease(kept, []).keptDirs, realPaths)).paths;
+  await withRealPaths(owned['task-dirs'], realPaths);
+  owned['task-dirs'] = owned['task-dirs'].filter(
+    (dir) => !isHeldThroughAlias(dir, heldDirs, realPaths),
+  );
   // The node pin pass's own rule (ADR-039 Amendment 12), on the gateway's pin root.
   const pins = taskPinRelease(kept, removable);
   const candidates: RunRetentionPaths = {
@@ -493,6 +454,7 @@ export async function planRunRetention(
       context,
       pins.keptDirs,
       pins.releasedDirs,
+      realPaths,
     ),
   };
   return { plan: await measureRetention(removable, held, candidates), removable };
