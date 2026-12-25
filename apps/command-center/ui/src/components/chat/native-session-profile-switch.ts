@@ -195,7 +195,7 @@ export class NativeSessionProfileSwitch extends LitElement {
         .value=${this.targetId}
         .options=${options}
         ?disabled=${blocked}
-        @change=${(e: CustomEvent<SleekSelectChangeDetail>) => {
+        @sleek-select-change=${(e: CustomEvent<SleekSelectChangeDetail>) => {
           this.targetId = e.detail?.value ?? '';
           this.feedback = '';
           this.error = '';

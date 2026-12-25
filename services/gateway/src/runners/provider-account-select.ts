@@ -5,6 +5,7 @@
  */
 
 import {
+  isNativeProfileScope,
   type NativeProfileScope,
   nativeProfileScopeToPrivacyTier,
   type PrivacyTier,
@@ -72,8 +73,17 @@ export async function selectEligibleProviderAccount(options: {
       home,
       config,
     }).label;
+  const preferredProfile = config?.nativeProfiles?.[preferred];
+  const preferredScope =
+    !config?.accounts[preferred] &&
+    preferredProfile?.runner === provider &&
+    preferredProfile.state === 'active' &&
+    isNativeProfileScope(preferredProfile.scope)
+      ? preferredProfile.scope
+      : undefined;
   const preferredAllowed =
-    options.privacyTier === undefined || allowedCandidates.includes(preferred);
+    options.privacyTier === undefined ||
+    privacyTierAllows(options.privacyTier, nativeProfileScopeToPrivacyTier(preferredScope));
 
   const ordered = [
     ...(preferredAllowed ? [preferred] : []),

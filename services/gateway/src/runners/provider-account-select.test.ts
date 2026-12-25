@@ -269,5 +269,44 @@ describe('provider account select + failover', () => {
     });
     assert.equal(claudeOnCodexSlot.label, 'ambient');
     assert.equal(claudeOnCodexSlot.ambient, true);
+
+    // An explicit empty failoverPool still launches a healthy primary seat but refuses rotation on exhaustion.
+    const emptyPoolHome = mkdtempSync(path.join(tmpdir(), 'select-empty-pool-'));
+    const workAuthDir = path.join(emptyPoolHome, 'work-primary');
+    mkdirSync(workAuthDir, { recursive: true });
+    writeFileSync(path.join(workAuthDir, 'auth.json'), '{}');
+    writeConfig(emptyPoolHome, {
+      version: 1,
+      accounts: {},
+      slotBindings: { 'slot-1': 'work-primary' },
+      failoverPool: [],
+      nativeProfiles: {
+        'work-primary': {
+          id: 'work-primary',
+          runner: 'codex',
+          directory: workAuthDir,
+          accountContextId: '44444444-4444-4444-8444-444444444444',
+          state: 'active',
+          scope: 'work',
+        },
+      },
+    });
+    const healthyPrimary = await selectEligibleProviderAccount({
+      slotId: 'slot-1',
+      provider: 'codex',
+      privacyTier: 'employer',
+      home: emptyPoolHome,
+    });
+    assert.equal(healthyPrimary.label, 'work-primary');
+    markAccountExhausted({ label: 'work-primary', provider: 'codex', home: emptyPoolHome });
+    await assert.rejects(
+      selectEligibleProviderAccount({
+        slotId: 'slot-1',
+        provider: 'codex',
+        privacyTier: 'employer',
+        home: emptyPoolHome,
+      }),
+      isProviderUsageLimitError,
+    );
   });
 });

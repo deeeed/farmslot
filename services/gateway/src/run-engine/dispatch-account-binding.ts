@@ -85,7 +85,9 @@ export function initialNativeFallbackAccountLabel(
 /**
  * Select the initial bound account label for a dispatch attempt, honoring any
  * operator-approved fallback account label (`run.metrics.providerAccountLabel`)
- * while strictly enforcing the run/project privacy tier.
+ * while strictly enforcing the run/project privacy tier. Evaluates the primary
+ * binding independently so an explicit empty `failoverPool: []` still launches
+ * a healthy primary seat while blocking rotation when that seat is exhausted.
  */
 export async function selectInitialDispatchAccountLabel(options: {
   run: Run;
@@ -94,34 +96,33 @@ export async function selectInitialDispatchAccountLabel(options: {
   privacyTier: PrivacyTier | undefined;
 }): Promise<string> {
   const { run, slotVars, runnerId, privacyTier } = options;
-  const eligible = await listRunnerFailoverCandidates({
-    vars: slotVars,
-    runnerId,
-    privacyTier,
-  });
-  if (!eligible.length) {
-    const listed = await hostListEligibleLabels({
-      vars: slotVars,
-      provider: runnerId,
-      privacyTier,
-    });
-    throw createNoEligibleProviderAccountError({
-      triedLabels: listed.all.length ? listed.all : ['ambient'],
-      earliestExpiry: listed.earliestExpiry,
-      provider: runnerId,
-    });
-  }
   const approvedLabel = run.metrics.providerAccountLabel?.trim() || null;
-  if (approvedLabel && eligible.includes(approvedLabel)) {
-    return approvedLabel;
-  }
-  const preferred = await resolveRunnerAccountForDispatch({
+  const selected = await resolveRunnerAccountForDispatch({
     vars: slotVars,
     runnerId,
     slotId: run.slotId!,
     forcedLabel: approvedLabel,
     privacyTier,
   });
-  const preferredLabel = preferred?.bind.accountLabel;
-  return preferredLabel && eligible.includes(preferredLabel) ? preferredLabel : eligible[0]!;
+  if (selected?.bind.accountLabel) {
+    return selected.bind.accountLabel;
+  }
+  const eligible = await listRunnerFailoverCandidates({
+    vars: slotVars,
+    runnerId,
+    privacyTier,
+  });
+  if (eligible.length) {
+    return approvedLabel && eligible.includes(approvedLabel) ? approvedLabel : eligible[0]!;
+  }
+  const listed = await hostListEligibleLabels({
+    vars: slotVars,
+    provider: runnerId,
+    privacyTier,
+  });
+  throw createNoEligibleProviderAccountError({
+    triedLabels: listed.all.length ? listed.all : ['ambient'],
+    earliestExpiry: listed.earliestExpiry,
+    provider: runnerId,
+  });
 }
