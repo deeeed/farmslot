@@ -1,0 +1,1 @@
+- `prove-slot-view-perf.mjs` measures Slot View in Chrome: slot, file and diff switches, run search and scroll, and live run changes.
