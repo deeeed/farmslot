@@ -237,6 +237,7 @@ export function signalProcessGroup(pgid: number, signal: NodeJS.Signals): boolea
   }
 }
 
+// ─── execLocal ───
 // Run a command locally via child_process.spawn.
 // When onOutput is provided, invokes it per chunk (streaming).
 export function execLocal(cmd: string, opts?: ExecOptions): Promise<ExecResult> {
@@ -503,22 +504,20 @@ export async function execOnSlot(
       return pendingDeliveryTimeoutResult(EXEC_TIMEOUT_EXIT_CODE, error);
     }
   }
-  let admittedNode: ConnectedNode | undefined;
   if (usesNodeLink(slotVars.machine)) {
-    const { admitSlotCommand, execThroughNodeLink } = await loadNodeLinkProcess();
-    const mac = slotVars.osType === 'darwin' || slotVars.osType === 'macos';
-    const shell = mac ? ['/bin/zsh', '-f', '-c'] : ['/bin/bash', '--noprofile', '--norc', '-c'];
-    if (opts.stdin === undefined)
-      return execThroughNodeLink(slotVars, [...shell, cmd], { ...opts, cwd, signal }, 'login');
-    admittedNode = await admitSlotCommand(slotVars, { cwd, signal, timeout });
+    const { execThroughNodeLink } = await loadNodeLinkProcess();
+    const shell =
+      slotVars.osType === 'darwin' || slotVars.osType === 'macos' ? '/bin/zsh' : '/bin/bash';
+    const args = shell === '/bin/zsh' ? ['-f', '-c'] : ['--noprofile', '--norc', '-c'];
+    return execThroughNodeLink(slotVars, [shell, ...args, cmd], { ...opts, cwd, signal }, 'login');
   }
   // The timeout belongs to the command after its support bundle is ready,
-  // just as execLocal starts its timer at spawn. Resolution has its own bounded delivery wait.
+  // just as execLocal starts its timer at spawn. Resolution has its own
+  // bounded delivery wait; a slow local hash must not turn a hook into a 1ms exec.
   assertCleanupCurrent();
   return trackCleanupCommand(
     nodeExec(slotVars.machine, cmd, cwd, {
       stdin: opts.stdin,
-      admittedNode,
       timeout,
       onOutput: opts.onOutput,
       onDispatch: opts.onDispatch,

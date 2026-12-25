@@ -42,10 +42,11 @@ export const NODE_LINK_CAPABILITIES = {
   resourceSettle: 1 as const,
   ephemeral: 1 as const,
   streamWindow: 1 as const,
+  stdin: 1 as const,
   operations: NODE_LINK_OPERATIONS,
 };
 
-const ENVELOPE_KEYS = ['command', 'priority', 'grant', 'streamWindow'];
+const ENVELOPE_KEYS = ['command', 'priority', 'grant', 'streamWindow', 'stdin'];
 
 /** `node.link.command` takes a bare command, or an envelope with its delivery options. */
 export function parseNodeLinkCommandRequest(
@@ -57,7 +58,7 @@ export function parseNodeLinkCommandRequest(
     Object.keys(value).every((key) => ENVELOPE_KEYS.includes(key))
       ? value
       : { command: value };
-  const { command, priority, grant, streamWindow } = envelope as Record<string, unknown>;
+  const { command, priority, grant, streamWindow, stdin } = envelope as Record<string, unknown>;
   if (
     priority !== undefined &&
     priority !== 'control' &&
@@ -78,6 +79,11 @@ export function parseNodeLinkCommandRequest(
       'This operation requires a durable command receipt.',
       { admitted: false },
     );
+  if (
+    stdin !== undefined &&
+    (typeof stdin !== 'string' || parsed.operation !== 'process.run' || parsed.input.terminal)
+  )
+    invalid('Only a process without a terminal takes stdin text.');
   const inline = grant === undefined ? undefined : parseNodeLinkGrant(grant);
   if (inline && !isGrantFor(inline, parsed))
     throw new NodeLinkFailure('POLICY_REFUSED', 'The inline grant is for another command.', {
@@ -90,6 +96,7 @@ export function parseNodeLinkCommandRequest(
     ...(streamWindow === undefined
       ? {}
       : { streamWindow: Math.min(streamWindow, NODE_LINK_LIMITS.streamWindowMaxBytes) }),
+    ...(typeof stdin === 'string' ? { stdin } : {}),
   };
 }
 

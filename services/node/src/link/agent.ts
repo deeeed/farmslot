@@ -194,6 +194,7 @@ export class NodeLinkAgent {
       };
       this.pending.set(command.commandId, pending);
       if (request.streamWindow) this.streamWindows.set(command.commandId, request.streamWindow);
+      if (request.stdin !== undefined) this.executor.stdin.set(command.commandId, request.stdin);
       let receipt: NodeLinkReceipt;
       try {
         receipt = await pending.result;
@@ -203,6 +204,7 @@ export class NodeLinkAgent {
         throw error;
       } finally {
         this.streamWindows.delete(command.commandId);
+        this.executor.stdin.delete(command.commandId);
         // An inline grant authorizes its one command; no release request follows for it.
         if (grant) this.executor.release(command, boundGrantRevision);
         if (this.pending.get(command.commandId) === pending) this.pending.delete(command.commandId);

@@ -124,7 +124,7 @@ export function nodeLinkCommandParams(
   node: ConnectedNode,
   command: NodeLinkCommand,
   lane: NodeLinkLane,
-  grant?: NodeLinkGrant,
+  { grant, stdin }: { grant?: NodeLinkGrant; stdin?: string },
 ): NodeLinkCommand | NodeLinkCommandEnvelope {
   const streams = command.operation === 'process.run' || command.operation === 'task.runtime';
   const envelope: NodeLinkCommandEnvelope = {
@@ -134,6 +134,7 @@ export function nodeLinkCommandParams(
     ...(streams && node.nodeLink?.streamWindow === 1
       ? { streamWindow: NODE_LINK_LIMITS.streamWindowMaxBytes }
       : {}),
+    ...(stdin !== undefined ? { stdin } : {}),
   };
   return Object.keys(envelope).length > 1 ? envelope : command;
 }

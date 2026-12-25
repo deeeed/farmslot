@@ -11,8 +11,8 @@ export interface ExecOptions {
   /** Remote only: fail instead of resending a command whose reply was lost. */
   noRetry?: boolean;
   /**
-   * Written to the command's stdin, then closed, so it stays off argv. Supported by local commands
-   * and `execOnSlot`; `execArgvOnSlot` delivers it only to a local slot.
+   * Written to the command's stdin, then closed, so it stays off argv. `execArgvOnSlot`
+   * does not deliver it over the plain node `exec` request.
    */
   stdin?: string;
 }

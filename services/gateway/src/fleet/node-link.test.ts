@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -726,7 +726,7 @@ test(
   },
 );
 
-test('a slot command with stdin is admitted over the node link but never sends its stdin there', async (t) => {
+test('a linked slot command receives private stdin that no durable record keeps', async (t) => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-stdin-')));
   const previousHome = process.env.FARMSLOT_HOME;
   process.env.FARMSLOT_HOME = root;
@@ -740,52 +740,37 @@ test('a slot command with stdin is admitted over the node link but never sends i
     path.join(suiteRoot, 'pool', `${machine}.json`),
     JSON.stringify({ machine, env: { FARMSLOT_NODE_LINK_ENABLED: '1' } }),
   );
-  const { agent, calls } = await linkedNode(t, root, machine);
-  getNode(machine)!.nativeSessions = { ownerPrincipalId: 'owner', supportsExecStdin: true };
-  let refuse = false;
-  let duringAdmission: (() => void) | undefined;
-  const handle = agent.handle.bind(agent);
-  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
-    if (method === 'exec') return { exitCode: 0, stdout: 'direct', stderr: '' };
-    if (refuse && method === 'node.link.authorize')
-      throw new NodeLinkFailure('STALE_AUTHORITY', 'fixture lease is held by another run');
-    const result = await handle(method, value);
-    if (method === 'node.link.command') duringAdmission?.();
-    return result;
-  });
+  const { calls } = await linkedNode(t, root, machine);
   const { execOnSlot } = await import('../core/exec.js');
   const { makeVars } = await import('../runners/test-fixtures.js');
-  const vars = makeVars({ slotId: 'stdin-slot', machine, host: 'stdin.invalid', remoteRepo: root });
-  const stdin = 'dummy-linked-secret';
-  assert.equal((await execOnSlot(vars, 'cat', { stdin, timeout: 5000 })).stdout, 'direct');
-  const methods = calls.map((call) => call.method);
-  assert.ok(methods.includes('node.link.command'));
-  assert.ok(methods.indexOf('node.link.command') < methods.indexOf('exec'));
-  const linked = calls.filter((call) => call.method !== 'exec');
-  assert.equal(JSON.stringify(linked).includes(stdin), false);
-  // The direct request goes only to the connection that admitted it.
-  const { nodeExec } = await import('./node-rpc.js');
-  await assert.rejects(
-    nodeExec(machine, 'cat', root, { stdin, admittedNode: { ...getNode(machine)! } }),
-    { code: 'STALE_AUTHORITY' },
-  );
-  // A slot that changes owner while it is being admitted is refused as well.
-  duringAdmission = () =>
-    writeFileSync(
-      process.env.FARMSLOT_TEST_STATUS_FILE!,
-      JSON.stringify({
-        slots: [{ slot: 'stdin-slot', slot_epoch: 2, current_run_id: 'next-run' }],
-      }),
-    );
-  await assert.rejects(execOnSlot(vars, 'cat', { stdin, timeout: 5000 }), {
-    code: 'STALE_AUTHORITY',
+  const vars = makeVars({
+    slotId: 'stdin-slot',
+    machine,
+    host: 'stdin.invalid',
+    osType: process.platform,
+    remoteRepo: root,
   });
-  duringAdmission = undefined;
-  await rm(process.env.FARMSLOT_TEST_STATUS_FILE!, { force: true });
-  // A slot the link refuses gets no direct request either.
-  refuse = true;
-  await assert.rejects(execOnSlot(vars, 'cat', { stdin, timeout: 5000 }), /held by another run/);
-  assert.equal(calls.filter((call) => call.method === 'exec').length, 1);
+  const stdin = 'dummy-linked-secret';
+  // The command reports only the length it read, so its receipt holds no copy either.
+  const result = await execOnSlot(vars, 'wc -c', { stdin, timeout: 5000 });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), String(stdin.length));
+  const carriers = calls.filter((call) => JSON.stringify(call).includes(stdin));
+  assert.deepEqual(
+    carriers.map((call) => call.method),
+    ['node.link.command'],
+  );
+  const saved = (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) =>
+    entry.isFile(),
+  );
+  assert.ok(saved.length > 0);
+  for (const entry of saved)
+    assert.equal((await readFile(path.join(entry.parentPath, entry.name))).includes(stdin), false);
+  // A node that does not take stdin is refused before anything is sent.
+  delete getNode(machine)!.nodeLink!.stdin;
+  const before = calls.length;
+  await assert.rejects(execOnSlot(vars, 'wc -c', { stdin }), { code: 'UNSUPPORTED_OPERATION' });
+  assert.equal(calls.length, before);
 });
 
 test('explicit account import uses the connected pilot node without reading real credentials', async (t) => {

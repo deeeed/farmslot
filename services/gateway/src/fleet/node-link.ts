@@ -264,7 +264,7 @@ async function invokeUnqueued(
       try {
         await assertCurrent();
         invocation.signal?.throwIfAborted();
-        const params = nodeLinkCommandParams(node, intent.command, lane);
+        const params = nodeLinkCommandParams(node, intent.command, lane, invocation);
         response = sendNodeRequest(node, 'node.link.command', params, {
           timeout: commandRpcTimeoutMs(invocation.timeoutMs, request),
           requireSameConnection: true,

@@ -153,6 +153,7 @@ export function nodeLinkCapabilities(
   const resourceSettle = 'resourceSettle' in value && value.resourceSettle === 1;
   const ephemeral = 'ephemeral' in value && value.ephemeral === 1;
   const streamWindow = 'streamWindow' in value && value.streamWindow === 1;
+  const stdin = 'stdin' in value && value.stdin === 1;
   const offered = 'operations' in value && Array.isArray(value.operations) ? value.operations : [];
   const operations = NODE_LINK_OPERATIONS.filter((operation) => offered.includes(operation));
   return {
@@ -163,6 +164,7 @@ export function nodeLinkCapabilities(
     ...(resourceSettle ? { resourceSettle: 1 } : {}),
     ...(ephemeral ? { ephemeral: 1 } : {}),
     ...(streamWindow ? { streamWindow: 1 } : {}),
+    ...(stdin ? { stdin: 1 } : {}),
     operations,
   };
 }

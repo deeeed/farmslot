@@ -13,7 +13,8 @@ import type { ExecOnSlotOptions } from '../core/exec.js';
 import { readSlotRow } from '../core/state.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
-import { type ConnectedNode, getNode } from './machine-registry.js';
+import { getNode } from './machine-registry.js';
+import { assertNodeTakesStdin } from './node-exec-options.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { NodeTransportUnavailableError } from './node-rpc.js';
 
@@ -79,28 +80,6 @@ export async function execThroughNodeLink(
   );
 }
 
-/**
- * Admits a command whose private stdin cannot use the link, which saves each input to disk. An
- * empty command passes the slot's lease, grant and ownership checks; the caller then sends the real
- * one only on the returned connection.
- */
-export async function admitSlotCommand(
-  vars: SlotVars,
-  options: ExecOnSlotOptions,
-): Promise<ConnectedNode | undefined> {
-  const node = getNode(vars.machine);
-  const expected = fence(await readSlotRow(vars.slotId));
-  const admitted = await execThroughNodeLink(vars, ['true'], options, 'service');
-  if (admitted.exitCode !== 0)
-    throw new NodeLinkFailure(
-      'EXECUTION_FAILED',
-      `Node ${vars.machine} did not admit a command for ${vars.slotId}: ${admitted.stderr.trim()}`,
-    );
-  if (fence(await readSlotRow(vars.slotId)) !== expected)
-    throw new NodeLinkFailure('STALE_AUTHORITY', 'Workspace changed before execution.');
-  return node;
-}
-
 export async function taskRuntimeThroughNodeLink(
   vars: SlotVars,
   input: import('@farmslot/slot-config/task-runtime').TaskRuntimeRequest,
@@ -143,6 +122,7 @@ async function executeThroughNodeLink(
     );
   if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.');
+  assertNodeTakesStdin(node, options.stdin, node.nodeLink?.stdin === 1);
   const row = await readSlotRow(vars.slotId);
   const expected = fence(row);
   const principal = currentSessionOriginator();
@@ -170,6 +150,7 @@ async function executeThroughNodeLink(
       },
       timeoutMs: admissionTimeoutMs,
       signal,
+      stdin: options.stdin,
       ...(options.nodeLinkLane ? { lane: options.nodeLinkLane } : {}),
       ...(options.nodeLinkMode ? { mode: options.nodeLinkMode } : {}),
       assertCurrent: async () => {

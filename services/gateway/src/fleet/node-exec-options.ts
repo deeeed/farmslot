@@ -14,16 +14,17 @@ export interface NodeExecOpts {
   noRetry?: boolean;
   /** Written to the command's stdin, keeping it off argv. */
   stdin?: string;
-  /** The connection that admitted this command; any other one is refused. */
-  admittedNode?: ConnectedNode;
 }
 
-export function assertNodeTakesCommand(node: ConnectedNode, opts: NodeExecOpts | undefined): void {
-  if (opts?.admittedNode && node !== opts.admittedNode)
-    throw new NodeLinkFailure('STALE_AUTHORITY', 'Enrolled node changed before execution.');
-  // An older node drops `stdin`, and the command would run without its input.
-  if (opts?.stdin !== undefined && !node.nativeSessions?.supportsExecStdin)
-    throw new Error(
+/** An older node drops `stdin`, and the command would run without its input. */
+export function assertNodeTakesStdin(
+  node: ConnectedNode,
+  stdin: string | undefined,
+  supported: boolean | undefined,
+): void {
+  if (stdin !== undefined && !supported)
+    throw new NodeLinkFailure(
+      'UNSUPPORTED_OPERATION',
       `Node ${node.machine} needs an update before it can pass command input on stdin.`,
     );
 }
