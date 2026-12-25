@@ -616,15 +616,16 @@ export function signalFromAttempt(
 }
 
 /**
- * The runner's own record that an interrupted DISPATCH's prompt arrived. The attempt's stamp is the
- * lower bound; a signal in the task's own file counts, as the lost in-memory send would have seen.
+ * The runner's or task signal's record that an interrupted DISPATCH's prompt arrived, dated by the
+ * node. With no node clock saved, the gateway stamp bounds it: finished work must not be sent again.
  */
 export async function dispatchPromptHandoffProven(
   run: Run,
   worker: AgentContext,
 ): Promise<boolean> {
   const runner = worker.runner ?? run.metrics.runner;
-  const sinceMs = Date.parse(worker.promptDeliveryStartedAt ?? '');
+  const sinceMs =
+    worker.promptDeliveryNodeClockMs ?? Date.parse(worker.promptDeliveryStartedAt ?? '');
   if (!run.slotId || !runner || !worker.target || !worker.taskFile || !Number.isFinite(sinceMs))
     return false;
   const vars = await loadSlotVars(run.slotId);

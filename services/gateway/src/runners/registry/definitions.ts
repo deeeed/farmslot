@@ -131,14 +131,18 @@ export async function readRunnerTurnState(
   }
 }
 
+/** `slotClockMs`: a slot clock reading the caller already attempted, null when it failed. */
 export async function captureRunnerPromptAcceptanceBaseline(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   target: string,
   runnerId: string,
   fallbackMs = Date.now(),
+  slotClockMs?: number | null,
 ): Promise<number | null> {
+  if (typeof slotClockMs === 'number') return slotClockMs;
   const observability = getRunnerObservability(runnerId);
   if (!observability?.capturePromptAcceptanceBaseline) return fallbackMs;
+  if (slotClockMs === null) return null;
   try {
     return await observability.capturePromptAcceptanceBaseline(vars, target);
   } catch (error) {
