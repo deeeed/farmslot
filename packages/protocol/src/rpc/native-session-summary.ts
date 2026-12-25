@@ -13,8 +13,23 @@ export interface NativeSessionGrowth {
   startedAt?: string;
 }
 
+/** One running subagent, as a session row shows it. */
+export interface NativeSessionActiveSubagent {
+  /** The id the session view selects it by. */
+  id: string;
+  label: string;
+  startedAt?: string;
+}
+
+/** Subagents running now, kept in host memory. Absent when none run and on older hosts. */
+export interface NativeSessionActiveSubagents {
+  /** Every running subagent, including those past the `activeSubagents` cap. */
+  activeSubagentCount?: number;
+  activeSubagents?: NativeSessionActiveSubagent[];
+}
+
 /** What the host adds to a session when it reports it. */
-export interface NativeSessionHostReport extends NativeSessionGrowth {
+export interface NativeSessionHostReport extends NativeSessionGrowth, NativeSessionActiveSubagents {
   /** Started with operator-given environment values, which the host never reports. */
   customEnvironment?: true;
 }

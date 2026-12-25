@@ -1,0 +1,2 @@
+- Sessions (Tree, Flat, Repo, PR) and Pinned Workspaces show a live count of running subagents on each session. The count unfolds each subagent with its elapsed time, and a click opens the chat on that subagent.
+- A link or reload that names a subagent of a local chat opens on that subagent instead of the parent.

@@ -1,4 +1,5 @@
 import {
+  activeSubagentSummary,
   buildOpeningPromptFromEvent,
   extractOpeningPromptFromEvents,
   foldNativeSessionAnalyticsEvent,
@@ -53,6 +54,7 @@ export function snapshotSession(
   return {
     ...baseInfo,
     ...sessionGrowth(record),
+    ...activeSubagentSummary(record.analytics, record.info.state),
     ...(record.context?.sessionEnvDigest ? { customEnvironment: true } : {}),
     ...(!record.workerLeaseError &&
     !record.reservationError &&

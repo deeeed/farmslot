@@ -11,6 +11,7 @@ import type {
 
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
+import { renderLiveSubagents } from '../../shared/live-subagents.js';
 import { encodeNativePaneKey, sameNativeSessionPane } from '../split-view-model.js';
 
 import type { SessionAttentionStatus } from './attention-model.js';
@@ -60,6 +61,11 @@ export function renderPinnedCopilotRow(
   const tiled = Boolean(
     target && host._selectedNativeSessions.some((item) => sameNativeSessionPane(item, target)),
   );
+  const session =
+    target &&
+    host._nativeSessions.find(
+      (item) => item.id === target.sessionId && item.executionNodeId === target.executionNodeId,
+    );
   const tint = target ? host._sessionTints[encodeNativePaneKey(target)] : undefined;
   return html`<div
     class="dir-row pinned ${tiled ? 'tiled' : ''}"
@@ -108,6 +114,7 @@ export function renderPinnedCopilotRow(
         >Open</a
       >
     </span>
+    ${session ? renderLiveSubagents(session, 'sessions') : nothing}
   </div>`;
 }
 

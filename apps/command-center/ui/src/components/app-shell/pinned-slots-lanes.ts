@@ -13,6 +13,7 @@ import {
 import { gateway } from '../../gateway-client.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { formatElapsedCompact } from '../plan/execution-plan-model.js';
+import { renderLiveSubagents } from '../shared/live-subagents.js';
 
 // ADR-079 section 4: child-lane badge and expand toggle on pinned sessions.
 export type Lane = SessionTreeNode<NativeSessionInfo>;
@@ -60,6 +61,20 @@ export function pinnedChildLanes(
   return (
     indexTree(sessions).get(sessionControlPlaneKey(executionNodeId, sessionId))?.children ?? []
   );
+}
+
+/** The listed session a pin points at. */
+export function pinnedSession(
+  sessions: ReadonlyMap<string, NativeSessionInfo>,
+  executionNodeId: string,
+  sessionId: string,
+): NativeSessionInfo | undefined {
+  return indexTree(sessions).get(sessionControlPlaneKey(executionNodeId, sessionId))?.session;
+}
+
+/** The subagents a pinned session is running, under its card. */
+export function renderPinnedSubagents(session: NativeSessionInfo | undefined) {
+  return session ? renderLiveSubagents(session, 'pinned') : nothing;
 }
 
 /** What is unfolded under a pin, so a memoized card re-renders when either toggle moves. */
@@ -245,22 +260,22 @@ function renderLane(lane: Lane, now: number) {
   const label = laneDisplayTitle(lane.session);
   const start = laneStart(lane.session, now);
   return html`<a
-    class="fa-pinned-lane"
-    href=${laneHref(lane.session)}
-    data-pinned-lane=${lane.key}
-    data-lane-status=${status}
-    ?data-lane-attention=${attention > 0}
-    title=${laneTitle(label, lane.session, start)}
-    ><span
-      aria-hidden="true"
-      style=${`flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:50%;${STATUS_DOT[status]}`}
-    ></span
-    ><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-      >${label}</span
-    ><span style="flex:none"
-      >${start ? laneElapsed(lane.session.state, start.ms) : lane.session.state}</span
-    ></a
-  >`;
+      class="fa-pinned-lane"
+      href=${laneHref(lane.session)}
+      data-pinned-lane=${lane.key}
+      data-lane-status=${status}
+      ?data-lane-attention=${attention > 0}
+      title=${laneTitle(label, lane.session, start)}
+      ><span
+        aria-hidden="true"
+        style=${`flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:50%;${STATUS_DOT[status]}`}
+      ></span
+      ><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+        >${label}</span
+      ><span style="flex:none"
+        >${start ? laneElapsed(lane.session.state, start.ms) : lane.session.state}</span
+      ></a
+    >${renderPinnedSubagents(lane.session)}`;
 }
 
 export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onToggle: () => void) {

@@ -65,7 +65,7 @@ export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   normalizeNativeSessionName,
 } from './native-session-name.js';
-export { type NativeSessionSummary, nativeSessionSummary } from './native-session-summary.js';
+export * from './native-session-summary.js';
 import type {
   NativeProcessExitEvidence,
   NativeSessionWaiting,

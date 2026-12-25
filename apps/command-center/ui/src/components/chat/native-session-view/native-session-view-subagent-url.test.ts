@@ -4,7 +4,9 @@ import test from 'node:test';
 import { createViewStateContext } from '@farmslot/protocol';
 
 import {
+  nativeSubagentHref,
   scopedSubagentSelectionField,
+  standaloneSubagentScope,
   switchWorkerAttempt,
   workerSessionField,
 } from './native-session-view-subagent-url.js';
@@ -65,4 +67,19 @@ test('switching worker attempts opens each on its Parent while Back keeps the la
   p.back();
   assert.equal(p.state.get(workerSessionField), 'A');
   assert.equal(child('A'), 'c1', 'Back reopens attempt A on its child');
+});
+
+test("a subagent's link opens it in its own session only", () => {
+  const href = nativeSubagentHref({ id: 's 1', executionNodeId: 'node-a' }, 'gen:child&1');
+  const { state } = page(href.slice('#native?'.length));
+  const shown = (node: string, id: string) =>
+    state.get(scopedSubagentSelectionField(standaloneSubagentScope(node, id)));
+  assert.equal(shown('node-a', 's 1'), 'gen:child&1');
+  assert.equal(shown('local', 's 1'), '');
+  assert.equal(shown('node-a', 's 2'), '');
+  const localHref = nativeSubagentHref({ id: 's1', executionNodeId: '' }, 'c1');
+  assert.equal(
+    new URLSearchParams(localHref.slice('#native?'.length)).get('executionNodeId'),
+    'local',
+  );
 });

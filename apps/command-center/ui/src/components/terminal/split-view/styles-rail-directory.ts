@@ -125,6 +125,10 @@ const rowStyles = css`
     flex: 1 1 100%;
     padding: 0 4px 3px 22px;
   }
+  live-subagents {
+    flex: 1 1 100%;
+    padding: 0 4px 4px 22px;
+  }
   .dir-dot {
     width: 7px;
     height: 7px;
@@ -330,6 +334,10 @@ const layoutStyles = css`
   }
   .dir-flat .dir-row {
     flex-wrap: nowrap;
+  }
+  /* One line per session, and a second only while it runs subagents. */
+  .dir-flat .dir-row:has(live-subagents) {
+    flex-wrap: wrap;
   }
   .dir-flat .dir-row-main {
     padding: 2px;

@@ -1,0 +1,1 @@
+- `prove-live-subagents.mjs` verifies live subagent pills, unfolded rows with elapsed clocks, click-through navigation, contrast, and settling in Sessions and Pinned Workspaces at 1440 and 390.

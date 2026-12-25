@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import {
+  activeSubagentSummary,
   classifyContextTooLargeError,
   CONTEXT_TOO_LARGE_ERROR_CODE,
   CONTEXT_TOO_LARGE_USER_ACTION,
   foldNativeSessionAnalyticsEvent,
   hasNativeSessionAnalyticsAccumulatorData,
+  type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
 } from '@farmslot/protocol';
 import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
@@ -288,6 +290,22 @@ function takeTurnStart(record: SessionRecord, ended: NativeEventInput): SessionR
   return start;
 }
 
+/** Whether session lists now show other subagents. Their activity and usage are not in a row. */
+function activeSubagentsChanged(
+  before: NativeSessionAnalyticsAccumulator | undefined,
+  record: SessionRecord,
+): boolean {
+  const after = record.analytics;
+  if (
+    before?.subagents === after?.subagents &&
+    before?.evictedSubagentTotals === after?.evictedSubagentTotals
+  )
+    return false;
+  const row = (analytics: typeof before) =>
+    JSON.stringify(activeSubagentSummary(analytics, record.info.state));
+  return row(before) !== row(after);
+}
+
 export function appendSessionEvent(
   state: ManagerState,
   record: SessionRecord,
@@ -335,12 +353,13 @@ export function appendSessionEvent(
   if (event.type === 'command.submitted' || event.type === 'turn.started')
     record.info.nativeSessionHasInput = true;
   retainEvent(record, join(state.root, `${record.info.id}.journal`), enriched);
+  const analyticsBefore = record.analytics;
   const nextAnalytics = foldNativeSessionAnalyticsEvent(record.analytics, enriched);
   if (hasNativeSessionAnalyticsAccumulatorData(nextAnalytics)) {
     record.analytics = nextAnalytics;
   }
   applyEventTransition(state, record, event, enriched, structuredResult);
-  persistRecord(state, record, enriched);
+  persistRecord(state, record, enriched, activeSubagentsChanged(analyticsBefore, record));
   if (event.type === 'turn.completed') {
     const start = takeTurnStart(record, event);
     // Only once turn.completed is durable: its changes follow it in the journal.

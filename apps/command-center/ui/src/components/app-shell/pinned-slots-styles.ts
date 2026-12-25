@@ -141,6 +141,9 @@ farm-app .fa-pinned-run-pipeline {
   width: 100%;
   padding-top: 1px;
 }
+farm-app .fa-pinned-item live-subagents {
+  padding: 4px 0 2px 8px;
+}
 /* Child lanes under a pin. Colors live here, not inline, so :hover can change them. */
 farm-app .fa-pinned-lane {
   display: flex;

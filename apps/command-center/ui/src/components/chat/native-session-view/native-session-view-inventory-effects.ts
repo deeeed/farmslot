@@ -81,6 +81,8 @@ function resetStorageScope(host: NativeSessionViewState, scope: string): void {
   host.historyScope = undefined;
   host.requests = [];
   host.receipts = [];
+  // The URL's subagent belongs to a session, and connecting read the URL before one was selected.
+  host.displayChoices.restore();
   host.loadLocal();
 }
 

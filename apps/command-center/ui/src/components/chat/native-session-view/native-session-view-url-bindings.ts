@@ -6,7 +6,10 @@ import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
-import { scopedSubagentSelectionField } from './native-session-view-subagent-url.js';
+import {
+  scopedSubagentSelectionField,
+  standaloneSubagentScope,
+} from './native-session-view-subagent-url.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
 
 /**
@@ -20,7 +23,7 @@ export function subagentSelectionField(
 ): ViewStateField<string> {
   const scope = host.worker
     ? nativeWorkerAttemptKey(host.worker)
-    : `${executionNodeId || 'local'}:${sessionId}`;
+    : standaloneSubagentScope(executionNodeId, sessionId);
   return scopedSubagentSelectionField(scope);
 }
 
