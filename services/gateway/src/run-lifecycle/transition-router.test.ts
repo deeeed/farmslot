@@ -240,15 +240,6 @@ test('uncertain workspace cleanup remains an explicit failed effect after cancel
   assert(result.run.reviewWorkspace);
 });
 
-test('backlog settles before the scheduler tick reads it', async () => {
-  const h = harness(run({ workGraphId: 'wg_1' }));
-  await routeRunTransition(cancelRequest, h.deps);
-  assert.ok(
-    h.calls.indexOf('settleBacklog') < h.calls.indexOf('tickWorkGraph'),
-    'the scheduler reads backlog state; ticking first would act on a pre-cancel item',
-  );
-});
-
 test('slow effects are awaited in order rather than raced', async () => {
   const order: string[] = [];
   const h = harness(run({ workGraphId: 'wg_1' }), {

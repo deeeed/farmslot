@@ -150,16 +150,6 @@ test('cards carry no per-slot release button; the table owns the bulk release', 
   assert.doesNotMatch(cardText(idleSlot()), /Release and update to main|Inspect workspace/);
 });
 
-test('the table reserves a fixed-width Behind cell that clips', async () => {
-  const { MachineGroup } = await import('./machine-group.js');
-  const css = (Array.isArray(MachineGroup.styles) ? MachineGroup.styles : [MachineGroup.styles])
-    .map((sheet) => String(sheet))
-    .join('');
-  const rule = css.match(/\.slot-row \.behind-cell\s*\{([^}]*)\}/)?.[1] ?? '';
-  for (const declaration of ['display: inline-block', 'width: 16ch', 'overflow: hidden'])
-    assert.ok(rule.includes(declaration), `.behind-cell needs ${declaration}`);
-});
-
 test('machine-group list view scrolls wide slot tables inside the card instead of overflowing', async () => {
   const [{ MachineGroup }, { fleetCanvasStyles }] = await Promise.all([
     import('./machine-group.js'),

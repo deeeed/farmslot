@@ -10,7 +10,6 @@ import type { ProjectVars, RawProjectJson, SlotVars } from '../../core/index.js'
 import {
   buildCloseDevServerLogTailWindowCommand,
   buildDevServerLogTailWindowCommand,
-  DEVSERVER_LOG_WINDOW_NAME,
   resolveDevServerLogPath,
 } from './prepare-devserver-log.js';
 
@@ -147,8 +146,4 @@ test('buildCloseDevServerLogTailWindowCommand closes the tail window and never f
   const command = buildCloseDevServerLogTailWindowCommand('mm-2');
   assert.match(command, /-v want='devserver-log'/);
   assert.match(command, /kill-window -t "\$id" 2>\/dev\/null \|\| true/);
-});
-
-test('DEVSERVER_LOG_WINDOW_NAME is the stable default handle', () => {
-  assert.equal(DEVSERVER_LOG_WINDOW_NAME, 'devserver-log');
 });

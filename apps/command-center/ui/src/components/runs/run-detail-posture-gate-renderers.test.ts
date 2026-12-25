@@ -243,12 +243,6 @@ test('choices are offered only where the Gateway would honour them', () => {
   assert.equal(postureChoicesApply(undefined), false);
 });
 
-test('an unknown posture offers no choices, so none can be sent before it is known', () => {
-  // `undefined` means the posture has not been read yet, never that the run is
-  // outside an operator wait — either way nothing is offered.
-  assert.equal(postureChoicesApply(undefined), false);
-});
-
 test('a plan the Gateway did not resolve from the choice is reported as such', () => {
   // A run whose posture is not operator-wait gets the lifecycle-boundary plan
   // back; presenting it as the effect of the clicked choice would be a lie.

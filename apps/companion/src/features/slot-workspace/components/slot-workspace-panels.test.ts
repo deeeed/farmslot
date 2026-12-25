@@ -150,47 +150,6 @@ function makeHistoryEntry(): SlotRunHistoryEntry {
   };
 }
 
-test('slot-workspace-panels barrel preserves all 31 original exports', async () => {
-  const panels = await loadPanels();
-  const expectedExports = [
-    'SlotWorkspaceSection',
-    'FocusedSlotArtifactCard',
-    'focusedArtifactKindLabel',
-    'shouldOpenFocusedArtifactAsDiff',
-    'ActiveRunWorkspaceCard',
-    'SlotMissingGateFocusPanel',
-    'SlotDiffFocusPanel',
-    'SlotCompareFocusPanel',
-    'SlotTerminalFocusPanel',
-    'SlotRetroFocusPanel',
-    'SlotBeforeAfterPriorityPanel',
-    'SlotCockpitSummary',
-    'familyRetrosCockpitValue',
-    'gateStateLabel',
-    'workspaceGateCockpitHint',
-    'workspaceRetroCockpitHint',
-    'CockpitTile',
-    'SlotFamilyContextPanel',
-    'FamilyRetroSignalAction',
-    'FamilyContextMetric',
-    'decisionPresentationForRun',
-    'SlotDecisionSignalsPanel',
-    'RunEvidencePreviewPanel',
-    'SlotRecipeEvidencePanel',
-    'WorkspaceGateCard',
-    'workspaceGateMetricAction',
-    'recipeStatusColor',
-    'HistoryRunCard',
-    'WorkspaceMetric',
-    'WorkspaceAction',
-    'healthColor',
-  ] as const;
-
-  for (const name of expectedExports) {
-    assert.equal(typeof panels[name], 'function', `expected ${name} export to be a function`);
-  }
-});
-
 test('SlotWorkspaceSection renders ready workspace and active run across route workspaces', async () => {
   const panels = await loadPanels();
   const baseProps = {

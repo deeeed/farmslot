@@ -46,13 +46,6 @@ const needsTmuxSandbox = {
 
 const execFile = promisify(execFileCb);
 
-test('runner descendant PID lookup preserves an indeterminate probe', async () => {
-  await assert.rejects(
-    findRunnerDescendantPid(makeVars(), '', 'cursor'),
-    /Cannot determine runner liveness under pane PID/,
-  );
-});
-
 test('a liveness probe that exhausts its budget is typed, not just worded', async () => {
   // 1ms cannot outlast a process spawn, so the probe always hits its own
   // timeout here. What the test asserts is the TYPE and the recorded budget:

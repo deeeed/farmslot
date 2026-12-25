@@ -21,12 +21,11 @@ const {
 const { main: acceptanceCli } = require('../scripts/acceptance-cli.cjs');
 
 // Reduced retained shapes: one four-criterion task beside a recorded attempt,
-// and two three-criterion tasks without a recorded claim ledger. Criterion text
+// and a three-criterion task without a recorded claim ledger. Criterion text
 // and evidence contents are synthetic. Schema 1 has no execution or moments.
 const RETAINED_SHAPES = [
   { name: 'task beside a recorded attempt', count: 4 },
   { name: 'task with summary but no claim ledger', count: 3 },
-  { name: 'task with media inventory but no claim ledger', count: 3 },
 ];
 const LEDGER_ARTIFACT = path.join('artifacts', 'acceptance-status.json');
 

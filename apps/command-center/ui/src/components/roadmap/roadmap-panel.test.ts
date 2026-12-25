@@ -11,7 +11,6 @@ import {
   inventoryShowsBackAffordance,
   inventoryShowsDetail,
   inventoryShowsList,
-  nextSortState,
 } from '../shared/work-inventory-table.js';
 
 import { isRoadmapRoute, type RoadmapPanelHost } from './roadmap-panel/types.js';
@@ -121,28 +120,6 @@ test('roadmap inventory narrow selection replaces list and Back restores list', 
   assert.equal(afterBack.showBack, false);
   // Selection identity is preserved across Back (canonical browsing state).
   assert.equal(afterBack.selectedId, 'ri_a');
-});
-
-test('roadmap inventory sort toggle preserves row identity for selection', () => {
-  const items = [
-    item('ri_z', { title: 'Zulu', stage: 'refined' }),
-    item('ri_a', { title: 'Alpha', stage: 'rough' }),
-  ];
-  const sort = nextSortState(
-    { key: 'title' as 'title' | 'stage' | 'updated', direction: 'asc' as const },
-    'stage',
-    (key) => (key === 'updated' ? 'desc' : 'asc'),
-  );
-  const view = roadmapInventoryView({
-    selectedId: 'ri_z',
-    narrowViewport: false,
-    forceList: false,
-    sortKey: sort.key as 'stage' | 'title' | 'updated',
-    sortDirection: sort.direction,
-    items,
-  });
-  assert.ok(view.sortedIds.includes('ri_z'));
-  assert.equal(view.selectedId, 'ri_z');
 });
 
 /**

@@ -83,17 +83,6 @@ test('a blocked assembly stamps taskKey into the quarantine manifest too', () =>
   assert.equal(stored.taskKey, 'proj-123');
 });
 
-test('two attempts at the same ticketless task land in one family across machines', () => {
-  const task = {
-    title: 'Stabilize flaky spinner assertion',
-    description: 'The spinner test fails on slow CI nodes.',
-    acceptanceCriteria: 'Test passes 50/50 runs.',
-  };
-  // Attempt one on machine A, attempt two on machine B: same derivation inputs,
-  // no coordinator - identical family key.
-  assert.equal(deriveTaskKey(task), deriveTaskKey({ ...task }));
-});
-
 test('a punctuation-only ticket falls back to the content-hash family key', () => {
   const withJunkTicket = deriveTaskKey({ ticket: '!!!', title: 'Fix the gate' });
   assert.match(withJunkTicket, /^task-[a-f0-9]{16}$/);

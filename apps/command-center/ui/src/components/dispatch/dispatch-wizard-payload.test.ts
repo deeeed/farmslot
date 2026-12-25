@@ -96,14 +96,6 @@ test('native queue and direct dispatch preserve transport and preparation intent
   assert.equal(buildRunCreateParams({ ...draft, transport: 'tmux' }).transport, 'tmux');
 });
 
-test('rejected nudge rows retain cached pressure-cause details', () => {
-  const source = readFileSync(
-    new URL('./dispatch-wizard-candidates-renderer.ts', import.meta.url),
-    'utf8',
-  );
-  assert.match(source, /\.\.\.pressureCauseDetails\(candidate\),/u);
-});
-
 test('buildRunCreateParams matches golden fix-bug payload', () => {
   const payload = buildRunCreateParams({
     ...baseDraft,

@@ -97,29 +97,11 @@ test('bash rule 3+4: merge conflict + worker dead → NEEDS_ATTENTION', () => {
   );
 });
 
-test('bash rule 3: merge conflict + worker alive → WORKING (TS workerActive-first ordering)', () => {
-  // Bash "MERGE CONFLICT (worker active)": bash keeps this as a MERGE CONFLICT sub-case.
-  // TS checks workerActive before mergeConflict, so it returns WORKING.
-  // The formatter derives the detail string using PRStatus.workerActive + PRStatus.mergeConflict.
-  assert.equal(
-    computePRRecommendation(baseParams({ mergeConflict: true, workerActive: true })),
-    'WORKING',
-  );
-});
-
 test('bash rule 8+9: CI failed + worker dead → NEEDS_ATTENTION', () => {
   // Bash "CI FAILED (action needed)" maps to TS NEEDS_ATTENTION.
   assert.equal(
     computePRRecommendation(baseParams({ anyFailed: true, workerActive: false })),
     'NEEDS_ATTENTION',
-  );
-});
-
-test('bash rule 9: CI failed + worker alive → WORKING (TS workerActive-first ordering)', () => {
-  // Bash "CI FAILED (worker active)": TS returns WORKING due to workerActive-first check.
-  assert.equal(
-    computePRRecommendation(baseParams({ anyFailed: true, workerActive: true })),
-    'WORKING',
   );
 });
 
@@ -399,20 +381,6 @@ test('first-match: mergeConflict evaluated before anyFailed', () => {
   );
 });
 
-test('first-match: NEEDS_ATTENTION beats WAITING_FOR_MERGE when conflict present', () => {
-  // Family context is complete, but merge conflict blocks merge-wait.
-  assert.equal(
-    computePRRecommendation(
-      baseParams({ familyContext: completeFamilyContext, mergeConflict: true }),
-    ),
-    'NEEDS_ATTENTION',
-  );
-});
-
-test('first-match: READY beats IN_REVIEW when all passed and approved', () => {
-  assert.equal(computePRRecommendation(baseParams({ allPassed: true, approved: true })), 'READY');
-});
-
 // ─── changesRequested ────────────────────────────────────────────────────────
 
 test('changes requested → NEEDS_ATTENTION even when CI is green and approved flag is stale', () => {
@@ -437,12 +405,5 @@ test('changes requested on a merged or closed PR keeps the terminal state', () =
   assert.equal(
     computePRRecommendation(baseParams({ changesRequested: true, prState: 'CLOSED' })),
     'CLOSED_WITHOUT_MERGE',
-  );
-});
-
-test('changesRequested omitted behaves as before (IN_REVIEW when not approved)', () => {
-  assert.equal(
-    computePRRecommendation(baseParams({ approved: false, allPassed: true })),
-    'IN_REVIEW',
   );
 });

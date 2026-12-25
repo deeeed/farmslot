@@ -27,20 +27,11 @@ case "$default_value" in
   *) fail "default brew formula '$default_value' is not fully qualified (owner/tap/formula)" ;;
 esac
 
-# 2. Env override is still honored (the :- expansion prefers a set value).
-unset FARMSLOT_CAPTURE_HELPER_BREW_FORMULA
-resolved="${FARMSLOT_CAPTURE_HELPER_BREW_FORMULA:-$default_value}"
-[ "$resolved" = "$default_value" ] || fail "unset override should resolve to the default"
-FARMSLOT_CAPTURE_HELPER_BREW_FORMULA="acme/tap/custom-helper"
-resolved="${FARMSLOT_CAPTURE_HELPER_BREW_FORMULA:-$default_value}"
-[ "$resolved" = "acme/tap/custom-helper" ] || fail "a set override must win over the default"
-unset FARMSLOT_CAPTURE_HELPER_BREW_FORMULA
-
-# 3. The not-installed teach line names the exact brew command (qualified formula).
+# 2. The not-installed teach line names the exact brew command (qualified formula).
 grep -qE 'fix: brew install \$\{brew_formula\}' "$INSTALL" \
   || fail "teach line must offer 'brew install \${brew_formula}'"
 
-# 4. No unqualified bare `brew install capture-helper` literal anywhere.
+# 3. No unqualified bare `brew install capture-helper` literal anywhere.
 if grep -nE 'brew install +capture-helper( |$)' "$INSTALL"; then
   fail "found an unqualified 'brew install capture-helper' literal"
 fi

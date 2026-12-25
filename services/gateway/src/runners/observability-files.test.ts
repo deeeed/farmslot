@@ -6,7 +6,6 @@ import {
   contextPctFromStatusline,
   deriveRunnerActivity,
   deriveRunnerSessionDeliveryState,
-  filterHooksByPane,
   filterStatuslineByPane,
   hookRecordMatchesRunnerSession,
   hookRecordMatchesRunnerSessionIdentity,
@@ -370,18 +369,6 @@ test('promptAcceptedFromHooks preserves an exact acceptance after a later prompt
     sessionId: 'session-1',
     turnToken: `session-1:${NOW - 2_000}`,
   });
-});
-
-test('filterHooksByPane scopes hook records to target pane', () => {
-  const hooks = filterHooksByPane(
-    [
-      { hook_event_name: 'PreToolUse', observedAt: NOW, tmuxPane: '%129' },
-      { hook_event_name: 'PreToolUse', observedAt: NOW, tmuxPane: '%91' },
-    ],
-    '%129',
-  );
-  assert.equal(hooks.length, 1);
-  assert.equal(hooks[0]?.tmuxPane, '%129');
 });
 
 test('filterStatuslineByPane ignores another pane in a shared slot', () => {

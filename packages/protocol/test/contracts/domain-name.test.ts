@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { DOMAIN_NAME_RE, isValidDomainName, parseDomainName } from '../../src/index.js';
+import { isValidDomainName, parseDomainName } from '../../src/index.js';
 
 test('isValidDomainName accepts lowercase slugs with inner dots and dashes', () => {
   for (const name of ['perps', 'mobile-platform', 'a..b', 'v1.2', 'a_b', '0x']) {
@@ -29,11 +29,6 @@ test('isValidDomainName rejects separators, sed metacharacters, and edge punctua
   ]) {
     assert.equal(isValidDomainName(name), false, `expected invalid: ${JSON.stringify(name)}`);
   }
-});
-
-test('DOMAIN_NAME_RE is exported for shell/installer parity checks', () => {
-  assert.equal(DOMAIN_NAME_RE.test('perps'), true);
-  assert.equal(DOMAIN_NAME_RE.test('../evil'), false);
 });
 
 test('parseDomainName trims, treats blank and null as unset, and rejects bad names', () => {

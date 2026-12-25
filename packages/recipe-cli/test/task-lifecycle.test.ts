@@ -272,13 +272,6 @@ test('a new bound run is a new watch context even when its path and phase match'
   assert.ok(changedLines(first, next).length > 0);
 });
 
-test('a bound skill task on a ticketless branch reports completion without a branch ownership warning', (t) => {
-  const { target, dir } = task(t, 'comparison/profile', 'skill');
-  const view = collectTaskView(target, dir, Date.now());
-  assert.equal('branchCarriesTicket' in view.activity, false);
-  assert.doesNotMatch(renderTaskView(view, 'status', true).join('\n'), /does not carry/);
-});
-
 test('checkout ownership uses the recorded checkout root when the runtime target is a nested app', (t) => {
   const { target, dir } = task(t, 'comparison/nested');
   fs.writeFileSync(

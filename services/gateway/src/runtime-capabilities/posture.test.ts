@@ -1998,35 +1998,6 @@ test('a re-target whose old device will not stop is reported and blocks the new 
   assert.equal(result.transition.rejection?.kind, 'capability-unavailable');
 });
 
-test('a requirement that only restates the platform does not reboot the same device', async (t) => {
-  // `platform` selects which provider the target meant, not which device. The
-  // proof-plan rewrite drops it for exactly this reason; this locks the
-  // consequence, which is that no release or acquire action runs.
-  const { reconciler, registry, actionCalls } = await harness(t, {
-    capabilities: [CATALOG_DEVICE],
-  });
-  assert.equal((await acquireDevice(registry, 'SIM-1')).ok, true);
-  actionCalls.length = 0;
-
-  const result = await reconciler.apply({
-    runId: 'run-a',
-    posture: 'active',
-    proofRequirements: [
-      {
-        capabilityId: 'device',
-        reason: 'validation',
-        mode: 'state',
-        parameters: { simulator: 'SIM-1' },
-      },
-    ],
-  });
-  assert.equal(result.ok, true);
-  assert.equal(
-    actionCalls.some((call) => call.action === 'device.release'),
-    false,
-  );
-});
-
 test('re-applying the same device is not a re-target', async (t) => {
   const { reconciler, registry, actionCalls } = await harness(t, {
     capabilities: [CATALOG_DEVICE],

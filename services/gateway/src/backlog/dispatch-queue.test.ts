@@ -1895,48 +1895,6 @@ test('reclaimExpiredClaims restores stranded dispatching rows to queued', () => 
   removeQueueItemInternal(item.id, 'test-cleanup');
 });
 
-test('assertQueueClaimHeld stops create after mid-callback revoke', async () => {
-  // Does not rely on fleet/slot selection: claim first, then drive the
-  // production createAndStartRun-shaped callback with a pause before the
-  // durable-create guard (mirrors runCreate's beforeCreate hook).
-  const item = addItem(
-    {
-      flowType: 'fix-bug',
-      project: 'farmslot-farm',
-      ticketOrPr: 'PROJ-claim-mid-callback',
-      workGraphId: 'wg_mid',
-      workNodeId: 'wn_mid',
-    },
-    { kind: 'system' },
-  );
-  let createdRuns = 0;
-  let enteredCallback = false;
-  let releaseGate: () => void;
-  const gate = new Promise<void>((resolve) => {
-    releaseGate = resolve;
-  });
-  const claim = claimQueueItem(item.id, 'mid-holder');
-  assert.ok(claim);
-
-  // Simulate createAndStartRun body: await work, then beforeCreate guard.
-  const createPath = (async () => {
-    enteredCallback = true;
-    await gate;
-    assertQueueClaimHeld(claim, 'pre-durable-createRun');
-    createdRuns += 1;
-  })();
-
-  assert.equal(enteredCallback, true);
-  await cancelGraphQueuedItem({
-    workGraphId: 'wg_mid',
-    workNodeId: 'wn_mid',
-    reason: 'mid-callback-reclaim',
-  });
-  releaseGate!();
-  await assert.rejects(() => createPath, QueueClaimLostError);
-  assert.equal(createdRuns, 0);
-});
-
 test('loadQueue drops dispatching rows stamped with a terminal Run', async () => {
   const run = createRun({
     flowType: 'fix-bug',

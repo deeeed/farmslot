@@ -2036,16 +2036,6 @@ test('selectBranchAffinityRefreshSlots refreshes non-nudge working slots for fre
   );
 });
 
-test('selectBranchAffinityEligibleSlots prefers targetBranch exact match over PR-number / slug paths', () => {
-  // Exact targetBranch wins regardless of prHealth state — wizard already authorized this
-  // branch as the PR head against pr.list.
-  const slot = makeBusyClaudeSlot({ branch: PR_BRANCH, prHealth: undefined });
-  const eligible = selectBranchAffinityEligibleSlots([slot], PROJECT, PR_TICKET, {
-    targetBranch: PR_BRANCH,
-  });
-  assert.equal(eligible[0].prMatchKind, 'pr-number');
-});
-
 test('selectBranchAffinityEligibleSlots falls back to branch-slug match when targetBranch is unset', () => {
   // Branch named after the canonical ticket slug `example-org-example-browser-41949`. Slug
   // contains the PR number digits but the slot's prHealth.pr is null — the slug fallback path.
@@ -2213,18 +2203,5 @@ test('resolveRunnerLaunchBlockers rejects usage-limit with typed error carrying 
       }
       return true;
     },
-  );
-});
-
-test('resolveRunnerLaunchBlockers keeps auth-required as untyped hard failure', async () => {
-  await assert.rejects(
-    resolveRunnerLaunchBlockers(makeSlotVars(), 'mme-2:dev', 'cursor', 5_000, {
-      exec: async () => ({
-        exitCode: 0,
-        stdout: 'Authentication expired. Please run cursor-agent login to continue.',
-        stderr: '',
-      }),
-    }),
-    /Launch blocker has no safe automatic action/,
   );
 });

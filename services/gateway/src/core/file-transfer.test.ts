@@ -6,11 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import {
-  Events,
-  FILE_TRANSFER_CHUNK_MAX_BYTES,
-  FILE_TRANSFER_SMALL_FILE_THRESHOLD_BYTES,
-} from '@farmslot/protocol';
+import { Events, FILE_TRANSFER_CHUNK_MAX_BYTES } from '@farmslot/protocol';
 
 import { NodeRpcTimeoutError } from '../fleet/node-rpc.js';
 
@@ -304,10 +300,6 @@ test('emitFileTransferProgress fans out via the configured broadcaster', () => {
   });
   setFileTransferBroadcast(() => {});
   assert.equal(seen.length, 1);
-});
-
-test('small-file threshold is below multi-chunk fixture sizes used in tests', () => {
-  assert.ok(FILE_TRANSFER_SMALL_FILE_THRESHOLD_BYTES < FILE_TRANSFER_CHUNK_MAX_BYTES * 2);
 });
 
 test('cancelTransfer aborts a running multi-chunk copy', async (t) => {

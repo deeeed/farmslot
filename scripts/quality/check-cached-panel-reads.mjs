@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
+import { nodeSymbolResolver } from './lib/node-symbols.mjs';
+
 const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const roots = ['apps/command-center/ui/src', 'apps/companion/src'];
 const unknown = Symbol('unresolved');
@@ -281,18 +283,7 @@ export function analyzeCachedPanelReads({ repoRoot = defaultRoot, files } = {}) 
   const imperativeCalls = new Map();
   const modified = new Set();
   const modifiedProperties = new Set();
-  const symbol = (node) => {
-    const shorthand =
-      node?.parent && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
-        ? node.parent
-        : undefined;
-    // A shorthand property's own symbol differs from the local value that flow facts bind.
-    let result = shorthand
-      ? checker.getShorthandAssignmentValueSymbol(shorthand)
-      : node && checker.getSymbolAtLocation(node);
-    if (result?.flags & ts.SymbolFlags.Alias) result = checker.getAliasedSymbol(result);
-    return result;
-  };
+  const symbol = nodeSymbolResolver(checker);
   const position = (node) => {
     const file = node.getSourceFile();
     const point = file.getLineAndCharacterOfPosition(node.getStart(file));

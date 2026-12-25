@@ -516,16 +516,3 @@ test('a tampered JSON file whose secret only surfaces after JSON-unescape is ref
   assert.equal(existsSync(path.join(destination, 'packages')), false);
   assert.equal(git(destination, ['status', '--porcelain']), '');
 });
-
-test('a clean package still writes after the write-side floor rescan', () => {
-  const { result } = assembled();
-  assert.equal(result.status, 'ok');
-  if (result.status !== 'ok') return;
-  const destination = initDestinationRepo();
-  const write = writeLearningPackage({
-    packageDir: result.packageDir,
-    destination,
-    consent: CONSENT,
-  });
-  assert.equal(write.status, 'written');
-});

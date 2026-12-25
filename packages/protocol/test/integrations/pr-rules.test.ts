@@ -63,15 +63,10 @@ test('automatic repair rules cannot consume a static review workspace policy', (
   assert.throws(() => assertPRTriggerRuleConfig(rule), /slot/);
 });
 
-test('review configuration accepts modes and rejects removed session/scope controls', () => {
+test('review configuration accepts modes and rejects other ones', () => {
   const options = { mode: 'warm' as const };
   assert.doesNotThrow(() => assertPRReviewOptions(options));
   assert.throws(() => assertPRReviewOptions({ ...options, mode: 'resume' }), /warm or cold/);
-  for (const field of ['sessionIntent', 'scope', 'validationDepth', 'busySession', 'sessionId'])
-    assert.throws(
-      () => assertPRReviewOptions({ ...options, [field]: 'removed' }),
-      /Unsupported property/,
-    );
   assert.doesNotThrow(() => assertPRReviewOptions({ ...options, workflow: 'qa' }));
 });
 

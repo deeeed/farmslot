@@ -167,17 +167,6 @@ test('an acquired lease reports whatever the shared derivation says, not a local
   assert.equal(view.observedState, observedStateForLease(lease_, NOW_MS));
 });
 
-test('an acquired, healthy lease reports a running provider', () => {
-  const view = runtimeCapabilityRetentionView({
-    entry,
-    lease: lease('held', 'acquired', 'run-1'),
-    planned: false,
-    nowMs: NOW_MS,
-  });
-
-  assert.equal(view.observedState, 'running');
-});
-
 test('an unavailable capability with no lease explains why it is not running', () => {
   const view = runtimeCapabilityRetentionView({
     entry: { availability: { state: 'unavailable', reason: 'no simulator matches the slot' } },

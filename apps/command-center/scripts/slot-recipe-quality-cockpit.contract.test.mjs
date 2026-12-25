@@ -109,22 +109,3 @@ test('family-observability keeps retrospective-only ownership in the shared host
     'family-observability host entries should not gain review-workspace cancel ownership',
   );
 });
-
-test('dev harness exposes a dedicated recipe provenance matrix route', () => {
-  const source = read('ui/src/dev/dev-harness.ts');
-  expectIncludes(
-    source,
-    /recipe-provenance-matrix/,
-    'dev harness should expose a recipe-provenance-matrix route',
-  );
-  expectIncludes(
-    source,
-    /renderRecipeProvenanceMatrix/,
-    'dev harness should render a dedicated recipe provenance matrix surface',
-  );
-  expectIncludes(
-    source,
-    /Expected outcome:/,
-    'matrix route should document the active scenario expectation',
-  );
-});

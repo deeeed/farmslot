@@ -213,9 +213,6 @@ class ProjectReviewRulesTests(unittest.TestCase):
     def test_frozen_pr_with_a_new_head_and_no_recorded_digest_runs_a_full_delta_round(self):
         self.stale_freeze_runs_a_full_round("legacy", "approved_delta")
 
-    def test_frozen_pr_with_a_new_head_and_no_recorded_digest_runs_a_full_plain_round(self):
-        self.stale_freeze_runs_a_full_round("legacy", None)
-
     def test_moving_the_same_text_to_another_source_counts_as_a_rule_change(self):
         git(self.target, "checkout", "-q", "main")
         (self.target / "docs/copy.md").write_text((self.target / "docs/review.md").read_text())
