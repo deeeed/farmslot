@@ -356,8 +356,8 @@ intent before submission. Receipts distinguish pending, unknown, accepted, faile
 and completed. `submitted` records a submission attempt; only `accepted` records
 native acknowledgement. A lost reply or unknown receipt never triggers a resend.
 
-Text, thinking and tool output deltas that arrive within 32 ms of the previous delta write are
-merged and share one entry, up to 16 KiB. They are written before any other event, state change or
+The host batches text, thinking and tool output deltas up to 16 KiB. It targets 32 ms between
+writes, but a busy event loop can delay the timer. It flushes before any other event, state change or
 read of their session, and when the host is stopped, so a turn's end, a request, an error and a
 close always follow the text before them. A killed host can lose the last batch. Viewers receive
 only journaled events. A tool event is journaled without the large raw runner fields of `data`

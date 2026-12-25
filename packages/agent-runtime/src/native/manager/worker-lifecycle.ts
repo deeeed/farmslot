@@ -18,6 +18,7 @@ import {
 import { assertAdmissionOpen } from './admission.js';
 import { closeSession } from './close.js';
 import { snapshotSession } from './conversation-view.js';
+import { flushDeltas } from './delta-batch.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
 import { hydrateRecord } from './journal-replay.js';
@@ -184,6 +185,7 @@ function claimHandoffCancellationLease(
   // Claim the reserved successor lease before stopping. A delayed transfer to
   // that lease now observes the same closed record; stale source commands fail.
   record.workerHistory.assertNewLease(leaseId);
+  flushDeltas(record);
   record.info.workerLeaseId = leaseId;
   try {
     persistRecord(state, record);

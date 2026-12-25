@@ -26,6 +26,28 @@ async function stopHost(root: string): Promise<void> {
   await until(() => !alive(pid));
 }
 
+test('a hung host is killed and cleanup is not marked graceful', async () => {
+  const fixture = setup();
+  const { root } = fixture;
+  try {
+    await new NativeSessionClient(root).warm();
+    const worker = hostPid(root);
+    process.kill(worker, 'SIGSTOP');
+    const start = Date.now();
+    await stopHost(root);
+    assert.ok(Date.now() - start < 10_000);
+    assert.equal(alive(worker), false);
+    const cleanup = readJson<{ state: string; graceful?: boolean; error: string }>(
+      join(root, 'cleanup.json'),
+    );
+    assert.equal(cleanup.state, 'complete');
+    assert.equal(cleanup.graceful, undefined);
+    assert.match(cleanup.error, /did not stop after SIGTERM/);
+  } finally {
+    await stopNativeStack(fixture);
+  }
+});
+
 test('a kept host that gets a signal is replaced, and its idle session takes input again', async () => {
   const fixture = setup();
   const { cwd, root } = fixture;

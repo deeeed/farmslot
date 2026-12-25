@@ -76,6 +76,12 @@ export function resolveNativeSessionHealthPolicy(
   overrides: Partial<NativeSessionHealthPolicy> = {},
 ): NativeSessionHealthPolicy {
   const policy = { ...DEFAULT_NATIVE_SESSION_HEALTH_POLICY, ...overrides };
+  // A critical-only override could previously rely on the 50 MiB warning line.
+  if (
+    overrides.journalWarnBytes === undefined &&
+    policy.journalCriticalBytes <= policy.journalWarnBytes
+  )
+    policy.journalWarnBytes = 50 * MIB;
   for (const key of NATIVE_SESSION_HEALTH_POLICY_KEYS) {
     const value = policy[key];
     if (!Number.isFinite(value) || value <= 0)

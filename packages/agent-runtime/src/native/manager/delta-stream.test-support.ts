@@ -12,7 +12,7 @@ const record = state.sessions.get('live')!;
 flushDeltasOnStop();
 let count = 0;
 setInterval(() => {
-  const text = `${count++} `;
+  const text = `${count++} `.padEnd(1024, '.');
   appendSessionEvent(state, record, { type: 'text.delta', text });
   writeSync(1, text);
 }, 1);

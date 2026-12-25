@@ -1,4 +1,5 @@
 - A live session's journal is read once when the native host starts, instead of three times including the first chat read.
 - Raw runner tool data that repeats the normalized tool input and output is no longer journaled, so ACP and Claude tool events stay within their size bound. Older journals stay readable.
-- Streamed text, thinking and tool output that arrive within 32 ms share one journal write, flushed before any other event, read or state change and when the host is stopped. A killed host can lose at most that last batch.
+- Streamed text, thinking and tool output share journal writes in batches of up to 16 KiB, targeting 32 ms between writes. A forced stop can lose the last batch.
+- The context meter now uses the last parent request and its reported model window, not the turn's cumulative token count.
 - Appending to a journal syncs its directory only when the journal is created.

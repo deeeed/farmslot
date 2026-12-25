@@ -127,6 +127,7 @@ const RESUME_BASELINE_REQUEST_ID = 'farmslot-resume-usage';
 export class ClaudeTurnUsageTracker {
   private readonly seenMessages = new Map<string, MessageTokenTotals>();
   private fallbackSequence = 0;
+  private lastRequest?: { model: string; used: number };
   /** Process-lifetime totals, kept across turns. Cost stays undefined until it is known. */
   private cumulativeCostUsd: number | undefined;
   private cumulativeModelUsage: Record<string, SessionModelUsage> | undefined;
@@ -187,6 +188,7 @@ export class ClaudeTurnUsageTracker {
   /** Extract the incremental `NativeTurnUsage` delta from an `assistant` frame, if any. */
   observeAssistantMessage(
     assistant: JsonRecord,
+    parent = true,
   ): { usage: NativeTurnUsage; model?: string } | null {
     const totals = parseAnthropicUsage(assistant.usage);
     if (!totals) return null;
@@ -204,19 +206,27 @@ export class ClaudeTurnUsageTracker {
     const deltaOutput = Math.max(0, totals.output - prev.output);
     const deltaCacheRead = Math.max(0, totals.cacheRead - prev.cacheRead);
     const deltaCacheWrite = Math.max(0, totals.cacheWrite - prev.cacheWrite);
-    this.seenMessages.set(messageId, {
+    const latest = {
       input: Math.max(prev.input, totals.input),
       output: Math.max(prev.output, totals.output),
       cacheRead: Math.max(prev.cacheRead, totals.cacheRead),
       cacheWrite: Math.max(prev.cacheWrite, totals.cacheWrite),
-    });
-    if (deltaInput === 0 && deltaOutput === 0 && deltaCacheRead === 0 && deltaCacheWrite === 0) {
-      return null;
-    }
+    };
+    this.seenMessages.set(messageId, latest);
     const model =
       typeof assistant.model === 'string' && assistant.model.trim().length > 0
         ? assistant.model.trim()
         : undefined;
+    // Only the last parent request describes occupancy. A turn can contain many tool calls,
+    // each billed again for the same cached prefix. Never add those requests together.
+    if (parent)
+      this.lastRequest =
+        model && latest.input + latest.cacheRead + latest.cacheWrite > 0
+          ? { model, used: latest.input + latest.cacheRead + latest.cacheWrite + latest.output }
+          : undefined;
+    if (deltaInput === 0 && deltaOutput === 0 && deltaCacheRead === 0 && deltaCacheWrite === 0) {
+      return null;
+    }
     const usage: NativeTurnUsage = {
       ...(deltaInput > 0 ? { inputTokens: deltaInput } : {}),
       ...(deltaOutput > 0 ? { outputTokens: deltaOutput } : {}),
@@ -227,8 +237,12 @@ export class ClaudeTurnUsageTracker {
   }
 
   /** Emit standardized `turn.usage` for incremental assistant usage deltas, if any. */
-  emitAssistantUsage(assistant: JsonRecord, publish: (event: NativeEventInput) => void): void {
-    const step = this.observeAssistantMessage(assistant);
+  emitAssistantUsage(
+    assistant: JsonRecord,
+    publish: (event: NativeEventInput) => void,
+    parent = true,
+  ): void {
+    const step = this.observeAssistantMessage(assistant, parent);
     if (!step) return;
     publish({
       type: 'turn.usage',
@@ -245,7 +259,12 @@ export class ClaudeTurnUsageTracker {
     const totals = parseAnthropicUsage(result.usage);
     const costUsd = this.takeCostDelta(cumulativeCostUsd);
     const modelUsage = this.takeModelUsageDelta(cumulativeModelUsage);
-    if (costUsd === undefined && !totals && !modelUsage) return undefined;
+    const request = this.lastRequest;
+    const model =
+      request && isRecord(result.modelUsage) ? result.modelUsage[request.model] : undefined;
+    const size = isRecord(model) ? finiteNonNegative(model.contextWindow) : undefined;
+    const context = request && size ? { used: request.used, size } : undefined;
+    if (costUsd === undefined && !totals && !modelUsage && !context) return undefined;
     const totalTokens = totals
       ? totals.input + totals.output + totals.cacheRead + totals.cacheWrite
       : undefined;
@@ -272,11 +291,13 @@ export class ClaudeTurnUsageTracker {
       ...(costUsd !== undefined ? { costUsd } : {}),
       ...(estimatedCostUsd !== undefined ? { costUsd: estimatedCostUsd, costEstimated: true } : {}),
       ...(modelUsage ? { modelUsage } : {}),
+      ...(context ? { context } : {}),
     };
   }
 
   /** Clears per-message state only: the cumulative totals span the whole process. */
   resetTurn(): void {
+    this.lastRequest = undefined;
     this.seenMessages.clear();
     this.fallbackSequence = 0;
   }

@@ -82,7 +82,7 @@ await runProof(
     // A name is checked against the running host, which the first session starts.
     await start({ sessionId: lead });
     await call('native.session.rename', { ...target(lead), name: 'proof-lead' });
-    const live = await start({ ...under('live-lane'), env: { PROOF_MODE: '1' } });
+    const live = await start({ ...under('Lane 7: live-lane'), env: { PROOF_MODE: '1' } });
     const recent = await start(under('recent-lane'));
     await call('native.session.close', target(recent));
     const ids = (await sessions()).map((session) => session.id);
@@ -188,7 +188,8 @@ await runProof(
     const lane = await reach((s) => s.selected && s.selected !== live && s.composer, 'new lane');
     const moved = await info(lane.selected);
     assert.equal(moved.hierarchy?.parentSessionId, lead);
-    assert.equal(moved.hierarchy.laneLabel, 'live-lane');
+    // The successor is renamed: its lane keeps the number, not the old description.
+    assert.equal(moved.hierarchy.laneLabel, 'Lane 7');
     assert.equal((await info(live)).state, 'closed');
     log('lane rolled over');
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { ClaudeTurnUsageTracker } from '@farmslot/agent-runtime/native/claude-usage';
 import type { NativeSessionSummary } from '@farmslot/protocol';
 import { DEFAULT_NATIVE_SESSION_HEALTH_POLICY } from '@farmslot/protocol/native-session-models';
 
@@ -75,6 +76,9 @@ test('the gateway acts on critical only: context compacts natively, journal grow
 
 test('FARMSLOT_NATIVE_HEALTH_POLICY overrides thresholds and rejects unknown keys', () => {
   assert.deepEqual(nativeSessionHealthPolicyFromEnv(undefined), policy);
+  const legacy = nativeSessionHealthPolicyFromEnv('{"journalCriticalBytes":209715200}');
+  assert.equal(legacy.journalWarnBytes, 50 * MIB);
+  assert.equal(legacy.journalCriticalBytes, 200 * MIB);
   const custom = nativeSessionHealthPolicyFromEnv(
     '{"journalWarnBytes":1024,"journalCriticalBytes":2048}',
   );
@@ -95,6 +99,24 @@ test('a context at 95% is compacted at any journal size, age or spend', async (t
   t.after(() => rmSync(handoverDir, { recursive: true, force: true }));
   const check = async (id: string, overrides: Partial<NativeSessionSummary>, used = 190_000) => {
     const session = summary({ id, ...overrides });
+    const tracker = new ClaudeTurnUsageTracker();
+    const model = 'claude-opus-5-6';
+    tracker.observeAssistantMessage({ id: 'tool', model, usage: { input_tokens: 180_000 } });
+    tracker.observeAssistantMessage({
+      id: 'reply',
+      model,
+      usage: {
+        input_tokens: 500,
+        cache_read_input_tokens: used - 1000,
+        cache_creation_input_tokens: 400,
+        output_tokens: 100,
+      },
+    });
+    const usage = tracker.observeResult({
+      usage: { input_tokens: 180_500, output_tokens: 100 },
+      modelUsage: { [model]: { inputTokens: 900_000, contextWindow: 200_000 } },
+    });
+    assert.deepEqual(usage?.context, { used, size: 200_000 });
     const sent: string[] = [];
     let reads = 0;
     const monitor = new NativeSessionHealthMonitor(
@@ -110,8 +132,9 @@ test('a context at 95% is compacted at any journal size, age or spend', async (t
                 generation: 'gen-1',
                 sequence: 1,
                 at: '2026-12-18T11:00:00.000Z',
-                type: 'turn.usage',
-                usage: { context: { used, size: 200_000 } },
+                type: 'turn.completed',
+                status: 'completed',
+                usage,
               },
             ],
             cursor: 1,

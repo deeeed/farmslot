@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import fs, { readFileSync, rmSync, statSync } from 'node:fs';
+import fs, { mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -14,17 +15,21 @@ import { DELTA_BATCH_BYTES, DELTA_BATCH_MS, flushAllDeltas } from './delta-batch
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
 import { replayJournal } from './journal-replay.js';
-import { readSession } from './session-control.js';
+import { readSession, readWorkerSession } from './session-control.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import { type JournalEntry, NativeCommandReceipts, type SessionRecord } from './types.js';
+import { cancelWorker } from './worker-lifecycle.js';
 
-function liveSession(t: TestContext) {
+function liveSession(t: TestContext, id = 'live', workerLeaseId?: string) {
   const state = makeState();
   t.after(() => rmSync(state.root, { recursive: true, force: true }));
   const record: SessionRecord = {
     workerHistory: new NativeWorkerHistory(),
     conversations: new Map(),
-    info: makeInfo('live', { state: 'running' }),
+    info: makeInfo(id, {
+      state: 'running',
+      ...(workerLeaseId ? { workerManaged: true, workerLeaseId } : {}),
+    }),
     events: [],
     commands: new NativeCommandReceipts(),
     pendingRequests: new Map(),
@@ -33,7 +38,7 @@ function liveSession(t: TestContext) {
   };
   state.sessions.set(record.info.id, record);
   persistRecord(state, record);
-  const journal = join(state.root, 'live.journal');
+  const journal = join(state.root, `${id}.journal`);
   return {
     state,
     record,
@@ -126,13 +131,72 @@ test('a state write, a read, another stream, the size limit and a host stop all 
   assert.deepEqual(durable().at(-1), ['text.delta', 'd'], 'streams never merge or reorder');
 
   append({ type: 'thinking.delta', text: 'f'.repeat(DELTA_BATCH_BYTES), durationMs: 7 });
-  assert.equal(durable().at(-1)?.[1]?.length, DELTA_BATCH_BYTES + 1);
+  assert.deepEqual(
+    durable()
+      .slice(-2)
+      .map(([, value]) => value?.length),
+    [1, DELTA_BATCH_BYTES],
+  );
   assert.equal(record.events.at(-1)?.durationMs, 7);
 
   append({ type: 'tool.output.delta', nativeId: 't1', chunk: 'g' });
   append({ type: 'tool.output.delta', nativeId: 't1', chunk: 'h' });
   flushAllDeltas();
   assert.deepEqual(durable().at(-1), ['tool.output.delta', 'gh']);
+});
+
+test('a latest-turn read includes text still held for a live standalone session', (t) => {
+  const { append, state } = liveSession(t);
+  append(text('first'));
+  append(text('held'));
+  const page = readSession(state, OWNER, 'live', 0, -1);
+  assert.equal(page.cursor, 2);
+  assert.deepEqual(
+    page.events.map((event) => event.text),
+    ['first', 'held'],
+  );
+});
+
+test('handoff cancellation keeps held output in the source lease after replay', async (t) => {
+  const id = randomUUID();
+  const source = randomUUID();
+  const successor = randomUUID();
+  const { append, state, journal } = liveSession(t, id, source);
+  append(text('first'));
+  append(text('held'));
+  await cancelWorker(state, OWNER, id, successor, 'gen-1', source);
+  const replay = makeState(state.root);
+  replay.sessions.set(id, replayJournal(replay, journal)!);
+  for (const host of [state, replay]) {
+    const read = (lease: string) =>
+      readWorkerSession(host, OWNER, id, lease).events.flatMap((event) => event.text ?? []);
+    assert.deepEqual(read(source), ['first', 'held']);
+    assert.deepEqual(read(successor), []);
+  }
+});
+
+test('two legal tool chunks never merge past the journal truncation limit', (t) => {
+  const { append, durable } = liveSession(t);
+  const chunks = ['first', 'a'.repeat(12 * 1024), 'b'.repeat(24 * 1024)];
+  for (const chunk of chunks) append({ type: 'tool.output.delta', nativeId: 'tool', chunk });
+  flushAllDeltas();
+  assert.deepEqual(
+    durable().map(([, chunk]) => chunk?.length),
+    chunks.map((chunk) => chunk.length),
+  );
+});
+
+test('an overdue batch flushes on arrival before the timer can run', (t) => {
+  const { append, durable } = liveSession(t);
+  append(text('first'));
+  append(text('held'));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, DELTA_BATCH_MS + 5);
+  append(text('next'));
+  flushAllDeltas();
+  assert.deepEqual(
+    durable().map(([, value]) => value),
+    ['first', 'held', 'next'],
+  );
 });
 
 /** A host process that streams a counter until `signal` ends it; what it sent and what is durable. */
@@ -148,7 +212,7 @@ async function streamUntil(t: TestContext, signal: NodeJS.Signals) {
   child.stdout.on('data', (chunk: Buffer) => {
     sent += chunk.toString();
     // Mid-burst: some of what was sent is still held.
-    if (sent.length > 400) child.kill(signal);
+    if (sent.length > 2 * DELTA_BATCH_BYTES) child.kill(signal);
   });
   const [, endedBy] = (await once(child, 'close')) as [number | null, NodeJS.Signals | null];
   assert.equal(endedBy, signal);
@@ -165,7 +229,30 @@ test('a stopped host journals all it streamed; a killed one loses only its last 
 
   const killed = await streamUntil(t, 'SIGKILL');
   assert.ok(killed.sent.startsWith(killed.kept) || killed.kept.startsWith(killed.sent));
-  assert.ok(killed.kept.length > 0);
+  assert.ok(killed.sent.length > 2 * DELTA_BATCH_BYTES);
+  assert.ok(killed.sent.length - killed.kept.length <= DELTA_BATCH_BYTES);
+});
+
+test('a failed timer append fences reads and writes until replay', async (t) => {
+  const { append, journal, state, durable } = liveSession(t);
+  append(text('first'));
+  append(text('held'));
+  renameSync(journal, `${journal}.saved`);
+  mkdirSync(journal);
+  await new Promise((resolve) => setTimeout(resolve, DELTA_BATCH_MS * 3));
+  rmSync(journal, { recursive: true });
+  renameSync(`${journal}.saved`, journal);
+  assert.throws(() => readSession(state, OWNER, 'live', 0, -1), /EISDIR/);
+  assert.throws(() => append({ type: 'turn.completed', status: 'completed' }), /EISDIR/);
+  assert.throws(() => append(text('later')), /EISDIR/);
+  assert.deepEqual(durable(), [['text.delta', 'first']]);
+  const replay = makeState(state.root);
+  const restored = replayJournal(replay, journal)!;
+  appendSessionEvent(replay, restored, text('next'));
+  assert.deepEqual(
+    restored.events.map((event) => event.sequence),
+    [1, 2],
+  );
 });
 
 test('a write that fails on the timer reaches the next writer, not the process', async (t) => {
