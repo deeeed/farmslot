@@ -146,7 +146,14 @@ test('proof trial creation admits QA and retains the supplied implementation for
     );
   }
   const result = await evalTrialStart(
-    { project, experimentManifestPath, axes: {}, runner: 'codex', model: 'gpt-6.1-sol', transport: 'tmux' },
+    {
+      project,
+      experimentManifestPath,
+      axes: {},
+      runner: 'codex',
+      model: 'gpt-6.1-sol',
+      transport: 'tmux',
+    },
     () => {},
     {
       afterCreateSync: (run) => {
