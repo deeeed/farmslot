@@ -20,7 +20,7 @@ export function runGatewayPostLaunchPrompt({
   requirePromptDigest = false,
   taskDir,
   runnerObservabilityDir,
-  nodeClockAheadMs,
+  clock,
 }) {
   fs.mkdirSync(artifactsDir, { recursive: true });
   const blockerSnapshotPath = `${artifactsDir}/dispatch-launch.txt`;
@@ -67,7 +67,7 @@ try {
       readyTimeoutMs: ${timeoutMs},
       blockerSnapshotPath: ${JSON.stringify(blockerSnapshotPath)},
       softAcceptOnHandoffAck: true,
-      handoffAckSinceMs: Date.now(),${nodeClockAheadMs ? ` promptAcceptanceBaselineMs: Date.now() + ${nodeClockAheadMs},` : ''}
+      handoffAckSinceMs: ${clock ? `${clock.gatewayMs}, promptAcceptanceBaselineMs: ${clock.nodeMs}` : 'Date.now()'},
       requirePromptDigest: ${requirePromptDigest},
     },
   );
