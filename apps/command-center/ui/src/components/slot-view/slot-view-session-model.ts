@@ -1,3 +1,4 @@
+import type { AgentContext } from '@farmslot/protocol';
 import { slotSessionView } from '@farmslot/review-dispatch';
 
 import { getState } from '../../state.js';
@@ -17,14 +18,31 @@ export function slotViewSessionRunId(view: SlotView): string {
   );
 }
 
+const NO_CONTEXTS: readonly AgentContext[] = [];
+const sessions = new WeakMap<
+  readonly AgentContext[],
+  { key: string; session: ReturnType<typeof slotSessionView> }
+>();
+
+/** The same objects until the run or the selection changes, so the chat they go to can rest. */
+function sessionOf(contexts: readonly AgentContext[], slotId: string, contextId: string) {
+  const key = `${slotId} ${contextId}`;
+  let held = sessions.get(contexts);
+  if (held?.key !== key) {
+    held = { key, session: slotSessionView(contexts, { slotId, contextId, tmux: false }) };
+    sessions.set(contexts, held);
+  }
+  return held.session;
+}
+
 /** The worker the main column talks to: a structured chat, or else its terminal. */
 export function slotViewSession(view: SlotView) {
   const selected = view._selectedAgentContext();
-  const { target, unavailable, tabs } = slotSessionView(view._linkedRun?.agentContexts ?? [], {
-    slotId: view.slotId,
-    contextId: selected?.id ?? '',
-    tmux: false,
-  });
+  const { target, unavailable, tabs } = sessionOf(
+    view._linkedRun?.agentContexts ?? NO_CONTEXTS,
+    view.slotId,
+    selected?.id ?? '',
+  );
   const pinUnresolved = isSlotViewContextPinUnresolved({
     run: view._linkedRun,
     requestedRunId: requestedRunFromHash(),

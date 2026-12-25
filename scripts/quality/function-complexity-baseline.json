@@ -125,12 +125,8 @@
       "lines": 133,
       "complexity": 26
     },
-    "apps/command-center/ui/src/components/diff-viewer/code-viewer.ts::CodeViewer.render": {
-      "lines": 208,
-      "complexity": 3
-    },
     "apps/command-center/ui/src/components/diff-viewer/diff-review.ts::DiffReview.render": {
-      "lines": 450,
+      "lines": 122,
       "complexity": 21
     },
     "apps/command-center/ui/src/components/dispatch/dispatch-wizard-actions.ts::buildDispatchWizardPayloadDraft": {

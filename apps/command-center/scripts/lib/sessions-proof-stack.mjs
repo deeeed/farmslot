@@ -269,7 +269,7 @@ export const reload = ({ page }) => load(page, 'Page.reload', {});
 /**
  * Boots the stack over the runs and records `seedScript` writes, signs a browser in, and hands the
  * proof `{ client, create, page, errors, runs }`. Any console or page error fails it. `built` serves
- * `ui/dist` as it was last built, instead of the sources. `slots` join this machine's pool.
+ * `ui/dist` as it was last built, or the build at that path, instead of the sources. `slots` join this machine's pool.
  */
 export async function runProof(seedScript, stateBody, prove, { built = false, slots = [] } = {}) {
   try {
@@ -297,7 +297,12 @@ async function serveUi(built) {
     logLevel: 'error',
   };
   const listen = { host: '127.0.0.1', port: uiPort, strictPort: true };
-  if (built) return vite.preview({ ...shared, preview: listen });
+  if (built)
+    return vite.preview({
+      ...shared,
+      preview: listen,
+      ...(typeof built === 'string' ? { build: { outDir: path.resolve(built) } } : {}),
+    });
   const server = await vite.createServer({
     ...shared,
     cacheDir: path.join(temporary, 'vite-cache'),
