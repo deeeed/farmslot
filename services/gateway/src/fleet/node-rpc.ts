@@ -16,6 +16,7 @@ import { isLocal, loadSlotVars, type SlotVars } from '../core/index.js';
 import { executionKind, measureManagedOperation } from '../observability/performance.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
+import { assertNodeTakesStdin, type NodeExecOpts } from './node-exec-options.js';
 import { usesNodeLink } from './node-link-policy.js';
 import {
   awaitOwedCloseout,
@@ -503,18 +504,6 @@ async function waitForNodeUnmeasured(
  */
 const NODE_EXEC_TRANSPORT_GRACE_MS = 10_000;
 
-export interface NodeExecOpts {
-  /** Scope the request to its original node connection and wait for closeout on abort. */
-  signal?: AbortSignal;
-  closeoutTimeoutMs?: number;
-  timeout?: number;
-  onOutput?: (stream: string, data: string) => void;
-  onDispatch?: (node: ConnectedNode) => void;
-  maxBuffer?: number;
-  /** Fail instead of resending after a lost reply: the command may already have run. */
-  noRetry?: boolean;
-}
-
 /**
  * Run a command on a remote machine via its node's exec handler.
  * Retries once if the node disconnects mid-request (e.g. gateway reload).
@@ -525,14 +514,18 @@ export async function nodeExec(
   cwd?: string,
   opts?: NodeExecOpts,
 ): Promise<ExecResult> {
-  return nodeExecRequest(machine, { cmd, cwd }, opts);
+  return nodeExecRequest(
+    machine,
+    { cmd, cwd, ...(opts?.stdin !== undefined ? { stdin: opts.stdin } : {}) },
+    opts,
+  );
 }
 
 export async function nodeExecArgv(
   machine: string,
   argv: string[],
   cwd?: string,
-  opts?: NodeExecOpts & Pick<NodeExecParams, 'environment'>,
+  opts?: Omit<NodeExecOpts, 'stdin'> & Pick<NodeExecParams, 'environment'>,
 ): Promise<ExecResult> {
   return nodeExecRequest(
     machine,
@@ -590,6 +583,7 @@ async function nodeExecRequest(
     if (opts?.signal && !node.execCancellation) {
       throw new Error(`Node ${machine} needs an update before it can run cancellable commands.`);
     }
+    assertNodeTakesStdin(node, request.stdin, node.nativeSessions?.supportsExecStdin);
     try {
       return (await measureManagedOperation(
         'exec',

@@ -4,7 +4,7 @@
  * so idle supervisors recycle automatically when provider credentials drift.
  */
 export const NATIVE_RUNNER_UNSET_ENV = {
-  codex: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
+  codex: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_LB_API_KEY', 'OPENAI_BASE_URL'],
   claude: [
     'ANTHROPIC_API_KEY',
     'ANTHROPIC_AUTH_TOKEN',

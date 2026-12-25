@@ -10,6 +10,7 @@ import {
 import { assertReviewWorkspaceAdmissionOpen } from '../../review-workspaces/storage-use.js';
 
 import {
+  fallbackProfileSwitchAuthorization,
   unsentNativeReservationReleaseAuthorization,
   workerAdoptionAuthorization,
 } from './types.js';
@@ -109,7 +110,11 @@ function assertTransportAndOwnershipUnchanged(
     authorization !== workerAdoptionAuthorization
   )
     throw new Error('Worker transport is fixed for the run; create a new run to switch transport');
-  if ('nativeProfile' in partial && !isDeepStrictEqual(partial.nativeProfile, run.nativeProfile))
+  if (
+    'nativeProfile' in partial &&
+    !isDeepStrictEqual(partial.nativeProfile, run.nativeProfile) &&
+    authorization !== fallbackProfileSwitchAuthorization
+  )
     throw new Error(
       'Native configuration is fixed for the run; login rotation keeps the same profile',
     );

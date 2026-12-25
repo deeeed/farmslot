@@ -17,6 +17,7 @@ export const nativeOwnerMethods = new Set([
   'native.session.subscribe',
   'native.session.unsubscribe',
   'native.session.setApprovalMode',
+  'native.session.switchProfile',
   'native.session.rename',
   'native.session.attachment.upload',
   'native.session.send',

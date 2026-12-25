@@ -24,6 +24,7 @@ import {
 } from '../native-control/session-links-store.js';
 import type { SessionTaskRead } from '../native-control/session-task.js';
 
+import { withPrBranches } from './pr-branches.js';
 import type { WorkbenchProjectedItem, WorkbenchProjectionSnapshot } from './types.js';
 
 export interface WorkbenchDetailLookup {
@@ -227,7 +228,7 @@ function buildNativeDetail(
   const { executionNodeId, sessionId } = record.ref;
   const linkRecord = lookup.linkRecordBySession?.(executionNodeId, sessionId);
   const live = lookup.liveSessionByKey?.(executionNodeId, sessionId);
-  const workLinks = effectiveWorkLinks(linkRecord, live);
+  const workLinks = withPrBranches(effectiveWorkLinks(linkRecord, live), snapshot.prBranchByKey);
   const extraPrs =
     live?.ownerPrincipalId === undefined || live.ownerPrincipalId === linkRecord?.ownerPrincipalId
       ? linkRecord?.autoOverflow.prs

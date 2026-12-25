@@ -34,6 +34,7 @@ import {
   uploadSessionAttachment,
 } from './manager/input-queue.js';
 import { archiveSessions, loadPersistedSessions, sessionRecord } from './manager/journal.js';
+import { switchSessionProfile, type SwitchSessionProfileTarget } from './manager/profile-switch.js';
 import { editQueuedCommand, steerAllQueuedCommands } from './manager/queued-controls.js';
 import {
   commandStatus,
@@ -303,6 +304,16 @@ export class NativeSessionManager {
   setApprovalMode(owner: string, id: string, mode: NativeApprovalMode): Promise<NativeSessionInfo> {
     return Promise.resolve(
       this.whenReady(owner, id, () => setSessionApprovalMode(this.state, owner, id, mode)),
+    );
+  }
+
+  switchProfile(
+    owner: string,
+    id: string,
+    target: SwitchSessionProfileTarget,
+  ): Promise<NativeSessionInfo> {
+    return Promise.resolve(
+      this.whenReady(owner, id, () => switchSessionProfile(this.state, owner, id, target)),
     );
   }
 

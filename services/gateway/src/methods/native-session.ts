@@ -36,6 +36,7 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 import { withAdmittedPlanCardClaim } from '../work-graph/plan-cards.js';
 
 import { nativeNodeListDir } from './native-node-dir.js';
+import { withSwitchProfilePrivacyTier } from './native-session-profile-switch.js';
 import { continueNativeWorker } from './native-worker-continuation.js';
 import { nativeCatalog } from './native-workspace.js';
 import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
@@ -211,6 +212,29 @@ export function authorizeNativeCaller(actingPrincipal: Principal) {
   return nativeOwnerCanUseWorkers(actingPrincipal);
 }
 
+async function assertCopilotApprovalModeAllowed(
+  method: string,
+  params: Record<string, unknown>,
+  sessionId: string,
+  executionNodeId: string,
+): Promise<void> {
+  if (method !== Methods.NATIVE_SESSION_SET_APPROVAL_MODE || params.approvalMode !== 'bypass')
+    return;
+  const { getCopilotRuntime } = await import('../copilot-runtime/controller.js');
+  const runtime = getCopilotRuntime();
+  await runtime.initialize();
+  const copilot = runtime.currentSession();
+  if (
+    copilot?.nativeSession?.sessionId === sessionId &&
+    (copilot.nativeSession.executionNodeId ?? 'local') === executionNodeId &&
+    copilot.safetyTier !== 'dangerous'
+  )
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'Use the Co-Pilot dangerous-start confirmation to change its tool policy',
+    );
+}
+
 export async function nativeSessionRoute(
   method: string,
   value: unknown,
@@ -267,6 +291,7 @@ export async function nativeSessionRoute(
       if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
       validatedName = parsed.name;
     }
+    let inspectedSessionCwd: string | undefined;
     if (
       typeof params.sessionId === 'string' &&
       method !== Methods.NATIVE_SESSION_ENSURE &&
@@ -277,6 +302,7 @@ export async function nativeSessionRoute(
         sessionId: params.sessionId,
         limit: 1,
       })) as import('@farmslot/protocol').NativeSessionReadResult;
+      inspectedSessionCwd = inspected.session.cwd;
       if (inspected.session.workerManaged)
         throw new GatewayMethodError(
           'AUTH_FORBIDDEN',
@@ -284,21 +310,7 @@ export async function nativeSessionRoute(
             ? 'Worker-managed sessions require pinned worker controls'
             : 'Native workspace enrollment does not grant worker access',
         );
-      if (method === Methods.NATIVE_SESSION_SET_APPROVAL_MODE && params.approvalMode === 'bypass') {
-        const { getCopilotRuntime } = await import('../copilot-runtime/controller.js');
-        const runtime = getCopilotRuntime();
-        await runtime.initialize();
-        const copilot = runtime.currentSession();
-        if (
-          copilot?.nativeSession?.sessionId === inspected.session.id &&
-          (copilot.nativeSession.executionNodeId ?? 'local') === executionNodeId &&
-          copilot.safetyTier !== 'dangerous'
-        )
-          throw new GatewayMethodError(
-            'INVALID_PARAMS',
-            'Use the Co-Pilot dangerous-start confirmation to change its tool policy',
-          );
-      }
+      await assertCopilotApprovalModeAllowed(method, params, inspected.session.id, executionNodeId);
       if (delegated && standaloneOwner(actingPrincipal, executionNodeId) !== owner)
         throw new GatewayMethodError('AUTH_FORBIDDEN', 'Native target owner changed');
     }
@@ -315,7 +327,12 @@ export async function nativeSessionRoute(
       params.name === undefined;
     const lockScopeKey = delegated ? 'standalone-shared' : principal;
     const executeMutation = async (): Promise<unknown> => {
-      let effectiveParams = params;
+      let effectiveParams = await withSwitchProfilePrivacyTier(
+        method,
+        params,
+        inspectedSessionCwd,
+        executionNodeId,
+      );
       if (validatedName !== undefined || isResumeWithoutExplicitName) {
         const targetSessionId = typeof params.sessionId === 'string' ? params.sessionId : undefined;
         const inventory = await listOwnedStandaloneSessions(actingPrincipal, delegated, principal);
@@ -399,9 +416,11 @@ export async function nativeSessionRoute(
         : await executeMutation();
     if (delegated && standaloneOwner(actingPrincipal, executionNodeId) !== owner)
       throw new GatewayMethodError('AUTH_FORBIDDEN', 'Native target owner changed');
-    if (method === Methods.NATIVE_SESSION_RENAME) {
+    if (
+      method === Methods.NATIVE_SESSION_RENAME ||
+      method === Methods.NATIVE_SESSION_SWITCH_PROFILE
+    )
       publishNativeSessionChange(executionNodeId, owner);
-    }
     if (
       result &&
       typeof result === 'object' &&

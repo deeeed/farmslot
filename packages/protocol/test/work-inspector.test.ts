@@ -237,6 +237,10 @@ test('git facts and answers are worded once', () => {
     [view.signature.label, view.ahead, view.diff?.addedPercent, view.dirty],
     ['SSH signed · key not checked', '1 commit ahead of origin/main', 75, 'Working tree clean'],
   );
+  const file = { path: 'src/a.ts', status: '??' };
+  assert.equal(workGitView(detail.git!, { files: [file] }).dirty, '1 uncommitted file');
+  const earlier = { ...detail.git!, dirtyCount: 3 };
+  assert.equal(workGitView(earlier, { files: [] }).dirty, 'Working tree clean');
   const ask = {
     id: 'q1',
     status: 'open' as const,

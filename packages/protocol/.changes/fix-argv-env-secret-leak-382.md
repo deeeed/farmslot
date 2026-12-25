@@ -1,0 +1,1 @@
+- The node link declares a `stdin` capability and carries private process stdin in the command envelope, outside the durable command.

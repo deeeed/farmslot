@@ -10,6 +10,7 @@ import {
 import type { SessionLinksRecord } from '../native-control/session-links-store.js';
 import { autoTmuxLinksByChat } from '../native-control/session-tmux-links.js';
 
+import { prBranchIndex } from './pr-branches.js';
 import { buildNativeItem, buildTerminalItem } from './projection-native.js';
 import { buildRunItem, indexLeasesByRun, quarantineAttentionByRun } from './projection-runs.js';
 import type {
@@ -184,5 +185,12 @@ export function buildWorkbenchProjection(
 
   computeAncestorRollups(byKey);
 
-  return { revision: inputs.revision, items, byKey, leasesByRunId, prCiByKey };
+  return {
+    revision: inputs.revision,
+    items,
+    byKey,
+    leasesByRunId,
+    prCiByKey,
+    prBranchByKey: prBranchIndex(inputs.prMonitors),
+  };
 }

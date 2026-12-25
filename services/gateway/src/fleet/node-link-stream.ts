@@ -24,6 +24,8 @@ export interface NodeLinkInvocation {
   root?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Private process stdin: sent beside the command and never saved with it. */
+  stdin?: string;
   /** Opt interactive terminal setup probes into the reserved control lane. */
   lane?: 'control' | 'normal';
   /**

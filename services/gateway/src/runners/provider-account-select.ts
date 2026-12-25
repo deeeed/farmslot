@@ -5,22 +5,28 @@
  */
 
 import {
+  isNativeProfileScope,
+  type NativeProfileScope,
+  nativeProfileScopeToPrivacyTier,
   type PrivacyTier,
   privacyTierAllows,
   type PrivacyTierCheck,
   type ProviderFallbackReceipt,
+  type ProviderFallbackRequest,
   type ProviderFallbackTarget,
   RUNNER_MODEL_PROVIDERS,
 } from '@farmslot/protocol';
 
 import {
   AMBIENT_ACCOUNT_LABEL,
+  loadActiveProviderProfiles,
   loadProviderAccountsConfig,
   type ProviderAccountsConfig,
   providerFailoverCandidates,
   type ResolvedProviderAccount,
   resolveProviderAccountByLabel,
   resolveProviderAccountForSlot,
+  resolveSlotBindingForProvider,
 } from './provider-accounts.js';
 import { consultQuotaGuard, type GuardSpawnFn } from './quota-guard.js';
 import { getRunnerDefinition, isKnownRunner } from './registry.js';
@@ -40,6 +46,10 @@ export async function selectEligibleProviderAccount(options: {
   preferredLabel?: string | null;
   /** Labels already tried this run — excluded. */
   exclude?: string[];
+  /** Optional privacy tier enforced against candidate profile scopes. */
+  privacyTier?: PrivacyTier;
+  /** Canonical identities per label so exhaustion fencing applies across labels/nodes. */
+  identitiesByLabel?: ReadonlyMap<string, readonly string[]>;
   home?: string;
   config?: ProviderAccountsConfig | null;
   now?: Clock;
@@ -51,6 +61,12 @@ export async function selectEligibleProviderAccount(options: {
   const exclude = new Set(options.exclude ?? []);
   const ledger = loadExhaustionLedger(home);
 
+  const allowedCandidates = providerFailoverCandidates({
+    provider,
+    home,
+    config,
+    privacyTier: options.privacyTier,
+  });
   const preferred =
     options.preferredLabel?.trim() ||
     resolveProviderAccountForSlot({
@@ -59,16 +75,45 @@ export async function selectEligibleProviderAccount(options: {
       home,
       config,
     }).label;
+  const preferredProfile = config?.nativeProfiles?.[preferred];
+  const preferredScope =
+    !config?.accounts[preferred] &&
+    preferredProfile?.runner === provider &&
+    preferredProfile.state === 'active' &&
+    isNativeProfileScope(preferredProfile.scope)
+      ? preferredProfile.scope
+      : undefined;
+  const preferredAllowed =
+    options.privacyTier === undefined ||
+    privacyTierAllows(options.privacyTier, nativeProfileScopeToPrivacyTier(preferredScope));
+
+  const hasExplicitBinding = Boolean(
+    options.preferredLabel?.trim() ||
+    (config &&
+      (resolveSlotBindingForProvider(config, options.slotId, provider) ||
+        loadActiveProviderProfiles(home)[provider]?.trim())),
+  );
+  const unfilteredCandidates =
+    options.privacyTier === undefined
+      ? allowedCandidates
+      : providerFailoverCandidates({ provider, home, config });
+  const includePreferred =
+    preferredAllowed &&
+    (hasExplicitBinding ||
+      unfilteredCandidates.length === 0 ||
+      unfilteredCandidates.includes(preferred));
 
   const ordered = [
-    preferred,
-    ...providerFailoverCandidates({ provider, home, config }).filter((l) => l !== preferred),
+    ...(includePreferred ? [preferred] : []),
+    ...allowedCandidates.filter((l) => l !== preferred),
   ].filter((l) => !exclude.has(l));
 
   const eligible = filterEligibleLabels(ordered, {
     home,
     now: options.now,
     ledger,
+    provider,
+    identitiesByLabel: options.identitiesByLabel,
   });
 
   if (!eligible.length) {
@@ -119,6 +164,8 @@ export function nextFailoverLabel(options: {
   provider?: string;
   failedLabel: string;
   triedLabels: string[];
+  privacyTier?: PrivacyTier;
+  identitiesByLabel?: ReadonlyMap<string, readonly string[]>;
   home?: string;
   config?: ProviderAccountsConfig | null;
   now?: Clock;
@@ -134,7 +181,16 @@ export function nextFailoverLabel(options: {
     home: options.home,
     config,
     exclude,
-  }).filter((label) => !isAccountExhausted(label, { home: options.home, now: options.now }));
+    privacyTier: options.privacyTier,
+  }).filter(
+    (label) =>
+      !isAccountExhausted(label, {
+        home: options.home,
+        now: options.now,
+        provider,
+        accountIdentities: options.identitiesByLabel?.get(label),
+      }),
+  );
 
   if (!candidates.length) return null;
 
@@ -159,9 +215,15 @@ export function nextFailoverLabel(options: {
 export function dispatchProvider(
   runner: string,
   model: string | null,
+  profileScope?: NativeProfileScope,
 ): { provider: string | null; tier: PrivacyTier | null } {
   const seat = isKnownRunner(runner) ? getRunnerDefinition(runner).personalSeat : undefined;
-  if (seat) return { provider: seat.vendor, tier: 'personal' };
+  if (seat) {
+    return {
+      provider: seat.vendor,
+      tier: nativeProfileScopeToPrivacyTier(profileScope),
+    };
+  }
   const slash = model?.indexOf('/') ?? -1;
   if (!model || slash <= 0) return { provider: null, tier: null };
   const provider = model.slice(0, slash);
@@ -175,9 +237,13 @@ export function dispatchProvider(
 export function resolvePrivacyTier(input: {
   run: PrivacyTier | undefined;
   project: PrivacyTier | undefined;
-  requested: { runner: string; model: string | null };
+  requested: { runner: string; model: string | null; profileScope?: NativeProfileScope };
 }): PrivacyTierCheck {
-  const requestedProvider = dispatchProvider(input.requested.runner, input.requested.model).tier;
+  const requestedProvider = dispatchProvider(
+    input.requested.runner,
+    input.requested.model,
+    input.requested.profileScope,
+  ).tier;
   const known = Boolean(input.run ?? input.project ?? requestedProvider);
   return {
     run: input.run ?? null,
@@ -193,10 +259,10 @@ export function resolvePrivacyTier(input: {
  */
 export function fallbackRefusal(
   check: PrivacyTierCheck,
-  target: Pick<ProviderFallbackTarget, 'runner' | 'model'>,
+  target: Pick<ProviderFallbackTarget, 'runner' | 'model' | 'profileScope'>,
   privateProviders: ReadonlySet<string>,
 ): ProviderFallbackReceipt['refused'][number]['reason'] | null {
-  const { provider, tier } = dispatchProvider(target.runner, target.model);
+  const { provider, tier } = dispatchProvider(target.runner, target.model, target.profileScope);
   const allowed =
     check.outcome === 'resolved' &&
     [check.run, check.project, check.requestedProvider].every(
@@ -208,24 +274,57 @@ export function fallbackRefusal(
     : null;
 }
 
-/** Split candidates into what the operator may pick and what a tier removed. */
+/**
+ * Split candidates into what the operator may pick and what a tier removed.
+ * Healthy same-runner backup profiles (distinct seat & canonical identity from the failed seat)
+ * are ranked strictly before cross-provider fallbacks.
+ */
 export function selectProviderFallbacks(input: {
   privacy: PrivacyTierCheck;
-  requested: { runner: string; model: string | null };
+  requested: Pick<
+    ProviderFallbackRequest,
+    'runner' | 'model' | 'accountLabel' | 'accountIdentities' | 'profileScope'
+  >;
   candidates: readonly ProviderFallbackTarget[];
   privateProviders: ReadonlySet<string>;
 }): { allowed: ProviderFallbackTarget[]; refused: ProviderFallbackReceipt['refused'] } {
-  const failed = dispatchProvider(input.requested.runner, input.requested.model).provider;
-  const allowed: ProviderFallbackTarget[] = [];
+  const failed = dispatchProvider(
+    input.requested.runner,
+    input.requested.model,
+    input.requested.profileScope,
+  ).provider;
+  const failedLabel = input.requested.accountLabel?.trim() || null;
+  const failedIdentities = new Set(
+    (input.requested.accountIdentities ?? []).map((id) => id.trim().toLowerCase()).filter(Boolean),
+  );
+  const sameRunnerAllowed: ProviderFallbackTarget[] = [];
+  const crossProviderAllowed: ProviderFallbackTarget[] = [];
   const refused = new Map<string, ProviderFallbackReceipt['refused'][number]>();
   for (const candidate of input.candidates) {
     const { provider, tier } = candidate;
-    if (provider === failed) continue;
+    const isSameRunner = provider === failed;
+    if (isSameRunner) {
+      const candidateLabel = candidate.accountLabel?.trim() || null;
+      const candidateIdentity = candidate.accountIdentity?.trim().toLowerCase() || null;
+      // Same-runner fallback is valid only for a distinct seat with a distinct canonical identity.
+      if (!candidateLabel || candidateLabel === failedLabel) continue;
+      if (candidateIdentity && failedIdentities.has(candidateIdentity)) continue;
+    }
     const reason = fallbackRefusal(input.privacy, candidate, input.privateProviders);
     if (reason) refused.set(provider, { provider, tier, reason });
-    else allowed.push(candidate);
+    else if (isSameRunner) sameRunnerAllowed.push(candidate);
+    else crossProviderAllowed.push(candidate);
   }
-  return { allowed, refused: [...refused.values()] };
+  sameRunnerAllowed.sort(
+    (a, b) =>
+      (a.failoverPriority ?? Number.MAX_SAFE_INTEGER) -
+        (b.failoverPriority ?? Number.MAX_SAFE_INTEGER) ||
+      (b.quota?.remainingPercent ?? -1) - (a.quota?.remainingPercent ?? -1),
+  );
+  return {
+    allowed: [...sameRunnerAllowed, ...crossProviderAllowed],
+    refused: [...refused.values()],
+  };
 }
 
 export { AMBIENT_ACCOUNT_LABEL };
