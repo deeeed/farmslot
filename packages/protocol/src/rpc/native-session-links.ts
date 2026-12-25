@@ -1,6 +1,10 @@
 // ADR-079 session hierarchy and work links: bounded contracts, canonical identity, and caps.
 import type { NativeSessionObservableWork } from './native-session-observable-work.js';
-import { type NativeSessionProject, resolveNativeSessionRepos } from './native-session-repos.js';
+import {
+  type NativeSessionPrLink,
+  type NativeSessionProject,
+  resolveNativeSessionRepos,
+} from './native-session-repos.js';
 
 export * from './native-session-repos.js';
 
@@ -14,19 +18,6 @@ export interface NativeSessionHierarchy {
   /** Short identifier of the spawning surface, such as `copilot` or `lane`. */
   spawnedBy?: string;
   laneLabel?: string;
-}
-
-export interface NativeSessionPrLink {
-  host: string;
-  repo: string;
-  number: number;
-  url: string;
-  branch?: string;
-  /** Merged or closed, as its monitor last saw it. Set on reads, never stored. */
-  finished?: true;
-  role?: NativeSessionPrRole;
-  source: NativeSessionLinkSource;
-  attachedAt: string;
 }
 
 export interface NativeSessionTicketLink {
