@@ -419,14 +419,19 @@ async function markStep(t: TestContext, task: string, step: string, during?: () 
   await program.parseAsync(['task', 'mark', task, step], { from: 'user' });
   const read = fs.readFileSync;
   let reads = 0;
+  let verifications = 0;
   const spy = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+    if (path.basename(String(args[0])) === 'provenance.json') verifications += 1;
     // Read by every content check and by nothing else.
     if (String(args[0]).endsWith('/cli/only-digested')) reads += 1;
     if (String(args[0]).endsWith('/cli/package.json')) during?.();
     return read(...args);
   });
   try {
-    return { status: await runTaskCommand('mark', mark), reads };
+    const status = await runTaskCommand('mark', mark);
+    // One receipt and one pin per mark: a repin meanwhile cannot lend it another pin's check.
+    assert.equal(verifications, 1);
+    return { status, reads };
   } finally {
     spy.mock.restore();
   }
@@ -446,25 +451,30 @@ test('a numbered mark that completes the run reads every pinned byte first', asy
   // Row 3 goes away during the mark's own verification, which makes row 2 the completion row.
   const shorten = () =>
     fs.writeFileSync(checklist, fs.readFileSync(checklist, 'utf8').replace('- [ ] three\n', ''));
+  const state = () =>
+    Object.fromEntries(
+      fs
+        .readdirSync(task, { recursive: true, encoding: 'utf8' })
+        .filter((file) => fs.statSync(path.join(task, file)).isFile())
+        .map((file) => [file, fs.readFileSync(path.join(task, file), 'utf8')]),
+    );
+  const before = state();
+  assert.deepEqual(await markStep(t, task, '2', shorten), { status: 1, reads: 0 });
+  assert.deepEqual(state(), {
+    ...before,
+    'CHECKLIST.md': before['CHECKLIST.md']!.replace('- [ ] three\n', ''),
+  });
+  assert.equal(signal(), 'running');
 
-  // A changed pin whose record still matches: only a content check can tell.
+  // The same mark again is seen as the completing one, so it cannot be refused twice for this.
   const { pin } = JSON.parse(
     fs.readFileSync(path.join(task, 'artifacts/harness-provenance.json'), 'utf8'),
   );
   const file = path.join(pin, 'cli/only-digested');
-  const good = fs.readFileSync(file);
-  await assert.rejects(
-    markStep(t, task, '2', () => {
-      shorten();
-      fs.writeFileSync(file, 'tampered');
-    }),
-    { code: 'TASK_INPUT_CHANGED' },
-  );
-  assert.equal(signal(), 'running', 'the refusal came before completion');
-
-  fs.writeFileSync(file, good);
-  await delay(150);
-  assert.deepEqual(await markStep(t, task, '1'), { status: 0, reads: 1 });
+  fs.writeFileSync(file, 'tampered');
+  await assert.rejects(markStep(t, task, '2'), { code: 'TASK_INPUT_CHANGED' });
+  assert.equal(signal(), 'running');
+  fs.writeFileSync(file, 'good');
   assert.deepEqual(await markStep(t, task, '2'), { status: 0, reads: 1 });
   assert.equal(signal(), 'complete');
 });

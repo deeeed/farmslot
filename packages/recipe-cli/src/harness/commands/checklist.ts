@@ -24,11 +24,10 @@ const MARK_SCRIPT = require.resolve('@farmslot/agent-runtime/scripts/mark-checkl
 const { markCallerEnv } = require('@farmslot/agent-runtime/scripts/review-row-marks.cjs') as {
   markCallerEnv(): NodeJS.ProcessEnv;
 };
-const { STOP_BEFORE_COMPLETION, STOPPED_BEFORE_COMPLETION } =
-  require('@farmslot/agent-runtime/scripts/mark-io.cjs') as {
-    STOP_BEFORE_COMPLETION: string;
-    STOPPED_BEFORE_COMPLETION: number;
-  };
+// The engine's own checklist parser, so `markCanEndTask` counts the rows it does.
+const { parseChecklist } = require('@farmslot/agent-runtime/scripts/mark-io.cjs') as {
+  parseChecklist(markdown: string): { items: Array<{ stepNumber: number }> };
+};
 // The runtime owns which checklist and signal a task directory marks. An absent
 // checklist-target.json means the worker default; only a role switch writes it,
 // and an invalid one is an error the resolver raises rather than a silent
@@ -282,6 +281,30 @@ function numericMarkStep(step: string | undefined): number | null {
   return Number.isInteger(stepNumber) && stepNumber >= 1 ? stepNumber : null;
 }
 
+/**
+ * Whether `mark` can end this task: a terminal verb, or the last row, which completes the run
+ * once the others are checked. It holds for every mark the engine would complete on the same
+ * checklist, so a mark refused for a reused content check gets a full one when run again.
+ * Undecidable counts as yes.
+ */
+export function markCanEndTask(argv: string[]): boolean {
+  const { taskDir, step, forwarded, targetOverrides } = parseChecklistArgv(argv);
+  if (!taskDir || forwarded.some((arg) => /^(complete|no-change|blocked)$/i.test(arg))) return true;
+  if (step === 'start' || step === 'sub') return false;
+  const stepNumber = numericMarkStep(step);
+  if (stepNumber === null) return true;
+  let checklist: string;
+  try {
+    const target = resolveChecklistTargetWithOverrides(path.resolve(taskDir), targetOverrides);
+    checklist = fs.readFileSync(path.join(taskDir, target.checklist), 'utf8');
+  } catch {
+    // The mark itself reports a missing or refused checklist, after the full check.
+    return true;
+  }
+  const last = parseChecklist(checklist).items.at(-1);
+  return !last || last.stepNumber <= stepNumber;
+}
+
 // Step N is the box `mark N` ticks: the protocol enumeration, so a gate reads the
 // same row the mark writes (skip sections and <details> included).
 function stepGatesReady(
@@ -332,28 +355,18 @@ function subtaskParentGates(
   }
 }
 
-/** The mark engine alone decides whether a mark completes the run, and stops there if asked. */
-function runMarkScript(
-  args: string[],
-  beforeCompletion: (() => void) | undefined,
-): SpawnSyncReturns<Buffer> {
-  const mark = (env: NodeJS.ProcessEnv = {}) =>
-    spawnSync(process.execPath, [MARK_SCRIPT, ...args], {
-      stdio: 'inherit',
-      env: { ...markCallerEnv(), ...env },
-    });
-  if (!beforeCompletion) return mark();
-  const result = mark({ [STOP_BEFORE_COMPLETION]: '1' });
-  if (result.status !== STOPPED_BEFORE_COMPLETION) return result;
-  beforeCompletion();
-  return mark();
+/** On a reused content check of the task's pin the engine refuses to complete the run. */
+function spawnMark(args: string[], contentCheckReused: boolean): SpawnSyncReturns<Buffer> {
+  return spawnSync(process.execPath, [MARK_SCRIPT, ...args], {
+    stdio: 'inherit',
+    env: { ...markCallerEnv(), FARMSLOT_MARK_CONTENT_CHECK_REUSED: contentCheckReused ? '1' : '' },
+  });
 }
 
 export async function handleChecklist(
   argv: string[],
   options: ChecklistCommandOptions = {},
-  // Runs before a numbered mark completes the run; a throw leaves the task as it was.
-  beforeCompletion?: () => void,
+  contentCheckReused = false,
 ): Promise<number> {
   const host = harnessHost().name;
   const usage = options.closeout
@@ -399,7 +412,7 @@ export async function handleChecklist(
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
   if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
 
-  const result = runMarkScript([resolvedTaskDir, ...forwarded], beforeCompletion);
+  const result = spawnMark([resolvedTaskDir, ...forwarded], contentCheckReused);
   if (result.error) {
     console.error(`${host} checklist mark: ${result.error.message}`);
     return EXIT.runtime;

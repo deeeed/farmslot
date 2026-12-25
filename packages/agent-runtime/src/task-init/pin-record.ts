@@ -12,8 +12,8 @@ const RECORD_FORMAT = 1;
 const SECOND_NS = 1_000_000_000n;
 
 /**
- * Written empty with the pin and only ever overwritten in place, so recording changes no
- * directory of the pin. It goes with the pin. The sharing pass (task-pins.cjs) leaves it alone.
+ * Written empty with the pin and then overwritten in place, so recording changes no directory
+ * of the pin. It goes with the pin. The sharing pass (task-pins.cjs) leaves it alone.
  */
 const PIN_RECORD = '.content-check';
 
@@ -87,8 +87,21 @@ interface PinRecord {
   save(): void;
 }
 
+/**
+ * Give the pin a private, empty record where it has none. A gateway older than the record shares
+ * it like any other file, read-only and linked to other pins, and never visits that pin again.
+ */
+function ensurePrivateRecord(pin: string): void {
+  const record = path.join(pin, PIN_RECORD);
+  const stat = fs.lstatSync(record, { throwIfNoEntry: false });
+  if (stat?.isFile() && stat.nlink === 1 && (stat.mode & 0o600) === 0o600) return;
+  fs.rmSync(record, { force: true });
+  fs.writeFileSync(record, '', { mode: 0o600, flag: 'wx' });
+}
+
 /** Compare a pin with its record, before any of its content is read, so a later write shows. */
 function readPinRecord(pin: string): PinRecord {
+  ifStoreAllows(() => ensurePrivateRecord(pin));
   const now = ifStoreAllows(() => storeChangeTime(pin));
   const recorded = ifStoreAllows(() => fs.readFileSync(path.join(pin, PIN_RECORD), 'utf8'));
   const current = recorded === undefined ? undefined : ifStoreAllows(() => pinFingerprint(pin));

@@ -5,7 +5,6 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { materializeReviewCoverage } = require('./review-coverage.cjs');
 const { admitReviewMark, markCallerEnv } = require('./review-row-marks.cjs');
-const { STOP_BEFORE_COMPLETION, STOPPED_BEFORE_COMPLETION } = require('./mark-io.cjs');
 const { validateEvidenceManifest, evidenceManifestArtifacts } = require('./evidence-manifest.cjs');
 const {
   expandedArtifactsForCommand,
@@ -748,13 +747,20 @@ function completionRowFlags() {
   );
 }
 
-// The caller has not read every pinned byte yet and must before a run completes. Only this
-// decision counts: what the caller read of the checklist earlier can have changed since.
-const stopBeforeCompletion = process.env[STOP_BEFORE_COMPLETION] === '1';
-delete process.env[STOP_BEFORE_COMPLETION];
+// The caller saw a mark that could not complete the run and so accepted the pin's last content
+// check. Only the decision made here counts: the checklist can have changed since.
+const contentCheckReused = process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED === '1';
+delete process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED;
 const completionFlags = completionRowFlags();
 if (completionFlags) {
-  if (stopBeforeCompletion) process.exit(STOPPED_BEFORE_COMPLETION);
+  if (contentCheckReused) {
+    console.error(
+      `step ${stepNumber} became the completion row while this mark was checked, and completing a ` +
+        'run needs a full check of its pinned tooling. Nothing was marked. ' +
+        `Run the same mark again: ${path.join(taskDir, 'mark')} ${stepNumber}`,
+    );
+    process.exit(1);
+  }
   // Marking the row again restates its claim, as on any other row: completion ticks an open row
   // only, so without this a proof rewritten after the row's mark would be refused every time.
   try {

@@ -142,3 +142,21 @@ for (const [kind, finalRow] of [
     assert.equal(signal(dir).status, 'running');
   });
 }
+
+test('a mark on a reused content check never completes the run, and changes nothing', (t) => {
+  const dir = fixRound(t);
+  const reused = (step) =>
+    spawnSync(process.execPath, [helper, dir, step], {
+      encoding: 'utf8',
+      env: { ...process.env, FARMSLOT_MARK_CONTENT_CHECK_REUSED: '1' },
+    });
+  assert.equal(mark(dir, 'start').status, 0);
+  assert.equal(reused('1').status, 0, 'an ordinary row is marked');
+  const before = [checklist(dir), signal(dir)];
+  const refused = reused('2');
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /Nothing was marked\. Run the same mark again: .*\/mark 2/);
+  assert.deepEqual([checklist(dir), signal(dir)], before);
+  assert.equal(mark(dir, '2').status, 0);
+  assert.equal(signal(dir).status, 'complete');
+});

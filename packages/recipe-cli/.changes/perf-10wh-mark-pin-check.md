@@ -1,1 +1,1 @@
-- `verifySelectedTask` accepts `reuseContentCheck`, and `handleChecklist` accepts a `beforeCompletion` check that runs before a numbered mark completes the run.
+- `verifySelectedTask` accepts `reuseContentCheck`, `markCanEndTask` tells a caller when a mark needs the full check instead, and `handleChecklist` refuses to complete a run on a reused check.

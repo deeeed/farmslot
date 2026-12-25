@@ -285,15 +285,28 @@ test(
   },
 );
 
-test('a pin without a record, or with a link in its place, is read in full', async (t) => {
-  const { root, record, verify } = await pinnedTask(t);
-  fs.unlinkSync(record);
-  assert.equal(verify(true), PROVIDER_FILES);
-  assert.equal(fs.existsSync(record), false, 'never created after the pin');
-  const target = path.join(root, 'elsewhere');
-  fs.writeFileSync(target, 'mine');
-  fs.symlinkSync(target, record);
-  await delay(150);
-  assert.equal(verify(true), PROVIDER_FILES);
-  assert.equal(fs.readFileSync(target, 'utf8'), 'mine', 'never written through a link');
-});
+const lostRecords: Record<string, (record: string, elsewhere: string) => void> = {
+  'was removed': (record) => fs.unlinkSync(record),
+  // What a gateway older than the record does: one read-only file for every pin.
+  'is shared between pins': (record, elsewhere) => {
+    fs.linkSync(record, elsewhere);
+    fs.chmodSync(record, 0o400);
+  },
+  'is a link': (record, elsewhere) => {
+    fs.unlinkSync(record);
+    fs.writeFileSync(elsewhere, '');
+    fs.symlinkSync(elsewhere, record);
+  },
+};
+for (const [name, lose] of Object.entries(lostRecords))
+  test(`a pin whose record ${name} gets its own again`, async (t) => {
+    const { root, record, verify } = await pinnedTask(t);
+    const elsewhere = path.join(root, 'elsewhere');
+    lose(record, elsewhere);
+    await delay(150);
+    assert.equal(verify(true), PROVIDER_FILES, 'replaced');
+    await delay(150);
+    assert.equal(verify(true), PROVIDER_FILES, 'recorded');
+    assert.equal(verify(true), 0);
+    if (fs.existsSync(elsewhere)) assert.equal(fs.readFileSync(elsewhere, 'utf8'), '');
+  });
