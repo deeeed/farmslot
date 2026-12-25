@@ -1,4 +1,18 @@
 import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+import {
   accountObject,
   accountProtocolProbe,
   accountString,
@@ -12,6 +26,186 @@ import { JsonLineProcess } from './process.js';
 
 const RATE_LIMIT_READ_TIMEOUT_MS = 8_000;
 type RateLimitSnapshot = { primary?: unknown; secondary?: unknown } | null;
+
+/** Shared non-auth directories symlinked from the shared Codex home into each shadow profile. */
+export const CODEX_SHARED_DIRECTORIES = [
+  'sessions',
+  'archived_sessions',
+  'sqlite',
+  'shell_snapshots',
+  'worktrees',
+  'skills',
+  'plugins',
+  'cache',
+  'logs',
+  'mcp-oauth-locks',
+  'thread-writer-locks',
+] as const;
+
+const PRIVATE_CODEX_ENTRIES = new Set(['auth.json', 'auth.lock', 'models_cache.json']);
+const PARTITIONED_MODELS_CACHE_PATTERN = /^models_cache\.[^.]+\.json$/;
+const SQLITE_ENTRY_PATTERN = /\.sqlite(?:-wal|-shm|-journal)?$/i;
+const SHADOW_LOCAL_ENTRIES = new Set(['log', 'memories', 'tmp', '.DS_Store']);
+const REPLACEABLE_RUNTIME_ENTRIES = new Set([
+  'mcp-oauth-locks',
+  'thread-writer-locks',
+  '.sqlite-maintenance.lock',
+]);
+
+function isPrivateCodexEntry(entryName: string): boolean {
+  return PRIVATE_CODEX_ENTRIES.has(entryName) || PARTITIONED_MODELS_CACHE_PATTERN.test(entryName);
+}
+
+function canonicalOrResolvedPath(target: string): string {
+  return existsSync(target) ? realpathSync(target) : resolve(target);
+}
+
+function resolveSharedCodexHome(
+  shadowHomePath: string,
+  base: NodeJS.ProcessEnv = process.env,
+): string {
+  const fromSqlite = base.CODEX_SQLITE_HOME?.trim();
+  if (fromSqlite) return resolve(fromSqlite);
+  const fromCodex = base.CODEX_HOME?.trim();
+  if (fromCodex && canonicalOrResolvedPath(fromCodex) !== canonicalOrResolvedPath(shadowHomePath)) {
+    return resolve(fromCodex);
+  }
+  return resolve(join(base.HOME || homedir(), '.codex'));
+}
+
+function ensurePrivateShadowFiles(shadowHomePath: string): void {
+  const authPath = join(shadowHomePath, 'auth.json');
+  const authStat = lstatSync(authPath, { throwIfNoEntry: false });
+  if (authStat?.isSymbolicLink()) {
+    throw new Error(
+      `Codex shadow home private entry 'auth.json' at '${authPath}' must be a real file, not a symlink`,
+    );
+  }
+  if (authStat?.isFile()) {
+    chmodSync(authPath, 0o600);
+  }
+  for (const entryName of readdirSync(shadowHomePath)) {
+    if (entryName === 'auth.json') continue;
+    const entryPath = join(shadowHomePath, entryName);
+    const stat = lstatSync(entryPath, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (isPrivateCodexEntry(entryName) || SQLITE_ENTRY_PATTERN.test(entryName)) {
+      if (stat.isSymbolicLink()) {
+        rmSync(entryPath, { force: true });
+      } else if (isPrivateCodexEntry(entryName) && stat.isFile()) {
+        chmodSync(entryPath, 0o600);
+      }
+    }
+  }
+}
+
+function ensureShadowSymlink(
+  sharedHomePath: string,
+  shadowHomePath: string,
+  entryName: string,
+): void {
+  const target = join(sharedHomePath, entryName);
+  const link = join(shadowHomePath, entryName);
+  const existing = lstatSync(link, { throwIfNoEntry: false });
+  if (!existing) {
+    symlinkSync(target, link);
+    return;
+  }
+  if (existing.isSymbolicLink()) {
+    const resolvedTarget = resolve(dirname(link), readlinkSync(link));
+    if (resolvedTarget !== resolve(target)) {
+      rmSync(link, { force: true });
+      symlinkSync(target, link);
+    }
+    return;
+  }
+  if (REPLACEABLE_RUNTIME_ENTRIES.has(entryName)) {
+    if (entryName === 'thread-writer-locks' && existing.isDirectory()) {
+      const locks = readdirSync(link);
+      if (locks.some((name) => name.endsWith('.lock') && name !== '.coordination.lock')) {
+        return;
+      }
+    }
+    rmSync(link, { recursive: true, force: true });
+    symlinkSync(target, link);
+  }
+}
+
+/**
+ * Materialize an `authOverlay` shadow-home layout for a Codex native profile:
+ * - Symlinks shared non-auth directories (`sessions`, `archived_sessions`, `skills`, etc.)
+ *   from `sharedHomePath` into `shadowHomePath`.
+ * - Keeps `auth.json`, `auth.lock`, and `models_cache*.json` strictly private (`0600`).
+ * - Refuses symlinked `auth.json`.
+ */
+export function materializeCodexShadowHome(
+  shadowHomePath: string,
+  sharedHomePath: string,
+): { sharedHomePath: string; shadowHomePath: string } {
+  const canonicalShadow = canonicalOrResolvedPath(shadowHomePath);
+  const canonicalShared = canonicalOrResolvedPath(sharedHomePath);
+  if (canonicalShadow === canonicalShared) {
+    throw new Error(
+      `Codex shadow home path '${canonicalShadow}' must differ from shared home path '${canonicalShared}'`,
+    );
+  }
+
+  mkdirSync(canonicalShared, { recursive: true, mode: 0o700 });
+  mkdirSync(canonicalShadow, { recursive: true, mode: 0o700 });
+  chmodSync(canonicalShadow, 0o700);
+
+  for (const dir of CODEX_SHARED_DIRECTORIES) {
+    mkdirSync(join(canonicalShared, dir), { recursive: true, mode: 0o700 });
+  }
+
+  ensurePrivateShadowFiles(canonicalShadow);
+
+  const sharedEntries = new Set<string>(CODEX_SHARED_DIRECTORIES);
+  for (const entryName of readdirSync(canonicalShared)) {
+    if (
+      !isPrivateCodexEntry(entryName) &&
+      !SHADOW_LOCAL_ENTRIES.has(entryName) &&
+      !SQLITE_ENTRY_PATTERN.test(entryName)
+    ) {
+      sharedEntries.add(entryName);
+    }
+  }
+
+  for (const entryName of sharedEntries) {
+    if (isPrivateCodexEntry(entryName)) continue;
+    ensureShadowSymlink(canonicalShared, canonicalShadow, entryName);
+  }
+
+  ensurePrivateShadowFiles(canonicalShadow);
+  return { sharedHomePath: canonicalShared, shadowHomePath: canonicalShadow };
+}
+
+/**
+ * Build the Codex profile environment using `authOverlay` shadow-home parity:
+ * sets `CODEX_HOME` to the profile directory and exports `CODEX_SQLITE_HOME` pointing
+ * at the shared Codex home, materializing symlinks and verifying private `auth.json`
+ * whenever the profile directory is distinct from the shared home.
+ */
+export function codexProfileEnvironment(
+  directory: string,
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const sharedHomePath = resolveSharedCodexHome(directory, base);
+  if (canonicalOrResolvedPath(directory) === canonicalOrResolvedPath(sharedHomePath)) {
+    return { CODEX_HOME: directory };
+  }
+  if (existsSync(directory)) {
+    const materialized = materializeCodexShadowHome(directory, sharedHomePath);
+    return {
+      CODEX_HOME: directory,
+      CODEX_SQLITE_HOME: materialized.sharedHomePath,
+    };
+  }
+  return {
+    CODEX_HOME: directory,
+    CODEX_SQLITE_HOME: sharedHomePath,
+  };
+}
 
 /** Live quota over the probe's app-server; absent when the account cannot report one. */
 async function codexSeatQuota(

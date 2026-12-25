@@ -233,9 +233,10 @@ function assertResumeExecutionContextMatches(
       !nativeWorkerLaunchMatchesDigest(previous.context.workerLaunchDigest, workerLaunch))
   )
     throw new Error('Worker recovery must preserve its reviewer launch identity');
+  const { accountSwitchPending: _pendingSwitch, ...previousWithoutSwitch } = previous.context;
   const previousContext = workerLaunch?.reviewerEnvironmentKeys
-    ? { ...previous.context, workerLaunchDigest: currentContext.workerLaunchDigest }
-    : previous.context;
+    ? { ...previousWithoutSwitch, workerLaunchDigest: currentContext.workerLaunchDigest }
+    : previousWithoutSwitch;
   const ambientHome =
     (workerLaunch ? nativeWorkerEnvironment(workerLaunch) : process.env).HOME ?? homedir();
   if (

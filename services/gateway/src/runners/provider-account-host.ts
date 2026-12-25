@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isNativeProfileScope } from '@farmslot/protocol';
 import { reportedFarmPaths } from '@farmslot/slot-config';
 
 import type { loadSlotVars } from '../core/config.js';
@@ -340,10 +341,27 @@ export async function hostListProviderSeats(options: {
   if (useInProcessLocal(options.vars)) return configuredProviderSeats(options.provider);
   const parsed = await runHostCli(options.vars, ['list-seats', '--provider', options.provider]);
   return (Array.isArray(parsed.seats) ? parsed.seats : []).flatMap((seat: unknown) => {
-    const { label, directory } = (seat ?? {}) as { label?: unknown; directory?: unknown };
+    const { label, directory, scope, failoverPriority } = (seat ?? {}) as {
+      label?: unknown;
+      directory?: unknown;
+      scope?: unknown;
+      failoverPriority?: unknown;
+    };
     if (typeof label !== 'string') return [];
     const home = typeof directory === 'string' && path.isAbsolute(directory) ? directory : null;
-    return [{ label, directory: home }];
+    const validScope = isNativeProfileScope(scope) ? scope : undefined;
+    const validPriority =
+      typeof failoverPriority === 'number' && Number.isFinite(failoverPriority)
+        ? failoverPriority
+        : undefined;
+    return [
+      {
+        label,
+        directory: home,
+        ...(validScope ? { scope: validScope } : {}),
+        ...(validPriority !== undefined ? { failoverPriority: validPriority } : {}),
+      },
+    ];
   });
 }
 

@@ -5,7 +5,7 @@
  */
 
 import { canonicalResourceJson, type ResourceKey } from '../client-cache/keys.js';
-import type { NativeAccountAuthHealth } from '../rpc/native-profile.js';
+import { isNativeProfileScope, type NativeAccountAuthHealth } from '../rpc/native-profile.js';
 import { Methods } from '../rpc/registry.js';
 import type { UpstreamObservation } from '../rpc/resource-observers.js';
 
@@ -308,6 +308,11 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
   const windows = providerUsageWindows(usage.windows);
   const seat = record(usage.seat);
   const profile = label(seat?.profile);
+  const seatScope = isNativeProfileScope(seat?.scope) ? seat.scope : undefined;
+  const seatPriority =
+    typeof seat?.failoverPriority === 'number' && Number.isFinite(seat.failoverPriority)
+      ? seat.failoverPriority
+      : undefined;
   const observedAt = timestamp(usage.observedAt);
   return {
     accountEmail: email ? (usage.accountEmail as string) : null,
@@ -320,7 +325,16 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
     loginMethod: label(usage.loginMethod) ?? null,
     source: identifier(usage.source) ?? null,
     ...(windows.length ? { windows } : {}),
-    ...(profile ? { seat: { profile, active: seat?.active === true } } : {}),
+    ...(profile
+      ? {
+          seat: {
+            profile,
+            active: seat?.active === true,
+            ...(seatScope ? { scope: seatScope } : {}),
+            ...(seatPriority !== undefined ? { failoverPriority: seatPriority } : {}),
+          },
+        }
+      : {}),
     ...(observedAt ? { observedAt } : {}),
   };
 }

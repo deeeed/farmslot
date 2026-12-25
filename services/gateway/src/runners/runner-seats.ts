@@ -96,6 +96,7 @@ export function seatUsage(
   label: string,
   activeLabel: string | null,
   result: { observation?: NativeAccountObservation; error?: string },
+  seatMeta?: Pick<ConfiguredProviderSeat, 'scope' | 'failoverPriority'>,
 ): ProviderRunnerUsageMirror {
   const observation = result.observation;
   const windows = observation?.quota?.windows ?? [];
@@ -124,7 +125,14 @@ export function seatUsage(
     loginMethod: observation?.login === 'authenticated' ? observation.mode : null,
     source: observation?.quota?.source ?? null,
     windows,
-    seat: { profile: label, active: label === (activeLabel ?? AMBIENT_ACCOUNT_LABEL) },
+    seat: {
+      profile: label,
+      active: label === (activeLabel ?? AMBIENT_ACCOUNT_LABEL),
+      ...(seatMeta?.scope ? { scope: seatMeta.scope } : {}),
+      ...(seatMeta?.failoverPriority !== undefined
+        ? { failoverPriority: seatMeta.failoverPriority }
+        : {}),
+    },
     ...(observation?.quota ? { observedAt: observation.quota.observedAt } : {}),
     ...(error ? { error } : {}),
   };
@@ -157,6 +165,7 @@ export async function collectRunnerSeats(
         await observeSeat(vars, runner, binding).catch((error: unknown) => ({
           error: error instanceof Error ? error.message : String(error),
         })),
+        binding.configured ?? undefined,
       ),
     })),
   );

@@ -299,7 +299,6 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     workerLaunch,
     requester: options.requester,
   });
-  const launchParams = prepareSessionLaunchParams(info, options, previous);
   const record = reserveSessionRecord(
     state,
     info,
@@ -310,7 +309,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
   return launchAdapter({
     state,
     record,
-    params: launchParams,
+    params: prepareSessionLaunchParams(info, options, previous),
     transport,
     resolved,
     mode,
@@ -321,6 +320,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     processSandbox,
     profile,
     workerLaunch,
+    allowAccountSwitch: !workerLaunch && previous?.context.accountSwitchPending === '1',
   });
 }
 

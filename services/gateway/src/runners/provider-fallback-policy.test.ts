@@ -215,3 +215,169 @@ test('a native run is offered only what the native registry lists', () => {
   assert.deepEqual(models('tmux'), ids);
   assert.deepEqual(models('native'), ['omlx/native']);
 });
+
+test('same-runner healthy backup profiles rank before cross-provider fallbacks and honor scope + canonical fencing', () => {
+  const backupLow: ProviderFallbackTarget = {
+    id: 'fallback:claude:backup-2',
+    runner: 'claude',
+    model: 'opus',
+    provider: 'claude',
+    tier: 'personal',
+    accountLabel: 'backup-2',
+    accountIdentity: 'claude:backup2@example.com',
+    profileScope: 'personal',
+    failoverPriority: 2,
+    quota: { remainingPercent: 95, resetsAt: LATER, checkedAt: null },
+  };
+  const backupHigh: ProviderFallbackTarget = {
+    id: 'fallback:claude:backup-1',
+    runner: 'claude',
+    model: 'opus',
+    provider: 'claude',
+    tier: 'personal',
+    accountLabel: 'backup-1',
+    accountIdentity: 'claude:backup1@example.com',
+    profileScope: 'personal',
+    failoverPriority: 1,
+    quota: { remainingPercent: 60, resetsAt: LATER, checkedAt: null },
+  };
+  const sameIdentityAlias: ProviderFallbackTarget = {
+    id: 'fallback:claude:alias',
+    runner: 'claude',
+    model: 'opus',
+    provider: 'claude',
+    tier: 'personal',
+    accountLabel: 'alias',
+    accountIdentity: 'claude:failed@example.com',
+    profileScope: 'personal',
+    failoverPriority: 0,
+  };
+  const requested = {
+    runner: 'claude',
+    model: 'opus',
+    accountLabel: 'ambient',
+    accountIdentities: ['claude:failed@example.com'],
+  };
+  const privacy = resolvePrivacyTier({ run: undefined, project: 'personal', requested });
+  const { allowed } = selectProviderFallbacks({
+    privacy,
+    requested,
+    candidates: [CODEX, backupLow, sameIdentityAlias, backupHigh, SPARKS],
+    privateProviders: PRIVATE,
+  });
+  assert.deepEqual(
+    allowed.map((item) => item.id),
+    ['fallback:claude:backup-1', 'fallback:claude:backup-2', 'fallback:codex', 'fallback:pi'],
+  );
+
+  // Employer-gated project refuses personal seats while permitting work/org-scoped backup seats.
+  const workBackup: ProviderFallbackTarget = {
+    id: 'fallback:claude:work-seat',
+    runner: 'claude',
+    model: 'opus',
+    provider: 'claude',
+    tier: 'employer',
+    accountLabel: 'work-seat',
+    accountIdentity: 'claude:org-work',
+    profileScope: 'work',
+    failoverPriority: 1,
+  };
+  const employerReq = {
+    runner: 'claude',
+    model: 'opus',
+    accountLabel: 'work-primary',
+    profileScope: 'work' as const,
+  };
+  const employerPrivacy = resolvePrivacyTier({
+    run: undefined,
+    project: 'employer',
+    requested: employerReq,
+  });
+  const employerRes = selectProviderFallbacks({
+    privacy: employerPrivacy,
+    requested: employerReq,
+    candidates: [backupHigh, workBackup, SPARKS],
+    privateProviders: PRIVATE,
+  });
+  assert.deepEqual(
+    employerRes.allowed.map((item) => item.id),
+    ['fallback:claude:work-seat', 'fallback:pi'],
+  );
+  assert.ok(
+    employerRes.refused.some((r) => r.provider === 'claude' && r.reason === 'privacy_tier'),
+  );
+});
+
+test('collectProviderFallbackCandidates excludes seats fenced by canonical identity or expired auth', () => {
+  const snapshot = {
+    machine: 'macwork',
+    checkedAt: '2026-12-19T10:00:00.000Z',
+    runners: [
+      {
+        runner: 'claude',
+        status: 'ambient' as const,
+        activeLabel: 'ambient',
+        seats: [
+          {
+            ...seat('ambient', true, 0),
+            accountEmail: 'a@example.com',
+            accountIdentity: 'claude:org-a',
+          },
+          {
+            ...seat('fenced-copy', false, 90),
+            accountEmail: 'a@example.com',
+            accountIdentity: 'claude:org-a',
+          },
+          {
+            ...seat('expired-mini', false, 80),
+            accountEmail: 'mini@example.com',
+            accountIdentity: 'claude:mini@example.com',
+            authHealth: 'expired' as const,
+          },
+          {
+            ...seat('healthy-work', false, 75),
+            accountEmail: 'work@example.com',
+            accountIdentity: 'claude:org-work',
+            seat: {
+              profile: 'healthy-work',
+              active: false,
+              scope: 'work' as const,
+              failoverPriority: 1,
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const ledger = {
+    version: 1 as const,
+    entries: {
+      'claude:org-a': {
+        label: 'claude:org-a',
+        provider: 'claude',
+        accountIdentity: 'claude:org-a',
+        tier: 'session' as const,
+        exhaustedAt: '2026-12-19T09:00:00.000Z',
+        expiresAt: LATER,
+      },
+    },
+  };
+  const targets = collectProviderFallbackCandidates({
+    machine: 'macwork',
+    transport: 'native',
+    snapshot,
+    nowMs: NOW,
+    ledger,
+  }).filter((t) => t.runner === 'claude');
+  assert.deepEqual(
+    targets.map((t) => ({ id: t.id, label: t.accountLabel, scope: t.profileScope, tier: t.tier })),
+    [
+      {
+        id: 'fallback:claude:healthy-work',
+        label: 'healthy-work',
+        scope: 'work',
+        tier: 'employer',
+      },
+    ],
+  );
+});

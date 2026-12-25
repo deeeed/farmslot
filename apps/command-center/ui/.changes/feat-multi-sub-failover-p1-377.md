@@ -1,0 +1,1 @@
+- Add one-click between-turn account profile switching in Chat sessions and bulk idle-session failover for exhausted seats in the Node Setup modal.

@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  canonicalAccountIdentities,
   type DecisionAction,
   Events,
   parsePrivacyTier,
@@ -47,10 +48,34 @@ export interface ProviderFallbackOffer {
   payload: ProviderFallbackDecisionPayload;
 }
 
-function requestedProvider(run: Run): ProviderFallbackReceipt['requested'] {
+function requestedProvider(
+  run: Run,
+  machineSnapshot?: import('@farmslot/protocol').MachineProviderAccountsSnapshot,
+): ProviderFallbackReceipt['requested'] {
   const runner = normalizeRunner(run.metrics.runner);
   const model = run.metrics.model ?? null;
-  return { runner, model, provider: dispatchProvider(runner, model).provider };
+  const accountLabel = run.metrics.providerAccountLabel ?? null;
+  const runnerRow = machineSnapshot?.runners.find((entry) => entry.runner === runner);
+  const matchedSeat = accountLabel
+    ? runnerRow?.seats?.find((entry) => entry.seat?.profile === accountLabel)
+    : runnerRow?.seats?.find((entry) => entry.seat?.active);
+  const usage = matchedSeat ?? runnerRow?.usage;
+  const profileScope = matchedSeat?.seat?.scope;
+  const identities = new Set<string>();
+  if (usage?.accountIdentity) identities.add(usage.accountIdentity.trim().toLowerCase());
+  for (const key of canonicalAccountIdentities(runner, { email: usage?.accountEmail })) {
+    identities.add(key);
+  }
+  const effectiveLabel =
+    accountLabel ?? matchedSeat?.seat?.profile ?? runnerRow?.activeLabel ?? null;
+  return {
+    runner,
+    model,
+    provider: dispatchProvider(runner, model, profileScope).provider,
+    ...(effectiveLabel ? { accountLabel: effectiveLabel } : {}),
+    ...(identities.size ? { accountIdentities: [...identities] } : {}),
+    ...(profileScope ? { profileScope } : {}),
+  };
 }
 
 /** The tiers as they are now, and the node's self-hosted providers with a private address. */
@@ -133,20 +158,22 @@ export async function offerProviderFallback(
   const run = getRun(input.runId);
   if (!run?.slotId || run.engineState?.evalExperiment || run.reviewWorkspaceTarget) return null;
   const generation = run.engineState?.generation ?? 0;
-  const requested = requestedProvider(run);
   const vars = await loadSlotVars(run.slotId);
   const { machine } = vars;
-  const [{ privacy, privateProviders }, snapshot] = await Promise.all([
-    checkPrivacy(run, requested, vars),
-    methodPorts.providerAccountsSnapshot({ machines: [machine], forceRefresh: true }),
-  ]);
+  const snapshot = await methodPorts.providerAccountsSnapshot({
+    machines: [machine],
+    forceRefresh: true,
+  });
+  const machineSnapshot = snapshot.machines.find((entry) => entry.machine === machine);
+  const requested = requestedProvider(run, machineSnapshot);
+  const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
   const { allowed, refused } = selectProviderFallbacks({
     privacy,
     requested,
     candidates: collectProviderFallbackCandidates({
       machine,
       transport: run.transport ?? 'tmux',
-      snapshot: snapshot.machines.find((entry) => entry.machine === machine),
+      snapshot: machineSnapshot,
     }),
     privateProviders,
   });
