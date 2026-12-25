@@ -578,6 +578,74 @@ test('a shared library checkout moved during the run leaves the task on its pinn
   );
 });
 
+test('a library selection binds only its libraries, whatever the environment adds later', async (t) => {
+  const f = fixture(t);
+  const library = (name: string) => {
+    const root = path.join(f.root, name);
+    fs.mkdirSync(path.join(root, 'recipes'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'recipes', 'flow.md'), name);
+    return root;
+  };
+  const libraries = ['kept', 'dropped'].map((name) => ({
+    name,
+    owner: 'example',
+    source: library(name),
+  }));
+  // The operator's personal library applies whenever RECIPE_LIBRARY_PATH names none.
+  library('pins/recipe-library');
+  const options: ProjectRecipeHostOptions = {
+    ...f.options,
+    projects: f.options.projects?.map((entry) => ({
+      ...entry,
+      config: { ...entry.config, recipe: { ...entry.config.recipe!, libraries } },
+    })),
+  };
+  const installation = {
+    executable: path.join(f.installed, 'farmslot'),
+    packageRoot: f.installed,
+    distributionRoot: f.installed,
+  };
+  const bind = (recipeLibraries?: string[]) =>
+    withProjectRecipeHost({ ...options, recipeLibraries }, (host) =>
+      projectTaskExecution(host, installation),
+    );
+  const names = (execution: Awaited<ReturnType<typeof bind>>) =>
+    execution.bindingIdentity!.libraries.map((entry) => entry.name).sort();
+  assert.deepEqual(names(await bind()), ['dropped', 'example', 'kept', 'personal']);
+  // A trial worker's own commands, which its task does not bind.
+  process.env.RECIPE_LIBRARY_SELECTION = 'kept';
+  try {
+    assert.deepEqual(names(await bind()), ['example', 'kept']);
+  } finally {
+    delete process.env.RECIPE_LIBRARY_SELECTION;
+  }
+
+  const receipt = retainTaskExecution(f.taskDir, await bind(['kept']));
+  assert.deepEqual(receipt.bindingIdentity!.libraries.map((entry) => entry.name).sort(), [
+    'example',
+    'kept',
+  ]);
+  assert.equal(
+    receipt.retainedInputs.some((entry) => entry.source === path.join(f.root, 'dropped')),
+    false,
+    'an unselected library is not retained',
+  );
+  const previous = process.env.RECIPE_LIBRARY_PATH;
+  t.after(() => {
+    if (previous === undefined) delete process.env.RECIPE_LIBRARY_PATH;
+    else process.env.RECIPE_LIBRARY_PATH = previous;
+  });
+  for (const ambient of ['', `dropped=${path.join(f.root, 'dropped')}`]) {
+    process.env.RECIPE_LIBRARY_PATH = ambient;
+    await withTaskProjectHost(options, f.taskDir, async (host) =>
+      assert.deepEqual(host.librarySources.map((source) => source.name).sort(), [
+        'example',
+        'kept',
+      ]),
+    );
+  }
+});
+
 test('retained installed providers keep hoisted dependencies after installation removal', async (t) => {
   for (const packageName of ['@fixture/provider', 'fixture-provider']) {
     await t.test(packageName, async (t) => {

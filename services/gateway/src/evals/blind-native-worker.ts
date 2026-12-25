@@ -5,7 +5,11 @@ import type { NativeWorkerLaunch } from '@farmslot/agent-runtime/native';
 import type { SlotVars } from '../core/config.js';
 import { blindLaunchEnvironment } from '../runners/launch-command.js';
 
-import { blindStaticEnvironment, type BlindTrialWorkerBoundary } from './blind-git.js';
+import {
+  blindBoundEnvironment,
+  blindStaticEnvironment,
+  type BlindTrialWorkerBoundary,
+} from './blind-git.js';
 
 /**
  * Names the native host's own process may carry for someone else: the operator's Pi home, and
@@ -39,7 +43,7 @@ export function blindNativeLaunch(input: {
   const names = [
     ...new Set([
       ...blindLaunchEnvironment(vars, runner, model),
-      ...(boundary.providerRoot ? [boundary.providerRoot.name] : []),
+      ...Object.keys(blindBoundEnvironment(boundary)),
     ]),
   ];
   const set = Object.fromEntries(

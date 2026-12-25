@@ -26,10 +26,9 @@ import { harnessRoot } from '../../projects/harness-root.js';
 import { assertFetchableHarnessRef } from '../../run-engine/eval-harness-lifecycle.js';
 import {
   assertRunnerTransport,
-  getRunnerDefinition,
   isKnownRunner,
   normalizeRunner,
-  runnerRequiresNativeTransport,
+  runnerHasNativeTransport,
 } from '../../runners/registry.js';
 import {
   configuredExecutionTemplateOptions,
@@ -62,36 +61,30 @@ export function axesWithExecutionDefaults(
 }
 
 /**
- * The start param owns transport. Omitted and explicit tmux leave the axis
- * unset for terminal-capable runners so they stay one candidate. Native-only
- * runners resolve to `native` before strategy hashing so omitted and explicit
- * `native` share one strategy identity (and explicit `tmux` is refused early).
+ * Records the transport the trial runs with. Tmux leaves the axis unset, so an explicit tmux trial
+ * stays the same candidate as trials recorded before native became the default.
  */
 export function axesForTrialTransport(
   axes: EvalPackageAxes,
-  transport: EvalTrialStartParams['transport'],
+  transport: WorkerTransport,
 ): EvalPackageAxes {
   const { transport: _callerTransport, ...rest } = axes;
-  const runnerName = rest.runner?.name?.trim();
-  const normalizedRunner =
-    runnerName && isKnownRunner(runnerName) ? normalizeRunner(runnerName) : undefined;
-  const effectiveTransport =
-    transport ??
-    (normalizedRunner && getRunnerDefinition(normalizedRunner).nativeOnly ? 'native' : undefined);
-  if (normalizedRunner) assertRunnerTransport(normalizedRunner, effectiveTransport ?? 'tmux');
-  return effectiveTransport === 'native' ? { ...rest, transport: 'native' } : rest;
+  return transport === 'native' ? { ...rest, transport } : rest;
 }
 
 /**
- * The transport a trial's run is created with. An omitted one means tmux for the runner the trial
- * executes, so the operator's session-transport default never changes what a trial measures. A
- * native-only runner stays open and run creation resolves it.
+ * The transport a trial runs with: the caller's, else native when the runner it executes supports
+ * it. The operator's session-transport default never changes what a trial measures. A trial that
+ * names no runner stays in tmux, because its slot picks the runner only at dispatch.
  */
 export function trialRunTransport(
   transport: EvalTrialStartParams['transport'],
   runner: string | undefined,
-): WorkerTransport | undefined {
-  return transport ?? (runnerRequiresNativeTransport(runner) ? undefined : 'tmux');
+): WorkerTransport {
+  const known = isKnownRunner(runner) ? normalizeRunner(runner) : undefined;
+  const resolved = transport ?? (known && runnerHasNativeTransport(known) ? 'native' : 'tmux');
+  if (known) assertRunnerTransport(known, resolved);
+  return resolved;
 }
 
 function fullSha(value: string | undefined): string | undefined {

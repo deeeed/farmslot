@@ -68,6 +68,7 @@ export async function startOptedTrial(c, scripted) {
     axes: {},
     runner: 'codex',
     model: 'gpt-6.2-sol',
+    transport: 'tmux',
     reviewMaxRetries: 1,
     slotId: c.slotId,
     allowedSlots: [c.slotId],

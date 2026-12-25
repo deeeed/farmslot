@@ -30,6 +30,7 @@ import { acquireNativeWorkerRecovery } from '../../core/native-worker-exclusion.
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
 import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { getRun, persistRunNow, updateRun } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
@@ -419,6 +420,7 @@ async function resumeNativeWorkerExclusive(
     harnessProfileId: explicitPiHarnessProfileForRun(run, context.runner),
     vars,
     taskLibraries: runTaskLibraries(run),
+    ...trialLibraryBindings(run, vars, context.role),
     blind: blindTrialWorkerBoundary(run, context.role),
     project: projectVars.projectJson,
     projectVars,
