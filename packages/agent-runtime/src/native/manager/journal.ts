@@ -308,8 +308,9 @@ export function persistRecord(
     availableCommands,
   });
   record.workerHistory.observe(entry.info ? { ...entry, info: record.info } : entry);
-  if (rowChanged || entry.info || entry.commands || entry.pending) commitSessionsRevision(state);
-  updateConversation(state, record, event, Boolean(entry.info || entry.commands || entry.pending));
+  const listOrMetaChanged = Boolean(rowChanged || entry.info || entry.commands || entry.pending);
+  if (listOrMetaChanged) commitSessionsRevision(state);
+  updateConversation(state, record, event, listOrMetaChanged);
   if (isSettledState(record.info, record.pendingRequests.size)) {
     writeSummary(state, record, journal);
   } else if (entry.info || entry.pending) {

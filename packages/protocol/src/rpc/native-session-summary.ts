@@ -23,7 +23,7 @@ export interface NativeSessionActiveSubagent {
 
 /** Subagents running now, kept in host memory. Absent when none run and on older hosts. */
 export interface NativeSessionActiveSubagents {
-  /** Every running subagent, including those past the `activeSubagents` cap. */
+  /** Running subagents tracked in host analytics, including those past the `activeSubagents` cap (up to analytics retention). */
   activeSubagentCount?: number;
   activeSubagents?: NativeSessionActiveSubagent[];
 }

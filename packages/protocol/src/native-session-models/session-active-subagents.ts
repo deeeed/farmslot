@@ -9,7 +9,7 @@ import type {
 
 import { isSubagentActiveInSession } from './session-analytics-subagent-classify.js';
 
-/** Rows a session carries; `activeSubagentCount` still counts the rest. */
+/** Rows a session carries; `activeSubagentCount` counts the rest retained in host analytics. */
 export const NATIVE_SESSION_MAX_ACTIVE_SUBAGENTS = 12;
 
 /**

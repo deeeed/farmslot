@@ -39,13 +39,14 @@ function start(t: TestContext) {
   ) =>
     append({ type, nativeId: id, subagent: { id, label: `Child ${id}`, async: true, ...extra } });
   const row = () => listSessions(state, OWNER)[0]!;
+  const conversationSession = () => record.conversations.get('')?.metadata?.session;
   const labels = () => row().activeSubagents?.map(({ label }) => label);
   const revision = () => readFileSync(join(state.root, 'metadata.json'), 'utf8');
-  return { state, append, child, row, labels, revision };
+  return { state, append, child, row, conversationSession, labels, revision };
 }
 
 test('a listed session names its running subagents, and only a changed set notifies lists', (t) => {
-  const { child, row, labels, revision } = start(t);
+  const { child, row, conversationSession, labels, revision } = start(t);
   assert.equal(row().activeSubagentCount, undefined);
 
   let seen = revision();
@@ -56,9 +57,14 @@ test('a listed session names its running subagents, and only a changed set notif
   };
   child('subagent.started', 'a');
   assert.equal(notified(), true);
+  assert.equal(conversationSession()?.activeSubagentCount, 1);
   child('subagent.started', 'b');
   assert.equal(notified(), true);
   assert.deepEqual([row().activeSubagentCount, labels()], [2, ['Child a', 'Child b']]);
+  assert.deepEqual(
+    conversationSession()?.activeSubagents?.map(({ label }) => label),
+    ['Child a', 'Child b'],
+  );
   assert.ok(Date.parse(row().activeSubagents![0]!.startedAt!) <= Date.now());
 
   child('subagent.updated', 'a', { currentActivity: 'Reading file' });
@@ -67,10 +73,12 @@ test('a listed session names its running subagents, and only a changed set notif
   child('subagent.completed', 'a');
   assert.equal(notified(), true);
   assert.deepEqual([row().activeSubagentCount, labels()], [1, ['Child b']]);
+  assert.equal(conversationSession()?.activeSubagentCount, 1);
   child('subagent.failed', 'b');
   assert.equal(notified(), true);
   assert.equal('activeSubagents' in row(), false);
   assert.equal('activeSubagentCount' in row(), false);
+  assert.equal(conversationSession()?.activeSubagentCount, undefined);
 });
 
 test('a list never reads the journal, and caps its rows but not its count', (t) => {

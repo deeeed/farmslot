@@ -3,6 +3,8 @@ import { test } from 'node:test';
 
 import { nothing } from 'lit';
 
+import { isSubagentTimelineLive } from '../chat/native-session-view/native-session-view-subagent-effects.js';
+
 import { renderLiveSubagents, subagentElapsed } from './live-subagents.js';
 
 test('a subagent clock shows whole seconds, and nothing it cannot know', () => {
@@ -17,4 +19,18 @@ test('a session without running subagents, or from an older host, adds nothing',
   const session = { id: 's1', executionNodeId: 'local' };
   assert.equal(renderLiveSubagents(session, 'sessions'), nothing);
   assert.notEqual(renderLiveSubagents({ ...session, activeSubagentCount: 1 }, 'pinned'), nothing);
+});
+
+test('an evicted active subagent stays live until settled or the session ends', () => {
+  const activeSubagents = [{ id: 'evicted-1', label: 'Evicted child' }];
+  assert.equal(
+    isSubagentTimelineLive('evicted-1', { state: 'running', activeSubagents }, null),
+    true,
+  );
+  assert.equal(isSubagentTimelineLive('evicted-1', { state: 'idle', activeSubagents }, null), true);
+  assert.equal(
+    isSubagentTimelineLive('evicted-1', { state: 'closed', activeSubagents }, null),
+    false,
+  );
+  assert.equal(isSubagentTimelineLive('evicted-1', { state: 'running' }, null), false);
 });

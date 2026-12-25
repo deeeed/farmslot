@@ -98,6 +98,21 @@ export function renderSubagentSwitcher(
   ></native-subagent-switcher>`;
 }
 
+/** Whether the selected subagent is still running, including one evicted from retained analytics. */
+export function isSubagentTimelineLive(
+  id: string,
+  session: Pick<NativeSessionInfo, 'state' | 'activeSubagents'>,
+  analytics: Pick<NativeSessionAnalytics, 'subagents'> | null,
+): boolean {
+  const child = analytics?.subagents?.find((item) => item.id === id);
+  if (child) return isSubagentActiveInSession(child, session.state);
+  return (
+    session.state !== 'closed' &&
+    session.state !== 'failed' &&
+    Boolean(session.activeSubagents?.some((item) => item.id === id))
+  );
+}
+
 /** The selected subagent's live timeline, drawn with the parent's entry renderer. */
 export function renderSubagentTimeline(
   host: NativeSessionViewState,
@@ -106,8 +121,7 @@ export function renderSubagentTimeline(
 ) {
   const id = host.subagentView?.id;
   if (!id) return nothing;
-  const child = analytics?.subagents?.find((item) => item.id === id);
-  const live = child ? isSubagentActiveInSession(child, session.state) : false;
+  const live = isSubagentTimelineLive(id, session, analytics);
   return html`<native-subagent-timeline
     .api=${host.api}
     .target=${{

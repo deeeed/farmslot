@@ -186,10 +186,18 @@ async function prove({ call, create, page, drive }) {
   await drive.click(row('pinned', 1));
   await drive.reach(opened('child-2'), 'a pinned row opens its subagent on a phone');
 
+  await resize(page, 1440, 900, false);
+  await open({ page }, '#sessions');
+  await showPins();
+  await drive.reach(
+    (s) => ['sessions', 'pinned'].every((at) => on(s, at)[0]?.pill.startsWith('2 subagents')),
+    'both pills mounted before final settle',
+  );
+  await page.evaluate('window.__sameDocument=true');
   settle(0);
   settle(2);
-  await open({ page }, '#sessions');
-  await drive.reach((s) => s.cards.length === 2 && !s.live.length, 'all settled, pills gone');
+  await drive.reach((s) => s.cards.length === 2 && !s.live.length, 'all settled, pills gone live');
+  assert.equal(await page.evaluate('window.__sameDocument'), true, 'final settle never reloaded');
   return { shownAfter, measured };
 }
 await runProof('apps/command-center/scripts/sessions-workbench-proof-fixture.mts', STATE, prove, {
