@@ -38,6 +38,7 @@ import {
   shellQuote,
 } from '../core/tmux.js';
 import { blindTrialWorkerBoundary } from '../evals/blind-git.js';
+import { relaunchShellPrefix } from '../evals/trial-recipe-libraries.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 import { ensureWorkerContinuationReady } from '../runners/continuation-ready.js';
 import {
@@ -45,7 +46,6 @@ import {
   buildLaunchCommand,
   explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
-  workerShellPrefix,
 } from '../runners/launch-command.js';
 import {
   isKnownRunner,
@@ -430,7 +430,7 @@ export async function launchColdContinuationWorker(options: {
     throw new Error(`Runner '${runnerId}' produced no launch command for cold continuation`);
   }
 
-  const command = `${workerShellPrefix(vars.slotId, run.id)}${launchCmd}`;
+  const command = `${await relaunchShellPrefix(vars, run.id, handle.contextId)}${launchCmd}`;
   const assertSessionCurrent = async () => {
     const session = await resolveTmuxSession(vars.slotId, vars, { strict: true });
     if (session !== handle.target.session) {

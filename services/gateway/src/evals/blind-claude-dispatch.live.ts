@@ -304,6 +304,7 @@ test(
         experimentManifestPath,
         axes: { template: { path: 'templates/worker/dev.md' } },
         isolation: 'capsule',
+        transport: 'tmux',
         review: false,
         runner: 'claude',
         model: 'haiku',

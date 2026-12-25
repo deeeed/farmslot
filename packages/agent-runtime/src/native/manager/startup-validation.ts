@@ -32,6 +32,7 @@ import { archiveDirectory } from './journal.js';
 import { hydrateRecord } from './journal-replay.js';
 import { reconcileMissingProcess } from './process-liveness.js';
 import type { ManagerState, SessionRecord } from './types.js';
+import { assertWorkerAccountSwitch } from './worker-account-switch.js';
 import {
   assertWorkerNotCancelled,
   assertWorkerNotContinued,
@@ -223,7 +224,12 @@ function assertResumeExecutionContextMatches(
   transport: NativeRunnerTransport,
   workerLaunch?: NativeWorkerLaunch,
   profile?: NativeProfileInfo,
+  accountSwitch?: NativeWorkerResumeParams['accountSwitch'],
 ): void {
+  if (accountSwitch) {
+    assertWorkerAccountSwitch(previous, params, accountSwitch, workerLaunch, profile);
+    return;
+  }
   const currentContext = executionContext(
     workerLaunch,
     params.runner,
@@ -273,6 +279,7 @@ export function recheckReservationPreconditions(options: {
   reservedId?: string;
   workerLaunch?: NativeWorkerLaunch;
   assertResumeCurrent?: () => void;
+  accountSwitch?: NativeWorkerResumeParams['accountSwitch'];
 }): SessionRecord | undefined {
   const {
     state,
@@ -284,10 +291,12 @@ export function recheckReservationPreconditions(options: {
     reservedId,
     workerLaunch,
     assertResumeCurrent,
+    accountSwitch,
   } = options;
   assertResumeCurrent?.();
   if (profile) assertNativeProfileCurrent(profile);
-  if (previous) assertResumeTargetCurrent(previous, params, transport, workerLaunch, profile);
+  if (previous)
+    assertResumeTargetCurrent(previous, params, transport, workerLaunch, profile, accountSwitch);
   const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
   if (existing) return existing;
   if (reservedId && workerLaunch) assertWorkerNotCancelled(state, reservedId);
@@ -302,6 +311,7 @@ export function assertResumeTargetCurrent(
   transport: NativeRunnerTransport,
   workerLaunch?: NativeWorkerLaunch,
   profile?: NativeProfileInfo,
+  accountSwitch?: NativeWorkerResumeParams['accountSwitch'],
 ): void {
   if (previous.configuring)
     throw Object.assign(
@@ -310,7 +320,14 @@ export function assertResumeTargetCurrent(
     );
   if (!['closed', 'failed'].includes(previous.info.state))
     throw new Error('Close the current native input owner before resuming');
-  assertResumeExecutionContextMatches(previous, params, transport, workerLaunch, profile);
+  assertResumeExecutionContextMatches(
+    previous,
+    params,
+    transport,
+    workerLaunch,
+    profile,
+    accountSwitch,
+  );
 }
 
 export async function resolveResumePrevious(
@@ -322,6 +339,7 @@ export async function resolveResumePrevious(
   profile?: NativeProfileInfo,
   assertResumeCurrent?: () => void,
   relocation?: NativeWorkerResumeParams['relocation'],
+  accountSwitch?: NativeWorkerResumeParams['accountSwitch'],
 ): Promise<SessionRecord> {
   const matches = [...state.sessions.values()]
     .reverse()
@@ -367,7 +385,14 @@ export async function resolveResumePrevious(
     throw new Error('Worker recovery requires its recorded launch configuration');
   if (previous.info.workerLeaseId !== workerLaunch?.leaseId)
     throw new Error('Worker recovery must preserve its task lease');
-  assertResumeExecutionContextMatches(previous, params, transport, workerLaunch, profile);
+  assertResumeExecutionContextMatches(
+    previous,
+    params,
+    transport,
+    workerLaunch,
+    profile,
+    accountSwitch,
+  );
   await validateResumeWorkspace(previous, params, transport, assertResumeCurrent, relocation);
   return previous;
 }

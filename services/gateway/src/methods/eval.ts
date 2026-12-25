@@ -82,6 +82,7 @@ import {
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
 import { FIRST_OUTPUT_PENDING } from '../evals/trial-comparison-eligibility.js';
+import { resolveTrialRecipeLibraries } from '../evals/trial-recipe-libraries.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
@@ -749,6 +750,10 @@ async function startTrial(
           params.harnessProfile,
         )
       : undefined;
+  const runner = params.runner ?? requestedHarness?.runner;
+  const transport = trialRunTransport(params.transport, runner);
+  if (params.nativeProfile !== undefined && transport !== 'native')
+    throw new Error('Native profile selection requires native worker transport');
   let experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
   if (experimentManifest.project !== params.project)
     throw new Error(
@@ -764,6 +769,7 @@ async function startTrial(
   );
   const axesDefaults = axesWithExecutionDefaults(params.axes, params);
   const domain = trialDomain(params);
+  const libraries = await resolveTrialRecipeLibraries(params);
   const skillsSource = trialSkillsSource(params);
   // Resolve once so the candidate template, package provenance and run share one snapshot.
   const skillsSourceOverride = skillsSource
@@ -784,7 +790,7 @@ async function startTrial(
     domain,
     skillsSourceOverride,
   );
-  const axes = axesForTrialTransport(templateResolution.axes, params.transport);
+  const axes = axesForTrialTransport(templateResolution.axes, transport);
   if (!isEvalPackageAxes(axes)) throw new Error('Invalid candidate axes: expected EvalPackageAxes');
   const harnessLifecycle = harnessLifecycleForAxes(params.project, axes);
   const candidateSource = await resolveCandidateSource(params.project, params.source);
@@ -796,6 +802,7 @@ async function startTrial(
     taskProfile: evalCase.taskProfile,
     prepareProfile,
     domain,
+    ...libraries,
     ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
     ...(skillsSourceOverride
       ? { skillsSource: toPortableSkillsSourceOverride(skillsSourceOverride) }
@@ -833,6 +840,7 @@ async function startTrial(
   const evalRoot = path.dirname(path.dirname(params.experimentManifestPath));
   const { blind, problem } = await admitBlindTrial({
     params,
+    transport,
     evalCase,
     referencePackage,
     proof,
@@ -879,6 +887,7 @@ async function startTrial(
       source: candidateStartRef.auto ? 'eval-reference' : 'eval-candidate',
     },
     role: 'candidate',
+    ...libraries,
     diff: unavailableDiff('eval-diff-pending'),
     axes,
     visualEvidence: [],
@@ -920,6 +929,7 @@ async function startTrial(
   const evalEngineState = {
     evalExperiment: {
       ...reviewOverride,
+      ...libraries,
       ...(params.postFreezeDebrief ? { postFreezeDebrief: true as const } : {}),
       ...(params.candidateTemplatePath && templateResolution.executionTemplate
         ? {
@@ -965,11 +975,11 @@ async function startTrial(
       variant,
       slotId: params.slotId,
       allowedSlots: params.allowedSlots,
-      runner: params.runner ?? requestedHarness?.runner,
+      runner,
       ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
       model: params.model,
       effort: params.effort,
-      transport: trialRunTransport(params.transport, params.runner ?? requestedHarness?.runner),
+      transport,
       ...(params.nativeProfile ? { nativeProfile: params.nativeProfile } : {}),
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),
@@ -1041,6 +1051,7 @@ async function startTrial(
   };
   const trial: ExperimentTrial = {
     ...reviewOverride,
+    ...libraries,
     trialId,
     strategyId,
     caseId: evalCase.caseId,

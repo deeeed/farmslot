@@ -422,6 +422,8 @@ test('evalTrialStart rejects a native profile without native transport', async (
           project: 'farmslot-farm',
           experimentManifestPath: '/tmp/missing-eval.json',
           axes: {},
+          runner: 'pi',
+          transport: 'tmux',
           nativeProfile: {
             executionNodeId: 'local',
             runner: 'pi',
@@ -622,6 +624,7 @@ platforms: [ios]
     label: 'domain gated candidate',
     runner: 'codex',
     model: 'gpt-5.5',
+    transport: 'tmux',
   };
   await assert.rejects(
     () => evalTrialStart(trialBase, () => {}),
@@ -779,6 +782,7 @@ test('evalTrialStart persists its judge override and creates a catalog candidate
     startRef: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     runner: 'codex',
     model: 'gpt-5.5',
+    transport: 'tmux',
     slotId: 'demo-ff-1',
   };
   let result: Awaited<ReturnType<typeof evalTrialStart>>;
@@ -1213,6 +1217,7 @@ test('evalTrialStart automatically replays from the reference base commit when a
         variant,
         runner,
         model,
+        transport: 'tmux',
       },
       () => {},
     );
@@ -1248,6 +1253,7 @@ test('evalTrialStart automatically replays from the reference base commit when a
         variant: 'interactive-template-candidate',
         runner: 'codex',
         model: 'gpt-5.5',
+        transport: 'tmux',
       },
       () => {},
     );
@@ -1286,7 +1292,7 @@ test('evalTrialStart automatically replays from the reference base commit when a
   assert.deepEqual(startRefInput, { requestedRef: baseSha, source: 'eval-reference' });
 });
 
-test('evalTrialStart keeps a native transport distinct from the tmux default', async (t) => {
+test('evalTrialStart defaults to native and keeps explicit tmux a distinct candidate', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'farmslot-eval-trial-native-'));
   const runIds: string[] = [];
   t.after(async () => {
@@ -1394,6 +1400,7 @@ test('evalTrialStart keeps a native transport distinct from the tmux default', a
     variant: 'native-transport-candidate',
     runner: 'pi',
     model: 'gpt-5.5',
+    transport: 'tmux',
   };
   const previousDisableEngine = process.env.FARMSLOT_DISABLE_RUN_ENGINE_START;
   const previousOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
@@ -1402,9 +1409,6 @@ test('evalTrialStart keeps a native transport distinct from the tmux default', a
   try {
     const tmux = await evalTrialStart(trialBase, () => {});
     if (tmux.run) runIds.push(tmux.run.id);
-    const explicitTmux = await evalTrialStart({ ...trialBase, transport: 'tmux' }, () => {});
-    assert.equal(explicitTmux.deduped, true);
-    assert.equal(explicitTmux.run?.id, tmux.run?.id);
     assert.equal(tmux.run?.transport, 'tmux');
     assert.equal(tmux.candidatePackage.axes.transport, undefined);
 
@@ -1441,6 +1445,14 @@ test('evalTrialStart keeps a native transport distinct from the tmux default', a
     );
     assert.equal(again.deduped, true);
     assert.equal(again.run?.id, native.run?.id);
+    const omitted = await runWithSessionOriginator(owner, () =>
+      evalTrialStart(
+        { ...trialBase, transport: undefined, nativeProfile, isolation: 'exposed' },
+        () => {},
+      ),
+    );
+    assert.equal(omitted.deduped, true, 'an omitted transport is the native candidate');
+    assert.equal(omitted.run?.id, native.run?.id);
 
     const profiled = await evalTrialStart({ ...trialBase, prepareProfile: ' mobile ' }, () => {});
     if (profiled.run) runIds.push(profiled.run.id);

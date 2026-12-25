@@ -68,6 +68,7 @@ const REQUEST_FIELDS = {
   reviewSequenceContext: true,
   safetyTier: true,
   privacyTier: true,
+  autoFailover: true,
   pressureOverride: true,
   pressureAdmissionRef: true,
   allowedSlots: true,

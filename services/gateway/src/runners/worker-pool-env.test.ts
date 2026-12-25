@@ -122,5 +122,7 @@ test('only workerShellPrefix starts a tmux worker shell, so each exports its slo
       .filter((file) => file && !/\.(test|live)\.ts$/.test(file))
       .map((file) => path.relative(src, file));
   assert.deepEqual(files('${WORKER_ENV_PREFIX}'), ['runners/launch-command.ts']);
-  assert.ok(files('${workerShellPrefix(').length >= 5);
+  // A relaunch goes through the wrapper that keeps an eval trial's library selection.
+  const starts = ['${workerShellPrefix(', '${await relaunchShellPrefix('].flatMap(files);
+  assert.ok(starts.length >= 5);
 });

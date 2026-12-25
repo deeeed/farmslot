@@ -1,6 +1,7 @@
 import {
   isReviewMode,
   isReviewValidationDepth,
+  parseAutoFailover,
   parseDomainName,
   parseNativeProfileReference,
   parsePrivacyTier,
@@ -381,6 +382,7 @@ export function validateCreateFieldBoundaries(params: RunCreateParams): {
   domain: string | undefined;
   taskNote: string | undefined;
   privacyTier: Run['privacyTier'];
+  autoFailover: Run['autoFailover'];
   pressureOverride: Run['pressureOverride'];
   pressureAdmissionRef: Run['pressureAdmissionRef'];
 } {
@@ -404,6 +406,7 @@ export function validateCreateFieldBoundaries(params: RunCreateParams): {
     domain,
     taskNote,
     privacyTier: parsePrivacyTier(params.privacyTier),
+    autoFailover: parseAutoFailover(params.autoFailover),
     pressureOverride: normalizePressureOverrideRequest(params),
     pressureAdmissionRef: normalizePressureAdmissionRefRequest(params),
   };

@@ -1,0 +1,2 @@
+- `eval.trial.start` accepts an optional `recipeLibraries` list. Result packages, experiment trials and `engineState.evalExperiment` record it as `EvalRecipeLibrarySelection`: the requested names, the resolved sources and, once the task is bound, the pinned content.
+- `eval.trial.start` documents `transport` as defaulting to native for a runner that supports it.

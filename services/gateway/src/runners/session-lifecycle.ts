@@ -14,6 +14,7 @@ import {
   tmuxShellSnippet,
 } from '../core/tmux.js';
 import type { BlindTrialWorkerBoundary } from '../evals/blind-git.js';
+import { relaunchShellPrefix } from '../evals/trial-recipe-libraries.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 
 import { ensureWorkerContinuationReady } from './continuation-ready.js';
@@ -21,7 +22,6 @@ import {
   blindLaunchEnvironment,
   buildRunnerSessionReloadCommand,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
-  workerShellPrefix,
 } from './launch-command.js';
 import { writeRunnerPromptSentinel } from './observability-sentinel.js';
 import {
@@ -826,7 +826,7 @@ export async function reloadRunnerForPark(
     }
     promptAcceptanceBaselineMs = baseline;
     await ensureNodeSupportBundle(options.vars, handle.runtimeDir ?? '.agent');
-    command = `${workerShellPrefix(options.vars.slotId, options.runId)}${buildRunnerSessionReloadCommand(
+    command = `${await relaunchShellPrefix(options.vars, options.runId, handle.contextId)}${buildRunnerSessionReloadCommand(
       options.vars,
       runnerId,
       handle.model,

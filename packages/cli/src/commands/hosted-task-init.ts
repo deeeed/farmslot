@@ -44,6 +44,16 @@ import {
 
 import { isLocalPool } from '../slot-context.js';
 
+import {
+  artifactOnlyReplay,
+  optional,
+  type SelectedTaskLibraries,
+  selectedTaskLibraries,
+  string,
+  stringFields,
+  strings,
+  terminalContract,
+} from './hosted-task-validators.js';
 import { projectRecipeHostOptions } from './recipe-project.js';
 import { cliInstallation } from './task.js';
 
@@ -64,6 +74,8 @@ export interface HostedTaskInitRequest {
     selectionReason: SelectedExecutionTemplate['reason'];
     candidate?: { relativePath: string; markdown: string };
   };
+  /** An eval trial's library selection; a node that cannot apply it refuses the request. */
+  recipeLibraries?: SelectedTaskLibraries;
   taskDocumentAdditions?: string;
   templateProvenance?: HandoffMetadata['templateProvenance'];
 }
@@ -85,76 +97,6 @@ const selectionReasons = [
   'single-domain-candidate',
   'single-general-candidate',
 ];
-const string = (value: unknown): value is string => typeof value === 'string';
-const flag = (value: unknown): value is boolean => typeof value === 'boolean';
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(string);
-const optional = (value: unknown, check: (entry: unknown) => boolean) =>
-  value === undefined || check(value);
-const stringFields = (value: Record<string, unknown>, keys: readonly string[]) =>
-  keys.every((key) => optional(value[key], string));
-
-/** A replay whose run recorded no base declares none; a present base must still be a string. */
-function artifactOnlyReplay(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    optional(value.base, string) &&
-    optional(value.ignoredPaths, strings) &&
-    optional(value.uncommittedOutput, flag)
-  );
-}
-
-function terminalContract(value: unknown): value is WorkerTerminalContractDocument {
-  if (
-    !isRecord(value) ||
-    value.schemaVersion !== 1 ||
-    !string(value.flowType) ||
-    typeof value.requireSignal !== 'boolean' ||
-    !string(value.resolvedAt) ||
-    !['builtin', 'project'].includes(String(value.source)) ||
-    !isRecord(value.commands) ||
-    !Array.isArray(value.whenPresent) ||
-    ![value.unattendedCompletion, value.uncommittedOutput].every((stamp) => optional(stamp, flag))
-  )
-    return false;
-  const commands = value.commands;
-  return (
-    ['complete', 'no-change', 'blocked'].every((key) => {
-      const command = commands[key];
-      return isRecord(command) && optional(command.report, string) && strings(command.artifacts);
-    }) &&
-    value.whenPresent.every(
-      (entry) => isRecord(entry) && string(entry.path) && strings(entry.alsoRequire),
-    ) &&
-    optional(
-      value.acceptance,
-      (entry) =>
-        isRecord(entry) &&
-        ['require', 'allowWeak'].every((key) =>
-          optional(entry[key], (v) => typeof v === 'boolean'),
-        ),
-    ) &&
-    stringFields(value, ['mode']) &&
-    ['claimReviewGate', 'publicationReview'].every((key) =>
-      optional(value[key], (entry) => typeof entry === 'boolean'),
-    ) &&
-    optional(value.acceptanceContractVersion, (entry) => entry === 1) &&
-    optional(value.recordedEvidenceContractVersion, (entry) => Number.isInteger(entry)) &&
-    optional(
-      value.deterministicChecks,
-      (entries) =>
-        Array.isArray(entries) &&
-        entries.every(
-          (entry) =>
-            isRecord(entry) &&
-            string(entry.checklist) &&
-            Number.isInteger(entry.stepNumber) &&
-            string(entry.reference) &&
-            string(entry.command),
-        ),
-    )
-  );
-}
-
 function provenance(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -218,6 +160,7 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
           'runner',
           'scriptedCommand',
           'binding',
+          'recipeLibraries',
           'task',
           'template',
           'taskDocumentAdditions',
@@ -277,8 +220,8 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
   )
     return false;
   return (
-    optional(value.templateProvenance, provenance) &&
-    optional(task.handoff.templateProvenance, provenance) &&
+    optional(value.recipeLibraries, selectedTaskLibraries) &&
+    [value, task.handoff].every((entry) => optional(entry.templateProvenance, provenance)) &&
     selectionReasons.includes(String(value.template.selectionReason))
   );
 }
@@ -457,11 +400,12 @@ export function selectHostedTaskTemplate(
  * targeting does. Other pool platforms (`chrome-extension`, `cli`, `web`) name a
  * slot kind, not an adapter, so the shared slot context applies the pack's.
  */
-export function hostedTaskRecipeHostOptions(
+export async function hostedTaskRecipeHostOptions(
   slot: Pick<SlotVars, 'remoteRepo' | 'projectName' | 'slotId' | 'platform' | 'resourceVars'>,
   domain?: string,
-): ReturnType<typeof projectRecipeHostOptions> {
-  return projectRecipeHostOptions('task', slot.remoteRepo, {
+  libraries?: SelectedTaskLibraries,
+): Promise<Awaited<ReturnType<typeof projectRecipeHostOptions>>> {
+  const host = await projectRecipeHostOptions('task', slot.remoteRepo, {
     project: slot.projectName,
     slot: slot.slotId,
     ...(DEVICE_INVENTORY_PLATFORMS.some((platform) => platform === slot.platform)
@@ -470,6 +414,10 @@ export function hostedTaskRecipeHostOptions(
     app: slot.resourceVars.app,
     ...(domain ? { domain } : {}),
   });
+  if (!libraries) return host;
+  // A selection binds what the project declares, never this node's own library path.
+  const env = { ...(host.load?.env ?? process.env), RECIPE_LIBRARY_PATH: libraries.path };
+  return { ...host, recipeLibraries: libraries.names, load: { ...host.load, env } };
 }
 
 /**
@@ -653,7 +601,11 @@ export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResu
         selectedConfiguration: '{"identity":null}',
       });
     }
-    const host = await hostedTaskRecipeHostOptions(slot, request.task.domain);
+    const host = await hostedTaskRecipeHostOptions(
+      slot,
+      request.task.domain,
+      request.recipeLibraries,
+    );
     return await shared.withProjectRecipeHost(host, async (selectedHost) => {
       if (
         !selectedHost.provider.commandOptions?.task ||
