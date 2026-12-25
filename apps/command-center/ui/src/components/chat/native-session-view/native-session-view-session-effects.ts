@@ -182,12 +182,12 @@ async function uploadFirstPromptAttachments(
   form: string,
   keys: FirstPromptKeys,
   items: readonly DraftNativeAttachment[],
+  stillOpen: () => boolean,
 ): Promise<{
   ok: boolean;
   uploadedRefs: NativeChatAttachmentRef[];
   migratedDrafts: DraftNativeAttachment[];
 }> {
-  const stillOpen = openConversation(host);
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   const migratedDrafts: DraftNativeAttachment[] = filesOf(items).map((item) => ({ ...item }));
   for (let i = 0; i < migratedDrafts.length; i += 1) {
@@ -264,6 +264,7 @@ async function deliverCreatedFirstPrompt(
     form,
     keys,
     items,
+    stillOpen,
   );
   if (!uploaded.ok) return false;
   const command: LocalCommand = {
@@ -285,7 +286,7 @@ async function deliverCreatedFirstPrompt(
     }
     return false;
   }
-  if (isResume && pendingFiles.length) {
+  if (pendingFiles.length) {
     saveDraftFiles(keys.draft, pendingFiles, readDraftAttachments(keys.draft));
   }
   keepSentPreviews(host, uploaded.migratedDrafts);

@@ -44,7 +44,10 @@ export function saveDraftFiles(
 ): void {
   if (typeof indexedDB === 'undefined') return;
   const isFile = (item: DraftNativeAttachment) => item.pastedText === undefined;
+  const prevFiles = previous.filter(isFile);
   const files = next.filter(isFile);
+  // A paste-only update has no file changes and must not clear files held in storage mid-handoff.
+  if (!prevFiles.length && !files.length) return;
   const list = files.map(({ attachmentId, filename, mimeType, byteLength }) => ({
     attachmentId,
     filename,
@@ -54,7 +57,7 @@ export function saveDraftFiles(
   if (list.length) safeLsSet(listKey(key), JSON.stringify(list));
   else safeLsRemove(listKey(key));
 
-  const before = new Map(previous.filter(isFile).map((item) => [item.attachmentId, item.file]));
+  const before = new Map(prevFiles.map((item) => [item.attachmentId, item.file]));
   const writes: Promise<unknown>[] = [];
   for (const { attachmentId, file, stored } of files) {
     if (!stored && before.get(attachmentId) !== file)
