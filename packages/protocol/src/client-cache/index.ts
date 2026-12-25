@@ -32,6 +32,7 @@ export * from './native-history-read.js';
 export * from './native-profile-read-issue.js';
 export * from './native-session-bookmarks.js';
 export * from './native-session-chapters.js';
+export * from './native-session-list-query.js';
 export * from './native-session-outline-client.js';
 export * from './native-session-outline-fields.js';
 export * from './native-session-terms.js';
