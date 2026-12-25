@@ -187,14 +187,19 @@ function onLstat(t: test.TestContext, seen: (file: string) => void) {
   });
 }
 
-for (const pinned of [true, false])
-  test(`a task directory ${pinned ? 'with a pin' : 'without a pin'} stays when a run takes it over through a symlink mid-pass`, async (t) => {
+for (const [pinned, owner] of [
+  [true, 'live run'],
+  [false, 'live run'],
+  [false, 'finished run holding a slot'],
+] as const)
+  test(`a task directory ${pinned ? 'with a pin' : 'without a pin'} stays when a ${owner} takes it over through a symlink mid-pass`, async (t) => {
     const { tmp, roots } = await storage(t);
     const dir = path.join(tmp, 'tasks', 'aliased');
     const taskFile = await taskDir(dir);
     const done = await runWith('SCAN-ALIASED', { ...settled, taskFile });
     const pin = pinned ? await oldPin(roots, 'aliased', dir) : undefined;
-    const live = await runWith('SCAN-ALIAS-OWNER', { status: 'monitoring' });
+    const holdsSlot = owner !== 'live run';
+    const live = await runWith('SCAN-ALIAS-OWNER', holdsSlot ? settled : { status: 'monitoring' });
     await symlink(path.join(tmp, 'tasks'), path.join(tmp, 'alias'));
     const aliased = path.join(tmp, 'alias', 'aliased', 'TASK.md');
     let turns = 0;
@@ -211,7 +216,7 @@ for (const pinned of [true, false])
         ...deps,
         holdsSlot: async (run) => {
           if (run.id === done.id) turns++;
-          return false;
+          return holdsSlot && run.id === live.id;
         },
       },
     );
@@ -222,7 +227,10 @@ for (const pinned of [true, false])
     // Held through the alias from the start, the directory is not selected, so no intent is written.
     const manifest = storageArchiveManifest(roots.archiveRoot, done.id);
     const written = (await stat(manifest)).mtimeMs;
-    await runRetentionPass({ apply: true, roots }, deps);
+    await runRetentionPass(
+      { apply: true, roots },
+      { ...deps, holdsSlot: async (run) => holdsSlot && run.id === live.id },
+    );
     assert.equal((await stat(manifest)).mtimeMs, written);
     assert.ok(existsSync(aliased));
   });

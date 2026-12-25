@@ -486,7 +486,9 @@ export async function runRetentionPass(
               liveNow,
               followUpFamilies: sources.followUps.keys(),
               reviewPriors: sources.reviewPriors.keys(),
+              // A run held at the pass start, or created since, stays held for the whole pass.
               isHeld: (owner) =>
+                !removableIds.has(owner.id) ||
                 Boolean(owner.park || currentRetentionHold(owner, context, sources)),
               dirOwners,
               realPaths,

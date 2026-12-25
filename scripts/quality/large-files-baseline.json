@@ -496,7 +496,7 @@
     "services/gateway/src/methods/resource.ts": 1122,
     "services/gateway/src/methods/run/adopt-published-pr.ts": 557,
     "services/gateway/src/methods/run/lifecycle-control.ts": 1110,
-    "services/gateway/src/methods/run/retention.ts": 693,
+    "services/gateway/src/methods/run/retention.ts": 695,
     "services/gateway/src/methods/runtime-capabilities.ts": 970,
     "services/gateway/src/methods/slot/capture-screenshot.ts": 569,
     "services/gateway/src/methods/slot/check.ts": 1262,
