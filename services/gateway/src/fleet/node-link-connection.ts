@@ -9,6 +9,7 @@ import {
   NodeLinkFailure,
   type NodeLinkGrant,
   type NodeLinkOperation,
+  type NodeLinkOperationRequest,
   type NodeLinkReceipt,
 } from '@farmslot/protocol';
 
@@ -119,12 +120,35 @@ export async function assertInvocationCurrent(
     );
 }
 
+/** Puts the identity of private stdin, never its text, in the input that every retry must match. */
+export function bindNodeLinkStdin(
+  request: NodeLinkOperationRequest,
+  stdin: string | undefined,
+): NodeLinkOperationRequest {
+  if (stdin === undefined || request.operation !== 'process.run') return request;
+  const digest = { bytes: Buffer.byteLength(stdin), sha256: sha256(stdin) };
+  return { ...request, input: { ...request.input, stdin: digest } };
+}
+
+/** Serialized size of a request with the private stdin its frame also carries. */
+export function nodeLinkRequestBytes(
+  request: NodeLinkOperationRequest,
+  stdin: string | undefined,
+): number {
+  const bytes =
+    Buffer.byteLength(JSON.stringify(request)) +
+    (stdin === undefined ? 0 : Buffer.byteLength(JSON.stringify(stdin)));
+  if (bytes > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
+    throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
+  return bytes;
+}
+
 /** `node.link.command` parameters: older nodes accept only what they advertise. */
 export function nodeLinkCommandParams(
   node: ConnectedNode,
   command: NodeLinkCommand,
   lane: NodeLinkLane,
-  grant?: NodeLinkGrant,
+  { grant, stdin }: { grant?: NodeLinkGrant; stdin?: string },
 ): NodeLinkCommand | NodeLinkCommandEnvelope {
   const streams = command.operation === 'process.run' || command.operation === 'task.runtime';
   const envelope: NodeLinkCommandEnvelope = {
@@ -134,6 +158,7 @@ export function nodeLinkCommandParams(
     ...(streams && node.nodeLink?.streamWindow === 1
       ? { streamWindow: NODE_LINK_LIMITS.streamWindowMaxBytes }
       : {}),
+    ...(stdin !== undefined ? { stdin } : {}),
   };
   return Object.keys(envelope).length > 1 ? envelope : command;
 }

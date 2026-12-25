@@ -1,19 +1,15 @@
-import { lazy, type ReactNode, Suspense, useMemo, useState } from 'react';
-import { Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { type ReactNode, useMemo, useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
-  type DropItem,
   Methods,
   type NativeSessionAnalytics,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
-  nativeSessionPrKey,
   type NativeSessionWorkArtifactRef,
   type NativeSessionWorkAsk,
   type NativeSessionWorkDetail,
   type NativeSessionWorkReadResult,
-  resolveSessionWorkLinkDrops,
-  type SessionWorkLinkItem,
   sessionWorkLinkItems,
   type WorkbenchEntityDetail,
 } from '@farmslot/protocol';
@@ -21,11 +17,9 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { formatBytes } from '@farmslot/protocol/format';
 import {
   NATIVE_SESSION_LOG_COST,
-  WORK_DIRTY_WORDS,
-  WORK_PR_CI,
+  WORK_DROPS_NOTE,
   workAskOutcome,
   type WorkFact,
-  workGitView,
   type WorkPick,
   workProofView,
   workReadParams,
@@ -36,6 +30,8 @@ import {
 
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
+
+import { LinkedWork, useOpenLinkedWork } from './NativeLinkedWork';
 
 export const TONE_COLOR: Readonly<Record<WorkTone, string>> = {
   ok: colors.statusOk,
@@ -68,7 +64,7 @@ export function Pill({ label, tone, testID }: { label: string; tone: WorkTone; t
   );
 }
 
-function Card({
+export function Card({
   title,
   testID,
   children,
@@ -85,7 +81,7 @@ function Card({
   );
 }
 
-function Fact({ label, value, tone = 'muted' }: Partial<WorkFact> & { label: string }) {
+export function Fact({ label, value, tone = 'muted' }: Partial<WorkFact> & { label: string }) {
   return (
     <View style={styles.fact}>
       <Text style={styles.factLabel}>{label}</Text>
@@ -209,14 +205,58 @@ function ArtifactPreview({
   );
 }
 
+/** Drops say what a session attached, so they never stand among what the node checked. */
+function AttachedDrops({ session, links, onClose }: WorkInspectorTabProps) {
+  const { open, error } = useOpenLinkedWork(onClose);
+  const items = sessionWorkLinkItems(links?.workLinks ?? session.workLinks).filter(
+    ({ kind }) => kind === 'drop',
+  );
+  if (!items.length) return null;
+  return (
+    <Card title={`Attached Drops (${items.length})`} testID="companion-work-drops">
+      <Text style={styles.muted}>{WORK_DROPS_NOTE}</Text>
+      {error ? <Text style={[styles.text, { color: TONE_COLOR.fail }]}>{error}</Text> : null}
+      <LinkedWork items={items}>
+        {(drops) =>
+          drops.map((item) => (
+            <Pressable
+              key={item.id}
+              testID={`companion-work-drop-${item.id}`}
+              accessibilityRole="link"
+              style={styles.action}
+              onPress={() => open(item)}
+            >
+              <Text style={[styles.link, styles.grow]}>{item.label}</Text>
+              <Text style={styles.muted}>{[item.badge, item.age].filter(Boolean).join(' · ')}</Text>
+            </Pressable>
+          ))
+        }
+      </LinkedWork>
+    </Card>
+  );
+}
+
 export function ProofsTab(props: WorkInspectorTabProps) {
-  const { work, detail } = props;
+  return (
+    <>
+      <NodeProof {...props} />
+      <AttachedDrops {...props} />
+    </>
+  );
+}
+
+function NodeProof(props: WorkInspectorTabProps) {
+  const { work, detail, session, links } = props;
   const [open, setOpen] = useState<string>();
   const proof = detail?.proof;
   if (!proof)
     return (
       <Text testID="companion-work-no-proof" style={styles.muted}>
-        {work.freshness ? 'The evidence is not read yet.' : 'No proof yet.'}
+        {work.freshness
+          ? 'The evidence is not read yet.'
+          : (links?.workLinks ?? session.workLinks)?.dropIds.length
+            ? 'Nothing checked by the node yet.'
+            : 'No proof yet.'}
       </Text>
     );
   const { binding, nodeChecks, reported, reasons } = workProofView(work, detail, proof);
@@ -268,121 +308,6 @@ export function ProofsTab(props: WorkInspectorTabProps) {
             {run.command}
           </Text>
           {[run.log, ...run.attachments].map(renderArtifact)}
-        </Card>
-      ) : null}
-    </>
-  );
-}
-
-function GitCard({ detail }: WorkInspectorTabProps) {
-  const git = detail?.git;
-  if (!git)
-    return (
-      <Card title="Branch">
-        <Text style={styles.muted}>Not read yet.</Text>
-      </Card>
-    );
-  const { signature, ahead, diff, dirty } = workGitView(git);
-  const hidden = git.dirtyCount - git.dirtyFiles.length;
-  return (
-    <Card title="Branch" testID="companion-work-git">
-      <View style={styles.row}>
-        <Text style={styles.mono}>
-          {git.branch ?? 'detached HEAD'} @ {git.headSha.slice(0, 7)}
-        </Text>
-        <Pill label={signature.label} tone={signature.tone} />
-      </View>
-      <Text style={styles.text}>{ahead}</Text>
-      {diff ? (
-        <Text style={styles.muted}>
-          <Text style={{ color: TONE_COLOR.ok }}>+{diff.added}</Text>{' '}
-          <Text style={{ color: TONE_COLOR.fail }}>−{diff.deleted}</Text> · {diff.files}
-        </Text>
-      ) : null}
-      <Text style={styles.text}>{dirty}</Text>
-      {git.dirtyFiles.map(({ path, status }) => (
-        <Fact key={path} label={path} value={WORK_DIRTY_WORDS[status] ?? status} />
-      ))}
-      {hidden > 0 ? <Text style={styles.muted}>and {hidden} more</Text> : null}
-    </Card>
-  );
-}
-
-/** The drop list loads with this tab, and gives linked drops their names. */
-const NativeLinkedWorkRows = lazy(() =>
-  import('./NativeLinkedWorkRows').then(({ NativeLinkedWorkRows: rows }) => ({ default: rows })),
-);
-
-export function GitTab(props: WorkInspectorTabProps) {
-  const { session, links, onClose } = props;
-  const [error, setError] = useState('');
-  const items = sessionWorkLinkItems(links?.workLinks ?? session.workLinks);
-  const ci = new Map(links?.prs.map((pr) => [nativeSessionPrKey(pr), pr.ci]));
-  const open = ({ id, url }: SessionWorkLinkItem) => {
-    const opening = url
-      ? Linking.openURL(url)
-      : import('expo-router').then(({ router }) => {
-          onClose();
-          router.push({ pathname: '/drops', params: { drop: id } });
-        });
-    opening.catch((cause: unknown) =>
-      setError(cause instanceof Error ? cause.message : String(cause)),
-    );
-  };
-  const renderRow = (item: SessionWorkLinkItem) => {
-    const state = item.kind === 'pr' ? ci.get(item.id) : undefined;
-    return (
-      <Pressable
-        key={`${item.kind}:${item.id}`}
-        accessibilityRole="link"
-        disabled={!item.url && item.kind !== 'drop'}
-        style={styles.action}
-        onPress={() => open(item)}
-      >
-        <Text style={[styles.link, styles.grow]}>{item.label}</Text>
-        {state ? (
-          <Pill testID="companion-work-pr-ci" {...WORK_PR_CI[state]} />
-        ) : item.kind === 'pr' ? (
-          <Text style={styles.muted}>CI not monitored</Text>
-        ) : null}
-      </Pressable>
-    );
-  };
-  const renderLinks = (drops?: readonly DropItem[]) => {
-    const rows = resolveSessionWorkLinkDrops(items, drops);
-    const prs = rows.filter(({ kind }) => kind === 'pr');
-    const other = rows.filter(({ kind }) => kind === 'drop' || kind === 'ticket');
-    return (
-      <>
-        <Card title="Pull requests" testID="companion-work-prs">
-          {prs.length ? (
-            prs.map(renderRow)
-          ) : (
-            <Text style={styles.muted}>No linked pull request.</Text>
-          )}
-        </Card>
-        <Card title="Drops and tickets">
-          {other.length ? other.map(renderRow) : <Text style={styles.muted}>None linked.</Text>}
-        </Card>
-      </>
-    );
-  };
-  return (
-    <>
-      <GitCard {...props} />
-      {error ? <Text style={[styles.text, { color: TONE_COLOR.fail }]}>{error}</Text> : null}
-      {items.some(({ kind }) => kind === 'drop') ? (
-        <Suspense fallback={renderLinks()}>
-          <NativeLinkedWorkRows>{renderLinks}</NativeLinkedWorkRows>
-        </Suspense>
-      ) : (
-        renderLinks()
-      )}
-      {links?.children.length ? (
-        <Card title="Child sessions">
-          {links.children.map(({ key, title, state }) => (
-            <Fact key={key} label={title} value={state} />
-          ))}
         </Card>
       ) : null}
     </>

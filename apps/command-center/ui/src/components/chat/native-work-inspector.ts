@@ -3,17 +3,20 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   type DropListResult,
+  type FleetStatusResult,
   Methods,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
   type NativeSessionWorkArtifact,
   type NativeSessionWorkReadResult,
+  type NativeWorkspaceChangesResult,
+  resolveSessionWorkLinkDrops,
   WORK_PANEL_TABS,
   type WorkbenchGetResult,
   workbenchRowKey,
   type WorkPanelTab,
 } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 import {
   type HeldWork,
   heldWorkDetail,
@@ -32,13 +35,17 @@ import {
   workTabs,
 } from '@farmslot/protocol/native-session-models';
 
+import { getResourceNativeOwnerId } from '../../resource-cache.js';
+import { fleetQuery } from '../../state.js';
 import { isPrimaryUnmodifiedClick } from '../app-shell/anchor-navigation.js';
+import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { linkedWorkItems } from './native-linked-work-bar.js';
+import { renderGitTab } from './native-work-inspector-git.js';
 import { workInspectorStyles } from './native-work-inspector-styles.js';
 import {
   renderAskOptions,
-  renderGitTab,
   renderHealthTab,
   renderProofsTab,
   renderStepsTab,
@@ -69,6 +76,8 @@ export class NativeWorkInspector extends LitElement {
   @state() private openArtifact?: string;
 
   private shownId?: string;
+  /** The revision whose files the open Git tab last read. */
+  private gitRevision?: string;
 
   private readonly detailQuery = new ResourceQueryController<NativeSessionWorkReadResult>(
     this,
@@ -87,6 +96,9 @@ export class NativeWorkInspector extends LitElement {
   );
   private readonly linksQuery = new ResourceQueryController<WorkbenchGetResult>(this);
   private readonly dropsQuery = new ResourceQueryController<DropListResult>(this);
+  private readonly changesQuery = new ResourceQueryController<NativeWorkspaceChangesResult>(this);
+  private readonly _testFilter = new DiffTestFilterController(this);
+  private readonly slotsQuery = new ResourceQueryController<FleetStatusResult>(this);
 
   static styles = workInspectorStyles;
 
@@ -129,14 +141,32 @@ export class NativeWorkInspector extends LitElement {
           )
         : undefined,
     );
-    // The links belong to one tab, so a drawer that never shows it never asks for them.
-    if (this.tab === 'git') {
+    // The links belong to two tabs, so a drawer that shows neither never asks for them.
+    if (this.tab === 'git' || this.tab === 'proofs') {
       const { executionNodeId, id: sessionId } = session;
       const key = workbenchRowKey({ entity: 'native', executionNodeId, sessionId });
       this.linksQuery.setQuery(resourceQuery(Methods.WORKBENCH_GET, { key }));
       if (session.workLinks?.dropIds.length)
         this.dropsQuery.setQuery(resourceQuery(Methods.DROP_LIST, {}));
     }
+    const git = this.tab === 'git';
+    const owner = getResourceNativeOwnerId();
+    const { id: sessionId, executionNodeId } = session;
+    this.changesQuery.setQuery(
+      git && owner
+        ? nativeObservationQuery(
+            Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
+            { sessionId, executionNodeId },
+            owner,
+          )
+        : undefined,
+    );
+    // The unit moved, so its files probably did too. An opened tab reads them by itself.
+    const { revision } = workReadParams(session, work);
+    const moved = git && this.gitRevision !== undefined && this.gitRevision !== revision;
+    this.gitRevision = git ? revision : undefined;
+    if (moved) void this.changesQuery.retry();
+    this.slotsQuery.setQuery(git && session.project ? fleetQuery : undefined);
   }
 
   private select(tab: WorkPanelTab): void {
@@ -233,7 +263,17 @@ export class NativeWorkInspector extends LitElement {
           this.openArtifact = this.openArtifact === sha256 ? undefined : sha256;
         },
       });
-    if (this.tab === 'git') return renderGitTab(data);
+    if (this.tab === 'git')
+      return renderGitTab(
+        {
+          ...data,
+          changes: this.changesQuery.state.data,
+          slots: this.slotsQuery.state.data?.fleet.slots,
+          slotsFailed: Boolean(readFailureText(this.slotsQuery)),
+          testFilter: this._testFilter,
+        },
+        (tab) => this.select(tab),
+      );
     if (this.tab === 'health') return renderHealthTab(data, this.rollOver);
     return renderStepsTab(data, this.openSteps, (id) => {
       const open = new Set(this.openSteps);
@@ -249,15 +289,22 @@ export class NativeWorkInspector extends LitElement {
     const work = pickedWork(current, this.picked?.id, answers);
     const detail = heldWorkDetail(work, answers.detail);
     const links = this.linksQuery.state.data?.detail;
+    const drops = this.dropsQuery.state.data?.drops;
+    const now = Date.now();
     const data: WorkInspectorData = {
       session,
       work,
       ...(detail ? { detail } : {}),
       ...(links ? { links } : {}),
-      drops: this.dropsQuery.state.data?.drops,
+      drops,
+      items: resolveSessionWorkLinkDrops(
+        linkedWorkItems(links?.workLinks ?? session.workLinks),
+        drops,
+        now,
+      ),
       analytics: this.analytics,
       activeToolName: this.activeToolName,
-      now: Date.now(),
+      now,
     };
     const problem = workDetailProblem(readFailureText(this.detailQuery), session.executionNodeId);
     const prs = links?.prs.length ?? session.workLinks?.prs.length ?? 0;

@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import { WebSocket } from 'ws';
 
+import { execOnSlot } from '../../core/exec.js';
 import { getNode, registerNode, unregisterByWs } from '../../fleet/machine-registry.js';
 import { handleNodeResponse } from '../../fleet/node-rpc.js';
+import { makeVars } from '../test-fixtures.js';
 
 import { execNativeNodeArgv } from './node.js';
 
@@ -54,4 +56,38 @@ test('remote exec with stdin needs a node that declares exec stdin support', asy
   } finally {
     unregisterByWs(ws);
   }
+});
+
+test('a remote slot command with stdin needs a node that declares exec stdin support', async (t) => {
+  const machine = 'slot-exec-stdin';
+  const sent: { method: string; params: Record<string, unknown> }[] = [];
+  const ws = {
+    readyState: WebSocket.OPEN,
+    send(raw: string) {
+      const frame = JSON.parse(raw);
+      sent.push({ method: frame.method, params: frame.params });
+      const result = { exitCode: 0, stdout: 'ok', stderr: '' };
+      handleNodeResponse(frame.id, true, result, undefined, undefined, ws);
+    },
+  } as WebSocket;
+  registerNode(
+    machine,
+    1,
+    ws,
+    undefined,
+    undefined,
+    { ownerPrincipalId: 'owner', supportsEnsure: true, supportsWorkers: true },
+    { principalId: 'node-test', valid: () => true },
+  );
+  t.after(() => unregisterByWs(ws));
+  const vars = makeVars({ machine, host: 'slot-exec-stdin.invalid' });
+  const stdin = 'dummy-slot-secret';
+  await assert.rejects(execOnSlot(vars, 'cat', { stdin }), /pass command input on stdin/);
+  assert.equal(sent.length, 0);
+  getNode(machine)!.nativeSessions!.supportsExecStdin = true;
+  assert.equal((await execOnSlot(vars, 'cat', { stdin })).stdout, 'ok');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].method, 'exec');
+  assert.equal(sent[0].params.cmd, 'cat');
+  assert.equal(sent[0].params.stdin, stdin);
 });
