@@ -152,6 +152,7 @@ export function createFullPlan(root, durations = {}, measuredPipelines = pipelin
   const compatibilityOwner = plan.jobs.find((job) => job.id === 'pipeline-7');
   compatibilityOwner.tasks.push(...withIds(node24));
   compatibilityOwner.node24 = true;
+  compatibilityOwner.seconds += node24.reduce((sum, task) => sum + taskSeconds(task), 0);
   plan.coverage = assertCoverage(plan, root);
   return plan;
 }
