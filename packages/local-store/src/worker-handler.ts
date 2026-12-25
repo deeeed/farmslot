@@ -1,4 +1,8 @@
-import { readStoredQueryBatch, type ResourceStore } from '@farmslot/protocol/client-cache';
+import {
+  readAliasedArtifacts,
+  readStoredQueryBatch,
+  type ResourceStore,
+} from '@farmslot/protocol/client-cache';
 
 import {
   createSqliteResourceStore,
@@ -66,6 +70,8 @@ async function dispatchStoreOperation(
       return store.deleteContent(request.key);
     case 'listContent':
       return store.listContent();
+    case 'getAliasedArtifacts':
+      return readAliasedArtifacts(store, request.maxBytes);
     case 'byteTotals':
       return store.byteTotals();
     case 'deleteAll':

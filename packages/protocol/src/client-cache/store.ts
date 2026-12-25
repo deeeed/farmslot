@@ -165,6 +165,11 @@ export interface ResourceStore {
   ): Promise<void>;
   deleteContent(key: ContentKey): Promise<void>;
   listContent(): Promise<StoredResourceContentInfo[]>;
+  /**
+   * Newest aliased artifacts that fit the byte budget, bodies included, in one platform read.
+   * Optional for custom stores; callers fall back to `listContent()` and `getContent()`.
+   */
+  getAliasedArtifacts?(maxBytes: number): Promise<StoredResourceContent[]>;
   byteTotals(): Promise<ResourceStoreByteTotals>;
   deleteAll(): Promise<void>;
   close(): Promise<void>;
@@ -202,6 +207,37 @@ export async function readStoredQueryBatch(
   const rows = storedQueryBatch(await store.listQueries(), maxBytes);
   const values = await Promise.all(rows.map((row) => store.getQuery(row.id)));
   return values.filter((value): value is StoredResourceQuery => value !== undefined);
+}
+
+/** Newest first; an artifact costs its bytes once per alias, and one that does not fit is skipped. */
+export function aliasedArtifactBatch(
+  content: readonly StoredResourceContentInfo[],
+  maxBytes: number,
+): StoredResourceContentInfo[] {
+  const selected: StoredResourceContentInfo[] = [];
+  let remaining = maxBytes;
+  for (const info of content
+    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
+    .sort((a, b) => b.accessedAt - a.accessedAt)) {
+    const cost = info.bytes * (info.aliases?.length ?? 0);
+    if (cost > remaining) continue;
+    selected.push(info);
+    remaining -= cost;
+  }
+  return selected;
+}
+
+export async function readAliasedArtifacts(
+  store: ResourceStore,
+  maxBytes: number,
+): Promise<StoredResourceContent[]> {
+  if (store.getAliasedArtifacts) return store.getAliasedArtifacts(maxBytes);
+  const result: StoredResourceContent[] = [];
+  for (const info of aliasedArtifactBatch(await store.listContent(), maxBytes)) {
+    const saved = await store.getContent(info);
+    if (saved) result.push({ ...saved, aliases: info.aliases });
+  }
+  return result;
 }
 
 export function resourceContentId(key: ContentKey): string {

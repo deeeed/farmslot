@@ -1,4 +1,5 @@
 import {
+  aliasedArtifactBatch,
   type ResourceContentCohort,
   type ResourceContentOrigin,
   type ResourceStore,
@@ -7,6 +8,7 @@ import {
   type ResourceStoreScope,
   resourceStoreScopeId,
   storedQueryBatch,
+  type StoredResourceContent,
   type StoredResourceContentInfo,
   type StoredResourceQuery,
   type StoredResourceQueryInfo,
@@ -253,6 +255,12 @@ class DatabaseOwner {
         FOREIGN KEY (store_id, kind, id)
           REFERENCES resource_content(store_id, kind, id) ON DELETE CASCADE
       )`);
+      // Sizes and recency sit behind the bodies, so listing or summing them from the tables walks
+      // every stored page. Additive: a client without these keeps them current and never reads them.
+      await db.run(`CREATE INDEX IF NOT EXISTS resource_queries_info ON resource_queries
+        (store_id, id, bytes, observed_at, accessed_at, origin, cohort)`);
+      await db.run(`CREATE INDEX IF NOT EXISTS resource_content_info ON resource_content
+        (store_id, kind, id, bytes, origin, cohort, accessed_at)`);
       await db.run(`PRAGMA user_version = ${version}`);
     });
     this.schemaVersion = version;
@@ -700,6 +708,28 @@ export async function createSqliteResourceStore(
     },
     listContent() {
       return read(() => listSqliteContent(db, row.id), []);
+    },
+    getAliasedArtifacts(maxBytes) {
+      return read(async () => {
+        const selected = aliasedArtifactBatch(
+          await listSqliteContent(db, row.id, 'artifact'),
+          maxBytes,
+        );
+        const bodies = new Map<string, Uint8Array>();
+        for (let offset = 0; offset < selected.length; offset += 400) {
+          const ids = selected.slice(offset, offset + 400).map((entry) => entry.id);
+          const batch = await db.all<Pick<ContentRow, 'id' | 'data'>>(
+            `SELECT id, data FROM resource_content
+            WHERE store_id = ? AND kind = 'artifact' AND id IN (${ids.map(() => '?').join(',')})`,
+            [row.id, ...ids],
+          );
+          for (const { id, data } of batch) bodies.set(id, new Uint8Array(data ?? []));
+        }
+        return selected.flatMap((info): StoredResourceContent[] => {
+          const data = bodies.get(info.id);
+          return data ? [{ ...info, data }] : [];
+        });
+      }, []);
     },
     byteTotals() {
       return read(

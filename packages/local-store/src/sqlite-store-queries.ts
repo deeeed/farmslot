@@ -100,15 +100,18 @@ export async function querySqliteCohortStats(
 export async function listSqliteContent(
   db: ResourceSqliteDatabase,
   storeId: number,
+  kind?: ContentKey['kind'],
 ): Promise<StoredResourceContentInfo[]> {
+  const filter = kind ? ' AND kind = ?' : '';
+  const params = kind ? [storeId, kind] : [storeId];
   const content = await db.all<StoredResourceContentInfo>(
     `SELECT kind, id, bytes, origin, cohort, accessed_at AS accessedAt
-      FROM resource_content WHERE store_id = ?`,
-    [storeId],
+      FROM resource_content WHERE store_id = ?${filter}`,
+    params,
   );
   const names = await db.all<ContentAliasInfo>(
-    'SELECT kind, id, alias FROM resource_content_aliases WHERE store_id = ?',
-    [storeId],
+    `SELECT kind, id, alias FROM resource_content_aliases WHERE store_id = ?${filter}`,
+    params,
   );
   const byId = groupContentAliases(names);
   return content.map((info) => {

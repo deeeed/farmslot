@@ -1,6 +1,7 @@
 import { isEntityStoreId } from '../entity-views.js';
 import { RUN_LIST_COLLECTION_ID } from '../run-list-versions.js';
 import {
+  readAliasedArtifacts,
   readStoredQueryBatch,
   type ResourceStore,
   type StoredResourceQuery,
@@ -29,20 +30,10 @@ async function warmResidentArtifacts(
 ): Promise<boolean> {
   // Restore small aliased report bodies before exposing their cached run. Network
   // prefetch can be queued behind other gates, even when these bytes are already held.
-  let contentRemaining = resident.limit;
-  const content = (await readingStore.listContent())
-    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
-    .sort((a, b) => b.accessedAt - a.accessedAt);
+  const content = await readAliasedArtifacts(readingStore, resident.limit);
   if (!current()) return false;
-  for (const info of content) {
-    const aliasCount = info.aliases?.length ?? 0;
-    if (info.bytes * aliasCount > contentRemaining) continue;
-    const saved = await readingStore.getContent(info);
-    if (!current()) return false;
-    if (!saved || saved.data.byteLength * aliasCount > contentRemaining) continue;
-    contentRemaining -= saved.data.byteLength * aliasCount;
-    for (const name of info.aliases ?? []) resident.remember(name, saved, saved.data);
-  }
+  for (const saved of content)
+    for (const name of saved.aliases ?? []) resident.remember(name, saved, saved.data);
   return true;
 }
 
