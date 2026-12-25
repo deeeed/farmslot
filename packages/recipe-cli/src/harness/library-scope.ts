@@ -1,8 +1,28 @@
 // Which of a project's declared recipe libraries one command uses.
-import { isRecord, libraryAppliesToDomain, type ProjectRecipeLibrary } from '@farmslot/protocol';
+import {
+  isRecord,
+  libraryAppliesToDomain,
+  type ProjectConfig,
+  type ProjectRecipeLibrary,
+} from '@farmslot/protocol';
 
 import type { TaskProjectSelection } from './project-helpers.js';
 import type { ProjectRecipeHostOptions } from './project-host.js';
+
+/**
+ * An eval trial worker's library selection, comma separated. Commands its task does not bind read
+ * the project's declarations too, so RECIPE_LIBRARY_PATH alone would not limit them.
+ */
+const SELECTION_ENV = 'RECIPE_LIBRARY_SELECTION';
+
+export function selectedLibraryNames(
+  options: { recipeLibraries?: readonly string[] },
+  env: NodeJS.ProcessEnv,
+): readonly string[] | undefined {
+  return (
+    options.recipeLibraries ?? (env[SELECTION_ENV] ? env[SELECTION_ENV].split(',') : undefined)
+  );
+}
 
 export function isSelectedLibrary(name: string, selected?: readonly string[]): boolean {
   return !selected || selected.includes(name);
@@ -61,16 +81,20 @@ export function parseBoundLibraries(
 }
 
 /**
- * What a binding records of a selection: its names, and the commit of each source, which the
- * task's pinned copies no longer have.
+ * What a binding records of a selection: its names, the declarations they resolved to on this node,
+ * and the commit of each source, which the task's pinned copies no longer have.
  */
 export function recordedSelection(
   recipeLibraries: readonly string[] | undefined,
   libraries: readonly { name: string; head: string | null }[],
+  { recipe }: ProjectConfig,
 ) {
   if (!recipeLibraries) return {};
   return {
     recipeLibraries,
+    libraryDeclarations: (recipe?.libraries ?? []).filter(({ name }) =>
+      recipeLibraries.includes(name),
+    ),
     libraryHeads: Object.fromEntries(libraries.map(({ name, head }) => [name, head])),
   };
 }

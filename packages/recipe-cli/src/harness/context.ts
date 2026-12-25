@@ -62,7 +62,7 @@ import {
   validateRelativeRecipePath,
 } from './host.js';
 import { gitLibraryProvenance } from './library-provenance.js';
-import { applicableLibraries, isSelectedLibrary } from './library-scope.js';
+import { applicableLibraries, isSelectedLibrary, selectedLibraryNames } from './library-scope.js';
 import { type CliOptions, optionString, type ParsedArgs } from './parse-args.js';
 import {
   DEFAULT_RECIPE_RUNTIME_DIR,
@@ -933,6 +933,7 @@ export async function resolveProjectContext(
   };
   const excludedRoots = recipeOutputRoots(target, outputPaths);
   const loadEnv = options.load?.env ?? process.env;
+  const recipeLibraries = selectedLibraryNames(options, loadEnv);
   const environment = lockedProviderEnvironment(recipe.provider, root, pool?.env, loadEnv, options);
   const existingSourceRoot = (value: string, label = value): string => {
     try {
@@ -996,9 +997,9 @@ export async function resolveProjectContext(
     })
   ).filter(
     (entry) =>
-      isSelectedLibrary(libraryName(entry), options.recipeLibraries) &&
+      isSelectedLibrary(libraryName(entry), recipeLibraries) &&
       // The personal library is the operator's, even under a selected name.
-      !(options.recipeLibraries && entry.origin === 'default'),
+      !(recipeLibraries && entry.origin === 'default'),
   );
   if (options.resolveSourceBinding && overrides.length)
     throw new ProjectBindingError(
@@ -1027,7 +1028,9 @@ export async function resolveProjectContext(
     normalizeDomain(environment.MM_HARNESS_DOMAIN) ??
     normalizeDomain(pool?.domain) ??
     normalizeDomain(recipe.domain);
-  for (const entry of applicableLibraries(recipe.libraries, libraries, activeDomain, options)) {
+  for (const entry of applicableLibraries(recipe.libraries, libraries, activeDomain, {
+    recipeLibraries,
+  })) {
     const override = libraries.find((library) => library.name === entry.name);
     if (override) {
       const original =
@@ -1119,7 +1122,7 @@ export async function resolveProjectContext(
     ...(recipe.manifest ? { manifest: path.resolve(root, recipe.manifest) } : {}),
     provider,
     libraries,
-    recipeLibraries: options.recipeLibraries,
+    recipeLibraries,
   };
   projectProviders.set(context, structuredClone(provider));
   projectLibraries.set(context, structuredClone(libraries));

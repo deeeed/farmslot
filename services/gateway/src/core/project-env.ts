@@ -82,7 +82,11 @@ export function resolveProjectCommandEnv(
   const finish = (unset: string[], set: Record<string, string>) => {
     const libraries = set.RECIPE_LIBRARY_PATH;
     const pinned: Record<string, string> = options.selectedLibraries
-      ? { RECIPE_LIBRARY_PATH: selectedLibraryPath(libraries, options.selectedLibraries) }
+      ? {
+          RECIPE_LIBRARY_PATH: selectedLibraryPath(libraries, options.selectedLibraries),
+          // Unbound commands read the project's declarations, which the path does not limit.
+          RECIPE_LIBRARY_SELECTION: options.selectedLibraries.names.join(','),
+        }
       : libraries !== undefined && options.taskLibraries?.size
         ? { RECIPE_LIBRARY_PATH: rebindRecipeLibraryPath(libraries, options.taskLibraries) }
         : {};

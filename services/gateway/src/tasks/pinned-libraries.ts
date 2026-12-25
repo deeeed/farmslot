@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { retainedPathFor, type TaskRetainedInput } from '@farmslot/agent-runtime';
 import { isRecord, type Run } from '@farmslot/protocol';
 
 /**
@@ -38,31 +37,16 @@ export interface SelectedTaskLibraries {
   path: string;
 }
 
-function isRetainedInput(value: unknown): value is TaskRetainedInput {
-  return isRecord(value) && typeof value.source === 'string' && typeof value.path === 'string';
-}
-
-/** Where the task's pin keeps a bound library: its binding names that copy or its source. */
-function pinnedLibraryPath(taskDir: string, library: string): string {
-  const file = path.join(taskDir, 'artifacts/harness-provenance.json');
-  const receipt: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
-  if (isRecord(receipt) && typeof receipt.pin === 'string') {
-    if (library.startsWith(`${receipt.pin}${path.posix.sep}`)) return library;
-    const inputs: unknown[] = Array.isArray(receipt.retainedInputs) ? receipt.retainedInputs : [];
-    const copy = retainedPathFor(inputs.filter(isRetainedInput), library);
-    if (copy) return copy;
-  }
-  throw new Error(`The task did not pin its recipe library ${library}.`);
-}
-
 export interface BoundTaskLibraries {
   /** The provider's bundled library, by the name the binding records. */
   bundled?: string;
   libraries: Array<{ name: string; path: string; head: string | null; sourceFingerprint: string }>;
+  /** The project's declarations a library selection resolved to on the node. */
+  declarations: unknown[];
 }
 
 /**
- * Every recipe library a bound task pinned, the provider's bundled one included, read from the
+ * Every recipe library a bound task recorded, the provider's bundled one included, read from the
  * gateway's mirror. Undefined when the task is not initialized or binds no provider.
  */
 export function boundTaskLibraries(taskDir: string): BoundTaskLibraries | undefined {
@@ -75,6 +59,7 @@ export function boundTaskLibraries(taskDir: string): BoundTaskLibraries | undefi
   if (!Array.isArray(libraries)) throw new Error('The task binding records no recipe libraries.');
   return {
     ...(typeof binding.bundledLibrary === 'string' ? { bundled: binding.bundledLibrary } : {}),
+    declarations: Array.isArray(binding.libraryDeclarations) ? binding.libraryDeclarations : [],
     libraries: libraries.map((library: unknown) => {
       if (
         !isRecord(library) ||
@@ -86,7 +71,7 @@ export function boundTaskLibraries(taskDir: string): BoundTaskLibraries | undefi
       const head = library.head ?? heads[library.name];
       return {
         name: library.name,
-        path: pinnedLibraryPath(taskDir, library.path),
+        path: library.path,
         head: typeof head === 'string' ? head : null,
         sourceFingerprint: library.sourceFingerprint,
       };

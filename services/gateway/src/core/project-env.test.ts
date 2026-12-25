@@ -226,7 +226,11 @@ test('a trial selection leaves only its libraries in RECIPE_LIBRARY_PATH', () =>
       taskLibraries: new Map([['assets', '/pin/ignored']]),
       selectedLibraries: { names, bound: new Map(bound) },
     });
-  assert.deepEqual(resolve(['core']).set, { RECIPE_LIBRARY_PATH: 'core=/lib/core', KEPT: 'yes' });
+  assert.deepEqual(resolve(['core']).set, {
+    RECIPE_LIBRARY_PATH: 'core=/lib/core',
+    RECIPE_LIBRARY_SELECTION: 'core',
+    KEPT: 'yes',
+  });
   assert.equal(
     resolve(['assets', 'core'], [['assets', '/pin/assets']]).set.RECIPE_LIBRARY_PATH,
     'core=/lib/core:assets=/pin/assets',

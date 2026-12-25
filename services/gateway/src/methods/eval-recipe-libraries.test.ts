@@ -307,7 +307,7 @@ async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets
     taskLibraries: pinnedTaskLibraries(taskDir),
     ...trialLibraryBindings(run, vars),
   });
-  const { RECIPE_LIBRARY_PATH, ...environment } = set;
+  const { RECIPE_LIBRARY_PATH, RECIPE_LIBRARY_SELECTION: selection, ...environment } = set;
   const shell = wrapWorkerShellCommand('true', {
     projectJson: projectVars.projectJson,
     projectVars,
@@ -323,6 +323,7 @@ async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets
     taskFile,
     environment,
     libraryPath: RECIPE_LIBRARY_PATH,
+    selection,
     relaunch: await relaunchShellPrefix(vars, id),
     pin: receipt.pin as string,
     retained: (receipt.retainedInputs as Array<{ source: string }>).map(({ source }) => source),
@@ -397,9 +398,12 @@ test('two arms differ only in the recipe libraries their workers get', async (t)
   assert.deepEqual([...byName(both).keys()].sort(), ['assets', project]);
   const pinnedAssets = byName(both).get('assets')!;
   assert.equal(pinnedAssets.head, revisions.assets, 'the pinned copy keeps its source commit');
-  for (const value of [core, both])
-    for (const library of value.bound)
-      assert.ok(library.path.startsWith(`${value.pin}/`), `${library.name} is the task's copy`);
+  assert.ok(pinnedAssets.path.startsWith(`${both.pin}/`));
+  assert.equal(byName(both).get(project)!.path, provider, 'recipe commands refuse any other root');
+  assert.deepEqual(
+    [core, both].map(({ selection }) => selection),
+    ['core', 'core,assets'],
+  );
   assert.equal(
     both.libraryPath,
     `assets=${pinnedAssets.path}:${project}=${byName(both).get(project)!.path}`,
@@ -448,7 +452,8 @@ test('a trial without the selector keeps every library and records nothing new',
   t.after(plain.finish);
   const assets = plain.bound.find(({ name }) => name === 'assets')!;
   assert.equal(plain.libraryPath, `assets=${assets.path}`);
-  assert.equal(plain.relaunch.includes('RECIPE_LIBRARY_PATH'), false);
+  assert.equal(plain.selection, undefined);
+  assert.equal(plain.relaunch.includes('RECIPE_LIBRARY'), false);
   assert.equal('recipeLibraries' in plain.started.candidatePackage, false);
   assert.equal('recipeLibraries' in plain.run.engineState!.evalExperiment!, false);
   assert.equal('recipeLibraries' in plain.started.experimentManifest.trials.at(-1)!, false);
@@ -502,6 +507,38 @@ test('a task bound to other libraries than the trial selected is refused before 
       () => assertTrialLibrariesBound({ ...run, taskFile }),
       /differ from the trial's selection/,
     );
+  const { evalExperiment } = both.run.engineState!;
+  const { requested, resolved } = evalExperiment!.recipeLibraries!;
+  const admitted = resolved.map((source) => ({ ...source, declarationSha256: 'a'.repeat(64) }));
+  assert.throws(
+    () =>
+      assertTrialLibrariesBound({
+        ...both.run,
+        engineState: {
+          ...both.run.engineState!,
+          evalExperiment: {
+            ...evalExperiment!,
+            recipeLibraries: { requested, resolved: admitted },
+          },
+        },
+      }),
+    /declares recipe library assets differently/,
+  );
+  store.updateRun(core.run.id, {
+    agentContexts: [
+      {
+        id: 'judge',
+        role: 'review',
+        label: 'Judge',
+        status: 'working',
+        slotId,
+        runId: core.run.id,
+        startedAt: 'now',
+      },
+    ],
+  });
+  const judge = await relaunchShellPrefix(await loadSlotVars(slotId), core.run.id, 'judge');
+  assert.equal(judge.includes('RECIPE_LIBRARY'), false);
   assert.deepEqual(
     trialLibraryBindings(core.run, await loadSlotVars(slotId), 'review'),
     {},

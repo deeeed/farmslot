@@ -826,7 +826,7 @@ export async function reloadRunnerForPark(
     }
     promptAcceptanceBaselineMs = baseline;
     await ensureNodeSupportBundle(options.vars, handle.runtimeDir ?? '.agent');
-    command = `${await relaunchShellPrefix(options.vars, options.runId)}${buildRunnerSessionReloadCommand(
+    command = `${await relaunchShellPrefix(options.vars, options.runId, handle.contextId)}${buildRunnerSessionReloadCommand(
       options.vars,
       runnerId,
       handle.model,

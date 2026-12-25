@@ -1,1 +1,2 @@
 - `withProjectRecipeHost` accepts `recipeLibraries` to bind only the named project libraries. A task bound that way keeps to them: `RECIPE_LIBRARY_PATH` and the personal library no longer add to it.
+- `RECIPE_LIBRARY_SELECTION`, a comma-separated list of library names, limits a project's recipe commands to those libraries when no task binding names a selection. Eval trial workers get it.

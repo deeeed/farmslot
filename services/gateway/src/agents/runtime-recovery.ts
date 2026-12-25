@@ -899,7 +899,7 @@ export async function restoreTmuxWorker(
         );
     }
     const blindTrialBoundary = blindTrialWorkerBoundary(run, selected.role);
-    const launchCommand = `${await relaunchShellPrefix(vars, run.id)}${buildRunnerSessionReloadCommand(
+    const launchCommand = `${await relaunchShellPrefix(vars, run.id, selected.id)}${buildRunnerSessionReloadCommand(
       vars,
       runner,
       selected.model ?? run.metrics.model,

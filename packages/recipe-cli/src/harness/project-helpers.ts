@@ -226,7 +226,7 @@ export async function projectTaskExecution(
   const selection: TaskProjectSelection = {
     ...(binding.manifest ? { manifest: binding.manifest } : {}),
     bundledLibrary: host.engine.bundledLibrary.name,
-    ...recordedSelection(binding.recipeLibraries, libraries),
+    ...recordedSelection(binding.recipeLibraries, libraries, readProject(binding.configPath)),
     libraryOwners: Object.fromEntries(
       binding.libraries.map((entry) => [
         entry.name,

@@ -10,7 +10,7 @@ export interface EvalRecipeLibrarySource {
    */
   kind: 'library' | 'bundled' | 'path';
   owner?: string;
-  /** Commit the project pins the source to; task initialization refuses any other. */
+  /** Lowest commit the project accepts; task initialization refuses a source without it. */
   revision?: string;
   /** SHA-256 of the project's declaration of this source, not of its content. */
   declarationSha256: string;

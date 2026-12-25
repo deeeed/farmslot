@@ -430,7 +430,7 @@ export async function launchColdContinuationWorker(options: {
     throw new Error(`Runner '${runnerId}' produced no launch command for cold continuation`);
   }
 
-  const command = `${await relaunchShellPrefix(vars, run.id)}${launchCmd}`;
+  const command = `${await relaunchShellPrefix(vars, run.id, handle.contextId)}${launchCmd}`;
   const assertSessionCurrent = async () => {
     const session = await resolveTmuxSession(vars.slotId, vars, { strict: true });
     if (session !== handle.target.session) {

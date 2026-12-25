@@ -612,6 +612,13 @@ test('a library selection binds only its libraries, whatever the environment add
   const names = (execution: Awaited<ReturnType<typeof bind>>) =>
     execution.bindingIdentity!.libraries.map((entry) => entry.name).sort();
   assert.deepEqual(names(await bind()), ['dropped', 'example', 'kept', 'personal']);
+  // A trial worker's own commands, which its task does not bind.
+  process.env.RECIPE_LIBRARY_SELECTION = 'kept';
+  try {
+    assert.deepEqual(names(await bind()), ['example', 'kept']);
+  } finally {
+    delete process.env.RECIPE_LIBRARY_SELECTION;
+  }
 
   const receipt = retainTaskExecution(f.taskDir, await bind(['kept']));
   assert.deepEqual(receipt.bindingIdentity!.libraries.map((entry) => entry.name).sort(), [

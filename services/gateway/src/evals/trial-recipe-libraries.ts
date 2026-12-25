@@ -7,6 +7,7 @@ import {
   type EvalRecipeLibraryRecord,
   type EvalRecipeLibrarySource,
   type EvalTrialStartParams,
+  isRecord,
   libraryAppliesToDomain,
   type Run,
 } from '@farmslot/protocol';
@@ -39,6 +40,9 @@ import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
 
 /** Packs list a domain's libraries here, the provider's bundled one first. */
 const LIBRARY_LIST_ENV = 'MM_HARNESS_LIBRARIES';
+
+const declarationDigest = (name: string, declaration: unknown) =>
+  sha256Text(stableJson({ name, declaration }));
 
 const refuse = (message: string): never => {
   throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} recipeLibraries ${message}`);
@@ -89,7 +93,7 @@ export function declaredRecipeLibraries(
   const add = (source: Omit<EvalRecipeLibrarySource, 'declarationSha256'>, declaration: unknown) =>
     sources.set(source.name, {
       ...source,
-      declarationSha256: sha256Text(stableJson({ name: source.name, declaration })),
+      declarationSha256: declarationDigest(source.name, declaration),
     });
   for (const library of project.recipe?.libraries ?? [])
     if (libraryAppliesToDomain(library, domain))
@@ -174,9 +178,21 @@ export function assertTrialLibrariesBound(run: TrialRun): void {
   const extra = names.filter(
     (name) => name !== bound?.bundled && !selection.requested.includes(name),
   );
+  const declared = new Set(
+    bound?.declarations
+      .filter(isRecord)
+      .map((declaration) => declarationDigest(String(declaration.name), declaration)),
+  );
+  const changed = selection.resolved.find(
+    ({ kind, declarationSha256 }) => kind === 'library' && !declared.has(declarationSha256),
+  );
   if (missing.length || extra.length)
     throw new Error(
       `The task's recipe libraries differ from the trial's selection (${selection.requested.join(', ')}): bound ${names.join(', ') || 'none'}.`,
+    );
+  if (changed)
+    throw new Error(
+      `The node's project declares recipe library ${changed.name} differently from the trial's start; update its project configuration or start a new trial.`,
     );
 }
 
@@ -246,19 +262,27 @@ export function trialLibraryBindings(
 export async function relaunchShellPrefix(
   vars: SlotVars,
   runId: string | undefined,
+  contextId?: string,
 ): Promise<string> {
-  return `${await trialLibraryShellPrefix(vars, runId)}${workerShellPrefix(vars.slotId, runId)}`;
+  return `${await trialLibraryShellPrefix(vars, runId, contextId)}${workerShellPrefix(vars.slotId, runId)}`;
 }
 
-/** Empty without a selection. */
-async function trialLibraryShellPrefix(vars: SlotVars, runId: string | undefined): Promise<string> {
+/** Empty without a selection, and for the judge's session. */
+async function trialLibraryShellPrefix(
+  vars: SlotVars,
+  runId: string | undefined,
+  contextId: string | undefined,
+): Promise<string> {
   const run = runId ? getRun(runId) : undefined;
-  const bindings = trialLibraryBindings(run, vars);
+  const role = run?.agentContexts?.find(({ id }) => id === contextId)?.role;
+  const bindings = trialLibraryBindings(run, vars, role);
   if (!run || !bindings.selectedLibraries) return '';
   const project = await loadProjectVars(run.project);
   const { set } = resolveProjectCommandEnv(project.projectJson, {
     ...projectCommandEnvOptions(vars, project, resolveEffectiveDomain(run.domain, vars.domain)),
     ...bindings,
   });
-  return `export RECIPE_LIBRARY_PATH=${shellQuote(set.RECIPE_LIBRARY_PATH ?? '')} && `;
+  return ['RECIPE_LIBRARY_PATH', 'RECIPE_LIBRARY_SELECTION']
+    .map((name) => `export ${name}=${shellQuote(set[name] ?? '')} && `)
+    .join('');
 }
