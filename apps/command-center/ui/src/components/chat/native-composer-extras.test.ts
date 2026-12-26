@@ -436,6 +436,12 @@ test('comments on several files each become a paragraph where their chip stands'
     [...draftTokenLabels(`${b}${draftToken('p')}${a}`, log).values()],
     ['[Comment #1 · second.ts:3]', '[Pasted #1 · 6 lines]', '[Comment #2 · first.ts:12-13]'],
   );
+  const indented = pastedDraftItem('    if a:\n        b()', 'i');
+  assert.equal(
+    message(`${a} ${draftToken('i')}`, [items[0]!, indented]),
+    `${FIRST_TEXT}\n\n    if a:\n        b()`,
+    'a paste keeps its own indentation',
+  );
   const left = dropDraftTokens(`Fix ${a}${b}`, ['a'], 0, 0).value;
   assert.equal(message(left, [items[1]!]), `Fix\n\n${SECOND_TEXT}`);
 });
@@ -465,4 +471,23 @@ test('a comment chip outlives a reload, takes an edited note, and is sent once a
   );
   assert.equal(delivered[0]!.command.attachments, undefined);
   assert.deepEqual(host.draftAttachments, []);
+});
+
+test('a comment edited while a file uploads is kept, not sent as it was', async () => {
+  const target = view('edited');
+  const { host, delivered } = target;
+  addComposerItems(host, [commentDraftItem(FIRST, 'a')], false);
+  const png = new File([new Uint8Array([137, 80])], 'shot.png', { type: 'image/png' });
+  paste(target, '', { files: [png] });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const upload = async (_method: string, params: { attachmentId: string; filename: string }) => {
+    editComposerComment(host, 'a', 'Changed my mind.', false);
+    return { ...params, kind: 'image', complete: true, receivedBytes: 1 };
+  };
+  Object.assign(host, { api: { request: upload } });
+  await sendNativeMessage(host);
+  assert.equal(delivered.length, 0);
+  assert.equal(host.draftAttachments[0]?.comment?.note, 'Changed my mind.');
+  await sendNativeMessage(host);
+  assert.match(delivered[0]!.command.text, /Changed my mind\./);
 });

@@ -178,14 +178,15 @@ export class PierreDiffView extends LitElement {
   @state() private added = false;
 
   protected override willUpdate(changed: PropertyValues<this>) {
-    if (!changed.has('filename') && this.allowComments) return;
+    if (!changed.has('filename')) return;
     this.comment = undefined;
     this.added = false;
   }
 
   protected override updated(changed: PropertyValues<this>) {
-    // The library keeps a selection by line number, which may now be another line.
-    if (changed.has('diff') || changed.has('filename')) this.view?.setSelectedLines(null);
+    // The library keeps a selection by line number, which may now cover other lines.
+    if (changed.has('diff') || changed.has('filename') || changed.has('diffStyle'))
+      this.view?.setSelectedLines(null);
     if (
       changed.has('diff') ||
       changed.has('diffStyle') ||
@@ -255,7 +256,7 @@ export class PierreDiffView extends LitElement {
   private submitComment(event: Event) {
     event.preventDefault();
     const note = this.comment?.note.trim();
-    if (!this.comment || !note) return;
+    if (!this.comment || !note || !this.allowComments) return;
     this.dispatchEvent(
       new CustomEvent<DiffReviewNote>('diff-line-comment', {
         bubbles: true,
@@ -294,7 +295,7 @@ export class PierreDiffView extends LitElement {
         <button
           data-testid="diff-comment-add"
           aria-label="Add to message"
-          ?disabled=${!comment.note.trim()}
+          ?disabled=${!comment.note.trim() || !this.allowComments}
         >
           Add
         </button>

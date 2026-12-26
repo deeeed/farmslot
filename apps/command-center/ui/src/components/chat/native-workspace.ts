@@ -1,5 +1,6 @@
 import { html, LitElement } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { keyed } from 'lit/directives/keyed.js';
 
 import type {
   NativeWorkerControlTarget,
@@ -611,12 +612,16 @@ export class NativeWorkspace extends LitElement {
 
   private renderDiff(diff: NativeWorkspaceDiffResult) {
     const review = () =>
-      html`<pierre-diff-view
-        .filename=${diff.path}
-        .diff=${diff.diff}
-        .diffStyle=${this.diffLayout ?? 'unified'}
-        .allowComments=${this.allowComments}
-      ></pierre-diff-view>`;
+      // A note being written stays with its session.
+      keyed(
+        this.sessionId,
+        html`<pierre-diff-view
+          .filename=${diff.path}
+          .diff=${diff.diff}
+          .diffStyle=${this.diffLayout ?? 'unified'}
+          .allowComments=${this.allowComments}
+        ></pierre-diff-view>`,
+      );
     return this.tab === 'files' || this.testFilter.hides(diff.path)
       ? this.testFilter.renderFileDiff(diff.path, review)
       : review();

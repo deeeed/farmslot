@@ -121,7 +121,7 @@ export function expandPastes(draft: string, items: DraftItems): string {
     const item = 'id' in part ? byId.get(part.id) : undefined;
     let next = 'id' in part ? (item?.pastedText ?? draftToken(part.id)) : part.text;
     if (item?.comment) text = text.trimEnd();
-    else if (afterComment) {
+    else if (afterComment && 'text' in part) {
       if (!next.trim()) continue;
       next = next.replace(/^(?:[ \t]*\n)+|^[ \t]+/, '');
     }

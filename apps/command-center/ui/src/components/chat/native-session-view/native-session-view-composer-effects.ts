@@ -278,7 +278,12 @@ export async function sendNativeMessage(
   for (const item of currentAttachments) {
     const ref = await uploadDraftAttachment(host, item.attachmentId);
     // The view moved to another conversation, or the draft changed while uploading: keep edits.
-    if (revision !== host.revision || host.draft !== sentDraft || host.replyTarget !== reply) {
+    if (
+      revision !== host.revision ||
+      host.draft !== sentDraft ||
+      host.replyTarget !== reply ||
+      items.some((held) => held.comment && !host.draftAttachments.includes(held))
+    ) {
       return;
     }
     if (!ref) {
