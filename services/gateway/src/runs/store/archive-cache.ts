@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Run } from '@farmslot/protocol';
 import { parseRunRecordFile } from '@farmslot/run-bundle';
 
-import { coolFinishedRun } from './cold-values.js';
+import { coolRun } from './cold-values.js';
 import { normalizePersistedRun } from './normalize.js';
 import { archivedRunsDirectory, quarantineDirectory, runRecordPath } from './paths.js';
 import { getAllRuns, getRun } from './state.js';
@@ -40,7 +40,7 @@ function archivedRunRecord(file: string, raw: string): Run | null {
   // merging lineage across unrelated backlog items.
   if (archived) {
     normalizePersistedRun(archived);
-    coolFinishedRun(archived);
+    coolRun(archived);
   }
   return archived;
 }

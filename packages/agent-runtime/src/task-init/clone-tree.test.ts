@@ -105,32 +105,35 @@ test('a changed installation is hashed again, even at the same size and time', c
   assert.equal(taskInputDigest(second.path), second.sha256);
 });
 
-test('a source changed while it is cloned is hashed and not remembered', cloneOnly, (t) => {
-  const { root, source, cloneMemo } = fixture(t);
-  let calls = 0;
-  const digest = cloneInputTree(
-    source,
-    path.join(root, 'copy'),
-    (file) => {
-      // The first walk is over once the source root is asked about again.
-      if (file === source && ++calls === 2) fs.writeFileSync(path.join(source, 'late'), 'x');
-      return false;
-    },
-    taskInputDigest,
-    cloneMemo,
-  );
-  assert.equal(digest, taskInputDigest(path.join(root, 'copy')));
+test('a source changed while it is cloned falls back to the filtered copy', cloneOnly, (t) => {
+  const { source, cloneMemo, retain } = fixture(t);
+  const lstatSync = fs.lstatSync;
+  let walks = 0;
+  // The source root is looked at again only once the clone exists.
+  t.mock.method(fs, 'lstatSync', (...args: Parameters<typeof lstatSync>) => {
+    if (args[0] === source && ++walks === 2) fs.writeFileSync(path.join(source, '.env'), 'secret');
+    return lstatSync(...args);
+  });
+  const copied = retain();
+  t.mock.restoreAll();
+  assert.ok(fs.existsSync(path.join(source, '.env')), 'the source changed after the first walk');
+  assert.equal(fs.existsSync(path.join(copied.path, '.env')), false);
+  assert.equal(taskInputDigest(copied.path), copied.sha256);
   assert.equal(fs.existsSync(cloneMemo), false);
 });
 
-test('other exclusions or a torn memo never reuse a digest', cloneOnly, (t) => {
+test('other exclusions or a damaged memo never reuse a digest', cloneOnly, (t) => {
   const { root, source, cloneMemo, retain } = fixture(t);
   const narrow = retain();
   const wide = retainInstalledTree(source, path.join(root, 'wide'), [], cloneMemo);
   assert.notEqual(wide.sha256, narrow.sha256);
   assert.equal(taskInputDigest(wide.path), wide.sha256);
-  fs.writeFileSync(cloneMemo, '{"source":');
-  assert.equal(retain().sha256, narrow.sha256);
+  retain();
+  const memo = JSON.parse(fs.readFileSync(cloneMemo, 'utf8'));
+  for (const damaged of ['{"sha256":', JSON.stringify({ ...memo, sha256: wide.sha256 })]) {
+    fs.writeFileSync(cloneMemo, damaged);
+    assert.equal(retain().sha256, narrow.sha256);
+  }
 });
 
 test('a volume or platform without clones makes the filtered copy', (t) => {
@@ -148,7 +151,7 @@ test('a volume or platform without clones makes the filtered copy', (t) => {
   );
 });
 
-test('a clone that fails leaves nothing behind for the filtered copy', cloneOnly, (t) => {
+test('a clone that fails is reported and not remembered', cloneOnly, (t) => {
   const { root, source, cloneMemo } = fixture(t);
   const copy = path.join(root, 'copy');
   // clonefile refuses a destination that exists.
@@ -157,7 +160,6 @@ test('a clone that fails leaves nothing behind for the filtered copy', cloneOnly
     cloneInputTree(source, copy, () => false, taskInputDigest, cloneMemo),
     undefined,
   );
-  assert.equal(fs.existsSync(copy), false);
   assert.equal(fs.existsSync(cloneMemo), false);
 });
 

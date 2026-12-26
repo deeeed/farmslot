@@ -583,7 +583,9 @@ function writeTaskExecution(
       entrySha256: sha256(copiedExecutable),
       packageTreeSha256: installed
         ? taskInstallationDigests([fs.realpathSync(copiedPackage)])[0]!
-        : taskInputDigest(copiedPackage),
+        : packageRoot === distribution
+          ? cli.sha256
+          : taskInputDigest(copiedPackage),
       recordedAt: new Date().toISOString(),
       bindingIdentity: selected.bindingIdentity,
       retainedInputs,

@@ -1,26 +1,24 @@
 // runs/store/cold-values.ts — finished runs keep their large values compressed until read
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
-import { isTerminalRunStatus, type Run } from '@farmslot/protocol';
+import type { Run } from '@farmslot/protocol';
 
-/** JSON length above which a finished run's value is held compressed, outside the V8 heap. */
+/** JSON length above which a value is held compressed, outside the V8 heap. */
 const COLD_VALUE_MIN_CHARS = 2048;
 /** Values decoded by the peek in progress, by their compressed bytes; undefined outside one. */
 let peeked: Map<Uint8Array, unknown> | undefined;
 
 /**
- * Run a synchronous read that keeps no reference it will change: cold values it touches are
- * decoded for it alone and stay cold. Any other read puts the value back for good, so that a
- * caller changing it in place changes the run.
+ * Until `endColdPeek`, cold values that are read are decoded for that reader alone and stay cold.
+ * Any other read puts the value back for good, so that a caller changing it in place changes the
+ * run. Only around synchronous code that changes nothing it reads; end it in a `finally`.
  */
-export function peekColdValues<T>(read: () => T): T {
-  if (peeked) return read();
+export function beginColdPeek(): void {
   peeked = new Map();
-  try {
-    return read();
-  } finally {
-    peeked = undefined;
-  }
+}
+
+export function endColdPeek(): void {
+  peeked = undefined;
 }
 
 function coolValue(owner: object, key: string, value: unknown): void {
@@ -56,11 +54,10 @@ function coolValues(owner: object | null | undefined): void {
 }
 
 /**
- * Hold a finished run's large values compressed. Only for a record just parsed from its JSON
+ * Hold the large values of a finished run compressed. Only for a record just parsed from its JSON
  * that nothing else references yet: a value someone already holds would no longer be the run's.
  */
-export function coolFinishedRun(run: Run): void {
-  if (!isTerminalRunStatus(run.status)) return;
+export function coolRun(run: Run): void {
   // Lists of steps, decisions and contexts stay, as do the objects a run holds: every scan of the
   // store reads those. Only the large values inside them are cold.
   for (const [key, value] of Object.entries(run)) {

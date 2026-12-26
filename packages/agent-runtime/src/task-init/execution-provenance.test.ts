@@ -77,6 +77,24 @@ test('retained tooling copies content, modes and links without timestamp work', 
   });
 });
 
+test('a second task pins an unchanged standalone installation without hashing it', (t) => {
+  if (process.platform !== 'darwin') return t.skip('directory clones need macOS');
+  const { root, taskDir, input } = fixture(t);
+  fs.writeFileSync(path.join(input.distributionRoot, 'library.mjs'), 'export default 2;\n');
+  const first = retainTaskExecution(taskDir, input);
+  const readFileSync = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFileSync>) => {
+    if (path.basename(String(args[0])) === 'library.mjs') reads++;
+    return readFileSync(...args);
+  });
+  const second = retainTaskExecution(path.join(root, 'task-2'), input);
+  assert.equal(reads, 0);
+  assert.equal(second.packageTreeSha256, first.packageTreeSha256);
+  assert.deepEqual(verifyTaskExecutionProvenance(path.join(root, 'task-2'), null), second);
+  assert.ok(reads > 0, 'verifying still reads every file');
+});
+
 test('a failed pin that already copied a read-only input leaves no staging behind', (t) => {
   const { root, taskDir, provider, input } = fixture(t);
   const nested = path.join(provider, 'dev');

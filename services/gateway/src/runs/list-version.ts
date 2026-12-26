@@ -15,7 +15,7 @@ import { canonicalResourceJson } from '@farmslot/protocol/client-cache';
 
 import { runChangeStamp } from '../resources/run-changes.js';
 
-import { peekColdValues } from './store/cold-values.js';
+import { beginColdPeek, endColdPeek } from './store/cold-values.js';
 
 /** A catch-up page stops before the row that would take it past this many UTF-8 JSON bytes. */
 export const RUN_LIST_PAGE_MAX_BYTES = 2 * 1024 * 1024;
@@ -49,18 +49,21 @@ function listedRun(run: Run): ListedRun {
   const stamp = runChangeStamp(run);
   const known = listed.get(run.id);
   if (known?.stamp === stamp) return known;
-  const derived = peekColdValues((): ListedRun => {
+  beginColdPeek();
+  try {
     const served = operatorRunView(run);
     const row = runListRow(served);
-    return {
+    const derived: ListedRun = {
       stamp,
       version: rowVersion(trimRunForList(served)),
       row,
       bytes: Buffer.byteLength(JSON.stringify(row)),
     };
-  });
-  listed.set(run.id, derived);
-  return derived;
+    listed.set(run.id, derived);
+    return derived;
+  } finally {
+    endColdPeek();
+  }
 }
 
 /** The version of a run's list row. */
@@ -73,7 +76,12 @@ export function servedRunListRow(run: Run, view: RunListViewMode = 'full'): RunL
   const entry = listedRun(run);
   if (view !== 'summary') return entry.row;
   if (!entry.summaryRow) {
-    entry.summaryRow = peekColdValues(() => runListSummaryRow(operatorRunView(run)));
+    beginColdPeek();
+    try {
+      entry.summaryRow = runListSummaryRow(operatorRunView(run));
+    } finally {
+      endColdPeek();
+    }
     entry.summaryBytes = Buffer.byteLength(JSON.stringify(entry.summaryRow));
   }
   return entry.summaryRow;

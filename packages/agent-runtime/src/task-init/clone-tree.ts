@@ -89,33 +89,29 @@ function cloneDirectory(source: string, destination: string): boolean {
   }
 }
 
-interface DigestMemo {
-  source: string;
-  fingerprint: string;
-  sha256: string;
-}
+/** Covers every field, so a damaged memo cannot name another digest. */
+const memoSeal = (source: string, fingerprint: string, sha256: string): string =>
+  createHash('sha256').update([source, fingerprint, sha256].join('\0')).digest('hex');
 
-function readMemo(file: string): DigestMemo | undefined {
-  let value: unknown;
+/** The digest remembered for exactly this source state. */
+function readMemo(file: string, source: string, fingerprint: string): string | undefined {
+  let memo: unknown;
   try {
-    value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    memo = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (error) {
     // A missing or torn memo only costs hashing the copy again.
     if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
       return undefined;
     throw error;
   }
-  return isRecord(value) &&
-    typeof value.source === 'string' &&
-    typeof value.fingerprint === 'string' &&
-    typeof value.sha256 === 'string'
-    ? { source: value.source, fingerprint: value.fingerprint, sha256: value.sha256 }
-    : undefined;
+  if (!isRecord(memo) || typeof memo.sha256 !== 'string') return undefined;
+  return memo.seal === memoSeal(source, fingerprint, memo.sha256) ? memo.sha256 : undefined;
 }
 
-function writeMemo(file: string, memo: DigestMemo): void {
+function writeMemo(file: string, source: string, fingerprint: string, sha256: string): void {
   const staged = `${file}.${randomUUID()}`;
-  fs.writeFileSync(staged, JSON.stringify(memo), { mode: 0o600, flag: 'wx' });
+  const memo = JSON.stringify({ sha256, seal: memoSeal(source, fingerprint, sha256) });
+  fs.writeFileSync(staged, memo, { mode: 0o600, flag: 'wx' });
   fs.renameSync(staged, file);
 }
 
@@ -123,7 +119,8 @@ function writeMemo(file: string, memo: DigestMemo): void {
  * Clone `source` to `copy` as the filtered copy would leave it, and return its digest. `memoFile`
  * keeps the digest of the last source cloned: while that tree's metadata is unchanged its files are
  * not read again. A wrong digest could never pass for a right one, since every use of a pin hashes
- * its content against the receipt. Undefined, with no `copy` left, when the tree cannot be cloned.
+ * its content against the receipt. Undefined when the tree cannot be cloned or changed meanwhile:
+ * the caller discards whatever is at `copy` and makes the filtered copy.
  */
 export function cloneInputTree(
   source: string,
@@ -133,10 +130,10 @@ export function cloneInputTree(
   memoFile: string,
 ): string | undefined {
   const tree = readSourceTree(source, isExcluded);
-  if (!tree || !cloneDirectory(source, copy)) {
-    fs.rmSync(copy, { recursive: true, force: true });
-    return undefined;
-  }
+  if (!tree || !cloneDirectory(source, copy)) return undefined;
+  // A source changed while it was read or cloned: these lists may not describe the copy, which
+  // could hold a new file that is never retained.
+  if (readSourceTree(source, isExcluded)?.fingerprint !== tree.fingerprint) return undefined;
   // Parents first: an excluded entry or a link can sit in a directory the owner cannot write.
   for (const directory of tree.restricted) {
     const file = path.join(copy, directory);
@@ -148,11 +145,9 @@ export function cloneInputTree(
     fs.unlinkSync(path.join(copy, link));
     fs.symlinkSync(target, path.join(copy, link));
   }
-  // A source changed while it was read or cloned: the copy may hold either version, so hash it.
-  const settled = readSourceTree(source, isExcluded)?.fingerprint === tree.fingerprint;
-  const memo = settled ? readMemo(memoFile) : undefined;
-  if (memo?.source === source && memo.fingerprint === tree.fingerprint) return memo.sha256;
+  const known = readMemo(memoFile, source, tree.fingerprint);
+  if (known) return known;
   const sha256 = digest(copy);
-  if (settled) writeMemo(memoFile, { source, fingerprint: tree.fingerprint, sha256 });
+  writeMemo(memoFile, source, tree.fingerprint, sha256);
   return sha256;
 }

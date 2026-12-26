@@ -25,7 +25,7 @@ import {
   runsDirectory,
 } from '../store.js';
 
-import { peekColdValues } from './cold-values.js';
+import { beginColdPeek, endColdPeek } from './cold-values.js';
 
 const long = 'review output é ✓\n'.repeat(400);
 
@@ -100,11 +100,25 @@ test('a run still being worked on is held as it was parsed', async (t) => {
   assert.equal(isCold(run.steps[0].outputs, 'report'), false);
 });
 
+test('an archived run that settled as blocked is held cold', async (t) => {
+  const { run, file, record } = await loadedRun(t, 'blocked');
+  const archive = path.join(runsDirectory(), 'archive');
+  await mkdir(archive, { recursive: true });
+  const archivedFile = path.join(archive, path.basename(file));
+  t.after(() => rm(archivedFile, { force: true }));
+  await writeFile(archivedFile, JSON.stringify(record));
+  forgetArchivedRuns();
+  const archived = (await getArchivedRuns()).find(({ id }) => id === run.id);
+  assert.ok(isCold(archived, 'error'));
+});
+
 test('changing or replacing a cold value in place changes the run and its record', async (t) => {
   const { run, file } = await loadedRun(t, 'done');
   const outputs = run.steps[0].outputs as { report: { lines: string[] } };
   // What a peek decodes is its own copy; the next plain read is the run's.
-  peekColdValues(() => outputs.report.lines.push('peeked'));
+  beginColdPeek();
+  outputs.report.lines.push('peeked');
+  endColdPeek();
   assert.equal(outputs.report.lines.length, 1);
   outputs.report.lines.push('added');
   run.error = 'replaced';

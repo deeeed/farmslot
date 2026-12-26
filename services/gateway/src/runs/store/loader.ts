@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { isTerminalRunStatus } from '@farmslot/protocol';
 import { parseRunRecordFile } from '@farmslot/run-bundle';
 
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
@@ -8,7 +9,7 @@ import { noteReviewWorkspaceRetirement } from '../../review-workspaces/storage-u
 import { noteCostAccountingWrite } from '../cost-accounting-revision.js';
 import { isLeakedGatewayTestRun } from '../test-run-leak.js';
 
-import { coolFinishedRun } from './cold-values.js';
+import { coolRun } from './cold-values.js';
 import { isSyntheticLeak, quarantineRunFile, syntheticLeakPurgeEnabled } from './leak-detection.js';
 import { normalizePersistedRun } from './normalize.js';
 import { ensureDir, runsDirectory } from './paths.js';
@@ -52,7 +53,7 @@ export async function loadAllRuns(): Promise<void> {
       }
       const changed = normalizePersistedRun(run);
       noteCostAccountingWrite(run);
-      coolFinishedRun(run);
+      if (isTerminalRunStatus(run.status)) coolRun(run);
       const previous = runs.get(run.id);
       runs.set(run.id, run);
       syncRunIndexes(run);
