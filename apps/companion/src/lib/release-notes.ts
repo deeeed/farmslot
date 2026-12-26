@@ -37,7 +37,12 @@ export interface WhatsNewPersistedState {
   seenVersion: string | null;
   seenUpdateId: string | null;
   seenOtaItemIds: string[];
+  /** Items the last OTA with new notes added; the manual What's New lists them first. */
+  lastOtaItemIds: string[];
 }
+
+/** The recorded delta and the update it was recorded for. */
+export type LastOtaDelta = Pick<WhatsNewPersistedState, 'seenUpdateId' | 'lastOtaItemIds'>;
 
 export interface WhatsNewRuntimeContext {
   appVersion: string;
@@ -65,7 +70,7 @@ export type WhatsNewEvaluationResult =
 export const WHATS_NEW_SEEN_VERSION_KEY = '@farmslot:whats-new-seen-version';
 export const WHATS_NEW_SEEN_UPDATE_ID_KEY = '@farmslot:whats-new-seen-update-id';
 export const WHATS_NEW_SEEN_OTA_ITEM_IDS_KEY = '@farmslot:whats-new-seen-ota-item-ids';
-export const MAX_SEEN_OTA_ITEM_IDS = 100;
+export const WHATS_NEW_LAST_OTA_ITEM_IDS_KEY = '@farmslot:whats-new-last-ota-item-ids';
 
 const parsedNotes = releaseNotesJson as ReleaseNotesPayload;
 
@@ -122,40 +127,19 @@ export function extractOtaReleaseNotes(
   return [];
 }
 
-export function parseSeenOtaItemIds(raw: string | null | undefined): string[] {
+export function parseStoredOtaItemIds(raw: string | null | undefined): string[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return mergeSeenOtaItemIds(
-      [],
-      parsed.filter((entry): entry is string => typeof entry === 'string'),
-    );
+    const ids = parsed
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map((id) => id.trim())
+      .filter(Boolean);
+    return [...new Set(ids)];
   } catch {
     return [];
   }
-}
-
-export function mergeSeenOtaItemIds(
-  existing: readonly string[],
-  added: readonly string[],
-  maxItems = MAX_SEEN_OTA_ITEM_IDS,
-): string[] {
-  const ordered: string[] = [];
-  const seen = new Set<string>();
-  for (const rawId of [...existing, ...added]) {
-    if (typeof rawId !== 'string') continue;
-    const id = rawId.trim();
-    if (!id) continue;
-    if (seen.has(id)) {
-      const existingIndex = ordered.indexOf(id);
-      if (existingIndex >= 0) ordered.splice(existingIndex, 1);
-    } else {
-      seen.add(id);
-    }
-    ordered.push(id);
-  }
-  return ordered.length > maxItems ? ordered.slice(ordered.length - maxItems) : ordered;
 }
 
 export function formatIsoDate(value: Date | string | number | null | undefined): string | null {
@@ -182,6 +166,27 @@ export function formatShortUpdateId(updateId: string | null | undefined): string
   return normalized ? normalized.slice(0, 8) : null;
 }
 
+/** Earlier app versions kept only this many seen IDs and forgot the rest. */
+const LEGACY_SEEN_OTA_ITEM_LIMIT = 100;
+
+/**
+ * Seen IDs, repaired when an earlier app version truncated them. Notes are listed newest first,
+ * so whatever follows the first seen note was in an earlier OTA too.
+ */
+function restoreSeenOtaItemIds(
+  persisted: WhatsNewPersistedState,
+  otaNotes: readonly OtaReleaseNoteItem[],
+): string[] {
+  const { seenOtaItemIds, lastOtaItemIds } = persisted;
+  if (lastOtaItemIds.length > 0 || seenOtaItemIds.length !== LEGACY_SEEN_OTA_ITEM_LIMIT) {
+    return seenOtaItemIds;
+  }
+  const seen = new Set(seenOtaItemIds);
+  const firstSeen = otaNotes.findIndex((item) => seen.has(item.id));
+  if (firstSeen < 0) return seenOtaItemIds;
+  return [...new Set([...seenOtaItemIds, ...otaNotes.slice(firstSeen).map((item) => item.id)])];
+}
+
 export function evaluateWhatsNewPrompt(
   persisted: WhatsNewPersistedState,
   runtime: WhatsNewRuntimeContext,
@@ -190,8 +195,12 @@ export function evaluateWhatsNewPrompt(
   const targetVersion = nativeNotes.version || runtime.appVersion;
   const currentUpdateId = normalizeOptionalString(runtime.currentUpdateId);
   const otaNotes = normalizeOtaReleaseNotes(runtime.otaReleaseNotes);
-  const seenOtaIds = new Set(persisted.seenOtaItemIds);
+  const seenOtaItemIds = restoreSeenOtaItemIds(persisted, otaNotes);
+  const seenOtaIds = new Set(seenOtaItemIds);
   const unseenOtaItems = otaNotes.filter((item) => !seenOtaIds.has(item.id));
+  // Everything in this bundle is seen once the prompt is dismissed. IDs the bundle no longer
+  // carries are dropped, which bounds the list without evicting notes that still ship.
+  const bundledOtaIds = otaNotes.map((item) => item.id);
   const otaDate = formatIsoDate(runtime.createdAt) ?? nativeNotes.date;
 
   const isNativeVersionBump =
@@ -223,7 +232,8 @@ export function evaluateWhatsNewPrompt(
         onDismissState: {
           seenVersion: targetVersion,
           seenUpdateId: currentUpdateId,
-          seenOtaItemIds: mergeSeenOtaItemIds(persisted.seenOtaItemIds, shownOtaIds),
+          seenOtaItemIds: bundledOtaIds,
+          lastOtaItemIds: shownOtaIds,
         },
       };
     }
@@ -242,7 +252,8 @@ export function evaluateWhatsNewPrompt(
       onDismissState: {
         seenVersion: targetVersion,
         seenUpdateId: isNewOtaLaunch ? currentUpdateId : persisted.seenUpdateId,
-        seenOtaItemIds: persisted.seenOtaItemIds,
+        seenOtaItemIds,
+        lastOtaItemIds: persisted.lastOtaItemIds,
       },
     };
   }
@@ -264,7 +275,8 @@ export function evaluateWhatsNewPrompt(
         onDismissState: {
           seenVersion: targetVersion,
           seenUpdateId: currentUpdateId,
-          seenOtaItemIds: mergeSeenOtaItemIds(persisted.seenOtaItemIds, shownOtaIds),
+          seenOtaItemIds: bundledOtaIds,
+          lastOtaItemIds: shownOtaIds,
         },
       };
     }
@@ -274,7 +286,8 @@ export function evaluateWhatsNewPrompt(
       nextState: {
         seenVersion: persisted.seenVersion ?? targetVersion,
         seenUpdateId: currentUpdateId,
-        seenOtaItemIds: persisted.seenOtaItemIds,
+        seenOtaItemIds,
+        lastOtaItemIds: persisted.lastOtaItemIds,
       },
     };
   }
@@ -284,6 +297,7 @@ export function evaluateWhatsNewPrompt(
 
 export function buildManualWhatsNewPayload(
   runtime: WhatsNewRuntimeContext,
+  lastOta: LastOtaDelta,
 ): WhatsNewDisplayPayload | null {
   const nativeNotes = runtime.nativeReleaseNotes ?? COMPANION_RELEASE_NOTES;
   const targetVersion = nativeNotes.version || runtime.appVersion;
@@ -298,32 +312,31 @@ export function buildManualWhatsNewPayload(
     return null;
   }
 
-  if (otaNotes.length > 0 && nativeNotes.items.length > 0) {
-    const otaTexts = otaNotes.map((item) => item.text);
-    return {
-      kind: 'combined',
-      kicker: isOtaLaunch ? "What's new · OTA update" : "What's new",
-      version: targetVersion,
-      date: displayDate,
-      updateId: isOtaLaunch ? currentUpdateId : null,
-      items: [...otaTexts, ...nativeNotes.items],
-      sections: [
-        { title: 'OTA Updates', items: otaTexts },
-        { title: `Companion v${targetVersion}`, items: nativeNotes.items },
-      ],
-      otaItemIds: otaNotes.map((item) => item.id),
-    };
-  }
-
   if (otaNotes.length > 0) {
+    // A delta recorded for another update would label older notes as the latest.
+    const isRecordedUpdate = isOtaLaunch && lastOta.seenUpdateId === currentUpdateId;
+    const lastOtaIds = new Set(isRecordedUpdate ? lastOta.lastOtaItemIds : []);
+    const latest = otaNotes.filter((item) => lastOtaIds.has(item.id));
+    const earlier = otaNotes.filter((item) => !lastOtaIds.has(item.id));
+    const ordered = [...latest, ...earlier];
+    const hasNativeNotes = nativeNotes.items.length > 0;
+    const sections: WhatsNewSection[] = [
+      { title: 'Latest OTA update', items: latest.map((item) => item.text) },
+      {
+        title: latest.length > 0 ? 'Earlier OTA updates' : 'OTA Updates',
+        items: earlier.map((item) => item.text),
+      },
+      { title: `Companion v${targetVersion}`, items: nativeNotes.items },
+    ].filter((section) => section.items.length > 0);
     return {
-      kind: 'ota',
-      kicker: "What's new · OTA update",
+      kind: hasNativeNotes ? 'combined' : 'ota',
+      kicker: isOtaLaunch || !hasNativeNotes ? "What's new · OTA update" : "What's new",
       version: targetVersion,
       date: displayDate,
       updateId: isOtaLaunch ? currentUpdateId : null,
-      items: otaNotes.map((item) => item.text),
-      otaItemIds: otaNotes.map((item) => item.id),
+      items: [...ordered.map((item) => item.text), ...nativeNotes.items],
+      sections,
+      otaItemIds: ordered.map((item) => item.id),
     };
   }
 

@@ -2,10 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { useAppUpdates } from '../../hooks/useAppUpdates';
-import { useWhatsNewRuntime } from '../../hooks/useWhatsNewRuntime';
+import { useManualWhatsNewPayload } from '../../hooks/useWhatsNewRuntime';
 import { getCompanionEnvironment } from '../../lib/app-environment';
 import { toast } from '../../lib/feedback';
-import { buildManualWhatsNewPayload } from '../../lib/release-notes';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { formatUpdateBannerSubtitle } from '../../store/app-updates-model';
 import { useTerminalPrefsStore } from '../../store/terminal-prefs';
@@ -33,11 +32,7 @@ export function useSettingsController({
 }: UseSettingsControllerInput) {
   const appEnvironment = useMemo(() => getCompanionEnvironment(), []);
   const updateState = useAppUpdates();
-  const whatsNewRuntime = useWhatsNewRuntime();
-  const whatsNewPayload = useMemo(
-    () => buildManualWhatsNewPayload(whatsNewRuntime),
-    [whatsNewRuntime],
-  );
+  const whatsNewPayload = useManualWhatsNewPayload();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const [activeSheet, setActiveSheet] = useState<SettingsSheetKind>(null);
   const pendingHandoffRef = useRef<SheetHandoff | null>(null);

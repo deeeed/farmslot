@@ -1,9 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { type AppUpdateStatus, useAppUpdates } from '../hooks/useAppUpdates';
-import { useWhatsNewRuntime } from '../hooks/useWhatsNewRuntime';
-import { buildManualWhatsNewPayload } from '../lib/release-notes';
+import { useManualWhatsNewPayload } from '../hooks/useWhatsNewRuntime';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
 import { WhatsNewModal } from './WhatsNewModal';
@@ -32,12 +31,8 @@ export interface AppUpdateStatusCardProps {
 
 export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps) {
   const updateState = useAppUpdates();
-  const whatsNewRuntime = useWhatsNewRuntime();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
-  const whatsNewPayload = useMemo(
-    () => buildManualWhatsNewPayload(whatsNewRuntime),
-    [whatsNewRuntime],
-  );
+  const whatsNewPayload = useManualWhatsNewPayload();
   const busy =
     updateState.status === 'checking' ||
     updateState.status === 'downloading' ||

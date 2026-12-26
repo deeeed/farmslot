@@ -1,9 +1,15 @@
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { getCompanionEnvironment } from '../lib/app-environment';
-import { extractOtaReleaseNotes, type WhatsNewRuntimeContext } from '../lib/release-notes';
+import {
+  buildManualWhatsNewPayload,
+  extractOtaReleaseNotes,
+  type WhatsNewDisplayPayload,
+  type WhatsNewRuntimeContext,
+} from '../lib/release-notes';
+import { useWhatsNewStore } from '../store/whats-new';
 
 export function useWhatsNewRuntime(): WhatsNewRuntimeContext {
   const { currentlyRunning } = Updates.useUpdates();
@@ -25,4 +31,16 @@ export function useWhatsNewRuntime(): WhatsNewRuntimeContext {
     }),
     [appVersion, createdAtMs, currentUpdateId, fallbackExtra, isEmbeddedLaunch, manifest],
   );
+}
+
+/** What's New as opened by hand, with the most recent OTA's changes first. */
+export function useManualWhatsNewPayload(): WhatsNewDisplayPayload | null {
+  const runtime = useWhatsNewRuntime();
+  const lastOta = useWhatsNewStore((s) => s.lastOta);
+  const hydrateLastOta = useWhatsNewStore((s) => s.hydrateLastOta);
+  // Settings also opens without farm access, where WhatsNewMonitor is not mounted.
+  useEffect(() => {
+    void hydrateLastOta();
+  }, [hydrateLastOta]);
+  return useMemo(() => buildManualWhatsNewPayload(runtime, lastOta), [runtime, lastOta]);
 }

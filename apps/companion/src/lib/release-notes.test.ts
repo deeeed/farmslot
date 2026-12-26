@@ -7,11 +7,10 @@ import {
   extractOtaReleaseNotes,
   formatIsoDate,
   formatShortUpdateId,
-  MAX_SEEN_OTA_ITEM_IDS,
-  mergeSeenOtaItemIds,
   type OtaReleaseNoteItem,
-  parseSeenOtaItemIds,
+  parseStoredOtaItemIds,
   type ReleaseNotesPayload,
+  type WhatsNewRuntimeContext,
 } from './release-notes';
 
 const NATIVE_015: ReleaseNotesPayload = {
@@ -37,7 +36,7 @@ const OTA_ITEM_3: OtaReleaseNoteItem = {
 
 test('embedded launch shows native release notes on first install and version bump only', () => {
   const firstInstall = evaluateWhatsNewPrompt(
-    { seenVersion: null, seenUpdateId: null, seenOtaItemIds: [] },
+    { seenVersion: null, seenUpdateId: null, seenOtaItemIds: [], lastOtaItemIds: [] },
     {
       appVersion: '0.15.0',
       isEmbeddedLaunch: true,
@@ -57,10 +56,16 @@ test('embedded launch shows native release notes on first install and version bu
     seenVersion: '0.15.0',
     seenUpdateId: null,
     seenOtaItemIds: [],
+    lastOtaItemIds: [],
   });
 
   const versionBump = evaluateWhatsNewPrompt(
-    { seenVersion: '0.14.0', seenUpdateId: 'old-ota-id', seenOtaItemIds: [OTA_ITEM_1.id] },
+    {
+      seenVersion: '0.14.0',
+      seenUpdateId: 'old-ota-id',
+      seenOtaItemIds: [OTA_ITEM_1.id],
+      lastOtaItemIds: [],
+    },
     {
       appVersion: '0.15.0',
       isEmbeddedLaunch: true,
@@ -75,7 +80,7 @@ test('embedded launch shows native release notes on first install and version bu
   assert.equal(versionBump.onDismissState.seenUpdateId, 'old-ota-id');
 
   const alreadySeen = evaluateWhatsNewPrompt(
-    { seenVersion: '0.15.0', seenUpdateId: null, seenOtaItemIds: [] },
+    { seenVersion: '0.15.0', seenUpdateId: null, seenOtaItemIds: [], lastOtaItemIds: [] },
     {
       appVersion: '0.15.0',
       isEmbeddedLaunch: true,
@@ -89,7 +94,7 @@ test('embedded launch shows native release notes on first install and version bu
 
 test('OTA launch #1 shows unseen OTA bullets and OTA launch #2 shows only the delta', () => {
   const ota1 = evaluateWhatsNewPrompt(
-    { seenVersion: '0.15.0', seenUpdateId: null, seenOtaItemIds: [] },
+    { seenVersion: '0.15.0', seenUpdateId: null, seenOtaItemIds: [], lastOtaItemIds: [] },
     {
       appVersion: '0.15.0',
       isEmbeddedLaunch: false,
@@ -112,6 +117,7 @@ test('OTA launch #1 shows unseen OTA bullets and OTA launch #2 shows only the de
     seenVersion: '0.15.0',
     seenUpdateId: 'a1b2c3d4-1111-2222-3333-444455556666',
     seenOtaItemIds: [OTA_ITEM_1.id, OTA_ITEM_2.id],
+    lastOtaItemIds: [OTA_ITEM_1.id, OTA_ITEM_2.id],
   });
 
   // Relaunching the exact same OTA after dismiss does not re-open the modal.
@@ -145,6 +151,7 @@ test('OTA launch #1 shows unseen OTA bullets and OTA launch #2 shows only the de
     seenVersion: '0.15.0',
     seenUpdateId: 'deadbeef-9999-8888-7777-666655554444',
     seenOtaItemIds: [OTA_ITEM_1.id, OTA_ITEM_2.id, OTA_ITEM_3.id],
+    lastOtaItemIds: [OTA_ITEM_3.id],
   });
 });
 
@@ -154,6 +161,7 @@ test('silent hotfix OTA with zero unseen bullets suppresses modal and advances s
       seenVersion: '0.15.0',
       seenUpdateId: 'ota-previous',
       seenOtaItemIds: [OTA_ITEM_1.id, OTA_ITEM_2.id],
+      lastOtaItemIds: [OTA_ITEM_2.id],
     },
     {
       appVersion: '0.15.0',
@@ -170,6 +178,7 @@ test('silent hotfix OTA with zero unseen bullets suppresses modal and advances s
       seenVersion: '0.15.0',
       seenUpdateId: 'ota-hotfix-1',
       seenOtaItemIds: [OTA_ITEM_1.id, OTA_ITEM_2.id],
+      lastOtaItemIds: [OTA_ITEM_2.id],
     },
   });
 
@@ -178,6 +187,7 @@ test('silent hotfix OTA with zero unseen bullets suppresses modal and advances s
       seenVersion: '0.15.0',
       seenUpdateId: 'ota-hotfix-1',
       seenOtaItemIds: [OTA_ITEM_1.id],
+      lastOtaItemIds: [],
     },
     {
       appVersion: '0.15.0',
@@ -193,13 +203,14 @@ test('silent hotfix OTA with zero unseen bullets suppresses modal and advances s
       seenVersion: '0.15.0',
       seenUpdateId: 'ota-hotfix-2',
       seenOtaItemIds: [OTA_ITEM_1.id],
+      lastOtaItemIds: [],
     },
   });
 });
 
 test('native version bump combined with new OTA shows a single combined modal without double prompting', () => {
   const combined = evaluateWhatsNewPrompt(
-    { seenVersion: '0.14.0', seenUpdateId: null, seenOtaItemIds: [] },
+    { seenVersion: '0.14.0', seenUpdateId: null, seenOtaItemIds: [], lastOtaItemIds: [] },
     {
       appVersion: '0.15.0',
       isEmbeddedLaunch: false,
@@ -222,6 +233,7 @@ test('native version bump combined with new OTA shows a single combined modal wi
     seenVersion: '0.15.0',
     seenUpdateId: 'cafe1234-0000-0000-0000-000000000000',
     seenOtaItemIds: [OTA_ITEM_1.id],
+    lastOtaItemIds: [OTA_ITEM_1.id],
   });
 
   // Next launch after dismissing the combined modal produces no modal.
@@ -255,59 +267,83 @@ test('extractOtaReleaseNotes prefers Updates.manifest over Constants.expoConfig.
   assert.deepEqual(fromFallback, [OTA_ITEM_1]);
 });
 
-test('mergeSeenOtaItemIds deduplicates, preserves recency, and caps at MAX_SEEN_OTA_ITEM_IDS', () => {
-  const existing = Array.from({ length: MAX_SEEN_OTA_ITEM_IDS }, (_, i) => `item-${i}`);
-  const merged = mergeSeenOtaItemIds(existing, ['item-0', 'item-new-1', 'item-new-2']);
-  assert.equal(merged.length, MAX_SEEN_OTA_ITEM_IDS);
-  assert.equal(merged[0], 'item-3');
-  assert.deepEqual(merged.slice(-3), ['item-0', 'item-new-1', 'item-new-2']);
-
-  assert.deepEqual(parseSeenOtaItemIds('["a","b","a"]'), ['b', 'a']);
-  assert.deepEqual(parseSeenOtaItemIds('not-json'), []);
-  assert.deepEqual(parseSeenOtaItemIds(null), []);
+test('stored OTA item IDs and dates parse defensively', () => {
+  assert.deepEqual(parseStoredOtaItemIds('["a"," b ","a","",1]'), ['a', 'b']);
+  assert.deepEqual(parseStoredOtaItemIds('not-json'), []);
+  assert.deepEqual(parseStoredOtaItemIds(null), []);
   assert.equal(formatIsoDate('2026-12-04T12:34:56Z'), '2026-12-04');
   assert.equal(formatIsoDate('2026-12-04'), '2026-12-04');
   assert.equal(formatIsoDate('invalid'), null);
 });
 
-test('buildManualWhatsNewPayload includes all current OTA bullets plus native release notes', () => {
-  const combined = buildManualWhatsNewPayload({
+test('buildManualWhatsNewPayload lists the last OTA delta first, then earlier OTA and native notes', () => {
+  const runtime: WhatsNewRuntimeContext = {
     appVersion: '0.15.0',
     isEmbeddedLaunch: false,
     currentUpdateId: 'abcd1234-5678',
     createdAt: new Date('2026-12-04T08:00:00.000Z'),
     otaReleaseNotes: [OTA_ITEM_1, OTA_ITEM_2],
     nativeReleaseNotes: NATIVE_015,
-  });
+  };
+  const lastOta = {
+    seenUpdateId: 'abcd1234-5678',
+    lastOtaItemIds: [OTA_ITEM_2.id, 'gone.md:00000000'],
+  };
+  const combined = buildManualWhatsNewPayload(runtime, lastOta);
   assert.ok(combined);
   assert.equal(combined.kind, 'combined');
   assert.equal(combined.kicker, "What's new · OTA update");
   assert.equal(combined.date, '2026-12-04');
   assert.equal(combined.updateId, 'abcd1234-5678');
   assert.deepEqual(combined.sections, [
-    { title: 'OTA Updates', items: [OTA_ITEM_1.text, OTA_ITEM_2.text] },
+    { title: 'Latest OTA update', items: [OTA_ITEM_2.text] },
+    { title: 'Earlier OTA updates', items: [OTA_ITEM_1.text] },
     { title: 'Companion v0.15.0', items: NATIVE_015.items },
   ]);
+  assert.deepEqual(combined.items, [OTA_ITEM_2.text, OTA_ITEM_1.text, ...NATIVE_015.items]);
+  assert.deepEqual(combined.otaItemIds, [OTA_ITEM_2.id, OTA_ITEM_1.id]);
 
-  const nativeOnly = buildManualWhatsNewPayload({
-    appVersion: '0.15.0',
-    isEmbeddedLaunch: true,
-    currentUpdateId: null,
-    otaReleaseNotes: [],
-    nativeReleaseNotes: NATIVE_015,
-  });
+  // Without a delta recorded for this update, or on an embedded launch, the notes stay one list.
+  const noDelta = { seenUpdateId: null, lastOtaItemIds: [] };
+  const oneList = [
+    { title: 'OTA Updates', items: [OTA_ITEM_1.text, OTA_ITEM_2.text] },
+    { title: 'Companion v0.15.0', items: NATIVE_015.items },
+  ];
+  assert.deepEqual(buildManualWhatsNewPayload(runtime, noDelta)?.sections, oneList);
+  assert.deepEqual(
+    buildManualWhatsNewPayload({ ...runtime, currentUpdateId: 'next-ota' }, lastOta)?.sections,
+    oneList,
+  );
+  assert.deepEqual(
+    buildManualWhatsNewPayload({ ...runtime, isEmbeddedLaunch: true }, lastOta)?.sections,
+    oneList,
+  );
+
+  const nativeOnly = buildManualWhatsNewPayload(
+    {
+      appVersion: '0.15.0',
+      isEmbeddedLaunch: true,
+      currentUpdateId: null,
+      otaReleaseNotes: [],
+      nativeReleaseNotes: NATIVE_015,
+    },
+    noDelta,
+  );
   assert.ok(nativeOnly);
   assert.equal(nativeOnly.kind, 'native');
   assert.equal(nativeOnly.kicker, "What's new");
   assert.equal(nativeOnly.updateId, null);
   assert.deepEqual(nativeOnly.items, NATIVE_015.items);
 
-  const empty = buildManualWhatsNewPayload({
-    appVersion: '0.15.0',
-    isEmbeddedLaunch: true,
-    currentUpdateId: null,
-    otaReleaseNotes: [],
-    nativeReleaseNotes: { version: '0.15.0', date: null, items: [] },
-  });
+  const empty = buildManualWhatsNewPayload(
+    {
+      appVersion: '0.15.0',
+      isEmbeddedLaunch: true,
+      currentUpdateId: null,
+      otaReleaseNotes: [],
+      nativeReleaseNotes: { version: '0.15.0', date: null, items: [] },
+    },
+    noDelta,
+  );
   assert.equal(empty, null);
 });
