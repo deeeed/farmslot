@@ -327,6 +327,7 @@ test('an API answer is unfenced, and a cut or ambiguous one is refused', async (
     `\`\`\`json\n${cut}\n\`\`\``,
     `The answer is ${json}`,
     `\`\`\`json\n${json}\n\`\`\`\nor\n\`\`\`json\n{}\n\`\`\``,
+    `\`\`\`json\n${json}\n\`\`\`\nCorrection:\n\`\`\`json\n${cut}`,
   ]) {
     const received = await ask(text);
     assert.throws(() => JSON.parse(received), SyntaxError, text);

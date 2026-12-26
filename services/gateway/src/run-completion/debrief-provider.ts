@@ -79,21 +79,20 @@ export function debriefQuestion(
   return [
     prompt,
     `The reply is rejected unless it matches this JSON Schema, including every length limit:\n${JSON.stringify(taskDebriefResponseSchema)}`,
-    'Each candidate cites at least one observation ID, without repeats, and only IDs answered as explained or disputed; if none was, send no candidates. When no observation was requested, answers and every observationIds are empty arrays.',
+    'When observations were requested, each candidate cites at least one of their IDs, without repeats, and only IDs answered as explained or disputed. When none was requested, answers is an empty array, and candidates are still welcome, each with an empty observationIds array.',
     `Quoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quotedConversation}`,
   ].join('\n\n');
 }
 
 /**
  * Models may fence a JSON reply and add prose around it; only the fenced text is the answer. JSON
- * strings hold no raw newline, so a fence line never falls inside one. With several fences the
- * answer is ambiguous and stays as sent, which the caller refuses to parse.
+ * strings hold no raw newline, so a fence line never falls inside one. With any other fence line,
+ * even an unclosed one, the answer is ambiguous and stays as sent, which the caller cannot parse.
  */
 function unfenced(text: string): string {
-  const fences = [
-    ...text.matchAll(/^[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\n[ \t]*```[ \t]*\r?$/gimu),
-  ];
-  return fences.length === 1 ? fences[0]![1]! : text;
+  if (text.match(/^[ \t]*```/gmu)?.length !== 2) return text;
+  const fence = /^[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\n[ \t]*```[ \t]*\r?$/imu;
+  return fence.exec(text)?.[1] ?? text;
 }
 
 export async function askDebriefProvider(
