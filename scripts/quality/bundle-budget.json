@@ -3,10 +3,10 @@
   "distDir": "apps/command-center/ui/dist",
   "eagerDynamicEntryNames": ["start"],
   "budgets": {
-    "initialEntryRawBytes": 900000,
-    "initialEntryGzipBytes": 273700,
-    "maxInitialChunkRawBytes": 560000,
-    "maxInitialChunkGzipBytes": 160000
+    "initialEntryRawBytes": 780000,
+    "initialEntryGzipBytes": 248000,
+    "maxInitialChunkRawBytes": 420000,
+    "maxInitialChunkGzipBytes": 135000
   },
   "forbiddenEagerVendors": ["monaco", "mermaid", "xterm", "diff2html", "shiki", "qrcode"],
   "forbiddenEagerContentSignatures": [

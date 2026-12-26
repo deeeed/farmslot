@@ -48,8 +48,8 @@ All baseline-backed checks pass `--strict-stale` with zero stale or unpruned shr
 
 `yarn quality:bundle-budget` (`scripts/quality/check-bundle-budget.mjs`) inspects the Vite manifest and `index.html` entry graph in `apps/command-center/ui/dist` against `scripts/quality/bundle-budget.json`:
 
-- **Measured cold-start graph (3 chunks):** `873.71 kB` raw (`873,707` B) / `261.26 kB` gzip total across `assets/start-*.js` (`517.97 kB` raw / `148.34 kB` gzip), `assets/protocol-cache-*.js` (`324.20 kB` raw / `101.67 kB` gzip), and `assets/index-*.js` (`31.54 kB` raw / `11.25 kB` gzip), measured on the ADR-079 Wave 3 session UI branch; its linked-work popover and `Sessions & PRs` palette search load as lazy chunks.
-- **Blocking ceilings:** Total cold-start `<= 960.00 kB` raw / `<= 290.00 kB` gzip; max single cold-start chunk `<= 560.00 kB` raw / `<= 160.00 kB` gzip.
+- **Measured cold-start graph (11 chunks):** `744.08 kB` raw (`744,081` B) / `236.35 kB` gzip (`236,349` B), measured on `main` at `3663ad9691`. The largest are `assets/protocol-cache-*.js` (`250.54 kB` raw / `78.86 kB` gzip), `assets/start-*.js` (`193.36 kB` raw / `56.04 kB` gzip) and `assets/run-title-*.js` (`150.61 kB` raw / `48.69 kB` gzip). The Fleet view loads on demand.
+- **Blocking ceilings:** Total cold-start `<= 780.00 kB` raw / `<= 248.00 kB` gzip, about 5% above the measured size; max single cold-start chunk `<= 420.00 kB` raw / `<= 135.00 kB` gzip, which leaves room for Rollup to merge `run-title` into `protocol-cache`.
 - **Forbidden eager vendors (0 allowed):** `monaco`, `mermaid`, `xterm`, `diff2html`, `shiki`, `qrcode`, plus eager content signatures (`MonacoEnvironment`, `mermaidAPI`, `xterm-rows`, `d2h-wrapper`, `DOMPurify`). Heavy editors, diagram renderers, terminals, and diff viewers must stay lazily loaded.
 
 ### GitHub Actions workflows
