@@ -19,6 +19,7 @@ import type {
   NativeSessionResponse,
   NativeSessionSendResult,
   NativeSessionTargetParams,
+  NativeSessionWorktree,
   NativeTurnUsage,
   NativeWorkerHistoryScope,
   QuickAskConfig,
@@ -151,6 +152,7 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
   @state() customCwd = false;
   @state() sessionName = '';
   @state() observableWork = false;
+  @state() worktree?: NativeSessionWorktree;
   @state() prompt = '';
   @state() launchMode: UnifiedLauncherMode = 'chat';
   launchUrlRestored = false;

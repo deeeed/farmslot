@@ -2,6 +2,7 @@ export * from './artifacts.js';
 export * from './composer-extras.js';
 export * from './context-too-large.js';
 export * from './display-mode.js';
+export * from './file-restore.js';
 export * from './interactive-card-summaries.js';
 export * from './jump-target.js';
 export * from './lane-title.js';

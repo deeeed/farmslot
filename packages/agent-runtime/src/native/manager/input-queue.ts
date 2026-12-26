@@ -17,7 +17,7 @@ import { resolveBundledSkill } from '../commands.js';
 import type { NativeAdapterAttachment } from '../types.js';
 
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
-import { checkpointBefore, finishTurnChanges } from './checkpoints.js';
+import { checkpointBefore, finishTurnChanges, restoredFilesNote } from './checkpoints.js';
 import { sameCommandInput, toPublicCommandReceipt } from './command-receipts.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
@@ -190,11 +190,14 @@ export async function submitCommand(
       ...(publicAttachments ? { attachments: publicAttachments } : {}),
     });
     await checkpointBefore(state, record, commandId, deadline);
-    await record.adapter!.send(
-      resolveBundledSkill(text, record.discoveredSkills),
-      commandId,
-      resolvedAttachments,
-    );
+    const input = resolveBundledSkill(text, record.discoveredSkills);
+    // A slash command must come first in its message, so the note waits for the one after it.
+    const note = input.startsWith('/') ? undefined : restoredFilesNote(record);
+    await record.adapter!.send(note ? note + input : input, commandId, resolvedAttachments);
+    if (note) {
+      delete record.context.filesRestored;
+      persistRecord(state, record);
+    }
     return {
       submitted: command.submitted,
       accepted: command.accepted,

@@ -1,8 +1,21 @@
 // Repo and branch of a session's working directory, read by the host that owns the directory.
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { NativeSessionCwdGit } from '@farmslot/protocol';
+
+/** In a chat worktree's own Git directory, so it goes when the worktree is removed. */
+export const WORKTREE_SOURCE_FILE = 'farmslot-source';
+
+/** The folder a chat worktree was made from, given its Git directory. */
+export async function readWorktreeSource(gitDir: string): Promise<string | undefined> {
+  return readFile(path.join(gitDir, WORKTREE_SOURCE_FILE), 'utf8').catch((error: unknown) => {
+    // Every checkout but a chat worktree has no such file.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  });
+}
 
 const TTL_MS = 15_000;
 const GIT_TIMEOUT_MS = 1_000;
@@ -63,12 +76,20 @@ function git(cwd: string, args: string[]): Promise<string | undefined> {
 async function detect(cwd: string): Promise<NativeSessionCwdGit | undefined> {
   // One rev-parse answers common dir and branch together; an unborn HEAD fails it.
   const [head, origin] = await Promise.all([
-    git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--abbrev-ref', 'HEAD']),
+    git(cwd, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+      '--git-dir',
+      '--abbrev-ref',
+      'HEAD',
+    ]),
     git(cwd, ['remote', 'get-url', 'origin']),
   ]);
   const lines = head?.split('\n') ?? [];
   let commonDir: string | undefined = lines[0];
-  let branch: string | undefined = lines[1];
+  const gitDir = lines[1];
+  let branch: string | undefined = lines[2];
   if (!commonDir) {
     commonDir = await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
     if (!commonDir) return undefined;
@@ -78,7 +99,10 @@ async function detect(cwd: string): Promise<NativeSessionCwdGit | undefined> {
     branch = await git(cwd, ['rev-parse', '--short', 'HEAD']);
   }
   const repo = (origin && repoFromRemoteUrl(origin)) ?? repoFromCommonDir(commonDir);
-  return repo || branch ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) } : undefined;
+  const source = gitDir && gitDir !== commonDir ? await readWorktreeSource(gitDir) : undefined;
+  return repo || branch
+    ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(source ? { source } : {}) }
+    : undefined;
 }
 
 /** Runs at most `max` tasks at once; a finished task hands its slot straight to the next waiter. */

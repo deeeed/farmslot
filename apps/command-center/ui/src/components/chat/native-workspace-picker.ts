@@ -1,8 +1,15 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import type { RecentLaunchFolder, RunListRow, SlotStatus } from '@farmslot/protocol';
+import type {
+  NativeSessionWorktree,
+  RecentLaunchFolder,
+  RunListRow,
+  SlotStatus,
+} from '@farmslot/protocol';
 import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
+
+import './native-worktree-option.js';
 
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
 import {
@@ -44,7 +51,7 @@ import {
   renderCustomNodePills,
   renderFarmPills,
   renderNodePills,
-  renderPickerBadge,
+  renderTriggerRight,
   renderUnavailableEmpty,
   renderWorkspaceRows,
 } from './native-workspace-picker-renderers.js';
@@ -73,6 +80,9 @@ export class NativeWorkspacePicker extends LitElement {
   @property() executionNodeId = 'local';
   @property() cwd = '';
   @property({ type: Boolean }) customCwd = false;
+  /** The gateway can start a chat in a new worktree. */
+  @property({ type: Boolean }) worktrees = false;
+  @property({ attribute: false }) worktree?: NativeSessionWorktree;
   @property({ type: Boolean, reflect: true }) disabled = false;
   @property({ attribute: false }) api?: FolderBrowserApi;
 
@@ -209,7 +219,7 @@ export class NativeWorkspacePicker extends LitElement {
     .badge--accent {
       border-color: rgba(99, 102, 241, 0.5);
       background: rgba(99, 102, 241, 0.2);
-      color: ${unsafeCSS(colors.accentHover)};
+      color: ${unsafeCSS(colors.textPrimary)};
     }
     .badge--warn {
       border-color: rgba(245, 158, 11, 0.48);
@@ -327,7 +337,7 @@ export class NativeWorkspacePicker extends LitElement {
       font-variant-numeric: tabular-nums;
     }
     .tab[aria-selected='true'] .tab-count {
-      color: ${unsafeCSS(colors.accentHover)};
+      color: ${unsafeCSS(colors.textPrimary)};
       background: rgba(99, 102, 241, 0.22);
     }
     .toolbar {
@@ -578,6 +588,7 @@ export class NativeWorkspacePicker extends LitElement {
     .custom-body {
       padding: 16px;
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 14px;
       overflow-y: auto;
     }
@@ -596,6 +607,7 @@ export class NativeWorkspacePicker extends LitElement {
     }
     .roots-section {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 8px;
     }
     .root-chips {
@@ -627,6 +639,7 @@ export class NativeWorkspacePicker extends LitElement {
       font-weight: 700;
     }
     .root-chip-path {
+      min-width: 0;
       color: ${unsafeCSS(colors.textSecondary)};
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1081,6 +1094,11 @@ export class NativeWorkspacePicker extends LitElement {
     `;
   }
 
+  private renderWorktreeOption() {
+    if (!this.worktrees) return nothing;
+    return html`<native-worktree-option .value=${this.worktree}></native-worktree-option>`;
+  }
+
   override render() {
     const state = this.nodeState;
     const summary = formatWorkspaceTriggerSummary(this.choices, state, {
@@ -1126,10 +1144,7 @@ export class NativeWorkspacePicker extends LitElement {
           >
           <span class="trigger-subtitle">${summary.subtitle}</span>
         </span>
-        <span class="trigger-right">
-          ${renderPickerBadge(summary.badge, summary.badgeTone)}
-          <span class="chevron" aria-hidden="true">${this.opened ? '▴' : '▾'}</span>
-        </span>
+        ${renderTriggerRight(summary, Boolean(this.worktree), this.opened)}
       </button>
 
       ${this.opened
@@ -1195,6 +1210,7 @@ export class NativeWorkspacePicker extends LitElement {
                 </button>
               </div>
 
+              ${this.renderWorktreeOption()}
               ${this.tab === 'workspaces'
                 ? this.renderWorkspacesTab(state)
                 : html`

@@ -40,7 +40,7 @@ function ambientAccountContextId(
 const SWITCHING_PROFILES = 'switching account profiles';
 const CHANGING_MODEL = 'changing the model';
 
-function assertBetweenTurns(record: SessionRecord, change: string): void {
+export function assertBetweenTurns(record: SessionRecord, change: string): void {
   const allowedState =
     record.info.state === 'idle' ||
     record.info.state === 'failed' ||

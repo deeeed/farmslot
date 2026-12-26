@@ -473,6 +473,22 @@ between them; a pinned worker reads the event within its lease. A session keeps 
 restart (a failed deletion is an `error` event; closing again retries); a diff whose
 checkpoints are no longer under the session's refs is refused as no longer retained.
 
+`native.session.restoreFiles` puts the files back as they were before a turn, named by the
+`sequence` of its `turn.changes` event. That undoes every later change too, edits made by hand
+included. The host takes a safety checkpoint first and appends `files.restored`; the same call with
+that event's `sequence` undoes the restore. Only files of the working tree change: `HEAD`, the index,
+branches and the conversation stay, and the runner is told which files changed with its next message.
+It is refused while a turn or subagent runs, while another open session or a working run uses the
+checkout, when a file Git ignores is in the way, and when the checkpoint is no longer retained. A new
+model or account restarts the runner, which drops the earlier checkpoints.
+
+`native.session.create` with a `workspace` starts the chat in a new Git worktree of the repository
+its `cwd` is in, on a new `branch` from `base` (the current commit when absent; a remote branch is
+fetched first). Worktrees live under `chat-worktrees` in the native state directory, at most 20 of
+them, and only while 10 GB of disk stays free. A chat keeps the privacy tier of the folder it came
+from. Closing it keeps the worktree. `farmslot fleet worktrees prune --repo <checkout>` removes the clean
+ones whose pull request is merged or closed; remove others with `git worktree remove`.
+
 `native.session.work.read` returns everything about the Observable Work unit a session shows: step
 notes, times, files and evidence, the question log, the proof with its captured run, and the
 worktree's branch, commits ahead, diff size, changed files and HEAD signature. The node that owns

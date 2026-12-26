@@ -3,6 +3,7 @@ import { Methods } from '@farmslot/protocol/rpc';
 
 import { nativeTurnDiff } from './checkpoint.js';
 import type { NativeSessionClient } from './client.js';
+import { eventSequence } from './ipc-decoders.js';
 import { nativeParamString, NativeSessionMethodError } from './method-error.js';
 import { nativeWorkspaceChanges, nativeWorkspaceDiff, nativeWorkspaceList } from './workspace.js';
 import { readWorkspaceFile } from './workspace-files.js';
@@ -65,7 +66,7 @@ async function workspaceRead(
 }
 
 /**
- * One changed file's diff between the checkpoints of the `turn.changes` event at `sequence`. A
+ * One changed file's diff between the checkpoints of the `turn.changes` or `files.restored` event at `sequence`. A
  * pinned worker reads that event within its own lease, as it reads the rest of its history.
  */
 async function turnDiff(
@@ -75,9 +76,7 @@ async function turnDiff(
   params: Record<string, unknown>,
   path: string,
 ): Promise<string> {
-  const sequence = params.sequence;
-  if (typeof sequence !== 'number' || !Number.isInteger(sequence) || sequence < 1)
-    throw new NativeSessionMethodError('INVALID_PARAMS', 'sequence must be a positive integer');
+  const sequence = eventSequence(params);
   const lease = session.workerManaged ? session.workerLeaseId : undefined;
   const page = lease
     ? // A sequence outside the lease's window is not this worker's.
@@ -89,7 +88,10 @@ async function turnDiff(
         })
     : await client.read(principal, session.id, sequence - 1, 1);
   const [event] = page?.events ?? [];
-  const changes = event?.sequence === sequence && event.type === 'turn.changes' && event.changes;
+  const changes =
+    event?.sequence === sequence &&
+    (event.type === 'turn.changes' || event.type === 'files.restored') &&
+    event.changes;
   if (!changes || !changes.from || !changes.to || !changes.files.some((file) => file.path === path))
     throw new NativeSessionMethodError('INVALID_PARAMS', 'That turn lists no such changed file');
   const diff = await nativeTurnDiff(session.cwd, session.id, changes.from, changes.to, path);

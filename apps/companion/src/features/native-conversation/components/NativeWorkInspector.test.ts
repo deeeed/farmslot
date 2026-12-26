@@ -586,7 +586,7 @@ test('the New Chat switch reaches the start request', async (t) => {
   act(() => controls.get('companion-native-observable-work')?.onValueChange?.(true));
   press('companion-native-create');
   assert.deepEqual(created, [
-    ['hi', false],
-    ['hi', true],
+    ['hi', { observableWork: false }],
+    ['hi', { observableWork: true }],
   ]);
 });

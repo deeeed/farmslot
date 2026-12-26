@@ -4,6 +4,7 @@ import test from 'node:test';
 import { Methods, type NativeProfileInfo } from '@farmslot/protocol';
 
 import {
+  governingFolder,
   withCheckedSessionModel,
   withContinuedSessionPrivacy,
   withSwitchProfilePrivacyTier,
@@ -69,6 +70,24 @@ test('a chat continued on another account passes the privacy check of a profile 
   );
   sourceCwd = '/elsewhere';
   await assert.rejects(check({ continuesSessionId: 'old' }, 'employer'), /not permitted/);
+});
+
+test('a chat in a new worktree keeps the privacy tier of the folder it came from', async () => {
+  const cwd = '/state/chat-worktrees/repo-1';
+  const cwdGit = { source: '/work/repo' };
+  assert.equal(governingFolder({ cwd: '/work/repo' }), '/work/repo');
+  assert.equal(governingFolder({ cwd, cwdGit }), '/work/repo');
+  // An unread source would otherwise pass as a folder of no project.
+  assert.throws(() => governingFolder({ cwd }), /worktree was made from is unknown/);
+  await assert.rejects(
+    withContinuedSessionPrivacy(
+      { sessionId: 'new', cwd, runner: 'codex', continuesSessionId: 'old' },
+      'local',
+      { listProfiles: async () => ({ profiles: [] }), readSource: async () => ({ cwd, cwdGit }) },
+      async (folder) => (folder === '/work/repo' ? 'employer' : undefined),
+    ),
+    /not permitted/,
+  );
 });
 
 test('a model change is checked as the pair it makes, and names the setting it was checked against', async () => {

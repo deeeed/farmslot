@@ -311,13 +311,16 @@ test('Stop & Send dispatches overrideText once and clears persisted draft on suc
   assert.equal(saved.draft, '');
 });
 
-test('New Chat hands its Observable Work choice to the session it starts', async () => {
+test('New Chat hands its launch options to the session it starts', async () => {
   connectionStatus = 'connected';
   hasClient = true;
   const controller = await renderController(true);
-  await controller.actions.creation.create('hi', true);
-  await controller.actions.creation.create('hi', false);
-  assert.deepEqual(createRequests, [true, false]);
+  await controller.actions.creation.create('hi', { observableWork: true, workspace: {} });
+  await controller.actions.creation.create('hi', { observableWork: false });
+  assert.deepEqual(createRequests, [
+    { observableWork: true, workspace: {} },
+    { observableWork: false },
+  ]);
 });
 
 test('a send carries the reply and pasted texts once, also when steering', async () => {

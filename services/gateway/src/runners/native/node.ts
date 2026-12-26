@@ -24,6 +24,7 @@ import {
 } from '@farmslot/agent-runtime/native/profile-service';
 import { routeNativeSession } from '@farmslot/agent-runtime/native/service';
 import { routeNativeWorkerSession } from '@farmslot/agent-runtime/native/worker-service';
+import { NATIVE_WORKTREE_CREATE_MS } from '@farmslot/agent-runtime/native/worktree';
 import {
   type ExecResult,
   isRecord,
@@ -91,6 +92,7 @@ const NODE_WORK_METHODS: readonly string[] = [
   Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
   Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
   Methods.NATIVE_SESSION_SET_MODEL,
+  Methods.NATIVE_SESSION_RESTORE_FILES,
   Methods.NATIVE_SESSION_SWITCH_PROFILE,
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
@@ -430,7 +432,9 @@ export async function routeNativeExecution(
       ...(hostRelease ? { hostRelease } : {}),
     };
     return sendNodeRequest(node, 'native.session', envelope, {
-      timeout: nativeNodeSessionTimeout(method, node.nativeSessions.supportsHostRefresh === true),
+      timeout:
+        nativeNodeSessionTimeout(method, node.nativeSessions.supportsHostRefresh === true) +
+        (params.workspace !== undefined ? NATIVE_WORKTREE_CREATE_MS : 0),
       requireSameConnection: true,
     });
   };

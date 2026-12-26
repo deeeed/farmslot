@@ -155,6 +155,15 @@ export function decodeQueuedEditText(value: unknown): string {
   return value;
 }
 
+/** The journal event a request names, at the route and again at the host. */
+export function eventSequence(p: Record<string, unknown>): number {
+  if (typeof p.sequence !== 'number' || !Number.isInteger(p.sequence) || p.sequence < 1)
+    throw Object.assign(new Error('sequence must be a positive integer'), {
+      code: 'INVALID_PARAMS',
+    });
+  return p.sequence;
+}
+
 export function decodeSteerAllCommandIds(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
   if (
@@ -208,6 +217,8 @@ export function decodeQueuedOrLifecycleRequest(
   }
   if (method === 'setModel')
     return { method: 'setModel' as const, owner, id, ...parseSessionModelTarget(p) };
+  if (method === 'restoreFiles')
+    return { method: 'restoreFiles' as const, owner, id, sequence: eventSequence(p) };
   if (method === 'switchProfile') {
     let profileId: string | null | undefined;
     if (p.profileId === null || p.profileId === undefined) profileId = p.profileId;

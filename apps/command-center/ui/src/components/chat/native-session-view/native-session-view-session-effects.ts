@@ -115,6 +115,7 @@ function buildCreateSessionParams(
     cwd: host.cwd,
     ...(trimmedName ? { name: trimmedName } : {}),
     ...(host.observableWork && !host.fixedTarget ? { observableWork: true } : {}),
+    ...(host.worktree && !host.fixedTarget ? { workspace: host.worktree } : {}),
     ...(host.profile
       ? { profileId: host.profile.id, accountContextId: host.profile.accountContextId }
       : {}),
@@ -372,6 +373,8 @@ export async function createNativeSession(
       : await host.api.request<{ session: NativeSessionInfo }>(
           Methods.NATIVE_SESSION_CREATE,
           params,
+          // A new worktree fetches its base and checks out the whole repository first.
+          params.workspace ? { timeout: null } : undefined,
         );
     if (
       !isCreateContinuationValid(host, creatingScope, creatingConnection, revision, result.session)
@@ -387,6 +390,7 @@ export async function createNativeSession(
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';
     host.observableWork = false;
+    host.worktree = undefined;
     revision = host.revision;
     host.session = result.session;
     host.busy = true;

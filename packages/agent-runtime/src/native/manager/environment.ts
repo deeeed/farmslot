@@ -103,7 +103,7 @@ export function executionContext(
   runner?: string,
   profile?: NativeProfileInfo,
   sessionEnv?: Readonly<Record<string, string>>,
-  continuation?: { continuedFrom?: string; continuedHome?: string },
+  continuation?: { continuedFrom?: string; continuedHome?: string; filesRestored?: string },
 ): Record<string, string> {
   const environment = profile
     ? nativeProfileEnvironment(
@@ -115,6 +115,8 @@ export function executionContext(
     ...(continuation?.continuedFrom
       ? { continuedFrom: continuation.continuedFrom, continuedHome: continuation.continuedHome }
       : {}),
+    // Still to be told to the agent, whichever process it runs in next.
+    ...(continuation?.filesRestored ? { filesRestored: continuation.filesRestored } : {}),
     home: profile ? (environment.HOME ?? homedir()) : homedir(),
     ...(workerLaunch?.blind
       ? blindRunnerHomes(

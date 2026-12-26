@@ -11,6 +11,7 @@ import { isCopilotNativeSession } from '../../../lib/sessions-screen';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import type { useNativeConversationController } from '../use-native-conversation-controller';
 
+import type { NativeLaunchOptionsValue } from './NativeLaunchOptions';
 import { NativeSessionSetup } from './NativeSessionSetup';
 
 type Controller = ReturnType<typeof useNativeConversationController>;
@@ -117,8 +118,8 @@ export const NativeSessionLauncher = memo(function NativeSessionLauncher({
   const [showUnavailable, setShowUnavailable] = useState(false);
 
   const handleCreate = useCallback(
-    (prompt: string, observableWork: boolean) => {
-      void creationActions.create(prompt, observableWork).then((session) => {
+    (prompt: string, options: NativeLaunchOptionsValue) => {
+      void creationActions.create(prompt, options).then((session) => {
         if (session) onSelect(session);
       });
     },

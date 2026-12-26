@@ -1,12 +1,18 @@
 import { html, nothing } from 'lit';
 
-import type { NativeSessionInfo, NativeSessionTool } from '@farmslot/protocol';
+import {
+  nativeFileRestoreAction,
+  type NativeSessionInfo,
+  type NativeSessionTool,
+} from '@farmslot/protocol';
 import {
   nativeCommandText,
   type NativeTimelineEntry,
   nativeToolDiffText,
   nativeToolDisclosureKey,
 } from '@farmslot/protocol/client-cache';
+
+import '../native-file-restore.js';
 
 import type { ChatOpenDiffDetail } from '../chat-open-events.js';
 import { resolveToolExpandedForMode } from '../native-display-mode.js';
@@ -18,6 +24,7 @@ import {
   summarizeToolDiffs,
 } from '../native-session-streaming.js';
 
+import { showChangedSession } from './native-session-view-action-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
 /** Whether a view around the chat shows the file's changes. */
@@ -36,6 +43,20 @@ function openedElsewhere(event: MouseEvent, path: string): boolean {
 export function renderTurnChangesEntry(host: NativeSessionViewState, entry: NativeTimelineEntry) {
   const changes = entry.event.changes!;
   if (!changes.files.length) return html`<span class="meta">${entry.text}</span>`;
+  const action = host.worker
+    ? undefined
+    : nativeFileRestoreAction(entry.event, host.session, host.catalog);
+  const restore = action
+    ? html`<native-file-restore
+        .action=${action}
+        .session=${host.session}
+        .api=${host.api}
+        ?disabled=${!host.connected}
+        .onRestored=${(session: NativeSessionInfo) => showChangedSession(host, session)}
+      ></native-file-restore>`
+    : nothing;
+  // An undo is offered at once; a turn's restore waits inside its list of files.
+  const undo = entry.event.type === 'files.restored';
   const split = host.testFilter.split(
     changes.files.map((file) => ({
       file,
@@ -45,49 +66,51 @@ export function renderTurnChangesEntry(host: NativeSessionViewState, entry: Nati
     })),
   );
   return html`<details>
-    <summary>${entry.text}</summary>
-    ${host.testFilter.renderControls(split.summary)}
-    <ul class="turn-files">
-      ${split.visible.map(({ file }) => {
-        const key = `${entry.event.sequence}:${file.path}`;
-        const opened = host.openTurnFiles.has(key);
-        const fetched = host.turnDiffs.get(key);
-        const statusLabel =
-          file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : 'Changed';
-        return html`<li>
-          <button
-            class="turn-file"
-            data-testid="native-turn-file"
-            aria-expanded=${opened ? 'true' : 'false'}
-            @click=${(event: MouseEvent) => {
-              if (!opened && openedElsewhere(event, file.path)) return;
-              void host.toggleInPlace(event.currentTarget, opened, () =>
-                host.toggleTurnDiff(entry.event.sequence, file.path),
-              );
-            }}
-          >
-            ${statusLabel} ${file.path}
-            ${file.additions === undefined
+      <summary>${entry.text}</summary>
+      ${host.testFilter.renderControls(split.summary)}
+      <ul class="turn-files">
+        ${split.visible.map(({ file }) => {
+          const key = `${entry.event.sequence}:${file.path}`;
+          const opened = host.openTurnFiles.has(key);
+          const fetched = host.turnDiffs.get(key);
+          const statusLabel =
+            file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : 'Changed';
+          return html`<li>
+            <button
+              class="turn-file"
+              data-testid="native-turn-file"
+              aria-expanded=${opened ? 'true' : 'false'}
+              @click=${(event: MouseEvent) => {
+                if (!opened && openedElsewhere(event, file.path)) return;
+                void host.toggleInPlace(event.currentTarget, opened, () =>
+                  host.toggleTurnDiff(entry.event.sequence, file.path),
+                );
+              }}
+            >
+              ${statusLabel} ${file.path}
+              ${file.additions === undefined
+                ? nothing
+                : html`<span class="meta">+${file.additions} −${file.deletions}</span>`}
+            </button>
+            ${!opened
               ? nothing
-              : html`<span class="meta">+${file.additions} −${file.deletions}</span>`}
-          </button>
-          ${!opened
-            ? nothing
-            : fetched?.diff
-              ? html`<pierre-diff-view
-                  .filename=${file.path}
-                  .diff=${fetched.diff}
-                ></pierre-diff-view>`
-              : html`<p class="meta">
-                  ${fetched?.error ??
-                  (fetched?.diff === ''
-                    ? 'No text changes (a binary or mode change).'
-                    : 'Loading…')}
-                </p>`}
-        </li>`;
-      })}
-    </ul>
-  </details>`;
+              : fetched?.diff
+                ? html`<pierre-diff-view
+                    .filename=${file.path}
+                    .diff=${fetched.diff}
+                  ></pierre-diff-view>`
+                : html`<p class="meta">
+                    ${fetched?.error ??
+                    (fetched?.diff === ''
+                      ? 'No text changes (a binary or mode change).'
+                      : 'Loading…')}
+                  </p>`}
+          </li>`;
+        })}
+      </ul>
+      ${undo ? nothing : restore}
+    </details>
+    ${undo ? restore : nothing}`;
 }
 
 /** A command shows what it ran and its last lines, its raw input and output one tap away. */

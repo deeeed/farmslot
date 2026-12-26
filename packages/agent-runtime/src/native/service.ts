@@ -27,9 +27,10 @@ import { nativeParamString as string, NativeSessionMethodError } from './method-
 import { isNativeProfileRoute, routeNativeProfile } from './profile-service.js';
 import { attachSessionTask, readSessionTask } from './session-task.js';
 import { sessionWork } from './session-work.js';
-import { NATIVE_DETAIL_READS, workScope } from './session-work-read.js';
+import { NATIVE_DETAIL_METHODS, workScope } from './session-work-read.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { nativeWorkspaceMethod } from './workspace-method.js';
+import { createInWorkspace } from './worktree.js';
 
 export { NativeSessionMethodError } from './method-error.js';
 export { parseNativeSessionRequester } from './requester.js';
@@ -271,8 +272,8 @@ export async function routeNativeSession(
       });
     if (QUEUED_OR_LIFECYCLE_METHODS.has(method))
       return await routeQueuedOrLifecycleMethod(client, principal, method, p, requester);
-    const readDetail = NATIVE_DETAIL_READS.get(method);
-    if (readDetail) return await readDetail(client, principal, p);
+    const detail = NATIVE_DETAIL_METHODS.get(method);
+    if (detail) return await detail(client, principal, p);
     switch (method) {
       case Methods.NATIVE_SESSION_WORKSPACE_LIST:
       case Methods.NATIVE_SESSION_WORKSPACE_READ:
@@ -346,10 +347,10 @@ export async function routeNativeSession(
         const resolvedExecutable =
           options?.executable ?? (await options?.resolveExecutable?.(params.runner))?.trim();
         if (method === Methods.NATIVE_SESSION_ENSURE) {
-          if (p.resumeSessionId !== undefined)
+          if (p.resumeSessionId !== undefined || p.workspace !== undefined)
             throw new NativeSessionMethodError(
               'INVALID_PARAMS',
-              'Reserved sessionId is not for resume',
+              'Reserved sessionId is not for resume or a new worktree',
             );
           return withSessionCwdGit({
             session: await client.ensure(
@@ -365,11 +366,8 @@ export async function routeNativeSession(
         }
         if (p.resumeSessionId !== undefined) params.resumeSessionId = string(p, 'resumeSessionId');
         return withSessionCwdGit({
-          session: await client.create(
-            principal,
-            params,
-            requester,
-            resolvedExecutable || undefined,
+          session: await createInWorkspace(client, principal, params, p.workspace, (launch) =>
+            client.create(principal, launch, requester, resolvedExecutable || undefined),
           ),
         });
       }

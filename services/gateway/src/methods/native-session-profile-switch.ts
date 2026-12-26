@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { NATIVE_WORKTREES_DIR } from '@farmslot/agent-runtime/native/worktree';
 import {
   isPrivacyTier,
   Methods,
@@ -8,6 +9,7 @@ import {
   type NativeSessionInfo,
   type NativeSessionReadResult,
   type PrivacyTier,
+  type SlotStatus,
 } from '@farmslot/protocol';
 
 import { isLocal } from '../core/locality.js';
@@ -25,6 +27,54 @@ function isSameOrChildPath(candidate: string, root: string): boolean {
   if (normCandidate === normRoot) return true;
   const rel = path.relative(normRoot, normCandidate);
   return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/** The farm slot whose checkout holds `cwd` on that node. */
+function slotAround(
+  slots: readonly SlotStatus[],
+  pools: Awaited<ReturnType<typeof loadPoolConfigs>>,
+  cwd: string,
+  executionNodeId: string,
+): SlotStatus | undefined {
+  const hostByMachine = new Map(pools.map((pool) => [pool.machine, pool.host]));
+  return slots.find((slot) => {
+    const sameNode =
+      executionNodeId === 'local'
+        ? isLocal(hostByMachine.get(slot.machine), slot.machine)
+        : slot.machine === executionNodeId;
+    if (!sameNode) return false;
+    const slotRoot = slot.repo?.trim();
+    return Boolean(slotRoot) && isSameOrChildPath(cwd, slotRoot!);
+  });
+}
+
+/**
+ * The folder whose project rules a session: the one its chat worktree was made from, or its own.
+ * The worktree itself is under no slot or project folder, so an unread source is refused.
+ */
+export function governingFolder(session: Pick<NativeSessionInfo, 'cwd' | 'cwdGit'>): string {
+  const source = session.cwdGit?.source;
+  if (source) return source;
+  if (session.cwd.split('/').includes(NATIVE_WORKTREES_DIR))
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_ERROR',
+      'Unable to verify workspace privacy tier: the folder this worktree was made from is unknown',
+    );
+  return session.cwd;
+}
+
+/** A run in a terminal is no session of the native host, so the host cannot see it. */
+async function assertSlotNotWorking(
+  session: NativeSessionInfo,
+  executionNodeId: string,
+): Promise<void> {
+  const [fleet, pools] = await Promise.all([loadFleetStatus(false, true), loadPoolConfigs()]);
+  const slot = slotAround(fleet.slots, pools, session.cwd, executionNodeId);
+  if (slot?.lifecycle === 'busy')
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_BUSY',
+      `Slot ${slot.slot} is in use, so its files stay as they are. Restore them once it is free.`,
+    );
 }
 
 /**
@@ -52,17 +102,8 @@ async function resolveWorkspacePrivacyTier(
     );
   }
   const byProject = new Map(projects.map((project) => [project.name, project]));
-  const hostByMachine = new Map(pools.map((pool) => [pool.machine, pool.host]));
 
-  const matchedSlot = fleet.slots.find((slot) => {
-    const sameNode =
-      executionNodeId === 'local'
-        ? isLocal(hostByMachine.get(slot.machine), slot.machine)
-        : slot.machine === executionNodeId;
-    if (!sameNode) return false;
-    const slotRoot = slot.repo?.trim();
-    return Boolean(slotRoot) && isSameOrChildPath(sessionCwd, slotRoot!);
-  });
+  const matchedSlot = slotAround(fleet.slots, pools, sessionCwd, executionNodeId);
   if (matchedSlot) {
     const tier = byProject.get(matchedSlot.project)?.privacyTier;
     if (tier) return tier;
@@ -125,7 +166,7 @@ export async function withContinuedSessionPrivacy(
   }: {
     listProfiles: () => Promise<NativeProfileListResult>;
     /** Reads the chat being continued, as its owner. */
-    readSource: (sessionId: string) => Promise<Pick<NativeSessionInfo, 'cwd'>>;
+    readSource: (sessionId: string) => Promise<Pick<NativeSessionInfo, 'cwd' | 'cwdGit'>>;
   },
   resolveTier: typeof resolveWorkspacePrivacyTier = resolveWorkspacePrivacyTier,
 ): Promise<Record<string, unknown>> {
@@ -135,9 +176,11 @@ export async function withContinuedSessionPrivacy(
     throw new GatewayMethodError('INVALID_PARAMS', 'continuesSessionId must be a session ID');
   if (typeof launch.cwd !== 'string')
     throw new GatewayMethodError('INVALID_PARAMS', 'cwd must be a nonempty string');
-  const { cwd } = await readSource(continuesSessionId);
+  const source = await readSource(continuesSessionId);
+  const folder = governingFolder(source);
+  const next = launch.cwd === source.cwd ? folder : governingFolder({ cwd: launch.cwd });
   const tiers: PrivacyTier[] = [];
-  for (const workspace of new Set([cwd, launch.cwd])) {
+  for (const workspace of new Set([folder, next])) {
     const tier = await resolveTier(workspace, executionNodeId);
     if (tier) tiers.push(tier);
   }
@@ -220,5 +263,8 @@ export async function guardNativeSessionTarget(
         return read.session;
       },
     });
-  return withSwitchProfilePrivacyTier(method, params, session?.cwd, executionNodeId);
+  if (method === Methods.NATIVE_SESSION_RESTORE_FILES && session)
+    await assertSlotNotWorking(session, executionNodeId);
+  if (method !== Methods.NATIVE_SESSION_SWITCH_PROFILE || !session) return params;
+  return withSwitchProfilePrivacyTier(method, params, governingFolder(session), executionNodeId);
 }

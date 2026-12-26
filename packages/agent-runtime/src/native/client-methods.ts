@@ -28,6 +28,7 @@ export const NATIVE_WORK_METHODS: readonly string[] = [
   'setApprovalMode',
   'switchProfile',
   'setModel',
+  'restoreFiles',
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_COMPACT,

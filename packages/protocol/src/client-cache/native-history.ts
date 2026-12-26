@@ -516,13 +516,13 @@ export function nativeImplementSession(session: NativeSessionInfo): NativeSessio
 }
 
 /** "Changed 3 files · +12 −4", "No file changes", or why the turn's changes are unavailable. */
-export function nativeTurnChangesText(changes: NativeTurnChanges): string {
+export function nativeTurnChangesText(changes: NativeTurnChanges, verb = 'Changed'): string {
   if (changes.unavailable) return `Changes unavailable: ${changes.unavailable}`;
   if (!changes.files.length) return 'No file changes';
   const sum = (key: 'additions' | 'deletions') =>
     changes.files.reduce((total, file) => total + (file[key] ?? 0), 0);
   const count = `${changes.files.length}${changes.truncated ? '+' : ''}`;
-  return `Changed ${count} ${changes.files.length === 1 && !changes.truncated ? 'file' : 'files'} · +${sum('additions')} −${sum('deletions')}`;
+  return `${verb} ${count} ${changes.files.length === 1 && !changes.truncated ? 'file' : 'files'} · +${sum('additions')} −${sum('deletions')}`;
 }
 
 /**

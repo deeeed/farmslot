@@ -10,6 +10,7 @@ import {
 import type { SavedConversationControls } from '../../lib/native-conversation';
 import { nativeConversationStorageKey } from '../../lib/native-conversation-storage';
 
+import type { NativeLaunchOptionsValue } from './components/NativeLaunchOptions';
 import {
   type ConversationConnectionContext,
   type ConversationSharedRefs,
@@ -96,12 +97,12 @@ export function useNativeConversationLifecycle(input: {
 
   const creationActions = {
     ...creation.actions,
-    create: async (prompt: string, observableWork: boolean) => {
+    create: async (prompt: string, options: NativeLaunchOptionsValue) => {
       if (!prompt.trim() || launching.current || !conn.client) return;
       launching.current = true;
       try {
         const generation = conn.client.connectionGeneration;
-        const next = await creation.actions.create(observableWork);
+        const next = await creation.actions.create(options);
         if (!next || !refs.alive.current || conn.client.connectionGeneration !== generation) return;
         if (!(await deliverFirstMessage(next, prompt.trim()))) return;
         return refs.alive.current && conn.client.connectionGeneration === generation

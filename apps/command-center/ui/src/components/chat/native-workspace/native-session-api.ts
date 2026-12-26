@@ -10,6 +10,7 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
   | typeof Methods.NATIVE_SESSION_SWITCH_PROFILE
   | typeof Methods.NATIVE_SESSION_SET_MODEL
+  | typeof Methods.NATIVE_SESSION_RESTORE_FILES
   | typeof Methods.NATIVE_SESSION_RENAME
   | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD
   | typeof Methods.NATIVE_SESSION_SEND
@@ -34,5 +35,9 @@ export type NativeSessionCommand =
   | typeof Methods.SLOT_RELEASE_MANUAL;
 
 export interface NativeSessionApi {
-  request<T = unknown>(method: NativeSessionCommand, params?: unknown): Promise<T>;
+  request<T = unknown>(
+    method: NativeSessionCommand,
+    params?: unknown,
+    options?: { timeout?: number | null },
+  ): Promise<T>;
 }

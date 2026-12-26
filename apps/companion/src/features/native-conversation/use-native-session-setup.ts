@@ -28,6 +28,7 @@ import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { heldConnectionCurrent } from '../../store/held-connection';
 
+import type { NativeLaunchOptionsValue } from './components/NativeLaunchOptions';
 import { useNativeProfileSelection } from './use-native-profile-selection';
 
 export function useNativeSessionSetup(enabled: boolean, prefill?: NativeSessionPrefill) {
@@ -269,7 +270,7 @@ export function useNativeSessionSetup(enabled: boolean, prefill?: NativeSessionP
             ?.retry(catalogQuery)
             .catch((cause) => setError(String(cause)));
       },
-      create: async (observableWork = false): Promise<NativeSessionInfo | undefined> => {
+      create: async (options: NativeLaunchOptionsValue): Promise<NativeSessionInfo | undefined> => {
         if (
           !enabled ||
           !client ||
@@ -303,10 +304,10 @@ export function useNativeSessionSetup(enabled: boolean, prefill?: NativeSessionP
               model,
               mode: selectedMode,
               effort,
-              observableWork,
+              ...options,
               profile,
             }),
-            30_000,
+            options.workspace ? null : 30_000, // A new worktree checks out the repository first.
           );
           if (
             alive.current &&

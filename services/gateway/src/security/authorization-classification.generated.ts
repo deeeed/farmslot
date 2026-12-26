@@ -227,6 +227,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.session.read': { classification: 'native-owner' },
   'native.session.rename': { classification: 'native-owner' },
   'native.session.respond': { classification: 'native-owner' },
+  'native.session.restoreFiles': { classification: 'native-owner' },
   'native.session.search': { classification: 'native-owner' },
   'native.session.send': { classification: 'native-owner' },
   'native.session.setApprovalMode': { classification: 'native-owner' },

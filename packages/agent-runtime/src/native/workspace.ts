@@ -38,13 +38,14 @@ export function gitEnvironment(
   };
 }
 
-/** `input`, when given, is written to Git's stdin. */
+/** `input`, when given, is written to Git's stdin. A `timeout` of 0 never stops Git. */
 export async function git(
   cwd: string,
   args: string[],
   maxBuffer = WORKSPACE_TEXT_LIMIT,
   env: Record<string, string> = {},
   input?: string,
+  timeout = 15_000,
 ): Promise<string> {
   try {
     const running = execFile(
@@ -58,7 +59,7 @@ export async function git(
         'core.fsmonitor=false',
         ...(args[0] === 'diff' ? gitDiffArgs(args.slice(1)) : args),
       ],
-      { cwd, maxBuffer, timeout: 15_000, env: gitEnvironment(env) },
+      { cwd, maxBuffer, timeout, env: gitEnvironment(env) },
     );
     if (input !== undefined) running.child.stdin?.end(input);
     const { stdout } = await running;

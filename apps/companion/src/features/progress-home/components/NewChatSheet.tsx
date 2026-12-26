@@ -8,6 +8,7 @@ import {
   BottomSheetHeader,
   BottomSheetScrollView,
 } from '../../../components/BottomSheet';
+import type { NativeLaunchOptionsValue } from '../../native-conversation/components/NativeLaunchOptions';
 import { NativeSessionSetup } from '../../native-conversation/components/NativeSessionSetup';
 import { useNativeSessionSetup } from '../../native-conversation/use-native-session-setup';
 import { homeStyles as styles } from '../styles/progress-home.styles';
@@ -30,8 +31,8 @@ export function NewChatSheet({
   const close = () => {
     if (!viewModel.creating) onClose();
   };
-  const start = async (prompt: string, observableWork: boolean) => {
-    const session = await create(observableWork);
+  const start = async (prompt: string, options: NativeLaunchOptionsValue) => {
+    const session = await create(options);
     if (!session) return; // Why is in `viewModel.error`.
     onClose();
     onStarted(session, prompt);
@@ -68,7 +69,7 @@ export function NewChatSheet({
             viewModel={viewModel}
             actions={choices}
             initialPrompt={text}
-            onCreate={(prompt, observableWork) => void start(prompt, observableWork)}
+            onCreate={(prompt, options) => void start(prompt, options)}
           />
         ) : null}
       </BottomSheetScrollView>

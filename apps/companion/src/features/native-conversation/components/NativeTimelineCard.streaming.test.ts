@@ -63,6 +63,7 @@ mock.module('../../native-files/NativeMarkdown', {
 mock.module('../../native-files/NativeTurnChanges', {
   namedExports: { NativeTurnChangesList: () => null },
 });
+mock.module('./NativeFileRestore', { namedExports: { NativeFileRestore: () => null } });
 mock.module('./NativeMessageActions', {
   namedExports: {
     NativeCopyableCard: ({

@@ -6,6 +6,7 @@ import {
   type InteractiveCardTarget,
   type InteractiveMediaItem,
   type NativeChatAttachmentRef,
+  type NativeSessionInfo,
   type NativeSessionPlan,
   type NativeSessionTool,
   type NativeTurnUsage,
@@ -40,6 +41,7 @@ import { NativeTurnChangesList } from '../../native-files/NativeTurnChanges';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { useThrottledStreamingText } from '../use-throttled-streaming-text';
 
+import { NativeFileRestore } from './NativeFileRestore';
 import { type CompanionCardSubmitOutcome, NativeInteractiveCard } from './NativeInteractiveCard';
 import { NativeCopyableCard, NativeCopyButton, NativeLinkedText } from './NativeMessageActions';
 import { NativeMessageAttachments } from './NativeMessageAttachments';
@@ -60,6 +62,8 @@ interface NativeTimelineCardProps {
   implementing?: boolean;
   workspace?: NativeWorkspaceTarget;
   turnDiffs?: NativeWorkspaceTarget;
+  /** Only a changes entry follows it, for its restore. */
+  sessionState?: NativeSessionInfo['state'];
   attachmentPreviewUris?: Readonly<Record<string, string>>;
   supersededCards?: ReadonlySet<number>;
   canSubmitCard?: boolean;
@@ -76,6 +80,34 @@ interface NativeTimelineCardProps {
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
+}
+
+/** The files a turn or a restore changed, and putting them back. */
+function NativeChangesFooter({
+  entry: { key, kind, event },
+  turnDiffs,
+  workspace,
+  sessionState,
+  onDisclosure,
+}: Pick<
+  NativeTimelineCardProps,
+  'entry' | 'turnDiffs' | 'workspace' | 'sessionState' | 'onDisclosure'
+>) {
+  if (kind !== 'changes' || !event.changes) return null;
+  return (
+    <>
+      <NativeTurnChangesList
+        entryKey={String(key)}
+        sequence={event.sequence}
+        changes={event.changes}
+        workspace={turnDiffs}
+        onDisclosure={onDisclosure}
+      />
+      {workspace && sessionState ? (
+        <NativeFileRestore event={event} workspace={workspace} sessionState={sessionState} />
+      ) : null}
+    </>
+  );
 }
 
 /** Only what the reader or the agent said can be replied to. */
@@ -107,6 +139,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   implementing = false,
   workspace,
   turnDiffs,
+  sessionState,
   attachmentPreviewUris,
   supersededCards,
   canSubmitCard = false,
@@ -188,15 +221,13 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
         footer={
           hasFooter ? (
             <>
-              {entry.kind === 'changes' && entry.event.changes ? (
-                <NativeTurnChangesList
-                  entryKey={String(entry.key)}
-                  sequence={entry.event.sequence}
-                  changes={entry.event.changes}
-                  workspace={turnDiffs}
-                  onDisclosure={onDisclosure}
-                />
-              ) : null}
+              <NativeChangesFooter
+                entry={entry}
+                turnDiffs={turnDiffs}
+                workspace={workspace}
+                sessionState={sessionState}
+                onDisclosure={onDisclosure}
+              />
               {telemetryLabel ? (
                 <View testID="companion-native-turn-telemetry" style={styles.telemetryPill}>
                   <Text style={styles.telemetryText}>{telemetryLabel}</Text>

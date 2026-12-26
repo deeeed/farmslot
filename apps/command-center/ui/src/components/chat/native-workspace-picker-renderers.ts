@@ -69,6 +69,19 @@ export function renderPickerBadge(label?: string, tone: PickerBadgeTone = 'defau
   return html`<span class="badge ${tone === 'default' ? '' : `badge--${tone}`}">${label}</span>`;
 }
 
+/** What the closed picker says beside the chosen workspace. */
+export function renderTriggerRight(
+  summary: { badge?: string; badgeTone?: PickerBadgeTone },
+  newWorktree: boolean,
+  opened: boolean,
+) {
+  return html`<span class="trigger-right">
+    ${newWorktree ? renderPickerBadge('new worktree', 'accent') : nothing}
+    ${renderPickerBadge(summary.badge, summary.badgeTone)}
+    <span class="chevron" aria-hidden="true">${opened ? '▴' : '▾'}</span>
+  </span>`;
+}
+
 function renderOccupancyBadge(occupancy: SlotOccupancy | undefined) {
   if (!occupancy || occupancy.kind === 'unknown') return nothing;
   const { kind, activeSessions, reason } = occupancy;

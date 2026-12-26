@@ -161,6 +161,7 @@ export const Methods = {
   NATIVE_SESSION_SET_APPROVAL_MODE: 'native.session.setApprovalMode',
   NATIVE_SESSION_SWITCH_PROFILE: 'native.session.switchProfile',
   NATIVE_SESSION_SET_MODEL: 'native.session.setModel',
+  NATIVE_SESSION_RESTORE_FILES: 'native.session.restoreFiles',
   NATIVE_SESSION_RENAME: 'native.session.rename',
   NATIVE_SESSION_LINKS_UPDATE: 'native.session.links.update',
   NATIVE_SESSION_TASK_ATTACH: 'native.session.task.attach',

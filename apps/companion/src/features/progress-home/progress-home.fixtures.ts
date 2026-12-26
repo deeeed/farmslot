@@ -154,12 +154,12 @@ mock.module('../native-conversation/components/NativeSessionSetup', {
   namedExports: {
     NativeSessionSetup: (props: {
       initialPrompt: string;
-      onCreate: (prompt: string, observableWork: boolean) => void;
+      onCreate: (prompt: string, options: { observableWork: boolean }) => void;
     }) =>
       React.createElement(Box, {
         testID: 'setup-create',
         value: props.initialPrompt,
-        onPress: () => props.onCreate(props.initialPrompt, false),
+        onPress: () => props.onCreate(props.initialPrompt, { observableWork: false }),
       }),
   },
 });

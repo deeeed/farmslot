@@ -32,11 +32,9 @@ import type { NativeSessionObservableWorkRequest } from './native-session-observ
 import type { NativeSessionHostReport } from './native-session-summary.js';
 import type {
   NativeSessionCompactionEvent,
+  NativeSessionWorktree,
   NativeTurnChanges,
-  NativeTurnFile,
 } from './native-session-turn-changes.js';
-export type { NativeSessionCompactionEvent, NativeTurnChanges, NativeTurnFile };
-
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 export type {
   NativeNodeListDirEntry,
@@ -64,6 +62,7 @@ export type {
   NativeTurnUsage,
 } from './native-session-analytics.js';
 export { nativeTurnTokens } from './native-session-analytics.js';
+export type * from './native-session-turn-changes.js';
 export type { NativeSessionAdvertisedCommand };
 export type { NativeSessionCommandSource } from './native-session-commands.js';
 export * from './native-session-env.js';
@@ -174,6 +173,8 @@ export interface NativeSessionCreateParams extends NativeSessionObservableWorkRe
   hierarchy?: NativeSessionHierarchy;
   /** ADR-079 initial manual work links, validated against per-session caps. */
   workLinks?: NativeSessionWorkLinksInput;
+  /** Starts in a new worktree of the repository around `cwd`, not in `cwd` itself. */
+  workspace?: NativeSessionWorktree;
 }
 
 export interface NativeSessionRenameParams extends NativeSessionTargetParams {
@@ -206,7 +207,7 @@ export interface NativeSessionSetApprovalModeParams extends NativeSessionTargetP
 /** Idempotent initial creation. Older runtimes reject this operation without launching. */
 export interface NativeSessionEnsureParams extends Omit<
   NativeSessionCreateParams,
-  'resumeSessionId'
+  'resumeSessionId' | 'workspace'
 > {
   /** Lowercase UUID prevents journal aliases on case-insensitive filesystems. */
   sessionId: string;
@@ -392,6 +393,7 @@ export const NativeSessionEventTypes = {
   MODEL_SWITCHED: 'model.switched',
   TURN_COMPLETED: 'turn.completed',
   TURN_CHANGES: 'turn.changes',
+  FILES_RESTORED: 'files.restored',
   CONTEXT_COMPACTED: 'context.compacted',
   SESSION_CLOSED: 'session.closed',
   ERROR: 'error',
@@ -474,7 +476,7 @@ export interface NativeSessionEvent {
   response?: NativeSessionResponse;
   /** On `plan.updated`. */
   plan?: NativeSessionPlan;
-  /** On `turn.changes`, for the turn of `commandId`. */
+  /** On `turn.changes`, for the turn of `commandId`; on `files.restored`, what it changed. */
   changes?: NativeTurnChanges;
   status?: 'completed' | 'failed' | 'interrupted';
   /** Only a schema-bound completed provider turn may supply this value. */
@@ -566,6 +568,10 @@ export function nativeRunnerDefaultModel(
 export interface NativeSessionCatalogResult {
   /** The gateway checks and forwards a chat's new model or runner; an older one ignores the check. */
   sessionTargets?: true;
+  /** The gateway starts chats in new worktrees; an older one would use the folder itself. */
+  newWorktrees?: true;
+  /** The gateway restores a turn's files. */
+  fileRestore?: true;
   executionNodes?: NativeSessionExecutionNode[];
   runners: NativeRunnerOption[];
   contexts: Array<{
@@ -611,7 +617,7 @@ export interface NativeWorkspaceChangesResult {
   baseRef?: string;
   availableBaseRefs?: string[];
 }
-/** One file's diff between a turn's checkpoints: the `turn.changes` event at `sequence`. */
+/** One file's diff between a turn's checkpoints: the `turn.changes` or `files.restored` event at `sequence`. */
 export interface NativeSessionTurnDiffParams extends NativeSessionTargetParams {
   sequence: number;
   /** One of that event's `files`. */

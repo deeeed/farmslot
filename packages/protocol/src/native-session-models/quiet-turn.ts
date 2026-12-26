@@ -51,6 +51,8 @@ function isTerminalTurnStatus(event: NativeSessionEvent): boolean {
 }
 
 function isHiddenQuietEntry(entry: NativeTimelineEntry): boolean {
+  // The user's own act, not a step of a turn.
+  if (entry.event.type === 'files.restored') return false;
   if (entry.kind === 'thinking' || entry.kind === 'tool' || entry.kind === 'changes') {
     return true;
   }

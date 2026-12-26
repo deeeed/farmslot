@@ -1,0 +1,2 @@
+- Start a chat in a new worktree, with an optional base and branch
+- Restore a turn's files from the chat, and undo the restore

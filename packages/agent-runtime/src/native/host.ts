@@ -52,6 +52,7 @@ const STANDALONE_ACTION_METHODS = [
   'rename',
   'switchProfile',
   'setModel',
+  'restoreFiles',
   'cancelCommand',
   'editQueued',
   'steerAllQueued',
@@ -114,6 +115,8 @@ async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unk
         effort: p.effort,
         expected: p.expected,
       });
+    case 'restoreFiles':
+      return manager.restoreFiles(p.owner, p.id, p.sequence);
     case 'cancelCommand':
       return manager.cancelCommand(p.owner, p.id, p.commandId);
     case 'editQueued':
