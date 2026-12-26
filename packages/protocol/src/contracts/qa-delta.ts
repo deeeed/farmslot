@@ -21,7 +21,14 @@ export type QaDeltaUpgradeCode =
   | 'release-branch'
   | 'prior-unproved'
   | 'inputs-changed'
+  | 'criteria-changed'
   | 'high-impact-change';
+
+/** A case the prior run's evidence gate validated, with the recipe that proved it. */
+export interface QaProvedCase {
+  caseId: string;
+  recipeDigest: string;
+}
 
 /** Gateway-owned outcome of a `delta-only` request, frozen when the task inputs are staged. */
 export interface QaDeltaDecision {
@@ -30,8 +37,8 @@ export interface QaDeltaDecision {
   headSha?: string;
   /** Present exactly when the request was upgraded to `replay-all`. */
   upgradeReason?: { code: QaDeltaUpgradeCode; detail: string };
-  /** Cases with a passing verdict in the prior run; the only ones that may be carried forward. */
-  carryForwardCases: string[];
+  /** The only cases that may be carried forward. */
+  carryForwardCases: QaProvedCase[];
 }
 
 export interface PriorQaReference {
@@ -62,8 +69,7 @@ export function priorQaInput(prior: PriorQaReference | undefined) {
 }
 
 /** A case proved at an earlier commit and not executed at the reported head. */
-export interface QaCarriedForwardVerdict {
-  caseId: string;
+export interface QaCarriedForwardVerdict extends QaProvedCase {
   verdict: 'CARRIED_FORWARD';
   provedAtSha: string;
   priorProofDigest: string;
@@ -83,6 +89,7 @@ function scopeOf(value: QaInput | undefined): Record<string, QaInput> {
 /**
  * Why a QA selection may not use `delta-only`, or undefined for a PR dev loop. Release,
  * daily and regression runs use range, window or ref scopes, so only an explicit PR scope passes.
+ * The profile must declare it too: request inputs cannot turn a release profile into a dev loop.
  */
 export function deltaOnlyRefusal({ profile, inputs }: QaProfileSelection): string | undefined {
   if (profile.sign_off) return `QA profile ${profile.id} is a sign-off profile`;
@@ -92,17 +99,19 @@ export function deltaOnlyRefusal({ profile, inputs }: QaProfileSelection): strin
     admitted.kind === undefined || admitted.kind === preset.kind
       ? { ...preset, ...admitted }
       : admitted;
-  if (scope.kind !== 'pr')
-    return `QA scope ${typeof scope.kind === 'string' ? scope.kind : 'without a kind'} is not a PR dev loop`;
-  if (scope.proofLane !== undefined && scope.proofLane !== 'source-dev')
-    return `proof lane ${String(scope.proofLane)} validates a release build`;
+  for (const { kind, proofLane } of [preset, scope]) {
+    if (kind !== 'pr')
+      return `QA scope ${typeof kind === 'string' ? kind : 'without a kind'} is not a PR dev loop`;
+    if (proofLane !== undefined && proofLane !== 'source-dev')
+      return `proof lane ${String(proofLane)} validates a release build`;
+  }
   return undefined;
 }
 
 const LOCKFILE =
   /(^|[.-])lock(b|file)?$|(^|[.-])lock\.(json|ya?ml|hcl)$|^npm-shrinkwrap\.json$|^go\.sum$|\.resolved$/i;
 const BUILD_FILE =
-  /^(package\.json|(docker|make|pod|gem|pip|just|rake|jenkins)file.*|cmakelists\.txt|go\.mod|setup\.py|requirements.*\.txt|build\..+)$|\.(gradle|kts|podspec|pbxproj|xcconfig|xcscheme|cmake|mk|bazel|bzl)$/i;
+  /^((package|composer|deno|nx|turbo|lerna|workspace|project)\.json|pom\.xml|mix\.exs|meson\.build|(docker|make|pod|gem|pip|just|rake|jenkins)file.*|cmakelists\.txt|go\.mod|setup\.py|requirements.*\.txt|build\..+)$|\.(gradle|kts|podspec|pbxproj|xcconfig|xcscheme|cmake|mk|bazel|bzl|gemspec|sln|\w+proj|props|targets)$/i;
 const CONFIG_FILE =
   /^\.|^(app|tsconfig.*|jsconfig.*|manifest.*)\.json$|\.(toml|ya?ml|ini|env|properties|plist|entitlements|cfg|conf)$/i;
 const BUILD_WORDS = new Set(['build', 'ci', 'scripts', 'patches', 'ios', 'android', 'webpack']);
@@ -137,11 +146,12 @@ export interface QaDeltaFacts {
   deltaRelation: QaDeltaRelation;
   deltaFiles: readonly QaDeltaFile[];
   branch?: string | null;
-  /** The prior run completed its evidence gate and retained a proof digest. */
-  priorProved: boolean;
+  /** Cases from the prior run's validated evidence receipt; empty when it has none. */
+  provedCases: readonly QaProvedCase[];
   /** Same admitted profile and inputs, so the same flags and fixtures. */
   sameInputs: boolean;
-  priorCaseOutcomes: Readonly<Record<string, string>>;
+  /** Same PR and ticket text, so a case id still stands for the same criterion. */
+  sameCriteria: boolean;
 }
 
 function deltaUpgrade(facts: QaDeltaFacts): QaDeltaDecision['upgradeReason'] {
@@ -158,15 +168,20 @@ function deltaUpgrade(facts: QaDeltaFacts): QaDeltaDecision['upgradeReason'] {
     return { code: 'same-head', detail: 'The prior head is the new head.' };
   if (/^release([/-]|$)/i.test(facts.branch ?? ''))
     return { code: 'release-branch', detail: `${facts.branch} is a release branch.` };
-  if (!facts.priorProved)
+  if (!facts.provedCases.length)
     return {
       code: 'prior-unproved',
-      detail: 'The prior run did not complete with a retained proof digest.',
+      detail: 'The prior run has no validated evidence receipt with a proof digest at its head.',
     };
   if (!facts.sameInputs)
     return {
       code: 'inputs-changed',
       detail: 'The QA profile or inputs differ from the prior run.',
+    };
+  if (!facts.sameCriteria)
+    return {
+      code: 'criteria-changed',
+      detail: 'The PR or ticket text differs from the prior run.',
     };
   const impacts = facts.deltaFiles.flatMap((file) => {
     const kind = highImpactChange(file);
@@ -188,12 +203,7 @@ export function decideQaDelta(facts: QaDeltaFacts): QaDeltaDecision {
     deltaRelation: facts.deltaRelation,
     ...(facts.headSha ? { headSha: facts.headSha } : {}),
     ...(upgradeReason ? { upgradeReason } : {}),
-    carryForwardCases: upgradeReason
-      ? []
-      : Object.entries(facts.priorCaseOutcomes)
-          .filter(([, outcome]) => outcome === 'pass')
-          .map(([id]) => id)
-          .sort(),
+    carryForwardCases: upgradeReason ? [] : [...facts.provedCases],
   };
 }
 

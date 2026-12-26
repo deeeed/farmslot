@@ -11,7 +11,24 @@ import { loadSlotVars } from '../core/index.js';
 import { readQaDelta } from '../host-services/qa-delta-git.js';
 import { getRun, updateRun } from '../runs/store.js';
 
+import { provedQaCases } from './carried-forward.js';
 import type { explicitPriorQa } from './lineage.js';
+
+/** The requirement text QA criteria are derived from. Unknown text never counts as unchanged. */
+function sameCriteriaSource(prior: Run, next: Run): boolean {
+  const source = ({ ticketData }: Run) =>
+    ticketData && {
+      title: ticketData.title,
+      description: ticketData.description,
+      acceptanceCriteria: ticketData.acceptanceCriteria,
+      linked: (ticketData.linkedTickets ?? []).map(({ ref, title, description }) => [
+        ref,
+        title,
+        description,
+      ]),
+    };
+  return Boolean(prior.ticketData) && isDeepStrictEqual(source(prior), source(next));
+}
 
 /**
  * Settle an explicit `delta-only` request once, when the head is frozen and the inputs are
@@ -35,9 +52,9 @@ export async function settleQaDelta(
     deltaRelation,
     deltaFiles,
     branch: run.branch,
-    priorProved: source.reference.priorStatus === 'done' && Boolean(prior.proofDigest),
-    sameInputs: isDeepStrictEqual(source.qa, run.qa),
-    priorCaseOutcomes: source.data.priorCaseOutcomes,
+    provedCases: prior.proofDigest ? provedQaCases(source.candidate, prior.headSha) : [],
+    sameInputs: isDeepStrictEqual(source.candidate.qa, run.qa),
+    sameCriteria: sameCriteriaSource(source.candidate, run),
   });
   updateRun(run.id, { priorQa: { ...prior, delta } });
   return delta;

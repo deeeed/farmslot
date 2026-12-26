@@ -5,7 +5,7 @@ import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test, type TestContext } from 'node:test';
 
-import type { QaInput, Run, RunCreateParams } from '@farmslot/protocol';
+import type { QaInput, Run, RunCreateParams, RunTicketData } from '@farmslot/protocol';
 
 // Real Git history in a real slot checkout: nothing here stubs Git, the slot or the run store.
 const root = mkdtempSync(path.join(tmpdir(), 'qa-delta-'));
@@ -101,7 +101,7 @@ writeFileSync(
 );
 
 const { runCreate } = await import('../methods/run.js');
-const { getRun, updateRun, deleteRun } = await import('../runs/store.js');
+const { getRun, updateRun, updateRunStep, deleteRun } = await import('../runs/store.js');
 const { writeQaInput, buildQaTaskSection } = await import('../tasks/qa-input.js');
 const { firstOutputFixture, proofInputFixture } =
   await import('../evals/first-output.test-support.js');
@@ -123,9 +123,29 @@ async function cleanup(id: string) {
   await deleteRun(id);
 }
 
+const digest = (letter: string) => 'sha256:' + letter.repeat(64);
+const ticketData: RunTicketData = {
+  source: 'github',
+  title: 'Orders',
+  description: 'Keep the order total.',
+  acceptanceCriteria: [],
+  affectedArea: '',
+  stepsToReproduce: [],
+  screenshots: [],
+  labels: [],
+};
+/** The receipt MONITOR stores after the evidence gate; `b` was only claimed by the drafts. */
+const validated = {
+  headSha: priorHead,
+  packages: [
+    { caseId: 'smoke', path: 'qa-suite/smoke', digest: digest('1') },
+    { caseId: 'a', path: 'qa-suite/a', digest: digest('2') },
+  ],
+};
+
 async function prior(
   t: TestContext,
-  options: { status?: 'done' | 'failed'; proof?: boolean } = {},
+  options: { status?: 'done' | 'failed'; proof?: boolean; receipt?: object | null } = {},
 ) {
   const { run } = await runCreate(params, () => {}, { awaitPersist: true });
   t.after(() => cleanup(run.id));
@@ -142,11 +162,17 @@ async function prior(
     resolutions: [
       { id: 'smoke', kind: 'verdict', status: 'pass' },
       { id: 'a', kind: 'verdict', status: 'pass' },
-      { id: 'b', kind: 'not_executed', reason_class: 'carried_forward' },
+      { id: 'b', kind: 'verdict', status: 'pass' },
     ],
   });
   writeFileSync(path.join(dir, 'TASK.md'), '# QA');
+  if (options.receipt !== null)
+    updateRunStep(run.id, 'monitor', {
+      status: 'done',
+      outputs: { qaEvidence: options.receipt ?? validated },
+    });
   return updateRun(run.id, {
+    ticketData,
     taskFile: path.join(dir, 'TASK.md'),
     status: options.status ?? 'done',
   });
@@ -165,6 +191,7 @@ async function stage(
   t.after(() => cleanup(run.id));
   updateRun(run.id, {
     slotId: 'delta-slot',
+    ticketData,
     executionTemplate: proofInputFixture().executionTemplate,
     ...(headSha ? { qaSource: { headSha, baseSha } } : {}),
     ...extra,
@@ -190,8 +217,11 @@ test('delta-only stages carry-forward candidates for an ordinary fast-forward de
   assert.equal(input.deltaPolicy, 'delta-only');
   assert.equal(input.deltaRelation, 'fast-forward');
   assert.equal(input.deltaUpgradeReason, undefined);
-  // `b` was itself carried forward, so its proof is older than the prior head.
-  assert.deepEqual(input.carryForwardCases, ['a', 'smoke']);
+  // The drafts also claim a pass for `b`, but the evidence gate never validated it.
+  assert.deepEqual(input.carryForwardCases, [
+    { caseId: 'a', recipeDigest: digest('2') },
+    { caseId: 'smoke', recipeDigest: digest('1') },
+  ]);
   assert.equal(staged.priorQa?.delta?.headSha, headSha);
   assert.match(text, /CARRIED_FORWARD[\s\S]*never as PASS/);
   assert.doesNotMatch(text, /Run ALL suite cases on the new HEAD with/);
@@ -237,6 +267,13 @@ test('any doubt upgrades delta-only to replay-all and records why', async (t) =>
     ['same-head', priorHead, 'identical'],
     ['head-unknown', undefined, 'unknown'],
     ['release-branch', next, 'fast-forward', { branch: 'release/1.2.0' }],
+    [
+      'criteria-changed',
+      next,
+      'fast-forward',
+      { ticketData: { ...ticketData, description: 'Round the order total.' } },
+    ],
+    ['criteria-changed', next, 'fast-forward', { ticketData: undefined }],
   ];
   for (const [code, headSha, relation, extra] of cases) {
     const { input, staged } = await stage(t, source, headSha, extra);
@@ -256,10 +293,17 @@ test('a prior run without completed proof, or with other inputs, cannot be carri
   const proved = await prior(t);
   assert.equal(await reason(proved, { qaInputs: { flag: 'treatment' } }), 'inputs-changed');
   await cleanup(proved.id);
-  const noProof = await prior(t, { proof: false });
-  assert.equal(await reason(noProof), 'prior-unproved');
-  await cleanup(noProof.id);
-  assert.equal(await reason(await prior(t, { status: 'failed' })), 'prior-unproved');
+  for (const options of [
+    { proof: false },
+    { status: 'failed' as const },
+    { receipt: null },
+    { receipt: { ...validated, headSha: baseSha } },
+    { receipt: { ...validated, packages: [{ path: 'qa-suite/a', digest: digest('2') }] } },
+  ]) {
+    const source = await prior(t, options);
+    assert.equal(await reason(source), 'prior-unproved', JSON.stringify(options));
+    await cleanup(source.id);
+  }
 });
 
 test('release, sign-off, unscoped and blind flows refuse delta-only with a typed error', async (t) => {
@@ -271,6 +315,12 @@ test('release, sign-off, unscoped and blind flows refuse delta-only with a typed
       runCreate({ ...request, qaProfileId }, () => {}),
       refused,
       qaProfileId,
+    );
+  // A request scope cannot turn a release or unscoped profile into a dev loop.
+  for (const qaProfileId of ['release', 'opaque'])
+    await assert.rejects(
+      runCreate({ ...request, qaProfileId, qaInputs: { scope: { kind: 'pr' } } }, () => {}),
+      refused,
     );
   const scopes: QaInput[] = [
     { kind: 'window', hours: 24 },

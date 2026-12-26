@@ -8,6 +8,7 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
+import { provedQaCases } from './carried-forward.js';
 import {
   parseQaResult,
   type QaPackage,
@@ -659,6 +660,17 @@ test('retained QA accepts additive priorQa only alongside a fresh complete packa
   await retainRunFixture(delta);
   const receipt = await assertQaCompletion(delta, { retained: true });
   assert.equal(receipt.packages.length, 1);
+  // Only the case executed here can be carried again; `settled` was proved elsewhere.
+  const settledRun = structuredClone(delta);
+  settledRun.status = 'done';
+  settledRun.steps = settledRun.steps.map((step) =>
+    step.name === 'monitor'
+      ? { ...step, status: 'done', outputs: { qaEvidence: { ...receipt } } }
+      : step,
+  );
+  assert.deepEqual(provedQaCases(settledRun, receipt.headSha), [
+    { caseId: 'smoke', recipeDigest: digestRecipeDocument(pkg.recipe) },
+  ]);
   assert.deepEqual(receipt.carriedForward, [carried]);
   assert.equal(
     receipt.verdicts,
@@ -684,13 +696,17 @@ const deltaRun = {
       policy: 'delta-only',
       deltaRelation: 'fast-forward',
       headSha: 'a'.repeat(40),
-      carryForwardCases: ['smoke', 'settled'],
+      carryForwardCases: [
+        { caseId: 'settled', recipeDigest: 'sha256:' + '2'.repeat(64) },
+        { caseId: 'smoke', recipeDigest: 'sha256:' + '1'.repeat(64) },
+      ],
     },
   },
 } satisfies Run;
 const carried = {
   caseId: 'settled',
   verdict: 'CARRIED_FORWARD' as const,
+  recipeDigest: 'sha256:' + '2'.repeat(64),
   provedAtSha: carriedSha,
   priorProofDigest: carriedDigest,
   priorRunId: 'prior-run',
@@ -706,8 +722,12 @@ test('a carried case parses only as CARRIED_FORWARD bound to the admitted prior 
     [[{ ...carried, provedAtSha: 'a'.repeat(40) }], /admitted prior run/],
     [[{ ...carried, priorProofDigest: 'sha256:' + 'f'.repeat(64) }], /admitted prior run/],
     [[{ ...carried, priorRunId: 'other' }], /admitted prior run/],
-    [[{ ...carried, caseId: 'never-passed' }], /no passing verdict/],
-    [[{ ...carried, caseId: 'smoke' }], /both executed and carried/],
+    [[{ ...carried, caseId: 'never-passed' }], /not proved by the prior run/],
+    [[{ ...carried, recipeDigest: 'sha256:' + '3'.repeat(64) }], /another recipe/],
+    [
+      [{ ...carried, caseId: 'smoke', recipeDigest: 'sha256:' + '1'.repeat(64) }],
+      /both executed and carried/,
+    ],
     [[carried, carried], /twice/],
     [[], /non-empty/],
   ] as const)

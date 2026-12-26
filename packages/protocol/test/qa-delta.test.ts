@@ -21,6 +21,9 @@ test('shared, core, config, lockfile, build and submodule changes are high impac
     ['go.sum', 'lockfile'],
     ['package.json', 'build'],
     ['Dockerfile', 'build'],
+    ['pom.xml', 'build'],
+    ['src/App.csproj', 'build'],
+    ['turbo.json', 'build'],
     ['android/app/build.gradle', 'build'],
     ['ios/App/AppDelegate.swift', 'build'],
     ['scripts/run.mjs', 'build'],
@@ -45,13 +48,13 @@ test('the decision names the changed files and renders apart from a fresh pass',
     headSha: 'a'.repeat(40),
     deltaRelation: 'fast-forward',
     deltaFiles: [{ path: 'src/Order.ts' }],
-    priorProved: true,
+    provedCases: [{ caseId: 'one', recipeDigest: 'digest' }],
     sameInputs: true,
-    priorCaseOutcomes: { one: 'pass', two: 'fail', three: 'not_executed' },
+    sameCriteria: true,
   };
   const kept = decideQaDelta(facts);
   assert.equal(kept.policy, 'delta-only');
-  assert.deepEqual(kept.carryForwardCases, ['one']);
+  assert.deepEqual(kept.carryForwardCases, facts.provedCases);
   const deltaFiles = Array.from({ length: 7 }, (_, index) => ({ path: `lib/${index}.ts` }));
   const upgraded = decideQaDelta({ ...facts, deltaFiles });
   assert.equal(upgraded.policy, 'replay-all');

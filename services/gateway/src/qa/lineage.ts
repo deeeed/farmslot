@@ -81,7 +81,7 @@ async function resolveCandidate(candidate: Run) {
     priorStatus: candidate.status,
     ...(priorSlotId ? { priorSlotId } : {}),
   };
-  return { reference, data, qa: candidate.qa };
+  return { reference, data, candidate };
 }
 
 export async function explicitPriorQa(params: RunCreateParams, id: string) {

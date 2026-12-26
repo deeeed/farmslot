@@ -82,7 +82,7 @@ const DELTA_ONLY_RULES = `Read \`priorQa.deltaPolicy\` in \`${QA_INPUT}\` before
 - \`replay-all\`: run ALL suite cases on the new HEAD. \`deltaUpgradeReason\` says why delta-only was upgraded.
 - \`delta-only\`: run the smoke case and every case the delta could affect on the new HEAD. You may carry forward a case only if \`carryForwardCases\` lists it, its criterion and recipe are unchanged, and the delta cannot affect it. When unsure, run it.
 
-For each carried case, set its suite resolution to \`kind: "not_executed"\`, \`reason_class: "carried_forward"\` with a \`detail\` explaining why the delta cannot affect it. Omit it from \`packages\`. Add \`{ caseId, verdict: "CARRIED_FORWARD", provedAtSha, priorProofDigest, priorRunId }\` to \`carriedForward\` in \`qa-result.json\`, copied from \`priorQa.headSha\`, \`proofDigest\` and \`runId\`. Report it as CARRIED_FORWARD at that commit, never as PASS.`;
+For each carried case, set its suite resolution to \`kind: "not_executed"\`, \`reason_class: "carried_forward"\` with a \`detail\` explaining why the delta cannot affect it. Omit it from \`packages\`. Add \`{ caseId, verdict: "CARRIED_FORWARD", recipeDigest, provedAtSha, priorProofDigest, priorRunId }\` to \`carriedForward\` in \`qa-result.json\`, copied from its \`carryForwardCases\` entry and \`priorQa.headSha\`, \`proofDigest\` and \`runId\`. Report it as CARRIED_FORWARD at that commit, never as PASS.`;
 
 function ordinaryQaTaskSection(taskDir: string, run: Run): string {
   if (!run.qa) throw new Error('QA task requires an admitted profile');

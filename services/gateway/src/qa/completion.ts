@@ -37,6 +37,7 @@ import {
   parseCarriedForward,
   type QaEvidenceReceipt,
   qaEvidenceReceipt,
+  type QaPackageSelection,
 } from './carried-forward.js';
 import { ensureFrozenQaSource } from './frozen-source.js';
 import { record, requireProof } from './require-proof.js';
@@ -517,7 +518,7 @@ async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidence
     throw new BlockedRunError(`QA evidence incomplete: ${String(error)}`, 'qa-runtime-evidence');
   }
   await io.base(result.source.baseSha);
-  const packages: Array<{ path: string; digest: string }> = [];
+  const packages: QaEvidenceReceipt['packages'] = [];
   const scope = await read(`${result.suitePath}/suite-scope.json`);
   const suiteResult = await read(`${result.suitePath}/suite-result.json`);
   validateQaScope(result, await read(result.scope.path), scope);
@@ -530,7 +531,7 @@ async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidence
     'dynamic recipe scope is empty or malformed',
   );
   const summaries: Record<string, unknown> = {};
-  const selections: Array<{ path: string; summary: unknown; smokeProofTarget?: string }> = [];
+  const selections: QaPackageSelection[] = [];
   const resolutions = freshResolutions(suiteResult.resolutions, result.carriedForward);
   requireProof(
     Object.keys(result.packages).length ===
@@ -555,6 +556,7 @@ async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidence
       `${result.suitePath}/${resolution.summary_path}`,
     );
     selections.push({
+      caseId: resolution.id,
       path: packagePath,
       summary: summaries[resolution.summary_path],
       ...(resolution.id === result.smoke.caseId
@@ -632,7 +634,7 @@ async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidence
       item.smokeProofTarget,
       measurement,
     );
-    packages.push({ path: item.path, digest });
+    packages.push({ caseId: item.caseId, path: item.path, digest });
   }
   requireProof((await io.head()) === result.source.headSha, 'checkout changed during validation');
   const latest = getRun(run.id);
