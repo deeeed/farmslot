@@ -442,6 +442,11 @@ test('comments on several files each become a paragraph where their chip stands'
     `${FIRST_TEXT}\n\n    if a:\n        b()`,
     'a paste keeps its own indentation',
   );
+  assert.equal(
+    message(`${a}    if a:\n        b()`, [items[0]!]),
+    `${FIRST_TEXT}\n\n    if a:\n        b()`,
+    'so does one short enough to be typed text',
+  );
   const left = dropDraftTokens(`Fix ${a}${b}`, ['a'], 0, 0).value;
   assert.equal(message(left, [items[1]!]), `Fix\n\n${SECOND_TEXT}`);
 });
@@ -488,6 +493,24 @@ test('a comment edited while a file uploads is kept, not sent as it was', async 
   await sendNativeMessage(host);
   assert.equal(delivered.length, 0);
   assert.equal(host.draftAttachments[0]?.comment?.note, 'Changed my mind.');
+  assert.match(host.error, /comment/);
+  // Its editor is still open: what it holds is not saved yet.
+  host.pastePreviewId = 'a';
+  Object.assign(host.draftAttachments[1]!, { status: 'pending', ref: undefined });
+  Object.assign(host, {
+    api: {
+      request: async (_: string, params: object) => ({
+        ...params,
+        kind: 'image',
+        complete: true,
+        receivedBytes: 1,
+      }),
+    },
+  });
+  await sendNativeMessage(host);
+  assert.equal(delivered.length, 0);
+  assert.equal(host.pastePreviewId, 'a');
+  host.pastePreviewId = '';
   await sendNativeMessage(host);
   assert.match(delivered[0]!.command.text, /Changed my mind\./);
 });

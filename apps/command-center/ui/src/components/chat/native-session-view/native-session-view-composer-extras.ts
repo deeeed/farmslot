@@ -137,6 +137,7 @@ export function renderPastePreview(host: NativeSessionViewState) {
           class="paste-preview-note"
           data-testid="native-comment-note"
           aria-label="Comment"
+          placeholder="Write a comment"
           rows="3"
           .value=${comment.note}
         ></textarea>`
@@ -149,7 +150,9 @@ export function renderPastePreview(host: NativeSessionViewState) {
             data-testid="native-comment-save"
             ?disabled=${host.busy}
             @click=${() => {
-              editComposerComment(host, id, commentNoteField(host)?.value ?? '', forNewSession);
+              const field = commentNoteField(host);
+              if (!field?.value.trim()) return field?.focus();
+              editComposerComment(host, id, field.value, forNewSession);
               close();
             }}
           >

@@ -123,7 +123,7 @@ export function expandPastes(draft: string, items: DraftItems): string {
     if (item?.comment) text = text.trimEnd();
     else if (afterComment && 'text' in part) {
       if (!next.trim()) continue;
-      next = next.replace(/^(?:[ \t]*\n)+|^[ \t]+/, '');
+      next = next.replace(/^(?:[ \t]*\n)+|^ (?! )/, '');
     }
     const apart = (item?.comment || afterComment) && text;
     text += (apart ? '\n\n' : '') + next;
