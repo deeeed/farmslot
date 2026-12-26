@@ -4,7 +4,6 @@ import {
   existsSync,
   fstatSync,
   fsyncSync,
-  lstatSync,
   openSync,
   readdirSync,
   renameSync,
@@ -29,9 +28,10 @@ import { attachSessionLiveUsage, updateConversation } from './conversation-view.
 import { flushDeltas } from './delta-batch.js';
 import {
   advanceCheckpoint,
-  checkpointPath,
   foldJournal,
+  isOwnDirectory,
   openFold,
+  removeCheckpoint,
   saveFold,
 } from './journal-checkpoint.js';
 import { hydrateRecord, replayJournal } from './journal-replay.js';
@@ -399,8 +399,7 @@ export function loadPersistedSessions(
   }
   // A summary or checkpoint whose journal is gone (archived, or removed by hand) is not kept.
   for (const directory of ['summaries', 'scans'].map((name) => join(state.root, name))) {
-    // Never through a link, into a directory that is not the host's.
-    if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) continue;
+    if (!isOwnDirectory(directory)) continue;
     for (const name of readdirSync(directory))
       if (
         name.endsWith('.json') &&
@@ -471,7 +470,7 @@ export function archiveSessions(
     hydratedOf(state).delete(record);
     state.persisted.delete(record);
     rmSync(summaryPath(state, journal), { force: true });
-    rmSync(checkpointPath(state, journal), { force: true });
+    removeCheckpoint(state, journal);
     state.attachments.cleanupSession(sessionId);
     return { sessionId, outcome: 'archived' };
   });

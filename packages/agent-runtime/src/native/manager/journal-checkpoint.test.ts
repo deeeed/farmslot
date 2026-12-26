@@ -348,14 +348,16 @@ test('a checkpoint that cannot be written does not fail the entry it follows', (
   assert.equal(readFileSync(join(state.root, 'scans'), 'utf8'), 'in the way');
 });
 
-test('startup cleanup does not follow a linked directory', (t) => {
+test('cleanup does not follow a linked directory', (t) => {
   const state = stateFor(t);
   const other = join(state.root, '..', 'other');
   mkdirSync(other);
-  writeFileSync(join(other, 'kept.json'), '{}');
+  for (const name of ['kept', 'small']) writeFileSync(join(other, `${name}.json`), '{}');
+  writeJournal(state, makeInfo('small', SETTLED), 1);
   symlinkSync(other, join(state.root, 'scans'));
   loadPersistedSessions(state, () => {});
-  assert.ok(existsSync(join(other, 'kept.json')));
+  assert.equal(archiveSessions(state, OWNER, ['small'])[0]?.outcome, 'archived');
+  for (const name of ['kept', 'small']) assert.ok(existsSync(join(other, `${name}.json`)), name);
 });
 
 test('a checkpoint goes with its journal', (t) => {

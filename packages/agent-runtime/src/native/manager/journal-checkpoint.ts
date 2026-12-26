@@ -1,7 +1,16 @@
 // Exact resume points for scanning a long journal, so a missing or outdated summary costs reading
 // what was appended since the last one instead of the whole file.
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
 
 import {
@@ -115,6 +124,16 @@ export function checkpointPath(state: Pick<ManagerState, 'root'>, journal: strin
   return join(state.root, 'scans', `${basename(journal, '.journal')}.json`);
 }
 
+/** Whether `path` is itself a directory: never a link into one that is not the host's. */
+export function isOwnDirectory(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+export function removeCheckpoint(state: Pick<ManagerState, 'root'>, journal: string): void {
+  if (isOwnDirectory(join(state.root, 'scans')))
+    rmSync(checkpointPath(state, journal), { force: true });
+}
+
 /** Digest of the bytes just before `offset`; undefined unless they end a line of the journal. */
 function digestBefore(journal: string, offset: number): string | undefined {
   const fd = openSync(journal, 'r');
@@ -204,24 +223,25 @@ export function saveFold(
   fold: JournalFold,
   from: number,
 ): void {
-  if (!fold.info || fold.offset - from < CHECKPOINT_BYTES) return;
-  const digest = digestBefore(journal, fold.offset);
-  if (!digest) return;
-  const saved: CheckpointState = {
-    offset: fold.offset,
-    ino: statSync(journal).ino,
-    digest,
-    info: fold.info,
-    context: fold.context,
-    pending: fold.pending,
-    restoring: fold.restoring,
-    commands: [...fold.commands.values()],
-    queued: Array.from(fold.commands.queuedValues(), ({ commandId }) => commandId),
-    first: fold.first,
-    analytics: fold.analytics,
-    index: fold.index.save(),
-  };
+  const { info } = fold;
+  if (!info || fold.offset - from < CHECKPOINT_BYTES) return;
   optional(journal, () => {
+    const digest = digestBefore(journal, fold.offset);
+    if (!digest) return;
+    const saved: CheckpointState = {
+      offset: fold.offset,
+      ino: statSync(journal).ino,
+      digest,
+      info,
+      context: fold.context,
+      pending: fold.pending,
+      restoring: fold.restoring,
+      commands: [...fold.commands.values()],
+      queued: Array.from(fold.commands.queuedValues(), ({ commandId }) => commandId),
+      first: fold.first,
+      analytics: fold.analytics,
+      index: fold.index.save(),
+    };
     privateDirectory(join(state.root, 'scans'));
     durableWrite(checkpointPath(state, journal), {
       version: CHECKPOINT_VERSION,
