@@ -179,8 +179,8 @@ export type NativeSessionRolloverRequest = <T>(
 
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
-const refusedParams = (cause: unknown) =>
-  cause instanceof Error && 'code' in cause && cause.code === 'INVALID_PARAMS';
+const hasCode = (cause: unknown, code: string) =>
+  cause instanceof Error && 'code' in cause && cause.code === code;
 
 async function step<T>(failed: string, run: () => Promise<T>): Promise<T> {
   try {
@@ -237,6 +237,28 @@ function checkSource(
 const BRIEF_CHECK_MS = 1_000;
 const BRIEF_CHECKS = 30;
 
+/**
+ * Whether a failed first start leaves no session behind, so the next try may choose another target.
+ * Closing the reserved session tells: it was never there, or is not any more. A host that cannot
+ * tell keeps the plan, because the session may still be starting.
+ */
+async function leftNothing(
+  { params, target }: NativeSessionRollover,
+  cause: unknown,
+  request: NativeSessionRolloverRequest,
+): Promise<boolean> {
+  if (hasCode(cause, 'INVALID_PARAMS')) return true;
+  if (!target || !hasCode(cause, 'NATIVE_SESSION_ERROR')) return false;
+  const { sessionId, executionNodeId } = params;
+  try {
+    await request(Methods.NATIVE_SESSION_CLOSE, { sessionId, executionNodeId });
+    return true;
+  } catch (missing) {
+    // Any other failure says nothing about the start, whose own error the reader sees.
+    return hasCode(missing, 'NOT_FOUND');
+  }
+}
+
 /** Confirms the successor, again on a retry: it may have ended since the last attempt. */
 async function startSuccessor(
   rollover: NativeSessionRollover,
@@ -246,24 +268,24 @@ async function startSuccessor(
     `The new session was not confirmed${rollover.sourceClosed ? '' : ', and this one stays open'}. Retry continues the same start`,
     () =>
       request<{ session: NativeSessionInfo }>(Methods.NATIVE_SESSION_ENSURE, rollover.params).catch(
-        (cause: unknown) => {
-          // Refused, so the next try plans again and may choose another target.
-          if (!rollover.successor && refusedParams(cause))
+        async (cause: unknown) => {
+          if (!rollover.successor && (await leftNothing(rollover, cause, request)))
             throw new StaleNativeSessionRolloverError(errorText(cause), { cause });
           throw cause;
         },
       ),
   );
   if (session.state === 'closed' || session.state === 'closing' || session.state === 'failed') {
+    const failure = `The new session could not start${rollover.sourceClosed ? '' : ', and this one stays open'}: ${session.error ?? session.state}`;
+    // Nothing went to it yet, so the next try may choose another target.
+    if (rollover.target && !rollover.successor) throw new StaleNativeSessionRolloverError(failure);
     // The host keeps an ended session under its ID, so the next try needs another.
     rollover.params = { ...rollover.params, sessionId: newId() };
     rollover.commandId = newId();
     delete rollover.successor;
     delete rollover.briefSent;
     delete rollover.restarted;
-    throw new Error(
-      `The new session could not start${rollover.sourceClosed ? '' : ', and this one stays open'}: ${session.error ?? session.state}`,
-    );
+    throw new Error(failure);
   }
   if (rollover.successor && rollover.successor.generation !== session.generation) {
     // The host moves a queued command to the new run, so the same ID never delivers it twice.

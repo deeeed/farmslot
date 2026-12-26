@@ -278,6 +278,14 @@ export async function setSessionModel(
   assertUnmanagedSession(state, owner, id);
   assertBetweenTurns(record, CHANGING_MODEL);
   const { model: fromModel, effort: fromEffort } = record.info;
+  const { expected } = target;
+  if (
+    expected &&
+    (expected.model !== (fromModel ?? null) || expected.effort !== (fromEffort ?? null))
+  )
+    throw Object.assign(new Error('The model or effort changed meanwhile. Choose again.'), {
+      code: 'NATIVE_SESSION_BUSY',
+    });
   const model = target.model === undefined ? fromModel : (target.model ?? undefined);
   const effort = target.effort === undefined ? fromEffort : (target.effort ?? undefined);
   if (model === fromModel && effort === fromEffort) return snapshotSession(record);

@@ -109,7 +109,11 @@ async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unk
         privacyTier: p.privacyTier,
       });
     case 'setModel':
-      return manager.setModel(p.owner, p.id, { model: p.model, effort: p.effort });
+      return manager.setModel(p.owner, p.id, {
+        model: p.model,
+        effort: p.effort,
+        expected: p.expected,
+      });
     case 'cancelCommand':
       return manager.cancelCommand(p.owner, p.id, p.commandId);
     case 'editQueued':

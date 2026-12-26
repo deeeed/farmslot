@@ -494,6 +494,36 @@ test('a rollover to another runner replaces the whole selection and says where t
   assert.match(summary.consequences.join('\n'), /quotes the last messages.*\n.*no plan mode/);
 });
 
+test('a target that could not start is dropped only once no session is left of it', async () => {
+  const attempt = async (code: string | undefined, close: string | undefined) => {
+    const rollover = planNativeSessionRollover(SOURCE, [SOURCE], ids(), NOW, {
+      target: { runner: 'codex' },
+    });
+    const failed = (message: string, errorCode?: string) =>
+      Promise.reject(Object.assign(new Error(message), errorCode ? { code: errorCode } : {}));
+    const closed: unknown[] = [];
+    const request: NativeSessionRolloverRequest = (method, params) => {
+      if (method === ALL[0]) return failed('no such program', code);
+      closed.push([method, params]);
+      return failed('close failed', close);
+    };
+    const error = await run(rollover, request).catch((cause: unknown) => cause);
+    assert.match(String(error), /no such program/);
+    // Only the reserved session is ever closed here, never the chat being continued.
+    const reserved = { sessionId: 'id-2', executionNodeId: 'node-a' };
+    assert.deepEqual(closed, code ? [[ALL[2], reserved]] : []);
+    return error instanceof StaleNativeSessionRolloverError;
+  };
+  assert.equal(await attempt('NATIVE_SESSION_ERROR', 'NOT_FOUND'), true);
+  // The session may be starting still, so a retry has to go on with it.
+  assert.equal(await attempt('NATIVE_SESSION_ERROR', undefined), false);
+  assert.equal(await attempt(undefined, 'NOT_FOUND'), false);
+
+  const { request } = gateway(new Map(), { state: 'failed', error: 'login expired' });
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW, { target: { runner: 'codex' } });
+  await assert.rejects(run(plan, request), StaleNativeSessionRolloverError);
+});
+
 test('a refused target drops the plan, so another one can be chosen', async () => {
   const rollover = planNativeSessionRollover(SOURCE, [SOURCE], ids(), NOW, {
     target: { runner: 'codex' },

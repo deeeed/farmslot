@@ -163,8 +163,8 @@ export async function withContinuedSessionPrivacy(
 
 /**
  * The runner must take the new model and effort together, and the session's node must list the
- * model. Returns the request with both, so the host sets the pair that was checked and never mixes it
- * with a change made meanwhile.
+ * model. The request goes on with the setting it was checked against, so the host refuses it when
+ * another change came first.
  */
 export async function withCheckedSessionModel(
   params: Record<string, unknown>,
@@ -185,8 +185,7 @@ export async function withCheckedSessionModel(
   }
   const checked = {
     ...params,
-    model: params.model === undefined ? (model ?? null) : params.model,
-    effort: params.effort === undefined ? (effort ?? null) : params.effort,
+    expected: { model: session.model ?? null, effort: session.effort ?? null },
   };
   if (typeof params.model !== 'string') return checked;
   // A named profile of a strict account-catalog runner resolves its models at launch.

@@ -281,9 +281,20 @@ test('setModel stops an idle runner, records model.switched, and the resume star
     manager.create('owner-a', { runner: 'claude', cwd, resumeSessionId: created.nativeSessionId });
   await resume();
 
+  // Checked against a setting that another change replaced since.
+  await assert.rejects(
+    manager.setModel('owner-a', id, {
+      effort: 'low',
+      expected: { model: 'sonnet', effort: 'high' },
+    }),
+    refused('NATIVE_SESSION_BUSY'),
+  );
   // The setting it already has leaves the runner alone.
   assert.equal((await manager.setModel('owner-a', id, { model: 'opus' })).state, 'idle');
-  const changed = await manager.setModel('owner-a', id, { model: 'sonnet' });
+  const changed = await manager.setModel('owner-a', id, {
+    model: 'sonnet',
+    expected: { model: 'opus', effort: 'high' },
+  });
   assert.deepEqual([changed.state, changed.model, changed.effort], ['closed', 'sonnet', 'high']);
   const event = manager.read('owner-a', id).events.find(({ type }) => type === 'model.switched');
   assert.deepEqual(event?.data, {

@@ -564,6 +564,8 @@ export function nativeRunnerDefaultModel(
   return listed && !listed.includes(option.defaultModel) ? (listed[0] ?? '') : option.defaultModel;
 }
 export interface NativeSessionCatalogResult {
+  /** The gateway checks and forwards a chat's new model or runner; an older one ignores the check. */
+  sessionTargets?: true;
   executionNodes?: NativeSessionExecutionNode[];
   runners: NativeRunnerOption[];
   contexts: Array<{

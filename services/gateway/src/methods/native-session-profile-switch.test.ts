@@ -71,7 +71,7 @@ test('a chat continued on another account passes the privacy check of a profile 
   await assert.rejects(check({ continuesSessionId: 'old' }, 'employer'), /not permitted/);
 });
 
-test('a model change is checked, and sent, as the pair it makes', async () => {
+test('a model change is checked as the pair it makes, and names the setting it was checked against', async () => {
   await assert.rejects(
     withCheckedSessionModel({ effort: 'nonsense' }, { runner: 'claude', model: 'opus' }, 'local'),
     (error: unknown) => (error as { code?: string }).code === 'INVALID_PARAMS',
@@ -82,6 +82,6 @@ test('a model change is checked, and sent, as the pair it makes', async () => {
       { runner: 'claude', model: 'opus', effort: 'high' },
       'local',
     ),
-    { sessionId: 's', model: 'opus', effort: null },
+    { sessionId: 's', effort: null, expected: { model: 'opus', effort: 'high' } },
   );
 });

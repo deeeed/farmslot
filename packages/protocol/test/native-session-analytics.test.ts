@@ -1232,3 +1232,21 @@ test('a session with a quoted turn cost is an estimate, not a reported charge', 
   assert.ok(Math.abs((quoted.costUsd ?? 0) - 0.3) < 1e-9);
   assert.equal(quoted.compactCostLabel?.startsWith('~'), true);
 });
+
+test('a model change keeps the tokens already used at the price of the model they ran on', () => {
+  const turn = (sequence: number) =>
+    ev(sequence, 'turn.completed', {
+      commandId: `c${sequence}`,
+      status: 'completed',
+      usage: { tokens: { inputTokens: 100_000, outputTokens: 10_000, totalTokens: 110_000 } },
+    });
+  const cost = (model: string, events: NativeSessionEvent[]) =>
+    deriveNativeSessionAnalytics({ session: { runner: 'claude', model }, events }).costUsd ?? 0;
+  const from = 'claude-sonnet-4-6';
+  const to = 'claude-opus-4-6';
+  const switched = ev(2, 'model.switched', { data: { fromModel: from, toModel: to } });
+  const [before, after] = [cost(from, [turn(1)]), cost(to, [turn(1)])];
+  assert.notEqual(before, after);
+  assert.ok(Math.abs(cost(to, [turn(1), switched]) - before) < 1e-9);
+  assert.ok(Math.abs(cost(to, [turn(1), switched, turn(3)]) - (before + after)) < 1e-9);
+});

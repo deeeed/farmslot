@@ -4,7 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   isNativeSessionBetweenTurns,
   Methods,
-  type NativeRunnerOption,
+  type NativeSessionCatalogResult,
   type NativeSessionInfo,
   type NativeSessionSetModelResult,
   type ReviewSelection,
@@ -24,7 +24,7 @@ import type { NativeSessionApi } from './native-workspace/native-session-api.js'
 
 export interface NativeModelSwitchContext {
   api: NativeSessionApi;
-  runners: readonly NativeRunnerOption[];
+  catalog: NativeSessionCatalogResult;
   onSwitched: (session: NativeSessionInfo) => void;
   /** Opens the rollover to another runner, where the session can roll over. */
   onContinueElsewhere?: () => void;
@@ -140,7 +140,7 @@ export class NativeSessionModelSwitch extends LitElement {
 
   private async open() {
     if (!this.session || !this.context) return;
-    this.picker = nativeModelPicker(this.context.runners, this.session);
+    this.picker = nativeModelPicker(this.context.catalog, this.session);
     this.initial = this.picker?.selection;
     this.error = '';
     await this.updateComplete;

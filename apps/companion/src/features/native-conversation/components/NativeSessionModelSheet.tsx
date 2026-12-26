@@ -35,11 +35,10 @@ function ModelSheet({ session, onChanged, onClose }: ModelSheetProps) {
   const client = useConnectionStore((state) => state.client);
   const connected = useConnectionStore((state) => state.status === 'connected');
   const catalog = useNativeTargetCatalog(true);
-  const runners = catalog.data?.runners;
   const { runner, model, effort, executionNodeId } = session;
   const picker = useMemo(
-    () => runners && nativeModelPicker(runners, { runner, model, effort, executionNodeId }),
-    [runners, runner, model, effort, executionNodeId],
+    () => nativeModelPicker(catalog.data, { runner, model, effort, executionNodeId }),
+    [catalog.data, runner, model, effort, executionNodeId],
   );
   const initial = useMemo(() => picker?.selection, [picker]);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
@@ -104,7 +103,11 @@ function ModelSheet({ session, onChanged, onClose }: ModelSheetProps) {
           />
         ) : (
           <Text style={styles.line}>
-            {catalog.data ? `${runner} is not available on this machine.` : 'Loading models…'}
+            {!catalog.data
+              ? 'Loading models…'
+              : catalog.data.sessionTargets
+                ? `${runner} is not available on this machine.`
+                : 'Update the gateway to change the model of a chat.'}
           </Text>
         )}
         <Text style={styles.line}>

@@ -153,7 +153,7 @@ export function openSessionRollover(host: SessionRolloverHost, session: NativeSe
 }
 
 function continueElsewhere(host: SessionRolloverHost, session: NativeSessionInfo): void {
-  const picker = nativeContinuePicker(host.catalog?.runners ?? [], session);
+  const picker = nativeContinuePicker(host.catalog, session);
   // An attempt that began goes on with the target it has.
   if (!picker || rollovers.get(keyOf(host, session))?.rollover) return;
   continuations.set(host, {
@@ -169,7 +169,7 @@ export function openSessionContinuation(
   host: SessionRolloverHost,
   session: NativeSessionInfo,
 ): (() => void) | undefined {
-  if (!offersRollover(host, session) || !nativeContinuePicker(host.catalog?.runners ?? [], session))
+  if (!offersRollover(host, session) || !nativeContinuePicker(host.catalog, session))
     return undefined;
   return () => {
     openSessionRollover(host, session);
@@ -368,7 +368,7 @@ function renderContinuation(
   // Once an attempt began, its plan holds the target.
   const fixed = Boolean(state?.rollover);
   if (!continuation) {
-    if (fixed || !nativeContinuePicker(host.catalog?.runners ?? [], session)) return nothing;
+    if (fixed || !nativeContinuePicker(host.catalog, session)) return nothing;
     return html`<div class="session-rollover-actions">
       <button
         type="button"

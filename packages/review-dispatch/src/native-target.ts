@@ -12,6 +12,9 @@ import { catalogForNativeRunners } from './catalog.js';
 import { nativeLaunchModelSelection } from './native-launch.js';
 import { ReviewDispatchViewModel } from './view-model.js';
 
+/** What the pickers read; without `sessionTargets` the gateway is too old to offer them. */
+type TargetCatalog = Pick<NativeSessionCatalogResult, 'runners' | 'sessionTargets'> | undefined;
+
 type TargetSession = Pick<NativeSessionInfo, 'runner' | 'executionNodeId'> &
   Partial<Pick<NativeSessionInfo, 'model' | 'effort'>>;
 
@@ -41,11 +44,12 @@ function targetPicker(
 
 /** The model and effort choices of the session's own runner, on what it uses now. */
 export function nativeModelPicker(
-  runners: readonly NativeRunnerOption[],
+  catalog: TargetCatalog,
   session: TargetSession,
 ): ReviewDispatchViewModel | undefined {
+  if (!catalog?.sessionTargets) return undefined;
   return targetPicker(
-    runners.filter((entry) => entry.runner === session.runner),
+    catalog.runners.filter((entry) => entry.runner === session.runner),
     session,
     session.runner,
   );
@@ -53,11 +57,12 @@ export function nativeModelPicker(
 
 /** Every runner of the session's node, starting on another one than its own. */
 export function nativeContinuePicker(
-  runners: readonly NativeRunnerOption[],
+  catalog: TargetCatalog,
   session: TargetSession,
 ): ReviewDispatchViewModel | undefined {
-  const other = runners.find((entry) => entry.runner !== session.runner);
-  return other && targetPicker(runners, session, other.runner);
+  if (!catalog?.sessionTargets) return undefined;
+  const other = catalog.runners.find((entry) => entry.runner !== session.runner);
+  return other && targetPicker(catalog.runners, session, other.runner);
 }
 
 /** Only what the reader changed from `initial`, so an untouched setting is never rewritten. */

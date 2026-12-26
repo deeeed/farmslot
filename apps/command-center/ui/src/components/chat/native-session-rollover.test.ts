@@ -337,7 +337,8 @@ test('continuing in another runner starts there with the last messages, and need
   const claude = runner('claude', 'claude-opus-4');
   assert.equal(
     openSessionContinuation(
-      makeHost(session, { catalog: { runners: [claude], contexts: [] } }).host,
+      makeHost(session, { catalog: { runners: [claude], contexts: [], sessionTargets: true } })
+        .host,
       session,
     ),
     undefined,
@@ -350,7 +351,11 @@ test('continuing in another runner starts there with the last messages, and need
     type: 'command.submitted',
   };
   const view = makeHost(session, {
-    catalog: { runners: [claude, runner('codex', 'gpt-a')], contexts: [] },
+    catalog: {
+      runners: [claude, runner('codex', 'gpt-a')],
+      contexts: [],
+      sessionTargets: true,
+    },
     timeline: () => [
       { key: 1, kind: 'user', text: 'fix the login', event },
       { key: 2, kind: 'assistant', text: 'Login fixed.', event },

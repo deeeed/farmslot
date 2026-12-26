@@ -25,10 +25,11 @@ const codex: NativeRunnerOption = {
   modes: ['default'],
 };
 const runners = [claude, codex];
+const catalog = { runners, sessionTargets: true } as const;
 const session = { runner: 'claude', model: 'sonnet', effort: 'high', executionNodeId: 'local' };
 
 test('the model picker starts on the current setting and sends only what changed', () => {
-  const picker = nativeModelPicker(runners, session);
+  const picker = nativeModelPicker(catalog, session);
   assert.ok(picker?.selection);
   assert.deepEqual(
     picker.catalog.runners.map(({ id }) => id),
@@ -39,11 +40,11 @@ test('the model picker starts on the current setting and sends only what changed
   assert.equal(nativeModelChange(initial, picker.selection), undefined);
   picker.setModel(picker.rows[0]!.id, null);
   assert.deepEqual(nativeModelChange(initial, picker.selection), { model: null });
-  assert.equal(nativeModelPicker([codex], session), undefined);
+  assert.equal(nativeModelPicker({ ...catalog, runners: [codex] }, session), undefined);
 });
 
 test('continuing elsewhere starts on another runner with its own defaults', () => {
-  const picker = nativeContinuePicker(runners, session);
+  const picker = nativeContinuePicker(catalog, session);
   assert.ok(picker?.selection);
   assert.equal(picker.selection.runner, 'codex');
   assert.equal(picker.selection.effort, null);
@@ -65,5 +66,8 @@ test('continuing elsewhere starts on another runner with its own defaults', () =
       modes: ['default'],
     },
   );
-  assert.equal(nativeContinuePicker([claude], session), undefined);
+  assert.equal(nativeContinuePicker({ ...catalog, runners: [claude] }, session), undefined);
+  // An older gateway would start it without the account check.
+  assert.equal(nativeContinuePicker({ runners }, session), undefined);
+  assert.equal(nativeModelPicker({ runners }, session), undefined);
 });

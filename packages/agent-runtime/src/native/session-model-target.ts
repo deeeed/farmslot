@@ -4,6 +4,8 @@ import type { PrivacyTier } from '@farmslot/protocol';
 export interface SessionModelTarget {
   model?: string | null;
   effort?: string | null;
+  /** The setting the change was checked against; another one by now refuses the change. */
+  expected?: { model: string | null; effort: string | null };
 }
 
 /** What a session resumes on after its runner stops: another account, or another model. */
@@ -30,8 +32,19 @@ function setting(value: unknown, name: string): string | null {
 export function parseSessionModelTarget(params: Record<string, unknown>): SessionModelTarget {
   if (params.model === undefined && params.effort === undefined)
     throw invalid('Choose a model or an effort to change');
+  const { expected } = params;
+  if (expected !== undefined && (typeof expected !== 'object' || expected === null))
+    throw invalid('expected must name a model and an effort');
   return {
     ...(params.model !== undefined ? { model: setting(params.model, 'model') } : {}),
     ...(params.effort !== undefined ? { effort: setting(params.effort, 'effort') } : {}),
+    ...(expected
+      ? {
+          expected: {
+            model: setting('model' in expected ? expected.model : undefined, 'expected.model'),
+            effort: setting('effort' in expected ? expected.effort : undefined, 'expected.effort'),
+          },
+        }
+      : {}),
   };
 }

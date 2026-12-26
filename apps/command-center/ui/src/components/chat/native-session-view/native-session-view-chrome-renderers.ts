@@ -262,19 +262,20 @@ function headerModelSwitch(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
 ): NativeModelSwitchContext | undefined {
-  const runners = host.catalog?.runners;
+  const { catalog } = host;
   if (
     !session ||
     host.worker ||
     host.fixedTarget ||
     isCopilotNativeSession(session, resolvedCopilotTarget(host)) ||
     !canSetNativeSessionModel(session) ||
-    !runners?.some((entry) => entry.runner === session.runner)
+    !catalog?.sessionTargets ||
+    !catalog.runners.some((entry) => entry.runner === session.runner)
   )
     return undefined;
   return {
     api: host.api,
-    runners,
+    catalog,
     onSwitched: (next) => showChangedSession(host, next),
     onContinueElsewhere: openSessionContinuation(host, session),
   };

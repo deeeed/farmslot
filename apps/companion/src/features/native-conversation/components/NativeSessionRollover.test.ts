@@ -108,9 +108,10 @@ const runners: NativeRunnerOption[] = [
   },
   { runner: 'codex', models: ['gpt-a'], defaultModel: 'gpt-a', modes: ['default'] },
 ];
+const catalog = { status: 'ready', data: { runners, contexts: [], sessionTargets: true } };
 mock.module('../use-native-target-catalog', {
   namedExports: {
-    useNativeTargetCatalog: () => ({ status: 'ready', data: { runners, contexts: [] } }),
+    useNativeTargetCatalog: () => catalog,
   },
 });
 /** The account choice for the target runner; its own reads are covered elsewhere. */

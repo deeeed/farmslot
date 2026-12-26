@@ -24,8 +24,8 @@ export function useContinuationTarget(session: NativeSessionInfo, visible: boole
   const runners = catalog?.runners;
   const { runner, executionNodeId } = session;
   const picker = useMemo(
-    () => runners && nativeContinuePicker(runners, { runner, executionNodeId }),
-    [runners, runner, executionNodeId],
+    () => nativeContinuePicker(catalog, { runner, executionNodeId }),
+    [catalog, runner, executionNodeId],
   );
   const selection = elsewhere ? picker?.selection : undefined;
   const profiles = useNativeProfileSelection({
