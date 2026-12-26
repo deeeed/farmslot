@@ -189,6 +189,17 @@ function prepareSessionLaunchParams(
   return Object.assign({}, options.params, { safeReadRoots: roots });
 }
 
+function supportedMode(
+  params: NativeSessionCreateParams,
+  transport: NativeRunnerTransport,
+  previous: SessionRecord | undefined,
+) {
+  const mode = params.mode ?? previous?.info.mode ?? 'default';
+  if (!transport.adapter.capabilities.modes.includes(mode))
+    throw new Error('Native runner does not support this interaction mode');
+  return mode;
+}
+
 async function startSession(options: StartSessionOptions): Promise<NativeSessionInfo> {
   const {
     state,
@@ -228,9 +239,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       : undefined;
   const continuation = options.continuation ?? previous?.context;
   const continuedHome = continuation?.continuedHome;
-  const mode = params.mode ?? previous?.info.mode ?? 'default';
-  if (!transport.adapter.capabilities.modes.includes(mode))
-    throw new Error('Native runner does not support this interaction mode');
+  const mode = supportedMode(params, transport, previous);
   const { resolved, filesystemPolicy, processSandbox, runnerEnvironment } =
     await resolveLaunchRuntime({
       state,
@@ -248,7 +257,6 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       standaloneEnv: requestedEnv,
     });
   const bridged = await bridgeWorkerConversation(previous, accountSwitch, profile);
-  // Its runner must not read or write files that a restore is still putting back.
   for (let restore; (restore = restoreAround(state, params.cwd)); ) await restore;
   // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
   const existing = recheckReservationPreconditions({ ...options, transport, profile, previous });

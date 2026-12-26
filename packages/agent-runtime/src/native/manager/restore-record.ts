@@ -54,12 +54,14 @@ const restoringCheckouts = new WeakMap<ManagerState, Set<RestoringCheckout>>();
 
 /**
  * Keeps sessions from starting in the checkout at `root` until the returned function is called.
- * Taken before looking for other sessions there, so that each side sees the other.
+ * Taken before looking for other sessions there, so that each side sees the other. Undefined when
+ * another restore has it.
  */
-export function holdCheckout(state: ManagerState, root: string): () => void {
+export function holdCheckout(state: ManagerState, root: string): (() => void) | undefined {
+  const all = restoringCheckouts.get(state) ?? new Set();
+  if ([...all].some((held) => held.root === root)) return undefined;
   let release = () => {};
   const held = { root, done: new Promise<void>((resolve) => (release = resolve)) };
-  const all = restoringCheckouts.get(state) ?? new Set();
   restoringCheckouts.set(state, all.add(held));
   return () => {
     all.delete(held);
@@ -67,7 +69,10 @@ export function holdCheckout(state: ManagerState, root: string): () => void {
   };
 }
 
-/** Resolves once no restore writes in the checkout around `cwd`; undefined when none does now. */
+/**
+ * The restore writing in the checkout around `cwd`, if any. A runner must not start there before it
+ * is done; look again after waiting, and reserve the session in the same tick as the last look.
+ */
 export function restoreAround(state: ManagerState, cwd: string): Promise<void> | undefined {
   const all = restoringCheckouts.get(state);
   if (!all?.size) return undefined;

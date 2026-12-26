@@ -475,6 +475,7 @@ checkpoints are no longer under the session's refs is refused as no longer retai
 included. The host takes a safety checkpoint first and appends `files.restored`; the same call with
 that event's `sequence` undoes the restore. Only files of the working tree change: `HEAD`, the index,
 branches and the conversation stay, and the runner is told which files changed with its next message.
+A file that the restored state ignores is left alone, even when the turn made Git see it.
 It is refused while a turn or subagent runs, while another open session or a working run uses the
 checkout, when a file Git ignores is in the way, and when the checkpoint is no longer retained. A new
 model or account restarts the runner, which drops the earlier checkpoints. A session that starts in

@@ -142,6 +142,36 @@ test('an ignored file where a restored folder goes refuses the restore', async (
   assert.equal(read('data'), 'only copy\n');
 });
 
+test('a restore leaves files that the state it returns to ignores', async (t) => {
+  const { git, checkpoints, file, read } = await checkout(t);
+  const older = await checkpoints.take();
+  writeFileSync(file('.gitignore'), '/settings\ncache/\n');
+  writeFileSync(file('settings'), 'secret\n');
+  mkdirSync(file('sub/cache'), { recursive: true });
+  writeFileSync(file('sub/cache/a'), 'a\n');
+  const ignoring = await checkpoints.take();
+  const kept = () => [read('settings'), read('sub/cache/a')];
+
+  // Undo of a restore that took the ignore rules away.
+  const restored = (await checkpoints.restore(older, allowed))!;
+  assert.equal(read('.gitignore'), undefined);
+  const undone = (await checkpoints.restore(restored.changes.from!, allowed))!;
+  assert.deepEqual(kept(), ['secret\n', 'a\n']);
+  assert.deepEqual(
+    undone.changes.files.map((entry) => entry.path),
+    ['.gitignore'],
+  );
+  assert.ok(await checkpoints.restore(undone.changes.from!, allowed), 'and again');
+
+  // A turn that took them away itself; what it added is still deleted.
+  writeFileSync(file('settings'), 'edited\n');
+  writeFileSync(file('added'), 'added\n');
+  assert.equal((await checkpoints.restore(ignoring, allowed))!.incomplete, undefined);
+  assert.deepEqual(kept(), ['edited\n', 'a\n']);
+  assert.equal(read('added'), undefined);
+  assert.equal(git('status', '--porcelain'), '?? .gitignore\n');
+});
+
 test('files that cannot be read back after the restore still leave a way to undo it', async (t) => {
   const { checkpoints, file, read } = await checkout(t);
   writeFileSync(file('a.txt'), 'before\n');
@@ -187,24 +217,28 @@ function chat(t: TestContext) {
   return { fixture, repo, git, manager, open, turn };
 }
 
+/** The disk of a host that died once Git had written: nothing journaled after the intent. */
+function diedRestoring(from: string, to: string, id: string): void {
+  const lines = readFileSync(join(from, `${id}.journal`), 'utf8').split('\n');
+  const intent = lines
+    .map((line) => Boolean(line && JSON.parse(line).fileRestore?.writing))
+    .lastIndexOf(true);
+  assert.ok(intent > 0);
+  mkdirSync(to, { mode: 0o700 });
+  copyFileSync(join(from, 'metadata.json'), join(to, 'metadata.json'));
+  writeFileSync(join(to, `${id}.journal`), `${lines.slice(0, intent + 1).join('\n')}\n`, {
+    mode: 0o600,
+  });
+}
+
 test('a host that dies while restoring leaves an undo, and the resumed agent is told', async (t) => {
   const { fixture, repo, manager, open, turn } = chat(t);
   const { session, changed } = await turn();
   await manager.restoreFiles('owner', session.id, changed.sequence);
   process.kill(manager.inspect('owner', session.id).processPid!, 'SIGKILL');
   await until(() => manager.inspect('owner', session.id).processStopped === true);
-
-  // The disk of a host that died once Git had written: nothing in its journal after the intent.
-  const journal = `${session.id}.journal`;
-  const lines = readFileSync(join(fixture.root, journal), 'utf8').split('\n');
-  const intent = lines.findIndex((line) => line && JSON.parse(line).fileRestore?.writing);
-  assert.ok(intent > 0);
   const root = join(fixture.cwd, 'next-state');
-  mkdirSync(root, { mode: 0o700 });
-  copyFileSync(join(fixture.root, 'metadata.json'), join(root, 'metadata.json'));
-  writeFileSync(join(root, journal), `${lines.slice(0, intent + 1).join('\n')}\n`, {
-    mode: 0o600,
-  });
+  diedRestoring(fixture.root, root, session.id);
 
   const next = open(root);
   const restores = () =>
@@ -214,14 +248,41 @@ test('a host that dies while restoring leaves an undo, and the resumed agent is 
   assert.equal(existsSync(join(repo, 'effects')), false);
   await next.restoreFiles('owner', session.id, restores()[0]!.sequence);
   assert.equal(readFileSync(join(repo, 'effects'), 'utf8'), 'first\n');
+  const input = () => readFileSync(join(repo, 'native-turn.json'), 'utf8');
   await next.send('owner', session.id, 'second', 'second');
-  await until(() => existsSync(join(repo, 'inputs')));
-  await until(() => /second/.test(readFileSync(join(repo, 'native-turn.json'), 'utf8')));
-  assert.match(
-    readFileSync(join(repo, 'native-turn.json'), 'utf8'),
-    /restored files in this working tree.*effects.*second/,
-  );
+  await until(() => /second/.test(input()));
+  assert.match(input(), /restored files in this working tree.*effects.*second/);
   await until(() => next.inspect('owner', session.id).state === 'idle');
+});
+
+test('a failed session is restored one at a time, and its interrupted restore is not lost', async (t) => {
+  const { fixture, repo, manager, open, turn } = chat(t);
+  const first = await turn();
+  const fail = async (id: string) => {
+    process.kill(manager.inspect('owner', id).processPid!, 'SIGKILL');
+    await until(() => manager.inspect('owner', id).processStopped === true);
+  };
+  await fail(first.session.id);
+  const second = await turn();
+  await fail(second.session.id);
+  assert.equal(manager.inspect('owner', first.session.id).state, 'failed');
+
+  // Neither is open, so only the restores themselves keep each other out.
+  const restores = await Promise.allSettled(
+    [first, second].map(({ session, changed }) =>
+      manager.restoreFiles('owner', session.id, changed.sequence),
+    ),
+  );
+  assert.deepEqual(restores.map(({ status }) => status).sort(), ['fulfilled', 'rejected']);
+  const { session, changed } = restores[0]!.status === 'fulfilled' ? first : second;
+
+  const root = join(fixture.cwd, 'next-state');
+  diedRestoring(fixture.root, root, session.id);
+  const next = open(root);
+  const restored = allEvents(next, session.id).filter((event) => event.type === 'files.restored');
+  assert.deepEqual(restored[0]?.data, { sequence: changed.sequence, incomplete: true });
+  await next.restoreFiles('owner', session.id, restored[0]!.sequence);
+  assert.match(readFileSync(join(repo, 'effects'), 'utf8'), /^first\n/);
 });
 
 test('a session that starts in a checkout being restored waits until its files are back', async (t) => {

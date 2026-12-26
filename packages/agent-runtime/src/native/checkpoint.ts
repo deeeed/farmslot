@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { NativeTurnChanges, NativeTurnFile } from '@farmslot/protocol';
 
+import { withIgnoredFiles } from './checkpoint-ignored.js';
 import { git } from './workspace.js';
 
 /** Hidden refs under which a session's checkpoints stay reachable, one ref per checkpoint. */
@@ -195,8 +196,8 @@ export class NativeCheckpoints {
   /**
    * Puts the working tree's files back as checkpoint `from` holds them; `undefined` when it is no
    * longer retained. The files as they were are the checkpoint `changes.from`, so restoring that
-   * undoes this. Files no checkpoint holds (ignored, or over the size limit) stay, and one in the
-   * way refuses the restore. `beforeWrite` gets what the restore will change right before the first
+   * undoes this. Files no checkpoint holds (ignored, or over the size limit) stay, as do those that
+   * `from` ignores, and one in the way refuses the restore. `beforeWrite` gets what the restore will change right before the first
    * write, and can still refuse it. A rejection means that no file was written.
    */
   restore(
@@ -206,7 +207,13 @@ export class NativeCheckpoints {
     return this.serial(async () => {
       if (!(await retainedCheckpoints(this.root, this.prefix)).has(from)) return undefined;
       const safety = await this.snapshot();
-      const planned = await this.diff(safety, from);
+      const { root, gitDir, indexDir } = this;
+      const deleted = (await this.diff(safety, from)).filter((file) => file.status === 'deleted');
+      const target = await withIgnoredFiles(
+        { root, gitDir, indexDir, safety, from },
+        deleted.map((file) => file.path),
+      );
+      const planned = await this.diff(safety, target);
       if (!planned.length) return { changes: { from: safety, to: safety, files: [] } };
       await this.assertNothingInTheWay(planned);
       const plan = await this.changes(safety, from, planned);
@@ -217,7 +224,7 @@ export class NativeCheckpoints {
         // a file changed since. No timeout, because stopping it halfway leaves files half restored.
         await git(
           this.root,
-          ['read-tree', '-m', '-u', safety, from],
+          ['read-tree', '-m', '-u', safety, target],
           undefined,
           { GIT_INDEX_FILE: path.join(this.indexDir, 'index') },
           undefined,
@@ -230,7 +237,7 @@ export class NativeCheckpoints {
         // Git only warns about a file it could not remove, so the outcome is read from the files.
         const now = await this.snapshot();
         if (!failure || now !== safety) {
-          const differing = new Set((await this.diff(from, now)).map((file) => file.path));
+          const differing = new Set((await this.diff(target, now)).map((file) => file.path));
           return {
             changes: await this.changes(safety, now),
             ...(planned.some((file) => differing.has(file.path)) ? { incomplete: true } : {}),

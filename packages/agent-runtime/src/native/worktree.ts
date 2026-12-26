@@ -18,6 +18,7 @@ import { isWithin } from '../execution-template/bundled-catalog.js';
 import type { NativeSessionClient } from './client.js';
 import { limiter, readWorktreeSource, WORKTREE_SOURCE_FILE } from './cwd-git.js';
 import { NativeSessionMethodError } from './method-error.js';
+import { privateRootDirectory } from './storage.js';
 import { git } from './workspace.js';
 
 /** A checkout of a large repository takes far longer than a read. */
@@ -76,7 +77,7 @@ export interface AddWorktreeInput {
   checkoutPath: string;
   /** Commit or ref to check out. */
   target: string;
-  /** New branch at `target`; without one the worktree has a detached HEAD. */
+  /** Existing branch to check out in place of `target`; without one, `target` is detached. */
   branch?: string;
   /** Fetched before `target` is resolved. */
   fetch?: { remote: string; ref: string };
@@ -99,9 +100,7 @@ export async function addWorktree(
   await worktreeGit(repoPath, [
     'worktree',
     'add',
-    ...(branch ? ['--no-track', '-b', branch] : ['--detach']),
-    checkoutPath,
-    target,
+    ...(branch ? [checkoutPath, branch] : ['--detach', checkoutPath, target]),
   ]);
   const headSha = await worktreeGit(checkoutPath, ['rev-parse', 'HEAD']);
   await input.prepare?.(checkoutPath);
@@ -227,6 +226,11 @@ export function createSessionWorktree(
       throw invalid(`Branch ${branch} already exists`);
     const commit = await baseCommit(repo, base);
     const checkout = path.join(root, `${path.basename(repo)}-${randomUUID()}`);
+    // Created here, only when no such branch exists, so that `discard` never deletes another one:
+    // a file system that ignores case can hold it under a name the check above did not match.
+    await worktreeGit(repo, ['update-ref', ref, commit, '']).catch((error: unknown) => {
+      throw invalid(`Could not create branch ${branch}: ${(error as Error).message}`);
+    });
     const discard = async () => {
       // Without --force: Git keeps a worktree that holds changes. The branch goes only from `commit`.
       if (existsSync(checkout)) await worktreeGit(repo, ['worktree', 'remove', checkout]);
@@ -270,6 +274,8 @@ export async function createInWorkspace(
   const options = parseSessionWorktree(workspace);
   if (!options) return create(params);
   if (params.resumeSessionId) throw invalid('A resumed conversation stays in its own folder');
+  // The first chat can come before the host that otherwise makes its folder, private to this user.
+  privateRootDirectory(client.root);
   const worktree = await createSessionWorktree(
     path.join(client.root, NATIVE_WORKTREES_DIR),
     params.cwd,

@@ -35,6 +35,9 @@ test('two chats started in new worktrees of one repository edit the same file on
   const { repo, git } = repository(t);
   const fixture = setup();
   t.after(() => stopNativeStack(fixture));
+  // The worktree comes first, before any host made the state directory.
+  const umask = process.umask(0o022);
+  t.after(() => process.umask(umask));
   const client = new NativeSessionClient(fixture.root);
   const start = async (workspace: object) => {
     const result = await routeNativeSession(client, 'owner', Methods.NATIVE_SESSION_CREATE, {
@@ -108,6 +111,16 @@ test('a worktree starts at its base, in the same subfolder, and is a plain entry
   await older.discard();
   assert.equal(existsSync(older.cwd), false);
   assert.equal(git('branch', '--list', 'o'), '');
+});
+
+test('a start that fails leaves an existing branch, also on a disk that ignores case', async (t) => {
+  const { repo, git, root } = repository(t);
+  git('branch', 'MyBranch');
+  const start = createSessionWorktree(root, repo, { branch: 'mybranch' }, roomy);
+  if (existsSync(join(repo, '.git/refs/heads/mybranch')))
+    await assert.rejects(start, /Could not create branch mybranch/);
+  else await start;
+  assert.match(git('branch', '--list', 'MyBranch'), /MyBranch/);
 });
 
 test('a folder that is a link out of the repository on the base is refused', async (t) => {

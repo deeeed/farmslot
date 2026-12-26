@@ -112,6 +112,8 @@ export async function restoreSessionFiles(
     if (!checkpoints) throw refuse('INVALID_PARAMS', 'This session is not in a Git working tree');
     // From here on a session that starts in this checkout waits for the restore.
     release = holdCheckout(state, checkpoints.root);
+    if (!release)
+      throw refuse('NATIVE_SESSION_BUSY', 'Another session is restoring files in this checkout');
     await assertSoleSession(state, record, checkpoints.root);
     const restored = await writeFiles(state, record, checkpoints, from, data);
     if (!restored) throw refuse('NOT_FOUND', "This turn's files are no longer retained");
