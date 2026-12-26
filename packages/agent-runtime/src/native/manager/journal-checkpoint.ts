@@ -32,20 +32,32 @@ const DIGEST_BYTES = 64 * 1024;
 /** A checkpoint holds what a saved window is made of, so a new window version starts both again. */
 const CHECKPOINT_VERSION = `1.${SAVED_WINDOW_VERSION}`;
 
-interface SavedCheckpoint {
-  version: string;
+interface CheckpointState {
   /** Bytes of the journal folded, up to and including a newline. */
   offset: number;
+  /** The journal file, and a digest of its bytes just before `offset`. */
+  ino: number;
   digest: string;
   info: NativeSessionInfo;
   context?: Record<string, string>;
   pending: NativeSessionEvent[];
   restoring: boolean;
   commands: StoredCommand[];
+  /** Queued command IDs in queue order, which a steer that was refused can change. */
+  queued: string[];
   first?: NativeSessionEvent;
   analytics?: NativeSessionAnalyticsAccumulator;
   index: SavedTurnIndex;
 }
+
+interface SavedCheckpoint {
+  version: string;
+  /** Of `state`, so one that was altered or cut short is never resumed from. */
+  checksum: string;
+  state: CheckpointState;
+}
+
+const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('base64url');
 
 /**
  * An entry marked `sameAvailableCommands` leaves out the command catalog its session kept, so a
@@ -121,16 +133,21 @@ function digestBefore(journal: string, offset: number): string | undefined {
       if (read <= 0) return undefined;
       filled += read;
     }
-    return bytes.at(-1) === 10 ? createHash('sha256').update(bytes).digest('base64url') : undefined;
+    return bytes.at(-1) === 10 ? sha256(bytes) : undefined;
   } finally {
     closeSync(fd);
   }
 }
 
-function readCheckpoint(file: string): SavedCheckpoint | undefined {
+function readCheckpoint(file: string): CheckpointState | undefined {
   if (!existsSync(file)) return undefined;
   try {
-    return readJson<SavedCheckpoint>(file);
+    const saved = readJson<Partial<SavedCheckpoint> | null>(file);
+    return saved?.version === CHECKPOINT_VERSION &&
+      saved.state &&
+      saved.checksum === sha256(JSON.stringify(saved.state))
+      ? saved.state
+      : undefined;
   } catch (error) {
     // As for a summary: a torn one only costs the full scan, a foreign or unsafe file still throws.
     if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
@@ -140,15 +157,16 @@ function readCheckpoint(file: string): SavedCheckpoint | undefined {
 }
 
 /**
- * A fold resumed from the journal's checkpoint, or an empty one. The checkpoint counts only while
- * the journal still names the same owner in its first line and still has the bytes it ended at;
- * a journal is otherwise only appended to.
+ * A fold resumed from the journal's checkpoint, or an empty one. The checkpoint counts only for the
+ * same file, whose first line still names the same owner and which still has the bytes the
+ * checkpoint ended at; like a summary, it relies on a journal only ever being appended to.
  */
 export function openFold(state: ManagerState, journal: string): JournalFold {
   const fold = new JournalFold();
   const saved = readCheckpoint(checkpointPath(state, journal));
   if (
-    saved?.version !== CHECKPOINT_VERSION ||
+    !saved ||
+    saved.ino !== statSync(journal).ino ||
     saved.info.id !== basename(journal, '.journal') ||
     saved.info.ownerPrincipalId !== readJournalOwnerSync(journal) ||
     saved.digest !== digestBefore(journal, saved.offset)
@@ -163,7 +181,20 @@ export function openFold(state: ManagerState, journal: string): JournalFold {
   fold.analytics = saved.analytics;
   fold.index = TurnIndex.restore(saved.index);
   for (const command of saved.commands) fold.commands.set(command.commandId, command);
+  fold.commands.restoreQueue(saved.queued);
   return fold;
+}
+
+/**
+ * Run checkpoint upkeep whose failure (a full disk, say) must not fail what it follows: a caller
+ * told that its durable entry failed would undo it in memory. A later scan then only reads more.
+ */
+function optional(journal: string, run: () => void): void {
+  try {
+    run();
+  } catch (error) {
+    console.warn(`No scan checkpoint for ${basename(journal)}:`, error);
+  }
 }
 
 /** Save a fold that read at least `CHECKPOINT_BYTES` past byte `from`, where it started. */
@@ -176,21 +207,28 @@ export function saveFold(
   if (!fold.info || fold.offset - from < CHECKPOINT_BYTES) return;
   const digest = digestBefore(journal, fold.offset);
   if (!digest) return;
-  const file = checkpointPath(state, journal);
-  privateDirectory(join(state.root, 'scans'));
-  durableWrite(file, {
-    version: CHECKPOINT_VERSION,
+  const saved: CheckpointState = {
     offset: fold.offset,
+    ino: statSync(journal).ino,
     digest,
     info: fold.info,
     context: fold.context,
     pending: fold.pending,
     restoring: fold.restoring,
     commands: [...fold.commands.values()],
+    queued: Array.from(fold.commands.queuedValues(), ({ commandId }) => commandId),
     first: fold.first,
     analytics: fold.analytics,
     index: fold.index.save(),
-  } satisfies SavedCheckpoint);
+  };
+  optional(journal, () => {
+    privateDirectory(join(state.root, 'scans'));
+    durableWrite(checkpointPath(state, journal), {
+      version: CHECKPOINT_VERSION,
+      checksum: sha256(JSON.stringify(saved)),
+      state: saved,
+    } satisfies SavedCheckpoint);
+  });
 }
 
 /** A fold for a replay to feed when the journal's next checkpoint is due. */
@@ -215,14 +253,14 @@ export function advanceCheckpoint(
   size: number,
 ): void {
   if (size - (checkpointed.get(record) ?? 0) < CHECKPOINT_BYTES) return;
-  const fold = openFold(state, journal);
-  const from = fold.offset;
-  if (size - from < CHECKPOINT_BYTES) {
-    checkpointed.set(record, from);
-    return;
-  }
   checkpointed.set(record, size);
-  if (size - from > LIVE_FOLD_BYTES) return;
-  foldJournal(journal, fold);
-  saveFold(state, journal, fold, from);
+  optional(journal, () => {
+    const fold = openFold(state, journal);
+    const from = fold.offset;
+    if (size - from < CHECKPOINT_BYTES) checkpointed.set(record, from);
+    else if (size - from <= LIVE_FOLD_BYTES) {
+      foldJournal(journal, fold);
+      saveFold(state, journal, fold, from);
+    }
+  });
 }

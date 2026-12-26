@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs, {
   appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs';
@@ -116,9 +119,11 @@ function variedEntries(info: NativeSessionInfo): JournalEntry[] {
     ...extra,
   });
   entries.push({ event: event({ type: 'tool.started', nativeId: 'early', text: undefined }) });
-  entries.push({
-    commands: [receipt('waiting', { state: 'pending', submitted: false, queued: true })],
-  });
+  const queued = { state: 'pending', submitted: false, queued: true };
+  // A steer that was refused puts its message back behind a later one.
+  entries.push({ commands: [receipt('waiting', queued), receipt('later', queued)] });
+  entries.push({ commands: [receipt('waiting', { ...queued, queued: false })] });
+  entries.push({ commands: [receipt('waiting', queued)] });
   for (let turn = 0; turn < 110; turn++) {
     const commandId = `c${turn}`;
     entries.push({
@@ -266,8 +271,14 @@ test('a checkpoint that does not match its journal is ignored', (t) => {
   const file = checkpointPath(state, path);
   const saved = readFileSync(file, 'utf8');
   const journal = readFileSync(path, 'utf8');
-  const wrong = JSON.parse(saved);
-  wrong.analytics.totalUserMessages = 1e6;
+  const sealed = (change: object, version = JSON.parse(saved).version) => {
+    const { state: kept } = JSON.parse(saved);
+    const analytics = { ...kept.analytics, totalUserMessages: 1e6 };
+    const next = { ...kept, analytics, ...change };
+    const checksum = createHash('sha256').update(JSON.stringify(next)).digest('base64url');
+    return { version, checksum, state: next };
+  };
+  const wrong = sealed({});
   const users = () =>
     (scanned(state, path) as { window: { analytics: { totalUserMessages: number } } }).window
       .analytics.totalUserMessages;
@@ -278,19 +289,32 @@ test('a checkpoint that does not match its journal is ignored', (t) => {
 
   use(saved.slice(0, 1000));
   assert.equal(users(), LARGE / 60, 'torn');
-  use({ ...wrong, version: 'older' });
+  for (const content of ['null', '{}', JSON.stringify({ version: wrong.version, state: {} })]) {
+    use(content);
+    assert.equal(users(), LARGE / 60, content);
+  }
+  use({ ...wrong, checksum: JSON.parse(saved).checksum });
+  assert.equal(users(), LARGE / 60, 'altered');
+  use(sealed({}, 'older'));
   assert.equal(users(), LARGE / 60, 'another version');
-  use({ ...wrong, info: { ...info, ownerPrincipalId: 'someone-else' } });
+  use(sealed({ info: { ...info, ownerPrincipalId: 'someone-else' } }));
   assert.equal(users(), LARGE / 60, 'another owner than the journal names');
   use(wrong);
+  writeFileSync(`${path}.copy`, journal, { mode: 0o600 });
+  renameSync(`${path}.copy`, path);
+  assert.equal(users(), LARGE / 60, 'another file in its place');
+  const { ino } = statSync(path);
+  const same = sealed({ ino });
+  use(same);
+  assert.equal(users(), 1e6);
   // Cut back mid-way, then grown past the checkpoint again with other events.
   truncateSync(path, journal.indexOf('\n', journal.length / 2) + 1);
   const kept = readFileSync(path, 'utf8').split('\n').length - 2;
   assert.equal(users(), Math.ceil(kept / 60), 'shorter than the checkpoint');
-  use(wrong);
+  use(same);
   for (let sequence = kept + 1; sequence <= LARGE + 60; sequence++)
     appendFileSync(path, `${JSON.stringify({ event: textEvent('large', sequence, PAD) })}\n`);
-  assert.ok(statSync(path).size > wrong.offset);
+  assert.ok(statSync(path).size > same.state.offset);
   assert.equal(users(), Math.ceil(kept / 60), 'other bytes than were folded');
 });
 const PAD = 'x'.repeat(4_000);
@@ -303,13 +327,35 @@ test('a running session keeps a checkpoint near its end for the host that follow
   const text = '漢'.repeat(30_000);
   while (statSync(path).size < 1.3 * CHECKPOINT_BYTES)
     appendSessionEvent(state, record, { type: 'thinking.delta', text });
-  const { offset } = JSON.parse(readFileSync(checkpointPath(state, path), 'utf8'));
+  const { offset } = JSON.parse(readFileSync(checkpointPath(state, path), 'utf8')).state;
   assert.ok(offset >= CHECKPOINT_BYTES);
   appendFileSync(path, `${JSON.stringify({ info: { ...record.info, ...SETTLED } })}\n`);
   let resumed: unknown;
   const read = bytesRead(() => (resumed = scanned(state, path)));
   assert.ok(read < statSync(path).size / 2, `${read} bytes read`);
   assert.deepEqual(resumed, fullScan(state, path));
+});
+
+test('a checkpoint that cannot be written does not fail the entry it follows', (t) => {
+  const state = stateFor(t);
+  writeFileSync(join(state.root, 'scans'), 'in the way');
+  const record = reserveSessionRecord(state, makeInfo('live'), {}, []);
+  const path = join(state.root, 'live.journal');
+  const filler = JSON.stringify({ event: textEvent('live', 1, 'x'.repeat(CHECKPOINT_BYTES)) });
+  appendFileSync(path, `${filler}\n`);
+  appendSessionEvent(state, record, { type: 'text.delta', text: 'kept' });
+  assert.ok(readFileSync(path, 'utf8').trimEnd().split('\n').at(-1)!.includes('kept'));
+  assert.equal(readFileSync(join(state.root, 'scans'), 'utf8'), 'in the way');
+});
+
+test('startup cleanup does not follow a linked directory', (t) => {
+  const state = stateFor(t);
+  const other = join(state.root, '..', 'other');
+  mkdirSync(other);
+  writeFileSync(join(other, 'kept.json'), '{}');
+  symlinkSync(other, join(state.root, 'scans'));
+  loadPersistedSessions(state, () => {});
+  assert.ok(existsSync(join(other, 'kept.json')));
 });
 
 test('a checkpoint goes with its journal', (t) => {

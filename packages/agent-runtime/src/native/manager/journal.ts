@@ -4,6 +4,7 @@ import {
   existsSync,
   fstatSync,
   fsyncSync,
+  lstatSync,
   openSync,
   readdirSync,
   renameSync,
@@ -398,7 +399,8 @@ export function loadPersistedSessions(
   }
   // A summary or checkpoint whose journal is gone (archived, or removed by hand) is not kept.
   for (const directory of ['summaries', 'scans'].map((name) => join(state.root, name))) {
-    if (!existsSync(directory)) continue;
+    // Never through a link, into a directory that is not the host's.
+    if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) continue;
     for (const name of readdirSync(directory))
       if (
         name.endsWith('.json') &&
