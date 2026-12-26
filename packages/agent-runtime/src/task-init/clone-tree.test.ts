@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+
+import { cloneInputTree } from './clone-tree.js';
+import {
+  removeTaskPinTreeSync,
+  retainInstalledTree,
+  retainTaskInput,
+  taskInputDigest,
+} from './pin.js';
+
+const darwin = process.platform === 'darwin';
+const cloneOnly = { skip: darwin ? false : 'directory clones need macOS' };
+
+/** An installed tree with everything a retained copy changes or leaves out. */
+function fixture(t: TestContext) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clone-tree-')));
+  t.after(() => removeTaskPinTreeSync(root));
+  const source = path.join(root, 'source');
+  const write = (file: string, content: string, mode = 0o644) => {
+    fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
+    fs.writeFileSync(path.join(source, file), content, { mode });
+  };
+  write('bin/cli.js', '#!/usr/bin/env node\n', 0o755);
+  write('lib/deep/a.txt', 'one');
+  write('skills/SKILL.md', 'read me', 0o400);
+  write('.git/HEAD', 'ref');
+  write('lib/.npmrc', 'token');
+  write('.env.local', 'secret');
+  write('.env.example', 'kept');
+  write('private/blind.ts', 'denied');
+  fs.symlinkSync('bin/cli.js', path.join(source, 'relative'));
+  fs.symlinkSync(path.join(source, 'lib'), path.join(source, 'absolute'));
+  fs.chmodSync(path.join(source, 'skills'), 0o500);
+  const excluded = [path.join(source, 'private/blind.ts')];
+  const cloneMemo = path.join(root, '.cli-digest.json');
+  let copies = 0;
+  return {
+    root,
+    source,
+    cloneMemo,
+    retain: () =>
+      retainInstalledTree(source, path.join(root, `copy-${copies++}`), excluded, cloneMemo),
+    plain: () => retainTaskInput(source, path.join(root, `copy-${copies++}`), excluded),
+  };
+}
+
+/** Counts the files read under `root`: what hashing costs. */
+function countFileReads(t: TestContext, root: string) {
+  const reads = { count: 0 };
+  const readFileSync = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFileSync>) => {
+    if (String(args[0]).startsWith(root) && !String(args[0]).endsWith('.json')) reads.count++;
+    return readFileSync(...args);
+  });
+  return reads;
+}
+
+test('a cloned installation equals the filtered copy', cloneOnly, (t) => {
+  const { source, retain, plain, cloneMemo } = fixture(t);
+  const cloned = retain();
+  assert.ok(fs.existsSync(cloneMemo), 'the clone path ran');
+  assert.equal(cloned.sha256, plain().sha256);
+  assert.equal(taskInputDigest(cloned.path), cloned.sha256);
+  assert.deepEqual(fs.readdirSync(cloned.path).sort(), [
+    '.env.example',
+    'absolute',
+    'bin',
+    'lib',
+    'private',
+    'relative',
+    'skills',
+  ]);
+  assert.deepEqual(fs.readdirSync(path.join(cloned.path, 'lib')), ['deep']);
+  assert.deepEqual(fs.readdirSync(path.join(cloned.path, 'private')), []);
+  assert.equal(fs.readlinkSync(path.join(cloned.path, 'absolute')), 'lib');
+  assert.equal(fs.lstatSync(path.join(cloned.path, 'skills')).mode & 0o777, 0o700);
+  assert.equal(fs.lstatSync(path.join(source, 'skills')).mode & 0o777, 0o500);
+  assert.ok(fs.existsSync(path.join(source, 'private/blind.ts')), 'the source is untouched');
+});
+
+test('an unchanged installation is cloned again without reading its files', cloneOnly, (t) => {
+  const { root, retain } = fixture(t);
+  const first = retain();
+  const reads = countFileReads(t, root);
+  const second = retain();
+  assert.equal(reads.count, 0);
+  t.mock.restoreAll();
+  assert.equal(second.sha256, first.sha256);
+  assert.equal(taskInputDigest(second.path), first.sha256);
+});
+
+test('a changed installation is hashed again, even at the same size and time', cloneOnly, (t) => {
+  const { source, retain } = fixture(t);
+  const first = retain();
+  const file = path.join(source, 'lib/deep/a.txt');
+  const { atime, mtime } = fs.statSync(file);
+  fs.writeFileSync(file, 'two');
+  fs.utimesSync(file, atime, mtime);
+  const second = retain();
+  assert.notEqual(second.sha256, first.sha256);
+  assert.equal(taskInputDigest(second.path), second.sha256);
+});
+
+test('a source changed while it is cloned is hashed and not remembered', cloneOnly, (t) => {
+  const { root, source, cloneMemo } = fixture(t);
+  let calls = 0;
+  const digest = cloneInputTree(
+    source,
+    path.join(root, 'copy'),
+    (file) => {
+      // The first walk is over once the source root is asked about again.
+      if (file === source && ++calls === 2) fs.writeFileSync(path.join(source, 'late'), 'x');
+      return false;
+    },
+    taskInputDigest,
+    cloneMemo,
+  );
+  assert.equal(digest, taskInputDigest(path.join(root, 'copy')));
+  assert.equal(fs.existsSync(cloneMemo), false);
+});
+
+test('other exclusions or a torn memo never reuse a digest', cloneOnly, (t) => {
+  const { root, source, cloneMemo, retain } = fixture(t);
+  const narrow = retain();
+  const wide = retainInstalledTree(source, path.join(root, 'wide'), [], cloneMemo);
+  assert.notEqual(wide.sha256, narrow.sha256);
+  assert.equal(taskInputDigest(wide.path), wide.sha256);
+  fs.writeFileSync(cloneMemo, '{"source":');
+  assert.equal(retain().sha256, narrow.sha256);
+});
+
+test('a volume or platform without clones makes the filtered copy', (t) => {
+  const { root, retain, plain, cloneMemo } = fixture(t);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  const copied = retain();
+  assert.equal(fs.existsSync(cloneMemo), false);
+  assert.equal(copied.sha256, plain().sha256);
+  assert.equal(taskInputDigest(copied.path), copied.sha256);
+  assert.deepEqual(
+    fs.readdirSync(root).filter((name) => name.startsWith('.')),
+    [],
+  );
+});
+
+test('a clone that fails leaves nothing behind for the filtered copy', cloneOnly, (t) => {
+  const { root, source, cloneMemo } = fixture(t);
+  const copy = path.join(root, 'copy');
+  // clonefile refuses a destination that exists.
+  fs.mkdirSync(copy);
+  assert.equal(
+    cloneInputTree(source, copy, () => false, taskInputDigest, cloneMemo),
+    undefined,
+  );
+  assert.equal(fs.existsSync(copy), false);
+  assert.equal(fs.existsSync(cloneMemo), false);
+});
+
+test('a link out of the installation is refused as before', (t) => {
+  const { root, source, retain } = fixture(t);
+  fs.writeFileSync(path.join(root, 'outside'), 'x');
+  fs.symlinkSync(path.join(root, 'outside'), path.join(source, 'escape'));
+  assert.throws(() => retain(), /dependency outside its installation/);
+});

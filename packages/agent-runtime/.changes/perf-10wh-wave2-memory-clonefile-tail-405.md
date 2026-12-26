@@ -1,0 +1,1 @@
+- Starting a task on macOS clones the installed CLI in one copy-on-write step and reuses its digest while the installation is unchanged: 0.75 s instead of 6.5 s for a 27,000-file installation. Other volumes and platforms keep the filtered copy.

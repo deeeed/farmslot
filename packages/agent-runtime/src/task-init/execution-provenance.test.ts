@@ -14,6 +14,9 @@ import {
 } from './execution-provenance.js';
 import { taskInputDigest } from './pin.js';
 
+/** Files of the pin store itself, not pins or their staging. */
+const storeBookkeeping = [SPOTLIGHT_EXCLUDE_FILENAME, '.cli-digest.json'];
+
 function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-tooling-'));
   const previousFarmHome = process.env.FARMSLOT_HOME;
@@ -60,9 +63,10 @@ test('retained tooling copies content, modes and links without timestamp work', 
   fs.utimesSync(input.executable, oldTime, oldTime);
   fs.symlinkSync('bin/farmslot.mjs', path.join(input.distributionRoot, 'entry-link'));
   const original = fs.statSync(input.executable);
+  const utimes = t.mock.method(fs, 'utimesSync');
   const receipt = retainTaskExecution(taskDir, input);
   const retained = fs.statSync(receipt.resolvedExecutable);
-  assert.notEqual(retained.mtimeMs, original.mtimeMs);
+  assert.equal(utimes.mock.callCount(), 0);
   assert.equal(retained.mode & 0o111, original.mode & 0o111);
   assert.equal(receipt.retainedInputs[0]!.sha256, taskInputDigest(input.distributionRoot));
   assert.deepEqual(verifyTaskExecutionProvenance(taskDir, null), receipt);
@@ -98,7 +102,7 @@ test('a failed pin that already copied a read-only input leaves no staging behin
   assert.deepEqual(
     fs
       .readdirSync(path.join(root, 'pins', 'task-pins'))
-      .filter((name) => name !== SPOTLIGHT_EXCLUDE_FILENAME),
+      .filter((name) => !storeBookkeeping.includes(name)),
     [],
   );
 });
@@ -181,7 +185,7 @@ test('a repin replaces the selection and receipt; the previous pin keeps the ori
     code: 'TASK_REPIN_UNCHANGED',
   });
   assert.deepEqual(
-    fs.readdirSync(pins).filter((entry) => entry !== SPOTLIGHT_EXCLUDE_FILENAME),
+    fs.readdirSync(pins).filter((entry) => !storeBookkeeping.includes(entry)),
     [path.basename(previous.pin)],
   );
   assert.equal(
