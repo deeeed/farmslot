@@ -996,6 +996,7 @@
                 "type": "string",
                 "minLength": 1
               },
+              "sign_off": { "type": "boolean", "description": "Refuse delta-only QA." },
               "input_fields": {
                 "type": "array",
                 "description": "Optional form fields for farm-owned skill inputs; defaults remain in inputs.",

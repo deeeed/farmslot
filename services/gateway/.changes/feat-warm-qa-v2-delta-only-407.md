@@ -1,0 +1,2 @@
+- Let warm PR QA carry unaffected proved cases forward with `delta-only`, and upgrade to `replay-all` with a recorded reason when the delta touches shared, config, lockfile or build files or its history is rewritten or unknown.
+- Refuse `delta-only` for blind evals, release scopes and `sign_off` profiles, and report carried cases as `CARRIED_FORWARD`, never as passes at the new head.

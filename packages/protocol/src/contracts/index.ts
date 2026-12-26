@@ -50,6 +50,7 @@ export * from './provider-accounts.js';
 export * from './provider-quota-view.js';
 export * from './provider-usage-windows.js';
 export * from './qa.js';
+export * from './qa-delta.js';
 export * from './readiness.js';
 export * from './recipe-conformance.js';
 export * from './recipes.js';

@@ -1,26 +1,18 @@
+import { deltaOnlyRefusal, type QaCarriedForwardVerdict, type WarmQaRequest } from './qa-delta.js';
+
 export type QaMode = 'cold' | 'warm';
 
-export interface PriorQaReference {
-  version: 1;
-  runId: string;
-  headSha: string;
-  baseSha: string;
-  proofDigest?: string;
-  stagedDir: 'inputs/prior-qa';
-  /** Gateway-computed digest of the admitted drafts. Run records and previews carry it; staging
-   * re-checks it, and priorQaInput() strips it from the worker's inputs/qa.json. */
-  draftsDigest: string;
-  priorSlotId?: string;
-  priorStatus: string;
-}
-
-/* The worker and source revalidation bind only retained evidence. Slot and status
- * describe admission time and may change when an operator releases the slot. The
- * drafts digest is left out so inputs/qa.json keeps the skill's schema. */
-export function priorQaInput(prior: PriorQaReference | undefined) {
-  if (!prior) return;
-  const { version, runId, headSha, baseSha, proofDigest, stagedDir } = prior;
-  return { version, runId, headSha, baseSha, ...(proofDigest ? { proofDigest } : {}), stagedDir };
+function assertQaDeltaPolicy(input: Parameters<typeof qaDispatchMode>[0]): void {
+  const { qaDeltaPolicy, qaMode, priorQaRunId } = input;
+  if (qaDeltaPolicy === undefined) return;
+  if (qaDeltaPolicy !== 'replay-all' && qaDeltaPolicy !== 'delta-only')
+    throw new ReviewQaConfigurationError('--qa-delta-policy must be replay-all or delta-only');
+  if (input.flowType !== 'qa')
+    throw new ReviewQaConfigurationError('--qa-delta-policy requires the QA flow (--flow-type qa)');
+  if (qaDeltaPolicy === 'delta-only' && qaMode !== 'warm' && priorQaRunId === undefined)
+    throw new QaDeltaPolicyError(
+      '--qa-delta-policy delta-only requires warm QA (--qa-mode warm or --prior-qa-run)',
+    );
 }
 
 /** A prior run is itself an explicit request for warm QA. */
@@ -28,7 +20,9 @@ export function qaDispatchMode(input: {
   flowType?: string;
   qaMode?: unknown;
   priorQaRunId?: unknown;
+  qaDeltaPolicy?: unknown;
 }): QaMode | undefined {
+  assertQaDeltaPolicy(input);
   const { qaMode, priorQaRunId } = input;
   if (qaMode === undefined && priorQaRunId === undefined) return undefined;
   if (input.flowType !== 'qa')
@@ -70,6 +64,8 @@ export interface QaProfile {
   title: string;
   description?: string;
   template_id: string;
+  /** Release or sign-off evidence: every case must be proved at the reported head. */
+  sign_off?: boolean;
   inputs?: Record<string, QaInput>;
   input_fields?: QaInputField[];
 }
@@ -117,9 +113,7 @@ export interface ReviewQaContract {
   legacy?: LegacyReviewSettings;
 }
 
-export interface ReviewQaDispatchInput {
-  qaMode?: QaMode;
-  priorQaRunId?: string;
+export interface ReviewQaDispatchInput extends WarmQaRequest {
   flowType: string;
   executionTemplateId?: string;
   taskTemplate?: import('./evals.js').TaskTemplateSelection;
@@ -139,8 +133,14 @@ interface QaProfileChoiceDetails {
 }
 
 export class ReviewQaConfigurationError extends Error {
-  readonly code = 'REVIEW_QA_NEEDS_CONFIGURATION';
+  readonly code: 'REVIEW_QA_NEEDS_CONFIGURATION' | 'QA_DELTA_POLICY_REFUSED' =
+    'REVIEW_QA_NEEDS_CONFIGURATION';
   details?: QaProfileChoiceDetails;
+}
+
+/** `delta-only` was requested where every case must be proved at the reported head. */
+export class QaDeltaPolicyError extends ReviewQaConfigurationError {
+  override readonly code = 'QA_DELTA_POLICY_REFUSED';
 }
 
 function reviewSettings(input: ReviewQaDispatchInput) {
@@ -207,6 +207,9 @@ export function resolveReviewQaDispatch(
       throw new ReviewQaConfigurationError("Configure this farm's QA presets before launching QA");
     }
     const qa = selectQaProfile(config, input.qaProfileId, input.qaInputs);
+    const refusal = input.qaDeltaPolicy === 'delta-only' ? deltaOnlyRefusal(qa) : undefined;
+    if (refusal)
+      throw new QaDeltaPolicyError(`delta-only QA is refused: ${refusal}. Use replay-all.`);
     if (
       input.flowType === 'qa' &&
       (input.taskTemplate ||
@@ -261,6 +264,18 @@ function requireFields(value: Record<string, unknown>, allowed: string[], field:
   if (unknown) throw new Error(`${field}.${unknown} is not a supported preset field`);
 }
 
+function requireProfileIdentity(
+  profile: Record<string, unknown>,
+  field: string,
+): asserts profile is Record<string, unknown> & { id: string } {
+  requireText(profile.id, `${field}.id`);
+  requireText(profile.title, `${field}.title`);
+  requireText(profile.template_id, `${field}.template_id`);
+  if (profile.description !== undefined) requireText(profile.description, `${field}.description`);
+  if (profile.sign_off !== undefined && typeof profile.sign_off !== 'boolean')
+    throw new Error(`${field}.sign_off must be boolean`);
+}
+
 export function validateQaConfig(value: unknown): asserts value is ProjectQaConfig {
   if (!isRecord(value)) throw new Error('qa must be an object');
   requireFields(value, ['default_profile', 'profiles', 'after_review'], 'qa');
@@ -274,13 +289,10 @@ export function validateQaConfig(value: unknown): asserts value is ProjectQaConf
     if (!isRecord(profile)) throw new Error(`${field} must be an object`);
     requireFields(
       profile,
-      ['id', 'title', 'description', 'template_id', 'inputs', 'input_fields'],
+      ['id', 'title', 'description', 'template_id', 'sign_off', 'inputs', 'input_fields'],
       field,
     );
-    requireText(profile.id, `${field}.id`);
-    requireText(profile.title, `${field}.title`);
-    requireText(profile.template_id, `${field}.template_id`);
-    if (profile.description !== undefined) requireText(profile.description, `${field}.description`);
+    requireProfileIdentity(profile, field);
     if (ids.has(profile.id)) throw new Error(`Duplicate QA preset id: ${profile.id}`);
     ids.add(profile.id);
     if (
@@ -459,4 +471,6 @@ export interface QaResult {
   packages: Record<string, string>;
   /** Existing case/proof target selected by the farm skill as the runtime smoke check. */
   smoke: { caseId: string; proofTarget: string };
+  /** Cases a `delta-only` run did not execute, each naming the earlier commit that proved it. */
+  carriedForward?: QaCarriedForwardVerdict[];
 }

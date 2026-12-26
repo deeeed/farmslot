@@ -12,6 +12,7 @@ const REQUEST_FIELDS = {
   sourceSelections: true,
   qaMode: true,
   priorQaRunId: true,
+  qaDeltaPolicy: true,
   qaProfileId: true,
   qaInputs: true,
   flowType: true,

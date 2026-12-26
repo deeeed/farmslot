@@ -6,6 +6,7 @@ import type {
   QueueItem,
   QueueItemKind,
 } from '../contracts/index.js';
+import type { WarmQaRequest } from '../contracts/qa-delta.js';
 
 import { Methods } from './registry.js';
 
@@ -291,9 +292,7 @@ export interface DispatchQueueReorderResult {
   items: QueueItem[];
 }
 
-export interface DispatchPreviewParams {
-  qaMode?: import('../contracts/qa.js').QaMode;
-  priorQaRunId?: string;
+export interface DispatchPreviewParams extends WarmQaRequest {
   sourceSelections?: import('../sources/pins.js').SourceSelection[];
   qaProfileId?: string;
   qaInputs?: Record<string, import('../contracts/qa.js').QaInput>;

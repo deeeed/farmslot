@@ -123,7 +123,13 @@
           "description": "Marks a case resolved by an explicit non-execution reason."
         },
         "reason_class": {
-          "enum": ["prerequisite_missing", "ordering_dependent", "needs_manual", "oversight"],
+          "enum": [
+            "prerequisite_missing",
+            "ordering_dependent",
+            "needs_manual",
+            "oversight",
+            "carried_forward"
+          ],
           "description": "Machine-readable reason the case did not execute."
         },
         "detail": {

@@ -7,6 +7,7 @@ import type {
   Run,
   SlotRunHistoryEntry,
 } from '../contracts/index.js';
+import type { WarmQaRequest } from '../contracts/qa-delta.js';
 import type { RecipeFlowUpdate, RecipeInvocationTree } from '../recipe/common.js';
 import type { WorkerSignalProbeResult } from '../transport/signal.js';
 
@@ -106,9 +107,7 @@ export interface RunAdoptPublishedPrResult {
   refusals: import('../contracts/run-gate-readiness.js').RunGatePrerequisiteReason[];
 }
 
-export interface RunCreateParams extends Pick<Run, 'autoFailover'> {
-  qaMode?: import('../contracts/qa.js').QaMode;
-  priorQaRunId?: string;
+export interface RunCreateParams extends Pick<Run, 'autoFailover'>, WarmQaRequest {
   /** Atomic run-scoped selections, resolved before executable source planning. */
   sourceSelections?: import('../sources/pins.js').SourceSelection[];
   /** Farm preset and skill inputs, resolved and frozen at admission. */

@@ -1,13 +1,14 @@
 import type { Command } from 'commander';
 
-import type {
-  DispatchInheritedAcceptance,
-  DispatchPressureAdmissionMode,
-  DispatchPreviewResult,
-  DispatchQueueListResult,
-  PressureAdmissionDecision,
-  PressureAdmissionGetResult,
-  PressureAdmissionSetEnabledResult,
+import {
+  type DispatchInheritedAcceptance,
+  type DispatchPressureAdmissionMode,
+  type DispatchPreviewResult,
+  type DispatchQueueListResult,
+  type PressureAdmissionDecision,
+  type PressureAdmissionGetResult,
+  type PressureAdmissionSetEnabledResult,
+  renderQaDeltaPolicy,
 } from '@farmslot/protocol';
 
 import { bold, cyan, dim, green, red, yellow } from '../colors.js';
@@ -15,9 +16,8 @@ import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
+import { addQaOptions, buildQaDispatchParams } from './qa-options.js';
 import {
-  addQaOptions,
-  buildQaDispatchParams,
   buildReviewDispatchParams,
   buildValidationRunParams,
   executeRunCreate,
@@ -148,8 +148,10 @@ export function renderPreviewHistory(
   preview: Pick<DispatchPreviewResult['preview'], 'priorQa' | 'inheritedAcceptance'>,
 ): string[] {
   const { priorQa, inheritedAcceptance } = preview;
+  const deltaPolicy = priorQa && renderQaDeltaPolicy(priorQa);
   return [
     ...(priorQa ? ['  Prior QA  ' + priorQa.runId + ' at ' + priorQa.headSha] : []),
+    ...(deltaPolicy ? ['  QA delta  ' + deltaPolicy] : []),
     ...(inheritedAcceptance ? renderInheritedAcceptance(inheritedAcceptance) : []),
   ];
 }

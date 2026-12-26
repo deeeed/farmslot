@@ -1,0 +1,2 @@
+- Add the `delta-only` QA delta policy, its recorded `replay-all` upgrade reasons and explicit `CARRIED_FORWARD` verdicts.
+- Add the `carried_forward` suite non-execution reason and the `sign_off` QA profile flag.

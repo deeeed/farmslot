@@ -61,7 +61,7 @@ function buildPrIntegrationNote(
   };
 }
 
-const BROWSE_LINK = /\/browse\/[A-Z][A-Z0-9]*-\d+/i;
+export const BROWSE_LINK = /\/browse\/[A-Z][A-Z0-9]*-\d+/i;
 
 /**
  * Scope ticket keys from dispatch refs and browse URLs the PR body links on the project's own

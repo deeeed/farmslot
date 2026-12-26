@@ -32,7 +32,16 @@ import { BlockedRunError } from '../run-engine/errors.js';
 import { getRun } from '../runs/store.js';
 import { qaEvidenceStartedAt } from '../runs/task-execution.js';
 
+import {
+  freshResolutions,
+  parseCarriedForward,
+  type QaEvidenceReceipt,
+  qaEvidenceReceipt,
+  type QaPackageSelection,
+} from './carried-forward.js';
+import { jsonReader, type QaCompletionIO } from './completion-io.js';
 import { ensureFrozenQaSource } from './frozen-source.js';
+import { record, requireProof } from './require-proof.js';
 
 const assertions = new Set(['assert_json', 'assert_output', 'ui.wait_for']);
 const controls = new Set([
@@ -45,12 +54,6 @@ const controls = new Set([
   'assert_exit_code',
   'assert_file',
 ]);
-const record = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value && typeof value === 'object' && !Array.isArray(value));
-function requireProof(condition: unknown, message: string): asserts condition {
-  if (!condition)
-    throw new BlockedRunError(`QA evidence incomplete: ${message}`, 'qa-runtime-evidence');
-}
 // Every suite case must pass. Cases that failed only because their recording was
 // interrupted are named as incomplete evidence with their partial videos, but only when no
 // case failed or went unexecuted for any other reason, so they never hide a failure.
@@ -159,11 +162,13 @@ export function parseQaResult(value: unknown, run: Run, headSha: string): QaResu
       value.smoke.proofTarget.trim(),
     'no farm smoke case/proof was identified',
   );
+  const source = { baseSha: value.source.baseSha, headSha: value.source.headSha };
+  const smoke = { caseId: value.smoke.caseId, proofTarget: value.smoke.proofTarget };
   return {
     version: 1,
     runId: run.id,
     qa: structuredClone(expectedQa),
-    source: { baseSha: value.source.baseSha, headSha: value.source.headSha },
+    source,
     scope: {
       path: value.scope.path,
       digest: value.scope.digest,
@@ -171,7 +176,8 @@ export function parseQaResult(value: unknown, run: Run, headSha: string): QaResu
     },
     suitePath: value.suitePath,
     packages,
-    smoke: { caseId: value.smoke.caseId, proofTarget: value.smoke.proofTarget },
+    smoke,
+    ...parseCarriedForward(value, run, { source, packages, smoke }),
   };
 }
 
@@ -200,6 +206,7 @@ export function validateQaSuite(
   summaries: Record<string, unknown>,
   smoke: QaResult['smoke'],
   measurement = false,
+  carriedForward?: QaResult['carriedForward'],
 ) {
   const validation = validateRecipeSuitePackage({ scope, result, summaries });
   requireProof(validation.status === 'valid', validation.findings.map((f) => f.message).join('; '));
@@ -211,7 +218,7 @@ export function validateQaSuite(
     record(result) && Array.isArray(result.resolutions),
     'suite result has no resolutions',
   );
-  if (!measurement) requireSuiteCoverage(result.resolutions);
+  if (!measurement) requireSuiteCoverage(freshResolutions(result.resolutions, carriedForward));
   requireProof(
     result.resolutions.some((entry) => entry.id === smoke.caseId),
     'smoke case was not executed',
@@ -391,13 +398,6 @@ export function validateQaPackage(
   return digestRecipeDocument(bundle.recipe);
 }
 
-interface QaCompletionIO {
-  read(name: string, optional?: boolean): Promise<unknown>;
-  file(name: string, nonempty?: boolean): Promise<string>;
-  head(): Promise<string>;
-  base(sha: string): Promise<void>;
-}
-
 async function workerQaCompletionIO(run: Run): Promise<QaCompletionIO> {
   const vars = await loadSlotVars(run.slotId!);
   const project = await loadProjectVars(run.project);
@@ -434,13 +434,12 @@ async function workerQaCompletionIO(run: Run): Promise<QaCompletionIO> {
     );
     return full;
   }
-  const read = async (name: string, optional = false): Promise<unknown> => {
-    relative(name);
-    if (optional && !(await slotFileExists(vars, path.join(root, name)))) return undefined;
-    return JSON.parse(await slotReadFile(vars, await file(name)));
-  };
   return {
-    read,
+    text: async (name, optional = false) => {
+      relative(name);
+      if (optional && !(await slotFileExists(vars, path.join(root, name)))) return undefined;
+      return slotReadFile(vars, await file(name, !optional));
+    },
     file,
     head: async () => {
       const head = await execArgvOnSlot(vars, ['git', 'rev-parse', 'HEAD']);
@@ -463,14 +462,14 @@ async function retainedQaCompletionIO(run: Run): Promise<QaCompletionIO> {
   const store = await runBundleStoreFor(ref);
   const bundle = await readRetainedRunBundle(store, ref, run.id);
   return {
-    read: async (name, optional = false) => {
+    text: async (name, optional = false) => {
       relative(name);
       if (
         optional &&
         !Object.hasOwn(bundle.manifest.entries, `tasks/${ref.taskKey}/artifacts/${name}`)
       )
         return undefined;
-      return JSON.parse(await bundle.readText(`artifacts/${name}`));
+      return bundle.readText(`artifacts/${name}`);
     },
     file: async (name, nonempty = true) => {
       relative(name);
@@ -489,10 +488,7 @@ async function retainedQaCompletionIO(run: Run): Promise<QaCompletionIO> {
 }
 
 /** One QA validator consumes producer I/O or the captured output, with unchanged source/case policy. */
-async function readQaCompletion(
-  run: Run,
-  retained: boolean,
-): Promise<{ packages: Array<{ path: string; digest: string }>; headSha: string }> {
+async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidenceReceipt> {
   requireProof(
     run.flowType === 'qa' && run.slotId && run.taskFile && run.qa,
     'QA run has no admitted preset, task or slot',
@@ -503,7 +499,8 @@ async function readQaCompletion(
     ? (run.output?.artifactBundle?.bundleDigest ?? run.artifactBundle?.bundleDigest)
     : undefined;
   const io = await (retained ? retainedQaCompletionIO(run) : workerQaCompletionIO(run));
-  const { read, file } = io;
+  const { file } = io;
+  const read = jsonReader(io);
   const head = await io.head();
   let result: QaResult;
   try {
@@ -515,7 +512,7 @@ async function readQaCompletion(
     throw new BlockedRunError(`QA evidence incomplete: ${String(error)}`, 'qa-runtime-evidence');
   }
   await io.base(result.source.baseSha);
-  const packages: Array<{ path: string; digest: string }> = [];
+  const packages: QaEvidenceReceipt['packages'] = [];
   const scope = await read(`${result.suitePath}/suite-scope.json`);
   const suiteResult = await read(`${result.suitePath}/suite-result.json`);
   validateQaScope(result, await read(result.scope.path), scope);
@@ -528,16 +525,17 @@ async function readQaCompletion(
     'dynamic recipe scope is empty or malformed',
   );
   const summaries: Record<string, unknown> = {};
-  const selections: Array<{ path: string; summary: unknown; smokeProofTarget?: string }> = [];
+  const selections: QaPackageSelection[] = [];
+  const resolutions = freshResolutions(suiteResult.resolutions, result.carriedForward);
   requireProof(
     Object.keys(result.packages).length ===
-      suiteResult.resolutions.filter(
+      resolutions.filter(
         (entry: unknown) => !measurement || (record(entry) && entry.kind === 'verdict'),
       ).length,
     'recipe package locations do not match the suite cases',
   );
-  if (!measurement) requireSuiteCoverage(suiteResult.resolutions, result.packages);
-  for (const resolution of suiteResult.resolutions) {
+  if (!measurement) requireSuiteCoverage(resolutions, result.packages);
+  for (const resolution of resolutions) {
     if (measurement && record(resolution) && resolution.kind === 'not_executed') continue;
     requireProof(
       record(resolution) && typeof resolution.id === 'string',
@@ -552,6 +550,7 @@ async function readQaCompletion(
       `${result.suitePath}/${resolution.summary_path}`,
     );
     selections.push({
+      caseId: resolution.id,
       path: packagePath,
       summary: summaries[resolution.summary_path],
       ...(resolution.id === result.smoke.caseId
@@ -559,7 +558,7 @@ async function readQaCompletion(
         : {}),
     });
   }
-  validateQaSuite(scope, suiteResult, summaries, result.smoke, measurement);
+  validateQaSuite(scope, suiteResult, summaries, result.smoke, measurement, result.carriedForward);
   for (const item of selections) {
     const get = (name: string) => read(`${item.path}/${name}`);
     const [recipe, summary, trace, manifest, recipeResolution] = await Promise.all(
@@ -629,8 +628,9 @@ async function readQaCompletion(
       item.smokeProofTarget,
       measurement,
     );
-    packages.push({ path: item.path, digest });
+    packages.push({ caseId: item.caseId, path: item.path, digest });
   }
+  const proofText = measurement ? undefined : await io.text('qa-proof.json', true);
   requireProof((await io.head()) === result.source.headSha, 'checkout changed during validation');
   const latest = getRun(run.id);
   requireProof(
@@ -646,7 +646,7 @@ async function readQaCompletion(
         capturedDigest,
       'captured QA snapshot changed during validation',
     );
-  return { packages, headSha: result.source.headSha };
+  return qaEvidenceReceipt(packages, result, proofText);
 }
 
 export async function assertQaCompletion(run: Run, options: { retained?: boolean } = {}) {

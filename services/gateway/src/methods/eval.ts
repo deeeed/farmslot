@@ -37,6 +37,7 @@ import {
 import { getQueueSnapshot, tryDispatchNext } from '../backlog/dispatch-queue.js';
 import { EVAL_TASK_FLOW, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { getOrchestratorTaskRoot } from '../core/index.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { FULL_COMMIT } from '../evals/blind-inputs.js';
 import {
   assertCaseNativeCoverage,
@@ -275,6 +276,11 @@ function buildEvalRoot(
 }
 
 function validateExperimentInput(params: EvalExperimentCreateParams) {
+  if ('qaDeltaPolicy' in params)
+    throw new GatewayMethodError(
+      'QA_DELTA_POLICY_REFUSED',
+      'Blind evals cannot select a QA delta policy: every case must be proved at the trial head.',
+    );
   if ('qaMode' in params || 'priorQaRunId' in params || 'priorQa' in params)
     throw new Error('Blind evals cannot select prior QA inputs');
   if (!params.project) throw new Error('Missing required field: project');

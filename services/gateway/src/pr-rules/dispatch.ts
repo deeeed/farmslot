@@ -69,6 +69,7 @@ function completedQaHead(run: Run, intent: PRReviewIntent): string | undefined {
   const receipt = evidence as Record<string, unknown>;
   if (
     receipt.headSha !== intent.headSha ||
+    receipt.carriedForward !== undefined || // proved at an earlier head
     !Array.isArray(receipt.packages) ||
     !receipt.packages.length
   )

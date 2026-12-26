@@ -2,8 +2,9 @@ import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { priorQaInput, type Run } from '@farmslot/protocol';
+import { priorQaInput, qaDeltaInput, type Run } from '@farmslot/protocol';
 
+import { settleQaDelta } from '../qa/delta-policy.js';
 import { explicitPriorQa } from '../qa/lineage.js';
 import { readRegularDraft } from '../qa/prior-artifacts.js';
 
@@ -39,7 +40,7 @@ export async function stagePriorQaSidecars(task: string, run: Run) {
     if (existing || run.qaMode === 'warm') throw new Error('Missing admitted prior QA reference');
     return;
   }
-  const { reference, data } = await explicitPriorQa(
+  const source = await explicitPriorQa(
     {
       flowType: run.flowType,
       project: run.project,
@@ -48,6 +49,7 @@ export async function stagePriorQaSidecars(task: string, run: Run) {
     },
     prior.runId,
   );
+  const { reference, data } = source;
   const input = priorQaInput(prior);
   if (!isDeepStrictEqual(priorQaInput(reference), input))
     throw new Error('Prior QA reference changed after admission');
@@ -88,5 +90,5 @@ export async function stagePriorQaSidecars(task: string, run: Run) {
       await rm(temp, { recursive: true, force: true });
     }
   }
-  return input;
+  return { ...input, ...qaDeltaInput(await settleQaDelta(run, prior, source)) };
 }
