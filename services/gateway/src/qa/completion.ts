@@ -39,6 +39,7 @@ import {
   qaEvidenceReceipt,
   type QaPackageSelection,
 } from './carried-forward.js';
+import { jsonReader, type QaCompletionIO } from './completion-io.js';
 import { ensureFrozenQaSource } from './frozen-source.js';
 import { record, requireProof } from './require-proof.js';
 
@@ -397,13 +398,6 @@ export function validateQaPackage(
   return digestRecipeDocument(bundle.recipe);
 }
 
-interface QaCompletionIO {
-  text(name: string, optional?: boolean): Promise<string | undefined>;
-  file(name: string, nonempty?: boolean): Promise<string>;
-  head(): Promise<string>;
-  base(sha: string): Promise<void>;
-}
-
 async function workerQaCompletionIO(run: Run): Promise<QaCompletionIO> {
   const vars = await loadSlotVars(run.slotId!);
   const project = await loadProjectVars(run.project);
@@ -490,13 +484,6 @@ async function retainedQaCompletionIO(run: Run): Promise<QaCompletionIO> {
         'retained QA base differs from the frozen source',
       );
     },
-  };
-}
-
-function jsonReader(io: QaCompletionIO) {
-  return async (name: string, optional = false): Promise<unknown> => {
-    const text = await io.text(name, optional);
-    return text === undefined ? undefined : JSON.parse(text);
   };
 }
 
