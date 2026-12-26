@@ -365,6 +365,8 @@ export function buildPiLaunch(options: {
   harnessProfileId?: string | null;
   /** Explicit override for the `@farmslot/pi-extension` entry path (defaults to the verified bundle copy). */
   piExtensionPath?: string | null;
+  /** A blind trial's worker: load the capsule's host /tmp guard. */
+  blind?: boolean;
 }): string {
   const cliModel = resolvePiModel(options.model);
   const runtimeDir = options.runtimeDir ?? '.agent';
@@ -401,7 +403,10 @@ export function buildPiLaunch(options: {
   // while keeping explicit -e extensions active so pi-stock vs pi-farmslot-v1 stay strictly A/B-clean.
   const noExtensionsFlag = harnessProfileId ? ' --no-extensions' : '';
   const piExtensionFlag = piExtension ? ` -e ${shellExpressionForRemotePath(piExtension)}` : '';
-  return `${piObservabilityVerificationCommand(obsDir)} && cd ${shellQuote(options.repo)} && ${envPrefix} ${options.binary}${flagFragment}${thinkingFlag} --approve${noExtensionsFlag} -e ${shellExpressionForRemotePath(extension)}${piExtensionFlag} --model ${quoteRunnerArgValue(assertedModel(cliModel))}`;
+  const blindGuardFlag = options.blind
+    ? ' ${FARMSLOT_BLIND_PI_GUARD:+-e "$FARMSLOT_BLIND_PI_GUARD"}'
+    : '';
+  return `${piObservabilityVerificationCommand(obsDir)} && cd ${shellQuote(options.repo)} && ${envPrefix} ${options.binary}${flagFragment}${thinkingFlag} --approve${noExtensionsFlag}${blindGuardFlag} -e ${shellExpressionForRemotePath(extension)}${piExtensionFlag} --model ${quoteRunnerArgValue(assertedModel(cliModel))}`;
 }
 
 /**
@@ -981,6 +986,7 @@ function buildSecondaryRunnerReloadCommand(input: {
       effort: opts.effort,
       taskFile: opts.taskDir ? path.posix.join(opts.taskDir, 'TASK.md') : undefined,
       harnessProfileId: opts.harnessProfileId,
+      blind: Boolean(opts.blindTrialBoundary),
     });
     return withRequiredRunnerInstall(`${launch} ${resume}${initialPrompt}`, installCommand);
   }
@@ -1572,6 +1578,7 @@ function buildPiOrAntigravityLaunch(input: {
       taskFile: opts.taskFile,
       harnessProfileId: opts.harnessProfileId,
       piExtensionPath: opts.piExtensionPath,
+      blind: Boolean(opts.blindTrialBoundary),
     }),
     installCommand,
   );

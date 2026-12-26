@@ -2,10 +2,27 @@
 // with it, and the gateway's launch preflight runs its probes through this file on the same node,
 // so a probe resolves Node and the package manager exactly as the worker will (F318).
 const { spawnSync } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { accessSync, constants: fsConstants, existsSync, statSync } = require('node:fs');
 const { constants, homedir } = require('node:os');
-const { delimiter, join } = require('node:path');
+const { basename, delimiter, dirname, join } = require('node:path');
 const { stripSecrets } = require('./secret-env.cjs');
+
+// The directory of the harness this machine pins, so a bare `mm-harness` is MM_HARNESS_BIN and not a
+// global install. Not one that also holds `node`, which would replace the project's.
+// Terminal launches do the same in services/gateway/src/core/project-env.ts.
+function pinnedHarnessDirectory(env) {
+  const harness = env.MM_HARNESS_BIN;
+  if (!harness || basename(harness) !== 'mm-harness') return [];
+  const directory = dirname(harness);
+  try {
+    accessSync(harness, fsConstants.X_OK);
+    return statSync(harness).isFile() && !existsSync(join(directory, 'node')) ? [directory] : [];
+  } catch (error) {
+    // Not installed or not executable here: the worker resolves its own, as without the setting.
+    if (['ENOENT', 'EACCES', 'ENOTDIR'].includes(error.code)) return [];
+    throw error;
+  }
+}
 
 // Project-pinned tools win over a runner's own directory (a runner installed under one Node, or
 // bundling one) and over machine-global installs such as Homebrew's node, as in tmux worker shells
@@ -13,9 +30,10 @@ const { stripSecrets } = require('./secret-env.cjs');
 // directory ahead of PATH.
 function projectToolsFirst(env) {
   const shims = join(env.ASDF_DATA_DIR ?? join(env.HOME ?? homedir(), '.asdf'), 'shims');
-  if (!existsSync(shims)) return env;
-  const rest = (env.PATH ?? '').split(delimiter).filter((entry) => entry && entry !== shims);
-  return { ...env, PATH: [shims, ...rest].join(delimiter) };
+  const first = [...pinnedHarnessDirectory(env), ...(existsSync(shims) ? [shims] : [])];
+  if (first.length === 0) return env;
+  const rest = (env.PATH ?? '').split(delimiter).filter((entry) => entry && !first.includes(entry));
+  return { ...env, PATH: [...first, ...rest].join(delimiter) };
 }
 
 /** The host's environment without the launch's unset names, plus its set values. */

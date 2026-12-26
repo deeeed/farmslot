@@ -14,6 +14,7 @@ import {
   buildMachineEnvPrefix,
   buildProjectCommandEnvPrefix,
   machineShellEnv,
+  PINNED_HARNESS_PATH,
   projectCommandEnvOptions,
   resolveProjectCommandEnv,
   withMachineEnv,
@@ -123,7 +124,7 @@ test('machine env exports pool.env values, quoted, ahead of the command', () => 
   );
   assert.equal(
     withMachineEnv('cd /repo && claude', { machineEnv: { MM_HARNESS_BIN: '/opt/mm-harness' } }),
-    "export MM_HARNESS_BIN='/opt/mm-harness' && cd /repo && claude",
+    `export MM_HARNESS_BIN='/opt/mm-harness' && ${PINNED_HARNESS_PATH} && cd /repo && claude`,
   );
   assert.equal(withMachineEnv('cd /repo && claude', {}), 'cd /repo && claude');
   assert.equal(withMachineEnv('cd /repo && claude', { machineEnv: {} }), 'cd /repo && claude');
@@ -270,7 +271,7 @@ test('CI home, checkout and isolated runs do not add roots to legacy machine com
     assert.equal(withMachineEnv('grok --resume session', vars), 'grok --resume session');
     assert.equal(
       withMachineEnv('claude', { ...vars, machineEnv: { MM_HARNESS_BIN: '/node/provider' } }),
-      "export MM_HARNESS_BIN='/node/provider' && claude",
+      `export MM_HARNESS_BIN='/node/provider' && ${PINNED_HARNESS_PATH} && claude`,
     );
   }
 });

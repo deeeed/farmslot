@@ -230,15 +230,26 @@ export function machineShellEnv(vars: {
   };
 }
 
+/**
+ * Puts the machine's pinned harness first on PATH, so a bare `mm-harness` is MM_HARNESS_BIN and not
+ * a global install. Checked in the shell, on the machine that has the file. A directory that also
+ * holds `node` is skipped: it would replace the project's. Native workers do the same in
+ * packages/agent-runtime/scripts/native-worker-env.cjs.
+ */
+export const PINNED_HARNESS_PATH =
+  '{ [ "${MM_HARNESS_BIN##*/}" != mm-harness ] || [ ! -f "$MM_HARNESS_BIN" ] || [ ! -x "$MM_HARNESS_BIN" ] || [ -e "${MM_HARNESS_BIN%/*}/node" ] || export PATH="${MM_HARNESS_BIN%/*}:$PATH"; }';
+
 /** `&&`-joined so a guard before the command (for example `cd repo &&`) still gates it. */
 export function withMachineEnv(
   command: string,
   vars: { machine?: string; host?: string; machineEnv?: Record<string, string> },
 ): string {
   const unset = lockedPackageRoots(vars.machineEnv);
+  const environment = machineShellEnv(vars);
   const prefix = [
     ...(unset.length ? [`unset ${unset.join(' ')}`] : []),
-    buildMachineEnvPrefix(machineShellEnv(vars)),
+    buildMachineEnvPrefix(environment),
+    ...(environment.MM_HARNESS_BIN ? [PINNED_HARNESS_PATH] : []),
   ]
     .filter(Boolean)
     .join(' && ');

@@ -84,11 +84,14 @@ export function buildPiNativeArgs(
     | 'resumeSessionId'
     | 'harnessProfileId'
     | 'piExtensionPath'
+    | 'env'
   >,
 ): string[] {
   const profileId = normalizeHarnessProfileId(options.harnessProfileId);
   const piExtensionActive = isPiFarmslotHarnessProfileId(profileId);
   const reviewArgs = options.filesystemPolicy ? [...piReadOnlyReviewArgs] : [];
+  // A capsule prepared before the guard existed has no file, and Pi refuses a missing path.
+  const blindGuard = options.env?.FARMSLOT_BLIND_PI_GUARD;
   const isolateAmbientExtensions = Boolean(profileId) && !reviewArgs.includes('--no-extensions');
   return [
     ...reviewArgs,
@@ -96,6 +99,7 @@ export function buildPiNativeArgs(
     ...(isolateAmbientExtensions ? ['--no-extensions'] : []),
     '--extension',
     PI_BASH_TIMEOUT_EXTENSION,
+    ...(blindGuard && existsSync(blindGuard) ? ['--extension', blindGuard] : []),
     ...(piExtensionActive
       ? ['--extension', resolveWorkspacePiExtensionPath(options.piExtensionPath)]
       : []),

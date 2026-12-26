@@ -20,6 +20,7 @@ import {
   decodeNativeWorkerLaunch,
   type NativeWorkerLaunch,
   nativeWorkerLaunchDigest,
+  nativeWorkerProjectToolsFirst,
 } from './worker-launch.js';
 
 const blind: NativeWorkerBlindBoundary = {
@@ -198,5 +199,53 @@ test(
     });
     assert.equal(written.status, 0, written.stderr);
     assert.equal(written.stdout, 'hello\n');
+  },
+);
+
+test(
+  'a native worker resolves a bare mm-harness to the pinned one, blind or not',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'pinned-harness-')));
+    const temporary = `/private/tmp/fs-blind-${randomUUID().replaceAll('-', '')}`;
+    mkdirSync(temporary, { mode: 0o700 });
+    t.after(() => {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(temporary, { recursive: true, force: true });
+    });
+    const tool = (directory: string, name = 'mm-harness') => {
+      mkdirSync(join(root, directory), { recursive: true });
+      writeFileSync(join(root, directory, name), '#!/bin/sh\n', { mode: 0o755 });
+      return join(root, directory, name);
+    };
+    const pinned = tool('provider/bin');
+    const global = tool('npm-global/bin');
+    const shim = tool('.asdf/shims');
+    const boundary = join(root, 'boundary');
+    mkdirSync(join(boundary, 'bin'), { recursive: true });
+    symlinkSync(temporary, join(boundary, 'tmp'));
+    const base = { HOME: root, PATH: `${join(root, 'npm-global/bin')}:/usr/bin:/bin` };
+    const environment = (harness: string) =>
+      nativeWorkerProjectToolsFirst({ ...base, MM_HARNESS_BIN: harness });
+    const which = (env: NodeJS.ProcessEnv) =>
+      spawnSync('/bin/sh', ['-c', 'command -v mm-harness'], {
+        env,
+        encoding: 'utf8',
+        timeout: 4500,
+      }).stdout.trim();
+    assert.equal(which(base), global);
+    assert.equal(which(environment(pinned)), pinned);
+    const prepared = await prepareBlindBoundary({
+      ...blind,
+      capsule: root,
+      environmentNames: [...blind.environmentNames, 'MM_HARNESS_BIN'],
+    });
+    const trial = prepared.environment(environment(pinned));
+    assert.equal(which(trial), pinned);
+    assert.ok(trial.PATH?.startsWith(`${join(boundary, 'bin')}:`), 'the stand-ins stay first');
+    // Not where it would replace the project's Node, and not when it is gone.
+    tool('provider/bin', 'node');
+    assert.equal(which(environment(pinned)), shim);
+    assert.equal(which(environment(join(root, 'missing/mm-harness'))), shim);
   },
 );

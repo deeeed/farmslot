@@ -14,6 +14,7 @@ import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import type { SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { PINNED_HARNESS_PATH } from '../core/project-env.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { boundProviderRoot } from '../tasks/pinned-libraries.js';
 
@@ -237,6 +238,7 @@ const BLIND_ENVIRONMENT = [
   'FARMSLOT_BLIND_TRIAL',
   'FARMSLOT_BLIND_CDP_PORT',
   'FARMSLOT_BLIND_BROKER_DIR',
+  'FARMSLOT_BLIND_PI_GUARD',
   'MAC_CHROMIUM_TMPDIR',
   'CDP_PORT',
   'RECIPE_CDP_PORT',
@@ -353,6 +355,8 @@ export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<
     // Every capsule worker: recipes keep the trial CDP port and Pi releases provider keys.
     FARMSLOT_BLIND_TRIAL: '1',
     ...(port ? { FARMSLOT_BLIND_CDP_PORT: port, RECIPE_CDP_PORT: port, CDP_PORT: port } : {}),
+    // Pi loads this by path: a harness profile's --no-extensions skips the trial home's own.
+    FARMSLOT_BLIND_PI_GUARD: `${boundary}/pi-agent/extensions/farmslot-blind-tmp-guard.js`,
     // Records transports the isolated repository refuses, for any git binary.
     GIT_TRACE2_EVENT: `${boundary}/git-trace.jsonl`,
     GIT_TRACE2_EVENT_NESTING: '1',
@@ -406,6 +410,9 @@ export function withBlindTrialBoundary(
         // Only single-digit flags and counts stay bare.
         `export ${name}=${/^[0-9]$/.test(value) ? value : shSingleQuote(value)}`,
     ),
+    // A capsule prepared before the guard existed has no file, and Pi refuses a missing path.
+    '{ [ -f "$FARMSLOT_BLIND_PI_GUARD" ] || unset FARMSLOT_BLIND_PI_GUARD; }',
+    PINNED_HARNESS_PATH,
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',

@@ -1,0 +1,2 @@
+- Put the harness a machine pins with `MM_HARNESS_BIN` first on `PATH` for terminal workers and blind eval trials, so a bare `mm-harness` is no longer a global install.
+- Refuse Pi tool calls that name the host `/tmp` in blind eval trials, and point the worker to `$TMPDIR`.

@@ -57,7 +57,7 @@ test(
   'blind stock Pi runs with its trial home and provider-safe tool output',
   {
     skip: process.platform !== 'darwin',
-    timeout: 30_000,
+    timeout: 60_000,
   },
   async (t) => {
     const pi = execFileSync('/usr/bin/which', ['pi'], { encoding: 'utf8' }).trim();
@@ -82,8 +82,13 @@ test(
 
     const replies: string[] = [];
     const requestTools: string[] = [];
-    const toolCommand =
-      "printf 'tool output before a NUL byte: \\000 followed by readable text\\n'";
+    const sanitizeCall = {
+      name: 'bash',
+      arguments: {
+        command: "printf 'tool output before a NUL byte: \\000 followed by readable text\\n'",
+      },
+    };
+    let toolCall: { name: string; arguments: Record<string, string> } = sanitizeCall;
     const server = createServer(async (request, response) => {
       if (request.url?.endsWith('/models')) {
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -113,7 +118,7 @@ test(
                 index: 0,
                 id: 'fixture-bash',
                 type: 'function',
-                function: { name: 'bash', arguments: JSON.stringify({ command: toolCommand }) },
+                function: { name: toolCall.name, arguments: JSON.stringify(toolCall.arguments) },
               },
             ],
           };
@@ -226,12 +231,14 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
         async () => {
           replies.length = 0;
           requestTools.length = 0;
+          toolCall = sanitizeCall;
           const session = path.join(piHome, `${profile}.jsonl`);
           const launch = buildPiLaunch({
             binary: `exec ${q(pi)}`,
             model: 'router/fixture',
             repo,
             harnessProfileId: profile,
+            blind: true,
           });
           const providerEnv = {
             FARMSLOT_PI_OLLAMA: '0',
@@ -266,6 +273,51 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
           );
         },
       );
+    }
+
+    // No profile finds the guard in the trial's Pi home; a profile turns that discovery off.
+    for (const harnessProfileId of [undefined, 'pi-stock', 'pi-farmslot-v1']) {
+      await t.test(`${harnessProfileId ?? 'default'} Pi refuses host /tmp`, async () => {
+        const evil = `/tmp/fs-guard-evil-${process.pid}.txt`;
+        t.after(() => rmSync(evil, { force: true }));
+        const launch = buildPiLaunch({
+          binary: `exec ${q(pi)}`,
+          model: 'router/fixture',
+          repo,
+          harnessProfileId,
+          blind: Boolean(harnessProfileId),
+        });
+        const providerEnv = {
+          FARMSLOT_PI_OLLAMA: '0',
+          FARMSLOT_PI_ROUTER_URL: baseUrl,
+          FARMSLOT_PI_ROUTER_KEY: 'fixture-only',
+        };
+        const call = async (name: string, args: Record<string, string>) => {
+          toolCall = { name, arguments: args };
+          replies.length = 0;
+          await runGroup(
+            worker(
+              `${launch} --no-session --offline --print 'Run the fixture tool.' </dev/null`,
+              Object.keys(providerEnv),
+            ),
+            { cwd: repo, env: { ...env, ...providerEnv } },
+          );
+          assert.equal(replies.length, 1);
+          return replies[0]!;
+        };
+        const ok = path.join(realpathSync(temporary), 'ok.txt');
+        const [write, bash] = [
+          await call('write', { path: evil, content: 'x' }),
+          await call('bash', { command: `echo x > ${evil}` }),
+        ];
+        for (const reply of [write, bash])
+          assert.match(reply, /Operation not permitted: host \/tmp is blocked in blind evals/u);
+        assert.equal(existsSync(evil), false);
+        await call('bash', { command: 'echo bash > "$TMPDIR/ok.txt"' });
+        assert.equal(readFileSync(ok, 'utf8'), 'bash\n');
+        await call('write', { path: ok, content: 'write' });
+        assert.equal(readFileSync(ok, 'utf8'), 'write');
+      });
     }
   },
 );
