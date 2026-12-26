@@ -111,15 +111,58 @@ test('a source changed while it is cloned falls back to the filtered copy', clon
   let walks = 0;
   // The source root is looked at again only once the clone exists.
   t.mock.method(fs, 'lstatSync', (...args: Parameters<typeof lstatSync>) => {
-    if (args[0] === source && ++walks === 2) fs.writeFileSync(path.join(source, '.env'), 'secret');
+    if (args[0] === source && ++walks === 2) {
+      fs.writeFileSync(path.join(source, '.env'), 'secret');
+      fs.writeFileSync(path.join(source, 'late'), 'kept');
+    }
     return lstatSync(...args);
   });
   const copied = retain();
   t.mock.restoreAll();
-  assert.ok(fs.existsSync(path.join(source, '.env')), 'the source changed after the first walk');
+  assert.equal(fs.readFileSync(path.join(copied.path, 'late'), 'utf8'), 'kept');
   assert.equal(fs.existsSync(path.join(copied.path, '.env')), false);
   assert.equal(taskInputDigest(copied.path), copied.sha256);
   assert.equal(fs.existsSync(cloneMemo), false);
+});
+
+test('a file removed during either walk falls back to the filtered copy', cloneOnly, (t) => {
+  for (const removedIn of [1, 2]) {
+    const { source, cloneMemo, retain } = fixture(t);
+    const file = path.join(source, 'lib/deep/a.txt');
+    const lstatSync = fs.lstatSync;
+    let walks = 0;
+    const lstat = t.mock.method(fs, 'lstatSync', (...args: Parameters<typeof lstatSync>) => {
+      // Listed by now, and gone before it is looked at.
+      if (args[0] === file && ++walks === removedIn) fs.rmSync(file);
+      return lstatSync(...args);
+    });
+    const copied = retain();
+    lstat.mock.restore();
+    assert.deepEqual(fs.readdirSync(path.join(copied.path, 'lib/deep')), []);
+    assert.equal(fs.existsSync(cloneMemo), false);
+  }
+});
+
+test('a link naming an excluded file in another case is refused as before', cloneOnly, (t) => {
+  const { source, retain, plain } = fixture(t);
+  fs.symlinkSync('.ENV.LOCAL', path.join(source, 'alias'));
+  if (!fs.existsSync(path.join(source, 'alias'))) return t.skip('this volume respects case');
+  assert.throws(() => plain());
+  assert.throws(() => retain());
+});
+
+test('a memo that cannot be saved leaves no staging file', cloneOnly, (t) => {
+  const { root, cloneMemo, retain } = fixture(t);
+  const renameSync = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (...args: Parameters<typeof renameSync>) => {
+    if (args[1] === cloneMemo) throw new Error('disk full');
+    renameSync(...args);
+  });
+  assert.throws(() => retain(), /disk full/);
+  assert.deepEqual(
+    fs.readdirSync(root).filter((name) => name.startsWith('.cli-digest')),
+    [],
+  );
 });
 
 test('other exclusions or a damaged memo never reuse a digest', cloneOnly, (t) => {

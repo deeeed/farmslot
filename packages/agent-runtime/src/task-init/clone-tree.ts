@@ -14,6 +14,7 @@ interface SourceTree {
   fingerprint: string;
   /** Entries the retained copy leaves out. */
   excluded: string[];
+  links: string[];
   /** Links the retained copy must hold with another target text. */
   relinked: Array<{ link: string; target: string }>;
   /** Directories the owner cannot fully access. */
@@ -25,16 +26,33 @@ function readSourceTree(
   source: string,
   isExcluded: (file: string) => boolean,
 ): SourceTree | undefined {
+  try {
+    return walkSourceTree(source, isExcluded);
+  } catch {
+    // An installer can remove a file mid-walk. The filtered copy reads the tree afresh and
+    // reports whatever still fails.
+    return undefined;
+  }
+}
+
+function walkSourceTree(
+  source: string,
+  isExcluded: (file: string) => boolean,
+): SourceTree | undefined {
   if (isExcluded(source)) return undefined;
   const hash = createHash('sha256');
-  const tree = { excluded: [], relinked: [], restricted: [] } as Omit<SourceTree, 'fingerprint'>;
-  const links: string[] = [];
+  const tree: Omit<SourceTree, 'fingerprint'> = {
+    excluded: [],
+    links: [],
+    relinked: [],
+    restricted: [],
+  };
   const walk = (relative: string): boolean => {
     const stat = fs.lstatSync(path.join(source, relative), { bigint: true });
     hash.update(
       `${relative}\0${stat.mode}\0${stat.size}\0${stat.mtimeNs}\0${stat.ctimeNs}\0${stat.dev}\0${stat.ino}\0`,
     );
-    if (stat.isSymbolicLink()) links.push(relative);
+    if (stat.isSymbolicLink()) tree.links.push(relative);
     else if (stat.isDirectory()) {
       if ((stat.mode & 0o700n) !== 0o700n) tree.restricted.push(relative);
       for (const name of fs.readdirSync(path.join(source, relative)).sort()) {
@@ -48,7 +66,7 @@ function readSourceTree(
     return true;
   };
   if (!walk('')) return undefined;
-  for (const link of links) {
+  for (const link of tree.links) {
     const file = path.join(source, link);
     if (!fs.existsSync(file)) return undefined;
     const resolved = fs.realpathSync(file);
@@ -71,11 +89,9 @@ function run(argv) {
 /**
  * Clone a directory in one copy-on-write step: 0.5 s for an installed CLI's 27,000 files, where
  * cloning them one by one (`cp -c`) takes 4 s. Node has no call for it, so macOS's own script host
- * makes it. False when nothing was cloned: another platform or volume, or no clone support.
+ * makes it. False when nothing was cloned, as on a volume without clone support.
  */
 function cloneDirectory(source: string, destination: string): boolean {
-  if (process.platform !== 'darwin') return false;
-  if (fs.statSync(source).dev !== fs.statSync(path.dirname(destination)).dev) return false;
   try {
     const status = execFileSync(
       '/usr/bin/osascript',
@@ -111,8 +127,12 @@ function readMemo(file: string, source: string, fingerprint: string): string | u
 function writeMemo(file: string, source: string, fingerprint: string, sha256: string): void {
   const staged = `${file}.${randomUUID()}`;
   const memo = JSON.stringify({ sha256, seal: memoSeal(source, fingerprint, sha256) });
-  fs.writeFileSync(staged, memo, { mode: 0o600, flag: 'wx' });
-  fs.renameSync(staged, file);
+  try {
+    fs.writeFileSync(staged, memo, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(staged, file);
+  } finally {
+    fs.rmSync(staged, { force: true });
+  }
 }
 
 /**
@@ -129,6 +149,8 @@ export function cloneInputTree(
   digest: (root: string) => string,
   memoFile: string,
 ): string | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  if (fs.statSync(source).dev !== fs.statSync(path.dirname(copy)).dev) return undefined;
   const tree = readSourceTree(source, isExcluded);
   if (!tree || !cloneDirectory(source, copy)) return undefined;
   // A source changed while it was read or cloned: these lists may not describe the copy, which
@@ -145,6 +167,8 @@ export function cloneInputTree(
     fs.unlinkSync(path.join(copy, link));
     fs.symlinkSync(target, path.join(copy, link));
   }
+  // On a volume that ignores case, a link can name an excluded file in another case.
+  if (!tree.links.every((link) => fs.existsSync(path.join(copy, link)))) return undefined;
   const known = readMemo(memoFile, source, tree.fingerprint);
   if (known) return known;
   const sha256 = digest(copy);
