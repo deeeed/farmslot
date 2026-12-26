@@ -65,7 +65,6 @@ export const WhatsNewMonitor = React.memo(function WhatsNewMonitor() {
     const evaluate = async () => {
       const persisted = await loadPersistedWhatsNewState();
       if (disposed) return;
-      setLastOtaItemIds(persisted.lastOtaItemIds);
 
       const targetVersion = COMPANION_RELEASE_NOTES.version || runtime.appVersion;
       if (__DEV__ && process.env.EXPO_PUBLIC_FARMSLOT_PREPARED === '1') {
@@ -97,14 +96,14 @@ export const WhatsNewMonitor = React.memo(function WhatsNewMonitor() {
     return () => {
       disposed = true;
     };
-  }, [runtime, setLastOtaItemIds]);
+  }, [runtime]);
 
   const dismiss = async () => {
     if (!modalState) return;
     const nextState = modalState.onDismissState;
     setModalState(null);
-    setLastOtaItemIds(nextState.lastOtaItemIds);
     await persistWhatsNewState(nextState);
+    setLastOtaItemIds(nextState.lastOtaItemIds);
   };
 
   if (!modalState) return null;

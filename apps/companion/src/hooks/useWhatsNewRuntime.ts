@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { getCompanionEnvironment } from '../lib/app-environment';
 import {
@@ -37,6 +37,11 @@ export function useWhatsNewRuntime(): WhatsNewRuntimeContext {
 export function useManualWhatsNewPayload(): WhatsNewDisplayPayload | null {
   const runtime = useWhatsNewRuntime();
   const lastOtaItemIds = useWhatsNewStore((s) => s.lastOtaItemIds);
+  const hydrateLastOtaItemIds = useWhatsNewStore((s) => s.hydrateLastOtaItemIds);
+  // Settings also opens without farm access, where WhatsNewMonitor is not mounted.
+  useEffect(() => {
+    void hydrateLastOtaItemIds();
+  }, [hydrateLastOtaItemIds]);
   return useMemo(
     () => buildManualWhatsNewPayload(runtime, lastOtaItemIds),
     [runtime, lastOtaItemIds],

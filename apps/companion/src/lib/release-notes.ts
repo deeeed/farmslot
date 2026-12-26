@@ -163,6 +163,27 @@ export function formatShortUpdateId(updateId: string | null | undefined): string
   return normalized ? normalized.slice(0, 8) : null;
 }
 
+/** Earlier app versions kept only this many seen IDs and forgot the rest. */
+const LEGACY_SEEN_OTA_ITEM_LIMIT = 100;
+
+/**
+ * Seen IDs, repaired when an earlier app version truncated them. Notes are listed newest first,
+ * so whatever follows the first seen note was in an earlier OTA too.
+ */
+function restoreSeenOtaItemIds(
+  persisted: WhatsNewPersistedState,
+  otaNotes: readonly OtaReleaseNoteItem[],
+): string[] {
+  const { seenOtaItemIds, lastOtaItemIds } = persisted;
+  if (lastOtaItemIds.length > 0 || seenOtaItemIds.length !== LEGACY_SEEN_OTA_ITEM_LIMIT) {
+    return seenOtaItemIds;
+  }
+  const seen = new Set(seenOtaItemIds);
+  const firstSeen = otaNotes.findIndex((item) => seen.has(item.id));
+  if (firstSeen < 0) return seenOtaItemIds;
+  return [...new Set([...seenOtaItemIds, ...otaNotes.slice(firstSeen).map((item) => item.id)])];
+}
+
 export function evaluateWhatsNewPrompt(
   persisted: WhatsNewPersistedState,
   runtime: WhatsNewRuntimeContext,
@@ -171,7 +192,8 @@ export function evaluateWhatsNewPrompt(
   const targetVersion = nativeNotes.version || runtime.appVersion;
   const currentUpdateId = normalizeOptionalString(runtime.currentUpdateId);
   const otaNotes = normalizeOtaReleaseNotes(runtime.otaReleaseNotes);
-  const seenOtaIds = new Set(persisted.seenOtaItemIds);
+  const seenOtaItemIds = restoreSeenOtaItemIds(persisted, otaNotes);
+  const seenOtaIds = new Set(seenOtaItemIds);
   const unseenOtaItems = otaNotes.filter((item) => !seenOtaIds.has(item.id));
   // Everything in this bundle is seen once the prompt is dismissed. IDs the bundle no longer
   // carries are dropped, which bounds the list without evicting notes that still ship.
@@ -227,7 +249,7 @@ export function evaluateWhatsNewPrompt(
       onDismissState: {
         seenVersion: targetVersion,
         seenUpdateId: isNewOtaLaunch ? currentUpdateId : persisted.seenUpdateId,
-        seenOtaItemIds: persisted.seenOtaItemIds,
+        seenOtaItemIds,
         lastOtaItemIds: persisted.lastOtaItemIds,
       },
     };
@@ -261,7 +283,7 @@ export function evaluateWhatsNewPrompt(
       nextState: {
         seenVersion: persisted.seenVersion ?? targetVersion,
         seenUpdateId: currentUpdateId,
-        seenOtaItemIds: persisted.seenOtaItemIds,
+        seenOtaItemIds,
         lastOtaItemIds: persisted.lastOtaItemIds,
       },
     };

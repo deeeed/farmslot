@@ -83,6 +83,34 @@ test('three OTAs over a 200+ item bundle show only new items, newest first, with
   });
 });
 
+test('an install that already lost seen IDs to the old 100-item limit does not replay old notes', () => {
+  withChangesDir((dir) => {
+    for (let i = 0; i < 100; i += 1) {
+      const name = `feat-${String(i).padStart(3, '0')}.md`;
+      // Scattered times: the evicted names are not simply the oldest notes.
+      writeFragment(dir, name, [`Feature ${i} a`, `Feature ${i} b`], 1_000 + ((i * 37) % 100));
+    }
+    // The old version listed the notes by file name and kept the last 100 IDs.
+    const byName = loadOtaChanges(dir).sort((a, b) =>
+      a.text.localeCompare(b.text, 'en', { numeric: true }),
+    );
+    const persisted: WhatsNewPersistedState = {
+      seenVersion: '0.17.0',
+      seenUpdateId: 'ota-old',
+      seenOtaItemIds: byName.slice(-100).map((item) => item.id),
+      lastOtaItemIds: [],
+    };
+    const old = new Set(byName.map((item) => item.id));
+
+    writeFragment(dir, 'aaa-new.md', ['New note'], 5_000);
+    const result = evaluateWhatsNewPrompt(persisted, otaRuntime(dir, 'ota-new'));
+    assert.equal(result.action, 'show');
+    assert.equal(result.payload.items[0], 'New note');
+    assert.ok(result.payload.otaItemIds.filter((id) => old.has(id)).length <= 4);
+    assert.equal(result.onDismissState.seenOtaItemIds.length, 201);
+  });
+});
+
 test('loadOtaChanges sorts by last commit time, then mtime for uncommitted files, then name', () => {
   withChangesDir((root) => {
     const git = (args: string[], epochSeconds = 0) =>
