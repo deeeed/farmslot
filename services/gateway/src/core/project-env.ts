@@ -160,7 +160,6 @@ export function buildProjectCommandEnvPrefix(
   for (const [name, value] of Object.entries(set)) {
     parts.push(`export ${name}=${shellQuote(value)}`);
   }
-  if (set.MM_HARNESS_BIN) parts.push(PINNED_HARNESS_PATH);
   return parts.join(' && ');
 }
 

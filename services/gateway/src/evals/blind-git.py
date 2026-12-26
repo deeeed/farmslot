@@ -406,7 +406,7 @@ const inside = (file, root) => file === root || file.startsWith(root + path.sep)
 
 function isHostTmp(target) {
   const file = real(target);
-  if (!inside(file, real('/tmp'))) return false;
+  if (!['/private/tmp', real('/tmp')].some((root) => inside(file, root))) return false;
   return !process.env.TMPDIR || !inside(file, real(process.env.TMPDIR));
 }
 

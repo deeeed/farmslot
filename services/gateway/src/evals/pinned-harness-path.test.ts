@@ -13,7 +13,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
+import { withMachineEnv } from '../core/project-env.js';
+import { wrapWorkerShellCommand } from '../runners/launch-command.js';
+import { makeVars } from '../runners/test-fixtures.js';
 
 import { withBlindTrialBoundary } from './blind-git.js';
 
@@ -61,8 +63,15 @@ test('a bare mm-harness is the pinned one in blind and other terminal workers', 
   // The capsule's stand-ins stay first.
   assert.match(shell(blind('echo "$PATH"'), machineEnv), /^[^:]*\/capsule\/boundary\/bin:/u);
 
-  const project = { command_env: { set: machineEnv } };
-  assert.equal(shell(applyProjectCommandEnv(project, which)), pinned, 'pinned by the project only');
+  // A worker shell adds ~/.local/bin and the asdf shims itself, after the project's environment.
+  const worker = (set: Record<string, string>) =>
+    shell(
+      wrapWorkerShellCommand(which, { vars: makeVars(), projectJson: { command_env: { set } } }),
+    );
+  const local = tool('.local/bin');
+  tool('.asdf/shims');
+  assert.equal(worker({}), local);
+  assert.equal(worker(machineEnv), pinned, 'pinned by the project only');
 
   // A directory that also holds other tools could replace the project's own.
   const shared = { MM_HARNESS_BIN: tool('shared/bin') };

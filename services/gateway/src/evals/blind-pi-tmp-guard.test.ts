@@ -19,12 +19,14 @@ type Handler = (event: ToolCall, ctx: { cwd: string }) => { reason: string } | u
 
 /** The extension boundary preparation writes, and the directories a trial's worker has. */
 async function guard(t: TestContext) {
-  const temporary = realpathSync(mkdtempSync('/tmp/fs-blind-'));
-  const root = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-pi-guard-')));
-  t.after(() => {
-    rmSync(temporary, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
-  });
+  const directory = (prefix: string) => {
+    const created = realpathSync(mkdtempSync(prefix));
+    t.after(() => rmSync(created, { recursive: true, force: true }));
+    return created;
+  };
+  const temporary = directory('/tmp/fs-blind-');
+  // Not os.tmpdir(): on Linux that is the /tmp the guard refuses.
+  const root = directory(path.join(os.homedir(), '.blind-pi-guard-'));
   execFileSync(
     'python3',
     [
@@ -112,8 +114,6 @@ test('the blind Pi guard resolves file tool paths as Pi opens them', async (t) =
       up,
       `${temporary}/../evil.txt`,
     ]) {
-      // Linux has no /private.
-      if (file.startsWith('/private') && process.platform !== 'darwin') continue;
       assert.equal(call(toolName, { path: file }), REFUSED, `${toolName} ${file}`);
     }
     for (const file of [`${temporary}/new/ok.txt`, 'tmp/ok.txt', 'src/a.ts', '~/x', '/etc/hosts'])

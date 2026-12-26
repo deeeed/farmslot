@@ -35,7 +35,12 @@ import {
   quoteRunnerArgValue,
   resolveEffectiveDomain,
 } from '../core/hooks.js';
-import { applyProjectCommandEnv, type LibraryEnv, withMachineEnv } from '../core/project-env.js';
+import {
+  applyProjectCommandEnv,
+  type LibraryEnv,
+  PINNED_HARNESS_PATH,
+  withMachineEnv,
+} from '../core/project-env.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import {
@@ -1100,11 +1105,12 @@ export function resolveClaudeBinary(preferred?: string | null): string {
  * recovery) starts: WORKER_ENV_PREFIX, then what lets terminal cleanup tell the worker's processes
  * from others. agent-browser names its daemon after the session: a slot session is not the
  * 'default' one workers on other slots share. Everything the worker starts inherits the run, and
- * the shell its pane falls back to does not. Only a probe has no run.
+ * the shell its pane falls back to does not. Only a probe has no run. A harness the project or pane
+ * pins goes ahead of the PATH entries this adds; withMachineEnv does so for the pool's.
  */
 export function workerShellPrefix(slotId: string, runId: string | undefined): string {
   const run = runId ? ` ${WORKER_RUN_ENV}=${shellQuote(runId)}` : '';
-  return `${WORKER_ENV_PREFIX} && export AGENT_BROWSER_SESSION=${shellQuote(slotId)}${run} && `;
+  return `${WORKER_ENV_PREFIX} && export AGENT_BROWSER_SESSION=${shellQuote(slotId)}${run} && ${PINNED_HARNESS_PATH} && `;
 }
 
 /** What a worker launch, or a delivery that may relaunch the worker, takes from its run. */
