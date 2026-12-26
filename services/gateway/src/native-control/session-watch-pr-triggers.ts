@@ -37,6 +37,20 @@ function describeFeedback(comments: readonly PRMonitorSignal[]): string {
   return `${count}: ${links.join(' ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
+/** Watched signals whose revision was not delivered; an outdated observation has none. */
+function freshSignals(
+  watch: StoredSessionWatch,
+  spec: PrSpec,
+  pr: WatchPrSnapshot,
+  delivered: Record<string, string>,
+): PRMonitorSignal[] {
+  if ((pr.signalsAt ?? '') < (watch.signalsAt ?? '')) return [];
+  return (pr.signals ?? []).filter((signal) => {
+    const trigger = SIGNAL_TRIGGERS[signal.kind];
+    return trigger && spec.on.includes(trigger) && delivered[signalKey(signal)] !== signal.revision;
+  });
+}
+
 /** Wakes once per undelivered revision; the delivered revisions commit with the wake. */
 function signalHit(
   watch: StoredSessionWatch,
@@ -49,11 +63,7 @@ function signalHit(
   // Checks running again forget the last settlement: a rerun can end with identical rows.
   const rerunning = settled !== undefined && Boolean(pr.buckets?.includes('pending'));
   const delivered = rerunning ? others : (watch.deliveredSignals ?? {});
-  const stale = (pr.signalsAt ?? '') < (watch.signalsAt ?? '');
-  const fresh = (stale ? [] : (pr.signals ?? [])).filter((signal) => {
-    const trigger = SIGNAL_TRIGGERS[signal.kind];
-    return trigger && spec.on.includes(trigger) && delivered[signalKey(signal)] !== signal.revision;
-  });
+  const fresh = freshSignals(watch, spec, pr, delivered);
   const comments = fresh.filter((signal) => signal.kind === 'feedback');
   const urgent = fresh.filter((signal) => signal.kind !== 'feedback');
   const ci = ciSettled && pr.ciRevision && delivered[CI_KEY] !== pr.ciRevision ? ciSettled : '';
