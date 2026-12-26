@@ -2,21 +2,22 @@
 // with it, and the gateway's launch preflight runs its probes through this file on the same node,
 // so a probe resolves Node and the package manager exactly as the worker will (F318).
 const { spawnSync } = require('node:child_process');
-const { accessSync, constants: fsConstants, existsSync, statSync } = require('node:fs');
+const { accessSync, constants: fsConstants, existsSync, readdirSync } = require('node:fs');
 const { constants, homedir } = require('node:os');
-const { basename, delimiter, dirname, join } = require('node:path');
+const { delimiter, dirname, join } = require('node:path');
 const { stripSecrets } = require('./secret-env.cjs');
 
 // The directory of the harness this machine pins, so a bare `mm-harness` is MM_HARNESS_BIN and not a
-// global install. Not one that also holds `node`, which would replace the project's.
+// global install. Not one that holds anything else, which could replace the project's own tools.
 // Terminal launches do the same in services/gateway/src/core/project-env.ts.
 function pinnedHarnessDirectory(env) {
   const harness = env.MM_HARNESS_BIN;
-  if (!harness || basename(harness) !== 'mm-harness') return [];
+  if (!harness) return [];
   const directory = dirname(harness);
   try {
     accessSync(harness, fsConstants.X_OK);
-    return statSync(harness).isFile() && !existsSync(join(directory, 'node')) ? [directory] : [];
+    const entries = readdirSync(directory).filter((name) => !name.startsWith('.'));
+    return entries.join() === 'mm-harness' ? [directory] : [];
   } catch (error) {
     // Not installed or not executable here: the worker resolves its own, as without the setting.
     if (['ENOENT', 'EACCES', 'ENOTDIR'].includes(error.code)) return [];

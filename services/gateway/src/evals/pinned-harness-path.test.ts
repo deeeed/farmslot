@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { withMachineEnv } from '../core/project-env.js';
+import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
 
 import { withBlindTrialBoundary } from './blind-git.js';
 
@@ -61,9 +61,12 @@ test('a bare mm-harness is the pinned one in blind and other terminal workers', 
   // The capsule's stand-ins stay first.
   assert.match(shell(blind('echo "$PATH"'), machineEnv), /^[^:]*\/capsule\/boundary\/bin:/u);
 
-  // A directory that also holds node would replace the project's Node.
+  const project = { command_env: { set: machineEnv } };
+  assert.equal(shell(applyProjectCommandEnv(project, which)), pinned, 'pinned by the project only');
+
+  // A directory that also holds other tools could replace the project's own.
   const shared = { MM_HARNESS_BIN: tool('shared/bin') };
-  tool('shared/bin', 'node');
+  tool('shared/bin', 'yarn');
   assert.equal(shell(withMachineEnv(which, { machineEnv: shared })), global);
 
   chmodSync(pinned, 0o644);

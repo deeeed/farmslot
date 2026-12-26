@@ -592,13 +592,12 @@ test('buildPiNativeArgs and buildPiNativeEnv load @farmslot/pi-extension only fo
   assert.equal(stockEnv?.FARMSLOT_HARNESS_PROFILE, 'pi-stock');
   assert.equal(stockEnv?.FARMSLOT_PI_SUBAGENT, '0');
 
-  // A blind trial's guard loads by path, since a profile turns discovery off; only when it exists.
-  const guarded = (guard: string) =>
-    buildPiNativeArgs({
-      harnessProfileId: 'pi-stock',
-      env: { FARMSLOT_BLIND_PI_GUARD: guard },
-    });
-  assert.deepEqual(guarded(resolvedExt), [
+  // A blind trial's guard loads by path, since a profile turns discovery off.
+  const guardedArgs = buildPiNativeArgs({
+    harnessProfileId: 'pi-stock',
+    env: { FARMSLOT_BLIND_PI_GUARD: resolvedExt },
+  });
+  assert.deepEqual(guardedArgs, [
     '--no-extensions',
     '--extension',
     bashTimeoutExtension,
@@ -607,7 +606,6 @@ test('buildPiNativeArgs and buildPiNativeEnv load @farmslot/pi-extension only fo
     '--mode',
     'rpc',
   ]);
-  assert.equal(guarded('/nonexistent/guard.js').includes('/nonexistent/guard.js'), false);
 
   const v1Args = buildPiNativeArgs({
     model: 'localsparks/DeepSeek-V4.1-Flash',

@@ -6,9 +6,8 @@ import {
   buildPiLaunch,
   buildRunnerSessionReloadCommand,
   explicitPiHarnessProfileForRun,
-  piExtensionEntryPath,
-  piObservabilityExtensionPath,
 } from './launch-command.js';
+import { piExtensionEntryPath, piObservabilityExtensionPath } from './pi-extension-paths.js';
 import {
   KNOWN_RUNNERS,
   listHarnessProfiles,

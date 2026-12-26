@@ -498,7 +498,7 @@ before the guard existed runs without it.
 While `MM_HARNESS_BIN` names an executable `mm-harness`, its directory comes right after
 `boundary/bin` on `PATH`, so a bare `mm-harness` is the pinned one and not a global install.
 Terminal and native workers outside a trial get the same order, without `boundary/bin`. A
-directory that also holds `node` is not added: it would replace the project's Node.
+directory that holds anything else is not added: it could replace the project's own tools.
 
 ### Screen recording (`capture-helper`)
 

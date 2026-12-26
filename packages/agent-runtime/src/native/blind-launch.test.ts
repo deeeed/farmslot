@@ -134,7 +134,9 @@ test(
       t.after(() => rmSync(name, { recursive: true, force: true }));
     }
     symlinkSync(name, join(boundary, 'tmp'));
-    symlinkSync('/trial/pi', join(boundary, 'pi-agent'));
+    const pi = join(capsule, 'trial-pi');
+    mkdirSync(join(pi, 'extensions'), { recursive: true });
+    symlinkSync(pi, join(boundary, 'pi-agent'));
     const prepared = await prepareBlindBoundary(trial);
     const base = {
       PATH: `/tools:${boundary}/bin:/usr/bin`,
@@ -151,7 +153,7 @@ test(
     assert.deepEqual(environment, {
       HOME: '/home',
       LITELLM_API_KEY: 'model-key',
-      PI_CODING_AGENT_DIR: '/trial/pi',
+      PI_CODING_AGENT_DIR: pi,
       PATH: `${boundary}/bin:/tools:/usr/bin`,
       TMPDIR: name,
       TMP: name,
@@ -164,6 +166,10 @@ test(
       TMPPREFIX: `${name}/zsh`,
       FARMSLOT_BLIND_TRIAL: '1',
     });
+    // A capsule prepared with Pi's /tmp guard names it, without a change to the launch itself.
+    const guard = join(boundary, 'pi-agent/extensions/farmslot-blind-tmp-guard.js');
+    writeFileSync(join(pi, 'extensions/farmslot-blind-tmp-guard.js'), '');
+    assert.equal(prepared.environment(base).FARMSLOT_BLIND_PI_GUARD, guard);
     // A retained capsule can outlive its helper: a link to a file without +x, or to nothing,
     // is not passed on.
     chmodSync(helper, 0o644);
@@ -243,8 +249,8 @@ test(
     const trial = prepared.environment(environment(pinned));
     assert.equal(which(trial), pinned);
     assert.ok(trial.PATH?.startsWith(`${join(boundary, 'bin')}:`), 'the stand-ins stay first');
-    // Not where it would replace the project's Node, and not when it is gone.
-    tool('provider/bin', 'node');
+    // Not where it could replace the project's own tools, and not when it is gone.
+    tool('provider/bin', 'yarn');
     assert.equal(which(environment(pinned)), shim);
     assert.equal(which(environment(join(root, 'missing/mm-harness'))), shim);
   },

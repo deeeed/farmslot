@@ -1,4 +1,4 @@
-import { constants, type Stats } from 'node:fs';
+import { constants, existsSync, type Stats } from 'node:fs';
 import { access, lstat, readlink, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -13,7 +13,6 @@ const BOUNDARY_MARKERS = [
   'FARMSLOT_BLIND_TRIAL',
   'FARMSLOT_BLIND_CDP_PORT',
   'FARMSLOT_BLIND_BROKER_DIR',
-  'FARMSLOT_BLIND_PI_GUARD',
   'CAPTURE_HELPER_PATH',
   'CAPTURE_HELPER_SOCKET',
   'TMPPREFIX',
@@ -89,6 +88,8 @@ export async function prepareBlindBoundary(
   await assertDirectory(join(boundary, 'bin'), 'command stand-ins');
   const temporary = await privateTemporary(boundary);
   const piHome = await capsuleLink(join(boundary, 'pi-agent'));
+  // Set here, not by the gateway: a new launch value would stop retained sessions from resuming.
+  const piGuard = join(boundary, 'pi-agent', 'extensions', 'farmslot-blind-tmp-guard.js');
   const allowed = new Set(blind.environmentNames);
   for (const name of BOUNDARY_MARKERS) allowed.delete(name);
   // The helper the node service runs, linked at preparation (blind-git.py capture_helper).
@@ -103,6 +104,7 @@ export async function prepareBlindBoundary(
       return {
         ...admitted,
         ...(piHome && !admitted.PI_CODING_AGENT_DIR ? { PI_CODING_AGENT_DIR: piHome } : {}),
+        ...(existsSync(piGuard) ? { FARMSLOT_BLIND_PI_GUARD: piGuard } : {}),
         PATH: [
           join(boundary, 'bin'),
           ...(base.PATH ?? '')

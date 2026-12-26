@@ -60,6 +60,7 @@ import {
   withArgvTaskPromptPlaceholder,
 } from './launch-dispatch-helpers.js';
 import { nodeModelCatalogs } from './model-catalog.js';
+import { piExtensionEntryPath, piObservabilityExtensionPath } from './pi-extension-paths.js';
 import {
   assertRunnerTransport,
   assertSafeRunnerArgumentValue,
@@ -330,25 +331,6 @@ export function explicitPiHarnessProfileForRun(
     return normalizeHarnessProfileId(run.harnessProfile.id);
   }
   return undefined;
-}
-
-export function piObservabilityExtensionPath(repo: string, runtimeDir = '.agent'): string {
-  return path.posix.join(
-    runnerRuntimeDir(repo, runtimeDir),
-    '.observability',
-    'bin',
-    'pi-farmslot-observability.ts',
-  );
-}
-
-export function piExtensionEntryPath(repo: string, runtimeDir = '.agent'): string {
-  return path.posix.join(
-    runnerRuntimeDir(repo, runtimeDir),
-    '.observability',
-    'pi-extension',
-    'src',
-    'extension.ts',
-  );
 }
 
 export function buildPiLaunch(options: {
