@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs, {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -295,6 +296,10 @@ test('a checkpoint that does not match its journal is ignored', (t) => {
   }
   use({ ...wrong, checksum: JSON.parse(saved).checksum });
   assert.equal(users(), LARGE / 60, 'altered');
+  use(wrong);
+  chmodSync(file, 0o644);
+  assert.equal(users(), LARGE / 60, 'readable by others');
+  chmodSync(file, 0o600);
   use(sealed({}, 'older'));
   assert.equal(users(), LARGE / 60, 'another version');
   use(sealed({ info: { ...info, ownerPrincipalId: 'someone-else' } }));

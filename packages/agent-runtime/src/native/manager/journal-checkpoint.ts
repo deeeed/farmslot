@@ -158,8 +158,12 @@ function digestBefore(journal: string, offset: number): string | undefined {
   }
 }
 
-function readCheckpoint(file: string): CheckpointState | undefined {
-  if (!existsSync(file)) return undefined;
+function readCheckpoint(
+  state: Pick<ManagerState, 'root'>,
+  journal: string,
+): CheckpointState | undefined {
+  const file = checkpointPath(state, journal);
+  if (!isOwnDirectory(join(state.root, 'scans')) || !existsSync(file)) return undefined;
   try {
     const saved = readJson<Partial<SavedCheckpoint> | null>(file);
     return saved?.version === CHECKPOINT_VERSION &&
@@ -168,10 +172,10 @@ function readCheckpoint(file: string): CheckpointState | undefined {
       ? saved.state
       : undefined;
   } catch (error) {
-    // As for a summary: a torn one only costs the full scan, a foreign or unsafe file still throws.
-    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
-      return undefined;
-    throw error;
+    // The journal is the authority, so a checkpoint that is torn, or not private to this user, is
+    // not used and costs the full scan. It must not stop the host.
+    console.warn(`Scan checkpoint of ${basename(journal)} not used:`, error);
+    return undefined;
   }
 }
 
@@ -182,7 +186,7 @@ function readCheckpoint(file: string): CheckpointState | undefined {
  */
 export function openFold(state: ManagerState, journal: string): JournalFold {
   const fold = new JournalFold();
-  const saved = readCheckpoint(checkpointPath(state, journal));
+  const saved = readCheckpoint(state, journal);
   if (
     !saved ||
     saved.ino !== statSync(journal).ino ||
