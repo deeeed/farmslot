@@ -13,6 +13,8 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 import { isRecord } from '@farmslot/protocol';
 import { readStaticPiProviders } from '@farmslot/slot-config';
 
+import { lazyImport } from '../core/lazy-import.js';
+
 import { CODEX_LB_PROVIDER } from './codex-lb.js';
 import { catalogModel, LITELLM_PROVIDER, piConfigEnv } from './litellm.js';
 
@@ -20,6 +22,7 @@ const API = 'openai-completions';
 
 interface PiCustomProvider {
   baseUrl: string;
+  models: unknown[];
   entry: Record<string, unknown>;
 }
 
@@ -37,7 +40,7 @@ function customProvider(id: string, entry: unknown): PiCustomProvider | null {
   if (id === LITELLM_PROVIDER || id === CODEX_LB_PROVIDER) return null;
   if (!isRecord(entry) || entry.api !== API || !Array.isArray(entry.models)) return null;
   const baseUrl = text(entry.baseUrl)?.replace(/\/+$/, '');
-  return baseUrl ? { baseUrl, entry } : null;
+  return baseUrl ? { baseUrl, models: entry.models, entry } : null;
 }
 
 function readCustomProvider(id: string, env: NodeJS.ProcessEnv): PiCustomProvider | null {
@@ -47,9 +50,9 @@ function readCustomProvider(id: string, env: NodeJS.ProcessEnv): PiCustomProvide
 
 function customModels(id: string): Model<typeof API>[] {
   const provider = readCustomProvider(id, piConfigEnv());
-  if (!provider || !Array.isArray(provider.entry.models)) return [];
-  const { baseUrl, entry } = provider;
-  return entry.models.flatMap((spec: unknown) => {
+  if (!provider) return [];
+  const { baseUrl, models, entry } = provider;
+  return models.flatMap((spec) => {
     const model = catalogModel(spec, id, baseUrl);
     // A model may override its provider's API; only this one is served here.
     if (!model || !isRecord(spec) || (spec.api ?? API) !== API) return [];
@@ -65,19 +68,26 @@ function customModels(id: string): Model<typeof API>[] {
   });
 }
 
+const loadBuiltinIds = lazyImport(async () => {
+  const { builtinProviders } = await import('@earendil-works/pi-ai/providers/all');
+  return new Set(builtinProviders().map((provider) => provider.id));
+});
+
 /**
- * The key pi's `models.json` gives a custom provider: the value of the env variable it names, else
- * the literal. A provider pi-ai ships is never answered here, so its entry cannot replace that auth.
+ * The key pi's `models.json` binds to a custom provider's endpoint: the value of the env variable it
+ * names, else the literal; null when it gives none, so no other stored credential reaches that
+ * endpoint. Undefined for any other provider: one pi-ai ships is answered before any config is read.
  */
 export async function readPiCustomApiKey(
   id: string,
-): Promise<{ apiKey: string; source: string } | null> {
+): Promise<{ apiKey: string; source: string } | null | undefined> {
+  if ((await loadBuiltinIds()).has(id)) return undefined;
   const env = piConfigEnv();
-  const key = text(readCustomProvider(id, env)?.entry.apiKey);
+  const provider = readCustomProvider(id, env);
+  if (!provider) return undefined;
+  const key = text(provider.entry.apiKey);
   // `!command` is a shell command to pi; the gateway neither runs it nor sends it as a key.
   if (!key || key.startsWith('!')) return null;
-  const { builtinProviders } = await import('@earendil-works/pi-ai/providers/all');
-  if (builtinProviders().some((provider) => provider.id === id)) return null;
   const reference = /^\$(?:\{(\w+)\}|(\w+))$/.exec(key);
   const name = reference?.[1] ?? reference?.[2] ?? key;
   const value = text(env[name]);

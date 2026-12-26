@@ -1,10 +1,9 @@
 // auth-resolve.ts — Auth cascade for LLM providers
-// Resolution order:
+// A custom provider in pi's models.json uses only the key declared there. Resolution order otherwise:
 //   1. Farmslot's own store (<FARMSLOT_HOME>/auth-profiles.json, default ~/.farmslot)
 //   2. OpenClaw import (~/.openclaw/agents/main/agent/auth-profiles.json)
 //   3. Env vars (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)
-//   4. The provider's own key in pi's models.json (custom providers only)
-//   5. null → caller falls back to CLI
+//   4. null → caller falls back to CLI
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -76,6 +75,8 @@ export async function resolveAuth(provider: string): Promise<ResolvedAuth | null
   if (provider === LITELLM_PROVIDER) {
     return readLiteLlmApiKey();
   }
+  const custom = await readPiCustomApiKey(provider);
+  if (custom !== undefined) return custom;
   // 1. Farmslot's own store. OAuth credentials get a proactive refresh when
   // they're within the expiry window so the caller never sees an expired
   // access token (failure mode that previously showed up as silent codex
@@ -119,8 +120,8 @@ export async function resolveAuth(provider: string): Promise<ResolvedAuth | null
     if (oauth) return { apiKey: oauth.access, source: 'codex-cli:auth.json', oauth };
   }
 
-  // 5. A custom provider's own key in pi's models.json, else no auth found
-  return readPiCustomApiKey(provider);
+  // 5. No auth found
+  return null;
 }
 
 function readCodexCliOAuth(): { access: string; refresh?: string; expires?: number } | null {

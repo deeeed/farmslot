@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
-import { resolveAuth } from '../llm/auth-resolve.js';
-import { invalidateLLMConfig } from '../llm/config.js';
-import { piModels } from '../llm/index.js';
-import { makeRun } from '../run-engine/test-fixtures.js';
-import { piDebriefRoute } from '../runners/debrief-context.js';
+// The credential stores resolve their paths at import: point HOME away from the operator's first.
+const HOME = mkdtempSync(path.join(tmpdir(), 'debrief-provider-home-'));
+process.env.HOME = HOME;
+process.env.FARMSLOT_HOME = path.join(HOME, 'farmslot');
+after(() => rmSync(HOME, { recursive: true, force: true }));
 
-import { askDebriefProvider, resolveDebriefProvider } from './debrief-provider.js';
+const { resolveAuth } = await import('../llm/auth-resolve.js');
+const { getFarmslotStorePath, getOpenClawStorePath } = await import('../llm/auth-store.js');
+const { invalidateLLMConfig } = await import('../llm/config.js');
+const { piModels } = await import('../llm/index.js');
+const { piDebriefRoute } = await import('../runners/debrief-context.js');
+const { makeRun } = await import('../run-engine/test-fixtures.js');
+const { askDebriefProvider, resolveDebriefProvider } = await import('./debrief-provider.js');
 
 const KEY_ENV = 'DEBRIEF_TEST_LOCAL_KEY';
 const MODEL = 'local-coder';
@@ -60,6 +66,8 @@ function resolve(provider: string, model = MODEL) {
     id: 'context-1',
     role: 'dev',
     label: 'Dev',
+    slotId: 'slot-1',
+    runId: 'run-1',
     runner: 'pi',
     status: 'complete',
     updatedAt: '2026-12-26T00:00:00.000Z',
@@ -161,6 +169,44 @@ test('custom entries never replace built-in providers, codex-lb or LiteLLM', asy
     apiKey: 'own-key',
     source: 'env:OPENAI_API_KEY',
   });
+});
+
+test('a stored credential never reaches a custom provider endpoint', async (t) => {
+  host(t, { sparksown: local(), sparksbare: local({ apiKey: undefined }) });
+  const store = (id: string) => ({
+    version: 1,
+    profiles: {
+      [`${id}:own`]: { type: 'token', provider: 'sparksown', token: 'stored' },
+      [`${id}:bare`]: { type: 'token', provider: 'sparksbare', token: 'stored' },
+      [`${id}:other`]: { type: 'token', provider: 'sparksother', token: 'stored' },
+    },
+  });
+  for (const file of [getFarmslotStorePath(), getOpenClawStorePath()]) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(store('profile')));
+    t.after(() => rmSync(file, { force: true }));
+    assert.equal((await resolveAuth('sparksown'))?.apiKey, 'local-literal');
+    assert.equal(await resolveAuth('sparksbare'), null);
+    // The profile is readable: a provider pi does not declare still uses it.
+    assert.equal((await resolveAuth('sparksother'))?.apiKey, 'stored');
+    rmSync(file);
+  }
+});
+
+test('an invalid host pool env leaves built-in providers working', async (t) => {
+  const { root } = host(t, { sparkspool: local() });
+  const pool = path.join(root, 'pool');
+  mkdirSync(pool);
+  process.env.FARMSLOT_POOL_DIR = pool;
+  writeFileSync(
+    path.join(pool, 'local.json'),
+    JSON.stringify({ machine: hostname(), host: hostname(), env: { BAD: 7 }, slots: [] }),
+  );
+  const logged = t.mock.method(console, 'error', () => undefined);
+  await assert.rejects(resolveAuth('sparkspool'), /env/);
+  assert.equal(await resolveAuth('anthropic'), null);
+  assert.ok((await piModels()).getProvider('anthropic'));
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /custom pi providers/);
 });
 
 test('a test process reads pi config only from an explicit PI_CODING_AGENT_DIR', async (t) => {
