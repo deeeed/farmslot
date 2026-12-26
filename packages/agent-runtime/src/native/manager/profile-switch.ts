@@ -18,7 +18,6 @@ import { snapshotSession } from './conversation-view.js';
 import { executionContext } from './environment.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
-import { hydrateRecord } from './journal-replay.js';
 import { ownedRecord } from './process-liveness.js';
 import { isEndedState, type ManagerState, type SessionRecord } from './types.js';
 import { assertUnmanagedSession } from './worker-lifecycle.js';
@@ -150,16 +149,6 @@ function assertSwitchTargetUnchanged(
   }
 }
 
-/**
- * The caller's standalone session, replayed and held: a write to an evicted session replays it first,
- * which would drop a setting changed before that.
- */
-function settingRecord(state: ManagerState, owner: string, id: string): SessionRecord {
-  const record = ownedRecord(state, owner, id);
-  assertUnmanagedSession(state, owner, id);
-  return hydrateRecord(state, record);
-}
-
 /** Stops the runner cleanly. The conversation resumes from its saved session with the next start. */
 async function stopRunner(state: ManagerState, owner: string, record: SessionRecord, what: string) {
   if (!isEndedState(record.info.state)) await closeSession(state, owner, record.info.id);
@@ -180,7 +169,8 @@ export async function switchSessionProfile(
   target: SwitchSessionProfileTarget,
 ): Promise<NativeSessionInfo> {
   assertAdmissionOpen(state);
-  const record = settingRecord(state, owner, id);
+  const record = ownedRecord(state, owner, id);
+  assertUnmanagedSession(state, owner, id);
   assertBetweenTurns(record, SWITCHING_PROFILES);
   if (record.context.sessionEnvDigest) {
     throw Object.assign(
@@ -284,7 +274,8 @@ export async function setSessionModel(
   target: SessionModelTarget,
 ): Promise<NativeSessionInfo> {
   assertAdmissionOpen(state);
-  const record = settingRecord(state, owner, id);
+  const record = ownedRecord(state, owner, id);
+  assertUnmanagedSession(state, owner, id);
   assertBetweenTurns(record, CHANGING_MODEL);
   const { model: fromModel, effort: fromEffort } = record.info;
   const model = target.model === undefined ? fromModel : (target.model ?? undefined);
