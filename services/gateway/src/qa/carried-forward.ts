@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import {
   type QaCarriedForwardVerdict,
   type QaProvedCase,
@@ -6,6 +8,7 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
+import { proofTextDigest } from './prior-artifacts.js';
 import { record, requireProof } from './require-proof.js';
 
 const FIELDS = [
@@ -41,6 +44,7 @@ export function parseCarriedForward(
     Array.isArray(value.carriedForward) && value.carriedForward.length > 0,
     'carriedForward must be a non-empty array',
   );
+  const proved = new Map(delta.carryForwardCases.map((item) => [item.caseId, item.recipeDigest]));
   const seen = new Set<string>();
   const carriedForward = value.carriedForward.map((entry: unknown): QaCarriedForwardVerdict => {
     requireProof(
@@ -60,10 +64,10 @@ export function parseCarriedForward(
         entry.priorProofDigest === prior.proofDigest,
       `carried case ${caseId} does not name the admitted prior run, commit and proof`,
     );
-    const proved = delta.carryForwardCases.find((item) => item.caseId === caseId);
-    requireProof(proved, `carried case ${caseId} was not proved by the prior run`);
+    const recipeDigest = proved.get(caseId);
+    requireProof(recipeDigest, `carried case ${caseId} was not proved by the prior run`);
     requireProof(
-      entry.recipeDigest === proved.recipeDigest,
+      entry.recipeDigest === recipeDigest,
       `carried case ${caseId} names another recipe than the one that proved it`,
     );
     requireProof(
@@ -73,7 +77,7 @@ export function parseCarriedForward(
     return {
       caseId,
       verdict: 'CARRIED_FORWARD',
-      recipeDigest: proved.recipeDigest,
+      recipeDigest,
       provedAtSha: prior.headSha,
       priorProofDigest: prior.proofDigest,
       priorRunId: prior.runId,
@@ -118,18 +122,44 @@ export interface QaEvidenceReceipt {
    * have no `caseId`. */
   packages: Array<{ caseId?: string; path: string; digest: string }>;
   headSha: string;
+  /** Exact `qa-proof.json` bytes, present only when that document describes this result. */
+  proofDigest?: string;
   carriedForward?: QaResult['carriedForward'];
   /** Set only with carried cases, which it names apart from the cases proved at this head. */
   verdicts?: string;
 }
 
+/** The digest a later run may cite, or none when the proof document describes another result. */
+function boundProofDigest(text: string | undefined, result: QaResult): string | undefined {
+  if (text === undefined) return undefined;
+  let proof: unknown;
+  try {
+    proof = JSON.parse(text);
+  } catch (error) {
+    // The proof document is optional; a malformed one only makes this run's cases uncarryable.
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+  const { source, suitePath, scope, packages, smoke, carriedForward } = result;
+  const expected = { source, suitePath, scope, packages, smoke, carriedForward };
+  const matches =
+    record(proof) &&
+    Object.entries(expected).every(([key, value]) => isDeepStrictEqual(proof[key], value));
+  return matches ? proofTextDigest(text) : undefined;
+}
+
 export function qaEvidenceReceipt(
   packages: QaEvidenceReceipt['packages'],
-  { source: { headSha }, carriedForward }: QaResult,
+  result: QaResult,
+  proofText: string | undefined,
 ): QaEvidenceReceipt {
-  if (!carriedForward) return { packages, headSha };
+  const { carriedForward } = result;
+  const { headSha } = result.source;
+  const proofDigest = boundProofDigest(proofText, result);
+  const receipt = { packages, headSha, ...(proofDigest ? { proofDigest } : {}) };
+  if (!carriedForward) return receipt;
   const verdicts = renderQaVerdicts(packages.length, headSha, carriedForward);
-  return { packages, headSha, carriedForward, verdicts };
+  return { ...receipt, carriedForward, verdicts };
 }
 
 /**
@@ -137,11 +167,16 @@ export function qaEvidenceReceipt(
  * evidence gate validated them. Drafts and claimed verdicts are never consulted, and cases that
  * run carried forward itself are absent, so a proof cannot be carried twice.
  */
-export function provedQaCases(run: Run, headSha: string): QaProvedCase[] {
+export function provedQaCases(run: Run, headSha: string, proofDigest: string): QaProvedCase[] {
   if (run.status !== 'done') return [];
   const receipt = run.steps.find((step) => step.name === 'monitor' && step.status === 'done')
     ?.outputs?.qaEvidence;
-  if (!record(receipt) || receipt.headSha !== headSha || !Array.isArray(receipt.packages))
+  if (
+    !record(receipt) ||
+    receipt.headSha !== headSha ||
+    receipt.proofDigest !== proofDigest ||
+    !Array.isArray(receipt.packages)
+  )
     return [];
   const proved: QaProvedCase[] = [];
   for (const item of receipt.packages) {

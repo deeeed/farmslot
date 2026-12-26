@@ -21,6 +21,7 @@ export type QaDeltaUpgradeCode =
   | 'release-branch'
   | 'prior-unproved'
   | 'inputs-changed'
+  | 'template-changed'
   | 'criteria-changed'
   | 'high-impact-change';
 
@@ -99,12 +100,14 @@ export function deltaOnlyRefusal({ profile, inputs }: QaProfileSelection): strin
     admitted.kind === undefined || admitted.kind === preset.kind
       ? { ...preset, ...admitted }
       : admitted;
-  for (const { kind, proofLane } of [preset, scope]) {
+  for (const { kind } of [preset, scope])
     if (kind !== 'pr')
       return `QA scope ${typeof kind === 'string' ? kind : 'without a kind'} is not a PR dev loop`;
-    if (proofLane !== undefined && proofLane !== 'source-dev')
-      return `proof lane ${String(proofLane)} validates a release build`;
-  }
+  // A profile or request names its lane in the scope or beside it, in either spelling.
+  for (const { proofLane, proof_lane } of [preset, scope, profile.inputs ?? {}, inputs])
+    for (const lane of [proofLane, proof_lane])
+      if (lane !== undefined && lane !== 'source-dev')
+        return `proof lane ${String(lane)} validates a release build`;
   return undefined;
 }
 
@@ -150,6 +153,8 @@ export interface QaDeltaFacts {
   provedCases: readonly QaProvedCase[];
   /** Same admitted profile and inputs, so the same flags and fixtures. */
   sameInputs: boolean;
+  /** Same execution template content from the same source revision and skills override. */
+  sameTemplate: boolean;
   /** Same PR and ticket text, so a case id still stands for the same criterion. */
   sameCriteria: boolean;
 }
@@ -178,10 +183,15 @@ function deltaUpgrade(facts: QaDeltaFacts): QaDeltaDecision['upgradeReason'] {
       code: 'inputs-changed',
       detail: 'The QA profile or inputs differ from the prior run.',
     };
+  if (!facts.sameTemplate)
+    return {
+      code: 'template-changed',
+      detail: 'The execution template or its skills source is not known to match the prior run.',
+    };
   if (!facts.sameCriteria)
     return {
       code: 'criteria-changed',
-      detail: 'The PR or ticket text differs from the prior run.',
+      detail: 'The PR or ticket text is not known to match the prior run.',
     };
   const impacts = facts.deltaFiles.flatMap((file) => {
     const kind = highImpactChange(file);

@@ -9,10 +9,20 @@ import {
 
 import { loadSlotVars } from '../core/index.js';
 import { readQaDelta } from '../host-services/qa-delta-git.js';
-import { getRun, updateRun } from '../runs/store.js';
+import { BROWSE_LINK } from '../run-engine/ticket-data.js';
+import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
 import { provedQaCases } from './carried-forward.js';
 import type { explicitPriorQa } from './lineage.js';
+
+/** Whether every ticket the PR links was read. A failed fetch leaves an empty or missing entry. */
+function criteriaKnown({ ticketData }: Run): boolean {
+  if (!ticketData) return false;
+  const { source, jiraKey, description, linkedTickets = [] } = ticketData;
+  if (source === 'github' && !linkedTickets.length && (jiraKey || BROWSE_LINK.test(description)))
+    return false;
+  return linkedTickets.every((ticket) => ticket.title || ticket.description);
+}
 
 /** The requirement text QA criteria are derived from. Unknown text never counts as unchanged. */
 function sameCriteriaSource(prior: Run, next: Run): boolean {
@@ -27,7 +37,29 @@ function sameCriteriaSource(prior: Run, next: Run): boolean {
         description,
       ]),
     };
-  return Boolean(prior.ticketData) && isDeepStrictEqual(source(prior), source(next));
+  return (
+    criteriaKnown(prior) && criteriaKnown(next) && isDeepStrictEqual(source(prior), source(next))
+  );
+}
+
+/**
+ * The instructions that map a case id to its criterion and recipe. An uncommitted source has no
+ * exact identity, so it never counts as unchanged. `renderedSha256` holds per-run values.
+ */
+function sameTemplateSource(prior: Run, next: Run): boolean {
+  const source = ({ executionTemplate: template }: Run) => {
+    if (!template) return undefined;
+    const { id, sourceId, relativePath, sha256, sourceRevision, skillsSourceOverride } = template;
+    if (skillsSourceOverride ? skillsSourceOverride.dirty : template.sourceDirty) return undefined;
+    return { id, sourceId, relativePath, sha256, sourceRevision, skillsSourceOverride };
+  };
+  const known = source(prior);
+  return known !== undefined && isDeepStrictEqual(known, source(next));
+}
+
+/** A receipt's cases count only while the retained proof is the document its gate accepted. */
+function provedCases(candidate: Run, prior: PriorQaReference) {
+  return prior.proofDigest ? provedQaCases(candidate, prior.headSha, prior.proofDigest) : [];
 }
 
 /**
@@ -41,8 +73,11 @@ export async function settleQaDelta(
 ): Promise<QaDeltaDecision | undefined> {
   if (prior.requestedDeltaPolicy !== 'delta-only') return undefined;
   const headSha = run.qaSource?.headSha;
-  const recorded = getRun(run.id)?.priorQa?.delta;
-  if (recorded && recorded.headSha === headSha) return recorded;
+  const recorded = getRun(run.id);
+  if (recorded?.priorQa?.delta && recorded.priorQa.delta.headSha === headSha) {
+    await persistRunNow(recorded, 'qa delta decision', true);
+    return recorded.priorQa.delta;
+  }
   const { deltaRelation, deltaFiles } =
     headSha && run.slotId
       ? await readQaDelta(await loadSlotVars(run.slotId), prior.headSha, headSha)
@@ -52,10 +87,16 @@ export async function settleQaDelta(
     deltaRelation,
     deltaFiles,
     branch: run.branch,
-    provedCases: prior.proofDigest ? provedQaCases(source.candidate, prior.headSha) : [],
+    provedCases: provedCases(source.candidate, prior),
     sameInputs: isDeepStrictEqual(source.candidate.qa, run.qa),
+    sameTemplate: sameTemplateSource(source.candidate, run),
     sameCriteria: sameCriteriaSource(source.candidate, run),
   });
-  updateRun(run.id, { priorQa: { ...prior, delta } });
+  // On disk before inputs/qa.json exists: a restarted gateway must reuse it, not decide again.
+  await persistRunNow(
+    updateRun(run.id, { priorQa: { ...prior, delta } }),
+    'qa delta decision',
+    true,
+  );
   return delta;
 }

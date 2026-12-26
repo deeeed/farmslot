@@ -398,7 +398,7 @@ export function validateQaPackage(
 }
 
 interface QaCompletionIO {
-  read(name: string, optional?: boolean): Promise<unknown>;
+  text(name: string, optional?: boolean): Promise<string | undefined>;
   file(name: string, nonempty?: boolean): Promise<string>;
   head(): Promise<string>;
   base(sha: string): Promise<void>;
@@ -440,13 +440,12 @@ async function workerQaCompletionIO(run: Run): Promise<QaCompletionIO> {
     );
     return full;
   }
-  const read = async (name: string, optional = false): Promise<unknown> => {
-    relative(name);
-    if (optional && !(await slotFileExists(vars, path.join(root, name)))) return undefined;
-    return JSON.parse(await slotReadFile(vars, await file(name)));
-  };
   return {
-    read,
+    text: async (name, optional = false) => {
+      relative(name);
+      if (optional && !(await slotFileExists(vars, path.join(root, name)))) return undefined;
+      return slotReadFile(vars, await file(name, !optional));
+    },
     file,
     head: async () => {
       const head = await execArgvOnSlot(vars, ['git', 'rev-parse', 'HEAD']);
@@ -469,14 +468,14 @@ async function retainedQaCompletionIO(run: Run): Promise<QaCompletionIO> {
   const store = await runBundleStoreFor(ref);
   const bundle = await readRetainedRunBundle(store, ref, run.id);
   return {
-    read: async (name, optional = false) => {
+    text: async (name, optional = false) => {
       relative(name);
       if (
         optional &&
         !Object.hasOwn(bundle.manifest.entries, `tasks/${ref.taskKey}/artifacts/${name}`)
       )
         return undefined;
-      return JSON.parse(await bundle.readText(`artifacts/${name}`));
+      return bundle.readText(`artifacts/${name}`);
     },
     file: async (name, nonempty = true) => {
       relative(name);
@@ -494,6 +493,13 @@ async function retainedQaCompletionIO(run: Run): Promise<QaCompletionIO> {
   };
 }
 
+function jsonReader(io: QaCompletionIO) {
+  return async (name: string, optional = false): Promise<unknown> => {
+    const text = await io.text(name, optional);
+    return text === undefined ? undefined : JSON.parse(text);
+  };
+}
+
 /** One QA validator consumes producer I/O or the captured output, with unchanged source/case policy. */
 async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidenceReceipt> {
   requireProof(
@@ -506,7 +512,8 @@ async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidence
     ? (run.output?.artifactBundle?.bundleDigest ?? run.artifactBundle?.bundleDigest)
     : undefined;
   const io = await (retained ? retainedQaCompletionIO(run) : workerQaCompletionIO(run));
-  const { read, file } = io;
+  const { file } = io;
+  const read = jsonReader(io);
   const head = await io.head();
   let result: QaResult;
   try {
@@ -636,6 +643,7 @@ async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidence
     );
     packages.push({ caseId: item.caseId, path: item.path, digest });
   }
+  const proofText = measurement ? undefined : await io.text('qa-proof.json', true);
   requireProof((await io.head()) === result.source.headSha, 'checkout changed during validation');
   const latest = getRun(run.id);
   requireProof(
@@ -651,7 +659,7 @@ async function readQaCompletion(run: Run, retained: boolean): Promise<QaEvidence
         capturedDigest,
       'captured QA snapshot changed during validation',
     );
-  return qaEvidenceReceipt(packages, result);
+  return qaEvidenceReceipt(packages, result, proofText);
 }
 
 export async function assertQaCompletion(run: Run, options: { retained?: boolean } = {}) {

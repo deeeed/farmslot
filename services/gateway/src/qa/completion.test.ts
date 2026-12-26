@@ -17,6 +17,7 @@ import {
   validateQaScope,
   validateQaSuite,
 } from './completion.js';
+import { proofTextDigest } from './prior-artifacts.js';
 
 const startedAt = '2026-09-15T01:00:00.000Z';
 const qa = {
@@ -637,16 +638,21 @@ test('retained QA accepts additive priorQa only alongside a fresh complete packa
   assert.equal(checked.packages.length, 1);
   assert.equal(checked.carriedForward, undefined);
   assert.equal(checked.verdicts, undefined);
+  // This proof document describes no result, so nothing here may be carried forward later.
+  assert.equal(checked.proofDigest, undefined);
 
   const deltaScope = { ...scope, cases: [...scope.cases, { id: 'settled' }] };
   const suiteDigest = digestRecipeDocument(deltaScope);
   const settled = { id: 'settled', kind: 'not_executed', reason_class: 'carried_forward' };
+  const deltaResult = {
+    ...result,
+    scope: { ...result.scope, suiteDigest },
+    carriedForward: [carried],
+  };
+  const { runId: _runId, qa: _qa, ...proof } = deltaResult;
   for (const [name, value] of Object.entries({
-    'qa-result.json': {
-      ...result,
-      scope: { ...result.scope, suiteDigest },
-      carriedForward: [carried],
-    },
+    'qa-result.json': deltaResult,
+    'qa-proof.json': proof,
     'qa-suite/suite-scope.json': deltaScope,
     'qa-suite/suite-result.json': {
       ...suite,
@@ -660,6 +666,7 @@ test('retained QA accepts additive priorQa only alongside a fresh complete packa
   await retainRunFixture(delta);
   const receipt = await assertQaCompletion(delta, { retained: true });
   assert.equal(receipt.packages.length, 1);
+  assert.equal(receipt.proofDigest, proofTextDigest(JSON.stringify(proof)));
   // Only the case executed here can be carried again; `settled` was proved elsewhere.
   const settledRun = structuredClone(delta);
   settledRun.status = 'done';
@@ -668,9 +675,10 @@ test('retained QA accepts additive priorQa only alongside a fresh complete packa
       ? { ...step, status: 'done', outputs: { qaEvidence: { ...receipt } } }
       : step,
   );
-  assert.deepEqual(provedQaCases(settledRun, receipt.headSha), [
+  assert.deepEqual(provedQaCases(settledRun, receipt.headSha, receipt.proofDigest!), [
     { caseId: 'smoke', recipeDigest: digestRecipeDocument(pkg.recipe) },
   ]);
+  assert.deepEqual(provedQaCases(settledRun, receipt.headSha, carriedDigest), []);
   assert.deepEqual(receipt.carriedForward, [carried]);
   assert.equal(
     receipt.verdicts,

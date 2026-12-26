@@ -50,6 +50,7 @@ test('the decision names the changed files and renders apart from a fresh pass',
     deltaFiles: [{ path: 'src/Order.ts' }],
     provedCases: [{ caseId: 'one', recipeDigest: 'digest' }],
     sameInputs: true,
+    sameTemplate: true,
     sameCriteria: true,
   };
   const kept = decideQaDelta(facts);

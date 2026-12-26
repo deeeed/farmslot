@@ -123,6 +123,11 @@ function caseOutcomes(files: Map<string, string>) {
   return Object.fromEntries(outcomes);
 }
 
+/** Layer 1 stage-prior-qa.mjs parity: the digest of the exact qa-proof.json bytes. */
+export function proofTextDigest(text: string): string {
+  return 'sha256:' + createHash('sha256').update(text).digest('hex');
+}
+
 function describe(run: Run, files: Map<string, string>) {
   const scope = documentOf(files, 'qa-scope.json');
   if (!scope) return;
@@ -135,11 +140,10 @@ function describe(run: Run, files: Map<string, string>) {
     (run.qaSource && run.qaSource.headSha !== headSha)
   )
     return;
-  // Layer 1 stage-prior-qa.mjs parity: the digest of the exact qa-proof.json bytes.
   const proofText = files.get('qa-proof.json');
   const digest = documentOf(files, 'qa-result.json')?.proofDigest;
   const proofDigest = proofText
-    ? 'sha256:' + createHash('sha256').update(proofText).digest('hex')
+    ? proofTextDigest(proofText)
     : typeof digest === 'string' && /^sha256:[a-f0-9]{64}$/.test(digest)
       ? digest
       : undefined;

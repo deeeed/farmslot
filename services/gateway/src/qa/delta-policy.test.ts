@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -88,6 +89,12 @@ const profiles = [
     inputs: { scope: { kind: 'pr' } },
   },
   { id: 'opaque', title: 'Opaque', template_id: 'qa/shared' },
+  {
+    id: 'official',
+    title: 'Official build',
+    template_id: 'qa/shared',
+    inputs: { scope: { kind: 'pr' }, proof_lane: 'official-unmodified' },
+  },
 ];
 mkdirSync(path.join(root, 'projects', project), { recursive: true });
 writeFileSync(
@@ -123,6 +130,7 @@ async function cleanup(id: string) {
   await deleteRun(id);
 }
 
+const { executionTemplate } = proofInputFixture();
 const digest = (letter: string) => 'sha256:' + letter.repeat(64);
 const ticketData: RunTicketData = {
   source: 'github',
@@ -135,8 +143,10 @@ const ticketData: RunTicketData = {
   labels: [],
 };
 /** The receipt MONITOR stores after the evidence gate; `b` was only claimed by the drafts. */
+const proofText = JSON.stringify({ version: 1 });
 const validated = {
   headSha: priorHead,
+  proofDigest: 'sha256:' + createHash('sha256').update(proofText).digest('hex'),
   packages: [
     { caseId: 'smoke', path: 'qa-suite/smoke', digest: digest('1') },
     { caseId: 'a', path: 'qa-suite/a', digest: digest('2') },
@@ -145,7 +155,12 @@ const validated = {
 
 async function prior(
   t: TestContext,
-  options: { status?: 'done' | 'failed'; proof?: boolean; receipt?: object | null } = {},
+  options: {
+    status?: 'done' | 'failed';
+    proof?: boolean;
+    receipt?: object | null;
+    fields?: Partial<Run>;
+  } = {},
 ) {
   const { run } = await runCreate(params, () => {}, { awaitPersist: true });
   t.after(() => cleanup(run.id));
@@ -173,8 +188,10 @@ async function prior(
     });
   return updateRun(run.id, {
     ticketData,
+    executionTemplate,
     taskFile: path.join(dir, 'TASK.md'),
     status: options.status ?? 'done',
+    ...options.fields,
   });
 }
 
@@ -192,13 +209,18 @@ async function stage(
   updateRun(run.id, {
     slotId: 'delta-slot',
     ticketData,
-    executionTemplate: proofInputFixture().executionTemplate,
+    executionTemplate,
     ...(headSha ? { qaSource: { headSha, baseSha } } : {}),
     ...extra,
   });
   const task = path.join(root, run.id);
   mkdirSync(path.join(task, 'inputs'), { recursive: true });
   await writeQaInput(task, getRun(run.id)!);
+  // A gateway that restarts here must find the decision qa.json was written from.
+  const onDisk: Run = JSON.parse(
+    readFileSync(path.join(environment.FARMSLOT_RUNS_DIR, `${run.id}.json`), 'utf8'),
+  );
+  assert.deepEqual(onDisk.priorQa?.delta, getRun(run.id)!.priorQa?.delta);
   // A retried initialization rewrites the same bytes from the recorded decision.
   await writeQaInput(task, getRun(run.id)!);
   const input = JSON.parse(readFileSync(path.join(task, 'inputs/qa.json'), 'utf8')).priorQa;
@@ -256,6 +278,40 @@ test('omitting the policy or asking for replay-all leaves the v1 inputs unchange
   }
 });
 
+const overridden = (dirty: boolean) => ({
+  ...executionTemplate,
+  skillsSourceOverride: {
+    mode: 'path' as const,
+    resolvedSha: 'd'.repeat(40),
+    dirty,
+    digest: 'd'.repeat(64),
+  },
+});
+
+test('criteria or instructions that both runs could not establish are not unchanged', async (t) => {
+  const headSha = pushed({ 'src/order.ts': 'unknown' });
+  const link = 'https://jira.example.test/browse/ORD-1';
+  const linked = (title: string) => ({
+    ...ticketData,
+    linkedTickets: [{ ref: 'ORD-1', url: link, title, description: '', source: 'jira' as const }],
+  });
+  const cases: Array<[string | undefined, Partial<Run>]> = [
+    [undefined, { ticketData: linked('Round totals') }],
+    ['criteria-changed', { ticketData: linked('') }],
+    ['criteria-changed', { ticketData: { ...ticketData, description: `Fixes ${link}` } }],
+    ['criteria-changed', { ticketData: { ...ticketData, jiraKey: 'ORD-1' } }],
+    [undefined, { executionTemplate: overridden(false) }],
+    ['template-changed', { executionTemplate: overridden(true) }],
+    ['template-changed', { executionTemplate: { ...executionTemplate, sourceDirty: true } }],
+  ];
+  for (const [code, fields] of cases) {
+    const source = await prior(t, { fields });
+    const { input } = await stage(t, source, headSha, fields);
+    assert.equal(input.deltaUpgradeReason?.code, code, JSON.stringify(fields));
+    await cleanup(source.id);
+  }
+});
+
 test('any doubt upgrades delta-only to replay-all and records why', async (t) => {
   const source = await prior(t);
   const next = pushed({ 'src/order.ts': 'upgrade' });
@@ -274,6 +330,19 @@ test('any doubt upgrades delta-only to replay-all and records why', async (t) =>
       { ticketData: { ...ticketData, description: 'Round the order total.' } },
     ],
     ['criteria-changed', next, 'fast-forward', { ticketData: undefined }],
+    [
+      'template-changed',
+      next,
+      'fast-forward',
+      { executionTemplate: { ...executionTemplate, sha256: 'd'.repeat(64) } },
+    ],
+    [
+      'template-changed',
+      next,
+      'fast-forward',
+      { executionTemplate: { ...executionTemplate, sourceRevision: 'd'.repeat(40) } },
+    ],
+    ['template-changed', next, 'fast-forward', { executionTemplate: overridden(false) }],
   ];
   for (const [code, headSha, relation, extra] of cases) {
     const { input, staged } = await stage(t, source, headSha, extra);
@@ -298,6 +367,9 @@ test('a prior run without completed proof, or with other inputs, cannot be carri
     { status: 'failed' as const },
     { receipt: null },
     { receipt: { ...validated, headSha: baseSha } },
+    // The retained proof is not the document the evidence gate accepted.
+    { receipt: { ...validated, proofDigest: digest('f') } },
+    { receipt: { ...validated, proofDigest: undefined } },
     { receipt: { ...validated, packages: [{ path: 'qa-suite/a', digest: digest('2') }] } },
   ]) {
     const source = await prior(t, options);
@@ -332,6 +404,16 @@ test('release, sign-off, unscoped and blind flows refuse delta-only with a typed
       runCreate({ ...request, qaInputs: { scope } }, () => {}),
       refused,
     );
+  for (const lane of ['proof_lane', 'proofLane'])
+    await assert.rejects(
+      runCreate({ ...request, qaInputs: { [lane]: 'official-unmodified' } }, () => {}),
+      refused,
+      lane,
+    );
+  await assert.rejects(
+    runCreate({ ...request, qaProfileId: 'official' }, () => {}),
+    refused,
+  );
   await assert.rejects(
     runCreate({ ...request, priorQaRunId: undefined }, () => {}),
     refused,
