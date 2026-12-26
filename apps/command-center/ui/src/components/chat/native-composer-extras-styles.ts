@@ -69,6 +69,15 @@ export const nativeComposerExtrasStyles = css`
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .paste-preview pre:has(+ .paste-preview-note) {
+    max-height: 40vh;
+  }
+  .paste-preview-note {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0 0 12px;
+    resize: vertical;
+  }
   .paste-preview-image {
     display: block;
     max-width: 100%;

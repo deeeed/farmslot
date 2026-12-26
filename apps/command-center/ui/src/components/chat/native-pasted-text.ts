@@ -4,7 +4,13 @@ import {
 } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../utils/storage.js';
+import {
+  type DiffReviewNote,
+  formatReviewNote,
+  reviewNoteRef,
+} from '../diff-viewer/diff-review-nav-model.js';
 
+import { plainDraftText } from './inline-token-draft.js';
 import type { DraftNativeAttachment } from './native-attachments.js';
 
 /**
@@ -29,6 +35,15 @@ export function pastedDraftItem(
   };
 }
 
+/** A diff comment is pasted text that knows its place: its chip names the lines. */
+export function commentDraftItem(comment: DiffReviewNote, id?: string): DraftNativeAttachment {
+  return {
+    ...pastedDraftItem(plainDraftText(formatReviewNote(comment)), id),
+    filename: `Comment on ${reviewNoteRef(comment)}`,
+    comment,
+  };
+}
+
 export function splitDraftItems(items: readonly DraftNativeAttachment[]): {
   pastes: ComposerPaste[];
   files: DraftNativeAttachment[];
@@ -46,9 +61,25 @@ const storedKey = (key: string) => `${key}:pastes`;
 
 /** Text survives a reload like the typed draft beside it; files cannot. */
 export function savePastes(key: string, items: readonly DraftNativeAttachment[]): void {
-  const { pastes } = splitDraftItems(items);
+  const pastes = items.flatMap(({ attachmentId: id, pastedText: text, comment }) =>
+    text === undefined ? [] : { id, text, comment },
+  );
   if (pastes.length) safeLsSet(storedKey(key), JSON.stringify(pastes));
   else safeLsRemove(storedKey(key));
+}
+
+function isDiffComment(value: unknown): value is DiffReviewNote {
+  if (!value || typeof value !== 'object') return false;
+  const { filename, lineNumber, endLineNumber, removed, code, note }: Partial<DiffReviewNote> =
+    value;
+  return (
+    typeof filename === 'string' &&
+    (lineNumber === null || typeof lineNumber === 'number') &&
+    (endLineNumber === undefined || typeof endLineNumber === 'number') &&
+    (removed === undefined || typeof removed === 'boolean') &&
+    typeof code === 'string' &&
+    typeof note === 'string'
+  );
 }
 
 export function loadPastes(key: string): DraftNativeAttachment[] {
@@ -67,6 +98,8 @@ export function loadPastes(key: string): DraftNativeAttachment[] {
     if (!item || typeof item !== 'object') return [];
     const id: unknown = Reflect.get(item, 'id');
     const text: unknown = Reflect.get(item, 'text');
-    return typeof id === 'string' && typeof text === 'string' ? [pastedDraftItem(text, id)] : [];
+    if (typeof id !== 'string' || typeof text !== 'string') return [];
+    const comment: unknown = Reflect.get(item, 'comment');
+    return [isDiffComment(comment) ? commentDraftItem(comment, id) : pastedDraftItem(text, id)];
   });
 }

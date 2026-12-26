@@ -53,17 +53,18 @@ Object.assign(globalThis, {
 await import('lit');
 Object.assign(globalThis, { document: new EventTarget() });
 
-const { draftToken, placeDraftTokens } = await import('./inline-token-draft.js');
+const { composeDraftMessage, draftToken, draftTokenLabels, dropDraftTokens, placeDraftTokens } =
+  await import('./inline-token-draft.js');
 const {
   bindDraftAttachments,
   discardDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
 } = await import('./native-draft-attachments-store.js');
-const { loadPastes } = await import('./native-pasted-text.js');
+const { commentDraftItem, loadPastes, pastedDraftItem } = await import('./native-pasted-text.js');
 const { handleComposerPaste } =
   await import('./native-session-view/native-session-view-card-attachment-effects.js');
-const { handleTokensChanged } =
+const { addComposerItems, editComposerComment, handleTokensChanged } =
   await import('./native-session-view/native-session-view-composer-field.js');
 const { canReply, renderPastePreview, renderReplyBanner, startReply } =
   await import('./native-session-view/native-session-view-composer-extras.js');
@@ -402,4 +403,114 @@ test('restoring a cut or undone file past the 8-file cap drops the excess token 
   assert.equal(target.textarea.value.includes(draftToken(extra.attachmentId)), false);
   assert.match(target.host.error, /At most 8 attachments/);
   discardDraftAttachments('extras:new-attachments');
+});
+
+const FIRST = {
+  filename: 'src/deep/first.ts',
+  lineNumber: 12,
+  endLineNumber: 13,
+  code: '-old();\n+one();\n+two();',
+  note: 'Keep the old call.',
+};
+const SECOND = { filename: 'second.ts', lineNumber: 3, code: ' const x = 1;', note: 'Why?' };
+const FIRST_TEXT =
+  '**`src/deep/first.ts:12-13`**\n```diff\n-old();\n+one();\n+two();\n```\nKeep the old call.';
+const SECOND_TEXT = '**`second.ts:3`**\n```diff\n const x = 1;\n```\nWhy?';
+
+test('comments on several files each become a paragraph where their chip stands', () => {
+  const items = [commentDraftItem(FIRST, 'a'), commentDraftItem(SECOND, 'b')];
+  const [a, b] = ['a', 'b'].map(draftToken);
+  const message = (draft: string, held = items) => composeDraftMessage({ draft, items: held });
+  assert.equal(message(`${a}${b}`), `${FIRST_TEXT}\n\n${SECOND_TEXT}`);
+  assert.equal(
+    message(`Fix ${a} \n and ${b}, then test`),
+    `Fix\n\n${FIRST_TEXT}\n\n and\n\n${SECOND_TEXT}\n\n, then test`,
+  );
+  assert.equal(message(`/review ${a}`, [items[0]!]), `/review\n\n${FIRST_TEXT}`);
+  const log = [...items, pastedDraftItem(WALL, 'p')];
+  assert.equal(
+    message(`${b} ${draftToken('p')} ${a}`, log),
+    `${SECOND_TEXT}\n\n${WALL}\n\n${FIRST_TEXT}`,
+  );
+  assert.deepEqual(
+    [...draftTokenLabels(`${b}${draftToken('p')}${a}`, log).values()],
+    ['[Comment #1 · second.ts:3]', '[Pasted #1 · 6 lines]', '[Comment #2 · first.ts:12-13]'],
+  );
+  const indented = pastedDraftItem('    if a:\n        b()', 'i');
+  assert.equal(
+    message(`${a} ${draftToken('i')}`, [items[0]!, indented]),
+    `${FIRST_TEXT}\n\n    if a:\n        b()`,
+    'a paste keeps its own indentation',
+  );
+  assert.equal(
+    message(`${a}    if a:\n        b()`, [items[0]!]),
+    `${FIRST_TEXT}\n\n    if a:\n        b()`,
+    'so does one short enough to be typed text',
+  );
+  const left = dropDraftTokens(`Fix ${a}${b}`, ['a'], 0, 0).value;
+  assert.equal(message(left, [items[1]!]), `Fix\n\n${SECOND_TEXT}`);
+});
+
+test('a comment chip outlives a reload, takes an edited note, and is sent once as text', async () => {
+  const { host, delivered } = view('comment');
+  addComposerItems(host, [commentDraftItem(FIRST, 'a'), commentDraftItem(SECOND, 'b')], false);
+  assert.deepEqual(
+    loadPastes('extras:draft-attachments:comment').map((item) => item.comment),
+    [FIRST, SECOND],
+  );
+  editComposerComment(host, 'b', '  Explain this.  ', false);
+  editComposerComment(host, 'a', '   ', false);
+  assert.deepEqual(
+    host.draftAttachments.map((item) => [item.attachmentId, item.comment?.note]),
+    [
+      ['a', FIRST.note],
+      ['b', 'Explain this.'],
+    ],
+  );
+  assert.equal(loadPastes('extras:draft-attachments:comment')[1]?.comment?.note, 'Explain this.');
+  await sendNativeMessage(host);
+  assert.equal(delivered.length, 1);
+  assert.equal(
+    delivered[0]!.command.text,
+    `${FIRST_TEXT}\n\n${SECOND_TEXT.replace('Why?', 'Explain this.')}`,
+  );
+  assert.equal(delivered[0]!.command.attachments, undefined);
+  assert.deepEqual(host.draftAttachments, []);
+});
+
+test('a comment edited while a file uploads is kept, not sent as it was', async () => {
+  const target = view('edited');
+  const { host, delivered } = target;
+  addComposerItems(host, [commentDraftItem(FIRST, 'a')], false);
+  const png = new File([new Uint8Array([137, 80])], 'shot.png', { type: 'image/png' });
+  paste(target, '', { files: [png] });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const upload = async (_method: string, params: { attachmentId: string; filename: string }) => {
+    editComposerComment(host, 'a', 'Changed my mind.', false);
+    return { ...params, kind: 'image', complete: true, receivedBytes: 1 };
+  };
+  Object.assign(host, { api: { request: upload } });
+  await sendNativeMessage(host);
+  assert.equal(delivered.length, 0);
+  assert.equal(host.draftAttachments[0]?.comment?.note, 'Changed my mind.');
+  assert.match(host.error, /comment/);
+  // Its editor is still open: what it holds is not saved yet.
+  host.pastePreviewId = 'a';
+  Object.assign(host.draftAttachments[1]!, { status: 'pending', ref: undefined });
+  Object.assign(host, {
+    api: {
+      request: async (_: string, params: object) => ({
+        ...params,
+        kind: 'image',
+        complete: true,
+        receivedBytes: 1,
+      }),
+    },
+  });
+  await sendNativeMessage(host);
+  assert.equal(delivered.length, 0);
+  assert.equal(host.pastePreviewId, 'a');
+  host.pastePreviewId = '';
+  await sendNativeMessage(host);
+  assert.match(delivered[0]!.command.text, /Changed my mind\./);
 });

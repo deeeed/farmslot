@@ -15,6 +15,7 @@ import {
   orderDraftItems,
   placeDraftTokens,
 } from '../inline-token-draft.js';
+import type { DraftNativeAttachment } from '../native-attachments.js';
 import type { NativeQueuedFollowUp } from '../native-composer-actions.js';
 import {
   type NativeDisplayMode,
@@ -279,6 +280,12 @@ export async function sendNativeMessage(
     const ref = await uploadDraftAttachment(host, item.attachmentId);
     // The view moved to another conversation, or the draft changed while uploading: keep edits.
     if (revision !== host.revision || host.draft !== sentDraft || host.replyTarget !== reply) {
+      return;
+    }
+    const edited = (held: DraftNativeAttachment) =>
+      host.pastePreviewId === held.attachmentId || !host.draftAttachments.includes(held);
+    if (items.some((held) => held.comment && edited(held))) {
+      host.error = 'Not sent: a comment was being edited while files uploaded. Send again.';
       return;
     }
     if (!ref) {

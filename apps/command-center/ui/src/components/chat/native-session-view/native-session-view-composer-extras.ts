@@ -14,6 +14,7 @@ import { pastedDraftItem } from '../native-pasted-text.js';
 import {
   addComposerItems,
   composerField,
+  editComposerComment,
   replaceComposerItem,
 } from './native-session-view-composer-field.js';
 import { focusComposer } from './native-session-view-launch-effects.js';
@@ -88,6 +89,10 @@ export function showPastePreview(host: NativeSessionViewState): void {
   if (dialog && !dialog.open) dialog.showModal();
 }
 
+function commentNoteField(host: NativeSessionViewState): HTMLTextAreaElement | null {
+  return host.renderRoot.querySelector<HTMLTextAreaElement>('.paste-preview-note');
+}
+
 export function renderPastePreview(host: NativeSessionViewState) {
   const id = host.pastePreviewId;
   if (!id) return nothing;
@@ -95,7 +100,8 @@ export function renderPastePreview(host: NativeSessionViewState) {
   const forNewSession = host.newSessionAttachments.some(isOpen);
   const item = (forNewSession ? host.newSessionAttachments : host.draftAttachments).find(isOpen);
   if (!item) return nothing;
-  const text = item.pastedText;
+  const { comment } = item;
+  const text = comment ? comment.code : item.pastedText;
   const close = () => {
     host.pastePreviewId = '';
   };
@@ -126,8 +132,34 @@ export function renderPastePreview(host: NativeSessionViewState) {
         : html`<p class="meta">
             ${item.error ?? `${item.mimeType}, ${formatNativeAttachmentBytes(item.byteLength)}`}
           </p>`}
+    ${comment
+      ? html`<textarea
+          class="paste-preview-note"
+          data-testid="native-comment-note"
+          aria-label="Comment"
+          placeholder="Write a comment"
+          rows="3"
+          .value=${comment.note}
+        ></textarea>`
+      : nothing}
     <div class="actions">
-      ${text === undefined
+      ${comment
+        ? html`<button
+            type="button"
+            class="primary"
+            data-testid="native-comment-save"
+            ?disabled=${host.busy}
+            @click=${() => {
+              const field = commentNoteField(host);
+              if (!field?.value.trim()) return field?.focus();
+              editComposerComment(host, id, field.value, forNewSession);
+              close();
+            }}
+          >
+            Save comment
+          </button>`
+        : nothing}
+      ${text === undefined || comment
         ? nothing
         : html`<button
             type="button"

@@ -20,6 +20,8 @@ import {
   sanitizeNativeAttachmentFilename,
 } from '@farmslot/protocol';
 
+import type { DiffReviewNote } from '../diff-viewer/diff-review-nav-model.js';
+
 import type { NativeSessionApi } from './native-workspace.js';
 
 export interface DraftNativeAttachment {
@@ -38,6 +40,8 @@ export interface DraftNativeAttachment {
   staged?: { generation: string; at: number };
   /** Pasted text shown as a chip: it joins the message text and is never uploaded. */
   pastedText?: string;
+  /** A comment on diff lines; `pastedText` is then what it says in the message. */
+  comment?: DiffReviewNote;
   /** A file from before a reload: still being read back, or gone. `file` is empty meanwhile. */
   stored?: 'restoring' | 'lost';
 }

@@ -24,21 +24,33 @@ function button(action: ChipAction, testId: string, text: string, label: string)
 /** Draws an item's chip, or redraws it when what it shows has changed. */
 export function drawChip(chip: HTMLElement, item: DraftNativeAttachment, label: string): void {
   const status = chipStatus(item);
-  const drawn = JSON.stringify([label, status, item.status, item.previewUrl, item.stored]);
+  const drawn = JSON.stringify([
+    label,
+    status,
+    item.status,
+    item.previewUrl,
+    item.stored,
+    item.comment,
+  ]);
   if (chip.dataset.drawn === drawn) return;
   const pasted = item.pastedText !== undefined;
-  const kind = pasted ? 'paste' : 'attachment';
+  const kind = item.comment ? 'comment' : pasted ? 'paste' : 'attachment';
   const name = pasted ? label : `${label} ${item.filename}`;
   chip.className = 'token';
   chip.contentEditable = 'false';
   chip.dataset.drawn = drawn;
   chip.dataset.testid = `native-${kind}-chip`;
   chip.dataset.status = item.status;
-  chip.title = pasted
-    ? label
-    : `${item.filename} · ${formatNativeAttachmentBytes(item.byteLength)}`;
+  if (item.comment) chip.title = `${item.filename}\n${item.comment.note}`;
+  else if (pasted) chip.title = label;
+  else chip.title = `${item.filename} · ${formatNativeAttachmentBytes(item.byteLength)}`;
 
-  const open = button('open', `native-${kind}-open`, '', `Preview ${name}`);
+  const open = button(
+    'open',
+    `native-${kind}-open`,
+    '',
+    `${item.comment ? 'Edit' : 'Preview'} ${name}`,
+  );
   open.setAttribute('aria-haspopup', 'dialog');
   if (item.previewUrl) {
     const thumb = document.createElement('img');
