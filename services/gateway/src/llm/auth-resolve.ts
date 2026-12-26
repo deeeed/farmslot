@@ -3,7 +3,8 @@
 //   1. Farmslot's own store (<FARMSLOT_HOME>/auth-profiles.json, default ~/.farmslot)
 //   2. OpenClaw import (~/.openclaw/agents/main/agent/auth-profiles.json)
 //   3. Env vars (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)
-//   4. null → caller falls back to CLI
+//   4. The provider's own key in pi's models.json (custom providers only)
+//   5. null → caller falls back to CLI
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -21,6 +22,7 @@ import {
   loadAuthProfileStore,
 } from './auth-store.js';
 import { LITELLM_PROVIDER, readLiteLlmApiKey } from './litellm.js';
+import { readPiCustomApiKey } from './pi-custom-providers.js';
 
 export interface ResolvedAuth {
   apiKey: string;
@@ -117,8 +119,8 @@ export async function resolveAuth(provider: string): Promise<ResolvedAuth | null
     if (oauth) return { apiKey: oauth.access, source: 'codex-cli:auth.json', oauth };
   }
 
-  // 5. No auth found
-  return null;
+  // 5. A custom provider's own key in pi's models.json, else no auth found
+  return readPiCustomApiKey(provider);
 }
 
 function readCodexCliOAuth(): { access: string; refresh?: string; expires?: number } | null {

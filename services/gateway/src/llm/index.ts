@@ -25,6 +25,7 @@ import { registerCodexAstra, reportedLlmCost, requiresExactAstraProvider } from 
 import { CODEX_LB_PROVIDER, registerCodexLb } from './codex-lb.js';
 import { getLLMConfig } from './config.js';
 import { registerLiteLlm } from './litellm.js';
+import { registerPiCustomProviders } from './pi-custom-providers.js';
 import { LLM_TIERS, TIER_MAP } from './tiers.js';
 
 // pi-ai ≥0.82 replaces the module-level getModel/completeSimple/streamSimple
@@ -47,8 +48,16 @@ const loadPiModels = lazyImport(() =>
   }),
 );
 // Exported so tests can swap a faux provider into the live collection.
-export function piModels(): Promise<PiModels> {
-  return loadPiModels();
+export async function piModels(): Promise<PiModels> {
+  const models = await loadPiModels();
+  try {
+    registerPiCustomProviders(models);
+  } catch (error) {
+    // An unreadable host pool.env must not take the built-in providers down: the custom provider
+    // stays unknown, so a call that names it still fails.
+    console.error('[llm] custom pi providers were not registered:', error);
+  }
+  return models;
 }
 
 /**
