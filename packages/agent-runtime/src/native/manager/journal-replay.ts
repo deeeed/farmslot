@@ -16,6 +16,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 
 import { hydrateReplayedConversation } from './conversation-view.js';
 import { eventCount, retainEvent } from './event-window.js';
+import { dueFold, restoreJournalInfo, saveFold } from './journal-checkpoint.js';
 import { hydratedOf } from './session-hydration.js';
 import { dormantWindows, keepTurnIndex, TurnIndex } from './turn-window.js';
 import {
@@ -48,20 +49,6 @@ export function hydrateRecord(
   for (const [key, journal] of viewed) record.conversations.set(key, journal);
   state.persisted.set(record, state.persisted.get(replayed)!);
   return record;
-}
-
-/**
- * An entry marked `sameAvailableCommands` leaves out the command catalog its session kept, so a
- * long session doesn't repeat it in every snapshot. Any other info is whole, as older hosts wrote
- * every one: there a missing catalog means none.
- */
-export function restoreJournalInfo(
-  entry: Pick<JournalEntry, 'info' | 'sameAvailableCommands'> & { info: NativeSessionInfo },
-  previous: NativeSessionInfo | undefined,
-): NativeSessionInfo {
-  return entry.sameAvailableCommands && previous?.availableCommands
-    ? { ...entry.info, availableCommands: previous.availableCommands }
-    : entry.info;
 }
 
 /** What the trimmed part of the current conversation scope contributes to its journal. */
@@ -106,8 +93,11 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   const scope: TrimmedScope = { start: 0, identity: '' };
   let gracefulHostStop = false;
   const index = new TurnIndex();
-  const lines = forEachJournalLineSync(path, (line) => {
+  const checkpoint = dueFold(state, path);
+  const from = checkpoint?.offset ?? 0;
+  const lines = forEachJournalLineSync(path, (line, end) => {
     const entry = JSON.parse(line) as JournalEntry;
+    if (checkpoint && end > from) checkpoint.add(entry, end);
     if (entry.info) {
       entry.info = restoreJournalInfo({ ...entry, info: entry.info }, info);
       observeScope(scope, entry.info, eventCount(retained));
@@ -139,6 +129,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   if (!info || !context) throw new Error('Native journal has no durable session identity');
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
+  if (checkpoint) saveFold(state, path, checkpoint, from);
   keepTurnIndex(retained.events, index);
   const processes = journalProcesses(processEntries);
   const pendingRequests = new Map(pending.map((event) => [event.request!.id, event]));

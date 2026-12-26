@@ -30,6 +30,19 @@ function isTurnEvent(type: NativeSessionEvent['type']) {
   );
 }
 
+/** A `TurnIndex` as saved to resume it at a later event. */
+export interface SavedTurnIndex {
+  length: number;
+  openingPrompt?: NativeSessionOpeningPrompt;
+  starts: number[];
+  pending: NativeSessionEvent[];
+  active: boolean;
+  late: TurnIndex['late'];
+  seen: string[];
+  turns: string[];
+  unresolved: string[];
+}
+
 export class TurnIndex {
   length = 0;
   openingPrompt?: NativeSessionOpeningPrompt;
@@ -42,6 +55,35 @@ export class TurnIndex {
 
   // An old journal may mark a submission as steered only in a later receipt.
   private readonly unresolved = new Set<string>();
+
+  save(): SavedTurnIndex {
+    return {
+      length: this.length,
+      openingPrompt: this.openingPrompt,
+      starts: this.starts,
+      pending: [...this.pending.values()],
+      active: this.active,
+      late: this.late,
+      seen: [...this.seen],
+      turns: [...this.turns],
+      unresolved: [...this.unresolved],
+    };
+  }
+
+  static restore(saved: SavedTurnIndex): TurnIndex {
+    const index = new TurnIndex();
+    index.length = saved.length;
+    index.openingPrompt = saved.openingPrompt;
+    for (const start of saved.starts) index.starts.push(start);
+    // Only a submission with a command waits here, under that command's ID.
+    for (const event of saved.pending) index.pending.set(event.commandId!, event);
+    index.active = saved.active;
+    for (const late of saved.late) index.late.push(late);
+    for (const id of saved.seen) index.seen.add(id);
+    for (const id of saved.turns) index.turns.add(id);
+    for (const id of saved.unresolved) index.unresolved.add(id);
+    return index;
+  }
 
   needsReplay(commands: SessionRecord['commands']) {
     for (const id of this.unresolved) if (commands.get(id)?.steered) return true;
