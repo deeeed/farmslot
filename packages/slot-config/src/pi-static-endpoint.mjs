@@ -12,21 +12,28 @@ function readAgentJson(agentDir, file) {
   }
 }
 
+/** Pi's agent directory: `PI_CODING_AGENT_DIR` (empty means none) or `$HOME/.pi/agent`. */
+function piAgentDir(environment) {
+  const configuredDir = environment.PI_CODING_AGENT_DIR;
+  if (configuredDir === '') return undefined;
+  if (configuredDir) return configuredDir.replace(/^~(?=\/|$)/, environment.HOME || os.homedir());
+  return environment.HOME ? path.join(environment.HOME, '.pi', 'agent') : undefined;
+}
+
+/** Pi's raw `models.json` `providers` entries on this node; empty when it declares none. */
+export function readStaticPiProviders(environment) {
+  const agentDir = piAgentDir(environment);
+  const providers = agentDir && readAgentJson(agentDir, 'models.json')?.providers;
+  return providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {};
+}
+
 /**
  * Pi's static LiteLLM provider on this node: `models.json` `providers.litellm` (and the
  * `settings.json` default model when its provider is litellm) under `PI_CODING_AGENT_DIR` or
  * `$HOME/.pi/agent`. Its `apiKey` is a literal or, as Pi reads it, an env variable name.
  */
 export function readStaticPiLiteLlmConfig(environment) {
-  const configuredDir = environment.PI_CODING_AGENT_DIR;
-  if (configuredDir === '') return { models: [] };
-  let agentDir;
-  if (configuredDir) {
-    const home = environment.HOME || os.homedir();
-    agentDir = configuredDir.replace(/^~(?=\/|$)/, home);
-  } else if (environment.HOME) {
-    agentDir = path.join(environment.HOME, '.pi', 'agent');
-  }
+  const agentDir = piAgentDir(environment);
   if (!agentDir) return { models: [] };
   const provider = readAgentJson(agentDir, 'models.json')?.providers?.litellm;
   const settings = readAgentJson(agentDir, 'settings.json');

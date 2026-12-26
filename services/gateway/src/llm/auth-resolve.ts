@@ -1,5 +1,5 @@
 // auth-resolve.ts — Auth cascade for LLM providers
-// Resolution order:
+// A custom provider in pi's models.json uses only the key declared there. Resolution order otherwise:
 //   1. Farmslot's own store (<FARMSLOT_HOME>/auth-profiles.json, default ~/.farmslot)
 //   2. OpenClaw import (~/.openclaw/agents/main/agent/auth-profiles.json)
 //   3. Env vars (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)
@@ -21,6 +21,7 @@ import {
   loadAuthProfileStore,
 } from './auth-store.js';
 import { LITELLM_PROVIDER, readLiteLlmApiKey } from './litellm.js';
+import { readPiCustomApiKey } from './pi-custom-providers.js';
 
 export interface ResolvedAuth {
   apiKey: string;
@@ -74,6 +75,8 @@ export async function resolveAuth(provider: string): Promise<ResolvedAuth | null
   if (provider === LITELLM_PROVIDER) {
     return readLiteLlmApiKey();
   }
+  const custom = await readPiCustomApiKey(provider);
+  if (custom !== undefined) return custom;
   // 1. Farmslot's own store. OAuth credentials get a proactive refresh when
   // they're within the expiry window so the caller never sees an expired
   // access token (failure mode that previously showed up as silent codex

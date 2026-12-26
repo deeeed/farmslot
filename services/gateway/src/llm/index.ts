@@ -5,7 +5,6 @@
 import {
   type AssistantMessage as PiAssistantMessage,
   type AssistantMessageEvent,
-  InMemoryCredentialStore,
   type Message as PiMessage,
   type MutableModels as PiModels,
   type ThinkingLevel,
@@ -17,52 +16,17 @@ import {
 import type { ChatToolTraceEntry, StepLLMUsage } from '@farmslot/protocol';
 
 import { execLocal } from '../core/exec.js';
-import { lazyImport } from '../core/lazy-import.js';
 import { captureHelperAttempt, observeHelperUsage } from '../runtime/agent-usage-context.js';
 
 import { resolveAuth } from './auth-resolve.js';
-import { registerCodexAstra, reportedLlmCost, requiresExactAstraProvider } from './codex-astra.js';
-import { CODEX_LB_PROVIDER, registerCodexLb } from './codex-lb.js';
+import { reportedLlmCost, requiresExactAstraProvider } from './codex-astra.js';
+import { CODEX_LB_PROVIDER } from './codex-lb.js';
 import { getLLMConfig } from './config.js';
-import { registerLiteLlm } from './litellm.js';
+import { piCredentialStore, piModels, warmPiModels } from './pi-models.js';
 import { LLM_TIERS, TIER_MAP } from './tiers.js';
 
-// pi-ai ≥0.82 replaces the module-level getModel/completeSimple/streamSimple
-// functions with a Models collection. One lazily-created collection with every
-// built-in provider registered serves all calls. API-key providers get their
-// auth through the per-call `apiKey` stream option; OAUTH-ONLY providers
-// (openai-codex) IGNORE that override — pi-ai honors it only for providers
-// with an apiKey auth handler — so their credentials must be seeded into the
-// collection's store (see ensureOAuthCredentialSeeded). Relying on the
-// override alone left the store empty and every codex call failed
-// pre-transport with "Provider is not configured" (MANUAL-000101).
-// Exported read access is a test seam; production code only writes via
-// ensureOAuthCredentialSeeded.
-export const piCredentialStore = new InMemoryCredentialStore();
-const loadPiModels = lazyImport(() =>
-  import('@earendil-works/pi-ai/providers/all').then((mod) => {
-    const models = mod.builtinModels({ credentials: piCredentialStore });
-    for (const register of [registerCodexAstra, registerCodexLb, registerLiteLlm]) register(models);
-    return models;
-  }),
-);
 // Exported so tests can swap a faux provider into the live collection.
-export function piModels(): Promise<PiModels> {
-  return loadPiModels();
-}
-
-/**
- * Loads the model collection before the first LLM call needs it: compiling the providers blocks
- * the event loop for seconds, once per process. The failure is only logged here because the
- * loader does not keep a rejected load: the first real call loads again and reports its error.
- */
-export async function warmPiModels(): Promise<void> {
-  try {
-    await piModels();
-  } catch (error) {
-    console.error('[llm] model warm-up failed; the first LLM call loads the models again:', error);
-  }
-}
+export { piCredentialStore, piModels, warmPiModels };
 
 // Last seeded access token per provider — re-seed only on rotation so the
 // store write (serialized per provider) is not on every call's hot path.

@@ -13,6 +13,7 @@ export interface StaticPiLiteLlmConfig {
   defaultModel?: string;
 }
 
+export function readStaticPiProviders(environment: NodeJS.ProcessEnv): Record<string, unknown>;
 export function readStaticPiLiteLlmConfig(environment: NodeJS.ProcessEnv): StaticPiLiteLlmConfig;
 export function resolveLiteLlmEndpoint(environment: NodeJS.ProcessEnv): {
   baseUrl?: string;

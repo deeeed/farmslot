@@ -30,7 +30,12 @@ const positive = (value: unknown, fallback: number) =>
   typeof value === 'number' && value > 0 ? value : fallback;
 const rate = (value: unknown) => (typeof value === 'number' && value >= 0 ? value : 0);
 
-function catalogModel(entry: unknown, baseUrl: string): Model<'openai-completions'> | null {
+/** One `models.json` model entry of an OpenAI-compatible provider, or null without an id. */
+export function catalogModel(
+  entry: unknown,
+  provider: string,
+  baseUrl: string,
+): Model<'openai-completions'> | null {
   if (!entry || typeof entry !== 'object' || !('id' in entry) || typeof entry.id !== 'string')
     return null;
   const spec: Record<string, unknown> = { ...entry };
@@ -40,7 +45,7 @@ function catalogModel(entry: unknown, baseUrl: string): Model<'openai-completion
     id: entry.id,
     name: typeof spec.name === 'string' ? spec.name : entry.id,
     api: 'openai-completions',
-    provider: LITELLM_PROVIDER,
+    provider,
     baseUrl,
     reasoning: spec.reasoning === true,
     input: ['text'],
@@ -56,7 +61,7 @@ function catalogModel(entry: unknown, baseUrl: string): Model<'openai-completion
 }
 
 /** A test process reads pi's config only from an explicit `PI_CODING_AGENT_DIR`, never `$HOME`. */
-function liteLlmEnv(): NodeJS.ProcessEnv {
+export function piConfigEnv(): NodeJS.ProcessEnv {
   const env = supportEnv({ readPools: readGatewayPools, env: () => process.env });
   const isolated = env.PI_CODING_AGENT_DIR === undefined && isGatewayTestProcess(env, process.argv);
   return isolated ? { ...env, PI_CODING_AGENT_DIR: '' } : env;
@@ -64,17 +69,17 @@ function liteLlmEnv(): NodeJS.ProcessEnv {
 
 /** The key `resolveLiteLlmEndpoint` binds to the endpoint, so selection and requests agree. */
 export function readLiteLlmApiKey(): { apiKey: string; source: string } | null {
-  const { apiKey, apiKeySource } = resolveLiteLlmEndpoint(liteLlmEnv());
+  const { apiKey, apiKeySource } = resolveLiteLlmEndpoint(piConfigEnv());
   return apiKey && apiKeySource ? { apiKey, source: apiKeySource } : null;
 }
 
 /** The route, or null when the endpoint, its key or pi's LiteLLM catalog is missing. */
 export function readLiteLlmRoute(): LiteLlmRoute | null {
-  const env = liteLlmEnv();
+  const env = piConfigEnv();
   const { baseUrl, apiKey, apiKeySource } = resolveLiteLlmEndpoint(env);
   if (!baseUrl || !apiKey || !apiKeySource) return null;
   const pi = readStaticPiLiteLlmConfig(env);
-  const models = pi.models.flatMap((entry) => catalogModel(entry, baseUrl) ?? []);
+  const models = pi.models.flatMap((entry) => catalogModel(entry, LITELLM_PROVIDER, baseUrl) ?? []);
   if (models.length === 0) return null;
   const defaultModel = models.find((model) => model.id === pi.defaultModel)?.id;
   return { baseUrl, apiKey, apiKeySource, defaultModel, models };

@@ -12,6 +12,7 @@ export * from './owned-paths.js';
 export * from './pack-requires.js';
 export {
   readStaticPiLiteLlmConfig,
+  readStaticPiProviders,
   resolveLiteLlmEndpoint,
   type StaticPiLiteLlmConfig,
 } from './pi-static-endpoint.mjs';
