@@ -8,6 +8,7 @@ import { decisionHistoryFile } from '@farmslot/run-bundle';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { isLeakedGatewayTestRun } from '../test-run-leak.js';
 
+import { beginColdPeek, endColdPeek } from './cold-values.js';
 import { isSyntheticLeak, quarantineRunFile } from './leak-detection.js';
 import { ensureDir, isProductionRunsDir, runsDirectory } from './paths.js';
 import { removeLiveRun, runs } from './state.js';
@@ -65,7 +66,14 @@ export async function persistBody(
   // Snapshot at write time so a later in-memory mutation cannot land an older
   // serialized body after a newer persistRunNow (chain still serializes, but
   // capture the object state this call intends to flush).
-  const payload = JSON.stringify(recordedBody(run, snapshot), null, 2);
+  const body = recordedBody(run, snapshot);
+  let payload: string;
+  beginColdPeek();
+  try {
+    payload = JSON.stringify(body, null, 2);
+  } finally {
+    endColdPeek();
+  }
   await writeFile(tmpPath, payload, {
     encoding: 'utf-8',
     ...(run.transport === 'native' ? { mode: 0o600 } : {}),

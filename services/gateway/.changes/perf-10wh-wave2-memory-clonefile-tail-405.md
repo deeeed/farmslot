@@ -1,0 +1,1 @@
+- The gateway holds the large values of finished and archived runs it loads from disk compressed until something reads them. A store of 879 live and 1,414 archived runs takes 155 MiB of heap instead of 362 MiB, and ten times as many runs 0.8 GiB instead of 2.8 GiB. A run that finishes while the gateway is running is compressed once it is archived or the gateway restarts.

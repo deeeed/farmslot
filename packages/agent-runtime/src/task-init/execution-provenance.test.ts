@@ -14,6 +14,9 @@ import {
 } from './execution-provenance.js';
 import { taskInputDigest } from './pin.js';
 
+/** Files of the pin store itself, not pins or their staging. */
+const storeBookkeeping = [SPOTLIGHT_EXCLUDE_FILENAME, '.cli-digest.json'];
+
 function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-tooling-'));
   const previousFarmHome = process.env.FARMSLOT_HOME;
@@ -60,9 +63,10 @@ test('retained tooling copies content, modes and links without timestamp work', 
   fs.utimesSync(input.executable, oldTime, oldTime);
   fs.symlinkSync('bin/farmslot.mjs', path.join(input.distributionRoot, 'entry-link'));
   const original = fs.statSync(input.executable);
+  const utimes = t.mock.method(fs, 'utimesSync');
   const receipt = retainTaskExecution(taskDir, input);
   const retained = fs.statSync(receipt.resolvedExecutable);
-  assert.notEqual(retained.mtimeMs, original.mtimeMs);
+  assert.equal(utimes.mock.callCount(), 0);
   assert.equal(retained.mode & 0o111, original.mode & 0o111);
   assert.equal(receipt.retainedInputs[0]!.sha256, taskInputDigest(input.distributionRoot));
   assert.deepEqual(verifyTaskExecutionProvenance(taskDir, null), receipt);
@@ -71,6 +75,24 @@ test('retained tooling copies content, modes and links without timestamp work', 
   assert.throws(() => verifyTaskExecutionProvenance(taskDir, null), {
     code: 'TASK_INPUT_CHANGED',
   });
+});
+
+test('a second task pins an unchanged standalone installation without hashing it', (t) => {
+  if (process.platform !== 'darwin') return t.skip('directory clones need macOS');
+  const { root, taskDir, input } = fixture(t);
+  fs.writeFileSync(path.join(input.distributionRoot, 'library.mjs'), 'export default 2;\n');
+  const first = retainTaskExecution(taskDir, input);
+  const readFileSync = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFileSync>) => {
+    if (path.basename(String(args[0])) === 'library.mjs') reads++;
+    return readFileSync(...args);
+  });
+  const second = retainTaskExecution(path.join(root, 'task-2'), input);
+  assert.equal(reads, 0);
+  assert.equal(second.packageTreeSha256, first.packageTreeSha256);
+  assert.deepEqual(verifyTaskExecutionProvenance(path.join(root, 'task-2'), null), second);
+  assert.ok(reads > 0, 'verifying still reads every file');
 });
 
 test('a failed pin that already copied a read-only input leaves no staging behind', (t) => {
@@ -98,7 +120,7 @@ test('a failed pin that already copied a read-only input leaves no staging behin
   assert.deepEqual(
     fs
       .readdirSync(path.join(root, 'pins', 'task-pins'))
-      .filter((name) => name !== SPOTLIGHT_EXCLUDE_FILENAME),
+      .filter((name) => !storeBookkeeping.includes(name)),
     [],
   );
 });
@@ -181,7 +203,7 @@ test('a repin replaces the selection and receipt; the previous pin keeps the ori
     code: 'TASK_REPIN_UNCHANGED',
   });
   assert.deepEqual(
-    fs.readdirSync(pins).filter((entry) => entry !== SPOTLIGHT_EXCLUDE_FILENAME),
+    fs.readdirSync(pins).filter((entry) => !storeBookkeeping.includes(entry)),
     [path.basename(previous.pin)],
   );
   assert.equal(

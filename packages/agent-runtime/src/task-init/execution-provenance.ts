@@ -13,6 +13,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import {
   ensureTaskPinStore,
   removeTaskPinTreeSync,
+  retainInstalledTree,
   retainTaskInput,
   taskInputDigest,
   taskInputDigests,
@@ -490,7 +491,9 @@ function writeTaskExecution(
       'The installation pin store must be outside the task.',
     );
   ensureTaskPinStore(store);
+  const digestMemo = path.join(store, '.cli-digest.json');
   const staging = fs.mkdtempSync(path.join(store, '.staging-'));
+  const excluded = [path.resolve(taskDir), store, ...(input.excludedRoots ?? [])];
   const selection = path.resolve(taskDir, 'inputs/recipe-binding.json');
   const receiptPath = path.join(taskDir, receiptFile);
   // A repin stages its replacement selection and receipt until the new pin exists.
@@ -509,11 +512,7 @@ function writeTaskExecution(
           path: path.join(staging, 'cli'),
           sha256: taskInstallationDigests([distribution])[0]!,
         }
-      : retainTaskInput(distribution, path.join(staging, 'cli'), [
-          path.resolve(taskDir),
-          store,
-          ...(input.excludedRoots ?? []),
-        ]);
+      : retainInstalledTree(distribution, path.join(staging, 'cli'), excluded, digestMemo);
     if (installed) fs.symlinkSync(distribution, cli.path, 'dir');
     const retainedInputs: TaskRetainedInput[] = [{ ...cli, path: path.join(pin, 'cli') }];
     for (const source of [
@@ -536,15 +535,10 @@ function writeTaskExecution(
       }
       const relative = path.join('inputs', String(retainedInputs.length), path.basename(source));
       const dependencies: TaskRetainedInput[] = [];
-      const copied = retainTaskInput(
-        source,
-        path.join(staging, relative),
-        [path.resolve(taskDir), store, ...(input.excludedRoots ?? [])],
-        {
-          dependencies: input.dependencyRoots?.some((root) => fs.realpathSync(root) === source),
-          onDependency: (entry) => dependencies.push(entry),
-        },
-      );
+      const copied = retainTaskInput(source, path.join(staging, relative), excluded, {
+        dependencies: input.dependencyRoots?.some((root) => fs.realpathSync(root) === source),
+        onDependency: (entry) => dependencies.push(entry),
+      });
       for (const entry of dependencies)
         retainedInputs.push({ ...entry, path: path.join(pin, path.relative(staging, entry.path)) });
       retainedInputs.push({ ...copied, path: path.join(pin, relative) });
@@ -589,7 +583,9 @@ function writeTaskExecution(
       entrySha256: sha256(copiedExecutable),
       packageTreeSha256: installed
         ? taskInstallationDigests([fs.realpathSync(copiedPackage)])[0]!
-        : taskInputDigest(copiedPackage),
+        : packageRoot === distribution
+          ? cli.sha256
+          : taskInputDigest(copiedPackage),
       recordedAt: new Date().toISOString(),
       bindingIdentity: selected.bindingIdentity,
       retainedInputs,

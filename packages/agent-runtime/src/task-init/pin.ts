@@ -6,6 +6,7 @@ import path from 'node:path';
 import { isRecord } from '@farmslot/protocol';
 import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
+import { cloneInputTree } from './clone-tree.js';
 import type { TaskRetainedInput } from './execution-provenance.js';
 
 const ignored = new Set(['.git', '.omc', '.omx']);
@@ -24,6 +25,13 @@ interface InputRetentionOptions {
   dependencies?: boolean;
   onDependency?: (input: TaskRetainedInput) => void;
 }
+
+/** Entries no retained input holds: repository state and local credentials. */
+const neverRetained = (name: string): boolean =>
+  ignored.has(name) ||
+  name === '.npmrc' ||
+  name === '.env' ||
+  (name.startsWith('.env.') && !['.env.example', '.env.template'].includes(name));
 
 interface InputDigestState {
   root: string;
@@ -213,10 +221,7 @@ export function retainTaskInput(
             return false;
 
           return (
-            !ignored.has(name) &&
-            name !== '.npmrc' &&
-            name !== '.env' &&
-            !(name.startsWith('.env.') && !['.env.example', '.env.template'].includes(name)) &&
+            !neverRetained(name) &&
             !(
               options.dependencies &&
               file !== original &&
@@ -346,4 +351,36 @@ export function retainTaskInput(
   } finally {
     removeTaskPinTreeSync(staging);
   }
+}
+
+/**
+ * Retain a large installed tree: cloned whole where its volume can, with its digest kept in
+ * `memoFile`, else copied like any input. Small inputs copy faster than the clone starts.
+ */
+export function retainInstalledTree(
+  source: string,
+  destination: string,
+  excluded: readonly string[],
+  memoFile: string,
+): TaskRetainedInput {
+  source = fs.realpathSync(source);
+  const staging = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'farmslot-task-pin-')));
+  try {
+    const copy = path.join(staging, 'input');
+    const sha256 = cloneInputTree(
+      source,
+      copy,
+      (file) => neverRetained(path.basename(file)) || excluded.some((root) => within(root, file)),
+      taskInputDigest,
+      memoFile,
+    );
+    if (sha256) {
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      moveStagedInput(copy, destination);
+      return { source, path: destination, sha256 };
+    }
+  } finally {
+    removeTaskPinTreeSync(staging);
+  }
+  return retainTaskInput(source, destination, excluded);
 }
