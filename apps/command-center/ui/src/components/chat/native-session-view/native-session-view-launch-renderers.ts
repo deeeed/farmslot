@@ -4,6 +4,7 @@ import { live } from 'lit/directives/live.js';
 
 import {
   NATIVE_SESSION_NAME_MAX_LENGTH,
+  type NativeSessionWorktree,
   resolveQuickAsksForContext,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -285,6 +286,12 @@ function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
       .executionNodeId=${host.executionNodeId}
       .cwd=${host.cwd}
       .customCwd=${host.customCwd}
+      .worktrees=${Boolean(host.catalog?.newWorktrees)}
+      .worktree=${host.worktree}
+      @worktree-change=${(event: CustomEvent<NativeSessionWorktree | undefined>) => {
+        host.worktree = event.detail;
+        host.error = '';
+      }}
       ?disabled=${host.busy}
       @change=${(event: Event) => {
         const detail = (event as CustomEvent<NativeWorkspacePickDetail | null>).detail;

@@ -1,11 +1,13 @@
 import type {
   NativeChatAttachmentInput,
   NativeCommandReceipt,
+  NativeFilesRestoredData,
   NativeSessionAdvertisedCommand,
   NativeSessionAnalyticsAccumulator,
   NativeSessionEvent,
   NativeSessionInfo,
   NativeSessionResponse,
+  NativeTurnChanges,
 } from '@farmslot/protocol';
 
 import type { NativeAttachmentStore } from '../attachments.js';
@@ -102,11 +104,20 @@ export class NativeCommandReceipts extends Map<string, StoredCommand> {
   }
 }
 
+export interface FileRestoreState {
+  /** The restore that began writing files and has no `files.restored` event yet. */
+  writing?: NativeFilesRestoredData & { changes: NativeTurnChanges };
+  /** Restored files the agent has not been told about. */
+  untold?: string[];
+}
+
 export interface JournalEntry {
   processes?: ProcessIdentity[];
   processesAdded?: ProcessIdentity[];
   info?: NativeSessionInfo;
   context?: Record<string, string>;
+  /** Whole each time it changes; empty once nothing is left to do or tell. */
+  fileRestore?: FileRestoreState;
   commands?: StoredCommand[];
   pending?: NativeSessionEvent[];
   event?: NativeSessionEvent;
@@ -151,6 +162,7 @@ export interface SessionRecord {
   /** Commands steered into the running turn; they settle with it. */
   steering?: Set<string>;
   context: Record<string, string>;
+  fileRestore?: FileRestoreState;
   discoveredSkills?: NativeSessionAdvertisedCommand[];
   sending: boolean;
   configuring?: boolean;
@@ -170,6 +182,7 @@ export interface SessionRecord {
 export interface PersistedSessionState {
   info?: string;
   context?: string;
+  fileRestore?: string;
   pending?: string;
   processes?: ProcessIdentity[];
   commands: Map<string, string>;

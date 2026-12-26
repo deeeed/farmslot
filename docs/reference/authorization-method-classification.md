@@ -214,6 +214,7 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `native.session.read`                   | native-owner         |                                                                                    |
 | `native.session.rename`                 | native-owner         |                                                                                    |
 | `native.session.respond`                | native-owner         |                                                                                    |
+| `native.session.restoreFiles`           | native-owner         |                                                                                    |
 | `native.session.search`                 | native-owner         |                                                                                    |
 | `native.session.send`                   | native-owner         |                                                                                    |
 | `native.session.setApprovalMode`        | native-owner         |                                                                                    |

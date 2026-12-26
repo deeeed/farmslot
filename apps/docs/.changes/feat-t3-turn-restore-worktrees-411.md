@@ -1,0 +1,1 @@
+- Documented `native.session.restoreFiles` and chats in new worktrees

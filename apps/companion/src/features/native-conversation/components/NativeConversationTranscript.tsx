@@ -98,6 +98,8 @@ function renderEntryCell(
       onImplement={implement ? cellActions.implementPlan : undefined}
       workspace={current.workspace}
       turnDiffs={current.turnDiffs}
+      sessionState={item.entry.kind === 'changes' ? current.sessionState : undefined}
+      resumesOnInput={current.resumesOnInput}
       attachmentPreviewUris={current.sentAttachmentPreviews}
       supersededCards={current.supersededCardKeys.get(item.key)}
       canSubmitCard={current.canSendInput}

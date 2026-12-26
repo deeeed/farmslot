@@ -26,6 +26,8 @@ const BOOLEAN_CAPABILITIES: Record<BooleanCapability, true> = {
   supportsRename: true,
   supportsSessionEnv: true,
   supportsSetModel: true,
+  supportsWorktrees: true,
+  supportsFileRestore: true,
   supportsSessionTask: true,
   supportsExecStdin: true,
 };

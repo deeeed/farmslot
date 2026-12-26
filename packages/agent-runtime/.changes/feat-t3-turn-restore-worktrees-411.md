@@ -1,0 +1,3 @@
+- Restores the files of a turn from its checkpoints, after taking a safety checkpoint, without moving `HEAD`, the index or a branch
+- Creates chats in their own Git worktree and branch, within a count and free disk limit
+- Tells the runner which files were restored with the next message

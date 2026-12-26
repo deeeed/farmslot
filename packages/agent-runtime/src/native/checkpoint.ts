@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { NativeTurnChanges, NativeTurnFile } from '@farmslot/protocol';
 
+import { withIgnoredFiles } from './checkpoint-ignored.js';
 import { git } from './workspace.js';
 
 /** Hidden refs under which a session's checkpoints stay reachable, one ref per checkpoint. */
@@ -22,6 +23,16 @@ const IDENTITY = {
 
 const refPrefix = (sessionId: string) => `${REF_ROOT}/${sessionId}`;
 
+const retainedCheckpoints = async (cwd: string, prefix: string): Promise<Set<string>> =>
+  new Set((await git(cwd, ['for-each-ref', '--format=%(objectname)', `${prefix}/`])).split('\n'));
+
+export interface NativeFileRestore {
+  /** From the safety checkpoint, taken before the restore, to the files as they are after it. */
+  changes: NativeTurnChanges;
+  /** Some files could not be put back, or that could not be checked. */
+  incomplete?: true;
+}
+
 /**
  * A session's checkpoints: commits of its Git working tree's content, untracked files Git does not
  * ignore included, with `HEAD` as parent. They are built in the session's own index, seeded from
@@ -36,7 +47,8 @@ export class NativeCheckpoints {
   private queue: Promise<unknown> = Promise.resolve();
 
   private constructor(
-    private readonly root: string,
+    /** Top of the working tree. */
+    readonly root: string,
     private readonly gitDir: string,
     private readonly prefix: string,
     private refs: string[],
@@ -65,6 +77,8 @@ export class NativeCheckpoints {
       .sort();
     const { indexDir } = options;
     await mkdir(indexDir, { recursive: true, mode: 0o700 });
+    // Only this host uses that index, so a lock found here is from one that died.
+    await rm(path.join(indexDir, 'index.lock'), { force: true });
     return new NativeCheckpoints(
       root,
       gitDir,
@@ -159,20 +173,116 @@ export class NativeCheckpoints {
   }
 
   /** The files that differ between two checkpoints, from one tree-to-tree diff. */
-  async changes(from: string, to: string): Promise<NativeTurnChanges> {
-    if (from === to) return { from, to, files: [] };
-    const output = await git(
-      this.root,
-      ['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--raw', '--numstat', from, to],
-      8 * 1024 * 1024,
-    );
-    const files = parseTurnFiles(output);
+  async changes(from: string, to: string, known?: NativeTurnFile[]): Promise<NativeTurnChanges> {
+    const files = known ?? (await this.diff(from, to));
     return {
       from,
       to,
       files: files.slice(0, TURN_FILES_LIMIT),
       ...(files.length > TURN_FILES_LIMIT ? { truncated: true } : {}),
     };
+  }
+
+  private async diff(from: string, to: string): Promise<NativeTurnFile[]> {
+    if (from === to) return [];
+    const output = await git(
+      this.root,
+      ['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--raw', '--numstat', from, to],
+      8 * 1024 * 1024,
+    );
+    return parseTurnFiles(output);
+  }
+
+  /**
+   * Puts the working tree's files back as checkpoint `from` holds them; `undefined` when it is no
+   * longer retained. The files as they were are the checkpoint `changes.from`, so restoring that
+   * undoes this. Files no checkpoint holds (ignored, or over the size limit) stay, as do those that
+   * `from` ignores, and one in the way refuses the restore. `beforeWrite` gets what the restore will change right before the first
+   * write, and can still refuse it. A rejection means that no file was written.
+   */
+  restore(
+    from: string,
+    beforeWrite: (planned: NativeTurnChanges) => void | Promise<void>,
+  ): Promise<NativeFileRestore | undefined> {
+    return this.serial(async () => {
+      if (!(await retainedCheckpoints(this.root, this.prefix)).has(from)) return undefined;
+      const safety = await this.snapshot();
+      const { root, gitDir, indexDir } = this;
+      const deleted = (await this.diff(safety, from)).filter((file) => file.status === 'deleted');
+      const target = await withIgnoredFiles(
+        { root, gitDir, indexDir, safety, from },
+        deleted.map((file) => file.path),
+      );
+      const planned = await this.diff(safety, target);
+      if (!planned.length) return { changes: { from: safety, to: safety, files: [] } };
+      await this.assertNothingInTheWay(planned);
+      const plan = await this.changes(safety, from, planned);
+      await beforeWrite(plan);
+      let failure: unknown;
+      try {
+        // In the session's index, which holds `safety`: Git refuses, before writing anything, when
+        // a file changed since. No timeout, because stopping it halfway leaves files half restored.
+        await git(
+          this.root,
+          ['read-tree', '-m', '-u', safety, target],
+          undefined,
+          { GIT_INDEX_FILE: path.join(this.indexDir, 'index') },
+          undefined,
+          0,
+        );
+      } catch (error) {
+        failure = error;
+      }
+      try {
+        // Git only warns about a file it could not remove, so the outcome is read from the files.
+        const now = await this.snapshot();
+        if (!failure || now !== safety) {
+          const differing = new Set((await this.diff(target, now)).map((file) => file.path));
+          return {
+            changes: await this.changes(safety, now),
+            ...(planned.some((file) => differing.has(file.path)) ? { incomplete: true } : {}),
+          };
+        }
+      } catch {
+        // Files were written, so the caller must learn how to undo that: report what was planned.
+        return { changes: plan, incomplete: true };
+      }
+      throw failure;
+    });
+  }
+
+  /** Git would write over an ignored file, whose content no checkpoint holds. */
+  private async assertNothingInTheWay(planned: readonly NativeTurnFile[]): Promise<void> {
+    const added = planned.filter((file) => file.status === 'added').map((file) => file.path);
+    if (!added.length) return;
+    // Everything the session's index does not hold; a folder without any indexed file ends in `/`.
+    const others = (
+      await git(this.root, ['ls-files', '--others', '--directory', '-z'], 8 * 1024 * 1024, {
+        GIT_INDEX_FILE: path.join(this.indexDir, 'index'),
+      })
+    )
+      .split('\0')
+      .filter(Boolean);
+    const files = new Set(others);
+    for (const file of added) {
+      const entry = await lstat(path.join(this.root, file)).catch((error: unknown) => {
+        // Nothing at that path, or a file where one of its folders goes, is what is asked here.
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+        throw error;
+      });
+      const parts = file.split('/');
+      const blocked = entry?.isDirectory()
+        ? others.some((other) => other.startsWith(`${file}/`))
+        : entry || parts.some((_, i) => files.has(parts.slice(0, i).join('/')));
+      if (blocked)
+        throw Object.assign(
+          new Error(
+            `${file} is in the way: this turn's checkpoint has that path, but what is there now is ignored by Git or too large to checkpoint. Move it, then restore again.`,
+          ),
+          { code: 'INVALID_PARAMS' },
+        );
+    }
   }
 
   /** Deletes the session's checkpoint refs and index; their diffs are no longer retained. */
@@ -234,11 +344,10 @@ export async function nativeTurnDiff(
   to: string,
   file: string,
 ): Promise<string | undefined> {
-  const [root, retained] = await Promise.all([
+  const [root, kept] = await Promise.all([
     git(cwd, ['rev-parse', '--show-toplevel']),
-    git(cwd, ['for-each-ref', '--format=%(objectname)', `${refPrefix(sessionId)}/`]),
+    retainedCheckpoints(cwd, refPrefix(sessionId)),
   ]);
-  const kept = new Set(retained.split('\n'));
   if (!kept.has(from) || !kept.has(to)) return undefined;
   // Pathspecs are literal and relative to where Git runs, so run at the root.
   return git(root.trim(), ['diff', '--no-renames', from, to, '--', file]);

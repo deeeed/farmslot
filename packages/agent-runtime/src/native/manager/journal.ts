@@ -29,6 +29,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
 import { flushDeltas } from './delta-batch.js';
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
+import { recordInterruptedRestore } from './restore-record.js';
 import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
 import {
@@ -92,6 +93,8 @@ function createDormantSessionRecord(
  */
 export function writeSummary(state: ManagerState, record: SessionRecord, journal: string): void {
   if (!isSettledState(record.info, record.pendingRequests.size) || !existsSync(journal)) return;
+  // The next host must replay an unfinished restore, to say how to undo it.
+  if (record.fileRestore?.writing) return;
   privateDirectory(join(state.root, 'summaries'));
   durableWrite(summaryPath(state, journal), {
     version: 1,
@@ -174,6 +177,7 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
   let info: NativeSessionInfo | undefined;
   let context: Record<string, string> | undefined;
   let pending: NativeSessionEvent[] = [];
+  let restoring = false;
   let index = new TurnIndex();
   const commands = new NativeCommandReceipts();
   let first: NativeSessionEvent | undefined;
@@ -183,6 +187,7 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
     if (entry.info !== undefined) info = restoreJournalInfo({ ...entry, info: entry.info }, info);
     if (entry.context !== undefined) context = entry.context;
     if (entry.pending !== undefined) pending = entry.pending;
+    if (entry.fileRestore) restoring = Boolean(entry.fileRestore.writing);
     if (!info?.workerManaged)
       for (const command of entry.commands ?? []) commands.set(command.commandId, command);
     if (entry.event) {
@@ -195,7 +200,11 @@ export function scanSettledJournalSummary(state: ManagerState, path: string): Jo
   if (!info || !context) throw new Error('Native journal has no durable session identity');
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
-  if (!isSettledState(info, pending.length) || info.id !== basename(path, '.journal')) {
+  if (
+    restoring ||
+    !isSettledState(info, pending.length) ||
+    info.id !== basename(path, '.journal')
+  ) {
     return { status: 'unsettled' };
   }
   // Reindex only if a later receipt changed a potential boundary. Never retain earlier tool payloads.
@@ -263,6 +272,7 @@ function journalChange(
   const encoded = {
     info: JSON.stringify(record.info),
     context: JSON.stringify(record.context),
+    fileRestore: record.fileRestore && JSON.stringify(record.fileRestore),
     pending: JSON.stringify([...record.pendingRequests.values()]),
     processes: record.processes,
     availableCommands: JSON.stringify(record.info.availableCommands),
@@ -279,6 +289,9 @@ function journalChange(
       ? journalInfo(record.info, encoded.availableCommands, previous.availableCommands)
       : {}),
     ...(encoded.context !== previous.context ? { context: record.context } : {}),
+    ...(encoded.fileRestore !== previous.fileRestore
+      ? { fileRestore: record.fileRestore ?? {} }
+      : {}),
     ...(encoded.pending !== previous.pending
       ? { pending: [...record.pendingRequests.values()] }
       : {}),
@@ -309,7 +322,7 @@ export function persistRecord(
   const previous = state.persisted.get(record) ?? { commands: new Map<string, string>() };
   const { entry, encoded, commands } = journalChange(record, previous, event);
   if (Object.keys(entry).length === 1 && !event) return;
-  const { info, context, pending, processes, availableCommands } = encoded;
+  const { info, context, fileRestore, pending, processes, availableCommands } = encoded;
   const journal = join(state.root, `${record.info.id}.journal`);
   const fd = openSync(journal, 'a', 0o600);
   let created: boolean;
@@ -333,6 +346,7 @@ export function persistRecord(
   state.persisted.set(record, {
     info,
     context,
+    fileRestore,
     pending,
     processes,
     commands: previous.commands,
@@ -384,6 +398,7 @@ export function loadPersistedSessions(
     // The first durable record precedes process launch; a torn first write owned no input.
     if (!record) continue;
     state.sessions.set(record.info.id, record);
+    recordInterruptedRestore(state, record);
     if (isEndedState(record.info.state)) {
       writeSummary(state, record, path);
       // Settled, though its tail did not say so: it needs only its summary until it is read.

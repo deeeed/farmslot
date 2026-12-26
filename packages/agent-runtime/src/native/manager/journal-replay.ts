@@ -19,6 +19,7 @@ import { eventCount, retainEvent } from './event-window.js';
 import { hydratedOf } from './session-hydration.js';
 import { dormantWindows, keepTurnIndex, TurnIndex } from './turn-window.js';
 import {
+  type FileRestoreState,
   type JournalEntry,
   type ManagerState,
   NativeCommandReceipts,
@@ -94,6 +95,7 @@ function foldTrimmed(scope: TrimmedScope, dropped: NativeSessionEvent[]): void {
 export function replayJournal(state: ManagerState, path: string): SessionRecord | undefined {
   let info: NativeSessionInfo | undefined;
   let context: Record<string, string> | undefined;
+  let fileRestore: FileRestoreState | undefined;
   const processEntries: ProcessJournalEntry[] = [];
   let pending: NativeSessionEvent[] = [];
   const commands = new NativeCommandReceipts();
@@ -120,6 +122,8 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     workerHistory.observe(entry);
     info = entry.info ?? info;
     context = entry.context ?? context;
+    if (entry.fileRestore)
+      fileRestore = Object.keys(entry.fileRestore).length ? entry.fileRestore : undefined;
     pending = entry.pending ?? pending;
     for (const command of entry.commands ?? []) commands.set(command.commandId, command);
     if (entry.event) {
@@ -143,6 +147,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     conversations,
     info,
     context,
+    ...(fileRestore ? { fileRestore } : {}),
     processes,
     commands,
     ...retained,
@@ -155,6 +160,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   state.persisted.set(record, {
     info: JSON.stringify(info),
     context: JSON.stringify(context),
+    fileRestore: fileRestore && JSON.stringify(fileRestore),
     processes,
     pending: JSON.stringify(pending),
     commands: new Map([...commands].map(([id, command]) => [id, JSON.stringify(command)])),

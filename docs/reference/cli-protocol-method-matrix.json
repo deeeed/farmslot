@@ -804,6 +804,7 @@
     },
     "native.session.switchProfile": { "surface": "rpc-only", "note": "Switch session profile." },
     "native.session.setModel": { "surface": "rpc-only", "note": "Switch session model." },
+    "native.session.restoreFiles": { "surface": "rpc-only", "note": "Restore a turn's files." },
     "native.session.subagent.read": { "surface": "rpc-only", "note": "Subagent activity page." },
     "native.session.work.read": { "surface": "rpc-only", "note": "Work Inspector detail." },
     "native.session.subscribe": {

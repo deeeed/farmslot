@@ -14,6 +14,7 @@ import type {
   NativeSessionInfo,
   NativeSessionRequester,
   NativeSessionResponse,
+  NativeSessionRestoreFilesResult,
   NativeSessionSendResult,
   NativeSessionSteerAllQueuedResult,
   NativeSessionSummary,
@@ -24,6 +25,7 @@ import { closeSession } from './manager/close.js';
 import { openConversation } from './manager/conversation-view.js';
 import { openDormantConversation } from './manager/dormant-conversation.js';
 import { appendSessionEvent } from './manager/events.js';
+import { restoreSessionFiles } from './manager/file-restore.js';
 import { HostStoppedSessions, readGracefulRetireHostPid } from './manager/host-stop.js';
 import {
   cancelSessionCommand,
@@ -326,6 +328,17 @@ export class NativeSessionManager {
   setModel(owner: string, id: string, target: SessionModelTarget): Promise<NativeSessionInfo> {
     return Promise.resolve(
       this.whenReady(owner, id, () => setSessionModel(this.state, owner, id, target)),
+    );
+  }
+
+  /** Puts the files of a turn back, or undoes an earlier restore. */
+  restoreFiles(
+    owner: string,
+    id: string,
+    sequence: number,
+  ): Promise<NativeSessionRestoreFilesResult> {
+    return Promise.resolve(
+      this.whenReady(owner, id, () => restoreSessionFiles(this.state, owner, id, sequence)),
     );
   }
 

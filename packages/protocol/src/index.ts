@@ -43,6 +43,7 @@ export * from './launch-memory.js';
 export * from './lead-mode.js';
 export * from './markdown-fence.js';
 export * from './native-session-models/context-too-large.js';
+export * from './native-session-models/file-restore.js';
 export * from './native-session-models/interactive-card-summaries.js';
 export * from './native-session-models/lane-title.js';
 export * from './native-session-models/ops-dock.js';

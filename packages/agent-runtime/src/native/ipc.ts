@@ -90,6 +90,8 @@ export interface HostIdentity {
   supportsSessionEnv?: boolean;
   /** Host supports `setModel`: a new model or effort between turns. */
   supportsSetModel?: boolean;
+  /** Host supports `restoreFiles`: a turn's files put back from its checkpoints. */
+  supportsFileRestore?: boolean;
   pid: number;
   token: string;
   socket: string;
@@ -107,6 +109,7 @@ export type HostRequest =
     }
   | { method: 'setApprovalMode'; owner: string; id: string; approvalMode: NativeApprovalMode }
   | BetweenTurnsRequest
+  | { method: 'restoreFiles'; owner: string; id: string; sequence: number }
   | { method: 'rename'; owner: string; id: string; name: string | null }
   | {
       method: 'subscribe';

@@ -22,6 +22,7 @@ import { sameCommandInput, toPublicCommandReceipt } from './command-receipts.js'
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
+import { restoredFilesNote } from './restore-record.js';
 import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
 
 export function uploadSessionAttachment(
@@ -190,11 +191,14 @@ export async function submitCommand(
       ...(publicAttachments ? { attachments: publicAttachments } : {}),
     });
     await checkpointBefore(state, record, commandId, deadline);
-    await record.adapter!.send(
-      resolveBundledSkill(text, record.discoveredSkills),
-      commandId,
-      resolvedAttachments,
-    );
+    const input = resolveBundledSkill(text, record.discoveredSkills);
+    // A slash command must come first in its message, so the note waits for the one after it.
+    const note = input.startsWith('/') ? undefined : restoredFilesNote(record);
+    await record.adapter!.send(note ? note + input : input, commandId, resolvedAttachments);
+    if (note) {
+      delete record.fileRestore;
+      persistRecord(state, record);
+    }
     return {
       submitted: command.submitted,
       accepted: command.accepted,

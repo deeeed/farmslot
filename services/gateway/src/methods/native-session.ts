@@ -277,6 +277,8 @@ export async function nativeSessionRoute(
       return {
         ...(await nativeCatalog(principal, allowWorkers, delegated ? actingPrincipal : undefined)),
         sessionTargets: true,
+        newWorktrees: true,
+        fileRestore: true,
       };
     if (method === Methods.NATIVE_NODE_LIST_DIR)
       return await nativeNodeListDir(params, actingPrincipal);

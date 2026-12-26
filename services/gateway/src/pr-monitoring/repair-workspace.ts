@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { addWorktree, measureDirectoryBytes } from '@farmslot/agent-runtime/native/worktree';
 import {
   type PRMonitor,
   type PRRepairTier,
@@ -96,23 +97,6 @@ export interface SweepRepairWorktreesResult {
   orphanCount: number;
 }
 
-export async function measureDirectoryBytes(dirPath: string): Promise<number> {
-  if (!existsSync(dirPath)) return 0;
-  let total = 0;
-  const entries = await readdir(dirPath, { withFileTypes: true });
-  for (const entry of entries) {
-    const full = path.join(dirPath, entry.name);
-    if (entry.isSymbolicLink()) continue;
-    if (entry.isDirectory()) {
-      total += await measureDirectoryBytes(full);
-    } else if (entry.isFile()) {
-      const info = await lstat(full);
-      total += info.size;
-    }
-  }
-  return total;
-}
-
 export async function listRepairWorkspacesOnDisk(
   rootDir: string,
   options: { measureBytes?: boolean } = {},
@@ -189,28 +173,25 @@ export async function materializeRepairWorktree(
   }
 
   const remoteName = input.remoteName ?? 'origin';
-  if (!input.skipFetch) {
-    await runRepairGit(input.repoPath, ['fetch', remoteName, input.headBranch]);
-  }
-
-  const targetRef = input.headSha || `${remoteName}/${input.headBranch}`;
   const workspaceId = randomUUID();
   const wrapperDir = path.join(input.rootDir, workspaceId);
   const checkoutPath = path.join(wrapperDir, 'source');
-  await mkdir(wrapperDir, { recursive: true });
 
   try {
-    await runRepairGit(input.repoPath, ['worktree', 'add', '--detach', checkoutPath, targetRef]);
-    const resolvedSha = await runRepairGit(checkoutPath, ['rev-parse', 'HEAD']);
-    if (input.tier === 'tier-b' && guardrails) {
-      await attachTierBDependencies(checkoutPath, guardrails);
-    }
-    const diskBytes = await measureDirectoryBytes(wrapperDir);
-    if (guardrails && retainedDiskBytes + diskBytes > guardrails.maxDiskBudgetBytes) {
-      throw new Error(
-        `DISK_BUDGET_CAP: Materialized repair worktree exceeded disk budget (${retainedDiskBytes + diskBytes} > ${guardrails.maxDiskBudgetBytes} bytes)`,
-      );
-    }
+    const { headSha: resolvedSha, diskBytes = 0 } = await addWorktree({
+      repoPath: input.repoPath,
+      checkoutPath,
+      target: input.headSha || `${remoteName}/${input.headBranch}`,
+      ...(input.skipFetch ? {} : { fetch: { remote: remoteName, ref: input.headBranch } }),
+      prepare: async () => {
+        if (input.tier === 'tier-b' && guardrails)
+          await attachTierBDependencies(checkoutPath, guardrails);
+      },
+      diskBudget: {
+        retainedBytes: retainedDiskBytes,
+        maxBytes: guardrails?.maxDiskBudgetBytes ?? Infinity,
+      },
+    });
     const nowDate = input.now ? input.now() : new Date();
     const nowIso = nowDate.toISOString();
     const idleTtlMs = guardrails?.idleTtlMs ?? DEFAULT_REPAIR_IDLE_TTL_MS;

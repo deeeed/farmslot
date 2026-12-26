@@ -24,6 +24,7 @@ import type {
   NativeSessionReadResult,
   NativeSessionRequester,
   NativeSessionResponse,
+  NativeSessionRestoreFilesResult,
   NativeSessionSendResult,
   NativeSessionSteerAllQueuedResult,
   NativeSessionSummary,
@@ -1014,6 +1015,14 @@ export class NativeSessionClient {
   }
   setModel(owner: string, id: string, target: SessionModelTarget) {
     return this.call<NativeSessionInfo>({ method: 'setModel', owner, id, ...target });
+  }
+  restoreFiles(owner: string, id: string, sequence: number) {
+    return this.call<NativeSessionRestoreFilesResult>({
+      method: 'restoreFiles',
+      owner,
+      id,
+      sequence,
+    });
   }
   rename(owner: string, id: string, name: string | null) {
     return this.call<NativeSessionInfo>({ method: 'rename', owner, id, name });

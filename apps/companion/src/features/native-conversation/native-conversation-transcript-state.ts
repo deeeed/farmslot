@@ -46,6 +46,8 @@ export interface TranscriptRenderState {
   implementing: boolean;
   workspace: Controller['viewModel']['workspace'];
   turnDiffs: Controller['viewModel']['turnDiffs'];
+  sessionState: NativeSessionInfo['state'] | undefined;
+  resumesOnInput: true | undefined;
   sentAttachmentPreviews: Controller['viewModel']['sentAttachmentPreviews'];
   pendingText: string | undefined;
   pendingAttachments: Controller['viewModel']['pendingAttachments'];
@@ -195,6 +197,8 @@ function buildTranscriptRenderState(params: {
     implementing: vm.implementing,
     workspace: vm.workspace,
     turnDiffs: vm.turnDiffs,
+    sessionState: vm.session?.state,
+    resumesOnInput: vm.session?.resumesOnInput,
     sentAttachmentPreviews: vm.sentAttachmentPreviews,
     pendingText: vm.pendingText,
     pendingAttachments: vm.pendingAttachments,
@@ -247,6 +251,8 @@ function useTranscriptListExtraData(params: {
       implementing: vm.implementing,
       workspace: vm.workspace,
       turnDiffs: vm.turnDiffs,
+      sessionState: renderState.sessionState,
+      resumesOnInput: renderState.resumesOnInput,
       sentAttachmentPreviews: vm.sentAttachmentPreviews,
       pendingText: vm.pendingText,
       pendingAttachments: vm.pendingAttachments,
@@ -280,6 +286,8 @@ function useTranscriptListExtraData(params: {
       vm.implementing,
       vm.workspace,
       vm.turnDiffs,
+      renderState.sessionState,
+      renderState.resumesOnInput,
       vm.sentAttachmentPreviews,
       vm.pendingText,
       vm.pendingAttachments,

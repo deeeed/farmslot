@@ -224,6 +224,7 @@ export function workspaceRefreshToken(
     if (
       event.type === 'tool.completed' ||
       event.type === 'turn.changes' ||
+      event.type === 'files.restored' ||
       event.type === 'turn.completed'
     ) {
       return event.sequence;

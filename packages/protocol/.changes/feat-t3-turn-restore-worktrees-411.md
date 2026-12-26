@@ -1,0 +1,3 @@
+- Added `native.session.restoreFiles` and the `files.restored` event, which put the files of a turn back and undo that
+- `native.session.create` takes an optional `workspace` with a `base` and a `branch`, to start a chat in a new worktree
+- The session catalog reports `newWorktrees` and `fileRestore`, so clients hide both on an older gateway

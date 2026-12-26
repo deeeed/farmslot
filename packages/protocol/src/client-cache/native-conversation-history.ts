@@ -319,7 +319,7 @@ export function cancelEarlierHistoryLoad<TState extends InlineState>(
   options.notify();
 }
 
-/** Build timeline entries for standalone `turn.changes`, `approval.resolved`, and `context.compacted` events. */
+/** Build timeline entries for standalone `turn.changes`, `files.restored`, `approval.resolved`, and `context.compacted` events. */
 export function buildStandaloneTimelineEntry(
   event: NativeSessionEvent,
   resolutionText: (
@@ -337,6 +337,18 @@ export function buildStandaloneTimelineEntry(
       kind: 'changes',
       event,
       text: nativeTurnChangesText(event.changes),
+    };
+  }
+  if (event.type === 'files.restored' && event.changes) {
+    const text = nativeTurnChangesText(
+      event.changes,
+      event.data?.undo ? 'Undid the restore of' : 'Restored',
+    );
+    return {
+      key: event.sequence,
+      kind: 'changes',
+      event,
+      text: event.data?.incomplete ? `${text} · Some files may not have been put back` : text,
     };
   }
   if (event.type === 'approval.resolved' && event.request) {

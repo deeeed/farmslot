@@ -31,6 +31,10 @@ export interface NativeExecutionNodeDeclaration {
   supportsSessionEnv?: boolean;
   /** Node supports `native.session.setModel`. */
   supportsSetModel?: boolean;
+  /** Node starts chats in new worktrees (`workspace` on `native.session.create`). */
+  supportsWorktrees?: boolean;
+  /** Node supports `native.session.restoreFiles`. */
+  supportsFileRestore?: boolean;
   /** Node materializes and reads a chat's attached task (`native.session.task.attach`). */
   supportsSessionTask?: boolean;
   /** Node `exec` writes the optional `stdin` field to the command, keeping payloads off argv. */

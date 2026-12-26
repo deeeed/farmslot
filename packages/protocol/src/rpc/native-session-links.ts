@@ -234,6 +234,8 @@ export interface NativeSessionCwdGit {
   repo?: string;
   /** Current branch, or the short commit SHA on a detached HEAD. */
   branch?: string;
+  /** The folder a chat worktree was made from. */
+  source?: string;
 }
 
 /** Session-row fields the gateway projects from links and the owning host's cwd detection. */
@@ -267,11 +269,14 @@ export interface NativeSessionLinkProjection {
 export function normalizeNativeSessionCwdGit(value: unknown): NativeSessionCwdGit | undefined {
   const parsed = capture(() => {
     const fields = record(value, 'cwdGit');
-    return { repo: text(fields.repo, 'cwdGit.repo'), branch: text(fields.branch, 'cwdGit.branch') };
+    const read = (key: string, max?: number) => text(fields[key], `cwdGit.${key}`, max);
+    return { repo: read('repo'), branch: read('branch'), source: read('source', 4096) };
   });
   if (!parsed.ok) return undefined;
-  const { repo, branch } = parsed.value;
-  return repo || branch ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) } : undefined;
+  const { repo, branch, source } = parsed.value;
+  return repo || branch
+    ? { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(source ? { source } : {}) }
+    : undefined;
 }
 
 /**

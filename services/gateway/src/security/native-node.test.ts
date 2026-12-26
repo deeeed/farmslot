@@ -94,6 +94,8 @@ test('native node declarations keep every declared boolean capability', () => {
     supportsRename: true,
     supportsSessionEnv: true,
     supportsSetModel: true,
+    supportsWorktrees: true,
+    supportsFileRestore: true,
     supportsExecStdin: true,
     supportsSessionTask: true,
   } satisfies Required<

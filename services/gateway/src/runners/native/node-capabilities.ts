@@ -49,6 +49,18 @@ const REMOTE_NODE_CAPABILITY_CHECKS: readonly RemoteNodeCapabilityCheck[] = [
     message: 'Execution node upgrade required to change the model of a chat',
   },
   {
+    // An older node ignores the option and would start the chat in the shared checkout.
+    needed: (method, params) =>
+      method === Methods.NATIVE_SESSION_CREATE && params.workspace !== undefined,
+    supported: (caps) => Boolean(caps.supportsWorktrees),
+    message: 'Execution node upgrade required to start a chat in a new worktree',
+  },
+  {
+    needed: (method) => method === Methods.NATIVE_SESSION_RESTORE_FILES,
+    supported: (caps) => Boolean(caps.supportsFileRestore),
+    message: "Execution node upgrade required to restore a turn's files",
+  },
+  {
     needed: (method) =>
       method === Methods.NATIVE_SESSION_TASK_ATTACH || method === NATIVE_SESSION_TASK_STATUS,
     supported: (caps) => Boolean(caps.supportsSessionTask),

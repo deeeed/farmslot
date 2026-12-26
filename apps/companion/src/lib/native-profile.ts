@@ -83,6 +83,7 @@ export function nativeLaunchRequest(
   launch: Pick<NativeSessionCreateParams, 'runner' | 'model' | 'mode'> & {
     effort: string | null;
     observableWork: boolean;
+    workspace?: NativeSessionCreateParams['workspace'];
     profile: NativeProfileReference | undefined;
   },
 ): NativeSessionCreateParams {
@@ -94,6 +95,7 @@ export function nativeLaunchRequest(
     mode: launch.mode,
     ...(launch.effort ? { effort: launch.effort } : {}),
     ...(launch.observableWork ? { observableWork: true } : {}),
+    ...(launch.workspace ? { workspace: launch.workspace } : {}),
     ...nativeProfileSessionParams(launch.profile),
   };
 }

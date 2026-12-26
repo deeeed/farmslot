@@ -45,6 +45,11 @@ const HOST_CAPABILITY_REQUIREMENTS: readonly CapabilityRequirement[] = [
     message: 'Native host upgrade required to change the model of a chat',
   },
   {
+    needed: (request) => request.method === 'restoreFiles',
+    supported: (host) => Boolean(host.supportsFileRestore),
+    message: "Native host upgrade required to restore a turn's files",
+  },
+  {
     needed: (request) =>
       request.method === NATIVE_WORKER_RESUME && Boolean(request.params.relocation),
     supported: (host) => Boolean(host.supportsWorkerRelocation),

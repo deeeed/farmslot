@@ -114,6 +114,7 @@ function routeNativeSessionPart(
     case Methods.NATIVE_SESSION_SUBAGENT_READ:
     case Methods.NATIVE_SESSION_WORK_READ:
     case Methods.NATIVE_SESSION_SET_MODEL:
+    case Methods.NATIVE_SESSION_RESTORE_FILES:
       return toNativeHost(method, p, context);
     // The gateway knows when the list is out of date, so the read stays here.
     case Methods.NATIVE_SESSION_WORKSPACE_INDEX:

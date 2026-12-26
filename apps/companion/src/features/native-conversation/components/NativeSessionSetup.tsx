@@ -5,8 +5,8 @@ import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import type { useNativeSessionSetup } from '../use-native-session-setup';
 
+import { NativeLaunchOptions, type NativeLaunchOptionsValue } from './NativeLaunchOptions';
 import { NativeProfilePicker } from './NativeProfilePicker';
-import { ObservableWorkToggle } from './ObservableWorkToggle';
 
 type Setup = ReturnType<typeof useNativeSessionSetup>;
 type InteractionMode = Setup['viewModel']['mode'];
@@ -54,11 +54,11 @@ export function NativeSessionSetup({
 }: {
   viewModel: Setup['viewModel'];
   actions: Omit<Setup['actions'], 'create'>;
-  onCreate: (prompt: string, observableWork: boolean) => void;
+  onCreate: (prompt: string, options: NativeLaunchOptionsValue) => void;
   initialPrompt?: string;
 }) {
   const [prompt, setPrompt] = useState(initialPrompt);
-  const [observableWork, setObservableWork] = useState(false);
+  const [options, setOptions] = useState<NativeLaunchOptionsValue>({ observableWork: false });
   const [choosingWorkspace, setChoosingWorkspace] = useState(false);
   const runner = vm.catalog?.runners.find((item) => item.runner === vm.runner);
   const selectedWorkspace = vm.choices.find((choice) => choice.key === vm.contextKey);
@@ -158,10 +158,11 @@ export function NativeSessionSetup({
         disabled={vm.controlsDisabled}
         onChange={actions.selectMode}
       />
-      <ObservableWorkToggle
-        value={observableWork}
+      <NativeLaunchOptions
+        value={options}
+        catalog={vm.catalog}
         disabled={vm.controlsDisabled}
-        onChange={setObservableWork}
+        onChange={setOptions}
       />
       {!vm.loading && !vm.choices.length ? (
         <Text style={styles.muted}>No workspaces are available for this account.</Text>
@@ -173,7 +174,7 @@ export function NativeSessionSetup({
           accessibilityState={{ disabled: !vm.canCreate || !prompt.trim() }}
           style={styles.button}
           disabled={!vm.canCreate || !prompt.trim()}
-          onPress={() => onCreate(prompt.trim(), observableWork)}
+          onPress={() => onCreate(prompt.trim(), options)}
         >
           <Text style={styles.buttonText}>{vm.creating ? 'Starting…' : 'Start conversation'}</Text>
         </Pressable>

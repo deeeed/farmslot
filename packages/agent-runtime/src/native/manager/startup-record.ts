@@ -208,6 +208,7 @@ export function reserveSessionRecord(
     commands: previous?.commands ?? new NativeCommandReceipts(),
     pendingRequests: new Map(),
     context,
+    ...(previous?.fileRestore ? { fileRestore: previous.fileRestore } : {}),
     discoveredSkills,
     sending: false,
   };
