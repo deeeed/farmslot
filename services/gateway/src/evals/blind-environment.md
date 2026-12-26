@@ -112,6 +112,7 @@ inherited Git configuration cannot cross the boundary.
 | `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `FARMSLOT_BLIND_TRIAL`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
+| `FARMSLOT_BLIND_PI_GUARD`                  | Assigned the capsule's Pi `/tmp` guard while that file exists.                                   |
 | `CDP_PORT`                                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `RECIPE_CDP_PORT`                          | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `GIT_TRACE2_EVENT`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
@@ -480,6 +481,24 @@ outside `broker`. Non-blind broker paths remain independent of `TMPDIR`.
 
 A command that names `/tmp` explicitly reads and writes the shared directory, where
 other runs leave bundles, help output and screenshots. Use `$TMPDIR`.
+
+For Pi, boundary preparation writes `extensions/farmslot-blind-tmp-guard.js` in the trial's
+Pi home. It refuses a `bash`, `read`, `write`, `edit`, `grep`, `find` or `ls` call that names
+`/tmp` or `/private/tmp` outside `$TMPDIR` with `Operation not permitted: host /tmp is blocked
+in blind evals; use $TMPDIR instead`. Pi finds it there; the launch also passes
+`FARMSLOT_BLIND_PI_GUARD` with `-e`, because a harness profile's `--no-extensions` turns
+discovery off and a configured Pi home has no copy. File tool paths are resolved through links.
+A `bash` command is matched as text: one that only mentions `/tmp/`, such as a `grep` pattern
+or a heredoc, is refused too, and a program that opens `/tmp` itself is not seen. The guard
+redirects a worker's own scratch files; it does not contain a hostile one. A capsule prepared
+before the guard existed runs without it.
+
+## Pinned harness
+
+While `MM_HARNESS_BIN` names an executable `mm-harness`, its directory comes right after
+`boundary/bin` on `PATH`, so a bare `mm-harness` is the pinned one and not a global install.
+Terminal and native workers outside a trial get the same order, without `boundary/bin`. A
+directory that holds anything else is not added: it could replace the project's own tools.
 
 ### Screen recording (`capture-helper`)
 

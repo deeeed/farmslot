@@ -14,6 +14,7 @@ import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import type { SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { PINNED_HARNESS_PATH } from '../core/project-env.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { boundProviderRoot } from '../tasks/pinned-libraries.js';
 
@@ -394,6 +395,7 @@ export function withBlindTrialBoundary(
   const names = blindEnvironmentNames([
     ...modelEnvironment,
     ...Object.keys(blindBoundEnvironment(trial)),
+    'FARMSLOT_BLIND_PI_GUARD',
   ]);
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
@@ -406,6 +408,11 @@ export function withBlindTrialBoundary(
         // Only single-digit flags and counts stay bare.
         `export ${name}=${/^[0-9]$/.test(value) ? value : shSingleQuote(value)}`,
     ),
+    // Pi loads this by path: a harness profile's --no-extensions skips the trial home's own. A
+    // capsule prepared before it existed has no file, and Pi refuses a missing path.
+    `export FARMSLOT_BLIND_PI_GUARD=${shSingleQuote(`${boundary}/pi-agent/extensions/farmslot-blind-tmp-guard.js`)}`,
+    '{ [ -f "$FARMSLOT_BLIND_PI_GUARD" ] || unset FARMSLOT_BLIND_PI_GUARD; }',
+    PINNED_HARNESS_PATH,
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',

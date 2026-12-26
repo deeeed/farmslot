@@ -35,7 +35,12 @@ import {
   quoteRunnerArgValue,
   resolveEffectiveDomain,
 } from '../core/hooks.js';
-import { applyProjectCommandEnv, type LibraryEnv, withMachineEnv } from '../core/project-env.js';
+import {
+  applyProjectCommandEnv,
+  type LibraryEnv,
+  PINNED_HARNESS_PATH,
+  withMachineEnv,
+} from '../core/project-env.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import {
@@ -60,6 +65,7 @@ import {
   withArgvTaskPromptPlaceholder,
 } from './launch-dispatch-helpers.js';
 import { nodeModelCatalogs } from './model-catalog.js';
+import { piExtensionEntryPath, piObservabilityExtensionPath } from './pi-extension-paths.js';
 import {
   assertRunnerTransport,
   assertSafeRunnerArgumentValue,
@@ -332,25 +338,6 @@ export function explicitPiHarnessProfileForRun(
   return undefined;
 }
 
-export function piObservabilityExtensionPath(repo: string, runtimeDir = '.agent'): string {
-  return path.posix.join(
-    runnerRuntimeDir(repo, runtimeDir),
-    '.observability',
-    'bin',
-    'pi-farmslot-observability.ts',
-  );
-}
-
-export function piExtensionEntryPath(repo: string, runtimeDir = '.agent'): string {
-  return path.posix.join(
-    runnerRuntimeDir(repo, runtimeDir),
-    '.observability',
-    'pi-extension',
-    'src',
-    'extension.ts',
-  );
-}
-
 export function buildPiLaunch(options: {
   binary: string;
   model?: string | null;
@@ -365,6 +352,8 @@ export function buildPiLaunch(options: {
   harnessProfileId?: string | null;
   /** Explicit override for the `@farmslot/pi-extension` entry path (defaults to the verified bundle copy). */
   piExtensionPath?: string | null;
+  /** A blind trial's worker: load the capsule's host /tmp guard. */
+  blind?: boolean;
 }): string {
   const cliModel = resolvePiModel(options.model);
   const runtimeDir = options.runtimeDir ?? '.agent';
@@ -401,7 +390,10 @@ export function buildPiLaunch(options: {
   // while keeping explicit -e extensions active so pi-stock vs pi-farmslot-v1 stay strictly A/B-clean.
   const noExtensionsFlag = harnessProfileId ? ' --no-extensions' : '';
   const piExtensionFlag = piExtension ? ` -e ${shellExpressionForRemotePath(piExtension)}` : '';
-  return `${piObservabilityVerificationCommand(obsDir)} && cd ${shellQuote(options.repo)} && ${envPrefix} ${options.binary}${flagFragment}${thinkingFlag} --approve${noExtensionsFlag} -e ${shellExpressionForRemotePath(extension)}${piExtensionFlag} --model ${quoteRunnerArgValue(assertedModel(cliModel))}`;
+  const blindGuardFlag = options.blind
+    ? ' ${FARMSLOT_BLIND_PI_GUARD:+-e "$FARMSLOT_BLIND_PI_GUARD"}'
+    : '';
+  return `${piObservabilityVerificationCommand(obsDir)} && cd ${shellQuote(options.repo)} && ${envPrefix} ${options.binary}${flagFragment}${thinkingFlag} --approve${noExtensionsFlag}${blindGuardFlag} -e ${shellExpressionForRemotePath(extension)}${piExtensionFlag} --model ${quoteRunnerArgValue(assertedModel(cliModel))}`;
 }
 
 /**
@@ -981,6 +973,7 @@ function buildSecondaryRunnerReloadCommand(input: {
       effort: opts.effort,
       taskFile: opts.taskDir ? path.posix.join(opts.taskDir, 'TASK.md') : undefined,
       harnessProfileId: opts.harnessProfileId,
+      blind: Boolean(opts.blindTrialBoundary),
     });
     return withRequiredRunnerInstall(`${launch} ${resume}${initialPrompt}`, installCommand);
   }
@@ -1112,11 +1105,12 @@ export function resolveClaudeBinary(preferred?: string | null): string {
  * recovery) starts: WORKER_ENV_PREFIX, then what lets terminal cleanup tell the worker's processes
  * from others. agent-browser names its daemon after the session: a slot session is not the
  * 'default' one workers on other slots share. Everything the worker starts inherits the run, and
- * the shell its pane falls back to does not. Only a probe has no run.
+ * the shell its pane falls back to does not. Only a probe has no run. A harness the project or pane
+ * pins goes ahead of the PATH entries this adds; withMachineEnv does so for the pool's.
  */
 export function workerShellPrefix(slotId: string, runId: string | undefined): string {
   const run = runId ? ` ${WORKER_RUN_ENV}=${shellQuote(runId)}` : '';
-  return `${WORKER_ENV_PREFIX} && export AGENT_BROWSER_SESSION=${shellQuote(slotId)}${run} && `;
+  return `${WORKER_ENV_PREFIX} && export AGENT_BROWSER_SESSION=${shellQuote(slotId)}${run} && ${PINNED_HARNESS_PATH} && `;
 }
 
 /** What a worker launch, or a delivery that may relaunch the worker, takes from its run. */
@@ -1572,6 +1566,7 @@ function buildPiOrAntigravityLaunch(input: {
       taskFile: opts.taskFile,
       harnessProfileId: opts.harnessProfileId,
       piExtensionPath: opts.piExtensionPath,
+      blind: Boolean(opts.blindTrialBoundary),
     }),
     installCommand,
   );

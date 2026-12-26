@@ -11,7 +11,7 @@ import type {
   RunnerModelCatalogResult,
 } from '../../packages/protocol/src/index.js';
 
-import { piObservabilityExtensionPath } from '../../services/gateway/src/runners/launch-command.js';
+import { piObservabilityExtensionPath } from '../../services/gateway/src/runners/pi-extension-paths.js';
 
 import { cleanupOnExit, poll, startReaper } from './lib/isolated-stack.mjs';
 import { startRemoteNodeStack } from './lib/remote-node-stack.mjs';

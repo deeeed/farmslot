@@ -58,7 +58,7 @@ for (const relative of RUNNER_OBSERVABILITY_COPY_PATHS) {
   mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
   copyFileSync(path.join(checkout, relative), path.join(root, relative));
 }
-const { piObservabilityExtensionPath } = await import('../runners/launch-command.js');
+const { piObservabilityExtensionPath } = await import('../runners/pi-extension-paths.js');
 const source = getRunnerDefinition('pi').modelCatalog;
 assert.ok(source && 'nodeCommand' in source);
 

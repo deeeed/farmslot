@@ -134,6 +134,15 @@ export function resolveProjectCommandEnv(
   return finish([...mergedUnset], mergedSet);
 }
 
+/**
+ * Puts the machine's pinned harness first on PATH, so a bare `mm-harness` is MM_HARNESS_BIN and not
+ * a global install. Checked in the shell, on the machine that has the file. A directory that holds
+ * anything else is skipped: it could replace the project's own tools. Native workers do the same
+ * in packages/agent-runtime/scripts/native-worker-env.cjs.
+ */
+export const PINNED_HARNESS_PATH =
+  '{ [ ! -f "$MM_HARNESS_BIN" ] || [ ! -x "$MM_HARNESS_BIN" ] || [ "$(/bin/ls "${MM_HARNESS_BIN%/*}")" != mm-harness ] || export PATH="${MM_HARNESS_BIN%/*}:$PATH"; }';
+
 export function buildProjectCommandEnvPrefix(
   projectJson: RawProjectJson,
   options: ProjectCommandEnvOptions = {},
@@ -236,9 +245,11 @@ export function withMachineEnv(
   vars: { machine?: string; host?: string; machineEnv?: Record<string, string> },
 ): string {
   const unset = lockedPackageRoots(vars.machineEnv);
+  const environment = machineShellEnv(vars);
   const prefix = [
     ...(unset.length ? [`unset ${unset.join(' ')}`] : []),
-    buildMachineEnvPrefix(machineShellEnv(vars)),
+    buildMachineEnvPrefix(environment),
+    ...(environment.MM_HARNESS_BIN ? [PINNED_HARNESS_PATH] : []),
   ]
     .filter(Boolean)
     .join(' && ');

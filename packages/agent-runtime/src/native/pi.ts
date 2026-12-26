@@ -84,11 +84,13 @@ export function buildPiNativeArgs(
     | 'resumeSessionId'
     | 'harnessProfileId'
     | 'piExtensionPath'
+    | 'env'
   >,
 ): string[] {
   const profileId = normalizeHarnessProfileId(options.harnessProfileId);
   const piExtensionActive = isPiFarmslotHarnessProfileId(profileId);
   const reviewArgs = options.filesystemPolicy ? [...piReadOnlyReviewArgs] : [];
+  const blindGuard = options.env?.FARMSLOT_BLIND_PI_GUARD;
   const isolateAmbientExtensions = Boolean(profileId) && !reviewArgs.includes('--no-extensions');
   return [
     ...reviewArgs,
@@ -96,6 +98,7 @@ export function buildPiNativeArgs(
     ...(isolateAmbientExtensions ? ['--no-extensions'] : []),
     '--extension',
     PI_BASH_TIMEOUT_EXTENSION,
+    ...(blindGuard ? ['--extension', blindGuard] : []),
     ...(piExtensionActive
       ? ['--extension', resolveWorkspacePiExtensionPath(options.piExtensionPath)]
       : []),

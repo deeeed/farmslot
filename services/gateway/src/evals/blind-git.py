@@ -380,6 +380,74 @@ PI_STATIC_MODEL_FIELDS = ['id', 'name', 'api', 'reasoning', 'input', 'inputLimit
                           'contextWindow', 'maxTokens', 'thinkingLevelMap', 'compat']
 
 
+# Pi loads this from the trial's Pi home, and by path when a harness profile disables discovery.
+# It refuses tool calls that name the host's shared /tmp; the worker then retries under $TMPDIR.
+# Bash is matched as text, so a command that only mentions /tmp/ (a grep pattern) is refused too.
+PI_TMP_GUARD_NAME = 'farmslot-blind-tmp-guard.js'
+PI_TMP_GUARD = r'''import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REFUSAL =
+  'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
+
+// Resolves links through the nearest existing ancestor: a new file's own path does not exist yet.
+function real(target) {
+  try {
+    return realpathSync.native(target);
+  } catch {
+    const parent = path.dirname(target);
+    return parent === target ? target : path.join(real(parent), path.basename(target));
+  }
+}
+
+const inside = (file, root) => file === root || file.startsWith(root + path.sep);
+
+function isHostTmp(target) {
+  const file = real(target);
+  if (!['/private/tmp', real('/tmp')].some((root) => inside(file, root))) return false;
+  return !process.env.TMPDIR || !inside(file, real(process.env.TMPDIR));
+}
+
+// As Pi's own tools read a path argument.
+function toolPath(raw, cwd) {
+  const name = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '');
+  if (name.startsWith('file://')) return fileURLToPath(name);
+  return path.resolve(cwd, name.replace(/^~(?=\/|$)/, homedir()));
+}
+
+// An absolute /tmp path where a word, assignment, redirection, option value or string starts.
+// `repo/tmp`, `"$PWD"/tmp` and `$HOME/tmp` continue another path.
+const REFERENCE =
+  /(?<=^|[\s=:,;|&<>(\[{`@]|:[-+]|(?:^|\s)-[A-Za-z]["']?|(?<![\w)}\]*.~/])["']|(?<!\w)[bBfFrRuU]{1,2}["'])\/+(?:private\/+)?tmp(?![\w.-])[^\s"'`;|&<>(){}$*?\[\],\\:]*/g;
+// TMPDIR is always set here, so the fallback of `${TMPDIR:-/tmp}` is never used.
+const UNUSED_FALLBACK = /\$\{(?:TMPDIR|TMP|TEMP):?[-=]\/(?:private\/)?tmp\/?\}/g;
+
+function refused(event, cwd) {
+  const { command, path: file } = event.input ?? {};
+  if (event.toolName === 'bash')
+    return (
+      typeof command === 'string' &&
+      (command.replace(UNUSED_FALLBACK, '').match(REFERENCE) ?? []).some((name) =>
+        isHostTmp(path.resolve(name)),
+      )
+    );
+  return (
+    ['read', 'write', 'edit', 'grep', 'find', 'ls'].includes(event.toolName) &&
+    typeof file === 'string' &&
+    isHostTmp(toolPath(file, cwd))
+  );
+}
+
+export default function blindTmpGuard(pi) {
+  pi.on('tool_call', (event, ctx) =>
+    refused(event, ctx?.cwd ?? process.cwd()) ? { block: true, reason: REFUSAL } : undefined,
+  );
+}
+'''
+
+
 def check_pi_agent_dir(spec, capsule):
     # A configured home inside an operator store would hand the trial the operator's logins.
     configured = os.environ.get('PI_CODING_AGENT_DIR')
@@ -445,13 +513,13 @@ def open_private_dir(path):
     return directory
 
 
-def write_private_json(directory, target, value):
+def write_private_file(directory, target, text):
     # A fresh exclusive temporary file, never an existing path or link, then an
     # atomic rename that replaces any link at target.
     name = '.%s.%s.pending' % (target.lstrip('.').split('.')[0], os.urandom(8).hex())
     handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     with os.fdopen(handle, 'w') as file:
-        file.write(json.dumps(value, indent=1) + '\n')
+        file.write(text)
     os.replace(name, target, src_dir_fd=directory, dst_dir_fd=directory)
 
 
@@ -485,7 +553,16 @@ def write_blind_pi_models(target):
         raise RuntimeError('Cannot read the operator Pi static models for the blind trial') from None
     directory = open_private_dir(target.parent)
     try:
-        write_private_json(directory, target.name, {'providers': static})
+        write_private_file(directory, target.name, json.dumps({'providers': static}, indent=1) + '\n')
+    finally:
+        os.close(directory)
+
+
+def write_blind_pi_guard(extensions):
+    extensions.mkdir(mode=0o700, exist_ok=True)
+    directory = open_private_dir(extensions)
+    try:
+        write_private_file(directory, PI_TMP_GUARD_NAME, PI_TMP_GUARD)
     finally:
         os.close(directory)
 
@@ -1031,6 +1108,7 @@ def prepare_boundary(spec, capsule):
     # This runs in the worker's launch environment; the launch drops any other inherited value.
     (root / 'pi-configured').write_text(os.environ.get('PI_CODING_AGENT_DIR', ''))
     write_blind_pi_models(pi / 'models.json')
+    write_blind_pi_guard(pi / 'extensions')
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'
     if not temporary.is_symlink():

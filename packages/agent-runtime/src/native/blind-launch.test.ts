@@ -20,6 +20,7 @@ import {
   decodeNativeWorkerLaunch,
   type NativeWorkerLaunch,
   nativeWorkerLaunchDigest,
+  nativeWorkerProjectToolsFirst,
 } from './worker-launch.js';
 
 const blind: NativeWorkerBlindBoundary = {
@@ -133,7 +134,9 @@ test(
       t.after(() => rmSync(name, { recursive: true, force: true }));
     }
     symlinkSync(name, join(boundary, 'tmp'));
-    symlinkSync('/trial/pi', join(boundary, 'pi-agent'));
+    const pi = join(capsule, 'trial-pi');
+    mkdirSync(join(pi, 'extensions'), { recursive: true });
+    symlinkSync(pi, join(boundary, 'pi-agent'));
     const prepared = await prepareBlindBoundary(trial);
     const base = {
       PATH: `/tools:${boundary}/bin:/usr/bin`,
@@ -150,7 +153,7 @@ test(
     assert.deepEqual(environment, {
       HOME: '/home',
       LITELLM_API_KEY: 'model-key',
-      PI_CODING_AGENT_DIR: '/trial/pi',
+      PI_CODING_AGENT_DIR: pi,
       PATH: `${boundary}/bin:/tools:/usr/bin`,
       TMPDIR: name,
       TMP: name,
@@ -163,6 +166,10 @@ test(
       TMPPREFIX: `${name}/zsh`,
       FARMSLOT_BLIND_TRIAL: '1',
     });
+    // A capsule prepared with Pi's /tmp guard names it, without a change to the launch itself.
+    const guard = join(boundary, 'pi-agent/extensions/farmslot-blind-tmp-guard.js');
+    writeFileSync(join(pi, 'extensions/farmslot-blind-tmp-guard.js'), '');
+    assert.equal(prepared.environment(base).FARMSLOT_BLIND_PI_GUARD, guard);
     // A retained capsule can outlive its helper: a link to a file without +x, or to nothing,
     // is not passed on.
     chmodSync(helper, 0o644);
@@ -198,5 +205,53 @@ test(
     });
     assert.equal(written.status, 0, written.stderr);
     assert.equal(written.stdout, 'hello\n');
+  },
+);
+
+test(
+  'a native worker resolves a bare mm-harness to the pinned one, blind or not',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'pinned-harness-')));
+    const temporary = `/private/tmp/fs-blind-${randomUUID().replaceAll('-', '')}`;
+    mkdirSync(temporary, { mode: 0o700 });
+    t.after(() => {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(temporary, { recursive: true, force: true });
+    });
+    const tool = (directory: string, name = 'mm-harness') => {
+      mkdirSync(join(root, directory), { recursive: true });
+      writeFileSync(join(root, directory, name), '#!/bin/sh\n', { mode: 0o755 });
+      return join(root, directory, name);
+    };
+    const pinned = tool('provider/bin');
+    const global = tool('npm-global/bin');
+    const shim = tool('.asdf/shims');
+    const boundary = join(root, 'boundary');
+    mkdirSync(join(boundary, 'bin'), { recursive: true });
+    symlinkSync(temporary, join(boundary, 'tmp'));
+    const base = { HOME: root, PATH: `${join(root, 'npm-global/bin')}:/usr/bin:/bin` };
+    const environment = (harness: string) =>
+      nativeWorkerProjectToolsFirst({ ...base, MM_HARNESS_BIN: harness });
+    const which = (env: NodeJS.ProcessEnv) =>
+      spawnSync('/bin/sh', ['-c', 'command -v mm-harness'], {
+        env,
+        encoding: 'utf8',
+        timeout: 4500,
+      }).stdout.trim();
+    assert.equal(which(base), global);
+    assert.equal(which(environment(pinned)), pinned);
+    const prepared = await prepareBlindBoundary({
+      ...blind,
+      capsule: root,
+      environmentNames: [...blind.environmentNames, 'MM_HARNESS_BIN'],
+    });
+    const trial = prepared.environment(environment(pinned));
+    assert.equal(which(trial), pinned);
+    assert.ok(trial.PATH?.startsWith(`${join(boundary, 'bin')}:`), 'the stand-ins stay first');
+    // Not where it could replace the project's own tools, and not when it is gone.
+    tool('provider/bin', 'yarn');
+    assert.equal(which(environment(pinned)), shim);
+    assert.equal(which(environment(join(root, 'missing/mm-harness'))), shim);
   },
 );

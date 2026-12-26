@@ -55,6 +55,7 @@ test(
     for (const name of Object.keys(SECRETS)) assert.equal(environment[name], undefined, name);
     const allowed = new Set([
       ...launch.blind!.environmentNames,
+      'FARMSLOT_BLIND_PI_GUARD',
       'PWD',
       'SHLVL',
       '_',
