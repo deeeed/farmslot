@@ -48,6 +48,7 @@ import {
   askDebriefProvider,
   debriefConversation,
   DebriefDeadlineError,
+  debriefQuestion,
   resolveDebriefProvider,
 } from './debrief-provider.js';
 import { resumePostFreezeDebriefs } from './post-freeze-debrief.js';
@@ -415,7 +416,7 @@ async function awaitAnswer(
   try {
     const text = await askDebriefProvider(
       provider,
-      `${request.prompt}\n\nQuoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quoted}`,
+      debriefQuestion(provider, request.prompt, quoted),
     );
     if (Buffer.byteLength(text) > 128 * 1024)
       return settleTaskDebrief(request, 'failed', 'The worker answer exceeded the response limit.');

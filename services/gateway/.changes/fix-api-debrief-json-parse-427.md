@@ -1,0 +1,1 @@
+- Task debriefs over an API provider no longer fail with `SyntaxError`: reasoning models get enough output tokens and time to finish their JSON, fenced replies are read, a reply cut at the token limit is reported as truncated, and the question states the schema the reply must match.

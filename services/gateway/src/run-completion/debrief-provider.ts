@@ -1,5 +1,5 @@
 // Who answers an accepted-result debrief: the run's API provider, or its subscription Claude CLI.
-import type { AgentContext, Run } from '@farmslot/protocol';
+import { type AgentContext, type Run, taskDebriefResponseSchema } from '@farmslot/protocol';
 
 import { callClaudeReadOnly } from '../host-services/claude-read-only.js';
 import { resolveAuth } from '../llm/auth-resolve.js';
@@ -10,8 +10,9 @@ import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 import { buildTranscriptDigest } from './transcript-digest.js';
 
 const USAGE_ROLE = 'task-debrief';
-const API_TIMEOUT_MS = 60_000;
-const CLI_TIMEOUT_MS = 180_000;
+const TIMEOUT_MS = 180_000;
+/** Reasoning tokens count against the cap: a reasoning model can spend thousands before its answer. */
+const API_MAX_TOKENS = 16_000;
 
 export type DebriefProvider =
   | ({ kind: 'api' } & DebriefModelRoute)
@@ -21,6 +22,13 @@ export class DebriefDeadlineError extends Error {
   constructor() {
     super('Task debrief provider deadline exceeded.');
     this.name = 'DebriefDeadlineError';
+  }
+}
+
+export class DebriefTruncatedError extends Error {
+  constructor() {
+    super('Task debrief provider answer was cut at its output token limit.');
+    this.name = 'DebriefTruncatedError';
   }
 }
 
@@ -62,9 +70,30 @@ export function debriefConversation(
     : buildTranscriptDigest([conversation.transcript]).text;
 }
 
-/** Interactive models fence a JSON reply; the fence is not part of the answer. */
+/** The whole question: the frozen prompt, the limits its answer is validated against, the evidence. */
+export function debriefQuestion(
+  provider: DebriefProvider,
+  prompt: string,
+  quotedConversation: string,
+): string {
+  return [
+    prompt,
+    `The reply is rejected unless it matches this JSON Schema, including every length limit:\n${JSON.stringify(taskDebriefResponseSchema)}`,
+    'Each candidate cites at least one observation ID, without repeats, and only IDs answered as explained or disputed; if none was, send no candidates. When no observation was requested, answers and every observationIds are empty arrays.',
+    `Quoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quotedConversation}`,
+  ].join('\n\n');
+}
+
+/**
+ * Models may fence a JSON reply and add prose around it; only the fenced text is the answer. JSON
+ * strings hold no raw newline, so a fence line never falls inside one. With several fences the
+ * answer is ambiguous and stays as sent, which the caller refuses to parse.
+ */
 function unfenced(text: string): string {
-  return /^```(?:json)?\n([\s\S]*)\n```$/u.exec(text.trim())?.[1] ?? text;
+  const fences = [
+    ...text.matchAll(/^[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\n[ \t]*```[ \t]*\r?$/gimu),
+  ];
+  return fences.length === 1 ? fences[0]![1]! : text;
 }
 
 export async function askDebriefProvider(
@@ -72,13 +101,12 @@ export async function askDebriefProvider(
   userPrompt: string,
 ): Promise<string> {
   const controller = new AbortController();
-  const timeoutMs = provider.kind === 'api' ? API_TIMEOUT_MS : CLI_TIMEOUT_MS;
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
       reject(new DebriefDeadlineError());
-    }, timeoutMs);
+    }, TIMEOUT_MS);
   });
   const ask = async () => {
     if (provider.kind === 'claude-cli') {
@@ -86,21 +114,23 @@ export async function askDebriefProvider(
         model: provider.model,
         prompt: userPrompt,
         usageRole: USAGE_ROLE,
-        timeoutMs,
+        timeoutMs: TIMEOUT_MS,
         signal: controller.signal,
       });
       return unfenced(text);
     }
-    const { text } = await callLLM({
+    const model = (await piModels()).getModel(provider.provider, provider.model);
+    const { text, stopReason } = await callLLM({
       provider: provider.provider,
       model: provider.model,
       userPrompt,
       usageRole: USAGE_ROLE,
-      maxTokens: 2400,
+      maxTokens: Math.min(API_MAX_TOKENS, model?.maxTokens ?? API_MAX_TOKENS),
       allowCliFallback: false,
       signal: controller.signal,
     });
-    return text;
+    if (stopReason === 'length') throw new DebriefTruncatedError();
+    return unfenced(text);
   };
   try {
     return await Promise.race([ask(), deadline]);
