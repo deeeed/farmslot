@@ -308,7 +308,10 @@ test('an API answer is unfenced, and a cut or ambiguous one is refused', async (
     return askDebriefProvider(provider, 'What happened?');
   };
 
-  const answer = { explanation: 'Ran ```yarn test``` twice.\n```\nok\n```', answers: [{ a: '}' }] };
+  const answer = {
+    explanation: 'Ran ```yarn test``` twice.\u2028```sh\n```\nok\n```',
+    answers: [{ a: '}' }],
+  };
   const json = JSON.stringify(answer, null, 2);
   for (const text of [
     json,

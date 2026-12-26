@@ -86,12 +86,13 @@ export function debriefQuestion(
 
 /**
  * Models may fence a JSON reply and add prose around it; only the fenced text is the answer. JSON
- * strings hold no raw newline, so a fence line never falls inside one. With any other fence line,
+ * strings hold no raw newline, so a fence line never falls inside one (`^` with the `m` flag would
+ * also match after U+2028, which they may hold). With any other fence line,
  * even an unclosed one, the answer is ambiguous and stays as sent, which the caller cannot parse.
  */
 function unfenced(text: string): string {
-  if (text.match(/^[ \t]*```/gmu)?.length !== 2) return text;
-  const fence = /^[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\n[ \t]*```[ \t]*\r?$/imu;
+  if (text.match(/(?:^|\n)[ \t]*```/gu)?.length !== 2) return text;
+  const fence = /(?:^|\n)[ \t]*```(?:json)?[ \t]*\r?\n([\s\S]*?)\n[ \t]*```[ \t]*(?:\r?\n|$)/iu;
   return fence.exec(text)?.[1] ?? text;
 }
 
