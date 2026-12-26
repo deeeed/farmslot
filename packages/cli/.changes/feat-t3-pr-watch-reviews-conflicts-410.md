@@ -1,0 +1,1 @@
+- `farmslot chat watch --pr <ref> --on` also accepts `feedback`, `changes-requested` and `conflict`. These watches stay active until the PR merges or closes, and wake the session once for each new review comment, change request or merge conflict.

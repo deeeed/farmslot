@@ -56,13 +56,14 @@ export class WatchFiring {
 
   /**
    * Records the fired state and appends the wake before sending, so a crash can never fire
-   * twice and a later tick never replaces an undelivered one.
+   * twice and a later tick never replaces an undelivered one. `patch` commits with the wake.
    */
   async fire(
     watch: StoredSessionWatch,
     reason: string,
     final: boolean,
     epoch: number,
+    patch: Partial<StoredSessionWatch> = {},
   ): Promise<void> {
     if (this.ctx.isClosing(watch)) return;
     if (!this.readable(watch)) {
@@ -77,6 +78,7 @@ export class WatchFiring {
     };
     const fired: StoredSessionWatch = {
       ...watch,
+      ...patch,
       ticks,
       lastFiredAt: now,
       lastReason: reason,

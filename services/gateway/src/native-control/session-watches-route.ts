@@ -11,10 +11,10 @@ import {
   type NativeSessionWatchListResult,
   normalizeNativeSessionWatchCreate,
   type Principal,
+  watchesPrSignals,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { github } from '../integrations/github-client.js';
 import { authorizeNativeCaller } from '../methods/native-session.js';
 import { onPRRawObservation } from '../methods/pr/raw-cache.js';
 import { nativeConversations } from '../resources/native-conversations.js';
@@ -32,20 +32,16 @@ import {
   onSessionLinksSaved,
   sessionLinks,
 } from './session-links.js';
-import { settlePrSnapshot, type WatchPrSnapshot } from './session-watch-triggers.js';
+import { ensureWatchedPrMonitor, readWatchedPr } from './session-watch-pr-source.js';
 import { SessionWatchEngine, type SessionWatchPorts } from './session-watches.js';
-import { defaultSessionWatchesFile, SessionWatchStore } from './session-watches-store.js';
+import {
+  admitWatch,
+  defaultSessionWatchesFile,
+  SessionWatchStore,
+} from './session-watches-store.js';
 
 let engine: SessionWatchEngine | undefined;
 let stopSessionPruning: (() => void) | undefined;
-
-async function readPr(repo: string, number: number): Promise<WatchPrSnapshot> {
-  const [view, checks] = await Promise.allSettled([
-    github.prView(repo, number, ['state']),
-    github.prChecks(repo, number, ['bucket']),
-  ]);
-  return settlePrSnapshot(view, checks);
-}
 
 function gatewayPorts(runtime: GatewayAuthRuntime): SessionWatchPorts {
   const adminAuthority = ownerAdminAuthority(runtime);
@@ -73,7 +69,7 @@ function gatewayPorts(runtime: GatewayAuthRuntime): SessionWatchPorts {
       if (!run) return undefined;
       return runTransition(run, Boolean(run.archivedAt) || !getRun(runId));
     },
-    readPr,
+    readPr: readWatchedPr,
   };
 }
 
@@ -168,16 +164,22 @@ async function createWatch(
   }
   if (spec.kind === 'pr' && !access.canCall(Methods.PR_STATUS))
     throw new GatewayMethodError('AUTH_FORBIDDEN', 'PR watches need PR read access');
+  if (watchesPrSignals(spec) && !access.canCall(Methods.PR_WATCH_SUBSCRIBE))
+    throw new GatewayMethodError('AUTH_FORBIDDEN', 'PR signal watches need PR monitoring access');
   const session = await assertWatchableSession(owner, input.executionNodeId, input.sessionId);
-  const result = await requireEngine().create(owner, input, {
-    principalId: principal.id,
-    generation: principal.generation ?? 0,
-  });
+  const requester = { principalId: principal.id, generation: principal.generation ?? 0 };
+  // Admission runs first, so a create over the watch limit never leaves a monitor behind.
+  const existing = admitWatch(requireEngine().store, owner, input);
+  const admitted = existing?.spec ?? spec;
+  const waiting = !existing || existing.state === 'active';
+  if (waiting && admitted.kind === 'pr' && watchesPrSignals(admitted))
+    await ensureWatchedPrMonitor(requester, admitted.repo, admitted.number);
+  const result = await requireEngine().create(owner, input, requester);
   const effectiveSpec = result.watch.spec;
   if (effectiveSpec.kind === 'pr') {
     const ref = { executionNodeId: input.executionNodeId, sessionId: input.sessionId };
-    const existing = sessionLinks().store.get(ref);
-    if (!existing) {
+    const linked = sessionLinks().store.get(ref);
+    if (!linked) {
       const ownedSession = {
         ...session,
         id: input.sessionId,
@@ -195,7 +197,7 @@ async function createWatch(
         );
       }
       attachAfterCommit(ref, { prs: [nativeSessionGitHubPrLink(effectiveSpec)] });
-    } else if (existing.ownerPrincipalId === owner) {
+    } else if (linked.ownerPrincipalId === owner) {
       // Never rewrite lifecycle state or generation on an existing record from the pre-commit snapshot.
       attachAfterCommit(ref, { prs: [nativeSessionGitHubPrLink(effectiveSpec)] });
     }

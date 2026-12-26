@@ -3,9 +3,11 @@ import type { Command } from 'commander';
 import {
   describeNativeSessionWatch,
   Methods,
+  NATIVE_PR_WATCH_TRIGGERS,
   NATIVE_RUN_WATCH_DEFAULT_STATES,
   NATIVE_SESSION_WATCH_LIMITS,
   type NativeSessionListResult,
+  type NativeSessionPrWatchTrigger,
   type NativeSessionRunWatchState,
   type NativeSessionWatch,
   type NativeSessionWatchCancelResult,
@@ -71,7 +73,7 @@ export function chatWatchSpec(opts: ChatWatchOptions): NativeSessionWatchSpecInp
     return { kind: 'run', runId: opts.run.trim(), ...(states ? { states } : {}) };
   }
   if (opts.pr !== undefined) {
-    const on = csv<'ci-settled' | 'merged'>(opts.on);
+    const on = csv<NativeSessionPrWatchTrigger>(opts.on);
     return { kind: 'pr', pr: opts.pr.trim(), ...(on ? { on } : {}) };
   }
   if (opts.after !== undefined) return { kind: 'timer', afterMs: duration(opts.after, '--after') };
@@ -137,8 +139,11 @@ export function registerChatWatch(chat: Command): void {
       '--state <list>',
       'Comma-separated run states for --run; done,failed,cancelled,archived ignores decisions',
     )
-    .option('--pr <ref>', 'Wake when owner/repo#n CI settles or merges')
-    .option('--on <list>', 'Comma-separated PR triggers for --pr: ci-settled,merged')
+    .option('--pr <ref>', 'Wake on owner/repo#n: CI settles or merges by default, see --on')
+    .option(
+      '--on <list>',
+      `Comma-separated PR triggers for --pr: ${NATIVE_PR_WATCH_TRIGGERS.join(',')} (default ci-settled,merged). The last three monitor the PR and keep waking on each new signal until it merges or closes`,
+    )
     .option('--after <dur>', 'Wake once after a duration (30s, 5m, 2h)')
     .option('--every <dur>', 'Wake on an interval (min 30s); needs --max-ticks')
     .option('--max-ticks <n>', `Interval tick cap, 1 to ${NATIVE_SESSION_WATCH_LIMITS.maxTicks}`)
