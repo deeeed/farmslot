@@ -19,6 +19,15 @@ import type { SessionRecord } from './types.js';
 
 export const dormantWindows = new WeakMap<SessionRecord, SavedWindow>();
 
+/**
+ * Windows good enough to open a dormant session with, until its journal was read once in full (see
+ * `window-upgrade`): the one an earlier host saved, or one made from the journal's tail. Never saved.
+ */
+export const provisionalWindows = new WeakMap<SessionRecord, SavedWindow>();
+
+const dormantWindow = (record: SessionRecord) =>
+  dormantWindows.get(record) ?? provisionalWindows.get(record);
+
 function isTurnEvent(type: NativeSessionEvent['type']) {
   return (
     type.startsWith('turn.') ||
@@ -142,7 +151,9 @@ function windowReceipts(record: ReceiptSource) {
 export const SAVED_WINDOW_VERSION = 3;
 
 export interface SavedWindow {
-  version: typeof SAVED_WINDOW_VERSION;
+  version: number;
+  /** Made from the journal's tail: it has no turn starts, and only the tail's receipts. */
+  tailOnly?: true;
   starts: number[];
   length: number;
   first?: NativeSessionEvent;
@@ -179,7 +190,7 @@ export function turnPage(
   after: number,
   last: number,
 ) {
-  const window = dormantWindows.get(record) ?? savedWindow(record);
+  const window = dormantWindow(record) ?? savedWindow(record);
   const { length, starts, commands, queuedCount, analytics } = window;
   if (!Number.isSafeInteger(after) || after < 0 || after > length)
     throw new Error('Invalid native event cursor');
@@ -226,7 +237,7 @@ export function dormantEventPage(
   after: number,
   limit: number,
 ) {
-  const window = dormantWindows.get(record);
+  const window = dormantWindow(record);
   // `ensureWindow` installs it before any dormant read.
   if (!window) throw new Error('Native session journal changed since its summary');
   const { length, commands, queuedCount, analytics } = window;

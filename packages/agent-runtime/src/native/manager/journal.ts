@@ -33,6 +33,7 @@ import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
 import {
   dormantWindows,
+  provisionalWindows,
   SAVED_WINDOW_VERSION,
   type SavedWindow,
   savedWindow,
@@ -138,6 +139,8 @@ export function dormantRecord(state: ManagerState, journal: string): SessionReco
     throw new Error('Native journal belongs to another execution node');
   const record = createDormantSessionRecord(state, journal, info, context);
   if (summary.window?.version === SAVED_WINDOW_VERSION) dormantWindows.set(record, summary.window);
+  else if (summary.window?.version === SAVED_WINDOW_VERSION - 1)
+    provisionalWindows.set(record, summary.window);
   return record;
 }
 
@@ -169,69 +172,85 @@ export type JournalScanResult =
   | { status: 'settled'; record: SessionRecord }
   | { status: 'unsettled' };
 
-// Index turn boundaries during the existing scan without building conversation projections.
-export function scanSettledJournalSummary(state: ManagerState, path: string): JournalScanResult {
-  let info: NativeSessionInfo | undefined;
-  let context: Record<string, string> | undefined;
-  let pending: NativeSessionEvent[] = [];
-  let index = new TurnIndex();
-  const commands = new NativeCommandReceipts();
-  let first: NativeSessionEvent | undefined;
-  let analytics: NativeSessionAnalyticsAccumulator | undefined;
-  const lines = forEachJournalLineSync(path, (line) => {
+/** One pass over a settled journal, indexing turn boundaries without building projections. */
+export class SettledJournalScan {
+  private info?: NativeSessionInfo;
+  private context?: Record<string, string>;
+  private pending: NativeSessionEvent[] = [];
+  private index = new TurnIndex();
+  private readonly commands = new NativeCommandReceipts();
+  private first?: NativeSessionEvent;
+  private analytics?: NativeSessionAnalyticsAccumulator;
+
+  constructor(
+    private readonly state: ManagerState,
+    private readonly path: string,
+  ) {}
+
+  visit(line: string): void {
     const entry = JSON.parse(line) as JournalEntry;
-    if (entry.info !== undefined) info = restoreJournalInfo({ ...entry, info: entry.info }, info);
-    if (entry.context !== undefined) context = entry.context;
-    if (entry.pending !== undefined) pending = entry.pending;
-    if (!info?.workerManaged)
-      for (const command of entry.commands ?? []) commands.set(command.commandId, command);
+    if (entry.info !== undefined)
+      this.info = restoreJournalInfo({ ...entry, info: entry.info }, this.info);
+    if (entry.context !== undefined) this.context = entry.context;
+    if (entry.pending !== undefined) this.pending = entry.pending;
+    if (!this.info?.workerManaged)
+      for (const command of entry.commands ?? []) this.commands.set(command.commandId, command);
     if (entry.event) {
-      first ??= entry.event;
-      index.add(entry.event, commands);
-      analytics = foldNativeSessionAnalyticsEvent(analytics, entry.event);
+      this.first ??= entry.event;
+      this.index.add(entry.event, this.commands);
+      this.analytics = foldNativeSessionAnalyticsEvent(this.analytics, entry.event);
     }
-  });
-  if (!lines) return { status: 'empty' };
-  if (!info || !context) throw new Error('Native journal has no durable session identity');
-  if (info.executionNodeId !== state.executionNodeId)
-    throw new Error('Native journal belongs to another execution node');
-  if (!isSettledState(info, pending.length) || info.id !== basename(path, '.journal')) {
-    return { status: 'unsettled' };
   }
-  // Reindex only if a later receipt changed a potential boundary. Never retain earlier tool payloads.
-  if (index.needsReplay(commands)) {
-    index = new TurnIndex();
-    forEachJournalLineSync(path, (line) => {
+
+  /** Whether the journal, once all its lines are visited, is a settled session's. */
+  settled(): boolean {
+    const { info, context, path, state } = this;
+    if (!info || !context) throw new Error('Native journal has no durable session identity');
+    if (info.executionNodeId !== state.executionNodeId)
+      throw new Error('Native journal belongs to another execution node');
+    return isSettledState(info, this.pending.length) && info.id === basename(path, '.journal');
+  }
+
+  /**
+   * A visitor for a second pass, only if a later receipt changed a potential boundary. Never retain
+   * earlier tool payloads.
+   */
+  reindex(): ((line: string) => void) | undefined {
+    if (!this.index.needsReplay(this.commands)) return undefined;
+    this.index = new TurnIndex();
+    return (line) => {
       const { event } = JSON.parse(line) as JournalEntry;
-      if (event) index.add(event, commands);
-    });
+      if (event) this.index.add(event, this.commands);
+    };
   }
-  const summaryInfo = attachSessionLiveUsage(info, analytics);
-  const record = createDormantSessionRecord(state, path, summaryInfo, context);
-  if (!info.workerManaged)
-    dormantWindows.set(
-      record,
-      savedWindow({ info, commands, analytics, events: first ? [first] : [] }, index),
+
+  /** The settled session's record, its summary saved. */
+  save(): SessionRecord {
+    const { state, path, commands, analytics, first } = this;
+    const info = this.info!;
+    const record = createDormantSessionRecord(
+      state,
+      path,
+      attachSessionLiveUsage(info, analytics),
+      this.context!,
     );
-  writeSummary(state, record, path);
-  return { status: 'settled', record };
+    if (!info.workerManaged)
+      dormantWindows.set(
+        record,
+        savedWindow({ info, commands, analytics, events: first ? [first] : [] }, this.index),
+      );
+    writeSummary(state, record, path);
+    return record;
+  }
 }
 
-// Upgrade a pre-window summary only when its session is opened, never during inventory reads.
-export function ensureWindow(state: ManagerState, record: SessionRecord, file: string) {
-  if (dormantWindows.has(record)) return;
-  const scan = scanSettledJournalSummary(state, file);
-  const window =
-    scan.status === 'settled' &&
-    scan.record.info.ownerPrincipalId === record.info.ownerPrincipalId &&
-    dormantWindows.get(scan.record);
-  if (!window) throw new Error('Native journal changed since its summary');
-  dormantWindows.set(record, window);
-  // An older summary can hold the usage of the session's last generation only.
-  const info = attachSessionLiveUsage(record.info, window.analytics);
-  if (JSON.stringify(info.liveUsage) === JSON.stringify(record.info.liveUsage)) return;
-  record.info = info;
-  commitSessionsRevision(state);
+export function scanSettledJournalSummary(state: ManagerState, path: string): JournalScanResult {
+  const scan = new SettledJournalScan(state, path);
+  if (!forEachJournalLineSync(path, (line) => scan.visit(line))) return { status: 'empty' };
+  if (!scan.settled()) return { status: 'unsettled' };
+  const reindex = scan.reindex();
+  if (reindex) forEachJournalLineSync(path, reindex);
+  return { status: 'settled', record: scan.save() };
 }
 
 /** The info to journal: its command catalog only when that changed (see `restoreJournalInfo`). */

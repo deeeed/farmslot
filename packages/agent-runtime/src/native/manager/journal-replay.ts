@@ -17,7 +17,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 import { hydrateReplayedConversation } from './conversation-view.js';
 import { eventCount, retainEvent } from './event-window.js';
 import { hydratedOf } from './session-hydration.js';
-import { dormantWindows, keepTurnIndex, TurnIndex } from './turn-window.js';
+import { dormantWindows, keepTurnIndex, provisionalWindows, TurnIndex } from './turn-window.js';
 import {
   type JournalEntry,
   type ManagerState,
@@ -41,6 +41,7 @@ export function hydrateRecord(
     throw new Error('Native session journal changed since its summary');
   state.dormant.delete(record);
   dormantWindows.delete(record);
+  provisionalWindows.delete(record);
   // Viewers of a conversation opened while dormant keep following that one.
   const viewed = [...record.conversations].filter(([, journal]) => journal.listenerCount);
   Object.assign(record, replayed);

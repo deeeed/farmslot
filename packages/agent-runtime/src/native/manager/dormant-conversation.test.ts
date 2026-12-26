@@ -4,9 +4,9 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
-import type { NativeSessionEvent } from '@farmslot/protocol';
+import type { NativeConversationUpdate, NativeSessionEvent } from '@farmslot/protocol';
 
-import type { NativeConversationJournal } from '../conversation.js';
+import { type NativeConversationJournal, NativeConversationSubscription } from '../conversation.js';
 
 import { openConversation } from './conversation-view.js';
 import { openDormantConversation } from './dormant-conversation.js';
@@ -21,6 +21,7 @@ import {
   writeJournal,
 } from './session-state.test-support.js';
 import { reserveSessionRecord } from './startup-record.js';
+import { EAGER_SCAN_BYTES, windowUpgrades } from './window-upgrade.js';
 
 const TURN = 50;
 const TOTAL = 6_000;
@@ -298,4 +299,163 @@ test('dormant conversations are bounded, belong to their owner and exclude worke
   assert.equal(openDormantConversation(state, 'someone-else', 's1'), undefined);
   state.sessions.get('s1')!.info.workerManaged = true;
   assert.equal(openDormantConversation(state, OWNER, 's1'), undefined);
+});
+
+const LARGE = 10_000;
+/** Compared as sent, without unset fields. */
+const sent = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+/** A large settled session as an earlier host left it: `edit` changes its saved summary. */
+function outdatedState(
+  t: TestContext,
+  edit: (summary: { window?: Record<string, unknown> }) => void,
+  append = '',
+) {
+  const written = makeState();
+  t.after(() => rmSync(written.root, { recursive: true, force: true }));
+  const info = makeInfo('large', { state: 'closed', processStopped: true });
+  const journal = writeJournal(written, info, LARGE, (sequence) => turnEvent('large', sequence));
+  if (append) appendFileSync(journal, append);
+  assert.ok(fs.statSync(journal).size > EAGER_SCAN_BYTES);
+  loadPersistedSessions(written, () => {});
+  const file = summaryPath(written, journal);
+  const summary = JSON.parse(readFileSync(file, 'utf8'));
+  const exact = summary.window;
+  edit(summary);
+  writeFileSync(file, JSON.stringify(summary), { mode: 0o600 });
+  const state = makeState(written.root);
+  loadPersistedSessions(state, () => {});
+  return { state, file, exact, journal, record: state.sessions.get('large')! };
+}
+
+const withoutWindow = (summary: { window?: unknown }) => {
+  delete summary.window;
+};
+/** The older format: no opening prompt, and usage of the session's last generation only. */
+const olderWindow = (summary: { window?: Record<string, unknown> }) => {
+  summary.window = {
+    ...summary.window,
+    version: 2,
+    openingPrompt: undefined,
+    analytics: { ...(summary.window!.analytics as object), totalTokens: 1 },
+  };
+};
+
+for (const [name, edit] of [
+  ['no window', withoutWindow],
+  ['an older window', olderWindow],
+] as const)
+  test(`a large session with ${name} opens from its tail, then exactly`, async (t) => {
+    const { state, file, exact, journal, record } = outdatedState(t, edit);
+    const { size } = fs.statSync(journal);
+    const read = countReads(t);
+    const first = snapshotOf(openDormantConversation(state, OWNER, 'large'));
+    readSession(state, OWNER, 'large', 0, 1);
+    const page = readSession(state, OWNER, 'large', first.snapshot.historyBefore - 50, 50);
+    assert.ok(read.bytes <= size / 2, `read ${read.bytes} bytes of ${size}`);
+    assert.equal(page.events.at(-1)?.sequence, first.snapshot.historyBefore);
+    assert.equal(first.snapshot.openingPrompt?.text, 'prompt of cmd-0');
+    assert.equal(
+      JSON.parse(readFileSync(file, 'utf8')).window?.version,
+      name === 'no window' ? undefined : 2,
+    );
+
+    const updates: NativeConversationUpdate[] = [];
+    const viewer = new NativeConversationSubscription(
+      openDormantConversation(state, OWNER, 'large')!,
+      undefined,
+      (update) => updates.push(update),
+    );
+    viewer.start();
+    read.bytes = 0;
+    await windowUpgrades(state);
+    assert.ok(read.bytes < size / 10, 'the full scan never reads synchronously');
+    assert.deepEqual(updates, [{ kind: 'terminal', reason: 'resync-required' }]);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).window, exact);
+
+    const again = snapshotOf(openDormantConversation(state, OWNER, 'large'));
+    assert.equal(state.dormant.has(record), true);
+    assert.deepEqual(again.cursor, first.cursor);
+    assert.deepEqual(sent(again.snapshot.analytics), exact.analytics);
+    assert.deepEqual(again.snapshot.events, first.snapshot.events);
+  });
+
+test('viewers keep a conversation whose first window was exact', async (t) => {
+  const { state } = outdatedState(t, (summary) => {
+    summary.window = { ...summary.window, version: 2 };
+  });
+  const journal = openDormantConversation(state, OWNER, 'large')!;
+  let expired = 0;
+  t.after(
+    journal.listen(
+      () => {},
+      () => expired++,
+    ),
+  );
+  await windowUpgrades(state);
+  assert.equal(expired, 0);
+  assert.equal(openDormantConversation(state, OWNER, 'large'), journal);
+});
+
+test('recent turns of a large session without a window are exact at once', (t) => {
+  const { state, exact } = outdatedState(t, withoutWindow);
+  openDormantConversation(state, OWNER, 'large');
+  const page = readSession(state, OWNER, 'large', 0, -3);
+  assert.equal(page.totalTurns, LARGE / TURN);
+  assert.equal(page.events[0]?.sequence, exact.starts.at(-3));
+});
+
+test('queued input found by the background scan makes the next open replay the session', async (t) => {
+  const command = { commandId: 'q', generation: 'gen-1', text: 'later', queued: true };
+  const queued = { ...command, state: 'pending', submitted: false, accepted: false };
+  // Out of the tail's reach: an entry before 5 MB of others that hold no event.
+  const quiet = `${JSON.stringify({ note: 'n'.repeat(1_000_000) })}\n`.repeat(5);
+  const late = textEvent('large', LARGE + 1);
+  const { state } = outdatedState(
+    t,
+    withoutWindow,
+    `${JSON.stringify({ commands: [queued] })}\n${quiet}${JSON.stringify({ event: late })}\n`,
+  );
+  assert.ok(openDormantConversation(state, OWNER, 'large'));
+  await windowUpgrades(state);
+  assert.equal(openDormantConversation(state, OWNER, 'large'), undefined);
+});
+
+test('a session replayed during its background scan is left to its replay', async (t) => {
+  const { state, record, file } = outdatedState(t, withoutWindow);
+  const viewed = openDormantConversation(state, OWNER, 'large')!;
+  let expired = 0;
+  t.after(
+    viewed.listen(
+      () => {},
+      () => expired++,
+    ),
+  );
+  sessionRecord(state, OWNER, 'large');
+  appendSessionEvent(state, record, { type: 'error', text: 'later' });
+  await windowUpgrades(state);
+  assert.equal(expired, 0);
+  assert.equal(state.dormant.has(record), false);
+  assert.equal(viewed.sequence, LARGE + 1);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).window.length, LARGE + 1);
+});
+
+test('a torn last line is left out of a large session opened from its tail', async (t) => {
+  const { state, journal } = outdatedState(t, withoutWindow);
+  appendFileSync(journal, '{"event":{"sequence":10');
+  const { cursor } = snapshotOf(openDormantConversation(state, OWNER, 'large'));
+  assert.equal(cursor.sequence, LARGE);
+  await windowUpgrades(state);
+  assert.equal(snapshotOf(openDormantConversation(state, OWNER, 'large')).cursor.sequence, LARGE);
+});
+
+test('a corrupt line found by the background scan fails the next read, not the host', async (t) => {
+  const { state, journal } = outdatedState(t, withoutWindow);
+  const lines = readFileSync(journal, 'utf8').split('\n');
+  // Same length, far from both ends: only a full scan meets it.
+  lines[LARGE / 2] = `x${lines[LARGE / 2]!.slice(1)}`;
+  writeFileSync(journal, lines.join('\n'), { mode: 0o600 });
+  assert.equal(readSession(state, OWNER, 'large', 0, 1).events.length, 1);
+  await windowUpgrades(state);
+  assert.throws(() => readSession(state, OWNER, 'large', 0, 1), SyntaxError);
 });

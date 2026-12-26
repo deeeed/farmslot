@@ -111,6 +111,42 @@ export function forEachJournalLineSync(path: string, visitor: (line: string) => 
   }
 }
 
+/**
+ * Visit every complete non-empty line like `forEachJournalLineSync`, yielding between bounded reads
+ * so a long journal never holds the event loop. Never changes the file; `false` stops the walk.
+ */
+export async function forEachJournalLine(
+  path: string,
+  visitor: (line: string) => boolean,
+): Promise<number> {
+  const file = await open(path, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(JOURNAL_SCAN_CHUNK_BYTES);
+    const carry: Buffer[] = [];
+    let count = 0;
+    let stopped = false;
+    const visit = (line: string) => {
+      stopped = !visitor(line);
+    };
+    for (let offset = 0; !stopped; ) {
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+      const read = chunk.subarray(0, bytesRead);
+      let start = 0;
+      for (let end = read.indexOf(NEWLINE_BYTE); end !== -1 && !stopped; ) {
+        count += flushJournalLine(carry, read.subarray(start, end), visit);
+        start = end + 1;
+        end = read.indexOf(NEWLINE_BYTE, start);
+      }
+      if (start < bytesRead) carry.push(Buffer.from(read.subarray(start)));
+    }
+    return count;
+  } finally {
+    await file.close();
+  }
+}
+
 /** Drop only an incomplete final write before any recovery reader or writer proceeds. */
 export function readJournal(path: string): string[] {
   const fd = openSync(path, 'r+');
