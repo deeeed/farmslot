@@ -54,6 +54,8 @@ export interface SelectableMarkdownTextProps {
   readonly onLinkPress?: (href: string) => void;
   /** Companion: the in-app link a single-token inline code span stands for (a session mention). */
   readonly inlineCodeLink?: (code: string) => string | undefined;
+  /** Companion: whether path-shaped inline code links to its file; all of it does without this. */
+  readonly inlineFileLinkFilter?: (code: string) => boolean;
   readonly fileContextMenu?: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction?: (href: string, actionId: string) => void;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;

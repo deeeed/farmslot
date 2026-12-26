@@ -159,13 +159,16 @@ const DEFAULT_LINK_MENU = (url: string): MarkdownFileContextMenu => ({
 const DARK = true;
 const CONTAINER_STYLE = { flexShrink: 1, minWidth: 0 } as const;
 
-const withInlineLinks = (markdown: string, link: SelectableMarkdownTextProps['inlineCodeLink']) =>
-  markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX, link);
+const withInlineLinks = (
+  markdown: string,
+  link: SelectableMarkdownTextProps['inlineCodeLink'],
+  linksFile: SelectableMarkdownTextProps['inlineFileLinkFilter'],
+) => markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX, link, linksFile);
 
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const markdown = useMemo(
-    () => withInlineLinks(props.markdown, props.inlineCodeLink),
-    [props.markdown, props.inlineCodeLink],
+    () => withInlineLinks(props.markdown, props.inlineCodeLink, props.inlineFileLinkFilter),
+    [props.markdown, props.inlineCodeLink, props.inlineFileLinkFilter],
   );
   const [linkUrls, setLinkUrls] = useState<ReadonlyArray<string>>([]);
   const codeBlocks = useRef(new Map<string, MarkdownCodeBlockSeen>());

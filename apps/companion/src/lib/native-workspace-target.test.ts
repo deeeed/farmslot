@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   nativeFileLocation,
   nativeFilePreviewKind,
+  nativeFileReadError,
   nativeFileReadParams,
   nativeFileRouteParams,
   nativeFileRouteTarget,
@@ -151,4 +152,20 @@ test('folder and PDF reads explain themselves instead of showing a blank source 
   assert.equal(nativeFileUnsupportedPreview({ mediaKind: 'image' }), undefined);
   assert.equal(nativeFileUnsupportedPreview({}), undefined);
   assert.equal(nativeFileUnsupportedPreview(undefined), undefined);
+});
+
+test('a missing file names the session folder; other failures keep the gateway message', () => {
+  const missing = { code: 'NOT_FOUND', message: 'Not found in this workspace' };
+  assert.equal(
+    nativeFileReadError(missing, 'templates/debrief.md', cwd),
+    "Not found in this workspace. This session's folder is /Users/me/repo; the file may be in another repository.",
+  );
+  assert.equal(
+    nativeFileReadError({ ...missing, message: 'File not found' }, '/Users/me/other/x.md', cwd),
+    "File not found. /Users/me/other/x.md is outside this session's folder, /Users/me/repo.",
+  );
+  assert.equal(nativeFileReadError(missing, 'a.md'), missing.message);
+  const refused = { code: 'AUTH_FORBIDDEN', message: 'Switch session to Bypass' };
+  assert.equal(nativeFileReadError(refused, '/etc/x', cwd), refused.message);
+  assert.equal(nativeFileReadError(undefined, 'a.md', cwd), undefined);
 });

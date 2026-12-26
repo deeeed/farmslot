@@ -203,6 +203,9 @@ mock.module('../review-dispatch/ReviewDispatchPicker', {
 mock.module('../native-files/chat-session-mentions', {
   namedExports: { ChatSessionMentionProvider: ({ children }: { children: unknown }) => children },
 });
+mock.module('../native-files/workspace-file-links', {
+  namedExports: { WorkspaceFileLinkProvider: ({ children }: { children: unknown }) => children },
+});
 mock.module('./components/NativeSessionSetup', {
   namedExports: { NativeSessionSetup: () => null },
 });
