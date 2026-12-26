@@ -447,3 +447,67 @@ test('a source that closed though the answer was lost is not closed again, and t
   await run(plan, host.request, ids(), () => ({ ...SOURCE, state: 'closed' }));
   assert.deepEqual(host.methods().slice(from), [ALL[0], ALL[3]]);
 });
+
+test('a rollover to another runner replaces the whole selection and says where the chat goes', () => {
+  const target = {
+    runner: 'codex',
+    model: 'gpt-next',
+    effort: 'medium',
+    profile: { profileId: 'codex-work', accountContextId: 'ctx-codex' },
+    modes: ['default'] as const,
+  };
+  const { params, brief } = planNativeSessionRollover(SOURCE, [SOURCE], ids(), NOW, {
+    target,
+    messages: [
+      { role: 'user', text: 'fix the\nlogin' },
+      { role: 'assistant', text: 'Login fixed.' },
+    ],
+  });
+  assert.deepEqual(params, {
+    sessionId: 'id-2',
+    executionNodeId: 'node-a',
+    cwd: '/repo',
+    runner: 'codex',
+    model: 'gpt-next',
+    effort: 'medium',
+    profileId: 'codex-work',
+    accountContextId: 'ctx-codex',
+    continuesSessionId: 'old',
+    mode: 'default',
+    approvalMode: 'ask',
+    observableWork: true,
+    hierarchy: SOURCE.hierarchy,
+  });
+  assert.match(
+    brief,
+    /## Recent messages, oldest first\n- User: fix the login\n- Assistant: Login fixed\./,
+  );
+
+  // What the target leaves out is the new runner's default, never the source's setting.
+  const bare = planNativeSessionRollover(SOURCE, [], ids(), NOW, { target: { runner: 'codex' } });
+  assert.equal('model' in bare.params || 'effort' in bare.params, false);
+  assert.equal('profileId' in bare.params, false);
+
+  const summary = describeNativeSessionRollover(SOURCE, [SOURCE], target);
+  assert.equal(summary.title, 'Continue "lead" on codex?');
+  assert.match(summary.target, /codex · gpt-next$/);
+  assert.match(summary.consequences.join('\n'), /quotes the last messages.*\n.*no plan mode/);
+});
+
+test('a refused target drops the plan, so another one can be chosen', async () => {
+  const rollover = planNativeSessionRollover(SOURCE, [SOURCE], ids(), NOW, {
+    target: { runner: 'codex' },
+  });
+  await assert.rejects(
+    runNativeSessionRollover(rollover, {
+      request: () =>
+        Promise.reject(Object.assign(new Error('not permitted'), { code: 'INVALID_PARAMS' })),
+      newId: ids(),
+      current: () => SOURCE,
+      wait: async () => {},
+    }),
+    (error: unknown) =>
+      error instanceof StaleNativeSessionRolloverError &&
+      /was refused, and this one stays open: not permitted/.test(error.message),
+  );
+});

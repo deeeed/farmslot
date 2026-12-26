@@ -18,6 +18,7 @@ export * from './lead-message.js';
 export * from './lead-mode-view.js';
 export * from './native-launch.js';
 export * from './native-run-progress.js';
+export * from './native-target.js';
 export * from './native-worker-target.js';
 export * from './needs-call.js';
 export * from './operator-message.js';

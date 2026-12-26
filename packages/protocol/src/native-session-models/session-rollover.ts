@@ -12,6 +12,7 @@ import {
   buildNativeSessionHandoverBrief,
   evaluateNativeSessionInfoHealth,
   type NativeSessionHandoverLane,
+  type NativeSessionHandoverMessage,
 } from './session-health.js';
 
 type InventorySession = Pick<
@@ -56,6 +57,47 @@ function assertApprovalConfirmed(session: Pick<NativeSessionInfo, 'approvalModeP
     );
 }
 
+/**
+ * Where a chat continues when not on its own runner. It replaces the whole selection: what it leaves
+ * out is the target runner's default, never the source's setting.
+ */
+export interface NativeSessionRolloverTarget {
+  runner: string;
+  model?: string;
+  effort?: string;
+  /** Absent is the node's own account. */
+  profile?: { profileId: string; accountContextId: string };
+  /** The interaction modes of the target runner, from the catalog. */
+  modes?: readonly NativeSessionInfo['mode'][];
+}
+
+/** The source's mode, or the target runner's first one where it has no such mode. */
+const rolloverMode = (
+  session: Pick<NativeSessionInfo, 'mode'>,
+  target: NativeSessionRolloverTarget | undefined,
+): NativeSessionInfo['mode'] =>
+  !target?.modes?.length || target.modes.includes(session.mode) ? session.mode : target.modes[0]!;
+
+/** The runner, model, effort and account the successor starts with. */
+function rolloverSelection(
+  source: NativeSessionInfo,
+  target: NativeSessionRolloverTarget | undefined,
+): Omit<NativeSessionEnsureParams, 'sessionId'> {
+  if (!target) {
+    const model = rolloverModel(source);
+    return { ...nativeImplementSession(source), ...(model ? { model } : {}) };
+  }
+  return {
+    executionNodeId: source.executionNodeId,
+    cwd: source.cwd,
+    runner: target.runner,
+    ...(target.model ? { model: target.model } : {}),
+    ...(target.effort ? { effort: target.effort } : {}),
+    ...target.profile,
+    continuesSessionId: source.id,
+  };
+}
+
 /** The model the successor starts with: the one asked for, else the one the runner picked. */
 const rolloverModel = (session: Pick<NativeSessionInfo, 'model' | 'observedModel'>) =>
   session.model ?? session.observedModel;
@@ -91,24 +133,30 @@ export function planNativeSessionRollover(
   inventory: readonly InventorySession[],
   newId: () => string,
   now: number,
+  {
+    target,
+    messages,
+  }: {
+    target?: NativeSessionRolloverTarget;
+    /** The end of the conversation, for the brief. */
+    messages?: readonly NativeSessionHandoverMessage[];
+  } = {},
 ): NativeSessionRollover {
   assertApprovalConfirmed(source);
   // The parent link is the gateway's: a session read from its host does not carry it.
   const hierarchy = listedNativeSession(source, inventory)?.hierarchy ?? source.hierarchy;
-  const model = rolloverModel(source);
   return {
     source,
     brief: buildNativeSessionHandoverBrief(
       source,
       evaluateNativeSessionInfoHealth(source, undefined, now),
-      { lanes: activeNativeChildLanes(source, inventory) },
+      { lanes: activeNativeChildLanes(source, inventory), messages },
     ),
     commandId: newId(),
     params: {
-      ...nativeImplementSession(source),
-      mode: source.mode,
+      ...rolloverSelection(source, target),
+      mode: rolloverMode(source, target),
       approvalMode: recordedApprovalMode(source),
-      ...(model ? { model } : {}),
       ...(source.resultSchema ? { resultSchema: source.resultSchema } : {}),
       ...(hierarchy ? { hierarchy } : {}),
       ...(source.observableWorkGuidance ? { observableWork: true } : {}),
@@ -128,10 +176,18 @@ export type NativeSessionRolloverRequest = <T>(
 
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+const refusedParams = (cause: unknown) =>
+  cause instanceof Error && 'code' in cause && cause.code === 'INVALID_PARAMS';
+
 async function step<T>(failed: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (cause) {
+    if (cause instanceof StaleNativeSessionRolloverError)
+      throw new StaleNativeSessionRolloverError(
+        `The new session was refused, and this one stays open: ${errorText(cause)}`,
+        { cause },
+      );
     throw new Error(`${failed}: ${errorText(cause)}`, { cause });
   }
 }
@@ -185,7 +241,15 @@ async function startSuccessor(
 ): Promise<NativeSessionInfo> {
   const { session } = await step(
     `The new session was not confirmed${rollover.sourceClosed ? '' : ', and this one stays open'}. Retry continues the same start`,
-    () => request<{ session: NativeSessionInfo }>(Methods.NATIVE_SESSION_ENSURE, rollover.params),
+    () =>
+      request<{ session: NativeSessionInfo }>(Methods.NATIVE_SESSION_ENSURE, rollover.params).catch(
+        (cause: unknown) => {
+          // Refused, so the next try plans again and may choose another target.
+          if (!rollover.successor && refusedParams(cause))
+            throw new StaleNativeSessionRolloverError(errorText(cause), { cause });
+          throw cause;
+        },
+      ),
   );
   if (session.state === 'closed' || session.state === 'closing' || session.state === 'failed') {
     // The host keeps an ended session under its ID, so the next try needs another.
@@ -293,15 +357,27 @@ export interface NativeSessionRolloverSummary {
 export function describeNativeSessionRollover(
   session: NativeSessionInfo,
   inventory: readonly InventorySession[],
+  target?: NativeSessionRolloverTarget,
 ): NativeSessionRolloverSummary {
   const lanes = activeNativeChildLanes(session, inventory).length;
-  const model = rolloverModel(session) ?? 'default model';
+  const runner = target?.runner ?? session.runner;
+  const model = (target ? target.model : rolloverModel(session)) ?? 'default model';
+  const mode = rolloverMode(session, target);
+  const name = session.name ?? session.id.slice(0, 8);
   return {
-    title: `Replace session "${session.name ?? session.id.slice(0, 8)}"?`,
-    target: `${session.cwd} on ${session.executionNodeId} · ${session.runner} · ${model}`,
+    title: target ? `Continue "${name}" on ${runner}?` : `Replace session "${name}"?`,
+    target: `${session.cwd} on ${session.executionNodeId} · ${runner} · ${model}`,
     ...(session.journalBytes !== undefined ? { journal: formatBytes(session.journalBytes) } : {}),
     consequences: [
       `A new session starts there with a short handover${session.name ? ' and takes over the name' : ''}.`,
+      ...(target
+        ? [
+            'The handover quotes the last messages of this chat, which the account you choose reads.',
+          ]
+        : []),
+      ...(mode !== session.mode
+        ? [`${runner} has no ${session.mode} mode, so the new session starts in ${mode} mode.`]
+        : []),
       'This session closes. Its log and transcript are kept.',
       ...(session.state === 'running' || session.state === 'waiting'
         ? ['It is working now: its current turn and queued messages stop.']

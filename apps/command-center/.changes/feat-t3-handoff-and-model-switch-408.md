@@ -1,0 +1,2 @@
+- Change a chat's model or effort from its header between turns
+- Continue a chat in another runner, with a short handover that quotes the last messages

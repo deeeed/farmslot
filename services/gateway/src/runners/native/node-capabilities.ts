@@ -44,6 +44,11 @@ const REMOTE_NODE_CAPABILITY_CHECKS: readonly RemoteNodeCapabilityCheck[] = [
     message: 'Execution node upgrade required for per-session environment overrides',
   },
   {
+    needed: (method) => method === Methods.NATIVE_SESSION_SET_MODEL,
+    supported: (caps) => Boolean(caps.supportsSetModel),
+    message: 'Execution node upgrade required to change the model of a chat',
+  },
+  {
     needed: (method) =>
       method === Methods.NATIVE_SESSION_TASK_ATTACH || method === NATIVE_SESSION_TASK_STATUS,
     supported: (caps) => Boolean(caps.supportsSessionTask),

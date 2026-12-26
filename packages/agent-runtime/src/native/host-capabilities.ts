@@ -40,6 +40,11 @@ const HOST_CAPABILITY_REQUIREMENTS: readonly CapabilityRequirement[] = [
       'Native host upgrade required for account profiles; existing sessions remain available',
   },
   {
+    needed: (request) => request.method === 'setModel',
+    supported: (host) => Boolean(host.supportsSetModel),
+    message: 'Native host upgrade required to change the model of a chat',
+  },
+  {
     needed: (request) =>
       request.method === NATIVE_WORKER_RESUME && Boolean(request.params.relocation),
     supported: (host) => Boolean(host.supportsWorkerRelocation),

@@ -11,7 +11,6 @@ import {
   type NativeSessionRequester,
   type NativeSessionResponse,
   normalizeNativeSessionName,
-  type PrivacyTier,
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
@@ -30,6 +29,7 @@ import {
 } from './ipc-decoders.js';
 import { parseNativeSessionRequester } from './requester.js';
 import { withEnsureSafeReadRoots } from './safe-read-approval.js';
+import type { BetweenTurnsRequest } from './session-model-target.js';
 import {
   decodeNativeWorkerLaunch,
   decodeNativeWorkerResumeChanges,
@@ -88,6 +88,8 @@ export interface HostIdentity {
   supportsGuardedClose?: boolean;
   /** Host supports optional `env` process environment overrides on standalone creation. */
   supportsSessionEnv?: boolean;
+  /** Host supports `setModel`: a new model or effort between turns. */
+  supportsSetModel?: boolean;
   pid: number;
   token: string;
   socket: string;
@@ -104,14 +106,7 @@ export type HostRequest =
       compaction: NativeContextCompactionRequest;
     }
   | { method: 'setApprovalMode'; owner: string; id: string; approvalMode: NativeApprovalMode }
-  | {
-      method: 'switchProfile';
-      owner: string;
-      id: string;
-      profileId?: string | null;
-      accountContextId?: string;
-      privacyTier?: PrivacyTier;
-    }
+  | BetweenTurnsRequest
   | { method: 'rename'; owner: string; id: string; name: string | null }
   | {
       method: 'subscribe';

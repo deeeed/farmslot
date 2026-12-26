@@ -24,7 +24,6 @@ import '../shared/workspace-pin.js';
 import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
-import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
@@ -32,6 +31,7 @@ import type { NativeReadStatusRowContext } from './native-read-status-view.js';
 import { renderHeaderTelemetryPills } from './native-session-cost-ui.js';
 import { renderSessionCwdChip } from './native-session-cwd-chip.js';
 import type { NativeActivityPanel } from './native-session-liveness-ui.js';
+import { type NativeModelSwitchContext, renderHeaderModel } from './native-session-model-switch.js';
 import { renderNativeSessionRenameControl } from './native-session-rename-ui.js';
 import {
   isLiveNativeSessionState,
@@ -146,6 +146,8 @@ interface NativeSessionHeaderContext {
   onToggleContextPopover?: () => void;
   subagentsPopoverOpen?: boolean;
   onToggleSubagentsPopover?: () => void;
+  /** Model and effort picker; absent where the session's model is fixed. */
+  modelSwitch?: NativeModelSwitchContext;
   canRename?: boolean;
   renameOpen?: boolean;
   renameDraft?: string;
@@ -434,13 +436,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
   return html`
     <div class="bar">
       <div class="bar-group bar-group--identity">
-        ${renderHeaderTargetControls(ctx)}
-        ${session && !ctx.compact
-          ? renderRunnerModelBadge({
-              runner: session.runner,
-              model: session.observedModel || session.model,
-            })
-          : nothing}
+        ${renderHeaderTargetControls(ctx)} ${renderHeaderModel(ctx, session)}
         ${renderSessionNodeBadge(session?.executionNodeId, ctx.nodeDrift)}
         ${renderHeaderRenameControl(ctx, session)}
         ${renderSessionCwdChip({

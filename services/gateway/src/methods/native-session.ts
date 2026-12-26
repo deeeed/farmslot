@@ -36,11 +36,18 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 import { withAdmittedPlanCardClaim } from '../work-graph/plan-cards.js';
 
 import { nativeNodeListDir } from './native-node-dir.js';
-import { withSwitchProfilePrivacyTier } from './native-session-profile-switch.js';
+import { guardNativeSessionTarget } from './native-session-profile-switch.js';
 import { continueNativeWorker } from './native-worker-continuation.js';
 import { nativeCatalog } from './native-workspace.js';
 import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
 import { scopeNativeWorkspaceResolveParams } from './native-workspace-resolve.js';
+
+/** Settings other clients show for this session, so its list row changes with them. */
+const SESSION_SETTING_METHODS: readonly string[] = [
+  Methods.NATIVE_SESSION_RENAME,
+  Methods.NATIVE_SESSION_SWITCH_PROFILE,
+  Methods.NATIVE_SESSION_SET_MODEL,
+];
 
 const ownerNameLocks = new Map<string, Promise<unknown>>();
 
@@ -291,7 +298,7 @@ export async function nativeSessionRoute(
       if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
       validatedName = parsed.name;
     }
-    let inspectedSessionCwd: string | undefined;
+    let inspectedSession: NativeSessionInfo | undefined;
     if (
       typeof params.sessionId === 'string' &&
       method !== Methods.NATIVE_SESSION_ENSURE &&
@@ -302,7 +309,7 @@ export async function nativeSessionRoute(
         sessionId: params.sessionId,
         limit: 1,
       })) as import('@farmslot/protocol').NativeSessionReadResult;
-      inspectedSessionCwd = inspected.session.cwd;
+      inspectedSession = inspected.session;
       if (inspected.session.workerManaged)
         throw new GatewayMethodError(
           'AUTH_FORBIDDEN',
@@ -327,11 +334,12 @@ export async function nativeSessionRoute(
       params.name === undefined;
     const lockScopeKey = delegated ? 'standalone-shared' : principal;
     const executeMutation = async (): Promise<unknown> => {
-      let effectiveParams = await withSwitchProfilePrivacyTier(
+      let effectiveParams = await guardNativeSessionTarget(
         method,
         params,
-        inspectedSessionCwd,
+        inspectedSession,
         executionNodeId,
+        owner,
       );
       if (validatedName !== undefined || isResumeWithoutExplicitName) {
         const targetSessionId = typeof params.sessionId === 'string' ? params.sessionId : undefined;
@@ -348,7 +356,7 @@ export async function nativeSessionRoute(
           }
           // When resuming without an explicit name while the target node is unreachable, drop any
           // inherited alias so resuming cannot silently duplicate an active alias on that node.
-          effectiveParams = { ...params, name: '' };
+          effectiveParams = { ...effectiveParams, name: '' };
         } else if (validatedName !== undefined) {
           const collision = inventory.sessions.find(
             (candidate) =>
@@ -388,7 +396,7 @@ export async function nativeSessionRoute(
                 ),
             );
             if (crossNodeCollision) {
-              effectiveParams = { ...params, name: '' };
+              effectiveParams = { ...effectiveParams, name: '' };
             }
           }
         }
@@ -416,10 +424,7 @@ export async function nativeSessionRoute(
         : await executeMutation();
     if (delegated && standaloneOwner(actingPrincipal, executionNodeId) !== owner)
       throw new GatewayMethodError('AUTH_FORBIDDEN', 'Native target owner changed');
-    if (
-      method === Methods.NATIVE_SESSION_RENAME ||
-      method === Methods.NATIVE_SESSION_SWITCH_PROFILE
-    )
+    if (SESSION_SETTING_METHODS.includes(method))
       publishNativeSessionChange(executionNodeId, owner);
     if (
       result &&

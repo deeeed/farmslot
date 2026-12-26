@@ -24,7 +24,7 @@ import {
   decodeWorkerSource,
 } from './ipc-decoders.js';
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
-import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
+import { isNativeProfileRoute, routeNativeProfile } from './profile-service.js';
 import { attachSessionTask, readSessionTask } from './session-task.js';
 import { sessionWork } from './session-work.js';
 import { NATIVE_DETAIL_READS, workScope } from './session-work-read.js';
@@ -265,7 +265,7 @@ export async function routeNativeSession(
   try {
     // Public standalone access is fenced by the gateway; trusted farm callers also read here.
     // The host still requires a current worker lease for every worker mutation.
-    if (NATIVE_PROFILE_METHODS.includes(method) || method === Methods.NATIVE_SESSION_SWITCH_PROFILE)
+    if (isNativeProfileRoute(method))
       return await routeNativeProfile(client, principal, method, p, {
         resolveExecutable: options?.resolveExecutable,
       });

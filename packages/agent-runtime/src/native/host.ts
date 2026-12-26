@@ -51,6 +51,7 @@ flushDeltasOnStop();
 const STANDALONE_ACTION_METHODS = [
   'rename',
   'switchProfile',
+  'setModel',
   'cancelCommand',
   'editQueued',
   'steerAllQueued',
@@ -107,6 +108,8 @@ async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unk
         accountContextId: p.accountContextId,
         privacyTier: p.privacyTier,
       });
+    case 'setModel':
+      return manager.setModel(p.owner, p.id, { model: p.model, effort: p.effort });
     case 'cancelCommand':
       return manager.cancelCommand(p.owner, p.id, p.commandId);
     case 'editQueued':

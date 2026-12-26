@@ -34,7 +34,11 @@ import {
   uploadSessionAttachment,
 } from './manager/input-queue.js';
 import { archiveSessions, loadPersistedSessions, sessionRecord } from './manager/journal.js';
-import { switchSessionProfile, type SwitchSessionProfileTarget } from './manager/profile-switch.js';
+import {
+  setSessionModel,
+  switchSessionProfile,
+  type SwitchSessionProfileTarget,
+} from './manager/profile-switch.js';
 import { editQueuedCommand, steerAllQueuedCommands } from './manager/queued-controls.js';
 import {
   commandStatus,
@@ -67,6 +71,7 @@ import {
 import { type NativeAttachmentChunkPayload, NativeAttachmentStore } from './attachments.js';
 import type { NativeConversationJournal } from './conversation.js';
 import type { WorkerContinuation } from './ipc-decoders.js';
+import type { SessionModelTarget } from './session-model-target.js';
 import { privateRootDirectory } from './storage.js';
 import type { NativeEventInput } from './types.js';
 import type {
@@ -315,6 +320,12 @@ export class NativeSessionManager {
   ): Promise<NativeSessionInfo> {
     return Promise.resolve(
       this.whenReady(owner, id, () => switchSessionProfile(this.state, owner, id, target)),
+    );
+  }
+
+  setModel(owner: string, id: string, target: SessionModelTarget): Promise<NativeSessionInfo> {
+    return Promise.resolve(
+      this.whenReady(owner, id, () => setSessionModel(this.state, owner, id, target)),
     );
   }
 

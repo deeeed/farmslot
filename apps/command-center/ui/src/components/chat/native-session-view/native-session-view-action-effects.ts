@@ -18,6 +18,21 @@ import { sendInteractiveReply } from './native-session-view-card-attachment-effe
 import { refreshConflictingApprovalHistory } from './native-session-view-history-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
+/**
+ * Shows the session a request changed at once. The history holds it too: input stays off while the
+ * two differ, and no later event may come to bring them together.
+ */
+export function showChangedSession(host: NativeSessionViewState, changed: NativeSessionInfo): void {
+  const isChanged = (item: NativeSessionInfo | undefined) =>
+    item?.id === changed.id && item.executionNodeId === changed.executionNodeId;
+  if (isChanged(host.session)) host.session = changed;
+  host.sessions = host.sessions.map((item) => (isChanged(item) ? changed : item));
+  const { data } = host.historyObservation;
+  if (data && isChanged(data.session))
+    host.historyObservation = { ...host.historyObservation, data: { ...data, session: changed } };
+  void host.refreshSessions();
+}
+
 function applyConfirmedApprovalMode(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
@@ -218,24 +233,10 @@ export async function saveSessionRename(host: NativeSessionViewState): Promise<v
       },
     );
     if (revision !== host.revision) return;
-    const renamed = result.session;
-    host.session = renamed;
-    host.sessions = host.sessions.map((item) =>
-      item.id === renamed.id && item.executionNodeId === renamed.executionNodeId ? renamed : item,
-    );
-    if (
-      host.historyObservation.data?.session.id === renamed.id &&
-      host.historyObservation.data.session.executionNodeId === renamed.executionNodeId
-    ) {
-      host.historyObservation = {
-        ...host.historyObservation,
-        data: { ...host.historyObservation.data, session: renamed },
-      };
-    }
+    showChangedSession(host, result.session);
     host.renameOpen = false;
     host.renameDraft = '';
     host.renameError = '';
-    void host.refreshSessions();
   } catch (error) {
     if (revision === host.revision) {
       host.renameError = error instanceof Error ? error.message : String(error);

@@ -1,4 +1,4 @@
-import type { PrivacyTier } from '../contracts/privacy-tier.js';
+import { type PrivacyTier, privacyTierAllows } from '../contracts/privacy-tier.js';
 import type { NativeSeatQuota } from '../contracts/provider-usage-windows.js';
 
 import type { NativeSessionInfo } from './native-session.js';
@@ -15,6 +15,19 @@ export function nativeProfileScopeToPrivacyTier(
   scope: NativeProfileScope | undefined,
 ): PrivacyTier {
   return scope === 'work' || scope === 'org' ? 'employer' : 'personal';
+}
+
+/** Why a workspace's privacy tier refuses this account; no profile is the node's own account. */
+export function nativeProfilePrivacyBlocker(
+  privacyTier: PrivacyTier | undefined,
+  profile: Pick<NativeProfileInfo, 'scope'> | undefined,
+): string | undefined {
+  if (
+    privacyTier === undefined ||
+    privacyTierAllows(privacyTier, nativeProfileScopeToPrivacyTier(profile?.scope))
+  )
+    return undefined;
+  return `Profile scope "${profile?.scope ?? 'personal'}" is not permitted for privacy tier "${privacyTier}"`;
 }
 
 export type NativeAccountAuthHealth = 'ok' | 'expiring_soon' | 'expired' | 'signed_out';

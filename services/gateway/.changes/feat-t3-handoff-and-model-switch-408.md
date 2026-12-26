@@ -1,0 +1,1 @@
+- Routes `native.session.setModel`, and applies the workspace privacy tier to a chat continued on another account

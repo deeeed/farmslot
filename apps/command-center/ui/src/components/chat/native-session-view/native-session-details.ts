@@ -14,6 +14,7 @@ import { renderSessionCostDetail } from '../native-session-cost-ui.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 
+import { showChangedSession } from './native-session-view-action-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
 /** The instructions pill, and the file its chips opened, for the header and the compact menu. */
@@ -75,8 +76,7 @@ function renderSessionProfileSwitch(host: NativeSessionViewState, session: Nativ
     .session=${session}
     ?disabled=${host.busy || !host.connected}
     @native-session-profile-switched=${(event: CustomEvent<NativeSessionSwitchProfileResult>) => {
-      host.session = event.detail.session;
-      void host.refreshSessions();
+      showChangedSession(host, event.detail.session);
     }}
   ></native-session-profile-switch>`;
 }

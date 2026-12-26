@@ -61,6 +61,7 @@ import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
 import type { WorkerContinuation } from './ipc-decoders.js';
 import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
+import type { SessionModelTarget } from './session-model-target.js';
 import {
   privateDirectory,
   privateRootDirectory,
@@ -1010,6 +1011,9 @@ export class NativeSessionClient {
   }
   switchProfile(owner: string, id: string, target: SwitchSessionProfileTarget) {
     return this.call<NativeSessionInfo>({ method: 'switchProfile', owner, id, ...target });
+  }
+  setModel(owner: string, id: string, target: SessionModelTarget) {
+    return this.call<NativeSessionInfo>({ method: 'setModel', owner, id, ...target });
   }
   rename(owner: string, id: string, name: string | null) {
     return this.call<NativeSessionInfo>({ method: 'rename', owner, id, name });

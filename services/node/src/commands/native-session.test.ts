@@ -38,6 +38,7 @@ test('node native execution rejects other owners and conflicting execution ident
     supportsInitialObservationConfiguration: true,
     supportsRename: true,
     supportsSessionEnv: true,
+    supportsSetModel: true,
     supportsSessionTask: true,
     supportsExecStdin: true,
   });

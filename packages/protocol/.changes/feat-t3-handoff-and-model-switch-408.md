@@ -1,0 +1,2 @@
+- Added `native.session.setModel` to change a chat's model or effort between turns, with a `model.switched` event
+- A session rollover can continue on another runner, model, effort and account profile, and its handover quotes the last messages

@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { nothing } from 'lit';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeRunnerOption, NativeSessionEvent, NativeSessionInfo } from '@farmslot/protocol';
 import { evaluateNativeSessionHealth } from '@farmslot/protocol/native-session-models';
 
 import '../../testing/page-globals.js';
@@ -12,6 +12,7 @@ import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js'
 
 import { renderHostSessionHealthBanner } from './native-session-health-banner.js';
 import {
+  openSessionContinuation,
   renderSessionRolloverButton,
   renderSessionRolloverPanel,
   type SessionRolloverHost,
@@ -53,7 +54,7 @@ function makeSession(id: string, overrides: Partial<NativeSessionInfo> = {}): Na
 
 /** A view on `session` over a gateway whose answers wait for `settle`. */
 function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRolloverHost> = {}) {
-  const calls: Array<{ method: string; settle: (error?: string) => void }> = [];
+  const calls: Array<{ method: string; params: unknown; settle: (error?: string) => void }> = [];
   const opened: string[] = [];
   const seen = { refreshes: 0 };
   const host: SessionRolloverHost = {
@@ -70,6 +71,8 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
     selectedNodeId: session.executionNodeId,
     storageScope: 'scope',
     isConnected: true,
+    catalog: undefined,
+    timeline: () => [],
     selectRouted: (id: string) => void opened.push(id),
     refreshSessions: async () => void (seen.refreshes += 1),
     requestUpdate: () => {},
@@ -80,6 +83,7 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
         new Promise<T>((resolve, reject) =>
           calls.push({
             method,
+            params,
             settle: (error) =>
               error
                 ? reject(new Error(error))
@@ -320,4 +324,50 @@ test('a session resumed after a failed close starts a new rollover, not the old 
     resumed.calls.map((call) => call.method),
     ['native.session.ensure'],
   );
+});
+
+test('continuing in another runner starts there with the last messages, and needs another runner', async () => {
+  const session = makeSession('sess-elsewhere', { name: 'lead' });
+  const runner = (id: string, model: string): NativeRunnerOption => ({
+    runner: id,
+    models: [model],
+    defaultModel: model,
+    modes: ['default'],
+  });
+  const claude = runner('claude', 'claude-opus-4');
+  assert.equal(
+    openSessionContinuation(
+      makeHost(session, { catalog: { runners: [claude], contexts: [] } }).host,
+      session,
+    ),
+    undefined,
+  );
+  const event: NativeSessionEvent = {
+    sessionId: session.id,
+    sequence: 1,
+    generation: session.generation,
+    at: '2026-12-26T00:00:00.000Z',
+    type: 'command.submitted',
+  };
+  const view = makeHost(session, {
+    catalog: { runners: [claude, runner('codex', 'gpt-a')], contexts: [] },
+    timeline: () => [
+      { key: 1, kind: 'user', text: 'fix the login', event },
+      { key: 2, kind: 'assistant', text: 'Login fixed.', event },
+    ],
+  });
+  openSessionContinuation(view.host, session)?.();
+  assert.match(view.text(), /Continue "lead" on codex\?/);
+  assert.match(view.text(), /data-testid="native-session-rollover-target"/);
+  view.click('native-session-rollover-confirm');
+  await view.answer();
+  assert.partialDeepStrictEqual(view.calls[0]!.params, {
+    runner: 'codex',
+    continuesSessionId: session.id,
+  });
+  assert.match(JSON.stringify(view.calls[1]!.params), /User: fix the login/);
+  // Asking again starts from the plain replacement.
+  const again = makeHost(session, view.host);
+  again.open();
+  assert.match(again.text(), /Replace session "lead"\?/);
 });

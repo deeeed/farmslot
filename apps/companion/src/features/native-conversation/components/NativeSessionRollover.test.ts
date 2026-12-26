@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import React, { act, type ReactNode, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeRunnerOption, NativeSessionInfo } from '@farmslot/protocol';
 
 import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
 import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
@@ -47,6 +47,7 @@ mock.module('react-native', {
     Pressable: Primitive,
     StyleSheet: { create: (styles: unknown) => styles },
     Text: Primitive,
+    TextInput: Primitive,
     View: Primitive,
   },
 });
@@ -64,7 +65,7 @@ mock.module('../../../components/BottomSheet', {
 
 interface Call {
   method: string;
-  params: { sessionId: string };
+  params: { sessionId: string; model?: string | null };
   answer: (error?: string) => void;
 }
 const calls: Call[] = [];
@@ -72,7 +73,7 @@ const connection = {
   status: 'connected',
   principalId: 'owner-1',
   client: {
-    request: (method: string, params: { sessionId: string }) =>
+    request: (method: string, params: Call['params']) =>
       new Promise((resolve, reject) =>
         calls.push({
           method,
@@ -81,7 +82,10 @@ const connection = {
             error
               ? reject(new Error(error))
               : resolve({
-                  session: makeSession(params.sessionId),
+                  session: makeSession(
+                    params.sessionId,
+                    params.model ? { model: params.model } : {},
+                  ),
                   state: 'accepted',
                   accepted: true,
                 }),
@@ -93,6 +97,45 @@ mock.module('../../../store/connection', {
   namedExports: {
     useConnectionStore: (select: (state: typeof connection) => unknown) => select(connection),
   },
+});
+
+const runners: NativeRunnerOption[] = [
+  {
+    runner: 'claude',
+    models: ['claude-opus-4', 'claude-sonnet-4'],
+    defaultModel: 'claude-opus-4',
+    modes: ['default'],
+  },
+  { runner: 'codex', models: ['gpt-a'], defaultModel: 'gpt-a', modes: ['default'] },
+];
+mock.module('../use-native-target-catalog', {
+  namedExports: {
+    useNativeTargetCatalog: () => ({ status: 'ready', data: { runners, contexts: [] } }),
+  },
+});
+/** The account choice for the target runner; its own reads are covered elsewhere. */
+const account = { ready: true };
+mock.module('../use-native-profile-selection', {
+  namedExports: {
+    useNativeProfileSelection: () => ({
+      viewModel: { visible: false, ready: account.ready },
+      actions: {},
+    }),
+  },
+});
+mock.module('../../review-dispatch/use-review-dispatch-catalog', {
+  namedExports: {
+    useReviewDispatchCatalog: (_model: unknown, onChange?: () => void) => ({
+      error: null,
+      change: (edit: () => void) => {
+        edit();
+        onChange?.();
+      },
+    }),
+  },
+});
+mock.module('../../../store/held-connection', {
+  namedExports: { heldConnectionCurrent: () => true },
 });
 
 const MIB = 1024 * 1024;
@@ -149,6 +192,10 @@ async function mount(session: NativeSessionInfo, offered = true, listed = true) 
         React.createElement(Rollover, {
           session: next,
           sessions: listed ? [next] : [],
+          messages: [
+            { kind: 'user', text: 'fix the login' },
+            { kind: 'assistant', text: 'Login fixed.' },
+          ],
           contextFill: null,
           bannerHidden,
           ready: next.state !== 'closed',
@@ -288,4 +335,72 @@ test('a close whose answer was lost continues once the session shows as closed',
   dismiss?.();
   assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
   await view.close();
+});
+
+test('continuing in another runner waits for its account and hands over the last messages', async () => {
+  const view = await mount(makeSession('elsewhere', { name: 'lead', journalBytes: 600 * MIB }));
+  await openRollover();
+  account.ready = false;
+  await press('companion-native-session-rollover-elsewhere');
+  assert.match(view.text(), /Continue "lead" on codex\?/);
+  assert.equal(shown.get(CONFIRM)?.disabled, true);
+  account.ready = true;
+  await press('companion-native-continue-model-0-gpt-a');
+  assert.match(view.text(), /codex · gpt-a/);
+  await press(CONFIRM);
+  assert.partialDeepStrictEqual(calls[0]!.params, {
+    runner: 'codex',
+    model: 'gpt-a',
+    continuesSessionId: 'elsewhere',
+  });
+  // The plan is fixed once an attempt began.
+  assert.equal(shown.get('companion-native-continue-model-0-gpt-a')?.disabled, true);
+  await answer();
+  assert.match(
+    JSON.stringify(calls[1]!.params),
+    /User: fix the login\\n- Assistant: Login fixed\./,
+  );
+  await view.close();
+});
+
+test('the header model changes between turns only, and shows the new one at once', async () => {
+  calls.length = 0;
+  const { NativeSessionModelButton } = await import('./NativeSessionModelSheet');
+  const { container, restore } = installMinimalDom();
+  const root = createRoot(container);
+  const render = (session: NativeSessionInfo) =>
+    act(async () => root.render(React.createElement(NativeSessionModelButton, { session })));
+  const APPLY = 'companion-native-model-apply';
+  const SONNET = 'companion-native-model-model-0-claude-sonnet-4';
+
+  await render(makeSession('model', { state: 'running', effort: 'high' }));
+  assert.match(container.textContent ?? '', /claude-opus-4 · high/);
+  await press('companion-native-model-toggle');
+  assert.equal(shown.get(SONNET)?.disabled, true);
+  assert.match(container.textContent ?? '', /Wait for the current turn to finish/);
+
+  await render(makeSession('model'));
+  assert.equal(shown.get(APPLY)?.disabled, true, 'nothing changed yet');
+  await press(SONNET);
+  await press(APPLY, 2);
+  assert.deepEqual(
+    calls.map(({ method, params }) => [method, params]),
+    [
+      [
+        'native.session.setModel',
+        { sessionId: 'model', executionNodeId: 'local', model: 'claude-sonnet-4' },
+      ],
+    ],
+  );
+  await answer('runner is busy');
+  assert.match(container.textContent ?? '', /runner is busy/);
+  await press(APPLY);
+  await answer();
+  assert.equal(shown.has(APPLY), false);
+  assert.match(container.textContent ?? '', /claude-sonnet-4/);
+
+  await render(makeSession('model', { workerManaged: true }));
+  assert.equal(shown.has('companion-native-model-toggle'), false);
+  await act(async () => root.unmount());
+  restore();
 });

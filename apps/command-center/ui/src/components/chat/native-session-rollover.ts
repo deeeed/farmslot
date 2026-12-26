@@ -1,6 +1,6 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeProfileInfo, NativeSessionInfo } from '@farmslot/protocol';
 import { formatBytes } from '@farmslot/protocol/format';
 import {
   canRollOverNativeSession,
@@ -8,12 +8,24 @@ import {
   listedNativeSession,
   type NativeSessionHealthEvaluation,
   type NativeSessionRollover,
+  type NativeSessionRolloverTarget,
   planNativeSessionRollover,
+  recentHandoverMessages,
   runNativeSessionRollover,
   StaleNativeSessionRolloverError,
 } from '@farmslot/protocol/native-session-models';
+import {
+  nativeContinuePicker,
+  nativeNodeSupportsProfiles,
+  nativeRolloverTarget,
+  type ReviewDispatchViewModel,
+} from '@farmslot/review-dispatch';
+
+import '../shared/review-dispatch-picker.js';
+import './native-profiles.js';
 
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
+import type { NativeProfileSelection } from './native-profiles.js';
 import { isCopilotNativeSession } from './native-session-header.js';
 import { closeSessionHealthDetails } from './native-session-health-banner.js';
 
@@ -41,6 +53,11 @@ const ROLLOVER_STYLE = html`<style>
   .session-rollover ul {
     margin: 6px 0;
     padding-left: 16px;
+  }
+  .session-rollover-continue {
+    display: grid;
+    gap: 8px;
+    margin: 8px 0;
   }
   .session-rollover-error {
     margin: 6px 0;
@@ -73,6 +90,8 @@ export type SessionRolloverHost = Pick<
   | 'selectedNodeId'
   | 'storageScope'
   | 'isConnected'
+  | 'catalog'
+  | 'timeline'
   | 'selectRouted'
   | 'refreshSessions'
   | 'requestUpdate'
@@ -89,6 +108,14 @@ interface RolloverState {
 
 /** Rollovers by session run, shared by every view of it: a resumed session starts afresh. Ephemeral: never in the URL. */
 const rollovers = new Map<string, RolloverState>();
+/** Another runner to continue in, while the reader chooses it. */
+interface Continuation {
+  picker: ReviewDispatchViewModel;
+  profile?: NativeProfileInfo;
+  profileReady: boolean;
+}
+const continuations = new WeakMap<SessionRolloverHost, Continuation>();
+
 /** The session each view asks about. */
 const openPanels = new WeakMap<SessionRolloverHost, string>();
 
@@ -118,9 +145,50 @@ export function openSessionRollover(host: SessionRolloverHost, session: NativeSe
   // Two half-height panels would push the confirmation off a short screen.
   closeSessionHealthDetails(host);
   openPanels.set(host, keyOf(host, session));
+  continuations.delete(host);
   host.requestUpdate();
   void host.updateComplete.then(() =>
     host.renderRoot.querySelector<HTMLElement>('[data-testid="native-session-rollover"]')?.focus(),
+  );
+}
+
+function continueElsewhere(host: SessionRolloverHost, session: NativeSessionInfo): void {
+  const picker = nativeContinuePicker(host.catalog?.runners ?? [], session);
+  if (!picker) return;
+  continuations.set(host, {
+    picker,
+    // Where the node has no profiles nothing reports back, and its own account is the only one.
+    profileReady: !nativeNodeSupportsProfiles(host.catalog, session.executionNodeId),
+  });
+  host.requestUpdate();
+}
+
+/** Opens the panel on the choice of another runner; undefined where there is none to continue in. */
+export function openSessionContinuation(
+  host: SessionRolloverHost,
+  session: NativeSessionInfo,
+): (() => void) | undefined {
+  if (!offersRollover(host, session) || !nativeContinuePicker(host.catalog?.runners ?? [], session))
+    return undefined;
+  return () => {
+    openSessionRollover(host, session);
+    continueElsewhere(host, session);
+  };
+}
+
+/** The picked target, or undefined while the choice is incomplete. */
+function continuationTarget(
+  host: SessionRolloverHost,
+  { picker, profile, profileReady }: Continuation,
+): NativeSessionRolloverTarget | undefined {
+  const { selection } = picker;
+  if (!selection || !picker.valid || !profileReady) return undefined;
+  // The profile list reloads for a new runner; until then its choice is the previous runner's.
+  if (profile && profile.runner !== selection.runner) return undefined;
+  return nativeRolloverTarget(
+    host.catalog?.runners ?? [],
+    selection,
+    profile && { profileId: profile.id, accountContextId: profile.accountContextId },
   );
 }
 
@@ -145,6 +213,11 @@ export function renderSessionRolloverButton(
   </button>`;
 }
 
+const targetChosen = (host: SessionRolloverHost): boolean => {
+  const continuation = continuations.get(host);
+  return !continuation || Boolean(continuationTarget(host, continuation));
+};
+
 /**
  * A first attempt needs the session as it is now, and the inventory that names its parent and its
  * lanes; a retry only needs the gateway.
@@ -156,6 +229,7 @@ const canRun = (
 ): boolean =>
   !state?.running &&
   host.connected &&
+  (Boolean(state?.rollover) || targetChosen(host)) &&
   (Boolean(state?.rollover) ||
     (host.historyCurrent && Boolean(listedNativeSession(session, host.sessions))));
 
@@ -169,6 +243,12 @@ function currentSession(host: SessionRolloverHost, session: NativeSessionInfo) {
   return open || (host.inventoryCurrent ? listedNativeSession(session, host.sessions) : undefined);
 }
 
+/** The end of the conversation on screen; a view that moved on holds another one. */
+const openMessages = (host: SessionRolloverHost, session: NativeSessionInfo) =>
+  host.session && listedNativeSession(session, [host.session])
+    ? recentHandoverMessages(host.timeline())
+    : [];
+
 async function runRollover(host: SessionRolloverHost, session: NativeSessionInfo): Promise<void> {
   const key = keyOf(host, session);
   const state = rollovers.get(key) ?? { running: false, error: '' };
@@ -179,7 +259,11 @@ async function runRollover(host: SessionRolloverHost, session: NativeSessionInfo
   host.requestUpdate();
   const newId = () => crypto.randomUUID();
   try {
-    state.rollover ??= planNativeSessionRollover(session, host.sessions, newId, Date.now());
+    const continuation = continuations.get(host);
+    state.rollover ??= planNativeSessionRollover(session, host.sessions, newId, Date.now(), {
+      target: continuation && continuationTarget(host, continuation),
+      messages: openMessages(host, session),
+    });
     const successor = await runNativeSessionRollover(state.rollover, {
       request: (method, params) => host.api.request(method, params),
       newId,
@@ -226,7 +310,13 @@ function renderActions(
       ?disabled=${!canRun(host, session, state)}
       @click=${() => void runRollover(host, session)}
     >
-      ${running ? 'Replacing…' : state?.error ? 'Retry' : 'Replace session'}
+      ${running
+        ? 'Replacing…'
+        : state?.error
+          ? 'Retry'
+          : continuations.has(host)
+            ? 'Continue there'
+            : 'Replace session'}
     </button>
     ${ready && !running
       ? html`<button
@@ -253,6 +343,52 @@ function renderActions(
   </div>`;
 }
 
+/** The runner, model, effort and account to continue with, or the way to choose them. */
+function renderContinuation(
+  host: SessionRolloverHost,
+  session: NativeSessionInfo,
+  state: RolloverState | undefined,
+): TemplateResult | typeof nothing {
+  const continuation = continuations.get(host);
+  // Once an attempt began, its plan holds the target.
+  const fixed = Boolean(state?.rollover);
+  if (!continuation) {
+    if (fixed || !nativeContinuePicker(host.catalog?.runners ?? [], session)) return nothing;
+    return html`<div class="session-rollover-actions">
+      <button
+        type="button"
+        data-testid="native-session-rollover-elsewhere"
+        @click=${() => continueElsewhere(host, session)}
+      >
+        Continue in another runner
+      </button>
+    </div>`;
+  }
+  const { picker } = continuation;
+  return html`<div class="session-rollover-continue" data-testid="native-session-rollover-target">
+    <review-dispatch-picker
+      .viewModel=${picker}
+      .discover=${false}
+      .disabled=${fixed}
+      @review-dispatch-change=${() => host.requestUpdate()}
+    ></review-dispatch-picker>
+    ${nativeNodeSupportsProfiles(host.catalog, session.executionNodeId)
+      ? html`<native-profiles
+          .api=${host.api}
+          .executionNodeId=${session.executionNodeId}
+          .runner=${picker.selection?.runner ?? ''}
+          .runnerOnly=${true}
+          .disabled=${fixed || !host.connected}
+          @native-profile-change=${({ detail }: CustomEvent<NativeProfileSelection>) => {
+            continuation.profile = detail.profile;
+            continuation.profileReady = detail.ready;
+            host.requestUpdate();
+          }}
+        ></native-profiles>`
+      : nothing}
+  </div>`;
+}
+
 /** The confirmation for the session on screen, with its progress and any error. */
 export function renderSessionRolloverPanel(
   host: SessionRolloverHost,
@@ -264,18 +400,25 @@ export function renderSessionRolloverPanel(
   const state = rollovers.get(key);
   // Once an attempt began the source may be closing or closed, and what is left still shows here.
   if (!state?.rollover && !offersRollover(host, session)) return nothing;
-  const summary = describeNativeSessionRollover(state?.rollover?.source ?? session, host.sessions);
+  const continuation = continuations.get(host);
+  const summary = describeNativeSessionRollover(
+    state?.rollover?.source ?? session,
+    host.sessions,
+    continuation &&
+      nativeRolloverTarget(host.catalog?.runners ?? [], continuation.picker.selection!),
+  );
   return html`${ROLLOVER_STYLE}
     <section
       class="session-rollover"
       data-testid="native-session-rollover"
-      aria-label="Replace session"
+      aria-label=${continuation ? 'Continue in another runner' : 'Replace session'}
       tabindex="-1"
     >
       <strong>${summary.title}</strong>
       <div class="session-rollover-target">
         ${summary.target}${summary.journal ? ` · ${summary.journal} log` : ''}
       </div>
+      ${renderContinuation(host, session, state)}
       <ul>
         ${summary.consequences.map((line) => html`<li>${line}</li>`)}
       </ul>

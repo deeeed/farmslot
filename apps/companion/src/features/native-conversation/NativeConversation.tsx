@@ -403,6 +403,7 @@ export function NativeConversation({
     viewModel: screen.viewModel,
     watched: sessionWatched,
     onToggleWatch: handleToggleWatch,
+    canChangeModel: Boolean(successorActions.onRolledOver),
   });
   const handleSelectSession = useCallback(
     (session: Parameters<typeof resolveNativePickerSessionRoute>[0]) =>

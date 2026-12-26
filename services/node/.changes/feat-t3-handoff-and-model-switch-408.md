@@ -1,0 +1,1 @@
+- Forwards `native.session.setModel` to the native host

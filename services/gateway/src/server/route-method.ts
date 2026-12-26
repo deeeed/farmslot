@@ -100,12 +100,12 @@ function routeNativeSessionMethod(
     case Methods.NATIVE_SESSION_CLOSE:
       return toNativeHost(method, p, context);
     default:
-      return routeNativeDetailRead(method, p, context);
+      return routeNativeSessionPart(method, p, context);
   }
 }
 
-/** Reads of one part of a session, by the node that owns it. */
-function routeNativeDetailRead(
+/** Reads and changes of one part of a session, by the node that owns it. */
+function routeNativeSessionPart(
   method: string,
   p: unknown,
   context: RouteMethodContext,
@@ -113,6 +113,7 @@ function routeNativeDetailRead(
   switch (method) {
     case Methods.NATIVE_SESSION_SUBAGENT_READ:
     case Methods.NATIVE_SESSION_WORK_READ:
+    case Methods.NATIVE_SESSION_SET_MODEL:
       return toNativeHost(method, p, context);
     // The gateway knows when the list is out of date, so the read stays here.
     case Methods.NATIVE_SESSION_WORKSPACE_INDEX:

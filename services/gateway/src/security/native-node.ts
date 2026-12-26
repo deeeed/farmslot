@@ -25,6 +25,7 @@ const BOOLEAN_CAPABILITIES: Record<BooleanCapability, true> = {
   supportsAttachments: true,
   supportsRename: true,
   supportsSessionEnv: true,
+  supportsSetModel: true,
   supportsSessionTask: true,
   supportsExecStdin: true,
 };

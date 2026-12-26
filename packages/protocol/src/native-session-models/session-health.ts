@@ -1,5 +1,6 @@
 import { formatBytes } from '../format.js';
 import type { NativeSessionInfo } from '../rpc/native-session.js';
+import { utf8ByteLength } from '../utf8-byte-length.js';
 
 import { truncateUtf8Text } from './session-origin.js';
 
@@ -387,6 +388,46 @@ export interface NativeSessionHandoverLane {
 
 const HANDOVER_LANES_MAX = 12;
 
+/** One message of the conversation, as the handover brief quotes it. */
+export interface NativeSessionHandoverMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+const HANDOVER_MESSAGES_MAX = 6;
+const HANDOVER_MESSAGE_MAX_BYTES = 600;
+
+/** The last few messages people and the assistant wrote, oldest first. */
+export function recentHandoverMessages(
+  entries: readonly { kind: string; text: string }[],
+): NativeSessionHandoverMessage[] {
+  const recent: NativeSessionHandoverMessage[] = [];
+  for (let i = entries.length - 1; i >= 0 && recent.length < HANDOVER_MESSAGES_MAX; i -= 1) {
+    const { kind, text } = entries[i]!;
+    if ((kind === 'user' || kind === 'assistant') && text.trim())
+      recent.unshift({ role: kind, text });
+  }
+  return recent;
+}
+
+/** Quotes the newest messages that fit `maxBytes`, so an older one is what goes missing. */
+function handoverMessageLines(
+  messages: readonly NativeSessionHandoverMessage[],
+  maxBytes: number,
+): string[] {
+  const heading = ['', '## Recent messages, oldest first'];
+  const quoted: string[] = [];
+  let left = maxBytes - utf8ByteLength(`${heading.join('\n')}\n`);
+  for (const { role, text } of [...messages].reverse()) {
+    const cut = truncateUtf8Text(text.replace(/\s+/g, ' ').trim(), HANDOVER_MESSAGE_MAX_BYTES);
+    const line = `- ${role === 'user' ? 'User' : 'Assistant'}: ${cut.text}${cut.truncated ? '…' : ''}`;
+    left -= utf8ByteLength(`${line}\n`);
+    if (left < 0) break;
+    quoted.unshift(line);
+  }
+  return quoted.length ? [...heading, ...quoted] : [];
+}
+
 function handoverLaneLines(lanes: readonly NativeSessionHandoverLane[]): string[] {
   if (!lanes.length) return [];
   const more = lanes.length - HANDOVER_LANES_MAX;
@@ -410,11 +451,14 @@ function handoverLaneLines(lanes: readonly NativeSessionHandoverLane[]): string[
 export function buildNativeSessionHandoverBrief(
   session: HandoverSession,
   evaluation: NativeSessionHealthEvaluation,
-  rollover?: { lanes: readonly NativeSessionHandoverLane[] },
+  rollover?: {
+    lanes: readonly NativeSessionHandoverLane[];
+    messages?: readonly NativeSessionHandoverMessage[];
+  },
 ): string {
   const model = session.observedModel ?? session.model;
   const lanes = rollover?.lanes ?? [];
-  const lines = [
+  const before = [
     '# Session handover',
     '',
     `Continue the work of native session \`${session.id}\`${session.name ? ` ("${session.name}")` : ''}.`,
@@ -438,6 +482,8 @@ export function buildNativeSessionHandoverBrief(
       ? [`- Transcript: \`${session.nativeSessionPath}\``]
       : []),
     ...handoverLaneLines(lanes),
+  ];
+  const after = [
     '',
     '## First steps',
     `1. Read the recent history: \`farmslot chat read ${session.id}\`.`,
@@ -447,5 +493,8 @@ export function buildNativeSessionHandoverBrief(
       : []),
     `${lanes.length ? 4 : 3}. Keep this session lean: hand over again before it grows this large.`,
   ];
+  const spare =
+    NATIVE_SESSION_HANDOVER_MAX_BYTES - utf8ByteLength([...before, ...after].join('\n'));
+  const lines = [...before, ...handoverMessageLines(rollover?.messages ?? [], spare), ...after];
   return truncateUtf8Text(lines.join('\n'), NATIVE_SESSION_HANDOVER_MAX_BYTES).text;
 }

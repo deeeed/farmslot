@@ -2,15 +2,15 @@ import path from 'node:path';
 
 import {
   type NativeProfileInfo,
-  nativeProfileScopeToPrivacyTier,
+  nativeProfilePrivacyBlocker,
   type NativeSessionInfo,
   type PrivacyTier,
-  privacyTierAllows,
 } from '@farmslot/protocol';
 
 import { requireNativeProfile } from '../account-profiles.js';
 import { claudeSeatDirectory } from '../account-quota.js';
 import { bridgeClaudeTranscript } from '../claude-transcript-bridge.js';
+import type { SessionModelTarget } from '../session-model-target.js';
 
 import { assertAdmissionOpen } from './admission.js';
 import { closeSession } from './close.js';
@@ -37,7 +37,10 @@ function ambientAccountContextId(
     : `native-node:${JSON.stringify([state.executionNodeId, ownerPrincipalId])}`;
 }
 
-function assertBetweenTurns(record: SessionRecord): void {
+const SWITCHING_PROFILES = 'switching account profiles';
+const CHANGING_MODEL = 'changing the model';
+
+function assertBetweenTurns(record: SessionRecord, change: string): void {
   const allowedState =
     record.info.state === 'idle' ||
     record.info.state === 'failed' ||
@@ -58,10 +61,9 @@ function assertBetweenTurns(record: SessionRecord): void {
     Boolean(record.turnEnd) ||
     hasLivePendingCommand
   ) {
-    throw Object.assign(
-      new Error('Wait for the current turn to finish before switching account profiles'),
-      { code: 'NATIVE_SESSION_BUSY' },
-    );
+    throw Object.assign(new Error(`Wait for the current turn to finish before ${change}`), {
+      code: 'NATIVE_SESSION_BUSY',
+    });
   }
 }
 
@@ -85,16 +87,8 @@ function assertPrivacyAndScopeAllowed(
   privacyTier: PrivacyTier | undefined,
   profile: NativeProfileInfo | undefined,
 ): void {
-  if (privacyTier === undefined) return;
-  const targetTier = nativeProfileScopeToPrivacyTier(profile?.scope);
-  if (!privacyTierAllows(privacyTier, targetTier)) {
-    throw Object.assign(
-      new Error(
-        `Profile scope "${profile?.scope ?? 'personal'}" is not permitted for privacy tier "${privacyTier}"`,
-      ),
-      { code: 'INVALID_PARAMS' },
-    );
-  }
+  const blocker = nativeProfilePrivacyBlocker(privacyTier, profile);
+  if (blocker) throw Object.assign(new Error(blocker), { code: 'INVALID_PARAMS' });
 }
 
 async function bridgeClaudeTranscriptIfNeeded(
@@ -132,6 +126,7 @@ function assertSwitchTargetUnchanged(
   record: SessionRecord,
   startGeneration: string,
   knownSessionIds: ReadonlySet<string>,
+  change: string,
 ): void {
   const supersededByResume =
     Boolean(record.info.nativeSessionId) &&
@@ -148,11 +143,17 @@ function assertSwitchTargetUnchanged(
     !isEndedState(record.info.state) ||
     supersededByResume
   ) {
-    throw Object.assign(
-      new Error('Session state changed while switching account profiles; retry between turns'),
-      { code: 'NATIVE_SESSION_BUSY' },
-    );
+    throw Object.assign(new Error(`Session state changed while ${change}; retry between turns`), {
+      code: 'NATIVE_SESSION_BUSY',
+    });
   }
+}
+
+/** Stops the runner cleanly. The conversation resumes from its saved session with the next start. */
+async function stopRunner(state: ManagerState, owner: string, record: SessionRecord, what: string) {
+  if (!isEndedState(record.info.state)) await closeSession(state, owner, record.info.id);
+  if (record.info.processPid && !record.info.processStopped)
+    throw new Error(`Native process cleanup is unconfirmed; ${what} is blocked`);
 }
 
 /**
@@ -170,7 +171,7 @@ export async function switchSessionProfile(
   assertAdmissionOpen(state);
   const record = ownedRecord(state, owner, id);
   assertUnmanagedSession(state, owner, id);
-  assertBetweenTurns(record);
+  assertBetweenTurns(record, SWITCHING_PROFILES);
   if (record.context.sessionEnvDigest) {
     throw Object.assign(
       new Error('Cannot switch account profiles on a session with custom environment overrides'),
@@ -195,18 +196,20 @@ export async function switchSessionProfile(
   const knownSessionIds = new Set(state.sessions.keys());
   record.configuring = true;
   try {
-    if (!isEndedState(record.info.state)) {
-      await closeSession(state, owner, id);
-    }
-    if (record.info.processPid && !record.info.processStopped) {
-      throw new Error('Native process cleanup is unconfirmed; profile switch is blocked');
-    }
+    await stopRunner(state, owner, record, 'profile switch');
 
     const { bridgedTranscript, subagentsCopied } = await bridgeClaudeTranscriptIfNeeded(
       record,
       profile,
     );
-    assertSwitchTargetUnchanged(state, id, record, startGeneration, knownSessionIds);
+    assertSwitchTargetUnchanged(
+      state,
+      id,
+      record,
+      startGeneration,
+      knownSessionIds,
+      SWITCHING_PROFILES,
+    );
 
     const fromProfileId = record.info.profileId ?? null;
     const fromAccountContextId = record.info.accountContextId;
@@ -234,6 +237,77 @@ export async function switchSessionProfile(
         toAccountContextId: nextAccountContextId,
         bridgedTranscript,
         ...(subagentsCopied > 0 ? { subagentsCopied } : {}),
+      },
+    });
+    return snapshotSession(record);
+  } finally {
+    record.configuring = false;
+  }
+}
+
+/** Resuming needs a saved conversation, which a session has once its first message was sent. */
+function assertModelChangeResumes(record: SessionRecord): void {
+  const refusal = record.context.sessionEnvDigest
+    ? 'Cannot change the model of a session with custom environment overrides'
+    : !record.info.capabilities.resume
+      ? 'This runner cannot resume a conversation, so its model is fixed'
+      : record.info.nativeSessionHasInput !== true &&
+          !record.commands.size &&
+          !record.events.some((event) => event.type === 'turn.started')
+        ? 'Send a first message before changing the model'
+        : undefined;
+  if (refusal) throw Object.assign(new Error(refusal), { code: 'INVALID_PARAMS' });
+}
+
+/**
+ * Change a standalone session's model or effort strictly between turns, the way
+ * `switchSessionProfile` changes its account: the runner stops cleanly and the saved conversation
+ * resumes on the new setting. The `model.switched` journal event names only models and efforts.
+ */
+export async function setSessionModel(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  target: SessionModelTarget,
+): Promise<NativeSessionInfo> {
+  assertAdmissionOpen(state);
+  const record = ownedRecord(state, owner, id);
+  assertUnmanagedSession(state, owner, id);
+  assertBetweenTurns(record, CHANGING_MODEL);
+  const { model: fromModel, effort: fromEffort } = record.info;
+  const model = target.model === undefined ? fromModel : (target.model ?? undefined);
+  const effort = target.effort === undefined ? fromEffort : (target.effort ?? undefined);
+  if (model === fromModel && effort === fromEffort) return snapshotSession(record);
+  assertModelChangeResumes(record);
+
+  const startGeneration = record.info.generation;
+  const knownSessionIds = new Set(state.sessions.keys());
+  record.configuring = true;
+  try {
+    await stopRunner(state, owner, record, 'model change');
+    assertSwitchTargetUnchanged(
+      state,
+      id,
+      record,
+      startGeneration,
+      knownSessionIds,
+      CHANGING_MODEL,
+    );
+    if (model) record.info.model = model;
+    else delete record.info.model;
+    if (effort) record.info.effort = effort;
+    else delete record.info.effort;
+    // What the stopped runner reported; the next start reports its own.
+    if (model !== fromModel) delete record.info.observedModel;
+    persistRecord(state, record);
+    appendSessionEvent(state, record, {
+      type: 'model.switched',
+      data: {
+        runner: record.info.runner,
+        fromModel: fromModel ?? null,
+        toModel: model ?? null,
+        fromEffort: fromEffort ?? null,
+        toEffort: effort ?? null,
       },
     });
     return snapshotSession(record);

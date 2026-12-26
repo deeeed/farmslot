@@ -66,6 +66,7 @@ function renderHealthBanner(
       panel={panel}
       bannerHidden={vm.resume.available}
       sessions={screenProps.sessionInventory ?? NO_SESSIONS}
+      messages={vm.entries}
       ready={vm.writable}
       onRolledOver={screenProps.onRolledOver}
       session={vm.session}
@@ -197,8 +198,7 @@ function renderComposerFooter(
  */
 export function NativeConversationBody(body: NativeConversationBodyProps) {
   const { screenProps, displayMode, onCycleDisplayMode, meta, transcript, composerState } = body;
-  const { viewModel: vm, actions, selected, onSelect } = screenProps;
-  const transparentBackground = screenProps.transparentBackground ?? false;
+  const { viewModel: vm, actions, selected, onSelect, transparentBackground = false } = screenProps;
   const { attachDisabled, liveCaptureBaseDisabled } = computeCaptureFlags(body);
   const skillActions = useNativeSkillActions(vm, actions);
   const activity = useNativeSessionActivity(vm, screenProps.sessionWatches);
@@ -253,6 +253,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         skillsDisabled={!composerState.composerEditable}
         onInsertSkills={skillActions.insertSkills}
         onRollOver={rollover.show}
+        canChangeModel={Boolean(screenProps.onRolledOver)}
         onLoadSkills={skillActions.loadSkills}
       />
       {renderHealthBanner(body, rollover)}
