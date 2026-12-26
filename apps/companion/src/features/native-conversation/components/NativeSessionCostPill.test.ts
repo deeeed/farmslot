@@ -93,6 +93,9 @@ mock.module('./native-provider-icon-sources', {
     PROVIDER_ICON_SOURCES: { claude: 1, cursor: 2, deepseek: 3, gemini: 4, openai: 5, pi: 6 },
   },
 });
+mock.module('./NativeSessionModelSheet', {
+  namedExports: { NativeSessionModelButton: () => null },
+});
 mock.module('expo-clipboard', {
   namedExports: { setStringAsync: async () => true },
 });
