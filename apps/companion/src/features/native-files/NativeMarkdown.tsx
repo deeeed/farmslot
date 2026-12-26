@@ -25,6 +25,7 @@ import { SelectableMarkdownText } from '../../t3/native/SelectableMarkdownText';
 
 import { useChatSessionMentionLink } from './chat-session-mentions';
 import { nativeMarkdownTextStyle } from './native-markdown-style';
+import { useInlineFileLinkFilter } from './workspace-file-links';
 
 function copy(text: string) {
   Clipboard.setStringAsync(text).catch((error: Error) =>
@@ -50,6 +51,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
 }) {
   const router = useRouter();
   const inlineCodeLink = useChatSessionMentionLink();
+  const inlineFileLinkFilter = useInlineFileLinkFilter();
   const openFile = useCallback(
     (href: string) => {
       const location = workspace && nativeFileLocation(href, workspace.cwd);
@@ -113,6 +115,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
       textStyle={nativeMarkdownTextStyle}
       onLinkPress={onLinkPress}
       inlineCodeLink={inlineCodeLink}
+      inlineFileLinkFilter={inlineFileLinkFilter}
       fileContextMenu={fileContextMenu}
       onFileContextMenuAction={onFileContextMenuAction}
       onRendered={onRendered}

@@ -268,11 +268,12 @@ function codeSpanLink(
   value: string,
   fileLink: RegExp,
   inlineCodeLink: ((code: string) => string | undefined) | undefined,
+  linksFile: ((code: string) => boolean) | undefined,
 ): string | undefined {
   if (/[<>]/.test(value)) return undefined;
   const escaped = value.replace(/[\\[\]&]/g, '\\$&');
   if (bareDropViewLink(value) === value) return `[\`${escaped}\`](<${value}>)`;
-  if (fileLink.test(value)) return `[${escaped}](<${escaped}>)`;
+  if (fileLink.test(value) && (!linksFile || linksFile(value))) return `[${escaped}](<${escaped}>)`;
   const link = inlineCodeLink?.(value);
   // Session names and IDs hold no markdown syntax; the link holds no `<`, `>` or space.
   return link && !/[<>\s]/.test(link) ? `[\`${value}\`](<${link}>)` : undefined;
@@ -280,12 +281,14 @@ function codeSpanLink(
 
 /**
  * `inlineCodeLink` names the in-app link single-token inline code stands for (a session mention),
- * checked after drop and file links so those keep priority.
+ * checked after drop and file links so those keep priority. `linksFile` refuses a file link to a
+ * path the reader cannot open; without it every path-shaped span links.
  */
 export function markdownWithInlineFileLinks(
   markdown: string,
   fileLink: RegExp,
   inlineCodeLink?: (code: string) => string | undefined,
+  linksFile?: (code: string) => boolean,
 ): string {
   if (!markdown.includes('`') && !markdown.includes('farmslot://view/#drops?')) return markdown;
 
@@ -359,7 +362,9 @@ export function markdownWithInlineFileLinks(
         const value = normalizeCodeSpanValue(markdown.slice(i + tickLen, codeEnd - tickLen));
         // After `!` a link would become an image.
         const content =
-          markdown[i - 1] === '!' ? undefined : codeSpanLink(value, fileLink, inlineCodeLink);
+          markdown[i - 1] === '!'
+            ? undefined
+            : codeSpanLink(value, fileLink, inlineCodeLink, linksFile);
         if (content) edits.push({ start: i, end: codeEnd, content });
         i = codeEnd;
         continue;

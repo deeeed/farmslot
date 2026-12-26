@@ -1,0 +1,2 @@
+- Chat inline code links a relative path only when the session's workspace file list includes it, so paths from another repository stay plain code instead of opening "Not found in this workspace".
+- A file that cannot be found now says which folder the session works in.

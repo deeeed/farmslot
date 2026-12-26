@@ -139,6 +139,21 @@ export function nativeFileReadParams(
   };
 }
 
+/**
+ * Why a read failed. A missing file names the session's folder: a path an agent wrote often belongs
+ * to another repository, which the gateway's refusal cannot tell.
+ */
+export function nativeFileReadError(
+  error: { code: string; message: string } | undefined,
+  path: string,
+  cwd?: string,
+): string | undefined {
+  if (error?.code !== 'NOT_FOUND' || !cwd) return error?.message;
+  return isExternalNativeFilePath(path)
+    ? `${error.message}: ${path}. This session's folder is ${cwd}.`
+    : `${error.message}. This session's folder is ${cwd}; the file may be in another repository.`;
+}
+
 /** The file a read returned: an external alias resolves to the gateway's real path. */
 export function nativeResolvedFilePath(
   path: string,

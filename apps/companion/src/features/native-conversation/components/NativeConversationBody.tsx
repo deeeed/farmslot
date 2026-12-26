@@ -5,7 +5,7 @@ import { NATIVE_ATTACHMENT_MAX_COUNT, type NativeSessionInfo } from '@farmslot/p
 import { ResourceReadStatus } from '../../../components/ResourceReadStatus';
 import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
 import type { NativeDisplayMode } from '../../../lib/native-display-mode';
-import { ChatSessionMentionProvider } from '../../native-files/chat-session-mentions';
+import { ChatMessageLinkProvider } from '../../native-files/workspace-file-links';
 import type { RecentRecipeFrame } from '../live-capture-sources-model';
 import type { NativeConversationScreenProps } from '../native-conversation-screen.types';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
@@ -281,10 +281,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
             onSelect={onSelect}
           />
         ) : (
-          <ChatSessionMentionProvider
-            sessionId={vm.session?.id}
-            executionNodeId={vm.session?.executionNodeId}
-          >
+          <ChatMessageLinkProvider session={vm.session} workspace={vm.workspace}>
             <NativeConversationTranscript
               transcript={transcript}
               profileId={vm.session?.profileId}
@@ -299,7 +296,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
               onLoadEarlier={body.onLoadEarlier}
               openingPromptSnippet={vm.session?.openingPromptSnippet}
             />
-          </ChatSessionMentionProvider>
+          </ChatMessageLinkProvider>
         )}
       </View>
       {selected && vm.resume.available ? (

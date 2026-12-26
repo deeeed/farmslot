@@ -199,9 +199,9 @@ mock.module('../../lib/operator-prefs', {
 mock.module('../review-dispatch/ReviewDispatchPicker', {
   namedExports: { ReviewDispatchPicker: () => null },
 });
-// The mention provider reads the shared session list through Expo-backed modules.
-mock.module('../native-files/chat-session-mentions', {
-  namedExports: { ChatSessionMentionProvider: ({ children }: { children: unknown }) => children },
+// The link provider reads the session list and file index through Expo-backed modules.
+mock.module('../native-files/workspace-file-links', {
+  namedExports: { ChatMessageLinkProvider: ({ children }: { children: unknown }) => children },
 });
 mock.module('./components/NativeSessionSetup', {
   namedExports: { NativeSessionSetup: () => null },

@@ -14,6 +14,7 @@ import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { isolatedReportHtml, nativeHtmlDocumentBase } from '../../lib/document-html';
 import {
   nativeFilePreviewKind,
+  nativeFileReadError,
   nativeFileReadParams,
   type NativeFileRouteParams,
   nativeFileRouteTarget,
@@ -131,7 +132,7 @@ export function useNativeFileController(
       htmlBaseUrl: nativeHtmlDocumentBase(nativeResolvedFilePath(path ?? '', observation.data)),
       status: route && !unsupported ? observation.status : ('error' as const),
       error: route
-        ? (unsupported ?? observation.error?.message)
+        ? (unsupported ?? nativeFileReadError(observation.error, route.location.path, route.cwd))
         : 'This file link is missing its session or path.',
     },
     actions: {
