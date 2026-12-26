@@ -2,6 +2,7 @@
 import { formatNativeSessionWatchWake } from '@farmslot/protocol';
 
 import type { WatchLanes } from './session-watch-lanes.js';
+import type { WatchTriggerHit } from './session-watch-triggers.js';
 import type { SessionWatchPorts } from './session-watches.js';
 import {
   endedWatch,
@@ -54,15 +55,22 @@ export class WatchFiring {
     this.ctx.retire(watch.id);
   }
 
+  /** Fires a trigger hit; one without a reason only records its patch. */
+  async apply(watch: StoredSessionWatch, hit: WatchTriggerHit, epoch: number): Promise<void> {
+    if (hit.reason) await this.fire(watch, hit.reason, hit.final, epoch, hit.patch);
+    else await this.ctx.commit(watch.id, { ...watch, ...hit.patch }, epoch);
+  }
+
   /**
    * Records the fired state and appends the wake before sending, so a crash can never fire
-   * twice and a later tick never replaces an undelivered one.
+   * twice and a later tick never replaces an undelivered one. `patch` commits with the wake.
    */
   async fire(
     watch: StoredSessionWatch,
     reason: string,
     final: boolean,
     epoch: number,
+    patch: Partial<StoredSessionWatch> = {},
   ): Promise<void> {
     if (this.ctx.isClosing(watch)) return;
     if (!this.readable(watch)) {
@@ -77,6 +85,7 @@ export class WatchFiring {
     };
     const fired: StoredSessionWatch = {
       ...watch,
+      ...patch,
       ticks,
       lastFiredAt: now,
       lastReason: reason,

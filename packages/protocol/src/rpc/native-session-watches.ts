@@ -10,7 +10,19 @@ export type NativeSessionWatchKind = 'run' | 'pr' | 'timer' | 'interval';
  * run in any status while a decision waits for a person (never its retrospective).
  */
 export type NativeSessionRunWatchState = RunStatus | 'archived';
-export type NativeSessionPrWatchTrigger = 'ci-settled' | 'merged';
+/**
+ * `ci-settled` and `merged` alone make a one-shot watch. With `feedback` (review comments),
+ * `changes-requested` or `conflict` the watch stays active until the PR merges or closes and wakes
+ * once per new revision of each signal, read from PR monitoring.
+ */
+export const NATIVE_PR_WATCH_TRIGGERS = [
+  'ci-settled',
+  'merged',
+  'feedback',
+  'changes-requested',
+  'conflict',
+] as const;
+export type NativeSessionPrWatchTrigger = (typeof NATIVE_PR_WATCH_TRIGGERS)[number];
 export type NativeSessionWatchState = 'active' | 'fired' | 'cancelled' | 'expired';
 
 export type NativeSessionWatchSpec =
@@ -38,6 +50,10 @@ export interface NativeSessionWatch {
   lastFiredAt?: string;
   /** Short reason for the last wake or for ending (`run reached done`, `session closed`). */
   lastReason?: string;
+  /** PR watches: wakes in a row that carried only review comments. */
+  commentOnlyWakes?: number;
+  /** Set while comment wakes are paused at `maxCommentOnlyWakes`; other PR signals still wake. */
+  feedbackPausedAt?: string;
 }
 
 export interface NativeSessionWatchListParams {
@@ -96,6 +112,7 @@ export const NATIVE_SESSION_WATCH_LIMITS = {
   promptMaxChars: 2_000,
   idempotencyKeyMaxChars: 128,
   prPollMs: 60_000,
+  maxCommentOnlyWakes: 10,
 } as const;
 
 /** A run that ended, or that cannot go on without a person. */
@@ -112,7 +129,7 @@ const RUN_WATCH_STATES = new Set<string>([
   ...['human-gating', 'ci-watching', 'paused', 'blocked'],
   ...NATIVE_RUN_WATCH_DEFAULT_STATES,
 ]);
-const PR_TRIGGERS = new Set<string>(['ci-settled', 'merged']);
+const PR_TRIGGERS = new Set<string>(NATIVE_PR_WATCH_TRIGGERS);
 const PR_SHORTHAND_RE = /^([A-Za-z0-9][\w.-]*)\/([\w.-]+?)#([1-9]\d{0,8})$/u;
 const RUN_ID_RE = /^[A-Za-z0-9][\w.:-]{0,127}$/u;
 const DURATION_RE = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/u;
@@ -283,6 +300,11 @@ export function normalizeNativeSessionWatchCreate(
   };
 }
 
+/** Whether a PR watch needs PR monitoring and stays armed after a wake. */
+export function watchesPrSignals(spec: NativeSessionWatchSpec): boolean {
+  return spec.kind === 'pr' && spec.on.some((on) => on !== 'ci-settled' && on !== 'merged');
+}
+
 /** Same trigger target, so a second identical active watch is a duplicate. */
 export function sameNativeSessionWatchTarget(
   a: NativeSessionWatchSpec,
@@ -301,14 +323,14 @@ export function sameNativeSessionWatchTarget(
 
 /** Short human target: `run abc12345`, `PR o/r#12`, `timer`, `every 5m (3/12)`. */
 export function describeNativeSessionWatch(
-  watch: Pick<NativeSessionWatch, 'spec' | 'ticks'>,
+  watch: Pick<NativeSessionWatch, 'spec' | 'ticks' | 'feedbackPausedAt'>,
 ): string {
   const { spec } = watch;
   switch (spec.kind) {
     case 'run':
       return `run ${spec.runId} -> ${spec.states.join('|')}`;
     case 'pr':
-      return `PR ${spec.repo}#${spec.number} -> ${spec.on.join('|')}`;
+      return `PR ${spec.repo}#${spec.number} -> ${spec.on.join('|')}${watch.feedbackPausedAt ? ' (feedback paused)' : ''}`;
     case 'timer':
       return `timer at ${spec.fireAt}`;
     case 'interval':

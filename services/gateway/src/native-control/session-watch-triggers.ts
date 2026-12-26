@@ -1,7 +1,16 @@
-// Trigger checks for event-driven session watches: run lifecycle states and PR CI/merge settlement.
-import type { NativeSessionWatchSpec } from '@farmslot/protocol';
+// Trigger checks for event-driven session watches: run lifecycle states and PR signals.
+import { createHash } from 'node:crypto';
+
+import {
+  type NativeSessionWatchSpec,
+  type PRMonitorSignal,
+  watchesPrSignals,
+} from '@farmslot/protocol';
 
 import type { RunTransition } from '../runs/store/run-observers.js';
+
+import { evaluatePrTrigger } from './session-watch-pr-triggers.js';
+import type { StoredSessionWatch, WatchRequester } from './session-watches-store.js';
 
 export type WatchRunSnapshot = RunTransition;
 
@@ -9,11 +18,42 @@ export interface WatchPrSnapshot {
   state: string;
   /** gh check buckets: pass, fail, pending, skipping, cancel. Undefined when checks were unreadable. */
   buckets?: string[];
+  /** The head commit the state was read at. */
+  head?: string;
+  /** Changes whenever any check reruns, so a persistent watch sees each settlement once. */
+  ciRevision?: string;
+  /** Outstanding review, feedback and conflict signals from the requester's PR monitor. */
+  signals?: readonly PRMonitorSignal[];
+  /** When those signals were observed. */
+  signalsAt?: string;
+}
+
+export interface WatchTriggerHit {
+  /** Absent: only `patch` is recorded and nobody is woken. */
+  reason?: string;
+  /** False keeps the watch armed for the next signal. */
+  final: boolean;
+  /** Watch fields that must commit together with the wake. */
+  patch?: Partial<StoredSessionWatch>;
 }
 
 export interface WatchTriggerPorts {
   readRun(runId: string): Promise<WatchRunSnapshot | undefined>;
-  readPr(repo: string, number: number): Promise<WatchPrSnapshot | undefined>;
+  readPr(
+    repo: string,
+    number: number,
+    requester?: WatchRequester,
+  ): Promise<WatchPrSnapshot | undefined>;
+  now(): number;
+}
+
+function ciRevision(head: unknown, checks: readonly Record<string, unknown>[]): string {
+  const rows = checks.map(({ name, bucket, startedAt, completedAt, link }) =>
+    JSON.stringify([name, bucket, startedAt, completedAt, link]),
+  );
+  return createHash('sha256')
+    .update([String(head), ...rows.sort()].join('\n'))
+    .digest('hex');
 }
 
 /** A merged or closed PR still settles its watches when its checks cannot be read. */
@@ -23,11 +63,13 @@ export function settlePrSnapshot(
 ): WatchPrSnapshot {
   if (view.status === 'rejected') throw view.reason;
   const state = typeof view.value.state === 'string' ? view.value.state : '';
-  if (checks.status === 'rejected') return { state };
+  const { headRefOid } = view.value;
+  const base = { state, ...(typeof headRefOid === 'string' ? { head: headRefOid } : {}) };
+  if (checks.status === 'rejected') return base;
   const buckets = checks.value.flatMap((check) =>
     typeof check.bucket === 'string' ? [check.bucket] : [],
   );
-  return { state, buckets };
+  return { ...base, buckets, ciRevision: ciRevision(headRefOid, checks.value) };
 }
 
 export function runReason(
@@ -47,38 +89,18 @@ export function runReason(
   return undefined;
 }
 
-export function summarizeCheckBuckets(buckets: readonly string[]): string {
-  const counts = new Map<string, number>();
-  for (const bucket of buckets) counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
-  return [...counts.entries()].map(([bucket, count]) => `${count} ${bucket}`).join(', ');
-}
-
-function prReason(
-  spec: Extract<NativeSessionWatchSpec, { kind: 'pr' }>,
-  pr: WatchPrSnapshot | undefined,
-): string | undefined {
-  if (!pr) return undefined;
-  const ref = `PR ${spec.repo}#${spec.number}`;
-  const state = pr.state.toUpperCase();
-  // A merged or closed PR never settles again, so every watch on it ends here.
-  if (state === 'MERGED') return `${ref} merged`;
-  if (state === 'CLOSED') return `${ref} closed without merging`;
-  const buckets = pr.buckets ?? [];
-  if (
-    spec.on.includes('ci-settled') &&
-    buckets.length > 0 &&
-    !buckets.some((bucket) => bucket === 'pending')
-  )
-    return `${ref} CI settled (${summarizeCheckBuckets(buckets)})`;
-  return undefined;
-}
-
-/** The wake reason when the watched condition holds now, else undefined. */
+/** The wake when the watched condition holds now, else undefined. */
 export async function evaluateWatchTrigger(
-  spec: NativeSessionWatchSpec,
+  watch: StoredSessionWatch,
   ports: WatchTriggerPorts,
-): Promise<string | undefined> {
-  if (spec.kind === 'run') return runReason(spec, await ports.readRun(spec.runId));
-  if (spec.kind === 'pr') return prReason(spec, await ports.readPr(spec.repo, spec.number));
-  return undefined;
+): Promise<WatchTriggerHit | undefined> {
+  const { spec } = watch;
+  if (spec.kind === 'run') {
+    const reason = runReason(spec, await ports.readRun(spec.runId));
+    return reason ? { reason, final: true } : undefined;
+  }
+  if (spec.kind !== 'pr') return undefined;
+  const requester = watchesPrSignals(spec) ? watch.requestedBy : undefined;
+  const pr = await ports.readPr(spec.repo, spec.number, requester);
+  return pr && evaluatePrTrigger(watch, spec, pr, ports.now());
 }

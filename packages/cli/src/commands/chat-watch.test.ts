@@ -63,3 +63,18 @@ test('chat watch --pr builds PR spec and resolves session ref from native sessio
   );
   assert.deepEqual(ref, { sessionId, executionNodeId: 'macwork' });
 });
+
+test('chat watch --on accepts every PR trigger, names them in help, and rejects unknown ones', () => {
+  const list = 'ci-settled,merged,feedback,changes-requested,conflict';
+  const spec = normalizeNativeSessionWatchSpec(chatWatchSpec({ pr: 'o/r#1', on: list }), 0);
+  assert.ok(spec.ok && spec.value.kind === 'pr');
+  assert.deepEqual(spec.value.on, list.split(',').sort());
+  const chat = new Command('chat');
+  registerChatWatch(chat);
+  const on = chat.commands
+    .find((command) => command.name() === 'watch')
+    ?.options.find((option) => option.long === '--on');
+  assert.ok(on?.description.includes(list));
+  const unknown = normalizeNativeSessionWatchSpec(chatWatchSpec({ pr: 'o/r#1', on: 'nope' }), 0);
+  assert.equal(unknown.ok, false);
+});

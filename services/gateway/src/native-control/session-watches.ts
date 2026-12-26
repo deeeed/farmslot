@@ -418,19 +418,17 @@ export class SessionWatchEngine {
       return;
     }
     this.reads.add(watchId);
-    let reason: string | undefined;
     try {
-      reason = await evaluateWatchTrigger(watch.spec, this.ports);
+      const hit = await evaluateWatchTrigger(watch, this.ports);
+      this.assertAlive(epoch);
+      if (!hit) return;
+      await this.lanes.run(watchId, async () => {
+        const current = this.store.get(watchId);
+        if (current?.state === 'active') await this.firing.apply(current, hit, epoch);
+      });
     } finally {
-      this.reads.delete(watchId);
+      this.reads.delete(watchId); // Held until the wake commits, so no revision fires twice.
     }
-    this.assertAlive(epoch);
-    if (!reason) return;
-    const found = reason;
-    await this.lanes.run(watchId, async () => {
-      const current = this.store.get(watchId);
-      if (current?.state === 'active') await this.firing.fire(current, found, true, epoch);
-    });
   }
 
   private async dueOnce(): Promise<void> {

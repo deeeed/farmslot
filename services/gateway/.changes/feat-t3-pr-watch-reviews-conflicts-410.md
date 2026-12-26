@@ -1,0 +1,1 @@
+- PR watches can wake a chat on review comments, change requests and merge conflicts, once per new revision, also across a gateway restart. The gateway starts notify-only monitoring for a PR nobody monitored yet. After 10 comment-only wakes in a row, comment wakes pause and the last wake says so.
