@@ -1,0 +1,1 @@
+- Fix slot cleanup holding a slot with `Git hash-object --stdin did not finish`: parked-work now passes Git its input from a file, because the socket Node used sometimes never signalled end of input on macOS.
