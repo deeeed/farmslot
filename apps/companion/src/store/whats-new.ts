@@ -1,20 +1,35 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
-import { parseStoredOtaItemIds, WHATS_NEW_LAST_OTA_ITEM_IDS_KEY } from '../lib/release-notes';
+import {
+  type LastOtaDelta,
+  parseStoredOtaItemIds,
+  WHATS_NEW_LAST_OTA_ITEM_IDS_KEY,
+  WHATS_NEW_SEEN_UPDATE_ID_KEY,
+} from '../lib/release-notes';
 
 interface WhatsNewStore {
-  lastOtaItemIds: string[];
-  setLastOtaItemIds: (lastOtaItemIds: string[]) => void;
-  hydrateLastOtaItemIds: () => Promise<void>;
+  lastOta: LastOtaDelta;
+  setLastOta: (lastOta: LastOtaDelta) => void;
+  hydrateLastOta: () => Promise<void>;
 }
 
-/** The last OTA's item IDs, read from storage where shown and updated when a prompt is dismissed. */
+/** The last OTA's delta, read from storage where shown and updated whenever it is persisted. */
 export const useWhatsNewStore = create<WhatsNewStore>((set) => ({
-  lastOtaItemIds: [],
-  setLastOtaItemIds: (lastOtaItemIds) => set({ lastOtaItemIds }),
-  hydrateLastOtaItemIds: async () => {
-    const raw = await AsyncStorage.getItem(WHATS_NEW_LAST_OTA_ITEM_IDS_KEY);
-    set({ lastOtaItemIds: parseStoredOtaItemIds(raw) });
+  lastOta: { seenUpdateId: null, lastOtaItemIds: [] },
+  setLastOta: ({ seenUpdateId, lastOtaItemIds }) =>
+    set({ lastOta: { seenUpdateId, lastOtaItemIds } }),
+  hydrateLastOta: async () => {
+    const entries = await AsyncStorage.multiGet([
+      WHATS_NEW_SEEN_UPDATE_ID_KEY,
+      WHATS_NEW_LAST_OTA_ITEM_IDS_KEY,
+    ]);
+    const byKey = new Map(entries);
+    set({
+      lastOta: {
+        seenUpdateId: byKey.get(WHATS_NEW_SEEN_UPDATE_ID_KEY) ?? null,
+        lastOtaItemIds: parseStoredOtaItemIds(byKey.get(WHATS_NEW_LAST_OTA_ITEM_IDS_KEY)),
+      },
+    });
   },
 }));

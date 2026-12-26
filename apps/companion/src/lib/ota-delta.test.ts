@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import { loadOtaChanges } from './load-ota-changes.cjs';
 import {
+  buildManualWhatsNewPayload,
   evaluateWhatsNewPrompt,
   extractOtaReleaseNotes,
   type WhatsNewPersistedState,
@@ -69,6 +70,13 @@ test('three OTAs over a 200+ item bundle show only new items, newest first, with
     writeFragment(dir, 'aaa-second.md', ['Second OTA older'], 5_000);
     writeFragment(dir, 'zzz-second.md', ['Second OTA newer'], 5_001);
     assert.deepEqual(launch('ota-2'), ['Second OTA newer', 'Second OTA older']);
+
+    // Settings then opens on that same delta.
+    const manual = buildManualWhatsNewPayload(otaRuntime(dir, 'ota-2'), persisted);
+    assert.deepEqual(manual?.sections?.[0], {
+      title: 'Latest OTA update',
+      items: ['Second OTA newer', 'Second OTA older'],
+    });
 
     // A removed fragment leaves the bundle, so its IDs are pruned from storage.
     fs.rmSync(path.join(dir, 'feat-000.md'));

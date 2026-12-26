@@ -285,7 +285,11 @@ test('buildManualWhatsNewPayload lists the last OTA delta first, then earlier OT
     otaReleaseNotes: [OTA_ITEM_1, OTA_ITEM_2],
     nativeReleaseNotes: NATIVE_015,
   };
-  const combined = buildManualWhatsNewPayload(runtime, [OTA_ITEM_2.id, 'gone.md:00000000']);
+  const lastOta = {
+    seenUpdateId: 'abcd1234-5678',
+    lastOtaItemIds: [OTA_ITEM_2.id, 'gone.md:00000000'],
+  };
+  const combined = buildManualWhatsNewPayload(runtime, lastOta);
   assert.ok(combined);
   assert.equal(combined.kind, 'combined');
   assert.equal(combined.kicker, "What's new · OTA update");
@@ -299,14 +303,19 @@ test('buildManualWhatsNewPayload lists the last OTA delta first, then earlier OT
   assert.deepEqual(combined.items, [OTA_ITEM_2.text, OTA_ITEM_1.text, ...NATIVE_015.items]);
   assert.deepEqual(combined.otaItemIds, [OTA_ITEM_2.id, OTA_ITEM_1.id]);
 
-  // Without a recorded delta, or on an embedded launch, the notes stay one list.
+  // Without a delta recorded for this update, or on an embedded launch, the notes stay one list.
+  const noDelta = { seenUpdateId: null, lastOtaItemIds: [] };
   const oneList = [
     { title: 'OTA Updates', items: [OTA_ITEM_1.text, OTA_ITEM_2.text] },
     { title: 'Companion v0.15.0', items: NATIVE_015.items },
   ];
-  assert.deepEqual(buildManualWhatsNewPayload(runtime, [])?.sections, oneList);
+  assert.deepEqual(buildManualWhatsNewPayload(runtime, noDelta)?.sections, oneList);
   assert.deepEqual(
-    buildManualWhatsNewPayload({ ...runtime, isEmbeddedLaunch: true }, [OTA_ITEM_2.id])?.sections,
+    buildManualWhatsNewPayload({ ...runtime, currentUpdateId: 'next-ota' }, lastOta)?.sections,
+    oneList,
+  );
+  assert.deepEqual(
+    buildManualWhatsNewPayload({ ...runtime, isEmbeddedLaunch: true }, lastOta)?.sections,
     oneList,
   );
 
@@ -318,7 +327,7 @@ test('buildManualWhatsNewPayload lists the last OTA delta first, then earlier OT
       otaReleaseNotes: [],
       nativeReleaseNotes: NATIVE_015,
     },
-    [],
+    noDelta,
   );
   assert.ok(nativeOnly);
   assert.equal(nativeOnly.kind, 'native');
@@ -334,7 +343,7 @@ test('buildManualWhatsNewPayload lists the last OTA delta first, then earlier OT
       otaReleaseNotes: [],
       nativeReleaseNotes: { version: '0.15.0', date: null, items: [] },
     },
-    [],
+    noDelta,
   );
   assert.equal(empty, null);
 });

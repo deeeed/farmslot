@@ -41,6 +41,9 @@ export interface WhatsNewPersistedState {
   lastOtaItemIds: string[];
 }
 
+/** The recorded delta and the update it was recorded for. */
+export type LastOtaDelta = Pick<WhatsNewPersistedState, 'seenUpdateId' | 'lastOtaItemIds'>;
+
 export interface WhatsNewRuntimeContext {
   appVersion: string;
   isEmbeddedLaunch: boolean;
@@ -294,7 +297,7 @@ export function evaluateWhatsNewPrompt(
 
 export function buildManualWhatsNewPayload(
   runtime: WhatsNewRuntimeContext,
-  lastOtaItemIds: readonly string[],
+  lastOta: LastOtaDelta,
 ): WhatsNewDisplayPayload | null {
   const nativeNotes = runtime.nativeReleaseNotes ?? COMPANION_RELEASE_NOTES;
   const targetVersion = nativeNotes.version || runtime.appVersion;
@@ -310,7 +313,9 @@ export function buildManualWhatsNewPayload(
   }
 
   if (otaNotes.length > 0) {
-    const lastOtaIds = new Set(isOtaLaunch ? lastOtaItemIds : []);
+    // A delta recorded for another update would label older notes as the latest.
+    const isRecordedUpdate = isOtaLaunch && lastOta.seenUpdateId === currentUpdateId;
+    const lastOtaIds = new Set(isRecordedUpdate ? lastOta.lastOtaItemIds : []);
     const latest = otaNotes.filter((item) => lastOtaIds.has(item.id));
     const earlier = otaNotes.filter((item) => !lastOtaIds.has(item.id));
     const ordered = [...latest, ...earlier];

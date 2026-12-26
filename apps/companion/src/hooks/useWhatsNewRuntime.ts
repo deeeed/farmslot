@@ -36,14 +36,11 @@ export function useWhatsNewRuntime(): WhatsNewRuntimeContext {
 /** What's New as opened by hand, with the most recent OTA's changes first. */
 export function useManualWhatsNewPayload(): WhatsNewDisplayPayload | null {
   const runtime = useWhatsNewRuntime();
-  const lastOtaItemIds = useWhatsNewStore((s) => s.lastOtaItemIds);
-  const hydrateLastOtaItemIds = useWhatsNewStore((s) => s.hydrateLastOtaItemIds);
+  const lastOta = useWhatsNewStore((s) => s.lastOta);
+  const hydrateLastOta = useWhatsNewStore((s) => s.hydrateLastOta);
   // Settings also opens without farm access, where WhatsNewMonitor is not mounted.
   useEffect(() => {
-    void hydrateLastOtaItemIds();
-  }, [hydrateLastOtaItemIds]);
-  return useMemo(
-    () => buildManualWhatsNewPayload(runtime, lastOtaItemIds),
-    [runtime, lastOtaItemIds],
-  );
+    void hydrateLastOta();
+  }, [hydrateLastOta]);
+  return useMemo(() => buildManualWhatsNewPayload(runtime, lastOta), [runtime, lastOta]);
 }

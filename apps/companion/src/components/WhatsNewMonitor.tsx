@@ -50,11 +50,11 @@ async function persistWhatsNewState(state: WhatsNewPersistedState): Promise<void
   if (writes.length > 0) {
     await AsyncStorage.multiSet(writes);
   }
+  useWhatsNewStore.getState().setLastOta(state);
 }
 
 export const WhatsNewMonitor = React.memo(function WhatsNewMonitor() {
   const runtime = useWhatsNewRuntime();
-  const setLastOtaItemIds = useWhatsNewStore((s) => s.setLastOtaItemIds);
   const [modalState, setModalState] = useState<{
     payload: WhatsNewDisplayPayload;
     onDismissState: WhatsNewPersistedState;
@@ -103,7 +103,6 @@ export const WhatsNewMonitor = React.memo(function WhatsNewMonitor() {
     const nextState = modalState.onDismissState;
     setModalState(null);
     await persistWhatsNewState(nextState);
-    setLastOtaItemIds(nextState.lastOtaItemIds);
   };
 
   if (!modalState) return null;
