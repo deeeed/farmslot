@@ -104,6 +104,8 @@ export class NativeWorkspace extends LitElement {
   /** Hosted beside Chat: show Expand / Restore (the session view owns the layout). */
   @property({ type: Boolean }) expandable = false;
   @property({ type: Boolean }) expanded = false;
+  /** Selected diff lines take a note, sent as a `diff-line-comment` event. */
+  @property({ type: Boolean }) allowComments = false;
   @property({ attribute: false }) api: NativeSessionApi = gateway;
   @property({ attribute: false }) worker?: NativeWorkerControlTarget;
   @state() tab: WorkspaceTab = 'changes';
@@ -219,11 +221,7 @@ export class NativeWorkspace extends LitElement {
       reads: this.reads,
       prefetchReads: this.prefetchReads,
       cache: this.getCache(),
-      target: {
-        sessionId: this.sessionId,
-        executionNodeId: this.executionNodeId,
-        worker: this.worker,
-      },
+      target: this.sessionTarget(),
       scopeKey: this.scopeKey(),
       nextRevision: () => ++this.revision,
       isCurrentRevision: (rev) => rev === this.revision,
@@ -238,13 +236,13 @@ export class NativeWorkspace extends LitElement {
     return (this.mediaState ??= new WorkspaceMediaState(this));
   }
 
+  private sessionTarget() {
+    const { sessionId, executionNodeId, worker } = this;
+    return { sessionId, executionNodeId, worker };
+  }
+
   private mediaTarget() {
-    return {
-      sessionId: this.sessionId,
-      executionNodeId: this.executionNodeId,
-      worker: this.worker,
-      scopeKey: this.scopeKey(),
-    };
+    return { ...this.sessionTarget(), scopeKey: this.scopeKey() };
   }
 
   protected override willUpdate() {
@@ -391,11 +389,7 @@ export class NativeWorkspace extends LitElement {
     )
       return;
     const scopeKey = this.scopeKey();
-    const target = {
-      sessionId: this.sessionId,
-      executionNodeId: this.executionNodeId,
-      worker: this.worker,
-    };
+    const target = this.sessionTarget();
     const key = display === 'diff' ? `${display}:${diffKey}` : `${display}:${path}`;
     (this.prefetchScheduler ??= new HoverPrefetchScheduler()).schedule(key, () => {
       void prefetchWorkspaceEntry({
@@ -621,6 +615,7 @@ export class NativeWorkspace extends LitElement {
         .filename=${diff.path}
         .diff=${diff.diff}
         .diffStyle=${this.diffLayout ?? 'unified'}
+        .allowComments=${this.allowComments}
       ></pierre-diff-view>`;
     return this.tab === 'files' || this.testFilter.hides(diff.path)
       ? this.testFilter.renderFileDiff(diff.path, review)

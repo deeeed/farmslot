@@ -28,6 +28,7 @@ import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { readChatToolbarControls } from '../../../utils/ui-density.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import type { WorkbenchTab } from '../../workbench/workbench-model.js';
+import { commentDraftItem } from '../native-pasted-text.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import {
   isCopilotNativeSession,
@@ -51,6 +52,7 @@ import {
   resolveCachedLivenessSummary,
 } from './native-session-view-activity-effects.js';
 import { cycleDisplayMode } from './native-session-view-composer-effects.js';
+import { addComposerItems } from './native-session-view-composer-field.js';
 import { toggleFullscreen } from './native-session-view-launch-effects.js';
 import { resolvedCopilotTarget } from './native-session-view-model.js';
 import { loadOmittedOutput } from './native-session-view-paging.js';
@@ -113,6 +115,9 @@ function renderWorkspace(host: NativeSessionViewState, session: NativeSessionInf
   return html`<native-workspace
     ?disableUrlSync=${host.compact}
     ?expandable=${!host.compact}
+    ?allowComments=${host.inputAllowed}
+    @diff-line-comment=${(event: HTMLElementEventMap['diff-line-comment']) =>
+      addComposerItems(host, [commentDraftItem(event.detail)], false)}
     .expanded=${host.workspaceExpanded}
     @workspace-expand-toggle=${(event: CustomEvent<{ expanded: boolean }>) => {
       event.stopPropagation();

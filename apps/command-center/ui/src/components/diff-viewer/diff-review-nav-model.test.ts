@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  formatReviewNote,
   formatReviewNotesBatch,
   isEditableKeyboardEvent,
   isEditableKeyboardTarget,
   isLowSignalDiffPath,
   nextUnviewedDiffPath,
+  reviewNoteRef,
   stepDiffIndex,
 } from './diff-review-nav-model.js';
 
@@ -183,4 +185,18 @@ test('isEditableKeyboardEvent checks composedPath across Shadow DOM hosts', () =
     }),
     false,
   );
+});
+
+test('formatReviewNote names the lines, shows their patch text and then the note', () => {
+  const note = { filename: 'src/a.ts', lineNumber: 4, code: '+const a = 1;', note: ' Rename. ' };
+  assert.equal(formatReviewNote(note), '**`src/a.ts:4`**\n```diff\n+const a = 1;\n```\nRename.');
+  assert.equal(reviewNoteRef({ ...note, endLineNumber: 4 }), 'src/a.ts:4');
+  assert.equal(reviewNoteRef({ ...note, endLineNumber: 7 }), 'src/a.ts:4-7');
+  assert.equal(reviewNoteRef({ ...note, lineNumber: null }), 'src/a.ts');
+  assert.match(
+    formatReviewNote({ ...note, removed: true }),
+    /^\*\*`src\/a\.ts:4`\*\* \(removed\)\n/,
+  );
+  // Markdown in a diff cannot close the block around it.
+  assert.match(formatReviewNote({ ...note, code: '+```ts' }), /\n````diff\n\+```ts\n````\n/);
 });

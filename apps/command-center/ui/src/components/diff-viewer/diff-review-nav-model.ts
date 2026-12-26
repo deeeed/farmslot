@@ -1,6 +1,10 @@
 export interface DiffReviewNote {
   filename: string;
   lineNumber: number | null;
+  /** The last line of a selection of several. */
+  endLineNumber?: number;
+  /** The lines are only in the old file, which their numbers are of. */
+  removed?: boolean;
   code: string;
   note: string;
 }
@@ -75,6 +79,24 @@ export function stepDiffIndex(length: number, current: number, delta: number, wr
     return Math.min(length - 1, Math.max(0, current + delta));
   }
   return (((current + delta) % length) + length) % length;
+}
+
+/** Where a note points: `path:12`, or `path:12-15` for a selection of several lines. */
+export function reviewNoteRef(note: Omit<DiffReviewNote, 'note' | 'code'>): string {
+  const { filename, lineNumber, endLineNumber = lineNumber } = note;
+  if (lineNumber === null) return filename;
+  return `${filename}:${lineNumber}${endLineNumber === lineNumber ? '' : `-${endLineNumber}`}`;
+}
+
+/** One note as a Markdown block of a chat message; its code is patch lines. */
+export function formatReviewNote(note: DiffReviewNote): string {
+  const longestRun = Math.max(0, ...(note.code.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(Math.max(3, longestRun + 1));
+  return [
+    `**\`${reviewNoteRef(note)}\`**${note.removed ? ' (removed)' : ''}`,
+    `${fence}diff\n${note.code}\n${fence}`,
+    note.note.trim(),
+  ].join('\n');
 }
 
 /** Formats collected diff line review notes into clean Markdown for clipboard or agent handoff. */

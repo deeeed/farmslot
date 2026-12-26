@@ -4,6 +4,8 @@ import {
   pasteSizeLabel,
 } from '@farmslot/protocol/native-session-models/composer-extras';
 
+import { reviewNoteRef } from '../diff-viewer/diff-review-nav-model.js';
+
 import type { DraftNativeAttachment } from './native-attachments.js';
 
 /**
@@ -88,10 +90,15 @@ export function orderDraftItems(draft: string, items: DraftItems): DraftNativeAt
 export function draftTokenLabels(draft: string, items: DraftItems): Map<string, string> {
   const byId = new Map(items.map((item) => [item.attachmentId, item]));
   const labels = new Map<string, string>();
-  const count = { Pasted: 0, Image: 0, File: 0 };
+  const count = { Comment: 0, Pasted: 0, Image: 0, File: 0 };
   for (const id of draftTokenIds(draft)) {
     const item = byId.get(id);
     if (!item || labels.has(id)) continue;
+    if (item.comment) {
+      const place = reviewNoteRef(item.comment).split('/').at(-1);
+      labels.set(id, `[Comment #${(count.Comment += 1)} · ${place}]`);
+      continue;
+    }
     const kind =
       item.pastedText !== undefined ? 'Pasted' : item.kind === 'image' ? 'Image' : 'File';
     const detail =
@@ -105,9 +112,24 @@ export function draftTokenLabels(draft: string, items: DraftItems): Map<string, 
   return labels;
 }
 
+/** Pasted text where it was pasted; a comment on diff lines as a paragraph of its own there. */
 export function expandPastes(draft: string, items: DraftItems): string {
-  const pastes = new Map(items.map((item) => [item.attachmentId, item.pastedText]));
-  return draft.replace(TOKEN, (token, id: string) => pastes.get(id) ?? token);
+  const byId = new Map(items.map((item) => [item.attachmentId, item]));
+  let text = '';
+  let afterComment = false;
+  for (const part of draftParts(draft)) {
+    const item = 'id' in part ? byId.get(part.id) : undefined;
+    let next = 'id' in part ? (item?.pastedText ?? draftToken(part.id)) : part.text;
+    if (item?.comment) text = text.trimEnd();
+    else if (afterComment) {
+      if (!next.trim()) continue;
+      next = next.replace(/^(?:[ \t]*\n)+|^[ \t]+/, '');
+    }
+    const apart = (item?.comment || afterComment) && text;
+    text += (apart ? '\n\n' : '') + next;
+    afterComment = Boolean(item?.comment);
+  }
+  return text;
 }
 
 /** Files as the numbered markers the model reads; an item no longer held leaves nothing. */

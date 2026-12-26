@@ -7,9 +7,10 @@ import type { DraftNativeAttachment } from '../native-attachments.js';
 import {
   discardDraftAttachments,
   draftAttachmentsKey,
+  patchDraftAttachment,
   putDraftAttachments,
 } from '../native-draft-attachments-store.js';
-import { splitDraftItems } from '../native-pasted-text.js';
+import { commentDraftItem, splitDraftItems } from '../native-pasted-text.js';
 
 import { applyMessageContextPrefix } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
@@ -60,6 +61,22 @@ export function replaceComposerItem(
   const field = composerField(host, forNewSession);
   if (field) field.replaceItem(id, text);
   else discardDraftAttachments(draftAttachmentsKey(host, forNewSession), id);
+}
+
+/** Rewrites the note of a diff comment; its chip stays where it is. */
+export function editComposerComment(
+  host: NativeSessionViewState,
+  id: string,
+  note: string,
+  forNewSession: boolean,
+): void {
+  const comment = composerItems(host, forNewSession).find((i) => i.attachmentId === id)?.comment;
+  if (!comment || !note.trim()) return;
+  patchDraftAttachment(
+    draftAttachmentsKey(host, forNewSession),
+    id,
+    commentDraftItem({ ...comment, note: note.trim() }, id),
+  );
 }
 
 export function handleTokensChanged(
