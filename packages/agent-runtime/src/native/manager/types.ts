@@ -71,6 +71,16 @@ export class NativeCommandReceipts extends Map<string, StoredCommand> {
     else this.queued.delete(command.commandId);
   }
 
+  /** Put the queue back in the order of `ids`, the queued commands of an earlier copy. */
+  restoreQueue(ids: readonly string[]): void {
+    for (const id of ids) {
+      const command = this.queued.get(id);
+      if (!command) continue;
+      this.queued.delete(id);
+      this.queued.set(id, command);
+    }
+  }
+
   queuedValues(): IterableIterator<StoredCommand> {
     return this.queued.values();
   }

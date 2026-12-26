@@ -1,0 +1,1 @@
+- A long settled session whose saved summary is missing or outdated, as after a host stop, opens by reading only what its journal gained since its last checkpoint. An 805 MiB journal loads in 22 ms instead of 912 ms. A journal without a checkpoint is still read whole once.

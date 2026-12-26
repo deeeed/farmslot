@@ -62,35 +62,42 @@ function truncateIncompleteJournalTailSync(fd: number, fileSize: number): number
 function flushJournalLine(
   carry: Buffer[],
   segment: Buffer,
-  visitor: (line: string) => void,
+  end: number,
+  visitor: (line: string, end: number) => void,
 ): number {
   if (!carry.length) {
     if (!segment.length) return 0;
-    visitor(segment.toString('utf8'));
+    visitor(segment.toString('utf8'), end);
     return 1;
   }
   if (segment.length) carry.push(segment);
   const raw = carry.length === 1 ? carry[0]! : Buffer.concat(carry);
   carry.length = 0;
   if (!raw.length) return 0;
-  visitor(raw.toString('utf8'));
+  visitor(raw.toString('utf8'), end);
   return 1;
 }
 
 /**
  * Drop only an incomplete final write and stream every non-empty JSONL line in order using bounded
- * chunk reads, avoiding materializing large journals into a single string/array.
+ * chunk reads, avoiding materializing large journals into a single string/array. Starts at byte
+ * `from`, the start of a line; the visitor also gets the offset after each line's newline.
  */
-export function forEachJournalLineSync(path: string, visitor: (line: string) => void): number {
+export function forEachJournalLineSync(
+  path: string,
+  visitor: (line: string, end: number) => void,
+  from = 0,
+): number {
   const fd = openSync(path, 'r+');
   try {
     const validEnd = truncateIncompleteJournalTailSync(fd, fstatSync(fd).size);
     if (validEnd === 0) return 0;
     const chunk = Buffer.allocUnsafe(Math.min(JOURNAL_SCAN_CHUNK_BYTES, validEnd));
     const carry: Buffer[] = [];
-    let offset = 0;
+    let offset = from;
     let count = 0;
     while (offset < validEnd) {
+      const chunkStart = offset;
       const bytesRead = readSync(fd, chunk, 0, Math.min(chunk.length, validEnd - offset), offset);
       if (bytesRead <= 0) break;
       offset += bytesRead;
@@ -101,8 +108,9 @@ export function forEachJournalLineSync(path: string, visitor: (line: string) => 
           carry.push(Buffer.from(chunk.subarray(start, bytesRead)));
           break;
         }
-        count += flushJournalLine(carry, chunk.subarray(start, newline), visitor);
+        const segment = chunk.subarray(start, newline);
         start = newline + 1;
+        count += flushJournalLine(carry, segment, chunkStart + start, visitor);
       }
     }
     return count;

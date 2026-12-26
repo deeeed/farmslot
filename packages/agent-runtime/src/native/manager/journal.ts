@@ -14,8 +14,6 @@ import {
 import { basename, dirname, join } from 'node:path';
 
 import {
-  foldNativeSessionAnalyticsEvent,
-  type NativeSessionAnalyticsAccumulator,
   type NativeSessionArchiveReceipt,
   type NativeSessionEvent,
   type NativeSessionInfo,
@@ -28,7 +26,15 @@ import { NativeWorkerHistory } from '../worker-history.js';
 
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
 import { flushDeltas } from './delta-batch.js';
-import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
+import {
+  advanceCheckpoint,
+  foldJournal,
+  isOwnDirectory,
+  openFold,
+  removeCheckpoint,
+  saveFold,
+} from './journal-checkpoint.js';
+import { hydrateRecord, replayJournal } from './journal-replay.js';
 import { recordInterruptedRestore } from './restore-record.js';
 import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
@@ -172,55 +178,40 @@ export type JournalScanResult =
   | { status: 'settled'; record: SessionRecord }
   | { status: 'unsettled' };
 
-// Index turn boundaries during the existing scan without building conversation projections.
+// Index turn boundaries during the scan, from the last checkpoint on, without building
+// conversation projections.
 export function scanSettledJournalSummary(state: ManagerState, path: string): JournalScanResult {
-  let info: NativeSessionInfo | undefined;
-  let context: Record<string, string> | undefined;
-  let pending: NativeSessionEvent[] = [];
-  let restoring = false;
-  let index = new TurnIndex();
-  const commands = new NativeCommandReceipts();
-  let first: NativeSessionEvent | undefined;
-  let analytics: NativeSessionAnalyticsAccumulator | undefined;
-  const lines = forEachJournalLineSync(path, (line) => {
-    const entry = JSON.parse(line) as JournalEntry;
-    if (entry.info !== undefined) info = restoreJournalInfo({ ...entry, info: entry.info }, info);
-    if (entry.context !== undefined) context = entry.context;
-    if (entry.pending !== undefined) pending = entry.pending;
-    if (entry.fileRestore) restoring = Boolean(entry.fileRestore.writing);
-    if (!info?.workerManaged)
-      for (const command of entry.commands ?? []) commands.set(command.commandId, command);
-    if (entry.event) {
-      first ??= entry.event;
-      index.add(entry.event, commands);
-      analytics = foldNativeSessionAnalyticsEvent(analytics, entry.event);
-    }
-  });
-  if (!lines) return { status: 'empty' };
+  const fold = openFold(state, path);
+  const from = fold.offset;
+  foldJournal(path, fold);
+  if (!fold.offset) return { status: 'empty' };
+  const { info, context, commands, analytics, first } = fold;
   if (!info || !context) throw new Error('Native journal has no durable session identity');
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
   if (
-    restoring ||
-    !isSettledState(info, pending.length) ||
+    fold.restoring ||
+    !isSettledState(info, fold.pending.length) ||
     info.id !== basename(path, '.journal')
   ) {
     return { status: 'unsettled' };
   }
   // Reindex only if a later receipt changed a potential boundary. Never retain earlier tool payloads.
-  if (index.needsReplay(commands)) {
-    index = new TurnIndex();
+  const reindex = fold.index.needsReplay(commands);
+  if (reindex) {
+    const index = (fold.index = new TurnIndex());
     forEachJournalLineSync(path, (line) => {
       const { event } = JSON.parse(line) as JournalEntry;
       if (event) index.add(event, commands);
     });
   }
+  saveFold(state, path, fold, reindex ? 0 : from);
   const summaryInfo = attachSessionLiveUsage(info, analytics);
   const record = createDormantSessionRecord(state, path, summaryInfo, context);
   if (!info.workerManaged)
     dormantWindows.set(
       record,
-      savedWindow({ info, commands, analytics, events: first ? [first] : [] }, index),
+      savedWindow({ info, commands, analytics, events: first ? [first] : [] }, fold.index),
     );
   writeSummary(state, record, path);
   return { status: 'settled', record };
@@ -325,16 +316,16 @@ export function persistRecord(
   const { info, context, fileRestore, pending, processes, availableCommands } = encoded;
   const journal = join(state.root, `${record.info.id}.journal`);
   const fd = openSync(journal, 'a', 0o600);
-  let created: boolean;
+  let size: number;
   try {
-    created = fstatSync(fd).size === 0;
+    ({ size } = fstatSync(fd));
     writeFileSync(fd, `${JSON.stringify(entry)}\n`);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
   // Only a new file changes the directory; later entries need just the file's own sync.
-  if (created) fsyncDirectory(state.root);
+  if (!size) fsyncDirectory(state.root);
   // Release spent input only once this entry is durable: a failed append leaves a restored queued
   // message whole. The release itself is journaled by the next entry.
   for (const command of record.commands.values()) record.commands.releaseIfAged(command);
@@ -361,6 +352,7 @@ export function persistRecord(
   } else if (entry.info || entry.pending) {
     rmSync(summaryPath(state, journal), { force: true });
   }
+  advanceCheckpoint(state, record, journal, size);
 }
 
 export function sessionRecord(state: ManagerState, owner: string, id: string): SessionRecord {
@@ -405,15 +397,16 @@ export function loadPersistedSessions(
       if (isSettledState(record.info, record.pendingRequests.size)) evictRecord(state, record);
     } else hostStopped(record);
   }
-  // A summary whose journal is gone (archived, or removed by hand) is not kept.
-  const summaries = join(state.root, 'summaries');
-  if (existsSync(summaries))
-    for (const name of readdirSync(summaries))
+  // A summary or checkpoint whose journal is gone (archived, or removed by hand) is not kept.
+  for (const directory of ['summaries', 'scans'].map((name) => join(state.root, name))) {
+    if (!isOwnDirectory(directory)) continue;
+    for (const name of readdirSync(directory))
       if (
         name.endsWith('.json') &&
         !existsSync(join(state.root, `${basename(name, '.json')}.journal`))
       )
-        rmSync(join(summaries, name), { force: true });
+        rmSync(join(directory, name), { force: true });
+  }
   // Sweep orphaned or stale staged attachments from crashed/closed sessions on startup.
   const activeAttachmentSessions = new Set<string>();
   for (const [id, record] of state.sessions) {
@@ -477,6 +470,7 @@ export function archiveSessions(
     hydratedOf(state).delete(record);
     state.persisted.delete(record);
     rmSync(summaryPath(state, journal), { force: true });
+    removeCheckpoint(state, journal);
     state.attachments.cleanupSession(sessionId);
     return { sessionId, outcome: 'archived' };
   });
