@@ -20,7 +20,11 @@ import { PRMonitoringService, setActivePRMonitoringService } from '../pr-monitor
 import { PRMonitorStore } from '../pr-monitoring/store.js';
 import { makeRun } from '../run-engine/test-fixtures.js';
 
-import { ensureWatchedPrMonitor, monitoredPrSignals } from './session-watch-pr-source.js';
+import {
+  createMonitoredWatch,
+  ensureWatchedPrMonitor,
+  monitoredPrSignals,
+} from './session-watch-pr-source.js';
 import { evaluatePrTrigger } from './session-watch-pr-triggers.js';
 import { settlePrSnapshot } from './session-watch-triggers.js';
 import { SessionWatchEngine } from './session-watches.js';
@@ -62,6 +66,15 @@ const conflict = (revision = 'base-1:head-1'): PRMonitorSignal => ({
   url: URL,
 });
 
+function input(on: NativeSessionPrWatchTrigger[], idempotencyKey?: string) {
+  const parsed = normalizeNativeSessionWatchCreate(
+    { sessionId: SESSION, watch: { kind: 'pr', pr: `${REPO}#1`, on }, idempotencyKey },
+    Date.now(),
+  );
+  assert.ok(parsed.ok);
+  return parsed.value;
+}
+
 async function harness() {
   const dir = mkdtempSync(path.join(root, 'case-'));
   const file = path.join(dir, 'watches.json');
@@ -71,6 +84,7 @@ async function harness() {
     checks: undefined as Record<string, unknown>[] | undefined,
     unreadable: false,
     head: 'head-1',
+    observedHead: 'head-1',
   };
   const runs: Run[] = [];
   const sent: string[] = [];
@@ -82,7 +96,7 @@ async function harness() {
       if (github.unreadable) throw new Error('PR is unavailable to the selected GitHub account');
       return {
         checkedAt: new Date().toISOString(),
-        headSha: 'head-1',
+        headSha: github.observedHead,
         title: 'PR',
         author: 'author',
         state: github.state,
@@ -114,7 +128,7 @@ async function harness() {
             ? { status: 'fulfilled', value: github.checks }
             : { status: 'rejected', reason: new Error('no checks reported') },
         ),
-        ...(requester ? await monitoredPrSignals(requester, repo, number) : {}),
+        ...(requester ? await monitoredPrSignals(requester, repo, number, github.head) : {}),
       }),
     });
   const h = {
@@ -129,13 +143,13 @@ async function harness() {
       h.engine = open();
     },
     watch: async (on: NativeSessionPrWatchTrigger[]) => {
-      await ensureWatchedPrMonitor(ALICE, REPO, 1, account);
-      const parsed = normalizeNativeSessionWatchCreate(
-        { sessionId: SESSION, watch: { kind: 'pr', pr: `${REPO}#1`, on } },
-        Date.now(),
+      const { watch } = await createMonitoredWatch(
+        h.engine,
+        ALICE.principalId,
+        input(on),
+        ALICE,
+        account,
       );
-      assert.ok(parsed.ok);
-      const { watch } = await h.engine.create(ALICE.principalId, parsed.value, ALICE);
       await h.engine.settled();
       return watch;
     },
@@ -214,11 +228,12 @@ test('CI settlement joins a signal watch once per settlement instead of ending i
   await h.observe([]);
   assert.equal(h.sent.length, 1);
   assert.match(h.sent[0]!, /CI settled \(1 fail\)/u);
-  h.github.checks = check('pending', '0');
+  h.github.checks = check('pending', '1');
   await h.observe([]);
-  h.github.checks = check('fail', '2');
+  assert.equal(h.sent.length, 1, 'running again wakes nobody');
+  h.github.checks = check('fail', '1');
   await h.observe([]);
-  assert.equal(h.sent.length, 2, 'a rerun with the same result is a new settlement');
+  assert.equal(h.sent.length, 2, 'a rerun that ends with identical rows is a new settlement');
   h.github.head = 'head-2';
   await h.observe([]);
   assert.equal(h.sent.length, 3, 'a new head with identical status rows is a new settlement');
@@ -289,6 +304,58 @@ test('an unreadable PR leaves no monitor; paused monitors are refused, finished 
     ensureWatchedPrMonitor(ALICE, REPO, 1, account),
     (error: { code?: string }) => error.code === 'PR_MONITOR_INACTIVE',
   );
+});
+
+test('a conflict seen on an older head waits until monitoring observed the new push', async () => {
+  const h = await harness();
+  await h.watch(['conflict']);
+  h.github.head = 'head-2';
+  await h.observe([conflict()]);
+  assert.equal(h.sent.length, 0);
+  h.github.observedHead = 'head-2';
+  await h.observe([conflict('base-1:head-2')]);
+  assert.equal(h.sent.length, 1);
+});
+
+test('a watch monitor never takes the place of the project enrollment of the same PR', async () => {
+  const h = await harness();
+  await h.watch(['feedback']);
+  const own = await h.monitoring.subscribe('alice', {
+    pr: { host: 'github.com', repo: REPO, number: 1 },
+    account: await account(),
+    project: 'demo',
+    policy: { mode: 'notify-only' },
+    pollIntervalMs: 300_000,
+    watchedChecks: [],
+    automaticAttemptLimit: 2,
+    cooldownMs: 300_000,
+  });
+  assert.equal(own.config.project, 'demo');
+  assert.equal(h.monitoring.store.snapshot().monitors.length, 2);
+});
+
+test('a refused watch leaves no monitor, and a failed enrollment leaves no watch', async () => {
+  const h = await harness();
+  const create = (value: ReturnType<typeof input>) =>
+    createMonitoredWatch(h.engine, 'alice', value, ALICE, account);
+  h.github.unreadable = true;
+  await assert.rejects(create(input(['feedback'], 'key')), /unavailable/u);
+  assert.deepEqual(h.engine.store.all(), []);
+  h.github.unreadable = false;
+  assert.equal((await create(input(['feedback'], 'key'))).created, true, 'the key can be retried');
+
+  const full = await harness();
+  for (let i = 0; i < NATIVE_SESSION_WATCH_LIMITS.maxActivePerSession; i += 1)
+    await full.engine.create('alice', {
+      sessionId: SESSION,
+      executionNodeId: 'local',
+      spec: { kind: 'timer', fireAt: new Date(Date.now() + 3_600_000 + i).toISOString() },
+    });
+  await assert.rejects(
+    createMonitoredWatch(full.engine, 'alice', input(['feedback']), ALICE, account),
+    (error: { code?: string }) => error.code === 'NATIVE_SESSION_WATCH_LIMIT',
+  );
+  assert.equal(full.monitoring.store.snapshot().monitors.length, 0);
 });
 
 test('a finished automatic-repair monitor is never restarted by a watch', async () => {

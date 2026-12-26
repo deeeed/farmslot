@@ -45,20 +45,24 @@ function signalHit(
   ciSettled: string | undefined,
   nowMs: number,
 ): WatchTriggerHit | undefined {
-  const delivered = watch.deliveredSignals ?? {};
+  const { [CI_KEY]: settled, ...others } = watch.deliveredSignals ?? {};
+  // Checks running again forget the last settlement: a rerun can end with identical rows.
+  const rerunning = settled !== undefined && Boolean(pr.buckets?.includes('pending'));
+  const delivered = rerunning ? others : (watch.deliveredSignals ?? {});
   const stale = (pr.signalsAt ?? '') < (watch.signalsAt ?? '');
   const fresh = (stale ? [] : (pr.signals ?? [])).filter((signal) => {
     const trigger = SIGNAL_TRIGGERS[signal.kind];
     return trigger && spec.on.includes(trigger) && delivered[signalKey(signal)] !== signal.revision;
   });
   const comments = fresh.filter((signal) => signal.kind === 'feedback');
-  const others = fresh.filter((signal) => signal.kind !== 'feedback');
+  const urgent = fresh.filter((signal) => signal.kind !== 'feedback');
   const ci = ciSettled && pr.ciRevision && delivered[CI_KEY] !== pr.ciRevision ? ciSettled : '';
-  const commentOnly = others.length === 0 && !ci;
+  const commentOnly = urgent.length === 0 && !ci;
   // Comments held back by the pause stay undelivered; the next other signal carries them.
-  if (commentOnly && (comments.length === 0 || watch.feedbackPausedAt)) return undefined;
+  if (commentOnly && (comments.length === 0 || watch.feedbackPausedAt))
+    return rerunning ? { final: false, patch: { deliveredSignals: delivered } } : undefined;
 
-  const parts = others.map((signal) => `${signal.summary} (${signal.url})`);
+  const parts = urgent.map((signal) => `${signal.summary} (${signal.url})`);
   if (comments.length > 0) parts.push(describeFeedback(comments));
   if (ci) parts.push(ci);
   const commentOnlyWakes = commentOnly ? (watch.commentOnlyWakes ?? 0) + 1 : 0;

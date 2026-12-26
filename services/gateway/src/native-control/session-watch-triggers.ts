@@ -18,6 +18,8 @@ export interface WatchPrSnapshot {
   state: string;
   /** gh check buckets: pass, fail, pending, skipping, cancel. Undefined when checks were unreadable. */
   buckets?: string[];
+  /** The head commit the state was read at. */
+  head?: string;
   /** Changes whenever any check reruns, so a persistent watch sees each settlement once. */
   ciRevision?: string;
   /** Outstanding review, feedback and conflict signals from the requester's PR monitor. */
@@ -27,7 +29,8 @@ export interface WatchPrSnapshot {
 }
 
 export interface WatchTriggerHit {
-  reason: string;
+  /** Absent: only `patch` is recorded and nobody is woken. */
+  reason?: string;
   /** False keeps the watch armed for the next signal. */
   final: boolean;
   /** Watch fields that must commit together with the wake. */
@@ -60,11 +63,13 @@ export function settlePrSnapshot(
 ): WatchPrSnapshot {
   if (view.status === 'rejected') throw view.reason;
   const state = typeof view.value.state === 'string' ? view.value.state : '';
-  if (checks.status === 'rejected') return { state };
+  const { headRefOid } = view.value;
+  const base = { state, ...(typeof headRefOid === 'string' ? { head: headRefOid } : {}) };
+  if (checks.status === 'rejected') return base;
   const buckets = checks.value.flatMap((check) =>
     typeof check.bucket === 'string' ? [check.bucket] : [],
   );
-  return { state, buckets, ciRevision: ciRevision(view.value.headRefOid, checks.value) };
+  return { ...base, buckets, ciRevision: ciRevision(headRefOid, checks.value) };
 }
 
 export function runReason(

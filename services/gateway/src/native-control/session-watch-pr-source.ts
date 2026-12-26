@@ -1,10 +1,12 @@
 // Where PR watches read from: GitHub for merge and CI state, PR monitoring for review signals.
 import {
   monitoredPRKey,
+  type NormalizedNativeSessionWatchCreate,
   type PRMonitor,
   type PRMonitorConfig,
   type PRMonitorObservation,
   type PRSourceAccount,
+  watchesPrSignals,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -21,7 +23,14 @@ import {
 import { samePrincipalOwner } from '../security/work-originator.js';
 
 import { settlePrSnapshot, type WatchPrSnapshot } from './session-watch-triggers.js';
+import type { SessionWatchEngine } from './session-watches.js';
 import type { WatchRequester } from './session-watches-store.js';
+
+/**
+ * Part of a monitor's identity. It keeps a watch's notify-only monitor apart from the project's own
+ * enrollment of the same PR, which may repair automatically and must keep its configuration.
+ */
+const WATCH_MONITOR_TEAM = 'chat-watch';
 
 type ResolveAccount = (ownerId: string, repo: string) => Promise<PRSourceAccount>;
 
@@ -79,10 +88,17 @@ export async function monitoredPrSignals(
   requester: WatchRequester,
   repo: string,
   number: number,
+  head?: string,
 ): Promise<Pick<WatchPrSnapshot, 'signals' | 'signalsAt'>> {
   const found = requesterMonitor(requester, repo, number);
   const observation = found && (await currentObservation(found.service, found.monitor));
-  return observation ? { signals: observation.signals, signalsAt: observation.checkedAt } : {};
+  if (!observation) return {};
+  // A push may have fixed a conflict seen on the previous head; wait for the next observation.
+  const moved = head !== undefined && observation.headSha !== head;
+  return {
+    signals: observation.signals.filter((signal) => !moved || signal.kind !== 'conflict'),
+    signalsAt: observation.checkedAt,
+  };
 }
 
 function readGitHub(repo: string, number: number, account?: ServiceOpts['account']) {
@@ -109,7 +125,7 @@ export async function readWatchedPr(
   }
   const snapshot = settlePrSnapshot(view, checks);
   if (!requester || snapshot.state !== 'OPEN') return snapshot;
-  return { ...snapshot, ...(await monitoredPrSignals(requester, repo, number)) };
+  return { ...snapshot, ...(await monitoredPrSignals(requester, repo, number, snapshot.head)) };
 }
 
 /**
@@ -146,6 +162,7 @@ export async function ensureWatchedPrMonitor(
   const config: PRMonitorConfig = {
     pr: { host: defaultGitHubHost(), repo, number },
     account: await resolveAccount(principalId, repo),
+    teamId: WATCH_MONITOR_TEAM,
     policy: { mode: 'notify-only' },
     pollIntervalMs: 300_000,
     watchedChecks: [],
@@ -154,4 +171,32 @@ export async function ensureWatchedPrMonitor(
   };
   await service.verifyPRReadable(config, principalId, generation);
   return service.subscribe(principalId, config, undefined, generation);
+}
+
+/**
+ * Creates a watch and, for PR signals, its monitoring. The watch comes first, so a refused create
+ * never leaves a monitor behind; a new watch whose PR cannot be monitored is removed again.
+ */
+export async function createMonitoredWatch(
+  engine: SessionWatchEngine,
+  owner: string,
+  input: NormalizedNativeSessionWatchCreate,
+  requester: WatchRequester,
+  resolveAccount?: ResolveAccount,
+): ReturnType<SessionWatchEngine['create']> {
+  const result = await engine.create(owner, input, requester);
+  const { id, spec, state } = result.watch;
+  if (state !== 'active' || spec.kind !== 'pr' || !watchesPrSignals(spec)) return result;
+  try {
+    await ensureWatchedPrMonitor(requester, spec.repo, spec.number, resolveAccount);
+  } catch (error) {
+    if (result.created) {
+      await engine.cancel(id, () => owner);
+      // A kept record would answer a retry with the same idempotency key.
+      await engine.store.commit(id, undefined);
+    }
+    throw error;
+  }
+  engine.onPrChanged(spec.repo, spec.number);
+  return result;
 }

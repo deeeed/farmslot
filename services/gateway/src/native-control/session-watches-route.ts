@@ -32,13 +32,9 @@ import {
   onSessionLinksSaved,
   sessionLinks,
 } from './session-links.js';
-import { ensureWatchedPrMonitor, readWatchedPr } from './session-watch-pr-source.js';
+import { createMonitoredWatch, readWatchedPr } from './session-watch-pr-source.js';
 import { SessionWatchEngine, type SessionWatchPorts } from './session-watches.js';
-import {
-  admitWatch,
-  defaultSessionWatchesFile,
-  SessionWatchStore,
-} from './session-watches-store.js';
+import { defaultSessionWatchesFile, SessionWatchStore } from './session-watches-store.js';
 
 let engine: SessionWatchEngine | undefined;
 let stopSessionPruning: (() => void) | undefined;
@@ -168,18 +164,12 @@ async function createWatch(
     throw new GatewayMethodError('AUTH_FORBIDDEN', 'PR signal watches need PR monitoring access');
   const session = await assertWatchableSession(owner, input.executionNodeId, input.sessionId);
   const requester = { principalId: principal.id, generation: principal.generation ?? 0 };
-  // Admission runs first, so a create over the watch limit never leaves a monitor behind.
-  const existing = admitWatch(requireEngine().store, owner, input);
-  const admitted = existing?.spec ?? spec;
-  const waiting = !existing || existing.state === 'active';
-  if (waiting && admitted.kind === 'pr' && watchesPrSignals(admitted))
-    await ensureWatchedPrMonitor(requester, admitted.repo, admitted.number);
-  const result = await requireEngine().create(owner, input, requester);
+  const result = await createMonitoredWatch(requireEngine(), owner, input, requester);
   const effectiveSpec = result.watch.spec;
   if (effectiveSpec.kind === 'pr') {
     const ref = { executionNodeId: input.executionNodeId, sessionId: input.sessionId };
-    const linked = sessionLinks().store.get(ref);
-    if (!linked) {
+    const existing = sessionLinks().store.get(ref);
+    if (!existing) {
       const ownedSession = {
         ...session,
         id: input.sessionId,
@@ -197,7 +187,7 @@ async function createWatch(
         );
       }
       attachAfterCommit(ref, { prs: [nativeSessionGitHubPrLink(effectiveSpec)] });
-    } else if (linked.ownerPrincipalId === owner) {
+    } else if (existing.ownerPrincipalId === owner) {
       // Never rewrite lifecycle state or generation on an existing record from the pre-commit snapshot.
       attachAfterCommit(ref, { prs: [nativeSessionGitHubPrLink(effectiveSpec)] });
     }

@@ -424,8 +424,7 @@ export class SessionWatchEngine {
       if (!hit) return;
       await this.lanes.run(watchId, async () => {
         const current = this.store.get(watchId);
-        if (current?.state !== 'active') return;
-        await this.firing.fire(current, hit.reason, hit.final, epoch, hit.patch);
+        if (current?.state === 'active') await this.firing.apply(current, hit, epoch);
       });
     } finally {
       this.reads.delete(watchId); // Held until the wake commits, so no revision fires twice.
