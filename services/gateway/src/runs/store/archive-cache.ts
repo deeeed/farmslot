@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Run } from '@farmslot/protocol';
 import { parseRunRecordFile } from '@farmslot/run-bundle';
 
+import { coolFinishedRun } from './cold-values.js';
 import { normalizePersistedRun } from './normalize.js';
 import { archivedRunsDirectory, quarantineDirectory, runRecordPath } from './paths.js';
 import { getAllRuns, getRun } from './state.js';
@@ -37,7 +38,10 @@ function archivedRunRecord(file: string, raw: string): Run | null {
   // Same migrations as the live load. Without them a pre-backfill archive keeps
   // a missing familyId and every such run groups under one undefined family,
   // merging lineage across unrelated backlog items.
-  if (archived) normalizePersistedRun(archived);
+  if (archived) {
+    normalizePersistedRun(archived);
+    coolFinishedRun(archived);
+  }
   return archived;
 }
 
