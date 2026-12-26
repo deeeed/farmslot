@@ -462,7 +462,7 @@ test('clean run asks worker debrief with custom .md prompt when ask_on_clean is 
     const quoted = JSON.parse(
       userPrompt
         .split('\nQuoted evidence (JSON):\n')[1]!
-        .split('\n\nQuoted retained conversation')[0]!,
+        .split('\n\nThe reply is rejected unless')[0]!,
     ) as { requestId: string };
     return JSON.stringify({
       requestId: quoted.requestId,
@@ -555,7 +555,7 @@ test('UTF-8 BOM custom prompt preserves raw file digest through frozen settlemen
     const quoted = JSON.parse(
       userPrompt
         .split('\nQuoted evidence (JSON):\n')[1]!
-        .split('\n\nQuoted retained conversation')[0]!,
+        .split('\n\nThe reply is rejected unless')[0]!,
     ) as { requestId: string };
     return JSON.stringify({
       requestId: quoted.requestId,
@@ -634,7 +634,7 @@ test('legacy journals without frozenPolicy replay with legacy defaults under cha
     const quoted = JSON.parse(
       userPrompt
         .split('\nQuoted evidence (JSON):\n')[1]!
-        .split('\n\nQuoted retained conversation')[0]!,
+        .split('\n\nThe reply is rejected unless')[0]!,
     ) as { requestId: string };
     return JSON.stringify({
       requestId: quoted.requestId,

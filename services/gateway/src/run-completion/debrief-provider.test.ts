@@ -224,7 +224,8 @@ test('a test process reads pi config only from an explicit PI_CODING_AGENT_DIR',
   assert.equal((await resolve('sparkshome'))?.kind, 'api');
 });
 
-test('a debrief is asked over the custom provider endpoint and its key is not logged', async (t) => {
+/** An OpenAI-compatible server that streams `reply` and records what it was asked. */
+async function endpoint(t: test.TestContext, reply: { text: string; finish: string }) {
   const requests: Array<{ url?: string; auth?: string; body: Record<string, unknown> }> = [];
   const server = createServer(async (request, response) => {
     let sent = '';
@@ -243,19 +244,30 @@ test('a debrief is asked over the custom provider endpoint and its key is not lo
         choices: [{ index: 0, delta, finish_reason: finish }],
       })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
-    response.write(chunk({ role: 'assistant', content: '{"observations":[]}' }, null));
-    response.end(`${chunk({}, 'stop')}data: [DONE]\n\n`);
+    response.write(chunk({ role: 'assistant', content: reply.text }, null));
+    response.end(`${chunk({}, reply.finish)}data: [DONE]\n\n`);
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   t.after(() => server.close());
   const address = server.address();
   assert.ok(address && typeof address === 'object');
+  return { baseUrl: `http://127.0.0.1:${address.port}/v1`, requests };
+}
+
+test('a debrief is asked over the custom provider endpoint and its key is not logged', async (t) => {
+  const { baseUrl, requests } = await endpoint(t, {
+    text: '{"observations":[]}',
+    finish: 'stop',
+  });
   host(t, {
     sparkslive: local({
-      baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      baseUrl,
       apiKey: 'synthetic-secret',
       compat: { supportsDeveloperRole: false, maxTokensField: 'max_tokens' },
-      models: [{ id: MODEL, reasoning: true, compat: { supportsStore: false } }],
+      models: [
+        { id: MODEL, reasoning: true, compat: { supportsStore: false } },
+        { id: 'small', maxTokens: 4096 },
+      ],
     }),
   });
   const logged = t.mock.method(console, 'log', () => undefined);
@@ -270,10 +282,61 @@ test('a debrief is asked over the custom provider endpoint and its key is not lo
   assert.equal(auth, 'Bearer synthetic-secret');
   assert.equal(body.model, MODEL);
   // Provider and model `compat` both reach the request.
-  assert.equal(body.max_tokens, 2400);
+  assert.equal(body.max_tokens, 16_000);
   assert.equal('store' in body, false);
   assert.match(JSON.stringify(body.messages), /"role":"system".*What happened\?/);
   const lines = logged.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
   assert.match(lines, /sparkslive\/local-coder via pi:models\.json:sparkslive/);
   assert.doesNotMatch(lines, /synthetic-secret/);
+
+  // A model that cannot write that much is asked for its own maximum.
+  const small = await resolve('sparkslive', 'small');
+  assert.ok(small);
+  await askDebriefProvider(small, 'What happened?');
+  assert.equal(requests[1]?.body.max_tokens, 4096);
+});
+
+test('an API answer is unfenced, and a cut or ambiguous one is refused', async (t) => {
+  const reply = { text: '', finish: 'stop' };
+  const { baseUrl } = await endpoint(t, reply);
+  host(t, { sparksfence: local({ baseUrl }) });
+  t.mock.method(console, 'log', () => undefined);
+  const provider = await resolve('sparksfence');
+  assert.ok(provider);
+  const ask = (text: string, finish = 'stop') => {
+    Object.assign(reply, { text, finish });
+    return askDebriefProvider(provider, 'What happened?');
+  };
+
+  const answer = {
+    explanation: 'Ran ```yarn test``` twice.\u2028```sh\n```\nok\n```',
+    answers: [{ a: '}' }],
+  };
+  const json = JSON.stringify(answer, null, 2);
+  for (const text of [
+    json,
+    `\`\`\`json\n${json}\n\`\`\``,
+    `\`\`\`\n${json}\n\`\`\`\n`,
+    `\`\`\`JSON\r\n${json}\r\n\`\`\`\r\n`,
+    `Here is the debrief:\n\n\`\`\`json\n${json}\n\`\`\`\n\nTell me if you need more.`,
+  ])
+    assert.deepEqual(JSON.parse(await ask(text)), answer, text);
+
+  const cut = json.slice(0, -20);
+  for (const text of [
+    '',
+    cut,
+    `\`\`\`json\n${cut}`,
+    `\`\`\`json\n${cut}\n\`\`\``,
+    `The answer is ${json}`,
+    `\`\`\`json\n${json}\n\`\`\`\nor\n\`\`\`json\n{}\n\`\`\``,
+    `\`\`\`json\n${json}\n\`\`\`\nCorrection:\n\`\`\`json\n${cut}`,
+  ]) {
+    const received = await ask(text);
+    assert.throws(() => JSON.parse(received), SyntaxError, text);
+  }
+
+  // The token limit is reported as such, even when the text so far happens to parse.
+  for (const text of ['', cut, json])
+    await assert.rejects(ask(text, 'length'), { name: 'DebriefTruncatedError' });
 });
