@@ -433,6 +433,8 @@ test('Expo config embeds deterministic OTA release notes from .changes fragments
     fs.writeFileSync(path.join(tmpDir, 'README.md'), '- Ignored readme bullet.\n');
     fs.writeFileSync(path.join(tmpDir, 'notes.txt'), '- Ignored text file.\n');
     fs.mkdirSync(path.join(tmpDir, 'nested.md'));
+    fs.utimesSync(path.join(tmpDir, 'a-first.md'), 2_000, 2_000);
+    fs.utimesSync(path.join(tmpDir, 'b-second.md'), 1_000, 1_000);
 
     const loaded = loadOtaChanges(tmpDir);
     assert.deepEqual(loaded, [

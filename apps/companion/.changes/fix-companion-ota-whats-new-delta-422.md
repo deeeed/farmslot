@@ -1,0 +1,2 @@
+- What's New after an update lists only the changes that are new to you. Older changes no longer come back with every update.
+- What's New lists the most recent changes first, and opening it from Settings puts the latest update's changes at the top.

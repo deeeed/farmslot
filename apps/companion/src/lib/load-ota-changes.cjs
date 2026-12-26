@@ -1,3 +1,4 @@
+const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -69,8 +70,34 @@ function hashOtaChangeText(text) {
 }
 
 /**
- * Load all `.changes/*.md` fragments into deterministic `{ id, text }` items
- * suitable for embedding in `expo.extra.otaReleaseNotes`.
+ * Last commit time in epoch seconds per fragment file name, from one git call.
+ * Empty outside a git checkout, where callers use the file mtime instead.
+ *
+ * @param {string} changesDir
+ * @returns {Map<string, number>}
+ */
+function readCommitTimes(changesDir) {
+  const result = spawnSync(
+    'git',
+    ['log', '--format=commit %ct', '--name-only', '--relative', '-z', '--', '.'],
+    { cwd: changesDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  /** @type {Map<string, number>} */
+  const times = new Map();
+  if (result.status !== 0) return times;
+
+  let commitTime = 0;
+  for (const entry of result.stdout.split(/[\0\n]+/)) {
+    const commitMatch = /^commit (\d+)$/.exec(entry);
+    if (commitMatch) commitTime = Number(commitMatch[1]);
+    else if (entry) times.set(entry, Math.max(commitTime, times.get(entry) ?? 0));
+  }
+  return times;
+}
+
+/**
+ * Load all `.changes/*.md` fragments into `{ id, text }` items, newest fragment
+ * first, suitable for embedding in `expo.extra.otaReleaseNotes`.
  *
  * @param {string} [changesDir]
  * @returns {Array<{ id: string; text: string }>}
@@ -78,6 +105,7 @@ function hashOtaChangeText(text) {
 function loadOtaChanges(changesDir = DEFAULT_CHANGES_DIR) {
   if (!fs.existsSync(changesDir)) return [];
 
+  const commitTimes = readCommitTimes(changesDir);
   const fileNames = fs
     .readdirSync(changesDir, { withFileTypes: true })
     .filter((entry) => {
@@ -87,8 +115,14 @@ function loadOtaChanges(changesDir = DEFAULT_CHANGES_DIR) {
       if (lower === 'readme.md') return false;
       return true;
     })
-    .map((entry) => entry.name)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    .map(({ name }) => ({
+      name,
+      time:
+        commitTimes.get(name) ??
+        Math.floor(fs.statSync(path.join(changesDir, name)).mtimeMs / 1000),
+    }))
+    .sort((a, b) => b.time - a.time || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map(({ name }) => name);
 
   /** @type {Array<{ id: string; text: string }>} */
   const items = [];

@@ -3,7 +3,13 @@ import * as Updates from 'expo-updates';
 import { useMemo } from 'react';
 
 import { getCompanionEnvironment } from '../lib/app-environment';
-import { extractOtaReleaseNotes, type WhatsNewRuntimeContext } from '../lib/release-notes';
+import {
+  buildManualWhatsNewPayload,
+  extractOtaReleaseNotes,
+  type WhatsNewDisplayPayload,
+  type WhatsNewRuntimeContext,
+} from '../lib/release-notes';
+import { useWhatsNewStore } from '../store/whats-new';
 
 export function useWhatsNewRuntime(): WhatsNewRuntimeContext {
   const { currentlyRunning } = Updates.useUpdates();
@@ -24,5 +30,15 @@ export function useWhatsNewRuntime(): WhatsNewRuntimeContext {
       otaReleaseNotes: extractOtaReleaseNotes(manifest, fallbackExtra),
     }),
     [appVersion, createdAtMs, currentUpdateId, fallbackExtra, isEmbeddedLaunch, manifest],
+  );
+}
+
+/** What's New as opened by hand, with the most recent OTA's changes first. */
+export function useManualWhatsNewPayload(): WhatsNewDisplayPayload | null {
+  const runtime = useWhatsNewRuntime();
+  const lastOtaItemIds = useWhatsNewStore((s) => s.lastOtaItemIds);
+  return useMemo(
+    () => buildManualWhatsNewPayload(runtime, lastOtaItemIds),
+    [runtime, lastOtaItemIds],
   );
 }
