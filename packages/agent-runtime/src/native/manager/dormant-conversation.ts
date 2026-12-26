@@ -9,8 +9,9 @@ import { forEachJournalLineReverseSync } from '../journal-tail.js';
 
 import { snapshotSession } from './conversation-view.js';
 import { journalWindow, RETAINED_EVENT_BYTES, RETAINED_EVENTS } from './event-window.js';
+import { ensureWindow } from './journal.js';
+import { dormantWindows } from './turn-window.js';
 import type { JournalEntry, ManagerState, SessionRecord } from './types.js';
-import { ensureWindow } from './window-upgrade.js';
 
 /** Dormant sessions whose conversation is open, per manager, least recently opened first. */
 const opened = new WeakMap<ManagerState, Set<SessionRecord>>();
@@ -22,9 +23,7 @@ const KEPT_CONVERSATIONS = 8;
 function tailEvents(journal: string): NativeSessionEvent[] {
   const reversed: NativeSessionEvent[] = [];
   let bytes = 0;
-  forEachJournalLineReverseSync(journal, (line, { trailingFragment }) => {
-    // A write still in progress is no event yet.
-    if (trailingFragment) return true;
+  forEachJournalLineReverseSync(journal, (line) => {
     const { event } = JSON.parse(line) as JournalEntry;
     if (!event) return true;
     bytes += Buffer.byteLength(line);
@@ -71,8 +70,8 @@ export function openDormantConversation(
     return undefined;
   let journal = record.conversations.get('');
   if (!journal) {
-    const window = ensureWindow(state, record, file);
-    const { length, commands, analytics, openingPrompt, queuedCount } = window;
+    ensureWindow(state, record, file);
+    const { length, commands, analytics, openingPrompt, queuedCount } = dormantWindows.get(record)!;
     // Only a replayed session lists its queued input, which its viewer can still act on.
     if (queuedCount) return undefined;
     const events = tailEvents(file);

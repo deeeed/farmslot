@@ -21,13 +21,12 @@ import { openConversation, snapshotSession } from './conversation-view.js';
 import { flushDeltas } from './delta-batch.js';
 import { eventCount, eventPage } from './event-window.js';
 import { appendSessionEvent } from './events.js';
-import { persistRecord, sessionRecord } from './journal.js';
+import { ensureWindow, persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { isActivelyQueuedForGeneration } from './queued-controls.js';
-import { dormantEventPage, turnPage } from './turn-window.js';
+import { dormantEventPage, dormantWindows, turnPage } from './turn-window.js';
 import { isSettledState, type ManagerState, type SessionRecord } from './types.js';
 import { waitingSince } from './waiting-since.js';
-import { ensureWindow } from './window-upgrade.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
 
 export function inspectSession(state: ManagerState, owner: string, id: string): NativeSessionInfo {
@@ -175,7 +174,8 @@ export function listSessions(
  */
 function pagesFromJournal(state: ManagerState, record: SessionRecord, file: string, after: number) {
   if (after) return true;
-  return !ensureWindow(state, record, file).queuedCount;
+  ensureWindow(state, record, file);
+  return !dormantWindows.get(record)?.queuedCount;
 }
 
 export function readSession(
@@ -194,7 +194,7 @@ export function readSession(
     (limit < 0 || (file && !after && limit === 1))
   ) {
     if (!Number.isSafeInteger(limit)) throw new Error('Invalid native event limit');
-    if (file) ensureWindow(state, candidate, file, { turns: limit < 0 });
+    if (file) ensureWindow(state, candidate, file);
     else {
       flushDeltas(candidate);
       reconcileMissingProcess(state, candidate, state.processObservations);

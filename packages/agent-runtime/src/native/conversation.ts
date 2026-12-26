@@ -4,6 +4,7 @@ import {
   extractOpeningPromptFromEvents,
   foldNativeSessionAnalyticsEvent,
   hasNativeSessionAnalyticsAccumulatorData,
+  type NativeCommandReceipt,
   type NativeConversationCursor,
   type NativeConversationDeltaPage,
   type NativeConversationPage,
@@ -21,9 +22,9 @@ import {
   MAX_TOOL_OUTPUT_DELTA_BYTES,
   resolveProjectionLastSequences,
 } from '@farmslot/protocol/client-cache';
+import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
-import { boundedMetadata } from './conversation-metadata.js';
 import {
   buildProjectionCoalescedThrough,
   coalesceProjectionSegment,
@@ -56,6 +57,69 @@ export function splitNativeText(text: string): string[] {
   return chunks;
 }
 
+function stripQueuedReceiptPreview(receipt: NativeCommandReceipt): NativeCommandReceipt {
+  const { text: _text, textTruncated: _textTruncated, ...compact } = receipt;
+  return compact;
+}
+
+/** Keep request/receipt counts explicit when metadata needs an authorized detail read. */
+function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage {
+  const {
+    omissions: _omissions,
+    historyBefore: _historyBefore,
+    truncated: _truncated,
+    activePrefixAfter: _activePrefixAfter,
+    coalescedThrough: _coalescedThrough,
+    openingPrompt: _openingPrompt,
+    analytics: _analytics,
+    ...pageMetadata
+  } = page as NativeConversationReset;
+  const base = { ...pageMetadata, events: [], commands: [], pendingRequests: [] };
+  let remaining = 96 * 1024 - encodedBytes(base);
+  const take = <T>(items: T[], fallback?: (item: T) => T | undefined): T[] => {
+    const kept: T[] = [];
+    for (let i = items.length - 1; i >= 0; i--) {
+      let candidate = items[i];
+      let bytes = encodedBytes(candidate);
+      if (bytes > remaining && fallback) {
+        const compact = fallback(candidate);
+        if (compact) {
+          candidate = compact;
+          bytes = encodedBytes(candidate);
+        }
+      }
+      if (bytes > remaining) continue;
+      kept.unshift(candidate);
+      remaining -= bytes;
+    }
+    return kept;
+  };
+  const pendingRequests = take(pageMetadata.pendingRequests);
+  const commands = take(pageMetadata.commands, (receipt) =>
+    isNativeReceiptActivelyQueued(receipt) && receipt.text !== undefined
+      ? stripQueuedReceiptPreview(receipt)
+      : undefined,
+  );
+  const inherited =
+    'metadataOmitted' in pageMetadata
+      ? (pageMetadata as NativeConversationPage).metadataOmitted
+      : undefined;
+  const omitted = {
+    commands: pageMetadata.commands.length - commands.length + (inherited?.commands ?? 0),
+    pendingRequests:
+      pageMetadata.pendingRequests.length -
+      pendingRequests.length +
+      (inherited?.pendingRequests ?? 0),
+  };
+  return {
+    ...pageMetadata,
+    events: [],
+    commands,
+    pendingRequests,
+    ...(omitted.commands || omitted.pendingRequests ? { metadataOmitted: omitted } : {}),
+  };
+}
+
 /** The journal writer maintains this projection once, independently of viewer count.
  * Only committed pages enter it. Listeners get a wakeup, never a cumulative transcript.
  */
@@ -80,10 +144,7 @@ export class NativeConversationJournal {
   private analytics?: NativeSessionAnalyticsAccumulator;
   /** Called when the last listener leaves. */
   onUnviewed?: () => void;
-  private readonly listeners = new Map<
-    (page: NativeSessionReadResult) => void,
-    (() => void) | undefined
-  >();
+  private readonly listeners = new Set<(page: NativeSessionReadResult) => void>();
 
   private initHistoryBefore(page: NativeSessionReadResult, scopeStart: number): void {
     if (this.page) return;
@@ -149,17 +210,11 @@ export class NativeConversationJournal {
     return this.page?.scope?.released === true;
   }
 
-  /** `expired` is called when this journal's snapshot was replaced: read it again. */
-  listen(listener: (page: NativeSessionReadResult) => void, expired?: () => void): () => void {
-    this.listeners.set(listener, expired);
+  listen(listener: (page: NativeSessionReadResult) => void): () => void {
+    this.listeners.add(listener);
     return () => {
       if (this.listeners.delete(listener) && !this.listeners.size) this.onUnviewed?.();
     };
-  }
-
-  /** A viewer cannot be sent a changed past, so each one is told to open the conversation again. */
-  expire(): void {
-    for (const expired of [...this.listeners.values()]) expired?.();
   }
 
   private appendRecent(event: NativeSessionEvent, bytes: number): void {
@@ -227,7 +282,7 @@ export class NativeConversationJournal {
       page.pendingRequests === this.page.pendingRequests
         ? { ...this.page, cursor: page.cursor, scope: page.scope }
         : boundedMetadata(page);
-    for (const listener of this.listeners.keys()) listener({ ...this.page, events: page.events });
+    for (const listener of this.listeners) listener({ ...this.page, events: page.events });
   }
 
   /** Gateway mirrors seed a bounded projection, never fabricate replay for compressed rows. */
@@ -348,10 +403,7 @@ export class NativeConversationSubscription {
     private readonly deliver: (update: NativeConversationUpdate) => void,
   ) {
     // Listener first. The journal and this high-water read share the host's synchronous commit order.
-    this.stopListening = journal.listen(
-      (page) => this.enqueue(page),
-      () => this.finish({ kind: 'terminal', reason: 'resync-required' }),
-    );
+    this.stopListening = journal.listen((page) => this.enqueue(page));
     this.initial = journal.resume(after);
     if (this.initial.kind === 'terminal') this.stop();
     else this.delivered = this.initial.kind === 'reset' ? this.initial.snapshot : this.initial.page;
