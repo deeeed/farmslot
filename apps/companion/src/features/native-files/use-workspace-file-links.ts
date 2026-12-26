@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import type { WorkspaceIndexResult } from '@farmslot/protocol';
+import { Methods, type WorkspaceIndexResult } from '@farmslot/protocol';
 
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import type { NativeWorkspaceTarget } from '../../lib/native-workspace-target';
-import { getResourceNativeOwnerId } from '../../lib/resource-cache';
+import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
+import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
+import { workspaceAllowsMethod } from '../../lib/workspace-access';
 import {
   type InlineFileLinkFilter,
   workspaceFileLinkFilter,
@@ -27,12 +29,23 @@ export function useWorkspaceFileLinks(
   workspace: NativeWorkspaceTarget | undefined,
 ): InlineFileLinkFilter | undefined {
   const focused = useSafeIsFocused();
+  const access = useWorkspaceRenderAccess();
+  const indexed =
+    workspace !== undefined &&
+    workspaceAllowsMethod(access, Methods.NATIVE_SESSION_WORKSPACE_INDEX, workspace);
   const owner = getResourceNativeOwnerId();
   const query = useMemo(
-    () => (focused && owner && workspace ? workspaceIndexQuery(workspace, owner) : undefined),
-    [focused, owner, workspace],
+    () => (focused && owner && indexed ? workspaceIndexQuery(workspace, owner) : undefined),
+    [focused, owner, indexed, workspace],
   );
   const { data, error } = useResourceQuery(query);
+  const queryId = query?.id;
+  useEffect(() => {
+    // After the query is observed: nobody was told of files added or removed while nothing
+    // observed the list. A failed read is reported by the observed state.
+    if (query) void getResourceCache()?.retry(query);
+    // A new target object for the same session is the same list.
+  }, [queryId]);
   const cwd = workspace?.cwd;
   const scope = JSON.stringify([
     owner,
@@ -51,7 +64,10 @@ export function useWorkspaceFileLinks(
   const paths = held?.index?.full;
   const unavailable = held !== undefined && !paths;
   return useMemo(
-    () => (cwd === undefined || unavailable ? undefined : workspaceFileLinkFilter(paths, cwd)),
-    [cwd, paths, unavailable],
+    () =>
+      !indexed || cwd === undefined || unavailable
+        ? undefined
+        : workspaceFileLinkFilter(paths, cwd),
+    [indexed, cwd, paths, unavailable],
   );
 }

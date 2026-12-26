@@ -10,7 +10,15 @@ import { sessionMentionInlineCodeLink } from '../t3/lib/markdownLinks';
 import { workspaceFileLinkFilter, workspaceIndexQuery } from './workspace-file-links';
 
 const cwd = '/Users/me/distinguished-engineer';
-const PATHS = ['02-org-adoption/CONTEXT.md', 'NOW.md', 'a.ts', 'docs/Zed.md', 'docs/zed.md'];
+const PATHS = [
+  '02-org-adoption/CONTEXT.md',
+  'NOW.md',
+  'README.org',
+  'a.ts',
+  'docs/Zed.md',
+  'docs/zed.md',
+  'example.com/setup.md',
+];
 const SESSION = '68a4ca41-0b6e-4c1f-9d2a-5e7f8a9b0c1d';
 const mention = sessionMentionInlineCodeLink(
   buildChatSessionMentionIndex([
@@ -34,6 +42,8 @@ test('a relative path in the workspace links, at its line and through ./', () =>
     'docs/Zed.md',
     'docs/zed.md',
     'docs/../NOW.md',
+    'README.org:12',
+    'example.com/setup.md',
   ])
     assert.equal(link(`See \`${code}\`.`), `See [${code}](<${code}>).`);
 });

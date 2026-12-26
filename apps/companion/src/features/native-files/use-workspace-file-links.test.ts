@@ -3,10 +3,13 @@ import test from 'node:test';
 import { URL } from 'node:url';
 
 import type { WorkspaceIndexResult } from '@farmslot/protocol';
+import * as protocol from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
 import type { NativeWorkspaceTarget } from '../../lib/native-workspace-target';
+import type { WorkspaceAccess } from '../../lib/workspace-access';
+import * as workspaceAccess from '../../lib/workspace-access';
 import * as workspaceFileLinks from '../../lib/workspace-file-links';
 
 const workspace: NativeWorkspaceTarget = { sessionId: 's', executionNodeId: 'local', cwd: '/repo' };
@@ -21,18 +24,30 @@ const ready = (revision: string, full: string[], truncated = false) => ({
 });
 
 function mount() {
-  const live = { focused: true, state: loading, queries: new Set<unknown>() };
+  const live = {
+    focused: true,
+    access: 'farm' as WorkspaceAccess,
+    state: loading,
+    queries: new Set<unknown>(),
+    refreshes: 0,
+  };
   const hook = mountHook<[NativeWorkspaceTarget | undefined]>(
     new URL('./use-workspace-file-links.ts', import.meta.url),
     'useWorkspaceFileLinks',
     {
+      '@farmslot/protocol': protocol,
       '../../hooks/useResourceQuery': {
         useResourceQuery: (query: unknown) => {
           if (query) live.queries.add(query);
           return query ? live.state : loading;
         },
       },
-      '../../lib/resource-cache': { getResourceNativeOwnerId: () => 'me' },
+      '../../lib/resource-cache': {
+        getResourceNativeOwnerId: () => 'me',
+        getResourceCache: () => ({ retry: async () => void live.refreshes++ }),
+      },
+      '../../lib/use-workspace-render-access': { useWorkspaceRenderAccess: () => live.access },
+      '../../lib/workspace-access': workspaceAccess,
       '../../lib/safe-navigation-focus': { useSafeIsFocused: () => live.focused },
       '../../lib/workspace-file-links': workspaceFileLinks,
     },
@@ -94,6 +109,26 @@ test('a background screen reads nothing, and another session does not borrow thi
   render();
   live.state = loading;
   assert.equal(render({ ...workspace, sessionId: 'other' })?.('NOW.md:1'), false);
+});
+
+test('each focus refreshes the list once, whatever rerenders between', () => {
+  const { live, render } = mount();
+  render();
+  render({ ...workspace });
+  assert.equal(live.refreshes, 1);
+  live.focused = false;
+  render();
+  assert.equal(live.refreshes, 1);
+  live.focused = true;
+  render();
+  assert.equal(live.refreshes, 2, 'files may have changed while the screen was away');
+});
+
+test('access that cannot observe the index keeps its links and asks for none', () => {
+  const { live, render } = mount();
+  live.access = 'native';
+  assert.equal(render(), undefined);
+  assert.equal(live.queries.size, 0);
 });
 
 test('a conversation that cannot read files keeps its links and asks for no index', () => {

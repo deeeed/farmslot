@@ -6,7 +6,6 @@ import {
 import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
 
 import { isAbsolutePath } from '../t3/features/files/filePath';
-import { resolveMarkdownInlineCodePresentation } from '../t3/lib/markdownLinks';
 
 import { nativeFileLocation, type NativeWorkspaceTarget } from './native-workspace-target';
 
@@ -48,10 +47,9 @@ export function workspaceFileLinkFilter(
   cwd: string,
 ): InlineFileLinkFilter {
   return (code) => {
-    const link = resolveMarkdownInlineCodePresentation(code);
-    const location = link && nativeFileLocation(link.href, cwd);
+    const location = nativeFileLocation(code, cwd);
     if (!location) return false;
-    if (isAbsolutePath(link.path) || link.path.startsWith('~/')) return true;
+    if (isAbsolutePath(code) || code.startsWith('~')) return true;
     return paths !== undefined && listsPath(paths, location.path);
   };
 }

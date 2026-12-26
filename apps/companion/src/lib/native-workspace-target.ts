@@ -150,7 +150,7 @@ export function nativeFileReadError(
 ): string | undefined {
   if (error?.code !== 'NOT_FOUND' || !cwd) return error?.message;
   return isExternalNativeFilePath(path)
-    ? `${error.message}. ${path} is outside this session's folder, ${cwd}.`
+    ? `${error.message}: ${path}. This session's folder is ${cwd}.`
     : `${error.message}. This session's folder is ${cwd}; the file may be in another repository.`;
 }
 

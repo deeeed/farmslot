@@ -162,7 +162,7 @@ test('a missing file names the session folder; other failures keep the gateway m
   );
   assert.equal(
     nativeFileReadError({ ...missing, message: 'File not found' }, '/Users/me/other/x.md', cwd),
-    "File not found. /Users/me/other/x.md is outside this session's folder, /Users/me/repo.",
+    "File not found: /Users/me/other/x.md. This session's folder is /Users/me/repo.",
   );
   assert.equal(nativeFileReadError(missing, 'a.md'), missing.message);
   const refused = { code: 'AUTH_FORBIDDEN', message: 'Switch session to Bypass' };
