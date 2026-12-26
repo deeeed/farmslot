@@ -4,7 +4,7 @@ import test from 'node:test';
 import { Methods, type NativeProfileInfo } from '@farmslot/protocol';
 
 import {
-  assertSessionModelAllowed,
+  withCheckedSessionModel,
   withContinuedSessionPrivacy,
   withSwitchProfilePrivacyTier,
 } from './native-session-profile-switch.js';
@@ -32,12 +32,16 @@ test('a chat continued on another account passes the privacy check of a profile 
   });
   const profiles = [profile('home', 'personal'), profile('job', 'work')];
   const launch = { sessionId: 'new', cwd: '/work/repo', runner: 'codex' };
+  let sourceCwd = '/work/repo';
   const check = (extra: Record<string, unknown>, tier?: 'employer' | 'personal') =>
     withContinuedSessionPrivacy(
       { ...launch, ...extra },
       'local',
-      async () => ({ profiles }),
-      async () => tier,
+      {
+        listProfiles: async () => ({ profiles }),
+        readSource: async () => ({ cwd: sourceCwd }),
+      },
+      async (cwd) => (cwd === '/work/repo' ? tier : undefined),
     );
   const on = (id: string) => ({
     continuesSessionId: 'old',
@@ -57,12 +61,27 @@ test('a chat continued on another account passes the privacy check of a profile 
   const allowed = await check(on('job'), 'employer');
   assert.deepEqual(allowed, { ...launch, profileId: 'job', accountContextId: 'ctx-job' });
   assert.deepEqual(await check({}, 'employer'), launch);
+
+  // Either workspace refuses: where the conversation is from, and where it goes on.
+  await assert.rejects(
+    check({ continuesSessionId: 'old', cwd: '/elsewhere' }, 'employer'),
+    /not permitted/,
+  );
+  sourceCwd = '/elsewhere';
+  await assert.rejects(check({ continuesSessionId: 'old' }, 'employer'), /not permitted/);
 });
 
-test('a model change is refused for an effort its runner does not take', async () => {
+test('a model change is checked, and sent, as the pair it makes', async () => {
   await assert.rejects(
-    assertSessionModelAllowed({ effort: 'nonsense' }, { runner: 'claude', model: 'opus' }, 'local'),
+    withCheckedSessionModel({ effort: 'nonsense' }, { runner: 'claude', model: 'opus' }, 'local'),
     (error: unknown) => (error as { code?: string }).code === 'INVALID_PARAMS',
   );
-  await assertSessionModelAllowed({ effort: null }, { runner: 'claude', effort: 'high' }, 'local');
+  assert.deepEqual(
+    await withCheckedSessionModel(
+      { sessionId: 's', effort: null },
+      { runner: 'claude', model: 'opus', effort: 'high' },
+      'local',
+    ),
+    { sessionId: 's', model: 'opus', effort: null },
+  );
 });

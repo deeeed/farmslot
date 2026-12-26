@@ -490,7 +490,7 @@ test('a rollover to another runner replaces the whole selection and says where t
 
   const summary = describeNativeSessionRollover(SOURCE, [SOURCE], target);
   assert.equal(summary.title, 'Continue "lead" on codex?');
-  assert.match(summary.target, /codex · gpt-next$/);
+  assert.match(summary.target, /codex · gpt-next · account codex-work$/);
   assert.match(summary.consequences.join('\n'), /quotes the last messages.*\n.*no plan mode/);
 });
 

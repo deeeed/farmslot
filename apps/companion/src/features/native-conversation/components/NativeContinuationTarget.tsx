@@ -56,9 +56,10 @@ export function ContinuationTarget({
   fixed,
 }: {
   continuation: ReturnType<typeof useContinuationTarget>;
-  /** An attempt began, and its plan holds the target. */
+  /** An attempt began: its plan holds the target, which the sheet names. */
   fixed: boolean;
 }) {
+  if (fixed) return null;
   if (picker)
     return (
       <>
@@ -66,14 +67,13 @@ export function ContinuationTarget({
           model={picker}
           review={false}
           discover={false}
-          disabled={fixed}
           testID="companion-native-continue"
           onChange={changed}
         />
-        <NativeProfilePicker {...profiles} disabled={fixed} />
+        <NativeProfilePicker {...profiles} disabled={false} />
       </>
     );
-  if (!offered || fixed) return null;
+  if (!offered) return null;
   return (
     <Pressable
       testID="companion-native-session-rollover-elsewhere"

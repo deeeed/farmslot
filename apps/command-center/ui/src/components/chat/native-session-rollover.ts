@@ -154,7 +154,8 @@ export function openSessionRollover(host: SessionRolloverHost, session: NativeSe
 
 function continueElsewhere(host: SessionRolloverHost, session: NativeSessionInfo): void {
   const picker = nativeContinuePicker(host.catalog?.runners ?? [], session);
-  if (!picker) return;
+  // An attempt that began goes on with the target it has.
+  if (!picker || rollovers.get(keyOf(host, session))?.rollover) return;
   continuations.set(host, {
     picker,
     // Where the node has no profiles nothing reports back, and its own account is the only one.
@@ -343,6 +344,20 @@ function renderActions(
   </div>`;
 }
 
+/** Where the session goes: a started plan's target, whatever the panel was reopened on since. */
+function shownTarget(
+  host: SessionRolloverHost,
+  rollover: NativeSessionRollover | undefined,
+): NativeSessionRolloverTarget | undefined {
+  if (rollover) return rollover.target;
+  const continuation = continuations.get(host);
+  if (!continuation?.picker.selection) return undefined;
+  return (
+    continuationTarget(host, continuation) ??
+    nativeRolloverTarget(host.catalog?.runners ?? [], continuation.picker.selection)
+  );
+}
+
 /** The runner, model, effort and account to continue with, or the way to choose them. */
 function renderContinuation(
   host: SessionRolloverHost,
@@ -400,18 +415,17 @@ export function renderSessionRolloverPanel(
   const state = rollovers.get(key);
   // Once an attempt began the source may be closing or closed, and what is left still shows here.
   if (!state?.rollover && !offersRollover(host, session)) return nothing;
-  const continuation = continuations.get(host);
+  const target = shownTarget(host, state?.rollover);
   const summary = describeNativeSessionRollover(
     state?.rollover?.source ?? session,
     host.sessions,
-    continuation &&
-      nativeRolloverTarget(host.catalog?.runners ?? [], continuation.picker.selection!),
+    target,
   );
   return html`${ROLLOVER_STYLE}
     <section
       class="session-rollover"
       data-testid="native-session-rollover"
-      aria-label=${continuation ? 'Continue in another runner' : 'Replace session'}
+      aria-label=${target ? 'Continue in another runner' : 'Replace session'}
       tabindex="-1"
     >
       <strong>${summary.title}</strong>

@@ -366,8 +366,8 @@ test('continuing in another runner starts there with the last messages, and need
     continuesSessionId: session.id,
   });
   assert.match(JSON.stringify(view.calls[1]!.params), /User: fix the login/);
-  // Asking again starts from the plain replacement.
+  // Asking again shows where the attempt under way goes, which a retry keeps.
   const again = makeHost(session, view.host);
   again.open();
-  assert.match(again.text(), /Replace session "lead"\?/);
+  assert.match(again.text(), /Continue "lead" on codex\?/);
 });

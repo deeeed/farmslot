@@ -6,6 +6,7 @@ import {
   type NativeProfileListResult,
   nativeProfilePrivacyBlocker,
   type NativeSessionInfo,
+  type NativeSessionReadResult,
   type PrivacyTier,
 } from '@farmslot/protocol';
 
@@ -111,13 +112,21 @@ export async function withSwitchProfilePrivacyTier(
 
 /**
  * A chat continued on another target takes excerpts of its conversation along, so the account it
- * goes to must pass the check a profile switch makes. The gateway reads that profile's scope from
- * its node, and the marker goes no further.
+ * goes to must pass the check a profile switch makes, for the workspace the conversation is from and
+ * for the one it goes on in. The gateway reads that profile's scope from its node, and the marker
+ * goes no further.
  */
 export async function withContinuedSessionPrivacy(
   params: Record<string, unknown>,
   executionNodeId: string,
-  listProfiles: () => Promise<NativeProfileListResult>,
+  {
+    listProfiles,
+    readSource,
+  }: {
+    listProfiles: () => Promise<NativeProfileListResult>;
+    /** Reads the chat being continued, as its owner. */
+    readSource: (sessionId: string) => Promise<Pick<NativeSessionInfo, 'cwd'>>;
+  },
   resolveTier: typeof resolveWorkspacePrivacyTier = resolveWorkspacePrivacyTier,
 ): Promise<Record<string, unknown>> {
   const { continuesSessionId, ...launch } = params;
@@ -126,8 +135,13 @@ export async function withContinuedSessionPrivacy(
     throw new GatewayMethodError('INVALID_PARAMS', 'continuesSessionId must be a session ID');
   if (typeof launch.cwd !== 'string')
     throw new GatewayMethodError('INVALID_PARAMS', 'cwd must be a nonempty string');
-  const tier = await resolveTier(launch.cwd, executionNodeId);
-  if (!tier) return launch;
+  const { cwd } = await readSource(continuesSessionId);
+  const tiers: PrivacyTier[] = [];
+  for (const workspace of new Set([cwd, launch.cwd])) {
+    const tier = await resolveTier(workspace, executionNodeId);
+    if (tier) tiers.push(tier);
+  }
+  if (!tiers.length) return launch;
   const profile =
     launch.profileId === undefined
       ? undefined
@@ -140,33 +154,46 @@ export async function withContinuedSessionPrivacy(
       'INVALID_PARAMS',
       'Native account profile changed; select its current account binding',
     );
-  const blocker = nativeProfilePrivacyBlocker(tier, profile);
-  if (blocker) throw new GatewayMethodError('INVALID_PARAMS', blocker);
+  for (const tier of tiers) {
+    const blocker = nativeProfilePrivacyBlocker(tier, profile);
+    if (blocker) throw new GatewayMethodError('INVALID_PARAMS', blocker);
+  }
   return launch;
 }
 
-/** The runner must take the new model and effort, and the session's node must list the model. */
-export async function assertSessionModelAllowed(
+/**
+ * The runner must take the new model and effort together, and the session's node must list the
+ * model. Returns the request with both, so the host sets the pair that was checked and never mixes it
+ * with a change made meanwhile.
+ */
+export async function withCheckedSessionModel(
   params: Record<string, unknown>,
   session: Pick<NativeSessionInfo, 'runner' | 'model' | 'effort' | 'profileId'>,
   executionNodeId: string,
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   const chosen = (value: unknown, current: string | undefined): string | undefined =>
     value === undefined ? current : typeof value === 'string' ? value.trim() : undefined;
   const model = chosen(params.model, session.model);
+  const effort = chosen(params.effort, session.effort);
   try {
-    validateNativeRunner(session.runner, model, chosen(params.effort, session.effort));
+    validateNativeRunner(session.runner, model, effort);
   } catch (error) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
       error instanceof Error ? error.message : String(error),
     );
   }
-  if (typeof params.model !== 'string') return;
+  const checked = {
+    ...params,
+    model: params.model === undefined ? (model ?? null) : params.model,
+    effort: params.effort === undefined ? (effort ?? null) : params.effort,
+  };
+  if (typeof params.model !== 'string') return checked;
   // A named profile of a strict account-catalog runner resolves its models at launch.
-  if (session.profileId && runnerRequiresAccountResolvedModel(session.runner)) return;
+  if (session.profileId && runnerRequiresAccountResolvedModel(session.runner)) return checked;
   const blocker = await nativeModelNodeBlocker(session.runner, model, executionNodeId);
   if (blocker) throw new GatewayMethodError('INVALID_PARAMS', blocker);
+  return checked;
 }
 
 /** Checks a request that sets the account or the model a chat goes on with, before its node has it. */
@@ -178,15 +205,21 @@ export async function guardNativeSessionTarget(
   owner: string,
 ): Promise<Record<string, unknown>> {
   if (method === Methods.NATIVE_SESSION_SET_MODEL && session)
-    await assertSessionModelAllowed(params, session, executionNodeId);
+    return withCheckedSessionModel(params, session, executionNodeId);
   if (method === Methods.NATIVE_SESSION_ENSURE)
-    return withContinuedSessionPrivacy(
-      params,
-      executionNodeId,
-      async () =>
+    return withContinuedSessionPrivacy(params, executionNodeId, {
+      listProfiles: async () =>
         (await routeNativeExecution(owner, Methods.NATIVE_PROFILE_LIST, {
           executionNodeId,
         })) as NativeProfileListResult,
-    );
+      readSource: async (sessionId) => {
+        const read = (await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, {
+          executionNodeId,
+          sessionId,
+          limit: 1,
+        })) as NativeSessionReadResult;
+        return read.session;
+      },
+    });
   return withSwitchProfilePrivacyTier(method, params, session?.cwd, executionNodeId);
 }

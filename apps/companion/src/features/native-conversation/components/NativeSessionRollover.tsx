@@ -110,7 +110,10 @@ function useRollover(
     }
   };
   return {
-    summary: describeNativeSessionRollover(state?.rollover?.source ?? session, sessions, target),
+    // A started plan says where it goes, whatever the sheet was reopened on since.
+    summary: state?.rollover
+      ? describeNativeSessionRollover(state.rollover.source, sessions, state.rollover.target)
+      : describeNativeSessionRollover(session, sessions, target),
     started: Boolean(state?.rollover),
     running: Boolean(state?.running),
     error: state?.error ?? '',

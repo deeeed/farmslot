@@ -96,7 +96,7 @@ function claudeFarm(t: TestContext) {
     }
     rmSync(root, { recursive: true, force: true });
   });
-  return { cwd, configDir, manager };
+  return { cwd, configDir, manager, stateRoot };
 }
 
 /** Sends a turn and waits for it to complete. */
@@ -250,7 +250,7 @@ test('switchProfile bridges Claude JSONL, enforces turn/owner/privacy guards, em
 });
 
 test('setModel stops an idle runner, records model.switched, and the resume starts on the new setting', async (t) => {
-  const { cwd, manager } = claudeFarm(t);
+  const { cwd, manager, stateRoot } = claudeFarm(t);
   const created = await manager.create('owner-a', {
     runner: 'claude',
     cwd,
@@ -303,6 +303,13 @@ test('setModel stops an idle runner, records model.switched, and the resume star
   const resumed = await resume();
   assert.deepEqual(launched(), [created.nativeSessionId, 'sonnet', 'high']);
   assert.deepEqual([resumed.model, resumed.effort], ['sonnet', 'high']);
+
+  // A host that restarted holds the closed session only as a summary, and still keeps the change.
+  await manager.close('owner-a', resumed.id);
+  const restarted = new NativeSessionManager(stateRoot);
+  await restarted.setModel('owner-a', resumed.id, { effort: 'low' });
+  const kept = new NativeSessionManager(stateRoot).inspect('owner-a', resumed.id);
+  assert.deepEqual([kept.model, kept.effort], ['sonnet', 'low']);
 
   // Null is the runner's default, which passes no model.
   await manager.setModel('owner-a', resumed.id, { model: null });

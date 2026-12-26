@@ -353,8 +353,9 @@ test('continuing in another runner waits for its account and hands over the last
     model: 'gpt-a',
     continuesSessionId: 'elsewhere',
   });
-  // The plan is fixed once an attempt began.
-  assert.equal(shown.get('companion-native-continue-model-0-gpt-a')?.disabled, true);
+  // The plan is fixed once an attempt began, and the sheet says what it is.
+  assert.equal(shown.has('companion-native-continue-model-0-gpt-a'), false);
+  assert.match(view.text(), /codex · gpt-a/);
   await answer();
   assert.match(
     JSON.stringify(calls[1]!.params),

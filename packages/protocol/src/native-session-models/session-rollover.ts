@@ -118,6 +118,8 @@ export function listedNativeSession<T extends InventorySession>(
  */
 export interface NativeSessionRollover {
   readonly source: NativeSessionInfo;
+  /** Where it continues, when not on the source's own runner; a retry keeps it. */
+  readonly target?: NativeSessionRolloverTarget;
   readonly brief: string;
   commandId: string;
   params: NativeSessionEnsureParams;
@@ -147,6 +149,7 @@ export function planNativeSessionRollover(
   const hierarchy = listedNativeSession(source, inventory)?.hierarchy ?? source.hierarchy;
   return {
     source,
+    ...(target ? { target } : {}),
     brief: buildNativeSessionHandoverBrief(
       source,
       evaluateNativeSessionInfoHealth(source, undefined, now),
@@ -366,7 +369,7 @@ export function describeNativeSessionRollover(
   const name = session.name ?? session.id.slice(0, 8);
   return {
     title: target ? `Continue "${name}" on ${runner}?` : `Replace session "${name}"?`,
-    target: `${session.cwd} on ${session.executionNodeId} · ${runner} · ${model}`,
+    target: `${session.cwd} on ${session.executionNodeId} · ${runner} · ${model}${target?.profile ? ` · account ${target.profile.profileId}` : ''}`,
     ...(session.journalBytes !== undefined ? { journal: formatBytes(session.journalBytes) } : {}),
     consequences: [
       `A new session starts there with a short handover${session.name ? ' and takes over the name' : ''}.`,
