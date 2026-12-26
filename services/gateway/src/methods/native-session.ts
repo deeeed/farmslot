@@ -274,7 +274,10 @@ export async function nativeSessionRoute(
     const delegated = isStandaloneAdmin(actingPrincipal);
     const principal = delegated ? actingPrincipal.id : requireNativeSessionOwner();
     if (method === Methods.NATIVE_SESSION_CATALOG)
-      return await nativeCatalog(principal, allowWorkers, delegated ? actingPrincipal : undefined);
+      return {
+        ...(await nativeCatalog(principal, allowWorkers, delegated ? actingPrincipal : undefined)),
+        sessionTargets: true,
+      };
     if (method === Methods.NATIVE_NODE_LIST_DIR)
       return await nativeNodeListDir(params, actingPrincipal);
     if (method === Methods.NATIVE_SESSION_LIST && params.executionNodeId === undefined) {

@@ -145,7 +145,6 @@ export async function nativeCatalog(
     : await ownedNativeCatalogTargets(owner);
   const { contexts, contextMachines, executionNodes } = targets;
   return {
-    sessionTargets: true,
     runners: Object.values(KNOWN_RUNNERS)
       .sort(
         (a, b) => Number(b.id === DEFAULT_COPILOT_RUNNER) - Number(a.id === DEFAULT_COPILOT_RUNNER),
