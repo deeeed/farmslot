@@ -5,8 +5,7 @@ import { NATIVE_ATTACHMENT_MAX_COUNT, type NativeSessionInfo } from '@farmslot/p
 import { ResourceReadStatus } from '../../../components/ResourceReadStatus';
 import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
 import type { NativeDisplayMode } from '../../../lib/native-display-mode';
-import { ChatSessionMentionProvider } from '../../native-files/chat-session-mentions';
-import { WorkspaceFileLinkProvider } from '../../native-files/workspace-file-links';
+import { ChatMessageLinkProvider } from '../../native-files/workspace-file-links';
 import type { RecentRecipeFrame } from '../live-capture-sources-model';
 import type { NativeConversationScreenProps } from '../native-conversation-screen.types';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
@@ -282,27 +281,22 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
             onSelect={onSelect}
           />
         ) : (
-          <ChatSessionMentionProvider
-            sessionId={vm.session?.id}
-            executionNodeId={vm.session?.executionNodeId}
-          >
-            <WorkspaceFileLinkProvider workspace={vm.workspace}>
-              <NativeConversationTranscript
-                transcript={transcript}
-                profileId={vm.session?.profileId}
-                openingPrompt={vm.historyObservation.data?.openingPrompt}
-                events={vm.events}
-                historyBefore={vm.historyObservation.data?.historyBefore}
-                instructions={vm.session?.instructions}
-                sessionScope={`${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`}
-                historyStatus={vm.historyObservation.status}
-                historyWindow={vm.historyWindow}
-                outline={outline}
-                onLoadEarlier={body.onLoadEarlier}
-                openingPromptSnippet={vm.session?.openingPromptSnippet}
-              />
-            </WorkspaceFileLinkProvider>
-          </ChatSessionMentionProvider>
+          <ChatMessageLinkProvider session={vm.session} workspace={vm.workspace}>
+            <NativeConversationTranscript
+              transcript={transcript}
+              profileId={vm.session?.profileId}
+              openingPrompt={vm.historyObservation.data?.openingPrompt}
+              events={vm.events}
+              historyBefore={vm.historyObservation.data?.historyBefore}
+              instructions={vm.session?.instructions}
+              sessionScope={`${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`}
+              historyStatus={vm.historyObservation.status}
+              historyWindow={vm.historyWindow}
+              outline={outline}
+              onLoadEarlier={body.onLoadEarlier}
+              openingPromptSnippet={vm.session?.openingPromptSnippet}
+            />
+          </ChatMessageLinkProvider>
         )}
       </View>
       {selected && vm.resume.available ? (
