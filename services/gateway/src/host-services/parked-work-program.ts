@@ -30,21 +30,18 @@ let deadline = startedAt + (Number.isFinite(input.budgetMs) ? input.budgetMs : t
 function finishing() { deadline = Math.max(deadline, startedAt + timeoutMs - 1000); }
 // Git reads its input from a file. spawnSync's input option uses a socket, and on macOS a
 // multi-megabyte input (the index archive) sometimes never reached EOF: Git waited out the budget.
-function inputFile(input) {
-  const file = path.join(temporary,'git-stdin');
-  fs.writeFileSync(file,input);
-  return fs.openSync(file,'r');
-}
 function git(args, options = {}) {
+  const inputFile = options.input && path.join(temporary,'git-stdin');
+  if (inputFile) fs.writeFileSync(inputFile,options.input);
   const gitEnv = options.localOnly ? { ...env, GIT_NO_LAZY_FETCH: '1' } : env;
   const remaining = deadline - Date.now();
   const step = [args.find((arg, i) => !arg.startsWith('-') && args[i-1] !== '-C' && args[i-1] !== '-c')].concat(args.filter(arg => arg.startsWith('--') && !arg.includes('=')).slice(0,2)).join(' ');
   if (remaining <= 0) fail('GIT_TIMEOUT', 'Parked-work ran out of its time budget before Git ' + step);
   const limit = Math.min(options.timeout || Infinity, remaining);
-  const stdin = options.input ? inputFile(options.input) : 'ignore';
+  const stdin = inputFile ? fs.openSync(inputFile,'r') : 'ignore';
   let result;
   try { result = cp.spawnSync('git', config.concat(args), { timeout: limit, env: options.index ? { ...gitEnv, GIT_INDEX_FILE: options.index } : gitEnv, stdio: [stdin,'pipe','pipe'], encoding: null, maxBuffer: 64 * 1024 * 1024 }); }
-  finally { if (stdin !== 'ignore') fs.closeSync(stdin); }
+  finally { if (inputFile) fs.closeSync(stdin); }
   if (result.error && result.error.code === 'ETIMEDOUT' && limit === remaining) fail('GIT_TIMEOUT', 'Git ' + step + ' did not finish within the ' + (remaining / 1000).toFixed(1) + 's left of the parked-work budget');
   if (result.status !== 0 && !(options.allow || []).includes(result.status)) fail('GIT_FAILED', 'Git ' + args[0] + ' failed with exit ' + result.status + ': ' + (result.stderr || '').toString().slice(-500), {indexLocked:INDEX_LOCKED.test((result.stderr || '').toString())});
   return { status: result.status, stdout: result.stdout || Buffer.alloc(0) };
