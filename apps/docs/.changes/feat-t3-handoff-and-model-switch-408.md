@@ -1,0 +1,1 @@
+- Documented `native.session.setModel` in the gateway API reference

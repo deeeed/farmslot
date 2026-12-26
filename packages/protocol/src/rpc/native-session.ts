@@ -212,6 +212,8 @@ export interface NativeSessionEnsureParams extends Omit<
   sessionId: string;
   /** Host-trusted directories readable without interactive prompts in sandboxed ask mode. */
   safeReadRoots?: string[];
+  /** The chat this one continues on another target: the gateway checks its privacy tier. */
+  continuesSessionId?: string;
 }
 
 /**
@@ -387,6 +389,7 @@ export const NativeSessionEventTypes = {
   TURN_USAGE: 'turn.usage',
   QUOTA_UPDATED: 'quota.updated',
   ACCOUNT_SWITCHED: 'account.switched',
+  MODEL_SWITCHED: 'model.switched',
   TURN_COMPLETED: 'turn.completed',
   TURN_CHANGES: 'turn.changes',
   CONTEXT_COMPACTED: 'context.compacted',
@@ -561,6 +564,8 @@ export function nativeRunnerDefaultModel(
   return listed && !listed.includes(option.defaultModel) ? (listed[0] ?? '') : option.defaultModel;
 }
 export interface NativeSessionCatalogResult {
+  /** The gateway checks and forwards a chat's new model or runner; an older one ignores the check. */
+  sessionTargets?: true;
   executionNodes?: NativeSessionExecutionNode[];
   runners: NativeRunnerOption[];
   contexts: Array<{

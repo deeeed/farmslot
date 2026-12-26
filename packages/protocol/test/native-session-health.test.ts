@@ -15,6 +15,7 @@ import {
   isQuietNativeSessionHealthWarning,
   NATIVE_SESSION_HANDOVER_MAX_BYTES,
   nativeSessionHealthAction,
+  recentHandoverMessages,
   resolveNativeSessionHealthBannerState,
   resolveNativeSessionHealthPolicy,
 } from '../src/native-session-models/session-health.js';
@@ -471,6 +472,41 @@ test('handover brief is structured, names the session and stays bounded', () => 
   assert.match(brief, /- journal 3\.0 GB \(critical\)/);
   assert.match(brief, /farmslot chat read e263ed71/);
   assert.ok(Buffer.byteLength(brief) <= NATIVE_SESSION_HANDOVER_MAX_BYTES);
+});
+
+test('the handover quotes the last messages, newest first to fit, inside the same byte cap', () => {
+  const recent = recentHandoverMessages([
+    { kind: 'user', text: 'dropped' },
+    ...['one', 'two', 'three', 'four', 'five'].map((text) => ({ kind: 'assistant', text })),
+    { kind: 'tool', text: 'ignored' },
+    { kind: 'user', text: ' ' },
+    { kind: 'user', text: 'six' },
+  ]);
+  assert.deepEqual(
+    recent.map(({ text }) => text),
+    ['one', 'two', 'three', 'four', 'five', 'six'],
+  );
+
+  const long = Array.from({ length: 6 }, (_, index) => ({
+    role: 'user' as const,
+    text: `message ${index} ${'é'.repeat(2000)}`,
+  }));
+  const brief = buildNativeSessionHandoverBrief(
+    {
+      id: 'sess',
+      cwd: '/repo',
+      executionNodeId: 'node',
+      runner: 'claude',
+      openingPromptSnippet: 'x'.repeat(2000),
+    },
+    evaluateNativeSessionHealth({ now: 0 }),
+    { lanes: [], messages: long },
+  );
+  assert.ok(Buffer.byteLength(brief) <= NATIVE_SESSION_HANDOVER_MAX_BYTES);
+  assert.match(brief, /message 5/);
+  assert.doesNotMatch(brief, /message 0/);
+  // Quotes give way before the steps that tell the new session what to do.
+  assert.match(brief, /## First steps[\s\S]*Keep this session lean/);
 });
 
 test('context fill metrics carry journal size, turn count and cost from the session', () => {

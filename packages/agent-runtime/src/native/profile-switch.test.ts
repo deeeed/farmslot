@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
@@ -58,7 +58,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
 });`;
 
-test('switchProfile bridges Claude JSONL, enforces turn/owner/privacy guards, emits account.switched, and passes --allow-account-switch on resume', async (t) => {
+/** A manager over the fake Claude in an empty farm; every session it created is closed after. */
+function claudeFarm(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'native-profile-switch-'));
   const cwd = join(root, 'repo');
   const binDir = join(root, 'bin');
@@ -86,15 +87,33 @@ test('switchProfile bridges Claude JSONL, enforces turn/owner/privacy guards, em
   mkdirSync(configDir, { recursive: true });
 
   const manager = new NativeSessionManager(stateRoot);
-  let sessionId: string | undefined;
   t.after(async () => {
-    if (sessionId) await manager.close('owner-a', sessionId).catch(() => {});
+    for (const { id } of manager.list('owner-a'))
+      await manager.close('owner-a', id).catch(() => {});
     for (const [key, val] of Object.entries(prevEnv)) {
       if (val === undefined) delete process.env[key];
       else process.env[key] = val;
     }
     rmSync(root, { recursive: true, force: true });
   });
+  return { cwd, configDir, manager, stateRoot };
+}
+
+/** Sends a turn and waits for it to complete. */
+async function runTurn(manager: NativeSessionManager, sessionId: string, commandId: string) {
+  await manager.send('owner-a', sessionId, commandId, 'hello');
+  const deadline = Date.now() + 3000;
+  while (
+    manager.read('owner-a', sessionId).commands.find((c) => c.commandId === commandId)?.state !==
+    'completed'
+  ) {
+    assert.ok(Date.now() < deadline, 'turn completes');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+test('switchProfile bridges Claude JSONL, enforces turn/owner/privacy guards, emits account.switched, and passes --allow-account-switch on resume', async (t) => {
+  const { cwd, configDir, manager } = claudeFarm(t);
 
   const personal = await addNativeProfile(
     { profileId: 'personal-seat', runner: 'claude', scope: 'personal', failoverPriority: 2 },
@@ -113,18 +132,10 @@ test('switchProfile bridges Claude JSONL, enforces turn/owner/privacy guards, em
     profileId: personal.id,
     accountContextId: personal.accountContextId,
   });
-  sessionId = created.id;
+  const sessionId = created.id;
 
   // Run one turn so a transcript JSONL exists in personal's CLAUDE_CONFIG_DIR.
-  await manager.send('owner-a', sessionId, 'cmd-1', 'hello');
-  const deadline = Date.now() + 3000;
-  while (
-    manager.read('owner-a', sessionId).commands.find((c) => c.commandId === 'cmd-1')?.state !==
-    'completed'
-  ) {
-    assert.ok(Date.now() < deadline, 'first turn completes');
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  await runTurn(manager, sessionId, 'cmd-1');
 
   // Wrong owner is refused.
   await assert.rejects(
@@ -236,4 +247,83 @@ test('switchProfile bridges Claude JSONL, enforces turn/owner/privacy guards, em
   const unchanged = manager.inspect('owner-a', sessionId);
   assert.equal(unchanged.profileId, work.id);
   assert.equal(unchanged.accountContextId, work.accountContextId);
+});
+
+test('setModel stops an idle runner, records model.switched, and the resume starts on the new setting', async (t) => {
+  const { cwd, manager, stateRoot } = claudeFarm(t);
+  const created = await manager.create('owner-a', {
+    runner: 'claude',
+    cwd,
+    model: 'opus',
+    effort: 'high',
+  });
+  const { id } = created;
+  const refused = (code: string) => (error: unknown) => (error as { code?: string }).code === code;
+
+  // Nothing is saved to resume before the first message.
+  await assert.rejects(
+    manager.setModel('owner-a', id, { model: 'sonnet' }),
+    refused('INVALID_PARAMS'),
+  );
+  await runTurn(manager, id, 'cmd-1');
+  await assert.rejects(manager.setModel('owner-b', id, { model: 'sonnet' }), /not found|owned/i);
+
+  writeFileSync(join(cwd, 'hold-turn'), '1');
+  await manager.send('owner-a', id, 'cmd-busy', 'still running');
+  await assert.rejects(
+    manager.setModel('owner-a', id, { model: 'sonnet' }),
+    refused('NATIVE_SESSION_BUSY'),
+  );
+  assert.equal(manager.inspect('owner-a', id).model, 'opus');
+  rmSync(join(cwd, 'hold-turn'));
+  await manager.close('owner-a', id);
+  const resume = () =>
+    manager.create('owner-a', { runner: 'claude', cwd, resumeSessionId: created.nativeSessionId });
+  await resume();
+
+  // Checked against a setting that another change replaced since.
+  await assert.rejects(
+    manager.setModel('owner-a', id, {
+      effort: 'low',
+      expected: { model: 'sonnet', effort: 'high' },
+    }),
+    refused('NATIVE_SESSION_BUSY'),
+  );
+  // The setting it already has leaves the runner alone.
+  assert.equal((await manager.setModel('owner-a', id, { model: 'opus' })).state, 'idle');
+  const changed = await manager.setModel('owner-a', id, {
+    model: 'sonnet',
+    expected: { model: 'opus', effort: 'high' },
+  });
+  assert.deepEqual([changed.state, changed.model, changed.effort], ['closed', 'sonnet', 'high']);
+  const event = manager.read('owner-a', id).events.find(({ type }) => type === 'model.switched');
+  assert.deepEqual(event?.data, {
+    runner: 'claude',
+    fromModel: 'opus',
+    toModel: 'sonnet',
+    fromEffort: 'high',
+    toEffort: 'high',
+  });
+
+  const launched = () => {
+    const last = readFileSync(join(cwd, 'argv-log.jsonl'), 'utf8').trim().split('\n').at(-1)!;
+    const { args } = JSON.parse(last) as { args: string[] };
+    const after = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
+    return [after('--resume'), after('--model'), after('--effort')];
+  };
+  const resumed = await resume();
+  assert.deepEqual(launched(), [created.nativeSessionId, 'sonnet', 'high']);
+  assert.deepEqual([resumed.model, resumed.effort], ['sonnet', 'high']);
+
+  // A host that restarted holds the closed session only as a summary, and still keeps the change.
+  await manager.close('owner-a', resumed.id);
+  const restarted = new NativeSessionManager(stateRoot);
+  await restarted.setModel('owner-a', resumed.id, { effort: 'low' });
+  const kept = new NativeSessionManager(stateRoot).inspect('owner-a', resumed.id);
+  assert.deepEqual([kept.model, kept.effort], ['sonnet', 'low']);
+
+  // Null is the runner's default, which passes no model.
+  await manager.setModel('owner-a', resumed.id, { model: null });
+  await resume();
+  assert.equal(launched()[1], null);
 });

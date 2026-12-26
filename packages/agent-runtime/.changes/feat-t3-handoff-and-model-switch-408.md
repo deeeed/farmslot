@@ -1,0 +1,1 @@
+- Native sessions change model or effort between turns: the runner stops, and the conversation resumes on the new setting

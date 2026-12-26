@@ -37,6 +37,7 @@ export * from './native-session.js';
 export * from './native-session-analytics.js';
 export * from './native-session-card-receipts.js';
 export * from './native-session-commands.js';
+export * from './native-session-model.js';
 export * from './native-session-observable-work.js';
 export * from './native-session-outline.js';
 export * from './native-session-search.js';

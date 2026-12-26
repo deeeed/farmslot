@@ -118,6 +118,7 @@ durableWrite(join(root, 'host.json'), {
   supportsAttachments: true,
   supportsGuardedClose: true,
   supportsSessionEnv: true,
+  supportsSetModel: true,
   executionNodeId: process.env.FARMSLOT_NATIVE_EXECUTION_NODE_ID ?? 'local',
   pid: process.pid,
   token: randomBytes(32).toString('hex'),

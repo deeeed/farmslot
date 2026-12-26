@@ -1,0 +1,1 @@
+- Added a browser proof for changing a chat's model and continuing it in another runner

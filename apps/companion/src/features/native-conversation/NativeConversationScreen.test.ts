@@ -180,6 +180,15 @@ mock.module('../../store/connection', {
       select({ client: null, status: 'disconnected' }),
   },
 });
+mock.module('./components/NativeContinuationTarget', {
+  namedExports: {
+    ContinuationTarget: () => null,
+    useContinuationTarget: () => ({ offered: false, ready: true }),
+  },
+});
+mock.module('./components/NativeSessionModelSheet', {
+  namedExports: { NativeSessionModelButton: () => null },
+});
 mock.module('../../lib/operator-prefs', {
   namedExports: {
     operatorPrefs: { save: async () => undefined },

@@ -447,3 +447,97 @@ test('a source that closed though the answer was lost is not closed again, and t
   await run(plan, host.request, ids(), () => ({ ...SOURCE, state: 'closed' }));
   assert.deepEqual(host.methods().slice(from), [ALL[0], ALL[3]]);
 });
+
+test('a rollover to another runner replaces the whole selection and says where the chat goes', () => {
+  const target = {
+    runner: 'codex',
+    model: 'gpt-next',
+    effort: 'medium',
+    profile: { profileId: 'codex-work', accountContextId: 'ctx-codex' },
+    modes: ['default'] as const,
+  };
+  const { params, brief } = planNativeSessionRollover(SOURCE, [SOURCE], ids(), NOW, {
+    target,
+    messages: [
+      { role: 'user', text: 'fix the\nlogin' },
+      { role: 'assistant', text: 'Login fixed.' },
+    ],
+  });
+  assert.deepEqual(params, {
+    sessionId: 'id-2',
+    executionNodeId: 'node-a',
+    cwd: '/repo',
+    runner: 'codex',
+    model: 'gpt-next',
+    effort: 'medium',
+    profileId: 'codex-work',
+    accountContextId: 'ctx-codex',
+    continuesSessionId: 'old',
+    mode: 'default',
+    approvalMode: 'ask',
+    observableWork: true,
+    hierarchy: SOURCE.hierarchy,
+  });
+  assert.match(
+    brief,
+    /## Recent messages, oldest first\n- User: fix the login\n- Assistant: Login fixed\./,
+  );
+
+  // What the target leaves out is the new runner's default, never the source's setting.
+  const bare = planNativeSessionRollover(SOURCE, [], ids(), NOW, { target: { runner: 'codex' } });
+  assert.equal('model' in bare.params || 'effort' in bare.params, false);
+  assert.equal('profileId' in bare.params, false);
+
+  const summary = describeNativeSessionRollover(SOURCE, [SOURCE], target);
+  assert.equal(summary.title, 'Continue "lead" on codex?');
+  assert.match(summary.target, /codex · gpt-next · account codex-work$/);
+  assert.match(summary.consequences.join('\n'), /quotes the last messages.*\n.*no plan mode/);
+});
+
+test('a target that could not start is dropped only once no session is left of it', async () => {
+  const attempt = async (code: string | undefined, close: string | undefined) => {
+    const rollover = planNativeSessionRollover(SOURCE, [SOURCE], ids(), NOW, {
+      target: { runner: 'codex' },
+    });
+    const failed = (message: string, errorCode?: string) =>
+      Promise.reject(Object.assign(new Error(message), errorCode ? { code: errorCode } : {}));
+    const closed: unknown[] = [];
+    const request: NativeSessionRolloverRequest = (method, params) => {
+      if (method === ALL[0]) return failed('no such program', code);
+      closed.push([method, params]);
+      return failed('close failed', close);
+    };
+    const error = await run(rollover, request).catch((cause: unknown) => cause);
+    assert.match(String(error), /no such program/);
+    // Only the reserved session is ever closed here, never the chat being continued.
+    const reserved = { sessionId: 'id-2', executionNodeId: 'node-a' };
+    assert.deepEqual(closed, code ? [[ALL[2], reserved]] : []);
+    return error instanceof StaleNativeSessionRolloverError;
+  };
+  assert.equal(await attempt('NATIVE_SESSION_ERROR', 'NOT_FOUND'), true);
+  // The session may be starting still, so a retry has to go on with it.
+  assert.equal(await attempt('NATIVE_SESSION_ERROR', undefined), false);
+  assert.equal(await attempt(undefined, 'NOT_FOUND'), false);
+
+  const { request } = gateway(new Map(), { state: 'failed', error: 'login expired' });
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW, { target: { runner: 'codex' } });
+  await assert.rejects(run(plan, request), StaleNativeSessionRolloverError);
+});
+
+test('a refused target drops the plan, so another one can be chosen', async () => {
+  const rollover = planNativeSessionRollover(SOURCE, [SOURCE], ids(), NOW, {
+    target: { runner: 'codex' },
+  });
+  await assert.rejects(
+    runNativeSessionRollover(rollover, {
+      request: () =>
+        Promise.reject(Object.assign(new Error('not permitted'), { code: 'INVALID_PARAMS' })),
+      newId: ids(),
+      current: () => SOURCE,
+      wait: async () => {},
+    }),
+    (error: unknown) =>
+      error instanceof StaleNativeSessionRolloverError &&
+      /was refused, and this one stays open: not permitted/.test(error.message),
+  );
+});

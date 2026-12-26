@@ -8,6 +8,7 @@ import {
   listedNativeSession,
   type NativeSessionRollover as Rollover,
   planNativeSessionRollover,
+  recentHandoverMessages,
   runNativeSessionRollover,
   StaleNativeSessionRolloverError,
 } from '@farmslot/protocol/native-session-models';
@@ -20,6 +21,7 @@ import {
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { useConnectionStore } from '../../../store/connection';
 
+import { ContinuationTarget, useContinuationTarget } from './NativeContinuationTarget';
 import {
   NativeSessionHealthBanner,
   type NativeSessionHealthBannerProps,
@@ -52,6 +54,8 @@ function useRollover(
   session: NativeSessionInfo,
   sessions: readonly NativeSessionInfo[],
   ready: boolean,
+  { target, ready: targetReady }: ReturnType<typeof useContinuationTarget>,
+  messages: NativeSessionRolloverProps['messages'],
   onDone: (successor: NativeSessionInfo) => void,
 ) {
   const client = useConnectionStore((state) => state.client);
@@ -73,7 +77,7 @@ function useRollover(
   const state = rollovers.get(key);
   // A first attempt needs the session as it is now, and the inventory that names its parent and
   // its lanes; a retry only needs the gateway.
-  const current = ready && Boolean(listedNativeSession(session, sessions));
+  const current = ready && targetReady && Boolean(listedNativeSession(session, sessions));
   const canRun =
     Boolean(client) && connected && !state?.running && (Boolean(state?.rollover) || current);
 
@@ -85,7 +89,10 @@ function useRollover(
     attempt.error = '';
     rerender();
     try {
-      attempt.rollover ??= planNativeSessionRollover(session, sessions, randomUUID, Date.now());
+      attempt.rollover ??= planNativeSessionRollover(session, sessions, randomUUID, Date.now(), {
+        target,
+        messages: recentHandoverMessages(messages),
+      });
       const successor = await runNativeSessionRollover(attempt.rollover, {
         request: (method, params) => client.request(method, params, REQUEST_TIMEOUT_MS),
         newId: randomUUID,
@@ -103,7 +110,11 @@ function useRollover(
     }
   };
   return {
-    summary: describeNativeSessionRollover(state?.rollover?.source ?? session, sessions),
+    // A started plan says where it goes, whatever the sheet was reopened on since.
+    summary: state?.rollover
+      ? describeNativeSessionRollover(state.rollover.source, sessions, state.rollover.target)
+      : describeNativeSessionRollover(session, sessions, target),
+    started: Boolean(state?.rollover),
     running: Boolean(state?.running),
     error: state?.error ?? '',
     /** The successor once it started, to open even when a later step fails. */
@@ -114,7 +125,7 @@ function useRollover(
   };
 }
 
-interface RolloverSheetProps {
+interface RolloverSheetProps extends Pick<NativeSessionRolloverProps, 'messages'> {
   session: NativeSessionInfo;
   sessions: readonly NativeSessionInfo[];
   visible: boolean;
@@ -124,14 +135,15 @@ interface RolloverSheetProps {
 }
 
 function RolloverSheet(props: RolloverSheetProps) {
-  const { session, sessions, visible, ready, onClose, onRolledOver } = props;
+  const { session, sessions, messages, visible, ready, onClose, onRolledOver } = props;
   // Opened only once the sheet is gone: iOS refuses a navigation under a closing modal.
   const openOnDismiss = useRef<NativeSessionInfo | undefined>(undefined);
   const finish = (successor: NativeSessionInfo) => {
     openOnDismiss.current = successor;
     onClose();
   };
-  const rollover = useRollover(session, sessions, ready, finish);
+  const continuation = useContinuationTarget(session, visible);
+  const rollover = useRollover(session, sessions, ready, continuation, messages, finish);
   const { summary, running, error, ready: successor } = rollover;
   const close = () => {
     if (running) return;
@@ -166,6 +178,7 @@ function RolloverSheet(props: RolloverSheetProps) {
     >
       <BottomSheetScrollView contentContainerStyle={styles.body}>
         <Text style={styles.target}>{summary.target}</Text>
+        <ContinuationTarget continuation={continuation} fixed={rollover.started} />
         {summary.consequences.map((line) => (
           <Text key={line} style={styles.line}>
             {`• ${line}`}
@@ -189,7 +202,13 @@ function RolloverSheet(props: RolloverSheetProps) {
           onPress={() => void rollover.run()}
         >
           <Text style={[styles.actionText, styles.primaryActionText]}>
-            {running ? 'Replacing…' : error ? 'Retry' : 'Replace session'}
+            {running
+              ? 'Replacing…'
+              : error
+                ? 'Retry'
+                : continuation.target
+                  ? 'Continue there'
+                  : 'Replace session'}
           </Text>
         </Pressable>
         {successor && !running ? (
@@ -237,6 +256,8 @@ export interface NativeSessionRolloverProps extends NativeSessionHealthBannerPro
   bannerHidden: boolean;
   /** The caller's sessions, to list the child lanes left open. */
   sessions: readonly NativeSessionInfo[];
+  /** The conversation on screen; its last messages go into the handover. */
+  messages: Parameters<typeof recentHandoverMessages>[0];
   /** The session on screen is current, not a held copy. */
   ready: boolean;
   /** Opens the successor. Absent where the session cannot be rolled over from. */
@@ -246,6 +267,7 @@ export interface NativeSessionRolloverProps extends NativeSessionHealthBannerPro
 function SessionRollover({
   session,
   sessions,
+  messages,
   panel: { open, setOpen, show },
   bannerHidden,
   ready,
@@ -262,6 +284,7 @@ function SessionRollover({
         <RolloverSheet
           session={session}
           sessions={sessions}
+          messages={messages}
           visible={open}
           ready={ready}
           onClose={() => setOpen(false)}

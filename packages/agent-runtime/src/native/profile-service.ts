@@ -16,6 +16,7 @@ import {
 import type { NativeSessionClient } from './client.js';
 import { withCwdGit } from './cwd-git.js';
 import { nativeRunnerDefinitions } from './registry.js';
+import { parseSessionModelTarget } from './session-model-target.js';
 
 export const NATIVE_PROFILE_METHODS: readonly string[] = [
   Methods.NATIVE_PROFILE_LIST,
@@ -23,6 +24,13 @@ export const NATIVE_PROFILE_METHODS: readonly string[] = [
   Methods.NATIVE_PROFILE_STATUS,
   Methods.NATIVE_PROFILE_REMOVE,
 ];
+
+/** Profile methods, and the settings a session changes between turns to resume on. */
+export const isNativeProfileRoute = (method: string): boolean =>
+  method === Methods.NATIVE_SESSION_SWITCH_PROFILE ||
+  method === Methods.NATIVE_SESSION_SET_MODEL ||
+  NATIVE_PROFILE_METHODS.includes(method);
+
 function string(params: Record<string, unknown>, name: string): string {
   if (typeof params[name] !== 'string' || !params[name].trim())
     throw new Error(`${name} must be a nonempty string`);
@@ -74,6 +82,13 @@ export async function routeNativeProfile(
   if (method === Methods.NATIVE_SESSION_SWITCH_PROFILE) {
     const result = await routeNativeSwitchProfile(client, owner, params);
     const [session] = await withCwdGit([result.session]);
+    return { session };
+  }
+  if (method === Methods.NATIVE_SESSION_SET_MODEL) {
+    const target = parseSessionModelTarget(params);
+    const [session] = await withCwdGit([
+      await client.setModel(owner, string(params, 'sessionId'), target),
+    ]);
     return { session };
   }
   validateNativeProfileParams(params);

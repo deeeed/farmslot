@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 
 import {
+  canSetNativeSessionModel,
   type NativeOriginalPrompt,
   nativeOriginalPrompt,
   type NativeSessionAnalytics,
@@ -35,6 +36,8 @@ export interface NativeHeaderIdentityInfo {
   workerLabel?: string;
   runner: string;
   model?: string;
+  /** The strip below shows the model, on the control that changes it. */
+  modelInStrip: boolean;
   executionNodeId: string;
   cwd?: string;
   prompt?: NativeOriginalPrompt;
@@ -45,6 +48,7 @@ export function useNativeHeaderIdentityInfo(
   session: NativeSessionInfo | undefined,
   workerLabel: string | undefined,
   openingPrompt: NativeSessionOpeningPrompt | undefined,
+  canChangeModel = false,
 ): NativeHeaderIdentityInfo | undefined {
   const id = session?.id;
   const conversationId = session?.nativeSessionId ?? '';
@@ -53,6 +57,7 @@ export function useNativeHeaderIdentityInfo(
   const name = session?.name;
   const runner = session?.runner;
   const model = session?.observedModel ?? session?.model;
+  const modelInStrip = Boolean(canChangeModel && session && canSetNativeSessionModel(session));
   const executionNodeId = session?.executionNodeId;
   const cwd = session?.cwd;
   // A streamed event can bring an equal copy of the prompt, which is no change to the header.
@@ -74,6 +79,7 @@ export function useNativeHeaderIdentityInfo(
             workerLabel,
             runner,
             model,
+            modelInStrip,
             executionNodeId,
             cwd,
             prompt,
@@ -88,6 +94,7 @@ export function useNativeHeaderIdentityInfo(
       workerLabel,
       runner,
       model,
+      modelInStrip,
       executionNodeId,
       cwd,
       prompt,
@@ -127,7 +134,8 @@ export const NativeHeaderTitle = memo(function NativeHeaderTitle({
           />
         ) : null}
         <Text numberOfLines={1} ellipsizeMode="middle" style={styles.subtitle}>
-          {model} · {info.executionNodeId}
+          {info.modelInStrip ? '' : `${model} · `}
+          {info.executionNodeId}
         </Text>
       </View>
     </View>

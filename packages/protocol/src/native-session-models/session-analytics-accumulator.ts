@@ -165,10 +165,11 @@ function applyParsedUsage(
 function turnReferenceCost(
   event: NativeSessionEvent,
   parsed: ReturnType<typeof parseTurnUsageValues>,
+  activeModel: string | undefined,
 ) {
   const models = Object.entries(event.usage?.modelUsage ?? {});
   if (!models.length) {
-    const model = nonEmptyString(event.data?.model);
+    const model = nonEmptyString(event.data?.model) ?? activeModel;
     return model
       ? estimateNativeSessionCostUsd(
           model,
@@ -214,7 +215,7 @@ function recordTurnReference(
     next.reportedCostUsd === undefined &&
     !next.localFree
   ) {
-    const estimate = turnReferenceCost(event, parsed);
+    const estimate = turnReferenceCost(event, parsed, next.activeModel);
     if (estimate !== undefined) {
       next.turnReferenceUsd = (next.turnReferenceUsd ?? 0) + estimate;
       next.turnReferenceTokens = (next.turnReferenceTokens ?? 0) + parsed.total;
@@ -285,6 +286,30 @@ function countToolCall(
   return { ...base, totalToolCalls: base.totalToolCalls + 1 };
 }
 
+/** Prices the tokens used so far on the model they ran on, before later turns run on another. */
+function foldModelSwitch(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  const { activeModel, ...rest } = base;
+  const next: NativeSessionAnalyticsAccumulator = { ...rest, lastSequence: event.sequence };
+  const toModel = nonEmptyString(event.data?.toModel);
+  if (toModel) next.activeModel = toModel;
+  const model = activeModel ?? nonEmptyString(event.data?.fromModel);
+  if (
+    !model ||
+    base.totalTokens <= 0 ||
+    base.reportedCostUsd !== undefined ||
+    base.localFree ||
+    base.turnReferenceTokens === base.totalTokens
+  )
+    return next;
+  const estimate = estimateNativeSessionCostUsd(model, base, base.lastUsageAt);
+  return estimate === undefined
+    ? next
+    : { ...next, turnReferenceUsd: estimate, turnReferenceTokens: base.totalTokens };
+}
+
 /** Fold one committed native session event into an accumulator without double-counting sequences. */
 export function foldNativeSessionAnalyticsEvent(
   accumulator: NativeSessionAnalyticsAccumulator | undefined,
@@ -324,6 +349,7 @@ export function foldNativeSessionAnalyticsEvent(
       ...recordAssistantTurn(base, event, false),
     };
   }
+  if (event.type === 'model.switched') return foldModelSwitch(base, event);
   if (event.type === 'context.compacted') {
     return foldCompactionEvent(base, event);
   }

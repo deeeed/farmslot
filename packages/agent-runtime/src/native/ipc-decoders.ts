@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
+import { parseSessionModelTarget } from './session-model-target.js';
 import { NATIVE_WORKER_CLOSE } from './worker-launch.js';
 
 export const NATIVE_QUEUED_STEER_ALL_MAX_IDS = 100;
@@ -205,6 +206,8 @@ export function decodeQueuedOrLifecycleRequest(
     }
     return { method: 'close' as const, owner, id, ...(p.ifIdle ? { ifIdle: true } : {}) };
   }
+  if (method === 'setModel')
+    return { method: 'setModel' as const, owner, id, ...parseSessionModelTarget(p) };
   if (method === 'switchProfile') {
     let profileId: string | null | undefined;
     if (p.profileId === null || p.profileId === undefined) profileId = p.profileId;

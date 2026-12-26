@@ -27,6 +27,8 @@ interface NativeStackOptionsInput {
   >;
   watched: boolean;
   onToggleWatch?: () => void;
+  /** The header strip offers the model, so the nav bar does not repeat it. */
+  canChangeModel: boolean;
 }
 
 /** Row 1 lives in the nav bar: session title, provider and node, and compact icon actions. */
@@ -37,11 +39,13 @@ export function useNativeStackOptions({
   viewModel: { workerLabel, historyObservation },
   watched,
   onToggleWatch,
+  canChangeModel,
 }: NativeStackOptionsInput) {
   const info = useNativeHeaderIdentityInfo(
     session,
     workerLabel,
     historyObservation.data?.openingPrompt,
+    canChangeModel,
   );
   const [, setOutlineTab] = useViewChoice(SESSION_OUTLINE_FIELDS.tab);
   const onOpenOutline = useCallback(() => setOutlineTab('bookmarks'), [setOutlineTab]);

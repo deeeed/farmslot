@@ -1,6 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
 import {
+  canSetNativeSessionModel,
   copilotDisplayName,
   Methods,
   type NativeSessionAnalytics,
@@ -34,8 +35,9 @@ import {
   isCopilotNativeSession,
   isNativeSessionHostUpdatePending,
 } from '../native-session-header.js';
+import type { NativeModelSwitchContext } from '../native-session-model-switch.js';
 import { sessionNodeDrift } from '../native-session-node-drift.js';
-import { sessionRolloverAction } from '../native-session-rollover.js';
+import { openSessionContinuation, sessionRolloverAction } from '../native-session-rollover.js';
 import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
@@ -45,6 +47,7 @@ import {
   cancelSessionRename,
   copySessionCwd,
   saveSessionRename,
+  showChangedSession,
   startSessionRename,
 } from './native-session-view-action-effects.js';
 import {
@@ -254,6 +257,30 @@ function buildHeaderRenameContext(
   };
 }
 
+/** The model picker of a standalone chat; a worker's and the Co-Pilot's model is set elsewhere. */
+function headerModelSwitch(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+): NativeModelSwitchContext | undefined {
+  const { catalog } = host;
+  if (
+    !session ||
+    host.worker ||
+    host.fixedTarget ||
+    isCopilotNativeSession(session, resolvedCopilotTarget(host)) ||
+    !canSetNativeSessionModel(session) ||
+    !catalog?.sessionTargets ||
+    !catalog.runners.some((entry) => entry.runner === session.runner)
+  )
+    return undefined;
+  return {
+    api: host.api,
+    catalog,
+    onSwitched: (next) => showChangedSession(host, next),
+    onContinueElsewhere: openSessionContinuation(host, session),
+  };
+}
+
 function buildHeaderNodeContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
@@ -326,6 +353,7 @@ export function buildHeaderContext(
     selectedId: host.selectedId,
     selectedNodeId: host.selectedNodeId,
     session,
+    modelSwitch: headerModelSwitch(host, session),
     connected: host.connected,
     caughtUp: host.caughtUp,
     refreshingHistory:

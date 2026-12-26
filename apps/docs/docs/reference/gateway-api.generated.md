@@ -263,6 +263,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.search`                 | native           | bounded-write | —                                  | —                                  | Native Session Search gateway method.                 |
 | `native.session.send`                   | native           | bounded-write | —                                  | —                                  | Native Session Send gateway method.                   |
 | `native.session.setApprovalMode`        | native           | bounded-write | —                                  | —                                  | Native Session SetApprovalMode gateway method.        |
+| `native.session.setModel`               | native           | bounded-write | —                                  | —                                  | Native Session SetModel gateway method.               |
 | `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |
 | `native.session.subagent.read`          | native           | read-only     | —                                  | —                                  | Native Session Subagent Read gateway method.          |
 | `native.session.subscribe`              | native           | bounded-write | —                                  | —                                  | Native Session Subscribe gateway method.              |

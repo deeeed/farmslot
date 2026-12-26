@@ -27,6 +27,7 @@ export const NATIVE_WORK_METHODS: readonly string[] = [
   'steerAllQueued',
   'setApprovalMode',
   'switchProfile',
+  'setModel',
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_COMPACT,

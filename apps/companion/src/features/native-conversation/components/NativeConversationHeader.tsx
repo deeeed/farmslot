@@ -28,6 +28,7 @@ import { NativeLinkedWorkButton } from './NativeLinkedWorkSheet';
 import { NativeLivePlanButton } from './NativeLivePlanButton';
 import { NativeSessionCostPill } from './NativeSessionCostPill';
 import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
+import { NativeSessionModelButton } from './NativeSessionModelSheet';
 import { NativeSessionState } from './NativeSessionState';
 import { NativeSkillsButton } from './NativeSkillsButton';
 import { NativeWorkInspectorButton } from './NativeWorkInspectorButton';
@@ -73,6 +74,8 @@ export interface NativeConversationHeaderProps extends NativeHeaderSkillProps {
   onRetryRun: () => void;
   /** Opens the roll over sheet, where this session can be rolled over. */
   onRollOver?: () => void;
+  /** The session is a chat of its own, whose model is chosen here. */
+  canChangeModel?: boolean;
 }
 
 interface SelectedHeaderControlsProps {
@@ -231,11 +234,18 @@ interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   onRefresh: () => void;
   onRetryRun: () => void;
   onRollOver?: () => void;
+  /** The session is a chat of its own, whose model is chosen here. */
+  canChangeModel?: boolean;
 }
 
 function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
   const { connected, session, work, error, onRefresh, onRetryRun } = props;
-  const identity = useNativeHeaderIdentityInfo(session, props.workerLabel, props.openingPrompt);
+  const identity = useNativeHeaderIdentityInfo(
+    session,
+    props.workerLabel,
+    props.openingPrompt,
+    props.canChangeModel,
+  );
   return (
     <View
       testID="companion-native-header"
@@ -262,6 +272,7 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
         >
           {/* Kept while disconnected, with the last state and no clock, so the conversation never moves. */}
           <NativeSessionState state={session.state} work={connected ? work : undefined} />
+          {props.canChangeModel ? <NativeSessionModelButton session={session} /> : null}
           <SelectedHeaderControls
             connected={connected}
             sessionState={session.state}
@@ -377,6 +388,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   onRefresh,
   onRetryRun,
   onRollOver,
+  canChangeModel,
   skillsDisabled,
   onInsertSkills,
   onLoadSkills,
@@ -413,6 +425,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           onRefresh={onRefresh}
           onRetryRun={onRetryRun}
           onRollOver={onRollOver}
+          canChangeModel={canChangeModel}
           skillsDisabled={skillsDisabled}
           onInsertSkills={onInsertSkills}
           onLoadSkills={onLoadSkills}
