@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -100,6 +108,36 @@ test('a worktree starts at its base, in the same subfolder, and is a plain entry
   await older.discard();
   assert.equal(existsSync(older.cwd), false);
   assert.equal(git('branch', '--list', 'o'), '');
+});
+
+test('a folder that is a link out of the repository on the base is refused', async (t) => {
+  const { repo, git, root } = repository(t);
+  git('checkout', '-qb', 'linked');
+  symlinkSync(root, join(repo, 'app'));
+  git('add', '.');
+  git('commit', '-qm', 'link');
+  git('checkout', '-q', 'main');
+  mkdirSync(join(repo, 'app'));
+  const worktrees = join(root, 'worktrees');
+  await assert.rejects(
+    createSessionWorktree(worktrees, join(repo, 'app'), { base: 'linked', branch: 'x' }, roomy),
+    /app is a link out of the repository/,
+  );
+  assert.equal(git('branch', '--list', 'x'), '');
+  assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
+});
+
+test('a remote base is the remote branch even when the clone does not track it', async (t) => {
+  const { repo, git, root } = repository(t);
+  const clone = join(root, 'clone');
+  git('clone', '-q', repo, clone);
+  const inClone = gitIn(clone);
+  inClone('config', 'remote.origin.fetch', '+refs/heads/other:refs/remotes/origin/other');
+  writeFileSync(join(repo, 'README.md'), 'newer\n');
+  git('commit', '-qam', 'newer');
+  const fresh = await createSessionWorktree(root, clone, { base: 'origin/main' }, roomy);
+  assert.equal(readFileSync(join(fresh.cwd, 'README.md'), 'utf8'), 'newer\n');
+  assert.equal(inClone('for-each-ref', 'refs/farmslot'), '');
 });
 
 test('a remote base is fetched first, and the count and disk limits hold for concurrent starts', async (t) => {

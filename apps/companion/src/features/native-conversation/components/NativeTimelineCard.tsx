@@ -64,6 +64,7 @@ interface NativeTimelineCardProps {
   turnDiffs?: NativeWorkspaceTarget;
   /** Only a changes entry follows it, for its restore. */
   sessionState?: NativeSessionInfo['state'];
+  resumesOnInput?: true;
   attachmentPreviewUris?: Readonly<Record<string, string>>;
   supersededCards?: ReadonlySet<number>;
   canSubmitCard?: boolean;
@@ -88,10 +89,11 @@ function NativeChangesFooter({
   turnDiffs,
   workspace,
   sessionState,
+  resumesOnInput,
   onDisclosure,
 }: Pick<
   NativeTimelineCardProps,
-  'entry' | 'turnDiffs' | 'workspace' | 'sessionState' | 'onDisclosure'
+  'entry' | 'turnDiffs' | 'workspace' | 'sessionState' | 'resumesOnInput' | 'onDisclosure'
 >) {
   if (kind !== 'changes' || !event.changes) return null;
   return (
@@ -104,7 +106,12 @@ function NativeChangesFooter({
         onDisclosure={onDisclosure}
       />
       {workspace && sessionState ? (
-        <NativeFileRestore event={event} workspace={workspace} sessionState={sessionState} />
+        <NativeFileRestore
+          event={event}
+          workspace={workspace}
+          sessionState={sessionState}
+          resumesOnInput={resumesOnInput}
+        />
       ) : null}
     </>
   );
@@ -140,6 +147,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   workspace,
   turnDiffs,
   sessionState,
+  resumesOnInput,
   attachmentPreviewUris,
   supersededCards,
   canSubmitCard = false,
@@ -226,6 +234,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
                 turnDiffs={turnDiffs}
                 workspace={workspace}
                 sessionState={sessionState}
+                resumesOnInput={resumesOnInput}
                 onDisclosure={onDisclosure}
               />
               {telemetryLabel ? (

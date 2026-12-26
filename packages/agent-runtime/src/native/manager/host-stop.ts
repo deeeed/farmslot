@@ -13,6 +13,7 @@ import { admit } from './admission.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
+import { recordInterruptedRestore } from './restore-record.js';
 import { createSession } from './startup.js';
 import {
   isEndedState,
@@ -125,6 +126,7 @@ export class HostStoppedSessions {
   /** Take in a session the previous host was still running. */
   add(record: SessionRecord, retiredHostPid: number | undefined): void {
     const clean = stoppedCleanly(record, retiredHostPid);
+    recordInterruptedRestore(this.state, record);
     // A standalone session with no turn, request or input in flight lost nothing with its host,
     // crash or not. A crashed worker stays failed: its run decides what happens to it.
     const idle = (clean || !record.info.workerManaged) && hadNoInputInFlight(record);

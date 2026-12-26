@@ -17,11 +17,12 @@ import { resolveBundledSkill } from '../commands.js';
 import type { NativeAdapterAttachment } from '../types.js';
 
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
-import { checkpointBefore, finishTurnChanges, restoredFilesNote } from './checkpoints.js';
+import { checkpointBefore, finishTurnChanges } from './checkpoints.js';
 import { sameCommandInput, toPublicCommandReceipt } from './command-receipts.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
+import { restoredFilesNote } from './restore-record.js';
 import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
 
 export function uploadSessionAttachment(
@@ -195,7 +196,7 @@ export async function submitCommand(
     const note = input.startsWith('/') ? undefined : restoredFilesNote(record);
     await record.adapter!.send(note ? note + input : input, commandId, resolvedAttachments);
     if (note) {
-      delete record.context.filesRestored;
+      delete record.fileRestore;
       persistRecord(state, record);
     }
     return {

@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -8,7 +18,7 @@ import { NativeCheckpoints } from './checkpoint.js';
 import { allEvents, setup, testRepository, until } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
 
-const allowed = () => Promise.resolve();
+const allowed = () => {};
 
 async function checkout(t: TestContext) {
   const { repo, git } = testRepository();
@@ -130,6 +140,108 @@ test('an ignored file where a restored folder goes refuses the restore', async (
   writeFileSync(file('data'), 'only copy\n');
   await assert.rejects(checkpoints.restore(before, allowed), /is in the way/);
   assert.equal(read('data'), 'only copy\n');
+});
+
+test('files that cannot be read back after the restore still leave a way to undo it', async (t) => {
+  const { checkpoints, file, read } = await checkout(t);
+  writeFileSync(file('a.txt'), 'before\n');
+  const before = await checkpoints.take();
+  writeFileSync(file('a.txt'), 'after\n');
+  const restored = (await checkpoints.restore(before, () => chmodSync(file('README.md'), 0)))!;
+  assert.equal(restored.incomplete, true);
+  assert.equal(read('a.txt'), 'before\n');
+  assert.deepEqual(
+    restored.changes.files.map((entry) => entry.path),
+    ['a.txt'],
+  );
+  chmodSync(file('README.md'), 0o644);
+  await checkpoints.restore(restored.changes.from!, allowed);
+  assert.equal(read('a.txt'), 'after\n');
+});
+
+function chat(t: TestContext) {
+  const fixture = setup();
+  const { repo, git } = testRepository();
+  const managers: NativeSessionManager[] = [];
+  const open = (root: string) => {
+    const manager = new NativeSessionManager(root);
+    managers.push(manager);
+    return manager;
+  };
+  t.after(async () => {
+    for (const manager of managers)
+      for (const owner of ['owner', 'other'])
+        for (const item of manager.list(owner)) await manager.close(owner, item.id);
+    fixture.restore();
+    rmSync(repo, { recursive: true, force: true });
+  });
+  const manager = open(fixture.root);
+  const turn = async () => {
+    const session = await manager.create('owner', { runner: 'codex', cwd: repo });
+    await manager.send('owner', session.id, 'first', 'first');
+    const changed = () =>
+      allEvents(manager, session.id).find((event) => event.type === 'turn.changes');
+    await until(() => Boolean(changed()) && manager.inspect('owner', session.id).state === 'idle');
+    return { session, changed: changed()! };
+  };
+  return { fixture, repo, git, manager, open, turn };
+}
+
+test('a host that dies while restoring leaves an undo, and the resumed agent is told', async (t) => {
+  const { fixture, repo, manager, open, turn } = chat(t);
+  const { session, changed } = await turn();
+  await manager.restoreFiles('owner', session.id, changed.sequence);
+  process.kill(manager.inspect('owner', session.id).processPid!, 'SIGKILL');
+  await until(() => manager.inspect('owner', session.id).processStopped === true);
+
+  // The disk of a host that died once Git had written: nothing in its journal after the intent.
+  const journal = `${session.id}.journal`;
+  const lines = readFileSync(join(fixture.root, journal), 'utf8').split('\n');
+  const intent = lines.findIndex((line) => line && JSON.parse(line).fileRestore?.writing);
+  assert.ok(intent > 0);
+  const root = join(fixture.cwd, 'next-state');
+  mkdirSync(root, { mode: 0o700 });
+  copyFileSync(join(fixture.root, 'metadata.json'), join(root, 'metadata.json'));
+  writeFileSync(join(root, journal), `${lines.slice(0, intent + 1).join('\n')}\n`, {
+    mode: 0o600,
+  });
+
+  const next = open(root);
+  const restores = () =>
+    allEvents(next, session.id).filter((event) => event.type === 'files.restored');
+  assert.equal(restores().length, 1);
+  assert.deepEqual(restores()[0]!.data, { sequence: changed.sequence, incomplete: true });
+  assert.equal(existsSync(join(repo, 'effects')), false);
+  await next.restoreFiles('owner', session.id, restores()[0]!.sequence);
+  assert.equal(readFileSync(join(repo, 'effects'), 'utf8'), 'first\n');
+  await next.send('owner', session.id, 'second', 'second');
+  await until(() => existsSync(join(repo, 'inputs')));
+  await until(() => /second/.test(readFileSync(join(repo, 'native-turn.json'), 'utf8')));
+  assert.match(
+    readFileSync(join(repo, 'native-turn.json'), 'utf8'),
+    /restored files in this working tree.*effects.*second/,
+  );
+  await until(() => next.inspect('owner', session.id).state === 'idle');
+});
+
+test('a session that starts in a checkout being restored waits until its files are back', async (t) => {
+  const { repo, git, manager, turn } = chat(t);
+  mkdirSync(join(repo, 'sub'));
+  const { session, changed } = await turn();
+  await manager.restoreFiles('owner', session.id, changed.sequence);
+  const undo = allEvents(manager, session.id).find((event) => event.type === 'files.restored')!;
+  // Git takes a while to write this file, and says when it began.
+  const writing = join(repo, '.git/writing');
+  git('config', 'filter.slow.smudge', `touch '${writing}'; sleep 0.7; cat`);
+  writeFileSync(join(repo, '.git/info/attributes'), 'effects filter=slow\n');
+
+  const restoring = manager.restoreFiles('owner', session.id, undo.sequence);
+  await until(() => existsSync(writing));
+  const starting = manager.create('other', { runner: 'codex', cwd: join(repo, 'sub') });
+  await Promise.all([restoring, starting]);
+  assert.equal(readFileSync(join(repo, 'effects'), 'utf8'), 'first\n');
+  const started = statSync(join(repo, 'sub/native-start.json')).mtimeMs;
+  assert.ok(started >= statSync(join(repo, 'effects')).mtimeMs, 'its runner started after');
 });
 
 test('a chat restores a turn and undoes it, tells the agent once, and refuses while busy or sharing its checkout', async (t) => {

@@ -13,6 +13,8 @@ import {
 } from '@farmslot/protocol';
 import { collectDiskVolumes } from '@farmslot/protocol/node/disk-volumes';
 
+import { isWithin } from '../execution-template/bundled-catalog.js';
+
 import type { NativeSessionClient } from './client.js';
 import { limiter, readWorktreeSource, WORKTREE_SOURCE_FILE } from './cwd-git.js';
 import { NativeSessionMethodError } from './method-error.js';
@@ -138,6 +140,40 @@ async function remoteBase(repo: string, base: string) {
   return remote ? { remote, ref: base.slice(remote.length + 1) } : undefined;
 }
 
+/** The commit `base` names, fetched when it is a remote branch, else the current one. */
+async function baseCommit(repo: string, base: string | undefined): Promise<string> {
+  const resolve = async (name: string) =>
+    (
+      await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`])
+    ).trim();
+  const remote = base ? await remoteBase(repo, base) : undefined;
+  if (!remote)
+    return resolve(base ?? 'HEAD').catch(() => {
+      throw invalid(base ? `No such branch or commit: ${base}` : 'This repository has no commit');
+    });
+  // Into a ref of its own: the clone's refspecs may leave its tracking ref where it was.
+  const fetched = `refs/farmslot/worktree-base/${randomUUID()}`;
+  const refspec = `+refs/heads/${remote.ref}:${fetched}`;
+  try {
+    await worktreeGit(repo, ['fetch', '--no-tags', remote.remote, refspec]);
+  } catch (error) {
+    throw invalid(`Could not fetch ${base}: ${(error as Error).message}`);
+  }
+  const commit = await resolve(fetched);
+  await git(repo, ['update-ref', '-d', fetched]);
+  return commit;
+}
+
+/** `folder` in the new checkout, or its top when an ignored or untracked folder is not in it. */
+async function folderInCheckout(checkout: string, folder: string): Promise<string> {
+  const inside = path.join(checkout, folder);
+  if (!existsSync(inside)) return checkout;
+  // On this base the folder may be a link, and a chat there would work outside its worktree.
+  if (!isWithin(await realpath(checkout), await realpath(inside)))
+    throw invalid(`${folder} is a link out of the repository on that base`);
+  return (await lstat(inside)).isFile() ? checkout : inside;
+}
+
 async function assertRoom(root: string, limits: NativeWorktreeLimits): Promise<void> {
   const kept = existsSync(root)
     ? (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory()).length
@@ -189,21 +225,7 @@ export function createSessionWorktree(
     const ref = `refs/heads/${branch}`;
     if ((await git(repo, ['for-each-ref', '--format=%(refname)', ref])).trim())
       throw invalid(`Branch ${branch} already exists`);
-    const fetch = base ? await remoteBase(repo, base) : undefined;
-    if (fetch)
-      await worktreeGit(repo, ['fetch', fetch.remote, fetch.ref]).catch((error: unknown) => {
-        throw invalid(`Could not fetch ${base}: ${(error as Error).message}`);
-      });
-    const target = await git(repo, [
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      '--end-of-options',
-      `${base ?? 'HEAD'}^{commit}`,
-    ]).catch(() => {
-      throw invalid(base ? `No such branch or commit: ${base}` : 'This repository has no commit');
-    });
-    const commit = target.trim();
+    const commit = await baseCommit(repo, base);
     const checkout = path.join(root, `${path.basename(repo)}-${randomUUID()}`);
     const discard = async () => {
       // Without --force: Git keeps a worktree that holds changes. The branch goes only from `commit`.
@@ -217,9 +239,8 @@ export function createSessionWorktree(
         path.join(gitDir.trim(), WORKTREE_SOURCE_FILE),
         (await worktreeSource(repo)) ?? path.resolve(cwd),
       );
-      const inside = path.join(checkout, path.relative(await realpath(repo), source));
-      // An ignored or untracked folder is not in the new checkout.
-      return { cwd: existsSync(inside) ? inside : checkout, discard };
+      const folder = path.relative(await realpath(repo), source);
+      return { cwd: await folderInCheckout(checkout, folder), discard };
     } catch (error) {
       await discard().catch((cleanup: unknown) => {
         // The first error is the one to report; the leftover stays listed by `git worktree list`.

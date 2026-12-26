@@ -138,22 +138,3 @@ export async function dropCheckpoints(
     });
   }
 }
-
-/** Files the note names; the agent finds the rest with Git. */
-const NOTE_FILES_LIMIT = 20;
-
-/** Keeps what the agent's next turn is told, across restores and host restarts. */
-export function noteRestoredFiles(record: SessionRecord, changes: NativeTurnChanges): void {
-  const earlier: string[] = JSON.parse(record.context.filesRestored ?? '[]');
-  const files = new Set([...earlier, ...changes.files.map((file) => file.path)]);
-  record.context.filesRestored = JSON.stringify([...files]);
-}
-
-/** Tells the agent that files changed under it, ahead of the first message after a restore. */
-export function restoredFilesNote(record: SessionRecord): string | undefined {
-  if (!record.context.filesRestored) return undefined;
-  const files: string[] = JSON.parse(record.context.filesRestored);
-  const more = files.length - NOTE_FILES_LIMIT;
-  const names = files.slice(0, NOTE_FILES_LIMIT).map((file) => JSON.stringify(file));
-  return `[Farmslot] Since your last turn the user restored files in this working tree to an earlier checkpoint. HEAD, the index and branches did not move. Read these files again before you rely on them or edit them: ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n\n`;
-}

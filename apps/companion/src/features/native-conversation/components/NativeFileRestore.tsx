@@ -19,10 +19,12 @@ export function NativeFileRestore({
   event,
   workspace,
   sessionState,
+  resumesOnInput,
 }: {
   event: NativeSessionEvent;
   workspace: NativeWorkspaceTarget;
   sessionState: NativeSessionInfo['state'];
+  resumesOnInput?: true;
 }) {
   const client = useConnectionStore((state) => state.client);
   const connected = useConnectionStore((state) => state.status === 'connected');
@@ -34,7 +36,7 @@ export function NativeFileRestore({
   const [error, setError] = useState('');
   const action = nativeFileRestoreAction(
     event,
-    { workerManaged: Boolean(workspace.worker), state: sessionState },
+    { workerManaged: Boolean(workspace.worker), state: sessionState, resumesOnInput },
     catalog.data,
   );
   if (!action) return null;

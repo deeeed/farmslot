@@ -348,7 +348,7 @@ export function buildStandaloneTimelineEntry(
       key: event.sequence,
       kind: 'changes',
       event,
-      text: event.data?.incomplete ? `${text} · Some files could not be put back` : text,
+      text: event.data?.incomplete ? `${text} · Some files may not have been put back` : text,
     };
   }
   if (event.type === 'approval.resolved' && event.request) {

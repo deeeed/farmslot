@@ -477,7 +477,9 @@ that event's `sequence` undoes the restore. Only files of the working tree chang
 branches and the conversation stay, and the runner is told which files changed with its next message.
 It is refused while a turn or subagent runs, while another open session or a working run uses the
 checkout, when a file Git ignores is in the way, and when the checkpoint is no longer retained. A new
-model or account restarts the runner, which drops the earlier checkpoints.
+model or account restarts the runner, which drops the earlier checkpoints. A session that starts in
+the checkout meanwhile waits for the restore. When the host stops halfway, the next one still appends
+`files.restored`, marked `incomplete`, so that the restore can be undone.
 
 `native.session.create` with a `workspace` starts the chat in a new Git worktree of the repository
 its `cwd` is in, on a new `branch` from `base` (the current commit when absent; a remote branch is

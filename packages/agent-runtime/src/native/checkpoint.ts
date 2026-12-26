@@ -28,7 +28,7 @@ const retainedCheckpoints = async (cwd: string, prefix: string): Promise<Set<str
 export interface NativeFileRestore {
   /** From the safety checkpoint, taken before the restore, to the files as they are after it. */
   changes: NativeTurnChanges;
-  /** Some files could not be put back. */
+  /** Some files could not be put back, or that could not be checked. */
   incomplete?: true;
 }
 
@@ -76,6 +76,8 @@ export class NativeCheckpoints {
       .sort();
     const { indexDir } = options;
     await mkdir(indexDir, { recursive: true, mode: 0o700 });
+    // Only this host uses that index, so a lock found here is from one that died.
+    await rm(path.join(indexDir, 'index.lock'), { force: true });
     return new NativeCheckpoints(
       root,
       gitDir,
@@ -170,8 +172,8 @@ export class NativeCheckpoints {
   }
 
   /** The files that differ between two checkpoints, from one tree-to-tree diff. */
-  async changes(from: string, to: string): Promise<NativeTurnChanges> {
-    const files = await this.diff(from, to);
+  async changes(from: string, to: string, known?: NativeTurnFile[]): Promise<NativeTurnChanges> {
+    const files = known ?? (await this.diff(from, to));
     return {
       from,
       to,
@@ -194,16 +196,21 @@ export class NativeCheckpoints {
    * Puts the working tree's files back as checkpoint `from` holds them; `undefined` when it is no
    * longer retained. The files as they were are the checkpoint `changes.from`, so restoring that
    * undoes this. Files no checkpoint holds (ignored, or over the size limit) stay, and one in the
-   * way refuses the restore. `beforeWrite` can still refuse it, right before the first write.
+   * way refuses the restore. `beforeWrite` gets what the restore will change right before the first
+   * write, and can still refuse it. A rejection means that no file was written.
    */
-  restore(from: string, beforeWrite: () => Promise<void>): Promise<NativeFileRestore | undefined> {
+  restore(
+    from: string,
+    beforeWrite: (planned: NativeTurnChanges) => void | Promise<void>,
+  ): Promise<NativeFileRestore | undefined> {
     return this.serial(async () => {
       if (!(await retainedCheckpoints(this.root, this.prefix)).has(from)) return undefined;
       const safety = await this.snapshot();
       const planned = await this.diff(safety, from);
       if (!planned.length) return { changes: { from: safety, to: safety, files: [] } };
       await this.assertNothingInTheWay(planned);
-      await beforeWrite();
+      const plan = await this.changes(safety, from, planned);
+      await beforeWrite(plan);
       let failure: unknown;
       try {
         // In the session's index, which holds `safety`: Git refuses, before writing anything, when
@@ -219,14 +226,21 @@ export class NativeCheckpoints {
       } catch (error) {
         failure = error;
       }
-      // Git only warns about a file it could not remove, so the outcome is read from the files.
-      const now = await this.snapshot();
-      if (failure && now === safety) throw failure;
-      const differing = new Set((await this.diff(from, now)).map((file) => file.path));
-      return {
-        changes: await this.changes(safety, now),
-        ...(planned.some((file) => differing.has(file.path)) ? { incomplete: true } : {}),
-      };
+      try {
+        // Git only warns about a file it could not remove, so the outcome is read from the files.
+        const now = await this.snapshot();
+        if (!failure || now !== safety) {
+          const differing = new Set((await this.diff(from, now)).map((file) => file.path));
+          return {
+            changes: await this.changes(safety, now),
+            ...(planned.some((file) => differing.has(file.path)) ? { incomplete: true } : {}),
+          };
+        }
+      } catch {
+        // Files were written, so the caller must learn how to undo that: report what was planned.
+        return { changes: plan, incomplete: true };
+      }
+      throw failure;
     });
   }
 

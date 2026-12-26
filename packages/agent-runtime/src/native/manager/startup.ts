@@ -24,6 +24,7 @@ import {
 } from './environment.js';
 import { sessionRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
+import { restoreAround } from './restore-record.js';
 import { launchAdapter } from './startup-launch.js';
 import {
   buildInitialSessionInfo,
@@ -247,6 +248,8 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       standaloneEnv: requestedEnv,
     });
   const bridged = await bridgeWorkerConversation(previous, accountSwitch, profile);
+  // Its runner must not read or write files that a restore is still putting back.
+  for (let restore; (restore = restoreAround(state, params.cwd)); ) await restore;
   // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
   const existing = recheckReservationPreconditions({ ...options, transport, profile, previous });
   if (existing) return createdSession(existing);

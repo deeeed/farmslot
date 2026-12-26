@@ -1,5 +1,4 @@
 import { realpath } from 'node:fs/promises';
-import path from 'node:path';
 
 import {
   activeSubagentSummary,
@@ -7,15 +6,18 @@ import {
   type NativeSessionRestoreFilesResult,
 } from '@farmslot/protocol';
 
+import { isWithin } from '../../execution-template/bundled-catalog.js';
+import type { NativeCheckpoints, NativeFileRestore } from '../checkpoint.js';
 import { git } from '../workspace.js';
 
 import { assertAdmissionOpen } from './admission.js';
-import { checkpointsOf, noteRestoredFiles } from './checkpoints.js';
+import { checkpointsOf } from './checkpoints.js';
 import { snapshotSession } from './conversation-view.js';
 import { eventCount, eventPage } from './event-window.js';
-import { appendSessionEvent } from './events.js';
+import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
 import { assertBetweenTurns } from './profile-switch.js';
+import { holdCheckout, recordInterruptedRestore, recordRestoredFiles } from './restore-record.js';
 import { isEndedState, type ManagerState, type SessionRecord } from './types.js';
 import { assertUnmanagedSession } from './worker-lifecycle.js';
 
@@ -26,9 +28,7 @@ const refuse = (code: 'INVALID_PARAMS' | 'NATIVE_SESSION_BUSY' | 'NOT_FOUND', me
 async function inCheckout(cwd: string, root: string): Promise<boolean> {
   // A folder that is gone is compared as written.
   const real = await realpath(cwd).catch(() => cwd);
-  const relative = path.relative(root, real);
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
-    return false;
+  if (!isWithin(root, real)) return false;
   return git(real, ['rev-parse', '--show-toplevel']).then(
     (top) => top.trim() === root,
     // Unreadable: it counts as this checkout, so the restore is refused.
@@ -54,6 +54,31 @@ async function assertSoleSession(
       );
 }
 
+/** Journals what the restore is about to write first, so a host that dies meanwhile can be undone. */
+async function writeFiles(
+  state: ManagerState,
+  record: SessionRecord,
+  checkpoints: NativeCheckpoints,
+  from: string,
+  data: NativeFilesRestoredData,
+): Promise<NativeFileRestore | undefined> {
+  const before = record.fileRestore;
+  let restored: NativeFileRestore | undefined;
+  try {
+    restored = await checkpoints.restore(from, (changes) => {
+      record.fileRestore = { ...before, writing: { ...data, changes } };
+      persistRecord(state, record);
+    });
+    return restored;
+  } finally {
+    // It was refused or changed nothing, so there is nothing to undo.
+    if (!restored?.changes.files.length) {
+      record.fileRestore = before;
+      persistRecord(state, record);
+    }
+  }
+}
+
 /**
  * Puts the working tree's files back as they were before a turn, or undoes an earlier restore:
  * `sequence` names the `turn.changes` or `files.restored` event. Messages sent meanwhile queue.
@@ -77,29 +102,29 @@ export async function restoreSessionFiles(
   const undo = event?.type === 'files.restored';
   const from = undo || event?.type === 'turn.changes' ? event?.changes?.from : undefined;
   if (!from) throw refuse('INVALID_PARAMS', 'That event has no files to restore');
+  const data: NativeFilesRestoredData = { sequence, ...(undo ? { undo } : {}) };
+  let release: (() => void) | undefined;
   record.sending = true;
   try {
+    // One this host could not journal comes first.
+    recordInterruptedRestore(state, record);
     const checkpoints = await checkpointsOf(state, record);
     if (!checkpoints) throw refuse('INVALID_PARAMS', 'This session is not in a Git working tree');
+    // From here on a session that starts in this checkout waits for the restore.
+    release = holdCheckout(state, checkpoints.root);
     await assertSoleSession(state, record, checkpoints.root);
-    // Checked again right before the first write: a session may have opened meanwhile.
-    const restored = await checkpoints.restore(from, () =>
-      assertSoleSession(state, record, checkpoints.root),
-    );
+    const restored = await writeFiles(state, record, checkpoints, from, data);
     if (!restored) throw refuse('NOT_FOUND', "This turn's files are no longer retained");
     const { changes, incomplete } = restored;
     if (!changes.files.length)
-      throw refuse('INVALID_PARAMS', 'The files are already as they were then');
-    const data: NativeFilesRestoredData = {
-      sequence,
-      ...(undo ? { undo } : {}),
-      ...(incomplete ? { incomplete } : {}),
-    };
-    // One journal entry holds the event and what the agent is told next.
-    noteRestoredFiles(record, changes);
-    appendSessionEvent(state, record, { type: 'files.restored', changes, data: { ...data } });
+      throw refuse(
+        'INVALID_PARAMS',
+        incomplete ? 'No file could be put back' : 'The files are already as they were then',
+      );
+    recordRestoredFiles(state, record, { ...data, ...(incomplete ? { incomplete } : {}) }, changes);
     return { session: snapshotSession(record), changes };
   } finally {
+    release?.();
     record.sending = false;
     state.scheduleQueuedInput(record);
   }

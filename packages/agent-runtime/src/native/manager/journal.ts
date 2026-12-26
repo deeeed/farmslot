@@ -263,6 +263,7 @@ function journalChange(
   const encoded = {
     info: JSON.stringify(record.info),
     context: JSON.stringify(record.context),
+    fileRestore: record.fileRestore && JSON.stringify(record.fileRestore),
     pending: JSON.stringify([...record.pendingRequests.values()]),
     processes: record.processes,
     availableCommands: JSON.stringify(record.info.availableCommands),
@@ -279,6 +280,9 @@ function journalChange(
       ? journalInfo(record.info, encoded.availableCommands, previous.availableCommands)
       : {}),
     ...(encoded.context !== previous.context ? { context: record.context } : {}),
+    ...(encoded.fileRestore !== previous.fileRestore
+      ? { fileRestore: record.fileRestore ?? {} }
+      : {}),
     ...(encoded.pending !== previous.pending
       ? { pending: [...record.pendingRequests.values()] }
       : {}),
@@ -309,7 +313,7 @@ export function persistRecord(
   const previous = state.persisted.get(record) ?? { commands: new Map<string, string>() };
   const { entry, encoded, commands } = journalChange(record, previous, event);
   if (Object.keys(entry).length === 1 && !event) return;
-  const { info, context, pending, processes, availableCommands } = encoded;
+  const { info, context, fileRestore, pending, processes, availableCommands } = encoded;
   const journal = join(state.root, `${record.info.id}.journal`);
   const fd = openSync(journal, 'a', 0o600);
   let created: boolean;
@@ -333,6 +337,7 @@ export function persistRecord(
   state.persisted.set(record, {
     info,
     context,
+    fileRestore,
     pending,
     processes,
     commands: previous.commands,

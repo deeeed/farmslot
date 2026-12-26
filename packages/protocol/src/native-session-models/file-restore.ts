@@ -17,12 +17,12 @@ const KEPT = 'Commits, branches and the conversation stay as they are, and you c
 /** Undefined where nothing can be restored, and on a gateway without file restore. */
 export function nativeFileRestoreAction(
   event: Pick<NativeSessionEvent, 'type' | 'sequence' | 'changes' | 'data'>,
-  session: Pick<NativeSessionInfo, 'workerManaged' | 'state'> | undefined,
+  session: Pick<NativeSessionInfo, 'workerManaged' | 'state' | 'resumesOnInput'> | undefined,
   catalog: Pick<NativeSessionCatalogResult, 'fileRestore'> | undefined,
 ): NativeFileRestoreAction | undefined {
   if (!catalog?.fileRestore || !session || session.workerManaged) return undefined;
-  // A closed session keeps no checkpoints.
-  if (session.state === 'closed' || session.state === 'failed') return undefined;
+  // Closing deletes the checkpoints, unless only the host stopped.
+  if (session.state === 'closed' && !session.resumesOnInput) return undefined;
   if (!event.changes?.from || !event.changes.files.length) return undefined;
   const { sequence } = event;
   if (event.type === 'turn.changes')

@@ -51,7 +51,7 @@ export interface NativeFilesRestoredData {
   sequence: number;
   /** It undid an earlier restore. */
   undo?: true;
-  /** Some files could not be put back. */
+  /** Some files could not be put back, or the host stopped before it could tell. */
   incomplete?: true;
 }
 
