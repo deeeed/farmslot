@@ -13,12 +13,15 @@ import {
   normalizeNativeSessionWatchCreate,
   type PRMonitorObservation,
   type PRMonitorSignal,
+  type Run,
 } from '@farmslot/protocol';
 
 import { PRMonitoringService, setActivePRMonitoringService } from '../pr-monitoring/service.js';
 import { PRMonitorStore } from '../pr-monitoring/store.js';
+import { makeRun } from '../run-engine/test-fixtures.js';
 
 import { ensureWatchedPrMonitor, monitoredPrSignals } from './session-watch-pr-source.js';
+import { evaluatePrTrigger } from './session-watch-pr-triggers.js';
 import { settlePrSnapshot } from './session-watch-triggers.js';
 import { SessionWatchEngine } from './session-watches.js';
 import { SessionWatchStore } from './session-watches-store.js';
@@ -67,7 +70,9 @@ async function harness() {
     state: 'open' as PRMonitorObservation['state'],
     checks: undefined as Record<string, unknown>[] | undefined,
     unreadable: false,
+    head: 'head-1',
   };
+  const runs: Run[] = [];
   const sent: string[] = [];
   const monitoring = new PRMonitoringService(
     await PRMonitorStore.load(path.join(dir, 'monitors.json')),
@@ -87,7 +92,7 @@ async function harness() {
         signals: [...github.signals],
       };
     },
-    () => [],
+    () => runs,
   );
   setActivePRMonitoringService(monitoring);
   const open = () =>
@@ -101,16 +106,20 @@ async function harness() {
       readRun: async () => undefined,
       readPr: async (repo, number, requester) => ({
         ...settlePrSnapshot(
-          { status: 'fulfilled', value: { state: github.state.toUpperCase() } },
+          {
+            status: 'fulfilled',
+            value: { state: github.state.toUpperCase(), headRefOid: github.head },
+          },
           github.checks
             ? { status: 'fulfilled', value: github.checks }
             : { status: 'rejected', reason: new Error('no checks reported') },
         ),
-        signals: requester && monitoredPrSignals(requester, repo, number),
+        ...(requester ? await monitoredPrSignals(requester, repo, number) : {}),
       }),
     });
   const h = {
     github,
+    runs,
     sent,
     monitoring,
     file,
@@ -210,6 +219,9 @@ test('CI settlement joins a signal watch once per settlement instead of ending i
   h.github.checks = check('fail', '2');
   await h.observe([]);
   assert.equal(h.sent.length, 2, 'a rerun with the same result is a new settlement');
+  h.github.head = 'head-2';
+  await h.observe([]);
+  assert.equal(h.sent.length, 3, 'a new head with identical status rows is a new settlement');
   assert.equal(h.current().state, 'active');
 });
 
@@ -258,7 +270,7 @@ test('an unmonitored PR gets one notify-only monitor, and its open signals wake 
     ['alice', 'active', 'notify-only'],
   );
   assert.equal(h.sent.length, 1);
-  assert.equal(monitoredPrSignals(BOB, REPO, 1), undefined, 'monitors are owner-scoped');
+  assert.deepEqual(await monitoredPrSignals(BOB, REPO, 1), {}, 'monitors are owner-scoped');
 });
 
 test('an unreadable PR leaves no monitor; paused monitors are refused, finished ones rechecked', async () => {
@@ -277,6 +289,78 @@ test('an unreadable PR leaves no monitor; paused monitors are refused, finished 
     ensureWatchedPrMonitor(ALICE, REPO, 1, account),
     (error: { code?: string }) => error.code === 'PR_MONITOR_INACTIVE',
   );
+});
+
+test('a finished automatic-repair monitor is never restarted by a watch', async () => {
+  const h = await harness();
+  h.github.state = 'closed';
+  const execution = {
+    slotPolicy: { kind: 'exact' as const, slotId: 'slot-a' },
+    models: [{ runner: 'codex', model: null, effort: null, mode: 'cold' as const }],
+  };
+  const monitor = await h.monitoring.subscribe('alice', {
+    pr: { host: 'github.com', repo: REPO, number: 1 },
+    account: await account(),
+    project: 'demo',
+    policy: { mode: 'automatic-repair', execution },
+    pollIntervalMs: 300_000,
+    watchedChecks: [],
+    automaticAttemptLimit: 2,
+    cooldownMs: 300_000,
+  });
+  assert.equal(monitor.lifecycle, 'finished');
+  h.github.state = 'open';
+  await assert.rejects(
+    ensureWatchedPrMonitor(ALICE, REPO, 1, account),
+    (error: { code?: string }) => error.code === 'PR_MONITOR_INACTIVE',
+  );
+  assert.equal(h.monitoring.store.get(monitor.id, 'alice').lifecycle, 'finished');
+});
+
+test('a run on the PR suspends the monitor, not the watch; older observations never wake', async () => {
+  const h = await harness();
+  await h.watch(['feedback']);
+  await h.observe([comment('c1')]);
+  const [monitor] = h.monitoring.store.snapshot().monitors;
+  h.runs.push(makeRun({ flowType: 'pr-complete', ticketOrPr: `${REPO}#1`, status: 'ci-watching' }));
+  const realNow = Date.now;
+  Date.now = () => realNow() + monitor!.config.pollIntervalMs;
+  try {
+    await h.observe([comment('c1', 'r2')]);
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(h.sent.length, 2, 'the edit during the run wakes');
+  assert.deepEqual(
+    h.monitoring.store.get(monitor!.id, 'alice').observation?.signals,
+    [comment('c1')],
+    'the suspended monitor itself is unchanged',
+  );
+  // A restarted gateway only has the monitor's older observation.
+  h.restart();
+  const older = { ...monitor!.observation!, signals: [comment('c1')] };
+  const stored = h.engine.store.all()[0]!;
+  assert.ok(stored.signalsAt! > older.checkedAt);
+  const hit = evaluatePrTrigger(
+    stored,
+    { kind: 'pr', repo: REPO, number: 1, on: ['feedback'] },
+    { state: 'OPEN', signals: older.signals, signalsAt: older.checkedAt },
+    Date.now(),
+  );
+  assert.equal(hit, undefined);
+});
+
+test('one-shot PR watches never read monitoring, so any repository name still works', async () => {
+  const h = await harness();
+  h.github.state = 'merged';
+  const parsed = normalizeNativeSessionWatchCreate(
+    { sessionId: SESSION, watch: { kind: 'pr', pr: 'owner/.github#1' } },
+    Date.now(),
+  );
+  assert.ok(parsed.ok);
+  await h.engine.create(ALICE.principalId, parsed.value, ALICE);
+  await h.engine.settled();
+  assert.match(h.sent[0]!, /merged/u);
 });
 
 test('the delivered revision is on disk with the wake, before it is sent', async () => {

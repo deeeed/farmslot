@@ -46,7 +46,8 @@ function signalHit(
   nowMs: number,
 ): WatchTriggerHit | undefined {
   const delivered = watch.deliveredSignals ?? {};
-  const fresh = (pr.signals ?? []).filter((signal) => {
+  const stale = (pr.signalsAt ?? '') < (watch.signalsAt ?? '');
+  const fresh = (stale ? [] : (pr.signals ?? [])).filter((signal) => {
     const trigger = SIGNAL_TRIGGERS[signal.kind];
     return trigger && spec.on.includes(trigger) && delivered[signalKey(signal)] !== signal.revision;
   });
@@ -71,6 +72,7 @@ function signalHit(
     final: false,
     patch: {
       commentOnlyWakes,
+      ...(fresh.length > 0 ? { signalsAt: pr.signalsAt } : {}),
       feedbackPausedAt: pausing ? new Date(nowMs).toISOString() : undefined,
       deliveredSignals: {
         ...delivered,

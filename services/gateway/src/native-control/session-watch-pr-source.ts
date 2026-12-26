@@ -3,13 +3,17 @@ import {
   monitoredPRKey,
   type PRMonitor,
   type PRMonitorConfig,
+  type PRMonitorObservation,
   type PRSourceAccount,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { github } from '../integrations/github-client.js';
+import { github, type ServiceOpts } from '../integrations/github-client.js';
 import { defaultGitHubHost } from '../integrations/github-transport.js';
-import { resolveDefaultPublicationAccount } from '../pr-monitoring/github-account.js';
+import {
+  resolveDefaultPublicationAccount,
+  resolvePRSourceAccount,
+} from '../pr-monitoring/github-account.js';
 import {
   getActivePRMonitoringService,
   type PRMonitoringService,
@@ -40,35 +44,78 @@ function requesterMonitors(
   );
 }
 
-/** Signals of the latest observation when several accounts monitor the same PR. */
-export function monitoredPrSignals(
+/** Reads made for watches while a run suspends the monitor's own polling, by monitor id. */
+const suspendedReads = new Map<string, PRMonitorObservation>();
+
+/**
+ * The monitor's observation. A run working on the PR suspends its monitor, so the watch then reads
+ * the PR itself at the monitor's cadence, without changing the monitor or starting a repair.
+ */
+async function currentObservation(
+  service: PRMonitoringService,
+  monitor: PRMonitor,
+): Promise<PRMonitorObservation | undefined> {
+  const own = suspendedReads.get(monitor.id);
+  const latest = own && own.checkedAt > (monitor.observation?.checkedAt ?? '') ? own : undefined;
+  if (own && !latest) suspendedReads.delete(monitor.id);
+  const known = latest ?? monitor.observation;
+  if (monitor.lifecycle !== 'active' || !service.present(monitor).activeRuns?.length) return known;
+  if (known && Date.now() - Date.parse(known.checkedAt) < monitor.config.pollIntervalMs)
+    return known;
+  const { ownerId, ownerGeneration } = monitor;
+  const read = await service.verifyPRReadable(monitor.config, ownerId, ownerGeneration ?? 0);
+  suspendedReads.set(monitor.id, read);
+  return read;
+}
+
+function requesterMonitor(requester: WatchRequester, repo: string, number: number) {
+  const service = getActivePRMonitoringService();
+  const monitors = service ? requesterMonitors(service, requester, repo, number) : [];
+  const monitor = monitors.find(({ lifecycle }) => lifecycle === 'active') ?? monitors[0];
+  return service && monitor ? { service, monitor } : undefined;
+}
+
+export async function monitoredPrSignals(
   requester: WatchRequester,
   repo: string,
   number: number,
-): WatchPrSnapshot['signals'] {
-  const service = getActivePRMonitoringService();
-  if (!service) return undefined;
-  return requesterMonitors(service, requester, repo, number)
-    .flatMap(({ observation }) => (observation ? [observation] : []))
-    .sort((a, b) => b.checkedAt.localeCompare(a.checkedAt))[0]?.signals;
+): Promise<Pick<WatchPrSnapshot, 'signals' | 'signalsAt'>> {
+  const found = requesterMonitor(requester, repo, number);
+  const observation = found && (await currentObservation(found.service, found.monitor));
+  return observation ? { signals: observation.signals, signalsAt: observation.checkedAt } : {};
 }
 
+function readGitHub(repo: string, number: number, account?: ServiceOpts['account']) {
+  return Promise.allSettled([
+    github.prView(repo, number, ['state', 'headRefOid'], { account }),
+    github.prChecks(repo, number, ['bucket', 'name', 'startedAt', 'completedAt', 'link'], {
+      account,
+    }),
+  ]);
+}
+
+/** `requester` is given for signal watches only; other PR watches never touch monitoring. */
 export async function readWatchedPr(
   repo: string,
   number: number,
   requester?: WatchRequester,
 ): Promise<WatchPrSnapshot> {
-  const [view, checks] = await Promise.allSettled([
-    github.prView(repo, number, ['state']),
-    github.prChecks(repo, number, ['bucket', 'name', 'startedAt', 'completedAt', 'link']),
-  ]);
-  const signals = requester && monitoredPrSignals(requester, repo, number);
-  return { ...settlePrSnapshot(view, checks), ...(signals ? { signals } : {}) };
+  let [view, checks] = await readGitHub(repo, number);
+  const monitor = requester && requesterMonitor(requester, repo, number)?.monitor;
+  if (view.status === 'rejected' && monitor) {
+    // The monitor may use an account that can read this PR when the default one cannot.
+    const account = await resolvePRSourceAccount(monitor.config.account, monitor.ownerId);
+    [view, checks] = await readGitHub(repo, number, account);
+  }
+  const snapshot = settlePrSnapshot(view, checks);
+  if (!requester || snapshot.state !== 'OPEN') return snapshot;
+  return { ...snapshot, ...(await monitoredPrSignals(requester, repo, number)) };
 }
 
 /**
  * Makes sure PR monitoring observes the PR for this requester. A new monitor only notifies, and is
- * saved only after the PR was read. A monitor someone paused or stopped is never restarted here.
+ * saved only after the PR was read. A monitor someone paused or stopped is never restarted here, nor
+ * is a finished one that would repair the PR automatically.
  */
 export async function ensureWatchedPrMonitor(
   requester: WatchRequester,
@@ -84,15 +131,16 @@ export async function ensureWatchedPrMonitor(
   const active = monitors.find((monitor) => monitor.lifecycle === 'active');
   if (active) return active;
   const finished = monitors.find((monitor) => monitor.lifecycle === 'finished');
-  if (finished) {
+  if (finished?.config.policy.mode === 'notify-only') {
     // The PR may have been reopened; a still closed one finishes again on this check.
     await service.lifecycle(finished.id, principalId, finished.revision, 'active');
     return service.refresh(finished.id, principalId);
   }
-  if (monitors[0])
+  const inactive = finished ?? monitors[0];
+  if (inactive)
     throw new GatewayMethodError(
       'PR_MONITOR_INACTIVE',
-      `Monitoring of ${repo}#${number} is ${monitors[0].lifecycle}`,
+      `Monitoring of ${repo}#${number} is ${inactive.lifecycle}`,
       { userAction: 'Resume the PR monitor, then create the watch again.' },
     );
   const config: PRMonitorConfig = {

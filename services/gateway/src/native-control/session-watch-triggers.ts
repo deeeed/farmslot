@@ -1,7 +1,11 @@
 // Trigger checks for event-driven session watches: run lifecycle states and PR signals.
 import { createHash } from 'node:crypto';
 
-import type { NativeSessionWatchSpec, PRMonitorSignal } from '@farmslot/protocol';
+import {
+  type NativeSessionWatchSpec,
+  type PRMonitorSignal,
+  watchesPrSignals,
+} from '@farmslot/protocol';
 
 import type { RunTransition } from '../runs/store/run-observers.js';
 
@@ -18,6 +22,8 @@ export interface WatchPrSnapshot {
   ciRevision?: string;
   /** Outstanding review, feedback and conflict signals from the requester's PR monitor. */
   signals?: readonly PRMonitorSignal[];
+  /** When those signals were observed. */
+  signalsAt?: string;
 }
 
 export interface WatchTriggerHit {
@@ -38,11 +44,13 @@ export interface WatchTriggerPorts {
   now(): number;
 }
 
-function ciRevision(checks: readonly Record<string, unknown>[]): string {
+function ciRevision(head: unknown, checks: readonly Record<string, unknown>[]): string {
   const rows = checks.map(({ name, bucket, startedAt, completedAt, link }) =>
     JSON.stringify([name, bucket, startedAt, completedAt, link]),
   );
-  return createHash('sha256').update(rows.sort().join('\n')).digest('hex');
+  return createHash('sha256')
+    .update([String(head), ...rows.sort()].join('\n'))
+    .digest('hex');
 }
 
 /** A merged or closed PR still settles its watches when its checks cannot be read. */
@@ -56,7 +64,7 @@ export function settlePrSnapshot(
   const buckets = checks.value.flatMap((check) =>
     typeof check.bucket === 'string' ? [check.bucket] : [],
   );
-  return { state, buckets, ciRevision: ciRevision(checks.value) };
+  return { state, buckets, ciRevision: ciRevision(view.value.headRefOid, checks.value) };
 }
 
 export function runReason(
@@ -87,6 +95,7 @@ export async function evaluateWatchTrigger(
     return reason ? { reason, final: true } : undefined;
   }
   if (spec.kind !== 'pr') return undefined;
-  const pr = await ports.readPr(spec.repo, spec.number, watch.requestedBy);
+  const requester = watchesPrSignals(spec) ? watch.requestedBy : undefined;
+  const pr = await ports.readPr(spec.repo, spec.number, requester);
   return pr && evaluatePrTrigger(watch, spec, pr, ports.now());
 }

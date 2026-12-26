@@ -33,6 +33,8 @@ export interface StoredSessionWatch extends NativeSessionWatch {
   pendingWakes?: PendingWatchWake[];
   /** Last PR signal revision woken for, by signal; saved with the wake that carries it. */
   deliveredSignals?: Record<string, string>;
+  /** Observation time of the last signals woken for; an older observation is ignored. */
+  signalsAt?: string;
 }
 
 /** The client view: owner, requester, undelivered wakes and revisions stay in the gateway. */
@@ -42,6 +44,7 @@ export function publicWatch(watch: StoredSessionWatch): NativeSessionWatch {
     pendingWakes: _pending,
     requestedBy: _by,
     deliveredSignals: _delivered,
+    signalsAt: _signalsAt,
     ...rest
   } = watch;
   return rest;
