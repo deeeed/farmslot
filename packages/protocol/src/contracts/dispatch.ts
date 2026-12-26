@@ -219,7 +219,7 @@ export interface DispatchRequest {
 
 export interface DispatchPreview {
   qaMode?: import('./qa.js').QaMode;
-  priorQa?: import('./qa.js').PriorQaReference;
+  priorQa?: import('./qa-delta.js').PriorQaReference;
   recipeCompatibility?: import('./recipe-conformance.js').RecipeProjectCompatibility;
   /** Set when the dispatch turns its pipeline review off. */
   pipelineReview?: { policy: 'none'; reason: string };

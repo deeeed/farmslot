@@ -1279,6 +1279,8 @@ async function checkQaCli(command: readonly string[], method: string, valid: boo
         'warm',
         '--prior-qa-run',
         'prior',
+        '--qa-delta-policy',
+        'delta-only',
         '--qa-inputs',
         valid ? JSON.stringify(inputs) : '[1,2]',
         '--slot',
@@ -1310,6 +1312,7 @@ async function checkQaCli(command: readonly string[], method: string, valid: boo
     assert.equal(params.qaProfileId, 'release-check');
     assert.equal(params.qaMode, 'warm');
     assert.equal(params.priorQaRunId, 'prior');
+    assert.equal(params.qaDeltaPolicy, 'delta-only');
     assert.deepEqual(params.qaInputs, inputs);
     assert.equal(params.slotId, 'runtime-1');
     assert.equal(params.runner, 'codex');
@@ -1564,6 +1567,12 @@ test('QA warm flags validate mode, flow and explicit prior selection', () => {
   assert.throws(() => buildRunCreateParams({ ...base, qaMode: 'cold', priorQaRun: 'abc' }), /cold/);
   assert.throws(() => buildRunCreateParams({ ...base, qaMode: 'hot' }), /cold.*warm/);
   assert.throws(() => buildRunCreateParams({ ...base, priorQaRun: ' ' }), /prior/i);
+  const warm = { ...base, priorQaRun: 'abc' };
+  assert.equal(buildRunCreateParams(warm).qaDeltaPolicy, undefined);
+  for (const qaDeltaPolicy of ['replay-all', 'delta-only'])
+    assert.equal(buildRunCreateParams({ ...warm, qaDeltaPolicy }).qaDeltaPolicy, qaDeltaPolicy);
+  assert.throws(() => buildRunCreateParams({ ...warm, qaDeltaPolicy: 'fast' }), /replay-all/);
+  assert.throws(() => buildRunCreateParams({ ...base, qaDeltaPolicy: 'delta-only' }), /warm QA/);
 });
 
 test('decision resolve binds a ready gate to the package hash the operator reviewed', async () => {

@@ -10,20 +10,17 @@ import {
   TERMINAL_STATUSES,
 } from './common.js';
 import { digestRecipeDocument } from './digest.js';
+import {
+  RECIPE_SUITE_NON_EXECUTION_REASONS,
+  type RecipeSuiteNonExecutionReason,
+} from './suite-reasons.js';
 
 export const RECIPE_SUITE_SCOPE_SCHEMA_URL =
   'https://farmslot.io/schemas/recipe-suite-scope-v1.schema.json';
 export const RECIPE_SUITE_RESULT_SCHEMA_URL =
   'https://farmslot.io/schemas/recipe-suite-result-v1.schema.json';
 
-export const RECIPE_SUITE_NON_EXECUTION_REASONS = [
-  'prerequisite_missing',
-  'ordering_dependent',
-  'needs_manual',
-  'oversight',
-] as const;
-
-export type RecipeSuiteNonExecutionReason = (typeof RECIPE_SUITE_NON_EXECUTION_REASONS)[number];
+export { RECIPE_SUITE_NON_EXECUTION_REASONS, type RecipeSuiteNonExecutionReason };
 export type RecipeSuiteVerdictStatus = 'pass' | 'fail' | 'unknown';
 
 export interface RecipeSuiteScopeCase {

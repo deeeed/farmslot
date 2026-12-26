@@ -1,0 +1,1 @@
+- Request `delta-only` warm QA for a PR dev loop with `--qa-delta-policy` on run creation and dispatch preview; the default stays `replay-all`.

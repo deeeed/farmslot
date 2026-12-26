@@ -7,7 +7,6 @@ import {
   type AgentRole,
   APPROVE_PUBLISH_UNRESOLVED_ACTION,
   assertFreshReviewChainSelection,
-  assertPRReviewOptions,
   ATTEST_BEFORE_ATTEMPT_ACTION,
   buildRunDecisionActionRequest,
   buildRunResolveDecisionParams,
@@ -27,7 +26,6 @@ import {
   observedReviewSessionContinuity,
   pendingResultDecision,
   publicationApprovalReasonFields,
-  qaDispatchMode,
   REJECT_VISUAL_CLAIM_ACTION,
   type ResultDecisionPayload,
   type ReviewChainEntry,
@@ -41,7 +39,6 @@ import {
   type RunAdoptPublishedPrParams,
   type RunAdoptPublishedPrResult,
   type RunCancelEffect,
-  type RunCreateParams,
   type RunDecision,
   type RunExtendReviewBudgetResult,
   type RunGetGradeResult,
@@ -75,6 +72,7 @@ import { withProgress } from '../progress.js';
 import { collectRunCreatePlan } from '../wizard/run-create-wizard.js';
 
 import { dispatchBacklogItem, resolveItem } from './backlog.js';
+import { addQaOptions, buildQaDispatchParams } from './qa-options.js';
 import { createRunOrQueueReview } from './run-create-queue.js';
 import { registerRunOperatorExitCommands } from './run-operator-exits.js';
 import * as runSources from './run-source-selections.js';
@@ -451,6 +449,7 @@ export interface RunCreateCliOptions extends runSources.RunSourceCliOptions {
   reviewMachine?: string;
   qaMode?: string;
   priorQaRun?: string;
+  qaDeltaPolicy?: string;
   qaProfile?: string;
   qaInputs?: string;
   effort?: string;
@@ -630,61 +629,6 @@ export function buildReviewDispatchParams(
     ...(reviewSequence ? { reviewSequence } : {}),
     ...(reviewContext ? { reviewContext } : {}),
     ...(reviewSequenceContext ? { reviewSequenceContext } : {}),
-  };
-}
-
-export function addQaOptions(command: Command) {
-  return command
-    .option(
-      '--qa-profile <id>',
-      'Farm-owned QA profile for --flow-type qa (otherwise farm default)',
-    )
-    .option('--qa-inputs <json>', 'JSON object of skill inputs for --flow-type qa')
-    .option('--qa-mode <cold|warm>', 'Cold QA or warm QA with retained drafts')
-    .option('--prior-qa-run <runId>', 'Select a prior QA run (implies warm QA)');
-}
-
-/** Farm selection stays on the gateway; the CLI validates and forwards explicit QA inputs. */
-export function buildQaDispatchParams(
-  opts: Pick<
-    RunCreateCliOptions,
-    'flowType' | 'qaProfile' | 'qaInputs' | 'reviewMachine' | 'qaMode' | 'priorQaRun'
-  >,
-): Pick<RunCreateParams, 'qaProfileId' | 'qaInputs' | 'qaMode' | 'priorQaRunId'> {
-  const qaMode = qaDispatchMode({ ...opts, priorQaRunId: opts.priorQaRun });
-  if (opts.flowType !== 'qa') {
-    if (opts.qaProfile !== undefined || opts.qaInputs !== undefined)
-      throw new Error('--qa-profile and --qa-inputs require explicit --flow-type qa');
-    return {};
-  }
-  if (opts.reviewMachine)
-    throw new Error('--review-machine selects a static review workspace; QA uses a runtime slot');
-  let inputs: unknown;
-  if (opts.qaInputs !== undefined) {
-    try {
-      inputs = JSON.parse(opts.qaInputs, (_key, value: unknown) => {
-        if (typeof value === 'number' && !Number.isFinite(value))
-          throw new Error('numbers must be finite');
-        return value;
-      });
-    } catch (error) {
-      throw new Error(`--qa-inputs must be a valid JSON object: ${(error as Error).message}`);
-    }
-  }
-  // Reuse the protocol's QA field validation without selecting a farm preset here.
-  // This validation envelope carries QA fields, not a reviewer-session request.
-  const review: unknown = {
-    mode: 'cold',
-    workflow: 'qa',
-    ...(opts.qaProfile !== undefined ? { qaProfileId: opts.qaProfile } : {}),
-    ...(opts.qaInputs !== undefined ? { qaInputs: inputs } : {}),
-  };
-  assertPRReviewOptions(review);
-  return {
-    ...(qaMode ? { qaMode } : {}),
-    ...(opts.priorQaRun ? { priorQaRunId: opts.priorQaRun } : {}),
-    ...(review.qaProfileId !== undefined ? { qaProfileId: review.qaProfileId } : {}),
-    ...(review.qaInputs !== undefined ? { qaInputs: review.qaInputs } : {}),
   };
 }
 

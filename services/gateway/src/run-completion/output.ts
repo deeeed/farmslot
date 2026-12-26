@@ -8,6 +8,7 @@ import {
   isTerminalRunStatus,
   PipelineSteps,
   RecordedEvidenceReadError,
+  renderDeltaOnlyNotice,
   type Run,
   runClaimOverrideSnapshotIdentity,
   type RunDecision,
@@ -94,8 +95,12 @@ export function outputReviewDecisions(run: Run, output: RunOutput): RunDecision[
     id: randomUUID(),
     type: 'engine_output_review',
     title: reviewed ? 'Close reviewed run output' : 'Review run output',
-    description:
+    description: [
       'The worker has produced a report. Review its findings, gaps and evidence. Marking it reviewed does not approve a release, publish anything or change the worker outcome.',
+      renderDeltaOnlyNotice(run.priorQa),
+    ]
+      .filter(Boolean)
+      .join(' '),
     actions: [
       {
         id: 'close-run',

@@ -33,6 +33,25 @@ yarn farmslot run create --project example --flow-type qa --ticket 'Daily change
 
 Both commands accept `--qa-inputs '<JSON object>'`. Input overrides replace matching top-level keys, so supply a complete nested scope when changing it. A queued request cannot silently acquire new inputs or a changed template before launch.
 
+## Delta-only warm QA
+
+Warm QA reruns every case on the new head (`replay-all`). In a PR dev loop you can instead carry unaffected, already proved cases forward:
+
+```bash
+yarn farmslot run create --project example --flow-type qa --ticket example/app#42 --prior-qa-run <run> --qa-delta-policy delta-only
+```
+
+The gateway refuses `delta-only` with `QA_DELTA_POLICY_REFUSED` unless the profile's scope has `kind: "pr"`. Blind evals, `range`, `window` and `ref` scopes, official-build proof lanes and profiles with `"sign_off": true` always need every case proved at the reported head. Set `sign_off` on any PR-scoped profile you use for release approval.
+
+An admitted request becomes `replay-all` when the inputs are staged if:
+
+- the prior head is not an ancestor of the new head, equals it, or Git cannot compare them;
+- the delta changes shared, core, config, lockfile, build or submodule paths, judged by path name;
+- the prior run did not complete with a proof digest, or used other QA inputs;
+- the branch is a release branch.
+
+`inputs/qa.json.priorQa` and the run's `priorQa.delta` record the result and `upgradeReason`. The smoke case always runs. A carried case is `not_executed` with reason `carried_forward` in the suite result, and `CARRIED_FORWARD` in `qa-result.json` with the commit, run and proof digest that proved it. It cannot be carried again from that run.
+
 ## Automatic QA
 
 A farm can opt in with `qa.after_review: { enabled: true, profile_id: "pr" }`.

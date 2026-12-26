@@ -137,7 +137,7 @@ export interface Run {
   reviewQaContract?: import('../qa.js').ReviewQaContract;
   qa?: import('../qa.js').QaProfileSelection;
   qaMode?: import('../qa.js').QaMode;
-  priorQa?: import('../qa.js').PriorQaReference;
+  priorQa?: import('../qa-delta.js').PriorQaReference;
   /** Provider commits frozen before task generation for PR-bound QA. */
   qaSource?: { baseSha: string; headSha: string };
   /** Worker pipeline/template carrier. Eval candidates may use dev as a carrier while taskProfile stores rubric semantics. */

@@ -3,6 +3,7 @@ import {
   parseGitHubPullUrl,
   parseGitHubRef,
   type PriorQaReference,
+  QaDeltaPolicyError,
   qaDispatchMode,
   ReviewQaConfigurationError,
   type Run,
@@ -20,12 +21,19 @@ export class PriorQaRefusal extends GatewayMethodError {}
 export function assertQaAdmission(params: RunCreateParams) {
   if ('priorQa' in params)
     throw new GatewayMethodError('INVALID_PARAMS', 'Prior QA references are gateway-owned');
+  if (params.qaDeltaPolicy === 'delta-only' && params.engineState?.evalExperiment?.blind?.proof)
+    throw new GatewayMethodError(
+      'QA_DELTA_POLICY_REFUSED',
+      'Blind proof evals cannot use delta-only QA: every case must be proved at the trial head.',
+    );
   try {
     const mode = qaDispatchMode(params);
     if (mode === 'warm' && params.engineState?.evalExperiment?.blind?.proof)
       throw new GatewayMethodError('INVALID_PARAMS', 'Blind proof evals cannot use prior QA');
     return mode;
   } catch (error) {
+    if (error instanceof QaDeltaPolicyError)
+      throw new GatewayMethodError(error.code, error.message);
     if (error instanceof ReviewQaConfigurationError)
       throw new GatewayMethodError('INVALID_PARAMS', error.message);
     throw error;
@@ -73,7 +81,7 @@ async function resolveCandidate(candidate: Run) {
     priorStatus: candidate.status,
     ...(priorSlotId ? { priorSlotId } : {}),
   };
-  return { reference, data };
+  return { reference, data, qa: candidate.qa };
 }
 
 export async function explicitPriorQa(params: RunCreateParams, id: string) {
@@ -100,6 +108,13 @@ function timestamp(run: Run) {
 export async function resolvePriorQaRun(
   params: RunCreateParams,
 ): Promise<PriorQaReference | undefined> {
+  const reference = await selectPriorQaRun(params);
+  return reference && params.qaDeltaPolicy === 'delta-only'
+    ? { ...reference, requestedDeltaPolicy: 'delta-only' }
+    : reference;
+}
+
+async function selectPriorQaRun(params: RunCreateParams): Promise<PriorQaReference | undefined> {
   if (assertQaAdmission(params) !== 'warm') return;
   if (params.priorQaRunId) return (await explicitPriorQa(params, params.priorQaRunId)).reference;
   const candidates = (await getAllRunsWithArchived())
@@ -133,6 +148,7 @@ export function priorQaResolver(): typeof resolvePriorQaRun {
   const resolved = new Map<string, ReturnType<typeof resolvePriorQaRun>>();
   return (params) => {
     const { flowType, project, ticketOrPr, qaProfileId, branch, qaMode, priorQaRunId } = params;
+    const { qaDeltaPolicy } = params;
     const key = JSON.stringify([
       flowType,
       project,
@@ -141,6 +157,7 @@ export function priorQaResolver(): typeof resolvePriorQaRun {
       branch,
       qaMode,
       priorQaRunId,
+      qaDeltaPolicy,
     ]);
     let result = resolved.get(key);
     if (!result) resolved.set(key, (result = resolvePriorQaRun(params)));

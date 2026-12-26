@@ -634,4 +634,122 @@ test('retained QA accepts additive priorQa only alongside a fresh complete packa
   const checked = await assertQaCompletion(fresh, { retained: true });
   assert.equal(checked.headSha, envelope.source.headSha);
   assert.equal(checked.packages.length, 1);
+  assert.equal(checked.carriedForward, undefined);
+  assert.equal(checked.verdicts, undefined);
+
+  const deltaScope = { ...scope, cases: [...scope.cases, { id: 'settled' }] };
+  const suiteDigest = digestRecipeDocument(deltaScope);
+  const settled = { id: 'settled', kind: 'not_executed', reason_class: 'carried_forward' };
+  for (const [name, value] of Object.entries({
+    'qa-result.json': {
+      ...result,
+      scope: { ...result.scope, suiteDigest },
+      carriedForward: [carried],
+    },
+    'qa-suite/suite-scope.json': deltaScope,
+    'qa-suite/suite-result.json': {
+      ...suite,
+      scope_digest: suiteDigest,
+      totals: { declared: 2, executed: 1, not_executed: 1 },
+      resolutions: [...suite.resolutions, { ...settled, detail: 'Delta only edits orders' }],
+    },
+  }))
+    await writeFile(path.join(root, 'artifacts', name), JSON.stringify(value));
+  const delta = updateRun(fresh.id, { priorQa: deltaRun.priorQa });
+  await retainRunFixture(delta);
+  const receipt = await assertQaCompletion(delta, { retained: true });
+  assert.equal(receipt.packages.length, 1);
+  assert.deepEqual(receipt.carriedForward, [carried]);
+  assert.equal(
+    receipt.verdicts,
+    'QA: 1 PASS at aaaaaaaaa; 1 CARRIED_FORWARD, not rerun: settled (proved at ccccccccc by run prior-ru)',
+  );
+});
+
+const carriedSha = 'c'.repeat(40);
+const carriedDigest = 'sha256:' + 'd'.repeat(64);
+const deltaRun = {
+  ...run,
+  priorQa: {
+    version: 1,
+    runId: 'prior-run',
+    headSha: carriedSha,
+    baseSha: 'b'.repeat(40),
+    proofDigest: carriedDigest,
+    stagedDir: 'inputs/prior-qa',
+    draftsDigest: 'sha256:' + 'e'.repeat(64),
+    priorStatus: 'done',
+    requestedDeltaPolicy: 'delta-only',
+    delta: {
+      policy: 'delta-only',
+      deltaRelation: 'fast-forward',
+      headSha: 'a'.repeat(40),
+      carryForwardCases: ['smoke', 'settled'],
+    },
+  },
+} satisfies Run;
+const carried = {
+  caseId: 'settled',
+  verdict: 'CARRIED_FORWARD' as const,
+  provedAtSha: carriedSha,
+  priorProofDigest: carriedDigest,
+  priorRunId: 'prior-run',
+};
+
+test('a carried case parses only as CARRIED_FORWARD bound to the admitted prior proof', () => {
+  const parse = (carriedForward: unknown, target: Run = deltaRun, extra: object = {}) =>
+    parseQaResult({ ...envelope, ...extra, carriedForward }, target, 'a'.repeat(40));
+  assert.deepEqual(parse([carried]).carriedForward, [carried]);
+  for (const [value, message] of [
+    [[{ ...carried, verdict: 'PASS' }], /CARRIED_FORWARD verdict/],
+    [[{ ...carried, status: 'pass' }], /CARRIED_FORWARD verdict/],
+    [[{ ...carried, provedAtSha: 'a'.repeat(40) }], /admitted prior run/],
+    [[{ ...carried, priorProofDigest: 'sha256:' + 'f'.repeat(64) }], /admitted prior run/],
+    [[{ ...carried, priorRunId: 'other' }], /admitted prior run/],
+    [[{ ...carried, caseId: 'never-passed' }], /no passing verdict/],
+    [[{ ...carried, caseId: 'smoke' }], /both executed and carried/],
+    [[carried, carried], /twice/],
+    [[], /non-empty/],
+  ] as const)
+    assert.throws(() => parse(value), message);
+  assert.throws(() => parse([carried], run), /only an admitted delta-only/);
+  const upgraded: Run = {
+    ...deltaRun,
+    priorQa: {
+      ...deltaRun.priorQa,
+      delta: { ...deltaRun.priorQa.delta, policy: 'replay-all', carryForwardCases: [] },
+    },
+  };
+  assert.throws(() => parse([carried], upgraded), /only an admitted delta-only/);
+});
+
+test('a suite passes with a carried case only when both documents name it', () => {
+  const scope = {
+    $schema: 'https://farmslot.io/schemas/recipe-suite-scope-v1.schema.json',
+    suite_id: 'changes',
+    cases: [{ id: 'smoke' }, { id: 'settled' }],
+  };
+  const summaries = { 'smoke/summary.json': bundle().summary };
+  const suite = (reason_class: string) => ({
+    $schema: 'https://farmslot.io/schemas/recipe-suite-result-v1.schema.json',
+    suite_id: 'changes',
+    scope_digest: digestRecipeDocument(scope),
+    totals: { declared: 2, executed: 1, not_executed: 1 },
+    resolutions: [
+      {
+        id: 'smoke',
+        kind: 'verdict',
+        status: 'pass',
+        summary_path: 'smoke/summary.json',
+        summary_digest: digestRecipeDocument(bundle().summary),
+      },
+      { id: 'settled', kind: 'not_executed', reason_class, detail: 'Delta only edits orders' },
+    ],
+  });
+  const check = (reason: string, entries?: QaResult['carriedForward']) =>
+    validateQaSuite(scope, suite(reason), summaries, envelope.smoke, false, entries);
+  assert.doesNotThrow(() => check('carried_forward', [carried]));
+  assert.throws(() => check('carried_forward'), /without a bound prior proof/);
+  assert.throws(() => check('needs_manual', [carried]), /absent from the suite result/);
+  assert.throws(() => check('needs_manual'), /unexecuted coverage/);
 });
