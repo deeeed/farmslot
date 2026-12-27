@@ -2,17 +2,27 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import {
+  evalBenchArchiveNotice,
   evalBenchArmText,
   evalBenchReviewsText,
   type EvalBenchRollup,
   evalBenchRollups,
   evalBenchVerdictText,
+  type EvalLiveRollup,
+  evalLiveRollupView,
   formatHarnessModelLabel,
   resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
 
 import { evalsStyles as styles } from '../styles/evals.styles';
-import type { EvalsScreenModel } from '../use-evals-controller';
+import type { EvalsSectionModel } from '../use-evals-controller';
+
+import { EvalsMatchCount } from './EvalsFilterStatus';
+
+type ScorecardsModel = EvalsSectionModel<
+  'rows' | 'compared' | 'comparison' | 'bench',
+  'clearFilters' | 'toggleCompared'
+>;
 
 const RECENT_TRIALS = 20;
 
@@ -42,7 +52,7 @@ function RollupCard({ row }: { row: EvalBenchRollup }) {
   );
 }
 
-function Comparison({ state }: Pick<EvalsScreenModel, 'state'>) {
+function Comparison({ state }: Pick<ScorecardsModel, 'state'>) {
   const { data, error } = state.comparison;
   if (!state.compared.length) return null;
   if (!data)
@@ -71,20 +81,72 @@ function Comparison({ state }: Pick<EvalsScreenModel, 'state'>) {
   );
 }
 
-export function ScorecardsSection({ state, actions }: EvalsScreenModel) {
-  const { data, error } = state.bench;
-  if (!data)
-    return (
-      <Text style={error ? styles.error : styles.body}>
-        {error ? error.message : 'Reading scorecards…'}
+function LiveRollupCard({ row }: { row: EvalLiveRollup }) {
+  const view = evalLiveRollupView(row);
+  return (
+    <View testID="evals-live-scorecard" style={styles.card}>
+      <Text style={styles.title}>{view.title}</Text>
+      <Text style={styles.body}>
+        {row.profile} · {view.arm}
       </Text>
-    );
-  if (!data.configured)
-    return <Text style={styles.body}>No benchmark dataset is connected to this gateway.</Text>;
+      <Text style={styles.figure}>{view.counts}</Text>
+      <Text style={styles.body}>{view.review}</Text>
+      <Text style={styles.body}>{view.cost}</Text>
+    </View>
+  );
+}
+
+/** Trials this gateway ran itself. They stay up whatever happens to the imported archive. */
+function LiveTrials({ rows }: { rows: readonly EvalLiveRollup[] }) {
+  if (!rows.length) return null;
+  return (
+    <View testID="evals-live-scorecards" style={styles.section}>
+      <View>
+        <Text style={styles.heading}>Live trials</Text>
+        <Text style={styles.body}>Trials this gateway ran, by profile, recipes and model.</Text>
+      </View>
+      {rows.map((row) => (
+        <LiveRollupCard key={row.key} row={row} />
+      ))}
+    </View>
+  );
+}
+
+function BenchArchive(model: ScorecardsModel) {
+  const { bench, rows } = model.state;
+  const notice = evalBenchArchiveNotice(bench);
+  return (
+    <>
+      {notice ? (
+        <View testID="evals-bench-notice" style={styles.notice}>
+          <Text style={styles.title}>Benchmark archive</Text>
+          <Text style={styles.body}>{notice}</Text>
+        </View>
+      ) : null}
+      {!bench.data && !notice ? <Text style={styles.body}>Reading benchmark archive…</Text> : null}
+      {rows.trials.length ? (
+        <BenchRecords {...model} saved={Boolean(notice)} />
+      ) : (
+        // A shared comparison stays up when the search hides every record.
+        <Comparison state={model.state} />
+      )}
+    </>
+  );
+}
+
+function BenchRecords({ state, actions, saved }: ScorecardsModel & { saved: boolean }) {
+  const { trials } = state.rows;
   return (
     <View testID="evals-scorecards" style={styles.section}>
-      <Text style={styles.body}>Solved trials against the original before review.</Text>
-      {evalBenchRollups(data.trials).map((row) => (
+      <View>
+        <Text style={styles.heading}>
+          {saved ? 'Benchmark records read earlier' : 'Benchmark archive'}
+        </Text>
+        <Text style={styles.body}>
+          Imported records. Solved trials against the original before review.
+        </Text>
+      </View>
+      {evalBenchRollups(trials).map((row) => (
         <RollupCard
           key={[row.problemType, row.harnessId, row.modelId, evalBenchArmText(row)].join('|')}
           row={row}
@@ -92,7 +154,7 @@ export function ScorecardsSection({ state, actions }: EvalsScreenModel) {
       ))}
       <Text style={styles.heading}>Compare trials</Text>
       <Comparison state={state} />
-      {data.trials.slice(0, RECENT_TRIALS).map((trial) => {
+      {trials.slice(0, RECENT_TRIALS).map((trial) => {
         const selected = state.compared.includes(trial.runId);
         return (
           <Pressable
@@ -110,6 +172,24 @@ export function ScorecardsSection({ state, actions }: EvalsScreenModel) {
           </Pressable>
         );
       })}
+    </View>
+  );
+}
+
+export function ScorecardsSection(model: ScorecardsModel) {
+  const { state, filters, actions } = model;
+  const { rollups, shown, total, noun } = state.rows;
+  return (
+    <View style={styles.section}>
+      <EvalsMatchCount
+        shown={shown}
+        total={total}
+        noun={noun}
+        filtered={filters.active}
+        onClear={actions.clearFilters}
+      />
+      <LiveTrials rows={rollups} />
+      <BenchArchive {...model} />
     </View>
   );
 }

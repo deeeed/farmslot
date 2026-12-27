@@ -187,7 +187,7 @@ const passed = await trial(
     fixTurn: { verdict: 'pass', retryCount: 1, delivered: true } as Blind['fixTurn'],
   },
 );
-const failed = await trial('Codex, no recipes', ['core'], 'failed', 'codex', 'gpt-5.5', {});
+const failed = await trial('Codex, no recipes', [], 'failed', 'codex', 'gpt-5.5', {});
 writeFileSync(
   output,
   JSON.stringify({

@@ -54,6 +54,11 @@ export function evalFixRoundsLabel({ max, used, state }: EvalFixRounds): string 
   return `0/${max} fix rounds`;
 }
 
+/** Whether a listed run is a trial of an eval experiment. */
+export function isEvalTrialRun(run: Pick<EvalListRun, 'archivedAt' | 'engineState'>): boolean {
+  return !run.archivedAt && Boolean(run.engineState?.evalExperiment || evalRunDisplay(run));
+}
+
 export interface EvalRunGroup<T> {
   key: string;
   /** `trial`: one eval experiment. `held`: a ticket bake-off that waits for promotion. */
@@ -70,7 +75,7 @@ export function evalRunGroups<T extends EvalListRun>(runs: readonly T[]): EvalRu
   const groups = new Map<string, EvalRunGroup<T>>();
   for (const run of runs) {
     if (run.archivedAt) continue;
-    const trial = Boolean(run.engineState?.evalExperiment || evalRunDisplay(run));
+    const trial = isEvalTrialRun(run);
     if (!trial && run.completionPolicy !== 'hold-for-promotion') continue;
     const kind = trial ? 'trial' : 'held';
     const key = JSON.stringify([

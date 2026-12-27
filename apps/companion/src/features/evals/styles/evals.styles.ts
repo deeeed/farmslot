@@ -15,7 +15,10 @@ const pill = {
 export const evalsStyles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgBase },
   scroll: { flex: 1 },
-  content: { gap: spacing.lg, padding: spacing.lg },
+  viewport: { flex: 1 },
+  content: { gap: spacing.lg, paddingHorizontal: spacing.lg },
+  // The sub-bar docks at the title's measured bottom, so the space above it belongs to the title.
+  largeTitle: { paddingTop: spacing.lg },
   section: { gap: spacing.lg },
   card: {
     backgroundColor: colors.bgCard,
@@ -24,6 +27,15 @@ export const evalsStyles = StyleSheet.create({
     borderWidth: 1,
     gap: spacing.md,
     padding: spacing.xl,
+  },
+  notice: {
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    borderStyle: 'dashed',
+    borderWidth: 1,
+    gap: spacing.xs,
+    padding: spacing.lg,
   },
   cardSelected: { borderColor: colors.accent },
   row: { alignItems: 'center', columnGap: spacing.md, flexDirection: 'row', flexWrap: 'wrap' },

@@ -14,7 +14,9 @@ import {
 
 import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
 import { evalsStyles as styles } from '../styles/evals.styles';
-import type { EvalsScreenModel } from '../use-evals-controller';
+import type { EvalsSectionModel } from '../use-evals-controller';
+
+import { EvalsMatchCount } from './EvalsFilterStatus';
 
 function statusStyle(status: RunListRow['status']) {
   if (!isTerminalRunStatus(status)) return styles.pillActive;
@@ -50,12 +52,17 @@ function ArmRow({ run, onPress }: { run: RunListRow; onPress: () => void }) {
   );
 }
 
+type LiveModel = EvalsSectionModel<
+  'rows' | 'runsLoading',
+  'openRun' | 'openFamily' | 'clearFilters'
+>;
+
 function GroupCard({
   group,
   actions,
 }: {
   group: EvalRunGroup<RunListRow>;
-  actions: EvalsScreenModel['actions'];
+  actions: LiveModel['actions'];
 }) {
   const [first] = group.runs;
   const identity = evalGroupIdentityView(first);
@@ -80,16 +87,24 @@ function GroupCard({
   );
 }
 
-export function LiveSection({ state, actions }: EvalsScreenModel) {
-  if (!state.groups.length)
+export function LiveSection({ state, filters, actions }: LiveModel) {
+  const { groups, shown, total, noun } = state.rows;
+  if (!total)
     return (
       <Text testID="evals-live-empty" style={styles.body}>
-        No active or recent eval trials.
+        {state.runsLoading ? 'Reading eval trials…' : 'No active or recent eval trials.'}
       </Text>
     );
   return (
     <View testID="evals-live" style={styles.section}>
-      {state.groups.map((group) => (
+      <EvalsMatchCount
+        shown={shown}
+        total={total}
+        noun={noun}
+        filtered={filters.active}
+        onClear={actions.clearFilters}
+      />
+      {groups.map((group) => (
         <GroupCard key={group.key} group={group} actions={actions} />
       ))}
     </View>

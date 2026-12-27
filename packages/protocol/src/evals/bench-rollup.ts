@@ -1,4 +1,4 @@
-import type { EvalBenchRollup, EvalBenchTrial } from '../contracts/eval-bench.js';
+import type { EvalBenchResult, EvalBenchRollup, EvalBenchTrial } from '../contracts/eval-bench.js';
 import { evalReviewOutputText } from '../contracts/eval-review.js';
 import { resolveEvalHarnessIdentity } from '../contracts/harness-profile.js';
 
@@ -179,4 +179,25 @@ export function evalBenchCostSaving(trial: EvalBenchTrial): number | null {
   return original != null && original > 0 && candidate !== null
     ? (original - candidate) / original
     : null;
+}
+
+/**
+ * What is wrong with the imported benchmark archive; null while it is read, or when it is fine. An
+ * app can still hold the records it read before the archive went away.
+ * Live trials never depend on it, so a screen prints this beside them instead of an error page.
+ */
+export function evalBenchArchiveNotice({
+  data,
+  error,
+}: {
+  data?: Pick<EvalBenchResult, 'configured'>;
+  error?: { code?: string; message: string };
+}): string | null {
+  if (!error)
+    return data && !data.configured
+      ? 'No external benchmark archive is attached to this gateway.'
+      : null;
+  return error.code === 'BENCHMARK_SOURCE_UNREADABLE'
+    ? 'The external benchmark archive is configured but its files are unavailable on this gateway.'
+    : `The external benchmark archive could not be read: ${error.message}`;
 }
