@@ -1,1 +1,1 @@
-- A native session that starts or resumes while npm is replacing its runner waits up to 30 seconds for the update instead of failing. A retained reviewer keeps its conversation through a Claude Code self-update.
+- A native session that starts or resumes while npm is replacing its runner waits up to 30 seconds for that to finish instead of failing. A retained reviewer keeps its conversation when the same runner version is reinstalled; a changed version still starts a fresh reviewer.

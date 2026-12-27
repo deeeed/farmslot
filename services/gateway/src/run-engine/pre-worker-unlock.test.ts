@@ -26,7 +26,14 @@ const RECORD = `printf '%s\\n' "$PWD|{{slot_id}}|$FARMSLOT_PREPARE_PROFILE|$FARM
 const declareHook = (hook: string) =>
   writeFileSync(
     projectJson,
-    JSON.stringify({ ...project, hooks: { ...project.hooks, pre_worker_unlock: hook } }),
+    JSON.stringify({
+      ...project,
+      hooks: { ...project.hooks, pre_worker_unlock: hook },
+      prepare: {
+        ...project.prepare,
+        profiles: { ...project.prepare.profiles, 'git-only': { phases: ['git'] } },
+      },
+    }),
   );
 process.env.FARMSLOT_PROJECTS_DIR = root;
 
@@ -44,7 +51,12 @@ const libraries = (names: string[]) => ({
   harnessLibraries: names.join(),
 });
 
-async function prepareFor(t: TestContext, label: string, recipeLibraries?: string[]) {
+async function prepareFor(
+  t: TestContext,
+  label: string,
+  recipeLibraries?: string[],
+  prepareProfile = 'typecheck',
+) {
   const { slotId, slotRepo, mainHead } = await stackFixture(t, `unlock-${label}`, 48_818);
   mockPrepareCommand(
     t,
@@ -85,7 +97,7 @@ async function prepareFor(t: TestContext, label: string, recipeLibraries?: strin
   rmSync(calls, { force: true });
   const steps: string[] = [];
   const prepared = slotPrepare(
-    { slotId, branch: 'main', prepareProfile: 'typecheck', flowType: 'dev', runId: run.id },
+    { slotId, branch: 'main', prepareProfile, flowType: 'dev', runId: run.id },
     (_event, payload) => {
       if (payload && typeof payload === 'object' && 'name' in payload)
         steps.push(String(payload.name));
@@ -134,5 +146,15 @@ test(
       message: /Pre-worker unlock failed: unlock hook exited 3: still locked/,
       failedPhase: 'pre_worker_unlock',
     });
+  },
+);
+
+test(
+  'an unlock that edits a tracked file fails even a git-only prepare',
+  needsTmuxSandbox,
+  async (t) => {
+    declareHook('echo edited >> README.md');
+    const arm = await prepareFor(t, 'git-only', [], 'git-only');
+    await assert.rejects(arm.prepared, /pre_worker_unlock[\s\S]*README\.md/);
   },
 );

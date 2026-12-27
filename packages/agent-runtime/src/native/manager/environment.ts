@@ -65,10 +65,32 @@ function executableCandidates(
   return { requested, candidates };
 }
 
+/**
+ * Whether npm is replacing this command. A global update (Claude Code runs its own) renames it to
+ * `.<name>-<hash>` in place, and removes that only after the new package's install scripts end.
+ * Until then the command is absent, or a stub that fails.
+ */
+async function npmIsReplacing(command: string): Promise<boolean> {
+  const retired = `.${basename(command)}-`;
+  try {
+    return (await readdir(dirname(command))).some(
+      (name) => name.startsWith(retired) && /^[A-Za-z0-9]{1,8}$/.test(name.slice(retired.length)),
+    );
+  } catch (error) {
+    // A PATH entry that is absent or unreadable holds no command npm could be replacing.
+    if (['ENOENT', 'EACCES', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+      return false;
+    throw error;
+  }
+}
+
+class RunnerBeingReplacedError extends Error {}
+
 async function probeNativeExecutable(
   binary: string,
   cwd: string,
   environment: NodeJS.ProcessEnv,
+  waitForReplacement: boolean,
 ): Promise<{ executable: string; version: string }> {
   let executable: string | undefined;
   const { requested, candidates } = executableCandidates(binary, cwd, environment);
@@ -76,9 +98,12 @@ async function probeNativeExecutable(
     try {
       await access(candidate, constants.X_OK);
     } catch (error) {
-      if (['ENOENT', 'EACCES', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
-        continue;
-      throw error;
+      if (!['ENOENT', 'EACCES', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw error;
+      // Not a later PATH entry's copy: that may be another version.
+      if (waitForReplacement && (await npmIsReplacing(candidate)))
+        throw new RunnerBeingReplacedError(`npm is replacing ${candidate}`);
+      continue;
     }
     if (candidate.includes('/.asdf/shims/')) {
       executable = await resolveAsdfShim(binary, requested, cwd, environment);
@@ -103,36 +128,6 @@ async function probeNativeExecutable(
 const NPM_REPLACEMENT_WAIT_MS = 30_000;
 const NPM_REPLACEMENT_POLL_MS = 250;
 
-/**
- * Whether npm is replacing this runner. A global update (Claude Code runs its own) renames the
- * command to `.<name>-<hash>` beside it, and removes that only after the new package's install
- * scripts end. Until then the command is absent, or a stub that fails.
- */
-async function npmIsReplacing(
-  binary: string,
-  cwd: string,
-  environment: NodeJS.ProcessEnv,
-): Promise<boolean> {
-  for (const candidate of executableCandidates(binary, cwd, environment).candidates) {
-    const retired = `.${basename(candidate)}-`;
-    try {
-      const names = await readdir(dirname(candidate));
-      if (
-        names.some(
-          (name) =>
-            name.startsWith(retired) && /^[A-Za-z0-9]{1,8}$/.test(name.slice(retired.length)),
-        )
-      )
-        return true;
-    } catch (error) {
-      // A PATH entry that is absent or unreadable holds no command npm could be replacing.
-      if (!['ENOENT', 'EACCES', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
-        throw error;
-    }
-  }
-  return false;
-}
-
 /** Resolve a runner and its version, waiting out an npm update that is replacing it. */
 export async function resolveNativeExecutable(
   binary: string,
@@ -142,14 +137,19 @@ export async function resolveNativeExecutable(
   const deadline = Date.now() + NPM_REPLACEMENT_WAIT_MS;
   let replaced = false;
   for (;;) {
+    const waiting = Date.now() < deadline;
     try {
-      return await probeNativeExecutable(binary, cwd, environment);
+      return await probeNativeExecutable(binary, cwd, environment, waiting);
     } catch (error) {
-      const replacing = await npmIsReplacing(binary, cwd, environment);
-      // An update seen on the last failure and gone now has just ended: probe its result once.
-      if ((!replacing && !replaced) || Date.now() >= deadline) throw error;
-      replaced = replacing;
-      if (replacing) await sleep(NPM_REPLACEMENT_POLL_MS);
+      if (error instanceof RunnerBeingReplacedError) replaced = true;
+      else {
+        const { candidates } = executableCandidates(binary, cwd, environment);
+        const replacing = (await Promise.all(candidates.map(npmIsReplacing))).includes(true);
+        // An update seen on the last failure and gone now has just ended: probe its result once.
+        if ((!replacing && !replaced) || !waiting) throw error;
+        replaced = replacing;
+      }
+      await sleep(NPM_REPLACEMENT_POLL_MS);
     }
   }
 }

@@ -161,7 +161,7 @@ function partialClone(t: TestContext, options: { sparse?: boolean } = {}) {
   return { root, source, repo, spec, missing, git };
 }
 
-/** Runs `isolate` with `patch` applied to the script's globals `g` first. */
+/** Runs `isolate` after `patch`, which may change the script's globals `g` or the action itself. */
 const isolateWith = (patch: string, spec: BlindGitSpec, ...args: string[]) =>
   spawnSync(
     'python3',
@@ -195,13 +195,21 @@ for (const sparse of [false, true]) {
     const isolated = isolateWith(OFFLINE_AFTER('prefetch(*args)'), spec, source);
     assert.equal(isolated.status, 0, isolated.stderr);
     assert.equal(git(repo, 'rev-parse', 'HEAD'), spec.baseSha);
-    assert.equal(readFileSync(path.join(repo, 'one.txt'), 'utf8'), 'base one\n');
     for (const name of ['one', 'two', 'three'])
-      assert.equal(git(repo, 'cat-file', 'blob', `HEAD:${name}.txt`), `base ${name}`);
+      assert.equal(readFileSync(path.join(repo, `${name}.txt`), 'utf8'), `base ${name}\n`);
+    assert.equal(git(repo, 'status', '--porcelain'), '', 'the worker starts from a clean tree');
     assert.equal(
       readFileSync(path.join(spec.capsule, 'original.entry/config'), 'utf8'),
       config,
       'hydration leaves the slot repository configuration alone',
+    );
+    const restored = isolateWith("blind['isolate'] = blind['restore']", spec);
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), spec.baseSha);
+    assert.equal(
+      git(repo, 'status', '--porcelain'),
+      '',
+      'the slot is clean after an offline restore',
     );
   });
 

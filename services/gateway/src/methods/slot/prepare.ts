@@ -13,7 +13,6 @@ import {
   type SlotPrepareParams,
   type TempScrubReceipt,
 } from '@farmslot/protocol';
-import { literalReplacement } from '@farmslot/protocol/scripts/literal-replacement.mjs';
 import { loadMachineSlots, resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { withFarmGitConfig } from '../../core/farm-git.js';
@@ -39,7 +38,6 @@ import {
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { slotReadFileIfExists } from '../../core/slot-io.js';
 import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
-import { farmCommandRootsForSlot } from '../../fleet/farm-paths.js';
 import { releaseIdleSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { assertSlotMounted } from '../../fleet/slot-storage.js';
@@ -100,6 +98,7 @@ import {
   PREPARE_SIGNING_PROBE_TIMEOUT_MS,
   syncGitIdentity,
 } from './git-identity.js';
+import { commandWithHookSupport } from './hook-support.js';
 import { integrateMain } from './integrate-main.js';
 import {
   blindHistoryGitDirExports,
@@ -114,7 +113,7 @@ import {
   resolvePrepareBaseSha,
   sourceBuildRefusal,
 } from './pinned-prepare.js';
-import { PRE_WORKER_UNLOCK_HOOK, unlockForBlindWorker } from './pre-worker-unlock.js';
+import { unlockForBlindWorker } from './pre-worker-unlock.js';
 import { admitSlotPrepare } from './prepare-admission.js';
 import { bindRunToSlot } from './prepare-bind.js';
 import {
@@ -580,21 +579,8 @@ async function slotPrepareInner(
     hookSupportDir = state?.supportDir;
   };
 
-  const remapHookSupport = (command: string): string => {
-    if (!hookSupportDir || !command) return command;
-    const mapped = command
-      .replaceAll('{{node_support_dir}}', literalReplacement(hookSupportDir))
-      .replaceAll('{{NODE_SUPPORT_DIR}}', literalReplacement(hookSupportDir))
-      .replaceAll(`${farmslotRoot()}/projects/`, literalReplacement(`${hookSupportDir}/projects/`))
-      .replaceAll(`${farmslotRoot()}/scripts/`, literalReplacement(`${hookSupportDir}/scripts/`));
-    return farmCommandRootsForSlot(vars).reduce(
-      (cmd, root) =>
-        cmd
-          .replaceAll(`${root}/projects/`, literalReplacement(`${hookSupportDir}/projects/`))
-          .replaceAll(`${root}/scripts/`, literalReplacement(`${hookSupportDir}/scripts/`)),
-      mapped,
-    );
-  };
+  const remapHookSupport = (command: string): string =>
+    hookSupportDir ? commandWithHookSupport(command, hookSupportDir, vars) : command;
 
   const execGit = (operation: string, ...args: Parameters<typeof execOnSlot>) =>
     timeGit(operation, () => execOnSlot(...args));
@@ -2222,15 +2208,17 @@ async function slotPrepareInner(
     await checkTrackedFiles(trackedBaseline, 'health', healthHook);
   }
 
-  const unlockedBy = await unlockForBlindWorker({
+  await unlockForBlindWorker({
     vars,
     runId: params.runId,
-    hook: () => expandPrepareHook(PRE_WORKER_UNLOCK_HOOK),
+    expandHook: expandPrepareHook,
     withEnvironment: (hook) => withProfileEnv(applyCommandEnv(hook)),
+    // A git-only profile took no baseline.
+    snapshot: async () => trackedBaseline ?? (await snapshotTrackedFiles()),
+    check: checkTrackedFiles,
     step,
     signal,
   });
-  if (unlockedBy) await checkTrackedFiles(trackedBaseline, PRE_WORKER_UNLOCK_HOOK, unlockedBy);
 
   // Operator-driven warm switch: bind this run to the slot so resume / recipe
   // replay target it (the recipe-rerun gate accepts a slot whose current_run_id

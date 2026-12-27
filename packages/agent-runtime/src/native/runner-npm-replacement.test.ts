@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import { NativeSessionManager, resolveNativeExecutable } from './manager.js';
@@ -51,6 +51,7 @@ function npmInstalled(t: TestContext) {
   return {
     root,
     stops,
+    bin,
     command,
     // The order npm 11 replaces a global package in, each step visible to a concurrent launch.
     retire: () => renameSync(command, retired),
@@ -58,21 +59,22 @@ function npmInstalled(t: TestContext) {
       writeFileSync(packageFile, '#!/bin/sh\necho "native binary not installed" >&2\nexit 1\n');
       symlinkSync(packageFile, command);
     },
-    finish: () => {
-      writeFileSync(packageFile, claudeFixture);
+    finish: (version = '2.1.358') => {
+      writeFileSync(packageFile, claudeFixture.replace('2.1.358', version));
       rmSync(retired);
     },
   };
 }
 
-test('a retained blind reviewer resumes while npm is replacing its runner', async (t) => {
-  const runner = npmInstalled(t);
+const guard = '/capsule/boundary/claude-tmp-guard.mjs';
+
+/** A finished blind reviewer whose lease the next round holds, and that round's resume. */
+async function retainedReviewer(runner: ReturnType<typeof npmInstalled>) {
   const cwd = join(runner.root, 'repo');
   mkdirSync(cwd);
   const manager = new NativeSessionManager(join(runner.root, 'state'));
   const sessionId = randomUUID();
   runner.stops.push(() => manager.close('owner', sessionId));
-  const guard = '/capsule/boundary/claude-tmp-guard.mjs';
   const launch: NativeWorkerLaunch = {
     leaseId: randomUUID(),
     executable: runner.command,
@@ -85,21 +87,28 @@ test('a retained blind reviewer resumes while npm is replacing its runner', asyn
   await manager.cancelWorker('owner', sessionId, launch.leaseId, first.generation);
   const successor = { ...launch, leaseId: randomUUID() };
   manager.transferWorker('owner', sessionId, first.generation, launch.leaseId, successor);
+  const resume = () =>
+    manager.resumeWorker(
+      'owner',
+      {
+        ...params,
+        generation: first.generation,
+        commandId: randomUUID(),
+        resumeSessionId: first.nativeSessionId,
+      },
+      successor,
+    );
+  return { cwd, first, resume };
+}
 
+test('a retained blind reviewer resumes while npm is replacing its runner', async (t) => {
+  const runner = npmInstalled(t);
+  const { cwd, first, resume } = await retainedReviewer(runner);
   // Run 55c01f46: round 2 resumed inside this window, failed, and lost its conversation.
   runner.retire();
-  const steps = [setTimeout(runner.linkStub, 300), setTimeout(runner.finish, 600)];
+  const steps = [setTimeout(runner.linkStub, 300), setTimeout(() => runner.finish(), 600)];
   runner.stops.push(() => steps.forEach(clearTimeout));
-  const resumed = await manager.resumeWorker(
-    'owner',
-    {
-      ...params,
-      generation: first.generation,
-      commandId: randomUUID(),
-      resumeSessionId: first.nativeSessionId,
-    },
-    successor,
-  );
+  const resumed = await resume();
   assert.equal(resumed.nativeSessionId, first.nativeSessionId);
   assert.notEqual(resumed.generation, first.generation);
   const launches = readFileSync(join(cwd, 'launches.jsonl'), 'utf8')
@@ -113,6 +122,30 @@ test('a retained blind reviewer resumes while npm is replacing its runner', asyn
       argv[argv.indexOf('--settings') + 1]?.includes(guard),
       'the reviewer keeps its /tmp guard',
     );
+});
+
+test('a retained reviewer still refuses a runner whose version changed', async (t) => {
+  const runner = npmInstalled(t);
+  const { resume } = await retainedReviewer(runner);
+  runner.retire();
+  runner.linkStub();
+  runner.finish('2.1.359');
+  await assert.rejects(resume(), /must preserve the resolved runner binary/);
+});
+
+test('a PATH lookup waits for the replaced runner instead of taking a later copy', async (t) => {
+  const runner = npmInstalled(t);
+  const later = join(runner.root, 'later');
+  mkdirSync(later);
+  writeFileSync(join(later, 'claude'), claudeFixture.replace('2.1.358', '2.0.1'), { mode: 0o700 });
+  runner.retire();
+  const steps = [setTimeout(runner.linkStub, 100), setTimeout(() => runner.finish('2.1.359'), 200)];
+  runner.stops.push(() => steps.forEach(clearTimeout));
+  const resolved = await resolveNativeExecutable('claude', runner.root, {
+    ...process.env,
+    PATH: [runner.bin, later].join(delimiter),
+  });
+  assert.equal(resolved.version, '2.1.359 (Claude Code)');
 });
 
 test('a runner no npm update is replacing still fails at once', async (t) => {

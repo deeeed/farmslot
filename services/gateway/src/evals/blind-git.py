@@ -1890,6 +1890,11 @@ def isolate_locked(spec):
         git(repo, 'read-tree', '--reset', '-u', original_read_tree, git_dir=source)
         prepared.rename(repo / '.git')
         connect_submodules(repo, state)
+        if git(repo, 'config', '--type=bool', '--get', 'core.sparseCheckout', git_dir=source,
+               check=False).stdout.strip() == b'true':
+            # The slot's sparse rules left these out; the trial's index would show them as deleted.
+            absent = git(repo, 'ls-files', '--deleted', '-z').stdout
+            git(repo, 'checkout-index', '-z', '--stdin', input=absent)
         if spec.get('proof'):
             # Proof verification compares bytes, so the isolated tree must hold the proof's own bytes.
             state['staleStatEntries'] = checkout_stale_entries(repo, capsule)
