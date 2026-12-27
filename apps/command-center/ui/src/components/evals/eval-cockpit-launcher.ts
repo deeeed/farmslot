@@ -121,6 +121,40 @@ function mockPatchForCell(
   });
 }
 
+function plannedCells(options: EvalCockpitLaunchLocalSuiteOptions): EvalLaunchCell[] {
+  return options.selectedCases.flatMap((selectedCase) =>
+    buildLaunchCells(
+      [selectedCase],
+      options.rows.map((row) => ({
+        id: row.id,
+        label: options.candidateLabel(row, selectedCase),
+        enabled: row.enabled,
+      })),
+    ),
+  );
+}
+
+function trialIdForCell(
+  options: EvalCockpitLaunchLocalSuiteOptions,
+  selectedCase: EvalSelectedCase,
+  row: CandidateRow,
+  cellId: string,
+): string {
+  const { taskProfile } = selectedCase;
+  return evalCellTrialId({
+    datasetId: options.datasetId,
+    cellId,
+    arm: {
+      variant: candidateVariant(candidateRowForProfile(row, taskProfile), selectedCase),
+      recipeLibraries: candidateRecipeLibraries(row),
+      skillsRef: row.skillsRef.trim(),
+    },
+    repeat: row.repeat,
+    nonce: Date.now(),
+    reviewMaxRetries: evalCaseReviewRetries(taskProfile, options.reviewMaxRetries),
+  });
+}
+
 export async function launchEvalCockpitLocalSuite(
   options: EvalCockpitLaunchLocalSuiteOptions,
 ): Promise<void> {
@@ -131,18 +165,7 @@ export async function launchEvalCockpitLocalSuite(
     return;
   }
   options.setSuiteCapGroupId(options.capGroupId);
-  options.setSuiteCells(
-    options.selectedCases.flatMap((selectedCase) =>
-      buildLaunchCells(
-        [selectedCase],
-        options.rows.map((row) => ({
-          id: row.id,
-          label: options.candidateLabel(row, selectedCase),
-          enabled: row.enabled,
-        })),
-      ),
-    ),
-  );
+  options.setSuiteCells(plannedCells(options));
   options.clearEvalPackageSnapshots();
   options.resetAppendResults();
   options.resetEvalResultsByCase();
@@ -221,24 +244,7 @@ export async function launchEvalCockpitLocalSuite(
             mockPatchForCell(options, selectedCase, row, cellId, options.datasetId);
             continue;
           }
-          const trialId = evalCellTrialId({
-            datasetId: options.datasetId,
-            cellId,
-            arm: {
-              variant: candidateVariant(
-                candidateRowForProfile(row, selectedCase.taskProfile),
-                selectedCase,
-              ),
-              recipeLibraries: candidateRecipeLibraries(row),
-              skillsRef: row.skillsRef.trim(),
-            },
-            repeat: row.repeat,
-            nonce: Date.now(),
-            reviewMaxRetries: evalCaseReviewRetries(
-              selectedCase.taskProfile,
-              options.reviewMaxRetries,
-            ),
-          });
+          const trialId = trialIdForCell(options, selectedCase, row, cellId);
           const queueRequest = buildEvalCellQueueRequest({
             selectedCase,
             row,

@@ -166,11 +166,11 @@
       "complexity": 7
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-case-renderer.ts::renderEvalCockpitCaseBrowser": {
-      "lines": 249,
-      "complexity": 11
+      "lines": 235,
+      "complexity": 9
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-launcher.ts::launchEvalCockpitLocalSuite": {
-      "lines": 145,
+      "lines": 123,
       "complexity": 15
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-manual-renderer.ts::renderEvalCockpitManualEntry": {

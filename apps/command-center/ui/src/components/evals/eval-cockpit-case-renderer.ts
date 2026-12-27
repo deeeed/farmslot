@@ -39,6 +39,25 @@ export interface EvalCockpitCaseBrowserRenderOptions {
   renderManualEntry: () => unknown;
 }
 
+function renderManualToggle(options: EvalCockpitCaseBrowserRenderOptions) {
+  return html`<div class="manual-toggle-row">
+      <button
+        class="link-button"
+        data-testid="eval-manual-toggle"
+        @click=${() => {
+          options.setManualEntryOpen(!options.manualEntryOpen);
+        }}
+      >
+        ${options.manualEntryOpen ? 'Hide exact entry' : 'Case not listed'}
+      </button>
+      <span
+        >Manual entry is for exact PR/package/git refs when no matching Farmslot run/package is
+        listed.</span
+      >
+    </div>
+    ${options.manualEntryOpen ? options.renderManualEntry() : nothing}`;
+}
+
 export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRenderOptions) {
   const preview = options.preview;
   return html`
@@ -267,22 +286,7 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                       </div>`}
                 </div>
               </div>
-              <div class="manual-toggle-row">
-                <button
-                  class="link-button"
-                  data-testid="eval-manual-toggle"
-                  @click=${() => {
-                    options.setManualEntryOpen(!options.manualEntryOpen);
-                  }}
-                >
-                  ${options.manualEntryOpen ? 'Hide exact entry' : 'Case not listed'}
-                </button>
-                <span
-                  >Manual entry is for exact PR/package/git refs when no matching Farmslot
-                  run/package is listed.</span
-                >
-              </div>
-              ${options.manualEntryOpen ? options.renderManualEntry() : nothing}
+              ${renderManualToggle(options)}
             </section>
           </div>
         `
