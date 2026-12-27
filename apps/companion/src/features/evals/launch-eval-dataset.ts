@@ -52,9 +52,8 @@ export function plannedCases(
 /** Says what a linked plan sets that this sheet would drop; nothing when it can launch it. */
 export function linkedPlanProblem(plan?: EvalLinkedPlan | null): string[] {
   if (!plan?.unsupported.length) return [];
-  const settings = plan.unsupported.join(', ');
   return [
-    `This plan sets ${settings}. Launch it in Command Center, or close this sheet and launch the dataset again.`,
+    `This plan has ${plan.unsupported.join(', ')}. Launch it in Command Center, or start again from a dataset here.`,
   ];
 }
 

@@ -30,6 +30,7 @@ import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access'
 import { useRunStore } from '../../store/runs';
 
 import { toggleComparedTrial } from './compared-trials';
+import { linkedPlanProblem } from './launch-eval-dataset';
 
 export type EvalsSegment = 'datasets' | 'results';
 export type EvalsResultsMode = ReturnType<typeof EVAL_DATASET_VIEW.mode.read>;
@@ -99,6 +100,8 @@ export function useEvalsController() {
       datasetId,
       launching: tab === 'plan' && Boolean(datasetId),
       plan,
+      // Without a dataset no launch sheet opens, so the page itself says why the plan did not.
+      planProblems: tab === 'plan' && !datasetId ? linkedPlanProblem(plan) : [],
       planKey: `${datasetId}:${planState}`,
       compared,
       list: reads.list,

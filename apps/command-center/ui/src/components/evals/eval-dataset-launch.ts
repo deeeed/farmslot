@@ -1,6 +1,7 @@
 // Stored cases as basket cases, and what still blocks a launch.
 import {
   evalCaseBaseSha,
+  evalCaseReviewRetries,
   type EvalDatasetCase,
   type EvalDatasetGetResult,
   evalDatasetLaunchCase,
@@ -92,19 +93,31 @@ export function withStoredQaInputs(
 }
 
 /** What makes an arm its own candidate: what it runs, not its row, its name or its spelling. */
-function armIdentity(row: CandidateRow, taskProfile: EvalTaskProfile): string {
+function armIdentity(
+  row: CandidateRow,
+  taskProfile: EvalTaskProfile,
+  reviewMaxRetries: number,
+): string {
   const own = candidateRowForProfile(row, taskProfile);
   return JSON.stringify([
-    axesForCandidateRow(own),
+    axesForCandidateRow(own, evalCaseReviewRetries(taskProfile, reviewMaxRetries)),
     candidateRecipeLibraries(own).sort(),
     own.skillsRef.trim(),
   ]);
 }
 
-/** Repeats run the same arm again on purpose, so only the others have to differ. */
-function hasIdenticalArms(arms: readonly CandidateRow[], taskProfile: EvalTaskProfile): boolean {
+/** Whether some case would run one arm twice. Repeats do so on purpose, so they are left out. */
+function hasIdenticalArms(
+  cases: readonly EvalSelectedCase[],
+  arms: readonly CandidateRow[],
+  reviewMaxRetries: number,
+): boolean {
   const once = arms.filter((row) => !row.repeat);
-  return new Set(once.map((row) => armIdentity(row, taskProfile))).size !== once.length;
+  const profiles = new Set(cases.map((item) => item.taskProfile));
+  return [...profiles].some(
+    (profile) =>
+      new Set(once.map((row) => armIdentity(row, profile, reviewMaxRetries))).size !== once.length,
+  );
 }
 
 function missingQaInputs(item: EvalSelectedCase): string[] {
@@ -116,11 +129,12 @@ function missingQaInputs(item: EvalSelectedCase): string[] {
 export function evalLaunchProblems(
   cases: readonly EvalSelectedCase[],
   arms: readonly CandidateRow[],
+  reviewMaxRetries: number,
 ): string[] {
   return [
     ...(cases.length ? [] : ['Choose a dataset or add at least one case.']),
     ...(arms.length ? [] : ['Enable at least one arm.']),
-    ...(hasIdenticalArms(arms, cases[0]?.taskProfile ?? 'fix-bug')
+    ...(hasIdenticalArms(cases, arms, reviewMaxRetries)
       ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
       : []),
     ...cases.flatMap((item) => [evalLaunchCaseProblem(item) ?? [], missingQaInputs(item)].flat()),

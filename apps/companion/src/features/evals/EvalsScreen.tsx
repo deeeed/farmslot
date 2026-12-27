@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshControl, View } from 'react-native';
+import { RefreshControl, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
@@ -28,7 +28,17 @@ const MODES: readonly { value: EvalsResultsMode; label: string; testID: string }
 
 function EvalsBody(model: EvalsScreenModel) {
   const { state, actions } = model;
-  if (state.segment === 'datasets') return <DatasetsSection {...model} />;
+  if (state.segment === 'datasets')
+    return (
+      <>
+        {state.planProblems.map((problem) => (
+          <Text key={problem} testID="evals-plan-refused" style={styles.warn}>
+            {problem}
+          </Text>
+        ))}
+        <DatasetsSection {...model} />
+      </>
+    );
   return (
     <>
       <SegmentedControl size="sm" options={MODES} value={state.mode} onChange={actions.setMode} />

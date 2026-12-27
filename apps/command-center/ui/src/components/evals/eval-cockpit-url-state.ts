@@ -16,6 +16,7 @@ export interface CandidateRow {
   label: string;
   templatePath: string;
   templateHash: string;
+  /** Empty uses the prompt of each case's own profile. */
   promptName: string;
   promptHash: string;
   harnessRef: string;

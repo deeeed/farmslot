@@ -214,5 +214,12 @@ test('a linked plan keeps its picks and plain arms, and names what it cannot car
     })?.unsupported,
     ['cases outside the dataset', 'recipe libraries', 'a repeated arm'],
   );
+  // With every arm off nothing was planned to run, so no other arm may take their place.
+  assert.deepEqual(linked({ candidates: [{ ...plain, enabled: false }] })?.unsupported, [
+    'only arms that are turned off',
+  ]);
+  assert.deepEqual(linked({ candidates: [{ ...plain, promptName: 'dev' }] })?.unsupported, [
+    'a prompt',
+  ]);
   assert.equal(evalLinkedPlan('not base64!')?.unsupported.length, 1);
 });

@@ -179,7 +179,7 @@ export class EvalCockpit extends EvalCockpitSuite {
   private _renderPlan() {
     const cases = this._selectedCases;
     const arms = this._enabledCandidates();
-    const problems = evalLaunchProblems(cases, arms);
+    const problems = evalLaunchProblems(cases, arms, this._reviewMaxRetries());
     return renderEvalLaunchPlan({
       cases,
       arms: arms.map((row) => ({

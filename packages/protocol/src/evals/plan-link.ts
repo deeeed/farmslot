@@ -1,6 +1,4 @@
 // The `state` a Command Center plan link carries, and the part of it another app can launch.
-import { isEvalTaskProfile } from '../contracts/evals.js';
-
 /** One arm of a linked plan that only picks its runner and model. */
 export interface EvalLinkedArm {
   id: string;
@@ -52,7 +50,7 @@ function extraArmSettings(row: Record<string, unknown>): string[] {
     set('a skills ref', 'skillsRef'),
     set('a worker template', 'templatePath', 'templateHash'),
     set('a base recipe', 'baseRecipePath', 'baseRecipeHash'),
-    text(row.promptHash) || !isEvalTaskProfile(text(row.promptName) || 'fix-bug') ? 'a prompt' : '',
+    set('a prompt', 'promptName', 'promptHash'),
     ['', 'current'].includes(text(row.harnessRef)) ? '' : 'a harness ref',
     ['', 'none'].includes(text(row.reviewMode)) ? '' : 'a review label',
     row.repeat === true ? 'a repeated arm' : '',
@@ -64,9 +62,8 @@ export function evalLinkedPlan(encoded: string): EvalLinkedPlan | null {
   if (!encoded) return null;
   const state = decodeEvalPlanState(encoded);
   if (!state) return { picked: null, arms: [], unsupported: ['settings that cannot be read'] };
-  const rows = Array.isArray(state.candidates)
-    ? state.candidates.filter(isRecord).filter((row) => row.enabled !== false)
-    : [];
+  const candidates = Array.isArray(state.candidates) ? state.candidates.filter(isRecord) : [];
+  const rows = candidates.filter((row) => row.enabled !== false);
   const ownCases = Array.isArray(state.selected) && state.selected.length > 0;
   return {
     picked: Array.isArray(state.picked)
@@ -80,6 +77,7 @@ export function evalLinkedPlan(encoded: string): EvalLinkedPlan | null {
     })),
     unsupported: [
       ...(ownCases ? ['cases outside the dataset'] : []),
+      ...(candidates.length && !rows.length ? ['only arms that are turned off'] : []),
       ...new Set(rows.flatMap(extraArmSettings)),
     ],
   };

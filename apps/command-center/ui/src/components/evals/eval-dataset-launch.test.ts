@@ -59,15 +59,24 @@ test('a launch needs cases, arms and arms that differ in more than their name', 
   const cases = datasetSelectedCases(data, null);
   const [arm] = defaultRows();
   const enabled = { ...arm, enabled: true };
-  assert.deepEqual(evalLaunchProblems(cases, [enabled]), []);
-  assert.equal(evalLaunchProblems([], []).length, 2);
+  assert.deepEqual(evalLaunchProblems(cases, [enabled], 0), []);
+  assert.equal(evalLaunchProblems([], [], 0).length, 2);
   const renamed = { ...enabled, id: 'other', label: 'Same thing' };
-  assert.match(evalLaunchProblems(cases, [enabled, renamed])[0], /identical/);
+  assert.match(evalLaunchProblems(cases, [enabled, renamed], 0)[0], /identical/);
   const libraries = { ...renamed, label: '', recipeLibraries: 'core, social-ai' };
-  assert.deepEqual(evalLaunchProblems(cases, [enabled, libraries]), []);
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, libraries], 0), []);
   const respelled = { ...libraries, id: 'third', recipeLibraries: 'social-ai  core' };
-  assert.match(evalLaunchProblems(cases, [libraries, respelled])[0], /identical/);
-  assert.deepEqual(evalLaunchProblems(cases, [enabled, { ...renamed, repeat: true }]), []);
+  assert.match(evalLaunchProblems(cases, [libraries, respelled], 0)[0], /identical/);
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, { ...renamed, repeat: true }], 0), []);
+  // An own review label that says what two fix rounds already record is no difference.
+  const labelled = {
+    ...renamed,
+    reviewMode: 'custom' as const,
+    reviewName: 'worker-fix-rounds',
+    reviewVersion: 'max-2',
+  };
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, labelled], 0), []);
+  assert.match(evalLaunchProblems(cases, [enabled, labelled], 2)[0], /identical/);
   assert.match(candidateLabel(libraries, cases[0], []), /core \+ social-ai$/);
 });
 
@@ -84,11 +93,11 @@ test('an edited proof copy reads its QA inputs back from the dataset, never from
   assert.doesNotMatch(JSON.stringify(link), /"qaInputs"/);
   const [restored] = sanitizeSelectedCases(link);
   const [arm] = defaultRows();
-  assert.match(evalLaunchProblems([restored], [arm])[0], /QA inputs/);
+  assert.match(evalLaunchProblems([restored], [arm], 0)[0], /QA inputs/);
   const proofData = { ...data, cases: [{ caseId: 'case-1', proof: { qa: { inputs: qaInputs } } }] };
   const [filled] = withStoredQaInputs([restored], proofData);
   assert.deepEqual(filled.proof?.qaInputs, qaInputs);
-  assert.deepEqual(evalLaunchProblems([filled], [arm]), []);
+  assert.deepEqual(evalLaunchProblems([filled], [arm], 0), []);
 });
 
 test('coverage names the hosts that have the build, and says when none do', () => {

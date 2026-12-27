@@ -311,6 +311,12 @@ test('each case of a mixed plan is recorded under its own profile', () => {
   const explicit = request(makeRow({ label: 'Mine', promptName: 'house-style' }));
   assert.equal(explicit.label, 'Mine');
   assert.deepEqual(explicit.axes?.prompt, { name: 'house-style' });
+  // Another recipe or template says nothing about the prompt, and a typed profile name does.
+  const recipe = request(makeRow({ baseRecipePath: 'recipes/beta.md' }));
+  assert.deepEqual([recipe.variant, recipe.axes?.prompt], [own.variant, { name: 'dev' }]);
+  assert.deepEqual(request(makeRow({ promptName: 'proof' })).axes?.prompt, { name: 'proof' });
+  const [linked] = sanitizeCandidateRows(JSON.parse(JSON.stringify([makeRow()])));
+  assert.equal(linked.promptName, '', 'a link keeps an unnamed prompt unnamed');
   assert.match(planCandidateLabel(makeRow(), plan, []), /^Mixed profiles/);
   assert.match(planCandidateLabel(makeRow(), [plan[0]], []), /^Bugfix replay/);
 });

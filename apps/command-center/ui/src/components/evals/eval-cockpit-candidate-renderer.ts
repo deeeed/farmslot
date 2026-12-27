@@ -276,6 +276,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                   <label class="field-label"
                     >Prompt name
                     <input
+                      placeholder="each case's own profile"
                       .value=${row.promptName}
                       @input=${(e: InputEvent) =>
                         options.updateRow(row.id, {

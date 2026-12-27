@@ -113,7 +113,7 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
           row.templatePath !== `templates/worker/${taskProfile}.md`
         )
           return row;
-        return { ...row, templatePath: '', promptName: taskProfile };
+        return { ...row, templatePath: '' };
       });
     });
 
@@ -149,7 +149,6 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
       return {
         ...row,
         templatePath: option.path,
-        promptName: option.promptName,
       };
     });
   }
@@ -163,14 +162,7 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
   }
 
   protected _setCandidateTemplate(id: string, templatePath: string): void {
-    const option = this._candidateTemplateChoices(
-      this._selectedCases[0]?.taskProfile ?? 'fix-bug',
-    ).find((entry) => entry.path === templatePath);
-    this._updateRow(id, {
-      templatePath,
-      templateHash: '',
-      ...(option ? { promptName: option.promptName } : {}),
-    });
+    this._updateRow(id, { templatePath, templateHash: '' });
   }
 
   protected _generatedCandidateLabel(row: CandidateRow): string {
@@ -200,7 +192,7 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
 
   protected _candidateVariant(row: CandidateRow): string {
     const [primary] = this._selectedCases;
-    const own = primary ? candidateRowForProfile(row, primary.taskProfile) : row;
+    const own = candidateRowForProfile(row, primary?.taskProfile ?? 'fix-bug');
     return candidateVariant(own, primary);
   }
 
@@ -213,7 +205,6 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
         id,
         label: '',
         templateHash: '',
-        promptName: 'fix-bug',
       },
     ];
     this._error = '';

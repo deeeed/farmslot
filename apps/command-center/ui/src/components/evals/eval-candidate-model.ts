@@ -5,7 +5,6 @@ import {
   evalReviewAxis,
   type EvalTaskProfile,
   evalTaskProfileFlow,
-  isEvalTaskProfile,
   type WorkerTemplateOption,
 } from '@farmslot/protocol';
 import { defaultModelForRunner, modelsForRunner } from '@farmslot/review-dispatch';
@@ -59,7 +58,7 @@ export function defaultRows(): CandidateRow[] {
       label: '',
       templatePath: '',
       templateHash: '',
-      promptName: 'fix-bug',
+      promptName: '',
       promptHash: '',
       harnessRef: 'current',
       baseRecipePath: '',
@@ -241,20 +240,12 @@ export function templateName(row: CandidateRow): string {
   return pathPart || row.promptName.trim() || 'template';
 }
 
-/** The row as one case runs it: a prompt the operator never set follows the case's own profile. */
+/** The row as one case runs it: an arm that names no prompt uses the one of the case's profile. */
 export function candidateRowForProfile(
   row: CandidateRow,
   taskProfile: EvalTaskProfile,
 ): CandidateRow {
-  const customized = [
-    row.templatePath,
-    row.templateHash,
-    row.promptHash,
-    row.baseRecipePath,
-    row.baseRecipeHash,
-  ].some((value) => value.trim());
-  const named = row.promptName.trim() && !isEvalTaskProfile(row.promptName.trim());
-  return customized || named ? row : { ...row, promptName: taskProfile };
+  return row.promptName.trim() ? row : { ...row, promptName: taskProfile };
 }
 
 const PROFILE_ARM_LABELS: Record<EvalTaskProfile, string> = {

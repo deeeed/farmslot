@@ -159,7 +159,11 @@ export async function launchEvalCockpitLocalSuite(
   options: EvalCockpitLaunchLocalSuiteOptions,
 ): Promise<void> {
   options.setError('');
-  const [problem] = evalLaunchProblems(options.selectedCases, options.rows);
+  const [problem] = evalLaunchProblems(
+    options.selectedCases,
+    options.rows,
+    options.reviewMaxRetries,
+  );
   if (problem) {
     options.setError(problem);
     return;
