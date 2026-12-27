@@ -93,6 +93,16 @@ Status: proposed contract for ADR-030 Amendment 4.
 - The candidate package and the trial record `recipeLibraries` with `requested`, `harnessLibraries` (the worker's `MM_HARNESS_LIBRARIES`) and `resolved`: each declared source with its declared `revision` and a SHA-256 of its declaration. The start receipt carries all three. Source content is only known once the node binds the task. The run then adds `pinned` to its record before the worker starts, and the finalized package adds it too, with the commit and content fingerprint of each library. There the bundled library has the provider's own name.
 - The selection is part of the candidate identity; its order is not. A node whose CLI predates the option refuses the task.
 
+### Pre-worker unlock hook
+
+A project may declare `hooks.pre_worker_unlock` in `project.json`, so every arm's worker starts with the app fixture unlocked. Without it, a no-recipe worker whose app opens on a lock screen has no recipe command to unlock it.
+
+- When: slot preparation of a blind eval trial, in the capsule or on a normal slot, once per prepare. It runs after the health phase and before the worker launches, whichever prepare profile and phases ran. Any other prepare ignores it, as does a project that does not declare it. The existing `unlock` hook is separate: it runs only when the health check is not ready.
+- Equal for every arm: the hook, its template values and its environment do not depend on `recipeLibraries`, and it is not told the selection. It runs as the slot's operator, outside the worker boundary, so it may use the project's recipe runner. The worker's own `mm-harness` and `recipe-runner` stay disabled for `recipeLibraries: []`.
+- Environment: the checkout as working directory, the project and machine environment, `FARMSLOT_PREPARE_PROFILE` and `FARMSLOT_FLOW_TYPE`, and the usual [template variables](template-variables.md) such as `{{port}}`, `{{cdp_port}}`, `{{simulator}}` and `{{adb_serial}}`.
+- Result: exit 0 only once the app is observed unlocked, and also when it already was. A nonzero exit, or no exit within 120 seconds, fails preparation, and no worker starts.
+- It must not change tracked files, which fails preparation, or leave files that tell the worker about recipes or the reference answer. It reaches only the app that preparation started; a browser the capsule starts later for its worker is a new one.
+
 ### Post-freeze debrief
 
 - `eval.trial.start` `postFreezeDebrief: true` (default false) records a seven-part debrief of the worker's transcript as a `debrief` run interview. It starts only when the run is terminal, its first output is frozen, its package is final and its slot is released. A judged trial's package becomes final only with the judge's verdict, so its debrief waits for that. For `review:false`, the final package plus slot release is the trigger by design: those trials are graded outside the gateway, which never receives a verdict first. This is safe because the debrief only reads the final package and writes only an interview, so it cannot change the package or a grade recorded later. A blocked worker or an invalid output has no verdict to wait for. A slot released late starts the debrief then. It never messages the worker and never writes to the run, package, patch or slot.
@@ -104,6 +114,7 @@ Status: proposed contract for ADR-030 Amendment 4.
 
 This section applies to capsule trials.
 
+- A slot may be a partial clone (`--filter=blob:none`). While it still has its remote, isolation fetches in one request every object missing from the admitted snapshots and from the slot's own `HEAD`, then checks that none is missing. The checkout, first-output diff and restoration therefore work offline. The files a sparse slot leaves out are checked out for the trial. If any object cannot be fetched, isolation refuses before it creates the capsule. Reference answer commits are never fetched.
 - For `dev` and `fix-bug`, the worker repository has its own object store, without alternates or shared worktree objects. It contains a shallow base snapshot and candidate objects only. The proof profile instead admits its implementation and QA base snapshots.
 - Before implementation-trial worker launch, verify that reference answer commits are unavailable, remote URLs are absent and fetch protocols are disabled. Proof trials check hidden proof commits while admitting their explicit source pair. Recheck the boundary at dispatch and first-output capture.
 - Existing slot Git metadata is retained outside the worker checkout under the trial's lease. Preparation and recovery must not fetch into the isolated repository.

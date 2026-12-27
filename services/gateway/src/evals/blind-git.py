@@ -1665,28 +1665,44 @@ def restore_ignored(repo, capsule, state):
 PREFETCH_TIMEOUT_S = 600
 
 
-def prefetch_partial_clone(repo, snapshots, scratch_root):
+def snapshot_missing(repo, snapshots):
     listed = git(repo, 'rev-list', '--objects', '--no-object-names', '--no-walk', '--missing=print', *snapshots)
-    if b'\n?' not in b'\n' + listed.stdout:
+    return {line[1:] for line in listed.stdout.split(b'\n') if line.startswith(b'?')}
+
+
+def prefetch_partial_clone(repo, snapshots):
+    """Fetch every object the snapshots lack while the slot still has its remote.
+
+    By object id, not through a checkout: a sparse checkout skips paths the trial still needs.
+    """
+    missing = snapshot_missing(repo, snapshots)
+    if not missing:
         return
-    scratch = Path(tempfile.mkdtemp(prefix='.blind-prefetch-', dir=scratch_root))
-    try:
-        # A checkout into scratch batches the fetch; the slot's index and files are untouched.
-        (scratch / 'tree').mkdir()
-        env = {**os.environ, 'GIT_INDEX_FILE': str(scratch / 'index')}
-        deadline = time.monotonic() + PREFETCH_TIMEOUT_S
-        for sha in snapshots:
+    configured = git(repo, 'config', '--type=bool', '--get-regexp', r'^remote\..*\.promisor$', check=False).stdout.decode()
+    remotes = [line[len('remote.'):-len('.promisor true')] for line in configured.splitlines() if line.endswith(' true')]
+    deadline = time.monotonic() + PREFETCH_TIMEOUT_S
+    for remote in remotes:
+        # Repeats only while a fetch makes progress: a fetched tree can name further missing objects.
+        while missing:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise subprocess.TimeoutExpired('read-tree', PREFETCH_TIMEOUT_S)
-            subprocess.run(GIT + ['-C', str(repo), '--work-tree=' + str(scratch / 'tree'), 'read-tree',
-                                  '-u', '--reset', sha], env=env, capture_output=True, check=True,
-                           timeout=remaining)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                break
+            try:
+                # The command Git runs for its own on-demand fetches, once for all objects.
+                subprocess.run(GIT + ['-C', str(repo), '-c', 'fetch.negotiationAlgorithm=noop', 'fetch', remote,
+                                      '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no',
+                                      '--filter=blob:none', '--stdin'],
+                               input=b'\n'.join(sorted(missing)) + b'\n', capture_output=True, check=True,
+                               timeout=remaining)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                break  # Another promisor remote may have them; otherwise refused below.
+            still = snapshot_missing(repo, snapshots)
+            if still == missing:
+                break
+            missing = still
+    if missing:
         raise RuntimeError('Blind trial base objects are missing from this partial clone and could not be '
-                           'fetched; fetch the base on the slot and retry') from None
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+                           'fetched; fetch the base on the slot and retry')
 
 
 # A concurrent Git command (status polling, a background refresh) can hold index.lock
@@ -1790,7 +1806,9 @@ def isolate_locked(spec):
             raise RuntimeError('Blind trial base contains the reference answer')
     prefetch_targets = ([scrubbed['headSha'], scrubbed['baseSha']] if scrubbed
                         else [spec['baseSha']] + ([spec['proof']['baseSha']] if spec.get('proof') else []))
-    prefetch_partial_clone(repo, prefetch_targets, capsule.parent)
+    # The original HEAD too: a rollback or restore checks it out again, perhaps offline.
+    prefetch_targets.append(git(repo, 'rev-parse', 'HEAD').stdout.decode().strip())
+    prefetch_partial_clone(repo, list(dict.fromkeys(prefetch_targets)))
     capsule.mkdir(parents=True, mode=0o700)
     prepared, original = capsule / 'prepared.git', capsule / 'original.entry'
     original_directory = Path(git(repo, 'rev-parse', '--absolute-git-dir').stdout.decode().strip())
@@ -1872,6 +1890,11 @@ def isolate_locked(spec):
         git(repo, 'read-tree', '--reset', '-u', original_read_tree, git_dir=source)
         prepared.rename(repo / '.git')
         connect_submodules(repo, state)
+        if git(repo, 'config', '--type=bool', '--get', 'core.sparseCheckout', git_dir=source,
+               check=False).stdout.strip() == b'true':
+            # The slot's sparse rules left these out; the trial's index would show them as deleted.
+            absent = git(repo, 'ls-files', '--deleted', '-z').stdout
+            git(repo, 'checkout-index', '-z', '--stdin', input=absent)
         if spec.get('proof'):
             # Proof verification compares bytes, so the isolated tree must hold the proof's own bytes.
             state['staleStatEntries'] = checkout_stale_entries(repo, capsule)
