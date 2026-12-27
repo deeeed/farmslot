@@ -184,6 +184,12 @@ test('the budget counts recorded costs with every fix round used', async () => {
     (await evalRun(gateway(), options({ ...cents, budgetUsd: '0.3' }))).estimateUsd,
     0.3,
   );
+  // The total is rounded once: rounding each step would put these a micro-dollar over.
+  const parts = ['0.0333336', '0.0333336', '0.0333328'].map(
+    (usd, i) => `codex/m${i},cost-usd=${usd}`,
+  );
+  const tight = options({ case: ['cart'], arm: parts, budgetUsd: '0.1' });
+  assert.equal((await evalRun(gateway(), tight)).estimateUsd, 0.1);
 });
 
 test('one failed start is reported with the ones that did start', async () => {

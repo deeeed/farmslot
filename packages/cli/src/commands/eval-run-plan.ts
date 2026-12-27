@@ -277,11 +277,12 @@ export function planEvalRun(input: {
         ) ?? [],
     ),
   );
-  const estimateUsd = trials.reduce<number | null>(
-    (sum, trial) =>
-      sum === null || trial.estimateUsd === null ? null : roundUsd(sum + trial.estimateUsd),
+  const sum = trials.reduce<number | null>(
+    (total, trial) =>
+      total === null || trial.estimateUsd === null ? null : total + trial.estimateUsd,
     0,
   );
+  const estimateUsd = sum === null ? null : roundUsd(sum);
   return {
     trials,
     estimateUsd,
