@@ -345,7 +345,6 @@ export async function verifyBlindTrialForDispatch(
       throw new Error('Normal-slot trial prior workspace cleanup is missing.');
     await ownedEpoch(run);
   }
-  await removeUnselectedRecipeHarness(run);
   if (blind.proof) {
     if (!run.taskFile || !blind.isolation) throw new Error('Proof task isolation is missing.');
     // The boundary must protect the same Pi home the worker launches with, so it uses
@@ -363,6 +362,7 @@ export async function verifyBlindTrialForDispatch(
     await executeGit('boundary', vars, proofSpec, undefined, launchEnv);
   }
   if (usesEvalTrialCapsule(blind)) await verifyBlindTrialGit(run);
+  await removeUnselectedRecipeHarness(run, launch?.vars);
   // New normal-slot workers verify the base once; same-run retries keep their work.
   // Capsule workers still recheck isolation on every retained dispatch.
   if (usesEvalTrialCapsule(blind) ? retained : blind.workspace?.baseVerifiedAt) return;

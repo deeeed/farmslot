@@ -578,7 +578,7 @@ test('retained redispatch accepts candidate progress while rechecking Git isolat
   await assert.rejects(verifyBlindTrialForDispatch(run, true), /isolation changed/);
 });
 
-test('every dispatch of a no-recipe trial first removes the harness from its checkout', async (t) => {
+test('every dispatch of a no-recipe trial removes the harness from its own checkout', async (t) => {
   await fixture(t);
   const removals = async (requested: string[] | undefined, retained: boolean) => {
     run.engineState!.evalExperiment!.recipeLibraries = requested && {
@@ -595,6 +595,10 @@ test('every dispatch of a no-recipe trial first removes the harness from its che
     assert.equal(await removals(['core'], retained), 0);
     assert.equal(await removals(undefined, retained), 0);
   }
+  // A checkout that is no longer this trial's keeps its harness.
+  verifyAllowed = false;
+  await assert.rejects(removals([], true), /isolation changed/);
+  assert.equal(slotCommands.filter((command) => command.includes('temp/recipe/harness')).length, 0);
 });
 
 function withProof(
