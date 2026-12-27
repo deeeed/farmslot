@@ -25,7 +25,7 @@ The public surface should be understood through capabilities, not by reading eve
 
 ## Copy an example
 
-These examples need the [CLI](../guides/local-demo-and-cli.md), signed in to your gateway, and `jq`.
+These examples need `jq` and the CLI, [signed in to your gateway](../guides/getting-started.generated.md). Reading the snapshot and adding tasks need an admin login.
 
 ### See what needs you
 
@@ -52,7 +52,7 @@ farmslot rpc operator.snapshot '{}' |
 
 ### Add a task
 
-This saves a candidate. It does not start an agent.
+Replace `audiolab` with a project from your farm. This saves a candidate. It does not start an agent.
 
 ```bash
 farmslot rpc backlog.create '{
@@ -63,18 +63,26 @@ farmslot rpc backlog.create '{
 }' | jq '.item | {id, sourceRef, status}'
 ```
 
-`backlog.markReady` marks it ready. `backlog.enqueue` puts it in the dispatch queue.
+Pass the printed `id` as `itemId` to `backlog.markReady`, then to `backlog.enqueue`. The second call puts the task in the dispatch queue.
 
 ### Message an agent
 
-Find an idle chat, then send it a message.
+List your chats and the machine each one runs on.
 
 ```bash
-SESSION=$(farmslot rpc native.session.list '{}' |
-  jq -r '[.sessions[] | select(.state == "idle")][0].id')
+farmslot rpc native.session.list '{}' |
+  jq -r '.sessions[] | [.id, .executionNodeId, .state, .name] | @tsv'
+```
 
-farmslot rpc native.session.send "$(jq -n --arg id "$SESSION" --arg command "$(uuidgen)" \
-  '{sessionId: $id, commandId: $command, text: "What is left to do?"}')"
+Copy the ID and machine of the chat you want.
+
+```bash
+SESSION=<id>
+NODE=<machine>
+
+farmslot rpc native.session.send "$(jq -n \
+  --arg id "$SESSION" --arg node "$NODE" --arg command "$(uuidgen)" \
+  '{sessionId: $id, executionNodeId: $node, commandId: $command, text: "What is left to do?"}')"
 ```
 
 Use a new `commandId` for each message. The reply says the message was submitted, or queued behind the current turn. `accepted: false` is normal here, so do not send it again.

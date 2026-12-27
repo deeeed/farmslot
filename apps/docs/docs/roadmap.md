@@ -18,7 +18,7 @@ See [all features](./features.md).
 
 ## Finishing now
 
-| Area                                                      | What is left                                                                     |
+| Area                                                      | Goal                                                                             |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | [Evals](./features.md#measure-and-improve)                | Compare models, prompts and setups on the same task, with results you can trust. |
 | [Feedback loop](./concepts/recursive-feedback-loop.md)    | Show that an accepted lesson improves the next run.                              |
@@ -29,8 +29,8 @@ See [all features](./features.md).
 
 ## Considering
 
-- **Proof without a farm.** Prove a change from any Git repository and agent, with no gateway. The [decision record](https://github.com/deeeed/farmslot/blob/main/docs/adr/083-portable-proof-moat-and-external-orchestrators.md) is open.
-- **More ways to plan.** Turn voice notes, issues and documents into backlog tasks that you refine.
+- **Proof without a source checkout.** `farmslot recipe` already proves a change without a gateway, but the CLI runs from a Farmslot checkout. An npm install would make it a one-line setup. See the [open decision](https://github.com/deeeed/farmslot/blob/main/docs/adr/083-portable-proof-moat-and-external-orchestrators.md).
+- **More ways to plan.** Turn voice notes and documents into backlog tasks that you refine.
 
 ## Help choose
 
