@@ -143,6 +143,45 @@ for (const role of ['review', 'primary', 'review-fix'] as const) {
   });
 }
 
+test('a native launch records whether `ambient` is the host login or an account of that name', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'native-ambient-account-'));
+  const previous = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const seat = path.join(home, 'seat');
+  const launch = async () => {
+    const recorded: unknown[] = [];
+    const prepared = await prepareNativeWorkerLaunch({
+      vars: makeVars(),
+      project: {},
+      runner: 'claude',
+      model: 'opus',
+      role: 'dev',
+      safetyTier: 'dangerous',
+      taskDir: 'tasks/proof',
+      leaseId: 'proof-lease',
+      sessionId: 'proof-session',
+      prepareAccount: true,
+      recordAccount: async (...account) => void recorded.push(account),
+    });
+    return { recorded, config: prepared.launch.environment.set.CLAUDE_CONFIG_DIR };
+  };
+  assert.deepEqual(await launch(), { recorded: [['ambient', true]], config: undefined });
+  fs.writeFileSync(
+    path.join(home, 'provider-accounts.json'),
+    JSON.stringify({
+      version: 1,
+      accounts: { ambient: { provider: 'claude', authPath: seat } },
+      activeProfiles: { claude: 'ambient' },
+    }),
+  );
+  assert.deepEqual(await launch(), { recorded: [['ambient', false]], config: seat });
+});
+
 test('only an autonomous run launches its native worker with model questions off', async () => {
   for (const runMode of ['autonomous', 'interactive', 'validation', undefined] as const) {
     const { launch } = await prepareNativeWorkerLaunch({
