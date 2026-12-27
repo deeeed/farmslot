@@ -23,9 +23,9 @@ export function claudeHeadlessDisallowedTools(modelQuestions?: 'off'): string[] 
   ];
 }
 
-/** Every Claude tool that runs a command or opens a file by path. */
+/** Every Claude tool that runs a command or opens a file by path; an MCP server may offer more. */
 const GUARDED_TOOLS =
-  'Bash|PowerShell|Monitor|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|LSP';
+  'Bash|PowerShell|Monitor|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|LSP|mcp__.*';
 
 /**
  * A blind trial's host /tmp guard as a PreToolUse hook. `--settings` applies whatever setting

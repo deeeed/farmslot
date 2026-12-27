@@ -496,7 +496,8 @@ before the guard existed runs without it.
 
 For a native Claude worker, preparation writes the same checks as `boundary/claude-tmp-guard.mjs`,
 a `PreToolUse` hook for every command and file tool (`Bash`, `Read`, `Write`, `Edit`,
-`NotebookEdit`, `Glob`, `Grep`, `LSP` and the like). The node passes it with `--settings`, run by
+`NotebookEdit`, `Glob`, `Grep`, `LSP` and the like) and every MCP tool, where any absolute path
+among the arguments counts. The node passes it with `--settings`, run by
 its own Node binary, so it applies whatever setting sources Claude loads. Those settings also set
 `disableAllHooks` to `false`: an operator or project that switches hooks off cannot skip the
 guard, and in a trial its own hooks run again. The limits above apply here too. A Claude worker

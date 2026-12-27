@@ -59,6 +59,16 @@ mock.module('../core/config.js', {
       }
       return currentProjectVars;
     },
+    loadSlotVars: async () => ({}),
+  },
+});
+
+let ambientIsHostLogin = true;
+const realAccountHost = await import('../runners/provider-account-host.js');
+mock.module('../runners/provider-account-host.js', {
+  namedExports: {
+    ...realAccountHost,
+    hostResolveProviderAccount: async () => ({ label: 'ambient', ambient: ambientIsHostLogin }),
   },
 });
 
@@ -670,14 +680,18 @@ async function settleForRunner(
   runner: string,
   model: string,
   transcript = '',
-  { accountLabel, answer }: { accountLabel?: string; answer?: string } = {},
+  options: { accountLabel?: string; answer?: string; profileId?: string } = {},
 ) {
   const projectDir = mkdtempSync(path.join(tempRoot, `${id}-`));
+  const { accountLabel, answer, profileId } = options;
   await seedCleanRun({ id, projectDir, debriefConfig: { askOnClean: true } });
   archivedTranscript = transcript;
   currentRun = {
     ...currentRun,
     metrics: { ...currentRun.metrics, providerAccountLabel: accountLabel },
+    ...(profileId
+      ? { nativeProfile: { executionNodeId: 'local', runner, profileId, accountContextId: 'ctx' } }
+      : {}),
     agentContexts: currentRun.agentContexts?.map((context) => ({
       ...context,
       runner,
@@ -713,10 +727,10 @@ test('a subscription Claude run is debriefed from its whole transcript through t
     assert.match(cliCalls[0]!.prompt, kept);
 });
 
-test('a native Claude run on the ambient login is answered; one on a bound account is not', async () => {
+test('a native Claude run on the ambient login is answered; one on a bound account is not', async (t) => {
   debriefRoute = undefined;
   const transcript = '{"type":"user","message":{"role":"user","content":"Fix it."}}';
-  const settle = async (id: string, options: { accountLabel: string; answer?: string }) => {
+  const settle = async (id: string, options: Parameters<typeof settleForRunner>[4]) => {
     broadcasts = [];
     return (await settleForRunner(id, 'claude', 'claude-opus-5-6', transcript, options)).outcome;
   };
@@ -731,6 +745,10 @@ test('a native Claude run on the ambient login is answered; one on a bound accou
   }
   assert.equal(cliCalls.length, 3, 'a malformed answer is not asked for again');
   assert.equal(await settle('run-bound', { accountLabel: 'work-seat' }), 'unsupported');
+  assert.equal(await settle('run-profile', { profileId: 'work-seat' }), 'unsupported');
+  ambientIsHostLogin = false;
+  t.after(() => (ambientIsHostLogin = true));
+  assert.equal(await settle('run-named-ambient', { accountLabel: 'ambient' }), 'unsupported');
   assert.equal(cliCalls.length, 3);
 });
 

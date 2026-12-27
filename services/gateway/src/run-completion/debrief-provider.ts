@@ -1,10 +1,13 @@
 // Who answers an accepted-result debrief: the run's API provider, or its subscription Claude CLI.
 import { type AgentContext, type Run, taskDebriefResponseSchema } from '@farmslot/protocol';
 
+import { loadSlotVars } from '../core/config.js';
 import { callClaudeReadOnly } from '../host-services/claude-read-only.js';
 import { resolveAuth } from '../llm/auth-resolve.js';
 import { callLLM, piModels } from '../llm/index.js';
 import type { DebriefModelRoute } from '../runners/debrief-context.js';
+import { hostResolveProviderAccount } from '../runners/provider-account-host.js';
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 
 import { buildTranscriptDigest } from './transcript-digest.js';
@@ -35,11 +38,34 @@ export class DebriefTruncatedError extends Error {
 /** The model of a run whose own runner is the Claude CLI; its login already owns the conversation. */
 function claudeCliModel(run: Run, context: AgentContext): string | undefined {
   if (!context.runner || !isKnownRunner(context.runner)) return undefined;
+  // A selected native profile is another account, and such a run records no account label.
+  if (run.nativeProfile || context.nativeSession?.profile) return undefined;
   const definition = getRunnerDefinition(context.runner);
   if (!definition.headlessPrintExecutables?.includes('claude')) return undefined;
   return [run.metrics.actualModel, context.model, run.metrics.model, definition.defaultModel].find(
     (model): model is string => !!model && model !== 'unknown' && definition.acceptsModel(model),
   );
+}
+
+/** Whether no named account was bound, so the host's own login may see the conversation. */
+export async function ranOnHostLogin(run: Run, context: AgentContext): Promise<boolean> {
+  const label = run.metrics.providerAccountLabel;
+  if (!label) return true;
+  if (label !== AMBIENT_ACCOUNT_LABEL || !run.slotId || !context.runner) return false;
+  try {
+    // Native workers record the host login as `ambient`, but an account may be configured by that name.
+    const account = await hostResolveProviderAccount({
+      vars: await loadSlotVars(run.slotId),
+      slotId: run.slotId,
+      provider: context.runner,
+      forcedLabel: label,
+    });
+    return account.ambient;
+  } catch (error) {
+    // The slot or its accounts are gone or unreachable: whose login it was cannot be shown.
+    console.warn(`[debrief] account check failed for ${run.id}: ${(error as Error).name}`);
+    return false;
+  }
 }
 
 export async function resolveDebriefProvider(

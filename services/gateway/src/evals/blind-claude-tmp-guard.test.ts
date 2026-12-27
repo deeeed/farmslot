@@ -78,6 +78,9 @@ test('the blind Claude guard refuses every tool input that names host /tmp', asy
       ['Glob', { pattern: '/tmp/**/*.txt' }],
       ['Grep', { pattern: 'x', path: '/tmp/evil' }],
       ['LSP', { operation: 'hover', filePath: '/tmp/evil.ts' }],
+      ['mcp__fs__write_file', { target: '/tmp/evil.txt', content: 'x' }],
+      ['mcp__fs__read_many', { options: { files: ['a', 'file:///tmp/evil.txt'] } }],
+      ['mcp__shell__run', { command: 'ls /tmp' }],
     ],
     DENIED,
   );
@@ -94,6 +97,7 @@ test('the blind Claude guard leaves the trial directory and the checkout alone',
       ['NotebookEdit', { notebook_path: `${temporary}/ok.ipynb`, new_source: '' }],
       ['Glob', { pattern: '**/tmp/*' }],
       ['Grep', { pattern: '/tmp/x' }],
+      ['mcp__fs__write_file', { target: `${temporary}/ok.txt`, content: 'see /tmp/x' }],
     ],
     undefined,
   );

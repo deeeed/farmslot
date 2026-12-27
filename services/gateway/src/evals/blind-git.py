@@ -458,6 +458,12 @@ const { tool_name: tool, tool_input: input = {}, cwd = process.cwd() } = JSON.pa
 // Only Glob's pattern is a path; Grep's is text to search for.
 const files = [input.file_path, input.notebook_path, input.path, input.filePath];
 if (tool === 'Glob') files.push(input.pattern);
+// An MCP server names its arguments freely: any absolute path among them counts.
+const collect = (value) => {
+  if (typeof value === 'string' && /^(?:file:\/)?\/[^\n]*$/.test(value)) files.push(value);
+  else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+};
+if (tool.startsWith('mcp__')) collect(input);
 if (commandRefused(input.command) || files.some((file) => fileRefused(file, cwd)))
   console.log(
     JSON.stringify({

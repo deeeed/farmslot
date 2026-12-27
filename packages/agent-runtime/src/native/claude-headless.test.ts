@@ -39,7 +39,16 @@ function checkGuard(settings: {
 }) {
   assert.equal(settings.disableAllHooks, false, 'an operator switch cannot skip the guard');
   const guarded = settings.hooks.PreToolUse[0]!;
-  for (const tool of ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'NotebookEdit'])
+  for (const tool of [
+    'Bash',
+    'Read',
+    'Write',
+    'Edit',
+    'Glob',
+    'Grep',
+    'NotebookEdit',
+    'mcp__fs__write_file',
+  ])
     assert.match(tool, new RegExp(`^(?:${guarded.matcher})$`, 'u'));
   assert.deepEqual(
     execFileSync('/bin/sh', ['-c', `printf '%s\\n' ${guarded.hooks[0]!.command}`], {
