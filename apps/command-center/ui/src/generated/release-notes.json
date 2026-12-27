@@ -3,10 +3,10 @@
   "date": "2026-12-27",
   "items": [
     "Home shows progress, ideas and what needs you, with a chat-first Command Bar",
-    "Runs moved into Sessions. Chats, runs, terminals and leads now share one list, and old Runs links still work",
-    "Slot View opens as a chat or an IDE, and Cmd+P finds any file in the workspace",
+    "Runs moved into Sessions, behind a Run list link. Old Runs links still work",
+    "Slot View opens as a chat or an IDE, and Cmd+P opens indexed workspace files by name",
     "Switch a chat's model between turns, continue it in another runner, or restore the files of a turn",
     "Comment on diff lines in a chat and send the comments in one message",
-    "The Evals page compares models and setups on the same task, and shows the source PR and ticket of each run"
+    "The Evals page compares models and setups on the same task, and shows each run's source PR and ticket when it has them"
   ]
 }

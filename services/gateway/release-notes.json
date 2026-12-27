@@ -7,6 +7,6 @@
     "Switch exhausted agents to another account, using the quota left on each seat",
     "Lend one shared device to slots in turn, with a cleanup check in between",
     "Stop leftover agent-device daemons when a slot is released or prepared",
-    "**Breaking:** the `claude-acp` runner is removed. Use `claude`"
+    "**Breaking:** the `claude-acp` runner is removed, use `claude`. The `git.files` method is removed, use `fs.index`"
   ]
 }
