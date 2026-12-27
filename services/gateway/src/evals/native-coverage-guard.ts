@@ -275,8 +275,9 @@ async function guardedCoverage(
   trial: GuardedTrial,
 ): Promise<GuardedCoverage | 'unanswerable' | undefined> {
   const { project, baseSha } = trial;
-  // Proof trials run QA, which pinned prepare excludes.
-  if (trial.nativeCoverage === 'skip' || trial.taskProfile === 'proof') return undefined;
+  // Pinned prepare excludes proof trials, which run QA, and review trials, which run nothing.
+  if (trial.nativeCoverage === 'skip' || ['proof', 'review'].includes(trial.taskProfile))
+    return undefined;
   const candidates = await candidateSlots(trial);
   const machines = candidates.length ? (trial.machines ?? machineSources(project)) : undefined;
   const execute: OnMachine = machines?.execute ?? ((_machine, operation) => operation());

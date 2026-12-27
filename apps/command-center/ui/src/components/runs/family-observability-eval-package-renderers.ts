@@ -5,7 +5,7 @@ import type {
   FamilyObservabilitySnapshot,
   ResultPackageProjection,
 } from '@farmslot/protocol';
-import { evalComparisonEligibility } from '@farmslot/protocol';
+import { evalComparisonEligibility, evalReviewOutputText } from '@farmslot/protocol';
 
 import {
   resultPackageAxisLabel,
@@ -120,7 +120,11 @@ function renderFamilyEvalPackageRow(
             : nothing}</span
       >
       <span>${included ? renderFamilyEvalPackageDiff(options, pkg) : unavailable}</span>
-      <span>${included ? resultPackageEvidenceLabel(pkg) : unavailable}</span>
+      <span
+        >${included ? resultPackageEvidenceLabel(pkg) : unavailable}${included && pkg.reviewOutput
+          ? html`<small>${evalReviewOutputText(pkg.reviewOutput)}</small>`
+          : nothing}</span
+      >
       <span
         >${!included
           ? 'Excluded'

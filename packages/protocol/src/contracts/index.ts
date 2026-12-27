@@ -20,6 +20,7 @@ export * from './eval-datasets.js';
 export * from './eval-isolation.js';
 export * from './eval-recipe-libraries.js';
 export * from './eval-rerun.js';
+export * from './eval-review.js';
 export * from './eval-run-display.js';
 export * from './evals.js';
 export * from './evidence-pr-summary.js';

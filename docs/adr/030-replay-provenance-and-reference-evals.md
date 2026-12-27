@@ -512,3 +512,19 @@ Post-run proof input verification reconciles `proof-inputs.json` with legitimate
 **Rationale and consequences.** Two trials that stopped on an environment blocker were recorded as missing a CI receipt, which hid the blocker. Trials whose prepare failed stayed `running` forever, because only COMPLETE finalized a package. A trial that fails after its worker launched is unchanged.
 
 **Public surface.** No new field, method or flag. `eval.trial.result.get` can now write the two manifests of a trial that failed this way.
+
+## Amendment 14: blind review of a pinned change, 2026-12-28
+
+**Status:** Proposed. Scope assigned by the farm lead on 2026-12-28.
+
+**Decision.** `taskProfile: 'review'` evaluates a reviewer instead of an author.
+
+1. **Case.** `baseCommit` and `headCommit` are both required, as full commit ids, and no other profile takes them. The source is a merged PR or a pinned git ref with its repository; a run or a package holds an answer, not a change to read. Admission checks both commits on GitHub, requires the base to be an ancestor of the head, and refuses an empty change.
+2. **Trial.** The change is supplied as it is for a proof: two neutral commits with the trees of the real ones, in the blind capsule. The reviewer sees no author, branch, PR, comment or verdict there, and the capsule has no remote. The trial runs in the `dev` flow with completion policy `artifact-only`. It never uses the `review-pr` flow, which is bound to a PR and publishes. It takes no recipe libraries, no fix rounds and no `exposed` isolation.
+3. **Checklist.** An arm uses the built-in checklist, a `review-pr` template of the project, or a file named by `candidateTemplatePath`. The content is frozen for the trial, so checklists can be compared as arms, like models.
+4. **Output.** The reviewer leaves `artifacts/review-report.md` and `artifacts/line-comments.json`. They are frozen together before any judge runs, as `first-output.review.json`. A trial is invalid if its reviewer changed the checkout, or left an output that is missing or cannot be read.
+5. **Score.** The judge checks the frozen findings against the change: it reports serious defects the review missed and findings the code does not support. The package records the count of findings per severity as `reviewOutput`.
+
+**Rationale and consequences.** Reviewer models and checklists could only be compared on live PRs, where earlier comments are visible and the change moves. A frozen change removes both. The limit of Amendment 11 still applies: the capsule removes the answer from where a reviewer works, but does not stop one that searches the disk. The count of findings is a fact, not a score: a reviewer that reports more is not better.
+
+**Public surface.** Protocol: `EvalTaskProfile` gains `review`; `baseCommit` and `headCommit` on `eval.experiment.create` and dataset cases; `reviewInput` and `reviewOutput` on manifests; error code `EVAL_REVIEW_CASE_INVALID`. CLI: `--profile review`, `--repo`, `--base-commit` and `--head-commit` on `farmslot eval dataset add-case`. All fields are additive; a gateway from before this amendment refuses the profile.

@@ -4,7 +4,11 @@ import type { EvalTaskProfile } from '@farmslot/protocol';
 
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 
-import { renderProofFields, renderTaskProfileChoice } from './eval-case-fields.js';
+import {
+  renderProofFields,
+  renderReviewFields,
+  renderTaskProfileChoice,
+} from './eval-case-fields.js';
 import type { EvalCaseCatalogItem, EvalCaseSourceKind } from './eval-suite-helpers.js';
 
 export interface EvalCockpitManualEntryRenderOptions {
@@ -89,7 +93,8 @@ function renderPinnedRef(options: EvalCockpitManualEntryRenderOptions) {
         .value=${value}
         @input=${(event: InputEvent) => set((event.target as HTMLInputElement).value)}
     /></label>`;
-  const proof = options.manualTaskProfile === 'proof';
+  const { manualTaskProfile: profile } = options;
+  const pinned = profile === 'proof' || profile === 'review';
   return html`${field(
     'Git ref',
     'eval-manual-ref',
@@ -112,12 +117,43 @@ function renderPinnedRef(options: EvalCockpitManualEntryRenderOptions) {
     options.setManualGitBaseSha,
   )}
   ${field(
-    proof ? 'Head commit' : 'Head commit, optional',
+    pinned ? 'Head commit' : 'Head commit, optional',
     'eval-manual-head',
-    proof ? 'Full commit id to prove' : 'Full commit id of the original work',
+    pinned
+      ? `Full commit id to ${profile === 'proof' ? 'prove' : 'review'}`
+      : 'Full commit id of the original work',
     options.manualGitHeadSha,
     options.setManualGitHeadSha,
   )}`;
+}
+
+/** A PR, and for a review the two commits that pin what is read of it. */
+function renderPrFields(options: EvalCockpitManualEntryRenderOptions) {
+  return html`
+    <label
+      >PR URL or ref
+      <input
+        placeholder="https://github.com/owner/repo/pull/123"
+        .value=${options.manualPrRef}
+        @input=${(event: InputEvent) => {
+          options.setManualPrRef((event.target as HTMLInputElement).value);
+        }}
+      />
+      <small
+        >${options.manualTaskProfile === 'review'
+          ? 'The reviewer never sees the comments or verdicts of this PR.'
+          : matchedReferenceLabel(options.matchingPrReference)}</small
+      >
+    </label>
+    ${renderReviewFields(
+      options.manualTaskProfile,
+      { baseCommit: options.manualGitBaseSha, headCommit: options.manualGitHeadSha },
+      ({ baseCommit, headCommit }) => {
+        if (baseCommit !== undefined) options.setManualGitBaseSha(baseCommit);
+        if (headCommit !== undefined) options.setManualGitHeadSha(headCommit);
+      },
+    )}
+  `;
 }
 
 export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRenderOptions) {
@@ -153,21 +189,7 @@ export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRend
           <span class="field-label">Task profile</span>
           ${renderTaskProfileChoice(options.manualTaskProfile, options.setManualTaskProfile)}
         </div>
-        ${options.manualKind === 'merged-pr'
-          ? html`
-              <label
-                >PR URL or ref
-                <input
-                  placeholder="https://github.com/owner/repo/pull/123"
-                  .value=${options.manualPrRef}
-                  @input=${(event: InputEvent) => {
-                    options.setManualPrRef((event.target as HTMLInputElement).value);
-                  }}
-                />
-                <small>${matchedReferenceLabel(options.matchingPrReference)}</small>
-              </label>
-            `
-          : nothing}
+        ${options.manualKind === 'merged-pr' ? renderPrFields(options) : nothing}
         ${options.manualKind === 'prior-run'
           ? html`<label
               >Run id

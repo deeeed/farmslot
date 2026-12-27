@@ -109,7 +109,10 @@ async function readRecords<T>(
 }
 
 function identityOf(
-  entry: Pick<EvalDatasetCase, 'project' | 'taskProfile' | 'source' | 'objectiveHash'>,
+  entry: Pick<
+    EvalDatasetCase,
+    'project' | 'taskProfile' | 'source' | 'objectiveHash' | 'baseCommit' | 'headCommit'
+  >,
 ): string {
   return sha256Text(
     stableJson({
@@ -117,6 +120,13 @@ function identityOf(
       taskProfile: entry.taskProfile,
       source: canonicalSource(entry.source),
       objectiveHash: entry.objectiveHash,
+      // The range of a review case; absent keys leave every other identity as it was.
+      ...(entry.taskProfile === 'review'
+        ? {
+            baseCommit: entry.baseCommit?.toLowerCase(),
+            headCommit: entry.headCommit?.toLowerCase(),
+          }
+        : {}),
     }),
   );
 }
@@ -173,7 +183,9 @@ function assertSameWork(
       'problemStatement',
     identityOf(stored) !== identityOf({ ...stored, ...input, objectiveHash }) &&
       stored.objectiveHash === objectiveHash &&
-      'source or taskProfile',
+      (input.taskProfile === 'review'
+        ? 'commit range, source or taskProfile'
+        : 'source or taskProfile'),
   ].filter(Boolean);
   if (changed.length)
     throw new GatewayMethodError(

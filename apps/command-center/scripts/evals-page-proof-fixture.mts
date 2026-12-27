@@ -86,6 +86,8 @@ await store.upsertCase({
     proof: proofInputFixture(),
   },
 });
+// Review cases are added by hand in the proof, which starts from an empty dataset.
+const reviews = await store.create({ project: 'demo', label: 'Reviewer comparison' });
 // A project directory of its own, where a launch writes its experiments.
 const project = path.join(process.env.FARMSLOT_PROJECTS_DIR!, 'demo');
 mkdirSync(project, { recursive: true });
@@ -195,6 +197,7 @@ writeFileSync(
     dataset: dataset.datasetId,
     pinned: pinned.datasetId,
     proof: proof.datasetId,
+    reviews: reviews.datasetId,
   }),
 );
 // Three benchmark records of one case, so Scorecards has rows to rank and compare.

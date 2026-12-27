@@ -12,6 +12,7 @@ import {
   type EvalLaunchCase,
   evalLaunchCaseProblem,
   evalNoRecipesProblem,
+  evalRecipeLibrariesProblem,
   evalSlug,
   evalStableHash,
   isEvalReviewMaxRetries,
@@ -228,6 +229,10 @@ export function planEvalRun(input: {
   if (!picked.length && !missing.length) problems.push(`Dataset ${datasetId} has no cases.`);
   if (request.arms.some(({ recipeLibraries }) => recipeLibraries?.length === 0))
     problems.push(...[evalNoRecipesProblem(picked) ?? []].flat());
+  for (const { label, recipeLibraries } of request.arms) {
+    const problem = evalRecipeLibrariesProblem(picked, recipeLibraries);
+    if (problem) problems.push(`Arm ${label}: ${problem}`);
+  }
   if (
     request.arms.some(({ skillsRef }) => skillsRef) &&
     picked.some(({ taskProfile }) => taskProfile === 'proof')

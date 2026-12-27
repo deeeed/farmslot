@@ -25,12 +25,14 @@ export type PinnedRunFields = Pick<Run, 'lane' | 'startRef' | 'flowType' | 'engi
  * dev or fix-bug run with a start ref (start-ref-policy.ts limits a user start ref
  * to these flows), including blind capsule trials. QA proof trials,
  * comparison-lane QA runs, are excluded by flow and record the build they ran on
- * instead (`prepareObservesBuild`).
+ * instead (`prepareObservesBuild`). A review trial is excluded with them: it starts on
+ * neutral commits no build was made from, and its worker runs nothing.
  */
 export function isPinnedPrepareRun(run: PinnedRunFields): boolean {
   return (
     isEvalRun(run) &&
     Boolean(run.startRef) &&
+    !run.engineState?.evalExperiment?.blind?.reviewInput &&
     (run.flowType === 'dev' || run.flowType === 'fix-bug')
   );
 }

@@ -3,7 +3,6 @@ import {
   EVAL_LAUNCH_VIEW,
   evalNoRecipesProblem,
   type EvalTaskProfile,
-  evalTaskProfileFlow,
   Methods,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -28,6 +27,7 @@ import {
   candidateVariant,
   defaultRows,
   enabledCandidateRows,
+  evalTemplateFlow,
   generatedCandidateLabel,
   planCandidateLabel,
   unusedCandidateId,
@@ -126,7 +126,7 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
       !this.mock && project
         ? resourceQuery<ConfigTemplateOptionsResult>(Methods.CONFIG_TEMPLATE_OPTIONS, {
             project,
-            flowType: evalTaskProfileFlow(taskProfile),
+            flowType: evalTemplateFlow(taskProfile),
           })
         : undefined,
     );

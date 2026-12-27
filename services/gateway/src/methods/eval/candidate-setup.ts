@@ -44,6 +44,8 @@ import {
 } from '../../tasks/worker-template-options.js';
 import { buildTemplateProvenance, FLOW_TO_TEMPLATE } from '../../tasks/writer.js';
 
+import { resolveReviewTemplate } from './review-template.js';
+
 function axisRefFromString(name: string | undefined): EvalPackageAxisRef | undefined {
   const trimmed = name?.trim();
   return trimmed ? { name: trimmed } : undefined;
@@ -195,6 +197,60 @@ export async function resolveCandidateTemplateProvenance(
   };
 }
 
+/** A template the trial freezes for itself: an arm's own file, or a review case's checklist. */
+async function resolveTrialOwnedTemplate(
+  project: string,
+  taskProfile: EvalExperimentCreateParams['taskProfile'],
+  axes: EvalPackageAxes,
+  candidateTemplatePath: string | undefined,
+  options: { domain?: string; env?: NodeJS.ProcessEnv },
+): Promise<CandidateTemplateResolution> {
+  if (taskProfile === 'proof')
+    throw new Error('Proof template cannot override the admitted QA snapshot.');
+  const selected =
+    taskProfile === 'review' || !candidateTemplatePath
+      ? await resolveReviewTemplate(project, axes, candidateTemplatePath, options)
+      : candidateExecutionTemplate({
+          path: candidateTemplatePath,
+          relativePath: `${taskProfile}/${path.basename(candidateTemplatePath)}`,
+          markdown: await readFile(candidateTemplatePath, 'utf8'),
+          flow: taskProfile,
+        });
+  const expectedHash = axes.template?.hash?.trim();
+  if (taskProfile !== 'review' && expectedHash && expectedHash !== selected.entry.sha256)
+    throw new Error(
+      `Candidate template hash mismatch: expected ${expectedHash}, resolved ${selected.entry.sha256}.`,
+    );
+  const provenance = await buildTemplateProvenance({
+    flowType: evalTaskProfileFlow(taskProfile),
+    project,
+    templatePath: selected.entry.path,
+    templateName: selected.entry.relativePath,
+    templateContent: selected.markdown,
+    role: 'eval-candidate',
+    source: 'external',
+  });
+  return {
+    axes: {
+      ...axes,
+      template: {
+        name: selected.entry.id,
+        path: selected.entry.relativePath,
+        hash: selected.entry.sha256,
+      },
+    },
+    provenance: {
+      ...provenance,
+      templatePath: selected.entry.relativePath,
+      executionTemplate: selected.reference,
+    },
+    executionTemplate: selected.reference,
+    templateContent: selected.markdown,
+    mode: 'autonomous',
+    missingData: [],
+  };
+}
+
 async function resolveCandidateTemplate(
   project: string,
   taskProfile: EvalExperimentCreateParams['taskProfile'],
@@ -204,49 +260,11 @@ async function resolveCandidateTemplate(
   domain: string | undefined,
   env: NodeJS.ProcessEnv | undefined,
 ): Promise<CandidateTemplateResolution> {
-  if (candidateTemplatePath) {
-    if (taskProfile === 'proof')
-      throw new Error('Proof template cannot override the admitted QA snapshot.');
-    const selected = candidateExecutionTemplate({
-      path: candidateTemplatePath,
-      relativePath: `${taskProfile}/${path.basename(candidateTemplatePath)}`,
-      markdown: await readFile(candidateTemplatePath, 'utf8'),
-      flow: taskProfile,
+  if (candidateTemplatePath || taskProfile === 'review')
+    return resolveTrialOwnedTemplate(project, taskProfile, axes, candidateTemplatePath, {
+      domain,
+      env,
     });
-    const expectedHash = axes.template?.hash?.trim();
-    if (expectedHash && expectedHash !== selected.entry.sha256)
-      throw new Error(
-        `Candidate template hash mismatch: expected ${expectedHash}, resolved ${selected.entry.sha256}.`,
-      );
-    const provenance = await buildTemplateProvenance({
-      flowType: taskProfile,
-      project,
-      templatePath: candidateTemplatePath,
-      templateName: selected.entry.relativePath,
-      templateContent: selected.markdown,
-      role: 'eval-candidate',
-      source: 'external',
-    });
-    return {
-      axes: {
-        ...axes,
-        template: {
-          name: selected.entry.id,
-          path: selected.entry.relativePath,
-          hash: selected.entry.sha256,
-        },
-      },
-      provenance: {
-        ...provenance,
-        templatePath: selected.entry.relativePath,
-        executionTemplate: selected.reference,
-      },
-      executionTemplate: selected.reference,
-      templateContent: selected.markdown,
-      mode: 'autonomous',
-      missingData: [],
-    };
-  }
   if (taskProfile === 'proof') {
     if (!proof) throw new Error('Proof trial is missing its admitted input.');
     const frozen = proof.executionTemplate;

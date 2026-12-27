@@ -215,6 +215,10 @@ export function blindTrialEligibility(
     return blind.firstOutput.proofPackage
       ? { ...identity, status: 'eligible' }
       : { ...identity, status: 'invalid', reason: 'Frozen proof output is missing.' };
+  if (blind.reviewInput)
+    return blind.firstOutput.reviewPackage
+      ? { ...identity, status: 'eligible' }
+      : { ...identity, status: 'invalid', reason: 'Frozen review output is missing.' };
   return usesEvalTrialCapsule(blind) &&
     blind.firstOutput.patchId &&
     blind.firstOutput.patchId === blind.referencePatchId

@@ -3,8 +3,13 @@ import test from 'node:test';
 
 import type { EvalCaseCoverage, EvalDatasetCase, SlotStatus } from '@farmslot/protocol';
 
-import { axesForCandidateRow, candidateLabel, defaultRows } from './eval-candidate-model.js';
-import { sanitizeSelectedCases } from './eval-cockpit-model.js';
+import {
+  axesForCandidateRow,
+  candidateLabel,
+  candidateTemplateChoices,
+  defaultRows,
+} from './eval-candidate-model.js';
+import { launchCaseForSelected, sanitizeSelectedCases } from './eval-cockpit-model.js';
 import { linkedCases } from './eval-cockpit-url-sync.js';
 import {
   datasetSelectedCases,
@@ -13,7 +18,7 @@ import {
   withStoredQaInputs,
 } from './eval-dataset-launch.js';
 import { evalCoverageView, evalSlotReadiness } from './eval-launch-readiness.js';
-import { updateSelectedCase } from './eval-suite-helpers.js';
+import { updateSelectedCase } from './eval-selected-case.js';
 
 const stored = (caseId: string, prNumber: number): EvalDatasetCase => ({
   version: 1,
@@ -106,6 +111,53 @@ test('an edited proof copy reads its QA inputs back from the dataset, never from
   assert.match(
     evalLaunchProblems([filled], [{ ...arm, noRecipes: true }], 0)[0],
     /only output of a proof trial/,
+  );
+});
+
+test('a review case keeps its commits through a basket edit and a link, and blocks without them', () => {
+  const [baseCommit, headCommit] = ['a'.repeat(40), 'b'.repeat(40)];
+  const entry = {
+    ...stored('review-1', 3),
+    taskProfile: 'review' as const,
+    baseCommit,
+    headCommit,
+  };
+  const [item] = datasetSelectedCases({ ...data, cases: [entry] }, null);
+  const [arm] = defaultRows();
+  assert.deepEqual(evalLaunchProblems([item], [arm], 0), []);
+  const copy = updateSelectedCase(item, { label: 'Mine' });
+  const [restored] = sanitizeSelectedCases(JSON.parse(JSON.stringify(linkedCases([copy]))));
+  const launch = launchCaseForSelected(restored);
+  assert.deepEqual([launch.baseCommit, launch.headCommit], [baseCommit, headCommit]);
+  const other = updateSelectedCase(copy, { baseCommit: 'c'.repeat(40) });
+  assert.notEqual(other.datasetItemId, copy.datasetItemId, 'another range is another review');
+  for (const patch of [{ baseCommit: '' }, { headCommit: 'main' }])
+    assert.match(
+      evalLaunchProblems([updateSelectedCase(copy, patch)], [arm], 0)[0],
+      /needs (base|head)Commit/,
+    );
+  assert.match(
+    evalLaunchProblems([item], [{ ...arm, recipeLibraries: 'core' }], 0)[0],
+    /not available with review cases/,
+  );
+  // A reviewer runs no recipe either way, so the baseline is the same arm.
+  const baseline = { ...arm, id: 'baseline', noRecipes: true };
+  assert.match(evalLaunchProblems([item], [arm, baseline], 0)[0], /identical/);
+  assert.equal(launchCaseForSelected({ ...item, taskProfile: 'dev' }).baseCommit, undefined);
+});
+
+test('review arms pick among the review checklists of the project', () => {
+  const option = (flowType: 'dev' | 'review-pr') => ({
+    flowType,
+    fileName: `${flowType}-strict.md`,
+    label: 'Strict',
+    variant: 'strict',
+    isDefault: false,
+  });
+  const choices = candidateTemplateChoices('review', [option('dev'), option('review-pr')]);
+  assert.deepEqual(
+    choices.map((choice) => choice.path),
+    ['', 'templates/worker/review-pr-strict.md'],
   );
 });
 

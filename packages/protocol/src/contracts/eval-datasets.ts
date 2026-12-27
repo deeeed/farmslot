@@ -1,4 +1,5 @@
 import { type EvalPromptOrigin, isEvalPromptOrigin } from './eval-rerun.js';
+import { type EvalReviewRange, hasEvalReviewRange } from './eval-review.js';
 import {
   type CandidateStrategy,
   type EvalCase,
@@ -15,8 +16,10 @@ type ReferencePackageField = 'referencePackageId' | 'referencePackageHash' | 're
 /** Case facts a caller supplies. A live ticket has no reference package yet. */
 export interface EvalDatasetCaseFields
   extends
-    Omit<EvalCase, 'caseId' | 'objectiveHash' | ReferencePackageField>,
-    Partial<Pick<EvalCase, ReferencePackageField>> {
+    Omit<EvalCase, 'caseId' | 'objectiveHash' | 'reviewInput' | ReferencePackageField>,
+    Partial<Pick<EvalCase, ReferencePackageField>>,
+    // A review case's pinned change. Set together, and only for that profile.
+    Partial<EvalReviewRange> {
   promptOrigin?: EvalPromptOrigin;
   /** Strategies this case was given to, keyed by `candidateStrategyFingerprint`. */
   candidateStrategies?: CandidateStrategy[];
@@ -53,6 +56,7 @@ export function isEvalDatasetCaseFields(value: unknown): value is EvalDatasetCas
     isEvalPackageSource(fields.source) &&
     isEvalTaskProfile(fields.taskProfile) &&
     (fields.taskProfile === 'proof' ? isEvalProofInput(fields.proof) : fields.proof == null) &&
+    hasEvalReviewRange(fields.taskProfile, fields) &&
     [
       fields.problemStatement,
       fields.label,

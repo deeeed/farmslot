@@ -4,6 +4,7 @@
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import path from 'node:path';
 
 import { env, log, open, resize, runProof, temporary, until } from './lib/sessions-proof-stack.mjs';
@@ -25,7 +26,7 @@ const STATE = `const testText=n=>text(id(n));
     trials:ids('eval-live-trial').map(text),rounds:ids('eval-fix-rounds').map(text),
     blind:ids('eval-run-blind').length,scores:all.filter(e=>e.tagName!=='STYLE'&&e.children.length===0&&shown(e)).map(e=>e.textContent).join(' '),
     nav:all.filter(e=>e.tagName==='A'&&(e.getAttribute('href')||'')==='#evals'&&shown(e)).map(text),
-    wide:all.filter(e=>shown(e)&&e.closest?.('.evals-page')&&!e.closest('.matrix,.plan-scroll,.table-scroll,.package-table,.launch-table')
+    wide:all.filter(e=>shown(e)&&e.closest?.('.evals-page')&&!e.closest('.matrix,.plan-scroll,.table-scroll,.package-table,.launch-table,.reference-table')
       &&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName+'.'+e.className)};`;
 const test = (name) => `id('${name}')`;
 
@@ -40,7 +41,7 @@ async function checked({ drive }, name) {
 async function proveDatasets(context, size) {
   const { drive, runs } = context;
   await open(context, '#evals?view=datasets');
-  await drive.reach((s) => s.tab === 'Datasets' && s.cards === 4, 'dataset cards');
+  await drive.reach((s) => s.tab === 'Datasets' && s.cards === 5, 'dataset cards');
   await checked(context, `${size}-datasets`);
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   const seen = await drive.reach((s) => s.badges.length === 3, 'case rows');
@@ -133,6 +134,65 @@ async function proveNoRecipes(context, size) {
   await drive.reach((s) => s.baseline.join('|') === 'false,true|false,true', 'both off limits');
   await drive.read("ids('eval-arm-no-recipes')[1].scrollIntoView({block:'center'})");
   await checked(context, `${size}-no-recipes-proof`);
+}
+
+/** A review case is refused without both commits, launches without recipes and keeps its range. */
+async function proveReview(context, size) {
+  const { drive, call, runs } = context;
+  const [base, head] = size === 'desktop' ? ['6', '7'] : ['8', '9'];
+  await open(context, `#evals?view=datasets&dataset=${runs.reviews}`);
+  await drive.click(test('eval-add-case'));
+  await drive.click(test('eval-task-profile-review'));
+  await drive.type(test('eval-case-ref'), 'https://github.com/example/shop/pull/77');
+  await drive.type(test('eval-case-problem'), `Check the cart change ${size}`);
+  await drive.type(test('eval-review-base'), base.repeat(40));
+  await drive.click(test('eval-dataset-save'));
+  await drive.reach(
+    (s) => /needs headCommit/.test(s.scores),
+    'a range without its head is refused',
+  );
+  await drive.type(test('eval-review-head'), head.repeat(40));
+  await drive.read("id('eval-review-head').scrollIntoView({block:'center'})");
+  await checked(context, `${size}-review-case`);
+  await drive.click(test('eval-dataset-save'));
+  await drive.reach((s) => s.badges.at(-1)?.includes('review'), 'the stored review case');
+
+  await open(context, `#evals?view=plan&dataset=${runs.reviews}&evalStep=arms`);
+  await drive.type(test('eval-arm-libraries'), 'core');
+  await drive.click(test('eval-step-launch'));
+  await drive.reach((s) => /not available with review cases/.test(s.problems), 'recipes refused');
+
+  await open(context, `#evals?view=plan&dataset=${runs.reviews}`);
+  await drive.click(test('eval-add-cases'));
+  await drive.click(test('eval-manual-toggle'));
+  await drive.click(test('eval-manual-source-git-ref'));
+  await drive.click(
+    `ids('eval-task-profile-review').find(e=>e.closest('.manual-entry'))||${test('eval-task-profile-review')}`,
+  );
+  await drive.type(test('eval-manual-repository'), 'example/shop');
+  await drive.type(test('eval-manual-problem'), 'Check the pinned change');
+  await drive.type(test('eval-manual-base'), base.repeat(40));
+  await drive.click(test('eval-manual-add'));
+  await drive.reach((s) => /needs headCommit/.test(s.scores), 'a hand-made range needs its head');
+  await drive.type(test('eval-manual-head'), head.repeat(40));
+  await checked(context, `${size}-review-manual`);
+  await drive.click(test('eval-manual-add'));
+  await drive.click("named('BUTTON','Close')");
+  await drive.click(test('eval-step-launch'));
+  const plan = await drive.reach((s) => s.launchable, 'a launchable review');
+  await checked(context, `${size}-review-launch`);
+  await drive.click(test('eval-launch'));
+  const items = await queued(call, Number(/\d+/.exec(plan.launch)[0]));
+  const ranges = items.map(({ evalCell }) => {
+    assert.deepEqual(evalCell.trialStartParams.recipeLibraries, []);
+    assert.equal(evalCell.trialStartParams.reviewMaxRetries, undefined);
+    assert.equal(evalCell.trialStartParams.axes.harness, undefined);
+    const { case: stored } = JSON.parse(readFileSync(evalCell.experimentManifestPath, 'utf8'));
+    assert.equal(stored.taskProfile, 'review');
+    return `${stored.reviewInput.source.baseSha[0]}..${stored.reviewInput.source.headSha[0]}`;
+  });
+  assert.ok(ranges.filter((range) => range === `${base}..${head}`).length >= 2, ranges.join());
+  for (const { id } of items) await call('dispatch.queue.remove', { itemId: id });
 }
 
 async function proveResults(context, size) {
@@ -255,6 +315,7 @@ async function prove(context) {
     if (size === 'desktop') assert.ok((await drive.state()).nav.length, 'Evals is in the menu');
     await proveLaunch(context, size);
     await proveNoRecipes(context, size);
+    await proveReview(context, size);
     await proveResults(context, size);
     await proveEntries(context, size);
   }
@@ -268,6 +329,7 @@ async function prove(context) {
       'datasets',
       'launch',
       'no-recipes',
+      'review',
       'live',
       'scorecards',
       'create',
@@ -275,6 +337,37 @@ async function prove(context) {
     ],
   };
 }
+
+/** The commits of a review case, answered here so its launch never reads GitHub. */
+const github = createServer(({ url, headers }, response) => {
+  const commit = /\/git\/commits\/([0-9a-f]{40})$/.exec(url)?.[1];
+  const base = /\/compare\/([0-9a-f]{40})\.\.\.[0-9a-f]{40}$/.exec(url)?.[1];
+  const diff =
+    'diff --git a/cart.ts b/cart.ts\n--- a/cart.ts\n+++ b/cart.ts\n@@ -1 +1 @@\n-old\n+new\n';
+  const pull = {
+    number: 77,
+    title: 'fix: cart total',
+    merged: true,
+    merged_at: '2026-01-01T00:00:00Z',
+    merge_commit_sha: 'b'.repeat(40),
+    base: { ref: 'main', sha: 'a'.repeat(40) },
+    head: { ref: 'fix/cart', sha: 'b'.repeat(40) },
+  };
+  const files = [{ filename: 'cart.ts', status: 'modified', additions: 1, deletions: 1 }];
+  const body = commit
+    ? { sha: commit, tree: { sha: commit }, parents: [{ sha: 'a'.repeat(40) }] }
+    : base
+      ? { merge_base_commit: { sha: base } }
+      : { '/repos/example/shop/pulls/77': pull, '/repos/example/shop/pulls/77/files': files }[
+          url.split('?')[0]
+        ];
+  if (base && headers.accept?.includes('diff')) return response.end(diff);
+  response.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
+  response.end(JSON.stringify(body ?? { message: 'Not Found' }));
+});
+await new Promise((resolve) => github.listen(0, '127.0.0.1', resolve));
+github.unref();
+env.FARMSLOT_GITHUB_API_URL = `http://127.0.0.1:${github.address().port}`;
 
 env.FARMSLOT_PROJECTS_DIR = path.join(temporary, 'projects');
 env.FARMSLOT_EVAL_DATASET_ROOT = path.join(temporary, 'bench');

@@ -8,7 +8,9 @@ import {
   type EvalDatasetGetResult,
   type EvalDatasetListParams,
   type EvalDatasetListResult,
+  evalReviewRangeProblem,
   isEvalDatasetCaseFields,
+  isRecord,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -44,6 +46,10 @@ export async function evalDatasetCaseUpsert(
   params: EvalDatasetCaseUpsertParams,
 ): Promise<EvalDatasetCaseUpsertResult> {
   const input: unknown = params?.case;
+  if (isRecord(input) && input.taskProfile === 'review') {
+    const problem = evalReviewRangeProblem(input);
+    if (problem) invalid(problem);
+  }
   if (!isEvalDatasetCaseFields(input))
     invalid('eval.dataset.case.upsert needs a case with a valid source and taskProfile');
   const { objectiveHash } = params.case;

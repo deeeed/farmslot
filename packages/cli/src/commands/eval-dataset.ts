@@ -15,7 +15,9 @@ import {
   type EvalDatasetListParams,
   type EvalDatasetListResult,
   evalReferenceView,
+  evalReviewRangeProblem,
   isEvalDatasetCaseFields,
+  isRecord,
   Methods,
 } from '@farmslot/protocol';
 
@@ -27,6 +29,9 @@ export interface AddCaseOptions {
   file?: string;
   caseId?: string;
   pr?: string;
+  repo?: string;
+  baseCommit?: string;
+  headCommit?: string;
   profile?: string;
   problemFile?: string;
   label?: string;
@@ -55,17 +60,40 @@ function caseFromFile(file: string): unknown {
   }
 }
 
+/** A merged PR, or for a review the repository its two commits are in. */
+function sourceFromFlags({ pr, repo, headCommit }: AddCaseOptions, review: boolean) {
+  if (repo !== undefined) {
+    if (pr) throw usage('Name the source with --pr or with --repo, not both');
+    if (!review) throw usage('--repo goes with --profile review; use --pr for other profiles');
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw usage(`--repo must be owner/repo; got ${repo}`);
+    return { kind: 'git-ref', ref: headCommit ?? '', repository: repo };
+  }
+  const ref = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(pr ?? '');
+  if (!ref)
+    throw usage(
+      'Name the case with --file <json>, or with --pr <owner/repo#N>; a review also takes --repo <owner/repo>',
+    );
+  return { kind: 'merged-pr', repo: ref[1], prNumber: Number(ref[2]) };
+}
+
 function caseFromFlags(options: AddCaseOptions): unknown {
-  const ref = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(options.pr ?? '');
-  if (!ref) throw usage('Name the case with --file <json>, or with --pr <owner/repo#N>');
-  if (!options.problemFile) throw usage('--pr needs --problem-file with the ticket problem text');
+  const review = options.profile === 'review';
+  const source = sourceFromFlags(options, review);
+  if (!options.problemFile)
+    throw usage(
+      `${options.pr ? '--pr' : '--repo'} needs --problem-file with the ticket problem text`,
+    );
   const problemStatement = readText(options.problemFile, 'the problem text').trim();
   if (!problemStatement) throw usage(`${options.problemFile} is empty`);
   if (options.profile === 'proof')
     throw usage('A proof case carries criteria and a QA snapshot; pass it with --file');
+  const { baseCommit, headCommit } = options;
+  if (!review && (baseCommit || headCommit))
+    throw usage('--base-commit and --head-commit go with --profile review');
   return {
-    source: { kind: 'merged-pr', repo: ref[1], prNumber: Number(ref[2]) },
+    source,
     taskProfile: options.profile ?? 'fix-bug',
+    ...(review ? { baseCommit, headCommit } : {}),
     problemStatement,
     ...(options.label ? { label: options.label } : {}),
     ...(options.split ? { metadata: { split: options.split } } : {}),
@@ -78,9 +106,14 @@ export function addCaseParams(options: AddCaseOptions): EvalDatasetCaseUpsertPar
   const mixed = Object.keys(flags).filter((key) => flags[key as keyof typeof flags] !== undefined);
   if (file && mixed.length) throw usage('--file holds the whole case; drop the other case flags');
   const fields = file ? caseFromFile(file) : caseFromFlags(options);
+  if (isRecord(fields) && fields.taskProfile === 'review') {
+    const problem = evalReviewRangeProblem(fields);
+    if (problem)
+      throw usage(`${problem} Use --base-commit and --head-commit, or set both in the file.`);
+  }
   if (!isEvalDatasetCaseFields(fields))
     throw usage(
-      `A case needs a valid source and a taskProfile of ${EVAL_TASK_PROFILES.join(', ')}; a proof case also needs its proof input`,
+      `A case needs a valid source and a taskProfile of ${EVAL_TASK_PROFILES.join(', ')}; a proof case also needs its proof input, and only a review case takes baseCommit and headCommit`,
     );
   return { datasetId: dataset, case: { ...fields, ...(caseId ? { caseId } : {}) } };
 }
@@ -90,6 +123,9 @@ const caseLine = (entry: EvalDatasetCase) =>
     entry.caseId,
     entry.taskProfile,
     evalReferenceView(entry.source).label,
+    ...(entry.baseCommit && entry.headCommit
+      ? [`${entry.baseCommit.slice(0, 7)}..${entry.headCommit.slice(0, 7)}`]
+      : []),
     entry.label?.trim() ?? '',
   ].join('  ');
 
@@ -193,10 +229,13 @@ export function registerEvalDatasetCommand(evals: Command): void {
     .requiredOption('--dataset <id>', 'Dataset to add it to')
     .option('--file <json>', 'Whole case: { source, taskProfile, problemStatement, ... }')
     .option('--pr <owner/repo#N>', 'Merged PR the case replays, instead of --file')
-    .option('--problem-file <file>', 'Ticket problem text the worker reads; goes with --pr')
-    .option('--profile <profile>', 'fix-bug (default) or dev; goes with --pr')
-    .option('--label <text>', 'Name people see; goes with --pr')
-    .option('--split <name>', 'Split to file it under, such as dev or holdout; goes with --pr')
+    .option('--repo <owner/repo>', 'Repository of a review case that has no PR, instead of --pr')
+    .option('--base-commit <sha>', 'Full commit a review case starts from; needs --profile review')
+    .option('--head-commit <sha>', 'Full last commit a review case reads; needs --profile review')
+    .option('--problem-file <file>', 'Ticket problem text the worker reads; needed without --file')
+    .option('--profile <profile>', 'fix-bug (default), dev or review; not with --file')
+    .option('--label <text>', 'Name people see; not with --file')
+    .option('--split <name>', 'Split to file it under, such as dev or holdout; not with --file')
     .option('--case-id <id>', 'Id of the stored case (default: found or generated)')
     .action((options: AddCaseOptions, cmd: Command) =>
       report(

@@ -8,10 +8,12 @@ import type {
   RunListRow,
 } from '@farmslot/protocol';
 import {
+  evalCaseReviewRetries,
   type EvalCellQueueParams,
   evalCellQueueParams,
   type EvalLaunchCase,
   type EvalLaunchProof,
+  evalReviewRangeOf,
   evalStableHash,
   isEvalTaskProfile,
   isTerminalRunStatus,
@@ -151,6 +153,11 @@ export function sanitizeSelectedCases(value: unknown): EvalSelectedCase[] {
         packagePath: typeof item.packagePath === 'string' ? item.packagePath : undefined,
         baseSha: typeof item.baseSha === 'string' ? item.baseSha : undefined,
         qaInputsFrom: storedCaseRef(item.qaInputsFrom),
+        ...evalReviewRangeOf({
+          taskProfile: item.taskProfile,
+          baseCommit: textOr(item.baseCommit),
+          headCommit: textOr(item.headCommit),
+        }),
         ...(proof ? { proof } : {}),
       },
     ];
@@ -222,6 +229,7 @@ export function packageProjectionFromManifest(
     visualEvidenceCount: pkg.visualEvidence.length,
     validationEvidenceCount: pkg.validationEvidence.length,
     reviewEvidenceCount: pkg.reviewEvidence.length,
+    ...(pkg.reviewOutput ? { reviewOutput: pkg.reviewOutput } : {}),
     missingData: pkg.missingData,
   };
 }
@@ -267,6 +275,7 @@ export function launchCaseForSelected(
     ...(selected.datasetId ? { objectiveHash: selected.objectiveHash } : {}),
     datasetItemId: selected.datasetItemId,
     ...(selected.taskProfile === 'proof' && selected.proof ? { proof: selected.proof } : {}),
+    ...evalReviewRangeOf(selected),
   };
 }
 
@@ -284,7 +293,7 @@ export function buildEvalCellQueueRequest(input: {
 }): EvalCellQueueParams {
   const { selectedCase, reviewMaxRetries = 0 } = input;
   const row = candidateRowForProfile(input.row, selectedCase.taskProfile);
-  const retries = selectedCase.taskProfile === 'proof' ? 0 : reviewMaxRetries;
+  const retries = evalCaseReviewRetries(selectedCase.taskProfile, reviewMaxRetries);
   return evalCellQueueParams({
     entry: launchCaseForSelected(selectedCase, input.projectFallback),
     caseSelectionId: selectedCase.selectionId,

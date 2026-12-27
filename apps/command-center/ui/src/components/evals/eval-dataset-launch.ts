@@ -8,6 +8,8 @@ import {
   evalLaunchCaseProblem,
   type EvalLaunchProof,
   evalNoRecipesProblem,
+  evalRecipeLibrariesProblem,
+  evalReviewRangeOf,
   type EvalTaskProfile,
 } from '@farmslot/protocol';
 
@@ -39,6 +41,7 @@ export function selectedCaseFromDataset(
     objectiveHash: entry.objectiveHash,
     baseSha: evalCaseBaseSha(entry.source) ?? undefined,
     proof: launch.proof,
+    ...evalReviewRangeOf(launch),
     statusLabel: 'stored',
     sourceStatusLabel: 'stored case',
     suitabilityLabel: 'stored case',
@@ -136,6 +139,10 @@ export function evalLaunchProblems(
     ...(cases.length ? [] : ['Choose a dataset or add at least one case.']),
     ...(arms.length ? [] : ['Enable at least one arm.']),
     ...(arms.some((row) => row.noRecipes) ? [evalNoRecipesProblem(cases) ?? []].flat() : []),
+    ...arms.flatMap((row) => {
+      const problem = evalRecipeLibrariesProblem(cases, candidateRecipeLibraries(row));
+      return problem ? [problem] : [];
+    }),
     ...(hasIdenticalArms(cases, arms, reviewMaxRetries)
       ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
       : []),

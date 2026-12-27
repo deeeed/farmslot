@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit';
 
-import { evalComparisonEligibility } from '@farmslot/protocol';
+import { evalComparisonEligibility, evalReviewOutputText } from '@farmslot/protocol';
 
 import { formatDuration } from '../runs/run-utils.js';
 
@@ -63,7 +63,10 @@ function renderPackageRow(row: PackageRow) {
       <span
         >${included
           ? html`${row.validationEvidenceCount} validation · ${row.visualEvidenceCount} visual ·
-            ${row.reviewEvidenceCount} review`
+            ${row.reviewEvidenceCount}
+            review${row.reviewOutput
+              ? html`<br /><small>${evalReviewOutputText(row.reviewOutput)}</small>`
+              : nothing}`
           : unavailable}</span
       >
       <span

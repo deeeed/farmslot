@@ -6,6 +6,7 @@ import {
   ticketCriteriaAsRegistered,
 } from '@farmslot/protocol';
 
+import { evalReviewJudgeSection } from '../evals/review-task.js';
 import { ledgerFromArtifactText } from '../tasks/acceptance-status.js';
 
 const NO_RECIPE_REVIEW_NOTE = `## No-recipe trial
@@ -23,6 +24,8 @@ export async function acceptanceSections(
   readTaskFile: (relativePath: string) => Promise<string | null>,
   run: Run,
 ): Promise<string> {
+  // A review trial is judged on its findings; it proves nothing about the change it read.
+  if (run.engineState?.evalExperiment?.blind?.reviewInput) return evalReviewJudgeSection(run);
   if (selectsNoRecipes(run.engineState?.evalExperiment)) return NO_RECIPE_REVIEW_NOTE;
   if (
     !ticketCriteriaAsRegistered(

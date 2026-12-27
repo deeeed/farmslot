@@ -10,6 +10,7 @@ import {
   type EvalPackageSource,
   type EvalPackageSourceBacklink,
   isEvalExperimentManifest,
+  type ResultPackageManifest,
   type ResultPackageProjection,
   type Run,
 } from '@farmslot/protocol';
@@ -51,6 +52,21 @@ function sourceBacklinksForSource(
         },
       ];
   }
+}
+
+/** What a package holds as evidence, counted for its projection. */
+function packageEvidenceSummary(
+  pkg: ResultPackageManifest,
+): Pick<
+  ResultPackageProjection,
+  'visualEvidenceCount' | 'validationEvidenceCount' | 'reviewEvidenceCount' | 'reviewOutput'
+> {
+  return {
+    visualEvidenceCount: pkg.visualEvidence.length,
+    validationEvidenceCount: pkg.validationEvidence.length,
+    reviewEvidenceCount: pkg.reviewEvidence.length,
+    ...(pkg.reviewOutput ? { reviewOutput: pkg.reviewOutput } : {}),
+  };
 }
 
 async function experimentManifestProjection(
@@ -174,9 +190,7 @@ async function experimentManifestProjection(
       status: pkg.status,
       diff: pkg.diff,
       metrics: pkg.metrics,
-      visualEvidenceCount: pkg.visualEvidence.length,
-      validationEvidenceCount: pkg.validationEvidence.length,
-      reviewEvidenceCount: pkg.reviewEvidence.length,
+      ...packageEvidenceSummary(pkg),
       missingData: [...consistencyMissingData],
     });
   };

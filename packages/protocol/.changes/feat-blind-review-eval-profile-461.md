@@ -1,0 +1,1 @@
+- Add a `review` eval task profile that pins a change by its full `baseCommit` and `headCommit`, with shared checks, launch rules and a findings count (`reviewOutput`) on result packages.

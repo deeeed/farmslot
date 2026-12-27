@@ -78,6 +78,7 @@ import {
   slotReadFile,
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
+import { applyEvalReviewContract, evalReviewTaskSection } from '../evals/review-task.js';
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
 import {
   assertTrialLibrariesBound,
@@ -1491,6 +1492,7 @@ export async function writeTaskFile(
       ? '\nDo not look up the original answer: do not fetch or read newer Git history, reference PRs or patches, earlier task artifacts, or other checkouts to find the fix.\n'
       : '') +
     blindIsolation(run) +
+    evalReviewTaskSection(run, vars.TASK_DIR) +
     (run.flowType === 'review-pr'
       ? `\n\n${renderApprovalPolicy(projectVars.projectJson.approvalPolicy)}\n\n${renderReviewResultInstructions('artifacts/review-result.json')}`
       : '');
@@ -1514,6 +1516,7 @@ export async function writeTaskFile(
     !terminalContract.commands.complete.artifacts.includes('artifacts/review-result.json')
   )
     terminalContract.commands.complete.artifacts.push('artifacts/review-result.json');
+  applyEvalReviewContract(terminalContract, run);
   terminalContract.recordedEvidenceContractVersion = run.recordedEvidenceContractVersion ?? 0;
   if (run.acceptanceContractVersion === 1) {
     terminalContract.acceptanceContractVersion = 1;

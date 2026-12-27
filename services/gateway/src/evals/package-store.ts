@@ -11,6 +11,7 @@ import {
   type EvalPackageSource,
   type EvalProofInput,
   type EvalRecipeLibrarySelection,
+  type EvalReviewInput,
   type EvalTaskProfile,
   type FamilyDiffProvenance,
   type FamilyObservabilityArtifact,
@@ -140,6 +141,7 @@ export function computeExperimentKey(input: {
   source: EvalPackageSource;
   taskProfile: EvalTaskProfile;
   proof?: EvalProofInput;
+  reviewInput?: EvalReviewInput;
   objectiveHash: string;
   rubricId: string;
   rubricVersion: string;
@@ -155,6 +157,7 @@ export function computeExperimentKey(input: {
     stableJson({
       kind: 'eval-experiment-key-v1',
       proof: input.proof,
+      reviewInput: input.reviewInput,
       project: input.project,
       source: canonicalSource(input.source),
       taskProfile: input.taskProfile,
@@ -559,7 +562,8 @@ async function captureEvalPackage(
     (await scanResultPackageArtifacts(taskDir, run, false, artifactOptions));
   const visuals = await captureVisualEvidence(taskDir, run, validationEvidence, artifactOptions);
   const missingData = computeCaptureMissingData(currentPackage.missingData, {
-    diffAvailable: diff.available,
+    // A review leaves findings, so its empty diff is not missing.
+    diffAvailable: diff.available || Boolean(link.blind?.reviewInput),
     hasValidationEvidence: validationEvidence.length > 0,
     visuals,
     hasTemplateProvenance: Boolean(templateProvenance),
@@ -609,6 +613,7 @@ async function captureEvalPackage(
     ...currentPackage,
     ...withPinnedRecipeLibraries(currentPackage, taskDir),
     comparisonEligibility: trialComparisonEligibility(run, link.blind),
+    ...(await (await import('./review-output.js')).reviewOutputRecord(run)),
     ...(link.blind?.firstOutput?.proofPackage
       ? { proofOutputSha256: link.blind.firstOutput.proofPackage.sha256 }
       : {}),
@@ -655,6 +660,7 @@ export async function readFrozenEvalFirstOutputPackage(
     snapshot.diff.headSha !== first.headSha ||
     (run.engineState?.evalExperiment?.blind?.proof &&
       snapshot.proofOutputSha256 !== first.proofPackage?.sha256) ||
+    snapshot.reviewOutput?.sha256 !== first.reviewPackage?.sha256 ||
     snapshot.diff.baseSha !== first.diff.baseSha ||
     snapshot.packageHash !== computePackageHash(snapshot)
   )

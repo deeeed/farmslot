@@ -1,5 +1,7 @@
 import { html, nothing } from 'lit';
 
+import { EVAL_TASK_PROFILES } from '@farmslot/protocol';
+
 import {
   type EvalCaseCatalogItem,
   type EvalCaseFilterKind,
@@ -127,9 +129,9 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                     }}
                   >
                     <option value="all">all profiles</option>
-                    <option value="fix-bug">fix-bug</option>
-                    <option value="dev">dev</option>
-                    <option value="proof">proof</option>
+                    ${EVAL_TASK_PROFILES.map(
+                      (profile) => html`<option value=${profile}>${profile}</option>`,
+                    )}
                   </select>
                 </label>
                 <label

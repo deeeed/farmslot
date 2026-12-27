@@ -2,9 +2,15 @@ import { isRecord as isPlainRecord } from '../recipe/common.js';
 
 import type { WorkerTransport } from './agents.js';
 import type { EvalTrialIsolation } from './eval-isolation.js';
-import { type EvalProofSource, isEvalProofSource } from './eval-proof.js';
+import {
+  type EvalProofInput,
+  type EvalTaskProfile,
+  hasEvalProfileInput,
+  isEvalTaskProfile,
+} from './eval-profiles.js';
 import { type EvalRecipeLibraryRecord, hasEvalRecipeLibraries } from './eval-recipe-libraries.js';
 import { type EvalRerunDimensions, parseEvalRerunDimensions } from './eval-rerun.js';
+import type { EvalReviewInput, EvalReviewOutputSummary } from './eval-review.js';
 import {
   type EvalFixTurn,
   type EvalFixTurnState,
@@ -19,11 +25,12 @@ import {
 } from './eval-visual-integrity.js';
 import {
   type ExecutionTemplateReference,
+  isExecutionTemplateReference,
+  isPortableRelativePath,
   isSkillsSourceOverrideProvenance,
   type SkillsSourceOverrideProvenance,
 } from './execution-templates.js';
 import { type HarnessProfile, isHarnessProfile } from './harness-profile.js';
-import { type QaProfileSelection, validateQaConfig } from './qa.js';
 import type { RunArtifactBundleRef } from './run-bundles.js';
 import {
   type FamilyDiffProvenance,
@@ -33,6 +40,14 @@ import {
   isFamilyDiffProvenance,
 } from './runs.js';
 
+export {
+  type EvalProofInput,
+  type EvalTaskProfile,
+  evalTaskProfileFlow,
+  isEvalProofInput,
+  isEvalTaskProfile,
+} from './eval-profiles.js';
+export type { EvalProofSource } from './eval-proof.js';
 export * from './eval-trial-review.js';
 export * from './eval-visual-integrity.js';
 export type EvalMediaRole =
@@ -55,49 +70,6 @@ export interface EvalMedia extends EvalMediaIntegrityFields {
 }
 
 export type EvalPackageSourceKind = 'merged-pr' | 'prior-run' | 'package' | 'git-ref';
-export type EvalTaskProfile = 'fix-bug' | 'dev' | 'proof';
-
-export function evalTaskProfileFlow(profile: EvalTaskProfile): FlowType {
-  return profile === 'proof' ? 'qa' : profile;
-}
-
-export type { EvalProofSource };
-
-/** Frozen proof input; the implementation is supplied, not the candidate answer. */
-export interface EvalProofInput {
-  version: 1;
-  source: EvalProofSource;
-  acceptanceCriteria: string[];
-  qa: QaProfileSelection;
-  executionTemplate: ExecutionTemplateReference;
-}
-
-export function isEvalProofInput(value: unknown): value is EvalProofInput {
-  if (!isPlainRecord(value) || value.version !== 1 || !isEvalProofSource(value.source))
-    return false;
-  if (
-    !Array.isArray(value.acceptanceCriteria) ||
-    value.acceptanceCriteria.length === 0 ||
-    value.acceptanceCriteria.some((item) => typeof item !== 'string' || !item.trim())
-  )
-    return false;
-  if (
-    !isPlainRecord(value.qa) ||
-    !isPlainRecord(value.qa.profile) ||
-    !isPlainRecord(value.qa.inputs) ||
-    !isExecutionTemplateReference(value.executionTemplate)
-  )
-    return false;
-  try {
-    validateQaConfig({ profiles: [value.qa.profile] });
-    validateQaConfig({ profiles: [{ ...value.qa.profile, inputs: value.qa.inputs }] });
-  } catch {
-    // Invalid frozen input is rejected by the wire validator, not normalized.
-    return false;
-  }
-  return value.qa.profile.template_id === value.executionTemplate.id;
-}
-
 export interface TaskTemplateSelection {
   /** Project-owned worker template basename, e.g. fix-bug.md or fix-bug-v2.md. */
   fileName: string;
@@ -358,6 +330,8 @@ export interface EvalBlindTrial extends EvalFixTurnState {
   referencePatchId: string;
   /** Proof trials supply this patch as input and never compare it as an answer. */
   proof?: EvalProofInput;
+  /** Review trials supply this change to read; the report is the answer and the checkout stays as it is. */
+  reviewInput?: EvalReviewInput;
   forbiddenInputs: string[];
   isolation?: EvalTrialIsolation;
   /** A capsule worker launched, and no dispatch before the latest one delivered a prompt. */
@@ -370,6 +344,8 @@ export interface EvalBlindTrial extends EvalFixTurnState {
     patchId: string;
     diff: FamilyDiffProvenance;
     proofPackage?: { path: string; sha256: string };
+    /** A review trial's report and line comments, frozen before any judge reads them. */
+    reviewPackage?: { path: string; sha256: string };
     /** Retained worker bundle frozen with first output so judge captures cannot orphan it. */
     artifactBundle?: RunArtifactBundleRef;
   };
@@ -412,6 +388,8 @@ export interface ResultPackageManifest extends EvalRecipeLibraryRecord {
   taskProfile: EvalTaskProfile;
   proof?: EvalProofInput;
   proofOutputSha256?: string;
+  reviewInput?: EvalReviewInput;
+  reviewOutput?: EvalReviewOutputSummary;
   source: EvalPackageSource;
   productRef?: EvalProductRef;
   runId?: string;
@@ -449,6 +427,7 @@ export interface EvalCase {
   source: EvalPackageSource;
   taskProfile: EvalTaskProfile;
   proof?: EvalProofInput;
+  reviewInput?: EvalReviewInput;
   objectiveHash: string;
   /** Explicit ticket/problem text, separate from the gateway-only reference answer. */
   problemStatement?: string;
@@ -529,6 +508,8 @@ export interface ResultPackageProjection {
   visualEvidenceCount: number;
   validationEvidenceCount: number;
   reviewEvidenceCount: number;
+  /** Counted findings of a review trial. */
+  reviewOutput?: EvalReviewOutputSummary;
   missingData: string[];
 }
 
@@ -604,17 +585,6 @@ function isTemplateProvenanceSource(value: unknown): value is TemplateProvenance
   );
 }
 
-function isPortableRelativePath(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    !value.startsWith('/') &&
-    !value.startsWith('\\\\') &&
-    !/^[A-Za-z]:[\\/]/.test(value) &&
-    !value.split(/[\\/]/).includes('..')
-  );
-}
-
 export function isTemplateProvenance(value: unknown): value is PortableTemplateProvenance {
   if (!isPlainRecord(value)) return false;
   return (
@@ -637,35 +607,6 @@ export function isTemplateProvenance(value: unknown): value is PortableTemplateP
     isOptionalString(value.farmslotHeadSha) &&
     isTemplateProvenanceSource(value.source) &&
     typeof value.renderedAt === 'string'
-  );
-}
-
-export function isExecutionTemplateReference(value: unknown): value is ExecutionTemplateReference {
-  if (!isPlainRecord(value)) return false;
-  return (
-    typeof value.id === 'string' &&
-    value.id.length > 0 &&
-    typeof value.sourceId === 'string' &&
-    value.sourceId.length > 0 &&
-    typeof value.flow === 'string' &&
-    value.flow.length > 0 &&
-    // Records persisted before templates lost their run mode still carry
-    // `runMode`; it is read tolerantly and never required.
-    Array.isArray(value.platforms) &&
-    value.platforms.every((item) => typeof item === 'string') &&
-    Array.isArray(value.labels) &&
-    value.labels.every((item) => typeof item === 'string') &&
-    isPortableRelativePath(value.relativePath) &&
-    (value.sourceRevision == null ||
-      (typeof value.sourceRevision === 'string' && /^[0-9a-f]{40}$/i.test(value.sourceRevision))) &&
-    (value.sourceDirty == null || typeof value.sourceDirty === 'boolean') &&
-    isOptionalString(value.version) &&
-    typeof value.sha256 === 'string' &&
-    /^[0-9a-f]{64}$/i.test(value.sha256) &&
-    (value.renderedSha256 == null ||
-      (typeof value.renderedSha256 === 'string' && /^[0-9a-f]{64}$/i.test(value.renderedSha256))) &&
-    (value.skillsSourceOverride == null ||
-      isSkillsSourceOverrideProvenance(value.skillsSourceOverride))
   );
 }
 
@@ -713,10 +654,6 @@ function isEvalProductRef(value: unknown): value is EvalProductRef {
     typeof value.requestedRef === 'string' &&
     (value.source === 'eval-reference' || value.source === 'eval-candidate')
   );
-}
-
-export function isEvalTaskProfile(value: unknown): value is EvalTaskProfile {
-  return value === 'fix-bug' || value === 'dev' || value === 'proof';
 }
 
 function isEvalPackageRole(value: unknown): value is EvalPackageRole {
@@ -982,8 +919,7 @@ export function isResultPackageManifest(value: unknown): value is ResultPackageM
   )
     return false;
   if (!isEvalTaskProfile(value.taskProfile) || !isEvalPackageSource(value.source)) return false;
-  if (value.taskProfile === 'proof' ? !isEvalProofInput(value.proof) : value.proof != null)
-    return false;
+  if (!hasEvalProfileInput(value)) return false;
   if (
     value.proofOutputSha256 !== undefined &&
     (value.taskProfile !== 'proof' ||
@@ -1050,7 +986,7 @@ function isEvalCase(value: unknown): value is EvalCase {
     typeof value.caseId === 'string' &&
     isEvalPackageSource(value.source) &&
     isEvalTaskProfile(value.taskProfile) &&
-    (value.taskProfile === 'proof' ? isEvalProofInput(value.proof) : value.proof == null) &&
+    hasEvalProfileInput(value) &&
     typeof value.objectiveHash === 'string' &&
     typeof value.referencePackageId === 'string' &&
     typeof value.referencePackageHash === 'string' &&

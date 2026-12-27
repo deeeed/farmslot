@@ -1,12 +1,19 @@
 import { createHash } from 'node:crypto';
 
-import type { EvalBlindTrial, Run } from '@farmslot/protocol';
+import type { EvalBlindTrial, EvalProofSource, Run } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
 
 /** Legacy and proof trials keep their capsule policy across retries. */
 export function usesEvalTrialCapsule(trial: EvalBlindTrial | undefined): boolean {
   return !!trial && trial.executionPolicy !== 'normal-slot';
+}
+
+/** The commits a trial supplies to its worker instead of asking for them: a proof's or a review's. */
+export function suppliedSource(
+  blind: Pick<EvalBlindTrial, 'proof' | 'reviewInput'> | undefined,
+): EvalProofSource | undefined {
+  return blind?.proof?.source ?? blind?.reviewInput?.source;
 }
 
 /** A run whose slot Git is isolated by a trial capsule until its restore. */

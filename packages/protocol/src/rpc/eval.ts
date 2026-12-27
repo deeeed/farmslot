@@ -1,4 +1,5 @@
 import type { EvalBenchComparison } from '../contracts/eval-bench.js';
+import type { EvalReviewRange } from '../contracts/eval-review.js';
 import type {
   EvalComparisonEligibility,
   EvalExperimentManifest,
@@ -36,7 +37,8 @@ export type EvalExperimentSource =
       headSha?: string;
     };
 
-export interface EvalExperimentCreateParams {
+/** `baseCommit` and `headCommit` pin the change a `review` case reads: both or, for other profiles, neither. */
+export interface EvalExperimentCreateParams extends Partial<EvalReviewRange> {
   project: string;
   source: EvalExperimentSource;
   taskProfile: EvalTaskProfile;
@@ -104,7 +106,8 @@ export interface EvalTrialStartParams {
    * domain. Installed skills, the domain and the review rubric do not change. A library the recipe
    * provider bundles cannot be left out of a non-empty list. `[]` = a no-recipe baseline: the worker
    * gets no library and no recipe harness, which needs the blind capsule. Omitted = every library of
-   * the domain. A distinct set is a separate trial.
+   * the domain, or none for a `review` case, which takes no other value. A distinct set is a separate
+   * trial.
    */
   recipeLibraries?: string[];
   /** Named prepare profile. Blank matches the omitted default. A named profile is a separate trial. */

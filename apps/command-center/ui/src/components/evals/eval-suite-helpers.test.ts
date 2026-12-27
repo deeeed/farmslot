@@ -8,8 +8,8 @@ import {
   evidenceSummaryFromRun,
 } from '../../../../../../packages/protocol/test/runs/default-branch-readers.fixtures.js';
 
+import { addCasesToBasket, selectedCaseFromCatalog } from './eval-selected-case.js';
 import {
-  addCasesToBasket,
   buildCaseCatalog,
   canonicalSourceIdentity,
   catalogItemFromManual,
@@ -18,7 +18,6 @@ import {
   datasetItemIdFor,
   filterCaseCatalog,
   findCatalogItemForPrRef,
-  selectedCaseFromCatalog,
   sortCaseCatalog,
 } from './eval-suite-helpers.js';
 import { buildLaunchCells, patchCell, summarizeLaunchCells } from './eval-suite-launch-model.js';

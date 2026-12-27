@@ -4,6 +4,7 @@ import { Pressable, Text, View } from 'react-native';
 import {
   EVAL_LAUNCH_VIEW,
   EVAL_REVIEW_RETRY_CHOICES,
+  evalCaseReviewRetries,
   type EvalDatasetGetResult,
   type EvalLinkedArm,
   type EvalLinkedPlan,
@@ -251,6 +252,9 @@ function LaunchForm({
   const [failures, setFailures] = useState<string[]>([]);
   const problems = evalSheetProblems(cases, arms.arms, arms.plan);
   const trials = cases.length * arms.arms.length;
+  const fixed = cases.some(
+    ({ taskProfile }) => evalCaseReviewRetries(taskProfile, 1) === undefined,
+  );
 
   const launch = async () => {
     const { client } = useConnectionStore.getState();
@@ -294,7 +298,10 @@ function LaunchForm({
           value={retries}
           onSelect={(next) => view.set(EVAL_LAUNCH_VIEW.retries, next, 'replace')}
         />
-        <Text style={styles.body}>{evalReviewRetriesHelp(Number(retries))}</Text>
+        <Text style={styles.body}>
+          {evalReviewRetriesHelp(Number(retries))}
+          {fixed ? ' Proof and review cases always run without fix rounds.' : ''}
+        </Text>
       </View>
       <View style={styles.spread}>
         <View style={styles.grow}>
