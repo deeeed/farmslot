@@ -44,7 +44,7 @@ import {
 } from '../../core/index.js';
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
-import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { blindReviewerEnvironment, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { withRunTransition } from '../../run-lifecycle/transition-coordinator.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../../runs/store.js';
@@ -814,6 +814,7 @@ export async function dispatchNativeWorker(input: {
     taskLibraries: runTaskLibraries(run),
     ...trialLibraryBindings(run, vars, input.role),
     blind: blindTrialWorkerBoundary(run, input.role),
+    blindReviewer: blindReviewerEnvironment(run, input.role),
     taskDir: path.posix.dirname(input.taskFile),
     leaseId: binding.leaseId,
     sessionId: binding.sessionId,

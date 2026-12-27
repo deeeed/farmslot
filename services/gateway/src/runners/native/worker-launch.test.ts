@@ -392,6 +392,35 @@ test('a blind native trial worker gets its selected libraries and never the pool
   }
 });
 
+test("a blind trial's reviewer gets the /tmp guard without changing its launch identity", async () => {
+  const guard = { FARMSLOT_BLIND_CLAUDE_GUARD: '/capsule/boundary/claude-tmp-guard.mjs' };
+  const reviewer = async (blindReviewer?: Record<string, string>) =>
+    (
+      await prepareNativeWorkerLaunch({
+        vars: makeVars(),
+        project: {},
+        runner: 'claude',
+        model: 'opus',
+        role: 'review',
+        safetyTier: 'sandboxed',
+        taskDir: 'tasks/proof',
+        ...(blindReviewer ? { blindReviewer } : {}),
+        leaseId: 'proof-lease',
+        sessionId: 'proof-session',
+        prepareAccount: false,
+      })
+    ).launch;
+  const guarded = await reviewer(guard);
+  const name = 'FARMSLOT_BLIND_CLAUDE_GUARD';
+  assert.equal(nativeWorkerEnvironment(guarded)[name], guard[name]);
+  assert.equal((await reviewer()).environment.set[name], undefined);
+  assert.equal(
+    nativeWorkerLaunchDigest(guarded),
+    nativeWorkerLaunchDigest(await reviewer()),
+    'a retained reviewer still resumes',
+  );
+});
+
 test('native pi workers carry pool reasoning limits after project defaults and unsets', async () => {
   const name = 'FARMSLOT_PI_LITELLM_MODEL_LIMITS';
   const limits = JSON.stringify({ 'glm-5p3-flash': { reasoning: true } });

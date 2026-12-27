@@ -7,6 +7,7 @@ import {
   type EvalProofSource,
   primaryRoleForFlow,
   type Run,
+  selectsNoRecipes,
 } from '@farmslot/protocol';
 import type { FarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
@@ -48,6 +49,8 @@ export interface BlindGitSpec {
   dropTrialBranch?: boolean;
   /** `boundary` also runs the minute-zero leak probe (implementation trials, first preparation). */
   probe?: boolean;
+  /** A no-recipe baseline: `boundary` replaces the recipe commands with ones that refuse. */
+  noRecipes?: true;
   /** Captured from the admitted project/task, never from worker arguments. */
   proofBoundary?: {
     taskRoot: string;
@@ -78,6 +81,7 @@ export function gitSpec(
     baseSha: blind.baseSha,
     referenceCommits: blind.referenceCommits,
     ...(blind.proof ? { proof: blind.proof.source } : {}),
+    ...(selectsNoRecipes(run.engineState?.evalExperiment) ? { noRecipes: true } : {}),
   };
 }
 
@@ -130,6 +134,8 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   providerRoot?: { name: string; root: string };
   /** The trial's recipe library selection; absent, neither of its variables reaches the worker. */
   recipeLibraries?: string;
+  /** A no-recipe baseline: no recipe library, and no path to the pinned harness. */
+  noRecipes?: true;
   /** The worker's task directory below the checkout's task root: `<flow>/<folder>`. */
   task?: string;
 };
@@ -258,6 +264,14 @@ const BLIND_ENVIRONMENT = [
   'CAPTURE_HELPER_SOCKET',
   'CAPTURE_HELPER_OUTPUT_ROOTS',
 ];
+
+/** Admitted names a no-recipe baseline's worker never receives. */
+const RECIPE_ENVIRONMENT = ['RECIPE_LIBRARY_PATH', 'MM_HARNESS_BIN'];
+
+export const withoutRecipeNames = (
+  names: readonly string[],
+  { noRecipes }: Pick<BlindTrialWorkerBoundary, 'noRecipes'>,
+): string[] => names.filter((name) => !noRecipes || !RECIPE_ENVIRONMENT.includes(name));
 
 /** Every name a blind worker may receive: the fixed list plus its runner's model entries. */
 export function blindEnvironmentNames(modelEnvironment: readonly string[] = []): string[] {
@@ -392,11 +406,14 @@ export function withBlindTrialBoundary(
   modelEnvironment: readonly string[] = [],
 ): string {
   const boundary = `${trial.capsule}/boundary`;
-  const names = blindEnvironmentNames([
-    ...modelEnvironment,
-    ...Object.keys(blindBoundEnvironment(trial)),
-    'FARMSLOT_BLIND_PI_GUARD',
-  ]);
+  const names = withoutRecipeNames(
+    blindEnvironmentNames([
+      ...modelEnvironment,
+      ...Object.keys(blindBoundEnvironment(trial)),
+      'FARMSLOT_BLIND_PI_GUARD',
+    ]),
+    trial,
+  );
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
@@ -412,7 +429,7 @@ export function withBlindTrialBoundary(
     // capsule prepared before it existed has no file, and Pi refuses a missing path.
     `export FARMSLOT_BLIND_PI_GUARD=${shSingleQuote(`${boundary}/pi-agent/extensions/farmslot-blind-tmp-guard.js`)}`,
     '{ [ -f "$FARMSLOT_BLIND_PI_GUARD" ] || unset FARMSLOT_BLIND_PI_GUARD; }',
-    PINNED_HARNESS_PATH,
+    ...(trial.noRecipes ? [`unset ${RECIPE_ENVIRONMENT.join(' ')}`] : [PINNED_HARNESS_PATH]),
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',
@@ -449,7 +466,22 @@ export function blindTrialWorkerBoundary(
         browserCdpPort: trial.isolation?.browserCdpPort,
         ...(name && root ? { providerRoot: { name, root } } : {}),
         ...(recipeLibraries ? { recipeLibraries } : {}),
+        ...(selectsNoRecipes(run.engineState?.evalExperiment) ? { noRecipes: true } : {}),
         ...(run.taskFile ? { task: workerTaskDirectory(run.taskFile, '', '') } : {}),
       }
     : undefined;
+}
+
+/**
+ * The host /tmp guard for a capsule trial's reviewer, which runs outside the capsule and so gets
+ * none of its environment. Empty for the trial's own worker, whose node sets the guard.
+ */
+export function blindReviewerEnvironment(
+  run: Pick<Run, 'engineState'>,
+  role: string,
+): Record<string, string> {
+  const trial = run.engineState?.evalExperiment?.blind;
+  const capsule = trial?.isolation?.capsulePath;
+  if (role !== 'review' || !usesEvalTrialCapsule(trial) || !capsule) return {};
+  return { FARMSLOT_BLIND_CLAUDE_GUARD: `${capsule}/boundary/claude-tmp-guard.mjs` };
 }

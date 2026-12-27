@@ -1,0 +1,1 @@
+- Eval trials accept an empty `recipeLibraries` selection. `selectsNoRecipes` recognizes it, and eval run displays name that arm `No recipes`.

@@ -34,6 +34,7 @@ import { currentProjectSources, sourceWorkerEnvironment } from '@farmslot/slot-c
 import { upsertAgentContext } from '../../agents/contexts.js';
 import { loadMachinePool, type RawProjectJson } from '../../core/config.js';
 import { resolveProjectCommandEnv } from '../../core/project-env.js';
+import { blindReviewerEnvironment } from '../../evals/blind-git.js';
 import { isNodeTransportUnavailableError } from '../../fleet/node-rpc.js';
 import {
   prepareReviewCompaction,
@@ -363,7 +364,11 @@ export async function launchReviewWorkspaceWorker(input: {
   );
   const trust = taskRecipeTrustEnvironment(false);
   for (const name of trust.unset) delete environment.set[name];
-  environment.set = { ...environment.set, ...trust.set };
+  environment.set = {
+    ...environment.set,
+    ...trust.set,
+    ...blindReviewerEnvironment(run, 'review'),
+  };
   environment.unset = [...new Set([...environment.unset, ...trust.unset])];
   if (workspace.support) {
     const support = workspace.support;

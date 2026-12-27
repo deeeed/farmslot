@@ -92,7 +92,7 @@ export function blindGit(action: Parameters<typeof buildBlindGitCommand>[0], spe
 }
 
 /** A slot checkout whose origin holds the reference answer, isolated exactly as preparation does. */
-export function trial(t: TestContext) {
+export function trial(t: TestContext, { noRecipes }: Pick<BlindGitSpec, 'noRecipes'> = {}) {
   const root = mkdtempSync(path.join(home, 'work-'));
   const repo = path.join(root, 'slot');
   const upstream = path.join(root, 'upstream.git');
@@ -131,6 +131,7 @@ export function trial(t: TestContext) {
     baseSha,
     referenceCommits: [reference],
     hostDeniedRoots: [path.join(root, 'farm/.runs')],
+    ...(noRecipes ? { noRecipes } : {}),
   };
   blindGit('isolate', spec);
   const prepared = blindGit('boundary', spec);
@@ -147,6 +148,7 @@ export function trial(t: TestContext) {
       model?: string;
       safetyTier?: SafetyTier;
       executable?: string;
+      set?: Record<string, string>;
     } = {},
   ): NativeWorkerLaunch =>
     // As over the node's IPC: JSON through the strict decoder.
@@ -161,6 +163,7 @@ export function trial(t: TestContext) {
               capsule: spec.capsule,
               baseSha,
               browserCdpPort: Number(prepared.browserCdpPort) || undefined,
+              ...(noRecipes ? { noRecipes } : {}),
             },
             vars: { ...makeVars(), remoteRepo: repo, machineEnv: {} },
             runner: overrides.runner ?? 'codex',
@@ -171,6 +174,7 @@ export function trial(t: TestContext) {
                 FARMSLOT_TASK_DIR: path.join(repo, '.task'),
                 // Where prepareNativeWorkerLaunch builds a blind Codex worker's home.
                 ...(overrides.runner === 'codex' ? { CODEX_HOME: codexHome } : {}),
+                ...overrides.set,
               },
               unset: [],
             },

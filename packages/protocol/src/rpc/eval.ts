@@ -102,8 +102,9 @@ export interface EvalTrialStartParams {
   /**
    * Recipe libraries this trial's worker may use, out of those the project declares for the trial's
    * domain. Installed skills, the domain and the review rubric do not change. A library the recipe
-   * provider bundles cannot be left out. Omitted = every library of the domain. A distinct set is a
-   * separate trial.
+   * provider bundles cannot be left out of a non-empty list. `[]` = a no-recipe baseline: the worker
+   * gets no library and no recipe harness, which needs the blind capsule. Omitted = every library of
+   * the domain. A distinct set is a separate trial.
    */
   recipeLibraries?: string[];
   /** Named prepare profile. Blank matches the omitted default. A named profile is a separate trial. */

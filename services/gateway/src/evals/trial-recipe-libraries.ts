@@ -10,6 +10,7 @@ import {
   isRecord,
   libraryAppliesToDomain,
   type Run,
+  selectsNoRecipes,
 } from '@farmslot/protocol';
 import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
@@ -21,6 +22,7 @@ import {
   type SlotVars,
 } from '../core/config.js';
 import {
+  LIBRARY_ENV,
   type ProjectCommandEnvOptions,
   projectCommandEnvOptions,
   recipeLibraryPathEntries,
@@ -41,9 +43,6 @@ import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
 /** Packs list a domain's libraries here, the provider's bundled one first. */
 const LIBRARY_LIST_ENV = 'MM_HARNESS_LIBRARIES';
 
-/** What a selected trial's worker gets. */
-const SELECTION_ENV = ['RECIPE_LIBRARY_PATH', 'RECIPE_LIBRARY_SELECTION', LIBRARY_LIST_ENV];
-
 const declarationDigest = (name: string, declaration: unknown) =>
   sha256Text(stableJson({ name, declaration }));
 
@@ -51,12 +50,11 @@ const refuse = (message: string): never => {
   throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} recipeLibraries ${message}`);
 };
 
-/** The requested names, or undefined when the trial makes no selection. */
+/** The requested names, empty for a no-recipe baseline; undefined without a selection. */
 export function trialRecipeLibraryNames(params: EvalTrialStartParams): string[] | undefined {
   const value: unknown = params.recipeLibraries;
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length === 0)
-    return refuse('must be a non-empty array of library names');
+  if (!Array.isArray(value)) return refuse('must be an array of library names');
   const names = value.map((entry: unknown) =>
     typeof entry === 'string' && entry.trim()
       ? entry.trim()
@@ -134,7 +132,7 @@ export function declaredRecipeLibraries(
 
 /** Pool env is exported after the project's, so its values would replace the selection. */
 function refusePoolLibraries(vars: Pick<SlotVars, 'machine' | 'machineEnv'>): void {
-  const name = SELECTION_ENV.find((entry) => vars.machineEnv?.[entry] !== undefined);
+  const name = LIBRARY_ENV.find((entry) => vars.machineEnv?.[entry] !== undefined);
   if (name) refuse(`cannot apply on ${vars.machine}, whose pool env sets ${name}`);
 }
 
@@ -147,6 +145,8 @@ export async function resolveTrialRecipeLibraries(
   const { projectJson } = await loadProjectVars(params.project);
   const slot = params.slotId ? await loadSlotVars(params.slotId) : undefined;
   if (slot) refusePoolLibraries(slot);
+  if (!requested.length)
+    return { recipeLibraries: { requested, resolved: [], harnessLibraries: '' } };
   const domain =
     resolveEffectiveDomain(params.domain, slot?.domain) ?? projectJson.default_domain ?? undefined;
   const declared = declaredRecipeLibraries(projectJson, domain);
@@ -223,6 +223,8 @@ export function withPinnedRecipeLibraries(
   taskDir: string,
 ): EvalRecipeLibraryRecord {
   if (!record.recipeLibraries) return {};
+  // The task still binds the provider's bundled library for the host; the worker never gets it.
+  if (selectsNoRecipes(record)) return { recipeLibraries: record.recipeLibraries };
   const pinned = boundTaskLibraries(taskDir)?.libraries.map(
     ({ name, head, sourceFingerprint }): EvalPinnedRecipeLibrary => ({
       name,
@@ -270,7 +272,7 @@ export function trialLibraryBindings(
   const bound = boundLibraries(run);
   return {
     selectedLibraries: {
-      names: selection.harnessLibraries.split(','),
+      names: selection.requested.length ? selection.harnessLibraries.split(',') : [],
       bound: new Map(bound?.libraries.map(({ name, path: root }) => [name, root])),
     },
   };
@@ -303,5 +305,7 @@ async function trialLibraryShellPrefix(
     ...projectCommandEnvOptions(vars, project, resolveEffectiveDomain(run.domain, vars.domain)),
     ...bindings,
   });
-  return SELECTION_ENV.map((name) => `export ${name}=${shellQuote(set[name] ?? '')} && `).join('');
+  return LIBRARY_ENV.map((name) =>
+    set[name] === undefined ? `unset ${name} && ` : `export ${name}=${shellQuote(set[name])} && `,
+  ).join('');
 }

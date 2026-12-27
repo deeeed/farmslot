@@ -26,7 +26,7 @@ import {
 } from '../../core/index.js';
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
-import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { blindReviewerEnvironment, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { getRun, persistRunNow, updateRun } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
@@ -196,6 +196,7 @@ export async function rehomeNativeParkHandle(
     taskLibraries: runTaskLibraries(run),
     ...trialLibraryBindings(run, vars, owner.context.role),
     blind: blindTrialWorkerBoundary(run, owner.context.role),
+    blindReviewer: blindReviewerEnvironment(run, owner.context.role),
     project: projectVars.projectJson,
     projectVars,
     runner: handle.runnerId,

@@ -14,6 +14,13 @@ import { shellExpressionForRemotePath } from './remote-paths.js';
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const UNRESOLVED_PLACEHOLDER_RE = /\{\{[^{}\n]+\}\}/;
 
+/** What limits a trial worker's recipe libraries. */
+export const LIBRARY_ENV = [
+  'RECIPE_LIBRARY_PATH',
+  'RECIPE_LIBRARY_SELECTION',
+  'MM_HARNESS_LIBRARIES',
+];
+
 export interface LibraryEnv {
   /** Libraries a bound task pinned, by name: its RECIPE_LIBRARY_PATH entries resolve to them. */
   taskLibraries?: ReadonlyMap<string, string>;
@@ -30,6 +37,7 @@ export interface ProjectCommandEnvOptions extends LibraryEnv {
 }
 
 export interface SelectedRecipeLibraries {
+  /** Empty when the trial runs without recipes. */
   names: readonly string[];
   /** Every library the trial's task bound, by the name its binding records. */
   bound: ReadonlyMap<string, string>;
@@ -81,6 +89,14 @@ export function resolveProjectCommandEnv(
   const raw = projectJson.command_env;
   const finish = (unset: string[], set: Record<string, string>) => {
     const libraries = set.RECIPE_LIBRARY_PATH;
+    // A no-recipe baseline: neither the project's values nor inherited ones reach the worker.
+    if (options.selectedLibraries?.names.length === 0) {
+      const kept = Object.entries(set).filter(([name]) => !LIBRARY_ENV.includes(name));
+      return {
+        unset: [...new Set([...unset, ...LIBRARY_ENV])],
+        set: { ...Object.fromEntries(kept), ...options.overrides },
+      };
+    }
     const pinned: Record<string, string> = options.selectedLibraries
       ? {
           RECIPE_LIBRARY_PATH: selectedLibraryPath(libraries, options.selectedLibraries),

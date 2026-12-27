@@ -205,7 +205,8 @@ const { loadProjectVars, loadSlotVars } = await import('../core/config.js');
 const { projectCommandEnvOptions, resolveProjectCommandEnv } =
   await import('../core/project-env.js');
 const { boundTaskLibraries, pinnedTaskLibraries } = await import('../tasks/pinned-libraries.js');
-const { blindTrialWorkerBoundary, withBlindTrialBoundary } = await import('../evals/blind-git.js');
+const { blindReviewerEnvironment, blindTrialWorkerBoundary, gitSpec, withBlindTrialBoundary } =
+  await import('../evals/blind-git.js');
 const { blindNativeLaunch } = await import('../evals/blind-native-worker.js');
 const { blindLaunchEnvironment, wrapWorkerShellCommand } =
   await import('../runners/launch-command.js');
@@ -300,8 +301,18 @@ const start = (extra: Partial<EvalTrialStartParams> = {}) =>
   );
 
 /** Starts one arm, authors its task on the slot and reads what its worker would get. */
-async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets') {
-  const started = await start({ trialId, domain, ...(recipeLibraries ? { recipeLibraries } : {}) });
+async function arm(
+  trialId: string,
+  recipeLibraries?: string[],
+  domain = 'assets',
+  extra: Partial<EvalTrialStartParams> = {},
+) {
+  const started = await start({
+    trialId,
+    domain,
+    ...(recipeLibraries ? { recipeLibraries } : {}),
+    ...extra,
+  });
   assert.ok(started.run);
   assert.equal(started.run.transport, 'native', 'an omitted transport is native');
   const { id } = started.run;
@@ -334,7 +345,13 @@ async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets
     taskLibraries: pinnedTaskLibraries(taskDir),
     ...trialLibraryBindings(run, vars),
   });
-  assert.ok(shell.includes(`export RECIPE_LIBRARY_PATH='${RECIPE_LIBRARY_PATH}'`));
+  assert.ok(
+    shell.includes(
+      RECIPE_LIBRARY_PATH === undefined
+        ? 'unset RECIPE_LIBRARY_PATH'
+        : `export RECIPE_LIBRARY_PATH='${RECIPE_LIBRARY_PATH}'`,
+    ),
+  );
   return {
     started,
     run,
@@ -481,6 +498,86 @@ test('two arms differ only in the recipe libraries their workers get', async (t)
   }
 });
 
+test('an empty selection is a no-recipe arm of its own, with its own template', async (t) => {
+  const capsule = { isolation: 'capsule' as const };
+  const plain = await arm('none', undefined, 'assets', capsule);
+  t.after(plain.finish);
+  const core = await arm('none', ['core'], 'assets', capsule);
+  t.after(core.finish);
+  const none = await arm('none', [], 'assets', capsule);
+  t.after(none.finish);
+  const empty = { requested: [], resolved: [], harnessLibraries: '' };
+  assert.deepEqual(
+    [none.libraryPath, none.selection, none.harness],
+    [undefined, undefined, undefined],
+  );
+  assert.deepEqual(none.environment, core.environment);
+  assert.ok(
+    none.relaunch.startsWith(
+      'unset RECIPE_LIBRARY_PATH && unset RECIPE_LIBRARY_SELECTION && unset MM_HARNESS_LIBRARIES && ',
+    ),
+  );
+  const { experimentManifest, candidatePackage } = none.started;
+  assert.deepEqual(candidatePackage.recipeLibraries, empty);
+  assert.deepEqual(
+    experimentManifest.trials.find((trial) => trial.runId === none.run.id)?.recipeLibraries,
+    empty,
+  );
+  const experiment = store.getRun(none.run.id)!.engineState!.evalExperiment!;
+  assert.deepEqual(experiment.recipeLibraries, empty, 'it pins nothing for its worker');
+  assert.equal(experiment.display?.noRecipes, true);
+  assert.equal(
+    new Set([plain, core, none].map(({ started }) => started.candidateStrategyFingerprint)).size,
+    3,
+  );
+
+  // Only here: a second template would make every other start choose one.
+  const rawTemplate = path.join(pack, 'templates/worker/fix-bug-raw.md');
+  put(rawTemplate, '---\nplatforms: [cli]\n---\n# Raw baseline\n\n- [ ] 1. Fix it.\n');
+  t.after(() => rm(rawTemplate));
+  const raw = await arm('none', [], 'assets', {
+    ...capsule,
+    axes: { model: { name: 'gpt-5.5' }, template: { path: 'templates/worker/fix-bug-raw.md' } },
+  });
+  t.after(raw.finish);
+  assert.match(raw.checklist, /Fix it/);
+  assert.doesNotMatch(raw.checklist, /Reproduce/);
+
+  const isolated = (value: typeof none) => {
+    const run = structuredClone(store.getRun(value.run.id)!);
+    const isolation = { slotId, slotEpoch: 1, capsulePath: '/capsule' };
+    run.engineState!.evalExperiment!.blind!.isolation = isolation;
+    return run;
+  };
+  const vars = await loadSlotVars(slotId);
+  for (const [value, noRecipes] of [
+    [none, true],
+    [core, undefined],
+    [plain, undefined],
+  ] as const) {
+    const run = isolated(value);
+    const boundary = blindTrialWorkerBoundary(run);
+    assert.equal(boundary?.noRecipes, noRecipes);
+    const { blind } = run.engineState!.evalExperiment!;
+    assert.equal(gitSpec(run, vars, blind!, 1, '/capsule').noRecipes, noRecipes);
+    const launch = blindNativeLaunch({
+      boundary,
+      vars,
+      runner: 'codex',
+      model: 'gpt-5.5',
+      environment: { set: {}, unset: [] },
+    });
+    for (const name of ['RECIPE_LIBRARY_PATH', 'MM_HARNESS_BIN'])
+      assert.equal(launch.blind?.environmentNames.includes(name), !noRecipes, name);
+    // Its reviewer keeps the recipes, and gets the trial's /tmp guard.
+    assert.deepEqual(trialLibraryBindings(run, vars, 'review'), {});
+    assert.deepEqual(blindReviewerEnvironment(run, 'review'), {
+      FARMSLOT_BLIND_CLAUDE_GUARD: '/capsule/boundary/claude-tmp-guard.mjs',
+    });
+    assert.deepEqual(blindReviewerEnvironment(run, 'primary'), {});
+  }
+});
+
 test('a trial without the selector keeps every library and records nothing new', async (t) => {
   const plain = await arm('plain');
   t.after(plain.finish);
@@ -500,9 +597,9 @@ test('an invalid selection is refused before any run or trial exists', async () 
   const runs = store.getAllRuns().length;
   const existing = candidates();
   const invalid: Array<[unknown, RegExp]> = [
-    [[], /non-empty array/],
-    ['core', /non-empty array/],
-    [null, /non-empty array/],
+    [[], /recipeLibraries \[\] needs isolation capsule/],
+    ['core', /must be an array/],
+    [null, /must be an array/],
     [['core', 7], /non-empty strings/],
     [['core', ' '], /non-empty strings/],
     [['core', 'core '], /lists "core" more than once/],

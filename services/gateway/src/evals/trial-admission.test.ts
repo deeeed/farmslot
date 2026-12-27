@@ -43,6 +43,19 @@ test('merged PRs default to the capsule; other sources opt in or keep the normal
   );
 });
 
+test('a no-recipe baseline needs the capsule that takes the harness away', () => {
+  const none = { ...params, recipeLibraries: [] };
+  assert.deepEqual(trialExecutionPolicy(none, evalCase('merged-pr'), undefined), {});
+  for (const [request, kind] of [
+    [{ ...none, isolation: 'exposed' as const }, 'merged-pr'],
+    [none, 'git-ref'],
+  ] as const)
+    assert.throws(
+      () => trialExecutionPolicy(request, evalCase(kind), undefined),
+      /recipeLibraries \[\] needs isolation capsule/,
+    );
+});
+
 test('proof trials keep their capsule and accept no isolation choice', () => {
   const input = proofInputFixture();
   assert.deepEqual(trialExecutionPolicy(params, evalCase('merged-pr'), input), {});
