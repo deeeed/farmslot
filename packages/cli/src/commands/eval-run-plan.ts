@@ -13,6 +13,7 @@ import {
   evalLaunchCaseProblem,
   evalNoRecipesProblem,
   evalSlug,
+  evalStableHash,
   isEvalReviewMaxRetries,
   MAX_EVAL_REVIEW_RETRIES,
   type SlotStatus,
@@ -53,7 +54,8 @@ export interface EvalRunTrial {
   entry: EvalLaunchCase;
   arm: EvalLaunchArm;
   cellId: string;
-  trialId: string;
+  /** Starting it again reuses the trial; the gateway puts the arm's fingerprint before it. */
+  cellTrialId: string;
   /** Upper estimate with every fix round used; null when no cost is recorded for the arm. */
   estimateUsd: number | null;
 }
@@ -97,19 +99,24 @@ export function parseEvalArm(spec: string): EvalRunArm {
     if (settings.has(key)) throw usage(`Arm ${spec} sets ${key} twice`, ARM_HELP);
     settings.set(key, value);
   }
+  const template = settings.get('template');
+  // The gateway takes a template by file; it would run its default for any other name.
+  if (template && !template.endsWith('.md'))
+    throw usage(`template must be a worker template file ending in .md; got ${template}`, ARM_HELP);
   const recipes = settings.get('recipes');
   const recipeLibraries = recipes === undefined ? undefined : recipeSelection(recipes);
   const cost = settings.get('cost-usd');
   const choice = recipeLibraries?.length === 0 ? 'No recipes' : recipeLibraries?.join(' + ');
   return {
     // Not its position, so the same arms in another order reuse their trials.
-    id: evalSlug(`${runner}-${model}`),
+    // The digest keeps apart what a slug merges, such as foo/bar and foo-bar.
+    id: `${evalSlug(`${runner}-${model}`)}-${evalStableHash(JSON.stringify([runner, model, template ?? ''])).slice(0, 8)}`,
     label: settings.get('label') ?? [`${runner} / ${model}`, choice].filter(Boolean).join(' · '),
     runner,
     model,
     recipeLibraries,
     skillsRef: settings.get('skills-ref'),
-    template: settings.get('template'),
+    template,
     ...(cost === undefined ? {} : { costUsd: positiveUsd(cost, 'cost-usd') }),
   };
 }
@@ -132,12 +139,12 @@ export function evalRunRequest(options: EvalRunOptions): EvalRunRequest {
   };
 }
 
-/** The dearest recorded trial of an arm, as the benchmark index has it. */
+/** The dearest recorded trial of an arm. A record that names no runner prices nothing. */
 function recordedCost(arm: EvalRunArm, trials: readonly EvalBenchTrial[]): number | undefined {
-  const costs = trials.flatMap(({ runner, model, modelId, usage: { costUsd } }) =>
+  const costs = trials.flatMap(({ runner, harnessProfile, model, modelId, usage: { costUsd } }) =>
     costUsd !== null &&
     [model, modelId].includes(arm.model) &&
-    (runner === undefined || runner === arm.runner)
+    (harnessProfile?.runner ?? runner) === arm.runner
       ? [costUsd]
       : [],
   );
@@ -175,6 +182,9 @@ function slotProblem(id: string, slot: SlotStatus | undefined, project: string):
   return slot.enabled ? null : `Slot ${id} is disabled.`;
 }
 
+/** Whole micro-dollars, so summed prices compare as written: 0.1 + 0.2 fits a budget of 0.3. */
+const roundUsd = (amount: number) => Math.round(amount * 1e6) / 1e6;
+
 export interface EvalRunPlan {
   trials: EvalRunTrial[];
   /** Null when some arm has no known cost. */
@@ -196,7 +206,7 @@ function budgetProblems(
       `The budget cannot be checked: no cost is recorded for ${[...unpriced].join(', ')}. Add ,cost-usd=<per trial> to the arm.`,
     ];
   }
-  return estimateUsd > budgetUsd
+  return estimateUsd > roundUsd(budgetUsd)
     ? [`The wave may cost $${estimateUsd.toFixed(2)}, over the $${budgetUsd.toFixed(2)} budget.`]
     : [];
 }
@@ -218,6 +228,11 @@ export function planEvalRun(input: {
   if (!picked.length && !missing.length) problems.push(`Dataset ${datasetId} has no cases.`);
   if (request.arms.some(({ recipeLibraries }) => recipeLibraries?.length === 0))
     problems.push(...[evalNoRecipesProblem(picked) ?? []].flat());
+  if (
+    request.arms.some(({ skillsRef }) => skillsRef) &&
+    picked.some(({ taskProfile }) => taskProfile === 'proof')
+  )
+    problems.push('Proof cases always use their own skills. Remove skills-ref from the arms.');
 
   const trials: EvalRunTrial[] = [];
   for (const stored of picked) {
@@ -236,7 +251,7 @@ export function planEvalRun(input: {
         entry,
         arm,
         cellId,
-        trialId: evalCellTrialId({
+        cellTrialId: evalCellTrialId({
           datasetId,
           cellId,
           arm,
@@ -248,7 +263,7 @@ export function planEvalRun(input: {
       });
     }
   }
-  if (new Set(trials.map(({ trialId }) => trialId)).size !== trials.length)
+  if (new Set(trials.map(({ cellTrialId }) => cellTrialId)).size !== trials.length)
     problems.push(
       'Two arms are identical. Change a runner, model, recipes, skills ref or template.',
     );
@@ -263,7 +278,8 @@ export function planEvalRun(input: {
     ),
   );
   const estimateUsd = trials.reduce<number | null>(
-    (sum, trial) => (sum === null || trial.estimateUsd === null ? null : sum + trial.estimateUsd),
+    (sum, trial) =>
+      sum === null || trial.estimateUsd === null ? null : roundUsd(sum + trial.estimateUsd),
     0,
   );
   return {

@@ -35,7 +35,10 @@ type Client = Pick<CommandContext['client'], 'call'>;
 export interface EvalRunTrialReport {
   caseId: string;
   arm: string;
-  trialId: string;
+  /** Known before the start; the same cell keeps it. */
+  cellTrialId: string;
+  /** The recorded trial, once the gateway has it. */
+  trialId?: string;
   /** `reused`: this cell already had the trial, so nothing new started. */
   status: 'planned' | 'started' | 'reused' | 'failed';
   estimateUsd: number | null;
@@ -63,7 +66,7 @@ function trialStartParams(
   datasetId: string,
   { slots, reviewMaxRetries }: EvalRunRequest,
 ): EvalTrialStartParams {
-  const { entry, arm, cellId, trialId } = trial;
+  const { entry, arm, cellId, cellTrialId } = trial;
   const { evalCell } = evalCellQueueParams({
     entry,
     caseSelectionId: entry.datasetItemId,
@@ -72,7 +75,7 @@ function trialStartParams(
     datasetId,
     capGroupId: evalSuiteCapGroupId(datasetId),
     cellId,
-    trialId,
+    trialId: cellTrialId,
     reviewMaxRetries,
   });
   return {
@@ -82,12 +85,12 @@ function trialStartParams(
 }
 
 const reportOf = (
-  { entry, arm, trialId, estimateUsd }: EvalRunTrial,
-  outcome: Pick<EvalRunTrialReport, 'status' | 'runId' | 'error'>,
+  { entry, arm, cellTrialId, estimateUsd }: EvalRunTrial,
+  outcome: Pick<EvalRunTrialReport, 'status' | 'trialId' | 'runId' | 'error'>,
 ): EvalRunTrialReport => ({
   caseId: entry.datasetItemId,
   arm: arm.label,
-  trialId,
+  cellTrialId,
   estimateUsd,
   ...outcome,
 });
@@ -120,7 +123,7 @@ async function startTrials(
           trialStartParams(trial, experiment, datasetId, request),
         );
         const status = result.deduped ? 'reused' : 'started';
-        reports.push(reportOf(trial, { status, runId: result.run?.id }));
+        reports.push(reportOf(trial, { status, trialId: result.trialId, runId: result.run?.id }));
       } catch (error) {
         reports.push(reportOf(trial, { status: 'failed', error: messageOf(error) }));
       }
@@ -173,9 +176,9 @@ export function formatEvalRun(report: EvalRunReport): string {
   return [
     `${evalMatrixSummary(cases, trials.length / cases)} on ${report.slots.join(', ')}`,
     `${reviewMaxRetries} fix rounds, ${cost}${budgetUsd === null ? '' : ` of $${budgetUsd.toFixed(2)}`}`,
-    ...trials.map(({ status, caseId, arm, trialId, runId, error }) => {
+    ...trials.map(({ status, caseId, arm, cellTrialId, trialId, error }) => {
       const paint = status === 'failed' ? red : green;
-      return `${paint(status)}  ${caseId}  ${arm}  ${error ?? runId ?? trialId}`;
+      return `${paint(status)}  ${caseId}  ${arm}  ${error ?? trialId ?? cellTrialId}`;
     }),
     ...(report.dryRun ? ['Dry run: nothing was started.'] : []),
     '',

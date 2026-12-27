@@ -11,13 +11,25 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import type {
+  EvalDatasetCaseUpsertResult,
+  EvalDatasetCreateResult,
+  EvalDatasetGetResult,
+  EvalDatasetListResult,
+} from '@farmslot/protocol';
+
 const source = fileURLToPath(new URL('../../../../../', import.meta.url));
 
-interface Envelope {
+interface Envelope<T> {
   status: 'ok' | 'error';
   exitCode: number;
-  data?: any;
-  error?: { code: string; message: string; details?: any };
+  data?: T;
+  error?: { code: string; message: string };
+}
+
+/** The part of `farmslot eval run --json` this proof reads. */
+interface Wave {
+  trials: Array<{ status: string; runId?: string; trialId?: string }>;
 }
 
 test('eval dataset and eval run manage and launch a saved suite over RPC', async (t) => {
@@ -115,8 +127,8 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
     TSX_TSCONFIG_PATH: path.join(source, 'packages/cli/tsconfig.json'),
   };
   /** One CLI process; its stdout must be exactly one envelope. */
-  const cli = (...args: string[]) =>
-    new Promise<Envelope>((resolve, reject) => {
+  const cli = <T = unknown>(...args: string[]) =>
+    new Promise<Envelope<T>>((resolve, reject) => {
       const entry = path.join(source, 'packages/cli/src/entry.ts');
       execFile(
         process.execPath,
@@ -124,7 +136,7 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
         { cwd: source, env },
         (error, stdout, stderr) => {
           try {
-            const envelope: Envelope = JSON.parse(stdout);
+            const envelope: Envelope<T> = JSON.parse(stdout);
             assert.equal(error?.code ?? 0, envelope.exitCode);
             resolve(envelope);
           } catch (cause) {
@@ -134,10 +146,11 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
       );
     });
 
-  const ok = async (...args: string[]) => {
-    const envelope = await cli(...args);
+  const ok = async <T>(...args: string[]): Promise<T> => {
+    const envelope = await cli<T>(...args);
     assert.equal(envelope.status, 'ok', JSON.stringify(envelope.error));
-    return envelope;
+    assert.ok(envelope.data);
+    return envelope.data;
   };
 
   // A retained reference package launches without GitHub.
@@ -175,7 +188,7 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
   });
   const problem = put('problem.md', 'The badge count is stale.\n');
 
-  const created = await ok(
+  const created = await ok<EvalDatasetCreateResult>(
     'dataset',
     'create',
     '--project',
@@ -185,8 +198,8 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
     '--dataset',
     'suite',
   );
-  assert.equal(created.data.dataset.datasetId, 'suite');
-  const added = await ok(
+  assert.equal(created.dataset.datasetId, 'suite');
+  const added = await ok<EvalDatasetCaseUpsertResult>(
     'dataset',
     'add-case',
     '--dataset',
@@ -196,7 +209,7 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
     '--case-id',
     'value',
   );
-  assert.equal(added.data.outcome, 'created');
+  assert.equal(added.outcome, 'created');
   await ok(
     'dataset',
     'add-case',
@@ -210,16 +223,16 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
     'badge',
   );
   const [listed, shown, missing] = await Promise.all([
-    cli('dataset', 'list', '--project', 'demo'),
-    cli('dataset', 'show', 'suite'),
+    ok<EvalDatasetListResult>('dataset', 'list', '--project', 'demo'),
+    ok<EvalDatasetGetResult>('dataset', 'show', 'suite'),
     cli('dataset', 'show', 'nope'),
   ]);
   assert.deepEqual(
-    listed.data.datasets.map((entry: any) => [entry.datasetId, entry.caseCount]),
+    listed.datasets.map((entry) => [entry.datasetId, entry.caseCount]),
     [['suite', 2]],
   );
   assert.deepEqual(
-    shown.data.cases.map((entry: any) => entry.caseId),
+    shown.cases.map((entry) => entry.caseId),
     ['value', 'badge'],
   );
   assert.equal(missing.error?.code, 'EVAL_DATASET_NOT_FOUND');
@@ -242,13 +255,13 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
     ).length;
   };
   const [dry, ghost, unpriced, retries] = await Promise.all([
-    ok(...wave, '--slot', 'demo-1', '--dry-run'),
+    ok<Wave>(...wave, '--slot', 'demo-1', '--dry-run'),
     cli(...wave, '--slot', 'ghost'),
     cli(...wave, '--slot', 'demo-1', ...budget, '5'),
     cli(...wave, '--slot', 'demo-1', '--review-max-retries', '9'),
   ]);
   assert.deepEqual(
-    dry.data.trials.map((trial: any) => trial.status),
+    dry.trials.map((trial) => trial.status),
     ['planned', 'planned'],
   );
   assert.match(ghost.error?.message ?? '', /ghost is not in the fleet/);
@@ -257,9 +270,9 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
   assert.equal(experiments(), 0, 'nothing was written by a dry run or a refusal');
   assert.equal(getAllRuns().length, 0);
 
-  const started = await ok(...wave, '--slot', 'demo-1', 'demo-2');
+  const started = await ok<Wave>(...wave, '--slot', 'demo-1', 'demo-2');
   assert.deepEqual(
-    started.data?.trials.map((trial: any) => trial.status),
+    started.trials.map((trial) => trial.status),
     ['started', 'started'],
     JSON.stringify(started),
   );
@@ -275,14 +288,19 @@ test('eval dataset and eval run manage and launch a saved suite over RPC', async
   for (const link of links)
     assert.deepEqual([link.suiteId, link.allowedSlots], ['suite', ['demo-1', 'demo-2']]);
   assert.deepEqual(
-    started.data.trials.map((trial: any) => trial.runId).sort(),
+    started.trials.map((trial) => trial.runId).sort(),
     getAllRuns()
       .map((run) => run.id)
       .sort(),
   );
-  const again = await ok(...wave, '--slot', 'demo-1', 'demo-2');
   assert.deepEqual(
-    again.data.trials.map((trial: any) => trial.status),
+    started.trials.map((trial) => trial.trialId).sort(),
+    links.map((link) => link.trialId).sort(),
+    'the CLI names each trial as the gateway recorded it',
+  );
+  const again = await ok<Wave>(...wave, '--slot', 'demo-1', 'demo-2');
+  assert.deepEqual(
+    again.trials.map((trial) => trial.status),
     ['reused', 'reused'],
   );
   assert.equal(getAllRuns().length, 2);

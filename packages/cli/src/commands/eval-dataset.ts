@@ -30,7 +30,6 @@ export interface AddCaseOptions {
   profile?: string;
   problemFile?: string;
   label?: string;
-  base?: string;
   split?: string;
 }
 
@@ -65,12 +64,7 @@ function caseFromFlags(options: AddCaseOptions): unknown {
   if (options.profile === 'proof')
     throw usage('A proof case carries criteria and a QA snapshot; pass it with --file');
   return {
-    source: {
-      kind: 'merged-pr',
-      repo: ref[1],
-      prNumber: Number(ref[2]),
-      ...(options.base ? { baseSha: options.base } : {}),
-    },
+    source: { kind: 'merged-pr', repo: ref[1], prNumber: Number(ref[2]) },
     taskProfile: options.profile ?? 'fix-bug',
     problemStatement,
     ...(options.label ? { label: options.label } : {}),
@@ -202,7 +196,6 @@ export function registerEvalDatasetCommand(evals: Command): void {
     .option('--problem-file <file>', 'Ticket problem text the worker reads; goes with --pr')
     .option('--profile <profile>', 'fix-bug (default) or dev; goes with --pr')
     .option('--label <text>', 'Name people see; goes with --pr')
-    .option('--base <sha>', 'Full commit the trial starts from; goes with --pr')
     .option('--split <name>', 'Split to file it under, such as dev or holdout; goes with --pr')
     .option('--case-id <id>', 'Id of the stored case (default: found or generated)')
     .action((options: AddCaseOptions, cmd: Command) =>

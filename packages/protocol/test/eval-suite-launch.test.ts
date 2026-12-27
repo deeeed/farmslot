@@ -224,7 +224,9 @@ test('a linked plan keeps its picks and plain arms, and names what it cannot car
   assert.deepEqual(linked({ candidates: [{ ...plain, promptName: 'dev' }] })?.unsupported, [
     'a prompt',
   ]);
-  const baseline = linked({ candidates: [{ ...plain, noRecipes: true, recipeLibraries: 'core' }] });
+  const baseline = linked({
+    candidates: [{ ...plain, noRecipes: true, recipeLibraries: 'core', harnessRef: 'v2' }],
+  });
   assert.deepEqual([baseline?.arms[0].noRecipes, baseline?.unsupported], [true, []]);
   assert.equal(evalLinkedPlan('not base64!')?.unsupported.length, 1);
 });

@@ -53,7 +53,7 @@ function extraArmSettings(row: Record<string, unknown>): string[] {
     set('a worker template', 'templatePath', 'templateHash'),
     set('a base recipe', 'baseRecipePath', 'baseRecipeHash'),
     set('a prompt', 'promptName', 'promptHash'),
-    ['', 'current'].includes(text(row.harnessRef)) ? '' : 'a harness ref',
+    row.noRecipes === true || ['', 'current'].includes(text(row.harnessRef)) ? '' : 'a harness ref',
     ['', 'none'].includes(text(row.reviewMode)) ? '' : 'a review label',
     row.repeat === true ? 'a repeated arm' : '',
   ].filter(Boolean);

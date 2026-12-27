@@ -57,7 +57,7 @@ function gateway(replies: Record<string, unknown> = {}, refuse = (_params: strin
       experimentManifestPath: '/m.json',
       referencePackage: {},
     },
-    [Methods.EVAL_TRIAL_START]: { deduped: false, run: { id: 'run-1' } },
+    [Methods.EVAL_TRIAL_START]: { deduped: false, trialId: 'trial-1', run: { id: 'run-1' } },
     ...replies,
   };
   return {
@@ -83,8 +83,8 @@ test('a wave starts every case with every arm on the named slots', async () => {
   const client = gateway();
   const report = await evalRun(client, options({ reviewMaxRetries: '2' }));
   assert.deepEqual(
-    report.trials.map(({ caseId, status }) => [caseId, status]),
-    ['cart', 'cart', 'login', 'login'].map((id) => [id, 'started']),
+    report.trials.map(({ caseId, status, trialId }) => [caseId, status, trialId]),
+    ['cart', 'cart', 'login', 'login'].map((id) => [id, 'started', 'trial-1']),
   );
   const starts = client.starts();
   assert.equal(new Set(starts.map(({ trialId }) => trialId)).size, 4);
@@ -115,7 +115,7 @@ test('a dry run plans the same trials and writes nothing', async () => {
   // Another arm order is the same wave.
   const [first, second] = options().arm;
   const real = await evalRun(gateway(), options({ arm: [second, first] }));
-  const ids = (trials: typeof dry.trials) => trials.map(({ trialId }) => trialId).sort();
+  const ids = (trials: typeof dry.trials) => trials.map(({ cellTrialId }) => cellTrialId).sort();
   assert.deepEqual(ids(real.trials), ids(dry.trials));
 });
 
@@ -143,6 +143,7 @@ test('a wave that breaks a guard is refused before any write', async () => {
     [{ budgetUsd: '5' }, /no cost is recorded/],
     [{ budgetUsd: '5', arm: ['codex/m,cost-usd=3'] }, /may cost \$6\.00, over the \$5\.00/],
     [{}, /only output of a proof trial/, suite([proof])],
+    [{ arm: ['codex/m,skills-ref=main'] }, /always use their own skills/, suite([proof])],
     [{}, /has no cases/, suite([])],
   ];
   for (const [fields, expected, replies] of refusals) {
@@ -153,15 +154,16 @@ test('a wave that breaks a guard is refused before any write', async () => {
 });
 
 test('the budget counts recorded costs with every fix round used', async () => {
-  const trial = (costUsd: number | null, runner?: string) => ({
+  const trial = (costUsd: number | null, runner?: string, harness?: string) => ({
     model: 'M',
     modelId: 'm',
     runner,
+    ...(harness ? { harnessProfile: { runner: harness } } : {}),
     usage: { costUsd },
   });
   const replies = {
     [Methods.EVAL_BENCH_GET]: {
-      trials: [trial(1), trial(2, 'codex'), trial(9, 'pi'), trial(null)],
+      trials: [trial(9), trial(2, 'codex'), trial(1, undefined, 'codex'), trial(9, 'pi')],
     },
   };
   const wave = options({ arm: ['codex/m'], reviewMaxRetries: '1', budgetUsd: '8', dryRun: true });
@@ -170,6 +172,17 @@ test('the budget counts recorded costs with every fix round used', async () => {
   await assert.rejects(
     evalRun(gateway(replies), { ...wave, budgetUsd: '7.99' }),
     /over the \$7\.99/,
+  );
+  // Another runner's price for the same model, or one without a runner, is no price.
+  for (const other of [trial(1), trial(1, undefined, 'pi'), trial(null, 'codex')])
+    await assert.rejects(
+      evalRun(gateway({ [Methods.EVAL_BENCH_GET]: { trials: [other] } }), wave),
+      /no cost is recorded/,
+    );
+  const cents = { case: ['cart'], arm: ['codex/a,cost-usd=0.1', 'codex/b,cost-usd=0.2'] };
+  assert.equal(
+    (await evalRun(gateway(), options({ ...cents, budgetUsd: '0.3' }))).estimateUsd,
+    0.3,
   );
 });
 
@@ -201,6 +214,9 @@ test('an arm spec keeps slashes in its model and refuses what it cannot read', (
   assert.match(parseEvalArm('codex/m,recipes=none').label, /No recipes/);
   for (const spec of ['codex', 'codex/', '/m', 'nope/m', 'codex/m,color=red', 'codex/m,label='])
     assert.throws(() => parseEvalArm(spec), { code: 'EVAL_RUN_USAGE' }, spec);
+  assert.throws(() => parseEvalArm('codex/m,template=no-recipes'), /ending in \.md/);
+  assert.equal(parseEvalArm('codex/m,template=no-recipes.md').template, 'no-recipes.md');
+  assert.notEqual(parseEvalArm('pi/foo/bar').id, parseEvalArm('pi/foo-bar').id);
   assert.throws(() => parseEvalArm('codex/m,recipes=core+'), /joined by \+/);
   assert.throws(() => parseEvalArm('codex/m,label=a,label=b'), /twice/);
 });
