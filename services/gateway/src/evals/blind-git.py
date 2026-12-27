@@ -490,6 +490,40 @@ if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd)
 '''
 
 
+# A no-recipe baseline's PATH stand-ins only stop a bare name. This refuses a command that names the
+# harness by relative or absolute path, matched as text like /tmp above.
+RECIPE_GUARD = r'''
+const RECIPE_REFUSAL =
+  'mm-harness and recipe-runner are disabled for this no-recipe baseline trial, by any path';
+const RECIPE_PATH = /[\\/](?:mm-harness|recipe-runner)(?![\w\/-]|\.\w)/i;
+const recipeRefused = (command) => typeof command === 'string' && RECIPE_PATH.test(command);
+'''
+
+
+def pi_guard(no_recipes=False):
+    if not no_recipes:
+        return PI_TMP_GUARD
+    # A second handler: Pi blocks a call when any handler does.
+    entry = 'export default function blindTmpGuard(pi) {\n'
+    return PI_TMP_GUARD.replace(entry, RECIPE_GUARD + '\n' + entry + '''  pi.on('tool_call', (event) =>
+    event.toolName === 'bash' && recipeRefused(event.input?.command)
+      ? { block: true, reason: RECIPE_REFUSAL }
+      : undefined,
+  );
+''')
+
+
+def claude_guard(no_recipes=False):
+    if not no_recipes:
+        return CLAUDE_TMP_GUARD
+    # The trial's reviewer runs this file too, outside the worker's boundary: it keeps its tools.
+    decision = 'permissionDecisionReason: REFUSAL,'
+    condition = 'if (commands.some(commandRefused) ||'
+    return CLAUDE_TMP_GUARD.replace(condition, RECIPE_GUARD + '''const recipe = Boolean(process.env.FARMSLOT_BLIND_TRIAL) && commands.some(recipeRefused);
+''' + condition.replace('(commands', '(recipe || commands')).replace(
+        decision, 'permissionDecisionReason: recipe ? RECIPE_REFUSAL : REFUSAL,')
+
+
 def check_pi_agent_dir(spec, capsule):
     # A configured home inside an operator store would hand the trial the operator's logins.
     configured = os.environ.get('PI_CODING_AGENT_DIR')
@@ -600,11 +634,11 @@ def write_blind_pi_models(target):
         os.close(directory)
 
 
-def write_blind_pi_guard(extensions):
+def write_blind_pi_guard(extensions, no_recipes=False):
     extensions.mkdir(mode=0o700, exist_ok=True)
     directory = open_private_dir(extensions)
     try:
-        write_private_file(directory, PI_TMP_GUARD_NAME, PI_TMP_GUARD)
+        write_private_file(directory, PI_TMP_GUARD_NAME, pi_guard(no_recipes))
     finally:
         os.close(directory)
 
@@ -1150,8 +1184,8 @@ def prepare_boundary(spec, capsule):
     # This runs in the worker's launch environment; the launch drops any other inherited value.
     (root / 'pi-configured').write_text(os.environ.get('PI_CODING_AGENT_DIR', ''))
     write_blind_pi_models(pi / 'models.json')
-    write_blind_pi_guard(pi / 'extensions')
-    (root / CLAUDE_TMP_GUARD_NAME).write_text(CLAUDE_TMP_GUARD)
+    write_blind_pi_guard(pi / 'extensions', bool(spec.get('noRecipes')))
+    (root / CLAUDE_TMP_GUARD_NAME).write_text(claude_guard(bool(spec.get('noRecipes'))))
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'
     if not temporary.is_symlink():

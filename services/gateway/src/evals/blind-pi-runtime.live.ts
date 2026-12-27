@@ -158,7 +158,7 @@ test(
         },
       }),
     );
-    const prepare = (target: string, prepareEnv: NodeJS.ProcessEnv) =>
+    const prepare = (target: string, prepareEnv: NodeJS.ProcessEnv, noRecipes = false) =>
       execFileSync(
         'python3',
         [
@@ -166,10 +166,11 @@ test(
           '-c',
           `import pathlib, runpy, sys
 blind = runpy.run_path(sys.argv[1], run_name='fixture')
-blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
+blind['prepare_boundary']({'repo': sys.argv[2], 'noRecipes': sys.argv[4] == 'true'}, pathlib.Path(sys.argv[3]))`,
           fileURLToPath(new URL('./blind-git.py', import.meta.url)),
           repo,
           target,
+          String(noRecipes),
         ],
         { env: prepareEnv, timeout: 10_000 },
       );
@@ -319,5 +320,45 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
         assert.equal(readFileSync(ok, 'utf8'), 'write');
       });
     }
+
+    const relative = 'temp/recipe/harness/mobile/runner/bin/mm-harness';
+    const absolute = path.join(home, 'provider/bin/mm-harness');
+    for (const file of [path.join(repo, relative), absolute]) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, '#!/bin/sh\necho "harness ran"\n', { mode: 0o755 });
+    }
+    for (const noRecipes of [false, true])
+      await t.test(
+        `Pi ${noRecipes ? 'cannot' : 'can'} run mm-harness by path ${noRecipes ? 'without' : 'with'} recipes`,
+        async () => {
+          prepare(capsule, env, noRecipes);
+          const launch = buildPiLaunch({
+            binary: `exec ${q(pi)}`,
+            model: 'router/fixture',
+            repo,
+            harnessProfileId: 'pi-stock',
+            blind: true,
+          });
+          const providerEnv = {
+            FARMSLOT_PI_OLLAMA: '0',
+            FARMSLOT_PI_ROUTER_URL: baseUrl,
+            FARMSLOT_PI_ROUTER_KEY: 'fixture-only',
+          };
+          for (const command of [`./${relative}`, `H=${relative} && $H status`, absolute]) {
+            toolCall = { name: 'bash', arguments: { command } };
+            replies.length = 0;
+            await runGroup(
+              worker(
+                `${launch} --no-session --offline --print 'Run the fixture tool.' </dev/null`,
+                Object.keys(providerEnv),
+              ),
+              { cwd: repo, env: { ...env, ...providerEnv } },
+            );
+            assert.equal(replies.length, 1);
+            assert.equal(replies[0]!.includes('harness ran'), !noRecipes, replies[0]);
+            assert.equal(replies[0]!.includes('disabled for this no-recipe'), noRecipes);
+          }
+        },
+      );
   },
 );

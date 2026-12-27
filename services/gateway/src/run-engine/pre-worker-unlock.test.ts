@@ -1,7 +1,15 @@
 // A blind eval's `pre_worker_unlock` hook runs in prepare, the same way whatever recipe libraries
 // the worker gets. Any other prepare of the same project ignores it.
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, mock, test, type TestContext } from 'node:test';
@@ -23,12 +31,12 @@ const project = JSON.parse(readFileSync(projectJson, 'utf8'));
 const calls = path.join(root, 'calls');
 /** The hook records where it ran, prepare's own variables, and whatever would tell two arms apart. */
 const RECORD = `printf '%s\\n' "$PWD|{{slot_id}}|$FARMSLOT_PREPARE_PROFILE|$FARMSLOT_FLOW_TYPE|\${FARMSLOT_BLIND_TRIAL-}|\${MM_HARNESS_LIBRARIES-}|\${RECIPE_LIBRARY_SELECTION-}" >> '${calls}'`;
-const declareHook = (hook: string) =>
+const declareHook = (hook: string, hooks: Record<string, string> = {}) =>
   writeFileSync(
     projectJson,
     JSON.stringify({
       ...project,
-      hooks: { ...project.hooks, pre_worker_unlock: hook },
+      hooks: { ...project.hooks, pre_worker_unlock: hook, ...hooks },
       prepare: {
         ...project.prepare,
         profiles: { ...project.prepare.profiles, 'git-only': { phases: ['git'] } },
@@ -43,7 +51,12 @@ mock.module('../methods/slot/prepare-health.js', {
 });
 const { mockPrepareCommand, needsTmuxSandbox, slotPrepare, stackFixture } =
   await import('./stack-base-prepare.test-support.js');
-const { createRun, deleteRun, updateRun } = await import('../runs/store.js');
+const { createRun, deleteRun, getRun, updateRun } = await import('../runs/store.js');
+const { readResultPackageManifest, writeResultPackageManifest } =
+  await import('../evals/package-store.js');
+const { removeUnselectedRecipeHarness } = await import('../evals/no-recipe-checkout.js');
+const { executeEvalHarnessLifecycle } = await import('./eval-harness-lifecycle.js');
+const { makeEvalResultPackage } = await import('./test-fixtures.js');
 
 const libraries = (names: string[]) => ({
   requested: names,
@@ -56,6 +69,7 @@ async function prepareFor(
   label: string,
   recipeLibraries?: string[],
   prepareProfile = 'typecheck',
+  taskFile?: string,
 ) {
   const { slotId, slotRepo, mainHead } = await stackFixture(t, `unlock-${label}`, 48_818);
   mockPrepareCommand(
@@ -67,6 +81,7 @@ async function prepareFor(
     project: 'farmslot-farm',
     slotId,
     ticketOrPr: `unlock ${label}`,
+    ...(taskFile ? { taskFile } : {}),
   });
   t.after(async () => {
     updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
@@ -107,7 +122,7 @@ async function prepareFor(
     existsSync(calls)
       ? readFileSync(calls, 'utf8').replaceAll(slotRepo, '<repo>').replaceAll(slotId, '<slot>')
       : '';
-  return { prepared, recorded, steps };
+  return { prepared, recorded, steps, slotRepo, run: () => getRun(run.id)! };
 }
 
 // Each arm is held to the same record, so the hook cannot see which one it prepares.
@@ -158,3 +173,55 @@ test(
     await assert.rejects(arm.prepared, /pre_worker_unlock[\s\S]*README\.md/);
   },
 );
+
+// The unlock hook installs the harness too, as a provider's own commands may.
+for (const selection of [[], ['core']]) {
+  const kept = selection.length > 0;
+  test(
+    `a worker with recipeLibraries [${selection}] starts ${kept ? 'with' : 'without'} the harness in its checkout`,
+    needsTmuxSandbox,
+    async (t) => {
+      const source = path.join(root, 'harness-source');
+      mkdirSync(source, { recursive: true });
+      writeFileSync(path.join(source, 'package.json'), '{}');
+      const packagePath = path.join(root, 'package.json');
+      await writeResultPackageManifest(
+        packagePath,
+        makeEvalResultPackage({
+          axes: { harness: { path: source } },
+          missingData: ['harness-install-pending', 'harness-verify-pending'],
+        }),
+      );
+      t.after(() => rmSync(packagePath));
+      const bin = 'temp/recipe/harness/mobile/runner/bin';
+      const install = `mkdir -p {{repo}}/${bin} && touch {{repo}}/${bin}`;
+      declareHook(`${install}/from-unlock`, {
+        recipe_harness_install: `${install}/mm-harness`,
+        recipe_harness_verify: `test -f {{repo}}/${bin}/mm-harness`,
+        recipe_harness_cleanup: 'rm -rf {{repo}}/temp/recipe/harness',
+      });
+      const arm = await prepareFor(
+        t,
+        `harness-${selection.length}`,
+        [...selection],
+        'typecheck',
+        path.join(root, 'tasks/dev/harness/TASK.md'),
+      );
+      await arm.prepared;
+      const installed = (name: string) => existsSync(path.join(arm.slotRepo, bin, name));
+      assert.equal(installed('mm-harness'), kept);
+      assert.equal(installed('from-unlock'), true);
+      await executeEvalHarnessLifecycle(arm.run(), 'verify');
+      await removeUnselectedRecipeHarness(arm.run());
+      assert.equal(installed('mm-harness'), kept);
+      assert.equal(existsSync(path.join(arm.slotRepo, 'temp/recipe/harness')), kept);
+      await executeEvalHarnessLifecycle(arm.run(), 'cleanup');
+      const { harnessLifecycle, missingData } = await readResultPackageManifest(packagePath);
+      const status = kept ? 'passed' : 'skipped';
+      assert.equal(harnessLifecycle?.installStatus, status);
+      assert.equal(harnessLifecycle?.verifyStatus, status);
+      assert.equal(harnessLifecycle?.cleanupStatus, status);
+      assert.deepEqual(missingData, []);
+    },
+  );
+}

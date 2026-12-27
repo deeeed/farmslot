@@ -610,9 +610,10 @@ async function slotPrepareInner(
     if (!run?.engineState?.evalExperiment) return false;
     step('recipe-harness-install', 'Installing eval recipe harness');
     const result = await executeEvalHarnessLifecycle(run, 'install');
-    if (!result.skipped) {
+    if (result.status === 'skipped')
+      step('recipe-harness-install', 'No-recipe trial: eval recipe harness not installed');
+    else if (!result.skipped)
       step('recipe-harness-install', `Eval recipe harness installed (log: ${result.logPath})`);
-    }
     return true;
   };
 

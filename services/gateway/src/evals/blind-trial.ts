@@ -48,6 +48,7 @@ import {
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
 import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
+import { removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
 import { FIRST_OUTPUT_DIFF_COPY, readCheckpoint, writeOutputDiff } from './output-diff-files.js';
 import { sha256Text } from './package-store.js';
 import {
@@ -323,14 +324,14 @@ export async function auditBlindTrialTask(
 }
 
 /** Resolves to the worker's first recorded GitHub access attempt, if any. */
-export async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
+export async function verifyBlindTrialGit(run: Run, vars?: SlotVars): Promise<string | undefined> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
   const isolation = verifiedIsolation(blind);
   // Prepare and dispatch legitimately claim successive epochs for this same run.
   // Fence each operation on its current epoch; keep the capsule's creation identity.
   const epoch = await ownedEpoch(run);
-  const vars = await loadSlotVars(isolation.slotId);
+  vars ??= await loadSlotVars(isolation.slotId);
   const receipt = await executeGit(
     'verify',
     vars,
@@ -369,7 +370,9 @@ export async function verifyBlindTrialForDispatch(
     const launchEnv = inWorkerLaunchEnvironment(run, vars, project);
     await executeGit('boundary', vars, proofSpec, undefined, launchEnv);
   }
-  if (usesEvalTrialCapsule(blind)) await verifyBlindTrialGit(run);
+  // Both use dispatch's captured checkout: only a verified one may lose files.
+  if (usesEvalTrialCapsule(blind)) await verifyBlindTrialGit(run, launch?.vars);
+  await removeUnselectedRecipeHarness(run, launch?.vars);
   // New normal-slot workers verify the base once; same-run retries keep their work.
   // Capsule workers still recheck isolation on every retained dispatch.
   if (usesEvalTrialCapsule(blind) ? retained : blind.workspace?.baseVerifiedAt) return;
