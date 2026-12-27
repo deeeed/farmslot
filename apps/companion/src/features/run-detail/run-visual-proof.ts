@@ -8,7 +8,6 @@ import {
 import {
   type ArtifactManifestEntry,
   artifactUrlForEntry,
-  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
   type VisualArtifactPair,
 } from '../../lib/artifact-url';
 
@@ -24,7 +23,8 @@ export function visualArtifactEntry(visual: CompanionRunVisual): ArtifactManifes
   return {
     ...artifact,
     bundleDigest: artifact.bundleDigest ?? group.artifactBundle?.bundleDigest,
-    recipeRunId: group.groupKind === CURRENT_ARTIFACTS_RECIPE_RUN_PARAM ? undefined : group.id,
+    // Always named: an unqualified path can resolve to the promoted attempt's same-named file.
+    recipeRunId: group.id,
     sourceLabel: group.label,
     sourceStatus: group.status,
   };

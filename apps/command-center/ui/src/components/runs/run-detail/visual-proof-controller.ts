@@ -1,11 +1,7 @@
 import { nothing } from 'lit';
 
 import type { FamilyObservabilityArtifact, Run } from '@farmslot/protocol';
-import {
-  type RunVisualEvidence,
-  type RunVisualPair,
-  selectRunVisualEvidence,
-} from '@farmslot/review-dispatch';
+import { type RunVisualEvidence, type RunVisualPair } from '@farmslot/review-dispatch';
 
 import { navigateHash } from '../../../utils/url-state.js';
 import { pickRecipeEvidence, readRecipeEvidence } from '../../recipe/recipe-evidence-url-state.js';
@@ -22,32 +18,13 @@ import {
   buildPinnedManifestArtifacts,
   createPinnedArtifactUrlResolver,
   evaluatePinnedSnapshot,
+  snapshotPinKey,
 } from './pinned-snapshot.js';
 import type { RunDetailHost } from './types.js';
+import { reviewedCaptures, visualEvidenceFor } from './visual-evidence-selection.js';
 
 type Evidence = RunVisualEvidence<FamilyObservabilityArtifact>;
 type FileUrl = (artifact: FamilyObservabilityArtifact) => string;
-
-/** Run detail renders on every progress event; the captures change only with these. */
-const selected = new WeakMap<RunDetailHost, { inputs: readonly unknown[]; evidence: Evidence }>();
-
-function visualEvidenceFor(
-  host: RunDetailHost,
-  inputs: readonly unknown[],
-  artifacts: () => readonly FamilyObservabilityArtifact[],
-): Evidence {
-  const key = [...inputs, host._recipeRuns, host._evidenceGroupId, host.evidenceModel];
-  const held = selected.get(host);
-  if (held && key.every((value, index) => value === held.inputs[index])) return held.evidence;
-  const evidence = selectRunVisualEvidence({
-    runArtifacts: artifacts(),
-    recipeRuns: host._recipeRuns,
-    selectedRecipeRunId: host._evidenceGroupId,
-    model: host.evidenceModel,
-  });
-  selected.set(host, { inputs: key, evidence });
-  return evidence;
-}
 
 /** The run's own capture opens among its others; an attempt's opens in that attempt's viewer. */
 function openVisual(
@@ -103,8 +80,11 @@ export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unkno
     // The evidence panel says why a pinned snapshot is not on screen.
     if (state.status !== 'ready' || pin.status === 'unavailable') return nothing;
     fileUrl = createPinnedArtifactUrlResolver(state.pinnedDigest, state.pinnedDecisionId);
-    evidence = visualEvidenceFor(host, [run, host._recordedEvidence, state.pinnedDigest], () =>
-      buildPinnedManifestArtifacts(host, run, pin),
+    evidence = visualEvidenceFor(
+      host,
+      [run, host._recordedEvidence, snapshotPinKey(pin)],
+      () => reviewedCaptures(buildPinnedManifestArtifacts(host, run, pin), pin),
+      true,
     );
   } else evidence = visualEvidenceFor(host, [run], () => collectRunEvidenceArtifacts(run));
   const open = (visual: RunDetailVisual) => openVisual(host, run, evidence, visual, fileUrl);
@@ -119,7 +99,7 @@ export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unkno
     url: (visual) =>
       visual.source === 'run'
         ? fileUrl(visual.artifact)
-        : recipeRunArtifactUrl(run.id, visual.group, visual.artifact),
+        : recipeRunArtifactUrl(run.id, visual.group, visual.artifact, { pinCurrentGroup: true }),
     open,
     openPair: (pair, visual) => openPair(host, pair, visual, () => open(visual)),
   });

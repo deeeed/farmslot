@@ -328,6 +328,7 @@ export default function RunDetailScreen() {
     recipeRuns,
     selectedRecipeRunId,
     model: evidenceModel,
+    snapshotOnly: pinnedActive,
     attemptsLoading: !recipeRunsLoaded && recipeObservation.status === 'loading',
   });
   const runResults = useMemo(
@@ -662,7 +663,7 @@ export default function RunDetailScreen() {
   const openRunEvidenceArtifact = (
     artifactPath?: string,
     recipeRunId?: string | null,
-    filter?: ReturnType<typeof artifactFilterParamForWorkspaceNav>,
+    filter?: ReturnType<typeof artifactFilterParamForWorkspaceNav> | 'all',
   ) => {
     if (evidencePin.status === 'unavailable') return;
     const recipeRunParam =
@@ -697,7 +698,7 @@ export default function RunDetailScreen() {
         ...targetRouteContext(targetWorkspaceForArtifactRoute(recipeRunParam, targetFilter)),
         recipeRun: recipeRunParam,
         ...pinnedEvidenceParams,
-        ...(targetFilter ? { filter: targetFilter } : {}),
+        ...(targetFilter && targetFilter !== 'all' ? { filter: targetFilter } : {}),
         ...(artifactPath ? { artifact: artifactPath } : {}),
       },
     });
@@ -827,13 +828,6 @@ export default function RunDetailScreen() {
             gatewayUrl={gatewayUrl}
             authHeaders={artifactAuthHeaders}
             evidenceModel={evidenceModel}
-            onOpenAll={() =>
-              openRunEvidenceArtifact(
-                undefined,
-                null,
-                artifactFilterParamForWorkspaceNav('compare'),
-              )
-            }
           />
         )}
 
@@ -1026,7 +1020,11 @@ export default function RunDetailScreen() {
             compareTarget={compareTarget}
             onOpenDecision={openDecisionWorkspace}
             onOpenArtifacts={(artifactPath) =>
-              openRunEvidenceArtifact(artifactPath, DECISION_EVIDENCE_RECIPE_RUN_PARAM)
+              openRunEvidenceArtifact(
+                artifactPath,
+                DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                artifactPath ? undefined : 'all',
+              )
             }
             onOpenRecipe={() => {
               const recipeTarget = recipeWorkspaceParam(workspaceRecipeRunId);

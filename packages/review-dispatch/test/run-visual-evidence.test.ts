@@ -167,3 +167,42 @@ test('captures the run no longer keeps are counted, not shown', () => {
     'Looking for visual captures…',
   );
 });
+
+test('a file its attempt no longer keeps is counted, though the run still lists it', () => {
+  const pruned = group('r1', 'artifacts/recipe-runs/r1', []);
+  pruned.artifactManifest = [
+    { path: 'artifacts/old.png', purpose: 'other', availability: 'pruned' },
+  ];
+  const evidence = selectRunVisualEvidence({ runArtifacts: captures, recipeRuns: [pruned] });
+  assert.deepEqual(
+    evidence.visuals.map(({ label }) => label),
+    ['home.png', 'flow.mp4'],
+  );
+  assert.equal(evidence.missingCount, 1);
+});
+
+test('a failed attempt ranks last even when the run lists its captures first', () => {
+  const evidence = selectRunVisualEvidence({
+    runArtifacts: [
+      { path: 'artifacts/recipe-runs/r1/old.png', purpose: 'other' },
+      { path: 'artifacts/own.png', purpose: 'other' },
+    ],
+    recipeRuns: [failed],
+  });
+  assert.deepEqual(
+    evidence.visuals.map(({ label }) => label),
+    ['own.png', 'old.png'],
+  );
+});
+
+test('a reviewed snapshot shows only the captures it lists', () => {
+  const evidence = selectRunVisualEvidence({
+    runArtifacts: [{ path: 'artifacts/recipe-runs/r2/home.png', purpose: 'other' }],
+    recipeRuns: [failed, promoted],
+    snapshotOnly: true,
+  });
+  assert.deepEqual(
+    evidence.visuals.map(({ key }) => key),
+    ['artifacts/recipe-runs/r2/home.png'],
+  );
+});

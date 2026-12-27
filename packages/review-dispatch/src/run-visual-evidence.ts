@@ -72,9 +72,10 @@ function pathInRun(group: RecipeRunArtifactGroup, path: string): string {
   return `${`${root}/`.slice(at + 1)}${path.replace(/^artifacts\//, '')}`;
 }
 
-function isKept(artifact: RunArtifactManifestEntry | ArtifactRef): boolean {
-  const kept = 'availability' in artifact ? artifact.availability : undefined;
-  return !kept || kept === 'available';
+function availabilityOf(
+  artifact: RunArtifactManifestEntry | ArtifactRef,
+): ArtifactRef['availability'] {
+  return 'availability' in artifact ? artifact.availability : undefined;
 }
 
 export function selectRunVisualEvidence<T extends RunArtifactManifestEntry>({
@@ -82,43 +83,56 @@ export function selectRunVisualEvidence<T extends RunArtifactManifestEntry>({
   recipeRuns,
   selectedRecipeRunId,
   model,
+  snapshotOnly = false,
 }: {
   runArtifacts: readonly T[];
   recipeRuns: readonly RecipeRunArtifactGroup[];
   /** The attempt whose package `model` reads; its paths are that attempt's. */
   selectedRecipeRunId?: string | null;
   model?: Pick<EvidenceReviewModel, 'pairedArtifacts'> | null;
+  /** `runArtifacts` is a reviewed snapshot: an attempt adds no capture that it leaves out. */
+  snapshotOnly?: boolean;
 }): RunVisualEvidence<T> {
   const byKey = new Map<string, RunVisual<T>>();
-  const rank = new Map<string, number>();
-  const missing = new Set<string>();
-  const add = (visual: RunVisual<T>, order: number) => {
-    if (!isKept(visual.artifact)) {
-      missing.add(visual.key);
-      return;
-    }
+  /** What the attempt that made a file says of it; the lists that merely repeat it come second. */
+  const owned = new Map<string, number>();
+  const listed = new Map<string, number>();
+  const gone = new Set<string>();
+  const confirmed = new Set<string>();
+  const add = (visual: RunVisual<T>, order: number, ranks: Map<string, number>) => {
+    const availability = availabilityOf(visual.artifact);
+    if (availability === 'available') confirmed.add(visual.key);
+    else if (availability) gone.add(visual.key);
     if (!byKey.has(visual.key)) byKey.set(visual.key, visual);
-    rank.set(visual.key, Math.min(rank.get(visual.key) ?? order, order));
+    ranks.set(visual.key, Math.min(ranks.get(visual.key) ?? order, order));
   };
 
   for (const artifact of runArtifacts) {
     const kind = runVisualKind(artifact);
     const label = artifact.label?.trim() || basename(artifact.path);
-    if (kind) add({ key: artifact.path, kind, label, source: 'run', artifact }, 3);
+    if (kind) add({ key: artifact.path, kind, label, source: 'run', artifact }, 3, listed);
   }
+  const inSnapshot = snapshotOnly ? new Set(byKey.keys()) : null;
   for (const group of recipeRuns) {
     const order = groupOrder(group, selectedRecipeRunId);
     for (const artifact of group.artifactManifest ?? []) {
       const kind = runVisualKind(artifact);
       if (!kind) continue;
       const key = pathInRun(group, artifact.path);
+      if (inSnapshot && !inSnapshot.has(key)) continue;
       const label = artifact.label?.trim() || basename(artifact.path);
       // The package group's folder holds every attempt, so its listing says nothing of their worth.
       const nested = key.startsWith('artifacts/recipe-runs/') && isPackage(group);
-      add({ key, kind, label, source: 'recipe', artifact, group }, nested ? 5 : order);
+      const visual = { key, kind, label, source: 'recipe', artifact, group } as const;
+      if (nested) add(visual, 5, listed);
+      else add(visual, order, owned);
     }
   }
+  // One list may still name a file that another has recorded as pruned.
+  const missing = [...gone].filter((key) => !confirmed.has(key));
+  for (const key of missing) byKey.delete(key);
 
+  const rank = new Map([...listed, ...owned]);
   const pairs = pairVisuals({ byKey, runArtifacts, recipeRuns, selectedRecipeRunId, model });
   // Below every rank above, so pairs lead in the model's order with each side together.
   pairs
@@ -133,7 +147,7 @@ export function selectRunVisualEvidence<T extends RunArtifactManifestEntry>({
     visuals,
     screenshotCount: visuals.length - videoCount,
     videoCount,
-    missingCount: [...missing].filter((key) => !byKey.has(key)).length,
+    missingCount: missing.length,
     reports: runArtifacts.filter(
       ({ path }) => REPORT_PATH.test(path) && !path.startsWith('artifacts/recipe-runs/'),
     ),

@@ -14,6 +14,7 @@ export function useRunVisualProof({
   recipeRuns,
   selectedRecipeRunId,
   model,
+  snapshotOnly,
   attemptsLoading,
 }: {
   run: Run | null;
@@ -21,11 +22,20 @@ export function useRunVisualProof({
   recipeRuns: readonly RecipeRunArtifactGroup[];
   selectedRecipeRunId: string | null;
   model: EvidenceReviewModel;
+  /** The manifest is a pinned snapshot's. */
+  snapshotOnly: boolean;
   attemptsLoading: boolean;
 }): { evidence: CompanionVisualEvidence; loading: boolean } {
   const evidence = useMemo(
-    () => selectCompanionVisualEvidence({ runArtifacts, recipeRuns, selectedRecipeRunId, model }),
-    [model, recipeRuns, runArtifacts, selectedRecipeRunId],
+    () =>
+      selectCompanionVisualEvidence({
+        runArtifacts,
+        recipeRuns,
+        selectedRecipeRunId,
+        model,
+        snapshotOnly,
+      }),
+    [model, recipeRuns, runArtifacts, selectedRecipeRunId, snapshotOnly],
   );
   return { evidence, loading: attemptsLoading || Boolean(run && runHasTrimmedDetail(run)) };
 }

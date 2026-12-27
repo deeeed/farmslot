@@ -33,7 +33,6 @@ export function RunVisualProofPanel({
   gatewayUrl,
   authHeaders,
   evidenceModel,
-  onOpenAll,
 }: {
   evidence: CompanionVisualEvidence;
   /** More captures may arrive: the run's detail or its recipe attempts are still being read. */
@@ -42,7 +41,6 @@ export function RunVisualProofPanel({
   gatewayUrl: string;
   authHeaders: ArtifactHttpHeaders;
   evidenceModel: EvidenceReviewModel;
-  onOpenAll: () => void;
 }) {
   const [openUri, setOpenUri] = useState<string | null>(null);
   const { pairs, visuals } = evidence;
@@ -105,7 +103,7 @@ export function RunVisualProofPanel({
       {shown.length > PREVIEW_LIMIT ? (
         <Pressable
           accessibilityRole="button"
-          onPress={onOpenAll}
+          onPress={() => setOpenUri(items[0]?.uri ?? null)}
           style={styles.viewAll}
           testID="companion-run-visual-all"
         >
