@@ -48,6 +48,7 @@ import {
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
 import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
+import { removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
 import { FIRST_OUTPUT_DIFF_COPY, readCheckpoint, writeOutputDiff } from './output-diff-files.js';
 import { sha256Text } from './package-store.js';
 import { proofBundleRefFromProofJson } from './proof-bundle-ref.js';
@@ -344,6 +345,7 @@ export async function verifyBlindTrialForDispatch(
       throw new Error('Normal-slot trial prior workspace cleanup is missing.');
     await ownedEpoch(run);
   }
+  await removeUnselectedRecipeHarness(run);
   if (blind.proof) {
     if (!run.taskFile || !blind.isolation) throw new Error('Proof task isolation is missing.');
     // The boundary must protect the same Pi home the worker launches with, so it uses

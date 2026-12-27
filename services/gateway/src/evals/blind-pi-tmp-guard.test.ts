@@ -18,7 +18,7 @@ type ToolCall = { toolName: string; input: Record<string, unknown> };
 type Handler = (event: ToolCall, ctx: { cwd: string }) => { reason: string } | undefined;
 
 /** The extension boundary preparation writes, and the directories a trial's worker has. */
-async function guard(t: TestContext) {
+async function guard(t: TestContext, noRecipes = false) {
   const directory = (prefix: string) => {
     const created = realpathSync(mkdtempSync(prefix));
     t.after(() => rmSync(created, { recursive: true, force: true }));
@@ -32,9 +32,10 @@ async function guard(t: TestContext) {
     [
       '-c',
       `import pathlib, runpy, sys
-runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.Path(sys.argv[2]))`,
+runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.Path(sys.argv[2]), sys.argv[3] == 'true')`,
       fileURLToPath(new URL('./blind-git.py', import.meta.url)),
       path.join(root, 'extensions'),
+      String(noRecipes),
     ],
     { timeout: 4500 },
   );
@@ -54,7 +55,8 @@ runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.
   const cwd = path.join(root, 'repo');
   mkdirSync(path.join(cwd, 'tmp'), { recursive: true });
   const call = (toolName: string, input: Record<string, unknown>) =>
-    handlers[0]!({ toolName, input }, { cwd })?.reason;
+    // As Pi does: the first handler that blocks decides.
+    handlers.map((handler) => handler({ toolName, input }, { cwd })?.reason).find(Boolean);
   return { temporary, cwd, call };
 }
 
@@ -122,4 +124,35 @@ test('the blind Pi guard resolves file tool paths as Pi opens them', async (t) =
   // What a file says is not a path the tool opens.
   assert.equal(call('write', { path: 'a.md', content: 'see /tmp/x' }), undefined);
   assert.equal(call('ls', {}), undefined);
+});
+
+const RECIPES_OFF =
+  'mm-harness and recipe-runner are disabled for this no-recipe baseline trial, by any path';
+
+test('only a no-recipe blind Pi guard refuses the recipe commands by path', async (t) => {
+  const noRecipes = await guard(t, true);
+  const recipes = await guard(t);
+  const runner = 'temp/recipe/harness/mobile/runner/bin';
+  for (const command of [
+    `./${runner}/mm-harness status --json`,
+    `cd "$PWD" && H=${runner}/mm-harness && ID=$($H call ui.screenshot path=a.png)`,
+    `cd ${runner} && ./mm-harness --help 2>&1 | head -5`,
+    '/opt/homebrew/bin/mm-harness status',
+    'node "/opt/lib/node_modules/@metamask/metamask-harness/bin/mm-harness" run a.json',
+    '"$HOME"/bin/recipe-runner run a.json',
+    '/opt/bin/MM-Harness status',
+  ]) {
+    assert.equal(noRecipes.call('bash', { command }), RECIPES_OFF, command);
+    assert.equal(recipes.call('bash', { command }), undefined, command);
+  }
+  // A bare name reaches the capsule's own stand-in, which refuses it.
+  for (const command of [
+    'mm-harness status',
+    'git log --grep mm-harness',
+    'cat docs/mm-harness.md packages/recipe-runner/README.md',
+    'ls node_modules/mm-harness-utils',
+  ])
+    assert.equal(noRecipes.call('bash', { command }), undefined, command);
+  assert.equal(noRecipes.call('bash', { command: 'ls /tmp' }), REFUSED);
+  assert.equal(noRecipes.call('read', { path: `${runner}/mm-harness` }), undefined);
 });

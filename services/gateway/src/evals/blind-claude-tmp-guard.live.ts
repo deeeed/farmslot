@@ -26,6 +26,37 @@ const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; u
 
 type Trial = ReturnType<typeof trial>;
 
+/** One real Claude turn that makes these tool calls. */
+async function runTools(
+  t: TestContext,
+  f: Trial,
+  calls: { name: string; input: Record<string, unknown> }[],
+  launchFor: (claude: string) => ReturnType<Trial['launch']>,
+) {
+  const claude = execFileSync('/usr/bin/which', ['claude'], {
+    encoding: 'utf8',
+    env: originalEnvironment,
+  }).trim();
+  const api = await modelApi(t, calls);
+  write(path.join(home, '.claude/settings.json'), '{"disableAllHooks":true}');
+  const login = { ANTHROPIC_BASE_URL: api.url, CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-claude-login' };
+  Object.assign(process.env, login);
+  t.after(() => {
+    for (const name of Object.keys(login)) delete process.env[name];
+  });
+
+  const { session, close } = await f.start(launchFor(claude), 'claude', 'haiku');
+  const commandId = randomUUID();
+  await f.manager.send('owner', session.id, commandId, 'Run the fixture tools.');
+  const completed = () =>
+    f.manager
+      .read('owner', session.id, 0, 500)
+      .events.some((event) => event.type === 'turn.completed' && event.commandId === commandId);
+  for (const deadline = Date.now() + 30_000; !completed(); await delay(50))
+    assert.ok(Date.now() < deadline, `turn timed out after ${api.toolResults.length} tool results`);
+  return { api, close };
+}
+
 async function probe(
   t: TestContext,
   f: Trial,
@@ -34,10 +65,6 @@ async function probe(
   /** Calls the guard lets through and something else refuses. */
   otherwiseRefused: { name: string; input: Record<string, unknown> }[] = [],
 ) {
-  const claude = execFileSync('/usr/bin/which', ['claude'], {
-    encoding: 'utf8',
-    env: originalEnvironment,
-  }).trim();
   const secret = write(`/tmp/fs-guard-read-${process.pid}.txt`, 'another run left this');
   const evil = `/tmp/fs-guard-evil-${process.pid}.txt`;
   t.after(() => {
@@ -59,24 +86,7 @@ async function probe(
     bash('cat "$TMPDIR/ok.txt" && echo from-bash > "$TMPDIR/bash.txt"'),
     ...otherwiseRefused,
   ];
-  const api = await modelApi(t, [...refused, ...allowed]);
-  write(path.join(home, '.claude/settings.json'), '{"disableAllHooks":true}');
-  const login = { ANTHROPIC_BASE_URL: api.url, CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-claude-login' };
-  Object.assign(process.env, login);
-  t.after(() => {
-    for (const name of Object.keys(login)) delete process.env[name];
-  });
-
-  const { session, close } = await f.start(launchFor(claude), 'claude', 'haiku');
-  const commandId = randomUUID();
-  await f.manager.send('owner', session.id, commandId, 'Run the fixture tools.');
-  const completed = () =>
-    f.manager
-      .read('owner', session.id, 0, 500)
-      .events.some((event) => event.type === 'turn.completed' && event.commandId === commandId);
-  for (const deadline = Date.now() + 30_000; !completed(); await delay(50))
-    assert.ok(Date.now() < deadline, `turn timed out after ${api.toolResults.length} tool results`);
-
+  const { api, close } = await runTools(t, f, [...refused, ...allowed], launchFor);
   assert.equal(api.toolResults.length, refused.length + allowed.length);
   api.toolResults.forEach((result, index) => {
     const call = JSON.stringify([...refused, ...allowed][index]);
@@ -145,3 +155,30 @@ test('a real read-only Claude reviewer of a blind trial has the same guard', dar
   assert.equal(readFileSync(value, 'utf8'), 'base\n', 'the reviewed source stays read-only');
   assert.equal(existsSync(hooked), false, "the reviewed project's hooks do not run");
 });
+
+for (const noRecipes of [true, undefined] as const)
+  test(
+    `real blind Claude ${noRecipes ? 'cannot' : 'can'} run mm-harness by path ${noRecipes ? 'without' : 'with'} recipes`,
+    darwin,
+    async (t) => {
+      const f = trial(t, { noRecipes });
+      const relative = 'temp/recipe/harness/mobile/runner/bin/mm-harness';
+      const harness = '#!/bin/sh\necho "harness ran"\n';
+      write(path.join(f.repo, relative), harness, 0o755);
+      const absolute = write(path.join(f.root, 'provider/bin/mm-harness'), harness, 0o755);
+      const calls = [`./${relative}`, `H=${relative} && $H status`, absolute].map((command) => ({
+        name: 'Bash',
+        input: { command, description: 'Probe' },
+      }));
+      const { api, close } = await runTools(t, f, calls, (executable) =>
+        f.launch({ runner: 'claude', model: 'haiku', executable }),
+      );
+      assert.equal(api.toolResults.length, calls.length);
+      for (const result of api.toolResults) {
+        assert.equal(result.includes('harness ran'), !noRecipes, result);
+        assert.equal(result.includes('disabled for this no-recipe'), noRecipes === true, result);
+      }
+      assert.equal((await close()).processStopped, true);
+      blindGit('restore', f.spec);
+    },
+  );

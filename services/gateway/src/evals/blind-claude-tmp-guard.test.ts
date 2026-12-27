@@ -19,7 +19,7 @@ const DENIED = {
 };
 
 /** The hook boundary preparation writes, run as Claude runs it: one process and JSON on stdin. */
-function guard(t: TestContext) {
+function guard(t: TestContext, noRecipes = false, environment: NodeJS.ProcessEnv = {}) {
   const directory = (prefix: string) => {
     const created = realpathSync(mkdtempSync(prefix));
     t.after(() => rmSync(created, { recursive: true, force: true }));
@@ -34,16 +34,19 @@ function guard(t: TestContext) {
     [
       '-c',
       `import pathlib, runpy, sys
-pathlib.Path(sys.argv[2]).write_text(runpy.run_path(sys.argv[1], run_name='fixture')['CLAUDE_TMP_GUARD'])`,
+pathlib.Path(sys.argv[2]).write_text(runpy.run_path(sys.argv[1], run_name='fixture')['claude_guard'](sys.argv[3] == 'true'))`,
       fileURLToPath(new URL('./blind-git.py', import.meta.url)),
       file,
+      String(noRecipes),
     ],
     { timeout: 4500 },
   );
   const cwd = path.join(root, 'repo');
   mkdirSync(path.join(cwd, 'tmp'), { recursive: true });
   const decide = async ([tool_name, tool_input]: Call): Promise<unknown> => {
-    const child = spawn(process.execPath, [file], { env: { ...process.env, TMPDIR: temporary } });
+    const child = spawn(process.execPath, [file], {
+      env: { ...process.env, ...environment, TMPDIR: temporary },
+    });
     let output = '';
     let errors = '';
     child.stdout.on('data', (chunk) => (output += chunk));
@@ -104,4 +107,30 @@ test('the blind Claude guard leaves the trial directory and the checkout alone',
     ],
     undefined,
   );
+});
+
+test('only a no-recipe worker is refused the recipe commands by path', async (t) => {
+  const worker = { FARMSLOT_BLIND_TRIAL: '1' };
+  const runner = 'temp/recipe/harness/mobile/runner/bin/mm-harness';
+  const calls: Call[] = [
+    ['Bash', { command: `./${runner} status --json` }],
+    ['Bash', { command: `H=${runner} && $H call ui.press test_id=a` }],
+    ['Bash', { command: '/opt/homebrew/bin/mm-harness status' }],
+    ['Monitor', { command: '/opt/bin/recipe-runner run a.json' }],
+    ['mcp__shell__run', { program: '/opt/homebrew/bin/mm-harness', args: ['status'] }],
+  ];
+  const refusal = {
+    hookSpecificOutput: {
+      ...DENIED.hookSpecificOutput,
+      permissionDecisionReason:
+        'mm-harness and recipe-runner are disabled for this no-recipe baseline trial, by any path',
+    },
+  };
+  const noRecipes = guard(t, true, worker);
+  await noRecipes.expectAll(calls, refusal);
+  await noRecipes.expectAll([['Bash', { command: 'ls /tmp' }]], DENIED);
+  await noRecipes.expectAll([['Bash', { command: 'git log --grep mm-harness' }]], undefined);
+  await guard(t, false, worker).expectAll(calls, undefined);
+  // The same trial's reviewer runs this file outside the worker's boundary.
+  await guard(t, true, { FARMSLOT_BLIND_TRIAL: undefined }).expectAll(calls, undefined);
 });
