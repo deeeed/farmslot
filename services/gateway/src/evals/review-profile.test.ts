@@ -169,4 +169,9 @@ test('a prompt that no trial would run is refused; the checklist is what an arm 
   assert.equal((await resolve({ name: 'review' })).entry.flow, 'dev');
   for (const prompt of [{ name: 'strict' }, { name: 'review', hash: 'abc' }, { path: 'a.md' }])
     await assert.rejects(resolve(prompt), /Compare prompts as checklists/);
+  for (const template of [{ name: 'strict' }, { path: 'templates/worker/review-pr-strict' }])
+    await assert.rejects(
+      resolveReviewTemplate('shop', { template }, undefined, {}),
+      /ending in \.md/,
+    );
 });

@@ -46,7 +46,7 @@ export type ResultPackageArtifactRun = Pick<Run, 'id' | 'familyId'> &
 export interface ScanResultPackageArtifactsOptions {
   /** Override which retained bundle supplies archived media; `null` disables bundle merge. */
   bundleRef?: RunArtifactBundleRef | null;
-  /** Prefer verified retained bundle entries ahead of mutable task-dir disk copies (proof trials). */
+  /** Prefer verified retained bundle entries ahead of mutable task-dir disk copies (proof and review trials). */
   preferBundle?: boolean;
 }
 
@@ -281,9 +281,13 @@ export async function scanResultPackageArtifacts(
   strict = false,
   options?: ScanResultPackageArtifactsOptions,
 ): Promise<FamilyObservabilityArtifact[]> {
-  const byPath = await scanDiskArtifacts(taskDir, run, strict);
+  const disk = await scanDiskArtifacts(taskDir, run, strict);
+  const byPath = options?.preferBundle ? new Map<string, FamilyObservabilityArtifact>() : disk;
   for (const ref of resultPackageBundleRefs(run, options))
     await mergeRetainedBundleArtifacts(byPath, run, ref, strict);
+  for (const [file, artifact] of disk)
+    if (!byPath.has(file) && byPath.size < MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES)
+      byPath.set(file, artifact);
   return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 

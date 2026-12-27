@@ -148,6 +148,10 @@ test('a review case keeps its commits through a basket edit and a link, and bloc
     evalLaunchProblems([item], [{ ...arm, promptHash: 'abc' }], 0)[0],
     /instructions from a checklist/,
   );
+  const strict = [{ ...arm, promptName: 'strict-security' }];
+  assert.match(evalLaunchProblems([item], strict, 0)[0], /instructions from a checklist/);
+  const unnamed = [{ ...arm, templatePath: 'templates/worker/review-pr-strict' }];
+  assert.match(evalLaunchProblems([item], unnamed, 0)[0], /ending in \.md/);
   // The gateway fills a pinned ref's commits from the range, so an old pair is never sent.
   const ref = { kind: 'git-ref' as const, ref: 'main', repository: 'example/shop' };
   const pinned = { ...item, source: { ...ref, baseSha: baseCommit, headSha: headCommit } };

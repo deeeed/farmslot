@@ -232,12 +232,12 @@ for (const [runId, runner, model, verdict, costUsd] of bench)
       usage: { costUsd, turns: 41, wallMinutes: 21 },
     }),
   );
-// Two finished reviews of one pinned change, for the scorecards and their comparison.
+// Two finished reviews of one pinned change by one model with two checklists, for the scorecards and their comparison.
 const reviewBench = [
-  ['bench-review-1', 'codex', 'GPT-6.3', 3],
-  ['bench-review-2', 'claude', 'Sonnet 5.6', 1],
+  ['bench-review-1', 'codex', 'strict.md', 3],
+  ['bench-review-2', 'codex', 'quick.md', 1],
 ] as const;
-for (const [runId, runner, model, major] of reviewBench)
+for (const [runId, runner, template, major] of reviewBench)
   writeFileSync(
     path.join(benchRoot, `trial-records/${runId}.json`),
     JSON.stringify({
@@ -252,7 +252,14 @@ for (const [runId, runner, model, major] of reviewBench)
         refRepo: 'example/shop',
         refPr: 77,
       },
-      arm: { runner, model, modelId: model.toLowerCase(), effort: 'high', route: 'hosted' },
+      arm: {
+        runner,
+        template,
+        model: 'GPT-6.3',
+        modelId: 'gpt-6.3',
+        effort: 'high',
+        route: 'hosted',
+      },
       reference: { prereview: { base: 'base', head: 'head' } },
       outcome: {
         vsPrereview: { verdict: 'ACCEPTABLE-ALT' },

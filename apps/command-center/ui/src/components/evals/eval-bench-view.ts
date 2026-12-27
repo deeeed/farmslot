@@ -5,6 +5,7 @@ import {
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILTERS,
   EVAL_BENCH_GROUP_BY,
+  evalBenchArmText,
   evalBenchCostSaving,
   type EvalBenchFilter,
   type EvalBenchGroupMode,
@@ -240,7 +241,7 @@ export class EvalBenchView extends LitElement {
                               <strong>${r.model}</strong>
                             </span>
                           </td>
-                          <td>${r.problemType}<br /><small>${r.route} · ${r.effort}</small></td>
+                          <td>${r.problemType}<br /><small>${evalBenchArmText(r)}</small></td>
                           <td>${r.cases} / ${r.trials}</td>
                           <td>${r.solved} / ${r.scored}${this.reviews(r)}</td>
                           <td>${r.mergeable} / ${r.mergeabilityKnown}</td>
@@ -302,7 +303,7 @@ export class EvalBenchView extends LitElement {
                             @click=${() => this.view.state.set(EVAL_BENCH_COMPARE, [t.runId])}
                           >
                             Compare</button
-                          ><br /><small>${t.area} · ${t.sizeClass} · ${t.route} · ${t.effort}</small
+                          ><br /><small>${t.area} · ${t.sizeClass} · ${evalBenchArmText(t)}</small
                           ><br /><a href=${`#run/${encodeURIComponent(t.runId)}`}
                             >${t.runId.slice(0, 8)}</a
                           ><br /><small

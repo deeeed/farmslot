@@ -48,6 +48,8 @@ export interface EvalBenchTrial extends EvalRerunDimensions {
   verdictVsMerged: string | null;
   mergeable: string | null;
   unscored: string | null;
+  /** The checklist a review trial followed, as its record names it. */
+  checklist?: string;
   /** A review trial's findings, counted; absent for every other trial. */
   reviewOutput?: EvalReviewOutputSummary;
   usage: EvalBenchUsage;
@@ -60,6 +62,8 @@ export interface EvalBenchRollup {
   modelId: string;
   route: string;
   effort: string;
+  /** Review arms that follow different checklists stay separate. */
+  checklist?: string;
   /** Resolved harness identity for `(Harness × Model)` grouping. */
   harnessId?: string;
   harnessLabel?: string;

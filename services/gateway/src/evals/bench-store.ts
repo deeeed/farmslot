@@ -184,6 +184,7 @@ export function parseBenchTrial(
   const harnessProfile = parseBenchHarnessProfile(v, arm);
   const rerun = parseEvalRerunDimensions(v);
   if (!rerun) throw new Error('Invalid benchmark rerun dimensions');
+  const checklist = task.profile === 'review' ? optionalString(arm.template) : null;
   const reviewOutput = parseReviewOutput(outcome.reviewOutput);
   return {
     ...rerun,
@@ -205,6 +206,7 @@ export function parseBenchTrial(
     verdictVsMerged: optionalString(judgedMerged.verdict),
     mergeable: optionalString(judgedPre.mergeable),
     unscored: optionalString(outcome.unscored),
+    ...(checklist ? { checklist } : {}),
     ...(reviewOutput ? { reviewOutput } : {}),
     usage: usage(v.usage),
     original: matches[0] ?? null,

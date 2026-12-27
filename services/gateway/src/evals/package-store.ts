@@ -55,6 +55,7 @@ import {
   type ScanResultPackageArtifactsOptions,
 } from './package-artifacts.js';
 import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
+import { suppliedSource } from './trial-policy.js';
 import { withPinnedRecipeLibraries } from './trial-recipe-libraries.js';
 import {
   captureVisualEvidence,
@@ -658,6 +659,8 @@ export async function freezeEvalFirstOutputPackage(
   const { workerBundleRef, frozenValidationEvidence } = await resolveFirstOutputFreezeInputs(run);
   const snapshot = await captureEvalPackage(run, current, metrics, {
     bundleRef: workerBundleRef ?? null,
+    // The judge reads the captured review, so the package lists that capture, not a later edit.
+    preferBundle: Boolean(link.blind.reviewInput),
     ...(frozenValidationEvidence ? { frozenValidationEvidence } : {}),
   });
   const first = link.blind.firstOutput;
@@ -676,7 +679,7 @@ export async function freezeEvalFirstOutputPackage(
       snapshot.validationEvidence.filter(
         ({ path: file }) => !['artifacts/diff.txt', 'artifacts/diff-stat.json'].includes(file),
       ),
-      link.blind.proof && workerBundleRef
+      suppliedSource(link.blind) && workerBundleRef
         ? (relativePath) => resolveFrozenBundleSourcePath(run, workerBundleRef, relativePath)
         : undefined,
     ),
@@ -705,7 +708,7 @@ async function finalizeFrozenFirstOutputSnapshot(
     frozen.validationEvidence.map(({ path: file }) => file),
     {
       bundleRef: workerBundleRef ?? null,
-      preferBundle: Boolean((blind?.proof || blind?.fixTurn) && workerBundleRef),
+      preferBundle: Boolean((suppliedSource(blind) || blind?.fixTurn) && workerBundleRef),
     },
   );
   const verified = verifyFrozenEvidence(frozen, frozenActual, Boolean(blind?.fixTurn));

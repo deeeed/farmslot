@@ -55,6 +55,10 @@ test('a review record carries its finding counts, and a malformed count is refus
   const parsed = parseBenchTrial(record({ ...reviewOutput, report: 'private' }), 'hash');
   assert.deepEqual(parsed.reviewOutput, reviewOutput);
   assert.equal('reviewOutput' in parseBenchTrial(value, 'hash'), false);
+  const arm = { ...value.arm, template: 'strict.md' };
+  const task = { ...value.task, profile: 'review' };
+  assert.equal(parseBenchTrial({ ...value, arm, task }, 'hash').checklist, 'strict.md');
+  assert.equal(parseBenchTrial({ ...value, arm }, 'hash').checklist, undefined);
   assert.throws(
     () => parseBenchTrial(record({ ...reviewOutput, findings: -1 }), 'hash'),
     /Invalid benchmark review output/,

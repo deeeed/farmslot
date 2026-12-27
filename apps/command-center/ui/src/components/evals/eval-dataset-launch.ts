@@ -130,6 +130,20 @@ function missingQaInputs(item: EvalSelectedCase): string[] {
     : [];
 }
 
+/** What a review arm names that no reviewer would read. */
+function reviewArmProblems(arms: readonly CandidateRow[]): string[] {
+  const named = arms.some(
+    (row) => row.promptHash.trim() || !['', 'review'].includes(row.promptName.trim()),
+  );
+  const unknown = arms.some(({ templatePath }) => !/^$|\.md$/.test(templatePath.trim()));
+  return [
+    ...(named
+      ? ['A review case takes its instructions from a checklist. Compare prompts as templates.']
+      : []),
+    ...(unknown ? ['A review checklist is a worker template file ending in .md.'] : []),
+  ];
+}
+
 export function evalLaunchProblems(
   cases: readonly EvalSelectedCase[],
   arms: readonly CandidateRow[],
@@ -143,10 +157,7 @@ export function evalLaunchProblems(
       const problem = evalRecipeLibrariesProblem(cases, candidateRecipeLibraries(row));
       return problem ? [problem] : [];
     }),
-    ...(arms.some((row) => row.promptHash.trim()) &&
-    cases.some((item) => item.taskProfile === 'review')
-      ? ['A review case takes its instructions from a checklist. Compare prompts as templates.']
-      : []),
+    ...(cases.some((item) => item.taskProfile === 'review') ? reviewArmProblems(arms) : []),
     ...(hasIdenticalArms(cases, arms, reviewMaxRetries)
       ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
       : []),

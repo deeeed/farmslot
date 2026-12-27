@@ -97,12 +97,14 @@ export async function resolveReviewTemplate(
       'A review trial takes its instructions from its checklist. Compare prompts as checklists: name a review-pr template, or pass candidateTemplatePath.',
     );
   const requested = template?.path?.trim() || template?.name?.trim();
+  if (!candidateTemplatePath && requested && !requested.endsWith('.md'))
+    throw new Error(`Review template ${requested} is not a worker template file ending in .md.`);
   const source: ReviewTemplateSource = candidateTemplatePath
     ? {
         markdown: await readFile(candidateTemplatePath, 'utf8'),
         fileName: path.basename(candidateTemplatePath),
       }
-    : requested?.endsWith('.md')
+    : requested
       ? await namedReviewTemplate(project, requested, options)
       : { markdown: DEFAULT_REVIEW_TEMPLATE, fileName: 'review-default.md' };
   const flow = evalTaskProfileFlow('review');
