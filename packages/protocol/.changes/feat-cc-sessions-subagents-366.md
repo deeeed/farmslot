@@ -1,1 +1,0 @@
-- `NativeSessionInfo` and `native.session.list` rows carry `activeSubagentCount` and `activeSubagents` (id, label, start time, at most 12) while a session runs subagents.

@@ -1,1 +1,0 @@
-- Eval runs show their source PR title, case link, Jira key, recipe arm and a BLIND badge in the run list, run detail and family view, and search finds them by PR number, title, Jira key or arm.

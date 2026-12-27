@@ -1,1 +1,0 @@
-- Recipes in an unsandboxed blind trial without a trial CDP port use the slot's browser instead of refusing to run. A sandboxed trial still requires its allocated port.

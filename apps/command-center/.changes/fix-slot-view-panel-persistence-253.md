@@ -1,1 +1,0 @@
-- Add a browser check that Slot View panels and session Workspaces stay as the operator left them across navigation and reloads.

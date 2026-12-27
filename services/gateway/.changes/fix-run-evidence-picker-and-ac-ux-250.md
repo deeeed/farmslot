@@ -1,1 +1,0 @@
-- Return the selected recipe package's `standalone` `covers` links with its recorded evidence.

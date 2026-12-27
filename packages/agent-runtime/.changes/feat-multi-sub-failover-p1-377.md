@@ -1,1 +1,0 @@
-- Add between-turn `native.session.switchProfile` with atomic Claude JSONL transcript bridging and `--allow-account-switch`, Codex `authOverlay` shadow-home parity (`CODEX_SQLITE_HOME` + symlinked shared dirs + private `auth.json` guard), `scope`/`failoverPriority` profile fields, and Codex `CODEX_LB_API_KEY`/`OPENAI_BASE_URL` unset cleanup.

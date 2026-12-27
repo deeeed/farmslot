@@ -1,1 +1,0 @@
-- Stop showing `PR missing` and `Rescue PR linkage` on eval candidate and artifact-only runs, which never publish a PR.

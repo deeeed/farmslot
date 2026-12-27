@@ -1,1 +1,0 @@
-- Add `scripts/agent-device-claims.mjs`: read `agent-device` claims, and stop a verified detached daemon that holds only one simulator.

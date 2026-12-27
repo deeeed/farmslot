@@ -1,1 +1,0 @@
-- Workbench rows keep the one-line progress of an Observable Work unit and leave its named steps to the open chat.

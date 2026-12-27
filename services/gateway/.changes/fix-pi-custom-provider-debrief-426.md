@@ -1,1 +1,0 @@
-- Task debriefs and other gateway LLM calls now work with custom `openai-completions` providers declared in Pi's `models.json`, instead of settling as unsupported.

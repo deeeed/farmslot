@@ -1,1 +1,0 @@
-- `eval.trial.start` accepts `reviewMaxRetries: 0 | 1`. Trials and result packages carry the resulting `fixTurn`, separate from the first output.

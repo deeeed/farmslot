@@ -1,2 +1,0 @@
-- Add `bundleRunEvidence` to the harness entry: stills as WebP and one bounded clip per case.
-- The run evidence page now lives in `@farmslot/evidence-viewer`; the harness still exports it.

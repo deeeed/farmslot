@@ -1,1 +1,0 @@
-- Import dropNotesDelivery from @farmslot/protocol in drop-diagram-controller after Drops Inspect moved the helper.

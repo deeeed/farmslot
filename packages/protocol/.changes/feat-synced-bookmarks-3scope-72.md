@@ -1,1 +1,0 @@
-- Add `operator.pins.get`, `operator.pins.set`, `operator.quickAsks.get`, `operator.quickAsks.set` and their `updated` events for lists kept per signed-in person.

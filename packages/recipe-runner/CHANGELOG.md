@@ -6,6 +6,30 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.53.0 - 2026-12-27
+
+- Export `publishEvidenceStill`, so evidence bundles encode stills the way runs do.
+- Let an `index_artifacts` node list claims in `proves` to file its stills and recordings under them as evidence; planning still refuses a claim that no observation-bound expectation proves.
+- Follow `state_read` sources when deciding whether an assertion observed anything: an assertion over a read of a non-observation (an `index_artifacts` listing, a `set`) no longer proves a claim. Claim derivation follows the source each read recorded at run time, so a templated source is checked too.
+- QA tasks now keep every case execution per acceptance criterion: a failed case blocks the criterion whatever order the cases ran in, and the row note separates product failure, infrastructure error and incomplete proof. A rerun of the same recipe and parameters, or a rerun into the same package directory, supersedes the earlier attempt.
+- A complete failed QA case execution now transfers its claims into the task ledger without becoming the selected attempt (`transferFailedCaseClaims`).
+- A library recipe called more than once no longer overwrites its own captures. When another node already owns a `ui.screenshot` or `ui.capture_surface` path, the later node writes to a numbered sibling (`perps-smoke-2.png`, `-3.png`, …). Numbers already taken are skipped, so the trace and artifact manifest name one file per node.
+- The artifact manifest now refuses to register a path that another node already owns. Before, it silently dropped the second entry and the package failed validation.
+- A run refuses, before it starts, a claim that only `app.status` backs, in any proof mode. The refusal for visual and mixed claims no longer suggests `proofMode: "state"`; it asks for a UI observation or an unverified claim with the real blocker.
+- Each derived claim carries an `evidenceClass` (`observed_behavior`, `controlled_probe`, `tests_only` or `unverified`) taken from the assertions that executed. The weakest check decides, so a shell or test fallback never reads as observed behavior. Packages recorded without the field stay valid.
+- New runs record `proofInferenceVersion` 4. A claim that ends up backed only by `app.status`, through a branch or a templated read, is `missing`, and a retried call keeps every assertion of its last run. Saved packages replay the rule they recorded.
+- Count a proving `ui.wait_for` after a passing `ui.navigate`, and an absence check (its polarity must be literal, not a parameter) also after a passing `ui.wait_for` that checks presence. A bare absence check still proves nothing.
+- Refuse a proving `ui.wait_for` at plan time when no path reaches it after its navigation, input or presence check, including across `call` recipes, branches and teardown.
+- Record `proofInferenceVersion: 3` in new runs, and replay version 2 and unversioned packages under the input-only `ui.wait_for` rule they ran under. An unknown version is refused.
+- Infer an undeclared `proofMode` from the qualifying assertions and the observations they read, as metamask-harness has since version 2. A call that only asserts state is no longer visual because it also touched the UI, and an `assert_output` over a UI query is now visual, so it needs a recording. Unversioned packages keep their original mode.
+- Refuse a recipe whose undeclared `proofMode` is inferred as visual while the task registers the claim as `state`; declare `proofMode: "state"` in the recipe to keep a text, value or presence check. Validation of versioned packages also compares the stored proof mode.
+- Add bounded read-only `capture-helper` health and age preflight (`preflightCaptureHelper`, `inspectCaptureLockOnBusy`, `whenCaptureSlotFree`) keeping the configured socket endpoint strictly authoritative, warning without blocking on healthy long-lived daemons, preserving native `flock` cleanup, and failing fast on unresponsive daemons or persistent `stream`/`capture` locks.
+- Sync task acceptance ledgers (`artifacts/acceptance-status.json` and `artifacts/latest-valid-recipe-run.json`) automatically on complete passing bound runs (`RECIPE_TASK_DIR` / `FARMSLOT_TASK_DIR`), preserving registered `proofMode`, skipping partial `--stop-after-node` runs, and adding `--unbound` / `taskAcceptance: 'host' | 'off'` opt-outs.
+- Move `commandHelperPaths` into `@farmslot/recipe-runner` with explicit static helper path preflight diagnostics covering `.ts/.js/.sh/.mjs/.cjs/.jsx/.tsx/.py`.
+- Recordings waiting for the host's capture slot no longer keep an outdated capture-helper broker alive. They wait for it to exit when idle, without connecting, and other retries are jittered so parallel slots do not poll in step.
+- A capture-helper broker that is outdated and has no idle timeout fails the recording at once instead of after the full wait. Capture-slot messages no longer point at the shared lock file or suggest stopping the process that holds it.
+- Added the `@farmslot/recipe-runner/task-acceptance-ledger` export: the one task acceptance-ledger writer (claim transfer, registration and `proofMode` checks, evidence path refusals, QA case merge) shared by the engine sync and `@farmslot/agent-runtime` worker scripts.
+
 ## 0.52.12 - 2026-12-18
 
 - Reject `index_artifacts` entries whose `nodeId` does not match the indexing node at runtime.

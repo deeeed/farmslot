@@ -1,1 +1,0 @@
-- `proof-before-pr` documents `--evidence off|stills|clips` and where an indexed still appears on the evidence page.

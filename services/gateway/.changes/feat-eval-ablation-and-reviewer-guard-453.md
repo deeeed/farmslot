@@ -1,3 +1,0 @@
-- `eval.trial.start` accepts `recipeLibraries: []` for a no-recipe baseline: the blind worker gets no recipe library, and `mm-harness` and `recipe-runner` refuse to run in its capsule. It is a separate candidate from an omitted selection, and needs the blind capsule.
-- Native Claude reviewers of blind capsule trials now get the trial's guard against the host's shared `/tmp`, which only the trial's worker had.
-- A blind capsule trial's fix-turn worker reopened from its own context keeps the capsule and its environment.

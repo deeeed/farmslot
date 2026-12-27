@@ -1,2 +1,0 @@
-- Add the `lead.mode` operator preference: the built-in Co-Pilot (default), one pinned chat, or off.
-- Register the Command Center `#home` page as a view link. Companion opens it on its Fleet tab.

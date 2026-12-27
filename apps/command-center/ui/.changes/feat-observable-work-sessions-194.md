@@ -1,1 +1,0 @@
-- Sessions rows, the chat header and the session switcher show a chat's Observable Work progress, with badges for an open decision and a verified pass.

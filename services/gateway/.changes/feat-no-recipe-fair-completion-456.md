@@ -1,1 +1,0 @@
-- A no-recipe eval trial (`recipeLibraries: []`) completes without acceptance verdicts, and its reviewer no longer asks for recipe proof. Its fix turns use the pack's `review-fix-no-recipes.md` when present.

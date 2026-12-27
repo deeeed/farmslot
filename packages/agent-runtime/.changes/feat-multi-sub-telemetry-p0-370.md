@@ -1,1 +1,0 @@
-- Add bounded zero-token Claude `get_usage` control probe with fail-open fallback to cached seat quota, parse `loginExpiresAt` into `authHealth`, and emit structured `quota.updated` events from live `rate_limit_event` frames.

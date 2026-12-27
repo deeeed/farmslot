@@ -1,1 +1,0 @@
-- Quota windows carry an optional `group` for providers that meter model pools separately, and the shared quota view model (reset countdowns, window titles, fleet quota rows) now lives in `@farmslot/protocol`.

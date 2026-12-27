@@ -1,1 +1,0 @@
-- Derive session primary repo via `explicit repo -> cwd git repo -> sole linked PR repo -> project`, expose `secondaryRepos` on projected session/workbench contracts, and add shared GitHub PR URL parsing, repo matching, and `+N repos` / `+N PRs` badge formatters.

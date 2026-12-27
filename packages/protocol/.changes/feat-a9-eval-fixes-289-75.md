@@ -1,1 +1,0 @@
-- `EvalTrialIsolation` records `providerRootEnv`, and omits `browserCdpPort` when the trial's worker uses the slot browser.

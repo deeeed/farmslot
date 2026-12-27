@@ -6,6 +6,94 @@ All notable changes to `@farmslot/command-center` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.24.0 - 2026-12-27
+
+- Share the evidence layout check's sample run with the docs captures. Command Center itself does not change.
+- Add `prove-sessions-parity.mjs`, a browser proof that every old Runs link and run-list workflow works on the Sessions surface that replaced it. Other proof scripts open the run list at `#sessions?kind=run`.
+- Add `prove-sessions-workbench.mjs`, a browser proof of the `#sessions` workbench's checklist, linked-pane and attention controls on a private gateway.
+- The offline route check covers the new `#devices` hub.
+- Add `scripts/prove-analytics-cost.mjs`, a live canary that checks the `analytics.query` cost rollup against run-detail subtotals and a native session record.
+- Extend the live proof of on-demand panels to conversation code, the Co-Pilot alert and the shell's menus and dialogs.
+- Command Center gains context-aware `Cmd+F` / `Ctrl+F` search focus and a find-on-page bar with match stepping (`Cmd+G`, `Cmd+Shift+G`).
+- feat: recognize `<inline-token-composer>` as an editable text control in `scripts/cdp.mjs`
+- Add a browser check that drives Command Center from the keyboard on the built bundle: chats, terminals, the Sessions workbench, page shortcuts and the shortcuts list.
+- The Command Center development guide now requires hover, pointer and keyboard focus feedback on every clickable row, link and toggle.
+- `prove-live-subagents.mjs` verifies live subagent pills, unfolded rows with elapsed clocks, click-through navigation, contrast, and settling in Sessions and Pinned Workspaces at 1440 and 390.
+- Command Center Settings meets WCAG AA contrast and adds tooltips, next steps and grouped navigation.
+- `scripts/prove-shell-redesign.mjs` checks the Command Center shell end to end against a private gateway: real clicks and keys at 1280x860 and 375x812 cover the top bar, filters, sidebar, Quick Actions, Settings tabs, Co-Pilot sidekicks, density presets, the Chat / Workspace split and fullscreen drops.
+- Command Center keyboard shortcuts come from one registry and can be rebound in Settings → Shortcuts; choices sync per account across Web and Desktop.
+- `Cmd/Ctrl+B` toggles the app sidebar, `Cmd/Ctrl+1`–`7` open the top sidebar pages, `Cmd/Ctrl+Alt+N` opens New Session, and the Slot View file sidebar moves to `Cmd/Ctrl+Shift+B`. A focused terminal keeps `Ctrl+B` for tmux.
+- Add `prove-sidebar-and-close-keys.mjs`, a browser proof of the sidebar's icons and jump keys and of what each `Cmd+W` or `Option+W` closes.
+- `scripts/prove-cc-quick-ux.mjs` checks the Sessions state pills, pinned child lanes, and retained chat attachments with real input against a private gateway, at 1280x860 and 375x812.
+- Add `prove-launch-memory.mjs`, a browser proof that CLI Terminal and New Chat share the last machine and recent folders.
+- `scripts/prove-session-watches.mjs` checks session watches end to end. It starts a private gateway with the fixture runner and runs the real CLI. Timer and run wakes must land in the session queue, `unwatch` must cancel, and a pending watch must survive a restart. With `FARMSLOT_CDP_PORT` set, it also opens the Activity drawer at 1280x860 and 375x812 and cancels a watch with real clicks.
+- `scripts/cdp.mjs click` takes `--double` (real double-click) and `--drag <dx>` (press, move, release), and `key` accepts arrow keys, `Home`, `End`, and letters such as `Meta+j`.
+- Add `prove-front-door.mjs`, a browser proof of Progress Home, Ideas, Fleet Health, Lead Mode, ticket dispatch, the Quick Shell and the close key over each of them.
+- Add `prove-drop-annotations.mjs`, a browser proof of review notes on drops at desktop and phone sizes: markdown and pin/box notes, links inside the drop staying clickable, and the exact `native.session.send` request when notes are sent or refused.
+- `scripts/prove-drop-preview.mjs` checks drop links in Chat end to end against a private gateway: real clicks at 1280x860 and 375x812 open the preview, go to the full page, follow a link inside the drop and come back.
+- Add `prove-drop-inspect.mjs`, a browser proof of Inspect mode and layout checks on the Drops page and beside Chat: find a clipped button at 390 px, queue and send it once, then republish and see it resolved. It also refuses a forged sibling frame and compares the raw bytes and policy before and after.
+- Add `prove-drop-intents.mjs`, a browser proof of note intents and of picking diagram parts, which can also check every node and arrow of a given HTML drop.
+- Add a browser proof for Changes and Edit diagram on the Drops page and beside Chat.
+- Add `prove-drop-revisions.mjs`, a browser proof of drop comparison and the Mermaid source editor.
+- Added a browser proof that eval runs show their source, arm and BLIND badge to operators in Command Center.
+- Browser proof for the Evals page: `scripts/prove-evals-page.mjs` walks datasets, launch, live runs and scorecards on desktop and phone.
+- Prove the farm-first workspace picker in a real browser with `prove-workspace-picker.mjs`: two nodes, live chats and runs, by mouse and by keyboard, at desktop and phone size.
+- Add a live browser proof of the fleet health pill and Doctor overview.
+- Session health no longer warns that a large session log risks a host crash: the log is shown as a plain size with what it costs, disk space and host startup time, and is flagged from 512 MB instead of 50 MB.
+- Add `prove-linked-work-drops.mjs`, a browser proof of linked drop titles, order, expiry and deletion.
+- Added `prove-live-plan-panel.mjs`, an end-to-end browser proof of the Live Plan drawer.
+- Added a browser proof for the Needs You channel (`scripts/prove-needs-you-channel.mjs`): ranking, badge, filters, keyboard triage and answering, at desktop and phone size.
+- Sessions rows, the chat header and the session switcher show a chat's Observable Work progress, with badges for an open decision and a verified pass.
+- The Observable Work browser proof covers named steps, the header checklist and the New Chat option.
+- Open the Work Inspector from a chat to see its steps, proofs, Git state, pull requests, decisions and session health. A step opens in place, evidence can be previewed, and the open tab is part of the link.
+- Session rows show each step as a segment, and flag stale proofs, PR checks and session logs over 50 MB.
+- Add a Terminal tab to the chat Workspace: start a tmux terminal in the chat's folder or attach a running pane, and follow it live beside the conversation.
+- Copy a linked pane's tmux target or send it to the chat, unlink it without stopping it, or end its session after confirmation.
+- Choose the working directory of a new CLI terminal.
+- Browser proofs that keep their results no longer leave their temporary farm in `/tmp` after a pass.
+- `cdp.mjs click --drag <dx>,<dy>` drags vertically too, and replays native HTML5 drags as real drag input so drag-and-drop proofs reach `dragover` and `drop`.
+- Sessions whose log passes 50 MB show its size in the chat alert with a **Roll over** button. One confirmation starts a fresh session with a short handover, closes the old one without deleting its log, and opens the new one.
+- Pinned chats fold child lanes closed more than 24 hours ago behind a `+N archived` row. Open, failed and recently closed lanes stay in view.
+- Add a browser proof that a run with captures leads with them on Command Center.
+- Verify separate running and failed counts when navigating to Runs.
+- Refined `#sessions` overview chrome with compact chat/terminal icons, single-row pane headers, `+ Terminal` shortcut, neutral grid hide/clear actions, quiet unfocused tiles, and fast dark tooltips.
+- The Sessions rail replaces the worker panel: the type-escape baseline drops the old panel test entry.
+- Slot View puts the chat first, with files, diffs, Drops, run steps, gates and the simulator in a shared workbench beside it.
+- `prove-slot-workbench.mjs` checks the whole flow in a real browser: every kind of chat link, the four positions across reloads, and a ready and a review gate decided from the workbench.
+- Add a live proof of the workspace file index, Quick Open and mentions: `scripts/prove-workspace-files.mjs`.
+- Open Slot View in IDE mode: files, search and source control on the left, tabbed and split editors in the middle, and the chat or terminal docked at the right or the bottom. `IDE | Chat` in the header switches to the chat-first layout, and the choice is kept.
+- Keep the sidebar and the chat open when a file link in the chat, the terminal, Problems or PR comments opens a file at its line.
+- Add `Cmd+N` for a new file in Slot View where the browser leaves the key to the page, and say why a new file could not be created.
+- Keep a gate open in Slot View after a reload, and show the file text at the right line when a problem or PR comment names a file that is open as a diff.
+- Add a real-browser proof of recipe evidence and replay in Run Detail, and drop the Slot View recipe drawer from the older proofs.
+- Added a browser proof for changing a chat's model and continuing it in another runner
+- Added a browser proof for new worktrees and file restore
+- Prune the type escape baseline.
+- `prove-work-inspector-links.mjs` checks the Work Inspector of a chat outside the pool in a real browser: its project, diff, files and slot handoff, and Drops beside node-verified proofs, at 1440 and 390.
+- Runs is back in the sidebar with its active run count, and the run list's controls keep clear of the window's right edge.
+- `yarn format` and `yarn format:check` cover every workspace of the repository, not only Command Center, and use the ignore rules CI uses.
+- Added `prove-dead-terminal-close.mjs`, a browser proof that an ended terminal tile says so and closes for good.
+- Add `prove-drop-links.mjs`, a browser proof of every kind of link in an HTML drop, on the Drops page and beside Chat, and `prove-desktop-drop-links.mjs`, the same in the Desktop app.
+- Rename **Roll over** to **Replace session**, which starts a fresh session and closes this one, and **Hand over** to **Copy handover brief**, which leaves this one open.
+- Large chats on slow links get 45 seconds to open instead of 15.
+- A browser proof covers the instruction file preview and the recorded launch text.
+- `prove-launch-memory.mjs` and `prove-front-door.mjs` cover the New Chat node buttons and the tool approval buttons, and start only fixture runners.
+- The front door proof covers the dispatch queue banner on Progress Home at desktop and phone sizes.
+- `scripts/prove-cc-quick-ux.mjs` now expects the Doctor sections the gateway defines, not a fixed count of seven, and names any section the panel misses. On phones it waits for the sidebar to clear the composer before dropping a file.
+- Extend `prove-front-door.mjs` to open Quick Shell without a mouse on two nodes, and add the UI rule behind it: direct buttons instead of dropdowns for small or recent sets.
+- The session rollover proof also covers old Antigravity sessions: healthy context shows no health banner, 88% context does.
+- Add a live browser proof for Compare by AC: the latest valid attempt over its baseline, one card or line per criterion, a bug fix side by side, and thumbnails for unlinked media.
+- A finished work unit shrinks from the full-width bar to a small `Work · Done` chip once the chat moves on. The Work Inspector lists the chat's past units and opens any of them.
+- Fix scrolling across Doctor and Settings tabs (`#doctor`, `#config`, and `#config/interface`) so each tab fits the remaining viewport height below the tab strip without clipping or double scrollbars.
+- Extend the live Needs You, Home and sidebar lane browser proofs to cover links to each decision's own screen and lane names.
+- Add a browser check that Slot View panels and session Workspaces stay as the operator left them across navigation and reloads.
+- `scripts/prove-card-receipt-sync.mjs` checks in two real browsers that a decision card dismissed or answered in one closes in the other.
+- Sessions now shows one row per tmux session with a window count and the most urgent status. Click a window tab to switch without opening another tile.
+- The front door browser proof covers `Open chat` in the Work Inspector, with Back and Forward.
+- Extend the lazy-panel browser proof to the Fleet view: other pages leave its code out, and a failed load can be retried.
+- Add a live browser proof for the panels Command Center loads on first use; it and the shell proof share one sign-in and viewport setup, and the new proof can run against the built bundle.
+- `prove-slot-view-perf.mjs` measures Slot View in Chrome: slot, file and diff switches, run search and scroll, and live run changes.
+
 ## 0.23.0 - 2026-12-18
 
 - Extend type-escape ratchet to block new `as unknown as` casts in test files and prune stale Command Center guidance.

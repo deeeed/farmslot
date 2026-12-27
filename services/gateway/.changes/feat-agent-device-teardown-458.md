@@ -1,1 +1,0 @@
-- Stop the detached `agent-device` daemon left on a slot's iOS simulator and release its device claim when a run ends, a slot is released or cleaned up, and before an idle slot's preflight. A daemon that also holds another device is left running.

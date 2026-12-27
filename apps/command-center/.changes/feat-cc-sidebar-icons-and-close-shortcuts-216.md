@@ -1,1 +1,0 @@
-- Add `prove-sidebar-and-close-keys.mjs`, a browser proof of the sidebar's icons and jump keys and of what each `Cmd+W` or `Option+W` closes.

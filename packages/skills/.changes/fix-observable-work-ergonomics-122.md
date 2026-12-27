@@ -1,1 +1,0 @@
-- Document `--root`, `check`, `reconcile`, `verify --require-pass` and the `--review` flags in the `observable-work` skill.

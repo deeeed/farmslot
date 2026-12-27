@@ -1,1 +1,0 @@
-- Add `captureLinks` to `RunRecordedEvidenceReview`: images of the selected package that the run's evidence manifest says cover a criterion, for display only.

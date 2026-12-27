@@ -1,1 +1,0 @@
-- Evidence captions name each claim's evidence class.

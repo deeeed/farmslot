@@ -1,1 +1,0 @@
-- Add `scope`, `failoverPriority`, `native.session.switchProfile` RPC types, and `account.switched` event for multi-subscription failover.

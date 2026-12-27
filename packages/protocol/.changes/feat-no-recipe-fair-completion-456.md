@@ -1,1 +1,0 @@
-- Document that an explicit `acceptance.require: false` in a frozen terminal contract waives the acceptance ledger for a no-recipe eval trial.

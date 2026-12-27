@@ -1,1 +1,0 @@
-- Added a browser proof for the Needs You channel (`scripts/prove-needs-you-channel.mjs`): ranking, badge, filters, keyboard triage and answering, at desktop and phone size.

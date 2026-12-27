@@ -1,1 +1,0 @@
-- `prove-launch-memory.mjs` and `prove-front-door.mjs` cover the New Chat node buttons and the tool approval buttons, and start only fixture runners.

@@ -1,1 +1,0 @@
-- Add one shared selection of a run's screenshots, videos and before/after pairs, gathered across the run's files and every recipe attempt, for both run pages.

@@ -6,6 +6,15 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.33.0 - 2026-12-27
+
+- Share the orphaned `agent-device` daemon checks with the gateway's slot cleanup. Reclaiming a device on open behaves as before.
+- When a deleted checkout leaves an `agent-device` daemon holding a device, opening that device now stops the orphaned daemon, releases its claim and retries once. A daemon whose state directory exists, or that holds another device, is never stopped.
+- Add `withFarmslotMetroConfig` so Expo and React Native apps stop reloading when recipe runs write to `.task/`, `.agent/`, `temp/` and other artifact directories in the app or monorepo root. The React Native CLI wrapper uses the same rules.
+- `farmslot-adapter-rn doctor` now fails when a project's Metro config or root `.watchmanconfig` does not ignore recipe output, and prints the fix.
+- A failed QA case run on React Native now records its failure against its acceptance criteria instead of dropping it.
+- Set `taskAcceptance: 'host'` in `runExpoRecipeDocument`, preserve registered `proofMode`, and write engine claims via `transferEngineClaims` before advancing `latest-valid-recipe-run.json` so bound Expo runs publish once in canonical order.
+
 ## 0.32.0 - 2026-12-18
 
 - Export `resolveAgentDeviceStateDir(device, env)`, the agent-device state dir a recipe run uses, so tools that clean up after a run read the same directory.

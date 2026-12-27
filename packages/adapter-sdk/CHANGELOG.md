@@ -6,6 +6,16 @@ All notable changes to `@farmslot/adapter-sdk` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.32.0 - 2026-12-27
+
+- Add `buildEvidenceReviewBundle` to the evidence entry: one finished run as a portable, scrubbed bundle (ADR-082).
+- Add `evidenceClipWindow`, `confineEvidenceClipTime`, `evidenceClipPlayFromSec`, `evidenceClaimHeading` and `evidenceInlineClipForRow` to the evidence entry so both review clients confine inline AC sub-clip playback the same way and stop repeating the AC id in card headings.
+- Fixed a crash of the evidence review model on a valid recipe package that recorded no claims.
+- Evidence captions name each claim's evidence class.
+- Open saved evidence packages under the proof rule recorded in their invocation, so an older `ui.wait_for` recording is never refused by a newer rule.
+- Show a criterion's own stills, and images its run manifest links to it, as that criterion's proof (`row.proof`, `captureLinks`) instead of leaving them Unassigned.
+- Add `evidenceRowLayout` and `evidenceFallbackMedia`, so every client lays out a pair, a single proof or a compact row by the same rules.
+
 ## 0.31.9 - 2026-12-18
 
 - Align workspace dependency ranges with the @farmslot/protocol@0.97.0, @farmslot/recipe-runner@0.52.12 release cohort.

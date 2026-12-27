@@ -1,1 +1,0 @@
-- Added `prove-live-plan-panel.mjs`, an end-to-end browser proof of the Live Plan drawer.

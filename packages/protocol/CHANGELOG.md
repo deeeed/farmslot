@@ -6,6 +6,231 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.98.0 - 2026-12-27
+
+- `EvalTrialIsolation` records `providerRootEnv`, and omits `browserCdpPort` when the trial's worker uses the slot browser.
+- Add ADR-080 Part A unified `#sessions` workbench contracts (`WorkbenchRecord`, `WorkbenchEntityRef`, `WorkbenchRowKey`, `RunOrigin`), RPC schemas (`workbench.list`, `workbench.get`, `runtime.capability.claims`), ADR-071 resource keys, and URL view parameters (`kind`, `facet`, `sel`, `pane`).
+- Add the ADR-080 Part B shared-device contracts: `$shared` device classes and physical claim ids, isolation policies and `isolation-receipt-v1`, durable windows and handoffs, lease authority (including `legacy-unattributed`), the canonical decimal principal generation, and the ADR-081 control binding.
+- Add `slotEpoch` and `residualsVerifiedAt` to machine park records.
+- The workbench tree, grouping and filter rules that Command Center used are now exported, so Companion shows the same rows the same way.
+- `#runs` links resolve to the run list in Sessions (`#sessions?kind=run`) with every parameter kept, and Companion links to the run list round-trip to it. `normalizePlanAliasRoute` is renamed `normalizeViewAliasRoute`.
+- Run links keep more of their meaning in Companion: a finished-only list stays finished-only, a tagged list opens every run, and a recording link still names its position when shared back.
+- `sortRunListView` and `matchesWorkbenchQuery` are exported, so both apps sort runs the same way and search sessions by the gateway's own rules.
+- The `facet` parameter marks an address as a Sessions workbench view, so it is now written for All too, and a search or grouping shared from Companion opens the workbench.
+- A link to a saved evidence snapshot keeps its snapshot between Command Center and Companion, instead of opening the current evidence.
+- A Command Center link to a report in a pinned snapshot names the snapshot.
+- Add `native.session.task.attach`, `native.session.tmuxLinks.update` and `workbench.attention.resolve` (all admin-only), and report each chat's checklist progress, linked tmux panes and open request in the workbench contracts.
+- Add the ADR-081 device control contracts: canonical device targets, control sessions, input events, UI and host tools, typed refusal codes, and the fleet device inventory.
+- Add `device.inventory.fleet`, `device.control.takeOver`, `device.control.release`, `device.input`, `device.tools.ui`, `device.tools.host`, `runtime.capability.retryClean` and the `device.control.changed` event.
+- Record human interventions on a run and the control override on a shared-device window.
+- Give `#devices` URL state for the focused device, stream tier and tools drawer, and a Companion `/devices` link.
+- Share the device lease, control, stream and tool decisions between Command Center and Companion.
+- Add the ADR-081 v2 screen-stream envelopes (`0xAE` node→gateway, `0xDE` gateway→browser) with `encodeNodeFrameV2`/`decodeNodeFrameV2`, `encodeStreamFrameV2`/`decodeStreamFrameV2` and `isSeqAfter`; flag bit 6 marks gateway catch-up replay frames.
+- Add stream quality tiers (`ScreenStreamTier`, `SCREEN_STREAM_TIER_PROFILES`, focus caps, `maxScreenStreamTier`). `stream.subscribe` and `screen.subscribe` gain `protocolVersion`/`tier` (and `consumerId` for nodes).
+- Add the `stream.requestIdr` and `screen.requestIdr` methods (`StreamRequestIdrResult`) and the `stream.tierChanged` event (`StreamTierChangedPayload`).
+- `stream.subscribe` accepts `retier: true` for tier-only changes; any other repeat subscribe restarts the viewer on a keyframe (fresh decoder after pause/resume).
+- Add the `EvidenceReviewBundle` schema with its validator, verdict reducer and content-addressed id (ADR-082).
+- Add the `EvidencePublisher` contract and validation for `project.json` `evidence.publish`.
+- Evidence bundles take mode `off`: verdicts and case counts with no still or clip. The PR evidence section says media is off and has no link.
+- The PR evidence section shows the bundle's one GIF preview beside its review link, under the same HTTPS and private-address rule.
+- Refuse a bundle whose criterion ids differ only in spaces, since its table would print them alike.
+- Add `evidenceReview` to the publication package and one shared sink secret rule, `evidenceSinkSecretIssue`.
+- Add `renderEvidencePrSummary`: a criteria table and review link for a pull request, from an evidence bundle (ADR-082).
+- Check the `region` of an `s3` evidence sink. Its `publicUrl` is the address of the bucket's root.
+- Add the GitHub sign-in and account-link contract (`auth.github.start`, `auth.github.link.start`, `auth.github.link.complete`), the signed-in person's GitHub login, and the `githubSignIn` capability.
+- Share the "Mine" rule for pull requests and add the `pr.mine.adopted` preference, so PRs you took over follow you to every device. `operator.prefs.set` changes it with `takeovers`, on gateways with the `prTakeovers` capability.
+- Add the `member` role and workspace access, the member board, review-request and machine reads (`member.pr.list`, `member.review.list`, `member.node.list`), `prReview.request`, `prReview.held.list/accept/decline` and `pairing.createSelf`.
+- Record on accepted review work who asked for it (`requestedBy`), and the note a team owner chose to pass on.
+- Add member machines: `node.enrollment.create/redeem/list/approve/revoke/leave`, the pool `registration` block and link-only pools, which no reader can turn back into an SSH target.
+- Add analytics record schema v3 cost contracts: `UsageBillingMode`, `AnalyticsUsageTotals`, `AnalyticsUsageSlice`, the `usage` block on `RunAnalyticsRecord`, and `kind: 'session'` records for native chat and Co-Pilot sessions.
+- Extend `analytics.query` additively with `projects`, a gateway-resolved `window`, `bucket`, `billing` and `include`, returning `AnalyticsCostResult` (totals with prior-window deltas, billing-mode series, project/model/seat/role/flow rollups, top runs, failed spend, coverage).
+- Add `analyticsQueryParams` validation, `#analytics` view-state fields (`view`, `range`, `project`, `metric`, `from`, `to`) and CSV/JSON cost export helpers.
+- Quota windows carry an optional `group` for providers that meter model pools separately, and the shared quota view model (reset countdowns, window titles, fleet quota rows) now lives in `@farmslot/protocol`.
+- `NativeSessionInfo.cwdGit` carries the repo and branch the owning host detected for the session cwd. `withDetectedGitLinks` fills unset work-link `repo` and `branch` from it, and `normalizeNativeSessionCwdGit` checks host-reported values.
+- `repo:` session search accepts a bare or quoted checkout name and nested paths, as well as `owner/name`.
+- Add `auto_recycle.cancelled_hold_hours` and `auto_recycle.refresh` project settings, and `Run.slotReclaimed.reason` for holds that ended without another run's request (`byRunId` is now optional).
+- Merged-PR eval sources record the PR's own base and head commits as `prBaseSha` / `prHeadSha` provenance next to the landed `baseSha` / `headSha`.
+- Let a client load native conversation code on first use: `createResourceCacheCore` takes a `conversationRuntime`. `createGatewayResourceCache` still bundles it.
+- feat: export `pasteSizeLabel`, the length of a pasted text in lines or bytes
+- `NativeSessionInfo` and `native.session.list` rows carry `activeSubagentCount` and `activeSubagents` (id, label, start time, at most 12) while a session runs subagents.
+- Add the `ui.keyboardShortcuts` operator preference: per-identity keyboard shortcut overrides, action id to chord.
+- Add the `launch.memory` operator preference: the last machine and up to 10 recent folders one identity launched in, with `launchRecord`, `mergeLaunchMemory` and `launchFoldersFor`. Saving it adds launches instead of replacing the list (`applyOperatorPrefs`).
+- `OperatorPrefsClient.sync()` now makes every caller wait for the one read in flight.
+- `deriveNativeSessionActivity` returns what a native session is doing now: running tools with the full command, start time, elapsed time and output tail; open approvals and questions; queued follow-ups with why each waits; active watches; and a compact pill summary. `session-liveness` is unchanged.
+- Session watch contracts: `native.session.watch.list`, `native.session.watch.create`, `native.session.watch.cancel`, the `native.session.watches.changed` event, run, PR, timer and interval specs with bounds (16 active per session, interval at least 30s, at most 96 ticks), and duration and PR reference parsers.
+- Add `buildChatSessionMentionIndex` and `resolveChatSessionMention` to resolve inline-code session names and IDs from `native.session.list` into session view links.
+- Add bounded `NativeSessionSkillDescriptor` (`name`, `description` capped at 200 chars, `argumentHint`, `source`), optional `skillSource` on `NativeSessionAdvertisedCommand`, and shared `nativeSessionSkills`, `filterNativeSessionSkills`, `normalizeSkillDescription`, `normalizeSkillPickerInput`, `normalizeAdvertisedCommandsForSession`, and `skillRunPrompt` helpers.
+- Add the `lead.mode` operator preference: the built-in Co-Pilot (default), one pinned chat, or off.
+- Register the Command Center `#home` page as a view link. Companion opens it on its Fleet tab.
+- Add the analytics view model Command Center and Companion share: cost KPIs, billing split, timeline, ops cards, number and delta labels, and filter edits.
+- Map `#analytics` view links to the Companion `/analytics` screen and back.
+- Command Center `#home` links now open Companion's Progress Home instead of its Fleet tab, and links to Companion's Home open `#home` in Command Center.
+- Source selections accept run-only `commit` (full commit SHA) and `local-patch` (`baseCommit`, `patchSha256`, ingress-only `patchContent`, `label`) selections; pins, lock entries, receipts and run provenance carry `baseCommit`, `patchSha256`, `patchLabel` and `containsLocalPatch`.
+- Add `validateSourcePatch`, `validateSourcePatchPayload`, `sourcePatchSha256`, `isSourceCommitId`, `sourceSelectionLabel`, `stripSourcePatchContent` and the intended-versus-resolved projection `deriveSourceIntendedResolved` (exposed on each source status row as `comparison`).
+- `validateSourceSelection(s)` take a `SourceSelectionPolicy` (`scope`, `allowLocalPatch`); local patches are refused unless the caller opts in, and one run's encoded patches must total at most `SOURCE_PATCH_AGGREGATE_MAX_BYTES` (768 KiB). Add `evalHarnessSourceEntry` for source-only `eval_harnesses` entries and an `execution` (`pending` | `verified`) state on the intended-versus-resolved view; planned runs compare against their reported lock.
+- Execution is `verified` only from a clean receipt of the execution node; the gateway's planning receipt keeps it `pending`.
+- Add `PrivacyTier` (`personal`, `employer`, `local`) to project config, `run.create` and runs, with the fallback matrix and a fail-closed parser.
+- Add `RUNNER_MODEL_PROVIDERS`, one catalog with each provider's label and privacy tier.
+- Add the `provider_fallback` decision payload, `Run.providerFallbacks` receipts and the `run.provider.fallback` event.
+- Node health samples carry per-volume disk telemetry read with statfs: `diskFreeBytes`, `diskTotalBytes`, `diskUsedPercent` and `diskVolumes` for the farm volumes, tightest first. `diskPercent` stays the root volume's used percent.
+- New shared disk helpers: `diskAlertLevel` (warn under 100 GB free, critical under 50 GB), `machineDiskStatus`, `machineDiskAlertText` and `slotDiskFloorBlocker`. `MachineHealth.diskFloorBytes` carries the gateway's dispatch floor, and slot `hostLoad` carries `diskFreeBytes` and `diskFloorBytes`.
+- `selectSlot` refuses with the new `DISK_FLOOR` code when the named slot, or every free candidate, sits on a node under the dispatch disk floor.
+- New `fleet.worktrees.prune` method and `@farmslot/protocol/node/disk-volumes` subpath.
+- `GatewayDoctorCheck.fixes` gives, for each node a `node-parity` check fails on, a typed `NodeParityFixAction` or the reason an operator has to act; `GatewayDoctorSection.machines` names the nodes compared. `nodeParityActionRefusal` rejects an action with an unsafe host, path or commit.
+- Add the shareable `nativeDrop` view parameter: the drop previewed beside a native Chat session.
+- Add the shared drop review contracts: note, element and text targets, layout findings and their record across versions, the static review grant, and strict validation of every message a review frame may send. Note formatting and send-receipt rules moved here from Command Center.
+- Add review note intents (`ask`, `change`, `explore`). The review message now states the drop revision, explains the intents it uses, and gives a CSS selector for elements without an id.
+- Add `drop.compare` with bounded line hunks, `DropItem.previous` for the last different revision of a slugged HTML or Markdown drop, and the shared `textDiffHunks` formatter.
+- Add `workGraph.clone`, live plan editing rules, and the shared `#plan` guide copy and Co-Pilot draft request.
+- Eval trials accept an empty `recipeLibraries` selection. `selectsNoRecipes` recognizes it, and eval run displays name that arm `No recipes`.
+- `eval.trial.start` accepts `reviewMaxRetries` from 0 to 5, and trials, runs and experiment manifests keep it. A run's `fixTurn` record carries `retryCount`, the fix rounds that reached the worker.
+- Added the `hold-for-promotion` completion policy, which keeps an autonomous run's commits local until a person promotes them.
+- Added eval dataset contracts, the `eval.dataset.*` and `eval.archive.purge` methods, and optional rerun fields on eval trials and bench rows.
+- Eval runs carry an operator-only `display` (source title, PR, Jira key, case, trial and recipe arm) that run list rows, titles and search use; blind fields and host paths stay stripped.
+- Add `evalRunProvenanceView`, the operator-only eval reference model Command Center and Companion share (reference source, base and reference head, dataset, case, Skills source, harness and comparison eligibility), and `shortFamilyId`, which keeps the distinguishing hash of `experiment-…` family ids.
+- Added `eval.coverage.preflight` (`EvalCoveragePreflightParams`, `EvalCoveragePreflightResult`): per-case `covered`, `missing-native-build` or `unverified` native build coverage, with each host's matched build or missing native fingerprint. `eval.experiment.create` and `eval.trial.start` accept `nativeCoverage: "skip"`.
+- `eval.trial.start` accepts an optional `recipeLibraries` list. Result packages, experiment trials and `engineState.evalExperiment` record it as `EvalRecipeLibrarySelection`: the requested names, the resolved sources and, once the task is bound, the pinned content.
+- `eval.trial.start` documents `transport` as defaulting to native for a runner that supports it.
+- Shared eval suite launch builders, grouped live eval runs and fix-round counts for Command Center and Companion.
+- Evals links carry the launch step and fix rounds, and open the matching Companion screen.
+- Add the fleet health contract: `fleet.health.get`, `fleet.health.refresh`, the `fleet.health.updated` event, and shared severity, filter and label helpers.
+- Link Companion's `/fleet-health` screen and Command Center's `#doctor` to each other, with the selected filter and expanded nodes.
+- Add `projectFleetPRRepairWorktrees` to group materialized zero-slot PR repair worktrees by host with count, disk, TTL state, tier and prune guard.
+- Session health no longer warns that a large session log risks a host crash: the log is shown as a plain size with what it costs, disk space and host startup time, and is flagged from 512 MB instead of 50 MB.
+- A nearly full context is compacted when the runner supports it, also when the session log, spend or age is critical.
+- `workTelemetry().journal` has no `percent` any more, and `NATIVE_SESSION_LOG_COST` holds the shared session log explanation.
+- Add `sessionWorkLinkChipLabels`, `sessionDropCountLabel`, `resolveSessionWorkLinkDrops` and `dropKindBadge` so session cards show one drop count chip and Linked Work rows show each drop's label, kind badge and age.
+- Add `drop.delete` (`DropDeleteParams`, `DropDeleteResult`), `DropItem.title` and `dropDisplayTitle`, which names a drop by its label, slug, file title, link address or first line.
+- `sessionWorkLinkList` returns links to drops the farm no longer has as `expired`, apart from `rows` and the filter counts.
+- `dropViewerPath` uses the drop id when the stored slug looks like a drop id, so the link never opens another drop.
+- Add `sessionWorkLinkList`, which orders linked work newest first, counts it by kind and applies a kind filter and search for every client.
+- `buildLivePlanSections` now reads PR monitors, backlog titles, chat decision cards and pinned Plan cards: rows carry CI counts, review rounds, a repo group and jumps to their PR and chat, follow-ups name the PR whose merge unblocks them, and Shipped Today counts merged PRs and sessions closed today.
+- A Live Plan section reports how many rows it left out, so a full section never looks complete.
+- Add `formatNativeQueuedHeader` and `nativeQueuedRowStatus` so queued follow-up strips show one `Queued (N)` count and hide the default `Queued for the next turn` status.
+- Add `scope`, `failoverPriority`, `native.session.switchProfile` RPC types, and `account.switched` event for multi-subscription failover.
+- Add `autoFailover` (`ask`, `same-runner-only`, `off`) to runs and `run.create`, the `auto_switched` fallback receipt outcome, and the optional Codex `authOverlay` on native profiles.
+- Add `loginExpiresAt`, `authHealth`, `accountIdentity`, `quota.updated` session event, and fleet-deduplicated quota view helpers (`fleetDeduplicatedAccounts`, `formatAuthExpiryWarning`, `machineAccountAttention`).
+- `eval.trial.start` accepts an optional `postFreezeDebrief` boolean (default false), kept on the run as `engineState.evalExperiment.postFreezeDebrief`.
+- Share dataset, case, baseline and live bake-off selections in eval links.
+- Session outline: add `curatedBookmarks`, about ten landmarks spread over a session. The operator's own messages come first, and messages from other agents and watches only where there is nothing else.
+- Session outline: chapters found without a model are merged into about ten of even length on long sessions. Model-written chapters are unchanged.
+- Remove the "Tool bursts" bookmark kind. Old links that still name it keep working.
+- **Breaking:** the client-cache rail helpers mark any stop, not only bookmarks. `nativeRailBookmarkAt` is now `nativeRailStopAt`, `NativeRailMark.bookmarks` is now `stops`, and `nativeRailMarks` takes no gap: marks are always at least 20 px apart.
+- Document that an explicit `acceptance.require: false` in a frozen terminal contract waives the acceptance ledger for a no-recipe eval trial.
+- Native sessions and workbench rows carry an optional, bounded `observableWork` summary (progress, current step, open question, verified pass), and session creation accepts `observableWork`.
+- `observableWork` on native sessions carries the optional named `steps` of a unit, at most 20.
+- Add `native.session.work.read`, the shared Work Inspector view model and the `workPanel` view parameter.
+- Observable Work summaries say whether their proof is verified or stale, and for which commit.
+- Accept an optional `cwd` in `tmux.worker.createSession`, and remember the shown chat terminal in shared links.
+- Add `ProviderUsageWindow` quota windows (primary/secondary, remaining/used percent, exact ISO `resetsAt`) to provider usage rows, explicit per-profile `seat` identity, per-runner `seats[]`, and optional `quota` on native account observations.
+- Work graphs accept `session` nodes (`WorkNodeSession`: native session id, node, optional run, slot, role and label) whose status is a pure projection of native-session and run lifecycle (`projectSessionNodeStatus`).
+- `WorkGraph.executionPolicy` adds the AFK goal envelope (`maxConcurrentSlots`, `waitPolicy: 'free-slot'`, `onFailure`, optional spend/duration caps and PR-monitor graduation) with approval metadata, a stable policy digest, and expansion and budget helpers.
+- New `workGraph.goal.configure` and `workGraph.goal.activate` methods; `workGraph.addNode` takes `kind: 'session'`, `workGraph.updateNode` takes a `session` patch, and `workGraph.list` filters by `nativeSessionId`.
+- Shared Live Plan panel model (`buildLivePlanSections`, `livePlanSessionTree`, `livePlanTargetRoute`, `resolveActiveAfkGoalGraph`) and chat skill helpers used by both Command Center and Companion.
+- `copilot.configure` accepts `displayName` and `pinnedSkills`; `copilotDisplayName` defaults to `Co-Pilot`.
+- Removed `parseAfkModePreference` and `serializeAfkModePreference`; AFK state now comes from the gateway goal.
+- Added `workGraph.archive` / `workGraph.delete` contracts, the `held` envelope on AFK goals, shared node-view and goal-form models for both apps, plan cleanup helpers, a `pr` Live Plan target, and the `livePlan` view-link parameter. Shipped Today now counts only recorded merges.
+- Live Plan marks an idle lane's PR links as `linked` and hides one only when a run of that same lane recorded its merge.
+- Add bounded `WorkGraphCard` / `PlanCard` contracts, `workGraph.card.{upsert,remove,list,transition}` RPCs, and strict fail-closed `visual` HTML validation reusing ADR-073 `farmslot-card` limits.
+- Derive session primary repo via `explicit repo -> cwd git repo -> sole linked PR repo -> project`, expose `secondaryRepos` on projected session/workbench contracts, and add shared GitHub PR URL parsing, repo matching, and `+N repos` / `+N PRs` badge formatters.
+- `settings` card targets accept a registered `setting` key or `section`, and `#config` links carry `setting` / `section` through the shared view-link contract on Command Center and Companion.
+- Add `SlotPickerPayload.queue` and shared `runSlotQueueWait` / `decisionNeedsOperator` helpers, so a run waiting for a busy slot displays as `Queued` instead of `blocked`.
+- Add `selectVisibleActiveRuns`, the active runs a run list shows as rows, shared by the Command Center and Companion counts.
+- `GatewayDoctorSectionId` includes `node-parity`.
+- Add shared session rollover helpers (`planNativeSessionRollover`, `runNativeSessionRollover`, `describeNativeSessionRollover`), whose retries never start a second successor.
+- Session health warns about the log only above 50 MB, no longer at exactly 50 MB, and handover briefs can list open child lanes.
+- Add the expanded state of the visual proof section to run page links.
+- Split running and failed inventory filters and estimate session cost using logged turn models.
+- Command cards now show the output tail for runners that wrap text blocks in `{ content: [...] }` (Pi).
+- Session health no longer expands for a mild warning on a compacting session whose prompt context is healthy; it starts as a quiet pill.
+- A banner snooze now lasts the whole session (keyed by session id, not turn) until the session turns critical; snoozing a critical banner keeps the red pill.
+- New `explainNativeSessionHealth` returns a headline, urgency, current metrics, per-signal reasons and what handover does, in plain English and compaction-aware.
+- `describeNativeSessionHealth` takes the session and no longer claims every turn re-sends more history when compaction keeps context lean.
+- Load only the first page of a long native session with `loadStartWindow`, show every page of `loadFromStart` as it arrives with its progress, and stop a running load with `cancelEarlierLoad`.
+- `NativeSessionInfo` (and list rows) carry optional `journalBytes`, `turnCount` and `startedAt`, read from journal metadata and folded analytics only; `NativeContextFillMetrics` carries `journalBytes`, `turnCount` and `costUsd`.
+- Add the session health model: `DEFAULT_NATIVE_SESSION_HEALTH_POLICY` (context 70/85%, journal 50/150 MB, cost $50/$200, age 24/72 h), `resolveNativeSessionHealthPolicy`, `evaluateNativeSessionHealth`, `nativeSessionHealthAction` (native compaction or handover), `buildNativeSessionHandoverBrief` (≤ 4 KiB) and dismiss-for-turn helpers.
+- Add the `workbench` view parameter (`side`, `top`, `split`, `closed`) to slot and native session links, with `WORKBENCH_POSITIONS` and `WORKBENCH_POSITION_VIEW`.
+- Add `fs.index` and `native.session.workspace.index`, which list every file of a workspace and then send only what changed. They replace `git.files`.
+- Add a file name search (`@farmslot/protocol/workspace-files`) with ranked matches, highlights and `name:line:column`.
+- A query that is dropped and observed again at once keeps its admission instead of failing with "Upstream observer admission changed before the read".
+- Slot links that name recipe evidence (`recipeRun`, `recipeArtifact`, `recipeViewer`, `reviewDrawer=recipe`) resolve to the run's evidence. Shared recipe artifact links no longer need a slot.
+- Add node build freshness (`current`, `behind`, `ahead`, `incompatible`, `unknown`) to `NodeInfo` with `buildSha`, `builtAt`, `runtimeBuild` and native-host skew fields, plus gateway build fields on `NodesListResult`; `versionMatch` keeps its breaking-floor meaning.
+- Add `classifyNodeFreshness`, `nodeDriftDetail` and build formatting helpers shared by the UI and the CLI.
+- A node is `current` only when every release compares equal; a node with a missing release is `unknown`.
+- Add `operator.pins.get`, `operator.pins.set`, `operator.quickAsks.get`, `operator.quickAsks.set` and their `updated` events for lists kept per signed-in person.
+- Add `operator.prefs.get`, `operator.prefs.set` and the `operator.prefs.updated` event for personal preferences, and the `client-setting` interactive card that proposes one of them.
+- Added `native.session.setModel` to change a chat's model or effort between turns, with a `model.switched` event
+- A session rollover can continue on another runner, model, effort and account profile, and its handover quotes the last messages
+- `NativeSessionPrWatchTrigger` adds `feedback`, `changes-requested` and `conflict`. `NativeSessionWatch` adds `commentOnlyWakes` and `feedbackPausedAt`.
+- Added `native.session.restoreFiles` and the `files.restored` event, which put the files of a turn back and undo that
+- `native.session.create` takes an optional `workspace` with a `base` and a `branch`, to start a chat in a new worktree
+- The session catalog reports `newWorktrees` and `fileRestore`, so clients hide both on an older gateway
+- Native conversations page backwards from where they are: `loadEarlier`, `loadFromStart` and `loadOmitted` add older events to the loaded window, up to 20,000. They replace `readPage` and the saved output helpers.
+- Add session bookmarks, a term index, chapters, the rail model and jump targets, shared by Command Center and Companion.
+- Add `native.session.outline.get`, `native.session.outline.update`, the `native.session.outline.changed` event, and the preferences `chat.chapters.enabled` and `chat.chapters.model`.
+- Add the `delta-only` QA delta policy, its recorded `replay-all` upgrade reasons and explicit `CARRIED_FORWARD` verdicts.
+- Add the `carried_forward` suite non-execution reason and the `sign_off` QA profile flag.
+- Native session rows can carry the configured project they work on (`project`: id, label, repository and exact slot), and `workPrEvidence` and `workSlotTarget` give Command Center and Companion one rule for the proof and Drops of a pull request and for the slot handoff.
+- Add optional `scope` (`working-tree` | `branch`) and `baseRef` fields to native workspace changes/diff RPC contracts, expose `scope`, `baseRef`, and `availableBaseRefs` on `NativeWorkspaceChangesResult`, and isolate cache keys by diff scope with strict `baseRef` validation.
+- The node link declares a `stdin` capability and carries private process stdin in the command envelope, outside the durable command.
+- Added an optional `domain` to backlog items and their create and update inputs (`null` on update clears it), and `parseDomainName`, the check `run.create` and the backlog share.
+- `capture-helper` path resolution skips candidates that are not executable regular files, such as a bundled binary installed at mode 0644 or a directory.
+- Blind eval trials record `unprompted` while no worker has received their prompt, so a retry or a gateway restart still returns the slot by itself.
+- Run watches wake on `needs-decision` by default, next to `done`, `failed`, `cancelled` and `archived`. Pass those four states explicitly for a watch that only fires when the run ends.
+- Worker signal probes report `unreadable` when the slot could not be read, separate from `missing`.
+- The worker terminal contract can carry `uncommittedOutput` for runs whose output is their working-tree diff.
+- Added optional `baseTreeSha`, `scrubbedBaseSha`, and `scrubbedHeadSha` fields to `EvalProofSource` and validated them in `isEvalProofInput` for neutral scrubbed blind-proof commits.
+- `DeviceControlRefusal` carries optional `details.untrustedReason`, and `untrustedGeometryText` turns it into operator guidance.
+- Fleet health shows why a node streams simulators uncropped.
+- Add shared chat composer helpers (`native-session-models/composer-extras`): large-paste detection and labels, quoted reply targets, and composing a message from its reply, pasted texts and typed text.
+- Add `unansweredChoiceQuestions` and `formatUnansweredChoiceHint` so clients describe an incomplete choice card with the same words.
+- Add `costEstimated` to native turn usage, so a session whose cost was quoted from a local price table shows as an estimate.
+- `NativeWorkerSessionBinding.hostLogin` records that a native worker was launched on its host's own login rather than on a bound account.
+- Replace `isNativeSessionHealthBannerVisible` with `resolveNativeSessionHealthBannerState` and `dismissNativeSessionHealthBanner` so both `warn` and `critical` banners collapse into a visible pill for the current turn (re-expanding on tap, next turn, or same-turn escalation to `critical`).
+- Add `formatNativeSessionHealthPillLabel` and `formatNativeSessionHealthStripDetail` derived from the highest-severity health signal (e.g. `760 MB`, `92% ctx`, `$12.40`).
+- Export `farmInstanceForHome` from `@farmslot/protocol/node/farm-paths` to map standard `.farmslot` and `.farmslot-dev` homes to their `--instance` names.
+- Add the drop link messages (`parseDropLinksFrameMessage`, `dropLinksUrl`): what the frame of a previewed HTML drop may ask of the page around it.
+- The `open` request of a previewed drop also covers the gateway's own `/#...` views, sent as their `farmslot://view/` address.
+- Stop reporting model drift when only one side names the provider, such as `localsparks/DeepSeek-V4.1-Flash-1214` against `DeepSeek-V4.1-Flash-1214-s1234`. Two different providers still count as drift.
+- Add the `node.link.resource.settle` contract: a gateway can ask a node which commands still hold a resource, wait for them and cancel one run's.
+- Add `unmeteredTurns` to session usage: the number of interrupted turns its cost leaves out.
+- Show the problem title, without a `Task:` label or backticks, for eval runs that stored a generic "Dev eval replay …" summary.
+- Add optional `artifactBundle` to `EvalBlindTrial['firstOutput']` so frozen eval worker bundles stay linked on the run across subsequent judge captures.
+- Add optional `phase` and `visualIntegrity` to `EvalMedia`, and optional `rejectedVisualEvidence` to `ResultPackageManifest`, so rejected eval visuals stay apart from valid ones.
+- First reads of a chat's history start at its latest turn and go back only until the kept messages are complete, instead of paging the whole session from its first event.
+- Opening a chat or reading a page of it may take 45 seconds before a client gives up (`NATIVE_CONVERSATION_TIMEOUT_MS`), longer than the gateway waits for the session's node.
+- Replacing a large session is called **Replace session** everywhere, no longer "Roll over".
+- `slotHasFleetIssue` no longer flags disabled slots, such as those on an unmounted volume, unless the slot is missing from the pool. A busy slot running a blind trial is healthy too; blind-trial isolation left on a slot that is not busy is still flagged.
+- Added `isBlindTrialRepoBlocker` and `BLIND_TRIAL_REPO_BLOCKER_PREFIX` to tell blind-trial isolation apart from a real repo blocker.
+- Added `isColdReadySlot`, `slotHealthHasFailure`, `slotHealthIsCold`, and `isSlotHealthValueFailed` so every client tells a slot whose simulator, emulator, or dev server is just off apart from one with a failed probe (`FAIL`, `sim:FAIL`, `emu:FAIL`).
+- Added `slotHasFleetIssue` and `isFleetMachineUnhealthy` (with `failingProviderCliHealth`), so Companion Fleet and the Command Center Fleet Attention filter use the same rule for what needs attention.
+- Session instructions can name the workspace file behind a symlinked instruction file (`sourceTargets`).
+- Nodes declare `resolvesSimulatorViewer` when they pick the simulator viewer app themselves.
+- Remove the `claude-acp` harness profile and attachment rule, and `FARMSLOT_CLAUDE_ACP_EXECUTABLE` from the blocked session variables: nothing reads it any more.
+- `NativeSessionInfo` has `closedAt`, the time a native session became `closed`.
+- Add `isFailedPrepareAttempt` and O(N) `partitionSupersededPrepareRuns` helpers to `@farmslot/protocol` for collapsing superseded failed `prepare` attempts under newer passing family siblings without changing `isActiveListRun` retention semantics.
+- Raise `DROP_HISTORY_LIMIT` from `50` to `200`.
+- `ParkedRunCommits` gains `ignoredVerified` and the prune reason `ignored`.
+- Session health: age and spend alone no longer raise the banner. `resolveNativeSessionHealthBannerState` hides them, shows a growing log as a quiet pill on every runner, and expands only for context or a critical log. Add `actionableNativeSessionHealth`; `isQuietNativeSessionHealthWarning` no longer takes a session.
+- Add `RECIPE_EVIDENCE_CLASSES`, `RecipeEvidenceClass`, `weakestEvidenceClass` in the portable acceptance contract, and an optional `evidenceClass` on recipe claims and acceptance ledger rows. The recipe coverage table shows it beside the proof mode.
+- `Run.replayStartedAt` records when the latest step replay restarted a run, and `runElapsedTimeView` counts from it, so a replayed run no longer shows the time of its earlier attempt.
+- `eval.trial.start` accepts `reviewMaxRetries: 0 | 1`. Trials and result packages carry the resulting `fixTurn`, separate from the first output.
+- Add `captureLinks` to `RunRecordedEvidenceReview`: images of the selected package that the run's evidence manifest says cover a criterion, for display only.
+- `native.session.work.read` accepts `unitId` and returns `history`, the session's newest units. Work summaries carry `unitCount`, the number of units finished as done, and sessions carry `lastTurnStartedAt`.
+- Shared models decide when a finished unit shrinks to a chip and list the units of a chat for the Work Inspector.
+- Add `searchSessions`, `sessionSearchRequest` and `sessionSearchAnswer` as the one session search for every client: hidden closed sessions stay hidden unless the query says `state:closed`, results come back best match first, and each hit can carry a cue such as `Matched branch feat/lead`. They replace `filterSessionsBySearch`, `sessionMatchesSearch`, `sessionSearchText` and `currentSessionSearchKeys`.
+- `buildSessionControlPlaneView` takes a `ranked` flag that keeps search order through the Tree, Repo, PR / Work and Flat groupings.
+- `native.session.search` accepts `prompt:` for opening-prompt text. The `openingPrompt` match reason is gone; `prompt:` hits report `prompt`.
+- Add `laneDisplayTitle`, which puts the session name after a bare numbered lane label such as `Lane 248`.
+- Add `native.session.cardReceipts.get` and `.update`, the `native.session.cardReceipts.changed` event, and a shared `CardReceiptSync` client, so a decision card settled on one device closes on the others.
+- A decision card's key now comes from its turn and content (`interactiveCardKeys`), so the live conversation and any history page find the same receipt. Receipts this device stored under the older key are still read.
+- Compare a stored reply with the previous one through native JSON serialization instead of hashing it character by character, which blocked the Companion JS thread for hundreds of milliseconds on each large session list.
+- Agent contexts can carry `promptDeliveryNodeClockMs`, the prompt delivery boundary on the node's clock.
+- `native.session.list` accepts `since`, the revision a reader holds, and can answer with only the rows that changed. The shared client cache uses it, so a session change costs a few KB instead of the whole list. Older gateways ignore `since` and still send the whole list.
+- Add an optional `getAliasedArtifacts(maxBytes)` resource store read, so startup no longer waits for one request per saved report before it shows cached data.
+- A saved-data read that fails during sign-out no longer keeps the signed-out account's saved data from being deleted.
+- Nodes can advertise `ephemeral` and `streamWindow` in their node-link capabilities. A gateway then sends reads and terminal attachments as one request with an inline grant, and lets a stream have up to 1 MiB unacknowledged. Older peers keep the exchange they know.
+
 ## 0.97.0 - 2026-12-18
 
 - **Breaking:** remove the `clip.push` and `clip.list` methods, the `Clip*` / `CLIP_*` / `clip*` aliases, `CLIP_GRANT_PARAM`, and the duplicate `clip` field on `DropPushResult`. Use the `drop` names.

@@ -1,1 +1,0 @@
-- Let a client load native conversation code on first use: `createResourceCacheCore` takes a `conversationRuntime`. `createGatewayResourceCache` still bundles it.

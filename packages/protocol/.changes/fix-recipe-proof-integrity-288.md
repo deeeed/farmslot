@@ -1,1 +1,0 @@
-- Add `RECIPE_EVIDENCE_CLASSES`, `RecipeEvidenceClass`, `weakestEvidenceClass` in the portable acceptance contract, and an optional `evidenceClass` on recipe claims and acceptance ledger rows. The recipe coverage table shows it beside the proof mode.

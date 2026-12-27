@@ -1,2 +1,0 @@
-- Routes `native.session.restoreFiles`, and refuses it while a run works on the slot
-- Starts chats in a new worktree, which keep the privacy tier of the project they come from

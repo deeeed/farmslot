@@ -1,1 +1,0 @@
-- Add lazy `#sessions` master-detail workbench UI behind the `sessionsWorkbench` setting covering all five row archetypes (`native-chat`, `run`, `terminal`, `lead`, `copilot`), `Run.origin` tree nesting, read-only capability lease strip, URL parameter round-trips, and foreign-principal redaction.

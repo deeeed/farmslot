@@ -1,1 +1,0 @@
-- Rename the lock that serializes on-demand Node installs to `.asdf-nodejs-install.lock` in the asdf data directory.

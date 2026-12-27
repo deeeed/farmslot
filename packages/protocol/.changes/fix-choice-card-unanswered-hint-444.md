@@ -1,1 +1,0 @@
-- Add `unansweredChoiceQuestions` and `formatUnansweredChoiceHint` so clients describe an incomplete choice card with the same words.

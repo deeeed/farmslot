@@ -1,1 +1,0 @@
-- Eval trials record the source PR, Jira key and recipe arm for operators at launch, and existing trials recover them from their manifest on read. Blind workers and reviewers still see only the opaque id.

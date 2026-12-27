@@ -1,1 +1,0 @@
-- Bound remote node session `availableCommands` descriptions and validate `skillSource` at the gateway routing boundary.

@@ -1,1 +1,0 @@
-- Refuse partial `--stop-after-node` recipe attempts in `retained-recipe-attempt.cjs` (`recordRecipeAttemptSelection` / `selectRecipeAttempt`) and exclude them from `mark-checklist-step.cjs` completion selection hints.

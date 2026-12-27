@@ -1,2 +1,0 @@
-- `DeviceControlRefusal` carries optional `details.untrustedReason`, and `untrustedGeometryText` turns it into operator guidance.
-- Fleet health shows why a node streams simulators uncropped.

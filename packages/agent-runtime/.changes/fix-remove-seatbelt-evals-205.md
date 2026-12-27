@@ -1,1 +1,0 @@
-- Native hosts start eval capsule workers without `sandbox-exec` and refuse a launch that asks for it.

@@ -1,1 +1,0 @@
-- `farmslot doctor --nodes` checks the worker CLI gateway login: a node whose last deploy could not log in from a worker shell fails with the reason and the command that repeats the check, and a node no deploy has verified warns.

@@ -1,1 +1,0 @@
-- Add `loginExpiresAt`, `authHealth`, `accountIdentity`, `quota.updated` session event, and fleet-deduplicated quota view helpers (`fleetDeduplicatedAccounts`, `formatAuthExpiryWarning`, `machineAccountAttention`).

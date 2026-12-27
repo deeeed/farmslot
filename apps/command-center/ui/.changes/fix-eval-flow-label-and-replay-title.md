@@ -1,2 +1,0 @@
-- Eval candidate badges now show the carrier flow (`EVAL · QA`, `EVAL · BUG`) and the tooltip names the real carrier instead of always saying `dev carrier`.
-- The `#runs` Flow column is wider so `EVAL · <flow>` badges stay on one line.

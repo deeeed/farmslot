@@ -1,11 +1,12 @@
 {
-  "version": "0.41.0",
-  "date": "2026-12-18",
+  "version": "0.42.0",
+  "date": "2026-12-27",
   "items": [
-    "The Co-Pilot attention badge clears as soon as you dismiss or answer its open card in any chat view or tab, without waiting for a new message",
-    "Streaming Co-Pilot replies no longer reread saved card receipts or rebuild the conversation on every chunk to update the badge",
-    "Drops now load through `drop.list` and open artifacts only through `/api/drops/*` grants",
-    "`#sessions` groups Chat sessions as a Tree, by Repo, by PR / Work, or Flat, with child-lane rollups and orphaned lanes promoted instead of hidden. The grouping and search persist in the URL as `sessionGroup` and `sessionQuery`",
-    "The `#sessions` search box queries `native.session.search`, so `pr:`, `ticket:`, `branch:`, `repo:`, `artifact:`, `parent:` and `state:active|closed` find sessions, closed ones included"
+    "Home shows progress, ideas and what needs you, with a chat-first Command Bar",
+    "Runs moved into Sessions. Chats, runs, terminals and leads now share one list, and old Runs links still work",
+    "Slot View opens as a chat or an IDE, and Cmd+P finds any file in the workspace",
+    "Switch a chat's model between turns, continue it in another runner, or restore the files of a turn",
+    "Comment on diff lines in a chat and send the comments in one message",
+    "The Evals page compares models and setups on the same task, and shows the source PR and ticket of each run"
   ]
 }

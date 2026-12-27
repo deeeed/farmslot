@@ -1,1 +1,0 @@
-- Add optional `phase` and `visualIntegrity` to `EvalMedia`, and optional `rejectedVisualEvidence` to `ResultPackageManifest`, so rejected eval visuals stay apart from valid ones.

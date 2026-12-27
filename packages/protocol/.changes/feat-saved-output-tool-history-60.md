@@ -1,1 +1,0 @@
-- Command cards now show the output tail for runners that wrap text blocks in `{ content: [...] }` (Pi).

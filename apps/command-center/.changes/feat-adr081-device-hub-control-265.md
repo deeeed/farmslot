@@ -1,1 +1,0 @@
-- The offline route check covers the new `#devices` hub.

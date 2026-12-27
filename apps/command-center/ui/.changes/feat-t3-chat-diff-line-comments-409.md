@@ -1,1 +1,0 @@
-- feat: comment on selected diff lines in a chat's Changes view; each comment is a chip in the message box, so notes on several files go out in one message

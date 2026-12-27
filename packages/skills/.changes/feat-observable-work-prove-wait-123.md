@@ -1,1 +1,0 @@
-- Document `farmslot work prove` and `farmslot work wait` in the `observable-work` skill, with a complete proof example and `--root` / `OBSERVABLE_WORK_ROOT`.

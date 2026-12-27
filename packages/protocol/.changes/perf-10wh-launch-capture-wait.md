@@ -1,1 +1,0 @@
-- Agent contexts can carry `promptDeliveryNodeClockMs`, the prompt delivery boundary on the node's clock.

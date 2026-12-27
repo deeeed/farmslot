@@ -1,1 +1,0 @@
-- `native.session.list` and `native.session.read` name the configured project of a session outside the pool, taken from its slot folder, its linked project or its repository, for principals that may read project configuration.

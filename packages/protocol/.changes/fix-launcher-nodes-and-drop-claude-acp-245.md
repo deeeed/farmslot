@@ -1,1 +1,0 @@
-- Remove the `claude-acp` harness profile and attachment rule, and `FARMSLOT_CLAUDE_ACP_EXECUTABLE` from the blocked session variables: nothing reads it any more.
