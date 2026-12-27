@@ -158,11 +158,11 @@
       "complexity": 8
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-candidate-renderer.ts::renderEvalCockpitCandidateMatrix": {
-      "lines": 249,
+      "lines": 229,
       "complexity": 4
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-candidate-renderer.ts::renderEvalCockpitCandidateMatrix.cb:options.candidateRows.map": {
-      "lines": 216,
+      "lines": 196,
       "complexity": 7
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-case-renderer.ts::renderEvalCockpitCaseBrowser": {

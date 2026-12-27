@@ -121,6 +121,10 @@ function mockPatchForCell(
   });
 }
 
+function launchProblem(options: EvalCockpitLaunchLocalSuiteOptions): string | undefined {
+  return evalLaunchProblems(options.selectedCases, options.rows, options.reviewMaxRetries)[0];
+}
+
 function plannedCells(options: EvalCockpitLaunchLocalSuiteOptions): EvalLaunchCell[] {
   return options.selectedCases.flatMap((selectedCase) =>
     buildLaunchCells(
@@ -159,11 +163,7 @@ export async function launchEvalCockpitLocalSuite(
   options: EvalCockpitLaunchLocalSuiteOptions,
 ): Promise<void> {
   options.setError('');
-  const [problem] = evalLaunchProblems(
-    options.selectedCases,
-    options.rows,
-    options.reviewMaxRetries,
-  );
+  const problem = launchProblem(options);
   if (problem) {
     options.setError(problem);
     return;

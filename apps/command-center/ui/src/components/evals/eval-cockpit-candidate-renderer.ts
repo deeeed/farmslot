@@ -89,6 +89,34 @@ function renderReviewRounds(
   </section>`;
 }
 
+function renderPromptFields(
+  row: CandidateRow,
+  updateRow: EvalCockpitCandidateMatrixRenderOptions['updateRow'],
+) {
+  return html`<label class="field-label"
+      >Prompt name
+      <input
+        placeholder="each case's own profile"
+        .value=${row.promptName}
+        @input=${(e: InputEvent) =>
+          updateRow(row.id, {
+            promptName: (e.target as HTMLInputElement).value,
+          })}
+      />
+    </label>
+    <label class="field-label"
+      >Prompt hash
+      <input
+        placeholder="optional hash"
+        .value=${row.promptHash}
+        @input=${(e: InputEvent) =>
+          updateRow(row.id, {
+            promptHash: (e.target as HTMLInputElement).value,
+          })}
+      />
+    </label>`;
+}
+
 /** What the arm's worker is given besides its template. */
 function renderArmResources(
   row: CandidateRow,
@@ -273,28 +301,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                         })}
                     />
                   </label>
-                  <label class="field-label"
-                    >Prompt name
-                    <input
-                      placeholder="each case's own profile"
-                      .value=${row.promptName}
-                      @input=${(e: InputEvent) =>
-                        options.updateRow(row.id, {
-                          promptName: (e.target as HTMLInputElement).value,
-                        })}
-                    />
-                  </label>
-                  <label class="field-label"
-                    >Prompt hash
-                    <input
-                      placeholder="optional hash"
-                      .value=${row.promptHash}
-                      @input=${(e: InputEvent) =>
-                        options.updateRow(row.id, {
-                          promptHash: (e.target as HTMLInputElement).value,
-                        })}
-                    />
-                  </label>
+                  ${renderPromptFields(row, options.updateRow)}
                   <label class="field-label"
                     >Harness ref
                     <input
