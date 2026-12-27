@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { FamilyObservabilityArtifact, ReadyGatePayload } from '@farmslot/protocol';
+import type {
+  FamilyObservabilityArtifact,
+  ReadyGatePayload,
+  RecipeRunArtifactGroup,
+} from '@farmslot/protocol';
 
 import {
   reviewedCaptures,
   visualEvidenceFor,
   type VisualEvidenceHost,
+  visualUrl,
 } from './visual-evidence-selection.js';
 
 const file = (path: string): FamilyObservabilityArtifact => ({
@@ -59,4 +64,50 @@ test('a publication gate shows its reviewed package, not all its bundle retains'
     reviewedCaptures(artifacts, pin).map(({ path }) => path);
   assert.deepEqual(paths({ status: 'ready', decision: { payload } }), ['artifacts/shown.png']);
   assert.equal(paths({ status: 'run-output' }).length, 2);
+});
+
+const group = (id: string, extra: Partial<RecipeRunArtifactGroup>): RecipeRunArtifactGroup => ({
+  id,
+  label: id,
+  groupKind: 'latest-valid',
+  promoted: false,
+  status: 'pass',
+  source: 'recipe-run-artifacts',
+  selectionReason: 'latest-run',
+  isStale: false,
+  recipeRunId: id,
+  artifactRoot: null,
+  artifactManifest: [{ path: 'artifacts/x.png', purpose: 'other' }],
+  recipeJson: null,
+  recipeQualityArtifact: null,
+  qualityReport: null,
+  workerLearnings: null,
+  ...extra,
+});
+
+test('a task folder’s capture and the promoted attempt’s same-named one keep their own addresses', () => {
+  const host: VisualEvidenceHost = {
+    _recipeRuns: [
+      group('current-artifacts', {
+        groupKind: 'current-artifacts',
+        artifactRoot: '/farm/T-1/artifacts',
+      }),
+      group('r1', { promoted: true, artifactRoot: '/farm/T-1/artifacts/recipe-runs/r1' }),
+    ],
+    _evidenceGroupId: null,
+    evidenceModel: null,
+  };
+  const { visuals } = visualEvidenceFor(host, ['run'], () => [file('artifacts/x.png')]);
+  assert.deepEqual(
+    visuals.map((visual) => [
+      visual.key,
+      new URL(visualUrl('run-1', visual), 'http://farm.test').searchParams.get('recipeRunId'),
+    ]),
+    [
+      ['artifacts/recipe-runs/r1/x.png', 'r1'],
+      ['artifacts/x.png', 'current-artifacts'],
+    ],
+  );
+  const own = visuals.find(({ source }) => source === 'run');
+  assert.equal(own && visualUrl('run-1', own, () => 'pinned'), 'pinned');
 });

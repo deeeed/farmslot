@@ -168,17 +168,43 @@ test('captures the run no longer keeps are counted, not shown', () => {
   );
 });
 
-test('a file its attempt no longer keeps is counted, though the run still lists it', () => {
+test('a file its attempt no longer keeps is counted, whatever the run’s saved list says', () => {
   const pruned = group('r1', 'artifacts/recipe-runs/r1', []);
   pruned.artifactManifest = [
-    { path: 'artifacts/old.png', purpose: 'other', availability: 'pruned' },
+    { path: 'artifacts/old.png', purpose: 'other', availability: 'pruned', retentionRevision: 2 },
   ];
-  const evidence = selectRunVisualEvidence({ runArtifacts: captures, recipeRuns: [pruned] });
-  assert.deepEqual(
-    evidence.visuals.map(({ label }) => label),
-    ['home.png', 'flow.mp4'],
-  );
-  assert.equal(evidence.missingCount, 1);
+  const saved: ArtifactRef = {
+    path: 'artifacts/recipe-runs/r1/old.png',
+    purpose: 'other',
+    availability: 'available',
+    retentionRevision: 1,
+  };
+  for (const listed of [saved, { path: saved.path, purpose: 'other' }]) {
+    const evidence = selectRunVisualEvidence({
+      runArtifacts: [listed, { path: 'artifacts/own.png', purpose: 'other' }],
+      recipeRuns: [pruned],
+    });
+    assert.deepEqual(
+      evidence.visuals.map(({ label }) => label),
+      ['own.png'],
+    );
+    assert.equal(evidence.missingCount, 1);
+  }
+});
+
+test('a file restored since the run’s list was saved is shown', () => {
+  const restored = group('r1', 'artifacts/recipe-runs/r1', []);
+  restored.artifactManifest = [
+    { path: 'artifacts/old.png', purpose: 'other', availability: 'available' },
+  ];
+  const saved: ArtifactRef = {
+    path: 'artifacts/recipe-runs/r1/old.png',
+    purpose: 'other',
+    availability: 'pruned',
+  };
+  const evidence = selectRunVisualEvidence({ runArtifacts: [saved], recipeRuns: [restored] });
+  assert.equal(evidence.visuals.length, 1);
+  assert.equal(evidence.missingCount, 0);
 });
 
 test('a failed attempt ranks last even when the run lists its captures first', () => {

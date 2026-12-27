@@ -61,15 +61,15 @@ test('the run’s own entry for a file is the one that opens', () => {
 });
 
 test('a capture of the task’s own folder says so, so an attempt’s same-named file is not opened', () => {
-  const [own, attempt] = urls({
+  const [attempt, own] = urls({
+    runArtifacts: [{ path: 'artifacts/shot.png', purpose: 'image' }],
     recipeRuns: [
       group({
         id: 'current-artifacts',
         groupKind: 'current-artifacts',
         artifactRoot: '/farm/T-1/artifacts',
-        promoted: true,
       }),
-      group({}),
+      group({ promoted: true }),
     ],
   });
   assert.equal(new URLSearchParams(own).get('recipeRunId'), 'current-artifacts');

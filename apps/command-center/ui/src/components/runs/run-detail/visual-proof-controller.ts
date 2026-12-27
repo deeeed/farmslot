@@ -5,7 +5,6 @@ import { type RunVisualEvidence, type RunVisualPair } from '@farmslot/review-dis
 
 import { navigateHash } from '../../../utils/url-state.js';
 import { pickRecipeEvidence, readRecipeEvidence } from '../../recipe/recipe-evidence-url-state.js';
-import { recipeRunArtifactUrl } from '../../workspace/workspace-artifacts.js';
 import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
 import { runDetailPanelOpen, toggleRunDetailPanel } from '../run-detail-panels.js';
 import { runDetailRecipeEvidenceHash } from '../run-detail-url-state.js';
@@ -21,10 +20,14 @@ import {
   snapshotPinKey,
 } from './pinned-snapshot.js';
 import type { RunDetailHost } from './types.js';
-import { reviewedCaptures, visualEvidenceFor } from './visual-evidence-selection.js';
+import {
+  type PinnedUrl,
+  reviewedCaptures,
+  visualEvidenceFor,
+  visualUrl,
+} from './visual-evidence-selection.js';
 
 type Evidence = RunVisualEvidence<FamilyObservabilityArtifact>;
-type FileUrl = (artifact: FamilyObservabilityArtifact) => string;
 
 /** The run's own capture opens among its others; an attempt's opens in that attempt's viewer. */
 function openVisual(
@@ -32,7 +35,7 @@ function openVisual(
   run: Run,
   evidence: Evidence,
   visual: RunDetailVisual,
-  fileUrl: FileUrl,
+  urlOf: (visual: RunDetailVisual) => string,
 ): void {
   if (visual.source === 'recipe') {
     const selection = pickRecipeEvidence(readRecipeEvidence(new URLSearchParams()), {
@@ -46,14 +49,17 @@ function openVisual(
     host.requestUpdate();
     return;
   }
-  const artifacts = evidence.visuals.flatMap((each) =>
-    each.source === 'run' ? [each.artifact] : [],
+  const urls = new Map(
+    evidence.visuals.flatMap((each) =>
+      each.source === 'run' ? [[each.artifact, urlOf(each)] as const] : [],
+    ),
   );
+  const artifacts = [...urls.keys()];
   const index = artifacts.indexOf(visual.artifact);
   onEvidenceArtifactClick(
     host,
     new CustomEvent('step-artifact-click', { detail: { artifacts, index } }),
-    fileUrl,
+    (artifact) => urls.get(artifact) ?? artifactUrlForRun(artifact),
   );
 }
 
@@ -73,13 +79,13 @@ function openPair(
 
 export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unknown {
   const pin = linkedRunEvidencePin(run);
-  let fileUrl: FileUrl = artifactUrlForRun;
+  let pinnedUrl: PinnedUrl | undefined;
   let evidence: Evidence;
   if (pin) {
     const state = evaluatePinnedSnapshot(host, pin, '');
     // The evidence panel says why a pinned snapshot is not on screen.
     if (state.status !== 'ready' || pin.status === 'unavailable') return nothing;
-    fileUrl = createPinnedArtifactUrlResolver(state.pinnedDigest, state.pinnedDecisionId);
+    pinnedUrl = createPinnedArtifactUrlResolver(state.pinnedDigest, state.pinnedDecisionId);
     evidence = visualEvidenceFor(
       host,
       [run, host._recordedEvidence, snapshotPinKey(pin)],
@@ -87,7 +93,8 @@ export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unkno
       true,
     );
   } else evidence = visualEvidenceFor(host, [run], () => collectRunEvidenceArtifacts(run));
-  const open = (visual: RunDetailVisual) => openVisual(host, run, evidence, visual, fileUrl);
+  const urlOf = (visual: RunDetailVisual) => visualUrl(run.id, visual, pinnedUrl);
+  const open = (visual: RunDetailVisual) => openVisual(host, run, evidence, visual, urlOf);
   return renderRunVisualProof({
     evidence,
     loading: host._recipeObservation.status === 'loading' && !host._recipeObservation.data,
@@ -96,10 +103,7 @@ export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unkno
       toggleRunDetailPanel('run-visual-proof');
       host.requestUpdate();
     },
-    url: (visual) =>
-      visual.source === 'run'
-        ? fileUrl(visual.artifact)
-        : recipeRunArtifactUrl(run.id, visual.group, visual.artifact, { pinCurrentGroup: true }),
+    url: urlOf,
     open,
     openPair: (pair, visual) => openPair(host, pair, visual, () => open(visual)),
   });

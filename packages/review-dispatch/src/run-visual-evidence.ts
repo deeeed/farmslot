@@ -21,7 +21,12 @@ export type RunVisual<T extends RunArtifactManifestEntry = RunArtifactManifestEn
   kind: RunVisualKind;
   label: string;
 } & (
-  | { source: 'run'; artifact: T }
+  | {
+      source: 'run';
+      artifact: T;
+      /** The task folder's own group when it lists this file, to name that folder when reading it. */
+      rootGroup?: RecipeRunArtifactGroup;
+    }
   | { source: 'recipe'; artifact: ArtifactRef; group: RecipeRunArtifactGroup }
 );
 
@@ -72,10 +77,31 @@ function pathInRun(group: RecipeRunArtifactGroup, path: string): string {
   return `${`${root}/`.slice(at + 1)}${path.replace(/^artifacts\//, '')}`;
 }
 
-function availabilityOf(
-  artifact: RunArtifactManifestEntry | ArtifactRef,
-): ArtifactRef['availability'] {
-  return 'availability' in artifact ? artifact.availability : undefined;
+interface Availability {
+  available: boolean;
+  /** Read from an attempt's inventory now, not from metadata a manifest saved earlier. */
+  current: boolean;
+  revision: number;
+}
+
+function availabilityOf({
+  source,
+  artifact,
+}: Pick<RunVisual, 'source' | 'artifact'>): Availability | null {
+  const { availability, retentionRevision = 0 }: Partial<ArtifactRef> = artifact;
+  if (!availability) return null;
+  return {
+    available: availability === 'available',
+    current: source === 'recipe',
+    revision: retentionRevision,
+  };
+}
+
+/** The inventory beats a saved stamp, then the newer revision; an even one trusts the loss. */
+function supersedes(next: Availability, known: Availability): boolean {
+  if (next.current !== known.current) return next.current;
+  if (next.revision !== known.revision) return next.revision > known.revision;
+  return !next.available;
 }
 
 export function selectRunVisualEvidence<T extends RunArtifactManifestEntry>({
@@ -97,12 +123,12 @@ export function selectRunVisualEvidence<T extends RunArtifactManifestEntry>({
   /** What the attempt that made a file says of it; the lists that merely repeat it come second. */
   const owned = new Map<string, number>();
   const listed = new Map<string, number>();
-  const gone = new Set<string>();
-  const confirmed = new Set<string>();
+  const kept = new Map<string, Availability>();
   const add = (visual: RunVisual<T>, order: number, ranks: Map<string, number>) => {
-    const availability = availabilityOf(visual.artifact);
-    if (availability === 'available') confirmed.add(visual.key);
-    else if (availability) gone.add(visual.key);
+    const availability = availabilityOf(visual);
+    const known = kept.get(visual.key);
+    if (availability && (!known || supersedes(availability, known)))
+      kept.set(visual.key, availability);
     if (!byKey.has(visual.key)) byKey.set(visual.key, visual);
     ranks.set(visual.key, Math.min(ranks.get(visual.key) ?? order, order));
   };
@@ -124,12 +150,13 @@ export function selectRunVisualEvidence<T extends RunArtifactManifestEntry>({
       // The package group's folder holds every attempt, so its listing says nothing of their worth.
       const nested = key.startsWith('artifacts/recipe-runs/') && isPackage(group);
       const visual = { key, kind, label, source: 'recipe', artifact, group } as const;
+      const run = byKey.get(key);
+      if (run?.source === 'run' && isPackage(group)) run.rootGroup = group;
       if (nested) add(visual, 5, listed);
       else add(visual, order, owned);
     }
   }
-  // One list may still name a file that another has recorded as pruned.
-  const missing = [...gone].filter((key) => !confirmed.has(key));
+  const missing = [...kept].flatMap(([key, { available }]) => (available ? [] : [key]));
   for (const key of missing) byKey.delete(key);
 
   const rank = new Map([...listed, ...owned]);

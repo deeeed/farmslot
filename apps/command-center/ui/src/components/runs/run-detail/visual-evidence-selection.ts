@@ -4,7 +4,13 @@ import type {
   RecipeRunArtifactGroup,
   RunDecision,
 } from '@farmslot/protocol';
-import { type RunVisualEvidence, selectRunVisualEvidence } from '@farmslot/review-dispatch';
+import {
+  type RunVisual,
+  type RunVisualEvidence,
+  selectRunVisualEvidence,
+} from '@farmslot/review-dispatch';
+
+import { recipeRunArtifactUrl, runArtifactUrl } from '../../workspace/workspace-artifacts.js';
 
 type Evidence = RunVisualEvidence<FamilyObservabilityArtifact>;
 
@@ -67,4 +73,25 @@ export function reviewedCaptures(
   if (!reviewed) return artifacts;
   const paths = new Set(reviewed.map(({ path }) => path));
   return artifacts.filter(({ path }) => paths.has(path));
+}
+
+export type PinnedUrl = (artifact: FamilyObservabilityArtifact) => string;
+
+/**
+ * Names the folder or attempt that holds the capture: unqualified, a task folder's path can
+ * resolve to the promoted attempt's same-named file. A pinned snapshot has its own address.
+ */
+export function visualUrl(
+  runId: string,
+  visual: RunVisual<FamilyObservabilityArtifact>,
+  pinnedUrl?: PinnedUrl,
+): string {
+  const named = { pinCurrentGroup: true };
+  if (visual.source === 'recipe')
+    return recipeRunArtifactUrl(runId, visual.group, visual.artifact, named);
+  const { artifact, rootGroup } = visual;
+  if (pinnedUrl) return pinnedUrl(artifact);
+  return rootGroup
+    ? recipeRunArtifactUrl(runId, rootGroup, artifact, named)
+    : runArtifactUrl(runId, artifact);
 }

@@ -390,7 +390,7 @@ export function RunReviewWorkspaceSummary({
             onPress={() => onOpenArtifacts()}
             testID="companion-run-all-files"
           >
-            <Text style={styles.workspaceEvidenceChipText}>All files ({fileCount})</Text>
+            <Text style={styles.workspaceEvidenceChipText}>Open files</Text>
           </Pressable>
         </View>
       ) : null}

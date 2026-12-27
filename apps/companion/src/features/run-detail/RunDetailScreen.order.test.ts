@@ -213,7 +213,7 @@ test('captures lead the Evidence tab; reports, conversations and cost follow', a
     'companion-run-results-read-report',
     'companion-run-reports',
     'ac-matrix.md',
-    'All files (147)',
+    'Open files',
     'data-marker="eval-reference"',
     'data-marker="conversations"',
     'data-marker="cost"',
