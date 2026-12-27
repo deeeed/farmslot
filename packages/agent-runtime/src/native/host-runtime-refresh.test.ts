@@ -746,3 +746,27 @@ test('a busy host with compatible protocol and different build warns and allows 
     await stopNativeStack(fixture);
   }
 });
+
+test('a refresh cancelled while its policy decides stops no session', async () => {
+  const fixture = setup({ manualTurns: true });
+  const client = new NativeSessionClient(fixture.root);
+  try {
+    const { session } = await skewedHost(fixture, client);
+    await fixture.completeTurn();
+    await until(async () => (await client.inspect('owner', session.id)).state === 'idle');
+    const before = skew(fixture);
+    let stopping = false;
+    const policy = async () => {
+      stopping = true;
+      return new Map<string, string>();
+    };
+
+    const result = await client.refreshStaleHost(policy, { shouldContinue: () => !stopping });
+
+    assert.deepEqual(result, { refreshed: false, busy: ['service stopping'] });
+    assert.equal(readJson<HostIdentity>(join(fixture.root, 'host.json')).pid, before.pid);
+    assert.equal((await client.inspect('owner', session.id)).processStopped, false);
+  } finally {
+    await stopNativeStack(fixture);
+  }
+});

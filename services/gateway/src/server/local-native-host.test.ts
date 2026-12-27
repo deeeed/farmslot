@@ -195,7 +195,8 @@ test('stopping the gateway ends the drain, also during the startup refresh', asy
     },
     refreshStaleHost: () =>
       new Promise<{ refreshed: boolean; busy: string[] }>((resolve) => {
-        finishFirst = () => resolve({ refreshed: false, busy: ['chat (running)'] });
+        // Even one that already retired the host starts no other after the stop.
+        finishFirst = () => resolve({ refreshed: true, busy: [] });
       }),
   };
   startLocalNativeHost({ client: first });

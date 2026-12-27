@@ -33,8 +33,11 @@ if (args[1] === 'release') {
   writeFileSync(file, '[]');
 }
 const stale = ({ classification }) => /^owner-/.test(classification);
+const hidden = args.includes('--stale')
+  ? {}
+  : { hiddenStaleClaims: claims.filter(stale).length + (claims[0]?.appearsLater ? 1 : 0) };
 const listed = claims.filter((claim) => stale(claim) === args.includes('--stale'));
-console.log(JSON.stringify({ success: true, data: { claims: listed, devices: [] } }));
+console.log(JSON.stringify({ success: true, data: { claims: listed, ...hidden, devices: [] } }));
 `;
 
 function alive(pid: number): boolean {
@@ -47,7 +50,7 @@ function alive(pid: number): boolean {
   }
 }
 
-function fixture(t: TestContext, options: { script?: string; wrapped?: boolean } = {}) {
+function fixture(t: TestContext, options: { script?: string; launch?: string[] } = {}) {
   const home = mkdtempSync(path.join(tmpdir(), 'agent-device-claim-'));
   const daemonFile = path.join(
     home,
@@ -55,9 +58,6 @@ function fixture(t: TestContext, options: { script?: string; wrapped?: boolean }
   );
   mkdirSync(path.dirname(daemonFile), { recursive: true });
   writeFileSync(daemonFile, 'setInterval(() => {}, 1000);\n');
-  // A process that only names the daemon script in its arguments.
-  const viewer = path.join(home, 'viewer.js');
-  writeFileSync(viewer, 'setInterval(() => {}, 1000);\n');
   // The intermediate shell exits, so the daemon is re-parented to pid 1 like a real one.
   const pid = Number(
     execFileSync(
@@ -66,7 +66,7 @@ function fixture(t: TestContext, options: { script?: string; wrapped?: boolean }
         '-c',
         '"$0" "$@" >/dev/null 2>&1 & echo $!',
         process.execPath,
-        ...(options.wrapped ? [viewer] : []),
+        ...(options.launch ?? []),
         daemonFile,
       ],
       {
@@ -170,6 +170,10 @@ for (const [name, claims, classification] of [
     'the daemon also holds a claim that is not stale',
     (d) => [d.claim(), { ...d.claim({}, OTHER_UDID), classification: 'unknown' }],
   ],
+  [
+    'another stale claim appears between the two reads',
+    (d) => [{ ...d.claim(), appearsLater: true }],
+  ],
   ['the owner pid was reused', (d) => [d.claim({ startTime: 'posix:1000' })]],
   ['the daemon also holds another device', (d) => [d.claim(), d.claim({}, OTHER_UDID)]],
   ['another claim cannot be read', (d) => [d.claim(), { classification: 'inconsistent' }]],
@@ -194,8 +198,8 @@ test('nothing is stopped when the owner pid is not an agent-device daemon', asyn
   assert.equal(device.opens(), 1);
 });
 
-test('nothing is stopped when the owner only names the daemon script in its arguments', async (t) => {
-  const device = fixture(t, { wrapped: true });
+test('nothing is stopped when Node runs other code and only names the daemon script', async (t) => {
+  const device = fixture(t, { launch: ['--eval=setInterval(()=>{},1000)'] });
   device.setClaims([device.claim()]);
   await assert.rejects(device.open(), { code: 'DEVICE_IN_USE' });
   assert.equal(alive(device.pid), true);

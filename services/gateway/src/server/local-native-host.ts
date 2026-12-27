@@ -93,7 +93,10 @@ export function startLocalNativeHost(options: LocalNativeHostOptions = {}): void
     : undefined;
   drainMonitor = monitor;
   const refreshed = client
-    ? refreshGatewayLocalNativeHost(client, { onRehydrated })
+    ? refreshGatewayLocalNativeHost(client, {
+        onRehydrated,
+        shouldContinue: () => current === startup,
+      })
         // Startup goes on without it: the drain monitor and launches retry the refresh, and
         // observation reports an unavailable host rather than blocking the gateway.
         .catch((error: unknown) => console.error('[native] local host refresh failed:', error))

@@ -176,6 +176,7 @@ export async function refreshGatewayLocalNativeHost(
   options: {
     workerKeepPolicy?: (sessions: NativeSessionInfo[]) => Promise<ReadonlyMap<string, string>>;
     onRehydrated?: (session: NativeSessionInfo) => Promise<void> | void;
+    shouldContinue?: () => boolean;
     onLog?: (level: 'info' | 'warn', message: string) => void;
   } = {},
 ): Promise<RefreshAndRehydrateResult> {
@@ -189,6 +190,7 @@ export async function refreshGatewayLocalNativeHost(
     workerKeepPolicy: options.workerKeepPolicy ?? gatewayNativeRefreshPolicy,
     warmAfterRetire: true,
     onRehydrated: options.onRehydrated,
+    shouldContinue: options.shouldContinue,
     onLog: log,
   });
   if (result.refreshed && result.warmed && result.rehydrateAttempted === 0) {

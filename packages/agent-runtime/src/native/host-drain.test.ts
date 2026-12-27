@@ -682,11 +682,10 @@ test('NativeHostDrainMonitor stops no session once disposed, however far its che
         if (disposeAt === 'liveSessions') monitor.dispose();
         return [chat];
       },
-      refreshStaleHost: async (policy) => {
+      refreshStaleHost: async (_policy, options) => {
         monitor.dispose();
-        const busy = [...((await policy?.([chat])) ?? new Map<string, string>()).values()];
-        retired = busy.length === 0;
-        return { refreshed: retired, busy };
+        retired = options?.shouldContinue?.() !== false;
+        return { refreshed: retired, busy: [] };
       },
       warm: async () => assert.fail('no replacement host starts'),
       create: async () => assert.fail('nothing is resumed'),

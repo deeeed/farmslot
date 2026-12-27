@@ -16,9 +16,9 @@ const ORPHANED = 'owner-state-dir-gone';
 const CLI_TIMEOUT_MS = 30_000;
 /** A daemon closes its sessions and its XCTest runner before it exits. */
 const EXIT_WAIT_MS = 10_000;
-/** Node running the daemon script itself, not a process that merely names that file. */
+/** Node running the daemon script itself, as agent-device starts it: no options, no arguments. */
 const DAEMON_COMMAND =
-  /^(?:\/\S*\/)?node[\d.]*(?:\s+-\S+)*\s+\/\S*\/agent-device\/dist\/src\/(?:internal\/)?daemon\.js$/u;
+  /^(?:\/\S*\/)?node[\d.]*\s+\/\S*\/agent-device\/dist\/src\/(?:internal\/)?daemon\.js$/u;
 
 export interface DeviceClaimTarget {
   platform: 'ios' | 'android';
@@ -162,16 +162,20 @@ export async function reclaimOrphanedDevice(
         timeout: CLI_TIMEOUT_MS,
       })
     ).stdout;
-  const listClaims = async (...flags: string[]): Promise<unknown[]> => {
+  const listClaims = async (...flags: string[]) => {
     const status: unknown = JSON.parse(await cli(['status', ...flags, '--json']));
     if (!isRecord(status) || !isRecord(status.data) || !Array.isArray(status.data.claims))
       throw new Error('agent-device device status returned no claim list.');
-    return status.data.claims;
+    return { claims: status.data.claims, hiddenStale: status.data.hiddenStaleClaims };
   };
   // Every device's claims, not only the target's: one daemon can hold several devices, and
   // stopping it would end the other sessions too. An unreadable entry could be one of them.
-  // `--stale` lists only reclaimable claims, and the plain list only the others.
-  const claims = [...(await listClaims('--stale')), ...(await listClaims())].map(parseClaim);
+  // `--stale` lists only stale claims; the plain list has the others and counts the stale ones,
+  // so a different count means the claims changed between the two reads.
+  const stale = await listClaims('--stale');
+  const others = await listClaims();
+  if (others.hiddenStale !== stale.claims.length) return false;
+  const claims = [...stale.claims, ...others.claims].map(parseClaim);
   const claim = claims.find((entry) => entry?.deviceKey === deviceKey);
   const targetId = target.udid ?? target.serial;
   if (!claim || claim.classification !== ORPHANED) return false;
