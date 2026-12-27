@@ -4,12 +4,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { EvalExperimentManifest, Run } from '@farmslot/protocol';
+import {
+  buildEvalRunDisplay,
+  type EvalExperimentManifest,
+  type EvalRunDisplay,
+  type Run,
+  type RunListRow,
+} from '@farmslot/protocol';
 
-import { servedRunListRow } from '../runs/list-version.js';
+import { generateFamilyReport } from '../family-observability/report.js';
+import { buildFamilyObservabilitySnapshotFromRuns } from '../family-observability/snapshot.js';
+import { runListVersion, servedRunListRow } from '../runs/list-version.js';
+import { runTransition } from '../runs/store/run-observers.js';
 
 import { writeEvalExperimentManifest } from './experiment-manifest.js';
-import { withEvalRunDisplay } from './run-display.js';
+import { hydratedEvalRun, withEvalRunDisplay } from './run-display.js';
 
 const STARTED_AT = '2026-12-01T00:00:00.000Z';
 
@@ -79,6 +88,10 @@ function trialRun(id: string, experimentManifestPath: string): Run {
   };
 }
 
+function displayOf(run: Pick<Run, 'engineState'> | RunListRow): EvalRunDisplay | undefined {
+  return run.engineState?.evalExperiment?.display;
+}
+
 test('an earlier trial gets its display from its manifest, on reads only', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'eval-run-display-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -86,40 +99,90 @@ test('an earlier trial gets its display from its manifest, on reads only', async
   await writeEvalExperimentManifest(file, manifest);
 
   const run = trialRun('hydrated', file);
-  const display = withEvalRunDisplay(run).engineState?.evalExperiment?.display;
+  const [first] = await Promise.all([hydratedEvalRun(run), hydratedEvalRun(run)]);
+  const display = first.engineState?.evalExperiment?.display;
   assert.equal(display?.caseLabel, 'acme/app#42');
   assert.equal(display?.trialLabel, 'wave 1');
   assert.equal(display?.taskSummary, 'Totals reset on reload.');
   assert.deepEqual(display?.armLibraries, ['core', 'assets']);
   assert.equal(run.engineState?.evalExperiment?.display, undefined, 'the stored run is unchanged');
 
-  for (const view of ['full', 'summary'] as const)
-    assert.deepEqual(servedRunListRow(run, view).engineState?.evalExperiment?.display, display);
-
   await rm(file);
-  assert.deepEqual(
-    withEvalRunDisplay(run).engineState?.evalExperiment?.display,
-    display,
-    'a manifest is read once',
-  );
+  assert.deepEqual(withEvalRunDisplay(run), first, 'a manifest is read once');
+});
+
+test('a row served without its display is served again with it once the manifest is back', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const dir = await mkdtemp(path.join(tmpdir(), 'eval-run-display-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'experiment-manifest.json');
+  const run = trialRun('restored', file);
+
+  await hydratedEvalRun(run);
+  const before = runListVersion(run);
+  assert.equal(displayOf(servedRunListRow(run, 'summary')), undefined);
+
+  await writeEvalExperimentManifest(file, manifest);
+  await hydratedEvalRun(run);
+  assert.equal(runListVersion(run), before, 'a missing manifest is not read again at once');
+
+  t.mock.timers.tick(60_000);
+  await hydratedEvalRun(run);
+  assert.notEqual(runListVersion(run), before, 'clients see that their copy is old');
+  for (const view of ['full', 'summary'] as const)
+    assert.equal(displayOf(servedRunListRow(run, view))?.sourcePrNumber, 42);
 });
 
 test('a missing, broken or foreign manifest leaves the run served as it is', async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), 'eval-run-display-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const broken = path.join(dir, 'broken.json');
-  const foreign = path.join(dir, 'foreign.json');
-  await writeFile(broken, '{"version":1');
-  await writeFile(foreign, '{"version":1}');
-  for (const file of [path.join(dir, 'missing.json'), dir, broken, foreign]) {
-    const run = trialRun(`unreadable-${path.basename(file)}`, file);
-    assert.equal(withEvalRunDisplay(run), run);
+  const files = {
+    missing: undefined,
+    broken: '{"version":1',
+    'not a manifest': '{"version":1}',
+    'another experiment': JSON.stringify({ ...manifest, experimentId: 'experiment-2' }),
+    'another key': JSON.stringify({ ...manifest, experimentKey: '2' }),
+    'without the trial': JSON.stringify({ ...manifest, trials: [] }),
+  };
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(dir, `${name}.json`);
+    if (content) await writeFile(file, content);
+    const run = trialRun(name, file);
+    assert.equal(await hydratedEvalRun(run), run, name);
     assert.equal(servedRunListRow(run, 'summary').ticketOrPr, 'EVAL-0123456789AB');
   }
-  // A later read finds the manifest once it is back.
-  await writeEvalExperimentManifest(broken, manifest);
-  const recovered = withEvalRunDisplay(trialRun('recovered', broken));
-  assert.equal(recovered.engineState?.evalExperiment?.display?.sourcePrNumber, 42);
+});
+
+test('a malformed library selection costs the arm, not the run', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'eval-run-display-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'experiment-manifest.json');
+  await writeEvalExperimentManifest(file, manifest);
+  const run: Run = JSON.parse(
+    JSON.stringify(trialRun('malformed', file)).replace('["core","assets"]', '123'),
+  );
+  assert.deepEqual(displayOf(await hydratedEvalRun(run))?.armLibraries, []);
+});
+
+test('nothing an agent or model reads carries the display', async () => {
+  const run = trialRun('observed', '/none');
+  run.summary = 'Opaque task';
+  run.engineState!.evalExperiment!.display = buildEvalRunDisplay(manifest.case, {
+    label: 'OPERATOR label',
+  });
+  assert.equal(runTransition(run).title, 'Opaque task', 'session watches');
+
+  const snapshot = await buildFamilyObservabilitySnapshotFromRuns([run], [run]);
+  assert.equal(snapshot.runs[0]?.evalDisplay?.sourcePrNumber, 42, 'the operator page has it');
+  let prompt = '';
+  await generateFamilyReport(snapshot, true, {
+    callLLM: async (params) => {
+      prompt = params.userPrompt;
+      throw new Error('captured');
+    },
+  });
+  assert.match(prompt, /Opaque task/);
+  assert.doesNotMatch(prompt, /evalDisplay|OPERATOR|keep totals|acme\/app#42/);
 });
 
 test('a recorded display is kept, and other runs are untouched', () => {
@@ -133,18 +196,17 @@ test('only operator reads reach the display, never a task, capsule, launch or ju
     'evals/run-display.ts',
     'family-observability/served-runs.ts',
     'family-observability/snapshot.ts',
+    'index.ts',
     'methods/eval.ts',
     'methods/run/context.ts',
-    'runs/analytics-record.ts',
     'runs/list-version.ts',
-    'runs/store/run-observers.ts',
   ];
   const root = path.resolve(import.meta.dirname, '..');
   const files = (await readdir(root, { recursive: true })).filter(
     (file) => file.endsWith('.ts') && !/\.(?:test|live|test-support|fixtures?)\.ts$/.test(file),
   );
   const uses =
-    /\b(?:\w*EvalRunDisplay|evalRunDisplay|evalRunIdentityView|evalSourceTitle|evalRunSearchTerms|runDisplayTitle|buildFamilySummary)\b|evalExperiment\??\.display\b/;
+    /\b(?:\w*EvalRunDisplays?|evalRunDisplayRead|hydratedEvalRun|evalFamilyIdentityView|evalRunDisplay|evalRunIdentityView|evalSourceTitle|evalRunSearchTerms|runDisplayTitle|buildFamilySummary)\b|evalExperiment\??\.display\b/;
   const readers: string[] = [];
   for (const file of files)
     if (uses.test(await readFile(path.join(root, file), 'utf8'))) readers.push(file);

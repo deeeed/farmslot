@@ -37,6 +37,7 @@ import {
   RetrospectiveCard,
   RunCard,
 } from './components/family-workspace-panels';
+import { FamilyHeading } from './components/FamilyHeading';
 import { familyWorkspaceStyles as styles } from './styles/family-workspace.styles';
 import { EVIDENCE_FILTERS } from './family-workspace-model';
 import { useFamilyWorkspaceController } from './use-family-workspace-controller';
@@ -196,8 +197,7 @@ export default function FamilyWorkspaceScreen() {
               </View>
               <Text style={styles.generatedText}>{formatDateTime(snapshot.generatedAt)}</Text>
             </View>
-            <Text style={styles.title}>{snapshot.familyRootTicketOrPr}</Text>
-            <Text style={baseStyles.textSecondary}>{snapshot.summary}</Text>
+            <FamilyHeading snapshot={snapshot} />
             {activeTab === 'overview' ? (
               <View style={styles.metricGrid}>
                 <Metric

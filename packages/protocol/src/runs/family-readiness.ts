@@ -244,14 +244,18 @@ export function buildRunProjectAnalyticsSummaries(
  * (b) the worker-report side-channel is recoverable on the deep-dive page
  * via the runs list and the LLM `family.report.generate` button.
  */
+type SummaryOf = (run: RunListRow) => string | null | undefined;
+
 /** An eval run's stored summary can be its isolation preamble; its display title is not. */
-const summaryOf = (run: RunListRow | null) =>
-  run && (evalRunIdentityView(run)?.title ?? run.summary);
+const operatorSummary: SummaryOf = (run) => evalRunIdentityView(run)?.title ?? run.summary;
+/** The run's own words, for a summary that a model also reads. */
+export const ownSummary: SummaryOf = (run) => run.summary;
 
 export function buildFamilySummary(
   rootRun: RunListRow | null,
   latestRun: RunListRow | null,
   runs: RunListRow[],
+  summaryOf: SummaryOf = operatorSummary,
 ): string {
   if (runs.length === 0) return '';
   const reference = latestRun ?? rootRun ?? runs[0];
@@ -260,7 +264,9 @@ export function buildFamilySummary(
     reference.ticketOrPr ||
     reference.familyId
   ).trim();
-  const latestSummary = (summaryOf(latestRun) ?? summaryOf(rootRun) ?? '').trim() || fallback;
+  const latestSummary =
+    ((latestRun && summaryOf(latestRun)) ?? (rootRun && summaryOf(rootRun)) ?? '').trim() ||
+    fallback;
   // Comparison-only families have no production root: surface the newest variant's
   // summary so the header reflects what the operator most recently produced.
   if (!rootRun) return latestSummary;

@@ -167,7 +167,7 @@ function RunCardBody({
     <>
       {evalIdentity ? (
         <>
-          <RunTitle style={styles.evalRunTitle} title={evalIdentity.title} />
+          <RunTitle style={styles.evalRunTitle} title={evalIdentity.title} verbatim />
           <EvalRunIdentity view={evalIdentity} />
         </>
       ) : null}

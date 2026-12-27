@@ -5,7 +5,12 @@ import type {
   FamilyObservabilitySnapshot,
   PRStatus,
 } from '@farmslot/protocol';
-import { githubPullUrl, parseGitHubRef, shortFamilyId } from '@farmslot/protocol';
+import {
+  evalFamilyIdentityView,
+  githubPullUrl,
+  parseGitHubRef,
+  shortFamilyId,
+} from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 
@@ -37,6 +42,8 @@ interface FamilyMetricsRenderOptions {
 
 export function renderFamilyTopbar(options: FamilyTopbarRenderOptions): TemplateResult {
   const { snapshot, selectedRun } = options;
+  // A family of eval trials leads with its source; its own ticket is a generated id.
+  const source = evalFamilyIdentityView(snapshot.runs);
   const ticketUrl = familyTicketUrl(snapshot.familyRootTicketOrPr, snapshot.runs, selectedRun);
   const prNumber = snapshot.runs.find((run) => run.prNumber != null)?.prNumber ?? null;
   const pr = prNumber == null ? null : (options.prs.find((entry) => entry.pr === prNumber) ?? null);
@@ -54,18 +61,20 @@ export function renderFamilyTopbar(options: FamilyTopbarRenderOptions): Template
       <div>
         <div class="eyebrow">Retrospective</div>
         <h2>
-          ${ticketUrl
-            ? html`<a
-                class="ticket-link"
-                href=${ticketUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                >${snapshot.familyRootTicketOrPr}</a
-              >`
-            : html`${snapshot.familyRootTicketOrPr}`}
+          ${source
+            ? source.title
+            : ticketUrl
+              ? html`<a
+                  class="ticket-link"
+                  href=${ticketUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >${snapshot.familyRootTicketOrPr}</a
+                >`
+              : html`${snapshot.familyRootTicketOrPr}`}
           ${options.renderConvergedPill()}
         </h2>
-        <div class="summary">${snapshot.summary}</div>
+        <div class="summary">${source ? snapshot.familyRootTicketOrPr : snapshot.summary}</div>
       </div>
       <div class="top-actions">
         ${prNumber == null

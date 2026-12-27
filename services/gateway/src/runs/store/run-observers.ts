@@ -4,7 +4,7 @@ import {
   isStaleReceiptSendBackHold,
   isTerminalRunStatus,
   type Run,
-  runDisplayTitle,
+  runOwnTitle,
 } from '@farmslot/protocol';
 
 /** A run's state as committed by one store write; observers never re-read a later state. */
@@ -29,7 +29,7 @@ function sendingBack(run: Run): boolean {
 
 /** An archived or finished run waits for nobody, and background decisions hold nothing up. */
 export function runTransition(run: Run, archived = Boolean(run.archivedAt)): RunTransition {
-  const base = { status: run.status, archived, title: runDisplayTitle(run).title };
+  const base = { status: run.status, archived, title: runOwnTitle(run).title };
   if (archived || isTerminalRunStatus(run.status)) return base;
   if (isStaleReceiptSendBackHold(run)) return { ...base, heldByEngine: true };
   // While a result is held its output review is evidence, and the gateway refuses to answer it.

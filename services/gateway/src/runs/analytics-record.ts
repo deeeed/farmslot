@@ -8,7 +8,7 @@ import {
   isSuccessfulRun,
   type Run,
   type RunAnalyticsRecord,
-  runDisplayTitle,
+  runOwnTitle,
   type RunStep,
 } from '@farmslot/protocol';
 
@@ -227,7 +227,7 @@ export function buildAnalyticsRecord(
     totalTokens: tokens.total,
     tokensByModel: tokens.byModel,
     templateKey: templateKey(run),
-    title: runDisplayTitle(run).title,
+    title: runOwnTitle(run).title,
     ...(usage ? { usage } : {}),
     ...(opts?.backfilled ? { backfilled: true } : {}),
   };

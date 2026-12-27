@@ -21,7 +21,7 @@ const STATE = `const label=n=>text(id('eval-run-'+n));
   const summaries=all.filter(e=>e.classList?.contains('run-row-summary')&&shown(e));
   return {list:Boolean(list),
     tickets:${JSON.stringify(Object.values(TICKETS))}.filter(t=>body.includes(t)),
-    rows:summaries.map(text),named:body.includes(${JSON.stringify(TITLE)}),identities:ids('eval-run-identity').length,blind:ids('eval-run-blind').length,
+    rows:summaries.map(text),heading:text(all.find(e=>e.tagName==='H2'&&shown(e))),identities:ids('eval-run-identity').length,blind:ids('eval-run-blind').length,
     arms:ids('eval-run-arm').map(text),
     title:text(id('run-detail-eval-title')),source:label('source'),href:id('eval-run-source')?.href??'',
     arm:label('arm'),jira:label('jira'),opaque:label('opaque-id'),task:label('task')};`;
@@ -96,7 +96,7 @@ async function proveFamily({ page, drive, runs }) {
   await open({ page }, `#family/${runs.earlier}?run=${runs.earlier}`);
   const seen = await drive.reach((s) => s.identities && s.blind, 'family view');
   assert.equal(seen.arm, 'core + assets');
-  assert.ok(seen.named, 'the source title');
+  assert.equal(seen.heading, TITLE, 'the family leads with its source');
   await drive.shot('6-family');
   log('family');
 }

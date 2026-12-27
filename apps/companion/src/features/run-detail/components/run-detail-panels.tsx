@@ -443,7 +443,7 @@ export function RunReviewWorkspaceSummary({
           </Text>
         )}
       </View>
-      <RunTitle style={styles.workspaceTitle} title={runEvidenceTitle(run)} />
+      <RunTitle style={styles.workspaceTitle} {...runEvidenceTitle(run)} />
       <Text style={styles.workspaceSummary} numberOfLines={4}>
         Review the run evidence here; gate blockers, review history, package freshness, and actions
         stay in the Gate tab.

@@ -27,7 +27,11 @@ import {
   SKIP_ACTIVE_RUN_SELECTION,
 } from '../../core/active-run-selection.js';
 import { GatewayMethodError } from '../../core/method-error.js';
-import { withEvalRunDisplay } from '../../evals/run-display.js';
+import {
+  hydratedEvalRun,
+  hydrateEvalRunDisplays,
+  withEvalRunDisplay,
+} from '../../evals/run-display.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { attachRetainedLiveRecipeContext } from '../../live-recipe/context.js';
 import { readPendingRecipeFlow } from '../../live-recipe/pending-flow.js';
@@ -73,7 +77,7 @@ interface PresentedRun {
 
 /** Serve a run to the UI with live-recipe context + lazy gate-summary backfill. */
 async function presentRun(run: Run): Promise<PresentedRun> {
-  run = presentTaskDebriefHistory(withEvalRunDisplay(inspectedRun(run)));
+  run = presentTaskDebriefHistory(await hydratedEvalRun(inspectedRun(run)));
   if (run.repeatReviewContext) {
     const chain = reviewChainForRun(run);
     const records: Run[] = [];
@@ -155,6 +159,8 @@ export async function runGet(params: RunGetParams): Promise<RunGetResult> {
         costAccountingRevision: readCostAccountingRevision(run, run),
       },
     };
+  // The version comes before the read it labels, and after the display that is part of its row.
+  await hydrateEvalRunDisplays([run]);
   const listVersion = runListVersion(run);
   const { run: view, retainedArtifactsOffline } = await presentRun(run);
   return {

@@ -39,6 +39,18 @@ export function runDisplayTitle(
   const display = evalRunDisplay(run);
   if (display)
     return { title: evalSourceTitle(display, maxLength), subtitle: run.ticketOrPr || null };
+  return runOwnTitle(run, maxLength, source);
+}
+
+/**
+ * The title from the run's own text, never an eval trial's source. For anything an agent or model
+ * can read: session prompts, watches and stored analytics.
+ */
+export function runOwnTitle(
+  run: Omit<DisplayRun, keyof EvalRunDisplayCarrier>,
+  maxLength = 120,
+  source: 'task' | 'summary' = 'task',
+): RunDisplayTitle {
   const legacyReplay = LEGACY_EVAL_REPLAY_SUMMARY.test(run.summary ?? '');
   // Only eval titles drop the `Task:` label and backticks; other runs keep their authored text.
   const titleText =

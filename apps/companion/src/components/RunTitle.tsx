@@ -4,13 +4,15 @@ import { taskTitleText } from '@farmslot/protocol';
 
 interface RunTitleProps extends Omit<TextProps, 'children'> {
   title: string;
+  /** The title is already plain text: tags such as `<Button>` are its author's code. */
+  verbatim?: boolean;
 }
 interface HoverTitleNode {
   setAttribute?: (name: string, value: string) => void;
 }
 
-export function RunTitle({ title, ...props }: RunTitleProps) {
-  const fullTitle = taskTitleText(title, Infinity);
+export function RunTitle({ title, verbatim = false, ...props }: RunTitleProps) {
+  const fullTitle = verbatim ? title : taskTitleText(title, Infinity);
   return (
     <Text
       {...props}
@@ -22,7 +24,7 @@ export function RunTitle({ title, ...props }: RunTitleProps) {
         }
       }}
     >
-      {taskTitleText(title)}
+      {verbatim ? title : taskTitleText(title)}
     </Text>
   );
 }

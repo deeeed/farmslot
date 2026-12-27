@@ -84,6 +84,9 @@ export function buildEvalRunDisplay(
   const reference = evalReferenceView(source).label;
   const jiraKey = sourceTicketKey(evalCase);
   const trialLabel = trial.label?.trim();
+  // Read back from stored records, whose selection nothing has validated.
+  const requested: unknown = trial.recipeLibraries?.requested;
+  const armLibraries = Array.isArray(requested) ? requested : [];
   return {
     caseId: evalCase.caseId,
     caseLabel: source.kind === 'merged-pr' ? reference : evalCase.label?.trim() || reference,
@@ -91,7 +94,7 @@ export function buildEvalRunDisplay(
     ...sourceFields(source),
     ...(jiraKey ? { jiraKey } : {}),
     ...(trialLabel ? { trialLabel } : {}),
-    armLibraries: [...(trial.recipeLibraries?.requested ?? [])],
+    armLibraries: armLibraries.filter((name): name is string => typeof name === 'string'),
     blind: Boolean(trial.blind && !trial.blind.exposed),
     taskSummary: evalTaskSummary(evalCase.problemStatement),
   };
@@ -134,6 +137,17 @@ export function evalRunIdentityView(
     arm: display.armLibraries.join(' + ') || null,
     opaqueId: run.ticketOrPr,
   };
+}
+
+/** A family of eval trials reads as its newest named trial's source; null for any other family. */
+export function evalFamilyIdentityView(
+  runs: readonly (EvalRunDisplayCarrier & { ticketOrPr: string; createdAt: string })[],
+): EvalRunIdentityView | null {
+  const named = runs.filter((run) => evalRunDisplay(run));
+  if (named.length === 0) return null;
+  return evalRunIdentityView(
+    named.reduce((newest, run) => (run.createdAt > newest.createdAt ? run : newest)),
+  );
 }
 
 /** Text a run search also matches for an eval run; empty for every other run. */

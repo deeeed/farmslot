@@ -16,6 +16,7 @@ export function pendingDecisionCount(run: Pick<Run, 'decisions'>): number {
 }
 
 /** The Run evidence heading: an eval trial reads as its source, any other run as its summary. */
-export function runEvidenceTitle(run: Run): string {
-  return evalRunIdentityView(run)?.title ?? run.summary ?? run.ticketOrPr;
+export function runEvidenceTitle(run: Run): { title: string; verbatim: boolean } {
+  const source = evalRunIdentityView(run)?.title;
+  return { title: source ?? run.summary ?? run.ticketOrPr, verbatim: source !== undefined };
 }

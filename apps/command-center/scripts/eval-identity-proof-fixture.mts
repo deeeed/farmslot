@@ -52,7 +52,7 @@ const carousel = evalCase(
 );
 const social = evalCase(
   41020,
-  'fix: keep the social feed position after a token opens',
+  'fix: keep <Feed> position after a token opens',
   'fix/assets-4452-feed',
   'The feed jumps to the top when the reader comes back.',
 );

@@ -64,7 +64,8 @@ export async function generateFamilyReport(
       'Return valid JSON only with keys: summary, evidenceHighlights, recipeAssessment, learnings, unresolvedGaps.',
       'evidenceHighlights, learnings, unresolvedGaps must be arrays of strings.',
       '',
-      JSON.stringify(snapshot),
+      // An eval trial's display names its reference answer, which no model input may carry.
+      JSON.stringify(snapshot, (key, value) => (key === 'evalDisplay' ? undefined : value)),
     ].join('\n');
     // 30s budget — codex/gpt-5.5 end-to-end is routinely 5-15s, the prior 4s
     // ceiling timed out every call and forced the fallback path.

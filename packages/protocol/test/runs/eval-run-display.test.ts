@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   buildEvalRunDisplay,
+  evalFamilyIdentityView,
   type EvalPackageSource,
   evalRunIdentityView,
   evalRunSearchTerms,
@@ -13,6 +14,7 @@ import {
   runListProjection,
   runListRow,
   runListSummaryRow,
+  runOwnTitle,
   selectRunList,
 } from '../../src/index.js';
 
@@ -194,4 +196,31 @@ test('every run search finds an eval trial by PR, title, ticket and arm', () => 
       assert.deepEqual(found(shape.filter(matchesRunList({ search }))), ['run-1'], search);
     }
   assert.deepEqual(evalRunSearchTerms(productRun), []);
+});
+
+test('a family of trials reads as its newest named trial, and its own words stay available', () => {
+  const evalDisplay = (sourceTitle: string) => ({
+    caseId: 'app-42',
+    caseLabel: 'acme/app#42',
+    sourceKind: 'merged-pr' as const,
+    sourceTitle,
+    armLibraries: [],
+    blind: true,
+    taskSummary: '',
+  });
+  const trial = { ticketOrPr: 'EVAL-0123456789AB', summary: 'Opaque task' };
+  const named = {
+    ...trial,
+    createdAt: '2026-12-02T00:00:00.000Z',
+    evalDisplay: evalDisplay('fix: render <Button> in toolbar'),
+  };
+  const runs = [
+    { ...trial, createdAt: '2026-12-01T00:00:00.000Z', evalDisplay: evalDisplay('older') },
+    named,
+    { ...trial, createdAt: '2026-12-03T00:00:00.000Z' },
+  ];
+  assert.equal(evalFamilyIdentityView(runs)?.title, 'fix: render <Button> in toolbar');
+  assert.equal(evalFamilyIdentityView([runs[2]]), null);
+  assert.equal(runDisplayTitle(named).title, 'fix: render <Button> in toolbar');
+  assert.equal(runOwnTitle(named).title, 'Opaque task');
 });
