@@ -1,7 +1,5 @@
-username(ENV.fetch("APP_STORE_CONNECT_USERNAME"))
+# Signs in with the API key named by APP_STORE_CONNECT_API_KEY_PATH.
 app_identifier("net.siteed.farmslot")
-app(ENV.fetch("APP_STORE_APP_ID").to_i)
-team_id(ENV.fetch("APP_STORE_TEAM_ID"))
 
 metadata_path("./fastlane/metadata")
 screenshots_path("./fastlane/screenshots")
@@ -11,3 +9,6 @@ automatic_release(false)
 skip_binary_upload(true)
 skip_app_version_update(true)
 force(true)
+submit_for_review(false)
+# Its default fails with an API key, after the listing is already uploaded.
+precheck_include_in_app_purchases(false)

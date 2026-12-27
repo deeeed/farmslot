@@ -1,12 +1,32 @@
 // Pairs the simulator in DEMO_SIMULATOR with the demo gateway, through the app's own link. Create it with
 // `xcrun simctl create "Farmslot demo" "iPhone 17 Pro"` and install Companion, so it holds no other profile.
+// An Android emulator works too. Name its AVD "farmslot-demo" and pass its serial, such as emulator-5584.
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { buildGatewayPairingQrPayload } from '@farmslot/protocol';
+import { buildGatewayPairingLink, buildGatewayPairingQrPayload } from '@farmslot/protocol';
+
+const APP = 'net.siteed.farmslot';
+export const isAndroid = /^emulator-\d+$/.test(process.env.DEMO_SIMULATOR ?? '');
+
+/** The connection to the checked emulator. A serial can pass to another emulator, a transport id cannot. */
+let transport;
+const adb = (...args) => execFileSync('adb', ['-t', transport, ...args]);
 
 /** Only a simulator made for the demo is driven, so an operator's own app is never shown or tapped. */
 export function requireDemoSimulator() {
+  if (isAndroid) {
+    const devices = execFileSync('adb', ['devices', '-l'], { encoding: 'utf8' }).split('\n');
+    const device = devices.find((line) => line.startsWith(`${process.env.DEMO_SIMULATOR} `));
+    transport = device?.match(/transport_id:(\d+)/)?.[1];
+    if (
+      !transport ||
+      adb('shell', 'getprop', 'ro.boot.qemu.avd_name').toString().trim() !== 'farmslot-demo'
+    )
+      throw new Error('DEMO_SIMULATOR must be the serial of a new emulator named "farmslot-demo"');
+    return;
+  }
   const { devices } = JSON.parse(execFileSync('xcrun', ['simctl', 'list', 'devices', '--json']));
   const device = Object.values(devices)
     .flat()
@@ -26,23 +46,44 @@ export const find = (label) =>
     (element) => element.type !== 'Application' && label.test(element.AXLabel ?? ''),
   )?.frame;
 
-const APP = 'net.siteed.farmslot';
+const shows = (label) =>
+  isAndroid
+    ? label.test(adb('exec-out', 'uiautomator', 'dump', '/dev/tty').toString())
+    : Boolean(find(label));
 
-/** What the script's Android chat asks to run. */
-export const COMMAND = /adb install -r audiolab-demo\.apk/;
+export const openLink = (link) =>
+  isAndroid
+    ? adb(
+        'shell',
+        `am start -a android.intent.action.VIEW -d '${link.replaceAll("'", '%27')}' ${APP}`,
+      )
+    : simctl('openurl', link);
+
+export const still = (file) =>
+  isAndroid
+    ? writeFileSync(file, adb('exec-out', 'screencap', '-p'))
+    : simctl('io', 'screenshot', file);
+
+function restart() {
+  if (isAndroid) return adb('shell', 'am', 'force-stop', APP);
+  const launch = ['simctl', 'launch', '--terminate-running-process'];
+  return execFileSync('xcrun', [...launch, process.env.DEMO_SIMULATOR, APP]);
+}
+
+/** What the script's waiting chat asks to run. */
+export const COMMAND = /install .*audiolab-demo\.ap[kp]/;
 
 /**
  * Restarts the app and opens the waiting chat by its id. Only this run's gateway knows that id, so the
  * chat proves which farm the phone shows. Without the restart, first-run dialogs hide the screen from idb.
  */
 export async function showsDemoChat({ sessions }) {
-  const restart = ['simctl', 'launch', '--terminate-running-process'];
-  execFileSync('xcrun', [...restart, process.env.DEMO_SIMULATOR, APP]);
+  restart();
   await delay(2500);
   const id = encodeURIComponent(sessions.android.id);
-  simctl('openurl', `farmslot://view/#native?sessionId=${id}&executionNodeId=local`);
+  openLink(`farmslot://view/#native?sessionId=${id}&executionNodeId=local`);
   for (let tries = 0; tries < 15; tries += 1) {
-    if (find(COMMAND)) return true;
+    if (shows(COMMAND)) return true;
     await delay(1000);
   }
   return false;
@@ -52,6 +93,8 @@ export async function showsDemoChat({ sessions }) {
 export async function pair(ctx) {
   const { call, until, url, log } = ctx;
   requireDemoSimulator();
+  const { port } = new URL(url);
+  if (isAndroid) adb('reverse', `tcp:${port}`, `tcp:${port}`);
   if (await showsDemoChat(ctx)) return;
   const started = new Date().toISOString();
   const pairing = await call('pairing.create', {
@@ -60,8 +103,7 @@ export async function pair(ctx) {
     authority: { kind: 'existing-principal', principalId: 'test-automation' },
   });
   const payload = buildGatewayPairingQrPayload(pairing, [{ gatewayUrl: url }]);
-  const link = `farmslot://pair?payload=${encodeURIComponent(JSON.stringify(payload))}`;
-  simctl('openurl', link);
+  openLink(buildGatewayPairingLink(payload));
   log('confirm the pairing on the phone, then close its first-run dialogs');
   const paired = async () =>
     (await call('credential.list', {})).credentials.some(

@@ -152,7 +152,7 @@ async function playLanes({ call, create }) {
     const params = {
       name: lane.name,
       runner: lane.runner,
-      cwd: checkout(id === 'lead' ? PROJECT : `${PROJECT}-${id}`),
+      cwd: checkout(id === 'lead' ? PROJECT : `${PROJECT}-${lane.folder ?? id}`),
       ...(lane.parent
         ? { hierarchy: { parentSessionId: sessions[lane.parent].id, laneLabel: lane.name } }
         : {}),

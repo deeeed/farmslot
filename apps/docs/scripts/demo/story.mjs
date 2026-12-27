@@ -1,11 +1,33 @@
 // The demo farm shown in the docs: one AudioLab feature split over four lanes.
 // The gateway, host and clients are real. The agents are scripted, and this file is their script.
+/**
+ * Apple refuses listings that name another mobile platform, so DEMO_STORE=apple proves the last lane on
+ * an iPad. The lane keeps its `android` key.
+ */
+const APPLE = [
+  [/^android$/, 'ios'],
+  ['adb devices', 'xcrun simctl list devices booted'],
+  ['emulator-5554  device', 'iPad Pro 13-inch (Booted)'],
+  ['adb install -r audiolab-demo.apk', 'xcrun simctl install booted audiolab-demo.app'],
+  ['platform=android', 'platform=ipad'],
+  [/Android/g, 'iPad'],
+  [/emulator/g, 'simulator'],
+];
+const told = (story) =>
+  process.env.DEMO_STORE === 'apple'
+    ? JSON.parse(JSON.stringify(story), (_key, value) =>
+        typeof value === 'string'
+          ? APPLE.reduce((text, [from, to]) => text.replace(from, to), value)
+          : value,
+      )
+    : story;
+
 export const MACHINE = 'studio-mac';
 export const PROJECT = 'audiolab';
 
 /** The second machine, and the slots on each. A slot with a `flow` has a run in progress. */
 export const MINI = 'mac-mini';
-export const FLEET = {
+export const FLEET = told({
   [MACHINE]: [
     {
       id: 'studio-1',
@@ -35,13 +57,13 @@ export const FLEET = {
       summary: 'Check speaker colors on Android',
     },
   ],
-};
+});
 
 const say = (text) => ({ say: text });
 const run = (command, output) => ({ run: command, output });
 const edit = (...paths) => ({ edit: paths });
 
-export const LANES = {
+export const LANES = told({
   lead: {
     name: 'Lead',
     runner: 'claude',
@@ -124,6 +146,7 @@ export const LANES = {
   },
   android: {
     name: 'Android check',
+    folder: 'android',
     runner: 'codex',
     parent: 'lead',
     turns: [
@@ -169,7 +192,7 @@ export const LANES = {
       done: 2,
     },
   },
-};
+});
 
 /** Asked while the clip records. */
 export const FOLLOW_UP = {
@@ -190,7 +213,7 @@ export const FOLLOW_UP = {
 };
 
 /** Co-Pilot greets once, then answers across every lane. */
-export const COPILOT = [
+export const COPILOT = told([
   { ask: 'bootstrap.md', steps: [say('Co-Pilot ready.')] },
   {
     ask: 'What needs me?',
@@ -208,10 +231,10 @@ export const COPILOT = [
       ),
     ],
   },
-];
+]);
 
 /** What the lanes shared: a board, a note and the pull request. */
-export const DROPS = [
+export const DROPS = told([
   {
     slug: 'speaker-colors-pr',
     label: 'Speaker colors pull request',
@@ -237,7 +260,7 @@ figure{margin:0}img{width:100%;border-radius:12px;display:block}figcaption{margi
 <figure><img src="{{before.png}}"><figcaption>Before</figcaption></figure>
 <figure><img src="{{after.png}}"><figcaption>After</figcaption></figure></div></main>`,
   },
-];
+]);
 
 /** What the demo `codexbar` reports: percentage used in the short and the weekly window. */
 export const QUOTA = {
