@@ -215,15 +215,14 @@ async function proveResults(context, size) {
   await checked(context, `${size}-scorecards`);
   await open(context, '#evals?view=results&compare=bench-review-1,bench-review-2');
   await drive.reach(
-    (s) =>
-      [
-        /3 findings · 3 major/,
-        /1 finding · 1 major/,
-        /high · strict\.md/,
-        /high · quick\.md/,
-      ].every((shown) => shown.test(s.scores)),
-    'two checklists compared by their findings',
+    (s) => /3 findings · 3 major/.test(s.scores) && /1 finding · 1 major/.test(s.scores),
+    'two reviews compared by their findings',
   );
+  const arms = await drive.read(
+    "return all.filter(e=>e.tagName==='TH').map(e=>e.textContent).join(' ')",
+  );
+  for (const checklist of ['strict.md', 'quick.md'])
+    assert.ok(arms.includes(`high · ${checklist}`), `${checklist} names its review: ${arms}`);
   await checked(context, `${size}-review-comparison`);
   await open(context, '#evals?view=datasets&evalMode=live');
   await drive.reach((s) => s.trials.length === 3 && s.bars === 1, 'an old live link');
