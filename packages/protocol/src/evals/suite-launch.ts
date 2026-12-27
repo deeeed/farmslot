@@ -1,13 +1,14 @@
 // One suite launch, as both apps send it: cases x arms become `eval-cell` queue items, and the
 // gateway starts each through `eval.trial.start` under the suite's slot cap.
 import type { EvalDatasetCase } from '../contracts/eval-datasets.js';
+import { EVAL_NO_RECIPES_PROOF_REASON } from '../contracts/eval-recipe-libraries.js';
 import {
   type EvalPackageAxes,
   type EvalPackageSource,
   type EvalTaskProfile,
   evalTaskProfileFlow,
 } from '../contracts/evals.js';
-import type { EvalQueueCell } from '../contracts/index.js';
+import type { EvalQueueCell, ReviewRunnerId } from '../contracts/index.js';
 import type { QaInput } from '../contracts/qa.js';
 import type { DispatchQueueAddParams } from '../rpc/dispatch.js';
 import type {
@@ -18,6 +19,16 @@ import type {
 } from '../rpc/eval.js';
 
 export const EVAL_TASK_PROFILES: readonly EvalTaskProfile[] = ['fix-bug', 'dev', 'proof'];
+
+/** Runners an eval arm can use, the default first. */
+export const EVAL_ARM_RUNNERS: readonly ReviewRunnerId[] = [
+  'codex',
+  'claude',
+  'cursor',
+  'grok',
+  'pi',
+  'antigravity',
+];
 
 /** What a proof case needs from its author; the gateway freezes the rest. */
 export interface EvalLaunchProof {
@@ -124,6 +135,19 @@ export function evalLaunchCaseProblem(
   return entry.proof.qaProfileId.trim() ? null : `Add a QA profile for proof case ${entry.label}.`;
 }
 
+/** Why `No recipes` cannot be chosen for these cases; null when it can. An arm runs every case. */
+export function evalNoRecipesProblem(
+  cases: readonly Pick<EvalLaunchCase, 'taskProfile'>[],
+): string | null {
+  return cases.some(({ taskProfile }) => taskProfile === 'proof')
+    ? `No recipes is not available with proof cases: ${EVAL_NO_RECIPES_PROOF_REASON}.`
+    : null;
+}
+
+/** What the `No recipes` choice means to the operator who makes it. */
+export const EVAL_NO_RECIPES_HELP =
+  'A baseline without recipe libraries or the recipe harness. It always runs in the blind capsule.';
+
 export function evalExperimentCreateParams(
   entry: EvalLaunchCase,
   datasetId: string,
@@ -171,10 +195,12 @@ export function evalArmAxes(input: {
   runner: string;
   model: string;
   reviewMaxRetries?: number;
+  /** A no-recipe arm has no recipe harness to record. */
+  noRecipes?: boolean;
 }): EvalPackageAxes {
   return {
     prompt: { name: input.taskProfile },
-    harness: { name: 'recipe-harness' },
+    ...(input.noRecipes ? {} : { harness: { name: 'recipe-harness' } }),
     review: evalReviewAxis(input.reviewMaxRetries),
     runner: { name: input.runner },
     ...(input.model ? { model: { name: input.model } } : {}),
@@ -227,7 +253,8 @@ export function evalCandidateVariant(input: {
 
 /**
  * The same cell launched again reuses its trial. A trial keeps the fix budget it started with, so
- * another budget is another trial, and so is another arm put in the same row.
+ * another budget is another trial, and so is another arm put in the same row. An arm without a
+ * library selection keeps the id it had before `[]` meant a no-recipe baseline.
  */
 export function evalCellTrialId(input: {
   datasetId: string;
@@ -237,8 +264,10 @@ export function evalCellTrialId(input: {
   nonce: string | number;
   reviewMaxRetries?: number;
 }): string {
-  const { variant, recipeLibraries = [], skillsRef = '' } = input.arm;
-  const arm = JSON.stringify([variant, [...recipeLibraries].sort(), skillsRef]);
+  const { variant, recipeLibraries, skillsRef = '' } = input.arm;
+  const libraries =
+    recipeLibraries?.length === 0 ? 'no-recipes' : [...(recipeLibraries ?? [])].sort();
+  const arm = JSON.stringify([variant, libraries, skillsRef]);
   const attempt = input.repeat ? input.nonce : 'stable';
   const budget = input.reviewMaxRetries ? `|fix-rounds-${input.reviewMaxRetries}` : '';
   return `cell-${evalStableHash(`${input.datasetId}|${input.cellId}|${arm}|${attempt}${budget}`).slice(0, 12)}`;
@@ -253,7 +282,7 @@ export interface EvalLaunchArm {
   runner?: string;
   model?: string;
   repeat?: boolean;
-  /** Omitted = every library of the project's domain. */
+  /** Omitted = every library of the project's domain; `[]` = a no-recipe baseline. */
   recipeLibraries?: string[];
   skillsRef?: string;
 }
@@ -270,6 +299,7 @@ export type EvalCellTrialStartParams = Pick<
   | 'repeat'
   | 'reviewMaxRetries'
   | 'recipeLibraries'
+  | 'isolation'
   | 'skillsRef'
   | 'trialId'
   | 'capGroupId'
@@ -307,7 +337,9 @@ export function evalCellQueueParams(input: {
     model: arm.model || undefined,
     repeat: arm.repeat || undefined,
     ...(retries === undefined ? {} : { reviewMaxRetries: retries }),
-    ...(arm.recipeLibraries?.length ? { recipeLibraries: arm.recipeLibraries } : {}),
+    ...(arm.recipeLibraries ? { recipeLibraries: arm.recipeLibraries } : {}),
+    // Only the capsule takes the recipe harness away, and a pinned ref would default to a slot.
+    ...(arm.recipeLibraries?.length === 0 ? { isolation: 'capsule' as const } : {}),
     ...(arm.skillsRef ? { skillsRef: arm.skillsRef } : {}),
     trialId,
     capGroupId,

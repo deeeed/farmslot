@@ -6,13 +6,15 @@ export interface EvalLinkedArm {
   model: string;
   /** Only a name the operator typed. */
   label: string;
+  /** The arm is a no-recipe baseline. */
+  noRecipes?: true;
 }
 
 export interface EvalLinkedPlan {
   /** Case ids taken from the link's dataset; null takes all of them. */
   picked: string[] | null;
   arms: EvalLinkedArm[];
-  /** What the plan sets that a runner-and-model launch would drop; empty when it can be launched. */
+  /** What the plan sets that a launch by runner, model and `No recipes` would drop; empty when it can be launched. */
   unsupported: string[];
 }
 
@@ -41,12 +43,12 @@ export function decodeEvalPlanState(value: string): Record<string, unknown> | nu
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-/** What an arm sets beyond its runner, model and name, as the operator would call it. */
+/** What an arm sets beyond its runner, model, name and `No recipes`, as the operator would call it. */
 function extraArmSettings(row: Record<string, unknown>): string[] {
   const set = (label: string, ...keys: string[]) =>
     keys.some((key) => text(row[key])) ? label : '';
   return [
-    set('recipe libraries', 'recipeLibraries'),
+    row.noRecipes === true ? '' : set('recipe libraries', 'recipeLibraries'),
     set('a skills ref', 'skillsRef'),
     set('a worker template', 'templatePath', 'templateHash'),
     set('a base recipe', 'baseRecipePath', 'baseRecipeHash'),
@@ -74,6 +76,7 @@ export function evalLinkedPlan(encoded: string): EvalLinkedPlan | null {
       runner: text(row.runner),
       model: text(row.model),
       label: text(row.label),
+      ...(row.noRecipes === true ? { noRecipes: true as const } : {}),
     })),
     unsupported: [
       ...(ownCases ? ['cases outside the dataset'] : []),

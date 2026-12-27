@@ -7,6 +7,7 @@ import {
   evalDatasetLaunchCase,
   evalLaunchCaseProblem,
   type EvalLaunchProof,
+  evalNoRecipesProblem,
   type EvalTaskProfile,
 } from '@farmslot/protocol';
 
@@ -101,7 +102,7 @@ function armIdentity(
   const own = candidateRowForProfile(row, taskProfile);
   return JSON.stringify([
     axesForCandidateRow(own, evalCaseReviewRetries(taskProfile, reviewMaxRetries)),
-    candidateRecipeLibraries(own).sort(),
+    candidateRecipeLibraries(own)?.sort() ?? null,
     own.skillsRef.trim(),
   ]);
 }
@@ -134,6 +135,7 @@ export function evalLaunchProblems(
   return [
     ...(cases.length ? [] : ['Choose a dataset or add at least one case.']),
     ...(arms.length ? [] : ['Enable at least one arm.']),
+    ...(arms.some((row) => row.noRecipes) ? [evalNoRecipesProblem(cases) ?? []].flat() : []),
     ...(hasIdenticalArms(cases, arms, reviewMaxRetries)
       ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
       : []),

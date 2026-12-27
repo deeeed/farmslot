@@ -84,7 +84,10 @@ import {
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
 import { FIRST_OUTPUT_PENDING } from '../evals/trial-comparison-eligibility.js';
-import { resolveTrialRecipeLibraries } from '../evals/trial-recipe-libraries.js';
+import {
+  assertProofKeepsRecipes,
+  resolveTrialRecipeLibraries,
+} from '../evals/trial-recipe-libraries.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
@@ -767,6 +770,7 @@ async function startTrial(
       `Experiment manifest project mismatch: expected ${params.project}, got ${experimentManifest.project}`,
     );
   const evalCase = experimentManifest.case;
+  assertProofKeepsRecipes(params, evalCase.taskProfile);
   const referencePackage = await readResultPackageManifest(evalCase.referencePackagePath);
   const storedProof = validateStoredProofCase(experimentManifest, referencePackage, params);
   const candidateStartRef = candidateStartRefForReferencePackage(

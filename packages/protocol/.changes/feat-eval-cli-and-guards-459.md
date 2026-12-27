@@ -1,0 +1,1 @@
+- Eval suite launches can carry a no-recipe arm: `recipeLibraries: []` gets its own trial identity, runs in the blind capsule and is reported as a problem on proof cases.

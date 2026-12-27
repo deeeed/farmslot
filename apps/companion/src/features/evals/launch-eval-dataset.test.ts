@@ -3,7 +3,12 @@ import test from 'node:test';
 
 import { type EvalDatasetCase, Methods } from '@farmslot/protocol';
 
-import { evalSheetProblems, launchEvalDataset, plannedCases } from './launch-eval-dataset';
+import {
+  type EvalSheetArm,
+  evalSheetProblems,
+  launchEvalDataset,
+  plannedCases,
+} from './launch-eval-dataset';
 
 const stored = (caseId: string, prNumber: number): EvalDatasetCase => ({
   version: 1,
@@ -30,7 +35,10 @@ interface Sent {
   params: unknown;
 }
 
-async function launch(refuse: (sent: Sent) => boolean = () => false, order = arms) {
+async function launch(
+  refuse: (sent: Sent) => boolean = () => false,
+  order: readonly EvalSheetArm[] = arms,
+) {
   const sent: Sent[] = [];
   const outcome = await launchEvalDataset({
     datasetId: 'dataset-1',
@@ -75,6 +83,18 @@ test('a launch sets the cap once, then queues every case x arm with its fix budg
   assert.equal(queued.length, 4);
   for (const { params } of queued) assert.match(JSON.stringify(params), /"reviewMaxRetries":2/);
   assert.equal(new Set(trialIds(sent)).size, 4);
+});
+
+test('a no-recipe arm is sent as an empty selection and is its own trial', async () => {
+  const plain = { ...arms[0], id: 'arm' };
+  const { sent } = await launch(undefined, [{ ...plain, noRecipes: true }]);
+  const [first] = of(sent, Methods.DISPATCH_QUEUE_ADD);
+  assert.match(JSON.stringify(first.params), /"recipeLibraries":\[\],"isolation":"capsule"/);
+  assert.match(JSON.stringify(first.params), /claude \/ opus · No recipes/);
+  assert.doesNotMatch(JSON.stringify(first.params), /noRecipes/);
+  const own = await launch(undefined, [plain]);
+  assert.doesNotMatch(JSON.stringify(own.sent), /recipeLibraries/);
+  assert.notDeepEqual(trialIds(own.sent), trialIds(sent));
 });
 
 test('a cap nobody changed here is left to the suite', async () => {
@@ -138,4 +158,8 @@ test('the sheet names what blocks a launch', () => {
   assert.deepEqual(evalSheetProblems(cases, [{ id: 'x', runner: '', model: '' }]), [
     'Choose a runner for every arm.',
   ]);
+  const baseline = { ...arms[0], id: 'baseline', noRecipes: true };
+  assert.deepEqual(evalSheetProblems(cases, [arms[0], baseline]), []);
+  const proof = { ...cases[0], taskProfile: 'proof' as const };
+  assert.match(evalSheetProblems([proof], [baseline])[0], /No recipes is not available with proof/);
 });

@@ -10,6 +10,7 @@ import {
   evalArmAxes,
   evalCandidateVariant,
   evalCaseSplit,
+  evalCellQueueParams,
   evalCellTrialId,
   type EvalDatasetCase,
   evalDatasetLaunchCase,
@@ -18,6 +19,7 @@ import {
   evalLaunchCaseProblem,
   evalLinkedPlan,
   evalMatrixSummary,
+  evalNoRecipesProblem,
   evalRunFixRounds,
   evalRunGroups,
   evalsTab,
@@ -90,6 +92,7 @@ test('a fix budget is its own trial and review axis; zero keeps the first-pass i
     evalCellTrialId({ ...cell, arm: { variant: 'codex-m', recipeLibraries } });
   assert.notEqual(libraries(['core']), evalCellTrialId(cell));
   assert.equal(libraries(['core', 'social']), libraries(['social', 'core']));
+  assert.notEqual(libraries([]), evalCellTrialId(cell));
   const arm = { taskProfile: 'fix-bug', runner: 'codex', model: 'm' } as const;
   assert.deepEqual(evalArmAxes(arm).review, { name: 'none', version: 'first-pass' });
   assert.deepEqual(evalArmAxes({ ...arm, reviewMaxRetries: 2 }).review, {
@@ -221,5 +224,41 @@ test('a linked plan keeps its picks and plain arms, and names what it cannot car
   assert.deepEqual(linked({ candidates: [{ ...plain, promptName: 'dev' }] })?.unsupported, [
     'a prompt',
   ]);
+  const baseline = linked({ candidates: [{ ...plain, noRecipes: true, recipeLibraries: 'core' }] });
+  assert.deepEqual([baseline?.arms[0].noRecipes, baseline?.unsupported], [true, []]);
   assert.equal(evalLinkedPlan('not base64!')?.unsupported.length, 1);
+});
+
+test('a no-recipe arm is sent as [] in the capsule, and proof cases rule it out', () => {
+  const entry = { project: 'shop', label: 'Cart', taskProfile: 'fix-bug' as const };
+  const sent = (recipeLibraries?: string[]) =>
+    evalCellQueueParams({
+      entry,
+      caseSelectionId: 'c',
+      arm: { id: 'a', label: 'A', variant: 'v', axes: {}, recipeLibraries },
+      // Only these fields of the created experiment are read.
+      experiment: {
+        experimentId: 'e',
+        experimentKey: 'key',
+        familyId: 'f',
+        experimentManifestPath: '/m.json',
+        referencePackage: {},
+      } as Parameters<typeof evalCellQueueParams>[0]['experiment'],
+      datasetId: 'd',
+      capGroupId: 'g',
+      cellId: 'c:a',
+      trialId: 't',
+      reviewMaxRetries: 0,
+    }).evalCell.trialStartParams;
+  assert.deepEqual([sent([]).recipeLibraries, sent([]).isolation], [[], 'capsule']);
+  assert.deepEqual(
+    [sent(['core']).recipeLibraries, sent(['core']).isolation],
+    [['core'], undefined],
+  );
+  assert.equal('recipeLibraries' in sent(), false);
+  assert.equal(evalNoRecipesProblem([entry]), null);
+  assert.match(
+    evalNoRecipesProblem([entry, { taskProfile: 'proof' }]) ?? '',
+    /only output of a proof/,
+  );
 });

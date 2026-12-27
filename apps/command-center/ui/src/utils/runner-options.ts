@@ -1,4 +1,4 @@
-import type { ReviewRunnerId } from '@farmslot/protocol';
+import { EVAL_ARM_RUNNERS, type ReviewRunnerId } from '@farmslot/protocol';
 
 export type EffortLevel = string;
 export const RUNNER_OPTIONS: ReviewRunnerId[] = [
@@ -25,14 +25,9 @@ export const COMPARISON_LANE_RUNNERS: ReadonlySet<string> = new Set([
 
 // Eval replay defaults to Codex first to match the dispatch cockpit's current
 // operator path, while still sharing the same allowed comparison-lane registry.
-export const EVAL_CANDIDATE_RUNNERS: ReviewRunnerId[] = [
-  'codex',
-  'claude',
-  'cursor',
-  'grok',
-  'pi',
-  'antigravity',
-].filter((runner): runner is ReviewRunnerId => COMPARISON_LANE_RUNNERS.has(runner));
+export const EVAL_CANDIDATE_RUNNERS: ReviewRunnerId[] = EVAL_ARM_RUNNERS.filter((runner) =>
+  COMPARISON_LANE_RUNNERS.has(runner),
+);
 
 export function runnerLabel(runner: string): string {
   return runner.charAt(0).toUpperCase() + runner.slice(1);

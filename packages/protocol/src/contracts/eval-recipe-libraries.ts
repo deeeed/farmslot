@@ -46,6 +46,10 @@ export const hasEvalRecipeLibraries = (value: Record<string, unknown>) =>
 export const selectsNoRecipes = (record: EvalRecipeLibraryRecord | null | undefined): boolean =>
   record?.recipeLibraries?.requested.length === 0;
 
+/** Why a proof trial cannot be a no-recipe baseline; both apps, the CLI and the gateway say it. */
+export const EVAL_NO_RECIPES_PROOF_REASON =
+  'recipes are the only output of a proof trial, so it cannot run without them';
+
 const isOptionalString = (value: unknown) => value === undefined || typeof value === 'string';
 const isDigest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 

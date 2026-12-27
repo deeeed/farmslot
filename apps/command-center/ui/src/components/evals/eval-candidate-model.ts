@@ -71,6 +71,7 @@ export function defaultRows(): CandidateRow[] {
         defaultModelForRunner(DEFAULT_EVAL_CANDIDATE_RUNNER, visibleReviewDispatchCatalog()) ?? '',
       repeat: false,
       recipeLibraries: '',
+      noRecipes: false,
       skillsRef: '',
     },
   ];
@@ -136,6 +137,7 @@ export function sanitizeCandidateRows(rows: unknown): CandidateRow[] {
         model,
         repeat: typeof record.repeat === 'boolean' ? record.repeat : false,
         recipeLibraries: textOr(record.recipeLibraries),
+        noRecipes: record.noRecipes === true,
         skillsRef: textOr(record.skillsRef),
       },
     ];
@@ -172,7 +174,7 @@ export function axesForCandidateRow(row: CandidateRow, reviewMaxRetries = 0): Ev
 
 export function harnessAxisForCandidateRow(row: CandidateRow) {
   const ref = row.harnessRef.trim();
-  if (!ref) return undefined;
+  if (!ref || row.noRecipes) return undefined;
   return {
     name: 'recipe-harness',
     ...(ref === 'current' ? {} : { ref }),
@@ -282,9 +284,8 @@ export function generatedCandidateLabel(
   const runner = row.runner ? runnerLabel(row.runner) : 'runner';
   const model = row.model || 'model';
   const libraries = candidateRecipeLibraries(row);
-  return [`${profile}${template}`, `${runner} / ${model}`, libraries.join(' + ')]
-    .filter(Boolean)
-    .join(' · ');
+  const recipes = row.noRecipes ? 'No recipes' : libraries?.join(' + ');
+  return [`${profile}${template}`, `${runner} / ${model}`, recipes].filter(Boolean).join(' · ');
 }
 
 export function candidateLabel(
@@ -309,7 +310,9 @@ export function candidateVariant(
   });
 }
 
-/** Library names of an arm; none means the project's own set. */
-export function candidateRecipeLibraries(row: CandidateRow): string[] {
-  return [...new Set(row.recipeLibraries.split(/[\s,]+/).filter(Boolean))];
+/** Library names of an arm: undefined for the project's own set, empty for a no-recipe baseline. */
+export function candidateRecipeLibraries(row: CandidateRow): string[] | undefined {
+  if (row.noRecipes) return [];
+  const names = [...new Set(row.recipeLibraries.split(/[\s,]+/).filter(Boolean))];
+  return names.length ? names : undefined;
 }

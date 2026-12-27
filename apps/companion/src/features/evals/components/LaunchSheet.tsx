@@ -8,6 +8,7 @@ import {
   type EvalLinkedArm,
   type EvalLinkedPlan,
   evalMatrixSummary,
+  evalNoRecipesProblem,
   evalReviewRetriesHelp,
   type EvalSuiteCapGetResult,
   evalSuiteCapGroupId,
@@ -38,10 +39,12 @@ import {
 import { evalsStyles as styles } from '../styles/evals.styles';
 
 import { EvalButton } from './EvalButton';
+import { NoRecipesChoice } from './NoRecipesChoice';
 
 interface DraftArm {
   id: string;
   label?: string;
+  noRecipes?: boolean;
   picker: ReviewDispatchViewModel;
 }
 
@@ -50,12 +53,12 @@ const newArm = (index: number): DraftArm => ({
   picker: new ReviewDispatchViewModel({ context: { allowedActions: ['configure'] } }),
 });
 
-function linkedArm({ id, label, runner, model }: EvalLinkedArm): DraftArm {
+function linkedArm({ id, label, runner, model, noRecipes }: EvalLinkedArm): DraftArm {
   const picker = new ReviewDispatchViewModel({
     context: { allowedActions: ['configure'], minRows: 0 },
   });
   picker.addRow({ runner, ...(model ? { model } : {}) });
-  return { id, label, picker };
+  return { id, label, noRecipes, picker };
 }
 
 /** The arms a linked plan names, or one to choose; `plan` then says what could not be read. */
@@ -74,9 +77,9 @@ function startingArms(plan: EvalLinkedPlan | null): {
   }
 }
 
-const sheetArm = ({ id, label, picker }: DraftArm): EvalSheetArm => {
+const sheetArm = ({ id, label, noRecipes, picker }: DraftArm): EvalSheetArm => {
   const { runner, model } = picker.toSelection();
-  return { id, label, runner: runner ?? '', model: model ?? '' };
+  return { id, label, noRecipes, runner: runner ?? '', model: model ?? '' };
 };
 
 /** Arms under edit; each keeps its own runner and model picker. */
@@ -91,6 +94,12 @@ function useArms(linked: EvalLinkedPlan | null) {
     arms: drafts.map(sheetArm),
     changed: () => repaint((revision) => revision + 1),
     add: () => setDrafts((current) => [...current, newArm(next.current++)]),
+    toggleNoRecipes: (id: string) =>
+      setDrafts((current) =>
+        current.map((draft) =>
+          draft.id === id ? { ...draft, noRecipes: !draft.noRecipes } : draft,
+        ),
+      ),
     remove: (id: string) => setDrafts((current) => current.filter((draft) => draft.id !== id)),
   };
 }
@@ -166,7 +175,15 @@ function CapStepper({ cap, onChange }: { cap: number; onChange: (cap: number) =>
   );
 }
 
-function ArmsEditor({ arms, busy }: { arms: ReturnType<typeof useArms>; busy: boolean }) {
+function ArmsEditor({
+  arms,
+  busy,
+  noRecipesProblem,
+}: {
+  arms: ReturnType<typeof useArms>;
+  busy: boolean;
+  noRecipesProblem: string | null;
+}) {
   return (
     <View style={styles.section}>
       <Text style={styles.heading}>Arms</Text>
@@ -194,6 +211,13 @@ function ArmsEditor({ arms, busy }: { arms: ReturnType<typeof useArms>; busy: bo
             disabled={busy}
             testID={`evals-${draft.id}`}
             onChange={arms.changed}
+          />
+          <NoRecipesChoice
+            id={draft.id}
+            selected={draft.noRecipes === true}
+            problem={noRecipesProblem}
+            busy={busy}
+            onToggle={() => arms.toggleNoRecipes(draft.id)}
           />
         </View>
       ))}
@@ -263,7 +287,7 @@ function LaunchForm({
           {problem}
         </Text>
       ))}
-      <ArmsEditor arms={arms} busy={busy} />
+      <ArmsEditor arms={arms} busy={busy} noRecipesProblem={evalNoRecipesProblem(cases)} />
       <View style={styles.section}>
         <Text style={styles.heading}>Review fix rounds</Text>
         <RetryChoices

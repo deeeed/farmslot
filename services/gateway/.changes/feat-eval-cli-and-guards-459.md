@@ -1,0 +1,1 @@
+- Refuse a proof trial that selects no recipe libraries (`recipeLibraries: []`), because recipes are the only output of a proof trial. Dev and fix-bug no-recipe baselines are unchanged.

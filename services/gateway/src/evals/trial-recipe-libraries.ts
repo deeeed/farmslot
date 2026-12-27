@@ -3,9 +3,11 @@
 import path from 'node:path';
 
 import {
+  EVAL_NO_RECIPES_PROOF_REASON,
   type EvalPinnedRecipeLibrary,
   type EvalRecipeLibraryRecord,
   type EvalRecipeLibrarySource,
+  type EvalTaskProfile,
   type EvalTrialStartParams,
   isRecord,
   libraryAppliesToDomain,
@@ -63,6 +65,17 @@ export function trialRecipeLibraryNames(params: EvalTrialStartParams): string[] 
   const duplicate = names.find((name, index) => names.indexOf(name) !== index);
   if (duplicate !== undefined) refuse(`lists "${duplicate}" more than once`);
   return names;
+}
+
+/** A no-recipe proof trial could only end without output, so it is refused before a run exists. */
+export function assertProofKeepsRecipes(
+  params: EvalTrialStartParams,
+  taskProfile: EvalTaskProfile,
+): void {
+  if (taskProfile === 'proof' && params.recipeLibraries?.length === 0)
+    refuse(
+      `[] needs a dev or fix-bug trial: ${EVAL_NO_RECIPES_PROOF_REASON}. Omit recipeLibraries to use every library of the domain, or name at least one`,
+    );
 }
 
 function domainEnv(

@@ -12,6 +12,7 @@ import {
   type EvalLaunchCase,
   evalLaunchCaseProblem,
   type EvalLinkedPlan,
+  evalNoRecipesProblem,
   evalSuiteCapGroupId,
   type EvalSuiteCapUpdateResult,
   Methods,
@@ -25,6 +26,8 @@ export interface EvalSheetArm {
   model: string;
   /** A name given in a linked plan; otherwise the arm is called by its runner and model. */
   label?: string;
+  /** A no-recipe baseline: the worker gets no recipe library and no recipe harness. */
+  noRecipes?: boolean;
 }
 
 export interface EvalLaunchOutcome {
@@ -36,8 +39,15 @@ const CREATE_TIMEOUT_MS = 60_000;
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function evalArmLabel({ runner, model, label }: Omit<EvalSheetArm, 'id'>): string {
-  return label || [runner || 'Choose a runner', model].filter(Boolean).join(' / ');
+export function evalArmLabel({
+  runner,
+  model,
+  label,
+  noRecipes,
+}: Omit<EvalSheetArm, 'id'>): string {
+  if (label) return label;
+  const name = [runner || 'Choose a runner', model].filter(Boolean).join(' / ');
+  return noRecipes ? `${name} · No recipes` : name;
 }
 
 /** The cases a linked plan takes; every case without one. */
@@ -63,11 +73,12 @@ export function evalSheetProblems(
   arms: readonly EvalSheetArm[],
   plan?: EvalLinkedPlan | null,
 ): string[] {
-  const names = arms.map(({ runner, model }) => evalArmLabel({ runner, model }));
+  const names = arms.map(({ label: _label, ...arm }) => evalArmLabel(arm));
   return [
     ...linkedPlanProblem(plan),
     ...(cases.length ? [] : ['No case is picked.']),
     ...(arms.every((arm) => arm.runner) ? [] : ['Choose a runner for every arm.']),
+    ...(arms.some((arm) => arm.noRecipes) ? [evalNoRecipesProblem(cases) ?? []].flat() : []),
     ...(new Set(names).size === names.length ? [] : ['Two arms use the same runner and model.']),
     ...cases.flatMap((entry) => {
       const launch = evalDatasetLaunchCase(entry);
@@ -107,6 +118,8 @@ export async function launchEvalDataset(input: {
     const { taskProfile } = entry;
     const cellId = `${entry.datasetItemId}:${arm.id}`;
     const retries = evalCaseReviewRetries(taskProfile, reviewMaxRetries);
+    const { noRecipes, ...choice } = arm;
+    const recipeLibraries = noRecipes ? [] : undefined;
     const variant = evalCandidateVariant({ ...arm, taskProfile, templateName: taskProfile });
     await client.request<DispatchQueueAddResult>(
       Methods.DISPATCH_QUEUE_ADD,
@@ -114,7 +127,8 @@ export async function launchEvalDataset(input: {
         entry,
         caseSelectionId: entry.datasetItemId,
         arm: {
-          ...arm,
+          ...choice,
+          recipeLibraries,
           label: evalArmLabel(arm),
           variant,
           axes: evalArmAxes({ ...arm, taskProfile, reviewMaxRetries: retries }),
@@ -126,7 +140,7 @@ export async function launchEvalDataset(input: {
         trialId: evalCellTrialId({
           datasetId,
           cellId,
-          arm: { variant },
+          arm: { variant, recipeLibraries },
           repeat: false,
           nonce: '',
           reviewMaxRetries: retries,

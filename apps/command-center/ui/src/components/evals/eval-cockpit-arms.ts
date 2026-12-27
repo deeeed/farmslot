@@ -1,6 +1,7 @@
 import {
   type ConfigTemplateOptionsResult,
   EVAL_LAUNCH_VIEW,
+  evalNoRecipesProblem,
   type EvalTaskProfile,
   evalTaskProfileFlow,
   Methods,
@@ -223,6 +224,7 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
         this._benchView.state.set(EVAL_LAUNCH_VIEW.retries, value);
       },
       selectedTaskProfile: this._selectedCases[0]?.taskProfile ?? 'fix-bug',
+      noRecipesProblem: evalNoRecipesProblem(this._selectedCases),
       advancedStrategyOpen: this._advancedStrategyOpen,
       candidateTemplateOptionsLoading: this._candidateTemplateOptionsLoading,
       candidateTemplateOptionsError: this._candidateTemplateOptionsError,

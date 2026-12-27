@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit';
 
 import {
+  EVAL_NO_RECIPES_HELP,
   EVAL_REVIEW_RETRY_CHOICES,
   evalReviewRetriesHelp,
   type EvalReviewRetryChoice,
@@ -49,6 +50,8 @@ export interface EvalCockpitCandidateMatrixRenderOptions {
   reviewMaxRetries: number;
   setReviewMaxRetries: (value: EvalReviewRetryChoice) => void;
   selectedTaskProfile: EvalTaskProfile;
+  /** Why the picked cases rule out a no-recipe baseline; null when they do not. */
+  noRecipesProblem: string | null;
   advancedStrategyOpen: boolean;
   candidateTemplateOptionsLoading: boolean;
   candidateTemplateOptionsError: string;
@@ -117,38 +120,67 @@ function renderPromptFields(
     </label>`;
 }
 
+/** The no-recipe baseline. One that is on can always be turned off, whatever the cases are. */
+function renderNoRecipes(
+  row: CandidateRow,
+  {
+    noRecipesProblem,
+    updateRow,
+  }: Pick<EvalCockpitCandidateMatrixRenderOptions, 'noRecipesProblem' | 'updateRow'>,
+) {
+  return html`<div class="no-recipes-field">
+    <button
+      type="button"
+      class=${`choice-chip ${row.noRecipes ? 'active' : ''}`}
+      data-testid="eval-arm-no-recipes"
+      aria-pressed=${String(row.noRecipes)}
+      ?disabled=${noRecipesProblem !== null && !row.noRecipes}
+      @click=${() => updateRow(row.id, { noRecipes: !row.noRecipes })}
+    >
+      No recipes
+    </button>
+    <small class="base-choice-note" data-testid="eval-arm-no-recipes-help"
+      >${noRecipesProblem ??
+      `${EVAL_NO_RECIPES_HELP} Choose a worker template without recipe steps.`}</small
+    >
+  </div>`;
+}
+
 /** What the arm's worker is given besides its template. */
 function renderArmResources(
   row: CandidateRow,
-  updateRow: EvalCockpitCandidateMatrixRenderOptions['updateRow'],
+  options: Pick<EvalCockpitCandidateMatrixRenderOptions, 'noRecipesProblem' | 'updateRow'>,
 ) {
-  return html`<div class="candidate-advanced-grid">
-    <label class="field-label"
-      >Recipe libraries
-      <input
-        data-testid="eval-arm-libraries"
-        placeholder="Project's own set"
-        .value=${row.recipeLibraries}
-        @input=${(e: InputEvent) =>
-          updateRow(row.id, {
-            recipeLibraries: (e.target as HTMLInputElement).value,
-          })}
-      />
-      <small class="base-choice-note">Names separated by commas.</small>
-    </label>
-    <label class="field-label"
-      >Skills ref
-      <input
-        placeholder="Project's current skills"
-        .value=${row.skillsRef}
-        @input=${(e: InputEvent) =>
-          updateRow(row.id, {
-            skillsRef: (e.target as HTMLInputElement).value,
-          })}
-      />
-      <small class="base-choice-note">Branch, tag or commit of the skills repo.</small>
-    </label>
-  </div>`;
+  const { updateRow } = options;
+  return html`${renderNoRecipes(row, options)}
+    <div class="candidate-advanced-grid">
+      <label class="field-label"
+        >Recipe libraries
+        <input
+          data-testid="eval-arm-libraries"
+          placeholder="Project's own set"
+          ?disabled=${row.noRecipes}
+          .value=${row.recipeLibraries}
+          @input=${(e: InputEvent) =>
+            updateRow(row.id, {
+              recipeLibraries: (e.target as HTMLInputElement).value,
+            })}
+        />
+        <small class="base-choice-note">Names separated by commas.</small>
+      </label>
+      <label class="field-label"
+        >Skills ref
+        <input
+          placeholder="Project's current skills"
+          .value=${row.skillsRef}
+          @input=${(e: InputEvent) =>
+            updateRow(row.id, {
+              skillsRef: (e.target as HTMLInputElement).value,
+            })}
+        />
+        <small class="base-choice-note">Branch, tag or commit of the skills repo.</small>
+      </label>
+    </div>`;
 }
 
 export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMatrixRenderOptions) {
@@ -260,7 +292,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                 </div>
               </div>
 
-              ${renderArmResources(row, options.updateRow)}
+              ${renderArmResources(row, options)}
 
               <details
                 class="candidate-template-details"
@@ -306,6 +338,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                     >Harness ref
                     <input
                       placeholder="current"
+                      ?disabled=${row.noRecipes}
                       .value=${row.harnessRef}
                       @input=${(e: InputEvent) =>
                         options.updateRow(row.id, {

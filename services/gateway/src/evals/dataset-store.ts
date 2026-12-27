@@ -250,7 +250,7 @@ export class EvalDatasetStore {
     const dataset = exactly(store.datasets, requireId(datasetId, 'datasetId'), datasetIdOf);
     if (dataset) return dataset;
     throw new GatewayMethodError('EVAL_DATASET_NOT_FOUND', `Eval dataset not found: ${datasetId}`, {
-      userAction: 'List datasets with `farmslot rpc eval.dataset.list`.',
+      userAction: 'List datasets with `farmslot eval dataset list`.',
     });
   }
 
