@@ -1,1 +1,0 @@
-- Add a browser check that drives Command Center from the keyboard on the built bundle: chats, terminals, the Sessions workbench, page shortcuts and the shortcuts list.

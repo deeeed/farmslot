@@ -1,1 +1,0 @@
-- Show each live chat's Observable Work progress in session lists and workbench rows, dropping malformed summaries from a node.

@@ -1,1 +1,0 @@
-- Set `taskAcceptance: 'host'` in `runExpoRecipeDocument`, preserve registered `proofMode`, and write engine claims via `transferEngineClaims` before advancing `latest-valid-recipe-run.json` so bound Expo runs publish once in canonical order.

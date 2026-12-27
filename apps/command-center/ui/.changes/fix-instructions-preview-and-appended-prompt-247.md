@@ -1,2 +1,0 @@
-- Instruction files of a chat are now buttons: click `AGENTS.md` or `CLAUDE.md` to read the file in a preview dialog with a Copy button.
-- The Instructions panel shows the text Farmslot appended at launch, under its own heading.

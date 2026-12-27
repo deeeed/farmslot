@@ -1,1 +1,0 @@
-- Add `sessionWorkLinkList`, which orders linked work newest first, counts it by kind and applies a kind filter and search for every client.

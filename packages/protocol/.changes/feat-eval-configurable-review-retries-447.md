@@ -1,1 +1,0 @@
-- `eval.trial.start` accepts `reviewMaxRetries` from 0 to 5, and trials, runs and experiment manifests keep it. A run's `fixTurn` record carries `retryCount`, the fix rounds that reached the worker.

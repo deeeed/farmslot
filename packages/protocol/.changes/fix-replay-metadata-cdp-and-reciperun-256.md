@@ -1,1 +1,0 @@
-- `Run.replayStartedAt` records when the latest step replay restarted a run, and `runElapsedTimeView` counts from it, so a replayed run no longer shows the time of its earlier attempt.

@@ -1,2 +1,0 @@
-- Add `renderEvidencePrSummary`: a criteria table and review link for a pull request, from an evidence bundle (ADR-082).
-- Check the `region` of an `s3` evidence sink. Its `publicUrl` is the address of the bucket's root.

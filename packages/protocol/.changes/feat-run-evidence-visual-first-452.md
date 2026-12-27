@@ -1,1 +1,0 @@
-- Add the expanded state of the visual proof section to run page links.

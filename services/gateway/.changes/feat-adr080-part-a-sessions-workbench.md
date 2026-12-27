@@ -1,1 +1,0 @@
-- Persist gateway-verified `Run.origin` at `run.create` and add admin-only `workbench.list`, `workbench.get`, and `runtime.capability.claims` RPCs with A5.5 row bounds, cursor staleness, and foreign-principal redaction.

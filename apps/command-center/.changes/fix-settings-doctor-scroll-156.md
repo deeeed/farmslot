@@ -1,1 +1,0 @@
-- Fix scrolling across Doctor and Settings tabs (`#doctor`, `#config`, and `#config/interface`) so each tab fits the remaining viewport height below the tab strip without clipping or double scrollbars.

@@ -1,1 +1,0 @@
-- The device panel says why a picture cannot be trusted for input, with the macOS Accessibility steps when that grant is missing.

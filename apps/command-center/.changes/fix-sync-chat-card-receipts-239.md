@@ -1,1 +1,0 @@
-- `scripts/prove-card-receipt-sync.mjs` checks in two real browsers that a decision card dismissed or answered in one closes in the other.

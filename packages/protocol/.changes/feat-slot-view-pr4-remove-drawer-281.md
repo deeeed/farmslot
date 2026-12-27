@@ -1,1 +1,0 @@
-- Slot links that name recipe evidence (`recipeRun`, `recipeArtifact`, `recipeViewer`, `reviewDrawer=recipe`) resolve to the run's evidence. Shared recipe artifact links no longer need a slot.

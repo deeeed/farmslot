@@ -1,1 +1,0 @@
-- `fleetSlotParkedWork` returns `null` for an unprobed slot instead of "Parked work unknown", so Fleet stays quiet until a parked snapshot count is reported.

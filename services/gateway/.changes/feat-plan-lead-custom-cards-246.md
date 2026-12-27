@@ -1,1 +1,0 @@
-- Persist bounded Co-Pilot Lead custom cards on work graphs (`workGraph.card.{upsert,remove,list,transition}`) with ADR-071 change notifications, fail-closed payload/visual HTML validation, archive cleanup, and bootstrap brief guidance.

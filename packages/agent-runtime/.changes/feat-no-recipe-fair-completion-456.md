@@ -1,1 +1,0 @@
-- A no-recipe eval trial's terminal contract carries `acceptance.require: false`. `mark complete` then needs no `acceptance-status.json`, and `TASK.md` leaves out the recipe proof rules. A project's own `require: false` still waives nothing.

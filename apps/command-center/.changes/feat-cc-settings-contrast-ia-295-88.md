@@ -1,1 +1,0 @@
-- Command Center Settings meets WCAG AA contrast and adds tooltips, next steps and grouped navigation.

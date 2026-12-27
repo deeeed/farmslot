@@ -1,1 +1,0 @@
-- Verify separate running and failed counts when navigating to Runs.

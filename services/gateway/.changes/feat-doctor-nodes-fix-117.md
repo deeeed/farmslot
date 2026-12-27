@@ -1,1 +1,0 @@
-- The `node-parity` section of `gateway.doctor` returns typed repairs per node next to its hints. An existing value is marked for repair only when a majority of nodes agree on another one.

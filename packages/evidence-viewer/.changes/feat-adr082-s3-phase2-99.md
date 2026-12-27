@@ -1,2 +1,0 @@
-- Publish to AWS S3, Cloudflare R2 or MinIO without an AWS SDK. `createEvidencePublisher` no longer takes an `s3` client from the host (ADR-082).
-- Refuse a malformed sink secret before any request, without quoting it.

@@ -1,2 +1,0 @@
-- Move an autonomous native worker to another account of its runner when its quota runs out and `auto_failover` is `same-runner-only`; it stays in the same scope and privacy tier, and asks the operator when no account qualifies.
-- Accept `autoFailover` per run; `off` offers no provider fallback.

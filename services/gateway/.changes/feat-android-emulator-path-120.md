@@ -1,1 +1,0 @@
-- Find the Android SDK `emulator` directory when the gateway's `PATH` omits it, so the Devices inventory lists AVDs instead of failing with `emulator: command not found`.

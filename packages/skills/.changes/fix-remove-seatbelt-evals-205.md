@@ -1,1 +1,0 @@
-- The local eval preflight no longer needs macOS `sandbox-exec` for its `devCapsule` profile.

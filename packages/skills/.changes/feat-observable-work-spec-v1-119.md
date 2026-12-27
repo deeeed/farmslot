@@ -1,1 +1,0 @@
-- Add the `observable-work` skill: report work with `farmslot work`, ask decisions in it, and keep the three proof checks apart.

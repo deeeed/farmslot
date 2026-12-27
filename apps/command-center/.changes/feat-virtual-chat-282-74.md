@@ -1,1 +1,0 @@
-- Prune the type escape baseline.

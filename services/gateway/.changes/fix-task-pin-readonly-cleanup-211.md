@@ -1,1 +1,0 @@
-- Task pin retention now removes old pins that contain read-only directories instead of failing with `EACCES`.

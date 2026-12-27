@@ -1,1 +1,0 @@
-- Blind eval trials state one no-commit rule in TASK.md, the checklist and the fix-turn brief, so workers no longer get both "No commits" and "commit locally".

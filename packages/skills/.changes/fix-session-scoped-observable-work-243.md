@@ -1,1 +1,0 @@
-- The `observable-work` rule asks for a new unit per multi-step task in a long-running session, and none for quick questions.

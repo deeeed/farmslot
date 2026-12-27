@@ -1,1 +1,0 @@
-- Remove the `claude-acp` runner from the registry, the New Chat runner list and usage billing. Use `claude` instead.

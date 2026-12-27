@@ -1,1 +1,0 @@
-- `cdp.mjs click --drag <dx>,<dy>` drags vertically too, and replays native HTML5 drags as real drag input so drag-and-drop proofs reach `dragover` and `drop`.

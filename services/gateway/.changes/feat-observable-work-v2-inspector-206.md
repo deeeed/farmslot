@@ -1,1 +1,0 @@
-- Route `native.session.work.read` to the session's node, and include the session log size and monitored PR checks in workbench rows.

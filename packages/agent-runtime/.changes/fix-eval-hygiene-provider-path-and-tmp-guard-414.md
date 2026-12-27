@@ -1,2 +1,0 @@
-- Put the harness a machine pins with `MM_HARNESS_BIN` first on `PATH` for native workers, so a bare `mm-harness` is no longer a global install.
-- Load the blind eval `/tmp` guard in native Pi workers, including ones with a harness profile.

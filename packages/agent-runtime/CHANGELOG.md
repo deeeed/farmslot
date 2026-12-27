@@ -4,6 +4,94 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.55.0 - 2026-12-27
+
+- Let a native chat take an attached checklist: its files live in the workspace under `.farmslot/session-task/<session>`, stay out of git, and the chat's next runner process can `mark` them.
+- Stop passing the host's own `FARMSLOT_TASK_DIR` to chats that have no attached task.
+- Add `scripts/agent-device-claims.mjs`: read `agent-device` claims, and stop a verified detached daemon that holds only one simulator.
+- Antigravity account observations read `agy usage --json` when quota is requested, reporting Gemini and Claude/GPT 5h and weekly windows; `agy` is also found in `~/.local/bin` when it is not on `PATH`. Builds without `usage` report `quotaError: unsupported` and keep their login; a failed read reports `read-failed` so the last sample is kept.
+- Native session create, ensure, list and read responses include `cwdGit`: the `owner/repo` of the cwd origin remote (SSH aliases, scp and HTTPS forms), or the main checkout folder name when there is no origin, plus the current branch or short SHA. Linked worktrees report their repository, never the worktree folder. Results are cached per directory, refresh in the background, and at most four directories are probed at once.
+- Native hosts start blind eval workers inside their trial capsule: the runner runs under the capsule's `sandbox-exec` profile with an exact-name environment, and does not start if the capsule, its profile or the runner's login is missing.
+- A blind native worker resumes only in its own capsule. It cannot continue as a chat or move to another checkout.
+- Session lists show the subagents each session is running, from host memory, and update when one starts, finishes, fails or its session ends.
+- Extract `SKILL.md` discovery into `skill-discovery.ts` with directory and file mtime caching, 200-character bounded description truncation, and `workspace` / `user` / `bundled` source attribution preserved across advertised command merges.
+- A read-only Claude review of a blind eval trial keeps its review settings and also runs the trial's `/tmp` guard. Hooks in the operator's user settings run in that review too.
+- The native host drain monitor accepts a keep policy for idle worker sessions and reports each session it resumes.
+- A live session's journal is read once when the native host starts, instead of three times including the first chat read.
+- Raw runner tool data that repeats the normalized tool input and output is no longer journaled, so ACP and Claude tool events stay within their size bound. Older journals stay readable.
+- Streamed text, thinking and tool output share journal writes in batches of up to 16 KiB, targeting 32 ms between writes. A forced stop can lose the last batch.
+- The context meter now uses the last parent request and its reported model window, not the turn's cumulative token count.
+- Appending to a journal syncs its directory only when the journal is created.
+- Add between-turn `native.session.switchProfile` with atomic Claude JSONL transcript bridging and `--allow-account-switch`, Codex `authOverlay` shadow-home parity (`CODEX_SQLITE_HOME` + symlinked shared dirs + private `auth.json` guard), `scope`/`failoverPriority` profile fields, and Codex `CODEX_LB_API_KEY`/`OPENAI_BASE_URL` unset cleanup.
+- Resume a stopped Claude or Codex worker on another account profile of the same scope and privacy tier, keeping its conversation and recording `account.switched` with the cost so far.
+- Keep Farmslot-created profile directories at `0700` and the files directly in them at `0600`, and accept an optional Codex `authOverlay` on registration.
+- Add bounded zero-token Claude `get_usage` control probe with fail-open fallback to cached seat quota, parse `loginExpiresAt` into `authHealth`, and emit structured `quota.updated` events from live `rate_limit_event` frames.
+- A no-recipe eval trial's terminal contract carries `acceptance.require: false`. `mark complete` then needs no `acceptance-status.json`, and `TASK.md` leaves out the recipe proof rules. A project's own `require: false` still waives nothing.
+- Add the `org.observable-work.command-capture.v1` proof format to the Observable Work runtime (`proveWorkUnit`, `commandCaptureResolver`). It keeps deterministic manifests, content-addressed blobs and a run result that says it was recorded by the capturing tool.
+- Add `waitForWorkUnit`, which waits for a reply, a state or a later revision, driven by a directory watch, plus exit code 6 for a timeout.
+- Follow the Observable Work unit of each live chat's worktree read-only, and report its progress on the session as it changes.
+- Launch a chat with the short Observable Work rule when asked; a resumed chat keeps it.
+- Add `@farmslot/agent-runtime/observable-work`, the vendor-neutral Observable Work Spec v1 runtime: one small `work.json` per attempt, written under a real file lock, with decisions, reader watermarks and three separate proof checks.
+- Add `@farmslot/agent-runtime/observable-work/farmslot`, which projects `SIGNAL.json` and its checklist into a work unit and checks Farmslot evidence bundles.
+- Observable Work units can name up to 20 plan steps in an optional `steps` list. Progress counts follow from it, and units with counts alone stay valid.
+- The Observable Work rule given to chats now asks for named steps.
+- Observable Work steps can carry a note, start and finish times, evidence and files. Units keep a log of their questions, and a proof can carry its commit, named checks, break-path counts and a review verdict. Existing units stay valid.
+- Hosts answer `native.session.work.read` with a unit's detail, its evidence previews and a read-only view of the worktree's Git state. A proof turns stale when HEAD moves.
+- Codex account probes can read live per-seat quota with `account/rateLimits/read` over the same app-server connection, merging any `account/rateLimits/updated` received during the probe.
+- Claude native sessions record `rate_limit_event` quota per profile directory, and Claude profile observations report it.
+- Add internal `native.session.commandStatus` routing in `routeNativeSession` for exact per-command receipt lookups across local and remote execution nodes.
+- Sessions report whether they were started with operator-given environment values (`customEnvironment`), never the values themselves.
+- A long-lived session no longer holds every prompt it was sent: once a command's input is spent and it leaves the 100-receipt window, its text and attachments are replaced by a digest that still answers idempotent retries. A 512 MiB active journal now replays with about 11 MiB of heap growth instead of running out of memory.
+- Session snapshots report `journalBytes`, `startedAt` (journal `stat`, never a read) and `turnCount`.
+- Add `@farmslot/agent-runtime/build-provenance` to read a build's `dist/.build-meta.json` (or the checkout HEAD when running from source).
+- Native host metadata names the older runtime a host still runs while its refresh is pending.
+- Restamping `dist/.build-meta.json` no longer changes the runtime build identity, so it never recycles idle hosts.
+- Native sessions change model or effort between turns: the runner stops, and the conversation resumes on the new setting
+- Restores the files of a turn from its checkpoints, after taking a safety checkpoint, without moving `HEAD`, the index or a branch
+- Creates chats in their own Git worktree and branch, within a count and free disk limit
+- Tells the runner which files were restored with the next message
+- Support `branch` diff scope (`merge-base(<baseRef>, HEAD)` against working tree plus untracked files) in `nativeWorkspaceChanges` and `nativeWorkspaceDiff` with automatic base ref detection, strict `git check-ref-format` ref validation, and clean detached-HEAD/unborn-branch handling.
+- `acceptance-ledger.cjs` exports `transferFailedCaseClaims` for failed QA case executions.
+- Blind native workers get the `capture-helper` their trial preparation linked from the node service while it is still an executable file, and a broker socket in their own trial directory instead of the host's `/tmp` socket.
+- Blind eval trials get one no-commit rule: replay guardrails and shared checklist steps no longer ask for a local commit, and completion accepts recipe evidence recorded on the uncommitted working tree. Other artifact-only replays still commit locally.
+- Sandboxed blind native workers can use zsh heredocs: `TMPPREFIX` now points into the trial's private temp directory instead of the denied `/tmp/zsh`.
+- Show the live cost of Pi sessions on LiteLLM as an estimate: Pi prices them from its own `models.json`, which can differ from what LiteLLM charges.
+- A native session source recovers by itself when a change lands while it is re-arming. It stayed unavailable until another change, an explicit retry or the next 60-second check.
+- Claude chats report their real cost. Claude counts cost and per-model usage over its whole process, and every turn added that running total again, so long chats showed many times what they spent and a false "Session too large" alert. Resumed chats count only what they add.
+- Native Claude workers in a blind trial load the capsule's host `/tmp` guard as a `PreToolUse` hook, also when the operator's settings disable hooks.
+- Stop passing Farmslot gateway and node credentials and farm secrets to runners started by standalone Chat sessions and account checks, as managed runs already do.
+- Put the harness a machine pins with `MM_HARNESS_BIN` first on `PATH` for native workers, so a bare `mm-harness` is no longer a global install.
+- Load the blind eval `/tmp` guard in native Pi workers, including ones with a harness profile.
+- Auto-approve Claude `can_use_tool` prompts for autonomous managed workers (`approvalMode: undefined` with `approvalPolicy: 'never'` or `runsToolsUnasked`, recorded with `policy: 'worker-launch'`) while preserving `AskUserQuestion`, interactive `approvalMode: 'ask'`, ACP/OpenCode permission boundaries, and sandboxed producer approval prompts.
+- Reopening a worker's chat no longer reads its whole journal: a 50 MB one opens in milliseconds.
+- The first frame of a chat leaves out large raw runner fields that repeat a tool's input and output, 60% of its bytes in a tool-heavy one: 873,807 to 351,691 bytes for a 15,600-event session. `native.session.read` still returns them.
+- Native sessions record the exact text Farmslot appended at launch (skills hint and Observable Work rule) in `instructions.systemPrompt`, and nothing when it appended none.
+- Native sessions record which workspace file a symlinked instruction file such as `AGENTS.md` leads to.
+- Remove the `claude-acp` native runner. Use `claude`, which keeps its own transport.
+- A saved session whose runner this version no longer has says so and does not offer Resume. Its conversation stays readable.
+- Closing a failed native session records when in `closedAt`, and a late start failure or a concurrent resume no longer undoes or overwrites the close.
+- Closing a native session that is still starting no longer waits up to 30 seconds for its account check.
+- An unattended run no longer ends as `blocked` when completion is refused only because its proof is stale: a recipe rerun after its proof row was marked, or a proof recorded at an older commit. The refusal still stands and names the mark or rerun that settles it. Missing, empty, mismatched, dirty or unreadable proof still ends the run.
+- Marking a completion row again restates the claim over its rewritten `[PROOF:]` evidence, so that refusal can be cleared.
+- Resume a native session whose process cleanup could not be confirmed (a failed `ps`, for example) as soon as its processes are gone, without restarting the native host.
+- Evidence checks name an unreadable or altered blob by its digest and no longer print its absolute local path.
+- `farmslot-agent ac list` shows each criterion's evidence class.
+- Native hosts start eval capsule workers without `sandbox-exec` and refuse a launch that asks for it.
+- Refuse partial `--stop-after-node` recipe attempts in `retained-recipe-attempt.cjs` (`recordRecipeAttemptSelection` / `selectRecipeAttempt`) and exclude them from `mark-checklist-step.cjs` completion selection hints.
+- Each chat session reports Observable Work to its own root, so sessions that share a checkout no longer show each other's units. Standalone CLI calls and sessions started earlier keep the worktree's root.
+- Hosts list a session's newest 20 units and read any of them, with its steps and proof.
+- The Observable Work rule asks for a new unit per multi-step task in a long-running session, and none for quick questions.
+- `farmslot-agent recipe-quality feedback` prints one summary line when the engine has accepted every registered worker AC. Shape rewrite hints stay in `artifacts/recipe-quality.json` and `--json`. An AC with a missing, weak, failed or absent engine verdict is listed, even when a recipe node is bound to it.
+- Generated TASK.md no longer tells workers to rewrite and rerun a passing recipe to reach advisory shape thresholds.
+- A passed `ci.local_check` no longer reads as out of date, and a no-change CI waiver is no longer refused, because a node transfer left untracked files under `.node-link-staging/`.
+- Pinning a task input with read-only directories, such as a staged skills bundle, no longer fails with `EACCES` during cleanup when the pin store is on another volume.
+- Pinning to a store on another volume keeps group and other exec bits under a private umask, so the pin still matches its recorded digest.
+- Starting a task on macOS clones the installed CLI in one copy-on-write step and reuses its digest while the installation is unchanged: 0.75 s instead of 6.5 s for a 27,000-file installation. Other volumes and platforms keep the filtered copy.
+- A long settled session whose saved summary is missing or outdated, as after a host stop, opens by reading only what its journal gained since its last checkpoint. An 805 MiB journal loads in 22 ms instead of 912 ms. A journal without a checkpoint is still read whole once.
+- Open a closed session's conversation from the end of its journal instead of replaying the whole file, and find earlier history without reading up to it, so a 127 MB session opens and scrolls back in milliseconds without blocking the host.
+- Keep a resumed session's usage totals from before the resume.
+- `acceptance-ledger.cjs` now writes through the shared `@farmslot/recipe-runner` ledger writer, loaded on first write; read paths (`ac list`, `./mark`) still need only `@farmslot/protocol`.
+
 ## 0.54.0 - 2026-12-18
 
 - A queued message waits while a Claude question raised by an async subagent is still open after its turn ends, and is delivered once the question is answered.

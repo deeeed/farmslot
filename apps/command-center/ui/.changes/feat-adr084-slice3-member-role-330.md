@@ -1,2 +1,0 @@
-- Show organization members their own workspace: pull requests they can read on GitHub, their review requests, their machines, and pairing for their own devices.
-- Let team owners accept or decline members' review requests on the Pull Requests page.

@@ -1,1 +1,0 @@
-- The front door browser proof covers `Open chat` in the Work Inspector, with Back and Forward.

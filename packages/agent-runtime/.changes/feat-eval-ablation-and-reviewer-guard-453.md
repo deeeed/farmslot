@@ -1,1 +1,0 @@
-- A read-only Claude review of a blind eval trial keeps its review settings and also runs the trial's `/tmp` guard. Hooks in the operator's user settings run in that review too.

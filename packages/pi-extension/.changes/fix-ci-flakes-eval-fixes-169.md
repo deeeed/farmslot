@@ -1,1 +1,0 @@
-- Report the live cost of LiteLLM sessions as an estimate: Pi prices them from its own `models.json`, which can differ from what LiteLLM charges.

@@ -6,6 +6,26 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.17.0 - 2026-12-27
+
+- `proof-before-pr` documents `--evidence off|stills|clips` and where an indexed still appears on the evidence page.
+- Tell `proof-before-pr` users how to show an indexed still under its criterion with `proves` on `index_artifacts`.
+- Expand `farmslot-drop` with interactive explanations as a first-class use case (Ask/Change/Explore feedback intents), a responsive HTML authoring playbook, corrected live sandbox CSP (`allow-popups allow-popups-to-escape-sandbox`), and four worked standalone HTML examples (interactive explanation with tappable SVG node/edge IDs, decision comparison, status table, and architecture diagram).
+- Add the `local-eval` skill for running blind proof evals and model or library A/B checks on a single Mac, with a zero-dependency `scripts/local-eval-preflight.mjs` that sizes concurrent trials and the pool `max_concurrent_runs` cap from host memory.
+- Document `farmslot work prove` and `farmslot work wait` in the `observable-work` skill, with a complete proof example and `--root` / `OBSERVABLE_WORK_ROOT`.
+- Add the `observable-work` skill: report work with `farmslot work`, ask decisions in it, and keep the three proof checks apart.
+- The `observable-work` skill shows how to name plan steps and report each one.
+- The Observable Work skill shows how to add notes, evidence, files, named checks and break-path counts.
+- Add the runner-agnostic `operator-learn` skill for turning live incidents, failures, and operator corrections into the smallest durable fix using a code-guard-first promotion ladder across Claude, Codex, Gemini, Cursor, Pi, and Markdown skill runners.
+- Add the `proof-before-pr` skill: prove a change, freeze the evidence and publish it with the pull request from t3code, Claude Code, Codex or Cursor, with no Gateway.
+- `project-adopt` and `recipe-doctor` now cover keeping recipe output out of Metro and Watchman in Expo and React Native projects.
+- `prepare-cooking-run` passes Jira credentials to `curl` over stdin, so they no longer show in its command line, and refuses credentials that contain line breaks or NUL. Set `JIRA_EMAIL` and `JIRA_API_TOKEN` instead of `--jira-email` and `--jira-token`, which still show in the script's own command line.
+- Document `--root`, `check`, `reconcile`, `verify --require-pass` and the `--review` flags in the `observable-work` skill.
+- `recipe-cook` ends a run with `./mark complete` or `./mark blocked` instead of a hand-written `SIGNAL.json`, and its repo overlays' `rg` discovery patterns now match `.json` recipe files.
+- `proof-before-pr` and `recipe-quality` require a trace citation for each acceptance criterion and reject proxy checks (`app.status`, `hasTotals`) and silent test fallbacks as major findings.
+- The local eval preflight no longer needs macOS `sandbox-exec` for its `devCapsule` profile.
+- The `observable-work` rule asks for a new unit per multi-step task in a long-running session, and none for quick questions.
+
 ## 0.16.0 - 2026-12-18
 
 - **Breaking:** remove the `farmslot-clip` skill. Use `farmslot-drop`.

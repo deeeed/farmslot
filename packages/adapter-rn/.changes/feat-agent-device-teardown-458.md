@@ -1,1 +1,0 @@
-- Share the orphaned `agent-device` daemon checks with the gateway's slot cleanup. Reclaiming a device on open behaves as before.

@@ -1,1 +1,0 @@
-- `NativeWorkerSessionBinding.hostLogin` records that a native worker was launched on its host's own login rather than on a bound account.

@@ -64,7 +64,7 @@ test('a node launch with the gateway’s release list refreshes its older-runtim
 
   assert.ok(session.id);
   assert.notEqual(node.hostPid(), before);
-  assert.equal(await node.state(node.session.id), 'failed');
+  await until(async () => (await node.state(node.session.id)) === 'idle');
 });
 
 test('a node stops idle runners only on a fenced host', async (t) => {

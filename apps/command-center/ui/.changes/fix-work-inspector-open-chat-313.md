@@ -1,1 +1,0 @@
-- The Work Inspector opened from Progress Home has an `Open chat` link beside `Hide` that goes straight to that session's chat.

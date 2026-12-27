@@ -1,1 +1,0 @@
-- A browser proof covers the instruction file preview and the recorded launch text.

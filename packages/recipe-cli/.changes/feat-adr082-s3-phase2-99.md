@@ -1,1 +1,0 @@
-- Share the pull request table with `farmslot recipe bundle --publish`: long criterion text is shortened, and `_www.` addresses no longer become links.

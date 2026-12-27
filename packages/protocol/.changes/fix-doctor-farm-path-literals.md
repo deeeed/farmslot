@@ -1,1 +1,0 @@
-- Export `farmInstanceForHome` from `@farmslot/protocol/node/farm-paths` to map standard `.farmslot` and `.farmslot-dev` homes to their `--instance` names.

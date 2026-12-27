@@ -1,1 +1,0 @@
-- Fleet machine health bars show free disk next to the disk gauge, and a `disk low` (under 100 GB) or `disk critical` (under 50 GB) badge.

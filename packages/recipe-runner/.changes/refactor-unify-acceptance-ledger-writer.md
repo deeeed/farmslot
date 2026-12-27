@@ -1,1 +1,0 @@
-- Added the `@farmslot/recipe-runner/task-acceptance-ledger` export: the one task acceptance-ledger writer (claim transfer, registration and `proofMode` checks, evidence path refusals, QA case merge) shared by the engine sync and `@farmslot/agent-runtime` worker scripts.

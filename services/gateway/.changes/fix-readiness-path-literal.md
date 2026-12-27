@@ -1,1 +1,0 @@
-- Use a neutral `.slot-readiness.XXXXXX` temporary directory prefix in `execution-readiness.ts` so the `farm-path-literals` check passes.

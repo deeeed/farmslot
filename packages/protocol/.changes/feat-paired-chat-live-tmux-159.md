@@ -1,1 +1,0 @@
-- Accept an optional `cwd` in `tmux.worker.createSession`, and remember the shown chat terminal in shared links.

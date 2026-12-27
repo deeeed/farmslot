@@ -4,6 +4,21 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.28.0 - 2026-12-27
+
+- Move the fleet release view model into its own module, so a web app can load it with its dialog. The package exports are unchanged.
+- Add shared Progress Home helpers: command bar intents and ticket detection, dispatch lanes, Idea stages, Lead Mode views, confirmed lead messages, the "Needs your call" queue and Fleet Health labels.
+- Label a run that waits for a busy slot `Queued` in the native run progress model.
+- Add one shared selection of a run's screenshots, videos and before/after pairs, gathered across the run's files and every recipe attempt, for both run pages.
+- Added shared pickers for changing a chat's model and for continuing it on another runner
+- Add `ChapterModelChoice`, which lets the shared pickers choose the model that titles a chat's chapters.
+- `fleetSlotParkedWork` returns `null` for an unprobed slot instead of "Parked work unknown", so Fleet stays quiet until a parked snapshot count is reported.
+- Native launch tests no longer name the removed `claude-acp` runner. No behavior change.
+- A proven criterion reads "Proven in app" only when its proof observed the UI. Otherwise it reads "Proven by probe", "Proven by tests only" or "Unverified".
+- Export `isComparisonReplayRun` from `@farmslot/review-dispatch` so PR QA runs with a pinned `startRef` are not misclassified as comparison replays, and avoid claiming retained findings in `runResultsSummary` when first artifact capture failed with an empty manifest.
+- Replace `decisionAnswersInPlace` with `decisionScreen`: every decision names the screen that answers it, and no list answers one in place.
+- Add `roadmapRequestRoute`: the roadmap view each action of a roadmap request opens; only Dismiss resolves the request.
+
 ## 0.27.2 - 2026-12-18
 
 - Reconcile provisional `Run.liveSessionUsage` with finalized `RunnerSessionUsage` receipts in `runCostSummary` / `runCostSummaryForRun` without double-counting and with explicit unavailable states instead of `$0`.

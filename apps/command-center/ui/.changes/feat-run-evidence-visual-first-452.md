@@ -1,3 +1,0 @@
-- Lead run detail with the run's screenshots, videos and before/after pairs, ahead of its cost, metadata and documents.
-- List screenshots and videos before documents in recipe evidence.
-- Open a capture of the task folder itself rather than an attempt's file of the same name, and keep pinned links to the captures of their snapshot.

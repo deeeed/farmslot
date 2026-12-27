@@ -1,1 +1,0 @@
-- A tiled terminal whose tmux session ended now says "Terminal session ended." and has a Close button. Every tile without a live terminal can also be closed with × in its title bar.

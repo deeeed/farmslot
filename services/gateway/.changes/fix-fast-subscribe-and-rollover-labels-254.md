@@ -1,1 +1,0 @@
-- Send viewers of a chat a first frame without raw copies of tool input and output, whatever version its host runs.

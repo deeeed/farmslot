@@ -1,1 +1,0 @@
-- Add optional `scope` (`working-tree` | `branch`) and `baseRef` fields to native workspace changes/diff RPC contracts, expose `scope`, `baseRef`, and `availableBaseRefs` on `NativeWorkspaceChangesResult`, and isolate cache keys by diff scope with strict `baseRef` validation.

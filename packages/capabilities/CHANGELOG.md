@@ -6,6 +6,12 @@ All notable changes to `@farmslot/capabilities` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.9.0 - 2026-12-27
+
+- Vendor the unmodified scrcpy-server v3.1 (Apache-2.0) with its upstream LICENSE and a NOTICE under `assets/`, and publish `assets/` with the package.
+- Add the `@farmslot/capabilities/scrcpy-server` export: `SCRCPY_SERVER_VERSION`, `SCRCPY_SERVER_SHA256`, `scrcpyServerJarPath()` and `verifyScrcpyServerJar()`, which rejects a JAR whose SHA-256 differs from the pinned upstream hash.
+- Add a workspace file indexer that lists with Git, ripgrep or a directory walk, and keeps recent lists to answer with deltas.
+
 ## 0.8.0 - 2026-12-18
 
 - Add `@farmslot/capabilities/storage-volume`: whether the external volume a path lives on is mounted, and a watch for it.

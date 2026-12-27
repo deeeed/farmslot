@@ -1,1 +1,0 @@
-- A native session source recovers by itself when a change lands while it is re-arming. It stayed unavailable until another change, an explicit retry or the next 60-second check.

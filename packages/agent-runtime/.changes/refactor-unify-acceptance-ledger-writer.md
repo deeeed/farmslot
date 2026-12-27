@@ -1,1 +1,0 @@
-- `acceptance-ledger.cjs` now writes through the shared `@farmslot/recipe-runner` ledger writer, loaded on first write; read paths (`ac list`, `./mark`) still need only `@farmslot/protocol`.

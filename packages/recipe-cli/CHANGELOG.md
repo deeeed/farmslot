@@ -6,6 +6,29 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.38.0 - 2026-12-27
+
+- Recipes in an unsandboxed blind trial without a trial CDP port use the slot's browser instead of refusing to run. A sandboxed trial still requires its allocated port.
+- Add `bundleRunEvidence` to the harness entry: stills as WebP and one bounded clip per case.
+- The run evidence page now lives in `@farmslot/evidence-viewer`; the harness still exports it.
+- `bundleRunEvidence` builds mode `off` bundles without encoding media, and takes `admit` to leave out stills and recordings that were not selected for publication.
+- `pr-proof.md` for mode `off` names no evidence page.
+- Share the pull request table with `farmslot recipe bundle --publish`: long criterion text is shortened, and `_www.` addresses no longer become links.
+- A source-locked invocation (inherited `FARMSLOT_SOURCE_RECEIPT`/`FARMSLOT_SOURCE_LOCK_DIGEST`) refuses provider resolution without a verified source binding (`SOURCE_LOCK_REQUIRED`), refuses provider roots outside a declared source or the locked pack (`SOURCE_UNDECLARED`), refuses bindings from another lock (`SOURCE_DRIFT`), and ignores `*_PACKAGE_ROOT` variables.
+- Task-bound `recipe run`/`call` inside a source-locked run reopens its declared source provider through the verified binding instead of failing with `SOURCE_LOCK_REQUIRED`.
+- A locked retained task accepts `--library` naming its own recorded library and refuses any other library override with `SOURCE_UNDECLARED`.
+- `withProjectRecipeHost` accepts `recipeLibraries` to bind only the named project libraries. A task bound that way keeps to them: `RECIPE_LIBRARY_PATH` and the personal library no longer add to it.
+- `RECIPE_LIBRARY_SELECTION`, a comma-separated list of library names, limits a project's recipe commands to those libraries when no task binding names a selection. Eval trial workers get it.
+- Add `standaloneActionManifest`: the manifest a run names, or a built-in one for the runner's core actions without `manual`.
+- Add `runEvidenceRevision` and `renderEvidencePrMarkdown` to the harness entry: the commit a run proves, and a bundle as pull request text. `bundleRunEvidence` also returns `runPassed`.
+- Blind recipes pin the trial-allocated browser CDP port whenever the worker runs in a blind eval capsule (`FARMSLOT_BLIND_TRIAL=1`), including proof trials that launch without macOS Seatbelt.
+- `recipe run` in a QA task now records a failed case against its acceptance criteria instead of dropping it.
+- Catalog retry tests load fewer modules per process and no longer time out on a busy machine.
+- The exit-code-only warning for test commands recognizes more runners, such as pytest, Playwright, `node --test` and `go test`, and quoted commands. `transcript` shows each claim's evidence class.
+- `run --plan --proof` refuses a proving `ui.wait_for` that cannot follow a `ui.navigate`, UI input or, for an absence check, a presence check, and names the rule in the finding.
+- Live proof checks replay the `proofInferenceVersion` the package was recorded under, and refuse an unknown version.
+- Reuse `@farmslot/recipe-runner` `commandHelperPaths` preflight so dynamic or missing `command` node helper paths report the static relative-path rule, and write task acceptance verdicts before advancing `latest-valid-recipe-run.json`.
+
 ## 0.37.0 - 2026-12-18
 
 - Accept a provider whose package name is `recipe.provider.package` or one of `recipe.provider.packageAliases`. A provider root that carries an allowed name resolves its own module first, so an ancestor or global install of another allowed name cannot shadow it; other names still fail with `PROVIDER_SOURCE_MISMATCH`. The binding records the package name actually found, and task reopen keeps the aliases.

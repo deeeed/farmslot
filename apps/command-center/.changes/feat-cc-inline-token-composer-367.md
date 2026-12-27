@@ -1,1 +1,0 @@
-- feat: recognize `<inline-token-composer>` as an editable text control in `scripts/cdp.mjs`

@@ -1,1 +1,0 @@
-- Stabilize gateway test fixtures for macOS read-only review admission, `farmslot-farm-*` worktree paths, and loaded sandbox recovery RPC timeouts.

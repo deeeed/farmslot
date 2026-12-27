@@ -4,6 +4,10 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.4.0 - 2026-12-27
+
+- Report the live cost of LiteLLM sessions as an estimate: Pi prices them from its own `models.json`, which can differ from what LiteLLM charges.
+
 ## 0.3.0 - 2026-12-18
 
 - Add non-destructive cross-turn image-payload budgeting (`budgetContextImages`, `resolveImageContextBudget`) in the `context` hook (default 2 recent images / 750 KiB cumulative budget / 1.5 MiB single-image ceiling, configurable via `FARMSLOT_PI_CONTEXT_MAX_IMAGES`, `FARMSLOT_PI_CONTEXT_MAX_IMAGE_BYTES`, `FARMSLOT_PI_CONTEXT_SINGLE_IMAGE_MAX_BYTES`, `FARMSLOT_PI_CONTEXT_IMAGE_BUDGET`, or shared `FARMSLOT_PI_MAX_IMAGES` / `FARMSLOT_PI_MAX_IMAGE_BYTES`).

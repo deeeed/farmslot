@@ -1,1 +1,0 @@
-- `NativeSessionPrWatchTrigger` adds `feedback`, `changes-requested` and `conflict`. `NativeSessionWatch` adds `commentOnlyWakes` and `feedbackPausedAt`.

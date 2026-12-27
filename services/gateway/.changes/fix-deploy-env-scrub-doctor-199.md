@@ -1,1 +1,0 @@
-- Check every slot's own Git index before scratch worktree indexes in Doctor, and report scratch indexes the time limit left unread without a warning.

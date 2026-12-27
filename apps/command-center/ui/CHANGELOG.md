@@ -6,6 +6,321 @@ All notable changes to `@farmslot/command-center-ui` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.42.0 - 2026-12-27
+
+- Add lazy `#sessions` master-detail workbench UI behind the `sessionsWorkbench` setting covering all five row archetypes (`native-chat`, `run`, `terminal`, `lead`, `copilot`), `Run.origin` tree nesting, read-only capability lease strip, URL parameter round-trips, and foreign-principal redaction.
+- Runs moved into Sessions: the sidebar has one Sessions entry, with a Run list link to the runs and an All sessions link back. Old `#runs` links open the run list with their filters and selected run, and `#run/<id>` pages are unchanged. The count of active runs stays in the activity bar.
+- Choosing Run under All now shows the Runs filter of the Sessions workbench.
+- Saved Sessions links with a search or grouping keep opening the workbench, also after you clear them, and a copied run-list link shows the same address as the list itself.
+- A link to a Sessions workbench view opens the workbench for an admin even if they never turned it on, and Back returns to the view before it. The setting stays as it was, and Classic view goes back to the terminals.
+- Operators no longer see the Workbench button or open the workbench from a saved setting: only admins can read it.
+- Back while a Sessions search is being typed no longer brings that search back.
+- A failed outcome chosen under All no longer unfolds retried prepares under Active.
+- Answer approvals, questions, simple run decisions and device cleanups from the `#sessions` workbench, link tmux panes to a chat, and attach a checklist that starts with the chat's next resume.
+- `#devices` is now a device hub: every simulator, emulator and phone with its lease holder, queue and quarantine state, a 15 FPS grid, and one 60 FPS focus view
+- You can take control of a device from the browser with touch, scroll and typing; the dialog says that it pauses the run and that its proofs need a full replay
+- Device tools boot, shut down, rotate, install a pinned build, open links, set permissions and location, and take screenshots
+- Quarantined devices show the reason and a "Clean and return to service" button
+- Sessions that hold or queue a device have a Device tab, and the device can float over the page while you chat
+- Live device pictures come back by themselves after the gateway connection drops
+- "Add stream" puts a slot's browser or other stream on the device wall, and the wall says when its eight streams are in use
+- `<stream-feed>` subscribes with stream protocol v2 and a `tier` property (default `grid`), decodes both `0xDF` and `0xDE` frames, and shows the effective tier; the device grid requests `focus` for a single-pane layout.
+- The H.264 decoder reconfigures atomically on keyframes carrying a new SPS+PPS pair (rotation, tier switches), ignores callbacks from superseded decoders, uses capture timestamps in microseconds, and when its queue backs up it skips to the next keyframe and requests an IDR (gateway catch-up replays are decoded in full).
+- `<stream-feed>` exposes a `streamStats` getter (presented FPS/frames, decoded frames, dropped deltas, decoder errors/configs, time to first frame, size, effective tier, protocol version). FPS counts frames actually painted.
+- Offer **Sign in with GitHub** first when the gateway supports it, and link a GitHub account from the account menu or Settings.
+- Show each person's own pull requests under **Mine** on a gateway with GitHub sign-in. PRs you took over now follow you to every browser; the page asks whose they are when a browser kept some from before.
+- Show organization members their own workspace: pull requests they can read on GitHub, their review requests, their machines, and pairing for their own devices.
+- Let team owners accept or decline members' review requests on the Pull Requests page.
+- Add your own machine from My machines. Administrators approve, refuse or remove members' machines on the Fleet page.
+- Rework `#analytics` into Cost and Ops tabs: range presets and custom dates, multi-project filter with drill-down, KPI deltas, billing-mode timeline, billing and cache split, project, model and seat tables, expandable top runs, and CSV/JSON export.
+- Runner rows in Setup show host-level quota windows as bars with resets, including Antigravity Gemini and Claude/GPT pools, and keep an unmatched host probe as its own row.
+- Start Command Center with about 30 kB less compressed JavaScript: native conversation streaming and history code now loads with Chat or a pinned Co-Pilot instead of on every page.
+- Add context-aware `Cmd+F` / `Ctrl+F`: it focuses the open dialog's, drawer's or screen's search box (expanding a collapsed `#sessions` rail first), works from composers and, with `Cmd+F`, from terminals, and a second press opens a compact find-on-page bar.
+- Add the find-on-page bar with a live `N / M` match count, `Enter` / `Cmd+G` for next, `Shift+Enter` / `Cmd+Shift+G` for previous, and `Esc` to close and return focus; matches are highlighted through shadow DOM without changing the page and cleared on close or route change.
+- List the find keys in the `?` shortcuts reference.
+- feat: pasted text, images and files now sit inside the message box as chips at the cursor, instead of in a strip above it; press a chip to preview it, and remove it with `×`, Backspace or Delete
+- feat: a sent message holds each pasted text where you put it, and marks each image and file with a number such as `[Image #1]` that follows the order of the attachments
+- feat: attached images and files stay in an unsent draft after a reload, in the same place in the text
+- Type without reaching for the mouse: `i`, `/` or Cmd/Ctrl+Shift+L focuses the open message box or terminal, and Shift+Esc leaves it or returns to it, also from inside a terminal.
+- The Sessions workbench works from the keyboard: `j`/`k` or the arrow keys step through sessions, Enter opens one ready to type in, `f` searches, and `1`–`5` switch inspector tabs.
+- Go to a page with two keys, such as `g s` for Sessions or `g f` for Fleet, and press `?` for the full list of shortcuts.
+- A link to a tmux terminal opens its pane also when Sessions is already on screen.
+- Pinned child lane rows, their count badge and the closed-lanes toggle now highlight on hover and show a clear keyboard focus outline; lanes that need input keep their warning color.
+- Links, tabs, buttons and rows that gave no hover feedback now do: sidebar logo and shortcuts button, Settings tabs, Co-Pilot switcher, Needs You filters and links, Sessions inspector tabs and links, the All sessions link in Runs, run comparison steps, family run cards, slot family links, repair worktrees and Live Plan rows.
+- Sessions (Tree, Flat, Repo, PR) and Pinned Workspaces show a live count of running subagents on each session. The count unfolds each subagent with its elapsed time, and a click opens the chat on that subagent.
+- A link or reload that names a subagent of a local chat opens on that subagent instead of the parent.
+- Settings text now meets WCAG AA contrast (4.5:1) in the sidebar, the General page, section hints, LLM buttons and the Maturity, Templates and Learnings pages.
+- The Settings sidebar groups pages into Preferences, Farm machines, Projects and Reference, and every item shows a hover and keyboard-focus tooltip that Escape dismisses and that stays inside the window.
+- The Settings page opens with a short guide and jump links to each section, including the Interface & Toolbar tab.
+- Empty filters, missing machines or projects, disabled notifications and blocked browser alerts now tell you the next step.
+- Settings stacks into one column on narrow screens; only wide slot and tier tables scroll sideways, inside their own box.
+- The General Settings page scrolls with the mouse wheel again instead of growing past the window.
+- On phones the top bar now fits: `Sessions`, `Runs`, `Needs you`, the connection dot and `Copy link` stay visible and tappable instead of running under the bell, and the `#fleet` slot counts wrap.
+- On phones the expanded sidebar opens over the page instead of squeezing it and closes when you follow a link or use anything outside it, and Expand / Restore is hidden where Chat and Workspace never sit side by side.
+- `Settings`, Account and the version are no longer cut off in the collapsed sidebar.
+- The `Interface & Toolbar` and `Doctor` tabs have their padding back, and ⌘K and the chat profile link say `Settings` instead of `Config`.
+- Drops opened beside a chat get the Workspace controls: Expand / Restore and Fullscreen (`Escape` exits).
+- The Co-Pilot drawer header keeps the Co-Pilot's name readable on phones.
+- The `✦` Quick Actions menu loads when you first open it, so Command Center has less to download at startup.
+- Add a Shortcuts tab to Settings (`#config/shortcuts`): search every shortcut, record a new chord, see which action already holds it, get warnings for keys the browser or a terminal keeps, and reset one or all.
+- `Cmd/Ctrl+B` toggles the app sidebar and `Cmd/Ctrl+1` to `Cmd/Ctrl+7` open the top seven sidebar pages, from text fields too. The Slot View file sidebar moves to `Cmd/Ctrl+Shift+B`.
+- Rebound shortcuts apply everywhere at once: the shell, Slot View, find, Back and Forward, the Workspace beside chat, and the `?` reference.
+- Replace the sidebar's text glyphs with line icons. The first seven routes show their jump key: `⌘1`–`⌘7` in the installed app, `⌥1`–`⌥7` in a browser tab. In the collapsed sidebar, hold the modifier to see the digits, or hover or focus an icon for its name and key.
+- Add `Option+1`–`Option+7` next to `Cmd+1`–`Cmd+7` for jumping to the first seven routes.
+- Add `Option+W` and `Cmd+W` to close the top layer: first a dialog, palette or the find bar, then a drawer, then the active Sessions pane. Sessions keep running, and `Ctrl+W` in a terminal still goes to the shell.
+- Sessions: **Running**, **Active** (running, stalled, or needs input), and **Idle** are now one-click filter pills beside **Needs input** and **Stalled**. They combine with search text and `state:` qualifiers.
+- Pinned workspaces: child lanes list needs-input first, then running, then idle, each with a status dot. The badge shows active lanes out of the total, and closed lanes sit behind a `+N closed` toggle.
+- Chat: pasted, dropped, and attached files stay in the composer when you switch sessions or leave the chat and come back. An upload still in progress finishes in the background.
+- Gateway Doctor: sections now run at the same time, so one slow check no longer leaves the rest pending.
+- Gateway Doctor: checks stack on phones, so details use the full width.
+- Chat: a first message whose image is still uploading no longer clears a new prompt you type meanwhile, or reports its send failure in another chat.
+- New CLI Terminal: pick the machine with buttons, start on the last machine and folder you used, and choose from a list of recent folders or `~`.
+- New Chat and New CLI Terminal share the last machine and recent folders, on every browser you sign in from.
+- Switching a new CLI Terminal to Chat keeps the folder you typed.
+- The chat header's liveness pill is now a button that shows a compact count such as `2 active · 1 watch`. It opens a Live activity panel listing running commands with elapsed time and output tail, open approvals and questions, queued follow-ups and why they wait, and active watches. The panel offers Interrupt, Steer now, Cancel queued and Cancel watch. It loads on first open, so the start bundle does not grow.
+- Chat links to any Farmslot view (`farmslot://view/#…`), written as markdown links, bare text or inline code, now open in Command Center instead of rendering as dead links.
+- Clicking a linked Farmslot session in Chat opens it live beside the conversation on desktop, with Open full, Expand and Close controls; Workspace keeps its open files underneath.
+- Chat inline code naming exactly one other session (a distinctive name like `mm-harness-perf-architecture`, a full ID or its 8-character prefix) now links to it: wide windows peek it beside the chat, narrow windows and sidekicks open it.
+- Upgrade the lazy-loaded Chat `<native-skills-picker>` into a searchable Skills browser modal filtering across name and description with source badges, per-row Run now / optional arguments / Prefill actions, preserved multi-select Load modes, and direct open from Quick Actions and ⌘K when hidden by toolbar preferences.
+- Slim top activity bar: `Sessions`, `Runs`, and `Needs you` jump pills, a GitHub quota chip only below 20% remaining, and a compact host pill that opens connection details. Slot capacity now lives on `#fleet`.
+- Project/machine filters are offered on filterable screens behind a `Filters` button; once a filter is active, its removable chips and `Clear` show on every screen it can affect. The `✦` Decisions badge and `Needs you` count the same filtered scope as the Inbox.
+- The sidebar keeps six primary routes, gives Pinned Workspaces the full height, and puts `Settings` in the footer.
+- The `✦` button opens Quick Actions (Co-Pilot, Dispatch, Decisions, Settings, Devices, alpha routes); `⌘J` still opens Co-Pilot directly.
+- `Config` is now `Settings`, with `Interface & Toolbar` and `Doctor` tabs; `#config`, `#settings`, `#doctor`, and `#inbox` links keep working, and `#settings` / `#inbox` rewrite to `#config` / `#decisions`, so copied links only carry shared routes (Desktop opens both; Companion opens `#decisions` and its selected gate).
+- Interface density presets (`Minimal`, `Standard`, `Direct Access`) plus per-control toggles for chat header buttons and sidebar shortcuts, saved per account. Hidden chat controls stay one click away in `✦` Quick Actions and `⌘K` for the open `#native` chat.
+- The Co-Pilot drawer opens on the primary Co-Pilot under its persona name, and adds `+ Quick sidekick` (an ephemeral chat inheriting its runner and model) and `Customize / New session`.
+- Chat and Workspace split with a draggable, keyboard-resizable divider (double-click resets), Workspace Expand/Restore, and browser fullscreen previews that close on `Escape` (including after clicking or tabbing into an HTML report) and keep report links keyboard-reachable. `⌘J` always reopens the drawer on the primary Co-Pilot.
+- Open Command Center on Home (`#home`, `g h`): decisions to answer in place, active work with its Work Inspector, and the Ideas queue. Opening it starts no agent session.
+- Add the Command Bar on `Cmd+K` and `Cmd+J`. A message goes to your lead, pasted Jira keys and pull request URLs become one dispatch card, `/idea` or `Cmd+I` saves an Idea, and `>` opens a shell.
+- Add Lead Mode to the top bar: the Co-Pilot, which wakes on your first message, a chat you pin, or off. It is saved with your account.
+- Add the Fleet pill to the top bar. `Cmd+H` shows nodes, slots, version skew, quotas and cleanup.
+- Add Quick Shell (`Cmd+Shift+T`, `Option+Shift+T` in a browser tab): a tmux shell on any node, over the page. Hiding it keeps the shell running.
+- Track Ideas from Captured through Refining and Ready to Dispatched, with Refine in chat and Promote to dispatch on each card.
+- Move the full Command Palette to `Cmd+Shift+K` and the Co-Pilot drawer to `Cmd+Shift+J`.
+- Analytics uses the same figures and labels as the Companion screen. Token totals over a billion on the Ops tab now read `1.20B` instead of `1200.00M`.
+- Project billed spend is marked with `+` when some metered usage has no price, and a custom range with a malformed date is refused instead of reading all time.
+- Show an "Install Mobile Companion" banner in the Gateway connection dialog with Android APK, Play testing, TestFlight access, and install guide links.
+- Source status details now show intended versus resolved inputs per source (commit, local patch over its base, tree and lock digests) with a match, pending or drift state and drift reasons.
+- Source comparisons show whether node execution is verified or its receipt is still pending.
+- Add browser-mode keyboard shortcuts for Back/Forward navigation (`Cmd+[` / `Cmd+]`, plus `Alt+ArrowLeft` / `Alt+ArrowRight` outside editable fields and terminals) without duplicating native Electron Desktop navigation.
+- Fleet machine health bars show free disk next to the disk gauge, and a `disk low` (under 100 GB) or `disk critical` (under 50 GB) badge.
+- Add review notes to drops on the Drops page and in the preview beside Chat: press Annotate, then note a block or a text selection in markdown, or pin a spot or draw a box over an HTML or image drop. Links and scrolling inside the drop work as before while Annotate is off.
+- Send the numbered notes to a Farmslot Chat session as one Markdown message queued for its next turn. The drop's author session is picked first, then the chat beside the preview. Notes stay saved per drop until the send succeeds, and notes written on an earlier version of the drop are marked. Copy as Markdown is available too.
+- Drop links in Chat open in a panel beside the conversation, with `Open full page`, `Copy link`, `Open in new tab` and `Close`. Cmd/Ctrl-click still opens a new browser tab. The page address keeps the open drop, so Back and copied links bring it back.
+- `#drops` has a `Back` button that returns to the previous view, even after you followed links inside a drop.
+- Inspect an HTML drop: press Annotate, then Inspect, and click an element or select text in a labelled static copy to add a note to it. Pins and boxes on the live preview stay available for what scripts add.
+- See layout issues while annotating an HTML drop. It is checked at 390 and 1440 px for sideways page overflow, cut-off controls or text, and opaque overlap. Each issue shows its pixels and can be revealed at its width, dismissed for that version, or queued into the editable notes. It is marked sent when the session confirms, and resolved only after a complete check of a newer version at the same width.
+- Notes on elements survive a republish: a note from an earlier version can be reattached when its target has exactly one match. Annotate mode and an open note now stay in place when the drop on screen is republished.
+- Say what a review note is for: Ask (answered in Chat, the drop stays as it is), Change (the drop is revised on the same slug) or Explore (the detail is expanded). New notes start with your last choice, and older notes count as Change. The message to the session names each note's intent and target, and the drop's exact SHA-256.
+- Inspect picks the parts of inline SVG diagrams: a click on a shape, arrow or label selects the node or arrow it belongs to, by its id when it has one, and thin arrows can be hit from a few pixels away.
+- Render Markdown drops in `#drops` as formatted documents with a Rendered/Raw toggle, code copy/wrap buttons, and Copy markdown, instead of raw text in an iframe.
+- Markdown drops over 512 KB keep the raw inline view with a notice instead of an error.
+- Show Changes on a drop with an earlier revision and Edit diagram on a drop with Mermaid diagrams, on the Drops page and beside Chat. The preview and its notes stay as they were under an open tool, and Escape returns to them.
+- Send a diagram edit to the session chosen for the drop's notes first.
+- Add the `drop-changes-view` element, which steps through what changed since a drop's previous revision. Both revisions are shown as text and never run.
+- Add the `drop-diagram-editor` element: edit the Mermaid diagrams of an HTML or Markdown drop with undo and a live preview, then send the edit to a chat as a proposed patch. An edit of an older revision is refused, a syntax error keeps the draft, and nothing is published from the editor.
+- Explain `#plan` in plain words (Board, Steps, Lanes, Links) with a short guide that opens when no plan is active.
+- Describe a plan to Co-Pilot from `#plan`, or start from a blank plan.
+- Add, reorder and remove steps that have not started while a plan runs, and clone an archived or settled plan into a new draft.
+- Fit the `#plan` board to phone widths, name the open plan in the Board picker, and reset Add steps when you switch plans.
+- Eval runs show their source PR title, case link, Jira key, recipe arm and a BLIND badge in the run list, run detail and family view, and search finds them by PR number, title, Jira key or arm.
+- Run Detail shows an operator-only Eval reference strip on eval runs: the linked reference PR, git ref, prior run or package, base and reference head commits, dataset, case, Skills source, harness and comparison eligibility.
+- Eval family ids read `experiment-1a2b3c4d` instead of `experime`.
+- Evals is in the main menu without Alpha features, and Dispatch opens the blind suite planner directly.
+- Evals has three tabs under one header: Datasets, a 3-step Launch with 0 to 5 review fix rounds, and Live & Scorecards.
+- Create datasets, add cases, check native builds and launch a saved dataset from Evals.
+- Evals cases can be pinned to a git ref with its base and head commits, and plans with mixed task profiles record each trial under its own.
+- Compare by AC cards with a recorded clip but no Before/After capture play that clip inline (Play/Pause, Replay, Fullscreen, range badge), confined to its window, instead of empty "No qualified capture" slots.
+- AC card headings no longer repeat the AC id (`AC-1: AC-1: ...`).
+- Choose a farm first in `Choose workspace or folder`: farm pills sit beside the node pills, work together with them and the search, and show how many slots each farm has.
+- Auto-pick a slot in one click or with Enter: pick a farm, or search for its name, and the top row offers an idle slot. When every slot is taken it offers the least busy one and says why.
+- See at a glance which slots are idle, busy, reserved or have active chats before choosing one.
+- Show a live `Gateway + N/M Nodes` health pill on the Fleet page that opens the Doctor.
+- Add a live fleet overview to the Doctor: gateway and node cards with build drift, load, capture-helper and parity results, filters, recent incidents and Recheck now.
+- Show an Ephemeral Repair Worktrees strip on `#fleet` host cards with PR links, tier, TTL, disk footprint and a guarded Prune action.
+- Session health no longer warns that a large session log risks a host crash: the log is shown as a plain size with what it costs, disk space and host startup time, and is flagged from 512 MB instead of 50 MB.
+- The session Linked Work bar folds drops into one `N drops` chip that opens the popover, where each drop shows its label, kind badge and age and opens in Drops.
+- Open Linked work on its Drops from the drops count, with readable titles newest first and expired drops folded away at the bottom.
+- Delete a drop for everyone from Drops or from Linked work while editing.
+- The Linked work popover in Chat lists the newest links first, with type filter chips, counts and search above a scrolling list. `+ Add` opens a labelled form, and Remove shows only while `Edit` is on.
+- The Live Plan drawer shows CI counts and review rounds, groups In Flight work by repo, names the PR that unblocks each follow-up, and jumps to the PR, chat or run of every row.
+- Open decision cards, pinned Plan cards and a lane's open question now appear under Needs Your Call; a card row scrolls the chat to that card.
+- Shipped Today also lists merges the PR monitor saw and sessions closed today.
+- Compact the native chat queued follow-ups strip: one `Queued (N)` header, no per-row `Queued` pills, and delivery status only when it is not the default.
+- Add one-click between-turn account profile switching in Chat sessions and bulk idle-session failover for exhausted seats in the Node Setup modal.
+- Surface 5h/7d quota utilization bars, `loginExpiresAt` expiry warnings, and fleet-deduplicated account status in Fleet machine setup and Machine Config runner accounts views.
+- Compare dataset cases and live candidates in Evals, inspect intake changes and see which runs hold commits for promotion.
+- The session outline opens on about ten highlights spread over the session. Choose All to see every bookmark and filter by type.
+- The rail beside a chat marks only the highlights, and long sessions without model-written titles show about ten chapters instead of one per message.
+- Bookmarks no longer list runs of tool calls.
+- Decisions is now **Needs You**, in the main sidebar: waiting chats, open decisions and runs stopped at an approval gate in one list, longest wait first. Its badge counts only what waits on you. Links to `#decisions` still work, and ⌘K still finds it as "Decisions".
+- Retrospectives, improvement drafts and learnings moved to their own Review & Learnings list, so they no longer bury urgent questions. Filter chips switch between everything urgent, sessions, run gates and reviews.
+- Triage from the keyboard: `j`/`k` move through the list, Enter opens the item, and Escape lets go.
+- Typing a digit into an improvement's message box no longer answers the decision.
+- Sessions rows, the chat header and the session switcher show a chat's Observable Work progress, with badges for an open decision and a verified pass.
+- Open a chat's progress strip to see its named steps and their live status.
+- New Chat has an "Observable work" option that asks the agent to report its steps.
+- The progress strip in a chat header no longer pushes the conversation and the message box off the screen.
+- Open the Work Inspector from a chat to see its steps, proofs, Git state, pull requests, decisions and session health. A step opens in place, evidence can be previewed, and the open tab is part of the link.
+- Session rows show each step as a segment, and flag stale proofs, PR checks and session logs over 50 MB.
+- Add a Terminal tab to the chat Workspace: start a tmux terminal in the chat's folder or attach a running pane, and follow it live beside the conversation.
+- Copy a linked pane's tmux target or send it to the chat, unlink it without stopping it, or end its session after confirmation.
+- Choose the working directory of a new CLI terminal.
+- Fleet Setup runner accounts show one compact quota row per configured seat with primary and secondary window bars, a live reset countdown, active/cooling state, and the sample age when the reading is old.
+- Slot View marks its workspace live again after a task folder it looked for turns out to be missing, instead of staying stale.
+- Pinned sidebar child lanes that are starting or running show how long their turn (or session) has been going, such as `running · 26m`, refreshed every 30 seconds while the pin is unfolded.
+- Hovering a child lane row shows its name, state, error (for example `failed: Native runner exited: code=143`) and when an active lane started.
+- Unpin the Co-Pilot shortcut from the Pinned workspaces sidebar with its `×` button and re-pin it from the `Pin to sidebar` toggle in `#copilot`; `#copilot`, `Cmd+J` and the Co-Pilot runtime keep working while it is unpinned.
+- Reorder pinned workspaces (slots, runs, chats and Co-Pilot) by drag-and-drop or `Alt+Arrow` keys; the order persists across reloads and keeps pins from other workspace scopes in place.
+- `#plan` work graphs render Co-Pilot, worker and reviewer session nodes as dashed pill nodes with their role and observed state, and their inspector opens the chat, run or slot in one click.
+- A focused work graph shows its AFK goal (state, slots in flight, spend and duration against caps) with controls to configure caps, activate after typing `ACTIVATE AFK GOAL` against the shown policy digest, and pause.
+- Native chat has a lazily loaded `Live Plan` drawer with Needs Your Call, In Flight, Dependencies & Up Next and Shipped Today, kept live from the existing work graph, run and session caches.
+- Native chat headers show a `Skills` chip when the session advertises skills: load picked skills into the next message as `/skill` tokens, or attach them for the rest of the session with one message.
+- Co-Pilot Settings (Soul & Memory) can set the Co-Pilot display name and pinned startup skills; the name replaces the `Co-Pilot` label in the sidebar, pinned workspace, chat header, conversation switcher and split-pane badges while `#copilot` routing stays the same.
+- The `#plan` AFK chip now reflects the gateway AFK goal (on when the focused graph, or with no focus any non-archived graph, has an active goal) and links to that graph's goal bar; the browser-only AFK Mode toggle is gone.
+- `#plan` Overview cards and the focused graph header have Dismiss (archive) and Delete with an in-page delete confirmation; when the gateway refuses because runs are still executing, the error shows with an explicit Force retry. Dismissed plans leave the Overview, and a focused plan you dismiss returns you to the Overview.
+- The `#plan` Overview offers `Clear stale/settled (N)` when settled or week-old idle plans have no executing runs; it archives each one and reports any it skipped.
+- The AFK goal bar shows when approved caps are still enforced while an expanded draft waits for approval, explains that caps limit admission (running work finishes), and clears the typed activation phrase whenever the policy digest changes.
+- The Live Plan drawer's open state is kept in the URL (`livePlan=open`), so reload, Back/Forward and shared links keep it open; PR rows open the pull request in a new tab.
+- Render pinned Co-Pilot Lead custom cards in `#plan` via `<plan-lead-cards>` reusing `<native-interactive-card>`, live ADR-071 updates, persisted receipt transitions, and rollover-safe Co-Pilot reply routing.
+- Show a compact `+N repos` pill with a full-list tooltip in `#sessions` (classic and workbench) when a session spans linked PRs across multiple repos, keeping one row per session with exact unique counts in `Repo` view.
+- Show a `+N PRs` stack count indicator in `PR / Work` view when a session spans multiple PRs.
+- Settings links such as `#config?setting=chat.composer.delivery` scroll to the exact setting and highlight it for 2.5 seconds.
+- Messages sent while a turn is running now queue by default. A saved Steer choice is kept; change it under Settings → Chat composer.
+- Show runs that wait for a busy slot as Queued with the slot they wait for, in neutral colors and without an attention badge. The slot picker and abort stay available in run detail.
+- Count only the runs shown in the Runs sidebar badge, activity bar and `Active (N)` tab: failed prepares hidden behind a newer retry no longer add to them. `Showing X of Y runs` counts the runs on screen. The button that reveals those failures now sits next to the family's run count and stays in view on narrow screens.
+- Sessions whose log passes 50 MB show its size in the chat alert with a **Roll over** button. One confirmation starts a fresh session with a short handover, closes the old one without deleting its log, and opens the new one.
+- Pinned chats fold child lanes closed more than 24 hours ago behind a `+N archived` row. Open, failed and recently closed lanes stay in view.
+- Lead run detail with the run's screenshots, videos and before/after pairs, ahead of its cost, metadata and documents.
+- List screenshots and videos before documents in recipe evidence.
+- Open a capture of the task folder itself rather than an attempt's file of the same name, and keep pinned links to the captures of their snapshot.
+- Separate Running and Failed counts in Runs and the sidebar, and show targeted dispatches in Slot View.
+- Open Session details in a centered dialog with copyable IDs, token usage and cost estimates.
+- The session health banner starts as a quiet pill for mild warnings on compacting sessions, and Snooze keeps it collapsed for the session until it turns critical.
+- Hand over, the banner summary and the pill open a details panel that explains why the banner appeared and what handing over does before anything happens.
+- Read and copy a session's original prompt at any time from the session outline.
+- Jump to the start of a long session in one short load, or load all of its history with live progress and Cancel.
+- Show why earlier messages did not load in the session outline, with Retry.
+- Chat (`#native` and the Co-Pilot drawer) shows an amber/red banner when a session's context, journal size, spend or age crosses its warning line, with **Compact now**, **Hand over to fresh session** (prefills a handover brief) and dismiss-for-turn; critical warnings cannot be dismissed.
+- Sessions rail and pane headers replace repeated `CHAT` and `TMUX` text pills with compact monochrome chat and terminal icons with fast tooltips.
+- Pane headers now fit on a single row with compact icon controls (pin, expand, open full, color swatch, reorder, and neutral hide) and a direct `+ Terminal` shortcut next to `New session`.
+- Grid hiding (`×` and `Clear grid`) uses neutral styling distinct from destructive session termination (`Close session` is hidden on compact overview tiles and styled `.danger` in full chat view).
+- Added fast dark-themed CSS hover and `:focus-visible` tooltips across the `#sessions` rail, stage toolbar, native and terminal pane headers, and chat composer controls, and quieted unfocused compact tile footers.
+- Sessions sits in a left rail you can drag to resize (double-click resets it), collapse to a thin strip that still shows needs-input alerts, and resize from the keyboard. The width is remembered, and when there is no room beside the panes (a phone, or a wide side nav) the rail stacks above them.
+- Tree, Repo, PR / Work and Flat now look different: a nested tree with active/total rollups, foldable repo and work groups with counts plus a "No linked work" bucket, and compact one-line rows.
+- tmux panes sitting at a bare shell prompt are hidden by default. A count in the filter bar shows how many, and one click reveals them. Editors, run panes and shells you have tiled or starred stay visible.
+- Only the focused pane shows Quick Asks, the session helper buttons and the tmux toolbar, so the panes you are not working in stay quiet.
+- feat: search, status filter, run count and the active prepare profile stay at the top while you scroll the Load Run dialog, and slot history gets the same search bar; press `/` to search
+- fix: action buttons in the slot header, the slot dialogs and the native workspace have solid fills, visible borders and focus outlines
+- fix: labels, metadata, diff line numbers and git status letters in the slot IDE view are readable on dark surfaces
+- Slot View opens on its chat. Files, diffs, Drops, run steps, the simulator, the gates and the host terminal open as tabs in a workbench beside the chat, above it, or in two stacked panes. A slot without structured chat still opens on its terminal.
+- Links in a slot's chat open in the workbench: file paths at their line, changed files as a diff, Drops, run steps with a link to their evidence, and the live simulator. File paths in a slot's terminal open there too. `Alt`+click opens the other pane, and an item that is already open gets the focus instead of a second tab.
+- A ready or review gate shows a card in the chat and a badge, and opens nothing by itself. You decide it in the workbench's Gate tab.
+- Each slot and session keeps its own open tabs, and each screen its workbench position and size. A shared link opens its item for that visit only.
+- Session Detail uses the same workbench: `Alt`+click a file to read it beside Workspace. The position and size of the former split carry over.
+- Two files edited side by side each save on their own.
+- Quick Open puts a file in the other pane with `Cmd`/`Ctrl`+`Enter` in both screens.
+- Find a file with Cmd+P or Cmd+O (Ctrl off a Mac) in Slot View and in a session. Cmd+Enter opens it in a second, read-only pane.
+- Type `@` in a message to insert the path of a workspace file.
+- File search ranks matches better, includes new and task files, and works outside Git and offline.
+- Open Slot View in IDE mode: files, search and source control on the left, tabbed and split editors in the middle, and the chat or terminal docked at the right or the bottom. `IDE | Chat` in the header switches to the chat-first layout, and the choice is kept.
+- Keep the sidebar and the chat open when a file link in the chat, the terminal, Problems or PR comments opens a file at its line.
+- Add `Cmd+N` for a new file in Slot View where the browser leaves the key to the page, and say why a new file could not be created.
+- Keep a gate open in Slot View after a reload, and show the file text at the right line when a problem or PR comment names a file that is open as a diff.
+- Run Detail shows a run's recipe evidence in one Recipe panel: attempts, their files, the viewer, the quality report, learnings and replay. A replay opens its new attempt once the run has saved it.
+- The Recipe drawer of Slot View is gone. Old slot links to a recipe, an attempt or a file open the same evidence in the run.
+- A recipe link to an attempt or file the run no longer has says so instead of showing another one.
+- Fleet shows an amber `NODE BEHIND` or `HOST REFRESH PENDING` badge with node and gateway builds and the deploy command in its tooltip.
+- Version Details colors a node green only when it runs the gateway's build, amber when behind, ahead or unknown, red when incompatible.
+- The Chat header node badge turns amber when the session's node needs a redeploy or a host refresh.
+- Sync pinned slots, runs, sessions and the Co-Pilot placement across your browsers and devices. Pins already saved in the browser are carried over.
+- Sync Quick Asks the same way. Offline edits are merged when the browser reconnects.
+- Sync composer delivery, composer shortcut and account-profile visibility across your browsers and devices. Choices already saved in the browser are carried over.
+- Show preference proposals from Co-Pilot as a card with the current and proposed value, Apply, Undo and Show in Settings.
+- feat: comment on selected diff lines in a chat's Changes view; each comment is a chip in the message box, so notes on several files go out in one message
+- Change a chat's model or effort from its header between turns
+- Continue a chat in another runner, with a short handover that quotes the last messages
+- Start a chat in a new worktree from the workspace picker, with an optional base and branch
+- Restore a turn's files from the chat, and undo the restore
+- Long chats mount only the rows around the viewport, and older history loads as you scroll up without moving what you read.
+- A rail beside the chat marks prompts, plans, requests and errors. Click or drag it to jump, including into history that is not loaded yet.
+- The outline panel lists bookmarks, chapters and the words the session uses most. Choosing a word steps through the turns that use it.
+- Settings has a switch for model-written chapter titles (off by default) and the model that writes them.
+- The Saved output pager is gone; the chat itself now scrolls to the start. Omitted tool output loads in place.
+- Browser find (Cmd+F) sees only the mounted part of a long chat.
+- The Work Inspector shows the project of a session without a slot, opens its files, diffs and a slot of that project from `Git & PRs`, and lists attached Drops apart from the checks of the node, also under the pull request they are about.
+- Runs is back in the sidebar with its active run count, one click from Sessions. Each remembers the view you left there.
+- Run list: **All sessions**, **+ New Run** and the filters no longer run into the window's right edge.
+- The Command Center served by the gateway stays available while a new version is being built.
+- Upgrade Session Workspace drawer with a collapsible compacted Changes tree, status filter pills, sticky open file across Changes/Files with ancestor auto-expand, a 6-file open-tab strip, compact split editor dropdown, clickable path breadcrumbs, Prev/Next changed-file stepping, Unified/Split diff toggle, lazy-loaded RFC-4180 CSV/TSV table preview, and a Working tree vs Branch diff scope switcher.
+- Needs You takes its rule for which decisions hold a run up from the protocol, shared with session run watches. What it shows is unchanged.
+- The device panel says why a picture cannot be trusted for input, with the macOS Accessibility steps when that grant is missing.
+- Load chat decision-card parsing and receipt sync with chat views instead of on every page, cutting about 8 kB gzip from the Command Center cold start.
+- Reply to a specific chat message with the new Reply button beside Copy; the next message quotes it.
+- Pastes of 6 or more lines, or 400 or more characters, become a "Pasted text" chip in the chat composer and New Chat, with a preview, Paste inline and Remove.
+- Pin or unpin a session from the header of its side peek.
+- Choice cards now say which question still needs an answer when submit is disabled.
+- A tiled terminal whose tmux session ended now says "Terminal session ended." and has a Close button. Every tile without a live terminal can also be closed with × in its title bar.
+- Redesign the native session health banner into a compact single-line dismissible strip that collapses on dismiss (including critical alerts) into a tappable red or amber pill on both desktop and narrow mobile viewports.
+- Links in an HTML drop no longer leave a blank preview: `farmslot://view/` links and the gateway's own `/#...` and `/drops/<slug>` links open in Command Center, with Back; other links open a new tab; `#anchors` still scroll.
+- When a preview reloads itself or ends up on another page, **Back to the drop** opens the drop again.
+- Import dropNotesDelivery from @farmslot/protocol in drop-diagram-controller after Drops Inspect moved the helper.
+- Eval candidate badges now show the carrier flow (`EVAL · QA`, `EVAL · BUG`) and the tooltip names the real carrier instead of always saying `dev carrier`.
+- The `#runs` Flow column is wider so `EVAL · <flow>` badges stay on one line.
+- Stop showing `PR missing` and `Rescue PR linkage` on eval candidate and artifact-only runs, which never publish a PR.
+- Rename **Roll over** to **Replace session**, which starts a fresh session and closes this one, and **Hand over** to **Copy handover brief**, which leaves this one open.
+- Large chats on slow links get 45 seconds to open instead of 15.
+- Fleet's Attention filter no longer lists every slot of a machine that is unhealthy or low on disk; the alert stays on the machine header. It also skips disabled slots, unless they are missing from the pool or have a pending decision, and busy slots running a blind trial.
+- A machine whose only problem is low disk space now shows Ask Co-Pilot on its header, and the prompt includes the disk alert.
+- The Needs You badge in the sidebar, the activity bar, the ✦ button, Quick Actions, and the Command Palette's "N pending" now show the same count: waiting chats, urgent decisions, and runs stopped at a gate. The ✦ button, Quick Actions, and the palette used to count every open decision, retrospectives included.
+- The keyboard shortcut list, panel loading and error messages, the notification tray, and the Co-Pilot context chip now say "Needs You" instead of "Decisions". `#decisions` and `#inbox` links still work.
+- Fleet's Attention filter now uses Companion's rule for Fleet issues. It now also flags `sim:FAIL` and `emu:FAIL` slots, ghost slots missing from the pool, ready slots that cannot take work for a reason other than being cold, and slots on a machine that is unhealthy or low on disk. Slots whose device or dev server is just off are not flagged.
+- Fleet slots no longer show "Parked work unknown" when parked work was never probed; only a reported parked snapshot count renders.
+- Disabled Fleet slots show why (off in pool, repo blocked, config error, not in pool, node offline) with a tooltip that names the installer RAM auto-fit.
+- Instruction files of a chat are now buttons: click `AGENTS.md` or `CLAUDE.md` to read the file in a preview dialog with a Copy button.
+- The Instructions panel shows the text Farmslot appended at launch, under its own heading.
+- New Chat shows its nodes as buttons above the folder bar. One click switches node and picks the folder last used there, unavailable nodes are shown disabled with the reason, and the workspace picker opens on the chosen node.
+- Tool approvals are two buttons, Ask and Bypass / yolo, in New Chat and in the session header.
+- Arrow and number keys pick a node or an approval mode while its buttons have the focus.
+- Progress Home shows the dispatches still waiting for a slot and links to the dispatch queue.
+- Collapse superseded failed `prepare` attempts behind an inline family disclosure toggle on `#runs`, bypassing collapse for `status=failed`, Manage mode, matching search queries, and `run=<id>` deep links.
+- Add a plain-language hover tooltip for the `reconciling` run status badge on `#runs` and Run Detail.
+- Add a clickable `Created` sort column alongside `Updated` on `#runs` (toggling `newest`/`oldest`) and fix `Runner / model` pill overlap by adding `.effort` divider padding, widening the column, and omitting redundant `default` effort inside dense `#runs` rows while keeping it in `title`.
+- Approve Publish on a Needs You card now works. It approves the exact package shown on the card, and is refused if the package changed since. Review and output-review answers from the card are also tied to the version you saw.
+- Replace personal repo install and dev-script hints on the Hosted Command Center first-connection screen with neutral team-setup, `farmslot up`, `farmslot doctor`, and gateway URL/token connect instructions.
+- Make backticked `farmslot://view/#drops?drop=...` URLs clickable in Command Center chat markdown while keeping non-drop inline code plain and avoiding nested links.
+- Open Quick Shell on the node and folder you last launched in, with the keyboard on `Start shell`: `Cmd+Shift+T`, then `Enter`. It shares that memory with CLI Terminal and New Chat.
+- Choose the Quick Shell node (`←` `→`) and one of its last three folders (`1` `2` `3`, `↑` `↓`) with buttons instead of a dropdown, or type another folder. Each node and folder keeps its own shell; `Shift+Esc` leaves the terminal to switch.
+- Long-running or costly sessions with healthy context no longer show the `Replace session` banner. A growing session log shows a small pill, with `Replace session` in its details.
+- Acceptance criteria proven only by tests or a scripted probe no longer read "Proven in app".
+- Prevent Run Detail and `#runs` status badge clipping (`Bloc...`) by wrapping the detail header, applying `white-space: nowrap; flex-shrink: 0` to status pills, and keeping the primary blocked header badge concise (`Blocked`).
+- Remove redundant `blocked disposition` / `failed disposition` pills when the run status already reports that state, while preserving distinct secondary dispositions like `impl: fixed` and `already fixed`.
+- Add an amber blocked/reconciling explanation callout in Run Detail stating why the run stopped and the operator's next step (handling uncertain-delivery / worker-left-running holds, artifact capture failures, comparison/`artifact-only` runs with retained evidence, and live retained-slot runs without duplicating `run.error`), and align `Replay evidence`, error boxes, and worker recovery borders to matching warning severity.
+- Fix Run Detail replacing an output review's evidence with the baseline recipe run; it keeps the attempt the latest-valid pointer names.
+- Compare by AC shows Before and After only when both exist, one proof card otherwise, and one line for criteria without media.
+- Show unlinked captures as thumbnails when no criterion has media, and start the Acceptance criteria panel collapsed while the output review already lists the criteria.
+- A finished work unit shrinks from the full-width bar to a small `Work · Done` chip once the chat moves on. The Work Inspector lists the chat's past units and opens any of them.
+- `#sessions` search respects Show closed: closed sessions appear only while it is on or when the query says `state:closed`.
+- Search results keep relevance order, title matches first, and cards say which field matched when the title does not show it. `prompt:` searches opening prompts.
+- Fix scrolling across Doctor and Settings tabs (`#doctor`, `#config`, and `#config/interface`) so diagnostics scroll cleanly to the bottom, General settings fill the full height below the tab strip, and Interface & Toolbar scrolls along the right edge without double scrollbars.
+- Sidebar lanes labelled only `Lane N`, `Spike N` or `Track N` now also show the session name, open or closed.
+- Needs You and Home cards link to the screen that answers each decision instead of offering its answers; `Enter` opens that screen and number keys work only on an opened decision.
+- Slot View remembers which panels you left open or closed for each slot: Task, streams and run steps. They start closed.
+- Slot View no longer opens panels by itself. A waiting ready or review gate shows a count on the gate badge.
+- A session remembers whether its Workspace was open. Closing Workspace keeps it closed after a reload.
+- Decision cards answered, dispatched or dismissed in Companion or another browser now close here right away, and yours close there. A card another device already dispatched is not dispatched twice.
+- **Dispatch now** checks with the gateway first, so a card another device just dispatched or answered does not start a second run.
+- Sessions now shows one row per tmux session with a window count and the most urgent status. Click a window tab to switch without opening another tile.
+- The Work Inspector opened from Progress Home has an `Open chat` link beside `Hide` that goes straight to that session's chat.
+- Load the Fleet view on demand, so other Command Center pages start with about 13% less compressed JavaScript.
+- Command Center starts about 19 kB (gzip) lighter: the fleet's slot cards and Node Setup load when you first open them, and chat-only code no longer loads with every page.
+- Node Setup takes keyboard focus when it opens, so Escape closes it and returns focus to the Setup button.
+- Slot View does less work: opening files and live run changes no longer render the chat and terminal each time, and typing in the Load Run and Slot History search takes about a quarter of the script time.
+- Terminals show their screen as soon as it arrives. Output sent while a terminal attaches is no longer dropped, and opening one no longer attaches twice.
+- Programs in a terminal can no longer write to your clipboard (OSC 52) unless you allow it in Settings → Interface & Toolbar. A blocked write shows a notice. tmux copy mode needs the setting; selecting with the mouse does not.
+- Deduplicate Workspace markdown document rendering and styles onto the shared `markdown-document-preview` helper so `#native` Workspace previews share formatted typography and code-block Copy/Wrap actions with `#drops`, while preserving code-block Wrap state across syntax-highlight updates.
+- Export `MAX_PREVIEW_BYTES` from `artifact-response.ts` and reuse it across `#drops` markdown preview sizing and preview tests instead of duplicating numeric byte limits.
+
 ## 0.41.0 - 2026-12-18
 
 - The Co-Pilot attention badge clears as soon as you dismiss or answer its open card in any chat view or tab, without waiting for a new message.

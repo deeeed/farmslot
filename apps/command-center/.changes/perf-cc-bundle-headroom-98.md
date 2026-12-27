@@ -1,1 +1,0 @@
-- Add a live browser proof for the panels Command Center loads on first use; it and the shell proof share one sign-in and viewport setup, and the new proof can run against the built bundle.

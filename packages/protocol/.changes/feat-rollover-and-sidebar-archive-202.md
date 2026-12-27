@@ -1,2 +1,0 @@
-- Add shared session rollover helpers (`planNativeSessionRollover`, `runNativeSessionRollover`, `describeNativeSessionRollover`), whose retries never start a second successor.
-- Session health warns about the log only above 50 MB, no longer at exactly 50 MB, and handover briefs can list open child lanes.

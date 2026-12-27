@@ -1,1 +1,0 @@
-- Add browser-mode keyboard shortcuts for Back/Forward navigation (`Cmd+[` / `Cmd+]`, plus `Alt+ArrowLeft` / `Alt+ArrowRight` outside editable fields and terminals) without duplicating native Electron Desktop navigation.

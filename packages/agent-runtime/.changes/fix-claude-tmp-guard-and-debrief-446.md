@@ -1,1 +1,0 @@
-- Native Claude workers in a blind trial load the capsule's host `/tmp` guard as a `PreToolUse` hook, also when the operator's settings disable hooks.
