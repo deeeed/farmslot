@@ -68,19 +68,23 @@ export function recordedGroupAlive(
 }
 
 /**
- * Whether an adapter still answers for the process. One that ended without confirming its cleanup
- * (a failed `ps`, say) never retries it, so the recorded evidence decides, as for a recovered
- * journal, once no detached group that only the process owner knows of is left.
+ * Whether the leader, its group, a recorded child or a detached group that only the process owner
+ * remembers still exists. Cached presence spares a passive read its `ps`; absence costs none.
  */
-function adapterOwnsProcess(record: SessionRecord): boolean {
-  if (!record.adapter && !record.startup) return false;
-  return !record.adapterEnded || record.detachedGroupsAlive?.() === true;
-}
-
-/** Whether `probe` finds the process, or can't tell for a session whose adapter just ended. */
-function mayRemain(record: SessionRecord, probe: () => boolean): boolean {
+function processRemains(
+  state: ManagerState,
+  record: SessionRecord,
+  observations?: ProcessMetadataCache,
+): boolean {
   try {
-    return probe();
+    return (
+      recordedLeaderAlive(record, observations) ||
+      recordedGroupAlive(state, record, observations) ||
+      record.processes?.some((child) =>
+        processIdentityAlive(child.pid, child.identity, observations),
+      ) === true ||
+      record.detachedGroupsAlive?.(observations) === true
+    );
   } catch (error) {
     // A `ps` that failed or timed out proves neither presence nor absence: the stop stays
     // unconfirmed and the next access probes again. Until its adapter ended this session was not
@@ -97,28 +101,17 @@ export function reconcileMissingProcess(
   observations?: ProcessMetadataCache,
   { idle = false }: { idle?: boolean } = {},
 ): void {
-  const pid = record.info.processPid;
-  const recorded = record.processes;
-  // A live adapter owns descendant cleanup. A recovered journal has no
-  // adapter and needs absence of both the recorded PID and its group.
+  // A live adapter owns descendant cleanup. One that ended without confirming it (a failed `ps`,
+  // say) never retries, so like a recovered journal it needs absence of all recorded processes.
+  const adapterOwns = (record.adapter || record.startup) && !record.adapterEnded;
   if (
-    !pid ||
+    !record.info.processPid ||
     record.info.processStopped ||
-    mayRemain(
-      record,
-      () =>
-        adapterOwnsProcess(record) ||
-        recordedLeaderAlive(record, observations) ||
-        recordedGroupAlive(state, record, observations) ||
-        // A surviving child blocks every read; seen once, it need not cost each one a `ps`.
-        (observations !== undefined &&
-          recorded?.some((child) =>
-            processIdentityAlive(child.pid, child.identity, observations),
-          ) === true),
-    )
+    adapterOwns ||
+    processRemains(state, record, observations)
   )
     return;
-  if (!recorded) {
+  if (!record.processes) {
     record.info.error ??=
       'Native worker process is missing; descendant cleanup evidence is unavailable.';
     persistRecord(state, record);
@@ -126,16 +119,7 @@ export function reconcileMissingProcess(
   }
   // Cached presence is enough for a passive read. Declaring cleanup complete is
   // authoritative, so recheck every identity without observations first.
-  if (
-    mayRemain(
-      record,
-      () =>
-        recordedLeaderAlive(record) ||
-        recordedGroupAlive(state, record) ||
-        recorded.some((child) => processIdentityAlive(child.pid, child.identity)),
-    )
-  )
-    return;
+  if (processRemains(state, record)) return;
   record.info.processStopped = true;
   delete record.adapter;
   delete record.startup;

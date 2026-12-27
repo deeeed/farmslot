@@ -86,8 +86,12 @@ async function until(predicate: () => boolean | Promise<boolean>) {
   }
 }
 
-/** `[/]var/x` finds `/var/x` but not itself: concurrent sweeps never kill each other's `pgrep`. */
-const argvPattern = (path: string) => `[/]${path.slice(1)}`;
+/**
+ * Everything a fixture starts is a Node process with the fixture's random home in its argv. A
+ * `tail` or `pgrep` that only names that home is somebody else's, and is never signaled.
+ */
+const argvPattern = (path: string) =>
+  `^([^ ]*/)?node .*${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
 
 /** How long teardown keeps killing before it reports a survivor. */
 const SWEEP_MS = 3_000;

@@ -7,6 +7,7 @@ import { resolveRunnerLaunchCommand } from './node-entrypoint.js';
 import { NativeProcessTree, type ProcessIdentity } from './process-tree.js';
 import type { NativeProcessSandbox } from './review-sandbox.js';
 import { NativeStderrCapture } from './stderr.js';
+import type { ProcessMetadataCache } from './storage.js';
 
 // Wait for the host's durable process registration before executing the native binary.
 // Reading one byte leaves all subsequent native JSON on stdin untouched.
@@ -70,11 +71,11 @@ function buildRegisteredLaunchArgs(
   ];
 }
 
-/** `detachedGroupsAlive`: whether a detached group the process must also stop still exists. */
+/** `detachedGroupsAlive`: whether a group the process detached still exists, stopped with it or not. */
 export type NativeProcessSpawned = (
   pid: number,
   identity: string,
-  detachedGroupsAlive?: () => boolean,
+  detachedGroupsAlive?: (observations?: ProcessMetadataCache) => boolean,
 ) => void;
 
 export class JsonLineProcess {
@@ -250,7 +251,7 @@ export class JsonLineProcess {
                 // Loss of process ownership evidence fails this session and its cleanup claim.
                 this.beginCleanup(new Error('Native process census failed', { cause: error }));
               }, options.onProcessSnapshot);
-              options.onSpawn?.(pid, identity, () => this.detachedGroupsAlive());
+              options.onSpawn?.(pid, identity, (seen) => tree.detachedGroupsAlive(seen));
               options.onProcessSnapshot?.(tree.snapshot());
               if (!this.closed) this.openGate();
             } catch (error) {
@@ -335,10 +336,6 @@ export class JsonLineProcess {
     if (!this.cleanupStarted || (this.exitCode === null && this.exitSignal === null)) return false;
     await this.finished;
     return this.ownedTreeIsEmpty();
-  }
-
-  private detachedGroupsAlive(): boolean {
-    return this.includeDetachedGroups && this.tree?.detachedGroupsAlive() === true;
   }
 
   private async ownedTreeIsEmpty(): Promise<boolean> {

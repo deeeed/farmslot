@@ -46,6 +46,8 @@ import { setup, until } from ${JSON.stringify(moduleUrl('durability.test-support
 ${start}
 process.stdout.write(cwd);
 process.stdin.once('data', () => { throw new Error('failed before its teardown'); });
+// This process is in a group of its own: it must not outlive the test that started it either.
+process.stdin.once('end', () => process.exit(1));
 `,
     );
     const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), file], {
@@ -63,10 +65,13 @@ process.stdin.once('data', () => { throw new Error('failed before its teardown')
       sweepHome(home);
       rmSync(home, { recursive: true, force: true });
     });
+    const bystander = spawn('tail', ['-f', join(home, 'codex')], { stdio: 'ignore' });
+    t.after(() => bystander.kill('SIGKILL'));
     assert.equal(nativeStack(home).length, processes);
     const exited = once(child, 'exit');
     if (end === 'throw') child.stdin.write('\n');
     else process.kill(-child.pid!, end);
     await exited;
     await until(() => nativeStack(home).length === 0);
+    assert.deepEqual([bystander.exitCode, bystander.signalCode], [null, null]);
   });
