@@ -1,7 +1,6 @@
 import { html, nothing } from 'lit';
 
 import {
-  EVAL_NO_RECIPES_HELP,
   EVAL_REVIEW_RETRY_CHOICES,
   evalReviewRetriesHelp,
   type EvalReviewRetryChoice,
@@ -17,6 +16,11 @@ import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import type { ReviewDispatchChangeDetail } from '../shared/review-dispatch-picker.js';
 
 import { type CandidateTemplateChoice, EVAL_REVIEW_MODE_LABELS } from './eval-candidate-model.js';
+import {
+  type ArmResourceOptions,
+  renderArmResources,
+  renderHarnessRef,
+} from './eval-cockpit-arm-resources.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 
 const executionPickers = new WeakMap<CandidateRow, ReviewDispatchViewModel>();
@@ -45,19 +49,16 @@ function executionPicker(row: CandidateRow) {
   return picker;
 }
 
-export interface EvalCockpitCandidateMatrixRenderOptions {
+export interface EvalCockpitCandidateMatrixRenderOptions extends ArmResourceOptions {
   candidateRows: readonly CandidateRow[];
   reviewMaxRetries: number;
   setReviewMaxRetries: (value: EvalReviewRetryChoice) => void;
   selectedTaskProfile: EvalTaskProfile;
-  /** Why the picked cases rule out a no-recipe baseline; null when they do not. */
-  noRecipesProblem: string | null;
   advancedStrategyOpen: boolean;
   candidateTemplateOptionsLoading: boolean;
   candidateTemplateOptionsError: string;
   addRow: () => void;
   removeRow: (id: string) => void;
-  updateRow: (id: string, patch: Partial<CandidateRow>) => void;
   setCandidateRunner: (id: string, runner: string) => void;
   setCandidateTemplate: (id: string, templatePath: string) => void;
   setAdvancedStrategyOpen: (open: boolean) => void;
@@ -118,69 +119,6 @@ function renderPromptFields(
           })}
       />
     </label>`;
-}
-
-/** The no-recipe baseline. One that is on can always be turned off, whatever the cases are. */
-function renderNoRecipes(
-  row: CandidateRow,
-  {
-    noRecipesProblem,
-    updateRow,
-  }: Pick<EvalCockpitCandidateMatrixRenderOptions, 'noRecipesProblem' | 'updateRow'>,
-) {
-  return html`<div class="no-recipes-field">
-    <button
-      type="button"
-      class=${`choice-chip ${row.noRecipes ? 'active' : ''}`}
-      data-testid="eval-arm-no-recipes"
-      aria-pressed=${String(row.noRecipes)}
-      ?disabled=${noRecipesProblem !== null && !row.noRecipes}
-      @click=${() => updateRow(row.id, { noRecipes: !row.noRecipes })}
-    >
-      No recipes
-    </button>
-    <small class="base-choice-note" data-testid="eval-arm-no-recipes-help"
-      >${noRecipesProblem ??
-      `${EVAL_NO_RECIPES_HELP} Choose a worker template without recipe steps.`}</small
-    >
-  </div>`;
-}
-
-/** What the arm's worker is given besides its template. */
-function renderArmResources(
-  row: CandidateRow,
-  options: Pick<EvalCockpitCandidateMatrixRenderOptions, 'noRecipesProblem' | 'updateRow'>,
-) {
-  const { updateRow } = options;
-  return html`${renderNoRecipes(row, options)}
-    <div class="candidate-advanced-grid">
-      <label class="field-label"
-        >Recipe libraries
-        <input
-          data-testid="eval-arm-libraries"
-          placeholder="Project's own set"
-          ?disabled=${row.noRecipes}
-          .value=${row.recipeLibraries}
-          @input=${(e: InputEvent) =>
-            updateRow(row.id, {
-              recipeLibraries: (e.target as HTMLInputElement).value,
-            })}
-        />
-        <small class="base-choice-note">Names separated by commas.</small>
-      </label>
-      <label class="field-label"
-        >Skills ref
-        <input
-          placeholder="Project's current skills"
-          .value=${row.skillsRef}
-          @input=${(e: InputEvent) =>
-            updateRow(row.id, {
-              skillsRef: (e.target as HTMLInputElement).value,
-            })}
-        />
-        <small class="base-choice-note">Branch, tag or commit of the skills repo.</small>
-      </label>
-    </div>`;
 }
 
 export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMatrixRenderOptions) {
@@ -333,19 +271,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                         })}
                     />
                   </label>
-                  ${renderPromptFields(row, options.updateRow)}
-                  <label class="field-label"
-                    >Harness ref
-                    <input
-                      placeholder="current"
-                      ?disabled=${row.noRecipes}
-                      .value=${row.harnessRef}
-                      @input=${(e: InputEvent) =>
-                        options.updateRow(row.id, {
-                          harnessRef: (e.target as HTMLInputElement).value,
-                        })}
-                    />
-                  </label>
+                  ${renderPromptFields(row, options.updateRow)} ${renderHarnessRef(row, options)}
                   <label class="field-label"
                     >Base recipe path
                     <input

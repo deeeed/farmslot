@@ -442,17 +442,6 @@ export const evalCockpitStyles = css`
     background: ${unsafeCSS(colors.accent)}18;
     color: ${unsafeCSS(colors.accent)};
   }
-  .choice-chip:disabled,
-  .field-label input:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
-  .no-recipes-field {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
   .template-choice-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
