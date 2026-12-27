@@ -1,0 +1,1 @@
+- Add a guide to the Release workflow, which cuts, publishes and ships every Farmslot surface from GitHub Actions.
