@@ -12,7 +12,6 @@ import {
   type InteractiveCardLink,
   type InteractiveCardReceipt,
   type InteractiveCardTarget,
-  type InteractiveChoiceCard,
   type InteractiveDiffFile,
   type InteractiveDispatchSelection,
   type InteractiveMediaItem,
@@ -40,6 +39,7 @@ import {
   type CompanionMediaPinScope,
 } from './companion-media-artifact-url';
 import { NativeVisualCard } from './NativeVisualCard';
+import { resolveChoiceAnswers } from './resolve-choice-answers';
 
 const FLOW_TYPES: readonly FlowType[] = [
   'fix-bug',
@@ -89,22 +89,6 @@ export interface NativeInteractiveCardProps {
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   resolveArtifactUrl?: (item: InteractiveMediaItem) => string;
-}
-
-function resolveChoiceAnswers(
-  card: InteractiveChoiceCard,
-  selectedOptions: ReadonlyMap<string, string[]>,
-  customInputs: ReadonlyMap<string, string>,
-): Map<string, string[]> {
-  return new Map(
-    card.questions.map((question) => {
-      const custom = (customInputs.get(question.id) ?? '').trim();
-      const picked = selectedOptions.get(question.id) ?? [];
-      if (!custom) return [question.id, picked];
-      if (!question.multiSelect) return [question.id, [custom]];
-      return [question.id, picked.includes(custom) ? picked : [...picked, custom]];
-    }),
-  );
 }
 
 function UnansweredChoiceHint({
