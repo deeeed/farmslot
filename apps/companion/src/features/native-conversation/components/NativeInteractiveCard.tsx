@@ -107,8 +107,16 @@ function resolveChoiceAnswers(
   );
 }
 
-function UnansweredChoiceHint({ cardKey, hint }: { cardKey: string; hint: string }) {
-  if (!hint) return null;
+function UnansweredChoiceHint({
+  cardKey,
+  hint,
+  locked,
+}: {
+  cardKey: string;
+  hint: string;
+  locked: boolean;
+}) {
+  if (locked || !hint) return null;
   return (
     <Text testID={`companion-interactive-unanswered-${cardKey}`} style={cardStyles.mutedText}>
       {hint}
@@ -1150,6 +1158,7 @@ export function NativeInteractiveCard({
   if (card.kind === 'choice') {
     const answers = resolveChoiceAnswers(card, selectedOptions, customInputs);
     const unansweredHint = formatUnansweredChoiceHint(card, answers);
+    const submitDisabled = locked || unansweredHint !== '';
     return (
       <View style={cardStyles.container} testID={`companion-interactive-card-${cardKey}`}>
         <View style={cardStyles.headerRow}>
@@ -1260,11 +1269,8 @@ export function NativeInteractiveCard({
           <Pressable
             testID={`companion-interactive-submit-${cardKey}`}
             accessibilityRole="button"
-            disabled={locked || unansweredHint !== ''}
-            style={[
-              cardStyles.primaryButton,
-              (locked || unansweredHint !== '') && cardStyles.disabled,
-            ]}
+            disabled={submitDisabled}
+            style={[cardStyles.primaryButton, submitDisabled && cardStyles.disabled]}
             onPress={() => {
               void emitReply(
                 formatChoiceCardReply(card, answers),
@@ -1285,7 +1291,7 @@ export function NativeInteractiveCard({
           >
             <Text style={cardStyles.ghostButtonText}>Dismiss</Text>
           </Pressable>
-          <UnansweredChoiceHint cardKey={cardKey} hint={locked ? '' : unansweredHint} />
+          <UnansweredChoiceHint cardKey={cardKey} hint={unansweredHint} locked={locked} />
         </View>
       </View>
     );
