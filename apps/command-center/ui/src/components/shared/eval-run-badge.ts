@@ -47,6 +47,14 @@ export const evalRunBadgeStyles = css`
     color: ${unsafeCSS(colors.accent)};
     text-decoration: none;
   }
+  .eval-identity a:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+    text-decoration: underline;
+  }
+  .eval-identity a:focus-visible {
+    outline: 1px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 2px;
+  }
   .eval-identity .eval-task {
     flex-basis: 100%;
   }
