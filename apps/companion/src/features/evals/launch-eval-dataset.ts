@@ -16,13 +16,13 @@ import {
   Methods,
 } from '@farmslot/protocol';
 
+import type { GatewayClient } from '../../lib/gateway-client';
+
 export interface EvalSheetArm {
   id: string;
   runner: string;
   model: string;
 }
-
-type Request = <T>(method: string, params: unknown, timeoutMs?: number) => Promise<T>;
 
 export interface EvalLaunchOutcome {
   queued: number;
@@ -65,11 +65,11 @@ export async function launchEvalDataset(input: {
   arms: readonly EvalSheetArm[];
   reviewMaxRetries: number;
   cap: number;
-  request: Request;
+  client: Pick<GatewayClient, 'request'>;
 }): Promise<EvalLaunchOutcome> {
-  const { datasetId, arms, reviewMaxRetries, request } = input;
+  const { datasetId, arms, reviewMaxRetries, client } = input;
   const capGroupId = evalSuiteCapGroupId(datasetId);
-  await request<EvalSuiteCapUpdateResult>(Methods.EVAL_SUITE_CAP_UPDATE, {
+  await client.request<EvalSuiteCapUpdateResult>(Methods.EVAL_SUITE_CAP_UPDATE, {
     capGroupId,
     suiteId: datasetId,
     cap: input.cap,
@@ -84,7 +84,7 @@ export async function launchEvalDataset(input: {
     const cellId = `${entry.datasetItemId}:${arm.id}`;
     const retries = evalCaseReviewRetries(taskProfile, reviewMaxRetries);
     const variant = evalCandidateVariant({ ...arm, taskProfile, templateName: taskProfile });
-    await request<DispatchQueueAddResult>(
+    await client.request<DispatchQueueAddResult>(
       Methods.DISPATCH_QUEUE_ADD,
       evalCellQueueParams({
         entry,
@@ -116,7 +116,7 @@ export async function launchEvalDataset(input: {
     const entry = evalDatasetLaunchCase(stored);
     if (!entry) continue;
     try {
-      const experiment = await request<EvalExperimentCreateResult>(
+      const experiment = await client.request<EvalExperimentCreateResult>(
         Methods.EVAL_EXPERIMENT_CREATE,
         evalExperimentCreateParams(entry, datasetId),
         CREATE_TIMEOUT_MS,

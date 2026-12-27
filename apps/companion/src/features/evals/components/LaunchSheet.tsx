@@ -201,7 +201,7 @@ function LaunchForm({ data, onLaunched }: { data: EvalDatasetGetResult; onLaunch
         arms: arms.arms,
         reviewMaxRetries: Number(retries),
         cap,
-        request: (method, params, timeoutMs) => client.request(method, params, timeoutMs),
+        client,
       });
       setFailures(outcome.failures);
       if (outcome.queued)

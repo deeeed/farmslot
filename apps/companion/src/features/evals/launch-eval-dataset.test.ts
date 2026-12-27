@@ -38,20 +38,22 @@ async function launch(refuse: (sent: Sent) => boolean = () => false, order = arm
     arms: order,
     reviewMaxRetries: 2,
     cap: 3,
-    request: async <T>(method: string, params: unknown) => {
-      sent.push({ method, params });
-      if (refuse({ method, params })) throw new Error('refused');
-      const reply: unknown =
-        method === Methods.EVAL_EXPERIMENT_CREATE
-          ? {
-              experimentId: `experiment-${sent.length}`,
-              experimentKey: `key-${sent.length}`,
-              familyId: 'family',
-              experimentManifestPath: '/evals/manifest.json',
-              referencePackage: {},
-            }
-          : {};
-      return reply as T;
+    client: {
+      request: async <T>(method: string, params: unknown) => {
+        sent.push({ method, params });
+        if (refuse({ method, params })) throw new Error('refused');
+        const reply: unknown =
+          method === Methods.EVAL_EXPERIMENT_CREATE
+            ? {
+                experimentId: `experiment-${sent.length}`,
+                experimentKey: `key-${sent.length}`,
+                familyId: 'family',
+                experimentManifestPath: '/evals/manifest.json',
+                referencePackage: {},
+              }
+            : {};
+        return reply as T;
+      },
     },
   });
   return { outcome, sent };
