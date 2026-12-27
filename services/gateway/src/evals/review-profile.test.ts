@@ -4,7 +4,6 @@ import test from 'node:test';
 import type { EvalExperimentCreateParams, EvalTrialStartParams } from '@farmslot/protocol';
 
 import type { GitHubService, RestServiceOpts } from '../integrations/github-client.js';
-
 import { resolveReviewTemplate } from '../methods/eval/review-template.js';
 
 import { parseEvalReviewOutput } from './review-output.js';
