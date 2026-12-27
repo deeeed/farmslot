@@ -1,0 +1,1 @@
+- An eval trial can opt in to as many as five review fix rounds with `reviewMaxRetries`, on the same worker session and reviewer lineage as a production run. Before every round, findings that mention a reference or sibling checkout stop the turn unsent; the output and verdicts of the earlier rounds are kept.

@@ -5,6 +5,7 @@ import {
 } from '@farmslot/protocol';
 import { resolveReviewMode } from '@farmslot/review-dispatch';
 
+import { evalFixRoundRefusal } from '../../evals/fix-turn.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { getRun } from '../../runs/store.js';
 import { REVIEW_FIX_CHECKLIST_TARGET, slotTaskRelPath } from '../../tasks/checklist-target.js';
@@ -215,6 +216,8 @@ export async function runReviewRetryLoop(opts: RunReviewRetryLoopOpts): Promise<
       ? ((budgetRun ? await reviewNoVerdictCapReason(budgetRun) : undefined) ??
         reviewLoopChurnReason(attempts))
       : undefined;
+    // Every round's findings reach a blind worker, so every round is checked, not only the first.
+    capReason ??= await evalFixRoundRefusal(opts.runId, result.issues);
     if (capReason) break;
     operatorPass = false;
     console.log(

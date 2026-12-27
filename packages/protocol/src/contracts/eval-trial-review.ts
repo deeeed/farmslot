@@ -1,7 +1,16 @@
-// How an eval trial is judged, and what its opted-in worker fix turn left.
+// How an eval trial is judged, and what its opted-in worker fix rounds left.
 import { isRecord } from '../recipe/common.js';
 
 import { type FamilyDiffProvenance, isFamilyDiffProvenance, type ReviewAttempt } from './runs.js';
+
+/** Most worker fix rounds an eval trial can opt in to, as for a production review. */
+export const MAX_EVAL_REVIEW_RETRIES = 5;
+
+export const isEvalReviewMaxRetries = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= 0 &&
+  value <= MAX_EVAL_REVIEW_RETRIES;
 
 const isOptionalString = (value: unknown) => value == null || typeof value === 'string';
 
@@ -12,8 +21,8 @@ export interface EvalTrialReviewChoice {
   /** Resolved judge override; omitted for trials using project review defaults. */
   reviewRunner?: string;
   reviewModel?: string;
-  /** Opt-in worker fix turn after the judge reports issues; absent means none. */
-  reviewMaxRetries?: 1;
+  /** Opt-in worker fix rounds (1 to 5) after the judge reports issues; absent means none. */
+  reviewMaxRetries?: number;
 }
 
 export function isEvalTrialReviewChoice(value: Record<string, unknown>): boolean {
@@ -27,14 +36,15 @@ export function isEvalTrialReviewChoice(value: Record<string, unknown>): boolean
     value.review === undefined &&
     isOptionalString(value.reviewRunner) &&
     isOptionalString(value.reviewModel) &&
-    (value.reviewMaxRetries === undefined || value.reviewMaxRetries === 1)
+    (value.reviewMaxRetries === undefined ||
+      (isEvalReviewMaxRetries(value.reviewMaxRetries) && value.reviewMaxRetries > 0))
   );
 }
 
-/** What one worker fix turn left, kept apart from the first output the judge and scorers read. */
+/** What the worker fix turn, one or more fix rounds, left. Kept apart from the first output the judge and scorers read. */
 export interface EvalFixTurn {
   completedAt: string;
-  /** The re-review's verdict, or `issues` when the turn ended without one. */
+  /** The last re-review's verdict, or `issues` when the turn ended without one. */
   verdict: 'pass' | 'issues';
   /** Why the turn ended without a re-review verdict, or why its final output is not trusted. */
   reason?: string;
@@ -68,8 +78,10 @@ export function isEvalFixTurn(value: unknown): value is EvalFixTurn {
 /** The run's record also keeps the judge and re-review attempts. */
 export interface EvalFixTurnRecord extends EvalFixTurn {
   attempts: ReviewAttempt[];
-  /** The findings are known to have reached the worker. False when a restart interrupted the turn. */
+  /** Findings are known to have reached the worker. False when a restart interrupted the turn. */
   delivered: boolean;
+  /** Fix rounds that reached the worker. Absent on older records, which had at most one. */
+  retryCount?: number;
 }
 
 /** The fix turn's part of a blind trial's record; the trial's `firstOutput` never changes. */

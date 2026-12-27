@@ -35,6 +35,8 @@ export interface ReviewResult {
   maxRetriesExhausted?: boolean;
   /** Why the fix never reached the worker, when that ended the loop. */
   fixDeliveryFailure?: string;
+  /** `retryCount` includes a last fix whose delivery was never confirmed. */
+  fixDeliveryUnconfirmed?: true;
   verdict?: 'pass' | 'issues' | 'blocked';
   issues?: ReviewIssue[];
   reviewSnapshot?: ReviewDiffSnapshot;

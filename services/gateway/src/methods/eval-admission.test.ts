@@ -536,7 +536,7 @@ test('postFreezeDebrief is stored on the trial without changing its candidate id
   );
 });
 
-test('reviewMaxRetries opts one trial in to a fix turn and is off by default', async (t) => {
+test('reviewMaxRetries opts one trial in to fix rounds and is off by default', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const start = async (trialId: string, extra: Partial<EvalTrialStartParams> = {}) =>
     evalTrialStart(
@@ -558,22 +558,29 @@ test('reviewMaxRetries opts one trial in to a fix turn and is off by default', a
   assert.equal(trialOf(opted)?.reviewMaxRetries, 1);
   assert.equal(opted.candidateStrategyFingerprint, plain.candidateStrategyFingerprint);
 
+  for (const reviewMaxRetries of [2, 5]) {
+    const many = await start(`fix-${reviewMaxRetries}`, { reviewMaxRetries });
+    assert.equal(stored(), reviewMaxRetries);
+    assert.equal(trialOf(many)?.reviewMaxRetries, reviewMaxRetries);
+  }
+
   // A retained trial keeps its budget: omitting it is fine, asking for another one is not.
   assert.equal((await start('one-fix')).deduped, true);
   assert.equal((await start('one-fix', { reviewMaxRetries: 1 })).deduped, true);
   assert.equal((await start('no-fix', { reviewMaxRetries: 0 })).deduped, true);
   await assert.rejects(start('one-fix', { reviewMaxRetries: 0 }), /conflicts with retained/u);
   await assert.rejects(start('no-fix', { reviewMaxRetries: 1 }), /conflicts with retained/u);
+  await assert.rejects(start('fix-2', { reviewMaxRetries: 3 }), /conflicts with retained/u);
   await assert.rejects(
-    start('no-judge', { review: false, reviewMaxRetries: 1 }),
+    start('no-judge', { review: false, reviewMaxRetries: 2 }),
     /review:false cannot be combined with reviewMaxRetries/u,
   );
-  for (const value of [2, -1, true, '1']) {
+  for (const value of [-1, 6, 1.5, true, '2', null]) {
     const invalid = { ...trialParams(experimentManifestPath) };
     Object.assign(invalid, { review: undefined, reviewMaxRetries: value });
     await assert.rejects(
       async () => evalTrialStart(invalid, () => {}),
-      /reviewMaxRetries must be 0 or 1/u,
+      /reviewMaxRetries must be an integer from 0 to 5/u,
     );
   }
 });

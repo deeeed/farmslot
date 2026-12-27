@@ -43,7 +43,9 @@ process.env.NODE_TEST_CONTEXT = '1';
 process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'fix-turn-status.json');
 
 await import('../runtime/mock-pty.test-support.js');
-const { executeReview } = await import('../review/orchestrator.js');
+const { executeReview, runReviewRetryLoop } = await import('../review/orchestrator.js');
+const { PRODUCTION_DEPS } = await import('../review/orchestrator/retry-deps.js');
+const { loadSlotVars } = await import('../core/config.js');
 const { getOrchestratorTaskRoot } = await import('../core/config.js');
 const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
@@ -75,7 +77,7 @@ const finding: ReviewIssue = {
 };
 
 /** A trial whose first output is frozen and judged `issues`. */
-async function judgedTrial(t: TestContext, reviewMaxRetries?: 1) {
+async function judgedTrial(t: TestContext, reviewMaxRetries?: number) {
   const run = createRun({ flowType: 'dev', project, ticketOrPr: 'FIX-TURN', slotId });
   const trialRoot = await mkdtemp(path.join(root, 'trial-'));
   t.after(async () => {
@@ -385,4 +387,169 @@ test('a reference is recognised in any form, and paths inside the checkout are n
     'PATH=/work/product/bin:/usr/bin and (/work/product)',
   ])
     assert.equal(mentionsReference(text, at, references), false, text);
+});
+
+/** One scripted review round: what the re-review answers after a fix. */
+type Round = { verdict: 'pass' | 'issues'; issues?: ReviewIssue[] };
+
+/**
+ * The real retry loop and fix turn on the fixture checkout. Only the worker's and reviewer's own turns
+ * are scripted: each fix writes its round number into the checkout.
+ */
+async function multiRound(t: TestContext, rounds: Round[], lostFix?: number) {
+  const trial = await judgedTrial(t, 2);
+  const { runId, first } = trial;
+  const sent: string[][] = [];
+  const modes: unknown[] = [];
+  const vars = await loadSlotVars(slotId);
+  const turn = () =>
+    runReviewRetryLoop({
+      vars,
+      taskDir: 'tasks/multi-round',
+      slotId,
+      runId,
+      start: Date.now(),
+      workerRunner: 'claude',
+      reviewRunner: 'claude',
+      model: 'opus',
+      maxRetries: 2,
+      reviewTimeoutMs: 1000,
+      reviewResult: { ...first, verdict: 'issues', issues: first.issues! },
+      priorAttempts: first.attempts,
+      retryCount: 0,
+      validationDepth: 'static-code',
+      artifactScope: EVAL_REVIEW_SCOPE,
+      mode: 'cold',
+      operatorRequested: true,
+      deps: {
+        ...PRODUCTION_DEPS,
+        isWorkerAlive: async () => true,
+        relaunchWorkerForFix: async () => assert.fail('the warm worker is reused'),
+        getWorkerContextPct: async () => null,
+        sendFeedbackToWorker: async (_vars, issues) => {
+          sent.push(issues.map(({ description }) => description));
+          await writeFile(
+            path.join(repo, 'value.ts'),
+            `export const value = 'fix ${sent.length}';\n`,
+          );
+          recordFixContext(runId, 'working');
+          return { signalBaseline: '' };
+        },
+        fixTurnIsActive: async () => false,
+        startProgressWatcher: () => ({ stop() {} }),
+        restoreWorkerChecklistTargetFromSlot: async () => {},
+        unwatchContext: async () => {},
+        waitForWorkerSignal: async () =>
+          sent.length === lostFix
+            ? undefined
+            : { status: 'complete', timestamp: new Date().toISOString() },
+        captureFixDelta: async () => ({
+          snapshot: {
+            source: 'local-git',
+            capturedAt: new Date().toISOString(),
+            fixBaseSha: baseSha,
+            fixHeadSha: baseSha,
+            diffStat: { files: 1, additions: 1, deletions: 1 },
+          },
+          artifactPaths: [],
+        }),
+        runReviewAgent: async (...args) => {
+          modes.push(args[10]);
+          const round = rounds.shift();
+          assert.ok(round, 'no review beyond the script');
+          return {
+            verdict: round.verdict,
+            issues: round.issues ?? [],
+            mode: 'warm',
+            reviewId: first.reviewId,
+            reviewSnapshot: first.reviewSnapshot,
+          };
+        },
+      },
+    });
+  const frozen = structuredClone(trial.blindNow().firstOutput);
+  const result = await runEvalFixTurn(runId, first, turn);
+  assert.deepEqual(trial.blindNow().firstOutput, frozen, 'the first output never moves');
+  assert.equal(result.maxRetries, 2);
+  const finalDiff = () => readFile(path.join(trial.gatewayDir, 'final-output.diff'), 'utf8');
+  return { ...trial, result, sent, modes, finalDiff };
+}
+const second: ReviewIssue = { ...finding, line: 2, description: 'Second finding' };
+const verdictsOf = (result: ReviewResult) => result.attempts?.map(({ verdict }) => verdict);
+
+test('two fix rounds end in a pass, with the output of the second round', async (t) => {
+  const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }, { verdict: 'pass' }]);
+  assert.equal(run.result.verdict, 'pass');
+  assert.equal(run.result.retryCount, 2);
+  assert.deepEqual(verdictsOf(run.result), ['issues', 'issues', 'pass']);
+  assert.deepEqual(run.sent, [[finding.description], [second.description]]);
+  assert.deepEqual(run.modes, ['warm', 'warm'], 'every re-review continues the judge');
+  assert.match(await run.finalDiff(), /\+export const value = 'fix 2';/);
+  assert.equal(run.blindNow().fixTurn?.retryCount, 2);
+});
+
+test('a pass after the first fix leaves the second round unused', async (t) => {
+  const run = await multiRound(t, [{ verdict: 'pass' }]);
+  assert.equal(run.result.verdict, 'pass');
+  assert.equal(run.result.retryCount, 1);
+  assert.equal(run.sent.length, 1);
+  assert.deepEqual(verdictsOf(run.result), ['issues', 'pass']);
+});
+
+test('later findings that mention a reference stop the turn unsent and keep the earlier fix', async (t) => {
+  const leaking = { ...second, description: `Differs from ${root}/product-ref/value.ts` };
+  const run = await multiRound(t, [{ verdict: 'issues', issues: [leaking] }]);
+  assert.deepEqual(run.sent, [[finding.description]], 'the second findings never leave');
+  assert.equal(run.result.verdict, 'issues');
+  assert.equal(run.result.reason, FIX_TURN_SKIPPED);
+  assert.equal(run.result.retryCount, 1);
+  assert.deepEqual(verdictsOf(run.result), ['issues', 'issues']);
+  assert.deepEqual(run.result.issues, [leaking]);
+  assert.match(await run.finalDiff(), /\+export const value = 'fix 1';/);
+  assert.equal(run.blindNow().fixTurn?.delivered, true);
+});
+
+test('spent fix rounds end with the last findings and every attempt', async (t) => {
+  const third = { ...finding, line: 3, description: 'Third finding' };
+  const run = await multiRound(t, [
+    { verdict: 'issues', issues: [second] },
+    { verdict: 'issues', issues: [third] },
+  ]);
+  assert.equal(run.result.verdict, 'issues');
+  assert.equal(run.result.reason, undefined);
+  assert.equal(run.result.retryCount, 2);
+  assert.deepEqual(verdictsOf(run.result), ['issues', 'issues', 'issues']);
+  assert.deepEqual(run.result.issues, [third]);
+  assert.ok(run.blindNow().fixTurn?.finalOutput);
+});
+
+test('a second fix that never finishes says so and keeps the second findings', async (t) => {
+  const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }], 2);
+  assert.equal(run.result.reason, FIX_TURN_LOST);
+  assert.equal(run.result.retryCount, 2);
+  assert.deepEqual(run.result.issues, [second]);
+});
+
+test('a second round that never reached the worker is not counted', async (t) => {
+  for (const [retryCount, unconfirmed] of [
+    [1, undefined],
+    [2, true],
+  ] as const) {
+    const { runId, first, blindNow } = await judgedTrial(t, 2);
+    const result = await runEvalFixTurn(runId, first, async () => {
+      recordFixContext(runId, 'failed');
+      return {
+        ...first,
+        reason: 'pane is gone',
+        fixDeliveryFailure: 'pane is gone',
+        ...(unconfirmed ? { fixDeliveryUnconfirmed: unconfirmed } : {}),
+        retryCount,
+        attempts: [...first.attempts!, { ...first.attempts![0]!, loopNumber: 2, issues: [second] }],
+      };
+    });
+    assert.equal(result.retryCount, 1);
+    assert.deepEqual(result.issues, [second]);
+    assert.equal(result.reason, 'pane is gone');
+    assert.ok(blindNow().fixTurn?.finalOutput, 'the first round is still captured');
+  }
 });

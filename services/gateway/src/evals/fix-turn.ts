@@ -1,5 +1,6 @@
-// The one worker fix turn an eval trial can opt in to with `reviewMaxRetries: 1`. The judge's first
-// verdict and the frozen first output stay as they are; what the turn leaves is recorded beside them.
+// The worker fix turn an eval trial can opt in to with `reviewMaxRetries`: up to that many fix rounds,
+// each re-reviewed by the same reviewer lineage. The judge's first verdict and the frozen first output
+// stay as they are; what the turn leaves is recorded beside them.
 import path from 'node:path';
 
 import type {
@@ -7,6 +8,7 @@ import type {
   EvalBlindTrial,
   EvalFixTurn,
   EvalFixTurnRecord,
+  ReviewIssue,
   Run,
 } from '@farmslot/protocol';
 
@@ -29,11 +31,11 @@ import { usesEvalTrialCapsule } from './trial-policy.js';
 import { mentionsReference } from './worker-isolation.js';
 
 export const EVAL_REVIEW_SCOPE = 'eval-first-output';
-export const FIX_TURN_LOST = 'The worker fix turn did not finish; the first findings stand.';
+export const FIX_TURN_LOST = 'The worker fix turn did not finish; the latest findings stand.';
 export const FIX_TURN_INTERRUPTED =
   'A gateway restart or a failed review step interrupted the fix turn; the first findings stand.';
 export const FIX_TURN_SKIPPED =
-  'The findings mention a reference or sibling checkout, so they were not sent to the worker; the first findings stand.';
+  'The findings mention a reference or sibling checkout, so they were not sent to the worker; the latest findings stand.';
 
 /** The trial's fix pass once its context exists. */
 function evalFixContext(run: Run): AgentContext | undefined {
@@ -42,23 +44,20 @@ function evalFixContext(run: Run): AgentContext | undefined {
   );
 }
 
-/** The review step's result: the turn's verdict on top of the first judge attempt. */
+/** The review step's result: the turn's verdict and last reported findings on the first judge attempt. */
 function resultOfFixTurn(first: ReviewResult, turn: EvalFixTurnRecord): ReviewResult {
   const last = turn.attempts.at(-1);
+  // A blocked round leaves a `failed` attempt: the findings it did not resolve are the round's before.
+  const open = turn.attempts.filter(({ verdict }) => verdict === 'issues').at(-1);
+  const reviewSnapshot = last?.reviewSnapshot ?? open?.reviewSnapshot;
   return {
     ...first,
     verdict: turn.verdict,
-    issues:
-      turn.verdict === 'pass'
-        ? []
-        : last?.verdict === 'issues' && last.issues?.length
-          ? last.issues
-          : first.issues,
+    issues: turn.verdict === 'pass' ? [] : open?.issues?.length ? open.issues : first.issues,
     ...(turn.reason ? { reason: turn.reason } : {}),
-    ...(last?.reviewSnapshot ? { reviewSnapshot: last.reviewSnapshot } : {}),
+    ...(reviewSnapshot ? { reviewSnapshot } : {}),
     attempts: turn.attempts,
-    retryCount: turn.delivered ? 1 : 0,
-    maxRetries: 1,
+    retryCount: turn.retryCount ?? (turn.delivered ? 1 : 0),
   };
 }
 
@@ -122,7 +121,15 @@ const endWithFirstFindings = (runId: string, first: ReviewResult, reason: string
     reason,
     attempts: first.attempts ?? [],
     delivered: false,
+    retryCount: 0,
   });
+
+/** Fix rounds that reached the worker; a last round nobody saw accepted is not one of them. */
+function deliveredRounds(run: Run, result: ReviewResult): number {
+  if (!evalFixContext(run)) return 0;
+  if (!result.fixDeliveryFailure) return Math.max(1, result.retryCount);
+  return result.retryCount - (result.fixDeliveryUnconfirmed ? 1 : 0);
+}
 
 /** Closes what the interrupted turn left open, so no later recovery or resume continues it. */
 async function settleInterruptedContexts(run: Run): Promise<void> {
@@ -139,7 +146,10 @@ async function settleInterruptedContexts(run: Run): Promise<void> {
 }
 
 /** Whether anything the fix brief gives the worker, inline or as a file, names a reference. */
-async function findingsMentionReference(run: Run, first: ReviewResult): Promise<boolean> {
+async function findingsMentionReference(
+  run: Run,
+  issues: readonly ReviewIssue[],
+): Promise<boolean> {
   if (!run.slotId) throw new Error('Blind trial has no assigned slot.');
   const vars = await loadSlotVars(run.slotId);
   const { projectJson } = await loadProjectVars(run.project);
@@ -150,7 +160,7 @@ async function findingsMentionReference(run: Run, first: ReviewResult): Promise<
     vars,
     files.map((file) => slotTaskRelPath(vars, taskDir, file)),
   );
-  const findings = (first.issues ?? []).map(({ file, description }) => `${file}\n${description}`);
+  const findings = issues.map(({ file, description }) => `${file}\n${description}`);
   return mentionsReference(
     [...findings, feedback].join('\n'),
     vars.remoteRepo,
@@ -158,27 +168,39 @@ async function findingsMentionReference(run: Run, first: ReviewResult): Promise<
   );
 }
 
+/** Why a fix round may not send these findings to an opted-in trial's blind worker, if it may not. */
+export async function evalFixRoundRefusal(
+  runId: string,
+  issues: readonly ReviewIssue[],
+): Promise<string | undefined> {
+  const run = getRun(runId);
+  if (!run?.engineState?.evalExperiment?.blind) return undefined;
+  return (await findingsMentionReference(run, issues)) ? FIX_TURN_SKIPPED : undefined;
+}
+
 /**
- * Gives an opted-in trial its one fix turn once the judge's first verdict is `issues`, records what
- * it left, and returns the review step's result. `runTurn` delivers the findings and re-reviews. A
- * recorded turn is returned as is; one that was interrupted ends without another send or review.
+ * Gives an opted-in trial its fix rounds once the judge's first verdict is `issues`, records what
+ * they left, and returns the review step's result. `runTurn` runs the review loop: it delivers each
+ * round's findings and re-reviews until a pass or the trial's `reviewMaxRetries`. A recorded turn is
+ * returned as is; one that was interrupted ends without another send or review.
  */
 export async function runEvalFixTurn(
   runId: string,
-  first: ReviewResult,
+  judged: ReviewResult,
   runTurn: () => Promise<ReviewResult>,
 ): Promise<ReviewResult> {
   const before = getRun(runId);
   const link = before?.engineState?.evalExperiment;
-  if (!before || !link?.reviewMaxRetries || !link.blind?.firstOutput) return first;
-  if (first.verdict !== 'issues' || !first.issues?.length) return first;
+  if (!before || !link?.reviewMaxRetries || !link.blind?.firstOutput) return judged;
+  if (judged.verdict !== 'issues' || !judged.issues?.length) return judged;
+  const first = { ...judged, maxRetries: link.reviewMaxRetries };
   if (link.blind.fixTurn) return resultOfFixTurn(first, link.blind.fixTurn);
   if (link.blind.fixTurnStartedAt) {
     await settleInterruptedContexts(before);
     return endWithFirstFindings(runId, first, FIX_TURN_INTERRUPTED);
   }
-  if (await findingsMentionReference(before, first))
-    return endWithFirstFindings(runId, first, FIX_TURN_SKIPPED);
+  const refusal = await evalFixRoundRefusal(runId, judged.issues);
+  if (refusal) return endWithFirstFindings(runId, first, refusal);
   await saveBlind(runId, { fixTurnStartedAt: new Date().toISOString() }, 'eval fix turn started');
 
   const result = await runTurn();
@@ -186,9 +208,12 @@ export async function runEvalFixTurn(
   const blind = run?.engineState?.evalExperiment?.blind;
   if (!run || !blind) throw new Error('Blind trial disappeared during its fix turn.');
   const attempts = result.attempts ?? first.attempts ?? [];
-  // A blocked, lost or unreviewed fix leaves no new verdict: the first findings stand.
-  const reviewed = attempts.length > 1 && !result.skipped && result.verdict !== 'blocked';
-  const delivered = Boolean(evalFixContext(run)) && !result.fixDeliveryFailure;
+  // Sent findings that are still open were never re-reviewed: that round's fix was lost.
+  const lost = attempts.length < 2 || (result.verdict === 'issues' && result.feedbackSent);
+  // A blocked, lost or unreviewed fix leaves no new verdict: the latest findings stand.
+  const reviewed = !lost && !result.skipped && result.verdict !== 'blocked';
+  const retryCount = deliveredRounds(run, result);
+  const delivered = retryCount > 0;
   const captured: Pick<EvalFixTurn, 'finalOutput' | 'reason'> = delivered
     ? await captureFinalOutput(run, blind, link.packagePath)
     : { reason: 'The findings did not reach the worker.' };
@@ -200,5 +225,6 @@ export async function runEvalFixTurn(
     ...(captured.finalOutput ? { finalOutput: captured.finalOutput } : {}),
     attempts,
     delivered,
+    retryCount,
   });
 }

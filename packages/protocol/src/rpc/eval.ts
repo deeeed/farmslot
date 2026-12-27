@@ -90,8 +90,11 @@ export interface EvalTrialStartParams {
   /** Optional judge reviewer override, resolved and frozen when the trial starts. */
   reviewRunner?: string;
   reviewModel?: string;
-  /** Opt in to one worker fix turn and re-review after the judge reports issues. Default 0: none. */
-  reviewMaxRetries?: 0 | 1;
+  /**
+   * Opt in to worker fix rounds, each with a re-review, after the judge reports issues: an integer
+   * from 0 (default, none) to 5. The run's review round budget also applies.
+   */
+  reviewMaxRetries?: number;
   effort?: string;
   app?: string;
   /** Overlay name. Blank matches the omitted default. A named domain is a separate trial. */

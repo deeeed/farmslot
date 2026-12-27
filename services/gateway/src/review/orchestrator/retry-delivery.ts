@@ -367,7 +367,7 @@ export async function handleFixSignalTimeout(opts: {
   await deps.markAgentContextStatus(runId, 'review-fix', 'failed');
   await deps.unwatchContext(slotId, 'review-fix');
   if (fixDeliveryDeferred) {
-    return undeliveredReviewFixResult({
+    const undelivered = await undeliveredReviewFixResult({
       result,
       reason: deferredWorkerWasActive
         ? 'Review-fix delivery remained unconfirmed after the worker activity wait expired'
@@ -378,6 +378,7 @@ export async function handleFixSignalTimeout(opts: {
       maxRetries,
       start,
     });
+    return { ...undelivered, fixDeliveryUnconfirmed: true };
   }
   if (retryCount >= maxRetries) {
     return {

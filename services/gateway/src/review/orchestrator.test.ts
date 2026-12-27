@@ -1204,8 +1204,18 @@ test('disabled review skips eval judging while its worker-fix budget stays zero'
       priorRetryCount: 1,
     }),
     1,
-    'an opted-in trial gets one fix turn, which no config or replay raises',
+    'an opted-in trial gets its own fix rounds, which no config or replay raises',
   );
+  for (const evalMaxRetries of [0, 2, 5])
+    assert.equal(
+      resolveReviewMaxRetries({ evalJudge: true, evalMaxRetries, configuredMaxRetries: 1 }),
+      evalMaxRetries,
+    );
+  for (const evalMaxRetries of [-1, 6, 1.5])
+    assert.throws(
+      () => resolveReviewMaxRetries({ evalJudge: true, evalMaxRetries }),
+      /invalid reviewMaxRetries/,
+    );
   assert.equal(
     resolveReviewMaxRetries({ configuredMaxRetries: 2, resume: true, priorRetryCount: 2 }),
     3,
