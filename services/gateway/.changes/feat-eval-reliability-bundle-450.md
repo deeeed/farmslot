@@ -1,0 +1,2 @@
+- If local chats are busy when the gateway starts, its outdated native host is now replaced once they go idle. Blind eval trials on local slots no longer stay refused until the next restart.
+- Re-reviews of blind eval trials now record the worker's uncommitted fix in the review diff, its size and its hash instead of an empty diff.

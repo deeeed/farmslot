@@ -1,0 +1,1 @@
+- The native host drain monitor accepts a keep policy for idle worker sessions and reports each session it resumes.

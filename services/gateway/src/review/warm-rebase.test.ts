@@ -14,8 +14,9 @@ import {
   interdiffReviewScope,
   isReliableInterdiff,
   parseInterdiffReceipt,
+  reviewDeltaSinceReviewedHead,
 } from './interdiff.js';
-import { captureCurrentReviewSnapshot, reviewDeltaSinceReviewedHead } from './snapshots.js';
+import { captureCurrentReviewSnapshot } from './snapshots.js';
 
 async function fixture(t: test.TestContext, overlap = false) {
   const repo = await mkdtemp(path.join(tmpdir(), 'warm-rebase-'));

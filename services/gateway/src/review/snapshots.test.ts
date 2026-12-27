@@ -11,13 +11,13 @@ import { reviewSnapshotIdentityText } from '@farmslot/protocol';
 import { projectSourceDiffPathspecs } from '../run-engine/diff-artifacts.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
+import { reviewDeltaSinceReviewedHead } from './interdiff.js';
 import {
   captureCurrentReviewSnapshot,
   parseReviewSnapshotArtifact,
   parseUntrackedFileManifest,
   preferredRemoteReviewBaseRef,
   reviewAttemptFromResult,
-  reviewDeltaSinceReviewedHead,
   tmuxListReviewWindowIdsSnippet,
 } from './snapshots.js';
 

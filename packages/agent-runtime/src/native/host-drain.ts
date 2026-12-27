@@ -38,6 +38,9 @@ export interface NativeHostDrainClient extends RefreshAndRehydrateClient {
 export interface NativeHostDrainMonitorOptions {
   pollIntervalMs?: number;
   warmAfterRetire?: boolean;
+  /** Which idle worker sessions keep the host; without it, every one does. */
+  workerKeepPolicy?: RefreshAndRehydrateOptions['workerKeepPolicy'];
+  onRehydrated?: RefreshAndRehydrateOptions['onRehydrated'];
   onLog?: (level: 'info' | 'warn', message: string) => void;
   /** Called when the monitor arms (a host went stale) or disarms (it refreshed, or needs none). */
   onArmedChange?: (armed: boolean) => void;
@@ -202,6 +205,8 @@ function hasActiveLiveSession(sessions: readonly NativeSessionInfo[]): boolean {
 export class NativeHostDrainMonitor {
   private readonly pollIntervalMs: number;
   private readonly warmAfterRetire: boolean;
+  private readonly workerKeepPolicy: RefreshAndRehydrateOptions['workerKeepPolicy'];
+  private readonly onRehydrated: RefreshAndRehydrateOptions['onRehydrated'];
   private readonly log: (level: 'info' | 'warn', message: string) => void;
   private readonly onArmedChange?: (armed: boolean) => void;
   private timer?: ReturnType<typeof setTimeout>;
@@ -215,6 +220,8 @@ export class NativeHostDrainMonitor {
   ) {
     this.pollIntervalMs = Math.max(10, options.pollIntervalMs ?? DEFAULT_NATIVE_HOST_DRAIN_POLL_MS);
     this.warmAfterRetire = options.warmAfterRetire ?? true;
+    this.workerKeepPolicy = options.workerKeepPolicy;
+    this.onRehydrated = options.onRehydrated;
     this.log = options.onLog ?? defaultDrainLog;
     this.onArmedChange = options.onArmedChange;
   }
@@ -277,6 +284,12 @@ export class NativeHostDrainMonitor {
     }
   }
 
+  /** An idle session that rules the refresh out; a worker policy decides at the refresh itself. */
+  private keepsHost(session: NativeSessionInfo): boolean {
+    if (session.workerManaged && this.workerKeepPolicy) return false;
+    return drainIdleKeepReason(session) !== undefined;
+  }
+
   private async runOnce(): Promise<void> {
     if (this.disposed || !this.armed) return;
     try {
@@ -295,10 +308,12 @@ export class NativeHostDrainMonitor {
         throw error;
       }
       if (hasActiveLiveSession(live)) return;
-      if (live.some((session) => drainIdleKeepReason(session) !== undefined)) return;
+      if (live.some((session) => this.keepsHost(session))) return;
       const result = await refreshAndRehydrateStaleHost(this.client, {
         allowAllIdleRunners: true,
+        workerKeepPolicy: this.workerKeepPolicy,
         warmAfterRetire: this.warmAfterRetire,
+        onRehydrated: this.onRehydrated,
         shouldContinue: () => !this.disposed,
         onBeforeWarm: () => this.disarm(),
         onLog: this.log,

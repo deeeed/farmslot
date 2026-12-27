@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,7 @@ const slotWrites = await import('../methods/dispatch/slot-file-write.js');
 const gitMethods = await import('../methods/git.js');
 
 let repo = '';
+const writtenDiffs = new Map<string, string>();
 let failFirstInterdiff = false;
 let interdiffCalls = 0;
 let injectInterdiffError: Error | null = null;
@@ -42,7 +44,9 @@ mock.module('../methods/dispatch/slot-file-write.js', {
   namedExports: {
     ...slotWrites,
     writeTextFileOnSlot: async () => undefined,
-    writeLargeTextFileOnSlot: async () => undefined,
+    writeLargeTextFileOnSlot: async (_vars: unknown, file: string, text: string) => {
+      writtenDiffs.set(file, text);
+    },
   },
 });
 mock.module('../methods/git.js', {
@@ -50,6 +54,7 @@ mock.module('../methods/git.js', {
 });
 
 const { captureReviewDeltaSnapshot, captureReviewSnapshot } = await import('./snapshots.js');
+const { captureRereviewSnapshot } = await import('./rereview-snapshot.js');
 const { reviewFinalSnapshotMatchesPreparedPackage } = await import('../run-engine/gate-policy.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 
@@ -151,4 +156,67 @@ test('a WARM re-review with no requested base records the base branch, so a pass
   } finally {
     injectInterdiffError = null;
   }
+});
+
+test('a blind trial re-review records its uncommitted fix; a committed re-review still ignores one', async (t) => {
+  repo = await mkdtemp(path.join(tmpdir(), 'warm-blind-tree-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  git('config', 'commit.gpgsign', 'false');
+  const baseSha = await commit('app.ts', 'export const app = 1;\n');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const vars = makeVars({ dispatchCmd: '' });
+  const evalExperiment = {
+    experimentId: 'experiment',
+    experimentKey: 'key',
+    experimentManifestPath: '/tmp/experiment.json',
+    packagePath: '/tmp/package.json',
+    candidateStrategyFingerprint: 'candidate',
+    trialId: 'trial-1',
+    blind: {
+      version: 1 as const,
+      baseSha,
+      problemDigest: 'problem',
+      referenceCommits: [],
+      referencePatchId: 'reference',
+      forbiddenInputs: [],
+    },
+  };
+  const reReview = (loop: number, run: Parameters<typeof captureRereviewSnapshot>[0]) =>
+    captureRereviewSnapshot(run, vars, 'temp/task', loop, null, { lastReviewedHeadSha: baseSha });
+  const blindRun = { engineState: { evalExperiment } };
+
+  // Round 1's output, then the fix round's: one edited and one new file, nothing committed.
+  await writeFile(path.join(repo, 'app.ts'), 'export const app = 2;\n');
+  const first = await reReview(2, blindRun);
+  await writeFile(path.join(repo, 'app.ts'), 'export const app = 3;\n');
+  await writeFile(path.join(repo, 'fix.ts'), 'export const fix = 1;\nexport const more = 2;\n');
+  const fixed = await reReview(3, blindRun);
+
+  assert.equal(fixed.snapshot.source, 'local-git');
+  assert.equal(fixed.snapshot.baseSha, baseSha);
+  assert.equal(fixed.snapshot.headSha, baseSha);
+  assert.deepEqual(fixed.snapshot.diffStat, { files: 2, additions: 3, deletions: 1 });
+  assert.deepEqual(
+    fixed.snapshot.untrackedFiles?.map((file) => file.path),
+    ['fix.ts'],
+  );
+  assert.notEqual(fixed.snapshot.diffHash, first.snapshot.diffHash);
+  const diff = [...writtenDiffs].find(([file]) => file.endsWith(fixed.snapshot.diffPath!))?.[1];
+  assert.match(diff ?? '', /\+export const app = 3;/);
+  assert.match(diff ?? '', /\+export const more = 2;/);
+
+  // The committed re-review of the same dirty tree covers commits only.
+  const committed = await reReview(4, {});
+  assert.equal(committed.snapshot.diffHash, createHash('sha256').digest('hex'));
+  assert.deepEqual(committed.snapshot.diffStat, { files: 0, additions: 0, deletions: 0 });
+  assert.equal(committed.snapshot.untrackedFiles, undefined);
+
+  // Once a trial's head moved, its re-review covers the committed delta too.
+  const headSha = await commit('fix.ts', 'export const fix = 1;\n');
+  const moved = await reReview(5, blindRun);
+  assert.equal(moved.snapshot.headSha, headSha);
+  assert.deepEqual(moved.snapshot.diffStat, { files: 1, additions: 1, deletions: 0 });
 });

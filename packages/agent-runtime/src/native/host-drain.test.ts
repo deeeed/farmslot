@@ -634,3 +634,40 @@ test('refreshAndRehydrateStaleHost respects workerKeepPolicy and re-hydrates onl
   assert.equal(created[0].params.resumeSessionId, 'native-copilot-1');
   assert.deepEqual(rehydratedHooks, ['copilot-1']);
 });
+
+test('NativeHostDrainMonitor lets a worker keep policy release idle workers and reports re-hydrated sessions', async (t) => {
+  const worker = sessionFixture({ id: 'worker-1', state: 'idle', workerManaged: true });
+  const chat = sessionFixture({ id: 'chat-1', state: 'idle' });
+  let kept = new Map([['worker-1', 'dev worker of run 12345678']]);
+  let refreshed = false;
+  const rehydrated: string[] = [];
+  const client: NativeHostDrainClient = {
+    metadata: () => (refreshed ? {} : { hostUpdatePending: true }),
+    liveSessions: async () => [worker, chat],
+    refreshStaleHost: async (policy) => {
+      const busy = [...((await policy?.([worker, chat])) ?? new Map<string, string>()).values()];
+      refreshed = busy.length === 0;
+      return { refreshed, busy };
+    },
+    warm: async () => {},
+    create: async () => chat,
+  };
+  const monitor = new NativeHostDrainMonitor(client, {
+    pollIntervalMs: 60_000,
+    workerKeepPolicy: async () => kept,
+    onRehydrated: (session) => void rehydrated.push(session.id),
+    onLog: () => undefined,
+  });
+  t.after(() => monitor.dispose());
+  monitor.arm();
+
+  await monitor.tick();
+  assert.equal(refreshed, false);
+  assert.equal(monitor.isArmed, true);
+
+  kept = new Map();
+  await monitor.tick();
+  assert.equal(refreshed, true);
+  assert.deepEqual(rehydrated, ['chat-1']);
+  assert.equal(monitor.isArmed, false);
+});

@@ -101,6 +101,7 @@ import {
   pipelineVisualReviewPrompt,
 } from './pipeline-visual-review.js';
 import { startProgressWatcher } from './progress.js';
+import { captureRereviewSnapshot } from './rereview-snapshot.js';
 import {
   applyTerminalReviewSignal,
   isLiveNativeReviewer,
@@ -142,7 +143,6 @@ import {
   WarmReviewRefusal,
 } from './session-mode.js';
 import {
-  captureReviewDeltaSnapshot,
   captureReviewSnapshot,
   durationBetween,
   execReadOnlyReviewProbe,
@@ -485,7 +485,7 @@ async function runNativeReviewAttempt(
             : undefined;
       const delta =
         deltaHead && !recovering
-          ? await captureReviewDeltaSnapshot(vars, taskDir, loopNumber, artifactScope, {
+          ? await captureRereviewSnapshot(original, vars, taskDir, loopNumber, artifactScope, {
               lastReviewedHeadSha: deltaHead,
               priorBaseSha,
               baseRef,

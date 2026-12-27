@@ -1,0 +1,1 @@
+- When a deleted checkout leaves an `agent-device` daemon holding a device, opening that device now stops the orphaned daemon, releases its claim and retries once. A daemon whose state directory exists, or that holds another device, is never stopped.

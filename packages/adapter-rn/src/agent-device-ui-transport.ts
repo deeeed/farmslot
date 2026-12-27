@@ -15,6 +15,7 @@ import {
   type UiTransportResult,
 } from '@farmslot/recipe-runner';
 
+import { reclaimOrphanedDevice } from './agent-device-claim-reclaim.js';
 import {
   executeNativeGesture,
   type NativeGestureBackendTarget,
@@ -116,6 +117,8 @@ export interface AgentDeviceUiTransportOptions {
   client?: AgentDeviceClient;
   gestureCommandRunner?: NativeGestureCommandRunner;
   adbPath?: string;
+  /** The agent-device CLI that inspects and releases device claims; the installed one by default. */
+  cliPath?: string;
   /**
    * Whether `close()` invokes `agent-device`'s `sessions.close` (which
    * terminates the foreground app on iOS and Android even with
@@ -209,13 +212,7 @@ export function createAgentDeviceUiTransport(
   async function ensureOpen(): Promise<AgentDeviceClient> {
     const client = await resolveClient();
     if (opened) return client;
-    await client.apps.open({
-      ...selection,
-      app: options.app,
-      session: options.session,
-      relaunch: false,
-      noRecord: true,
-    });
+    await openApp(client, selection, options);
     opened = true;
     return client;
   }
@@ -391,6 +388,36 @@ export function createAgentDeviceUiTransport(
       opened = false;
     },
   };
+}
+
+/** Opens the app; a device held only by an orphaned daemon is reclaimed and opened once more. */
+async function openApp(
+  client: AgentDeviceClient,
+  selection: AgentDeviceSelection,
+  options: AgentDeviceUiTransportOptions,
+): Promise<void> {
+  const open = () =>
+    client.apps.open({
+      ...selection,
+      app: options.app,
+      session: options.session,
+      relaunch: false,
+      noRecord: true,
+    });
+  try {
+    await open();
+  } catch (error) {
+    let reclaimed = false;
+    try {
+      reclaimed = await reclaimOrphanedDevice(error, selection, options);
+    } catch (reclaimError) {
+      // The caller still gets agent-device's own refusal, thrown below with its code and details.
+      const reason = reclaimError instanceof Error ? reclaimError.message : String(reclaimError);
+      console.warn(`[agent-device] the orphaned device claim could not be reclaimed: ${reason}`);
+    }
+    if (!reclaimed) throw error;
+    await open();
+  }
 }
 
 function nativeKeyboardAction(value: unknown): 'back' | 'dismiss' | 'enter' {

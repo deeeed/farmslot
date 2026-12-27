@@ -62,11 +62,10 @@ import { readLocalCommand } from '../host-services/read-command.js';
 import { collectSupportFiles } from '../node-support/files.js';
 import { normalizeReviewRecommendation, reviewPolicyFindings } from '../review/approval-policy.js';
 import { parseStructuredReviewFeedback } from '../review/feedback.js';
-import { applyInterdiffQualification } from '../review/interdiff.js';
+import { applyInterdiffQualification, reviewDeltaSinceReviewedHead } from '../review/interdiff.js';
 import { reviewPRIdentity } from '../review/pr-identity.js';
 import { reviewPolicyRound } from '../review/review-round-budget.js';
 import { usesPreviousReviewDelta } from '../review/session-mode.js';
-import { reviewDeltaSinceReviewedHead } from '../review/snapshots.js';
 import { REVIEW_EVIDENCE_MANIFEST_SCOPE_RULE } from '../review/static-review-execution.js';
 import * as ticketContextSupport from '../review/ticket-context.js';
 import {

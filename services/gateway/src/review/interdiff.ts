@@ -1,12 +1,14 @@
 import {
   isRecord,
   type RepeatReviewContext,
+  reviewDiffHash,
   type ReviewInterdiffReceipt,
   type ReviewIssue,
   type ReviewMode,
   type ReviewSessionFallback,
 } from '@farmslot/protocol';
 
+import type { ExecResult } from '../core/exec.js';
 import { farmNodeCommand } from '../core/farm-node.js';
 import { shellQuote } from '../core/tmux.js';
 
@@ -270,5 +272,59 @@ export function applyInterdiffQualification(
       lastReviewedHeadSha: context.priorReviewedHeadSha,
       fallback,
     },
+  };
+}
+
+/** A lineage's change since its last reviewed head (ADR-063 Amendment 5). */
+export interface ReviewDelta {
+  /** `last..head`; after a rebase, the two `mergeBase..head` ranges `git range-diff` compared. */
+  comparedRanges: string[];
+  /** The `git range-diff` output, present only after a rebase. */
+  rangeDiff?: string;
+  interdiff?: ReviewInterdiffReceipt;
+}
+
+/**
+ * The delta a re-review checks. While the current head descends from the reviewed head it is
+ * `last..head`. After a rebase it compares the branch's own change at both heads, each against
+ * its merge-base with the base branch, so changes that came only from the base are left out.
+ */
+export async function reviewDeltaSinceReviewedHead(
+  exec: (command: string) => Promise<ExecResult>,
+  params: InterdiffInput,
+): Promise<ReviewDelta> {
+  const result = await exec(interdiffCommand(params));
+  if (result.exitCode !== 0) throw new Error(result.stderr || 'Review interdiff inspection failed');
+  const data: unknown = JSON.parse(result.stdout);
+  if (
+    !isRecord(data) ||
+    !Array.isArray(data.comparedRanges) ||
+    !data.comparedRanges.every((v) => typeof v === 'string')
+  )
+    throw new Error('Invalid review interdiff inspection result');
+  const interdiff = data.interdiff ? parseInterdiffReceipt(data.interdiff) : undefined;
+  if (interdiff) {
+    if (
+      !interdiff.oldHeadSha.startsWith(params.lastReviewedHeadSha) ||
+      !interdiff.newHeadSha.startsWith(params.headSha)
+    )
+      throw new Error('Pinned interdiff does not match the requested immutable heads');
+    const ranges = [
+      ...(interdiff.oldBaseSha ? [`${interdiff.oldBaseSha}..${interdiff.oldHeadSha}`] : []),
+      `${interdiff.newBaseSha}..${interdiff.newHeadSha}`,
+    ];
+    if (JSON.stringify(data.comparedRanges) !== JSON.stringify(ranges))
+      throw new Error('Interdiff ranges do not match its receipt');
+    if (
+      interdiff.qualification !== 'missing-objects' &&
+      (typeof data.rangeDiff !== 'string' ||
+        reviewDiffHash(data.rangeDiff) !== interdiff.rangeDiffHash)
+    )
+      throw new Error('Interdiff bytes do not match its pinned digest');
+  }
+  return {
+    comparedRanges: data.comparedRanges,
+    ...(typeof data.rangeDiff === 'string' ? { rangeDiff: data.rangeDiff } : {}),
+    ...(interdiff ? { interdiff } : {}),
   };
 }
