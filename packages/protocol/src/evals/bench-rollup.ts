@@ -182,7 +182,8 @@ export function evalBenchCostSaving(trial: EvalBenchTrial): number | null {
 }
 
 /**
- * Why the imported benchmark archive has nothing to show; null while it is read, or when it has.
+ * What is wrong with the imported benchmark archive; null while it is read, or when it is fine. An
+ * app can still hold the records it read before the archive went away.
  * Live trials never depend on it, so a screen prints this beside them instead of an error page.
  */
 export function evalBenchArchiveNotice({
@@ -192,9 +193,10 @@ export function evalBenchArchiveNotice({
   data?: Pick<EvalBenchResult, 'configured'>;
   error?: { code?: string; message: string };
 }): string | null {
-  if (data)
-    return data.configured ? null : 'No external benchmark archive is attached to this gateway.';
-  if (!error) return null;
+  if (!error)
+    return data && !data.configured
+      ? 'No external benchmark archive is attached to this gateway.'
+      : null;
   return error.code === 'BENCHMARK_SOURCE_UNREADABLE'
     ? 'The external benchmark archive is configured but its files are unavailable on this gateway.'
     : `The external benchmark archive could not be read: ${error.message}`;

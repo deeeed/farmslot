@@ -140,17 +140,21 @@ export class EvalBenchView extends LitElement {
       ${renderEvalLiveScorecards(evalLiveRollups(liveRows))} ${this.archive(trials)}
     </div>`;
   }
-  /** The imported records, or one line on why there are none. */
+  /** The imported records, and one line when they are missing or can no longer be read. */
   private archive(trials: EvalBenchTrial[]) {
     const { data } = this.data.state;
-    const text = evalBenchArchiveNotice(this.data.state);
-    if (!data || text)
-      return html`<section class="eval-panel archive-notice" data-testid="eval-bench-notice">
-        <h3>Benchmark archive</h3>
-        <p role="status">${text ?? 'Reading benchmark records…'}</p>
-      </section>`;
-    return html`<section class="eval-panel">
-        <h3>Benchmark archive</h3>
+    const text =
+      evalBenchArchiveNotice(this.data.state) ?? (data ? null : 'Reading benchmark records…');
+    const notice = text
+      ? html`<section class="eval-panel archive-notice" data-testid="eval-bench-notice">
+          <h3>Benchmark archive</h3>
+          <p role="status">${text}</p>
+        </section>`
+      : nothing;
+    if (!data?.configured) return notice;
+    return html`${notice}
+      <section class="eval-panel">
+        <h3>${text ? 'Benchmark records read earlier' : 'Benchmark archive'}</h3>
         <p>
           Original before review is the main score; merged output is compared separately.
           ${data.dataset ?? ''}

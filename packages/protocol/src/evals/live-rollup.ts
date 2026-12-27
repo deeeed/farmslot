@@ -49,9 +49,10 @@ export function evalRunOutcome({ status }: Pick<EvalLiveRun, 'status'>): EvalRun
   return status === 'done' ? 'done' : 'failed';
 }
 
-/** The task profile of a trial; a proof case runs in the QA flow. */
-export function evalRunProfile({ flowType }: Pick<EvalLiveRun, 'flowType'>): string {
-  return flowType === 'qa' ? 'proof' : flowType;
+/** The task profile of a trial. A review case runs in the dev flow, and a proof case in the QA flow. */
+export function evalRunProfile(run: Pick<EvalLiveRun, 'flowType' | 'engineState'>): string {
+  if (evalRunDisplay(run)?.reviewRange) return 'review';
+  return run.flowType === 'qa' ? 'proof' : run.flowType;
 }
 
 /**

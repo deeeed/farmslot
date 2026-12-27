@@ -107,23 +107,31 @@ function LiveTrials({ rows }: { rows: readonly EvalLiveRollup[] }) {
   );
 }
 
-function BenchArchive({ state, actions }: EvalsScreenModel) {
+function BenchArchive(model: EvalsScreenModel) {
+  const { bench, rows } = model.state;
+  const notice = evalBenchArchiveNotice(bench);
+  return (
+    <>
+      {notice ? (
+        <View testID="evals-bench-notice" style={styles.notice}>
+          <Text style={styles.title}>Benchmark archive</Text>
+          <Text style={styles.body}>{notice}</Text>
+        </View>
+      ) : null}
+      {!bench.data && !notice ? <Text style={styles.body}>Reading benchmark archive…</Text> : null}
+      {rows.trials.length ? <BenchRecords {...model} saved={Boolean(notice)} /> : null}
+    </>
+  );
+}
+
+function BenchRecords({ state, actions, saved }: EvalsScreenModel & { saved: boolean }) {
   const { trials } = state.rows;
-  const notice = evalBenchArchiveNotice(state.bench);
-  if (notice)
-    return (
-      <View testID="evals-bench-notice" style={styles.notice}>
-        <Text style={styles.title}>Benchmark archive</Text>
-        <Text style={styles.body}>{notice}</Text>
-      </View>
-    );
-  if (!state.bench.data) return <Text style={styles.body}>Reading benchmark archive…</Text>;
-  // Every record filtered out: the count above says so.
-  if (!trials.length) return null;
   return (
     <View testID="evals-scorecards" style={styles.section}>
       <View>
-        <Text style={styles.heading}>Benchmark archive</Text>
+        <Text style={styles.heading}>
+          {saved ? 'Benchmark records read earlier' : 'Benchmark archive'}
+        </Text>
         <Text style={styles.body}>
           Imported records. Solved trials against the original before review.
         </Text>

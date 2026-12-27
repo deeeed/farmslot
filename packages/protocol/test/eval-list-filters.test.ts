@@ -151,6 +151,15 @@ test('a trial keeps one model name before and after its session reports it', () 
   assert.equal(evalRunModel(trial('a', { actualModel: 'other' })), 'other');
 });
 
+test('a review trial is filed under review, though it runs in the dev flow', () => {
+  const run = trial('r', { flowType: 'dev' });
+  const display = run.engineState?.evalExperiment?.display;
+  assert.ok(display);
+  display.reviewRange = { baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40) };
+  assert.equal(evalLiveRollups([run])[0].profile, 'review');
+  assert.equal(filterEvalScorecardRuns([run], link('problem=dev')).length, 0);
+});
+
 test('live rollups group by profile, arm and model and never price an unmetered trial', () => {
   const rows = evalLiveRollups([
     trial('a', {
@@ -315,5 +324,7 @@ test('a missing or unreadable archive is a notice, and a loading one is not', ()
     }) ?? '',
     /unavailable on this gateway/,
   );
+  // Records held from an earlier read do not hide that the archive is gone.
+  assert.ok(evalBenchArchiveNotice({ data: { configured: true }, error: { message: 'gone' } }));
   assert.match(evalBenchArchiveNotice({ error: { code: 'X', message: 'boom' } }) ?? '', /boom/);
 });

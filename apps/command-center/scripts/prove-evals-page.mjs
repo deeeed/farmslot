@@ -1,9 +1,10 @@
 // The Evals page end to end on a private gateway: menu entry, Dispatch entry, datasets, the 3-step
 // launch and the live matrix, by real clicks and typing on desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-page.mjs
+// EVALS_PROOF_ONLY=filters runs only the search, filter and unavailable-archive part.
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, renameSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 
@@ -24,10 +25,20 @@ const STATE = `const testText=n=>text(id(n));
     libraries:ids('eval-arm-libraries').map(e=>e.disabled),
     cells:ids('eval-suite-cell').map(text),error:text(all.find(e=>e.classList?.contains('eval-error')&&shown(e))),
     trials:ids('eval-live-trial').map(text),rounds:ids('eval-fix-rounds').map(text),
+    match:testText('eval-match-count'),liveScores:ids('eval-live-scorecard').map(text),
+    archive:testText('eval-bench-notice'),rollup:ids('eval-bench-rollup').length,
     blind:ids('eval-run-blind').length,scores:all.filter(e=>e.tagName!=='STYLE'&&e.children.length===0&&shown(e)).map(e=>e.textContent).join(' '),
     nav:all.filter(e=>e.tagName==='A'&&(e.getAttribute('href')||'')==='#evals'&&shown(e)).map(text),
     wide:all.filter(e=>shown(e)&&e.closest?.('.evals-page')&&!e.closest('.matrix,.plan-scroll,.table-scroll,.package-table,.launch-table,.reference-table')
       &&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName+'.'+e.className)};`;
+const SIZES = [
+  ['desktop', 1440, 900],
+  ['phone', 390, 844],
+];
+const setTheme = (page, value) =>
+  page.session.call('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value }],
+  });
 const test = (name) => `id('${name}')`;
 
 async function checked({ drive }, name) {
@@ -233,6 +244,99 @@ async function proveResults(context, size) {
   );
 }
 
+/** Picks a list option by typing its name into the focused list, as a keyboard user does. */
+async function pick({ page, drive }, testId, name) {
+  await drive.read(`${test(testId)}.focus()`);
+  for (const text of name)
+    await page.session.call('Input.dispatchKeyEvent', { type: 'char', text, key: text });
+}
+
+/** Search and filters narrow every list, live in the link, and say how to get the rows back. */
+async function proveFilters(context, size) {
+  const { drive } = context;
+  await open(context, '#evals?view=results&evalMode=live');
+  await drive.reach((s) => s.trials.length === 3 && !s.match, 'every live trial');
+  await drive.type(test('eval-search'), 'codex 40348');
+  await drive.reach((s) => s.trials.length === 2 && s.match.startsWith('2 of 3 trials'), 'search');
+  await pick(context, 'eval-filter-evalStatus', 'Done');
+  const done = await drive.reach((s) => s.trials.length === 1, 'search and status');
+  assert.match(done.hash, /q=codex\+40348/);
+  await open(context, done.hash);
+  await drive.reach((s) => s.trials.length === 1, 'the filters survive a reload');
+  await checked(context, `${size}-live-filtered`);
+  await pick(context, 'eval-filter-evalArm', 'No');
+  await drive.reach((s) => !s.trials.length && /No trials match/.test(s.match), 'no match');
+  await checked(context, `${size}-live-no-match`);
+  await drive.click(test('eval-clear-filters'));
+  await drive.reach((s) => s.trials.length === 3 && !s.match, 'cleared');
+
+  await open(context, '#evals?view=datasets');
+  await drive.type(test('eval-search'), 'checkout');
+  await drive.reach((s) => s.cards === 1 && s.match.startsWith('1 of 5'), 'dataset search');
+  await checked(context, `${size}-datasets-filtered`);
+  await drive.click(`all.find(e=>e.classList?.contains('case')&&shown(e))`);
+  await drive.reach((s) => s.badges.length === 3 && !s.match, 'an opened dataset starts whole');
+  await pick(context, 'eval-filter-evalProfile', 'dev');
+  await drive.reach((s) => s.badges.length === 1 && s.badges[0].includes('holdout'), 'profile');
+  await checked(context, `${size}-cases-filtered`);
+}
+
+/** Scorecards of live trials do not depend on the imported archive, readable or not. */
+async function proveArchiveUnavailable(context, size) {
+  const { drive, call } = context;
+  const root = env.FARMSLOT_EVAL_DATASET_ROOT;
+  renameSync(root, `${root}-away`);
+  try {
+    await assert.rejects(call('eval.bench.get', {}), { code: 'BENCHMARK_SOURCE_UNREADABLE' });
+    // This browser read the archive before, so it keeps those records under the notice.
+    await open(context, '#evals?view=results');
+    await drive.click("named('BUTTON','Refresh')");
+    await drive.reach(
+      (s) => /unavailable on this gateway/.test(s.archive) && s.rollup && s.liveScores.length === 3,
+      'held records under the notice',
+    );
+    await checked(context, `${size}-scorecards-held`);
+  } finally {
+    renameSync(`${root}-away`, root);
+  }
+}
+
+/** A browser that never read the archive shows the live scorecards and the notice, not an error. */
+async function proveArchiveNeverRead(context) {
+  const root = env.FARMSLOT_EVAL_DATASET_ROOT;
+  renameSync(root, `${root}-away`);
+  try {
+    const fresh = { ...context, ...(await context.signIn(context.token)) };
+    for (const [size, width, height] of SIZES)
+      for (const theme of ['dark', 'light']) {
+        const { drive, page } = fresh;
+        await resize(page, width, height, size === 'phone');
+        await setTheme(page, theme);
+        await open(fresh, '#evals?view=results');
+        const seen = await drive.reach(
+          (s) => /unavailable on this gateway/.test(s.archive) && s.liveScores.length === 3,
+          'live scorecards beside the notice',
+        );
+        assert.ok(seen.liveScores.some((row) => /1\/1 passed review \(100%\)/.test(row)));
+        assert.equal(seen.rollup, 0);
+        await checked(fresh, `${size}-${theme}-scorecards-unavailable`);
+        await drive.type(test('eval-search'), 'opus');
+        await drive.reach((s) => s.liveScores.length === 1, 'live scorecards stay searchable');
+        await checked(fresh, `${size}-${theme}-scorecards-unavailable-search`);
+      }
+  } finally {
+    renameSync(`${root}-away`, root);
+  }
+}
+
+async function proveListControls(context, size) {
+  for (const theme of ['dark', 'light']) {
+    await setTheme(context.page, theme);
+    await proveFilters(context, `${size}-${theme}`);
+    await proveArchiveUnavailable(context, `${size}-${theme}`);
+  }
+}
+
 async function proveEntries(context, size) {
   const { drive } = context;
   await open(context, '#dispatch');
@@ -318,19 +422,24 @@ async function prove(context) {
   const { runs: rows } = await call('run.list', { view: 'summary' });
   const row = rows.find((run) => run.id === runs.running);
   assert.deepEqual(Object.keys(row.engineState.evalExperiment).sort(), ['display', 'fixRounds']);
-  for (const [size, width, height] of [
-    ['desktop', 1440, 900],
-    ['phone', 390, 844],
-  ]) {
+  for (const [size, width, height] of SIZES) {
     await resize(page, width, height, size === 'phone');
+    if (process.env.EVALS_PROOF_ONLY === 'filters') {
+      await proveListControls(context, size);
+      continue;
+    }
     await proveDatasets(context, size);
     if (size === 'desktop') assert.ok((await drive.state()).nav.length, 'Evals is in the menu');
     await proveLaunch(context, size);
     await proveNoRecipes(context, size);
     await proveReview(context, size);
     await proveResults(context, size);
+    await proveListControls(context, size);
     await proveEntries(context, size);
   }
+  await proveArchiveNeverRead(context);
+  if (process.env.EVALS_PROOF_ONLY === 'filters')
+    return { checked: ['filters', 'archive-unavailable'] };
   await resize(page, 1440, 900, false);
   await proveCreate(context);
   await proveSubmit(context);
@@ -344,6 +453,8 @@ async function prove(context) {
       'review',
       'live',
       'scorecards',
+      'filters',
+      'archive-unavailable',
       'create',
       'submit',
     ],
