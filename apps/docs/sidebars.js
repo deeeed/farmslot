@@ -4,23 +4,31 @@
 const sidebars = {
   tutorialSidebar: [
     'intro',
+    'features',
     {
       type: 'category',
       label: 'Concepts',
       items: [
         'concepts/mental-model',
         'concepts/why-farmslot',
+        'concepts/engineers-job',
         'concepts/operating-loop',
         'concepts/recipe-evidence-loop',
-        'concepts/agentic-engineering-framework',
         'concepts/vision',
         'concepts/recursive-feedback-loop',
       ],
     },
     {
       type: 'category',
+      label: 'Specs',
+      link: { type: 'doc', id: 'concepts/agentic-engineering-framework' },
+      items: ['specs/recipes', 'specs/task-folder', 'specs/observable-work', 'specs/gateway-api'],
+    },
+    {
+      type: 'category',
       label: 'Products',
       items: [
+        'products/chat-and-lanes',
         'products/command-center',
         'products/mobile-companion',
         'products/gateway-intelligence',
@@ -56,6 +64,7 @@ const sidebars = {
       label: 'Guides',
       items: [
         'guides/getting-started.generated',
+        'guides/add-a-machine',
         'guides/adoption-path',
         'guides/local-demo-and-cli',
         'guides/roadmap-to-work-graph',

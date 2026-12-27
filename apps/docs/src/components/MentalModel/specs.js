@@ -1,6 +1,6 @@
 import { Arrow, Box, Diagram } from './primitives';
 
-const SPEC_LINES = ['Recipes, task folders, worker signals', 'and the gateway API'];
+const SPEC_LINES = ['Recipes, task folders,', 'Observable Work and the gateway API'];
 
 function SpecsWide({ id }) {
   return (

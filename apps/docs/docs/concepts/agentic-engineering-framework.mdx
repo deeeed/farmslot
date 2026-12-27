@@ -13,15 +13,14 @@ Farmslot is two things. It is a set of specs for supervised agent work, and it i
 
 ## The specs
 
-Each spec is a file format or an API that another tool can read or write.
+Each spec is a file format or an API that another tool can read or write. Every page starts with a small example.
 
-| Spec                                                    | What it defines                                                  | What you can build on it              |
-| ------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------- |
-| [Recipe Protocol](../reference/recipe-protocol-v1.md)   | How to write a claim, its actions, and its assertions            | A recipe editor, or your own runner   |
-| [Recipe runner](../reference/recipe-runner-protocol.md) | How a runner finds actions, runs a recipe, and packages evidence | An adapter for a new kind of app      |
-| [Task folder](../reference/task-directory-contract.md)  | What a worker receives and what it must leave behind             | A worker that runs without a gateway  |
-| [Worker signal](../reference/worker-signal-protocol.md) | How a worker reports progress, blockers, and completion          | A monitor for any agent               |
-| [Gateway API](../reference/gateway-api.md)              | How clients read state, follow live events, and send decisions   | Your own dashboard, bot, or phone app |
+| Spec                                           | What it defines                                        | What you can build on it                |
+| ---------------------------------------------- | ------------------------------------------------------ | --------------------------------------- |
+| [Recipes](../specs/recipes.md)                 | A flow in your app, what it must prove and how it runs | An adapter for a new kind of app        |
+| [Task folder](../specs/task-folder.md)         | What an agent receives, leaves behind and reports      | A worker that runs without a gateway    |
+| [Observable Work](../specs/observable-work.md) | Any work's progress, questions and proof               | Status for agents Farmslot didn't start |
+| [Gateway API](../specs/gateway-api.md)         | How clients read state and send decisions              | Your own dashboard, bot or phone app    |
 
 The code form of these contracts is `@farmslot/protocol`, an MIT package with types and validators. Recipes and action manifests also have public JSON Schemas, so you can check them from any language. The gateway API is a TypeScript contract today, with no OpenAPI file, and it still changes between versions.
 

@@ -1,0 +1,1 @@
+- Share the evidence layout check's sample run with the docs captures. Command Center itself does not change.

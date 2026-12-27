@@ -37,10 +37,6 @@ html[data-theme='dark'] {
   max-width: 52rem;
 }
 
-.homepage-section {
-  padding: 4rem 0;
-}
-
 .badge-row {
   display: flex;
   flex-wrap: wrap;
@@ -58,6 +54,21 @@ html[data-theme='dark'] {
 
 .navbar__logo img {
   border-radius: 8px;
+}
+
+.phone-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 1.25rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+.phone-row > * {
+  width: 100%;
+  max-width: 280px;
+  margin: 0 auto;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 28px;
 }
 
 .product-image {

@@ -1,58 +1,45 @@
 ---
-title: Runners and token-maxing
+title: Use everything you pay for
+description: Spread work across your AI subscriptions, and replay app checks without a model.
 ---
 
-# Runners and token-maxing
+# Use everything you pay for
 
-Farmslot is runner-neutral by design.
+Unused quota disappears at the reset. Repeated exploration wastes the rest. Farmslot helps with both.
 
-The operator should be able to use different agent runners, model subscriptions, and execution profiles without rebuilding the orchestration system around one vendor or one CLI.
+## See what is left
 
-## Runner model
+```bash
+farmslot quota
+```
 
-A runner is a tool that can execute agentic work inside a Farmslot slot.
+This lists the weekly and five-hour windows for each host and supported account, with the percentage left and the reset time.
 
-Examples include TUI-first coding agents, command-line coding agents, or future local/cloud runners. Farmslot should normalize the parts the operator cares about:
+Command Center shows the same windows under **Settings**, and Companion under **Quotas & Accounts**.
 
-- launch semantics;
-- prompt delivery;
-- terminal observation;
-- nudging and resume behavior;
-- safety tier;
-- artifact and recovery output;
-- completion detection.
+<img class="product-image" src="/img/demos/quota.png" alt="The five-hour and weekly use of each account on one machine" />
 
-## Token-maxing as capacity strategy
+_Demo data._
 
-“Token-maxing” is the practice of using available model subscriptions and token budgets as parallel engineering capacity.
+You choose which runner takes which work. Farmslot does not balance quotas for you, but [Co-Pilot](../products/chat-and-lanes.md#co-pilot) can suggest a runner that has quota left.
 
-The important product idea is not spending for its own sake. It is matching work to the right runner/model/profile:
+## Match the model to the work
 
-| Work type                   | Example profile                                        |
-| --------------------------- | ------------------------------------------------------ |
-| High-ambiguity architecture | strongest reasoning model, slower, more supervision    |
-| Mechanical implementation   | cheaper/faster runner once the plan is clear           |
-| CI/log triage               | fast deterministic runner with narrow context          |
-| Review and critique         | independent runner/model for second opinion            |
-| Recipe validation           | deterministic harness first, model only reads evidence |
+| Work                         | Good fit                          |
+| ---------------------------- | --------------------------------- |
+| Unclear design or bug        | Your strongest model              |
+| Clear, well-specified change | A cheaper or faster model         |
+| Review                       | A different model from the author |
+| Checking the app again       | A recipe, with no model           |
 
-## Why Farmslot helps
+Not sure a cheaper model can do it? Give both the same task in Evals and compare.
 
-Without a harness, token-maxing becomes chaos: many chats, unclear state, duplicate work, weak validation, and expensive manual review.
+## Replay for zero tokens
 
-With Farmslot, token-maxing becomes supervised capacity:
+Without a recipe, an agent reads the screen, decides, taps, then reads again. It pays for that path on every check.
 
-- queue work into isolated slots;
-- choose runner/profile intentionally;
-- monitor terminals and decisions centrally;
-- validate with recipes and artifacts;
-- compare outcomes through eval packages;
-- keep human approval at the end.
+A recipe saves the path. Replaying it uses zero model tokens, and parameters let one recipe cover many cases. The exception is a recipe with a command that calls a model itself.
 
-## Review capacity
+Writing the recipe costs tokens, and so does an agent that reads the result. The saving comes from reuse. It matters most at API prices, where every token is on your bill.
 
-Review and critique are part of the capacity strategy, but the canonical PR review workflow lives in [Observability and interoperability](./observability-interoperability.md#review-sessions). This page stays focused on runner/profile selection and subscription budget discipline.
-
-## Product boundary
-
-Farmslot should not depend on one model provider. The runner contract should describe capabilities and safety semantics so new runners can plug into the same gateway, Command Center, Mobile Companion, and evidence model.
+Your app needs an adapter for its screens. Command-line checks need none. Start with [Write a recipe](../guides/write-a-recipe.md).

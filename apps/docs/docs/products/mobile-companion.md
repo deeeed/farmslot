@@ -1,16 +1,33 @@
 ---
 title: Mobile Companion
+description: Drive your agents from your phone, answer them, and judge their proof.
 ---
 
 import { COMPANION_TESTFLIGHT_PUBLIC_URL } from '@site/src/data/companion-links';
 
 # Mobile Companion
 
-Mobile Companion is the phone-native supervision surface for Farmslot.
+Leave your desk without stopping your agents. Companion shows the same chats, approvals and proof as Command Center, on iOS and Android.
 
-It is not intended to replicate every desktop workflow. The target scope is to keep the operator in the loop when away from the desk: awareness, quick decisions, artifact inspection, terminal observation, voice capture, and targeted intervention.
+<div class="phone-row">
+  <img src="/img/demos/phone-home.png" alt="Companion home with a run to review and a chat that waits for approval" />
+  <img src="/img/demos/phone-sessions.png" alt="A lead chat and its three lanes with their progress" />
+  <video src="/videos/demos/phone-approve.mp4" poster="/img/demos/phone-approve.png" controls muted playsInline preload="metadata" aria-label="Approving an agent's command on the phone, then reading its result"></video>
+  <img src="/img/demos/phone-proof.png" alt="The before and after pictures of a change, shared as a Drop and opened on the phone" />
+</div>
 
-<img class="product-image" src="/img/demos/companion-mobile-supervision.png" alt="Mobile Companion showing active runs, proof artifacts, slot details, and terminal actions" />
+_Captures use a demo project with scripted agents._
+
+## What you can do
+
+- **Send a message** to any agent, or start a new session.
+- **Approve or refuse** a command an agent asks to run.
+- **Watch the proof** and read the diff before you approve a run.
+- **Ask Co-Pilot** what needs you.
+- **Dictate** a message instead of typing it.
+- **Check your quota** on each account.
+
+Use your desk for large diffs and configuration.
 
 ## Install & early access {#install}
 
@@ -39,49 +56,7 @@ Open the [Companion access request](<https://github.com/deeeed/farmslot/issues/n
 
 Open Command Center, choose **Gateway connection → Generate QR**, then scan it from Companion **Settings → Pair QR**. The Gateway connection dialog also links back here if a phone does not have Companion yet.
 
-## Target scope
+## Next
 
-- Read-heavy fleet and active-run visibility.
-- Decision inbox and urgent notifications.
-- Artifact, diff, PR, and evidence review on a phone.
-- Worker/tmux terminal observation and safe control shortcuts.
-- Gateway profile pairing and authenticated LAN/remote connection management.
-- Foreground voice nudges and, over time, voice-driven backlog capture.
-
-## Why mobile matters
-
-The product vision is not “more dashboards.” It is keeping the operator's judgment available at the moments where it matters.
-
-Mobile Companion should let Farmslot continue running while the human is not sitting in front of the desktop. The operator can validate final evidence, nudge a stuck worker, or capture a new idea from voice without context-switching back into the full IDE.
-
-## Voice-to-backlog vision
-
-This page owns the canonical voice-to-backlog flow. The longer-term loop is:
-
-```mermaid
-flowchart LR
-  Voice[Voice idea]
-  Raw[Raw backlog item]
-  Refine[AI refinement]
-  Queue[Dispatch queue]
-  Slot[Available slot]
-  Run[Implementation run]
-  Evidence[Visual + code evidence]
-  Human[Human validation]
-
-  Voice --> Raw --> Refine --> Queue --> Slot --> Run --> Evidence --> Human
-```
-
-The operator should be able to capture raw ideas by voice, let the system refine them into implementation-ready backlog items, and dispatch them automatically when safe capacity becomes available.
-
-## Scope discipline
-
-Mobile should optimize for quick supervision and intervention:
-
-- approve or reject;
-- inspect before/after evidence;
-- observe or nudge a worker;
-- capture intent;
-- check run health.
-
-Heavy code editing and deep configuration stay on desktop.
+- [Chat, lanes and Co-Pilot](./chat-and-lanes.md)
+- [Command Center](./command-center.md)

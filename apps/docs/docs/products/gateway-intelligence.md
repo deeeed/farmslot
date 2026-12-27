@@ -1,31 +1,31 @@
 ---
-title: Gateway Intelligence product
+title: Gateway Intelligence
+description: What the gateway watches for you, what it may suggest, and what stays your decision.
 ---
 
-# Gateway Intelligence product
+# Gateway Intelligence
 
-Gateway Intelligence is the operator-facing automation layer that makes Farmslot more than a launcher.
+The gateway watches every run, so you do not have to. When something needs a decision, it tells you and suggests a next step.
 
-It reduces coordination toil while keeping evidence, decisions, and escalation paths visible.
+<img class="product-image" src="/img/demos/copilot.png" alt="Co-Pilot answering that one approval and one finished run need the operator" />
 
-<video class="product-image" src="/videos/demos/command-center-gateway-intelligence.mp4" poster="/img/demos/command-center-gateway-intelligence.png" controls muted playsinline preload="metadata" aria-label="Gateway intelligence answering a fleet status question from Command Center"></video>
+_Demo project with scripted agents._
 
-## Product jobs
+## What it does
 
-| Job       | Operator value                                                                        |
-| --------- | ------------------------------------------------------------------------------------- |
-| Score     | Help decide what work is ready and which runner/slot should take it.                  |
-| Monitor   | Detect stuck, drifting, or unhealthy runs before the operator has to poll terminals.  |
-| Nudge     | Send context-aware steering while preserving a visible audit trail.                   |
-| Summarize | Turn run state, artifacts, and diffs into reviewable briefs.                          |
-| Review    | Highlight weak evidence, risky changes, and review disagreements.                     |
-| Recover   | Propose typed recovery actions for known transient failures.                          |
-| Improve   | Convert accepted learnings into proposed prompt, template, recipe, or config changes. |
+| Job       | Example                                                                |
+| --------- | ---------------------------------------------------------------------- |
+| Monitor   | Notice a worker that stopped making progress                           |
+| Nudge     | Send that worker a message, and record it on the run                   |
+| Summarize | Turn a finished run into a short brief                                 |
+| Review    | Point at a claim with weak evidence                                    |
+| Recover   | Offer a fix for a failure it recognizes                                |
+| Improve   | Propose a change to a prompt, template or recipe after a retrospective |
 
-## Product boundary
+[Co-Pilot](./chat-and-lanes.md#co-pilot) is where you ask it questions.
 
-Gateway Intelligence should never become hidden autonomy. It should propose, summarize, and route with evidence.
+## What stays yours
 
-The operator still decides when to approve, recover, publish, or apply self-improvement changes.
+It suggests and records. Approve, publish, merge and release gates stay closed until they are met. Each suggestion names the evidence behind it.
 
-For implementation mechanics, see [Gateway intelligence architecture](../architecture/gateway-intelligence.md).
+[How it works inside](../architecture/gateway-intelligence.md) covers the implementation.

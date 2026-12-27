@@ -1,86 +1,45 @@
 ---
-title: Roadmap to Work Graph
-description: Turn rough roadmap intent into backlog specs, dependency graphs, and dispatch-ready agent work.
+title: Plan ordered work
+description: Split a feature into steps, connect the ones that depend on each other, and let the gateway start each one in turn.
 ---
 
-# Roadmap to Work Graph
+# Plan ordered work
 
-Use this flow when a rough idea is too vague for a runner, or when one idea needs several ordered tasks across projects.
+Use a work graph when one task must wait for another. The gateway starts each step when the steps before it are done.
 
-## Mental model
+This plan adds a color for each speaker to an audio player. The Android check and the docs wait for the code. The release waits for both.
 
-| Layer          | Purpose                                                                                                            | Dispatchable?              |
-| -------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------- |
-| Roadmap        | Rough ideas, refined ideas, epics, labels, and project context.                                                    | No                         |
-| Backlog        | Jira-like markdown specs with acceptance criteria, evidence expectations, priority, runner hints, and slot policy. | Yes, when ready            |
-| Work Graph     | Ordering across backlog specs, external blockers, human gates, and rebase/completion dependencies.                 | It schedules backlog nodes |
-| Dispatch queue | Concrete queued work waiting for a compatible slot/model/runner.                                                   | Yes                        |
-| Run            | The execution attempt with terminal output, validation, evidence, and review.                                      | Already dispatched         |
+<img class="product-image" src="/img/demos/plan-map.png" alt="A dependency map where one step unlocks two others, and both unlock a release" />
 
-## Example cross-project epic
+_Demo project with scripted agents._
 
-This demo starts as roadmap refinement, becomes multiple backlog specs, then fans out across protocol, Command Center, docs, CLI, and companion app work.
+## Build a plan
 
-<img class="product-image" src="/img/demos/roadmap-workgraph-overview.png" alt="Command Center Work Graph showing a cross-project epic with backlog nodes, external blockers, dependencies, and node details" />
+1. Open **Plan** and choose **New plan**.
+2. Add one step per task. Each step is a backlog item with its own acceptance criteria.
+3. Link the steps that depend on each other.
+4. Mark the first step ready.
 
-Read the graph left to right:
+You can also ask an agent to draft the plan, then correct it.
 
-- dashed cards are external blockers or reference-only work;
-- solid cards are Farmslot backlog specs;
-- green nodes are unblocked or complete;
-- yellow nodes can start but cannot finish yet;
-- red nodes need operator attention;
-- dashed edges are completion or rebase gates.
+## Choose what unlocks a step
 
-## Flow
+A link can wait for the earlier task to finish, for its pull request to open, or for that pull request to merge. Use merge when the next step needs the code on your main branch.
 
-1. **Capture the idea in Roadmap.** Keep it editable markdown. Use labels that also make sense on backlog items and runs.
-2. **Refine interactively.** Launch the project refinement prompt in a tmux runner when the idea needs acceptance criteria or decomposition.
-3. **Promote manually.** A refined idea can become one backlog item or a family of backlog items.
-4. **Compose the Work Graph.** Add backlog nodes, external blockers, human gates, and dependency edges.
-5. **Configure execution.** Click a node to inspect status, blockers, queue/run links, and dispatch config.
-6. **Dispatch ready work.** Ready backlog nodes can enter the shared queue. Waiting/running nodes stay read-only.
-7. **Feed evidence back.** Completed runs produce artifacts and learnings for future roadmap, specs, prompts, and recipes.
+A step can also wait for something outside Farmslot, such as an issue, a package release or a decision.
 
-## Dependency map
+## Three views of one plan
 
-<img class="product-image" src="/img/demos/roadmap-workgraph-dependencies.png" alt="Work Graph dependency map with external blockers and backlog specs connected by start and completion gates" />
+| View         | It answers                     |
+| ------------ | ------------------------------ |
+| **Overview** | What is done and what is next? |
+| **Lanes**    | Which slot runs which step?    |
+| **Map**      | What is this step waiting for? |
 
-Use a Work Graph when flat backlog order is not enough:
+<img class="product-image" src="/img/demos/plan-lanes.png" alt="The same plan by lane, with the step that runs and the steps that wait" />
 
-- an epic spans multiple repositories or project farms;
-- a client task waits for a core package release;
-- work can start now but needs a later rebase before completion;
-- a human approval blocks progress;
-- an external Jira task, PR, release, or design decision blocks Farmslot work.
+Select a step to see its spec, its latest run, and its runner, model and priority. You can change those until the step starts.
 
-## Node detail and dispatch config
+## Do you need a plan?
 
-<img class="product-image" src="/img/demos/roadmap-workgraph-node-config.png" alt="Work Graph node detail panel with backlog metadata, status, latest run, and dispatch configuration" />
-
-<img class="product-image" src="/img/demos/roadmap-workgraph-dispatch-config.png" alt="Lower Work Graph node panel showing dispatch configuration locked while the selected graph node has already succeeded" />
-
-The node panel shows:
-
-- spec status and graph execution status;
-- the linked backlog spec or external reference;
-- runner, model, slot, priority, queue, and run state;
-- whether dispatch config is editable or locked.
-
-Keep responsibilities separate: the graph explains order; the backlog spec explains what to build and how to validate it.
-
-## Flat backlog or graph?
-
-Use the backlog screen directly when work is independent, already scoped, and can run as soon as a matching slot is available.
-
-Use Roadmap + Work Graph when work still needs refinement, decomposition, cross-project sequencing, external blockers, or a visible release plan.
-
-## Contributor demo mode
-
-Open a dev route with `?capture=1` for focused screenshots:
-
-```text
-#dev/work-graph?capture=1
-```
-
-Capture mode hides Command Center chrome and the dev harness selector. The normal dev harness index groups routes into **Screens**, **Components**, and **Experiments**.
+Independent tasks can go straight to the [backlog](../products/backlog-dispatch.md). Add a plan when order matters.

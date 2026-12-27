@@ -1,0 +1,9 @@
+- Replace the home page with one that tells the story of a request from ask to approval, plays a real recording, and explains how Farmslot differs from T3 Code.
+- Rewrite the intro around four features: use everything you pay for, drive by text or voice, get proof with the code, and fix problems once.
+- Add a Specs section with a short overview and example for each spec, including Observable Work.
+- Add pages on the engineer's role, and on chat, lanes and Co-Pilot.
+- Replace every screenshot and clip with new Command Center and Companion captures, and shorten the product pages around them.
+- Add `yarn workspace @farmslot/docs capture:demo`, which retakes the captures from a private demo farm with scripted agents.
+- Show how to replay a run, with a real recording, its step captions and its timeline. `yarn workspace @farmslot/docs capture:replay` records it again.
+- Add an All features page that lists what Farmslot does by job, and marks the parts that are still early.
+- Add a guide for a second machine, and show how one can run QA while you code on another.

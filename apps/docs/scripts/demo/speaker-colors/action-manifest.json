@@ -1,0 +1,191 @@
+{
+  "$schema": "https://farmslot.io/schemas/action-manifest-v1.schema.json",
+  "actions": {
+    "ui.press": {
+      "description": "Press a visible browser control.",
+      "examples": [
+        {
+          "action": "ui.press",
+          "selector": "a[href='#details']",
+          "intent": "Open the details view",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "selector": {
+            "type": "string"
+          },
+          "settle": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["selector"]
+      }
+    },
+    "ui.screenshot": {
+      "description": "Capture the actual page and its recipe HUD.",
+      "examples": [
+        {
+          "action": "ui.screenshot",
+          "path": "screenshots/page.png",
+          "intent": "Record the destination view",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["path"]
+      }
+    },
+    "app.status": {
+      "description": "Read the selected page URL and title.",
+      "examples": [
+        {
+          "action": "app.status",
+          "intent": "Read browser navigation state",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    "app.hud": {
+      "description": "Show the current recipe intent on the selected page.",
+      "examples": [
+        {
+          "action": "app.hud",
+          "text": "Inspect the destination view",
+          "intent": "Label the evidence",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "assert_output": {
+      "description": "Check what an earlier step printed.",
+      "examples": [
+        {
+          "action": "assert_output",
+          "source": "check",
+          "contains": "ready",
+          "intent": "Check the colors a user sees on screen",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "contains": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["source", "contains"]
+      }
+    },
+    "end": {
+      "description": "Finish the recipe.",
+      "examples": [
+        {
+          "action": "end",
+          "status": "pass"
+        }
+      ]
+    },
+    "ui.wait_for": {
+      "description": "Wait for text or an element on the page.",
+      "examples": [
+        {
+          "action": "ui.wait_for",
+          "text": "Ready",
+          "intent": "See the waveform on screen",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "selector": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "integer"
+          },
+          "settle": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      }
+    },
+    "wait": {
+      "description": "Hold the picture for a moment.",
+      "examples": [
+        {
+          "action": "wait",
+          "duration_ms": 500,
+          "intent": "Look at the waveform before playing it",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "duration_ms": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["duration_ms"]
+      }
+    },
+    "command": {
+      "description": "Run a local check.",
+      "examples": [
+        {
+          "action": "command",
+          "cmd": "true",
+          "intent": "Check the colors a user sees on screen",
+          "next": "done"
+        }
+      ],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "cmd": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["cmd"]
+      }
+    }
+  }
+}
