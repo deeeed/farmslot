@@ -10,13 +10,7 @@ import {
 } from '@farmslot/protocol';
 import { validViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
-import {
-  datasetMatrix,
-  hasMiss,
-  intakeReceipt,
-  liveFamilies,
-  relativeVerdict,
-} from './eval-dataset-model.js';
+import { datasetMatrix, hasMiss, intakeReceipt, relativeVerdict } from './eval-dataset-model.js';
 
 const record = {
   version: 1,
@@ -117,28 +111,6 @@ test('only comparable, scored pre-review results flip or regress', () => {
     'Different reference',
   );
   assert.ok(hasMiss(entry, datasetMatrix(dataset, [miss], false, '').arms));
-});
-test('only held runs of the same family, project and ticket share live cards', () => {
-  const run = {
-    project: 'demo',
-    ticketOrPr: 'filters',
-    flowType: 'dev',
-    familyId: 'f',
-    completionPolicy: 'hold-for-promotion',
-  } as const;
-  const groups = liveFamilies([
-    run,
-    run,
-    { ...run, familyId: 'g' },
-    { ...run, project: 'other' },
-    { ...run, ticketOrPr: 'tags' },
-    { ...run, archivedAt: 'yesterday' },
-    { ...run, completionPolicy: 'artifact-only' },
-  ]);
-  assert.deepEqual(
-    groups.map((group) => group.length),
-    [2, 1, 1, 1],
-  );
 });
 test('intake JSON must match both stored objective and cleaned text, including unchanged receipts', () => {
   const receipt = {

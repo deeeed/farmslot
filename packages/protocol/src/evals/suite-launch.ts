@@ -1,0 +1,366 @@
+// One suite launch, as both apps send it: cases x arms become `eval-cell` queue items, and the
+// gateway starts each through `eval.trial.start` under the suite's slot cap.
+import type { EvalDatasetCase } from '../contracts/eval-datasets.js';
+import {
+  type EvalPackageAxes,
+  type EvalPackageSource,
+  type EvalTaskProfile,
+  evalTaskProfileFlow,
+} from '../contracts/evals.js';
+import type { EvalQueueCell } from '../contracts/index.js';
+import type { QaInput } from '../contracts/qa.js';
+import type { DispatchQueueAddParams } from '../rpc/dispatch.js';
+import type {
+  EvalExperimentCreateParams,
+  EvalExperimentCreateResult,
+  EvalExperimentSource,
+  EvalTrialStartParams,
+} from '../rpc/eval.js';
+
+export const EVAL_TASK_PROFILES: readonly EvalTaskProfile[] = ['fix-bug', 'dev', 'proof'];
+
+/** What a proof case needs from its author; the gateway freezes the rest. */
+export interface EvalLaunchProof {
+  acceptanceCriteria: string[];
+  qaProfileId: string;
+  qaInputs?: Record<string, QaInput>;
+}
+
+export interface EvalLaunchCase {
+  project: string;
+  label: string;
+  taskProfile: EvalTaskProfile;
+  source: EvalExperimentSource;
+  /** The ticket problem the worker reads. */
+  objective: string;
+  /** Only a stored case's own digest; the gateway computes the others. */
+  objectiveHash?: string;
+  datasetItemId: string;
+  proof?: EvalLaunchProof;
+}
+
+/** The launchable form of a stored source; null for a package whose file is not recorded. */
+export function evalExperimentSource(source: EvalPackageSource): EvalExperimentSource | null {
+  switch (source.kind) {
+    case 'merged-pr':
+      return { kind: 'merged-pr', ref: `${source.repo}#${source.prNumber}` };
+    case 'prior-run':
+      return { kind: 'prior-run', runId: source.runId };
+    case 'package':
+      return source.packagePath ? { kind: 'package', packagePath: source.packagePath } : null;
+    case 'git-ref':
+      return { ...source };
+  }
+}
+
+/** A full commit id, the only form a trial can start from. */
+export function isFullCommit(value: string | undefined): value is string {
+  return value !== undefined && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value);
+}
+
+/** The commit a stored case starts from, when its source recorded one. */
+export function evalCaseBaseSha(source: EvalPackageSource | EvalExperimentSource): string | null {
+  const baseSha = 'baseSha' in source ? source.baseSha : undefined;
+  return isFullCommit(baseSha) ? baseSha : null;
+}
+
+/** Split a case was filed under, such as `dev` or `holdout`; a convention, so any text is shown. */
+export function evalCaseSplit(entry: Pick<EvalDatasetCase, 'metadata'>): string {
+  const split = entry.metadata?.split;
+  return typeof split === 'string' ? split.trim() : '';
+}
+
+export function evalDatasetLaunchCase(entry: EvalDatasetCase): EvalLaunchCase | null {
+  const source = evalExperimentSource(entry.source);
+  if (!source) return null;
+  const { proof } = entry;
+  return {
+    project: entry.project,
+    label: entry.label?.trim() || entry.caseId,
+    taskProfile: entry.taskProfile,
+    source,
+    objective: entry.problemStatement ?? '',
+    objectiveHash: entry.objectiveHash,
+    datasetItemId: entry.caseId,
+    ...(proof
+      ? {
+          proof: {
+            acceptanceCriteria: proof.acceptanceCriteria,
+            qaProfileId: proof.qa.profile.id,
+            qaInputs: proof.qa.inputs,
+          },
+        }
+      : {}),
+  };
+}
+
+/** What a pinned ref still lacks. The gateway never resolves a ref, so its commits come with it. */
+function pinnedRefProblem(
+  entry: Pick<EvalLaunchCase, 'label' | 'taskProfile' | 'source'>,
+): string | null {
+  const { source, label } = entry;
+  if (source.kind !== 'git-ref') return null;
+  if (!isFullCommit(source.baseSha)) return `Add the full base commit of ${label}.`;
+  if (entry.taskProfile !== 'proof')
+    return source.headSha && !isFullCommit(source.headSha)
+      ? `Use the full head commit of ${label}.`
+      : null;
+  if (!isFullCommit(source.headSha)) return `Add the full head commit to prove for ${label}.`;
+  return /^[\w.-]+\/[\w.-]+$/.test(source.repository ?? '')
+    ? null
+    : `Add the repository of ${label} as owner/repo.`;
+}
+
+/** Why a case cannot launch yet; null when it can. */
+export function evalLaunchCaseProblem(
+  entry: Pick<EvalLaunchCase, 'label' | 'objective' | 'taskProfile' | 'proof' | 'source'>,
+): string | null {
+  const pinned = pinnedRefProblem(entry);
+  if (pinned) return pinned;
+  if (!entry.objective.trim()) return `Add the ticket problem text for ${entry.label}.`;
+  if (entry.taskProfile !== 'proof') return null;
+  if (!entry.proof?.acceptanceCriteria.some((criterion) => criterion.trim()))
+    return `Add at least one acceptance criterion for proof case ${entry.label}.`;
+  return entry.proof.qaProfileId.trim() ? null : `Add a QA profile for proof case ${entry.label}.`;
+}
+
+export function evalExperimentCreateParams(
+  entry: EvalLaunchCase,
+  datasetId: string,
+): EvalExperimentCreateParams {
+  return {
+    project: entry.project,
+    taskProfile: entry.taskProfile,
+    source: entry.source,
+    objective: entry.objective || undefined,
+    ...(entry.objectiveHash ? { objectiveHash: entry.objectiveHash } : {}),
+    datasetId,
+    datasetItemId: entry.datasetItemId,
+    ...(entry.taskProfile === 'proof' && entry.proof
+      ? {
+          acceptanceCriteria: entry.proof.acceptanceCriteria,
+          qaProfileId: entry.proof.qaProfileId,
+          ...(entry.proof.qaInputs ? { qaInputs: entry.proof.qaInputs } : {}),
+        }
+      : {}),
+  };
+}
+
+export function evalSuiteCapGroupId(datasetId: string): string {
+  return `suite-${datasetId}`;
+}
+
+/** A proof trial has no fix rounds: the gateway refuses the budget, so none is sent. */
+export function evalCaseReviewRetries(
+  taskProfile: EvalTaskProfile,
+  reviewMaxRetries: number,
+): number | undefined {
+  return taskProfile === 'proof' ? undefined : reviewMaxRetries;
+}
+
+/** The review axis an arm is recorded under, so a fix budget never reads as a first pass. */
+export function evalReviewAxis(reviewMaxRetries = 0): NonNullable<EvalPackageAxes['review']> {
+  return reviewMaxRetries > 0
+    ? { name: 'worker-fix-rounds', version: `max-${reviewMaxRetries}` }
+    : { name: 'none', version: 'first-pass' };
+}
+
+/** Axes of an arm that only picks its runner and model; Command Center's default row matches it. */
+export function evalArmAxes(input: {
+  taskProfile: EvalTaskProfile;
+  runner: string;
+  model: string;
+  reviewMaxRetries?: number;
+}): EvalPackageAxes {
+  return {
+    prompt: { name: input.taskProfile },
+    harness: { name: 'recipe-harness' },
+    review: evalReviewAxis(input.reviewMaxRetries),
+    runner: { name: input.runner },
+    ...(input.model ? { model: { name: input.model } } : {}),
+  };
+}
+
+export function evalStableHash(input: string): string {
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= BigInt(input.charCodeAt(i));
+    hash = (hash * prime) & mask;
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+export function evalSlug(value: string, fallback = 'item'): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || fallback
+  );
+}
+
+/** The comparison label an arm gets when the operator names none. */
+export function evalCandidateVariant(input: {
+  taskProfile?: EvalTaskProfile;
+  templateName?: string;
+  templateHash?: string;
+  runner?: string;
+  model?: string;
+  repeat?: boolean;
+}): string {
+  const task = evalSlug(input.taskProfile ?? 'eval', 'eval');
+  const template = input.templateName ? evalSlug(input.templateName, '') : '';
+  const isDefaultTemplate = [task, `${task}-md`, `${task}-template`, `${task}-template-md`];
+  const parts = [
+    task,
+    isDefaultTemplate.includes(template) ? '' : template || 'template',
+    input.runner || 'runner',
+    input.model || 'model',
+    input.templateHash ? input.templateHash.slice(0, 8) : '',
+    input.repeat ? 'repeat' : '',
+  ].filter(Boolean);
+  return evalSlug(parts.join('-'), 'candidate');
+}
+
+/**
+ * The same cell launched again reuses its trial. A trial keeps the fix budget it started with, so
+ * another budget is another trial, and so is another arm put in the same row.
+ */
+export function evalCellTrialId(input: {
+  datasetId: string;
+  cellId: string;
+  arm: Pick<EvalLaunchArm, 'variant' | 'recipeLibraries' | 'skillsRef'>;
+  repeat: boolean;
+  nonce: string | number;
+  reviewMaxRetries?: number;
+}): string {
+  const { variant, recipeLibraries = [], skillsRef = '' } = input.arm;
+  const arm = JSON.stringify([variant, [...recipeLibraries].sort(), skillsRef]);
+  const attempt = input.repeat ? input.nonce : 'stable';
+  const budget = input.reviewMaxRetries ? `|fix-rounds-${input.reviewMaxRetries}` : '';
+  return `cell-${evalStableHash(`${input.datasetId}|${input.cellId}|${arm}|${attempt}${budget}`).slice(0, 12)}`;
+}
+
+/** One arm as it is sent; `label`, `axes` and `variant` say what is being compared. */
+export interface EvalLaunchArm {
+  id: string;
+  label: string;
+  variant: string;
+  axes: EvalPackageAxes;
+  runner?: string;
+  model?: string;
+  repeat?: boolean;
+  /** Omitted = every library of the project's domain. */
+  recipeLibraries?: string[];
+  skillsRef?: string;
+}
+
+export type EvalCellTrialStartParams = Pick<
+  EvalTrialStartParams,
+  | 'project'
+  | 'experimentManifestPath'
+  | 'label'
+  | 'variant'
+  | 'axes'
+  | 'runner'
+  | 'model'
+  | 'repeat'
+  | 'reviewMaxRetries'
+  | 'recipeLibraries'
+  | 'skillsRef'
+  | 'trialId'
+  | 'capGroupId'
+  | 'suiteId'
+>;
+
+export type EvalCellQueueParams = DispatchQueueAddParams & {
+  evalCell: EvalQueueCell & { trialStartParams: EvalCellTrialStartParams };
+};
+
+/** The `dispatch.queue.add` request of one cell. */
+export function evalCellQueueParams(input: {
+  entry: Pick<EvalLaunchCase, 'project' | 'label' | 'taskProfile'>;
+  /** The case's id on the screen that launched it. */
+  caseSelectionId: string;
+  arm: EvalLaunchArm;
+  experiment: EvalExperimentCreateResult;
+  datasetId: string;
+  capGroupId: string;
+  cellId: string;
+  trialId: string;
+  reviewMaxRetries: number;
+}): EvalCellQueueParams {
+  const { entry, arm, experiment, datasetId, capGroupId, trialId } = input;
+  const ticket = `EVAL-${experiment.experimentKey.slice(0, 12).toUpperCase()}`;
+  const retries = evalCaseReviewRetries(entry.taskProfile, input.reviewMaxRetries);
+  const { proof } = experiment.referencePackage;
+  const trialStartParams: EvalCellTrialStartParams = {
+    project: entry.project,
+    experimentManifestPath: experiment.experimentManifestPath,
+    label: arm.label,
+    variant: arm.variant,
+    axes: arm.axes,
+    runner: arm.runner || undefined,
+    model: arm.model || undefined,
+    repeat: arm.repeat || undefined,
+    ...(retries === undefined ? {} : { reviewMaxRetries: retries }),
+    ...(arm.recipeLibraries?.length ? { recipeLibraries: arm.recipeLibraries } : {}),
+    ...(arm.skillsRef ? { skillsRef: arm.skillsRef } : {}),
+    trialId,
+    capGroupId,
+    suiteId: datasetId,
+  };
+  return {
+    queueKind: 'eval-cell',
+    ...(proof
+      ? {
+          qaProfileId: proof.qa.profile.id,
+          qaInputs: proof.qa.inputs,
+          executionTemplateId: proof.executionTemplate.id,
+        }
+      : {}),
+    label: `${entry.label} / ${arm.label}`,
+    flowType: evalTaskProfileFlow(entry.taskProfile),
+    project: entry.project,
+    ticketOrPr: ticket,
+    familyId: experiment.familyId,
+    familyRootTicketOrPr: ticket,
+    lane: 'comparison',
+    variant: arm.variant,
+    completionPolicy: 'artifact-only',
+    runner: arm.runner || undefined,
+    model: arm.model || undefined,
+    mode: 'validation',
+    priority: 10,
+    evalCell: {
+      capGroupId,
+      suiteId: datasetId,
+      cellId: input.cellId,
+      caseSelectionId: input.caseSelectionId,
+      candidateId: arm.id,
+      candidateLabel: arm.label,
+      experimentId: experiment.experimentId,
+      experimentKey: experiment.experimentKey,
+      experimentManifestPath: experiment.experimentManifestPath,
+      trialId,
+      trialStartParams,
+    },
+  };
+}
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/** `4 cases x 2 arms = 8 trials`, the sentence every launch surface shows. */
+export function evalMatrixSummary(cases: number, arms: number): string {
+  return `${plural(cases, 'case')} × ${plural(arms, 'arm')} = ${plural(cases * arms, 'trial')}`;
+}
+
+/** What a fix budget means to the operator who picks it. */
+export function evalReviewRetriesHelp(reviewMaxRetries: number): string {
+  return reviewMaxRetries === 0
+    ? 'The judge scores the first output and the trial ends. No findings go back to the worker.'
+    : `When the judge reports issues, the same warm worker gets up to ${plural(reviewMaxRetries, 'fix round')}, each re-reviewed. The first output still sets the score.`;
+}

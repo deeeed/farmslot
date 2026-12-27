@@ -13,6 +13,7 @@ export interface RunsScopeBarProps {
   runsTab: RunsScopeTab;
   searchQuery: string;
   onOpenFilters: () => void;
+  onOpenEvals: () => void;
   onChangeScope: (next: RunsScopeTab) => void;
   onChangeSearchQuery: (query: string) => void;
   search?: CollapsibleSearchBinding;
@@ -24,6 +25,7 @@ export const RunsScopeBar = React.memo(function RunsScopeBar({
   runsTab,
   searchQuery,
   onOpenFilters,
+  onOpenEvals,
   onChangeScope,
   onChangeSearchQuery,
   search,
@@ -35,6 +37,15 @@ export const RunsScopeBar = React.memo(function RunsScopeBar({
           {scopeSummary}
         </Text>
         <View style={styles.scopeActions}>
+          <Pressable
+            testID="companion-runs-evals"
+            accessibilityRole="button"
+            accessibilityLabel="Open Evals"
+            style={styles.scopeToggle}
+            onPress={onOpenEvals}
+          >
+            <Text style={styles.scopeToggleText}>Evals</Text>
+          </Pressable>
           <Pressable
             style={[styles.scopeToggle, runFilterCount > 0 && styles.scopeToggleActive]}
             onPress={onOpenFilters}

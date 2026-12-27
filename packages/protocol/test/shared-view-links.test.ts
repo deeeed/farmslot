@@ -1013,7 +1013,7 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
 
   // Command Center-only or malformed routes return null so Companion can fall back cleanly.
   for (const unmapped of [
-    'farmslot://view/#evals?projects=core',
+    'farmslot://view/#finetune?projects=core',
     'farmslot://view/#finetune',
     'farmslot://view/#config/pool/macwork',
     'farmslot://view/#onboarding',
@@ -1328,6 +1328,24 @@ test('surface matching resolves Sessions aliases to the surface their query sele
     matchCommandCenterSurface('#sessions?kind=run&family=fam-1')?.context.selectedFamilyId,
     'fam-1',
   );
+});
+
+test('evals selections round-trip between Command Center and Companion', () => {
+  const route = '#evals?view=plan&dataset=shop-bugs&evalRetries=2';
+  assert.equal(
+    companionRouteFromViewRoute(route),
+    '/evals?view=plan&dataset=shop-bugs&evalRetries=2',
+  );
+  const shared = resolveSharedViewLink(
+    {
+      companion: {
+        pathname: '/evals',
+        params: { view: 'plan', dataset: 'shop-bugs', evalRetries: '2' },
+      },
+    },
+    base,
+  );
+  assert.equal(shared.status === 'available' && shared.route, route);
 });
 
 test('analytics selections round-trip between Command Center and Companion', () => {

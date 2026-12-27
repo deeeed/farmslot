@@ -62,8 +62,22 @@ export type RunListDecision = Omit<
   payload?: RunListDecisionPayload;
 };
 
-/** An eval trial link on a list row; a summary row keeps only the operator's display metadata. */
-export type RunListEvalExperiment = Partial<NonNullable<RunEngineState['evalExperiment']>>;
+/** How far a trial's opted-in worker fix rounds are. Counts only: no finding and no blind input. */
+export interface EvalFixRounds {
+  max: number;
+  /** Rounds that finished. */
+  used: number;
+  /** `waiting` until the judge reports issues, then `running` until the last re-review. */
+  state: 'waiting' | 'running' | 'pass' | 'issues';
+}
+
+/**
+ * An eval trial link on a list row; a summary row keeps only the operator's display metadata and,
+ * for a trial that opted in to them, its fix round count.
+ */
+export type RunListEvalExperiment = Partial<NonNullable<RunEngineState['evalExperiment']>> & {
+  fixRounds?: EvalFixRounds;
+};
 
 /** Engine state on a list row, without the publish gate's summary. */
 export type RunListEngineState = Omit<RunEngineState, 'publishGate' | 'evalExperiment'> & {

@@ -1,0 +1,147 @@
+import React from 'react';
+import { Pressable, Text, View } from 'react-native';
+
+import {
+  evalCaseSplit,
+  type EvalDatasetCase,
+  type EvalDatasetSummary,
+  type EvalPackageSource,
+} from '@farmslot/protocol';
+
+import { evalsStyles as styles } from '../styles/evals.styles';
+import type { EvalsScreenModel } from '../use-evals-controller';
+
+import { EvalButton } from './EvalButton';
+
+const caseCount = (count: number) => `${count} case${count === 1 ? '' : 's'}`;
+
+export function evalSourceRef(source: EvalPackageSource): string {
+  switch (source.kind) {
+    case 'merged-pr':
+      return `${source.repo}#${source.prNumber}`;
+    case 'prior-run':
+      return `Run ${source.runId.slice(0, 8)}`;
+    case 'git-ref':
+      return [source.repository, source.ref].filter(Boolean).join(' · ');
+    case 'package':
+      return source.packageId;
+  }
+}
+
+function DatasetCard({
+  dataset,
+  actions,
+}: {
+  dataset: EvalDatasetSummary;
+  actions: EvalsScreenModel['actions'];
+}) {
+  return (
+    <View testID={`evals-dataset-${dataset.datasetId}`} style={styles.card}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open dataset ${dataset.label}`}
+        onPress={() => actions.openDataset(dataset.datasetId)}
+      >
+        <Text style={styles.heading}>{dataset.label}</Text>
+        <Text style={styles.body}>
+          {dataset.project} · {caseCount(dataset.caseCount)}
+        </Text>
+        {dataset.description ? (
+          <Text style={styles.body} numberOfLines={3}>
+            {dataset.description}
+          </Text>
+        ) : null}
+      </Pressable>
+      <EvalButton
+        label="Launch dataset"
+        testID={`evals-launch-${dataset.datasetId}`}
+        disabled={dataset.caseCount === 0}
+        onPress={() => actions.openLaunch(dataset.datasetId)}
+      />
+    </View>
+  );
+}
+
+function CaseCard({ entry }: { entry: EvalDatasetCase }) {
+  const split = evalCaseSplit(entry);
+  return (
+    <View testID="evals-case" style={styles.card}>
+      <Text style={styles.title}>{entry.label || entry.caseId}</Text>
+      <View style={styles.row}>
+        <Text style={styles.pill}>{entry.taskProfile}</Text>
+        {split ? <Text style={styles.pill}>{split}</Text> : null}
+        <Text style={styles.body}>{evalSourceRef(entry.source)}</Text>
+      </View>
+      {entry.problemStatement ? (
+        <Text style={styles.body} numberOfLines={3}>
+          {entry.problemStatement}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function DatasetDetail({ state, actions }: EvalsScreenModel) {
+  const { data, error } = state.detail;
+  return (
+    <View style={styles.section}>
+      <Pressable
+        testID="evals-all-datasets"
+        accessibilityRole="button"
+        hitSlop={12}
+        onPress={() => actions.openDataset('')}
+      >
+        <Text style={styles.link}>All datasets</Text>
+      </Pressable>
+      {data ? (
+        <>
+          <View>
+            <Text style={styles.heading}>{data.dataset.label}</Text>
+            <Text style={styles.body}>
+              {data.dataset.project} · {caseCount(data.cases.length)}
+            </Text>
+          </View>
+          <EvalButton
+            primary
+            label="Launch dataset"
+            testID="evals-launch-open"
+            disabled={!data.cases.length}
+            onPress={() => actions.openLaunch(data.dataset.datasetId)}
+          />
+          {data.cases.map((entry) => (
+            <CaseCard key={entry.caseId} entry={entry} />
+          ))}
+        </>
+      ) : (
+        <Text style={error ? styles.error : styles.body}>
+          {error ? error.message : 'Reading dataset…'}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+export function DatasetsSection(model: EvalsScreenModel) {
+  const { state, actions } = model;
+  if (state.datasetId) return <DatasetDetail {...model} />;
+  const { data, error } = state.list;
+  if (!data)
+    return (
+      <Text style={error ? styles.error : styles.body}>
+        {error ? error.message : 'Reading datasets…'}
+      </Text>
+    );
+  if (!data.datasets.length)
+    return (
+      <Text testID="evals-datasets-empty" style={styles.body}>
+        No saved datasets. Create one in Command Center under Evals, Datasets.
+      </Text>
+    );
+  return (
+    <View testID="evals-datasets" style={styles.section}>
+      {data.datasets.map((dataset) => (
+        <DatasetCard key={dataset.datasetId} dataset={dataset} actions={actions} />
+      ))}
+    </View>
+  );
+}

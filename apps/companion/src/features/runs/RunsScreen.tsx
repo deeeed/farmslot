@@ -287,6 +287,7 @@ export function RunsScreen() {
               runsTab={controller.runsTab}
               searchQuery={controller.searchQuery}
               onOpenFilters={controller.handleOpenFilters}
+              onOpenEvals={controller.handleOpenEvals}
               onChangeScope={controller.handleChangeScope}
               onChangeSearchQuery={controller.setSearchQuery}
               search={controller.collapsibleScroll.search}

@@ -127,7 +127,7 @@ export async function proveRefetchNotices({
       await cdp(
         'eval',
         target,
-        `location.hash = ${JSON.stringify(view === 'run' ? 'run/layout-run' : 'evals')}; return { hash: location.hash };`,
+        `location.hash = ${JSON.stringify(view === 'run' ? 'run/layout-run' : 'evals?view=plan&evalStep=arms')}; return { hash: location.hash };`,
       );
       await until(
         (value) =>

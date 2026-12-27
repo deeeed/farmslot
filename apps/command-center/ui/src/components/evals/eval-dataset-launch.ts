@@ -1,0 +1,142 @@
+// Stored cases as basket cases, and what still blocks a launch.
+import {
+  evalCaseBaseSha,
+  evalCaseReviewRetries,
+  type EvalDatasetCase,
+  type EvalDatasetGetResult,
+  evalDatasetLaunchCase,
+  evalLaunchCaseProblem,
+  type EvalLaunchProof,
+  type EvalTaskProfile,
+} from '@farmslot/protocol';
+
+import {
+  axesForCandidateRow,
+  candidateRecipeLibraries,
+  candidateRowForProfile,
+} from './eval-candidate-model.js';
+import type { CandidateRow } from './eval-cockpit-url-state.js';
+import { canonicalSourceIdentity, type EvalSelectedCase } from './eval-suite-helpers.js';
+
+export function selectedCaseFromDataset(
+  entry: EvalDatasetCase,
+  datasetId: string,
+): EvalSelectedCase | null {
+  const launch = evalDatasetLaunchCase(entry);
+  if (!launch) return null;
+  return {
+    selectionId: entry.caseId,
+    datasetItemId: entry.caseId,
+    datasetId,
+    sourceKey: canonicalSourceIdentity(launch.source),
+    kind: launch.source.kind,
+    source: launch.source,
+    project: launch.project,
+    label: launch.label,
+    taskProfile: launch.taskProfile,
+    objective: launch.objective,
+    objectiveHash: entry.objectiveHash,
+    baseSha: evalCaseBaseSha(entry.source) ?? undefined,
+    proof: launch.proof,
+    statusLabel: 'stored',
+    sourceStatusLabel: 'stored case',
+    suitabilityLabel: 'stored case',
+    warnings: [],
+  };
+}
+
+export function launchableDatasetCases(data: EvalDatasetGetResult): EvalSelectedCase[] {
+  return data.cases.flatMap(
+    (entry) => selectedCaseFromDataset(entry, data.dataset.datasetId) ?? [],
+  );
+}
+
+/** The dataset's cases a plan takes; null takes all of them. */
+export function datasetSelectedCases(
+  data: EvalDatasetGetResult,
+  pick: readonly string[] | null,
+): EvalSelectedCase[] {
+  return launchableDatasetCases(data).filter((item) => !pick || pick.includes(item.datasetItemId));
+}
+
+/** The pick a selection stands for; null when it has every case. */
+export function pickedDatasetCases(
+  data: EvalDatasetGetResult,
+  selected: readonly EvalSelectedCase[],
+): string[] | null {
+  const { datasetId } = data.dataset;
+  const picked = selected.flatMap((item) =>
+    item.datasetId === datasetId ? [item.datasetItemId] : [],
+  );
+  return picked.length === launchableDatasetCases(data).length ? null : picked;
+}
+
+interface StoredQaInputs {
+  dataset: Pick<EvalDatasetGetResult['dataset'], 'datasetId'>;
+  cases: readonly {
+    caseId: string;
+    proof?: { qa: { inputs: NonNullable<EvalLaunchProof['qaInputs']> } };
+  }[];
+}
+
+/** QA inputs of edited copies, read back from the stored cases they came from. */
+export function withStoredQaInputs(
+  own: readonly EvalSelectedCase[],
+  data: StoredQaInputs,
+): EvalSelectedCase[] {
+  return own.map((item) => {
+    const { qaInputsFrom: from, proof } = item;
+    if (!from || !proof || proof.qaInputs || from.datasetId !== data.dataset.datasetId) return item;
+    const qaInputs = data.cases.find((entry) => entry.caseId === from.caseId)?.proof?.qa.inputs;
+    return qaInputs ? { ...item, proof: { ...proof, qaInputs } } : item;
+  });
+}
+
+/** What makes an arm its own candidate: what it runs, not its row, its name or its spelling. */
+function armIdentity(
+  row: CandidateRow,
+  taskProfile: EvalTaskProfile,
+  reviewMaxRetries: number,
+): string {
+  const own = candidateRowForProfile(row, taskProfile);
+  return JSON.stringify([
+    axesForCandidateRow(own, evalCaseReviewRetries(taskProfile, reviewMaxRetries)),
+    candidateRecipeLibraries(own).sort(),
+    own.skillsRef.trim(),
+  ]);
+}
+
+/** Whether some case would run one arm twice. Repeats do so on purpose, so they are left out. */
+function hasIdenticalArms(
+  cases: readonly EvalSelectedCase[],
+  arms: readonly CandidateRow[],
+  reviewMaxRetries: number,
+): boolean {
+  const once = arms.filter((row) => !row.repeat);
+  const profiles = new Set(cases.map((item) => item.taskProfile));
+  return [...profiles].some(
+    (profile) =>
+      new Set(once.map((row) => armIdentity(row, profile, reviewMaxRetries))).size !== once.length,
+  );
+}
+
+function missingQaInputs(item: EvalSelectedCase): string[] {
+  return item.taskProfile === 'proof' && item.qaInputsFrom && !item.proof?.qaInputs
+    ? [`Choose the dataset ${item.label} was copied from, so its QA inputs can be read.`]
+    : [];
+}
+
+export function evalLaunchProblems(
+  cases: readonly EvalSelectedCase[],
+  arms: readonly CandidateRow[],
+  reviewMaxRetries: number,
+): string[] {
+  return [
+    ...(cases.length ? [] : ['Choose a dataset or add at least one case.']),
+    ...(arms.length ? [] : ['Enable at least one arm.']),
+    ...(hasIdenticalArms(cases, arms, reviewMaxRetries)
+      ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
+      : []),
+    ...cases.flatMap((item) => [evalLaunchCaseProblem(item) ?? [], missingQaInputs(item)].flat()),
+  ];
+}

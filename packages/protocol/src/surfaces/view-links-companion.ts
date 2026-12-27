@@ -64,6 +64,7 @@ const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
   '/dispatch-queue': 'dispatch',
   '/devices': 'devices',
   '/analytics': 'analytics',
+  '/evals': 'evals',
   '/fleet-health': 'doctor',
 };
 
@@ -75,6 +76,7 @@ const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
   dispatch: '/dispatch-queue',
   devices: '/devices',
   analytics: '/analytics',
+  evals: '/evals',
   doctor: '/fleet-health',
 };
 

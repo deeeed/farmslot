@@ -167,17 +167,17 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
   assert.equal(normalizeShellHashPath('copilot'), 'copilot');
 });
 
-test('primary sidebar leads with Home, keeps the seven numbered routes and moves the rest to Quick Actions / ⌘K', () => {
+test('primary sidebar leads with Home, keeps the numbered routes and moves the rest to Quick Actions / ⌘K', () => {
   const defaults = defaultFeatureFlags();
   const connected = visibleShellNavSections('connected', defaults);
 
   assert.deepEqual(
     connected.primary.map((item) => item.route),
-    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'],
+    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops', 'evals'],
   );
   assert.deepEqual(
     connected.primary.map((item) => item.label),
-    ['Home', 'Fleet', 'Needs You', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops'],
+    ['Home', 'Fleet', 'Needs You', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops', 'Evals'],
   );
   assert.deepEqual(
     connected.secondary.map((item) => item.route),
@@ -199,13 +199,13 @@ test('primary sidebar leads with Home, keeps the seven numbered routes and moves
   const withAlpha = visibleShellNavSections('connected', { ...defaults, alphaFeatures: true });
   assert.deepEqual(
     withAlpha.primary.map((item) => item.route),
-    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'],
+    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops', 'evals'],
   );
   assert.equal(
     withAlpha.secondary.some((item) => ['roadmap', 'backlog', 'work-graphs'].includes(item.route)),
     false,
   );
-  assert.ok(withAlpha.secondary.some((item) => item.route === 'evals'));
+  assert.ok(withAlpha.secondary.some((item) => item.route === 'analytics'));
 });
 
 test('isShellRouteEnabled gates copilot, devices, drops/clipboard, and alpha routes on feature flags', () => {
@@ -215,7 +215,7 @@ test('isShellRouteEnabled gates copilot, devices, drops/clipboard, and alpha rou
   assert.equal(isShellRouteEnabled('drops', defaults), true);
   assert.equal(isShellRouteEnabled('clipboard', defaults), true);
   assert.equal(isShellRouteEnabled('fleet', defaults), true);
-  assert.equal(isShellRouteEnabled('evals', defaults), false);
+  assert.equal(isShellRouteEnabled('evals', defaults), true);
   assert.equal(isShellRouteEnabled('violations', defaults), false);
   // Legacy planning alias routes remain reachable even with alphaFeatures disabled so they normalize to #plan.
   assert.equal(isShellRouteEnabled('roadmap', defaults), true);
@@ -226,7 +226,7 @@ test('isShellRouteEnabled gates copilot, devices, drops/clipboard, and alpha rou
   assert.equal(isShellRouteEnabled('devices', { ...defaults, devices: false }), false);
   assert.equal(isShellRouteEnabled('drops', { ...defaults, drops: false }), false);
   assert.equal(isShellRouteEnabled('clipboard', { ...defaults, drops: false }), false);
-  assert.equal(isShellRouteEnabled('evals', { ...defaults, alphaFeatures: true }), true);
+  assert.equal(isShellRouteEnabled('analytics', { ...defaults, alphaFeatures: true }), true);
   assert.equal(isShellRouteEnabled('violations', { ...defaults, alphaFeatures: true }), true);
 });
 

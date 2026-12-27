@@ -22,7 +22,8 @@ type AdvancedRoute = {
     | '/(tabs)/copilot'
     | '/devices'
     | '/drops'
-    | '/analytics';
+    | '/analytics'
+    | '/evals';
 };
 
 const ADVANCED_ROUTES: AdvancedRoute[] = [
@@ -53,6 +54,13 @@ const ADVANCED_ROUTES: AdvancedRoute[] = [
     subtitle: 'Spend, tokens and billing split, plus pipeline bottlenecks and failures.',
     icon: 'stats-chart-outline',
     pathname: '/analytics',
+  },
+  {
+    testID: 'companion-advanced-evals',
+    title: 'Evals',
+    subtitle: 'Launch saved datasets, follow live trials and compare scorecards.',
+    icon: 'flask-outline',
+    pathname: '/evals',
   },
   {
     testID: 'companion-advanced-prs',

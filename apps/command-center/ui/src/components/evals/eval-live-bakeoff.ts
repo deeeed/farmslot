@@ -1,15 +1,27 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
-import { EVAL_DATASET_VIEW, Methods, type RunGetResult, type RunListRow } from '@farmslot/protocol';
+import {
+  EVAL_DATASET_VIEW,
+  evalFixRoundsLabel,
+  evalGroupIdentityView,
+  evalRunFixRounds,
+  type EvalRunGroup,
+  evalRunGroups,
+  evalRunIdentityView,
+  Methods,
+  runDisplayTitle,
+  type RunGetResult,
+  type RunListRow,
+} from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { getResourceCache } from '../../resource-cache.js';
 import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../state.js';
 import { ViewStateController } from '../../utils/view-state.js';
+import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { liveFamilies } from './eval-dataset-model.js';
 import { datasetStyles } from './eval-dataset-styles.js';
 
 function frozenHead({ run }: RunGetResult) {
@@ -65,6 +77,58 @@ export class EvalLiveBakeoff extends LitElement {
       ? html`<p>Frozen commit <code>${head}</code></p>`
       : html`<p>No frozen commit recorded.</p>`;
   }
+  private usage({ metrics }: RunListRow) {
+    return html`<p>
+      ${metrics.sessionTurns ?? '—'} turns ·
+      ${metrics.durationMs == null ? '—' : (metrics.durationMs / 60000).toFixed(1)} min ·
+      ${metrics.costEstimate == null ? 'Unmetered' : `Est. $${metrics.costEstimate.toFixed(4)}`}
+    </p>`;
+  }
+  /** One trial: which arm it is, how far it is and the fix round it is in. */
+  private trial(run: RunListRow) {
+    const { metrics } = run;
+    const view = evalRunIdentityView(run);
+    const rounds = evalRunFixRounds(run);
+    return html`<article class="eval-panel" data-testid="eval-live-trial">
+      <div class="eval-panel-head">
+        <strong>${view?.trialLabel || view?.arm || run.variant || run.id.slice(0, 8)}</strong>
+        <span class="status-pill ${run.status}">${run.status}</span>
+      </div>
+      <p>
+        ${[metrics.runner, metrics.actualModel ?? metrics.model, run.slotId]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      ${view?.trialLabel && view.arm ? html`<span class="badge">${view.arm}</span>` : nothing}
+      ${rounds
+        ? html`<span class="badge" data-testid="eval-fix-rounds"
+            >${evalFixRoundsLabel(rounds)}</span
+          >`
+        : nothing}
+      ${this.usage(run)}
+      <a href=${`#run/${encodeURIComponent(run.id)}`}>Run ${run.id.slice(0, 8)}</a>
+    </article>`;
+  }
+  private group({ kind, runs, active }: EvalRunGroup<RunListRow>) {
+    const [first] = runs;
+    const identity = evalGroupIdentityView(first);
+    const count = `${runs.length} ${kind === 'trial' ? 'trial' : 'candidate'}${runs.length === 1 ? '' : 's'}`;
+    return html`<section data-testid="eval-live-group" data-kind=${kind}>
+      <h3>
+        ${kind === 'trial'
+          ? runDisplayTitle(first).title
+          : `${first.ticketOrPr} · ${first.project} · ${first.flowType}`}
+      </h3>
+      ${identity ? renderEvalIdentity(identity, true) : nothing}
+      <p>
+        ${count}, ${active} active ·
+        <a href=${`#family/${encodeURIComponent(first.familyId)}`}>Open family</a>
+      </p>
+      <div class="cards">
+        ${runs.map((run) => (kind === 'trial' ? this.trial(run) : this.card(run)))}
+      </div>
+    </section>`;
+  }
   private card(run: RunListRow) {
     const { metrics } = run;
     const selected = this.inspecting === run.id;
@@ -79,12 +143,7 @@ export class EvalLiveBakeoff extends LitElement {
           .join(' · ')}
       </p>
       <strong>${run.status}</strong> ·
-      ${run.prNumber ? `Published PR #${run.prNumber}` : 'No PR recorded'}
-      <p>
-        ${metrics.sessionTurns ?? '—'} turns ·
-        ${metrics.durationMs == null ? '—' : (metrics.durationMs / 60000).toFixed(1)} min ·
-        ${metrics.costEstimate == null ? 'Unmetered' : `Est. $${metrics.costEstimate.toFixed(4)}`}
-      </p>
+      ${run.prNumber ? `Published PR #${run.prNumber}` : 'No PR recorded'} ${this.usage(run)}
       <div class="eval-panel-head">
         <a href=${`#run/${encodeURIComponent(run.id)}`}>Run ${run.id.slice(0, 8)}</a>
         <button class="eval-button" aria-expanded=${selected} @click=${() => this.inspect(run.id)}>
@@ -96,13 +155,12 @@ export class EvalLiveBakeoff extends LitElement {
   }
   override render() {
     const { error, data, status } = this.observation;
-    const families = liveFamilies(data?.runs ?? []);
+    const groups = evalRunGroups(data?.runs ?? []);
     return html`<div class="eval-panel-head">
         <div>
-          <h2>Live ticket bake-off</h2>
           <p>
-            Active and recent held-policy runs by ticket and family. A hold does not publish a PR.
-            Inspect the run to verify a frozen commit.
+            Eval trials by experiment, then ticket bake-offs held for promotion. Active groups come
+            first.
           </p>
         </div>
         <button
@@ -121,19 +179,10 @@ export class EvalLiveBakeoff extends LitElement {
       ${(!data || heldDataIsSaved(this.observation)) && !error
         ? html`<p role="status">${data ? 'Showing saved runs' : 'Reading runs…'}</p>`
         : nothing}
-      ${!families.length && status === 'ready'
-        ? html`<section class="eval-panel">
-            No active or recent runs with hold-for-promotion.
-          </section>`
+      ${!groups.length && status === 'ready'
+        ? html`<section class="eval-panel">No active or recent eval trials.</section>`
         : nothing}
-      ${families.map(
-        (group) =>
-          html`<section>
-            <h3>${group[0].ticketOrPr} · ${group[0].project} · ${group[0].flowType}</h3>
-            <p>Family ${group[0].familyId} · ${group.length} candidates</p>
-            <div class="cards">${group.map((run) => this.card(run))}</div>
-          </section>`,
-      )}`;
+      ${groups.map((group) => this.group(group))}`;
   }
-  static override styles = datasetStyles;
+  static override styles = [datasetStyles, evalRunBadgeStyles];
 }

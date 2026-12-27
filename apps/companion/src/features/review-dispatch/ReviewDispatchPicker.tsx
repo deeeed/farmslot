@@ -26,6 +26,7 @@ export function ReviewDispatchPicker({
   renderRowResources,
   discover = true,
   modelOnly = false,
+  runnerModelOnly = false,
   triggerLabel,
   open,
   onOpenChange,
@@ -42,6 +43,8 @@ export function ReviewDispatchPicker({
   discover?: boolean;
   /** The caller fixes the runner: only its model is a choice. */
   modelOnly?: boolean;
+  /** The caller names the row itself and has no effort to pass on. */
+  runnerModelOnly?: boolean;
   triggerLabel?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -93,7 +96,9 @@ export function ReviewDispatchPicker({
           <View style={styles.card} key={row.id} testID={`${testID}-row-${index}`}>
             {modelOnly ? null : (
               <>
-                <RowHeader {...field} disabled={disabled} review={review} />
+                {runnerModelOnly ? null : (
+                  <RowHeader {...field} disabled={disabled} review={review} />
+                )}
                 <RunnerField {...field} />
               </>
             )}
@@ -170,7 +175,7 @@ export function ReviewDispatchPicker({
                   />
                 )}
               </View>
-              {modelOnly ? null : <EffortField {...field} />}
+              {modelOnly || runnerModelOnly ? null : <EffortField {...field} />}
             </View>
             {renderRowResources?.(row, index)}
             {review && (

@@ -8,13 +8,12 @@ import { type EvalLaunchCell, summarizeLaunchCells } from './eval-suite-launch-m
 
 export interface EvalCockpitOperationalSummaryRenderOptions {
   suiteCells: readonly EvalLaunchCell[];
-  selectedCaseCount: number;
-  enabledCandidateCount: number;
   busy: string;
   evalSlotCap: number;
   activeEvalCount: number;
   queuedEvalItems: readonly QueueItem[];
-  launchLocalSuite: () => void;
+  watchLive: () => void;
+  newSuite: () => void;
   setEvalSlotCap: (value: number) => void;
 }
 
@@ -22,62 +21,28 @@ export function renderEvalCockpitOperationalSummary(
   options: EvalCockpitOperationalSummaryRenderOptions,
 ) {
   const summary = summarizeLaunchCells(options.suiteCells);
-  if (!options.suiteCells.length) {
-    const trialCount = options.selectedCaseCount * options.enabledCandidateCount;
-    const canLaunch = trialCount > 0 && !options.busy;
-    return html`
-      <section class="eval-panel launch-action-panel">
-        <div class="eval-panel-head">
-          <div>
-            <div class="eval-panel-title">Launch replay trial${trialCount === 1 ? '' : 's'}</div>
-            <div class="eval-muted">
-              ${trialCount
-                ? `${options.selectedCaseCount} Reference${options.selectedCaseCount === 1 ? '' : 's'} × ${options.enabledCandidateCount} enabled Candidate${options.enabledCandidateCount === 1 ? '' : 's'} = ${trialCount} artifact-only replay trial${trialCount === 1 ? '' : 's'}.`
-                : 'Choose a Reference and enable at least one Candidate to launch an artifact-only replay.'}
-            </div>
-          </div>
-          <button
-            class="eval-button primary"
-            ?disabled=${!canLaunch}
-            @click=${() => options.launchLocalSuite()}
-          >
-            ${trialCount
-              ? `Queue ${trialCount} replay trial${trialCount === 1 ? '' : 's'}`
-              : 'Queue replay'}
-          </button>
-        </div>
-        <div class="cap-row">
-          <label
-            >Slot cap
-            <input
-              type="number"
-              min="1"
-              .value=${String(options.evalSlotCap)}
-              @change=${(event: Event) =>
-                options.setEvalSlotCap(Number((event.target as HTMLInputElement).value))}
-            />
-          </label>
-        </div>
-        <div class="launch-note">
-          Queues local artifact-only eval runs/packages only. No PR, push, merge, report export, or
-          external scoring.
-        </div>
-      </section>
-    `;
-  }
   return html`
     <section class="eval-panel">
-      <div class="eval-panel-title">Operational Launch Summary</div>
-      <div class="eval-muted">
-        Ephemeral launch telemetry only. Durable records remain the single-case experiments, result
-        packages, and runs linked below.
+      <div class="eval-panel-head">
+        <div>
+          <div class="eval-panel-title">Launched suite</div>
+          <div class="eval-muted">
+            Trials wait in the dispatch queue until a slot is free under the cap.
+          </div>
+        </div>
+        <div class="eval-actions">
+          <button class="eval-button primary" @click=${options.watchLive}>Open live matrix</button>
+          <button class="eval-button" ?disabled=${Boolean(options.busy)} @click=${options.newSuite}>
+            Plan another suite
+          </button>
+        </div>
       </div>
       <div class="cap-row live">
         <div class="active-cap">
           <strong>${options.activeEvalCount}/${summary.total}</strong><span>active cells</span>
         </div>
         <label
-          >Slot cap
+          >Parallel slots
           <input
             type="number"
             min="1"
@@ -125,9 +90,9 @@ export function renderEvalCockpitOperationalSummary(
               >
               <span>${cell.candidateLabel}</span>
               <span
-                ><span class=${`status-pill ${cell.status}`}>${cell.status}</span>${cell.deduped
-                  ? html`<br /><small>idempotent reuse</small>`
-                  : nothing}</span
+                ><span class=${`status-pill ${cell.status}`} data-testid="eval-suite-cell"
+                  >${cell.status}</span
+                >${cell.deduped ? html`<br /><small>idempotent reuse</small>` : nothing}</span
               >
               <span
                 >${cell.packageStatus ?? 'pending'}${cell.packageId

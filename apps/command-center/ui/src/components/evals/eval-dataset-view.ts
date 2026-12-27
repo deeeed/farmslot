@@ -1,5 +1,5 @@
 import { html, LitElement, nothing } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { customElement, state } from 'lit/decorators.js';
 import { keyed } from 'lit/directives/keyed.js';
 
 import {
@@ -10,6 +10,8 @@ import {
   EVAL_DATASET_VIEW as fields,
   type EvalBenchResult,
   type EvalBenchTrial,
+  evalCaseBaseSha,
+  evalCaseSplit,
   type EvalDatasetCase,
   type EvalDatasetGetResult,
   type EvalDatasetListResult,
@@ -17,13 +19,20 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
+import './eval-dataset-editor.js';
 import './eval-intake-view.js';
-import './eval-live-bakeoff.js';
 
+import { getState } from '../../state.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { renderProfileBadge, renderSplitBadge } from './eval-case-fields.js';
+import {
+  EvalCoverageController,
+  renderCoverageBadge,
+  renderCoverageCheck,
+} from './eval-coverage.js';
 import {
   caseSource,
   datasetMatrix,
@@ -32,6 +41,7 @@ import {
   relativeVerdict,
 } from './eval-dataset-model.js';
 import { datasetStyles } from './eval-dataset-styles.js';
+import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
 function efficiency(trial: EvalBenchTrial) {
   const { turns, wallMinutes, costUsd } = trial.usage;
@@ -78,23 +88,24 @@ function notice(state: ResourceQueryState, label: string) {
 
 @customElement('eval-dataset-view')
 export class EvalDatasetView extends LitElement {
-  @property({ attribute: false }) bench!: ResourceQueryState<EvalBenchResult>;
-  @property({ attribute: false }) refreshBench!: () => void;
+  /** The create or add-case form is open. */
+  @state() private editing = false;
+  private readonly benchQuery = new ResourceQueryController<EvalBenchResult>(this);
+  private readonly coverage = new EvalCoverageController(this);
   private readonly list = new ResourceQueryController<EvalDatasetListResult>(this);
   private readonly detail = new ResourceQueryController<EvalDatasetGetResult>(this);
   private readonly view = new ViewStateController(this).state;
 
   protected override willUpdate() {
-    const evalMode = this.view.get(fields.mode) === 'eval';
     const datasetId = this.view.get(fields.dataset);
-    this.list.setQuery(
-      evalMode && !datasetId ? resourceQuery(Methods.EVAL_DATASET_LIST, {}) : undefined,
-    );
+    this.list.setQuery(datasetId ? undefined : resourceQuery(Methods.EVAL_DATASET_LIST, {}));
     this.detail.setQuery(
-      evalMode && datasetId ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined,
+      datasetId ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined,
     );
+    this.benchQuery.setQuery(datasetId ? resourceQuery(Methods.EVAL_BENCH_GET, {}) : undefined);
   }
   private choose(datasetId: string) {
+    this.editing = false;
     this.view.update((v) => {
       v.set(fields.dataset, datasetId);
       v.set(fields.caseId, '');
@@ -104,36 +115,96 @@ export class EvalDatasetView extends LitElement {
       v.set(fields.strict, 'all');
     });
   }
-  private refresh() {
+  private readonly refresh = () => {
     void this.list.retry();
     void this.detail.retry();
-    this.refreshBench();
+    void this.benchQuery.retry();
+  };
+  private saved(datasetId: string) {
+    this.choose(datasetId);
+    this.refresh();
+  }
+  private editor(datasetId: string) {
+    const { slots = [] } = getState().fleet ?? {};
+    const projects = [
+      ...slots.map((slot) => slot.project),
+      ...(this.list.state.data?.datasets.map((dataset) => dataset.project) ?? []),
+    ];
+    return html`<eval-dataset-editor
+      .datasetId=${datasetId}
+      .projects=${[...new Set(projects.filter(Boolean))].sort()}
+      @eval-dataset-saved=${(event: CustomEvent<string>) => this.saved(event.detail)}
+      @eval-dataset-cancel=${() => (this.editing = false)}
+    ></eval-dataset-editor>`;
+  }
+  private launch(datasetId: string) {
+    this.dispatchEvent(new CustomEvent('eval-launch-dataset', { detail: datasetId }));
+  }
+  private launchButton(datasetId: string, caseCount: number) {
+    return html`<button
+      class="eval-button primary launch"
+      data-testid="eval-launch-dataset"
+      ?disabled=${!caseCount}
+      @click=${() => this.launch(datasetId)}
+    >
+      Launch dataset
+    </button>`;
+  }
+  private datasetCards() {
+    const list = this.list.state;
+    const datasets = list.data?.datasets;
+    return html`${notice(list, 'datasets')}
+      <div class="cards">
+        ${datasets?.map(
+          (d) =>
+            html`<article class="eval-panel" data-testid="eval-dataset-card">
+              <button class="case" @click=${() => this.choose(d.datasetId)}>${d.label}</button>
+              <small>${d.project} · ${d.datasetId}</small>
+              <p>${d.description}</p>
+              <div class="eval-panel-head">
+                <span>${d.caseCount} ${d.caseCount === 1 ? 'case' : 'cases'}</span>
+                ${this.launchButton(d.datasetId, d.caseCount)}
+              </div>
+            </article>`,
+        )}
+      </div>
+      ${datasets?.length === 0 ? html`<p>No datasets stored on this gateway.</p>` : nothing}`;
   }
   private datasets() {
-    const list = this.list.state;
     const selected = this.view.get(fields.dataset);
-    const datasets = list.data?.datasets;
     return html`<div class="eval-panel-head">
         <div class="bar">
-          <button class="eval-button" @click=${() => this.choose('')}>All datasets</button>
-          ${selected ? html`<code>${selected}</code>` : nothing}
+          ${selected
+            ? html`<button class="eval-button" @click=${() => this.choose('')}>All datasets</button>
+                <code>${selected}</code>`
+            : html`<h2>Saved datasets</h2>`}
         </div>
-        <button class="eval-button" @click=${this.refresh}>Refresh</button>
+        <div class="bar">
+          <button class="eval-button" @click=${this.refresh}>Refresh</button>
+          <button
+            class="eval-button"
+            data-testid=${selected ? 'eval-add-case' : 'eval-create-dataset'}
+            aria-expanded=${this.editing}
+            @click=${() => (this.editing = !this.editing)}
+          >
+            ${selected ? 'Add case' : 'New dataset'}
+          </button>
+        </div>
       </div>
-      ${selected ? nothing : notice(list, 'datasets')}
-      ${selected
-        ? this.inspector()
-        : html`<div class="cards">
-              ${datasets?.map(
-                (d) =>
-                  html`<button class="eval-panel case" @click=${() => this.choose(d.datasetId)}>
-                    <strong>${d.label}</strong
-                    ><small>${d.project} · ${d.datasetId}</small> ${d.caseCount}
-                    ${d.caseCount === 1 ? 'case' : 'cases'}<small>${d.description}</small>
-                  </button>`,
-              )}
-            </div>
-            ${datasets?.length === 0 ? html`<p>No datasets stored on this gateway.</p>` : nothing}`}`;
+      ${this.editing ? this.editor(selected) : nothing}
+      ${selected ? this.inspector() : this.datasetCards()}`;
+  }
+  /** Commit each case starts from, for the native build check. */
+  private coverageTarget(entry: EvalDatasetCase) {
+    return { project: entry.project, baseSha: evalCaseBaseSha(entry.source) };
+  }
+  private splits(cases: EvalDatasetCase[]) {
+    const counts = new Map<string, number>();
+    for (const entry of cases) {
+      const split = evalCaseSplit(entry);
+      if (split) counts.set(split, (counts.get(split) ?? 0) + 1);
+    }
+    return [...counts].map(([split, count]) => renderSplitBadge(`${split} ${count}`));
   }
   private inspector() {
     const state = this.detail.state;
@@ -145,7 +216,7 @@ export class EvalDatasetView extends LitElement {
     const host = this.view.get(fields.host);
     const { arms, hosts, counted } = datasetMatrix(
       data,
-      this.bench.data?.trials ?? [],
+      this.benchQuery.state.data?.trials ?? [],
       strict,
       host,
       this.view.get(fields.axis),
@@ -153,14 +224,31 @@ export class EvalDatasetView extends LitElement {
     const pinned = this.view.get(fields.baseline);
     const base = arms.find((arm) => arm.id === pinned) ?? arms[0];
     return html`${notice(state, 'dataset')}
-      <div>
-        <h2>${dataset.label}</h2>
-        <p>${dataset.project} · ${cases.length} cases · ${dataset.description}</p>
+      <div class="eval-panel-head">
+        <div>
+          <h2>${dataset.label}</h2>
+          <p>
+            ${[
+              dataset.project,
+              `${cases.length} ${cases.length === 1 ? 'case' : 'cases'}`,
+              dataset.description,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          <div class="bar">${this.splits(cases)}</div>
+        </div>
+        <div class="bar">
+          ${renderCoverageCheck(
+            this.coverage,
+            cases.map((entry) => this.coverageTarget(entry)),
+          )}${this.launchButton(dataset.datasetId, cases.length)}
+        </div>
       </div>
       ${!cases.length
         ? html`<p>No cases in this dataset.</p>`
-        : html` ${notice(this.bench, 'benchmark trials')}
-          ${this.bench.data && !arms.length
+        : html` ${notice(this.benchQuery.state, 'benchmark trials')}
+          ${this.benchQuery.state.data && !arms.length
             ? html`<p>No matching benchmark receipts. Showing the stored case roster.</p>`
             : nothing}
           ${arms.length
@@ -274,8 +362,13 @@ export class EvalDatasetView extends LitElement {
                   <button class="case" @click=${() => this.view.set(fields.caseId, entry.caseId)}>
                     ${entry.label || entry.caseId}
                   </button>
-                  <small>${entry.caseId} · ${entry.taskProfile} · ${caseSource(entry)}</small
-                  >${entry.candidateStrategies.map((strategy) => strategy.label).join(' · ')}
+                  <small>${caseSource(entry)}</small>
+                  <div class="bar" data-testid="eval-case-badges">
+                    ${renderProfileBadge(entry.taskProfile)}${renderSplitBadge(
+                      evalCaseSplit(entry),
+                    )}${renderCoverageBadge(this.coverage.view(this.coverageTarget(entry)))}
+                  </div>
+                  ${entry.candidateStrategies.map((strategy) => strategy.label).join(' · ')}
                 </th>
                 ${arms.map(
                   (arm) =>
@@ -390,32 +483,7 @@ export class EvalDatasetView extends LitElement {
       ${keyed(entry.caseId, html`<eval-intake-view .entry=${entry}></eval-intake-view>`)}`;
   }
   override render() {
-    const mode = this.view.get(fields.mode);
-    return html`<div class="eval-cockpit">
-      <section class="eval-hero">
-        <div class="bar">
-          <button class="eval-button" @click=${() => this.view.set(EVAL_BENCH_VIEW, 'results')}>
-            Evals
-          </button>
-          <button
-            class="eval-button"
-            aria-pressed=${mode === 'eval'}
-            @click=${() => this.view.set(fields.mode, 'eval')}
-          >
-            Comparative eval
-          </button>
-          <button
-            class="eval-button"
-            aria-pressed=${mode === 'live'}
-            @click=${() => this.view.set(fields.mode, 'live')}
-          >
-            Live bake-off
-          </button>
-        </div>
-        <span class="eyebrow">${mode === 'eval' ? 'Dataset browser' : 'Run families'}</span>
-      </section>
-      ${mode === 'eval' ? this.datasets() : html`<eval-live-bakeoff></eval-live-bakeoff>`}
-    </div>`;
+    return html`<div class="eval-cockpit">${this.datasets()}</div>`;
   }
-  static override styles = datasetStyles;
+  static override styles = [datasetStyles, evalCaseBadgeStyles];
 }

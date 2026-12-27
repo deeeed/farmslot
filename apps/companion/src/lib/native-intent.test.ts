@@ -62,7 +62,7 @@ test('redirectSystemPath maps Desktop Copy link URLs to matching Companion route
 
 test('redirectSystemPath falls back safely to root on unknown, CC-only, or malformed view links', () => {
   for (const invalidOrUnmapped of [
-    'farmslot://view/#evals?projects=core&token=secret',
+    'farmslot://view/#intelligence?projects=core&token=secret',
     'farmslot://view/#finetune?tab=sft',
     'farmslot://view/#unknown-route?token=secret',
     'farmslot://view/#onboarding',

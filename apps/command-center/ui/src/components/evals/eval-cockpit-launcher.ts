@@ -4,22 +4,34 @@ import type {
   EvalSuiteCapUpdateResult,
   EvalTaskProfile,
 } from '@farmslot/protocol';
-import { Methods } from '@farmslot/protocol';
+import {
+  evalCaseReviewRetries,
+  evalCellTrialId,
+  evalExperimentCreateParams,
+  evalStableHash,
+  Methods,
+} from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 
 import {
-  buildEvalCellQueueRequest,
+  candidateRecipeLibraries,
+  candidateRowForProfile,
   type CandidateTemplateChoice,
+  candidateVariant,
+} from './eval-candidate-model.js';
+import {
+  buildEvalCellQueueRequest,
+  launchCaseForSelected,
   mockPackageSourceFromExperimentSource,
-  trialIdForCell,
 } from './eval-cockpit-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
-import { type EvalSelectedCase, stableIdHash } from './eval-suite-helpers.js';
+import { evalLaunchProblems } from './eval-dataset-launch.js';
+import type { EvalSelectedCase } from './eval-suite-helpers.js';
 import { buildLaunchCells, type EvalLaunchCell } from './eval-suite-launch-model.js';
 
 interface EvalCockpitLaunchCallbacks {
-  candidateLabel: (row: CandidateRow) => string;
+  candidateLabel: (row: CandidateRow, selectedCase: EvalSelectedCase) => string;
   slotCapForLaunch: (capGroupId: string) => Promise<number>;
   candidateTemplateChoices: (taskProfile: EvalTaskProfile) => CandidateTemplateChoice[];
   getSuiteCells: () => readonly EvalLaunchCell[];
@@ -44,6 +56,7 @@ export interface EvalCockpitLaunchLocalSuiteOptions extends EvalCockpitLaunchCal
   rows: readonly CandidateRow[];
   datasetId: string;
   capGroupId: string;
+  reviewMaxRetries: number;
 }
 
 function mockExperimentForCase(
@@ -86,7 +99,7 @@ function mockPatchForCell(
   datasetId: string,
 ): void {
   const deduped = row.id === 'control';
-  const packageId = `mock-pkg-${stableIdHash(`${datasetId}|${selectedCase.datasetItemId}|${row.id}`)}`;
+  const packageId = `mock-pkg-${evalStableHash(`${datasetId}|${selectedCase.datasetItemId}|${row.id}`)}`;
   options.patchSuiteCell(cellId, {
     status: deduped ? 'deduped' : 'final',
     deduped,
@@ -108,33 +121,55 @@ function mockPatchForCell(
   });
 }
 
-export async function launchEvalCockpitLocalSuite(
-  options: EvalCockpitLaunchLocalSuiteOptions,
-): Promise<void> {
-  options.setError('');
-  if (!options.selectedCases.length) {
-    options.setError('Add at least one case to the basket');
-    return;
-  }
-  if (options.selectedCases.some((item) => !item.objective.trim())) {
-    options.setError('Add the ticket problem text for each case before launching.');
-    return;
-  }
-  if (!options.rows.length) {
-    options.setError('Enable at least one candidate strategy');
-    return;
-  }
-  options.setSuiteCapGroupId(options.capGroupId);
-  options.setSuiteCells(
+function launchProblem(options: EvalCockpitLaunchLocalSuiteOptions): string | undefined {
+  return evalLaunchProblems(options.selectedCases, options.rows, options.reviewMaxRetries)[0];
+}
+
+function plannedCells(options: EvalCockpitLaunchLocalSuiteOptions): EvalLaunchCell[] {
+  return options.selectedCases.flatMap((selectedCase) =>
     buildLaunchCells(
-      options.selectedCases,
+      [selectedCase],
       options.rows.map((row) => ({
         id: row.id,
-        label: options.candidateLabel(row),
+        label: options.candidateLabel(row, selectedCase),
         enabled: row.enabled,
       })),
     ),
   );
+}
+
+function trialIdForCell(
+  options: EvalCockpitLaunchLocalSuiteOptions,
+  selectedCase: EvalSelectedCase,
+  row: CandidateRow,
+  cellId: string,
+): string {
+  const { taskProfile } = selectedCase;
+  return evalCellTrialId({
+    datasetId: options.datasetId,
+    cellId,
+    arm: {
+      variant: candidateVariant(candidateRowForProfile(row, taskProfile), selectedCase),
+      recipeLibraries: candidateRecipeLibraries(row),
+      skillsRef: row.skillsRef.trim(),
+    },
+    repeat: row.repeat,
+    nonce: Date.now(),
+    reviewMaxRetries: evalCaseReviewRetries(taskProfile, options.reviewMaxRetries),
+  });
+}
+
+export async function launchEvalCockpitLocalSuite(
+  options: EvalCockpitLaunchLocalSuiteOptions,
+): Promise<void> {
+  options.setError('');
+  const problem = launchProblem(options);
+  if (problem) {
+    options.setError(problem);
+    return;
+  }
+  options.setSuiteCapGroupId(options.capGroupId);
+  options.setSuiteCells(plannedCells(options));
   options.clearEvalPackageSnapshots();
   options.resetAppendResults();
   options.resetEvalResultsByCase();
@@ -182,14 +217,10 @@ export async function launchEvalCockpitLocalSuite(
         } else {
           evalResult = await gateway.request<EvalExperimentCreateResult>(
             Methods.EVAL_EXPERIMENT_CREATE,
-            {
-              project: selectedCase.project || options.project.trim(),
-              taskProfile: selectedCase.taskProfile,
-              source: selectedCase.source,
-              objective: selectedCase.objective || undefined,
-              datasetId: options.datasetId,
-              datasetItemId: selectedCase.datasetItemId,
-            },
+            evalExperimentCreateParams(
+              launchCaseForSelected(selectedCase, options.project),
+              options.datasetId,
+            ),
             60_000,
           );
         }
@@ -210,21 +241,17 @@ export async function launchEvalCockpitLocalSuite(
           experimentManifestPath: evalResult.experimentManifestPath,
         });
         try {
-          options.setBusy(`Launching ${options.candidateLabel(row)} for ${selectedCase.label}`);
+          options.setBusy(
+            `Launching ${options.candidateLabel(row, selectedCase)} for ${selectedCase.label}`,
+          );
           if (options.mock) {
             mockPatchForCell(options, selectedCase, row, cellId, options.datasetId);
             continue;
           }
-          const trialId = trialIdForCell({
-            datasetId: options.datasetId,
-            cellId,
-            repeat: row.repeat,
-            nonce: Date.now(),
-          });
+          const trialId = trialIdForCell(options, selectedCase, row, cellId);
           const queueRequest = buildEvalCellQueueRequest({
             selectedCase,
             row,
-            primaryCase: options.selectedCases[0],
             choices: options.candidateTemplateChoices(selectedCase.taskProfile),
             projectFallback: options.project,
             evalResult,
@@ -232,6 +259,7 @@ export async function launchEvalCockpitLocalSuite(
             capGroupId: options.capGroupId,
             cellId,
             trialId,
+            reviewMaxRetries: options.reviewMaxRetries,
           });
           await gateway.request<DispatchQueueAddResult>(
             Methods.DISPATCH_QUEUE_ADD,

@@ -9,21 +9,26 @@ import type {
   ResultPackageManifest,
   Run,
 } from '@farmslot/protocol';
+import { evalCellTrialId } from '@farmslot/protocol';
 
 import { setObservedVisibleModels } from '../../utils/runner-visible-models.js';
 
 import {
-  activeEvalRunCount,
   applyCandidateRunner,
   axesForCandidateRow,
-  buildEvalCellQueueRequest,
   candidateLabel,
   candidateModelOptions,
   candidateTemplateChoices,
   candidateVariant,
-  capGroupIdForDataset,
-  datasetIdForSelectedCases,
   defaultRows,
+  planCandidateLabel,
+  sanitizeCandidateRows,
+  unusedCandidateId,
+} from './eval-candidate-model.js';
+import {
+  activeEvalRunCount,
+  buildEvalCellQueueRequest,
+  datasetIdForSelectedCases,
   evalPackageHarnessModel,
   filterPackageRowsByHarness,
   groupPackageRowsByHarnessModel,
@@ -32,9 +37,7 @@ import {
   packageProjectionFromManifest,
   packageRowsForEvalCockpit,
   queuedEvalItemsForCapGroup,
-  sanitizeCandidateRows,
   sanitizeSelectedCases,
-  trialIdForCell,
 } from './eval-cockpit-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 import type { EvalSelectedCase } from './eval-suite-helpers.js';
@@ -236,7 +239,9 @@ test('dataset and cap group helpers keep suite identity independent from candida
     datasetIdForSelectedCases([first, second], 'fallback'),
     datasetIdForSelectedCases([second, first], 'fallback'),
   );
-  assert.equal(capGroupIdForDataset('farm-abcd'), 'suite-farm-abcd');
+  const stored = { ...first, datasetId: 'saved' };
+  assert.equal(datasetIdForSelectedCases([stored], 'fallback'), 'saved');
+  assert.notEqual(datasetIdForSelectedCases([stored, second], 'fallback'), 'saved');
 });
 
 test('candidate label and variant helpers derive stable strategy display data', () => {
@@ -252,9 +257,10 @@ test('buildEvalCellQueueRequest keeps trial params and queue metadata in sync', 
   const selectedCase = makeCase();
   const row = makeRow({ label: 'Custom candidate', model: 'gpt-5.4 mini' });
   const evalResult = makeEvalResult({ experimentKey: 'experiment-fixture-key' });
-  const trialId = trialIdForCell({
+  const trialId = evalCellTrialId({
     datasetId: 'dataset-1',
     cellId: 'selection-1:candidate-a',
+    arm: { variant: 'fix-bug-codex' },
     repeat: false,
     nonce: 'ignored-for-stable-trials',
   });
@@ -262,7 +268,6 @@ test('buildEvalCellQueueRequest keeps trial params and queue metadata in sync', 
   const request = buildEvalCellQueueRequest({
     selectedCase,
     row,
-    primaryCase: selectedCase,
     choices: candidateTemplateChoices('fix-bug', []),
     projectFallback: 'fallback-project',
     evalResult,
@@ -285,6 +290,48 @@ test('buildEvalCellQueueRequest keeps trial params and queue metadata in sync', 
   });
 });
 
+test('each case of a mixed plan is recorded under its own profile', () => {
+  const plan = [makeCase(), makeCase({ selectionId: 'dev', taskProfile: 'dev' })];
+  const request = (row: CandidateRow) =>
+    buildEvalCellQueueRequest({
+      selectedCase: plan[1],
+      row,
+      choices: candidateTemplateChoices('dev', []),
+      projectFallback: '',
+      evalResult: makeEvalResult(),
+      datasetId: 'dataset-1',
+      capGroupId: 'suite-dataset-1',
+      cellId: 'dev:candidate-a',
+      trialId: 'trial',
+    }).evalCell.trialStartParams;
+  const own = request(makeRow());
+  assert.equal(own.label, 'Dev replay · Codex / gpt-5.5');
+  assert.equal(own.variant, 'dev-codex-gpt-5-5');
+  assert.deepEqual(own.axes?.prompt, { name: 'dev' });
+  const explicit = request(makeRow({ label: 'Mine', promptName: 'house-style' }));
+  assert.equal(explicit.label, 'Mine');
+  assert.deepEqual(explicit.axes?.prompt, { name: 'house-style' });
+  // Another recipe or template says nothing about the prompt, and a typed profile name does.
+  const recipe = request(makeRow({ baseRecipePath: 'recipes/beta.md' }));
+  assert.deepEqual([recipe.variant, recipe.axes?.prompt], [own.variant, { name: 'dev' }]);
+  assert.deepEqual(request(makeRow({ promptName: 'proof' })).axes?.prompt, { name: 'proof' });
+  const [linked] = sanitizeCandidateRows(JSON.parse(JSON.stringify([makeRow()])));
+  assert.equal(linked.promptName, '', 'a link keeps an unnamed prompt unnamed');
+  assert.match(planCandidateLabel(makeRow(), plan, []), /^Mixed profiles/);
+  assert.match(planCandidateLabel(makeRow(), [plan[0]], []), /^Bugfix replay/);
+});
+
+test('restored arms keep one id each, and a new arm takes a free one', () => {
+  const rows = sanitizeCandidateRows([
+    makeRow({ id: 'replay-candidate' }),
+    makeRow({ id: 'candidate-3' }),
+    makeRow({ id: 'candidate-3' }),
+  ]);
+  const ids = new Set(rows.map((row) => row.id));
+  assert.deepEqual([...ids], ['replay-candidate', 'candidate-3', 'candidate-2']);
+  assert.equal(unusedCandidateId(ids), 'candidate-4');
+});
+
 test('default launch omits the template axis and explicit templates retain their digest', () => {
   const row = makeRow();
   const choices = candidateTemplateChoices('fix-bug', []);
@@ -293,7 +340,6 @@ test('default launch omits the template axis and explicit templates retain their
   const request = buildEvalCellQueueRequest({
     selectedCase,
     row,
-    primaryCase: selectedCase,
     choices,
     projectFallback: '',
     evalResult: makeEvalResult(),

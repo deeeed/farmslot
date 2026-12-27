@@ -162,9 +162,6 @@ export const datasetStyles = [
       width: 100%;
       overflow-wrap: anywhere;
     }
-    .cards .case {
-      padding: 12px;
-    }
     .pin span {
       display: block;
       font-size: 11px;

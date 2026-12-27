@@ -1,14 +1,27 @@
-import { runDisplayTitle, runListEvidenceSummary } from '@farmslot/protocol';
 import {
   type DiffStat,
+  evalCaseBaseSha,
   type EvalExperimentSource,
+  type EvalLaunchProof,
   type EvalPackageSource,
+  evalSlug as slugFor,
+  evalStableHash as stableIdHash,
   type EvalTaskProfile,
   isTerminalRunStatus,
   type PRStatus,
   type Run,
+  runDisplayTitle,
+  runListEvidenceSummary,
   type RunListRow,
 } from '@farmslot/protocol';
+
+import {
+  githubPrUrl,
+  githubPrUrlFromRef,
+  normalizeGithubPrRef,
+  prNumberFromRef,
+  QUALIFIED_PR,
+} from './github-pr-ref.js';
 
 export type EvalCaseSourceKind = EvalExperimentSource['kind'];
 export type EvalCaseFilterKind = EvalCaseSourceKind | 'all';
@@ -71,7 +84,19 @@ export interface EvalSelectedCase {
   runId?: string;
   familyId?: string;
   packagePath?: string;
+  /** Set while the case is a stored one; an edited copy loses it. */
+  datasetId?: string;
+  /** Commit the case starts from, when its source recorded one. */
+  baseSha?: string;
+  proof?: EvalLaunchProof;
+  /** The stored case an edited copy takes its QA inputs from; a link never carries them. */
+  qaInputsFrom?: { datasetId: string; caseId: string };
 }
+
+/** What an operator can set on a basket case. */
+export type EvalCasePatch = Partial<
+  Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile' | 'proof'>
+>;
 
 export interface EvalCaseFilters {
   query: string;
@@ -97,25 +122,12 @@ function normalizedText(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/\s+/g, ' ');
 }
 
-export function stableIdHash(input: string): string {
-  let hash = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  const mask = 0xffffffffffffffffn;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= BigInt(input.charCodeAt(i));
-    hash = (hash * prime) & mask;
-  }
-  return hash.toString(16).padStart(16, '0');
-}
-
-export function slugFor(value: string, fallback = 'item'): string {
-  return (
-    normalizedText(value)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48) || fallback
-  );
+/** One acceptance criterion per line. */
+export function criteriaFromText(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 export function objectiveHashFor(objective: string): string {
@@ -240,34 +252,6 @@ function prSearchText(pr: PRStatus): string {
     .toLowerCase();
 }
 
-function githubPrUrl(repo: string, prNumber: number): string {
-  return `https://github.com/${repo}/pull/${prNumber}`;
-}
-
-export function normalizeGithubPrRef(value: string | null | undefined): string {
-  const trimmed = normalizedText(value);
-  if (!trimmed) return '';
-  const urlMatch = trimmed.match(
-    /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#].*)?$/i,
-  );
-  if (urlMatch) return `${urlMatch[1]}#${urlMatch[2]}`;
-  const shorthandMatch = trimmed.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
-  if (shorthandMatch) return `${shorthandMatch[1]}#${shorthandMatch[2]}`;
-  return trimmed;
-}
-
-function githubPrUrlFromRef(ref: string | null | undefined): string {
-  const normalized = normalizeGithubPrRef(ref);
-  const match = normalized.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
-  return match ? githubPrUrl(match[1], Number(match[2])) : '';
-}
-
-function prNumberFromRef(ref: string | null | undefined): string {
-  const normalized = normalizeGithubPrRef(ref);
-  const match = normalized.match(/#(\d+)$/);
-  return match?.[1] ?? '';
-}
-
 function caseSearchHaystack(item: EvalCaseCatalogItem): string {
   return [
     item.searchText,
@@ -298,7 +282,7 @@ function githubPrUrlFromRun(run: RunListRow): string | undefined {
     (link) => /^pr$/i.test(link.label) && /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(link.url),
   );
   if (linked) return linked.url;
-  const match = run.ticketOrPr.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
+  const match = run.ticketOrPr.match(QUALIFIED_PR);
   return match ? githubPrUrl(match[1], Number(match[2])) : undefined;
 }
 
@@ -447,6 +431,8 @@ export function catalogItemFromManual(input: {
   packagePath?: string;
   gitRef?: string;
   gitRepository?: string;
+  gitBaseSha?: string;
+  gitHeadSha?: string;
 }): EvalCaseCatalogItem | null {
   let source: EvalExperimentSource | null = null;
   if (input.kind === 'merged-pr') {
@@ -464,10 +450,20 @@ export function catalogItemFromManual(input: {
   } else {
     const ref = normalizedText(input.gitRef);
     if (!ref) return null;
-    source = { kind: 'git-ref', ref, repository: normalizedText(input.gitRepository) || undefined };
+    source = {
+      kind: 'git-ref',
+      ref,
+      repository: normalizedText(input.gitRepository) || undefined,
+      baseSha: normalizedText(input.gitBaseSha) || undefined,
+      headSha: normalizedText(input.gitHeadSha) || undefined,
+    };
   }
   const sourceKey = canonicalSourceIdentity(source);
-  const label = normalizedText(input.label) || sourceKey.replace(/^[^:]+:/, '');
+  const pinned =
+    source.kind === 'git-ref'
+      ? `${source.repository ? `${source.repository}@` : ''}${source.ref} · ${(source.baseSha ?? '').slice(0, 8)}`
+      : '';
+  const label = normalizedText(input.label) || pinned || sourceKey.replace(/^[^:]+:/, '');
   return {
     id: `manual-${stableIdHash(sourceKey)}`,
     sourceKey,
@@ -494,29 +490,27 @@ export function catalogItemFromManual(input: {
   };
 }
 
+/** The listed case of a PR. `owner/repo#N` and URLs name one PR; a bare number must have one match. */
 export function findCatalogItemForPrRef(
   items: readonly EvalCaseCatalogItem[],
   ref: string | null | undefined,
 ): EvalCaseCatalogItem | null {
   const normalized = normalizeGithubPrRef(ref).toLowerCase();
-  if (!normalized) return null;
-  const direct = items.find((item) => item.prRef?.toLowerCase() === normalized);
-  if (direct) return direct;
-  const sourceKey = canonicalSourceIdentity({ kind: 'merged-pr', ref: normalized });
-  const bySource = items.find((item) => item.sourceKey.toLowerCase() === sourceKey);
-  if (bySource) return bySource;
-  const prNumber = Number(prNumberFromRef(normalized));
-  if (Number.isFinite(prNumber)) {
-    const byPrNumber = items.find((item) => item.prNumber === prNumber);
-    if (byPrNumber) return byPrNumber;
+  if (QUALIFIED_PR.test(normalized)) {
+    const sourceKey = canonicalSourceIdentity({ kind: 'merged-pr', ref: normalized });
+    return (
+      items.find(
+        (item) =>
+          item.sourceKey === sourceKey ||
+          [item.prRef, item.prUrl].some(
+            (own) => normalizeGithubPrRef(own).toLowerCase() === normalized,
+          ),
+      ) ?? null
+    );
   }
-  const needles = caseSearchNeedles(normalized);
-  return (
-    items.find((item) => {
-      const haystack = caseSearchHaystack(item);
-      return needles.some((needle) => haystack.includes(needle));
-    }) ?? null
-  );
+  const prNumber = Number(normalized.match(/^#?(\d+)$/)?.[1]);
+  const numbered = items.filter((item) => item.prNumber === prNumber);
+  return numbered.length === 1 ? numbered[0] : null;
 }
 
 export function buildCaseCatalog(input: {
@@ -608,36 +602,9 @@ export function formatCaseDate(
   return item.primaryDateLabel ? `${item.primaryDateLabel} ${display}` : display;
 }
 
-export function generatedCandidateVariant(input: {
-  taskProfile?: EvalTaskProfile;
-  templateName?: string;
-  templateHash?: string;
-  runner?: string;
-  model?: string;
-  repeat?: boolean;
-}): string {
-  const taskSlug = slugFor(input.taskProfile ?? 'eval', 'eval');
-  const templateSlug = input.templateName ? slugFor(input.templateName, '') : '';
-  const templateIsDefaultForTask = [
-    taskSlug,
-    `${taskSlug}-md`,
-    `${taskSlug}-template`,
-    `${taskSlug}-template-md`,
-  ].includes(templateSlug);
-  const parts = [
-    taskSlug,
-    templateIsDefaultForTask ? '' : templateSlug || 'template',
-    input.runner || 'runner',
-    input.model || 'model',
-    input.templateHash ? input.templateHash.slice(0, 8) : '',
-    input.repeat ? 'repeat' : '',
-  ].filter(Boolean);
-  return slugFor(parts.join('-'), 'candidate').slice(0, 48);
-}
-
 export function selectedCaseFromCatalog(
   item: EvalCaseCatalogItem,
-  overrides: Partial<Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile'>> = {},
+  overrides: EvalCasePatch = {},
 ): EvalSelectedCase {
   const label = normalizedText(overrides.label) || item.label;
   const objective = normalizedText(overrides.objective ?? item.objective);
@@ -667,13 +634,12 @@ export function selectedCaseFromCatalog(
     runId: item.runId,
     familyId: item.familyId,
     packagePath: item.packagePath,
+    baseSha: evalCaseBaseSha(item.source) ?? undefined,
+    ...(taskProfile === 'proof' && overrides.proof ? { proof: overrides.proof } : {}),
   };
 }
 
-export function updateSelectedCase(
-  item: EvalSelectedCase,
-  patch: Partial<Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile'>>,
-): EvalSelectedCase {
+export function updateSelectedCase(item: EvalSelectedCase, patch: EvalCasePatch): EvalSelectedCase {
   const objective = normalizedText(patch.objective ?? item.objective);
   const taskProfile = patch.taskProfile ?? item.taskProfile;
   const label = normalizedText(patch.label) || item.label;
@@ -687,22 +653,24 @@ export function updateSelectedCase(
     ...item,
     selectionId: datasetItemId,
     datasetItemId,
+    datasetId: undefined,
+    ...(item.datasetId && item.proof?.qaInputs
+      ? { qaInputsFrom: { datasetId: item.datasetId, caseId: item.datasetItemId } }
+      : {}),
     label,
     objective,
     objectiveHash: objectiveHashFor(objective),
     taskProfile,
+    proof: patch.proof ?? item.proof,
   };
 }
 
 export function addCasesToBasket(
   existing: readonly EvalSelectedCase[],
-  additions: readonly EvalCaseCatalogItem[],
+  additions: readonly EvalSelectedCase[],
 ): EvalSelectedCase[] {
   const byId = new Map(existing.map((item) => [item.datasetItemId, item]));
-  for (const addition of additions) {
-    if (!addition.selectable) continue;
-    const selected = selectedCaseFromCatalog(addition);
-    if (!byId.has(selected.datasetItemId)) byId.set(selected.datasetItemId, selected);
-  }
+  for (const addition of additions)
+    if (!byId.has(addition.datasetItemId)) byId.set(addition.datasetItemId, addition);
   return [...byId.values()];
 }

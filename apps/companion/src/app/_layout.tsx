@@ -157,6 +157,7 @@ function CompanionRootLayout() {
             <Stack.Protected guard={farm}>
               <Stack.Screen name="pr-automation" options={{ headerShown: false }} />
               <Stack.Screen name="analytics" options={{ headerShown: false }} />
+              <Stack.Screen name="evals" options={{ headerShown: false }} />
               <Stack.Screen
                 name="filters"
                 options={{

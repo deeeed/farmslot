@@ -1,15 +1,21 @@
 import { html, nothing } from 'lit';
 
-import type { EvalTaskProfile } from '@farmslot/protocol';
+import {
+  EVAL_REVIEW_RETRY_CHOICES,
+  evalReviewRetriesHelp,
+  type EvalReviewRetryChoice,
+  type EvalTaskProfile,
+} from '@farmslot/protocol';
 import { defaultModelForRunner, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import '../shared/review-dispatch-picker.js';
 
 import { EVAL_CANDIDATE_RUNNERS } from '../../utils/runner-options.js';
 import { visibleReviewDispatchCatalog } from '../../utils/runner-visible-models.js';
+import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import type { ReviewDispatchChangeDetail } from '../shared/review-dispatch-picker.js';
 
-import { type CandidateTemplateChoice, EVAL_REVIEW_MODE_OPTIONS } from './eval-cockpit-model.js';
+import { type CandidateTemplateChoice, EVAL_REVIEW_MODE_LABELS } from './eval-candidate-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 
 const executionPickers = new WeakMap<CandidateRow, ReviewDispatchViewModel>();
@@ -40,8 +46,8 @@ function executionPicker(row: CandidateRow) {
 
 export interface EvalCockpitCandidateMatrixRenderOptions {
   candidateRows: readonly CandidateRow[];
-  selectedCaseCount: number;
-  enabledCandidateCount: number;
+  reviewMaxRetries: number;
+  setReviewMaxRetries: (value: EvalReviewRetryChoice) => void;
   selectedTaskProfile: EvalTaskProfile;
   advancedStrategyOpen: boolean;
   candidateTemplateOptionsLoading: boolean;
@@ -60,26 +66,105 @@ export interface EvalCockpitCandidateMatrixRenderOptions {
   candidateVariant: (row: CandidateRow) => string;
 }
 
+function renderReviewRounds(
+  options: Pick<
+    EvalCockpitCandidateMatrixRenderOptions,
+    'reviewMaxRetries' | 'setReviewMaxRetries' | 'selectedTaskProfile'
+  >,
+) {
+  const { reviewMaxRetries } = options;
+  return html`<section class="eval-panel" data-testid="eval-review-rounds">
+    <div class="eval-panel-title">Review fix rounds</div>
+    ${renderChoiceButtons({
+      options: EVAL_REVIEW_RETRY_CHOICES,
+      value: EVAL_REVIEW_RETRY_CHOICES.find((choice) => Number(choice) === reviewMaxRetries) ?? '0',
+      ariaLabel: 'Review fix rounds',
+      testId: 'eval-review-retries',
+      onSelect: options.setReviewMaxRetries,
+    })}
+    <p class="eval-help">
+      ${evalReviewRetriesHelp(reviewMaxRetries)} Applies to every arm; proof cases always run
+      without fix rounds.
+    </p>
+  </section>`;
+}
+
+function renderPromptFields(
+  row: CandidateRow,
+  updateRow: EvalCockpitCandidateMatrixRenderOptions['updateRow'],
+) {
+  return html`<label class="field-label"
+      >Prompt name
+      <input
+        placeholder="each case's own profile"
+        .value=${row.promptName}
+        @input=${(e: InputEvent) =>
+          updateRow(row.id, {
+            promptName: (e.target as HTMLInputElement).value,
+          })}
+      />
+    </label>
+    <label class="field-label"
+      >Prompt hash
+      <input
+        placeholder="optional hash"
+        .value=${row.promptHash}
+        @input=${(e: InputEvent) =>
+          updateRow(row.id, {
+            promptHash: (e.target as HTMLInputElement).value,
+          })}
+      />
+    </label>`;
+}
+
+/** What the arm's worker is given besides its template. */
+function renderArmResources(
+  row: CandidateRow,
+  updateRow: EvalCockpitCandidateMatrixRenderOptions['updateRow'],
+) {
+  return html`<div class="candidate-advanced-grid">
+    <label class="field-label"
+      >Recipe libraries
+      <input
+        data-testid="eval-arm-libraries"
+        placeholder="Project's own set"
+        .value=${row.recipeLibraries}
+        @input=${(e: InputEvent) =>
+          updateRow(row.id, {
+            recipeLibraries: (e.target as HTMLInputElement).value,
+          })}
+      />
+      <small class="base-choice-note">Names separated by commas.</small>
+    </label>
+    <label class="field-label"
+      >Skills ref
+      <input
+        placeholder="Project's current skills"
+        .value=${row.skillsRef}
+        @input=${(e: InputEvent) =>
+          updateRow(row.id, {
+            skillsRef: (e.target as HTMLInputElement).value,
+          })}
+      />
+      <small class="base-choice-note">Branch, tag or commit of the skills repo.</small>
+    </label>
+  </div>`;
+}
+
 export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMatrixRenderOptions) {
-  const trialCount = options.selectedCaseCount * options.enabledCandidateCount;
   return html`
+    ${renderReviewRounds(options)}
     <section class="eval-panel candidate-replay-panel">
       <div class="eval-panel-head">
         <div>
-          <div class="eval-panel-title">Candidate replay</div>
+          <div class="eval-panel-title">Candidate arms</div>
           <div class="eval-muted">
-            Dispatch-style isolated replay candidates. Bugfix replay is the default; choosing a dev
-            Reference switches the template to dev. The replay base is selected from each Reference
-            automatically.
+            Every enabled arm runs every case, each in its own fresh trial.
           </div>
         </div>
-        <button class="eval-button" @click=${() => options.addRow()}>Add another candidate</button>
-      </div>
-      <div class="candidate-trial-summary">
-        ${options.selectedCaseCount} Reference case${options.selectedCaseCount === 1 ? '' : 's'} ×
-        ${options.enabledCandidateCount} enabled
-        Candidate${options.enabledCandidateCount === 1 ? '' : 's'} = ${trialCount} isolated
-        trial${trialCount === 1 ? '' : 's'}.
+        <button class="eval-button" data-testid="eval-add-arm" @click=${() => options.addRow()}>
+          Add arm
+        </button>
       </div>
       <div
         class="eval-notice-slot base-choice-note"
@@ -103,8 +188,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                 <div>
                   <div class="candidate-card-title">${options.candidateLabel(row)}</div>
                   <div class="eval-muted">
-                    Candidate ${index + 1} · ${row.runner || 'runner'} / ${row.model || 'model'} ·
-                    isolated from the selected Reference base
+                    Arm ${index + 1} · ${row.runner || 'runner'} / ${row.model || 'model'}
                   </div>
                 </div>
                 <div class="candidate-card-actions">
@@ -126,17 +210,14 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
 
               <div class="dispatch-like-block">
                 <label class="field-label"
-                  >Candidate name
+                  >Arm name
                   <input
                     placeholder=${options.generatedCandidateLabel(row)}
                     .value=${row.label}
                     @input=${(e: InputEvent) =>
                       options.updateRow(row.id, { label: (e.target as HTMLInputElement).value })}
                   />
-                  <small class="base-choice-note"
-                    >Editable display name for remembering this candidate. Leave blank to use the
-                    generated name.</small
-                  >
+                  <small class="base-choice-note">Leave blank to use the generated name.</small>
                 </label>
               </div>
 
@@ -179,16 +260,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                 </div>
               </div>
 
-              <div class="start-ref-field">
-                <div class="field-label">Replay base</div>
-                <div class="base-choice-row">
-                  <span class="choice-chip active">Reference before-commit</span>
-                  <span class="base-choice-note"
-                    >Set automatically from the selected Reference package or merged PR. Each
-                    Candidate runs in a fresh artifact-only family.</span
-                  >
-                </div>
-              </div>
+              ${renderArmResources(row, options.updateRow)}
 
               <details
                 class="candidate-template-details"
@@ -198,11 +270,10 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                 }}
               >
                 <summary>
-                  Advanced optional axes <span>${options.candidateTemplateSummary(row)}</span>
+                  Advanced axes <span>${options.candidateTemplateSummary(row)}</span>
                 </summary>
                 <p class="advanced-help">
-                  Usually leave these alone. They are for exact template/prompt/harness
-                  reproducibility when comparing template revisions, not for normal bugfix replay.
+                  Pin an exact template, prompt or harness when you compare revisions of one.
                 </p>
                 <div class="candidate-advanced-grid">
                   <div class="field-label">
@@ -230,27 +301,7 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                         })}
                     />
                   </label>
-                  <label class="field-label"
-                    >Prompt name
-                    <input
-                      .value=${row.promptName}
-                      @input=${(e: InputEvent) =>
-                        options.updateRow(row.id, {
-                          promptName: (e.target as HTMLInputElement).value,
-                        })}
-                    />
-                  </label>
-                  <label class="field-label"
-                    >Prompt hash
-                    <input
-                      placeholder="optional hash"
-                      .value=${row.promptHash}
-                      @input=${(e: InputEvent) =>
-                        options.updateRow(row.id, {
-                          promptHash: (e.target as HTMLInputElement).value,
-                        })}
-                    />
-                  </label>
+                  ${renderPromptFields(row, options.updateRow)}
                   <label class="field-label"
                     >Harness ref
                     <input
@@ -273,25 +324,16 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
                         })}
                     />
                   </label>
-                  <label class="field-label"
-                    >Review loop
-                    <select
-                      .value=${row.reviewMode}
-                      @change=${(e: Event) =>
-                        options.updateRow(row.id, {
-                          reviewMode: (e.target as HTMLSelectElement)
-                            .value as CandidateRow['reviewMode'],
-                        })}
-                    >
-                      ${EVAL_REVIEW_MODE_OPTIONS.map(
-                        (option) => html`<option value=${option.mode}>${option.label}</option>`,
-                      )}
-                    </select>
-                    <span class="base-choice-note"
-                      >${EVAL_REVIEW_MODE_OPTIONS.find((option) => option.mode === row.reviewMode)
-                        ?.description}</span
-                    >
-                  </label>
+                  <div class="field-label">
+                    Review label
+                    ${renderChoiceButtons({
+                      options: ['none', 'default', 'custom'] as const,
+                      value: row.reviewMode,
+                      labels: EVAL_REVIEW_MODE_LABELS,
+                      ariaLabel: 'Review label',
+                      onSelect: (reviewMode) => options.updateRow(row.id, { reviewMode }),
+                    })}
+                  </div>
                   ${row.reviewMode === 'custom'
                     ? html`
                         <label class="field-label"

@@ -106,7 +106,7 @@
       "route": "evals",
       "href": "#evals",
       "tag": "eval-cockpit",
-      "kind": "alpha"
+      "kind": "cached"
     },
     {
       "route": "finetune",

@@ -88,6 +88,7 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'runs', icon: '@', label: 'Runs', section: 'primary' },
   { route: 'prs', icon: '&', label: 'PRs', section: 'primary' },
   { route: 'drops', icon: '[]', label: 'Drops', section: 'primary' },
+  { route: 'evals', icon: '$', label: 'Evals', section: 'primary' },
   { route: 'copilot', icon: '✦', label: 'Co-Pilot', section: 'secondary' },
   { route: 'dispatch', icon: '!', label: 'Dispatch', section: 'secondary' },
   { route: 'config', icon: '~', label: 'Settings', section: 'secondary' },
@@ -100,7 +101,6 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
     maturity: 'alpha',
   },
   { route: 'analytics', icon: '^', label: 'Analytics', section: 'secondary', maturity: 'alpha' },
-  { route: 'evals', icon: '$', label: 'Evals', section: 'secondary', maturity: 'alpha' },
   { route: 'finetune', icon: '%', label: 'Finetune', section: 'secondary', maturity: 'alpha' },
   { route: 'doctor', icon: '+', label: 'Doctor', section: 'secondary' },
 ];

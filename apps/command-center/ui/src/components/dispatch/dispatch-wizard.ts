@@ -2258,7 +2258,7 @@ export class DispatchWizard extends DispatchWizardState {
         this._devInteractiveProfile = profile;
       },
       openEvals: () => {
-        navigateHash('evals');
+        navigateHash('evals?view=plan');
       },
       enterComparisonFlow: () => this._enterComparisonFlow(),
       openComparisonPicker: () => {

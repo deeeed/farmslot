@@ -67,7 +67,7 @@ export const FEATURE_FLAG_DEFINITIONS: Readonly<Record<FeatureFlagId, FeatureFla
   alphaFeatures: {
     id: 'alphaFeatures',
     label: 'Alpha & experimental screens',
-    description: 'Evals, Intelligence, Analytics, Finetune, Roadmap, Backlog, and Graphs',
+    description: 'Intelligence, Analytics, Finetune, Roadmap, Backlog, and Graphs',
     defaultEnabled: false,
     surfaces: ['command-center'],
     category: 'experimental',

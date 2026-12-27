@@ -12,6 +12,7 @@ import type {
   RunDecisionPayload,
 } from '../contracts/runs.js';
 
+import { evalFixRounds } from './eval-run-groups.js';
 import {
   firstRunEvidenceVisualPair,
   listStepArtifactPaths,
@@ -178,9 +179,14 @@ function summaryEngineState(engineState: Run['engineState']): RunListEngineState
     ...rest
   } = engineState;
   /* eslint-enable @typescript-eslint/no-unused-vars */
-  // Only the operator's display metadata: the link also holds blind inputs and host paths.
+  // Only the operator's display metadata and round count: the link also holds blind inputs and
+  // host paths.
   const display = evalExperiment?.display;
-  const kept = { ...rest, ...(display ? { evalExperiment: { display } } : {}) };
+  const fixRounds = evalFixRounds(evalExperiment);
+  const kept = {
+    ...rest,
+    ...(display ? { evalExperiment: { display, ...(fixRounds ? { fixRounds } : {}) } } : {}),
+  };
   if (!publishGate) return kept;
   const {
     gateSummary: _gateSummary,

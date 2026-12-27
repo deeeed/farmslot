@@ -1,14 +1,11 @@
 import { html, nothing } from 'lit';
 
-import type { EvalTaskProfile } from '@farmslot/protocol';
-
 import {
   type EvalCaseCatalogItem,
   type EvalCaseFilterKind,
   type EvalCaseFilterTaskProfile,
   type EvalCaseSortDirection,
   type EvalCaseSortKey,
-  type EvalSelectedCase,
   formatCaseDate,
 } from './eval-suite-helpers.js';
 
@@ -17,8 +14,6 @@ export interface EvalCockpitCaseBrowserRenderOptions {
   preview: EvalCaseCatalogItem | null;
   projects: readonly string[];
   statuses: readonly string[];
-  selectedCases: readonly EvalSelectedCase[];
-  enabledCandidateCount: number;
   referencePickerOpen: boolean;
   caseQuery: string;
   caseProjectFilter: string;
@@ -29,16 +24,9 @@ export interface EvalCockpitCaseBrowserRenderOptions {
   caseSortDirection: EvalCaseSortDirection;
   previewCaseId: string;
   manualEntryOpen: boolean;
-  openReferencePicker: () => void;
   closeReferencePicker: () => void;
-  catalogItemForSelectedCase: (selected: EvalSelectedCase) => EvalCaseCatalogItem | null;
   renderPreviewLinks: (preview: EvalCaseCatalogItem) => unknown;
   renderPreviewStats: (preview: EvalCaseCatalogItem) => unknown;
-  updateBasketCase: (
-    selectionId: string,
-    patch: Partial<Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile'>>,
-  ) => void;
-  removeBasketCase: (selectionId: string) => void;
   setCaseQuery: (value: string) => void;
   setCaseProjectFilter: (value: string) => void;
   setCaseTaskProfileFilter: (value: EvalCaseFilterTaskProfile) => void;
@@ -51,121 +39,28 @@ export interface EvalCockpitCaseBrowserRenderOptions {
   renderManualEntry: () => unknown;
 }
 
+function renderManualToggle(options: EvalCockpitCaseBrowserRenderOptions) {
+  return html`<div class="manual-toggle-row">
+      <button
+        class="link-button"
+        data-testid="eval-manual-toggle"
+        @click=${() => {
+          options.setManualEntryOpen(!options.manualEntryOpen);
+        }}
+      >
+        ${options.manualEntryOpen ? 'Hide exact entry' : 'Case not listed'}
+      </button>
+      <span
+        >Manual entry is for exact PR/package/git refs when no matching Farmslot run/package is
+        listed.</span
+      >
+    </div>
+    ${options.manualEntryOpen ? options.renderManualEntry() : nothing}`;
+}
+
 export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRenderOptions) {
-  const trialCount = options.selectedCases.length * options.enabledCandidateCount;
   const preview = options.preview;
   return html`
-    <section class="eval-panel reference-replay-panel">
-      <div class="eval-panel-head">
-        <div>
-          <div class="eval-panel-title">Reference to replay</div>
-          <div class="eval-muted">
-            ${options.selectedCases.length
-              ? `${options.selectedCases.length} Reference${options.selectedCases.length === 1 ? '' : 's'} × ${options.enabledCandidateCount} enabled Candidate${options.enabledCandidateCount === 1 ? '' : 's'} = ${trialCount} artifact-only replay trial${trialCount === 1 ? '' : 's'}.`
-              : 'Choose an old merged PR or completed BUG/DEV run. Farmslot prefers matching run evidence before falling back to GitHub PR diff.'}
-          </div>
-        </div>
-        <button
-          class="eval-button primary choose-references"
-          @click=${() => {
-            options.openReferencePicker();
-          }}
-        >
-          ${options.selectedCases.length ? 'Change / add Reference' : 'Choose Reference'}
-        </button>
-      </div>
-      ${options.selectedCases.length
-        ? html`
-            <div class="reference-summary-list">
-              ${options.selectedCases.map((item) => {
-                const source = options.catalogItemForSelectedCase(item);
-                return html`
-                  <div class="reference-summary-card selected-reference-card">
-                    <div class="selected-reference-main">
-                      <div><strong>${item.label}</strong></div>
-                      <small
-                        >${item.project} · ${item.taskProfile} ·
-                        ${item.kind}${item.runId ? ` · run ${item.runId.slice(0, 8)}` : ''}</small
-                      >
-                      <div class="selected-reference-meta">
-                        <span class=${`run-type-chip ${item.taskProfile}`}
-                          >${item.taskProfile === 'fix-bug' ? 'BUG' : 'DEV'}</span
-                        >
-                        <span class="status-pill">${item.suitabilityLabel}</span>
-                        ${item.runStatusLabel
-                          ? html`<span class="status-pill">${item.runStatusLabel}</span>`
-                          : nothing}
-                      </div>
-                      ${source
-                        ? html`${options.renderPreviewLinks(source)}${options.renderPreviewStats(
-                            source,
-                          )}`
-                        : nothing}
-                      <details class="reference-options">
-                        <summary>Reference options</summary>
-                        <div class="reference-options-grid">
-                          <label
-                            >Display label
-                            <input
-                              .value=${item.label}
-                              @input=${(e: InputEvent) =>
-                                options.updateBasketCase(item.selectionId, {
-                                  label: (e.target as HTMLInputElement).value,
-                                })}
-                          /></label>
-                          <label
-                            >Task profile
-                            <select
-                              .value=${item.taskProfile}
-                              @change=${(e: Event) =>
-                                options.updateBasketCase(item.selectionId, {
-                                  taskProfile: (e.target as HTMLSelectElement)
-                                    .value as EvalTaskProfile,
-                                })}
-                            >
-                              <option value="fix-bug">fix-bug</option>
-                              <option value="dev">dev</option>
-                            </select>
-                          </label>
-                          <label
-                            >Ticket problem
-                            <input
-                              .value=${item.objective}
-                              placeholder="Problem statement from ticket"
-                              @input=${(e: InputEvent) =>
-                                options.updateBasketCase(item.selectionId, {
-                                  objective: (e.target as HTMLInputElement).value,
-                                })}
-                          /></label>
-                        </div>
-                      </details>
-                    </div>
-                    <div class="selected-reference-actions">
-                      <button
-                        class="eval-button"
-                        @click=${() => {
-                          options.openReferencePicker();
-                        }}
-                      >
-                        Change
-                      </button>
-                      <button
-                        class="link-button"
-                        @click=${() => options.removeBasketCase(item.selectionId)}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                `;
-              })}
-            </div>
-          `
-        : html`<div class="empty-state">
-            No Reference selected yet. Click Choose Reference, or paste an exact PR URL in the
-            picker if it is not listed.
-          </div>`}
-    </section>
     ${options.referencePickerOpen
       ? html`
           <div
@@ -178,15 +73,15 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
               class="reference-modal"
               role="dialog"
               aria-modal="true"
-              aria-label="Choose eval References"
+              aria-label="Choose eval cases"
               @click=${(e: Event) => e.stopPropagation()}
             >
               <div class="modal-head">
                 <div>
-                  <div class="eval-panel-title">Choose References</div>
+                  <div class="eval-panel-title">Choose cases</div>
                   <div class="eval-muted">
-                    Search selectable References. Sort by date to find recent merged PRs/runs;
-                    review and PR-complete follow-ups are hidden.
+                    Search merged PRs and finished runs. Sort by date to find recent ones; review
+                    and PR-complete follow-ups are hidden.
                   </div>
                 </div>
                 <button
@@ -234,6 +129,7 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                     <option value="all">all profiles</option>
                     <option value="fix-bug">fix-bug</option>
                     <option value="dev">dev</option>
+                    <option value="proof">proof</option>
                   </select>
                 </label>
                 <label
@@ -328,7 +224,7 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                                   options.addCaseToBasket(item);
                                 }}
                               >
-                                Add Reference
+                                Add case
                               </button>
                             </div>
                           `,
@@ -382,7 +278,7 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                           ?disabled=${!preview.selectable}
                           @click=${() => options.addCaseToBasket(preview)}
                         >
-                          Add Reference
+                          Add case
                         </button>
                       `
                     : html`<div class="empty-state">
@@ -390,23 +286,7 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                       </div>`}
                 </div>
               </div>
-              <div class="manual-toggle-row">
-                <button
-                  class="link-button"
-                  @click=${() => {
-                    options.setManualEntryOpen(!options.manualEntryOpen);
-                  }}
-                >
-                  ${options.manualEntryOpen
-                    ? 'Hide exact reference entry'
-                    : 'Exact reference not listed'}
-                </button>
-                <span
-                  >Manual entry is for exact PR/package/git refs when no matching Farmslot
-                  run/package is listed.</span
-                >
-              </div>
-              ${options.manualEntryOpen ? options.renderManualEntry() : nothing}
+              ${renderManualToggle(options)}
             </section>
           </div>
         `

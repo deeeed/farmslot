@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { EvalCaseCoverage, EvalDatasetCase, SlotStatus } from '@farmslot/protocol';
+
+import { candidateLabel, defaultRows } from './eval-candidate-model.js';
+import { sanitizeSelectedCases } from './eval-cockpit-model.js';
+import { linkedCases } from './eval-cockpit-url-sync.js';
+import {
+  datasetSelectedCases,
+  evalLaunchProblems,
+  pickedDatasetCases,
+  withStoredQaInputs,
+} from './eval-dataset-launch.js';
+import { evalCoverageView, evalSlotReadiness } from './eval-launch-readiness.js';
+import { updateSelectedCase } from './eval-suite-helpers.js';
+
+const stored = (caseId: string, prNumber: number): EvalDatasetCase => ({
+  version: 1,
+  kind: 'eval-case',
+  caseId,
+  project: 'demo',
+  taskProfile: 'fix-bug',
+  label: `Case ${prNumber}`,
+  source: { kind: 'merged-pr', repo: 'example/shop', prNumber },
+  problemStatement: 'The total is stale',
+  objectiveHash: `objective-${prNumber}`,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  candidateStrategies: [],
+});
+const data = {
+  dataset: {
+    version: 1 as const,
+    kind: 'eval-dataset' as const,
+    datasetId: 'dataset-1',
+    project: 'demo',
+    label: 'Checkout',
+    items: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  cases: [stored('case-1', 1), stored('case-2', 2)],
+};
+
+test('a dataset pick keeps its cases, and every case picked is no pick at all', () => {
+  const all = datasetSelectedCases(data, null);
+  assert.deepEqual(
+    all.map((item) => item.datasetItemId),
+    ['case-1', 'case-2'],
+  );
+  assert.equal(pickedDatasetCases(data, all), null);
+  const one = datasetSelectedCases(data, ['case-2']);
+  assert.deepEqual(pickedDatasetCases(data, one), ['case-2']);
+  assert.deepEqual(pickedDatasetCases(data, []), []);
+});
+
+test('a launch needs cases, arms and arms that differ in more than their name', () => {
+  const cases = datasetSelectedCases(data, null);
+  const [arm] = defaultRows();
+  const enabled = { ...arm, enabled: true };
+  assert.deepEqual(evalLaunchProblems(cases, [enabled], 0), []);
+  assert.equal(evalLaunchProblems([], [], 0).length, 2);
+  const renamed = { ...enabled, id: 'other', label: 'Same thing' };
+  assert.match(evalLaunchProblems(cases, [enabled, renamed], 0)[0], /identical/);
+  const libraries = { ...renamed, label: '', recipeLibraries: 'core, social-ai' };
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, libraries], 0), []);
+  const respelled = { ...libraries, id: 'third', recipeLibraries: 'social-ai  core' };
+  assert.match(evalLaunchProblems(cases, [libraries, respelled], 0)[0], /identical/);
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, { ...renamed, repeat: true }], 0), []);
+  // An own review label that says what two fix rounds already record is no difference.
+  const labelled = {
+    ...renamed,
+    reviewMode: 'custom' as const,
+    reviewName: 'worker-fix-rounds',
+    reviewVersion: 'max-2',
+  };
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, labelled], 0), []);
+  assert.match(evalLaunchProblems(cases, [enabled, labelled], 2)[0], /identical/);
+  assert.match(candidateLabel(libraries, cases[0], []), /core \+ social-ai$/);
+});
+
+test('an edited proof copy reads its QA inputs back from the dataset, never from the link', () => {
+  const [entry] = datasetSelectedCases(data, null);
+  const qaInputs = { account: 'demo' };
+  const acceptanceCriteria = ['The total is right'];
+  const copy = updateSelectedCase(
+    { ...entry, taskProfile: 'proof', proof: { acceptanceCriteria, qaProfileId: 'qa', qaInputs } },
+    { label: 'Mine' },
+  );
+  assert.deepEqual(copy.proof?.qaInputs, qaInputs);
+  const link: unknown = JSON.parse(JSON.stringify(linkedCases([copy])));
+  assert.doesNotMatch(JSON.stringify(link), /"qaInputs"/);
+  const [restored] = sanitizeSelectedCases(link);
+  const [arm] = defaultRows();
+  assert.match(evalLaunchProblems([restored], [arm], 0)[0], /QA inputs/);
+  const proofData = { ...data, cases: [{ caseId: 'case-1', proof: { qa: { inputs: qaInputs } } }] };
+  const [filled] = withStoredQaInputs([restored], proofData);
+  assert.deepEqual(filled.proof?.qaInputs, qaInputs);
+  assert.deepEqual(evalLaunchProblems([filled], [arm], 0), []);
+});
+
+test('coverage names the hosts that have the build, and says when none do', () => {
+  const coverage = (status: EvalCaseCoverage['status'], hosts: EvalCaseCoverage['hosts']) =>
+    evalCoverageView({ id: 'a', baseSha: 'a', status, hosts });
+  const host = { machine: 'mac-1', platform: 'ios' as const, status: 'covered' as const };
+  assert.equal(coverage('covered', [host, host]).label, 'Build ready on mac-1');
+  assert.equal(coverage('missing-native-build', []).label, 'Native build missing');
+});
+
+test('slot readiness counts only the free slots of the project', () => {
+  const slot = (project: string, dispatchable: boolean) =>
+    ({ project, dispatchable }) as SlotStatus;
+  assert.deepEqual(
+    evalSlotReadiness([slot('demo', true), slot('demo', false), slot('other', true)], 'demo'),
+    { free: 1, total: 2 },
+  );
+});
