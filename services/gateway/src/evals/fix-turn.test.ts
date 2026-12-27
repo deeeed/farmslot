@@ -399,10 +399,11 @@ type Round = { verdict: 'pass' | 'issues'; issues?: ReviewIssue[] };
 async function multiRound(
   t: TestContext,
   rounds: Round[],
-  end?: 'lost' | 'worker-gone' | 'restart',
+  end?: 'lost' | 'worker-gone' | 'restart' | 'unreadable',
 ) {
   const trial = await judgedTrial(t, 2);
   const { runId, first } = trial;
+  const interrupted = end === 'restart' || end === 'unreadable';
   const relaunchFails = end === 'worker-gone';
   const sent: string[][] = [];
   const modes: unknown[] = [];
@@ -465,6 +466,12 @@ async function multiRound(
           modes.push(args[10]);
           const round = rounds.shift();
           assert.ok(round, 'no review beyond the script');
+          if (end === 'unreadable') {
+            const taskDir = path.basename(path.dirname(getRun(runId)!.taskFile!));
+            const feedback = path.join(repo, 'tasks', taskDir, 'artifacts/review-feedback.md');
+            t.after(() => rm(path.join(repo, 'tasks'), { recursive: true, force: true }));
+            await mkdir(feedback, { recursive: true });
+          }
           return {
             verdict: round.verdict,
             issues: round.issues ?? [],
@@ -476,10 +483,10 @@ async function multiRound(
       },
     });
   const frozen = structuredClone(trial.blindNow().firstOutput);
-  if (end === 'restart')
-    await assert.rejects(runEvalFixTurn(runId, first, turn), /gateway stopped/);
+  if (interrupted)
+    await assert.rejects(runEvalFixTurn(runId, first, turn), /gateway stopped|could not be read/);
   // After a restart the real review entry runs: any send or reviewer launch fails in this fixture.
-  const result = await (end === 'restart'
+  const result = await (interrupted
     ? executeReview(runId, slotId, { validationDepth: 'static-code' })
     : runEvalFixTurn(runId, first, turn));
   assert.deepEqual(trial.blindNow().firstOutput, frozen, 'the first output never moves');
@@ -554,6 +561,14 @@ test('a restart in the second round keeps the first one', async (t) => {
   const { fixTurn, fixTurnRounds } = run.blindNow();
   assert.equal(fixTurn?.finalOutput, undefined, 'a half-done round is not captured');
   assert.equal(fixTurnRounds, undefined);
+});
+
+test('unreadable second-round feedback sends nothing and keeps the first round', async (t) => {
+  const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }], 'unreadable');
+  assert.equal(run.sent.length, 1);
+  assert.equal(run.result.reason, FIX_TURN_INTERRUPTED);
+  assert.equal(run.result.retryCount, 1);
+  assert.deepEqual(run.result.issues, [second]);
 });
 
 test('a worker that cannot be relaunched for the second round says so', async (t) => {

@@ -137,6 +137,23 @@ function deliveredRounds(run: Run, result: ReviewResult): number {
   return result.retryCount - (result.fixDeliveryUnconfirmed ? 1 : 0);
 }
 
+/** What the review loop's result says about the turn, and why it ended without a clean verdict. */
+function turnOutcome(run: Run, first: ReviewResult, result: ReviewResult) {
+  const attempts = result.attempts ?? first.attempts ?? [];
+  const retryCount = deliveredRounds(run, result);
+  // Sent findings that are still open were never re-reviewed: that round's fix was lost.
+  const lost = attempts.length < 2 || (result.verdict === 'issues' && result.feedbackSent);
+  // A blocked, lost or unreviewed fix leaves no new verdict: the latest findings stand.
+  const reviewed = !lost && !result.skipped && result.verdict !== 'blocked';
+  const verdict: EvalFixTurn['verdict'] = reviewed && result.verdict === 'pass' ? 'pass' : 'issues';
+  let ended = result.reason;
+  if (!ended && retryCount > 0 && !reviewed) ended = FIX_TURN_LOST;
+  // Reviewed findings left over with rounds to spare: the worker could not be relaunched for them.
+  if (!ended && reviewed && verdict === 'issues' && retryCount < (first.maxRetries ?? 0))
+    ended = FIX_TURN_UNSENT;
+  return { verdict, attempts, retryCount, ended };
+}
+
 /** Closes what the interrupted turn left open, so no later recovery or resume continues it. */
 async function settleInterruptedContexts(run: Run): Promise<void> {
   const { stopSettledReviewer } = await import('../review/native-review-agent.js');
@@ -175,8 +192,8 @@ async function findingsMentionReference(
 }
 
 /**
- * Runs before each fix round of a blind trial: returns why these findings may not be sent, if they
- * may not. Otherwise saves the rounds completed so far, which a restart during this one keeps.
+ * Runs before each fix round of a blind trial. Saves the rounds completed so far, which a restart or
+ * failure during this one keeps, and returns why these findings may not be sent, if they may not.
  */
 export async function admitEvalFixRound(
   runId: string,
@@ -185,14 +202,14 @@ export async function admitEvalFixRound(
 ): Promise<string | undefined> {
   const run = getRun(runId);
   if (!run?.engineState?.evalExperiment?.blind) return undefined;
-  if (await findingsMentionReference(run, issues)) return FIX_TURN_SKIPPED;
+  // First, so that a failure from here on, unreadable feedback included, keeps them.
   if (completed.retryCount > 0)
     await saveBlind(
       runId,
       { fixTurnRounds: { ...completed, attempts: [...completed.attempts] } },
       'eval fix round completed',
     );
-  return undefined;
+  return (await findingsMentionReference(run, issues)) ? FIX_TURN_SKIPPED : undefined;
 }
 
 /**
@@ -224,24 +241,14 @@ export async function runEvalFixTurn(
   const run = getRun(runId);
   const blind = run?.engineState?.evalExperiment?.blind;
   if (!run || !blind) throw new Error('Blind trial disappeared during its fix turn.');
-  const attempts = result.attempts ?? first.attempts ?? [];
-  // Sent findings that are still open were never re-reviewed: that round's fix was lost.
-  const lost = attempts.length < 2 || (result.verdict === 'issues' && result.feedbackSent);
-  // A blocked, lost or unreviewed fix leaves no new verdict: the latest findings stand.
-  const reviewed = !lost && !result.skipped && result.verdict !== 'blocked';
-  const retryCount = deliveredRounds(run, result);
+  const { verdict, attempts, retryCount, ended } = turnOutcome(run, first, result);
   const delivered = retryCount > 0;
   const captured: Pick<EvalFixTurn, 'finalOutput' | 'reason'> = delivered
     ? await captureFinalOutput(run, blind, link.packagePath)
     : { reason: FIX_TURN_UNSENT };
-  // Reviewed findings left over with rounds to spare: the worker could not be relaunched for them.
-  const unsent = reviewed && result.verdict === 'issues' && retryCount < link.reviewMaxRetries;
-  const ended =
-    result.reason ??
-    (delivered && !reviewed ? FIX_TURN_LOST : unsent ? FIX_TURN_UNSENT : undefined);
   const reason = [ended, captured.reason].filter(Boolean).join('; ');
   return recordFixTurn(runId, first, {
-    verdict: reviewed && result.verdict === 'pass' ? 'pass' : 'issues',
+    verdict,
     ...(reason ? { reason } : {}),
     ...(captured.finalOutput ? { finalOutput: captured.finalOutput } : {}),
     attempts,
