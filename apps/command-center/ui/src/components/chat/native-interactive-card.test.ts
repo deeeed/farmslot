@@ -86,6 +86,49 @@ test('choice card renders options, submits selection once, and enters compact Se
   assert.doesNotMatch(sentMarkup, /Apply choice/);
 });
 
+test('choice card says which questions still block submit, and never masks a session reason', () => {
+  const card: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Plan rollout',
+    questions: [
+      { id: 'q1', prompt: 'Track', options: [{ label: 'Canary' }] },
+      { id: 'q2', prompt: 'Window', options: [{ label: 'Tonight' }] },
+      { id: 'q3', prompt: 'Checks', multiSelect: true, options: [{ label: 'Lint' }] },
+    ],
+  };
+  const mount = (mounted: InteractiveChoiceCard) => {
+    const el = new NativeInteractiveCardElement();
+    el.card = mounted;
+    Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+    return el;
+  };
+  const hint = /Select an option|Answer (question )?\d/;
+
+  const single = mount({ ...card, questions: card.questions.slice(0, 1) });
+  assert.match(litText(single.render()), /Select an option or type a custom answer/);
+  Reflect.get(single, 'updateCustomInput').call(single, card.questions[0], 'Beta');
+  assert.doesNotMatch(litText(single.render()), hint);
+
+  const el = mount(card);
+  assert.match(litText(el.render()), /Answer 3 remaining questions/);
+  Reflect.get(el, 'toggleOption').call(el, card.questions[1], 'Tonight');
+  assert.match(litText(el.render()), /Answer 2 remaining questions/);
+  Reflect.get(el, 'toggleOption').call(el, card.questions[2], 'Lint');
+  assert.match(litText(el.render()), /Answer question 1 to submit/);
+
+  el.disabled = true;
+  el.disabledReason = 'Session is disconnected';
+  const disabledMarkup = litText(el.render());
+  assert.match(disabledMarkup, /Session is disconnected/);
+  assert.doesNotMatch(disabledMarkup, hint);
+
+  el.disabled = false;
+  Reflect.get(el, 'toggleOption').call(el, card.questions[0], 'Canary');
+  const answeredMarkup = litText(el.render());
+  assert.doesNotMatch(answeredMarkup, hint);
+  assert.match(answeredMarkup, /Send selection/);
+});
+
 test('queued card replies show Queued pill and unlock cleanly when cancelled/dropped', async () => {
   const card: InteractiveChoiceCard = {
     kind: 'choice',

@@ -28,11 +28,19 @@ interface PrimitiveProps {
   testID?: string;
   value?: string;
   placeholder?: string;
+  accessibilityElementsHidden?: boolean;
   onPress?: () => void;
 }
 
 function primitive(tag: string) {
-  return ({ children, testID, value, placeholder, onPress }: PrimitiveProps) => {
+  return ({
+    children,
+    testID,
+    value,
+    placeholder,
+    accessibilityElementsHidden: hidden,
+    onPress,
+  }: PrimitiveProps) => {
     if (testID && onPress) pressHandlers.set(testID, onPress);
     return React.createElement(
       tag,
@@ -40,6 +48,7 @@ function primitive(tag: string) {
         'data-testid': testID,
         ...(value !== undefined ? { defaultValue: value } : {}),
         ...(placeholder !== undefined ? { placeholder } : {}),
+        ...(hidden !== undefined ? { 'data-hidden': String(hidden) } : {}),
       },
       children,
     );
@@ -153,6 +162,25 @@ test('renders open choice card with options, recommended pill, custom input, and
   assert.match(markup, /Confirm track/);
   assert.match(markup, /Dismiss/);
   assert.match(markup, /companion-interactive-custom-1:0-0/);
+});
+
+test('choice card says which answers still block submit unless the session itself is disabled', async () => {
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
+  const questions = ['q1', 'q2'].map((id) => ({ id, prompt: id, options: [{ label: 'Yes' }] }));
+  const render = (count: number, disabled: boolean) =>
+    renderToStaticMarkup(
+      React.createElement(NativeInteractiveCard, {
+        card: { kind: 'choice', title: 'Plan', questions: questions.slice(0, count) },
+        cardKey: '1:0',
+        disabled,
+      }),
+    );
+
+  assert.match(render(1, false), /Select an option or type a custom answer/);
+  assert.match(render(2, false), /Answer 2 remaining questions/);
+  // A disabled session hides the hint but keeps its space.
+  assert.match(render(2, false), /data-hidden="false"[^>]*>Answer 2 remaining questions/);
+  assert.match(render(2, true), /data-hidden="true"[^>]*>Answer 2 remaining questions/);
 });
 
 test('renders dispatch card pre-seeded with project, task, flow, and runner/model/effort picker', async () => {

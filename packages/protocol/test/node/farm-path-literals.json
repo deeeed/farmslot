@@ -26,8 +26,8 @@
   {
     "file": "services/gateway/src/evals/blind-git.py",
     "literal": ".farmslot-blind-evals",
-    "reason": "Blind Git capsule leaf inside the explicitly supplied product checkout, not an instance root.",
-    "count": 2
+    "reason": "Blind Git capsule leaf and restore marker beside the explicitly supplied product checkout, and the parent-directory name check that excludes capsules, not an instance root.",
+    "count": 3
   },
   {
     "file": "packages/agent-runtime/src/native/blind-boundary.ts",

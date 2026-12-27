@@ -271,6 +271,16 @@ export const nativeInteractiveCardBaseStyles = css`
     font-size: 11px;
     color: ${unsafeCSS(colors.textSecondary)};
   }
+  /* Always rendered, so the footer keeps its height when the hint clears. */
+  .unanswered-hint {
+    display: flex;
+    flex: 1 1 140px;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 2.6em;
+    line-height: 1.3;
+    text-align: right;
+  }
   .error {
     font-size: 11px;
     color: ${unsafeCSS(colors.statusFail)};
