@@ -10,8 +10,17 @@ interface ModelMessage {
   content: string | { type: string; content?: unknown }[];
 }
 
-/** A Messages API stand-in: the first worker turn asks for one Bash call, the next one ends. */
-export async function modelApi(t: TestContext, command: string) {
+interface ModelToolCall {
+  name: string;
+  input: Record<string, unknown>;
+}
+
+/** A Messages API stand-in: the worker is asked for one tool call per turn, then its turn ends. */
+export async function modelApi(t: TestContext, command: string | readonly ModelToolCall[]) {
+  const calls: readonly ModelToolCall[] =
+    typeof command === 'string'
+      ? [{ name: 'Bash', input: { command, description: 'Probe the sandbox' } }]
+      : command;
   const toolResults: string[] = [];
   const logins = new Set<string>();
   const server = createServer(async (request, response) => {
@@ -36,16 +45,16 @@ export async function modelApi(t: TestContext, command: string) {
     const results = input.messages
       .flatMap((message) => (Array.isArray(message.content) ? message.content : []))
       .filter((block) => block.type === 'tool_result');
-    for (const result of results) toolResults.push(JSON.stringify(result.content));
-    const usesTool = !results.length && input.tools?.some((tool) => tool.name === 'Bash');
+    // Every request repeats the conversation so far.
+    for (const result of results.slice(toolResults.length))
+      toolResults.push(JSON.stringify(result.content));
+    const call = calls[results.length];
+    const usesTool = call && input.tools?.some((tool) => tool.name === call.name);
     const block = usesTool
-      ? { type: 'tool_use', id: 'toolu_fixture', name: 'Bash', input: {} }
+      ? { type: 'tool_use', id: `toolu_fixture${results.length}`, name: call.name, input: {} }
       : { type: 'text', text: '' };
     const delta = usesTool
-      ? {
-          type: 'input_json_delta',
-          partial_json: JSON.stringify({ command, description: 'Probe the sandbox' }),
-        }
+      ? { type: 'input_json_delta', partial_json: JSON.stringify(call.input) }
       : { type: 'text_delta', text: DONE };
     const message = {
       id: 'msg_fixture',

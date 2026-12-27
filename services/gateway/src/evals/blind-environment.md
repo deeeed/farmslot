@@ -113,6 +113,7 @@ inherited Git configuration cannot cross the boundary.
 | `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `FARMSLOT_BLIND_TRIAL`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `FARMSLOT_BLIND_PI_GUARD`                  | Assigned the capsule's Pi `/tmp` guard while that file exists.                                   |
+| `FARMSLOT_BLIND_CLAUDE_GUARD`              | Assigned a native worker's Claude `/tmp` guard while that file exists.                           |
 | `CDP_PORT`                                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `RECIPE_CDP_PORT`                          | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `GIT_TRACE2_EVENT`                         | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
@@ -492,6 +493,14 @@ A `bash` command is matched as text: one that only mentions `/tmp/`, such as a `
 or a heredoc, is refused too, and a program that opens `/tmp` itself is not seen. The guard
 redirects a worker's own scratch files; it does not contain a hostile one. A capsule prepared
 before the guard existed runs without it.
+
+For a native Claude worker, preparation writes the same checks as `boundary/claude-tmp-guard.mjs`,
+a `PreToolUse` hook for every command and file tool (`Bash`, `Read`, `Write`, `Edit`,
+`NotebookEdit`, `Glob`, `Grep`, `LSP` and the like). The node passes it with `--settings`, run by
+its own Node binary, so it applies whatever setting sources Claude loads. Those settings also set
+`disableAllHooks` to `false`: an operator or project that switches hooks off cannot skip the
+guard, and in a trial its own hooks run again. The limits above apply here too. A Claude worker
+in a terminal pane has no guard.
 
 ## Pinned harness
 

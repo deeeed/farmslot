@@ -56,6 +56,7 @@ test(
     const allowed = new Set([
       ...launch.blind!.environmentNames,
       'FARMSLOT_BLIND_PI_GUARD',
+      'FARMSLOT_BLIND_CLAUDE_GUARD',
       'PWD',
       'SHLVL',
       '_',

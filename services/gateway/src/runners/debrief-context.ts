@@ -132,6 +132,13 @@ export async function readRetainedDebriefConversation(
 ): Promise<DebriefConversation | undefined> {
   const { getRunnerDefinition, isKnownRunner } = await import('./registry.js');
   const archive = context.runnerSessionArchive;
+  // A native Claude worker reports no transcript path; finalize records it on the run's metrics.
+  const { metrics } = run;
+  const sessionPath =
+    context.runnerSessionPath ||
+    (metrics.runner === journal.runner && metrics.runnerSessionId === journal.sessionId
+      ? metrics.runnerSessionPath
+      : undefined);
   if (
     context.runId !== run.id ||
     context.signalAttemptId !== journal.attemptId ||
@@ -144,8 +151,8 @@ export async function readRetainedDebriefConversation(
     archive.status !== 'captured' ||
     archive.runner !== journal.runner ||
     archive.sessionKey !== journal.sessionId ||
-    !context.runnerSessionPath ||
-    archive.originalPath !== runnerHistorySessionFilePath(context.runnerSessionPath, journal.runner)
+    !sessionPath ||
+    archive.originalPath !== runnerHistorySessionFilePath(sessionPath, journal.runner)
   )
     return undefined;
   const transcript = await readArchivedTranscript(run.id, context.id, archive);

@@ -42,6 +42,7 @@ import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/index.js';
 import { ClaudeReadOnlyError } from '../host-services/claude-read-only.js';
 import { readRetainedDebriefConversation } from '../runners/debrief-context.js';
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { commitRunTaskDebrief, getAllRuns, getRun } from '../runs/store.js';
 
 import {
@@ -386,8 +387,11 @@ async function awaitAnswer(
       status: 'present',
       sha256: conversation.sha256,
     };
+  // Native workers record the host's own login as `ambient`; any other label is a bound account.
+  const boundAccount =
+    (run.metrics.providerAccountLabel || AMBIENT_ACCOUNT_LABEL) !== AMBIENT_ACCOUNT_LABEL;
   const provider =
-    conversation && !run.metrics.providerAccountLabel
+    conversation && !boundAccount
       ? await resolveDebriefProvider(run, context, conversation.route)
       : undefined;
   const quoted =

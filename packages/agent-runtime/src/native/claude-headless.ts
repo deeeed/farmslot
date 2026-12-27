@@ -23,6 +23,25 @@ export function claudeHeadlessDisallowedTools(modelQuestions?: 'off'): string[] 
   ];
 }
 
+/** Every Claude tool that runs a command or opens a file by path. */
+const GUARDED_TOOLS =
+  'Bash|PowerShell|Monitor|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|LSP';
+
+/**
+ * A blind trial's host /tmp guard as a PreToolUse hook. `--settings` applies whatever setting
+ * sources the worker loads, and outranks a `disableAllHooks` in the operator's or the project's.
+ */
+export function claudeBlindGuardArgs(env: NodeJS.ProcessEnv = {}): string[] {
+  const guard = env.FARMSLOT_BLIND_CLAUDE_GUARD;
+  if (!guard) return [];
+  // This host's own Node: the worker's PATH may name a version manager that needs a project pin.
+  const command = [process.execPath, guard]
+    .map((part) => `'${part.replaceAll("'", `'\\''`)}'`)
+    .join(' ');
+  const PreToolUse = [{ matcher: GUARDED_TOOLS, hooks: [{ type: 'command', command }] }];
+  return ['--settings', JSON.stringify({ disableAllHooks: false, hooks: { PreToolUse } })];
+}
+
 /** Extract structured error text and metadata from a failed Claude stream-json `result` frame. */
 export function extractClaudeResultError(
   message: Record<string, unknown>,

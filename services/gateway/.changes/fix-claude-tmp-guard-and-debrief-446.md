@@ -1,0 +1,2 @@
+- Blind trials of native Claude workers refuse tool calls that name the host's `/tmp` or `/private/tmp` outside `$TMPDIR`, as Pi workers already do.
+- Completed native Claude runs get an answered task debrief. They settled as `unsupported` because the transcript path and the `ambient` account label of a native worker were not recognized.

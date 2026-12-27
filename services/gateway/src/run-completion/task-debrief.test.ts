@@ -665,12 +665,19 @@ test('legacy journals without frozenPolicy replay with legacy defaults under cha
   assert.equal(curated.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
 });
 
-async function settleForRunner(id: string, runner: string, model: string, transcript = '') {
+async function settleForRunner(
+  id: string,
+  runner: string,
+  model: string,
+  transcript = '',
+  { accountLabel, answer }: { accountLabel?: string; answer?: string } = {},
+) {
   const projectDir = mkdtempSync(path.join(tempRoot, `${id}-`));
   await seedCleanRun({ id, projectDir, debriefConfig: { askOnClean: true } });
   archivedTranscript = transcript;
   currentRun = {
     ...currentRun,
+    metrics: { ...currentRun.metrics, providerAccountLabel: accountLabel },
     agentContexts: currentRun.agentContexts?.map((context) => ({
       ...context,
       runner,
@@ -678,6 +685,7 @@ async function settleForRunner(id: string, runner: string, model: string, transc
     })),
   };
   llmResponder = (prompt) => {
+    if (answer !== undefined) return answer;
     const requestId = /"requestId":\s*"([^"]+)"/u.exec(prompt)?.[1];
     return `\`\`\`json\n${JSON.stringify({ requestId, answers: [], workflowCandidates: [] })}\n\`\`\``;
   };
@@ -703,6 +711,27 @@ test('a subscription Claude run is debriefed from its whole transcript through t
   assert.equal(cliCalls[0]!.model, 'claude-opus-5-6');
   for (const kept of [/EPERM: denied in the middle/u, /exit status 7/u, /\[truncated \d+ chars\]/u])
     assert.match(cliCalls[0]!.prompt, kept);
+});
+
+test('a native Claude run on the ambient login is answered; one on a bound account is not', async () => {
+  debriefRoute = undefined;
+  const transcript = '{"type":"user","message":{"role":"user","content":"Fix it."}}';
+  const settle = async (id: string, options: { accountLabel: string; answer?: string }) => {
+    broadcasts = [];
+    return (await settleForRunner(id, 'claude', 'claude-opus-5-6', transcript, options)).outcome;
+  };
+  assert.equal(await settle('run-ambient', { accountLabel: 'ambient' }), 'answered');
+  assert.equal(cliCalls.length, 1);
+  for (const [name, answer] of [
+    ['prose', 'I could not produce JSON.'],
+    ['foreign', '{"requestId":"other","answers":[],"workflowCandidates":[]}'],
+  ] as const) {
+    const outcome = await settle(`run-malformed-${name}`, { accountLabel: 'ambient', answer });
+    assert.match(outcome ?? '', /^(?:failed|invalid)$/u, name);
+  }
+  assert.equal(cliCalls.length, 3, 'a malformed answer is not asked for again');
+  assert.equal(await settle('run-bound', { accountLabel: 'work-seat' }), 'unsupported');
+  assert.equal(cliCalls.length, 3);
 });
 
 test('an API route without authorization stays unsupported and never switches account', async () => {
