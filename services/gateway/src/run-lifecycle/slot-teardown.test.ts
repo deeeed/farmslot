@@ -94,6 +94,8 @@ let leases: Array<Record<string, unknown>> = [];
 let activeResources = new Map<string, { pid: number }>();
 let configuredResources: SlotResource[] = [];
 let stoppedResources: string[] = [];
+let deviceClaimReleases = 0;
+let deviceClaimLeft: string | null = null;
 let shutdownFailure: string | null = null;
 let shutdownSkipped = false;
 let resourceStillHealthy = false;
@@ -312,6 +314,17 @@ mock.module('../core/index.js', {
 });
 mock.module('../core/tmux.js', {
   namedExports: { ...realTmux, resolveTmuxSession: async () => 'mmt-1' },
+});
+const realDeviceClaims = await import('../fleet/slot-device-claims.js');
+mock.module('../fleet/slot-device-claims.js', {
+  namedExports: {
+    ...realDeviceClaims,
+    releaseSlotDeviceClaims: async () => {
+      assert.deepEqual(stoppedResources, [], 'the daemon stops before its simulator');
+      deviceClaimReleases += 1;
+      return deviceClaimLeft;
+    },
+  },
 });
 mock.module('../runners/session-process.js', {
   namedExports: {
@@ -620,6 +633,8 @@ beforeEach(() => {
   slotAgentKillError = null;
   configuredResources = [];
   stoppedResources = [];
+  deviceClaimReleases = 0;
+  deviceClaimLeft = null;
   shutdownFailure = null;
   slowShutdown = false;
   slowShutdownStarted.removeAllListeners();
@@ -661,6 +676,7 @@ for (const status of ['done', 'failed', 'cancelled'] as const) {
       assert.equal((await releaseCompletedRunSlot(run)).released, true);
     }
     assert.deepEqual(slotAgentKills, [SLOT_ID]);
+    assert.equal(deviceClaimReleases, 1);
     assert.deepEqual(stoppedResources, ['ios-sim', 'browser', 'dev-server']);
   });
 }
@@ -673,9 +689,19 @@ for (const status of ['monitoring', 'reviewing'] as const) {
     workerBlocker = 'Worker dev has no exact pane identity; cleanup deferred';
     assert.equal((await releaseCompletedRunSlot(run)).released, false);
     assert.deepEqual(slotAgentKills, []);
+    assert.equal(deviceClaimReleases, 0);
     assert.deepEqual(stoppedResources, []);
   });
 }
+
+test('slot cleanup frees the simulator first and names a claim that stays', async () => {
+  configuredResources = slotRuntimeResources();
+  deviceClaimLeft = 'daemon 42 also holds another device';
+  const result = await realSlotCleanup.slotCleanup({ slotId: SLOT_ID, reason: 'manual' });
+  assert.equal(deviceClaimReleases, 1);
+  assert.deepEqual(stoppedResources, ['ios-sim', 'browser', 'dev-server']);
+  assert.equal(result.skippedReason?.['agent-device'], deviceClaimLeft);
+});
 
 test('a failed runtime shutdown is recorded and does not publish the slot ready', async () => {
   run.status = 'done';
