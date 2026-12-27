@@ -194,6 +194,8 @@ export class EvalDatasetView extends LitElement {
       host,
       this.view.get(fields.axis),
     );
+    const missesOnly = !selected && arms.length > 0 && this.view.get(fields.rows) === 'misses';
+    const visible = missesOnly ? rows.filter((entry) => hasMiss(entry, arms)) : rows;
     const pinned = this.view.get(fields.baseline);
     const base = arms.find((arm) => arm.id === pinned) ?? arms[0];
     return html`${notice(state, 'dataset')}
@@ -227,7 +229,7 @@ export class EvalDatasetView extends LitElement {
                 view: this.view,
                 groups: evalCaseFilterGroups(cases, this.view),
                 placeholder: 'Case, PR, repo or problem',
-                shown: rows.length,
+                shown: visible.length,
                 total: cases.length,
                 noun: 'cases',
               })}
@@ -244,7 +246,7 @@ export class EvalDatasetView extends LitElement {
           ${selected
             ? this.caseDetail(cases, selected, arms, base)
             : rows.length
-              ? this.matrix(rows, arms, base)
+              ? this.matrix(visible, arms, base)
               : nothing}`}`;
   }
   private archiveNotice() {
@@ -322,12 +324,8 @@ export class EvalDatasetView extends LitElement {
         ${arm.label}<span>${arm === base ? 'Baseline' : 'Pin as baseline'}</span></button
       ><small>${arm.detail}</small>`;
   }
-  private matrix(cases: EvalDatasetCase[], arms: EvalArm[], base: EvalArm) {
+  private matrix(rows: EvalDatasetCase[], arms: EvalArm[], base: EvalArm) {
     const lens = this.view.get(fields.lens);
-    const rows =
-      arms.length && this.view.get(fields.rows) === 'misses'
-        ? cases.filter((c) => hasMiss(c, arms))
-        : cases;
     if (!rows.length) return html`<p>No scored misses under these filters.</p>`;
     return html`<div class="matrix" tabindex="0" role="region" aria-label="Case by arm matrix">
       <table>

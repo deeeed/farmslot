@@ -160,6 +160,21 @@ test('a review trial is filed under review, though it runs in the dev flow', () 
   assert.equal(filterEvalScorecardRuns([run], link('problem=dev')).length, 0);
 });
 
+test('two harness profiles of one runner and model stay apart', () => {
+  const runs = [
+    trial('stock', { requestedHarnessProfile: 'pi-stock' }),
+    trial('farmslot', { requestedHarnessProfile: 'pi-farmslot-v1' }),
+  ];
+  assert.deepEqual(ids(filterEvalScorecardRuns(runs, link('harness=pi-farmslot-v1'))), [
+    'farmslot',
+  ]);
+  assert.deepEqual(ids(filterEvalScorecardRuns(runs, link('harness=pi-stock'))), ['stock']);
+  assert.deepEqual(
+    evalLiveRollups(runs).map((row) => evalLiveRollupView(row).title),
+    ['pi-farmslot-v1 × local/m1', 'pi-stock × local/m1'],
+  );
+});
+
 test('live rollups group by profile, arm and model and never price an unmetered trial', () => {
   const rows = evalLiveRollups([
     trial('a', {
@@ -293,6 +308,12 @@ test('datasets filter by project, and cases by profile and split', () => {
   assert.equal(filterEvalCases(cases, link('evalProfile=review'))[0].caseId, 'y');
   assert.equal(filterEvalCases(cases, link('evalSplit=dev'))[0].caseId, 'x');
   assert.equal(filterEvalCases(cases, link('q=shop%237 holdout')).length, 1);
+  // One split still narrows when other cases have none.
+  const partly = [entry('x', 'dev', ''), entry('y', 'dev', 'holdout')];
+  assert.deepEqual(
+    evalCaseFilterGroups(partly, link()).map((group) => group.label),
+    ['Split'],
+  );
 });
 
 test('filters live in the link: valid to share, counted, cleared, and dropped with the tab', () => {

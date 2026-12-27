@@ -52,7 +52,10 @@ function useEvalsScroll({ state, filters }: EvalsScreenModel) {
     state.openList,
     state.datasetId,
     filters.search,
-    filters.groups.map(filters.value),
+    // Only choices in force: a group that appears with late data is not a new list.
+    filters.groups
+      .map((group) => [group.field.key, filters.value(group)])
+      .filter(([, value]) => value),
   ]);
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });

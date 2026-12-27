@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -29,6 +29,7 @@ import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cac
 import { useViewState } from '../../components/view-state';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { getResourceCache } from '../../lib/resource-cache';
+import { openNativeRunHistory, retryNativeRuns } from '../../lib/run-collections';
 import { spacing } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useRunStore } from '../../store/runs';
@@ -96,6 +97,14 @@ function openList(tab: EvalsTab, mode: EvalsResultsMode, datasetId: string): Eva
   return datasetId ? 'cases' : 'datasets';
 }
 
+/** Runs of the results lists. Finished trials are in the run history, which only a reader opens. */
+function useEvalsRunHistory(wanted: boolean): boolean {
+  useEffect(() => {
+    if (wanted) void openNativeRunHistory();
+  }, [wanted]);
+  return useRunStore((state) => state.activeLoading || state.historyLoading);
+}
+
 async function refreshQueries(queries: readonly (ResourceQuery<unknown> | undefined)[]) {
   const cache = getResourceCache();
   await Promise.all(queries.map((query) => query && cache?.retry(query)));
@@ -113,14 +122,18 @@ export function useEvalsController() {
   const mode = view.get(EVAL_DATASET_VIEW.mode);
   const list = openList(tab, mode, datasetId);
   const { rows, filters } = useEvalsList(list, view, reads);
+  const results = farm && tab === 'results';
+  const runsLoading = useEvalsRunHistory(results);
   const [refreshing, setRefreshing] = useState(false);
   const planState = view.get(EVAL_PLAN_STATE);
   const plan = useMemo(() => evalLinkedPlan(planState), [planState]);
   const { queries } = reads;
   const refresh = useCallback(() => {
     setRefreshing(true);
-    void refreshQueries(queries).finally(() => setRefreshing(false));
-  }, [queries]);
+    void Promise.all([refreshQueries(queries), results && retryNativeRuns()]).finally(() =>
+      setRefreshing(false),
+    );
+  }, [queries, results]);
   const segment: EvalsSegment = tab === 'results' ? 'results' : 'datasets';
   return {
     filters,
@@ -141,6 +154,7 @@ export function useEvalsController() {
       bench: reads.bench,
       comparison: reads.comparison,
       rows,
+      runsLoading,
       refreshing,
     },
     actions: {
@@ -174,3 +188,13 @@ export function useEvalsController() {
 }
 
 export type EvalsScreenModel = ReturnType<typeof useEvalsController>;
+
+/** The part of the screen model one section reads. */
+export interface EvalsSectionModel<
+  State extends keyof EvalsScreenModel['state'],
+  Action extends keyof EvalsScreenModel['actions'],
+> {
+  state: Pick<EvalsScreenModel['state'], State>;
+  filters: Pick<EvalsScreenModel['filters'], 'active'>;
+  actions: Pick<EvalsScreenModel['actions'], Action>;
+}

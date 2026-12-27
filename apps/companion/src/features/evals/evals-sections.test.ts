@@ -77,15 +77,14 @@ test('one experiment is one card: its source once, each arm with its own round a
   const { rows, filters } = listModel('live', runs);
   const model = {
     filters,
-    state: { rows },
+    state: { rows, runsLoading: false },
     actions: {
       openRun: (id: string) => opened.push(`run ${id}`),
       openFamily: (id: string) => opened.push(`family ${id}`),
+      clearFilters: () => undefined,
     },
   };
-  const html = renderToStaticMarkup(
-    React.createElement(LiveSection as React.ComponentType<object>, model),
-  );
+  const html = renderToStaticMarkup(React.createElement(LiveSection, model));
   const count = (text: string) => html.split(text).length - 1;
   assert.equal(count('evals-live-group'), 1);
   assert.equal(count('BLIND'), 1);
@@ -103,10 +102,16 @@ test('a live search with no match says how many trials it hides and offers the w
   const runs = [trial('run-1', 'running', 'First arm', 0), trial('run-2', 'failed', 'Second', 1)];
   const { rows, filters } = listModel('live', runs, 'q=nothing');
   let cleared = 0;
-  const model = { filters, state: { rows }, actions: { clearFilters: () => cleared++ } };
-  const html = renderToStaticMarkup(
-    React.createElement(LiveSection as React.ComponentType<object>, model),
-  );
+  const model = {
+    filters,
+    state: { rows, runsLoading: false },
+    actions: {
+      openRun: () => undefined,
+      openFamily: () => undefined,
+      clearFilters: () => cleared++,
+    },
+  };
+  const html = renderToStaticMarkup(React.createElement(LiveSection, model));
   assert.match(html, /No trials match\. 2 hidden by filters\./);
   assert.doesNotMatch(html, /evals-live-group/);
   presses.get('evals-clear-filters')?.();
@@ -120,15 +125,20 @@ test('an unreadable benchmark archive leaves the live scorecards up', async () =
   const error = { code: 'BENCHMARK_SOURCE_UNREADABLE', message: 'x' };
   const model = {
     filters,
-    state: { rows, compared: [], bench: { status: 'error', error } },
-    actions: {},
+    state: {
+      rows,
+      compared: ['bench-1'],
+      comparison: { status: 'loading' as const },
+      bench: { status: 'error' as const, error },
+    },
+    actions: { clearFilters: () => undefined, toggleCompared: () => undefined },
   };
-  const html = renderToStaticMarkup(
-    React.createElement(ScorecardsSection as React.ComponentType<object>, model),
-  );
+  const html = renderToStaticMarkup(React.createElement(ScorecardsSection, model));
   assert.match(html, /evals-live-scorecards/);
   assert.match(html, /2 trials · 1 active · 0 done · 1 failed/);
   assert.match(html, /evals-bench-notice/);
+  // A comparison a link asks for shows without any listed record.
+  assert.match(html, /Reading comparison/);
 });
 
 test('a third compared trial replaces the oldest', () => {

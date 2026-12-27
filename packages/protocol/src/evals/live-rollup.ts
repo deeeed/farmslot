@@ -22,6 +22,8 @@ export type EvalLiveRun = Pick<
   | 'slotId'
   | 'summary'
   | 'prNumber'
+  | 'harnessProfile'
+  | 'requestedHarnessProfile'
 >;
 
 /** `none`: a no-recipe baseline. `with`: named libraries, or the ones its domain sets. */
@@ -65,6 +67,14 @@ export function evalRunModel({ metrics }: Pick<EvalLiveRun, 'metrics'>): string 
   return model?.endsWith(`/${actualModel}`) ? model : actualModel;
 }
 
+/** The harness a trial recorded or asked for; empty when only its runner is known. */
+export function evalRunHarnessProfile(
+  run: Pick<EvalLiveRun, 'harnessProfile' | 'requestedHarnessProfile'>,
+): string {
+  // Summary rows leave the full profile out and keep the id that was asked for.
+  return run.harnessProfile?.id ?? run.requestedHarnessProfile ?? '';
+}
+
 export interface EvalLiveRollup {
   key: string;
   profile: string;
@@ -72,6 +82,8 @@ export interface EvalLiveRollup {
   /** Recipe libraries the trials named, sorted. */
   libraries: string[];
   runner: string;
+  /** Harness profile id; empty when only the runner is known. */
+  harness: string;
   model: string;
   trials: number;
   active: number;
@@ -94,6 +106,7 @@ function emptyRollup(run: EvalLiveRun, key: string): EvalLiveRollup {
     armMode: evalRunArmMode(run),
     libraries: [],
     runner: run.metrics.runner ?? '',
+    harness: evalRunHarnessProfile(run),
     model: evalRunModel(run),
     trials: 0,
     active: 0,
@@ -124,7 +137,7 @@ function addTrial(row: EvalLiveRollup, run: EvalLiveRun): void {
     if (!row.libraries.includes(library)) row.libraries.push(library);
 }
 
-/** One scorecard per task profile, arm mode, runner and model. Runs that are not trials are left out. */
+/** One scorecard per task profile, arm mode, runner, harness and model. Runs that are not trials are left out. */
 export function evalLiveRollups(runs: readonly EvalLiveRun[]): EvalLiveRollup[] {
   const rows = new Map<string, EvalLiveRollup>();
   for (const run of runs) {
@@ -133,6 +146,7 @@ export function evalLiveRollups(runs: readonly EvalLiveRun[]): EvalLiveRollup[] 
       evalRunProfile(run),
       evalRunArmMode(run),
       run.metrics.runner ?? '',
+      evalRunHarnessProfile(run),
       evalRunModel(run),
     ]);
     let row = rows.get(key);
@@ -146,6 +160,7 @@ export function evalLiveRollups(runs: readonly EvalLiveRun[]): EvalLiveRollup[] 
       a.profile.localeCompare(b.profile) ||
       a.model.localeCompare(b.model) ||
       a.runner.localeCompare(b.runner) ||
+      a.harness.localeCompare(b.harness) ||
       (a.armMode ?? '').localeCompare(b.armMode ?? ''),
   );
 }
@@ -155,7 +170,7 @@ export function evalLiveRollupView(row: EvalLiveRollup) {
   const count = (value: number, one: string) => `${value} ${one}${value === 1 ? '' : 's'}`;
   const arm = row.armMode ? EVAL_ARM_MODE_LABELS[row.armMode] : 'Recipes not recorded';
   return {
-    title: [row.runner, row.model].filter(Boolean).join(' × ') || 'Unknown model',
+    title: [row.harness || row.runner, row.model].filter(Boolean).join(' × ') || 'Unknown model',
     arm: row.libraries.length ? `${arm}: ${row.libraries.join(', ')}` : arm,
     counts: [
       count(row.trials, 'trial'),

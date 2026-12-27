@@ -15,9 +15,14 @@ import {
 } from '@farmslot/protocol';
 
 import { evalsStyles as styles } from '../styles/evals.styles';
-import type { EvalsScreenModel } from '../use-evals-controller';
+import type { EvalsSectionModel } from '../use-evals-controller';
 
 import { EvalsMatchCount } from './EvalsFilterStatus';
+
+type ScorecardsModel = EvalsSectionModel<
+  'rows' | 'compared' | 'comparison' | 'bench',
+  'clearFilters' | 'toggleCompared'
+>;
 
 const RECENT_TRIALS = 20;
 
@@ -47,7 +52,7 @@ function RollupCard({ row }: { row: EvalBenchRollup }) {
   );
 }
 
-function Comparison({ state }: Pick<EvalsScreenModel, 'state'>) {
+function Comparison({ state }: Pick<ScorecardsModel, 'state'>) {
   const { data, error } = state.comparison;
   if (!state.compared.length) return null;
   if (!data)
@@ -107,7 +112,7 @@ function LiveTrials({ rows }: { rows: readonly EvalLiveRollup[] }) {
   );
 }
 
-function BenchArchive(model: EvalsScreenModel) {
+function BenchArchive(model: ScorecardsModel) {
   const { bench, rows } = model.state;
   const notice = evalBenchArchiveNotice(bench);
   return (
@@ -119,12 +124,17 @@ function BenchArchive(model: EvalsScreenModel) {
         </View>
       ) : null}
       {!bench.data && !notice ? <Text style={styles.body}>Reading benchmark archive…</Text> : null}
-      {rows.trials.length ? <BenchRecords {...model} saved={Boolean(notice)} /> : null}
+      {rows.trials.length ? (
+        <BenchRecords {...model} saved={Boolean(notice)} />
+      ) : (
+        // A shared comparison stays up when the search hides every record.
+        <Comparison state={model.state} />
+      )}
     </>
   );
 }
 
-function BenchRecords({ state, actions, saved }: EvalsScreenModel & { saved: boolean }) {
+function BenchRecords({ state, actions, saved }: ScorecardsModel & { saved: boolean }) {
   const { trials } = state.rows;
   return (
     <View testID="evals-scorecards" style={styles.section}>
@@ -166,7 +176,7 @@ function BenchRecords({ state, actions, saved }: EvalsScreenModel & { saved: boo
   );
 }
 
-export function ScorecardsSection(model: EvalsScreenModel) {
+export function ScorecardsSection(model: ScorecardsModel) {
   const { state, filters, actions } = model;
   const { rollups, shown, total, noun } = state.rows;
   return (

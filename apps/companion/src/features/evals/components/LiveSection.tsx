@@ -14,7 +14,7 @@ import {
 
 import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
 import { evalsStyles as styles } from '../styles/evals.styles';
-import type { EvalsScreenModel } from '../use-evals-controller';
+import type { EvalsSectionModel } from '../use-evals-controller';
 
 import { EvalsMatchCount } from './EvalsFilterStatus';
 
@@ -52,12 +52,17 @@ function ArmRow({ run, onPress }: { run: RunListRow; onPress: () => void }) {
   );
 }
 
+type LiveModel = EvalsSectionModel<
+  'rows' | 'runsLoading',
+  'openRun' | 'openFamily' | 'clearFilters'
+>;
+
 function GroupCard({
   group,
   actions,
 }: {
   group: EvalRunGroup<RunListRow>;
-  actions: EvalsScreenModel['actions'];
+  actions: LiveModel['actions'];
 }) {
   const [first] = group.runs;
   const identity = evalGroupIdentityView(first);
@@ -82,12 +87,12 @@ function GroupCard({
   );
 }
 
-export function LiveSection({ state, filters, actions }: EvalsScreenModel) {
+export function LiveSection({ state, filters, actions }: LiveModel) {
   const { groups, shown, total, noun } = state.rows;
   if (!total)
     return (
       <Text testID="evals-live-empty" style={styles.body}>
-        No active or recent eval trials.
+        {state.runsLoading ? 'Reading eval trials…' : 'No active or recent eval trials.'}
       </Text>
     );
   return (

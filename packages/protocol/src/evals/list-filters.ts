@@ -16,6 +16,7 @@ import {
   EVAL_ARM_MODE_LABELS,
   type EvalLiveRun,
   evalRunArmMode,
+  evalRunHarnessProfile,
   evalRunModel,
   evalRunOutcome,
   evalRunProfile,
@@ -37,7 +38,8 @@ function matchesText(search: string, terms: readonly (string | number | null | u
 
 const allows = (selected: string, value: string | null) => !selected || selected === value;
 
-const runHarness = (run: EvalLiveRun) => resolveEvalHarnessIdentity(run.metrics).id;
+const runHarness = (run: EvalLiveRun) =>
+  evalRunHarnessProfile(run) || resolveEvalHarnessIdentity(run.metrics).id;
 const trialHarness = ({ harnessProfile, runner, route }: EvalBenchTrial) =>
   resolveEvalHarnessIdentity({ harnessProfile, runner, route });
 
@@ -54,6 +56,7 @@ function runMatchesText(run: EvalLiveRun, search: string): boolean {
     run.variant,
     run.slotId,
     run.metrics.runner,
+    evalRunHarnessProfile(run),
     evalRunModel(run),
     evalRunDisplay(run)?.sourceRepo,
     ...evalRunSearchTerms(run),
@@ -205,7 +208,8 @@ function valueGroup(
 ): EvalFilterGroup[] {
   const selected = view.get(field);
   const distinct = [...new Set([...values, selected])].filter(Boolean).sort();
-  return distinct.length > 1 || selected
+  const canNarrow = distinct.length > 1 || (distinct.length === 1 && values.includes(''));
+  return canNarrow || selected
     ? [{ field, label, options: distinct.map((value) => ({ value, label: value })) }]
     : [];
 }
