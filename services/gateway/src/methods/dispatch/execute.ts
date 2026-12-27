@@ -196,6 +196,8 @@ import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
 
+import { unlockForBlindWorker } from './pre-worker-unlock.js';
+
 /**
  * Wait between the pre-clear (C-c C-u) and post-clear in the launch prelude
  * (long enough for delayed DA1/DA2 escape responses to arrive on stdin and
@@ -1240,6 +1242,8 @@ export async function dispatchExecute(
       runTier: currentRun?.safetyTier,
       projectDefaultRaw: projectJson.default_safety_tier,
     }) ?? runnerDefaultSafetyTier(runner);
+  const startRuntime = (runId: string) =>
+    ensureRunRuntimeReady(params.slotId, runId, runPressureGate, options.assertCurrent);
   const launchNative = async () => {
     if (!currentRun) throw new Error('Native dispatch requires a persisted run');
     const result = await dispatchNativeWorker({
@@ -1263,12 +1267,7 @@ export async function dispatchExecute(
         await options.onLaunchAttempt?.();
       },
       beforeFreshLaunch: async () => {
-        await ensureRunRuntimeReady(
-          params.slotId,
-          currentRun.id,
-          runPressureGate,
-          options.assertCurrent,
-        );
+        await startRuntime(currentRun.id);
         await options.onLaunchAttempt?.();
       },
       assertCurrent: options.assertCurrent,
@@ -1558,12 +1557,8 @@ export async function dispatchExecute(
   // command that manages its own runtime gets none booted for it.
   if (currentRun && !options.nativeRetainedFrom && scriptedCommand?.runtime !== 'self-managed') {
     step('runtime', 'Starting the run runtime...');
-    await ensureRunRuntimeReady(
-      params.slotId,
-      currentRun.id,
-      runPressureGate,
-      options.assertCurrent,
-    );
+    await startRuntime(currentRun.id);
+    await unlockForBlindWorker({ run: currentRun, vars, project: projectVars, step, options });
   }
   step('recipe-gate', 'Checking recipe readiness...');
   await runRecipeGate();

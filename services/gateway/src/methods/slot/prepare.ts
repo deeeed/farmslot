@@ -54,6 +54,7 @@ import {
   type RunSkillsSourceOverride,
   skillsOverrideEnv,
 } from '../../host-services/skills-source-override.js';
+import { readTrackedFiles } from '../../host-services/tracked-files-ops.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
   assertNoOperatorCollision,
@@ -113,7 +114,6 @@ import {
   resolvePrepareBaseSha,
   sourceBuildRefusal,
 } from './pinned-prepare.js';
-import { unlockForBlindWorker } from './pre-worker-unlock.js';
 import { admitSlotPrepare } from './prepare-admission.js';
 import { bindRunToSlot } from './prepare-bind.js';
 import {
@@ -163,11 +163,9 @@ import { timedDeliveryProgress } from './prepare-support-timing.js';
 import {
   buildChangedPathsCommand,
   buildDirtyPathsCommand,
-  buildTrackedFilesSnapshotCommand,
   changedSubmodules,
   changedTrackedFiles,
   parseNulPaths,
-  parseTrackedFilesSnapshot,
   snapshotsEqual,
   trackedFilesChangedMessage,
   type TrackedFilesSnapshot,
@@ -622,15 +620,7 @@ async function slotPrepareInner(
     known?: TrackedFilesSnapshot,
   ): Promise<TrackedFilesSnapshot | null> => {
     checkAborted();
-    const r = await execOnSlot(vars, buildTrackedFilesSnapshotCommand(vars.remoteRepo, known), {
-      signal,
-    });
-    checkAborted();
-    if (r.exitCode !== 0)
-      throw new Error(
-        `tracked-file snapshot failed on ${vars.slotId} (${vars.remoteRepo}): exit ${r.exitCode} ${(r.stderr || r.stdout).slice(-300)}`,
-      );
-    return parseTrackedFilesSnapshot(r.stdout);
+    return readTrackedFiles(vars, { known, signal, checkCurrent: checkAborted });
   };
 
   const trackedPaths = async (command: string): Promise<string[]> => {
@@ -2208,18 +2198,6 @@ async function slotPrepareInner(
     step('health', `Health check — ${healthValue}`);
     await checkTrackedFiles(trackedBaseline, 'health', healthHook);
   }
-
-  await unlockForBlindWorker({
-    vars,
-    runId: params.runId,
-    expandHook: expandPrepareHook,
-    withEnvironment: (hook) => withProfileEnv(applyCommandEnv(hook)),
-    // A git-only profile took no baseline.
-    snapshot: async () => trackedBaseline ?? (await snapshotTrackedFiles()),
-    check: checkTrackedFiles,
-    step,
-    signal,
-  });
 
   // Operator-driven warm switch: bind this run to the slot so resume / recipe
   // replay target it (the recipe-rerun gate accepts a slot whose current_run_id
