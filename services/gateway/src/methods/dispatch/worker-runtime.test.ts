@@ -9,9 +9,9 @@ import { after, mock, test, type TestContext } from 'node:test';
 
 import type { AgentContext, Run } from '@farmslot/protocol';
 
-import type { SlotVars } from '../../core/config.js';
-
 import '../../core/hermetic-git.test-support.js';
+
+import type { SlotVars } from '../../core/config.js';
 
 await import('../../runtime/mock-pty.test-support.js');
 const root = mkdtempSync(path.join(os.tmpdir(), 'worker-runtime-'));
