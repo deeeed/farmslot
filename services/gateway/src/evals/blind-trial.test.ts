@@ -595,6 +595,23 @@ test('every dispatch of a no-recipe trial removes the harness from its own check
     assert.equal(await removals(['core'], retained), 0);
     assert.equal(await removals(undefined, retained), 0);
   }
+  // A pool edit during dispatch: the checkout that loses files is the one that was verified.
+  run.engineState!.evalExperiment!.recipeLibraries = {
+    requested: [],
+    resolved: [],
+    harnessLibraries: '',
+  };
+  slotCommands.length = 0;
+  const captured = { ...vars, remoteRepo: '/captured/checkout' };
+  await verifyBlindTrialForDispatch(run, true, { vars: captured, project: undefined });
+  const touched = slotCommands.filter(
+    (command) => command.includes('"action":"verify"') || command.includes('temp/recipe/harness'),
+  );
+  assert.equal(touched.length, 2);
+  for (const command of touched) {
+    assert.ok(command.includes('/captured/checkout'), command);
+    assert.doesNotMatch(command, /"repo":"\/owned"|\/owned\/temp/);
+  }
   // A checkout that is no longer this trial's keeps its harness.
   verifyAllowed = false;
   await assert.rejects(removals([], true), /isolation changed/);
