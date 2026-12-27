@@ -22,6 +22,9 @@ SKIP_UPDATE=0
 SUBMIT=0
 LOCAL_BUILD=0
 CUT_RELEASE=0
+UPDATE_ONLY=0
+STORE_METADATA=0
+PLATFORM_SET=0
 COMMAND_COUNT=0
 
 usage() {
@@ -36,6 +39,8 @@ Options:
   --message <text>       EAS Update message
   --skip-build           Do not run EAS Build
   --skip-update          Do not run EAS Update
+  --update-only          Publish one EAS Update to iOS and Android, no build or submission
+  --store-metadata       Check the store listing in fastlane/ and plan its upload, nothing else
   --cut-release          Regenerate companion release proposal from farmslot root
   --submit               Submit matching build (automatic for production Android)
   --local                Use local build for development profiles only
@@ -55,9 +60,9 @@ while [[ "$#" -gt 0 ]]; do
     --variant=*)
       VARIANT="${1#*=}"; shift ;;
     --platform)
-      PLATFORM="${2:-}"; shift 2 ;;
+      PLATFORM="${2:-}"; PLATFORM_SET=1; shift 2 ;;
     --platform=*)
-      PLATFORM="${1#*=}"; shift ;;
+      PLATFORM="${1#*=}"; PLATFORM_SET=1; shift ;;
     --message)
       MESSAGE="${2:-}"; shift 2 ;;
     --message=*)
@@ -66,6 +71,10 @@ while [[ "$#" -gt 0 ]]; do
       SKIP_BUILD=1; shift ;;
     --skip-update)
       SKIP_UPDATE=1; shift ;;
+    --update-only)
+      UPDATE_ONLY=1; shift ;;
+    --store-metadata)
+      STORE_METADATA=1; shift ;;
     --cut-release)
       CUT_RELEASE=1; shift ;;
     --submit)
@@ -98,6 +107,32 @@ fi
 if [[ "${VARIANT}" == "preview" && "${PLATFORM}" == "ios" && "${SUBMIT}" -eq 1 ]]; then
   echo "ERROR: preview iOS builds use internal distribution and cannot be submitted to App Store Connect." >&2
   exit 1
+fi
+
+if [[ "${STORE_METADATA}" -eq 1 ]]; then
+  if [[ "${UPDATE_ONLY}" -eq 1 || "${SUBMIT}" -eq 1 || "${CUT_RELEASE}" -eq 1 || "${VARIANT}" != "production" ]]; then
+    echo "ERROR: --store-metadata covers the production listing only and runs alone." >&2
+    exit 1
+  fi
+  metadata_args=(--platform "${PLATFORM}")
+  if [[ "${EXECUTE}" -eq 1 ]]; then
+    metadata_args+=(--execute)
+    if [[ "${PLATFORM}" == "android" ]]; then
+      bash "${SCRIPT_DIR}/ensure-play-service-account.sh"
+      export SUPPLY_JSON_KEY="${APP_DIR}/.eas/google-play-service-account.json"
+    fi
+  else
+    echo "[release] DRY RUN; add --execute to upload the listing."
+  fi
+  exec node "${SCRIPT_DIR}/store-metadata.mjs" "${metadata_args[@]}"
+fi
+if [[ "${UPDATE_ONLY}" -eq 1 ]]; then
+  if [[ "${SUBMIT}" -eq 1 || "${SKIP_UPDATE}" -eq 1 || "${PLATFORM_SET}" -eq 1 ]]; then
+    echo "ERROR: --update-only updates both platforms and submits nothing; drop --submit, --skip-update and --platform." >&2
+    exit 1
+  fi
+  SKIP_BUILD=1
+  PLATFORM="all"
 fi
 
 platforms=("${PLATFORM}")
@@ -188,7 +223,7 @@ fi
 
 if [[ "${SKIP_UPDATE}" -eq 0 ]]; then
   update_message="${MESSAGE:-${VARIANT} release $(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-  run_cmd env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" update --platform "${PLATFORM}" --channel "${VARIANT}" --environment "${VARIANT}" --message "${update_message}"
+  run_cmd env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" update --platform "${PLATFORM}" --channel "${VARIANT}" --environment "${VARIANT}" --message "${update_message}" --non-interactive
 fi
 
 if [[ "${SUBMIT}" -eq 1 ]]; then
