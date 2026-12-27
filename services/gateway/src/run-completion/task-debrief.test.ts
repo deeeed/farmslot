@@ -59,16 +59,6 @@ mock.module('../core/config.js', {
       }
       return currentProjectVars;
     },
-    loadSlotVars: async () => ({}),
-  },
-});
-
-let ambientIsHostLogin = true;
-const realAccountHost = await import('../runners/provider-account-host.js');
-mock.module('../runners/provider-account-host.js', {
-  namedExports: {
-    ...realAccountHost,
-    hostResolveProviderAccount: async () => ({ label: 'ambient', ambient: ambientIsHostLogin }),
   },
 });
 
@@ -680,10 +670,10 @@ async function settleForRunner(
   runner: string,
   model: string,
   transcript = '',
-  options: { accountLabel?: string; answer?: string; profileId?: string } = {},
+  options: { accountLabel?: string; answer?: string; profileId?: string; hostLogin?: boolean } = {},
 ) {
   const projectDir = mkdtempSync(path.join(tempRoot, `${id}-`));
-  const { accountLabel, answer, profileId } = options;
+  const { accountLabel, answer, profileId, hostLogin } = options;
   await seedCleanRun({ id, projectDir, debriefConfig: { askOnClean: true } });
   archivedTranscript = transcript;
   currentRun = {
@@ -696,6 +686,17 @@ async function settleForRunner(
       ...context,
       runner,
       model,
+      ...(hostLogin !== undefined && {
+        nativeSession: {
+          sessionId: 'native-1',
+          executionNodeId: 'local',
+          ownerPrincipalId: 'owner',
+          leaseId: 'lease',
+          commandId: 'command',
+          accountLabel,
+          hostLogin,
+        },
+      }),
     })),
   };
   llmResponder = (prompt) => {
@@ -727,28 +728,37 @@ test('a subscription Claude run is debriefed from its whole transcript through t
     assert.match(cliCalls[0]!.prompt, kept);
 });
 
-test('a native Claude run on the ambient login is answered; one on a bound account is not', async (t) => {
+test('a native Claude run on the ambient login is answered; one on a bound account is not', async () => {
   debriefRoute = undefined;
   const transcript = '{"type":"user","message":{"role":"user","content":"Fix it."}}';
   const settle = async (id: string, options: Parameters<typeof settleForRunner>[4]) => {
     broadcasts = [];
     return (await settleForRunner(id, 'claude', 'claude-opus-5-6', transcript, options)).outcome;
   };
-  assert.equal(await settle('run-ambient', { accountLabel: 'ambient' }), 'answered');
+  assert.equal(
+    await settle('run-ambient', { accountLabel: 'ambient', hostLogin: true }),
+    'answered',
+  );
   assert.equal(cliCalls.length, 1);
   for (const [name, answer] of [
     ['prose', 'I could not produce JSON.'],
     ['foreign', '{"requestId":"other","answers":[],"workflowCandidates":[]}'],
   ] as const) {
-    const outcome = await settle(`run-malformed-${name}`, { accountLabel: 'ambient', answer });
+    const outcome = await settle(`run-malformed-${name}`, {
+      accountLabel: 'ambient',
+      hostLogin: true,
+      answer,
+    });
     assert.match(outcome ?? '', /^(?:failed|invalid)$/u, name);
   }
   assert.equal(cliCalls.length, 3, 'a malformed answer is not asked for again');
   assert.equal(await settle('run-bound', { accountLabel: 'work-seat' }), 'unsupported');
   assert.equal(await settle('run-profile', { profileId: 'work-seat' }), 'unsupported');
-  ambientIsHostLogin = false;
-  t.after(() => (ambientIsHostLogin = true));
-  assert.equal(await settle('run-named-ambient', { accountLabel: 'ambient' }), 'unsupported');
+  for (const hostLogin of [false, undefined])
+    assert.equal(
+      await settle(`run-named-ambient-${hostLogin}`, { accountLabel: 'ambient', hostLogin }),
+      'unsupported',
+    );
   assert.equal(cliCalls.length, 3);
 });
 

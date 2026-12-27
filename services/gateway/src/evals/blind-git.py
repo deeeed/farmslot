@@ -458,13 +458,20 @@ const { tool_name: tool, tool_input: input = {}, cwd = process.cwd() } = JSON.pa
 // Only Glob's pattern is a path; Grep's is text to search for.
 const files = [input.file_path, input.notebook_path, input.path, input.filePath];
 if (tool === 'Glob') files.push(input.pattern);
-// An MCP server names its arguments freely: any absolute path among them counts.
-const collect = (value) => {
-  if (typeof value === 'string' && /^(?:file:\/)?\/[^\n]*$/.test(value)) files.push(value);
-  else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+const commands = [input.command];
+// An MCP server names its arguments freely, so each one may be a path or a command, except those
+// that by name hold content.
+const CONTENT = /(?:content|text|body|message|description|query|pattern|string)s?$/i;
+const collect = (value, key) => {
+  if (typeof value === 'string') {
+    if (/^(?:file:\/)?\/[^\n]*$/.test(value)) files.push(value);
+    if (!CONTENT.test(key)) commands.push(value);
+  } else if (Array.isArray(value)) value.forEach((item) => collect(item, key));
+  else if (value && typeof value === 'object')
+    for (const [name, item] of Object.entries(value)) collect(item, name);
 };
-if (tool.startsWith('mcp__')) collect(input);
-if (commandRefused(input.command) || files.some((file) => fileRefused(file, cwd)))
+if (tool.startsWith('mcp__')) collect(input, '');
+if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd)))
   console.log(
     JSON.stringify({
       hookSpecificOutput: {

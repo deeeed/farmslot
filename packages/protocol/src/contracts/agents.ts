@@ -26,6 +26,8 @@ export interface NativeWorkerSessionBinding {
   /** Private launch settings are represented by a digest, never environment values. */
   launchDigest?: string;
   accountLabel?: string;
+  /** At launch the label meant the host's own login; an account can also be named `ambient`. */
+  hostLogin?: boolean;
   /** Captured before launch and retained across parking, recovery and task handoff. */
   profile?: import('../rpc/native-profile.js').NativeProfileReference;
   /** Execution-host-owned state outside recyclable slot worktrees. Absent for legacy workers. */

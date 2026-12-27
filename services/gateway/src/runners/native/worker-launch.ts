@@ -69,7 +69,7 @@ interface NativeWorkerLaunchInput {
   /** Recorded execution route for an existing or retained worker binding. */
   executionNodeId?: string;
   stateDirectory?: string;
-  recordAccount?: (label: string | undefined) => Promise<void>;
+  recordAccount?: (label: string | undefined, hostLogin: boolean | undefined) => Promise<void>;
   /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
   taskLibraries?: ReadonlyMap<string, string>;
   selectedLibraries?: SelectedRecipeLibraries;
@@ -208,7 +208,7 @@ export async function prepareNativeWorkerLaunch(
     resolvedAccount = account?.account;
     accountLabel = account?.account.label ?? accountLabel;
     launchAccountLabel = account?.bind.launchAccountLabel;
-    await input.recordAccount?.(accountLabel);
+    await input.recordAccount?.(accountLabel, resolvedAccount?.ambient);
   }
   if (runner === 'claude' && !input.profile) {
     await applyClaudeAccountEnvironment({ vars, accountLabel, resolvedAccount, environment });

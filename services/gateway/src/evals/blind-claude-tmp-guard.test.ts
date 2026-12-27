@@ -81,6 +81,9 @@ test('the blind Claude guard refuses every tool input that names host /tmp', asy
       ['mcp__fs__write_file', { target: '/tmp/evil.txt', content: 'x' }],
       ['mcp__fs__read_many', { options: { files: ['a', 'file:///tmp/evil.txt'] } }],
       ['mcp__shell__run', { command: 'ls /tmp' }],
+      ['mcp__shell__run', { cmd: 'ls /tmp' }],
+      ['mcp__shell__run', { options: { command: 'cd /tmp && ls' } }],
+      ['mcp__shell__run', { program: 'sh', args: ['-c', 'cat /tmp/evil.txt'] }],
     ],
     DENIED,
   );

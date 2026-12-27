@@ -388,7 +388,7 @@ async function awaitAnswer(
       sha256: conversation.sha256,
     };
   const provider =
-    conversation && (await ranOnHostLogin(run, context))
+    conversation && ranOnHostLogin(run, context)
       ? await resolveDebriefProvider(run, context, conversation.route)
       : undefined;
   const quoted =

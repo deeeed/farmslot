@@ -39,6 +39,7 @@ export async function forgetUnsentNativeLaunch(input: {
             ...live,
             launchDigest: undefined,
             accountLabel: undefined,
+            hostLogin: undefined,
             effort: undefined,
             safetyTier: undefined,
           },
