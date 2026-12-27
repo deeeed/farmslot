@@ -28,11 +28,19 @@ interface PrimitiveProps {
   testID?: string;
   value?: string;
   placeholder?: string;
+  accessibilityElementsHidden?: boolean;
   onPress?: () => void;
 }
 
 function primitive(tag: string) {
-  return ({ children, testID, value, placeholder, onPress }: PrimitiveProps) => {
+  return ({
+    children,
+    testID,
+    value,
+    placeholder,
+    accessibilityElementsHidden: hidden,
+    onPress,
+  }: PrimitiveProps) => {
     if (testID && onPress) pressHandlers.set(testID, onPress);
     return React.createElement(
       tag,
@@ -40,6 +48,7 @@ function primitive(tag: string) {
         'data-testid': testID,
         ...(value !== undefined ? { defaultValue: value } : {}),
         ...(placeholder !== undefined ? { placeholder } : {}),
+        ...(hidden !== undefined ? { 'data-hidden': String(hidden) } : {}),
       },
       children,
     );
@@ -169,7 +178,9 @@ test('choice card says which answers still block submit unless the session itsel
 
   assert.match(render(1, false), /Select an option or type a custom answer/);
   assert.match(render(2, false), /Answer 2 remaining questions/);
-  assert.doesNotMatch(render(2, true), /Answer 2 remaining questions/);
+  // A disabled session hides the hint but keeps its space.
+  assert.match(render(2, false), /data-hidden="false"[^>]*>Answer 2 remaining questions/);
+  assert.match(render(2, true), /data-hidden="true"[^>]*>Answer 2 remaining questions/);
 });
 
 test('renders dispatch card pre-seeded with project, task, flow, and runner/model/effort picker', async () => {

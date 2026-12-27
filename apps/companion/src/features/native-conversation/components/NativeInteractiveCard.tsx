@@ -40,6 +40,7 @@ import {
 } from './companion-media-artifact-url';
 import { NativeVisualCard } from './NativeVisualCard';
 import { resolveChoiceAnswers } from './resolve-choice-answers';
+import { UnansweredChoiceHint } from './UnansweredChoiceHint';
 
 const FLOW_TYPES: readonly FlowType[] = [
   'fix-bug',
@@ -89,26 +90,6 @@ export interface NativeInteractiveCardProps {
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   resolveArtifactUrl?: (item: InteractiveMediaItem) => string;
-}
-
-function UnansweredChoiceHint({
-  cardKey,
-  hint,
-  locked,
-}: {
-  cardKey: string;
-  hint: string;
-  locked: boolean;
-}) {
-  // Stays mounted so the card keeps its height, and Submit its place, when the hint clears.
-  return (
-    <Text
-      testID={`companion-interactive-unanswered-${cardKey}`}
-      style={[cardStyles.mutedText, cardStyles.unansweredHint]}
-    >
-      {locked ? '' : hint}
-    </Text>
-  );
 }
 
 export function NativeInteractiveCard({
@@ -1583,13 +1564,6 @@ const cardStyles = StyleSheet.create({
   mutedText: {
     color: colors.textMuted,
     fontSize: fonts.sizeXs,
-  },
-  unansweredHint: {
-    flex: 1,
-    minWidth: 120,
-    minHeight: 26,
-    lineHeight: 13,
-    textAlignVertical: 'center',
   },
   questionBlock: {
     gap: spacing.xs + 2,
