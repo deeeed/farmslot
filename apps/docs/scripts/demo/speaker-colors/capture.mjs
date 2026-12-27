@@ -65,7 +65,16 @@ try {
   await page.navigate(`${url}#story`);
   await delay(2000);
   await page.clickText('Look at the pauses between the bars');
-  await delay(1100); // While the step plays: a paused player covers the caption with its controls.
+  // Well into the step while it plays: a paused player covers the caption with its controls.
+  await page.evaluate(`new Promise((resolve) => {
+    const video = document.querySelector('.player video');
+    const from = video.currentTime;
+    const timer = setInterval(() => {
+      if (video.currentTime < from + 0.9) return;
+      clearInterval(timer);
+      resolve();
+    }, 20);
+  })`);
   const clip = await page.evaluate(`(() => {
     const { x, width } = document.querySelector('main').getBoundingClientRect();
     const { y, height } = document.querySelector('.player').getBoundingClientRect();
