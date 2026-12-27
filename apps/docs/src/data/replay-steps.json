@@ -1,0 +1,58 @@
+{
+  "ready": {
+    "from": 1.023,
+    "to": 1.834
+  },
+  "look": {
+    "from": 1.859,
+    "to": 3.455
+  },
+  "colors": {
+    "from": 3.62,
+    "to": 3.98
+  },
+  "speakers": {
+    "from": 4.022,
+    "to": 4.157
+  },
+  "look-silence": {
+    "from": 4.276,
+    "to": 5.923
+  },
+  "silence": {
+    "from": 5.973,
+    "to": 6.266
+  },
+  "play": {
+    "from": 6.566,
+    "to": 6.938
+  },
+  "playing": {
+    "from": 7.001,
+    "to": 10.829
+  },
+  "colors-playing": {
+    "from": 10.995,
+    "to": 11.266
+  },
+  "hold": {
+    "from": 11.321,
+    "to": 11.381
+  },
+  "look-playing": {
+    "from": 11.446,
+    "to": 12.98
+  },
+  "pause": {
+    "from": 13.172,
+    "to": 13.368
+  },
+  "picture": {
+    "from": 13.425,
+    "to": 13.501
+  },
+  "done": {
+    "from": 13.603,
+    "to": 13.603
+  }
+}

@@ -1,0 +1,532 @@
+@font-face {
+  font-display: swap;
+  font-family: Archivo;
+  font-stretch: 62% 125%;
+  font-weight: 100 900;
+  src: url('/fonts/archivo-latin.woff2') format('woff2');
+}
+
+/* Purple and orange are the two speakers of the demo waveform; green only ever means proven. */
+.page {
+  --ground: #120e26;
+  --raised: #1d1838;
+  --line: #372f5e;
+  --text: #f3f0ff;
+  --soft: #b5add4;
+  --purple: #9d7dff;
+  --orange: #ff8b3e;
+  --proven: #56e0a0;
+  --gutter: clamp(1.25rem, 5vw, 5rem);
+
+  background: var(--ground);
+  color: var(--text);
+  font-family: Archivo, ui-sans-serif, system-ui, sans-serif;
+  font-size: 1.125rem;
+  line-height: 1.5;
+  padding-bottom: 6rem;
+}
+
+.page a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--purple);
+  text-underline-offset: 0.2em;
+}
+
+.page :is(a, button):focus-visible {
+  outline: 3px solid var(--orange);
+  outline-offset: 3px;
+}
+
+.page :is(h1, h2) {
+  color: var(--text);
+  font-stretch: 118%;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.page h1 {
+  font-size: clamp(2.75rem, 4.8vw, 5.5rem);
+}
+
+.page h2 {
+  font-size: clamp(2.2rem, 5.2vw, 5rem);
+  max-width: 17ch;
+}
+
+.header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 1.25rem var(--gutter);
+}
+
+.page .header a {
+  text-decoration: none;
+}
+
+.header nav {
+  display: flex;
+  gap: 1.75rem;
+}
+
+.page .header nav a:hover {
+  text-decoration: underline;
+}
+
+.brand {
+  align-items: center;
+  display: flex;
+  font-stretch: 112%;
+  font-weight: 700;
+  gap: 0.6rem;
+}
+
+.story {
+  column-gap: clamp(2rem, 5vw, 5rem);
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  padding: 0 var(--gutter);
+}
+
+.beat {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1;
+  justify-content: center;
+  min-height: 100vh;
+}
+
+.first {
+  min-height: calc(100vh - 11rem);
+}
+
+.beat h2 {
+  font-size: clamp(2.2rem, 4.4vw, 5rem);
+}
+
+.beat p {
+  color: var(--soft);
+  font-size: clamp(1.125rem, 1.5vw, 1.375rem);
+  margin: 1.5rem 0 0;
+  max-width: 30em;
+}
+
+.stageColumn {
+  align-self: start;
+  display: flex;
+  grid-column: 2;
+  grid-row: 1 / span 5;
+  height: 100vh;
+  margin-top: -5rem;
+  place-items: center;
+  position: sticky;
+  top: 0;
+}
+
+.stageColumn > div {
+  margin: 0 auto;
+  max-width: calc((100vh - 9rem) / 0.92);
+}
+
+.run {
+  align-items: center;
+  display: grid;
+  gap: 2.5rem;
+  grid-template-columns: minmax(0, 3fr) minmax(16rem, 1fr);
+  margin-top: 3.5rem;
+}
+
+.run video {
+  border-radius: 0.75rem;
+  display: block;
+  width: 100%;
+}
+
+.letter {
+  font-size: clamp(1.2rem, 1.7vw, 1.6rem);
+  margin-top: 2.5rem;
+  max-width: 34em;
+}
+
+.letter p {
+  margin: 0 0 1.25em;
+}
+
+.letter .signature {
+  color: var(--soft);
+  font-size: 1.125rem;
+}
+
+.page .steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.steps button {
+  background: none;
+  border: 0;
+  border-left: 3px solid var(--line);
+  color: var(--soft);
+  cursor: pointer;
+  font: inherit;
+  font-size: 1.2rem;
+  padding: 0.8rem 1.25rem;
+  text-align: left;
+  width: 100%;
+}
+
+.steps button:hover,
+.steps [aria-current] {
+  color: var(--text);
+}
+
+.steps [aria-current] {
+  border-color: var(--orange);
+}
+
+.steps strong {
+  color: var(--proven);
+  display: block;
+}
+
+.actions {
+  margin-top: 2rem;
+
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.page .primary,
+.page .secondary {
+  border-radius: 0.6rem;
+  display: inline-block;
+  font-weight: 650;
+  padding: 0.8rem 1.4rem;
+  text-decoration: none;
+}
+
+.page .primary {
+  background: var(--text);
+  color: var(--ground);
+}
+
+.page .primary:hover {
+  background: var(--orange);
+}
+
+.page .secondary {
+  border: 1px solid var(--soft);
+}
+
+.page .secondary:hover {
+  background: var(--raised);
+}
+
+.clip {
+  position: relative;
+  border-radius: 0.75rem;
+  overflow: hidden;
+}
+
+.clip video {
+  display: block;
+  width: 100%;
+}
+
+.clip button {
+  background: var(--ground);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  height: 2.5rem;
+  padding: 0.7rem;
+  position: absolute;
+  right: 0.75rem;
+  top: 0.75rem;
+  width: 2.5rem;
+}
+
+.clip button svg {
+  display: block;
+  fill: var(--text);
+}
+
+.scene {
+  padding: clamp(6rem, 13vw, 12rem) var(--gutter) 0;
+  scroll-margin-top: -4rem;
+}
+
+.lead {
+  color: var(--soft);
+  font-size: clamp(1.125rem, 1.6vw, 1.5rem);
+  margin: 1.5rem 0 0;
+  max-width: 36em;
+}
+
+.note {
+  color: var(--soft);
+  margin: 2.5rem 0 0;
+  max-width: 40em;
+}
+
+.watch {
+  align-items: start;
+  display: grid;
+  gap: 2.5rem;
+  grid-template-columns: minmax(15rem, 1fr) 3fr;
+  margin-top: 3.5rem;
+}
+
+.views {
+  display: grid;
+}
+
+.views button {
+  background: none;
+  border: 0;
+  border-left: 3px solid var(--line);
+  color: var(--soft);
+  cursor: pointer;
+  font: inherit;
+  padding: 0.9rem 1.25rem;
+  text-align: left;
+}
+
+.views strong {
+  display: block;
+  font-size: 1.25rem;
+}
+
+.views button:hover strong,
+.views [aria-pressed='true'] strong {
+  color: var(--text);
+}
+
+.views [aria-pressed='true'] {
+  border-color: var(--orange);
+}
+
+.views span {
+  display: none;
+}
+
+.views [aria-pressed='true'] span {
+  display: block;
+}
+
+.screen img {
+  aspect-ratio: 4 / 3;
+  background: #0a0a0f;
+  border-radius: 0.75rem;
+  display: block;
+  object-fit: contain;
+  width: 100%;
+}
+
+.screen img[hidden] {
+  display: none;
+}
+
+.phone {
+  align-items: center;
+  display: grid;
+  gap: 3rem;
+  grid-template-columns: 1fr 1fr;
+}
+
+.phone .secondary {
+  margin-top: 2rem;
+}
+
+.phones {
+  align-items: start;
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: 1fr 1fr;
+}
+
+.phones > .clip {
+  overflow: visible;
+}
+
+.phones :is(video, img) {
+  border-radius: 2rem;
+}
+
+.phones .clip button {
+  background: var(--raised);
+  margin: 1rem auto 0;
+  position: static;
+}
+
+.phones .clip button svg {
+  height: 1.1rem;
+  width: 1.1rem;
+}
+
+.phones > img {
+  display: block;
+  margin-top: 5rem;
+  width: 100%;
+}
+
+.yours h2 {
+  max-width: 13ch;
+}
+
+.command {
+  align-items: center;
+  background: var(--raised);
+  border-radius: 0.75rem;
+  display: flex;
+  gap: 1rem;
+  margin-top: 3rem;
+  max-width: 60rem;
+  padding: 0.75rem 0.75rem 0.75rem 1.5rem;
+}
+
+.command code {
+  background: none;
+  border: 0;
+  color: var(--text);
+  flex: 1;
+  font-size: 1rem;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.command button {
+  background: var(--text);
+  border: 0;
+  border-radius: 0.5rem;
+  color: var(--ground);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+  padding: 0.6rem 1.2rem;
+}
+
+.footer {
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  margin-top: 6rem;
+  padding: 2rem 0;
+}
+
+.footer span {
+  margin-left: auto;
+}
+
+.hud {
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  bottom: 1rem;
+  left: 50%;
+  padding: 0.7rem 1rem 0.35rem;
+  position: fixed;
+  transform: translateX(-50%);
+  width: min(34rem, calc(100% - 2rem));
+  z-index: 10;
+}
+
+.page .hudCaption {
+  display: flex;
+  justify-content: space-between;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.hudCaption span {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.page .hudTrack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+}
+
+.hudTrack a {
+  display: block;
+  padding: 0.6rem 0;
+}
+
+.hudTrack a::before {
+  background: var(--line);
+  border-radius: 2px;
+  content: '';
+  display: block;
+  height: 4px;
+}
+
+.hudTrack .hudPassed::before {
+  background: var(--purple);
+}
+
+.hudTrack a[aria-current='true']::before {
+  background: var(--orange);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.page) {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (max-width: 860px) {
+  .header nav {
+    gap: 1.1rem;
+  }
+
+  .watch,
+  .phone,
+  .run {
+    grid-template-columns: 1fr;
+  }
+
+  .story {
+    display: block;
+  }
+
+  .first {
+    min-height: 0;
+    padding: 1.5rem 0 2rem;
+  }
+
+  .stageColumn {
+    background: var(--ground);
+    height: auto;
+    margin: 0;
+    padding: 0.75rem 0 1rem;
+    z-index: 1;
+  }
+
+  .beat:not(.first) {
+    justify-content: end;
+    min-height: 92vh;
+    padding-bottom: 7rem;
+  }
+
+  .beat h2 {
+    font-size: 2rem;
+  }
+
+  .footer span {
+    margin-left: 0;
+  }
+}

@@ -6,6 +6,10 @@ title: Recipes and evidence
 
 A recipe is a JSON file that proves a claim about your app. It names the claim, performs the actions a user would, and asserts the result. Farmslot runs it and keeps the evidence.
 
+<img class="product-image" src="/img/demos/proof.png" alt="Two proven criteria, each with a before and an after capture" />
+
+_Demo project with scripted agents. The audio player is a real change to an open-source app._
+
 This page explains what counts as proof. [Write a recipe](../guides/write-a-recipe.md) is the hands-on guide, and [How a run works](./operating-loop.md) shows where the recipe fits.
 
 ## A complete example
@@ -95,6 +99,24 @@ Each run saves the rule version it used as `proofInferenceVersion` in `recipe-in
 An agent that explores your app from scratch pays for each step in tokens. A recipe library keeps the working path. The next agent finds the recipe, calls it with new parameters, and adds only the assertion it needs. The recipe engine replays it without a model. Only a command that you put in the recipe can add one.
 
 `farmslot recipe run --list` shows what your libraries offer, and [Recipe discovery](../reference/recipe-discovery.md) explains how to search them.
+
+## Replay a run
+
+The recording explains itself. The caption shows the current step, the last check that passed, and how far the run is. The text is the recipe's own `intent`.
+
+<video class="product-image" src="/videos/demos/replay.mp4" aria-label="A recorded check of a two-speaker waveform, with a caption for each step" controls muted playsInline preload="metadata"></video>
+
+Farmslot times every step while it records, so the timeline builds itself. Click a step or a claim to jump to that moment.
+
+<img class="product-image" src="/img/demos/replay.png" alt="Evidence page with the recording beside a timeline of every step" />
+
+_A real recipe run on a demo page of the open-source AudioLab app._
+
+Open the same page for your own run:
+
+```bash
+farmslot recipe view <run-dir>
+```
 
 ## What the evidence contains
 

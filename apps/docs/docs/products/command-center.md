@@ -1,63 +1,46 @@
 ---
 title: Command Center
+description: The desktop view of your agents, their proof and the decisions that wait for you.
 ---
 
 # Command Center
 
-Command Center is the desktop operator surface for Farmslot.
+Command Center runs in your browser. It shows every agent, what each one proved, and what needs you.
 
-It exists because supervising many agents from one serial chat or a pile of terminal windows does not scale. The operator needs a persistent cockpit for fleet state, run state, evidence, terminals, decisions, and publication gates.
+<img class="product-image" src="/img/demos/lanes.png" alt="Four agent chats side by side in Command Center, one of them waiting for approval" />
 
-<video class="product-image" src="/videos/demos/command-center-parallel-watch.mp4" poster="/img/demos/command-center-parallel-watch.png" controls muted playsinline preload="metadata" aria-label="Command Center watching and steering parallel Farmslot runs"></video>
+_Captures on this site use a demo project with scripted agents._
 
-## Core jobs
+## Watch several lanes
 
-<div class="product-grid">
-  <div class="product-tile"><strong>Fleet overview</strong><br/>Slot health, readiness, machine state, and dispatchability.</div>
-  <div class="product-tile"><strong>Run supervision</strong><br/>Run families, lanes, active work, progress, and status transitions.</div>
-  <div class="product-tile"><strong>Terminal streaming</strong><br/>Inspectable worker panes and live output when intervention is needed.</div>
-  <div class="product-tile"><strong>Evidence review</strong><br/>Artifacts, screenshots, traces, diffs, validation outputs, and recipe proof.</div>
-  <div class="product-tile"><strong>Decision gates</strong><br/>Human approvals before publication, recovery, or high-impact next steps.</div>
-  <div class="product-tile"><strong>Eval/replay</strong><br/>Reference/candidate comparisons for prompts, templates, runners, and harness changes.</div>
-</div>
+**Sessions** lists every chat under the one that started it, with its progress. Open up to eight side by side. A red border means that lane waits for you.
 
-## Pinned slots and manual work recovery
+## Answer what needs you
 
-Command Center separates operator focus from run lifecycle. The left sidebar can pin slots you want to keep watching, even when many other runs are active. Pinning is a local Command Center preference: it changes navigation, not gateway protocol state. Pinned slots can also have local display labels for manual continuation work when the AI-generated run title is not useful, and the sidebar view respects the active global project/machine filters without deleting out-of-scope pins. When a pinned slot has an attached run, the sidebar shows the mini pipeline. The worker activity badge only uses structured runner signals (hook, statusline, or task-file); unsupported or heuristic-only panes show as unknown instead of guessing.
+**Needs You** collects approvals, questions and finished runs from every lane.
 
-If a worker finished a run but you keep using the same terminal session for follow-up work, do not create a special adopted run. Keep the slot pinned while you work, push the branch or open a draft PR when ready, then start an interactive `pr-complete` run against that PR so Farmslot can supervise review, CI, and completion from a durable ref.
+<img class="product-image" src="/img/demos/needs-you.png" alt="The Needs You page with one run to review and one chat waiting for approval" />
 
-## Relationship to the gateway
+## Judge the proof
 
-Command Center is a client of the gateway. It should not invent a second state model.
+A finished run shows each acceptance criterion with its verdict, next to what the app looked like before and after.
 
-```mermaid
-flowchart LR
-  Gateway[Gateway shared state]
-  Fleet[Fleet + slots]
-  Runs[Runs + families]
-  Artifacts[Artifacts + evidence]
-  Decisions[Decision queue]
-  UI[Command Center]
+<img class="product-image" src="/img/demos/proof.png" alt="Two proven criteria, each with a before and an after capture of an audio player" />
 
-  Fleet --> Gateway
-  Runs --> Gateway
-  Artifacts --> Gateway
-  Decisions --> Gateway
-  Gateway --> UI
-  UI --> Gateway
-```
+Open the diff and the recipe steps from the same page. Then approve, or send it back with a note.
 
-## Operator workflow
+## Share a page
 
-1. See which slots and workers are available.
-2. Dispatch or inspect work from a structured surface.
-3. Watch live terminals only when needed.
-4. Review evidence, diffs, recipe traces, and before/after artifacts.
-5. Approve, reject, recover, or ask for another iteration.
+Agents publish boards, notes and links as **Drops**. Each one has a link that opens on your phone too.
 
-## Human review gates
+<img class="product-image" src="/img/demos/drops.png" alt="A Drop that compares speaker colors before and after" />
 
-Command Center is also where finished work becomes reviewable. The ready gate brings the package, app behavior, validation results, diff, and quality checks into one decision surface.
+## Take over a terminal
 
-<img class="product-image" src="/img/demos/command-center-human-ready-gate.png" alt="Command Center ready gate with app evidence, validation results, diff, and approval actions" />
+Agents that run in tmux keep their real terminal. Open it from the run and type in it. If you keep working after the run ends, pin the slot to keep it in the sidebar. Then start a `pr-complete` run on your pull request, so Farmslot can follow its review and CI.
+
+## Next
+
+- [Chat, lanes and Co-Pilot](./chat-and-lanes.md)
+- [Recipes and evidence](../concepts/recipe-evidence-loop.md)
+- [Plan ordered work](../guides/roadmap-to-work-graph.md)

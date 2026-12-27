@@ -1,0 +1,119 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Color each speaker",
+  "description": "Plays the two-speaker sample and reads the bar colors from the screen.",
+  "proofTargets": [
+    {
+      "id": "AC-1",
+      "claim": "Each speaker has their own color.",
+      "proofMode": "state"
+    },
+    {
+      "id": "AC-2",
+      "claim": "Silent parts stay gray.",
+      "proofMode": "state"
+    },
+    {
+      "id": "AC-3",
+      "claim": "The colors hold while the sample plays.",
+      "proofMode": "state"
+    }
+  ],
+  "workflow": {
+    "entry": "ready",
+    "nodes": {
+      "ready": {
+        "action": "ui.wait_for",
+        "selector": "[data-testid=\"audio-ui-two-speakers-canvas\"]",
+        "intent": "Open the two-speaker interview",
+        "next": "look"
+      },
+      "look": {
+        "action": "wait",
+        "duration_ms": 1500,
+        "intent": "Purple is speaker one, orange is speaker two",
+        "next": "colors"
+      },
+      "colors": {
+        "action": "command",
+        "cmd": "node apps/docs/scripts/demo/speaker-colors/waveform-colors.mjs",
+        "intent": "Read the bar colors from the screen",
+        "next": "speakers"
+      },
+      "speakers": {
+        "action": "assert_output",
+        "source": "colors",
+        "contains": "bars: orange and purple",
+        "proves": ["AC-1"],
+        "intent": "Check that each speaker has their own color",
+        "next": "look-silence"
+      },
+      "look-silence": {
+        "action": "wait",
+        "duration_ms": 1500,
+        "intent": "Look at the pauses between the bars",
+        "next": "silence"
+      },
+      "silence": {
+        "action": "assert_output",
+        "source": "colors",
+        "contains": "silence: gray",
+        "proves": ["AC-2"],
+        "intent": "Check that silent parts stay gray",
+        "next": "play"
+      },
+      "play": {
+        "action": "ui.press",
+        "selector": "[data-testid=\"audio-ui-two-speakers-play\"]",
+        "intent": "Play the interview",
+        "next": "playing",
+        "settle": false
+      },
+      "playing": {
+        "action": "ui.wait_for",
+        "text": "00:11",
+        "timeout_ms": 15000,
+        "intent": "Let it play past a change of speaker",
+        "next": "colors-playing",
+        "settle": false
+      },
+      "colors-playing": {
+        "action": "command",
+        "cmd": "node apps/docs/scripts/demo/speaker-colors/waveform-colors.mjs",
+        "intent": "Read the colors again while it plays",
+        "next": "hold"
+      },
+      "hold": {
+        "action": "assert_output",
+        "source": "colors-playing",
+        "contains": "bars: orange and purple",
+        "proves": ["AC-3"],
+        "intent": "Check that the colors hold during playback",
+        "next": "look-playing"
+      },
+      "look-playing": {
+        "action": "wait",
+        "duration_ms": 1500,
+        "intent": "The playhead moves and the colors stay",
+        "next": "pause"
+      },
+      "pause": {
+        "action": "ui.press",
+        "selector": "[data-testid=\"audio-ui-two-speakers-pause\"]",
+        "intent": "Pause the interview",
+        "next": "picture",
+        "settle": false
+      },
+      "picture": {
+        "action": "ui.screenshot",
+        "path": "screenshots/speaker-colors.png",
+        "intent": "Keep a picture of the result",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

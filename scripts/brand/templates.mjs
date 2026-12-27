@@ -292,7 +292,7 @@ export function socialCardSvg() {
   const palette = BRAND_VARIANTS.production;
   const prefix = 'og';
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Farmslot — Supervised agentic engineering">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Farmslot — Opinionated open source agentic control plane">
   <defs>
     <linearGradient id="og-canvas" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#121420"/>
@@ -341,14 +341,14 @@ export function socialCardSvg() {
   </g>
 
   <!-- Status kicker pill -->
-  <rect x="86" y="132" width="296" height="36" rx="18" fill="#6366F1" fill-opacity="0.16" stroke="#818CF8" stroke-opacity="0.38" stroke-width="1.2"/>
+  <rect x="86" y="132" width="168" height="36" rx="18" fill="#6366F1" fill-opacity="0.16" stroke="#818CF8" stroke-opacity="0.38" stroke-width="1.2"/>
   <circle cx="108" cy="150" r="5" fill="#00FF94"/>
-  <text x="124" y="155" fill="#C7D2FE" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, monospace" font-size="14" font-weight="600" letter-spacing="1.4">FARMSLOT.IO · FLEET OS</text>
+  <text x="124" y="155" fill="#C7D2FE" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, monospace" font-size="14" font-weight="600" letter-spacing="1.4">FARMSLOT.IO</text>
 
   <!-- Main typography -->
   <text x="84" y="274" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="96" font-weight="800" letter-spacing="-3.2">Farmslot</text>
-  <text x="88" y="344" fill="#CBD5E1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="34" font-weight="500" letter-spacing="-0.4">Supervised agentic engineering</text>
-  <text x="88" y="394" fill="#8B92AD" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="21" font-weight="400">Dispatch, watch, steer, and prove agents across slots.</text>
+  <text x="88" y="344" fill="#CBD5E1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="32" font-weight="500" letter-spacing="-0.4">Opinionated open source agentic control plane</text>
+  <text x="88" y="394" fill="#8B92AD" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="21" font-weight="400">Check proof, not promises.</text>
 
   <!-- Pipeline badges -->
   <g font-family="'SF Mono', 'JetBrains Mono', ui-monospace, monospace" font-size="16" font-weight="600">

@@ -6,7 +6,7 @@ const { COMPANION_INSTALL_DOCS_PATH } = require('./src/data/companion-links.js')
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'Farmslot',
-  tagline: 'A framework for supervised agentic engineering',
+  tagline: 'Opinionated open source agentic control plane.',
   favicon: 'img/favicon.svg',
 
   url: 'https://farmslot.io',
@@ -60,7 +60,11 @@ const config = {
         },
         items: [
           { type: 'docSidebar', sidebarId: 'tutorialSidebar', position: 'left', label: 'Docs' },
-          { to: '/docs/architecture/gateway', label: 'Architecture', position: 'left' },
+          {
+            to: '/docs/concepts/agentic-engineering-framework',
+            label: 'Specs',
+            position: 'left',
+          },
           { to: '/docs/guides/adoption-path', label: 'Adoption', position: 'left' },
           { to: COMPANION_INSTALL_DOCS_PATH, label: 'Mobile app', position: 'left' },
           { href: 'https://github.com/deeeed/farmslot', label: 'GitHub', position: 'right' },

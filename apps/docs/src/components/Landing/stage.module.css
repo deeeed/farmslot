@@ -1,0 +1,494 @@
+/* Every piece sits at the stage's corner and is moved by --x, --y and --s, in stage widths. */
+.stage {
+  --text: 2.3cqw;
+  --panel: #1d1838;
+
+  aspect-ratio: 1 / 0.92;
+  container-type: inline-size;
+  position: relative;
+  width: 100%;
+}
+
+.stage strong {
+  display: block;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.stage p {
+  margin: 0;
+}
+
+.machine,
+.agent,
+.request,
+.claim,
+.app,
+.verdict,
+.phone {
+  font-size: var(--text);
+  left: 0;
+  line-height: 1.3;
+  opacity: var(--o, 0);
+  position: absolute;
+  top: 0;
+  transform: translate(var(--x), var(--y)) scale(var(--s, 1));
+  transform-origin: top left;
+  width: var(--w);
+}
+
+.machine {
+  --o: 1;
+  --w: 48cqw;
+  --y: 27cqw;
+
+  border: 0.25cqw solid #4a4078;
+  border-radius: 2.5cqw;
+  color: #b5add4;
+  height: 60cqw;
+  padding: 1.8cqw 2.4cqw;
+}
+
+.machine::before,
+.machine::after {
+  border: 0.2cqw dashed #372f5e;
+  box-sizing: border-box;
+  border-radius: 1.8cqw;
+  content: '';
+  height: 23cqw;
+  left: 2.75cqw;
+  position: absolute;
+  right: 2.75cqw;
+  top: 6.75cqw;
+}
+
+.machine::after {
+  top: 32.75cqw;
+}
+
+.laptop {
+  --x: 0cqw;
+}
+
+.mini {
+  --x: 52cqw;
+}
+
+.agent {
+  --s: 0.4;
+  --w: 42cqw;
+  --x: 30cqw;
+  --y: 8cqw;
+
+  background: var(--panel);
+  border-radius: 1.8cqw;
+  height: 23cqw;
+  overflow: hidden;
+  padding: 2cqw 2.4cqw;
+}
+
+.agent strong {
+  font-size: 1.25em;
+}
+
+.agent span {
+  color: #b5add4;
+}
+
+.pulse {
+  align-items: center;
+  bottom: 2cqw;
+  display: flex;
+  gap: 0.6cqw;
+  height: 9cqw;
+  left: 2.4cqw;
+  position: absolute;
+  right: 2.4cqw;
+}
+
+.pulse i {
+  background: #9d7dff;
+  border-radius: 1cqw;
+  flex: 1;
+}
+
+.iphone .pulse i,
+.android .pulse i {
+  background: #ff8b3e;
+}
+
+.request {
+  --o: 1;
+  --w: 84cqw;
+  --x: 8cqw;
+  --y: 1cqw;
+
+  background: #f3f0ff;
+  border-radius: 3.5cqw 3.5cqw 0.8cqw;
+  color: #120e26;
+  font-size: calc(var(--text) * 1.65);
+  font-weight: 600;
+  padding: 3cqw 4cqw;
+}
+
+.claim {
+  --s: 0.8;
+  --w: 88cqw;
+  --x: 6cqw;
+  --y: 12cqw;
+
+  background: var(--panel);
+  border-radius: 3.5cqw 3.5cqw 3.5cqw 0.8cqw;
+  padding: 3cqw 4cqw;
+}
+
+.claim span {
+  color: #b5add4;
+}
+
+.claim p {
+  font-size: 1.95em;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.app {
+  --s: 0.85;
+  --w: 100cqw;
+  --x: 0cqw;
+  --y: 8cqw;
+
+  background: #050409;
+  border-radius: 2.5cqw;
+  overflow: hidden;
+  padding: 3cqw 3.5cqw 0;
+}
+
+.app strong {
+  font-size: 1.5em;
+}
+
+.wave {
+  align-items: center;
+  display: flex;
+  gap: 0.55cqw;
+  height: 22cqw;
+  margin: 2cqw 0;
+  position: relative;
+}
+
+.wave i {
+  border-radius: 1cqw;
+  flex: 1;
+}
+
+.wave::after {
+  background: #fff;
+  bottom: 0;
+  content: '';
+  left: calc(var(--progress) * 100%);
+  position: absolute;
+  top: 0;
+  width: 0.4cqw;
+}
+
+.host {
+  background: #9d7dff;
+}
+
+.guest {
+  background: #ff8b3e;
+}
+
+.silent {
+  background: #6b6480;
+}
+
+.app > p {
+  background: #17122c;
+  border-top: 0.2cqw solid #372f5e;
+  display: flex;
+  font-size: 1.15em;
+  font-weight: 650;
+  justify-content: space-between;
+  margin: 0 -3.5cqw;
+  padding: 1.6cqw 3.5cqw;
+}
+
+.verdict {
+  --w: 88cqw;
+  --x: 6cqw;
+  --y: 60cqw;
+}
+
+.verdict > strong {
+  color: #ff8b3e;
+  font-size: 4.6em;
+  font-stretch: 118%;
+  letter-spacing: -0.03em;
+}
+
+.stage .verdict ul {
+  font-size: 1.35em;
+  list-style: none;
+  margin: 1.2cqw 0 0;
+  padding: 0;
+}
+
+.verdict li {
+  align-items: center;
+  color: #b5add4;
+  display: flex;
+  gap: 1.6cqw;
+  padding: 0.6cqw 0;
+}
+
+.verdict svg {
+  fill: none;
+  height: 1.3em;
+  stroke: #6b6480;
+  stroke-width: 1.6;
+  width: 1.3em;
+}
+
+.verdict path {
+  opacity: 0;
+}
+
+.stage .ok {
+  color: #56e0a0;
+}
+
+.verdict li.ok {
+  color: #f3f0ff;
+}
+
+.ok svg {
+  stroke: #56e0a0;
+}
+
+.ok path {
+  opacity: 1;
+}
+
+.phone {
+  --w: 40cqw;
+  --x: 60cqw;
+  --y: 60cqw;
+
+  background: #050409;
+  border: 0.8cqw solid #4a4078;
+  border-radius: 6cqw;
+  height: 80cqw;
+  padding: 7cqw 3cqw 3cqw;
+  visibility: hidden;
+}
+
+.phone p {
+  color: #ff8b3e;
+  font-weight: 650;
+}
+
+.phone strong {
+  font-size: 1.6em;
+}
+
+.phone .wave {
+  gap: 0.25cqw;
+  height: 18cqw;
+}
+
+.phone .wave::after {
+  display: none;
+}
+
+.phone button {
+  background: #f3f0ff;
+  border: 0;
+  border-radius: 2cqw;
+  bottom: 4cqw;
+  color: #120e26;
+  cursor: pointer;
+  font: inherit;
+  font-size: 1.3em;
+  font-weight: 700;
+  left: 3cqw;
+  padding: 2.2cqw;
+  position: absolute;
+  right: 3cqw;
+}
+
+.phone .approved {
+  background: #56e0a0;
+}
+
+/* The beats. */
+.stage:not([data-beat='ask']) .request {
+  --s: 0.72;
+  --x: 20cqw;
+}
+
+[data-beat='split'] .agent {
+  --o: 1;
+  --s: 1;
+}
+
+[data-beat='split'] :is(.colors, .docs) {
+  --x: 3cqw;
+}
+
+[data-beat='split'] :is(.iphone, .android) {
+  --x: 55cqw;
+}
+
+[data-beat='split'] :is(.colors, .iphone) {
+  --y: 34cqw;
+}
+
+[data-beat='split'] :is(.docs, .android) {
+  --y: 60cqw;
+}
+
+.stage:is([data-beat='claim'], [data-beat='prove'], [data-beat='decide']) .request {
+  --o: 0;
+  --y: -8cqw;
+}
+
+.stage:is([data-beat='claim'], [data-beat='prove'], [data-beat='decide']) .machine {
+  --o: 0;
+}
+
+[data-beat='claim'] .claim {
+  --o: 1;
+  --s: 1;
+}
+
+[data-beat='claim'] .verdict {
+  --o: 1;
+  --y: 36cqw;
+}
+
+[data-beat='prove'] .app {
+  --o: 1;
+  --s: 1;
+  --y: 2cqw;
+}
+
+[data-beat='prove'] .verdict {
+  --o: 1;
+  --y: 48cqw;
+}
+
+[data-beat='decide'] .app {
+  --o: 1;
+  --s: 0.56;
+}
+
+[data-beat='decide'] .verdict {
+  --o: 1;
+  --s: 0.74;
+  --x: 0cqw;
+  --y: 38cqw;
+}
+
+[data-beat='decide'] .phone {
+  --o: 1;
+  --y: 4cqw;
+
+  visibility: visible;
+}
+
+@container (max-width: 520px) {
+  .machine,
+  .agent,
+  .request,
+  .claim,
+  .app,
+  .verdict,
+  .phone {
+    --text: 3.3cqw;
+  }
+
+  .request {
+    font-size: calc(var(--text) * 1.35);
+  }
+
+  .claim p {
+    font-size: 1.5em;
+  }
+
+  .verdict > strong {
+    font-size: 3.2em;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .machine,
+  .agent,
+  .request,
+  .claim,
+  .app,
+  .verdict,
+  .phone {
+    transition:
+      opacity 0.45s,
+      transform 0.8s cubic-bezier(0.2, 0.9, 0.25, 1);
+  }
+
+  /* The verdict lands a moment after the claim it answers. */
+  [data-beat='claim'] .verdict {
+    transition-delay: 0.9s;
+  }
+
+  [data-beat='split'] .docs {
+    transition-delay: 0.12s;
+  }
+
+  [data-beat='split'] .iphone {
+    transition-delay: 0.24s;
+  }
+
+  [data-beat='split'] .android {
+    transition-delay: 0.36s;
+  }
+
+  .request span {
+    animation: type 0.01s calc(0.5s + var(--at) * 0.14s) backwards;
+  }
+
+  .pulse i {
+    animation: pulse 1.1s calc(var(--at) * -0.17s) infinite alternate ease-in-out;
+  }
+
+  .app .wave::after {
+    transition: left 1.7s linear;
+  }
+
+  .phone button:enabled {
+    animation: nudge 2.4s 1.2s infinite;
+  }
+}
+
+@keyframes type {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pulse {
+  from {
+    transform: scaleY(0.35);
+  }
+}
+
+@keyframes nudge {
+  0%,
+  70%,
+  100% {
+    transform: none;
+  }
+
+  80% {
+    transform: scale(1.04);
+  }
+}
