@@ -13,7 +13,7 @@ Leave your desk without stopping your agents. Companion shows the same chats, ap
   <img src="/img/demos/phone-home.png" alt="Companion home with a run to review and a chat that waits for approval" />
   <img src="/img/demos/phone-sessions.png" alt="A lead chat and its three lanes with their progress" />
   <video src="/videos/demos/phone-approve.mp4" poster="/img/demos/phone-approve.png" controls muted playsInline preload="metadata" aria-label="Approving an agent's command on the phone, then reading its result"></video>
-  <img src="/img/demos/phone-proof.png" alt="Before and after captures of a proven criterion on the phone" />
+  <img src="/img/demos/phone-proof.png" alt="The before and after pictures of a change, shared as a Drop and opened on the phone" />
 </div>
 
 _Captures use a demo project with scripted agents._

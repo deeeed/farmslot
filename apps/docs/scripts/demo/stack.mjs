@@ -21,6 +21,7 @@ await import('./host.mjs');
 // A short, neutral path: chats show the folder they work in.
 const dev = '/Users/Shared/dev';
 if (existsSync(dev)) throw new Error(`${dev} already exists; the demo creates and removes it`);
+process.once('exit', () => rmSync(dev, { recursive: true, force: true })); // Ctrl-C included.
 
 const { env, base, fixture, log, runProof, source, temporary, tmux, until, url } =
   await import('../../../command-center/scripts/lib/sessions-proof-stack.mjs');
@@ -201,10 +202,6 @@ async function capture(ctx) {
   return {};
 }
 
-try {
-  await runProof(fileURLToPath(new URL('seed.mts', import.meta.url)), 'return {}', capture, {
-    built: true,
-  });
-} finally {
-  rmSync(dev, { recursive: true, force: true });
-}
+await runProof(fileURLToPath(new URL('seed.mts', import.meta.url)), 'return {}', capture, {
+  built: true,
+});

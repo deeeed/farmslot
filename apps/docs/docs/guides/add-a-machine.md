@@ -27,17 +27,18 @@ You still work in one place. Every machine shows up in the same Command Center a
 You need SSH access to the new machine, with Node.js installed there. It must be able to reach your gateway. Sign in to each agent you want to use on it.
 
 1. Copy an existing file in `pool/` and describe the new machine and its [slots](./import-a-project.md#minimal-farm-setup-example).
-2. Create a credential for it.
+2. Create a credential for it. To chat with agents on it, name yourself as its owner. `farmslot principal list` shows your ID.
 
    ```bash
    farmslot credential issue --principal node-mac-mini --subject node \
-     --machine mac-mini --secret-file ~/mac-mini.secret
+     --machine mac-mini --native-owner <your-id> --secret-file ~/mac-mini.secret
    ```
 
 3. From the Farmslot checkout on your gateway machine, install the node.
 
    ```bash
-   bash scripts/deploy-node.sh mac-mini <gateway-address> --node-token-file ~/mac-mini.secret
+   FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=<your-id> \
+     bash scripts/deploy-node.sh mac-mini <gateway-address> --node-token-file ~/mac-mini.secret
    ```
 
 4. Check that it connected.

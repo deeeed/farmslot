@@ -20,12 +20,11 @@ This is the public roadmap view. It uses the same operating loop as the rest of 
 ## Near-term focus
 
 1. **Finish public-release readiness**: keep the repo sanitized, preserve docs governance, and publish only from reviewed public-safe assets.
-2. **Refresh the demos**: replace the June 2026 screenshots and videos with current captures of chat, Sessions and Drops.
-3. **Keep Recipe Protocol v1 as the public RFC-style spec** and align examples, guides, package READMEs, and validators when protocol behavior changes.
-4. **Publish the remaining packages deliberately**: `@farmslot/protocol`, `@farmslot/recipe-runner`, `@farmslot/adapter-rn` and `@farmslot/skills` are on npm. `@farmslot/cli` and `@farmslot/theme` are not.
-5. **Stabilize operator surfaces** so Command Center and Mobile Companion continue presenting the same gateway truth.
-6. **Curate the Gateway API surface** by adding high-value examples before treating generated method tables as the primary public documentation.
-7. **Close replay/eval gaps** so reference/candidate packages become a durable regression loop for prompts, templates, runner behavior, harness changes, and protocol changes.
+2. **Keep Recipe Protocol v1 as the public RFC-style spec** and align examples, guides, package READMEs, and validators when protocol behavior changes.
+3. **Publish the remaining packages deliberately**: `@farmslot/protocol`, `@farmslot/recipe-runner`, `@farmslot/adapter-rn` and `@farmslot/skills` are on npm. `@farmslot/cli` and `@farmslot/theme` are not.
+4. **Stabilize operator surfaces** so Command Center and Mobile Companion continue presenting the same gateway truth.
+5. **Curate the Gateway API surface** by adding high-value examples before treating generated method tables as the primary public documentation.
+6. **Close replay/eval gaps** so reference/candidate packages become a durable regression loop for prompts, templates, runner behavior, harness changes, and protocol changes.
 
 ## Strategic direction
 

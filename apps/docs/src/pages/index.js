@@ -90,8 +90,8 @@ function Real() {
     <section id="real" className={styles.scene}>
       <h2>That was a drawing. This is a real run.</h2>
       <p className={styles.lead}>
-        Farmslot opened an audio app, read the colors off the screen and wrote the captions. Pick a
-        step to jump to it.
+        A recipe checked an audio app by reading the colors off the screen, with a caption for each
+        step. Pick a step to jump to it.
       </p>
       <RealRun />
       <p className={styles.note}>

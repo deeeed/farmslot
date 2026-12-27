@@ -16,7 +16,6 @@
     "capture:replay": "node scripts/demo/speaker-colors/capture.mjs",
     "capture:audiolab-demo": "node scripts/capture-audiolab-app-demo.mjs",
     "capture:echobridge-demo": "node scripts/capture-echobridge-app-demo.mjs",
-    "overlay:runner-hud": "node scripts/overlay-runner-hud.mjs",
     "generate:contracts": "tsx scripts/generate-contract-docs.ts",
     "check:contracts": "tsx scripts/generate-contract-docs.ts --check",
     "test": "node --test scripts/*.test.mjs"

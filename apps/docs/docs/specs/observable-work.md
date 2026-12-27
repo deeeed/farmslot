@@ -31,16 +31,22 @@ The command creates this file and prints the next command to run.
 {
   "v": 1,
   "id": "3f2a9c0d4e5b6a7f8091a2b3c4d5e6f7",
-  "producer": "org.example.my-agent",
+  "producer": "local.agent-cli",
   "title": "Fix the login redirect",
   "state": "running",
   "seq": 1,
   "at": 1798340400000,
   "plan": { "total": 2, "done": 0, "current": "Reproduce it" },
   "steps": [
-    { "id": "s1", "title": "Reproduce it", "status": "in_progress" },
+    {
+      "id": "s1",
+      "title": "Reproduce it",
+      "status": "in_progress",
+      "startedAt": "2026-12-27T03:00:00.000Z"
+    },
     { "id": "s2", "title": "Write the fix", "status": "pending" }
-  ]
+  ],
+  "progressAt": 1798340400000
 }
 ```
 

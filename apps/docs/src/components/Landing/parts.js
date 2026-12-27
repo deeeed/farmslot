@@ -63,6 +63,22 @@ export function Hud() {
   );
 }
 
+function PlayToggle({ playing, onClick }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={playing ? 'Pause clip' : 'Play clip'}>
+      {playing ? (
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4 3h3v10H4zM9 3h3v10H9z" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M5 3l8 5-8 5z" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
 /** A silent looping clip that starts only if the visitor allows motion, and can always be paused. */
 export function Clip({ className, label, ...video }) {
   const ref = useRef(null);
@@ -83,17 +99,7 @@ export function Clip({ className, label, ...video }) {
         onPause={() => setPlaying(false)}
         {...video}
       />
-      <button type="button" onClick={toggle} aria-label={playing ? 'Pause clip' : 'Play clip'}>
-        {playing ? (
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 3h3v10H4zM9 3h3v10H9z" />
-          </svg>
-        ) : (
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M5 3l8 5-8 5z" />
-          </svg>
-        )}
-      </button>
+      <PlayToggle playing={playing} onClick={toggle} />
     </div>
   );
 }
@@ -101,31 +107,50 @@ export function Clip({ className, label, ...video }) {
 /** The real recording, with its steps beside it. A claim counts once its check is over. */
 export function RealRun() {
   const ref = useRef(null);
+  const stopped = useRef(false); // By the visitor, so scrolling back must not start it again.
   const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
   useEffect(() => {
-    if (calm()) return undefined;
+    stopped.current = calm();
     const seen = new IntersectionObserver(
-      ([entry]) => (entry.isIntersecting ? startMuted(ref.current) : ref.current.pause()),
+      ([entry]) => {
+        if (!entry.isIntersecting) ref.current.pause();
+        else if (!stopped.current) startMuted(ref.current);
+      },
       { threshold: 0.5 },
     );
     seen.observe(ref.current);
     return () => seen.disconnect();
   }, []);
+  const start = () => {
+    stopped.current = false;
+    startMuted(ref.current);
+  };
   const jump = (from) => {
     ref.current.currentTime = from;
-    startMuted(ref.current);
+    start();
+  };
+  const toggle = () => {
+    if (!playing) return start();
+    stopped.current = true;
+    return ref.current.pause();
   };
   return (
     <div className={styles.run}>
-      <video
-        ref={ref}
-        src="/videos/demos/replay.mp4"
-        muted
-        playsInline
-        preload="auto"
-        aria-label="A recorded check of an audio player, with a caption for each step"
-        onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-      />
+      <div className={styles.clip}>
+        <video
+          ref={ref}
+          src="/videos/demos/replay.mp4"
+          muted
+          playsInline
+          preload="auto"
+          aria-label="A recorded check of an audio player, with a caption for each step"
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+        />
+        <PlayToggle playing={playing} onClick={toggle} />
+      </div>
       <ol className={styles.steps}>
         {STEPS.map(({ title, from, to, proves }) => (
           <li key={title}>
