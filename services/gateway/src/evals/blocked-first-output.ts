@@ -11,7 +11,7 @@ export function evalWorkerBlockedReason(run: Pick<Run, 'steps'>): string | undef
   return typeof reason === 'string' ? reason : undefined;
 }
 
-/** A judged trial, or one whose project disabled the judge, within the fix turns it opted in to. */
+/** A judged trial, or one whose project disabled the judge, within the fix rounds it opted in to. */
 export function evalJudgeCompleted(
   run: Pick<Run, 'engineState'>,
   result: { skipped?: boolean; reason?: string; verdict?: string; retryCount: number },

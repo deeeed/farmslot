@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import {
   type AgentContext,
+  isEvalReviewMaxRetries,
   isInteractiveDevRun,
   PipelineSteps,
   type ReviewMode,
@@ -61,10 +62,15 @@ export function resolveReviewMaxRetries(opts: {
   priorRetryCount?: number;
   resume?: boolean;
   evalJudge?: boolean;
-  /** The fix turn an eval trial opted in to; project config and callers cannot add one. */
-  evalMaxRetries?: 1;
+  /** The fix rounds an eval trial opted in to; project config and callers cannot add one. */
+  evalMaxRetries?: number;
 }): number {
-  if (opts.evalJudge) return opts.evalMaxRetries ?? 0;
+  if (opts.evalJudge) {
+    const retries = opts.evalMaxRetries ?? 0;
+    if (!isEvalReviewMaxRetries(retries))
+      throw new Error(`Eval trial has an invalid reviewMaxRetries: ${retries}`);
+    return retries;
+  }
   const projectCap = Math.max(0, opts.configuredMaxRetries ?? 1);
   const requested = opts.requestedMaxRetries;
   const hasRequested = typeof requested === 'number' && Number.isFinite(requested);

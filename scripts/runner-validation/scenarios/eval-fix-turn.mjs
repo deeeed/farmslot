@@ -1,5 +1,5 @@
-// An eval trial that opted in to `reviewMaxRetries: 1`: the judge reports issues on the frozen first
-// output, the worker gets one fix turn, the re-review passes, and the package keeps both outputs.
+// An eval trial that opted in to `reviewMaxRetries: 2`: the judge and the first re-review report
+// issues, the same worker fixes twice, the last re-review passes, and the package keeps both outputs.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { writeResultPackageManifest } from '../../../services/gateway/src/evals/
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-/** Admits a trial with `reviewMaxRetries: 1` and starts its scripted run. */
+/** Admits a trial with `reviewMaxRetries: 2` and starts its scripted run. */
 export async function startOptedTrial(c, scripted) {
   const project = `recovery-${c.name}`;
   const baseSha = c.git('rev-parse', 'HEAD');
@@ -69,12 +69,12 @@ export async function startOptedTrial(c, scripted) {
     runner: 'codex',
     model: 'gpt-6.2-sol',
     transport: 'tmux',
-    reviewMaxRetries: 1,
+    reviewMaxRetries: 2,
     slotId: c.slotId,
     allowedSlots: [c.slotId],
     trialId: 'one-fix',
   });
-  assert.equal(trial.run.engineState.evalExperiment.reviewMaxRetries, 1);
+  assert.equal(trial.run.engineState.evalExperiment.reviewMaxRetries, 2);
   // The trial API takes model runners only. Its admitted state moves to a scripted run unchanged.
   await c.call('run.cancel', { runId: trial.run.id, reason: 'scripted stand-in' });
   await c.start({
@@ -105,9 +105,9 @@ export async function runScenario(c) {
   await startOptedTrial(c);
   let frozen;
   const reviewed = await c.wait(
-    'the judge, one fix turn and the re-review complete',
+    'the judge, two fix rounds and their re-reviews complete',
     async (run) => {
-      await c.answer(run, reviewsOf(run).length === 1);
+      await c.answer(run, reviewsOf(run).length < 3);
       const held = run.decisions.find((decision) => !decision.resolvedAt);
       assert.ok(!held, `the unattended trial stopped for a person: ${held?.description}`);
       if (reviewsOf(run).length) frozen ??= run.engineState.evalExperiment.blind.firstOutput;
@@ -117,12 +117,13 @@ export async function runScenario(c) {
   );
   const review = reviewed.steps.find(({ name }) => name === 'review').outputs;
   assert.equal(review.verdict, 'pass', JSON.stringify(review));
-  assert.equal(review.retryCount, 1);
+  assert.equal(review.retryCount, 2);
+  assert.equal(review.maxRetries, 2);
   assert.deepEqual(
     review.attempts.map(({ verdict }) => verdict),
-    ['issues', 'pass'],
+    ['issues', 'issues', 'pass'],
   );
-  assert.equal(reviewsOf(reviewed).length, 2, 'one judge and one re-review');
+  assert.equal(reviewsOf(reviewed).length, 3, 'one judge and two re-reviews');
   const { firstOutput, fixTurn } = reviewed.engineState.evalExperiment.blind;
   assert.deepEqual(firstOutput, frozen, 'the first output did not move');
   assert.ok(fixTurn.finalOutput, fixTurn.reason);

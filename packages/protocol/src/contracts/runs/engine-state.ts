@@ -218,8 +218,8 @@ export interface RunEngineState {
     /** Resolved trial judge override, retained across retries and resumes. */
     reviewRunner?: string;
     reviewModel?: string;
-    /** Opt-in worker fix turn after the judge reports issues; absent means none. */
-    reviewMaxRetries?: 1;
+    /** Opt-in worker fix rounds (1 to 5) after the judge reports issues; absent means none. */
+    reviewMaxRetries?: number;
     /** Opt-in read-only debrief, run once the trial is frozen, graded and off its slot. */
     postFreezeDebrief?: true;
     /** Trial-only recipe library selection; absent when the worker gets its domain's libraries. */
