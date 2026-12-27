@@ -31,7 +31,7 @@ test('kernel birth evidence permits attestation without signalling a reused PID 
     const stopped = manager.read('owner', original.id).session;
     // ps start identities have second precision; force a distinct real kernel birth.
     await delay(2100);
-    foreign = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
+    foreign = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)', fixtureState.cwd], {
       detached: true,
       stdio: 'ignore',
     });

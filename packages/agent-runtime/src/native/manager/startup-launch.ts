@@ -275,7 +275,8 @@ export async function launchAdapter(options: {
         model: info.model,
         effort,
         approvalMode: info.approvalMode,
-        onSpawn: (pid, identity) => {
+        onSpawn: (pid, identity, detachedGroupsAlive) => {
+          record.detachedGroupsAlive = detachedGroupsAlive;
           info.processPid = pid;
           info.processIdentity = identity;
           info.processStopped = false;
@@ -311,7 +312,10 @@ export async function launchAdapter(options: {
             }
           : {}),
       },
-      (event) => appendSessionEvent(state, record, event),
+      (event) => {
+        if (event.type === 'session.closed') record.adapterEnded = true;
+        appendSessionEvent(state, record, event);
+      },
     );
     record.adapter = await record.startup;
     info.nativeSessionId = record.adapter.nativeSessionId;

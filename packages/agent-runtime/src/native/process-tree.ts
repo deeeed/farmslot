@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile, execFileSync } from 'node:child_process';
 
-import { alive } from './storage.js';
+import { alive, recordedProcessGroupAlive } from './storage.js';
 
 export interface ProcessIdentity {
   pid: number;
@@ -484,6 +484,15 @@ export class NativeProcessTree {
     if (leader?.group !== group) return true;
     const recorded = this.detachedGroups.get(group);
     return recorded !== undefined && leader.identity === recorded;
+  }
+  /**
+   * Whether a group the worker detached still exists: only this tree remembers one whose observed
+   * members all exited. Absent groups cost no `ps`; an unreadable one throws or counts as alive.
+   */
+  detachedGroupsAlive(): boolean {
+    return [...this.detachedGroups].some(([group, leader]) =>
+      recordedProcessGroupAlive(group, leader),
+    );
   }
   private detachedMembers(snapshot: Map<number, ProcessIdentity>): ProcessIdentity[] {
     return [...snapshot.values()].filter(({ group }) => this.ownsDetachedGroup(group, snapshot));

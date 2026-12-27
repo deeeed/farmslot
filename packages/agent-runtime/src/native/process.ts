@@ -70,6 +70,13 @@ function buildRegisteredLaunchArgs(
   ];
 }
 
+/** `detachedGroupsAlive`: whether a detached group the process must also stop still exists. */
+export type NativeProcessSpawned = (
+  pid: number,
+  identity: string,
+  detachedGroupsAlive?: () => boolean,
+) => void;
+
 export class JsonLineProcess {
   readonly child: ChildProcessWithoutNullStreams;
   private nextId = 0;
@@ -92,6 +99,7 @@ export class JsonLineProcess {
   private readonly stderr: NativeStderrCapture;
   private readonly invalidStdout: string[] = [];
   private readonly includeDetachedGroups: boolean;
+  private readonly onProcessSnapshot?: (snapshot: ProcessIdentity[]) => void;
   private exitCode: number | null = null;
   private exitSignal: string | null = null;
   private pending = new Map<
@@ -105,7 +113,7 @@ export class JsonLineProcess {
     options: {
       cwd: string;
       env?: NodeJS.ProcessEnv;
-      onSpawn?: (pid: number, identity: string) => void;
+      onSpawn?: NativeProcessSpawned;
       onProcessSnapshot?: (snapshot: ProcessIdentity[]) => void;
       signal?: AbortSignal;
       processSandbox?: NativeProcessSandbox;
@@ -120,6 +128,7 @@ export class JsonLineProcess {
   ) {
     this.stderr = new NativeStderrCapture(options.env ?? process.env);
     this.includeDetachedGroups = options.includeDetachedGroups ?? false;
+    this.onProcessSnapshot = options.onProcessSnapshot;
     const identity = `farmslot-native-${randomUUID()}`;
     this.child = spawn(
       process.execPath,
@@ -241,7 +250,7 @@ export class JsonLineProcess {
                 // Loss of process ownership evidence fails this session and its cleanup claim.
                 this.beginCleanup(new Error('Native process census failed', { cause: error }));
               }, options.onProcessSnapshot);
-              options.onSpawn?.(pid, identity);
+              options.onSpawn?.(pid, identity, () => this.detachedGroupsAlive());
               options.onProcessSnapshot?.(tree.snapshot());
               if (!this.closed) this.openGate();
             } catch (error) {
@@ -328,6 +337,10 @@ export class JsonLineProcess {
     return this.ownedTreeIsEmpty();
   }
 
+  private detachedGroupsAlive(): boolean {
+    return this.includeDetachedGroups && this.tree?.detachedGroupsAlive() === true;
+  }
+
   private async ownedTreeIsEmpty(): Promise<boolean> {
     return this.tree
       ? this.tree.empty({ includeDetachedGroups: this.includeDetachedGroups })
@@ -386,11 +399,16 @@ export class JsonLineProcess {
             ...(stdoutLines.length ? { stdoutLines } : {}),
           })
         : undefined;
-      this.onExit(redactedFailure, !this.cleanupError, {
-        exitCode: this.exitCode,
-        signal: this.exitSignal,
-        stderrTail,
-      });
+      try {
+        // Recovery rechecks the recorded processes, so record any that only cleanup discovered.
+        if (this.cleanupError && this.tree) this.onProcessSnapshot?.(this.tree.snapshot());
+      } finally {
+        this.onExit(redactedFailure, !this.cleanupError, {
+          exitCode: this.exitCode,
+          signal: this.exitSignal,
+          stderrTail,
+        });
+      }
     } catch (error) {
       // The owner could not record completion. Surface that failure to close's caller.
       this.cleanupError = new Error('Native process completion could not be recorded', {

@@ -11,6 +11,8 @@ import type {
   SafetyTier,
 } from '@farmslot/protocol';
 
+import type { NativeProcessSpawned } from './process.js';
+
 export interface NativeAdapterAttachment {
   attachmentId: string;
   filename: string;
@@ -32,7 +34,7 @@ export type NativeEventInput = Omit<
 export interface NativeAdapterOptions {
   skillInstructions?: string;
   cwd: string;
-  onSpawn?: (pid: number, identity: string) => void;
+  onSpawn?: NativeProcessSpawned;
   onProcessSnapshot?: (snapshot: ProcessIdentity[]) => void;
   onCommands?: (commands: NativeSessionAdvertisedCommand[]) => void;
   signal?: AbortSignal;

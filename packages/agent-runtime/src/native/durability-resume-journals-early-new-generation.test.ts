@@ -13,7 +13,7 @@ test('resume journals the early new-generation census before host reload', async
     join(fixtureState.cwd, 'codex'),
     fixture.replace(
       "thread=m.params.threadId || 'thread-'+process.pid;",
-      "const early=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});fs.writeFileSync('early-descendant',String(early.pid));thread=m.params.threadId || 'thread-'+process.pid;",
+      "const early=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)',__filename],{stdio:'ignore',detached:true});fs.writeFileSync('early-descendant',String(early.pid));thread=m.params.threadId || 'thread-'+process.pid;",
     ),
   );
   const manager = new NativeSessionManager(fixtureState.root);
