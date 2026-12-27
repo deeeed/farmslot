@@ -30,6 +30,8 @@ export interface CandidateRow {
   repeat: boolean;
   /** Names separated by commas or spaces; empty uses the project's own set. */
   recipeLibraries: string;
+  /** A no-recipe baseline; `recipeLibraries` is kept but not sent. */
+  noRecipes: boolean;
   skillsRef: string;
 }
 

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { env, log, open, resize, runProof, temporary } from './lib/sessions-proof-stack.mjs';
+import { env, log, open, resize, runProof, temporary, until } from './lib/sessions-proof-stack.mjs';
 
 const STATE = `const testText=n=>text(id(n));
   return {tab:text(all.find(e=>e.closest?.('.evals-bar')&&e.getAttribute('aria-current')==='page')),
@@ -18,6 +18,9 @@ const STATE = `const testText=n=>text(id(n));
     problems:testText('eval-launch-problems'),plan:testText('eval-plan-matrix'),
     status:testText('eval-operation-status'),launch:testText('eval-launch'),
     launchable:id('eval-launch')?.disabled===false,
+    baseline:ids('eval-arm-no-recipes').map(e=>[e.getAttribute('aria-pressed'),e.disabled].join()),
+    baselineHelp:ids('eval-arm-no-recipes-help').map(text),
+    libraries:ids('eval-arm-libraries').map(e=>e.disabled),
     cells:ids('eval-suite-cell').map(text),error:text(all.find(e=>e.classList?.contains('eval-error')&&shown(e))),
     trials:ids('eval-live-trial').map(text),rounds:ids('eval-fix-rounds').map(text),
     blind:ids('eval-run-blind').length,scores:all.filter(e=>e.tagName!=='STYLE'&&e.children.length===0&&shown(e)).map(e=>e.textContent).join(' '),
@@ -37,7 +40,7 @@ async function checked({ drive }, name) {
 async function proveDatasets(context, size) {
   const { drive, runs } = context;
   await open(context, '#evals?view=datasets');
-  await drive.reach((s) => s.tab === 'Datasets' && s.cards === 3, 'dataset cards');
+  await drive.reach((s) => s.tab === 'Datasets' && s.cards === 4, 'dataset cards');
   await checked(context, `${size}-datasets`);
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   const seen = await drive.reach((s) => s.badges.length === 3, 'case rows');
@@ -77,6 +80,59 @@ async function proveLaunch(context, size) {
   assert.equal(plan.launch, 'Launch 4 trials');
   assert.match(plan.plan, /up to 2 fix rounds/);
   await checked(context, `${size}-launch-3-budget`);
+}
+
+/** Cells read `queued` before they are sent too, so the gateway's own queue says when they are. */
+const queued = (call, count) =>
+  until(async () => {
+    const { items } = await call('dispatch.queue.list', {});
+    return items.length === count ? items : null;
+  }, `${count} queued cells`);
+
+/** `No recipes` makes an arm its own, survives a reload, reaches the queue, and stops at proof. */
+async function proveNoRecipes(context, size) {
+  const { drive, call, runs } = context;
+  await open(context, `#evals?view=plan&dataset=${runs.pinned}&evalStep=arms`);
+  await drive.reach((s) => s.baseline.join() === 'false,false', 'one arm with its libraries');
+  await drive.click(test('eval-add-arm'));
+  await drive.click("ids('eval-arm-no-recipes')[1]");
+  await drive.reach((s) => s.baseline[1] === 'true,false' && s.libraries[1], 'the baseline is on');
+  const { hash } = await drive.state();
+  await open(context, hash);
+  const on = await drive.reach(
+    (s) => s.baseline[1] === 'true,false' && s.matrix.startsWith('2 cases'),
+    'it survives a reload',
+  );
+  assert.match(on.baselineHelp[1], /blind capsule/);
+  await drive.read("ids('eval-arm-no-recipes')[1].scrollIntoView({block:'center'})");
+  await checked(context, `${size}-no-recipes`);
+  await drive.click(test('eval-step-launch'));
+  const plan = await drive.reach((s) => s.launchable, 'two arms that differ');
+  assert.match(plan.plan, /No recipes/);
+  if (size === 'desktop') {
+    await drive.click(test('eval-launch'));
+    const items = await queued(call, 4);
+    const sent = items.map(({ evalCell }) => evalCell.trialStartParams);
+    const baseline = sent.filter((params) => params.recipeLibraries);
+    assert.equal(sent.length, 4);
+    assert.deepEqual(
+      baseline.map(({ recipeLibraries, isolation }) => [recipeLibraries, isolation]),
+      [0, 1].map(() => [[], 'capsule']),
+    );
+    for (const { id } of items) await call('dispatch.queue.remove', { itemId: id });
+  }
+  // The arm that is on stays on over a proof case, blocks the launch, and can only be turned off.
+  await drive.click(test('eval-step-cases'));
+  await drive.click(test(`eval-dataset-choice-${runs.proof}`));
+  await drive.click(test('eval-step-launch'));
+  await drive.reach((s) => /not available with proof cases/.test(s.problems), 'refused');
+  await drive.click(test('eval-step-arms'));
+  const proof = await drive.reach((s) => s.baseline.join('|') === 'false,true|true,false', 'proof');
+  assert.match(proof.baselineHelp[0], /only output of a proof trial/);
+  await drive.click("ids('eval-arm-no-recipes')[1]");
+  await drive.reach((s) => s.baseline.join('|') === 'false,true|false,true', 'both off limits');
+  await drive.read("ids('eval-arm-no-recipes')[1].scrollIntoView({block:'center'})");
+  await checked(context, `${size}-no-recipes-proof`);
 }
 
 async function proveResults(context, size) {
@@ -156,7 +212,7 @@ async function proveSubmit(context) {
   await drive.click(test('eval-launch'));
   await drive.reach((s) => s.cells.join() === 'queued,queued,queued', 'three queued cells', 60_000);
   await checked(context, 'desktop-launched');
-  const { items } = await call('dispatch.queue.list', {});
+  const items = await queued(call, 3);
   const cells = items.filter((item) => item.queueKind === 'eval-cell').map((item) => item.evalCell);
   const sent = cells.map(
     ({ trialStartParams: { variant, axes, label }, experimentManifestPath }) => {
@@ -198,6 +254,7 @@ async function prove(context) {
     await proveDatasets(context, size);
     if (size === 'desktop') assert.ok((await drive.state()).nav.length, 'Evals is in the menu');
     await proveLaunch(context, size);
+    await proveNoRecipes(context, size);
     await proveResults(context, size);
     await proveEntries(context, size);
   }
@@ -205,7 +262,17 @@ async function prove(context) {
   await proveCreate(context);
   await proveSubmit(context);
   return {
-    checked: ['menu', 'dispatch', 'datasets', 'launch', 'live', 'scorecards', 'create', 'submit'],
+    checked: [
+      'menu',
+      'dispatch',
+      'datasets',
+      'launch',
+      'no-recipes',
+      'live',
+      'scorecards',
+      'create',
+      'submit',
+    ],
   };
 }
 

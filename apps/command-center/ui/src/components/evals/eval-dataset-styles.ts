@@ -3,11 +3,13 @@ import { css, unsafeCSS } from 'lit';
 import { colors } from '../../styles/theme-tokens.js';
 import { planningChoiceStyles } from '../shared/planning-controls.js';
 
+import { armResourceStyles } from './eval-cockpit-arm-resources.js';
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
 
 export const datasetStyles = [
   evalCockpitStyles,
   planningChoiceStyles,
+  armResourceStyles,
   css`
     :host {
       height: auto;

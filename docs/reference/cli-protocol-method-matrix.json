@@ -412,26 +412,17 @@
       "note": "Read-only operator-configured benchmark results and rollups via farmslot rpc eval.bench.get."
     },
     "eval.dataset.case.upsert": {
-      "surface": "rpc-only",
-      "note": "Stores a reusable eval case and adds it to a dataset via farmslot rpc eval.dataset.case.upsert."
+      "surface": "typed-command",
+      "command": "farmslot eval dataset add-case"
     },
     "eval.dataset.create": {
-      "surface": "rpc-only",
-      "note": "Creates an eval dataset, optionally from stored cases, via farmslot rpc eval.dataset.create."
+      "surface": "typed-command",
+      "command": "farmslot eval dataset create"
     },
-    "eval.dataset.get": {
-      "surface": "rpc-only",
-      "note": "Read-only dataset with its cases via farmslot rpc eval.dataset.get."
-    },
-    "eval.dataset.list": {
-      "surface": "rpc-only",
-      "note": "Read-only dataset summaries via farmslot rpc eval.dataset.list."
-    },
+    "eval.dataset.get": { "surface": "typed-command", "command": "farmslot eval dataset show" },
+    "eval.dataset.list": { "surface": "typed-command", "command": "farmslot eval dataset list" },
     "eval.coverage.preflight": { "surface": "typed-command", "command": "farmslot eval coverage" },
-    "eval.experiment.create": {
-      "surface": "rpc-only",
-      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
-    },
+    "eval.experiment.create": { "surface": "typed-command", "command": "farmslot eval run" },
     "eval.suite.cap.get": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -444,10 +435,7 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
-    "eval.trial.start": {
-      "surface": "rpc-only",
-      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
-    },
+    "eval.trial.start": { "surface": "typed-command", "command": "farmslot eval run" },
     "family.observability.get": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

@@ -1,0 +1,1 @@
+- Extend the Evals page browser proof to cover the no-recipe choice, its queued trials and its proof-case refusal.

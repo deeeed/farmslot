@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { EvalCaseCoverage, EvalDatasetCase, SlotStatus } from '@farmslot/protocol';
 
-import { candidateLabel, defaultRows } from './eval-candidate-model.js';
+import { axesForCandidateRow, candidateLabel, defaultRows } from './eval-candidate-model.js';
 import { sanitizeSelectedCases } from './eval-cockpit-model.js';
 import { linkedCases } from './eval-cockpit-url-sync.js';
 import {
@@ -68,6 +68,11 @@ test('a launch needs cases, arms and arms that differ in more than their name', 
   const respelled = { ...libraries, id: 'third', recipeLibraries: 'social-ai  core' };
   assert.match(evalLaunchProblems(cases, [libraries, respelled], 0)[0], /identical/);
   assert.deepEqual(evalLaunchProblems(cases, [enabled, { ...renamed, repeat: true }], 0), []);
+  // A no-recipe baseline is another arm than the project's own set, whatever names were typed.
+  const baseline = { ...libraries, noRecipes: true };
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, libraries, baseline], 0), []);
+  assert.match(candidateLabel(baseline, cases[0], []), /No recipes$/);
+  assert.equal(axesForCandidateRow(baseline).harness, undefined);
   // An own review label that says what two fix rounds already record is no difference.
   const labelled = {
     ...renamed,
@@ -98,6 +103,10 @@ test('an edited proof copy reads its QA inputs back from the dataset, never from
   const [filled] = withStoredQaInputs([restored], proofData);
   assert.deepEqual(filled.proof?.qaInputs, qaInputs);
   assert.deepEqual(evalLaunchProblems([filled], [arm], 0), []);
+  assert.match(
+    evalLaunchProblems([filled], [{ ...arm, noRecipes: true }], 0)[0],
+    /only output of a proof trial/,
+  );
 });
 
 test('coverage names the hosts that have the build, and says when none do', () => {

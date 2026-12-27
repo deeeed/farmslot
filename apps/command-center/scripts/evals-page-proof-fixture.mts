@@ -6,6 +6,7 @@ import path from 'node:path';
 import { buildEvalRunDisplay, type EvalCaseDefinition, type Run } from '@farmslot/protocol';
 
 import { evalDatasetStore } from '../../../services/gateway/src/evals/dataset-store.js';
+import { proofInputFixture } from '../../../services/gateway/src/evals/first-output.test-support.js';
 import {
   createRun,
   getRun,
@@ -67,6 +68,24 @@ for (const [taskProfile, digit] of [
       problemStatement: `Do the ${taskProfile} work the ticket asks for.`,
     },
   });
+// A proof case, which rules out the no-recipe baseline.
+const proof = await store.create({ project: 'demo', label: 'Proof of a change' });
+await store.upsertCase({
+  datasetId: proof.datasetId,
+  case: {
+    taskProfile: 'proof',
+    label: 'Prove the badge count',
+    source: {
+      kind: 'git-ref',
+      ref: 'main',
+      repository: 'example/shop',
+      baseSha: '4'.repeat(40),
+      headSha: '5'.repeat(40),
+    },
+    problemStatement: 'Observe the badge count after signing in.',
+    proof: proofInputFixture(),
+  },
+});
 // A project directory of its own, where a launch writes its experiments.
 const project = path.join(process.env.FARMSLOT_PROJECTS_DIR!, 'demo');
 mkdirSync(project, { recursive: true });
@@ -169,7 +188,14 @@ const passed = await trial(
 const failed = await trial('Codex, no recipes', ['core'], 'failed', 'codex', 'gpt-5.5', {});
 writeFileSync(
   output,
-  JSON.stringify({ running, passed, failed, dataset: dataset.datasetId, pinned: pinned.datasetId }),
+  JSON.stringify({
+    running,
+    passed,
+    failed,
+    dataset: dataset.datasetId,
+    pinned: pinned.datasetId,
+    proof: proof.datasetId,
+  }),
 );
 // Three benchmark records of one case, so Scorecards has rows to rank and compare.
 const benchRoot = process.env.FARMSLOT_EVAL_DATASET_ROOT!;

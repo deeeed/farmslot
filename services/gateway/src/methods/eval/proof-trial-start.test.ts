@@ -10,6 +10,7 @@ import { farmslotRoot } from '../../core/config.js';
 import { proofInputFixture } from '../../evals/first-output.test-support.js';
 import {
   computeExperimentKey,
+  readEvalExperimentManifest,
   sha256Text,
   writeEvalExperimentManifest,
   writeResultPackageManifest,
@@ -42,6 +43,7 @@ test('proof trial creation admits QA and retains the supplied implementation for
     JSON.stringify({
       name: project,
       qa: { profiles: [{ id: 'pr', title: 'PR QA', template_id: 'qa/default' }] },
+      recipe: { adapter: 'headless', libraries: [{ name: 'core', owner: 'core', source: root }] },
       execution_templates: { sources: [] },
     }),
   );
@@ -145,6 +147,16 @@ test('proof trial creation admits QA and retains the supplied implementation for
       /^Error: Proof trials cannot override the Skills source\.$/,
     );
   }
+  // Recipes are what a proof trial makes. The refusal comes before any run or trial is recorded.
+  await assert.rejects(
+    () =>
+      evalTrialStart(
+        { project, experimentManifestPath, axes: {}, runner: 'codex', recipeLibraries: [] },
+        () => {},
+      ),
+    /recipeLibraries \[\] needs a dev or fix-bug trial: recipes are the only output of a proof trial.*name at least one/,
+  );
+  assert.deepEqual((await readEvalExperimentManifest(experimentManifestPath)).trials, []);
   const result = await evalTrialStart(
     {
       project,
@@ -191,10 +203,12 @@ test('proof trial creation admits QA and retains the supplied implementation for
       runner: 'codex',
       model: 'gpt-6.1-sol',
       transport: 'tmux',
+      recipeLibraries: ['core'],
     },
     () => {},
     { afterCreateSync: (run) => runIds.push(run.id) },
   );
+  assert.deepEqual(untitled.candidatePackage.recipeLibraries?.requested, ['core']);
   assert.ok(untitled.run?.ticketData?.title, 'the worker title stays nonempty');
   assert.match(
     runOwnTitle(untitled.run, 120, 'summary').title,

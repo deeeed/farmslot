@@ -1,0 +1,2 @@
+- Add `farmslot eval dataset list|show|create|add-case` to manage saved eval suites.
+- Add `farmslot eval run` to launch a wave of cases and arms from a saved suite. It checks slots, fix rounds and the estimated cost before starting anything; `--dry-run` shows the plan. `--budget-usd` is a pre-launch estimate and does not stop running trials.
