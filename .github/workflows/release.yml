@@ -40,7 +40,10 @@ permissions:
 
 concurrency:
   # GitHub keeps one waiting run per group, so different releases must not share one.
-  group: release-${{ inputs.action }}-${{ inputs.platform }}-${{ inputs.execute }}
+  # Only builds and listings are per platform.
+  group: >-
+    release-${{ inputs.action }}-${{ inputs.execute }}-${{
+    (inputs.action == 'companion-build' || inputs.action == 'store-metadata') && inputs.platform || 'all' }}
   cancel-in-progress: false
 
 defaults:
