@@ -23,6 +23,101 @@ The public surface should be understood through capabilities, not by reading eve
 | Decisions            | `decision.list`, `decision.resolve`                                                                | Read/resolve explicit human gates.                            |
 | Files and git        | `fs.read`, `git.status`, `git.diff`, `git.discard`                                                 | Read-only by default; destructive operations are high-impact. |
 
+## Copy an example
+
+These examples need the [CLI](../guides/local-demo-and-cli.md), signed in to your gateway, and `jq`.
+
+### See what needs you
+
+```bash
+farmslot rpc operator.snapshot '{}' |
+  jq '{counts, decisions: [.pendingDecisions[] | {id, title, ticketOrPr}]}'
+```
+
+```json
+{
+  "counts": {
+    "totalSlots": 1,
+    "readySlots": 1,
+    "busySlots": 0,
+    "heldSlots": 0,
+    "activeRuns": 4,
+    "queuedItems": 1,
+    "pendingDecisions": 1,
+    "recentEvents": 0
+  },
+  "decisions": [{ "id": "AUDIO-12-output", "title": "Review run output", "ticketOrPr": "AUDIO-12" }]
+}
+```
+
+### Add a task
+
+This saves a candidate. It does not start an agent.
+
+```bash
+farmslot rpc backlog.create '{
+  "project": "audiolab",
+  "title": "Color each speaker on the timeline",
+  "sourceKind": "manual",
+  "flowType": "dev"
+}' | jq '.item | {id, sourceRef, status}'
+```
+
+`backlog.markReady` marks it ready. `backlog.enqueue` puts it in the dispatch queue.
+
+### Message an agent
+
+Find an idle chat, then send it a message.
+
+```bash
+SESSION=$(farmslot rpc native.session.list '{}' |
+  jq -r '[.sessions[] | select(.state == "idle")][0].id')
+
+farmslot rpc native.session.send "$(jq -n --arg id "$SESSION" --arg command "$(uuidgen)" \
+  '{sessionId: $id, commandId: $command, text: "What is left to do?"}')"
+```
+
+Use a new `commandId` for each message. The reply says the message was submitted, or queued behind the current turn. `accepted: false` is normal here, so do not send it again.
+
+### Connect your own client
+
+Node 22 and later include `WebSocket`. Save this as `snapshot.mjs`. Set `GATEWAY_URL` and `GATEWAY_TOKEN`, then run `node snapshot.mjs`.
+
+```js
+const ws = new WebSocket(process.env.GATEWAY_URL ?? 'ws://localhost:7777');
+const pending = new Map();
+let nextId = 0;
+
+function call(method, params = {}) {
+  const id = String(++nextId);
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ type: 'req', id, method, params }));
+  });
+}
+
+ws.addEventListener('message', ({ data }) => {
+  const frame = JSON.parse(data);
+  if (frame.type !== 'res') return; // Events arrive on the same connection.
+  const { resolve, reject } = pending.get(frame.id);
+  pending.delete(frame.id);
+  if (frame.ok) resolve(frame.payload);
+  else reject(new Error(frame.error.message));
+});
+
+await new Promise((resolve, reject) => {
+  ws.addEventListener('open', resolve);
+  ws.addEventListener('error', reject);
+});
+await call('auth.connect', {
+  clientKind: 'ui',
+  clientName: 'my-dashboard',
+  token: process.env.GATEWAY_TOKEN,
+});
+console.log((await call('operator.snapshot')).counts);
+ws.close();
+```
+
 ## Worker status surfaces
 
 Use `worker.signal` only for task-template semantics from [`SIGNAL.json`](worker-signal-protocol.md) (completion, blocked state, phase, and optional checklist timing). Runner process activity is exposed through tmux-worker inventory rows: `tmux.worker.list` returns attachable panes with a `status.source` such as `hook`, `statusline`, `task-file`, or `tmux`; `tmux.worker.inventory.updated` broadcasts the same list shape when a node observes a changed pane/status snapshot. This keeps run completion signals separate from terminal/runner liveness.

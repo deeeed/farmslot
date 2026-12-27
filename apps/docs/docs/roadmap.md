@@ -1,33 +1,37 @@
 ---
-title: High-level roadmap
+title: Roadmap
+description: What works today, what we are finishing, and what we are considering.
 ---
 
-# High-level roadmap
+# Roadmap
 
-This is the public roadmap view. It uses the same operating loop as the rest of the docs and avoids repo-local planning detail. Shipped history is intentionally summarized; implementation-level history lives in the repository roadmap, ADRs, and implemented-history docs.
+Farmslot changes every day. This page shows direction, not dates.
 
-## Current / next / later
+## Works today
 
-| Loop area             | Current                                                                                                                                                                                | Next                                                                                                                | Later                                                                                                                                  |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Roadmap + backlog     | Backlog intake, queue handoff, and dispatch concepts are represented in the gateway/product model.                                                                                     | Polish backlog refinement, external-source intake, and queue-state UX in Command Center.                            | Human-in-the-loop roadmap ingestion from voice, GitHub, Jira, docs, and notes, centralized into Farmslot for refinement and breakdown. |
-| Dispatch + slots      | Pool/project/slot lifecycle, project hooks, slot matching, and isolated execution are active product foundations.                                                                      | Harden recovery visibility, dispatch policy tuning, and operator-facing readiness/debug affordances.                | Continuous backlog-to-dispatch operation when slots become available.                                                                  |
-| Gateway protocol      | WebSocket frames, method registry, raw `farmslot rpc` CLI access, generated docs, and public API reference pages exist.                                                                | Curate the most important gateway methods with stronger examples and tool/client guidance.                          | LLM/tool clients can safely discover and operate capabilities through policy.                                                          |
-| Operator surfaces     | Command Center is the desktop supervision surface; Mobile Companion is a shipped companion direction for oversight, evidence, terminals, and workers.                                  | Continue UI/UX stabilization and public-safe screenshots/mockups; record final sanitized product videos when ready. | Ambient approvals, voice steering, and mobile-first intervention loops.                                                                |
-| Validation + evidence | Recipe Protocol v1 is documented as the canonical spec; `@farmslot/protocol`, `@farmslot/recipe-runner`, `@farmslot/adapter-rn`, and `@farmslot/skills` are published public packages. | Publish/finish the remaining adoption packages and improve reusable recipe graphs, action manifests, and examples.  | Evidence libraries become durable regression and eval assets.                                                                          |
-| Review + learning     | Separate reviewer sessions and retrospective foundations exist. Replay closure and ADR-026 recursive improvement remain incomplete.                                                    | Close replay provenance gaps and standardize eval packages for prompt/template/runner/protocol changes.             | Prior runs continuously improve prompts, templates, recipes, and recovery policy.                                                      |
+- **Your fleet:** run Claude, Codex, Cursor, OpenCode, Pi and Gemini models across your machines and slots.
+- **Lanes:** split a feature across agents that message and wake each other.
+- **Proof:** replay a recipe in the real app and check each acceptance criterion.
+- **Phone:** chat, approve, open a terminal and control a device from Companion.
 
-## Near-term focus
+See [all features](./features.md).
 
-1. **Finish public-release readiness**: keep the repo sanitized, preserve docs governance, and publish only from reviewed public-safe assets.
-2. **Keep Recipe Protocol v1 as the public RFC-style spec** and align examples, guides, package READMEs, and validators when protocol behavior changes.
-3. **Publish the remaining packages deliberately**: `@farmslot/protocol`, `@farmslot/recipe-runner`, `@farmslot/adapter-rn` and `@farmslot/skills` are on npm. `@farmslot/cli` and `@farmslot/theme` are not.
-4. **Stabilize operator surfaces** so Command Center and Mobile Companion continue presenting the same gateway truth.
-5. **Curate the Gateway API surface** by adding high-value examples before treating generated method tables as the primary public documentation.
-6. **Close replay/eval gaps** so reference/candidate packages become a durable regression loop for prompts, templates, runner behavior, harness changes, and protocol changes.
+## Finishing now
 
-## Strategic direction
+| Area                                                      | What is left                                                                     |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [Evals](./features.md#measure-and-improve)                | Compare models, prompts and setups on the same task, with results you can trust. |
+| [Feedback loop](./concepts/recursive-feedback-loop.md)    | Show that an accepted lesson improves the next run.                              |
+| [Team sign-in](./features.md#connect-and-extend)          | Let a team share one gateway, with GitHub sign-in and machines members own.      |
+| [Pull request watch](./features.md#prove-and-review)      | Notice late reviews, conflicts and failed CI, then start the repair.             |
+| [Companion](./products/mobile-companion.md#install)       | Move from invited testers to public store releases.                              |
+| [Gateway API](./reference/gateway-api.md#copy-an-example) | Add tested examples for more calls.                                              |
 
-Farmslot should become the repeatable supervised engineering loop described in [How a run works](./concepts/operating-loop.md). That page owns the canonical stage names and sequence.
+## Considering
 
-The long-term value is not only running more agents. It is building a system where raw intent can be refined with the human, external planning data can be centralized into one supervised backlog, and every useful run leaves behind evidence and memory that make the next run safer, cheaper, and easier to review.
+- **Proof without a farm.** Prove a change from any Git repository and agent, with no gateway. The [decision record](https://github.com/deeeed/farmslot/blob/main/docs/adr/083-portable-proof-moat-and-external-orchestrators.md) is open.
+- **More ways to plan.** Turn voice notes, issues and documents into backlog tasks that you refine.
+
+## Help choose
+
+[Open an issue](https://github.com/deeeed/farmslot/issues) with the job you want done and what stops you today.

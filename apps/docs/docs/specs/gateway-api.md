@@ -39,4 +39,4 @@ The contract is TypeScript, in `@farmslot/protocol`. Methods can change between 
 
 :::
 
-[Read the capability guide](../reference/gateway-api.md) or the [frame format](../architecture/gateway-api-protocol.md).
+[Copy a tested example](../reference/gateway-api.md#copy-an-example), read the [capability guide](../reference/gateway-api.md) or the [frame format](../architecture/gateway-api-protocol.md).
