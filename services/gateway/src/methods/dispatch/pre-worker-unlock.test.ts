@@ -6,15 +6,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { after, mock, test, type TestContext } from 'node:test';
+import timers from 'node:timers/promises';
 
-import type { AgentContext, Run } from '@farmslot/protocol';
+import type { AgentContext } from '@farmslot/protocol';
 
 import '../../core/hermetic-git.test-support.js';
 
-import type { SlotVars } from '../../core/config.js';
-
 await import('../../runtime/mock-pty.test-support.js');
-const root = mkdtempSync(path.join(os.tmpdir(), 'worker-runtime-'));
+const root = mkdtempSync(path.join(os.tmpdir(), 'pre-worker-unlock-'));
 process.env.FARMSLOT_HOME = root;
 process.env.FARMSLOT_RUNS_DIR = path.join(root, 'runs');
 process.env.FARMSLOT_POOL_DIR = path.join(root, 'pool');
@@ -24,7 +23,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const repo = path.join(root, 'checkout');
 const support = path.join(root, 'support');
 const record = path.join(root, 'record');
-const projectFile = path.join(root, 'projects/worker-runtime/project.json');
+const projectFile = path.join(root, 'projects/unlock-order/project.json');
 mkdirSync(repo);
 mkdirSync(path.join(root, 'pool'));
 mkdirSync(path.dirname(projectFile), { recursive: true });
@@ -54,14 +53,14 @@ const capabilities = await import('../../run-engine/declared-capabilities.js');
 const snapshots = await import('../../run-engine/diff-artifacts.js');
 const nodeSupport = await import('../../node-support/ensure.js');
 const nativeWorker = await import('../../runners/native/worker.js');
-const trials = await import('../../evals/blind-trial.js');
 const trialBrowser = await import('../../evals/blind-trial-browser.js');
 const { makeVars } = await import('../../runners/test-fixtures.js');
+const { activePrepareAborts, activePrepareSlots } = await import('../../prepare/shared.js');
 const { createRun, deleteRun, getRun, persistRunNow, updateRun } =
   await import('../../runs/store.js');
 
 const vars = makeVars({
-  projectName: 'worker-runtime',
+  projectName: 'unlock-order',
   platform: 'cli',
   repo,
   remoteRepo: repo,
@@ -123,11 +122,13 @@ mock.module('../../node-support/ensure.js', {
   },
 });
 let bootFails = false;
+let onBoot: () => Promise<unknown> = async () => {};
 mock.module('../../fleet/runtime-ready.js', {
   namedExports: {
     ensureRunRuntimeReady: async () => {
       order.push('runtime');
       if (bootFails) throw new Error('Metro did not start');
+      await onBoot();
     },
   },
 });
@@ -139,20 +140,6 @@ mock.module('../../run-engine/declared-capabilities.js', {
       throw stop;
     },
     prepareRetainedRunCapabilities: async () => undefined,
-  },
-});
-mock.module('../../evals/blind-trial.js', {
-  namedExports: {
-    ...trials,
-    verifyBlindTrialForDispatch: async (
-      _run: Run,
-      retained: boolean,
-      launch: { vars: SlotVars },
-    ) => {
-      assert.equal(retained, true);
-      assert.equal(launch.vars, vars, 'the checkout dispatch captured');
-      order.push('verify-after-unlock');
-    },
   },
 });
 mock.module('../../evals/blind-trial-browser.js', {
@@ -172,12 +159,12 @@ mock.module('../../runners/native/worker.js', {
     },
   },
 });
-// Already loaded with the real boundaries by the imports above; load it again with the mocks.
-const runtimeModule: string = './worker-runtime.js?worker-runtime';
-mock.module('./worker-runtime.js', {
-  namedExports: (await import(runtimeModule)) as typeof import('./worker-runtime.js'),
+// Already loaded with the real boundaries by the imports above; load both again with the mocks.
+const unlockModule: string = './pre-worker-unlock.js?unlock-order';
+mock.module('./pre-worker-unlock.js', {
+  namedExports: (await import(unlockModule)) as typeof import('./pre-worker-unlock.js'),
 });
-const modulePath: string = './execute.js?worker-runtime';
+const modulePath: string = './execute.js?unlock-order';
 const { dispatchExecute } = (await import(modulePath)) as typeof import('./execute.js');
 
 /** Every value that could tell two arms apart, and where the hook ran. */
@@ -324,16 +311,47 @@ for (const libraries of [[], ['core']]) {
   });
 }
 
-test('a native trial unlocks once, right before its host starts the worker', async (t) => {
+test('a native trial unlocks before its worker is reserved, not at the launch', async (t) => {
   assert.equal(await dispatch(t, { libraries: [], native: 'new' }), stop);
-  assert.deepEqual(order, ['runtime', 'recipe-gate']);
-  const error = await dispatch(t, { libraries: [], native: 'reserved' });
-  assert.deepEqual(
-    order,
-    ['verify', 'runtime', ...UNLOCK, 'verify-after-unlock', 'launch'],
-    error.message,
-  );
+  assert.deepEqual(order, ['runtime', ...UNLOCK, 'recipe-gate']);
   assert.equal(recorded().replace('/private', ''), unlocked);
+  // A reservation proves an earlier dispatch got past the unlock.
+  assert.equal((await dispatch(t, { libraries: [], native: 'reserved' })).cause, stop);
+  assert.deepEqual(order, ['verify', 'runtime', 'launch']);
+  assert.equal(recorded(), '');
+});
+
+test('a cancel or release stops the hook and waits for it before the slot moves on', async (t) => {
+  // As release.ts does it: abort what the slot runs, then wait for it to settle.
+  const started = path.join(root, 'started');
+  t.after(() => rmSync(started, { force: true }));
+  const dispatched = dispatch(t, {
+    libraries: [],
+    hook: `(echo $BASHPID; exec sleep 30) > '${started}'`,
+  });
+  while (!existsSync(started) || !readFileSync(started, 'utf8').trim()) await timers.setTimeout(20);
+  const pid = Number(readFileSync(started, 'utf8'));
+  assert.ok(activePrepareSlots.has(vars.slotId));
+  const inflight = activePrepareAborts.get(vars.slotId)!;
+  inflight.abort();
+  await inflight.settled;
+  assert.ok(!activePrepareSlots.has(vars.slotId));
+  assert.throws(
+    () => process.kill(pid, 0),
+    { code: 'ESRCH' },
+    'the hook is gone, not only its caller',
+  );
+  assert.match((await dispatched).message, /aborted|cancelled/);
+  assert.ok(!order.includes('recipe-gate'));
+});
+
+test('a slot another run took while the runtime started keeps its checkout', async (t) => {
+  onBoot = () => core.updateSlotStatus(vars.slotId, { current_run_id: 'successor', slot_epoch: 2 });
+  t.after(() => {
+    onBoot = async () => {};
+  });
+  assert.match((await dispatch(t, { libraries: [] })).message, /no longer owns its slot epoch/);
+  assert.equal(recorded(), '');
 });
 
 test('a run outside a blind eval ignores the hook', async (t) => {

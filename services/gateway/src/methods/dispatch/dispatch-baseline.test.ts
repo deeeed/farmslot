@@ -135,11 +135,6 @@ mock.module('../../run-engine/worker-launch-preflight.js', {
     WorkerLaunchInputsChangedError: class WorkerLaunchInputsChangedError extends Error {},
   },
 });
-// Already loaded with the real boundaries by the imports above; load it again with the mocks.
-const runtimeModule: string = './worker-runtime.js?dispatch-baseline';
-mock.module('./worker-runtime.js', {
-  namedExports: (await import(runtimeModule)) as typeof import('./worker-runtime.js'),
-});
 const modulePath: string = './execute.js?dispatch-baseline';
 const { dispatchExecute } = (await import(modulePath)) as typeof import('./execute.js');
 let engineSkipPrepare: boolean | undefined;

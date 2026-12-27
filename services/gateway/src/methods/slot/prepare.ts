@@ -620,9 +620,7 @@ async function slotPrepareInner(
     known?: TrackedFilesSnapshot,
   ): Promise<TrackedFilesSnapshot | null> => {
     checkAborted();
-    const snapshot = await readTrackedFiles(vars, { known, signal });
-    checkAborted();
-    return snapshot;
+    return readTrackedFiles(vars, { known, signal, checkCurrent: checkAborted });
   };
 
   const trackedPaths = async (command: string): Promise<string[]> => {
