@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, realpath } from 'node:fs/promises';
+import { access, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 import type { NativeProfileInfo } from '@farmslot/protocol';
@@ -46,12 +47,11 @@ async function resolveAsdfShim(
   }
 }
 
-export async function resolveNativeExecutable(
+function executableCandidates(
   binary: string,
   cwd: string,
-  environment: NodeJS.ProcessEnv = process.env,
-): Promise<{ executable: string; version: string }> {
-  let executable: string | undefined;
+  environment: NodeJS.ProcessEnv,
+): { requested: string; candidates: string[] } {
   const requested = binary.startsWith('~/')
     ? join(environment.HOME ?? homedir(), binary.slice(2))
     : binary;
@@ -62,6 +62,16 @@ export async function resolveNativeExecutable(
       : (environment.PATH ?? '')
           .split(delimiter)
           .map((directory) => resolve(cwd, directory, requested));
+  return { requested, candidates };
+}
+
+async function probeNativeExecutable(
+  binary: string,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<{ executable: string; version: string }> {
+  let executable: string | undefined;
+  const { requested, candidates } = executableCandidates(binary, cwd, environment);
   for (const candidate of candidates) {
     try {
       await access(candidate, constants.X_OK);
@@ -88,6 +98,60 @@ export async function resolveNativeExecutable(
   const version = result.stdout.trim();
   if (!version) throw new Error('Native executable did not provide version metadata');
   return { executable, version };
+}
+
+const NPM_REPLACEMENT_WAIT_MS = 30_000;
+const NPM_REPLACEMENT_POLL_MS = 250;
+
+/**
+ * Whether npm is replacing this runner. A global update (Claude Code runs its own) renames the
+ * command to `.<name>-<hash>` beside it, and removes that only after the new package's install
+ * scripts end. Until then the command is absent, or a stub that fails.
+ */
+async function npmIsReplacing(
+  binary: string,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  for (const candidate of executableCandidates(binary, cwd, environment).candidates) {
+    const retired = `.${basename(candidate)}-`;
+    try {
+      const names = await readdir(dirname(candidate));
+      if (
+        names.some(
+          (name) =>
+            name.startsWith(retired) && /^[A-Za-z0-9]{1,8}$/.test(name.slice(retired.length)),
+        )
+      )
+        return true;
+    } catch (error) {
+      // A PATH entry that is absent or unreadable holds no command npm could be replacing.
+      if (!['ENOENT', 'EACCES', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        throw error;
+    }
+  }
+  return false;
+}
+
+/** Resolve a runner and its version, waiting out an npm update that is replacing it. */
+export async function resolveNativeExecutable(
+  binary: string,
+  cwd: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<{ executable: string; version: string }> {
+  const deadline = Date.now() + NPM_REPLACEMENT_WAIT_MS;
+  let replaced = false;
+  for (;;) {
+    try {
+      return await probeNativeExecutable(binary, cwd, environment);
+    } catch (error) {
+      const replacing = await npmIsReplacing(binary, cwd, environment);
+      // An update seen on the last failure and gone now has just ended: probe its result once.
+      if ((!replacing && !replaced) || Date.now() >= deadline) throw error;
+      replaced = replacing;
+      if (replacing) await sleep(NPM_REPLACEMENT_POLL_MS);
+    }
+  }
 }
 
 /**

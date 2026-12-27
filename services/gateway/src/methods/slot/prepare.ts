@@ -114,6 +114,7 @@ import {
   resolvePrepareBaseSha,
   sourceBuildRefusal,
 } from './pinned-prepare.js';
+import { PRE_WORKER_UNLOCK_HOOK, unlockForBlindWorker } from './pre-worker-unlock.js';
 import { admitSlotPrepare } from './prepare-admission.js';
 import { bindRunToSlot } from './prepare-bind.js';
 import {
@@ -2220,6 +2221,16 @@ async function slotPrepareInner(
     step('health', `Health check — ${healthValue}`);
     await checkTrackedFiles(trackedBaseline, 'health', healthHook);
   }
+
+  const unlockedBy = await unlockForBlindWorker({
+    vars,
+    runId: params.runId,
+    hook: () => expandPrepareHook(PRE_WORKER_UNLOCK_HOOK),
+    withEnvironment: (hook) => withProfileEnv(applyCommandEnv(hook)),
+    step,
+    signal,
+  });
+  if (unlockedBy) await checkTrackedFiles(trackedBaseline, PRE_WORKER_UNLOCK_HOOK, unlockedBy);
 
   // Operator-driven warm switch: bind this run to the slot so resume / recipe
   // replay target it (the recipe-rerun gate accepts a slot whose current_run_id
