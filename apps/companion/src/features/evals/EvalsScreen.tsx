@@ -51,6 +51,7 @@ function useEvalsScroll({ state, filters }: EvalsScreenModel) {
   const listKey = JSON.stringify([
     state.openList,
     state.datasetId,
+    filters.search,
     filters.groups.map(filters.value),
   ]);
   useEffect(() => {

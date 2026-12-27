@@ -126,6 +126,7 @@ export function EvalsSubBar({
       />
       {filters.groups.length ? (
         <ScrollView
+          key={state.openList}
           testID="evals-filters"
           horizontal
           showsHorizontalScrollIndicator={false}
