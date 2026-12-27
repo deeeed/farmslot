@@ -78,7 +78,7 @@ export function isEvalFixTurn(value: unknown): value is EvalFixTurn {
 /** The run's record also keeps the judge and re-review attempts. */
 export interface EvalFixTurnRecord extends EvalFixTurn {
   attempts: ReviewAttempt[];
-  /** Findings are known to have reached the worker. False when a restart interrupted the turn. */
+  /** Findings are known to have reached the worker. A restart leaves only its completed rounds. */
   delivered: boolean;
   /** Fix rounds that reached the worker. Absent on older records, which had at most one. */
   retryCount?: number;
@@ -88,6 +88,8 @@ export interface EvalFixTurnRecord extends EvalFixTurn {
 export interface EvalFixTurnState {
   /** Saved before anything is sent. Without a `fixTurn`, an interruption ended the turn. */
   fixTurnStartedAt?: string;
+  /** Rounds completed so far, saved before a later round is sent; dropped once `fixTurn` is recorded. */
+  fixTurnRounds?: { attempts: ReviewAttempt[]; retryCount: number };
   /** The opted-in fix turn after the judge's first verdict. */
   fixTurn?: EvalFixTurnRecord;
 }

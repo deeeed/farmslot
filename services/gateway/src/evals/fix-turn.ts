@@ -33,7 +33,8 @@ import { mentionsReference } from './worker-isolation.js';
 export const EVAL_REVIEW_SCOPE = 'eval-first-output';
 export const FIX_TURN_LOST = 'The worker fix turn did not finish; the latest findings stand.';
 export const FIX_TURN_INTERRUPTED =
-  'A gateway restart or a failed review step interrupted the fix turn; the first findings stand.';
+  'A gateway restart or a failed review step interrupted the fix turn; the last completed round stands.';
+const FIX_TURN_UNSENT = 'The findings did not reach the worker.';
 export const FIX_TURN_SKIPPED =
   'The findings mention a reference or sibling checkout, so they were not sent to the worker; the latest findings stand.';
 
@@ -110,18 +111,23 @@ async function recordFixTurn(
   outcome: Omit<EvalFixTurnRecord, 'completedAt'>,
 ): Promise<ReviewResult> {
   const turn = { completedAt: new Date().toISOString(), ...outcome };
-  await saveBlind(runId, { fixTurn: turn }, 'eval fix turn recorded');
+  await saveBlind(runId, { fixTurn: turn, fixTurnRounds: undefined }, 'eval fix turn recorded');
   return resultOfFixTurn(first, turn);
 }
 
-/** The first findings stand: nothing the worker may have done is captured or judged. */
-const endWithFirstFindings = (runId: string, first: ReviewResult, reason: string) =>
+/** The completed rounds stand: nothing the worker may have done since is captured or judged. */
+const endWithCompletedRounds = (
+  runId: string,
+  first: ReviewResult,
+  reason: string,
+  rounds?: EvalBlindTrial['fixTurnRounds'],
+) =>
   recordFixTurn(runId, first, {
     verdict: 'issues',
     reason,
-    attempts: first.attempts ?? [],
-    delivered: false,
-    retryCount: 0,
+    attempts: rounds?.attempts ?? first.attempts ?? [],
+    delivered: Boolean(rounds?.retryCount),
+    retryCount: rounds?.retryCount ?? 0,
   });
 
 /** Fix rounds that reached the worker; a last round nobody saw accepted is not one of them. */
@@ -168,14 +174,25 @@ async function findingsMentionReference(
   );
 }
 
-/** Why a fix round may not send these findings to an opted-in trial's blind worker, if it may not. */
-export async function evalFixRoundRefusal(
+/**
+ * Runs before each fix round of a blind trial: returns why these findings may not be sent, if they
+ * may not. Otherwise saves the rounds completed so far, which a restart during this one keeps.
+ */
+export async function admitEvalFixRound(
   runId: string,
   issues: readonly ReviewIssue[],
+  completed: NonNullable<EvalBlindTrial['fixTurnRounds']>,
 ): Promise<string | undefined> {
   const run = getRun(runId);
   if (!run?.engineState?.evalExperiment?.blind) return undefined;
-  return (await findingsMentionReference(run, issues)) ? FIX_TURN_SKIPPED : undefined;
+  if (await findingsMentionReference(run, issues)) return FIX_TURN_SKIPPED;
+  if (completed.retryCount > 0)
+    await saveBlind(
+      runId,
+      { fixTurnRounds: { ...completed, attempts: [...completed.attempts] } },
+      'eval fix round completed',
+    );
+  return undefined;
 }
 
 /**
@@ -192,15 +209,15 @@ export async function runEvalFixTurn(
   const before = getRun(runId);
   const link = before?.engineState?.evalExperiment;
   if (!before || !link?.reviewMaxRetries || !link.blind?.firstOutput) return judged;
-  if (judged.verdict !== 'issues' || !judged.issues?.length) return judged;
   const first = { ...judged, maxRetries: link.reviewMaxRetries };
+  if (judged.verdict !== 'issues' || !judged.issues?.length) return first;
   if (link.blind.fixTurn) return resultOfFixTurn(first, link.blind.fixTurn);
   if (link.blind.fixTurnStartedAt) {
     await settleInterruptedContexts(before);
-    return endWithFirstFindings(runId, first, FIX_TURN_INTERRUPTED);
+    return endWithCompletedRounds(runId, first, FIX_TURN_INTERRUPTED, link.blind.fixTurnRounds);
   }
-  const refusal = await evalFixRoundRefusal(runId, judged.issues);
-  if (refusal) return endWithFirstFindings(runId, first, refusal);
+  if (await findingsMentionReference(before, judged.issues))
+    return endWithCompletedRounds(runId, first, FIX_TURN_SKIPPED);
   await saveBlind(runId, { fixTurnStartedAt: new Date().toISOString() }, 'eval fix turn started');
 
   const result = await runTurn();
@@ -216,8 +233,12 @@ export async function runEvalFixTurn(
   const delivered = retryCount > 0;
   const captured: Pick<EvalFixTurn, 'finalOutput' | 'reason'> = delivered
     ? await captureFinalOutput(run, blind, link.packagePath)
-    : { reason: 'The findings did not reach the worker.' };
-  const ended = result.reason ?? (delivered && !reviewed ? FIX_TURN_LOST : undefined);
+    : { reason: FIX_TURN_UNSENT };
+  // Reviewed findings left over with rounds to spare: the worker could not be relaunched for them.
+  const unsent = reviewed && result.verdict === 'issues' && retryCount < link.reviewMaxRetries;
+  const ended =
+    result.reason ??
+    (delivered && !reviewed ? FIX_TURN_LOST : unsent ? FIX_TURN_UNSENT : undefined);
   const reason = [ended, captured.reason].filter(Boolean).join('; ');
   return recordFixTurn(runId, first, {
     verdict: reviewed && result.verdict === 'pass' ? 'pass' : 'issues',

@@ -216,7 +216,7 @@ test('a trial without the opt-in, and a passing verdict, get no fix turn', async
   assert.equal(await runEvalFixTurn(plain.runId, plain.first, refuse), plain.first);
   const opted = await judgedTrial(t, 1);
   const pass: ReviewResult = { ...opted.first, verdict: 'pass', issues: [] };
-  assert.equal(await runEvalFixTurn(opted.runId, pass, refuse), pass);
+  assert.deepEqual(await runEvalFixTurn(opted.runId, pass, refuse), { ...pass, maxRetries: 1 });
   assert.equal(opted.blindNow().fixTurn, undefined);
 });
 
@@ -396,9 +396,14 @@ type Round = { verdict: 'pass' | 'issues'; issues?: ReviewIssue[] };
  * The real retry loop and fix turn on the fixture checkout. Only the worker's and reviewer's own turns
  * are scripted: each fix writes its round number into the checkout.
  */
-async function multiRound(t: TestContext, rounds: Round[], lostFix?: number) {
+async function multiRound(
+  t: TestContext,
+  rounds: Round[],
+  end?: 'lost' | 'worker-gone' | 'restart',
+) {
   const trial = await judgedTrial(t, 2);
   const { runId, first } = trial;
+  const relaunchFails = end === 'worker-gone';
   const sent: string[][] = [];
   const modes: unknown[] = [];
   const vars = await loadSlotVars(slotId);
@@ -423,8 +428,9 @@ async function multiRound(t: TestContext, rounds: Round[], lostFix?: number) {
       operatorRequested: true,
       deps: {
         ...PRODUCTION_DEPS,
-        isWorkerAlive: async () => true,
-        relaunchWorkerForFix: async () => assert.fail('the warm worker is reused'),
+        isWorkerAlive: async () => !(end === 'worker-gone' && sent.length === 1),
+        relaunchWorkerForFix: async () =>
+          relaunchFails ? false : assert.fail('the warm worker is reused'),
         getWorkerContextPct: async () => null,
         sendFeedbackToWorker: async (_vars, issues) => {
           sent.push(issues.map(({ description }) => description));
@@ -439,10 +445,12 @@ async function multiRound(t: TestContext, rounds: Round[], lostFix?: number) {
         startProgressWatcher: () => ({ stop() {} }),
         restoreWorkerChecklistTargetFromSlot: async () => {},
         unwatchContext: async () => {},
-        waitForWorkerSignal: async () =>
-          sent.length === lostFix
+        waitForWorkerSignal: async () => {
+          if (sent.length === 2 && end === 'restart') throw new Error('gateway stopped');
+          return sent.length === 2 && end === 'lost'
             ? undefined
-            : { status: 'complete', timestamp: new Date().toISOString() },
+            : { status: 'complete', timestamp: new Date().toISOString() };
+        },
         captureFixDelta: async () => ({
           snapshot: {
             source: 'local-git',
@@ -468,7 +476,12 @@ async function multiRound(t: TestContext, rounds: Round[], lostFix?: number) {
       },
     });
   const frozen = structuredClone(trial.blindNow().firstOutput);
-  const result = await runEvalFixTurn(runId, first, turn);
+  if (end === 'restart')
+    await assert.rejects(runEvalFixTurn(runId, first, turn), /gateway stopped/);
+  // After a restart the real review entry runs: any send or reviewer launch fails in this fixture.
+  const result = await (end === 'restart'
+    ? executeReview(runId, slotId, { validationDepth: 'static-code' })
+    : runEvalFixTurn(runId, first, turn));
   assert.deepEqual(trial.blindNow().firstOutput, frozen, 'the first output never moves');
   assert.equal(result.maxRetries, 2);
   const finalDiff = () => readFile(path.join(trial.gatewayDir, 'final-output.diff'), 'utf8');
@@ -524,9 +537,30 @@ test('spent fix rounds end with the last findings and every attempt', async (t) 
 });
 
 test('a second fix that never finishes says so and keeps the second findings', async (t) => {
-  const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }], 2);
+  const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }], 'lost');
   assert.equal(run.result.reason, FIX_TURN_LOST);
   assert.equal(run.result.retryCount, 2);
+  assert.deepEqual(run.result.issues, [second]);
+});
+
+test('a restart in the second round keeps the first one', async (t) => {
+  const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }], 'restart');
+  assert.equal(run.result.verdict, 'issues');
+  assert.equal(run.result.reason, FIX_TURN_INTERRUPTED);
+  assert.equal(run.result.retryCount, 1, 'the interrupted round is not counted');
+  assert.deepEqual(verdictsOf(run.result), ['issues', 'issues']);
+  assert.deepEqual(run.result.issues, [second]);
+  assert.equal(run.sent.length, 2, 'nothing is sent again');
+  const { fixTurn, fixTurnRounds } = run.blindNow();
+  assert.equal(fixTurn?.finalOutput, undefined, 'a half-done round is not captured');
+  assert.equal(fixTurnRounds, undefined);
+});
+
+test('a worker that cannot be relaunched for the second round says so', async (t) => {
+  const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }], 'worker-gone');
+  assert.equal(run.sent.length, 1);
+  assert.equal(run.result.retryCount, 1);
+  assert.equal(run.result.reason, 'The findings did not reach the worker.');
   assert.deepEqual(run.result.issues, [second]);
 });
 

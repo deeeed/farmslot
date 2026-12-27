@@ -955,7 +955,8 @@ export async function executeReviewStep(
         engineState: { ...getRun(runId)?.engineState, openReviewFindings: open },
       });
     }
-    if (reviewed.verdict === 'issues') {
+    // A trial finalizes with the findings its rounds left; no operator decides on it.
+    if (reviewed.verdict === 'issues' && !evalJudge) {
       const latest = getRun(runId);
       const budget = latest && (await runReviewRoundBudget(latest));
       if (budget?.remaining === 0) {

@@ -2408,6 +2408,49 @@ for (const mode of ['autonomous', 'interactive'] as const) {
   }
 }
 
+test('an eval that spent every review round finalizes with its findings, without an operator hold', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-spent-rounds-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = createRun({
+    flowType: 'dev',
+    mode: 'autonomous',
+    project: 'generic-project',
+    ticketOrPr: 'EVAL-SPENT',
+    slotId: 'eval-slot',
+    completionPolicy: 'artifact-only',
+  });
+  t.after(() => deleteTestRunIfPresent(run.id));
+  const { taskFile, engineState } = await firstOutputFixture(root, getRun(run.id)!);
+  engineState!.evalExperiment!.reviewMaxRetries = 5;
+  updateRun(run.id, { taskFile, engineState });
+  updateRunStep(run.id, 'dispatch', { startedAt: '2026-10-30T00:00:00Z' });
+  const issues = [{ file: 'value.ts', description: 'Still wrong', severity: 'major' as const }];
+  const io = await executeReviewStep(run.id, {
+    ...restartReplayContext(),
+    readEvalWorkerProgress: async () => ({ kind: 'idle' }),
+    captureEvalWorkerOutput: async () => 1,
+    extractEvalWorkerCost: async () => ({
+      costUsd: null,
+      turns: null,
+      inputTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+      cacheCreation: null,
+      cacheRead: null,
+      actualModel: null,
+    }),
+    executeReviewForRun: async () => {
+      updateRun(run.id, recordedReviewRounds(['r1', 'r2', 'r3', 'r4', 'r5']));
+      assert.equal((await runReviewRoundBudget(getRun(run.id)!)).remaining, 0);
+      return { verdict: 'issues', issues, retryCount: 4, maxRetries: 5 };
+    },
+  });
+  assert.equal(io.outputs?.verdict, 'issues');
+  assert.equal(io.outputs?.retryCount, 4);
+  assert.deepEqual(io.outputs?.issues, issues);
+  assert.deepEqual(getRun(run.id)?.decisions, []);
+});
+
 for (const mode of ['autonomous', 'interactive'] as const) {
   test(`an invalid ${mode} eval retains facts without launching a judge or decision`, async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'eval-invalid-review-'));

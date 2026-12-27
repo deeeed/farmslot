@@ -3353,6 +3353,7 @@ test('unconfirmed fresh fix delivery returns continuable findings instead of ano
   assert.equal(result.feedbackSent, false);
   assert.equal(result.recoveryContinuationPending, true);
   assert.match(result.fixDeliveryFailure ?? '', /unconfirmed/);
+  assert.equal(result.fixDeliveryUnconfirmed, true);
   assert.equal(calls.relaunches, 1);
   assert.equal(calls.reviewAgent, 0, 'delivery failure does not rerun the reviewer');
 });
@@ -3390,6 +3391,7 @@ test('runReviewRetryLoop: a deferred fix stops only after its active-worker wait
   assert.equal(result.feedbackSent, false);
   assert.equal(result.recoveryContinuationPending, true);
   assert.match(result.fixDeliveryFailure ?? '', /activity wait expired/);
+  assert.equal(result.fixDeliveryUnconfirmed, true);
   assert.equal(calls.relaunches, 1);
   assert.equal(calls.sendFeedback, 1);
   assert.equal(calls.reviewAgent, 0);
