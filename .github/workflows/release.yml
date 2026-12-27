@@ -1,0 +1,253 @@
+name: Release
+
+# Every action is a dry run unless "execute" is checked, and executes only from main.
+# Guide: apps/docs/docs/reference/release-workflow.md
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to release
+        type: choice
+        required: true
+        options:
+          - cut
+          - npm
+          - companion-update
+          - companion-build
+          - store-metadata
+      execute:
+        description: Really do it. Leave unchecked for a dry run
+        type: boolean
+        default: false
+      bump:
+        description: Version bump, for cut
+        type: choice
+        default: minor
+        options: [patch, minor, major]
+      platform:
+        description: Store platform, for companion-build and store-metadata
+        type: choice
+        default: ios
+        options: [ios, android]
+      message:
+        description: Update message, for companion-update
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  main-only:
+    name: Execute only from main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - if: inputs.execute && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A release executes only from main. Run it from main, or leave execute unchecked."
+          exit 1
+
+  cut:
+    name: Cut versions and changelogs
+    needs: main-only
+    if: inputs.action == 'cut'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/ci-setup
+      - name: Live release suites
+        run: yarn test:release-live
+      - name: Cut hosted Command Center, then the npm packages
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          proposal=.release-cut/proposal.json
+          yarn release:cut --group hosted-cc --assist --bump "$BUMP"
+          yarn release:cut --group hosted-cc --from-proposal "$proposal" --execute
+          yarn release:cut --group npm --assist --bump "$BUMP"
+          # capture-helper ships a signed macOS binary, so it is released by hand.
+          jq '.cohortSeeds = ["packages/protocol"]
+            | .workspaces["packages/capture-helper"] |=
+                (.defer += .include | .include = [] | .operatorSummary = [] | del(.bump))' \
+            "$proposal" > "$RUNNER_TEMP/proposal.json"
+          mv "$RUNNER_TEMP/proposal.json" "$proposal"
+          yarn release:cut --group npm --from-proposal "$proposal" --execute
+          node scripts/quality/check-large-files.mjs --update-baseline
+      - name: Check the cut
+        run: |
+          yarn quality:changelogs
+          yarn quality:large-files
+          yarn format:check
+          git diff --stat
+      - name: Push the release branch
+        if: inputs.execute
+        env:
+          BRANCH: chore/release-${{ github.run_id }}
+        run: |
+          protocol=$(jq -r .version packages/protocol/package.json)
+          git switch -c "$BRANCH"
+          git add -A
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "chore(release): cut protocol@$protocol, hosted Command Center and the npm packages"
+          git push origin "$BRANCH"
+          {
+            echo "## Release branch pushed"
+            echo
+            echo "Edit the operator notes in \`release-notes.json\`, then [open the PR]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1). A person has to open it, or CI does not run."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  npm:
+    name: Publish npm packages
+    needs: main-only
+    if: inputs.action == 'npm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NPM_FARMSLOT_TOKEN: ${{ secrets.NPM_FARMSLOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Require the npm token
+        if: inputs.execute && env.NPM_FARMSLOT_TOKEN == ''
+        run: |
+          echo "::error::Add the NPM_FARMSLOT_TOKEN secret, with publish access to @farmslot."
+          exit 1
+      - uses: ./.github/actions/ci-setup
+      - name: Find versions that are not on npm
+        id: plan
+        run: |
+          pending=()
+          for manifest in packages/*/package.json; do
+            [[ $(jq '.private // false' "$manifest") == true ]] && continue
+            name=$(jq -r .name "$manifest")
+            version=$(jq -r .version "$manifest")
+            status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$name/$version")
+            case "$status" in
+              200) echo "- $name $version is published" ;;
+              404)
+                echo "- **$name $version will be published**"
+                pending+=("$name")
+                ;;
+              *)
+                echo "::error::npm answered $status for $name@$version" >&2
+                exit 1
+                ;;
+            esac
+          done > "$RUNNER_TEMP/plan.md" # A pipe here would lose the list in a subshell.
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/plan.md"
+          echo "pending=${pending[*]}" >> "$GITHUB_OUTPUT"
+      - name: Check the packages
+        if: steps.plan.outputs.pending != ''
+        env:
+          PENDING: ${{ steps.plan.outputs.pending }}
+          MODE: ${{ inputs.execute && '--publish' || '--require-changelog' }}
+        run: |
+          read -ra pending <<< "$PENDING"
+          checked=()
+          for name in "${pending[@]}"; do
+            # The readiness check does not cover the Pi extension, which has its own.
+            if [[ "$name" == @farmslot/pi-extension ]]; then
+              yarn workspace "$name" run quality
+            else
+              checked+=("$name")
+            fi
+          done
+          if ((${#checked[@]})); then
+            node scripts/quality/check-farmslot-package-readiness.mjs --pack "$MODE" \
+              --packages "$(IFS=,; echo "${checked[*]}")"
+          fi
+      - name: Publish in dependency order
+        if: inputs.execute && steps.plan.outputs.pending != ''
+        env:
+          PENDING: ${{ steps.plan.outputs.pending }}
+        run: |
+          read -ra pending <<< "$PENDING"
+          yarn workspaces foreach --all --topological "${pending[@]/#/--include=}" \
+            npm publish --access public --tolerate-republish
+      - name: Wait until npm serves every version
+        if: inputs.execute && steps.plan.outputs.pending != ''
+        env:
+          PENDING: ${{ steps.plan.outputs.pending }}
+        run: |
+          for name in $PENDING; do
+            version=$(yarn workspace "$name" exec 'node -p "require(process.cwd() + \"/package.json\").version"')
+            for ((try = 1; ; try++)); do
+              curl -sSf -o /dev/null "https://registry.npmjs.org/$name/$version" && break
+              ((try < 60)) || { echo "::error::npm does not serve $name@$version"; exit 1; }
+              sleep 15
+            done
+            echo "- $name $version is live" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  companion:
+    name: Companion ${{ inputs.action }}
+    needs: main-only
+    if: startsWith(inputs.action, 'companion-') || inputs.action == 'store-metadata'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      APP_STORE_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+      PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_KEY }}
+      ACTION: ${{ inputs.action }}
+      PLATFORM: ${{ inputs.platform }}
+      EXECUTE: ${{ inputs.execute }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Require the credentials of this action
+        if: inputs.execute
+        run: |
+          need() { [[ -n "${!1}" ]] || { echo "::error::Add the $2 secret."; exit 1; }; }
+          [[ "$ACTION" == store-metadata ]] || need EXPO_TOKEN EXPO_TOKEN
+          if [[ "$ACTION" != companion-update && "$PLATFORM" == android ]]; then
+            need PLAY_KEY PLAY_SERVICE_ACCOUNT_KEY
+          fi
+          if [[ "$ACTION" == store-metadata && "$PLATFORM" == ios ]]; then
+            need APP_STORE_KEY APP_STORE_CONNECT_API_KEY
+          fi
+      - uses: ./.github/actions/ci-setup
+      - name: Install fastlane
+        if: inputs.execute && inputs.action == 'store-metadata'
+        run: |
+          gem install --user-install --no-document fastlane -v 2.243.0
+          echo "$(ruby -e 'print Gem.user_dir')/bin" >> "$GITHUB_PATH"
+      - name: Release
+        env:
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          umask 077
+          if [[ -n "$PLAY_KEY" ]]; then
+            printf '%s' "$PLAY_KEY" > "$RUNNER_TEMP/play.json"
+            export FARMSLOT_PLAY_SERVICE_ACCOUNT_KEY="$RUNNER_TEMP/play.json"
+          fi
+          if [[ -n "$APP_STORE_KEY" ]]; then
+            printf '%s' "$APP_STORE_KEY" > "$RUNNER_TEMP/app-store.json"
+            export APP_STORE_CONNECT_API_KEY_PATH="$RUNNER_TEMP/app-store.json"
+          fi
+          case "$ACTION" in
+            companion-update) args=(--update-only) ;;
+            # A production Android build is also submitted to the internal and alpha tracks.
+            companion-build) args=(--platform "$PLATFORM" --skip-update) ;;
+            store-metadata) args=(--platform "$PLATFORM" --store-metadata) ;;
+          esac
+          [[ "$ACTION" != companion-update || -z "$MESSAGE" ]] || args+=(--message "$MESSAGE")
+          [[ "$EXECUTE" != true ]] || args+=(--execute)
+          bash apps/companion/scripts/release/release.sh "${args[@]}"
