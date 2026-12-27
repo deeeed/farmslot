@@ -86,7 +86,13 @@ jobs:
             "$proposal" > "$RUNNER_TEMP/proposal.json"
           mv "$RUNNER_TEMP/proposal.json" "$proposal"
           yarn release:cut --group npm --from-proposal "$proposal" --execute
-          node scripts/quality/check-large-files.mjs --update-baseline
+          # The longer changelogs need new entries in the size baseline. Nothing else in it changes.
+          baseline=scripts/quality/large-files-baseline.json
+          node scripts/quality/check-large-files.mjs --write-baseline > "$RUNNER_TEMP/sizes.json"
+          jq --slurpfile sizes "$RUNNER_TEMP/sizes.json" \
+            '.files += ($sizes[0].files | with_entries(select(.key | endswith("CHANGELOG.md"))))' \
+            "$baseline" > "$RUNNER_TEMP/baseline.json"
+          mv "$RUNNER_TEMP/baseline.json" "$baseline"
       - name: Check the cut
         run: |
           yarn quality:changelogs
