@@ -1,33 +1,33 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  CollapsibleSubBar,
+} from '../../components/CollapsibleHeader';
 import { FallbackHeaderBack } from '../../components/FallbackHeaderBack';
 import { GestureProofSurface } from '../../components/GestureProofSurface';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
-import { SegmentedControl } from '../../components/ui/SegmentedControl';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { colors } from '../../lib/theme';
 
 import { DatasetsSection } from './components/DatasetsSection';
+import { EvalsFilterBadge } from './components/EvalsFilterStatus';
+import { EvalsSubBar } from './components/EvalsSubBar';
 import { LaunchSheet } from './components/LaunchSheet';
 import { LiveSection } from './components/LiveSection';
 import { ScorecardsSection } from './components/ScorecardsSection';
 import { evalsStyles as styles } from './styles/evals.styles';
-import type { EvalsResultsMode, EvalsScreenModel, EvalsSegment } from './use-evals-controller';
+import type { EvalsScreenModel } from './use-evals-controller';
 
-const SEGMENTS: readonly { value: EvalsSegment; label: string; testID: string }[] = [
-  { value: 'datasets', label: 'Datasets', testID: 'evals-segment-datasets' },
-  { value: 'results', label: 'Live & Scorecards', testID: 'evals-segment-results' },
-];
-const MODES: readonly { value: EvalsResultsMode; label: string; testID: string }[] = [
-  { value: 'live', label: 'Live matrix', testID: 'evals-mode-live' },
-  { value: 'eval', label: 'Scorecards', testID: 'evals-mode-scorecards' },
-];
+/** Until the first layout: navigation, search and one line of chips. */
+const ESTIMATED_SUB_BAR_HEIGHT = 124;
 
 function EvalsBody(model: EvalsScreenModel) {
-  const { state, actions } = model;
+  const { state } = model;
   if (state.segment === 'datasets')
     return (
       <>
@@ -39,17 +39,33 @@ function EvalsBody(model: EvalsScreenModel) {
         <DatasetsSection {...model} />
       </>
     );
-  return (
-    <>
-      <SegmentedControl size="sm" options={MODES} value={state.mode} onChange={actions.setMode} />
-      {state.mode === 'live' ? <LiveSection {...model} /> : <ScorecardsSection {...model} />}
-    </>
-  );
+  return state.mode === 'live' ? <LiveSection {...model} /> : <ScorecardsSection {...model} />;
+}
+
+/** The scroll position and the sub-bar that slides away with it, reset whenever the list changes. */
+function useEvalsScroll({ state, filters }: EvalsScreenModel) {
+  const scrollRef = useRef<React.ComponentRef<typeof Animated.ScrollView>>(null);
+  const [subBarHeight, setSubBarHeight] = useState(ESTIMATED_SUB_BAR_HEIGHT);
+  const scroll = useCollapsibleHeaderScroll({ subBarHeight, searchQuery: filters.search });
+  const { reset } = scroll;
+  const listKey = JSON.stringify([
+    state.openList,
+    state.datasetId,
+    filters.groups.map(filters.value),
+  ]);
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    reset();
+  }, [listKey, reset]);
+  const scrollToTop = useCallback(() => scrollRef.current?.scrollTo({ y: 0, animated: true }), []);
+  const scrollToBottom = useCallback(() => scrollRef.current?.scrollToEnd({ animated: true }), []);
+  return { scroll, scrollRef, subBarHeight, setSubBarHeight, scrollToTop, scrollToBottom };
 }
 
 export function EvalsScreen(model: EvalsScreenModel) {
-  const { state, actions } = model;
-  const scroll = useCollapsibleHeaderScroll();
+  const { state, filters, actions } = model;
+  const { scroll, scrollRef, subBarHeight, setSubBarHeight, scrollToTop, scrollToBottom } =
+    useEvalsScroll(model);
   const observation =
     state.segment === 'results' ? state.bench : state.datasetId ? state.detail : state.list;
   return (
@@ -58,6 +74,15 @@ export function EvalsScreen(model: EvalsScreenModel) {
         title="Evals"
         scrollY={scroll.scrollY}
         leftSlot={<FallbackHeaderBack fallbackHref="/(tabs)/advanced" />}
+        rightSlot={
+          <EvalsFilterBadge
+            count={filters.count}
+            onShow={scrollToTop}
+            onClear={actions.clearFilters}
+          />
+        }
+        onPressTitle={scrollToTop}
+        searchTrigger={scroll.searchTrigger}
       />
       {observation.data ? (
         <ResourceReadStatus
@@ -67,25 +92,54 @@ export function EvalsScreen(model: EvalsScreenModel) {
           collapseWhenIdle
         />
       ) : null}
-      <Animated.ScrollView
-        testID="companion-screen-evals"
-        style={styles.scroll}
-        onScroll={scroll.scrollHandler}
-        scrollEventThrottle={16}
-        contentContainerStyle={[styles.content, { paddingBottom: state.bottomPadding }]}
-        refreshControl={
-          <RefreshControl
-            refreshing={state.refreshing}
-            onRefresh={actions.refresh}
-            tintColor={colors.accent}
-          />
-        }
-      >
-        <CollapsibleLargeTitle title="Evals" scrollY={scroll.scrollY} />
-        <SegmentedControl options={SEGMENTS} value={state.segment} onChange={actions.setSegment} />
-        <EvalsBody {...model} />
-        <GestureProofSurface />
-      </Animated.ScrollView>
+      <View style={styles.viewport}>
+        <CollapsibleSubBar
+          scroll={scroll}
+          maxHeight={subBarHeight}
+          onMeasuredHeight={setSubBarHeight}
+        >
+          <EvalsSubBar model={model} search={scroll.search} />
+        </CollapsibleSubBar>
+        <Animated.ScrollView
+          ref={scrollRef}
+          testID="companion-screen-evals"
+          style={styles.scroll}
+          onScroll={scroll.scrollHandler}
+          onContentSizeChange={scroll.onContentSizeChange}
+          onLayout={scroll.onLayout}
+          scrollEventThrottle={16}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[styles.content, { paddingBottom: state.bottomPadding }]}
+          refreshControl={
+            <RefreshControl
+              refreshing={state.refreshing}
+              onRefresh={actions.refresh}
+              tintColor={colors.accent}
+            />
+          }
+        >
+          <View>
+            <CollapsibleLargeTitle
+              title="Evals"
+              scrollY={scroll.scrollY}
+              style={styles.largeTitle}
+              onLayout={scroll.onTitleLayout}
+            />
+            <View style={{ height: subBarHeight }} />
+          </View>
+          <EvalsBody {...model} />
+          <GestureProofSurface />
+        </Animated.ScrollView>
+        <ScrollJumpControls
+          scrollY={scroll.scrollY}
+          contentHeight={scroll.contentHeight}
+          viewportHeight={scroll.viewportHeight}
+          onScrollToTop={scrollToTop}
+          onScrollToBottom={scrollToBottom}
+          hasTabBar
+        />
+      </View>
       <LaunchSheet
         visible={state.launching}
         data={state.detail.data}

@@ -16,6 +16,8 @@ import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
 import { evalsStyles as styles } from '../styles/evals.styles';
 import type { EvalsScreenModel } from '../use-evals-controller';
 
+import { EvalsMatchCount } from './EvalsFilterStatus';
+
 function statusStyle(status: RunListRow['status']) {
   if (!isTerminalRunStatus(status)) return styles.pillActive;
   return status === 'failed' || status === 'cancelled' ? styles.pillFailed : styles.pillDone;
@@ -80,8 +82,9 @@ function GroupCard({
   );
 }
 
-export function LiveSection({ state, actions }: EvalsScreenModel) {
-  if (!state.groups.length)
+export function LiveSection({ state, filters, actions }: EvalsScreenModel) {
+  const { groups, shown, total, noun } = state.rows;
+  if (!total)
     return (
       <Text testID="evals-live-empty" style={styles.body}>
         No active or recent eval trials.
@@ -89,7 +92,14 @@ export function LiveSection({ state, actions }: EvalsScreenModel) {
     );
   return (
     <View testID="evals-live" style={styles.section}>
-      {state.groups.map((group) => (
+      <EvalsMatchCount
+        shown={shown}
+        total={total}
+        noun={noun}
+        filtered={filters.active}
+        onClear={actions.clearFilters}
+      />
+      {groups.map((group) => (
         <GroupCard key={group.key} group={group} actions={actions} />
       ))}
     </View>

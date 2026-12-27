@@ -5,9 +5,10 @@ import test, { mock } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { evalRunGroups, type RunListRow } from '@farmslot/protocol';
+import { createViewStateContext, type RunListRow } from '@farmslot/protocol';
 
 import { toggleComparedTrial } from './compared-trials';
+import { evalsListModel } from './evals-lists';
 
 const presses = new Map<string, () => void>();
 function primitive(tag: string) {
@@ -32,6 +33,7 @@ mock.module('react-native', {
     Platform: { OS: 'ios', select: (choices: Record<string, unknown>) => choices.ios },
   },
 });
+mock.module('@expo/vector-icons', { namedExports: { Ionicons: () => null } });
 mock.module('../../lib/feedback', { namedExports: { toast: { error: () => undefined } } });
 
 const trial = (id: string, status: string, trialLabel: string, used: number) =>
@@ -59,12 +61,23 @@ const trial = (id: string, status: string, trialLabel: string, used: number) =>
     },
   }) as RunListRow;
 
+function listModel(list: 'live' | 'scorecards', runs: readonly RunListRow[], query = '') {
+  const view = createViewStateContext({
+    read: () => new URLSearchParams(query),
+    write: () => undefined,
+    subscribe: () => () => undefined,
+  });
+  return evalsListModel({ list, runs, datasets: [], cases: [], trials: [] }, view);
+}
+
 test('one experiment is one card: its source once, each arm with its own round and run', async () => {
   const { LiveSection } = await import('./components/LiveSection');
   const runs = [trial('run-1', 'running', 'First arm', 0), trial('run-2', 'failed', 'Second', 1)];
   const opened: string[] = [];
+  const { rows, filters } = listModel('live', runs);
   const model = {
-    state: { groups: evalRunGroups(runs) },
+    filters,
+    state: { rows },
     actions: {
       openRun: (id: string) => opened.push(`run ${id}`),
       openFamily: (id: string) => opened.push(`family ${id}`),
@@ -83,6 +96,39 @@ test('one experiment is one card: its source once, each arm with its own round a
   presses.get('evals-arm-run-2')?.();
   presses.get('Open run family')?.();
   assert.deepEqual(opened, ['run run-2', 'family family-1']);
+});
+
+test('a live search with no match says how many trials it hides and offers the way back', async () => {
+  const { LiveSection } = await import('./components/LiveSection');
+  const runs = [trial('run-1', 'running', 'First arm', 0), trial('run-2', 'failed', 'Second', 1)];
+  const { rows, filters } = listModel('live', runs, 'q=nothing');
+  let cleared = 0;
+  const model = { filters, state: { rows }, actions: { clearFilters: () => cleared++ } };
+  const html = renderToStaticMarkup(
+    React.createElement(LiveSection as React.ComponentType<object>, model),
+  );
+  assert.match(html, /No trials match\. 2 hidden by filters\./);
+  assert.doesNotMatch(html, /evals-live-group/);
+  presses.get('evals-clear-filters')?.();
+  assert.equal(cleared, 1);
+});
+
+test('an unreadable benchmark archive leaves the live scorecards up', async () => {
+  const { ScorecardsSection } = await import('./components/ScorecardsSection');
+  const runs = [trial('run-1', 'running', 'First arm', 0), trial('run-2', 'failed', 'Second', 1)];
+  const { rows, filters } = listModel('scorecards', runs);
+  const error = { code: 'BENCHMARK_SOURCE_UNREADABLE', message: 'x' };
+  const model = {
+    filters,
+    state: { rows, compared: [], bench: { status: 'error', error } },
+    actions: {},
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(ScorecardsSection as React.ComponentType<object>, model),
+  );
+  assert.match(html, /evals-live-scorecards/);
+  assert.match(html, /2 trials · 1 active · 0 done · 1 failed/);
+  assert.match(html, /evals-bench-notice/);
 });
 
 test('a third compared trial replaces the oldest', () => {

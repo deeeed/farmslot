@@ -3,22 +3,26 @@ import { useCallback, useMemo, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  clearEvalFilterGroups,
+  clearEvalListFilters,
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_VIEW,
   EVAL_DATASET_VIEW,
+  EVAL_FILTER_VIEW,
   EVAL_PLAN_STATE,
   type EvalBenchComparison,
   type EvalBenchResult,
   type EvalDatasetGetResult,
   type EvalDatasetListResult,
+  type EvalFilterGroup,
   evalLinkedPlan,
-  evalRunGroups,
   type EvalsTab,
   evalsTab,
   Methods,
   openEvalDatasetLaunch,
   openEvalsResults,
   openEvalsTab,
+  type ViewStateContext,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -30,6 +34,7 @@ import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access'
 import { useRunStore } from '../../store/runs';
 
 import { toggleComparedTrial } from './compared-trials';
+import { type EvalsList, evalsListModel } from './evals-lists';
 import { linkedPlanProblem } from './launch-eval-dataset';
 
 export type EvalsSegment = 'datasets' | 'results';
@@ -67,6 +72,30 @@ function useEvalsReads(farm: boolean, tab: EvalsTab, datasetId: string, compared
   };
 }
 
+type EvalsReads = ReturnType<typeof useEvalsReads>;
+
+/** The open list under the link's search and filters. */
+function useEvalsList(list: EvalsList, view: ViewStateContext, reads: EvalsReads) {
+  const runs = useRunStore((state) => state.runs);
+  const link = view.snapshot();
+  const datasets = reads.list.data?.datasets;
+  const cases = reads.detail.data?.cases;
+  const trials = reads.bench.data?.trials;
+  return useMemo(
+    () =>
+      evalsListModel(
+        { list, runs, datasets: datasets ?? [], cases: cases ?? [], trials: trials ?? [] },
+        { get: (field) => field.read(new URLSearchParams(link)) },
+      ),
+    [cases, datasets, link, list, runs, trials],
+  );
+}
+
+function openList(tab: EvalsTab, mode: EvalsResultsMode, datasetId: string): EvalsList {
+  if (tab === 'results') return mode === 'live' ? 'live' : 'scorecards';
+  return datasetId ? 'cases' : 'datasets';
+}
+
 async function refreshQueries(queries: readonly (ResourceQuery<unknown> | undefined)[]) {
   const cache = getResourceCache();
   await Promise.all(queries.map((query) => query && cache?.retry(query)));
@@ -81,8 +110,9 @@ export function useEvalsController() {
   const datasetId = view.get(EVAL_DATASET_VIEW.dataset);
   const compared = view.get(EVAL_BENCH_COMPARE);
   const reads = useEvalsReads(farm, tab, datasetId, compared.join('\n'));
-  const runs = useRunStore((state) => state.runs);
-  const groups = useMemo(() => evalRunGroups(runs), [runs]);
+  const mode = view.get(EVAL_DATASET_VIEW.mode);
+  const list = openList(tab, mode, datasetId);
+  const { rows, filters } = useEvalsList(list, view, reads);
   const [refreshing, setRefreshing] = useState(false);
   const planState = view.get(EVAL_PLAN_STATE);
   const plan = useMemo(() => evalLinkedPlan(planState), [planState]);
@@ -93,10 +123,12 @@ export function useEvalsController() {
   }, [queries]);
   const segment: EvalsSegment = tab === 'results' ? 'results' : 'datasets';
   return {
+    filters,
     state: {
+      openList: list,
       bottomPadding: insets.bottom + spacing.xxxl,
       segment,
-      mode: view.get(EVAL_DATASET_VIEW.mode),
+      mode,
       datasetId,
       launching: tab === 'plan' && Boolean(datasetId),
       plan,
@@ -108,7 +140,7 @@ export function useEvalsController() {
       detail: reads.detail,
       bench: reads.bench,
       comparison: reads.comparison,
-      groups,
+      rows,
       refreshing,
     },
     actions: {
@@ -119,7 +151,12 @@ export function useEvalsController() {
         view.update((values) => {
           values.set(EVAL_BENCH_VIEW, 'datasets');
           values.set(EVAL_DATASET_VIEW.dataset, id);
+          clearEvalListFilters(values);
         }),
+      setSearch: (text: string) => view.set(EVAL_FILTER_VIEW.search, text, 'replace'),
+      setFilter: ({ field }: EvalFilterGroup, value: string) => view.set(field, value, 'replace'),
+      clearFilters: () =>
+        view.update((values) => clearEvalFilterGroups(filters.groups, values), 'replace'),
       openLaunch: (id: string) => view.update((values) => openEvalDatasetLaunch(values, id)),
       closeLaunch: () => view.set(EVAL_BENCH_VIEW, 'datasets', 'replace'),
       showLive: () =>

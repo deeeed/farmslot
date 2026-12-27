@@ -20,6 +20,7 @@ mock.module('react-native', {
     Platform: { OS: 'ios', select: (choices: Record<string, unknown>) => choices.ios },
   },
 });
+mock.module('@expo/vector-icons', { namedExports: { Ionicons: () => null } });
 
 test('a review case shows its profile and pinned change; other cases show no range', async () => {
   const { CaseCard } = await import('./components/DatasetsSection');

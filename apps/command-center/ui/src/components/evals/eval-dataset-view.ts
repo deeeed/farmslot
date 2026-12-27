@@ -3,21 +3,27 @@ import { customElement, state } from 'lit/decorators.js';
 import { keyed } from 'lit/directives/keyed.js';
 
 import {
+  clearEvalListFilters,
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
   EVAL_BENCH_TAB,
   EVAL_BENCH_VIEW,
   EVAL_DATASET_VIEW as fields,
+  evalBenchArchiveNotice,
   type EvalBenchResult,
   type EvalBenchTrial,
   evalCaseBaseSha,
+  evalCaseFilterGroups,
   evalCaseSplit,
   type EvalDatasetCase,
+  evalDatasetFilterGroups,
   type EvalDatasetGetResult,
   type EvalDatasetListResult,
+  filterEvalCases,
+  filterEvalDatasets,
   Methods,
 } from '@farmslot/protocol';
-import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './eval-dataset-editor.js';
 import './eval-intake-view.js';
@@ -25,7 +31,7 @@ import './eval-intake-view.js';
 import { getState } from '../../state.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
-import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
+import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { renderProfileBadge, renderSplitBadge } from './eval-case-fields.js';
 import {
@@ -33,58 +39,11 @@ import {
   renderCoverageBadge,
   renderCoverageCheck,
 } from './eval-coverage.js';
-import {
-  caseSource,
-  datasetMatrix,
-  type EvalArm,
-  hasMiss,
-  relativeVerdict,
-} from './eval-dataset-model.js';
+import { efficiency, integrity, notice, outcome } from './eval-dataset-cells.js';
+import { caseSource, datasetMatrix, type EvalArm, hasMiss } from './eval-dataset-model.js';
 import { datasetStyles } from './eval-dataset-styles.js';
+import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
-
-function efficiency(trial: EvalBenchTrial) {
-  const { turns, wallMinutes, costUsd } = trial.usage;
-  return html`<div>${turns ?? '—'} turns · ${wallMinutes?.toFixed(1) ?? '—'} min</div>
-    <small>${costUsd == null ? 'Unmetered' : `Est. $${costUsd.toFixed(4)}`}</small>`;
-}
-function integrity(trial: EvalBenchTrial) {
-  const counts = trial.frictionCounts;
-  return html`<div>
-      ${trial.strictUnnudged == null
-        ? 'Nudge status unknown'
-        : trial.strictUnnudged
-          ? 'Strict unnudged'
-          : 'Not strict'}
-    </div>
-    <small
-      >${counts
-        ? Object.entries(counts)
-            .map(([key, count]) => `${key}: ${count}`)
-            .join(' · ') || 'None recorded'
-        : 'Friction not captured'}</small
-    >`;
-}
-function outcome(trial: EvalBenchTrial, base?: EvalBenchTrial[]) {
-  const delta = relativeVerdict(trial, base);
-  return html`<strong>${trial.unscored ?? trial.verdict ?? 'Unscored'}</strong>
-    ${trial.assertionsPassed != null && trial.assertionsTotal != null
-      ? html`<div>${trial.assertionsPassed}/${trial.assertionsTotal} assertions</div>`
-      : nothing}
-    ${delta
-      ? html`<span class=${delta === 'Regression' ? 'removed' : delta === 'Flip +' ? 'added' : ''}
-          >${delta}</span
-        >`
-      : nothing}`;
-}
-function notice(state: ResourceQueryState, label: string) {
-  if (state.error) return html`<p role="alert">${label}: ${state.error.message}</p>`;
-  if (!state.data || heldDataIsSaved(state))
-    return html`<p role="status">
-      ${state.data ? `Showing saved ${label}` : `Reading ${label}…`}
-    </p>`;
-  return nothing;
-}
 
 @customElement('eval-dataset-view')
 export class EvalDatasetView extends LitElement {
@@ -113,6 +72,7 @@ export class EvalDatasetView extends LitElement {
       v.set(fields.host, '');
       v.set(fields.rows, 'all');
       v.set(fields.strict, 'all');
+      clearEvalListFilters(v);
     });
   }
   private readonly refresh = () => {
@@ -153,9 +113,20 @@ export class EvalDatasetView extends LitElement {
   private datasetCards() {
     const list = this.list.state;
     const datasets = list.data?.datasets;
+    const shown = filterEvalDatasets(datasets ?? [], this.view);
     return html`${notice(list, 'datasets')}
+      ${datasets?.length
+        ? renderEvalFilterBar({
+            view: this.view,
+            groups: evalDatasetFilterGroups(datasets, this.view),
+            placeholder: 'Dataset name, project or description',
+            shown: shown.length,
+            total: datasets.length,
+            noun: 'datasets',
+          })
+        : nothing}
       <div class="cards">
-        ${datasets?.map(
+        ${shown.map(
           (d) =>
             html`<article class="eval-panel" data-testid="eval-dataset-card">
               <button class="case" @click=${() => this.choose(d.datasetId)}>${d.label}</button>
@@ -214,8 +185,10 @@ export class EvalDatasetView extends LitElement {
     const selected = this.view.get(fields.caseId);
     const strict = this.view.get(fields.strict) === 'unnudged';
     const host = this.view.get(fields.host);
+    // The case detail walks every case; only the matrix is searched and filtered.
+    const rows = selected ? cases : filterEvalCases(cases, this.view);
     const { arms, hosts, counted } = datasetMatrix(
-      data,
+      { ...data, cases: rows },
       this.benchQuery.state.data?.trials ?? [],
       strict,
       host,
@@ -247,7 +220,17 @@ export class EvalDatasetView extends LitElement {
       </div>
       ${!cases.length
         ? html`<p>No cases in this dataset.</p>`
-        : html` ${notice(this.benchQuery.state, 'benchmark trials')}
+        : html` ${this.archiveNotice()}
+          ${selected
+            ? nothing
+            : renderEvalFilterBar({
+                view: this.view,
+                groups: evalCaseFilterGroups(cases, this.view),
+                placeholder: 'Case, PR, repo or problem',
+                shown: rows.length,
+                total: cases.length,
+                noun: 'cases',
+              })}
           ${this.benchQuery.state.data && !arms.length
             ? html`<p>No matching benchmark receipts. Showing the stored case roster.</p>`
             : nothing}
@@ -260,7 +243,14 @@ export class EvalDatasetView extends LitElement {
             : nothing}
           ${selected
             ? this.caseDetail(cases, selected, arms, base)
-            : this.matrix(cases, arms, base)}`}`;
+            : rows.length
+              ? this.matrix(rows, arms, base)
+              : nothing}`}`;
+  }
+  private archiveNotice() {
+    const { state } = this.benchQuery;
+    const text = evalBenchArchiveNotice(state);
+    return text ? html`<p role="status">${text}</p>` : notice(state, 'benchmark trials');
   }
   private controls(hosts: string[], host: string, strict: boolean, detail: boolean) {
     const misses = this.view.get(fields.rows) === 'misses';
@@ -485,5 +475,5 @@ export class EvalDatasetView extends LitElement {
   override render() {
     return html`<div class="eval-cockpit">${this.datasets()}</div>`;
   }
-  static override styles = [datasetStyles, evalCaseBadgeStyles];
+  static override styles = [datasetStyles, evalCaseBadgeStyles, evalFilterBarStyles];
 }

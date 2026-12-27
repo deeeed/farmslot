@@ -48,6 +48,22 @@ export const EVAL_DATASET_VIEW = {
   host: viewTextField('evalHost'),
 };
 
+/** Search and filters of the Evals lists; an empty value means every row. */
+export const EVAL_FILTER_VIEW = {
+  search: viewTextField('q'),
+  status: viewChoiceField('evalStatus', '', ['', 'active', 'done', 'failed']),
+  arm: viewChoiceField('evalArm', '', ['', 'none', 'with']),
+  project: viewTextField('evalProject'),
+  model: viewTextField('evalModel'),
+  profile: viewTextField('evalProfile'),
+  split: viewTextField('evalSplit'),
+};
+
+/** Drops the search and filters of the list being left, so the next one opens whole. */
+export function clearEvalListFilters(values: Pick<ViewStateValues, 'set'>): void {
+  for (const field of Object.values(EVAL_FILTER_VIEW)) values.set(field, '');
+}
+
 export const EVAL_LAUNCH_STEPS = ['cases', 'arms', 'launch'] as const;
 export type EvalLaunchStep = (typeof EVAL_LAUNCH_STEPS)[number];
 /** Worker fix rounds a suite can opt in to, as choices; `eval.trial.start` takes the number. */
@@ -70,6 +86,7 @@ export function evalsTab(view: Pick<ViewStateContext, 'get'>): EvalsTab {
 export function openEvalsTab(values: ViewStateValues, tab: EvalsTab): void {
   values.set(EVAL_BENCH_VIEW, tab);
   values.set(EVAL_BENCH_COMPARE, []);
+  clearEvalListFilters(values);
   if (tab === 'datasets') values.set(EVAL_DATASET_VIEW.mode, 'eval');
 }
 

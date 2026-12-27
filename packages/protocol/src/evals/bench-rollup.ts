@@ -1,4 +1,4 @@
-import type { EvalBenchRollup, EvalBenchTrial } from '../contracts/eval-bench.js';
+import type { EvalBenchResult, EvalBenchRollup, EvalBenchTrial } from '../contracts/eval-bench.js';
 import { evalReviewOutputText } from '../contracts/eval-review.js';
 import { resolveEvalHarnessIdentity } from '../contracts/harness-profile.js';
 
@@ -179,4 +179,23 @@ export function evalBenchCostSaving(trial: EvalBenchTrial): number | null {
   return original != null && original > 0 && candidate !== null
     ? (original - candidate) / original
     : null;
+}
+
+/**
+ * Why the imported benchmark archive has nothing to show; null while it is read, or when it has.
+ * Live trials never depend on it, so a screen prints this beside them instead of an error page.
+ */
+export function evalBenchArchiveNotice({
+  data,
+  error,
+}: {
+  data?: Pick<EvalBenchResult, 'configured'>;
+  error?: { code?: string; message: string };
+}): string | null {
+  if (data)
+    return data.configured ? null : 'No external benchmark archive is attached to this gateway.';
+  if (!error) return null;
+  return error.code === 'BENCHMARK_SOURCE_UNREADABLE'
+    ? 'The external benchmark archive is configured but its files are unavailable on this gateway.'
+    : `The external benchmark archive could not be read: ${error.message}`;
 }

@@ -5,10 +5,12 @@ import {
   EVAL_DATASET_VIEW,
   evalFixRoundsLabel,
   evalGroupIdentityView,
+  evalLiveFilterGroups,
   evalRunFixRounds,
   type EvalRunGroup,
   evalRunGroups,
   evalRunIdentityView,
+  filterEvalRuns,
   Methods,
   runDisplayTitle,
   type RunGetResult,
@@ -23,6 +25,7 @@ import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { datasetStyles } from './eval-dataset-styles.js';
+import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 
 function frozenHead({ run }: RunGetResult) {
   for (const step of run.steps) {
@@ -155,7 +158,8 @@ export class EvalLiveBakeoff extends LitElement {
   }
   override render() {
     const { error, data, status } = this.observation;
-    const groups = evalRunGroups(data?.runs ?? []);
+    const listed = evalRunGroups(data?.runs ?? []).flatMap((group) => group.runs);
+    const matching = filterEvalRuns(listed, this.view);
     return html`<div class="eval-panel-head">
         <div>
           <p>
@@ -179,10 +183,20 @@ export class EvalLiveBakeoff extends LitElement {
       ${(!data || heldDataIsSaved(this.observation)) && !error
         ? html`<p role="status">${data ? 'Showing saved runs' : 'Reading runs…'}</p>`
         : nothing}
-      ${!groups.length && status === 'ready'
+      ${listed.length
+        ? renderEvalFilterBar({
+            view: this.view,
+            groups: evalLiveFilterGroups(listed, this.view),
+            placeholder: 'Case, PR, ticket, repo, trial, model, runner or recipes',
+            shown: matching.length,
+            total: listed.length,
+            noun: 'trials',
+          })
+        : nothing}
+      ${!listed.length && status === 'ready'
         ? html`<section class="eval-panel">No active or recent eval trials.</section>`
         : nothing}
-      ${groups.map((group) => this.group(group))}`;
+      ${evalRunGroups(matching).map((group) => this.group(group))}`;
   }
-  static override styles = [datasetStyles, evalRunBadgeStyles];
+  static override styles = [datasetStyles, evalRunBadgeStyles, evalFilterBarStyles];
 }

@@ -13,6 +13,7 @@ import { evalsStyles as styles } from '../styles/evals.styles';
 import type { EvalsScreenModel } from '../use-evals-controller';
 
 import { EvalButton } from './EvalButton';
+import { EvalsMatchCount } from './EvalsFilterStatus';
 
 const caseCount = (count: number) => `${count} case${count === 1 ? '' : 's'}`;
 
@@ -90,7 +91,7 @@ export function CaseCard({ entry }: { entry: EvalDatasetCase }) {
   );
 }
 
-function DatasetDetail({ state, actions }: EvalsScreenModel) {
+function DatasetDetail({ state, filters, actions }: EvalsScreenModel) {
   const { data, error } = state.detail;
   return (
     <View style={styles.section}>
@@ -117,7 +118,14 @@ function DatasetDetail({ state, actions }: EvalsScreenModel) {
             disabled={!data.cases.length}
             onPress={() => actions.openLaunch(data.dataset.datasetId)}
           />
-          {data.cases.map((entry) => (
+          <EvalsMatchCount
+            shown={state.rows.cases.length}
+            total={data.cases.length}
+            noun="cases"
+            filtered={filters.active}
+            onClear={actions.clearFilters}
+          />
+          {state.rows.cases.map((entry) => (
             <CaseCard key={entry.caseId} entry={entry} />
           ))}
         </>
@@ -131,7 +139,7 @@ function DatasetDetail({ state, actions }: EvalsScreenModel) {
 }
 
 export function DatasetsSection(model: EvalsScreenModel) {
-  const { state, actions } = model;
+  const { state, filters, actions } = model;
   if (state.datasetId) return <DatasetDetail {...model} />;
   const { data, error } = state.list;
   if (!data)
@@ -148,7 +156,14 @@ export function DatasetsSection(model: EvalsScreenModel) {
     );
   return (
     <View testID="evals-datasets" style={styles.section}>
-      {data.datasets.map((dataset) => (
+      <EvalsMatchCount
+        shown={state.rows.datasets.length}
+        total={data.datasets.length}
+        noun="datasets"
+        filtered={filters.active}
+        onClear={actions.clearFilters}
+      />
+      {state.rows.datasets.map((dataset) => (
         <DatasetCard key={dataset.datasetId} dataset={dataset} actions={actions} />
       ))}
     </View>
