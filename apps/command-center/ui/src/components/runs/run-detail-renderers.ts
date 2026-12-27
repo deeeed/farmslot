@@ -190,6 +190,8 @@ export interface RunDetailViewContext {
   _renderCiStatus: (run: Run) => unknown;
   /** Has one place, whatever the run holds: moving it would drop a replay on screen. */
   _renderRunRecipe: (run: Run) => unknown;
+  /** Screenshots and videos, ahead of everything that only describes the run. */
+  _renderVisualProof: (run: Run) => unknown;
   _renderRunEvidence: (run: Run) => unknown;
   _renderEvidenceOverlay: (run: Run) => unknown;
   /**
@@ -850,7 +852,8 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
           ${r.qaAfterReview.error ? html`<p>${r.qaAfterReview.error}</p>` : nothing}
         </div>`
       : nothing}
-    ${renderRunCost(r)} <run-eval-provenance .run=${r}></run-eval-provenance>
+    ${ctx._renderVisualProof(r)} ${renderRunCost(r)}
+    <run-eval-provenance .run=${r}></run-eval-provenance>
     <div class="meta">
       <div class="meta-item">
         <div class="meta-label">ID</div>

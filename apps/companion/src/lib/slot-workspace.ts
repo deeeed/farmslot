@@ -669,9 +669,12 @@ export function selectSlotGatePreviewArtifacts(
   limit = 4,
 ): ArtifactManifestEntry[] {
   const byPath = new Map(artifactManifest.map((artifact) => [artifact.path, artifact] as const));
-  return gate.artifactPaths
-    .slice(0, limit)
-    .map((path) => byPath.get(path) ?? { path, purpose: inferRunArtifactPurpose(path) });
+  return selectSlotRunEvidencePreviewArtifacts(
+    gate.artifactPaths.map(
+      (path) => byPath.get(path) ?? { path, purpose: inferRunArtifactPurpose(path) },
+    ),
+    limit,
+  );
 }
 
 export function selectSlotRecipeArtifactsForPreviewScope(

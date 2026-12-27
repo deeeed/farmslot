@@ -1,8 +1,7 @@
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 
 import {
   extractRunArtifactManifest,
-  type RecipeRunArtifactGroup,
   type Run,
   type RunDecision,
   type RunStep,
@@ -13,36 +12,23 @@ import {
 } from '@farmslot/protocol';
 import { runTerminalView } from '@farmslot/review-dispatch';
 
-import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
-import { RunTitle } from '../../../components/RunTitle';
 import { useViewToggle } from '../../../components/view-state';
 import {
-  type ArtifactHttpHeaders,
   type ArtifactManifestEntry,
-  artifactsForRecipeRun,
-  artifactSource,
-  artifactUrlForEntry,
-  classifyArtifact,
-  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
   groupVisualArtifactPairs,
-  type VisualArtifactPair,
 } from '../../../lib/artifact-url';
 import { type DecisionPresentation, presentDecision } from '../../../lib/decision-presentation';
 import { diffArtifactCandidate } from '../../../lib/diff';
 import {
   detailCountLabel,
   hasRunWorkspaceDiff,
-  isActionableWorkspaceDiffValue,
   runCockpitCounts,
   runWorkspaceDiffValue,
-  selectSlotGatePreviewArtifacts,
-  selectSlotRecipeArtifactsForPreviewScope,
   type SlotCompareTarget,
   type SlotWorkspaceGateSummary,
   type SlotWorkspaceRetroSummary,
   summarizeSlotWorkspaceRetro,
-  workspaceGateDiffMetricValue,
 } from '../../../lib/slot-workspace';
 import { baseStyles, colors } from '../../../lib/theme';
 import {
@@ -51,7 +37,7 @@ import {
   workspaceSignalTargetForDecisionLabel,
 } from '../../../lib/workspace-navigation';
 import { formatDuration } from '../../workspace-shared/format';
-import { pendingDecisionCount, runEvidenceTitle, TONE_COLORS } from '../run-detail-model';
+import { pendingDecisionCount, TONE_COLORS } from '../run-detail-model';
 import { runDetailStyles as styles } from '../styles/run-detail.styles';
 
 export function PipelineStepCard({
@@ -255,11 +241,7 @@ export function RunFocusedArtifactCard({
           <Text style={styles.focusedArtifactPrimaryText}>{isDiff ? 'Open diff' : 'Open'}</Text>
         </Pressable>
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.cockpitRail}
-      >
+      <View style={styles.cockpitRail}>
         <CockpitTile label="Files" value="context" onPress={onOpenFiles} />
         <CockpitTile
           label="Recipe files"
@@ -298,7 +280,7 @@ export function RunFocusedArtifactCard({
           onPress={onOpenPR}
           disabled={!prNumber}
         />
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -309,20 +291,21 @@ export function runFocusedArtifactKindLabel(artifactPath: string): string {
   if (filter === 'visual') return 'visual evidence';
   return 'evidence file';
 }
+/** Report chips shown before the rest folds into the files link. */
+const MAX_REPORT_CHIPS = 4;
+
+/** Under the visual proof: the run's written reports, its files and its workspace links. */
 export function RunReviewWorkspaceSummary({
   run,
-  artifactManifest,
+  reports,
+  fileCount,
   gates,
-  gatewayUrl,
-  artifactAuthHeaders,
   recipeArtifactCount,
   recipeAvailable,
-  recipeRuns,
   selectedRecipeRunId,
   compareTarget,
   onOpenDecision,
   onOpenArtifacts,
-  onOpenRecipeArtifact,
   onOpenRecipe,
   onOpenDiff,
   onOpenFamily,
@@ -334,19 +317,16 @@ export function RunReviewWorkspaceSummary({
   onOpenCompareTarget,
 }: {
   run: Run;
-  /** Verified pinned-snapshot manifest; overrides `extractRunArtifactManifest(run)` when provided. */
-  artifactManifest?: ArtifactManifestEntry[];
+  reports: readonly ArtifactManifestEntry[];
+  /** Every file of the shown manifest, the pinned snapshot's when one is pinned. */
+  fileCount: number;
   gates: SlotWorkspaceGateSummary[];
-  gatewayUrl: string;
-  artifactAuthHeaders: ArtifactHttpHeaders;
   recipeArtifactCount: number | null;
   recipeAvailable?: boolean;
-  recipeRuns: RecipeRunArtifactGroup[];
   selectedRecipeRunId: string | null;
   compareTarget: SlotCompareTarget | null;
   onOpenDecision: (decisionId: string) => void;
   onOpenArtifacts: (artifactPath?: string) => void;
-  onOpenRecipeArtifact: (artifactPath: string, recipeRunId: string | null) => void;
   onOpenRecipe: () => void;
   onOpenDiff: () => void;
   onOpenFamily: () => void | undefined;
@@ -358,53 +338,8 @@ export function RunReviewWorkspaceSummary({
   onOpenCompareTarget: () => void;
 }) {
   const terminal = runTerminalView(run);
-  const manifest = artifactManifest ?? extractRunArtifactManifest(run);
-  const manifestCount = manifest.length;
   const gate = gates[0] ?? null;
   const retroSummary = summarizeSlotWorkspaceRetro(run);
-  const previewArtifacts = manifest.slice(0, 4);
-  const visualPairSummary = groupVisualArtifactPairs(manifest, (artifact) =>
-    artifactUrlForEntry(gatewayUrl, run.id, artifact),
-  );
-  const primaryVisualPair = visualPairSummary.pairs[0] ?? null;
-  const runVisualPairCount = visualPairSummary.pairs.length;
-  const recipeVisualPairSummary = groupVisualArtifactPairs(
-    selectSlotRecipeArtifactsForPreviewScope(recipeRuns, selectedRecipeRunId),
-    (artifact) => artifactUrlForEntry(gatewayUrl, run.id, artifact),
-  );
-  const recipePrimaryVisualPair = recipeVisualPairSummary.pairs[0] ?? null;
-  const priorityVisualPair = primaryVisualPair ?? recipePrimaryVisualPair;
-  const priorityVisualPairIsRecipe = !primaryVisualPair && Boolean(recipePrimaryVisualPair);
-  const priorityRecipeRunId = recipePrimaryVisualPair
-    ? (recipeRuns.find((group) => {
-        const artifacts = artifactsForRecipeRun(group);
-        return artifacts.some(
-          (artifact) =>
-            artifact.path === recipePrimaryVisualPair.before.path ||
-            artifact.path === recipePrimaryVisualPair.after.path,
-        );
-      })?.id ??
-      selectedRecipeRunId ??
-      recipeRuns[0]?.id ??
-      CURRENT_ARTIFACTS_RECIPE_RUN_PARAM)
-    : null;
-  const openPriorityVisualArtifact = (artifactPath: string) => {
-    if (!priorityVisualPairIsRecipe) {
-      onOpenArtifacts(artifactPath);
-      return;
-    }
-    onOpenRecipeArtifact(artifactPath, priorityRecipeRunId);
-  };
-  const openPriorityCompare = () => {
-    if (primaryVisualPair) {
-      onOpenArtifacts(primaryVisualPair.after.path);
-      return;
-    }
-    if (recipePrimaryVisualPair) {
-      onOpenRecipeArtifact(recipePrimaryVisualPair.after.path, priorityRecipeRunId);
-    }
-  };
-  const workspaceVisualPairCount = compareTarget?.pairCount ?? runVisualPairCount;
   const readyGate =
     gates.find((workspaceGate) => workspaceGate.label === 'Ready workspace') ?? null;
   const reviewGate =
@@ -414,133 +349,59 @@ export function RunReviewWorkspaceSummary({
     ) ?? null;
   // A run.list row omits the manifest and large payloads until run.get lands.
   const counts = runCockpitCounts(run, {
-    manifestCount,
-    visualPairCount: workspaceVisualPairCount,
+    manifestCount: fileCount,
+    visualPairCount: compareTarget?.pairCount ?? 0,
     readyGate,
     reviewGate,
     retroSummary,
   });
-  const tone = colors.accent;
-  const diffValue = runWorkspaceDiffValue(run, gate);
-  const diffAvailable = hasRunWorkspaceDiff(run, gate);
   return (
-    <View style={styles.workspaceCard}>
+    <View style={styles.workspaceCard} testID="companion-run-reports">
       <View style={styles.workspaceHeader}>
-        <View style={[styles.workspaceBadge, { backgroundColor: tone + '22' }]}>
-          <Text style={[styles.workspaceBadgeText, { color: tone }]}>Run evidence</Text>
-        </View>
+        <Text style={styles.workspaceTitle}>Reports and files</Text>
         {gate ? (
           <Pressable
             testID="companion-open-run-gate"
             style={styles.workspaceGateButton}
             onPress={() => onOpenDecision(gate.decision.id)}
           >
-            <Text style={[styles.workspaceGateButtonText, { color: tone }]}>Gate</Text>
+            <Text style={[styles.workspaceGateButtonText, { color: colors.accent }]}>Gate</Text>
           </Pressable>
-        ) : (
-          <Text style={styles.workspaceRunMeta} numberOfLines={1}>
-            {run.slotId ?? 'no slot'} · {run.status}
-          </Text>
-        )}
+        ) : null}
       </View>
-      <RunTitle style={styles.workspaceTitle} {...runEvidenceTitle(run)} />
-      <Text style={styles.workspaceSummary} numberOfLines={4}>
-        Review the run evidence here; gate blockers, review history, package freshness, and actions
-        stay in the Gate tab.
-      </Text>
-      {manifest.length ? (
-        <>
-          <View style={styles.workspaceEvidenceRow}>
-            {manifest.slice(0, 4).map((artifact) => (
-              <Pressable
-                key={artifact.path}
-                style={styles.workspaceEvidenceChip}
-                onPress={() => onOpenArtifacts(artifact.path)}
-              >
-                <Text style={styles.workspaceEvidenceChipText} numberOfLines={1}>
-                  {artifact.path.split('/').pop() ?? artifact.path}
-                </Text>
-              </Pressable>
-            ))}
-            {manifest.length > 4 ? (
-              <Pressable style={styles.workspaceEvidenceChip} onPress={() => onOpenArtifacts()}>
-                <Text style={styles.workspaceEvidenceChipText}>+{manifest.length - 4} more</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {previewArtifacts.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.workspacePreviewStrip}
-            >
-              {previewArtifacts.map((artifact) => {
-                const mediaType = classifyArtifact(artifact);
-                return (
-                  <Pressable
-                    key={artifact.path}
-                    style={styles.workspacePreviewButton}
-                    onPress={() => onOpenArtifacts(artifact.path)}
-                  >
-                    {mediaType === 'image' ? (
-                      <Image
-                        source={artifactSource(
-                          artifactUrlForEntry(gatewayUrl, run.id, artifact),
-                          artifactAuthHeaders,
-                        )}
-                        style={styles.workspacePreviewImage}
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <View style={styles.workspacePreviewDocumentTile}>
-                        <Text style={styles.workspacePreviewDocumentKind}>
-                          {mediaType.toUpperCase()}
-                        </Text>
-                        <Text style={styles.workspacePreviewDocumentPath} numberOfLines={2}>
-                          {artifact.path.split('/').pop() ?? artifact.path}
-                        </Text>
-                      </View>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : null}
-        </>
+      {gate ? (
+        <Text style={styles.workspaceSummary}>
+          Gate blockers, package freshness and actions stay in the Gate tab.
+        </Text>
       ) : null}
-      {priorityVisualPair ? (
-        <RunBeforeAfterPriorityPanel
-          pair={priorityVisualPair}
-          pairCount={primaryVisualPair ? runVisualPairCount : recipeVisualPairSummary.pairs.length}
-          authHeaders={artifactAuthHeaders}
-          eyebrow={priorityVisualPairIsRecipe ? 'Recipe evidence' : 'Review first'}
-          title={
-            priorityVisualPairIsRecipe ? 'Recipe before → after' : 'Run before → after evidence'
-          }
-          copy={
-            priorityVisualPairIsRecipe
-              ? 'Recipe evidence has the clearest visible delta for this run.'
-              : 'Confirm the visible change before using retry, review, or recipe controls.'
-          }
-          onOpenArtifact={openPriorityVisualArtifact}
-          onOpenCompare={openPriorityCompare}
-          onOpenArtifacts={() => onOpenArtifacts()}
-          onOpenRecipe={onOpenRecipe}
-          onOpenDiff={onOpenDiff}
-          onOpenSlot={onOpenSlot}
-          onOpenTerminal={onOpenTerminal}
-          terminalLabel={terminalLabel}
-          terminalDisabledReason={terminal.disabledReason}
-          artifactCount={counts.artifactFiles}
-          recipeArtifactCount={recipeArtifactCount}
-          recipeAvailable={recipeAvailable}
-          diffValue={diffValue}
-          slotId={run.slotId}
-        />
+      {fileCount ? (
+        <View style={styles.workspaceEvidenceRow}>
+          {reports.slice(0, MAX_REPORT_CHIPS).map((artifact) => (
+            <Pressable
+              key={artifact.path}
+              accessibilityRole="button"
+              style={styles.workspaceEvidenceChip}
+              onPress={() => onOpenArtifacts(artifact.path)}
+              testID="companion-run-report"
+            >
+              <Text style={styles.workspaceEvidenceChipText} numberOfLines={1}>
+                {artifact.path.split('/').pop() ?? artifact.path}
+              </Text>
+            </Pressable>
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            style={styles.workspaceEvidenceChip}
+            onPress={() => onOpenArtifacts()}
+            testID="companion-run-all-files"
+          >
+            <Text style={styles.workspaceEvidenceChipText}>All files ({fileCount})</Text>
+          </Pressable>
+        </View>
       ) : null}
       <RunWorkspaceCockpit
-        diffValue={diffValue}
-        diffAvailable={diffAvailable}
+        diffValue={runWorkspaceDiffValue(run, gate)}
+        diffAvailable={hasRunWorkspaceDiff(run, gate)}
         counts={counts}
         recipeArtifactCount={recipeArtifactCount}
         recipeAvailable={recipeAvailable}
@@ -575,276 +436,6 @@ export function RunReviewWorkspaceSummary({
       ) : null}
     </View>
   );
-}
-export function RunWorkspaceGateRail({
-  gates,
-  runId,
-  artifactManifest,
-  gatewayUrl,
-  artifactAuthHeaders,
-  compareTarget,
-  compareFallbackPair,
-  compareFallbackPairIsRecipe,
-  onOpenDecision,
-  onOpenArtifacts,
-  onOpenCompareTarget,
-  onOpenCompareFallbackArtifact,
-  onOpenDiff,
-}: {
-  gates: SlotWorkspaceGateSummary[];
-  runId: string;
-  artifactManifest: ArtifactManifestEntry[];
-  gatewayUrl: string;
-  artifactAuthHeaders: ArtifactHttpHeaders;
-  compareTarget: SlotCompareTarget | null;
-  compareFallbackPair: VisualArtifactPair | null;
-  compareFallbackPairIsRecipe: boolean;
-  onOpenDecision: (decisionId: string) => void;
-  onOpenArtifacts: (artifactPath?: string) => void;
-  onOpenCompareTarget: () => void;
-  onOpenCompareFallbackArtifact: (artifactPath: string) => void;
-  onOpenDiff: () => void;
-}) {
-  return (
-    <View style={styles.workspaceGateRailPanel}>
-      <View style={styles.workspaceGateRailHeader}>
-        <Text style={styles.workspaceGateRailTitle}>Ready / review gates</Text>
-        <Text style={styles.workspaceGateRailMeta}>
-          {gates.filter((gate) => !gate.resolved).length} pending / {gates.length}
-        </Text>
-      </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.workspaceGateRail}
-      >
-        {gates.map((gate) => {
-          const tone = workspaceGateToneColor(gate);
-          const gateArtifacts = selectSlotGatePreviewArtifacts(
-            gate,
-            artifactManifest,
-            gate.artifactPaths.length,
-          );
-          const visualPairSummary = groupVisualArtifactPairs(gateArtifacts, (artifact) =>
-            artifactUrlForEntry(gatewayUrl, runId, artifact),
-          );
-          const primaryVisualPair = visualPairSummary.pairs[0] ?? null;
-          const fallbackVisualPair = primaryVisualPair ? null : compareFallbackPair;
-          const comparePairCount =
-            visualPairSummary.pairs.length > 0
-              ? visualPairSummary.pairs.length
-              : (compareTarget?.pairCount ?? 0);
-          const diffValue = workspaceGateDiffMetricValue(gate);
-          const diffAvailable = isActionableWorkspaceDiffValue(diffValue);
-          const openPrimaryEvidence = () => onOpenArtifacts(gate.primaryArtifactPath ?? undefined);
-          return (
-            <View
-              key={gate.decision.id}
-              style={[styles.workspaceGateRailCard, { borderColor: tone + '66' }]}
-            >
-              <Pressable onPress={() => onOpenDecision(gate.decision.id)}>
-                <View style={styles.workspaceGateRailCardHeader}>
-                  <Text style={[styles.workspaceGateRailLabel, { color: tone }]}>{gate.label}</Text>
-                  <Text style={styles.workspaceGateRailStatus}>
-                    {gate.resolved ? 'resolved' : 'pending'}
-                  </Text>
-                </View>
-                <Text style={styles.workspaceGateRailCardTitle} numberOfLines={2}>
-                  {gate.title}
-                </Text>
-              </Pressable>
-              <View style={styles.workspaceGateRailActions}>
-                <RunGateAction
-                  label="Gate"
-                  value={gate.resolved ? 'resolved' : 'pending'}
-                  onPress={() => onOpenDecision(gate.decision.id)}
-                />
-                <RunGateAction
-                  label="Evidence"
-                  value={String(gate.artifactPaths.length)}
-                  onPress={openPrimaryEvidence}
-                  disabled={gate.artifactPaths.length === 0}
-                />
-                <RunGateAction
-                  label="Before→After"
-                  value={String(comparePairCount)}
-                  onPress={() => {
-                    if (primaryVisualPair) onOpenArtifacts(primaryVisualPair.after.path);
-                    else onOpenCompareTarget();
-                  }}
-                  disabled={comparePairCount === 0}
-                />
-                <RunGateAction
-                  label="Diff"
-                  value={diffValue ?? '-'}
-                  onPress={onOpenDiff}
-                  disabled={!diffAvailable}
-                />
-              </View>
-              <View style={styles.workspaceGateRailMetrics}>
-                {gate.metrics.slice(0, 2).map((metric) => (
-                  <Text
-                    key={`${gate.decision.id}:${metric.label}`}
-                    style={styles.workspaceGateRailMetric}
-                    numberOfLines={1}
-                  >
-                    {metric.label}: {metric.value}
-                  </Text>
-                ))}
-              </View>
-              {primaryVisualPair ? (
-                <BeforeAfterPreview
-                  pair={primaryVisualPair}
-                  authHeaders={artifactAuthHeaders}
-                  onOpenArtifact={onOpenArtifacts}
-                  eyebrow={gate.label}
-                  title="Gate before → after"
-                  hint="Tap to inspect"
-                  imageHeight={58}
-                />
-              ) : null}
-              {fallbackVisualPair ? (
-                <BeforeAfterPreview
-                  pair={fallbackVisualPair}
-                  authHeaders={artifactAuthHeaders}
-                  onOpenArtifact={onOpenCompareFallbackArtifact}
-                  eyebrow={compareFallbackPairIsRecipe ? 'Recipe compare' : 'Run compare'}
-                  title={
-                    compareFallbackPairIsRecipe
-                      ? 'Recipe before → after fallback'
-                      : 'Run before → after fallback'
-                  }
-                  hint="Gate has no visual pair"
-                  imageHeight={58}
-                />
-              ) : null}
-            </View>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
-}
-export function RunGateAction({
-  label,
-  value,
-  onPress,
-  disabled,
-}: {
-  label: string;
-  value: string;
-  onPress: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      style={[styles.workspaceGateRailAction, disabled && styles.cockpitTileDisabled]}
-      onPress={onPress}
-      disabled={disabled}
-    >
-      <Text style={styles.workspaceGateRailActionLabel}>{label}</Text>
-      <Text style={styles.workspaceGateRailActionValue} numberOfLines={1}>
-        {value}
-      </Text>
-    </Pressable>
-  );
-}
-export function RunBeforeAfterPriorityPanel({
-  pair,
-  pairCount,
-  authHeaders,
-  artifactCount,
-  recipeArtifactCount,
-  recipeAvailable,
-  diffValue,
-  slotId,
-  eyebrow = 'Review first',
-  title = 'Run before → after evidence',
-  copy = 'Confirm the visible change before using retry, review, or recipe controls.',
-  onOpenArtifact,
-  onOpenCompare,
-  onOpenArtifacts,
-  onOpenRecipe,
-  onOpenDiff,
-  onOpenSlot,
-  onOpenTerminal,
-  terminalLabel = 'Terminal',
-  terminalDisabledReason,
-}: {
-  pair: VisualArtifactPair;
-  pairCount: number;
-  authHeaders: ArtifactHttpHeaders;
-  /** The run's file count, or "not loaded" on a trimmed list row. */
-  artifactCount: string;
-  recipeArtifactCount: number | null;
-  recipeAvailable?: boolean;
-  diffValue: string;
-  slotId?: string | null;
-  eyebrow?: string;
-  title?: string;
-  copy?: string;
-  onOpenArtifact: (artifactPath: string) => void;
-  onOpenCompare: () => void;
-  onOpenArtifacts: () => void;
-  onOpenRecipe: () => void;
-  onOpenDiff: () => void;
-  onOpenSlot: () => void | undefined;
-  terminalLabel?: string;
-  terminalDisabledReason?: string | null;
-  onOpenTerminal: () => void | undefined;
-}) {
-  return (
-    <View style={styles.runBeforeAfterPriorityPanel}>
-      <BeforeAfterPreview
-        pair={pair}
-        authHeaders={authHeaders}
-        onOpenArtifact={onOpenArtifact}
-        testIdPrefix="companion-run-before-after-primary"
-        eyebrow={eyebrow}
-        title={title}
-        hint={`${pairCount} pair${pairCount === 1 ? '' : 's'}`}
-        imageHeight={88}
-      />
-      <View style={styles.runBeforeAfterPriorityActions}>
-        <Text style={styles.runBeforeAfterPriorityCopy}>{copy}</Text>
-        <Pressable style={styles.runBeforeAfterPriorityButton} onPress={onOpenCompare}>
-          <Text style={styles.runBeforeAfterPriorityButtonText}>Compare evidence</Text>
-        </Pressable>
-      </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.runBeforeAfterPriorityRail}
-      >
-        <CockpitTile label="Evidence" value={artifactCount} onPress={onOpenArtifacts} />
-        <CockpitTile
-          label="Recipe"
-          value={
-            recipeArtifactCount === null
-              ? 'loading'
-              : recipeAvailable
-                ? String(recipeArtifactCount)
-                : '-'
-          }
-          onPress={onOpenRecipe}
-          disabled={recipeAvailable === false}
-        />
-        <CockpitTile label="Diff" value={diffValue} onPress={onOpenDiff} />
-        <CockpitTile label="Slot" value={slotId ?? '-'} onPress={onOpenSlot} disabled={!slotId} />
-        <CockpitTile
-          label={terminalLabel}
-          value={terminalDisabledReason ?? (slotId ? 'live' : '-')}
-          onPress={onOpenTerminal}
-          disabled={Boolean(terminalDisabledReason) || !slotId}
-        />
-      </ScrollView>
-    </View>
-  );
-}
-export function workspaceGateToneColor(gate: SlotWorkspaceGateSummary): string {
-  if (gate.tone === 'ready') return colors.statusOk;
-  if (gate.tone === 'warning') return colors.statusWarn;
-  return colors.accent;
 }
 export function RunWorkspaceCockpit({
   diffValue,
@@ -923,11 +514,7 @@ export function RunWorkspaceCockpit({
           <Text style={styles.cockpitTerminalText}>{terminalLabel}</Text>
         </Pressable>
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.cockpitRail}
-      >
+      <View style={styles.cockpitRail}>
         <CockpitTile label="Slot" value={slotId ?? '-'} onPress={onOpenSlot} disabled={!slotId} />
         <CockpitTile
           label="PR"
@@ -1004,7 +591,7 @@ export function RunWorkspaceCockpit({
           onPress={onOpenFamily}
           disabled={!familyId}
         />
-      </ScrollView>
+      </View>
     </View>
   );
 }

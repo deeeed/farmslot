@@ -141,6 +141,7 @@ function makeViewContext(
     _currentCiStatus: () => null,
     _shouldShowCiStatus: () => false,
     _renderCiStatus: () => '',
+    _renderVisualProof: () => '',
     _renderRunEvidence: () => '',
     _renderRunRecipe: () => '',
     _renderEvidenceOverlay: () => '',

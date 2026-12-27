@@ -12,6 +12,7 @@ import {
   normalizeRecipeEvidenceArtifacts,
   recipeNodeExists,
   selectedRecipeRunRequestId,
+  sortRecipeEvidenceArtifacts,
 } from './recipe-evidence-model.js';
 
 const recipeJson = JSON.stringify({
@@ -574,5 +575,15 @@ test('selectedRecipeRunRequestId omits current-artifacts and preserves inspectab
   assert.equal(
     selectedRecipeRunRequestId({ id: 'live-run:abc', groupKind: 'live-run' }),
     'live-run:abc',
+  );
+});
+
+test('captures lead the evidence whatever purpose the manifest gave them', () => {
+  const paths = ['ac-matrix.md', 'approach.md', 'shots/a.png', 'shots/flow.mp4', 'summary.json'];
+  assert.deepEqual(
+    sortRecipeEvidenceArtifacts(paths.map((path) => ({ path, purpose: 'other' }))).map(
+      ({ path }) => path,
+    ),
+    ['shots/a.png', 'shots/flow.mp4', 'ac-matrix.md', 'approach.md', 'summary.json'],
   );
 });

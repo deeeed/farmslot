@@ -198,6 +198,7 @@ function context(): RunDetailViewContext {
     _currentCiStatus: () => null,
     _shouldShowCiStatus: () => false,
     _renderCiStatus: () => nothing,
+    _renderVisualProof: () => marker('visual-proof'),
     _renderRunEvidence: () => marker('results'),
     _renderRunRecipe: () => marker('recipe'),
     _renderEvidenceOverlay: () => marker('lightbox'),
@@ -247,9 +248,18 @@ function inOrder(text: string, needles: string[]): void {
 }
 
 test('run detail shows the header, canvas, live panels, terminal, then the reference panels', () => {
-  const text = litText(renderRunDetailView(context()));
+  const text = litText(
+    renderRunDetailView({
+      ...context(),
+      run: { ...run, flowType: 'dev', metrics: { ...run.metrics, costEstimate: 1.5 } },
+    }),
+  );
   inOrder(text, [
     'class="header"',
+    'data-marker="visual-proof"',
+    'data-testid="run-cost"',
+    '<run-eval-provenance',
+    'class="meta"',
     '<run-pipeline',
     'slot="artifacts"',
     'data-panel="run-artifacts"',

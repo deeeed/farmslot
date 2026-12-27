@@ -35,6 +35,7 @@ export * from './run-checklist-progress.js';
 export * from './run-cost.js';
 export * from './run-results.js';
 export * from './run-review-failures.js';
+export * from './run-visual-evidence.js';
 export * from './types.js';
 export * from './validation.js';
 export * from './view-model.js';

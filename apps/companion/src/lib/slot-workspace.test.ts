@@ -708,6 +708,14 @@ test('slot gate previews preserve gate artifact focus and backfill missing manif
   );
 });
 
+test('slot gate previews show captures ahead of alphabetical documents', () => {
+  const artifactPaths = ['ac-matrix.md', 'approach.md', 'audit.json', 'z.md', 'shot.png', 'v.mp4'];
+  assert.deepEqual(
+    selectSlotGatePreviewArtifacts({ artifactPaths }, [], 4).map(({ path }) => path),
+    ['shot.png', 'v.mp4', 'ac-matrix.md', 'approach.md'],
+  );
+});
+
 test('slot gate fallback metadata keeps unbound media readable without inferred pairs', () => {
   const artifacts = selectSlotGatePreviewArtifacts(
     {
