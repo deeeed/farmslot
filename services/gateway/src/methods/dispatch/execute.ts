@@ -70,7 +70,6 @@ import {
 import { auditBlindTrialTask } from '../../evals/blind-trial.js';
 import { verifyBlindTrialWorkerForDispatch } from '../../evals/blind-trial-browser.js';
 import { usesNodeLink } from '../../fleet/node-link-policy.js';
-import { ensureRunRuntimeReady } from '../../fleet/runtime-ready.js';
 import { releaseSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import {
   invalidateArtifactTextCache,
@@ -190,6 +189,7 @@ export {
   resolvePrRef,
   validateTicketRef,
 } from './ticket-ref.js';
+import { startWorkerRuntime, type WorkerRuntimeStage } from './worker-runtime.js';
 import { blindLaunchScript, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
@@ -1240,6 +1240,15 @@ export async function dispatchExecute(
       runTier: currentRun?.safetyTier,
       projectDefaultRaw: projectJson.default_safety_tier,
     }) ?? runnerDefaultSafetyTier(runner);
+  const startRuntime = (stage: WorkerRuntimeStage) =>
+    startWorkerRuntime(stage, {
+      run: currentRun!,
+      vars,
+      project: projectVars,
+      step,
+      beforeBoot: runPressureGate,
+      assertCurrent: options.assertCurrent,
+    });
   const launchNative = async () => {
     if (!currentRun) throw new Error('Native dispatch requires a persisted run');
     const result = await dispatchNativeWorker({
@@ -1263,12 +1272,7 @@ export async function dispatchExecute(
         await options.onLaunchAttempt?.();
       },
       beforeFreshLaunch: async () => {
-        await ensureRunRuntimeReady(
-          params.slotId,
-          currentRun.id,
-          runPressureGate,
-          options.assertCurrent,
-        );
+        await startRuntime('native-launch');
         await options.onLaunchAttempt?.();
       },
       assertCurrent: options.assertCurrent,
@@ -1558,12 +1562,7 @@ export async function dispatchExecute(
   // command that manages its own runtime gets none booted for it.
   if (currentRun && !options.nativeRetainedFrom && scriptedCommand?.runtime !== 'self-managed') {
     step('runtime', 'Starting the run runtime...');
-    await ensureRunRuntimeReady(
-      params.slotId,
-      currentRun.id,
-      runPressureGate,
-      options.assertCurrent,
-    );
+    await startRuntime('dispatch');
   }
   step('recipe-gate', 'Checking recipe readiness...');
   await runRecipeGate();
