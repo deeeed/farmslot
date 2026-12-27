@@ -453,7 +453,9 @@ export function blindTrialWorkerBoundary(
   run: (Pick<Run, 'engineState' | 'flowType'> & Partial<Pick<Run, 'taskFile'>>) | null | undefined,
   role?: string | null,
 ): BlindTrialWorkerBoundary | undefined {
-  if (!run || (role && role !== primaryRoleForFlow(run.flowType))) return undefined;
+  // A review-fix context is the trial's own worker, in the session it already has.
+  if (!run || (role && role !== 'review-fix' && role !== primaryRoleForFlow(run.flowType)))
+    return undefined;
   const trial = run.engineState?.evalExperiment?.blind;
   const capsule = trial?.isolation?.capsulePath;
   const name = trial?.isolation?.providerRootEnv;
@@ -485,3 +487,12 @@ export function blindReviewerEnvironment(
   if (role !== 'review' || !usesEvalTrialCapsule(trial) || !capsule) return {};
   return { FARMSLOT_BLIND_CLAUDE_GUARD: `${capsule}/boundary/claude-tmp-guard.mjs` };
 }
+
+/** What a blind trial adds to a native launch in one role: the worker's capsule or the reviewer's guard. */
+export const blindNativeRole = (
+  run: Parameters<typeof blindTrialWorkerBoundary>[0] & Pick<Run, 'engineState'>,
+  role: string,
+) => ({
+  blind: blindTrialWorkerBoundary(run, role),
+  blindReviewer: blindReviewerEnvironment(run, role),
+});

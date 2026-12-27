@@ -64,6 +64,7 @@ test('a stored empty selection is valid only without libraries', () => {
   const none = { requested: [], resolved: [], harnessLibraries: '' };
   assert.equal(isEvalRecipeLibrarySelection(none), true);
   assert.equal(isEvalRecipeLibrarySelection({ ...none, harnessLibraries: 'core' }), false);
+  assert.equal(isEvalRecipeLibrarySelection({ ...none, pinned: [] }), false);
   const resolved = [{ name: 'core', kind: 'bundled', declarationSha256: 'a'.repeat(64) }];
   assert.equal(isEvalRecipeLibrarySelection({ ...none, resolved }), false);
 });

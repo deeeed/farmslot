@@ -205,7 +205,7 @@ const { loadProjectVars, loadSlotVars } = await import('../core/config.js');
 const { projectCommandEnvOptions, resolveProjectCommandEnv } =
   await import('../core/project-env.js');
 const { boundTaskLibraries, pinnedTaskLibraries } = await import('../tasks/pinned-libraries.js');
-const { blindReviewerEnvironment, blindTrialWorkerBoundary, gitSpec, withBlindTrialBoundary } =
+const { blindNativeRole, blindTrialWorkerBoundary, gitSpec, withBlindTrialBoundary } =
   await import('../evals/blind-git.js');
 const { blindNativeLaunch } = await import('../evals/blind-native-worker.js');
 const { blindLaunchEnvironment, wrapWorkerShellCommand } =
@@ -571,10 +571,15 @@ test('an empty selection is a no-recipe arm of its own, with its own template', 
       assert.equal(launch.blind?.environmentNames.includes(name), !noRecipes, name);
     // Its reviewer keeps the recipes, and gets the trial's /tmp guard.
     assert.deepEqual(trialLibraryBindings(run, vars, 'review'), {});
-    assert.deepEqual(blindReviewerEnvironment(run, 'review'), {
-      FARMSLOT_BLIND_CLAUDE_GUARD: '/capsule/boundary/claude-tmp-guard.mjs',
+    assert.deepEqual(blindNativeRole(run, 'review'), {
+      blind: undefined,
+      blindReviewer: {
+        FARMSLOT_BLIND_CLAUDE_GUARD: '/capsule/boundary/claude-tmp-guard.mjs',
+      },
     });
-    assert.deepEqual(blindReviewerEnvironment(run, 'primary'), {});
+    // A fix turn is the same worker, so a reopened one stays in the capsule too.
+    for (const role of ['fix-bug', 'review-fix'])
+      assert.deepEqual(blindNativeRole(run, role), { blind: boundary, blindReviewer: {} }, role);
   }
 });
 

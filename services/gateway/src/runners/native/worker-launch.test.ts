@@ -7,6 +7,7 @@ import { mock, test } from 'node:test';
 import {
   nativeWorkerEnvironment,
   nativeWorkerLaunchDigest,
+  nativeWorkerLaunchMatchesDigest,
 } from '@farmslot/agent-runtime/native/worker-launch';
 import {
   findSlotByRepo,
@@ -419,6 +420,12 @@ test("a blind trial's reviewer gets the /tmp guard without changing its launch i
     nativeWorkerLaunchDigest(await reviewer()),
     'a retained reviewer still resumes',
   );
+  // Reviewers retained from before reviewer digests bound their complete environment.
+  const legacy = nativeWorkerLaunchDigest({
+    ...(await reviewer()),
+    reviewerEnvironmentKeys: undefined,
+  });
+  assert.equal(nativeWorkerLaunchMatchesDigest(legacy, guarded), true);
 });
 
 test('native pi workers carry pool reasoning limits after project defaults and unsets', async () => {

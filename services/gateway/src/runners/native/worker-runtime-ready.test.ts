@@ -93,16 +93,14 @@ mock.module('../../agents/contexts.js', {
     },
   },
 });
-const launchInputs: Array<{
-  taskLibraries?: ReadonlyMap<string, string>;
-  modelQuestions?: 'off';
-}> = [];
+type LaunchInput = Pick<
+  Parameters<typeof import('./worker-launch.js').prepareNativeWorkerLaunch>[0],
+  'taskLibraries' | 'modelQuestions' | 'blind' | 'blindReviewer'
+>;
+const launchInputs: LaunchInput[] = [];
 mock.module('./worker-launch.js', {
   namedExports: {
-    prepareNativeWorkerLaunch: async (input: {
-      taskLibraries?: ReadonlyMap<string, string>;
-      modelQuestions?: 'off';
-    }) => {
+    prepareNativeWorkerLaunch: async (input: LaunchInput) => {
       launchInputs.push(input);
       return { launch: { ...(preparedOverride ?? launch), modelQuestions: input.modelQuestions } };
     },
@@ -455,6 +453,40 @@ test('fresh workers retain the launch machine and canonical checkout for later r
     machine: vars.machine,
     checkoutPath: '/owned/repo',
   });
+});
+
+test("dispatch gives a capsule trial's reviewer the /tmp guard, and its worker the capsule", async () => {
+  const context = run.agentContexts![0]!;
+  run.engineState = {
+    evalExperiment: {
+      experimentId: 'experiment',
+      experimentKey: 'key',
+      experimentManifestPath: '/manifest.json',
+      packagePath: '/package.json',
+      candidateStrategyFingerprint: 'fingerprint',
+      trialId: 'trial',
+      blind: {
+        version: 1,
+        baseSha: 'a'.repeat(40),
+        problemDigest: 'problem',
+        referencePatchId: 'patch',
+        referenceCommits: [],
+        forbiddenInputs: [],
+        isolation: { slotId: vars.slotId, slotEpoch: 1, capsulePath: '/capsule' },
+      },
+    },
+  };
+  for (const role of ['review', 'review-fix'] as const) {
+    context.role = role;
+    await assert.rejects(dispatch({ role, contextId: context.id }), /Reached ENSURE boundary/);
+  }
+  const [reviewer, fix] = launchInputs;
+  assert.equal(reviewer?.blind, undefined);
+  assert.deepEqual(reviewer?.blindReviewer, {
+    FARMSLOT_BLIND_CLAUDE_GUARD: '/capsule/boundary/claude-tmp-guard.mjs',
+  });
+  assert.equal(fix?.blind?.capsule, '/capsule');
+  assert.deepEqual(fix?.blindReviewer, {});
 });
 
 test('legacy reviewer upgrade waits for the host receipt and reconciles a lost reply after an ASDF edit', async () => {

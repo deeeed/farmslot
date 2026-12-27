@@ -66,7 +66,9 @@ export function isEvalRecipeLibrarySelection(value: unknown): value is EvalRecip
     ) &&
     typeof value.harnessLibraries === 'string' &&
     (value.requested.length > 0 ||
-      (value.resolved.length === 0 && value.harnessLibraries === '')) &&
+      (value.resolved.length === 0 &&
+        value.harnessLibraries === '' &&
+        value.pinned === undefined)) &&
     (value.pinned === undefined ||
       (Array.isArray(value.pinned) &&
         value.pinned.every(

@@ -2,7 +2,7 @@
 // machine pins and installs, and any other trial's worker still can.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -56,6 +56,9 @@ for (const noRecipes of [true, undefined] as const)
       const standIn = path.join(f.spec.capsule, 'boundary/bin/mm-harness');
       assert.equal(existsSync(standIn), noRecipes === true);
       if (noRecipes) {
+        // The shell skips a file it cannot execute and finds the installed harness instead.
+        chmodSync(standIn, 0o600);
+        assert.throws(() => blindGit('verify', f.spec), /worker boundary is missing/);
         rmSync(standIn);
         assert.throws(() => blindGit('verify', f.spec), /worker boundary is missing/);
       }

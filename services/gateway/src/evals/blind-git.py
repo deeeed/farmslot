@@ -1307,7 +1307,8 @@ def verify(spec, worker_boundary=True):
     required = ['bin/gh', 'bin/deny']
     if spec.get('noRecipes'):
         required += ['bin/' + name for name in NO_RECIPE_COMMANDS]
-    if worker_boundary and not all((root / name).is_file() for name in required):
+    if worker_boundary and not all((root / name).is_file() and os.access(root / name, os.X_OK)
+                                   for name in required):
         raise RuntimeError('Blind trial worker boundary is missing')
     attempts = root / 'attempts.log'
     attempt = attempts.read_text(errors='replace').strip().split('\n')[0] if attempts.exists() else ''
