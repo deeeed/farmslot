@@ -114,6 +114,11 @@ function fixture(t, { platform = 'darwin', cli = CLI } = {}) {
     claim,
     setClaims: (...claims) => write(file, JSON.stringify(claims)),
     claims: () => JSON.parse(readFileSync(file, 'utf8')),
+    /** `xcrun simctl list` leaves these claims behind, as an open during it would. */
+    claimDuringSimctl: (...claims) => {
+      const next = write(path.join(root, 'next.json'), JSON.stringify(claims));
+      writeFileSync(xcrun, readFileSync(xcrun, 'utf8') + `cp '${next}' '${file}'\n`);
+    },
     released: () => existsSync(calls) && /device release/.test(readFileSync(calls, 'utf8')),
     free: (request = {}) => main({ simulator: 'slot-sim', providerRoot: root, ...request }),
   };
@@ -183,6 +188,15 @@ for (const [name, claims, detail] of [
     assert.equal(slot.released(), false);
   });
 }
+
+test('a sibling claimed while the simulator is looked up keeps the daemon running', async (t) => {
+  const slot = fixture(t);
+  const pid = slot.daemon();
+  slot.setClaims(slot.claim(pid, 'live'));
+  slot.claimDuringSimctl(slot.claim(pid, 'live'), slot.claim(pid, 'live', SIBLING));
+  assert.match((await slot.free()).detail, /also holds another device/);
+  assert.equal(alive(pid), true);
+});
 
 test('a process that is not an agent-device daemon is left running', async (t) => {
   const slot = fixture(t);

@@ -25,12 +25,19 @@ const tmuxSandbox =
 
 const execFileAsync = promisify(execFile);
 const reapedPorts: string[] = [];
+/** Device claim releases and prepare commands, in order. */
+const events: string[] = [];
 
 const realPrepareCommand = await import('../methods/slot/prepare-command.js');
 mock.module('../methods/slot/prepare-command.js', {
   namedExports: {
     ...realPrepareCommand,
-    runPrepareCommand: async (): Promise<ExecResult> => ({ stdout: '', stderr: '', exitCode: 0 }),
+    runPrepareCommand: async (
+      ...[, , , opts]: Parameters<typeof realPrepareCommand.runPrepareCommand>
+    ): Promise<ExecResult> => {
+      if (opts?.phase === 'preflight') events.push('preflight');
+      return { stdout: '', stderr: '', exitCode: 0 };
+    },
   },
 });
 const realFixtures = await import('../methods/slot/fixtures.js');
@@ -48,13 +55,23 @@ mock.module('../run-lifecycle/browser-session-reap.js', {
   },
 });
 
+const realDeviceClaims = await import('../fleet/slot-device-claims.js');
+mock.module('../fleet/slot-device-claims.js', {
+  namedExports: {
+    ...realDeviceClaims,
+    releaseIdleSlotDeviceClaims: async (slotId: string, runId: string | undefined) => {
+      events.push(`free ${slotId} for ${runId}`);
+    },
+  },
+});
+
 const { slotPrepare } = await import('../methods/slot.js');
 
 // A cancelled run's browser session is left for the next prepare (ADR-054 amendment, 2026-10-19).
 // Extension's default profile supplies its own preflight, so the clear cannot hide behind the
 // default preflight's dev-server cleanup.
 test(
-  'a prepare whose profile supplies its own preflight still clears the slot browser session',
+  'a prepare whose profile supplies its own preflight still clears the slot browser and device',
   { skip: !tmuxSandbox && 'needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)' },
   async (t) => {
     const fixtureRoot = await mkdtemp(path.join(os.tmpdir(), 'farmslot-prepare-browser-'));
@@ -122,5 +139,6 @@ test(
       () => undefined, // Its health check needs a live sandbox; the clear runs before preflight.
     );
     assert.deepEqual(reapedPorts, ['48922']);
+    assert.deepEqual(events, [`free ${slotId} for undefined`, 'preflight']);
   },
 );

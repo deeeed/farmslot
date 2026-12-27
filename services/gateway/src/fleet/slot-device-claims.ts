@@ -33,31 +33,22 @@ async function claimRequest(vars: SlotVars, simulator: string): Promise<Simulato
 export interface SlotDeviceClaimOptions {
   step?: Step;
   /** Checked once the device is fenced: the caller still owns the slot. */
-  owns?: (row: Readonly<FarmStatusSlotRow>) => boolean;
+  owns?: (row: Readonly<FarmStatusSlotRow>) => boolean | Promise<boolean>;
 }
 
 /** Null when nothing was left to report; `left` says why a claim may still be there. */
-async function freeSimulator(vars: SlotVars, simulator: string, step?: Step) {
-  const startedAt = Date.now();
-  const heartbeat = setInterval(() => {
-    const seconds = Math.round((Date.now() - startedAt) / 1000);
-    step?.('agent-device', `Waiting for the agent-device daemon of ${simulator}… ${seconds}s`);
-  }, HEARTBEAT_MS);
-  try {
-    const { outcome, stopped, detail } = await runNodeProgram<SimulatorClaimResult>(
-      vars,
-      claimsProgram,
-      await claimRequest(vars, simulator),
-      { timeout: RELEASE_TIMEOUT_MS },
-    );
-    const summary = `${stopped.length ? `stopped daemon ${stopped.join(', ')}; ` : ''}${simulator} ${outcome}`;
-    return {
-      detail: detail ? `${summary}: ${detail}` : summary,
-      left: outcome === 'held' ? (detail ?? 'claim still held') : null,
-    };
-  } finally {
-    clearInterval(heartbeat);
-  }
+async function freeSimulator(vars: SlotVars, simulator: string) {
+  const { outcome, stopped, detail } = await runNodeProgram<SimulatorClaimResult>(
+    vars,
+    claimsProgram,
+    await claimRequest(vars, simulator),
+    { timeout: RELEASE_TIMEOUT_MS },
+  );
+  const summary = `${stopped.length ? `stopped daemon ${stopped.join(', ')}; ` : ''}${simulator} ${outcome}`;
+  return {
+    detail: detail ? `${summary}: ${detail}` : summary,
+    left: outcome === 'held' ? (detail ?? 'claim still held') : null,
+  };
 }
 
 /**
@@ -74,6 +65,12 @@ export async function releaseSlotDeviceClaims(
 ): Promise<string | null> {
   let left: string | null;
   let detail: string;
+  const startedAt = Date.now();
+  // From the start: another device control of the slot can hold the registry's queue for minutes.
+  const heartbeat = setInterval(() => {
+    const seconds = Math.round((Date.now() - startedAt) / 1000);
+    step?.('agent-device', `Waiting to free the simulator of agent-device… ${seconds}s`);
+  }, HEARTBEAT_MS);
   try {
     const vars = await loadSlotVars(slotId);
     const simulator = vars.resourceVars.udid || vars.resourceVars.simulator;
@@ -86,11 +83,11 @@ export async function releaseSlotDeviceClaims(
       true,
       async () => {
         const row = owns ? await readSlotRow(slotId) : null;
-        if (owns && !(row && owns(row))) {
+        if (owns && !(row && (await owns(row)))) {
           const inUse = `${simulator} left alone: the slot is in use`;
           return { detail: inUse, left: inUse };
         }
-        return freeSimulator(vars, simulator, step);
+        return freeSimulator(vars, simulator);
       },
     );
     ({ detail, left } = guarded.ok
@@ -100,6 +97,8 @@ export async function releaseSlotDeviceClaims(
     // Best effort by contract: an unreachable node fails the caller's own teardown commands too.
     left = error instanceof Error ? error.message : String(error);
     detail = `simulator not checked: ${left}`;
+  } finally {
+    clearInterval(heartbeat);
   }
   console[left ? 'warn' : 'log'](`[agent-device] slot=${slotId} ${detail}`);
   step?.('agent-device', detail);

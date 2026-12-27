@@ -955,8 +955,8 @@ async function slotReleaseImpl(
       };
       await reap(() => cleanupSlotRunnerRuntimes(vars, { stillOwned }));
       await reap(() => closeoutRunCommands(vars, releasingRunId));
-      await stillOwned();
-      await releaseSlotDeviceClaims(params.slotId, releasingRunId, { step }); // never holds the slot
+      // Reported as a step; a claim that stays does not hold the slot.
+      await releaseSlotDeviceClaims(params.slotId, releasingRunId, { step, owns: stillOwned });
       await reap(() => reapSlotBrowserSession(vars, { stillOwned, includeSlotProfiles: true }));
       holdReason = reasons.join('; ') || null;
     }

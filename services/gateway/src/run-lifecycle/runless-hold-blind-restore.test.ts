@@ -64,6 +64,17 @@ mock.module('../evals/blind-trial-leftover.js', {
     },
   },
 });
+const deviceClaims = await import('../fleet/slot-device-claims.js');
+const freed: string[] = [];
+mock.module('../fleet/slot-device-claims.js', {
+  namedExports: {
+    ...deviceClaims,
+    releaseSlotDeviceClaims: async (slotId: string, owner: string | null) => {
+      freed.push(`${slotId} ${owner} while ${(await slotRow()).lifecycle}`);
+      return null;
+    },
+  },
+});
 const { statusFile } = await import('../core/state.js');
 const { reclaimRunlessHold } = await import('./slot-teardown.js');
 
@@ -82,8 +93,10 @@ test('a runless hold stays until its blind trial Git restore is proven', async (
   assert.equal(await reclaimRunlessHold('runless-slot', hold, 'run-gone'), false);
   assert.deepEqual(released, ['run-gone'], 'the gone run is named to the restore');
   assert.equal((await slotRow()).lifecycle, 'held', 'never ready on unproven Git');
+  assert.deepEqual(freed, []);
   restored = true;
   assert.equal(await reclaimRunlessHold('runless-slot', hold, 'run-gone'), true);
   assert.equal((await slotRow()).lifecycle, 'ready');
   assert.equal((await slotRow()).current_run_id, null);
+  assert.deepEqual(freed, ['runless-slot run-gone while held']);
 });

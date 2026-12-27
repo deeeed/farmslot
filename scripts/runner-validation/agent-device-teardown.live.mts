@@ -127,7 +127,13 @@ try {
   log('PASS: deleted-state-dir claim cleared');
 } finally {
   // Also a daemon whose `open` failed after it claimed the simulator, found by its state directory.
-  const claims = (await readDeviceClaims(cli)) ?? [];
+  let claims = await readDeviceClaims(cli);
+  for (let read = 1; !claims?.every(Boolean) && read < 10; read += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    claims = await readDeviceClaims(cli);
+  }
+  // Without them a leftover daemon could go unseen, so its state directory is kept to find it by.
+  assert(claims?.every(Boolean), `the claims cannot be read; state directories are in ${home}`);
   for (const left of claims) {
     if (left?.deviceId !== udid || !left.stateDir.startsWith(`${home}${path.sep}`)) continue;
     daemons.add(left.pid);

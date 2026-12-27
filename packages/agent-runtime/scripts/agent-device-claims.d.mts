@@ -8,9 +8,12 @@ export interface DeviceClaim {
 }
 
 /** Run `agent-device device <args>` with the CLI at `cliPath` and return its output. */
-export function runDeviceCli(cliPath: string, args: string[]): Promise<string>;
+export function runDeviceCli(cliPath: string, args: string[], timeout?: number): Promise<string>;
 /** Undefined when the claims changed while they were read; an undefined entry is unreadable. */
-export function readDeviceClaims(cliPath: string): Promise<(DeviceClaim | undefined)[] | undefined>;
+export function readDeviceClaims(
+  cliPath: string,
+  timeout?: number,
+): Promise<(DeviceClaim | undefined)[] | undefined>;
 /** Why the claim's owner must be left running; undefined when stopping it ends only its device. */
 export function daemonStopRefusal(
   claims: readonly (DeviceClaim | undefined)[],

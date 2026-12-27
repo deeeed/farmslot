@@ -155,6 +155,35 @@ test('no slot acquires the simulator while its daemon is being stopped', async (
   assert.equal((await acquire('mm-2', 'run-b', 'sim-1')).ok, true, 'free once it is done');
 });
 
+test('a teardown queued behind another control says so, and stops nothing once it lost the slot', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const steps: string[] = [];
+  let owned = true;
+  let finish = () => {};
+  const booting = new Promise<void>((resolve) => (finish = resolve));
+  let started = () => {};
+  const running = new Promise<void>((resolve) => (started = resolve));
+  const boot = registry.withSlotResourceShutdown('mm-1', 'run-a', 'ios-sim', true, () => {
+    started();
+    return booting;
+  });
+  await running;
+  const freed = releaseSlotDeviceClaims('mm-1', 'run-a', {
+    step: (_phase, detail) => steps.push(detail),
+    owns: async () => owned,
+  });
+  t.mock.timers.tick(10_000);
+  assert.match(steps[0] ?? '', /^Waiting to free the simulator/);
+  owned = false;
+  finish();
+  await boot;
+  assert.match((await freed) ?? '', /the slot is in use/);
+  assert.deepEqual(requests, []);
+  const reported = steps.length;
+  t.mock.timers.tick(10_000);
+  assert.equal(steps.length, reported, 'the heartbeat ends with the call');
+});
+
 for (const [name, fields] of [
   ['a working agent', { agent: 'working' }],
   ['a paused or gated run', { current_run_id: 'other' }],

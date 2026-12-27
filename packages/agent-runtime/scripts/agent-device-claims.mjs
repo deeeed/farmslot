@@ -11,8 +11,9 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-const READ_TIMEOUT_MS = 10_000;
-const RELEASE_TIMEOUT_MS = 30_000;
+const CLI_TIMEOUT_MS = 30_000;
+/** A slot teardown has less time in total than an open that recovers its device. */
+const TEARDOWN_READ_TIMEOUT_MS = 10_000;
 /** A daemon closes its sessions and its XCTest runner before it exits. */
 const EXIT_WAIT_MS = 10_000;
 const CLAIM_READS = 3;
@@ -51,10 +52,10 @@ function parseClaim(value) {
   };
 }
 
-export async function runDeviceCli(cliPath, args) {
+export async function runDeviceCli(cliPath, args, timeout = CLI_TIMEOUT_MS) {
   const { stdout } = await execFileAsync(process.execPath, [cliPath, 'device', ...args], {
     encoding: 'utf8',
-    timeout: args[0] === 'release' ? RELEASE_TIMEOUT_MS : READ_TIMEOUT_MS,
+    timeout,
   });
   return stdout;
 }
@@ -65,9 +66,9 @@ export async function runDeviceCli(cliPath, args) {
  * `--stale` lists only stale claims; the plain list has the others and counts the stale ones, so a
  * different count means the claims changed between the two reads, and the answer is `undefined`.
  */
-export async function readDeviceClaims(cliPath) {
+export async function readDeviceClaims(cliPath, timeout) {
   const list = async (...flags) => {
-    const status = JSON.parse(await runDeviceCli(cliPath, ['status', ...flags, '--json']));
+    const status = JSON.parse(await runDeviceCli(cliPath, ['status', ...flags, '--json'], timeout));
     if (!isRecord(status) || !isRecord(status.data) || !Array.isArray(status.data.claims))
       throw new Error('agent-device device status returned no claim list.');
     return { claims: status.data.claims, hiddenStale: status.data.hiddenStaleClaims };
@@ -150,9 +151,9 @@ async function cliCandidates({ providerRoot, providerRootEnv }) {
 }
 
 /** The first CLI that answers for claims; versions before device claims do not know the command. */
-async function claimsCli(request) {
+async function claimsCli(candidates) {
   let reason;
-  for (const cliPath of await cliCandidates(request)) {
+  for (const cliPath of candidates) {
     try {
       return { cliPath, claims: await settledClaims(cliPath) };
     } catch (error) {
@@ -162,14 +163,14 @@ async function claimsCli(request) {
       reason ??= `agent-device ${version} at ${cliPath} reported no claims: ${messageOf(error).split('\n')[0]}`;
     }
   }
-  return { reason: reason ?? 'agent-device is not installed' };
+  return { reason };
 }
 
 /** A name may belong to several simulators: only a single match, or a single booted one, binds. */
 async function simulatorUdid(simulator) {
   const { stdout } = await execFileAsync('xcrun', ['simctl', 'list', 'devices', '-j'], {
     encoding: 'utf8',
-    timeout: READ_TIMEOUT_MS,
+    timeout: TEARDOWN_READ_TIMEOUT_MS,
     maxBuffer: 16 * 1024 * 1024,
   });
   const matches = Object.values(JSON.parse(stdout).devices)
@@ -181,7 +182,7 @@ async function simulatorUdid(simulator) {
 
 async function settledClaims(cliPath) {
   for (let read = 1; ; read += 1) {
-    const claims = await readDeviceClaims(cliPath);
+    const claims = await readDeviceClaims(cliPath, TEARDOWN_READ_TIMEOUT_MS);
     if (claims || read === CLAIM_READS) return claims;
     await delay(250);
   }
@@ -208,10 +209,13 @@ export async function main(request) {
   const stopped = [];
   const answer = (outcome, detail) => ({ outcome, stopped, ...(detail ? { detail } : {}) });
   if (process.platform !== 'darwin') return answer('skipped', 'not a macOS host');
-  const { cliPath, claims, reason } = await claimsCli(request);
-  if (!cliPath) return answer('skipped', reason);
+  const candidates = await cliCandidates(request);
+  if (!candidates.length) return answer('skipped', 'agent-device is not installed');
+  // Before the claims are read, so nothing slow runs between that read and a SIGTERM based on it.
   const udid = await simulatorUdid(request.simulator);
   if (!udid) return answer('skipped', `no single simulator matches ${request.simulator}`);
+  const { cliPath, claims, reason } = await claimsCli(candidates);
+  if (!cliPath) return answer('skipped', reason);
 
   const heldBy = (claims) =>
     claims.filter((claim) => claim?.deviceId.toLowerCase() === udid.toLowerCase());
