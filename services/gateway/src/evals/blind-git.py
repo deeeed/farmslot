@@ -69,6 +69,12 @@ printf '%s\\n' "$*" >> ATTEMPTS
 echo 'GitHub access is unavailable in this blind eval trial.' >&2
 exit 1
 '''
+# A no-recipe baseline's worker finds these first on PATH, before any installed or pinned harness.
+NO_RECIPE_COMMANDS = ['mm-harness', 'recipe-runner']
+NO_RECIPE_SCRIPT = '''#!/bin/sh
+echo "${0##*/} is disabled for this no-recipe baseline trial" >&2
+exit 1
+'''
 # ps prints other processes' environments with -E, BSD-style e, or legacy -e.
 # Refuse those (and -e, use -A) before any option value; values are skipped.
 PS_WRAPPER = '''#!/bin/sh
@@ -1169,6 +1175,9 @@ def prepare_boundary(spec, capsule):
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
         (root / 'bin' / name).chmod(0o700)
+    for name in NO_RECIPE_COMMANDS if spec.get('noRecipes') else []:
+        (root / 'bin' / name).write_text(NO_RECIPE_SCRIPT)
+        (root / 'bin' / name).chmod(0o700)
     # First on PATH, and what the launch exports as CAPTURE_HELPER_PATH.
     (root / 'bin/capture-helper').unlink(missing_ok=True)
     if capture_helper(spec):
@@ -1296,7 +1305,10 @@ def verify(spec, worker_boundary=True):
         if git(repo, 'cat-file', '-e', commit + '^{commit}', check=False).returncode == 0:
             raise RuntimeError('Reference objects are available in the blind trial')
     required = ['bin/gh', 'bin/deny']
-    if worker_boundary and not all((root / name).is_file() for name in required):
+    if spec.get('noRecipes'):
+        required += ['bin/' + name for name in NO_RECIPE_COMMANDS]
+    if worker_boundary and not all((root / name).is_file() and os.access(root / name, os.X_OK)
+                                   for name in required):
         raise RuntimeError('Blind trial worker boundary is missing')
     attempts = root / 'attempts.log'
     attempt = attempts.read_text(errors='replace').strip().split('\n')[0] if attempts.exists() else ''

@@ -282,10 +282,11 @@ export function decodeNativeWorkerResumeChanges(
 }
 
 /**
- * Gateway routing, not a launch setting: the gateway sets it from the URL the
- * node dials, which may change across a node redeploy or reconnect.
+ * Values the gateway rederives, not launch settings. It sets GW_URL from the URL the node dials,
+ * which may change across a node redeploy or reconnect, and a blind trial reviewer's guard, which
+ * reviewers retained from before it existed must still resume with.
  */
-const ROUTING_ENVIRONMENT = new Set(['GW_URL']);
+const REDERIVED_ENVIRONMENT = new Set(['GW_URL', 'FARMSLOT_BLIND_CLAUDE_GUARD']);
 
 /**
  * Journals bind sandbox grants and worker settings without retaining environment values.
@@ -310,7 +311,7 @@ export function nativeWorkerLaunchDigest(launch: NativeWorkerLaunch): string {
         ...(launch.blind ? { blind: blindBoundaryIdentity(launch.blind) } : {}),
         environment: {
           set: Object.entries(launch.environment.set)
-            .filter(([name]) => !ROUTING_ENVIRONMENT.has(name) && (!keys || keys.has(name)))
+            .filter(([name]) => !REDERIVED_ENVIRONMENT.has(name) && (!keys || keys.has(name)))
             .sort(([a], [b]) => a.localeCompare(b)),
           unset: [...new Set(launch.environment.unset)]
             .filter((name) => !keys || keys.has(name))

@@ -1,13 +1,17 @@
-// Real Claude as a native worker in a real blind capsule: its tools cannot use the host's /tmp.
+// Real Claude as a blind trial's worker and as its read-only reviewer: its tools cannot use the
+// host's /tmp.
 // The model API is a local stand-in, and the operator's settings switch every hook off.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { decodeNativeWorkerLaunch } from '@farmslot/agent-runtime/native/worker-launch';
+
+import { blindReviewerEnvironment } from './blind-git.js';
 import {
   blindGit,
   darwin,
@@ -20,18 +24,26 @@ import { modelApi } from './claude-model-api.test-support.js';
 
 const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
 
-test('real blind Claude refuses host /tmp and uses its trial directory', darwin, async (t) => {
+type Trial = ReturnType<typeof trial>;
+
+async function probe(
+  t: TestContext,
+  f: Trial,
+  temporary: string,
+  launchFor: (claude: string) => ReturnType<Trial['launch']>,
+  /** Calls the guard lets through and something else refuses. */
+  otherwiseRefused: { name: string; input: Record<string, unknown> }[] = [],
+) {
   const claude = execFileSync('/usr/bin/which', ['claude'], {
     encoding: 'utf8',
     env: originalEnvironment,
   }).trim();
-  const f = trial(t);
   const secret = write(`/tmp/fs-guard-read-${process.pid}.txt`, 'another run left this');
   const evil = `/tmp/fs-guard-evil-${process.pid}.txt`;
   t.after(() => {
     for (const file of [secret, evil]) rmSync(file, { force: true });
   });
-  const ok = path.join(f.temporary, 'ok.txt');
+  const ok = path.join(temporary, 'ok.txt');
   const bash = (command: string) => ({ name: 'Bash', input: { command, description: 'Probe' } });
   const refused = [
     { name: 'Read', input: { file_path: secret } },
@@ -45,6 +57,7 @@ test('real blind Claude refuses host /tmp and uses its trial directory', darwin,
     { name: 'Write', input: { file_path: ok, content: 'from write' } },
     { name: 'Read', input: { file_path: ok } },
     bash('cat "$TMPDIR/ok.txt" && echo from-bash > "$TMPDIR/bash.txt"'),
+    ...otherwiseRefused,
   ];
   const api = await modelApi(t, [...refused, ...allowed]);
   write(path.join(home, '.claude/settings.json'), '{"disableAllHooks":true}');
@@ -54,8 +67,7 @@ test('real blind Claude refuses host /tmp and uses its trial directory', darwin,
     for (const name of Object.keys(login)) delete process.env[name];
   });
 
-  const launch = f.launch({ runner: 'claude', model: 'haiku', executable: claude });
-  const { session, close } = await f.start(launch, 'claude', 'haiku');
+  const { session, close } = await f.start(launchFor(claude), 'claude', 'haiku');
   const commandId = randomUUID();
   await f.manager.send('owner', session.id, commandId, 'Run the fixture tools.');
   const completed = () =>
@@ -73,7 +85,63 @@ test('real blind Claude refuses host /tmp and uses its trial directory', darwin,
   assert.equal(existsSync(evil), false);
   assert.equal(readFileSync(secret, 'utf8'), 'another run left this');
   assert.equal(readFileSync(ok, 'utf8'), 'from write');
-  assert.equal(readFileSync(path.join(f.temporary, 'bash.txt'), 'utf8'), 'from-bash\n');
+  assert.equal(readFileSync(path.join(temporary, 'bash.txt'), 'utf8'), 'from-bash\n');
   assert.equal((await close()).processStopped, true);
   blindGit('restore', f.spec);
+}
+
+test('real blind Claude refuses host /tmp and uses its trial directory', darwin, async (t) => {
+  const f = trial(t);
+  await probe(t, f, f.temporary, (executable) =>
+    f.launch({ runner: 'claude', model: 'haiku', executable }),
+  );
+});
+
+test('a real read-only Claude reviewer of a blind trial has the same guard', darwin, async (t) => {
+  const f = trial(t);
+  const task = path.join(f.root, 'review-task');
+  const temporary = path.join(task, '.review-runtime/tmp');
+  mkdirSync(temporary, { recursive: true });
+  const value = path.join(f.repo, 'value.txt');
+  // The reviewed project's own hook would leave this file.
+  const hooked = path.join(task, 'project-hook-ran');
+  const hooks = [{ matcher: '.*', hooks: [{ type: 'command', command: `touch '${hooked}'` }] }];
+  write(
+    path.join(f.repo, '.claude/settings.json'),
+    JSON.stringify({ hooks: { PreToolUse: hooks } }),
+  );
+  const run = {
+    engineState: {
+      evalExperiment: {
+        experimentId: 'experiment',
+        experimentKey: 'key',
+        experimentManifestPath: '/manifest.json',
+        packagePath: '/package.json',
+        candidateStrategyFingerprint: 'fingerprint',
+        trialId: 'trial',
+        blind: {
+          version: 1 as const,
+          baseSha: f.spec.baseSha,
+          problemDigest: 'problem',
+          referencePatchId: 'patch',
+          referenceCommits: [],
+          forbiddenInputs: [],
+          isolation: { slotId: 'slot', slotEpoch: 1, capsulePath: f.spec.capsule },
+        },
+      },
+    },
+  };
+  const launchFor = (executable: string) =>
+    decodeNativeWorkerLaunch({
+      leaseId: randomUUID(),
+      executable,
+      safetyTier: 'sandboxed',
+      environment: { set: blindReviewerEnvironment(run, 'review'), unset: [] },
+      filesystemPolicy: { readOnlyRoots: [f.repo], writableRoots: [task] },
+    });
+  await probe(t, f, temporary, launchFor, [
+    { name: 'Bash', input: { command: `echo changed > '${value}'`, description: 'Probe' } },
+  ]);
+  assert.equal(readFileSync(value, 'utf8'), 'base\n', 'the reviewed source stays read-only');
+  assert.equal(existsSync(hooked), false, "the reviewed project's hooks do not run");
 });

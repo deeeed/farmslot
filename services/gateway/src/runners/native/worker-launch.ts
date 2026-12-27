@@ -75,6 +75,8 @@ interface NativeWorkerLaunchInput {
   selectedLibraries?: SelectedRecipeLibraries;
   /** The run's capsule (blindTrialWorkerBoundary); its worker starts inside it or not at all. */
   blind?: BlindTrialWorkerBoundary;
+  /** Values a blind trial's reviewer gets outside the capsule (blindReviewerEnvironment). */
+  blindReviewer?: Record<string, string>;
 }
 
 const CLAUDE_ACCOUNT_UNSET_ENV = [
@@ -190,7 +192,7 @@ export async function prepareNativeWorkerLaunch(
   const trust = taskRecipeTrustEnvironment(inherited.exitCode === 0);
   for (const name of trust.unset) delete environment.set[name];
   environment.unset = [...new Set([...environment.unset, ...trust.unset])];
-  environment.set = { ...environment.set, ...trust.set };
+  environment.set = { ...environment.set, ...trust.set, ...input.blindReviewer };
 
   let resolvedAccount: ResolvedProviderAccount | undefined;
   let accountLabel = input.accountLabel;

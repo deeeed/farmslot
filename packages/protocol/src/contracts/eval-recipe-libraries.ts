@@ -25,6 +25,7 @@ export interface EvalPinnedRecipeLibrary {
 }
 
 export interface EvalRecipeLibrarySelection {
+  /** Empty for a no-recipe baseline, whose worker gets no recipe library and no recipe harness. */
   requested: string[];
   resolved: EvalRecipeLibrarySource[];
   /** The worker's `MM_HARNESS_LIBRARIES`: the selection in the order its domain lists libraries. */
@@ -41,6 +42,10 @@ export interface EvalRecipeLibraryRecord {
 export const hasEvalRecipeLibraries = (value: Record<string, unknown>) =>
   value.recipeLibraries == null || isEvalRecipeLibrarySelection(value.recipeLibraries);
 
+/** An explicit empty selection. Without a selection the trial uses every library of its domain. */
+export const selectsNoRecipes = (record: EvalRecipeLibraryRecord | null | undefined): boolean =>
+  record?.recipeLibraries?.requested.length === 0;
+
 const isOptionalString = (value: unknown) => value === undefined || typeof value === 'string';
 const isDigest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
@@ -48,7 +53,6 @@ export function isEvalRecipeLibrarySelection(value: unknown): value is EvalRecip
   return (
     isRecord(value) &&
     Array.isArray(value.requested) &&
-    value.requested.length > 0 &&
     value.requested.every((name) => typeof name === 'string') &&
     Array.isArray(value.resolved) &&
     value.resolved.every(
@@ -61,6 +65,10 @@ export function isEvalRecipeLibrarySelection(value: unknown): value is EvalRecip
         isDigest(entry.declarationSha256),
     ) &&
     typeof value.harnessLibraries === 'string' &&
+    (value.requested.length > 0 ||
+      (value.resolved.length === 0 &&
+        value.harnessLibraries === '' &&
+        value.pinned === undefined)) &&
     (value.pinned === undefined ||
       (Array.isArray(value.pinned) &&
         value.pinned.every(

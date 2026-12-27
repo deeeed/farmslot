@@ -8,6 +8,7 @@ import {
   evalRunIdentityView,
   evalRunSearchTerms,
   evalTaskSummary,
+  isEvalRecipeLibrarySelection,
   matchesRunList,
   type Run,
   runDisplayTitle,
@@ -42,6 +43,31 @@ const display = buildEvalRunDisplay(
     },
   },
 );
+
+test('an empty library selection is its own arm, and an omitted one is none', () => {
+  const evalCase = { caseId: 'app-40348', source, problemStatement: TASK };
+  const armOf = (requested?: string[]) => {
+    const evalDisplay = buildEvalRunDisplay(evalCase, {
+      ...(requested
+        ? { recipeLibraries: { requested, resolved: [], harnessLibraries: requested.join() } }
+        : {}),
+    });
+    const run = { evalDisplay, ticketOrPr: 'EVAL-1' };
+    return [evalRunIdentityView(run)?.arm, evalRunSearchTerms(run).includes('No recipes')];
+  };
+  assert.deepEqual(armOf([]), ['No recipes', true]);
+  assert.deepEqual(armOf(['core']), ['core', false]);
+  assert.deepEqual(armOf(), [null, false]);
+});
+
+test('a stored empty selection is valid only without libraries', () => {
+  const none = { requested: [], resolved: [], harnessLibraries: '' };
+  assert.equal(isEvalRecipeLibrarySelection(none), true);
+  assert.equal(isEvalRecipeLibrarySelection({ ...none, harnessLibraries: 'core' }), false);
+  assert.equal(isEvalRecipeLibrarySelection({ ...none, pinned: [] }), false);
+  const resolved = [{ name: 'core', kind: 'bundled', declarationSha256: 'a'.repeat(64) }];
+  assert.equal(isEvalRecipeLibrarySelection({ ...none, resolved }), false);
+});
 
 const evalRun: Run = {
   id: 'run-1',

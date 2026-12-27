@@ -109,8 +109,10 @@ for (const [name, options] of paths) {
       assert(argv.includes('--print'));
       assert.equal(argv.filter((arg) => arg === '--settings').length, 1);
       const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]!);
-      // A reviewer keeps its own settings; a blind launch never carries a review policy.
-      if (!options.filesystemPolicy) checkGuard(settings);
+      checkGuard(settings);
+      // A blind reviewer still skips the reviewed project's settings.
+      const sources = argv.indexOf('--setting-sources');
+      assert.equal(sources < 0 ? undefined : argv[sources + 1], options.filesystemPolicy && 'user');
       assert.equal(argv.filter((arg) => arg === '--disallowedTools').length, 1);
       const tools = argv.slice(
         argv.indexOf('--disallowedTools') + 1,

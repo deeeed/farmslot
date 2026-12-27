@@ -97,6 +97,7 @@ export function buildEvalRunDisplay(
     ...(jiraKey ? { jiraKey } : {}),
     ...(trialLabel ? { trialLabel } : {}),
     armLibraries: armLibraries.filter((name): name is string => typeof name === 'string'),
+    ...(Array.isArray(requested) && requested.length === 0 ? { noRecipes: true as const } : {}),
     blind: Boolean(trial.blind && !trial.blind.exposed),
     taskSummary: evalTaskSummary(evalCase.problemStatement),
   };
@@ -112,13 +113,16 @@ export interface EvalRunIdentityView {
   jiraKey: string | null;
   trialLabel: string | null;
   blind: boolean;
-  /** `core + assets`; null when the trial selected no libraries. */
+  /** `core + assets`, or `No recipes`; null when the trial made no selection. */
   arm: string | null;
   /** The run's own generated ticket. */
   opaqueId: string;
 }
 
 const comparable = (text: string) => text.replace(/^\w+(?:\([^)]*\))?!?:\s*/, '').toLowerCase();
+
+const evalArmLabel = ({ armLibraries, noRecipes }: EvalRunDisplay): string | null =>
+  noRecipes ? 'No recipes' : armLibraries.join(' + ') || null;
 
 /** Null for a run without display metadata: its surfaces stay as they are. */
 export function evalRunIdentityView(
@@ -136,7 +140,7 @@ export function evalRunIdentityView(
     jiraKey: display.jiraKey ?? null,
     trialLabel: display.trialLabel ?? null,
     blind: display.blind,
-    arm: display.armLibraries.join(' + ') || null,
+    arm: evalArmLabel(display),
     opaqueId: run.ticketOrPr,
   };
 }
@@ -168,6 +172,6 @@ export function evalRunSearchTerms(run: EvalRunDisplayCarrier): string[] {
     display.jiraKey,
     display.trialLabel,
     ...display.armLibraries,
-    display.armLibraries.join(' + '),
+    evalArmLabel(display),
   ].filter((term): term is string => Boolean(term));
 }
