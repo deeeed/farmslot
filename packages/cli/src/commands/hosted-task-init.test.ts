@@ -731,6 +731,7 @@ function hostedNode(t: TestContext) {
       terminalContract: WorkerTerminalContractDocument,
       scripted = false,
       libraries?: string[],
+      authored?: HostedTaskInitRequest['task']['authored'],
     ) {
       attempt += 1;
       const taskDir = path.join(checkout, 'tasks', `${flow}-${attempt}`);
@@ -748,6 +749,7 @@ function hostedNode(t: TestContext) {
           task: { title: 'Proof trial', sourceKind: 'text' },
           handoff: { surface: 'farmslot', project: 'fixture', attemptId: `run-${attempt}` },
           terminalContract,
+          ...(authored ? { authored } : {}),
         },
         template: {
           sourceId: 'project:fixture',
@@ -797,6 +799,28 @@ test('the node accepts a waived acceptance ledger only from a no-recipe trial', 
   await assert.rejects(node.init('qa', waived, false, ['core']).result, policyRefused);
   await assert.rejects(node.init('qa', waived).result, policyRefused);
   await assert.rejects(node.init('qa', nodeContract('qa'), false, ['core']).result, policyAccepted);
+  // An authored contract skips the policy comparison, but not this rule.
+  const authored: HostedTaskInitRequest['task']['authored'] = {
+    taskMarkdown: '# Authored\n',
+    checklistMarkdown: null,
+    handoff: {
+      schemaVersion: 1,
+      attemptId: 'run-authored',
+      surface: 'farmslot',
+      project: 'fixture',
+      domain: '',
+      flow: 'qa',
+      startedAt: '2026-12-27T00:00:00.000Z',
+      task: { title: 'Authored', sourceKind: 'text' },
+      taskDocument: 'TASK.md',
+      report: 'artifacts/report.md',
+      learnings: 'artifacts/learnings.md',
+    },
+  };
+  const init = (contract: WorkerTerminalContractDocument) =>
+    node.init('qa', contract, false, undefined, authored).result;
+  await assert.rejects(init(waived), policyRefused);
+  await assert.rejects(init(nodeContract('qa')), policyAccepted);
 });
 
 test('a QA proof measurement passes the node policy and keeps its stamps', async (t) => {
