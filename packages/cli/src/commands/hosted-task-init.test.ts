@@ -726,7 +726,12 @@ function hostedNode(t: TestContext) {
   let attempt = 0;
   return {
     /** Writes the transport file and runs the real node-side initializer. */
-    init(flow: string, terminalContract: WorkerTerminalContractDocument, scripted = false) {
+    init(
+      flow: string,
+      terminalContract: WorkerTerminalContractDocument,
+      scripted = false,
+      libraries?: string[],
+    ) {
       attempt += 1;
       const taskDir = path.join(checkout, 'tasks', `${flow}-${attempt}`);
       fs.mkdirSync(taskDir, { recursive: true });
@@ -735,6 +740,7 @@ function hostedNode(t: TestContext) {
         slotId: 'fixture-core-1',
         binding: 'static',
         ...(scripted ? { runner: 'scripted', scriptedCommand: true as const } : {}),
+        ...(libraries ? { recipeLibraries: { names: libraries, path: '' } } : {}),
         task: {
           taskDir,
           flow,
@@ -759,7 +765,7 @@ function hostedNode(t: TestContext) {
 
 function nodeContract(
   flow: string,
-  options: { proofMeasurement?: true; scriptedCommand?: true } = {},
+  options: { proofMeasurement?: true; scriptedCommand?: true; noRecipes?: true } = {},
 ): WorkerTerminalContractDocument {
   const { resolveWorkerTerminalContract } = createRequire(import.meta.url)(
     '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
@@ -767,7 +773,7 @@ function nodeContract(
     resolveWorkerTerminalContract: (
       config: unknown,
       flow: string,
-      options: { proofMeasurement?: true; scriptedCommand?: true },
+      options: { proofMeasurement?: true; scriptedCommand?: true; noRecipes?: true },
     ) => WorkerTerminalContractDocument;
   };
   return resolveWorkerTerminalContract({ acceptance: { require: true } }, flow, options);
@@ -782,6 +788,16 @@ function nodeContract(
 // the policy. The immutable-distribution canary covers the written contract.
 const policyAccepted = { code: 'TASK_INSTALL_UNSUPPORTED' };
 const policyRefused = { code: 'TASK_INIT_POLICY_CHANGED' };
+
+test('the node accepts a waived acceptance ledger only from a no-recipe trial', async (t) => {
+  const node = hostedNode(t);
+  const waived = nodeContract('qa', { noRecipes: true });
+  assert.equal(waived.acceptance?.require, false);
+  await assert.rejects(node.init('qa', waived, false, []).result, policyAccepted);
+  await assert.rejects(node.init('qa', waived, false, ['core']).result, policyRefused);
+  await assert.rejects(node.init('qa', waived).result, policyRefused);
+  await assert.rejects(node.init('qa', nodeContract('qa'), false, ['core']).result, policyAccepted);
+});
 
 test('a QA proof measurement passes the node policy and keeps its stamps', async (t) => {
   const node = hostedNode(t);

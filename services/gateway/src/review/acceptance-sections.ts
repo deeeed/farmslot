@@ -2,21 +2,28 @@ import {
   ACCEPTANCE_STATUS_ARTIFACT,
   type AcceptanceStatusLedger,
   type Run,
+  selectsNoRecipes,
   ticketCriteriaAsRegistered,
 } from '@farmslot/protocol';
 
 import { ledgerFromArtifactText } from '../tasks/acceptance-status.js';
 
+const NO_RECIPE_REVIEW_NOTE = `## No-recipe trial
+
+This trial intentionally runs without \`mm-harness\` or recipe tooling. Do not report missing \`mm-harness\` runs, recipes, recipe traces or \`acceptance-status.json\` as findings, whatever the rest of this review asks for. Judge the acceptance criteria on code correctness, tests, regressions and the behavioral evidence the run does have.`;
+
 /**
  * What the reviewer checks about the run's acceptance criteria: the cited proof of each one, and
  * the `review` criteria no recipe proves (ADR-062 Amendment 18), as the gate's ledger reader
  * accepts them. A run without registered criteria has neither. A failed read fails the launch:
- * the gate would otherwise count a pass for criteria nobody was shown.
+ * the gate would otherwise count a pass for criteria nobody was shown. A no-recipe trial has no
+ * trace to cite, so its reviewer is told that instead.
  */
 export async function acceptanceSections(
   readTaskFile: (relativePath: string) => Promise<string | null>,
   run: Run,
 ): Promise<string> {
+  if (selectsNoRecipes(run.engineState?.evalExperiment)) return NO_RECIPE_REVIEW_NOTE;
   if (
     !ticketCriteriaAsRegistered(
       run.ticketData?.acceptanceCriteria ?? [],

@@ -21,6 +21,10 @@ export interface WorkerTerminalWhenPresentRule {
  * there would fail every run whose ticket happens to carry criteria. The ledger
  * is still watched, projected and preferred for coverage without it.
  *
+ * In a frozen contract, an explicit `require: false` waives the ledger. Only the resolver's
+ * `noRecipes` option (an eval trial with `recipeLibraries: []`) writes it; a project's own
+ * `false` is dropped and waives nothing.
+ *
  * `allowWeak` lets a flow finish with `weak` or `missing` verdicts; every
  * criterion still needs one.
  */

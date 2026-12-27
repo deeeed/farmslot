@@ -76,6 +76,33 @@ test('per-flow acceptance overrides inherit unspecified contract keys', () => {
   );
 });
 
+test('only a no-recipe contract waives the ledger; other project rules stay', (t) => {
+  const config = { flows: { 'fix-bug': { acceptance: { require: true, allowWeak: true } } } };
+  const waived = resolveWorkerTerminalContract(config, 'fix-bug', { noRecipes: true });
+  const standard = resolveWorkerTerminalContract(config, 'fix-bug');
+  assert.deepEqual(waived.acceptance, { require: false, allowWeak: true });
+  assert.deepEqual(
+    { ...waived, acceptance: standard.acceptance, resolvedAt: standard.resolvedAt },
+    standard,
+  );
+  const optedOut = { acceptance: { require: false } };
+  const dir = taskFixture(t);
+  const contract = path.join(dir, 'inputs/worker-terminal-contract.json');
+  writeFileSync(path.join(dir, 'artifacts/report.md'), '# Report\n');
+  writeFileSync(path.join(dir, 'artifacts/learnings.md'), '- Learned.\n');
+  for (const [document, status] of [
+    [waived, 0],
+    [standard, 1],
+    [resolveWorkerTerminalContract(optedOut, 'fix-bug'), 1],
+  ]) {
+    writeFileSync(contract, JSON.stringify(document));
+    for (const artifact of document.commands.complete.artifacts)
+      writeFileSync(path.join(dir, artifact), '# Report\n');
+    const result = check(dir, '--contract', contract, '--terminal', 'complete');
+    assert.equal(result.status, status, result.stderr + result.stdout);
+  }
+});
+
 test('PR completion keeps original criteria as evidence without requiring parent qualification', (t) => {
   const dir = taskFixture(t, {
     attemptId: 'child-run',

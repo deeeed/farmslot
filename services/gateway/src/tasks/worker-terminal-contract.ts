@@ -66,6 +66,7 @@ const {
       now?: string;
       proofMeasurement?: true;
       scriptedCommand?: true;
+      noRecipes?: true;
     },
   ) => WorkerTerminalContractDocument;
   isProofMeasurementContract: (contract: unknown) => boolean;
@@ -491,6 +492,10 @@ export async function syncTerminalContractForFlowOnSlot(
       // would be a claim the parent never made.
       ...(parent.unattendedCompletion === true ? { unattendedCompletion: true } : {}),
       ...(parent.uncommittedOutput === true ? { uncommittedOutput: true } : {}),
+      // A no-recipe trial cannot record verdicts on a fix turn either.
+      ...(parent.acceptance?.require === false
+        ? { acceptance: { ...contract.acceptance, require: false } }
+        : {}),
       ...(parent.acceptanceContractVersion === 1
         ? {
             acceptanceContractVersion: 1,

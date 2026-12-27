@@ -1267,9 +1267,11 @@ if (isMain) {
 
   // The acceptance ledger is the run's proof record (ADR-060): every criterion task
   // init registered in inputs/handoff.json needs a verdict, and `weak` / `missing`
-  // fails unless the flow's terminal contract waives it.
+  // fails unless the flow's terminal contract waives it. An explicit `require: false` is
+  // the gateway's waiver for a no-recipe eval trial, whose worker cannot record verdicts.
   if (
     !proofMeasurement &&
+    terminalContract?.acceptance?.require !== false &&
     (flags.has('--require-acceptance-status') ||
       (terminalCommand === 'complete' && !isReviewTerminal))
   ) {

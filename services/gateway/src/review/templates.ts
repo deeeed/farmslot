@@ -16,6 +16,7 @@ import {
   type ReviewMode,
   type ReviewValidationDepth,
   type Run,
+  selectsNoRecipes,
 } from '@farmslot/protocol';
 import { literalReplacement } from '@farmslot/protocol/scripts/literal-replacement.mjs';
 import { expandSourceBindings, referenceRepoPath } from '@farmslot/slot-config';
@@ -464,6 +465,22 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
   return `${expanded.trimEnd()}${bindingSection}\n${planningBrief.trimEnd()}\n\n${scope}\n\n${check}\n${extra}${reviewBudgetScopeBrief(getRun(run.id) ?? run)}`;
 }
 
+/** A no-recipe trial's worker cannot run the recipe steps of the pack's standard fix template. */
+async function readReviewFixTemplate(run: Run): Promise<string> {
+  if (selectsNoRecipes(run.engineState?.evalExperiment)) {
+    try {
+      return await readFile(
+        await projectWorkerTemplatePath(run.project, 'review-fix-no-recipes.md'),
+        'utf-8',
+      );
+    } catch (err) {
+      // The variant is optional: a pack without it uses its standard template.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+  return readFile(await projectWorkerTemplatePath(run.project, 'review-fix.md'), 'utf-8');
+}
+
 export async function expandReviewFixTemplate(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,
@@ -481,8 +498,7 @@ export async function expandReviewFixTemplate(
   // Read and expand the review-fix template
   let template: string;
   try {
-    const templatePath = await projectWorkerTemplatePath(run.project, 'review-fix.md');
-    template = await readFile(templatePath, 'utf-8');
+    template = await readReviewFixTemplate(run);
   } catch (err) {
     throw new Error(
       `Review fix template not found for project ${run.project}: ${(err as Error).message}`,

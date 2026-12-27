@@ -446,7 +446,12 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
   const resolve: (
     config: unknown,
     flow: string,
-    options: { mode?: string; proofMeasurement?: true; scriptedCommand?: true },
+    options: {
+      mode?: string;
+      proofMeasurement?: true;
+      scriptedCommand?: true;
+      noRecipes?: true;
+    },
   ) => WorkerTerminalContractDocument = createRequire(import.meta.url)(
     '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
   ).resolveWorkerTerminalContract;
@@ -458,6 +463,7 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
       mode,
       ...(request.scriptedCommand ? { scriptedCommand: true } : {}),
       ...(proof === true ? { proofMeasurement: true } : {}),
+      ...(request.recipeLibraries?.names.length === 0 ? { noRecipes: true } : {}),
     }),
   );
 }
