@@ -45,8 +45,10 @@ test('a native blind launch drops unlisted values and clears what the host proce
     assert.ok(environment.unset.includes(name), name);
   assert.ok(!blind.environmentNames.includes('GH_TOKEN'));
   // The node adds this. In the launch it would change the digest a retained session resumes with.
-  assert.ok(!blind.environmentNames.includes('FARMSLOT_BLIND_PI_GUARD'));
-  assert.ok(!Object.hasOwn(blind.environment, 'FARMSLOT_BLIND_PI_GUARD'));
+  for (const name of ['FARMSLOT_BLIND_PI_GUARD', 'FARMSLOT_BLIND_CLAUDE_GUARD']) {
+    assert.ok(!blind.environmentNames.includes(name));
+    assert.ok(!Object.hasOwn(blind.environment, name));
+  }
   assert.ok(blind.environmentNames.includes('CLAUDE_CODE_OAUTH_TOKEN'));
   assert.equal(blind.environment.CDP_PORT, '45001', 'the trial port wins over the slot port');
   assert.equal(blind.environment.PROVIDER_ROOT, '/pins/provider');

@@ -4,8 +4,10 @@ import {
   type EvalTrialStartParams,
   type ExperimentTrial,
   isEvalPackageAxes,
+  isEvalReviewMaxRetries,
   isNativeProfileReference,
   isValidDomainName,
+  MAX_EVAL_REVIEW_RETRIES,
   normalizeSkillsSourceOverrideInput,
   type SkillsSourceOverride,
 } from '@farmslot/protocol';
@@ -103,11 +105,14 @@ export function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
 
 function assertReviewMaxRetries(params: EvalTrialStartParams): void {
   const value: unknown = params.reviewMaxRetries;
-  if (value !== undefined && value !== 0 && value !== 1)
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} reviewMaxRetries must be 0 or 1`);
-  if (value === 1 && params.review === false)
+  if (value === undefined) return;
+  if (!isEvalReviewMaxRetries(value))
     throw new Error(
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} review:false cannot be combined with reviewMaxRetries: 1`,
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} reviewMaxRetries must be an integer from 0 to ${MAX_EVAL_REVIEW_RETRIES}`,
+    );
+  if (value > 0 && params.review === false)
+    throw new Error(
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} review:false cannot be combined with reviewMaxRetries: ${value}`,
     );
 }
 
@@ -122,19 +127,19 @@ export function trialReviewChoice(
       : params.review === false
         ? { review: false as const }
         : {}),
-    ...(params.reviewMaxRetries === 1 ? { reviewMaxRetries: 1 as const } : {}),
+    ...(params.reviewMaxRetries ? { reviewMaxRetries: params.reviewMaxRetries } : {}),
   };
 }
 
-/** A proof trial has no fix turn, and a retained trial keeps the budget it started with. */
+/** A proof trial has no fix rounds, and a retained trial keeps the budget it started with. */
 export function assertTrialReviewRetries(
   requested: EvalTrialStartParams['reviewMaxRetries'],
   proof: boolean,
   retained: ExperimentTrial | undefined,
 ): void {
-  if (requested === 1 && proof)
+  if (requested && proof)
     throw new Error(
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} reviewMaxRetries: 1 needs a dev or fix-bug trial`,
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} reviewMaxRetries: ${requested} needs a dev or fix-bug trial`,
     );
   if (retained && requested !== undefined && requested !== (retained.reviewMaxRetries ?? 0))
     throw new Error(

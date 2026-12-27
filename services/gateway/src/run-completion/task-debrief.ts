@@ -49,6 +49,7 @@ import {
   debriefConversation,
   DebriefDeadlineError,
   debriefQuestion,
+  ranOnHostLogin,
   resolveDebriefProvider,
 } from './debrief-provider.js';
 import { resumePostFreezeDebriefs } from './post-freeze-debrief.js';
@@ -387,7 +388,7 @@ async function awaitAnswer(
       sha256: conversation.sha256,
     };
   const provider =
-    conversation && !run.metrics.providerAccountLabel
+    conversation && ranOnHostLogin(run, context)
       ? await resolveDebriefProvider(run, context, conversation.route)
       : undefined;
   const quoted =

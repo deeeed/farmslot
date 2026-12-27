@@ -170,6 +170,10 @@ test(
     const guard = join(boundary, 'pi-agent/extensions/farmslot-blind-tmp-guard.js');
     writeFileSync(join(pi, 'extensions/farmslot-blind-tmp-guard.js'), '');
     assert.equal(prepared.environment(base).FARMSLOT_BLIND_PI_GUARD, guard);
+    // Claude's guard likewise; the first deepEqual above is a capsule prepared before either.
+    const claudeGuard = join(boundary, 'claude-tmp-guard.mjs');
+    writeFileSync(claudeGuard, '');
+    assert.equal(prepared.environment(base).FARMSLOT_BLIND_CLAUDE_GUARD, claudeGuard);
     // A retained capsule can outlive its helper: a link to a file without +x, or to nothing,
     // is not passed on.
     chmodSync(helper, 0o644);

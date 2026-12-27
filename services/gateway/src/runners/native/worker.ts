@@ -824,7 +824,7 @@ export async function dispatchNativeWorker(input: {
     executionNodeId: binding.executionNodeId,
     stateDirectory: binding.stateDirectory,
     effort: binding.launchDigest ? (binding.effort ?? 'auto') : input.effort,
-    recordAccount: async (accountLabel) => {
+    recordAccount: async (accountLabel, hostLogin) => {
       const selected = await upsertAgentContext(
         run.id,
         input.role,
@@ -842,7 +842,7 @@ export async function dispatchNativeWorker(input: {
               latest.nativeSession.accountLabel !== accountLabel
             )
               throw new Error('Native worker account selection changed');
-            return { nativeSession: { ...latest.nativeSession, accountLabel } };
+            return { nativeSession: { ...latest.nativeSession, accountLabel, hostLogin } };
           },
         },
       );

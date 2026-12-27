@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { claudeNativeAdapter } from './claude.js';
+import { claudeBlindGuardArgs } from './claude-headless.js';
 import type { NativeAdapterOptions, NativeAdapterSession } from './types.js';
 
 const fixture = `#!${process.execPath}
@@ -28,6 +30,37 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
  }
 });
 `;
+
+const GUARD = "/work/it's a capsule/boundary/claude-tmp-guard.mjs";
+
+function checkGuard(settings: {
+  disableAllHooks: boolean;
+  hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+}) {
+  assert.equal(settings.disableAllHooks, false, 'an operator switch cannot skip the guard');
+  const guarded = settings.hooks.PreToolUse[0]!;
+  for (const tool of [
+    'Bash',
+    'Read',
+    'Write',
+    'Edit',
+    'Glob',
+    'Grep',
+    'NotebookEdit',
+    'mcp__fs__write_file',
+  ])
+    assert.match(tool, new RegExp(`^(?:${guarded.matcher})$`, 'u'));
+  assert.deepEqual(
+    execFileSync('/bin/sh', ['-c', `printf '%s\\n' ${guarded.hooks[0]!.command}`], {
+      encoding: 'utf8',
+    }).split('\n'),
+    [process.execPath, GUARD, ''],
+  );
+}
+
+test('Claude outside a guarded blind trial gets no settings of ours', () => {
+  assert.deepEqual(claudeBlindGuardArgs({ PATH: '/usr/bin' }), []);
+});
 
 const paths: [string, Partial<NativeAdapterOptions>][] = [
   ['worker', {}],
@@ -57,6 +90,7 @@ for (const [name, options] of paths) {
             CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0',
             CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND: '0',
             SYNTHETIC_LAUNCH_VALUE: 'kept',
+            FARMSLOT_BLIND_CLAUDE_GUARD: GUARD,
           },
         },
         (event) => {
@@ -73,6 +107,10 @@ for (const [name, options] of paths) {
       assert.equal(launch.mcpBackground, '1');
       const argv: string[] = launch.argv;
       assert(argv.includes('--print'));
+      assert.equal(argv.filter((arg) => arg === '--settings').length, 1);
+      const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]!);
+      // A reviewer keeps its own settings; a blind launch never carries a review policy.
+      if (!options.filesystemPolicy) checkGuard(settings);
       assert.equal(argv.filter((arg) => arg === '--disallowedTools').length, 1);
       const tools = argv.slice(
         argv.indexOf('--disallowedTools') + 1,

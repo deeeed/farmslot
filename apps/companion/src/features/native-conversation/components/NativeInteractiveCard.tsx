@@ -8,10 +8,10 @@ import {
   formatConfirmCardReply,
   formatDispatchCardReply,
   formatReviewGateCardReply,
+  formatUnansweredChoiceHint,
   type InteractiveCardLink,
   type InteractiveCardReceipt,
   type InteractiveCardTarget,
-  type InteractiveChoiceQuestion,
   type InteractiveDiffFile,
   type InteractiveDispatchSelection,
   type InteractiveMediaItem,
@@ -39,6 +39,8 @@ import {
   type CompanionMediaPinScope,
 } from './companion-media-artifact-url';
 import { NativeVisualCard } from './NativeVisualCard';
+import { resolveChoiceAnswers } from './resolve-choice-answers';
+import { UnansweredChoiceHint } from './UnansweredChoiceHint';
 
 const FLOW_TYPES: readonly FlowType[] = [
   'fix-bug',
@@ -1122,17 +1124,9 @@ export function NativeInteractiveCard({
   }
 
   if (card.kind === 'choice') {
-    const resolvedAnswers = (q: InteractiveChoiceQuestion): string[] => {
-      const custom = (customInputs.get(q.id) ?? '').trim();
-      const picked = selectedOptions.get(q.id) ?? [];
-      if (q.multiSelect) {
-        const merged = [...picked];
-        if (custom && !merged.includes(custom)) merged.push(custom);
-        return merged;
-      }
-      return custom ? [custom] : picked;
-    };
-    const allAnswered = card.questions.every((q) => resolvedAnswers(q).length > 0);
+    const answers = resolveChoiceAnswers(card, selectedOptions, customInputs);
+    const unansweredHint = formatUnansweredChoiceHint(card, answers);
+    const submitDisabled = locked || unansweredHint !== '';
     return (
       <View style={cardStyles.container} testID={`companion-interactive-card-${cardKey}`}>
         <View style={cardStyles.headerRow}>
@@ -1243,12 +1237,9 @@ export function NativeInteractiveCard({
           <Pressable
             testID={`companion-interactive-submit-${cardKey}`}
             accessibilityRole="button"
-            disabled={locked || !allAnswered}
-            style={[cardStyles.primaryButton, (locked || !allAnswered) && cardStyles.disabled]}
+            disabled={submitDisabled}
+            style={[cardStyles.primaryButton, submitDisabled && cardStyles.disabled]}
             onPress={() => {
-              const answers = new Map(
-                card.questions.map((question) => [question.id, resolvedAnswers(question)] as const),
-              );
               void emitReply(
                 formatChoiceCardReply(card, answers),
                 summarizeChoiceAnswers(card, answers),
@@ -1268,6 +1259,7 @@ export function NativeInteractiveCard({
           >
             <Text style={cardStyles.ghostButtonText}>Dismiss</Text>
           </Pressable>
+          <UnansweredChoiceHint cardKey={cardKey} hint={unansweredHint} locked={locked} />
         </View>
       </View>
     );

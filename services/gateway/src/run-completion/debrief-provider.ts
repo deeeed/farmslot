@@ -5,6 +5,7 @@ import { callClaudeReadOnly } from '../host-services/claude-read-only.js';
 import { resolveAuth } from '../llm/auth-resolve.js';
 import { callLLM, piModels } from '../llm/index.js';
 import type { DebriefModelRoute } from '../runners/debrief-context.js';
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 
 import { buildTranscriptDigest } from './transcript-digest.js';
@@ -35,11 +36,20 @@ export class DebriefTruncatedError extends Error {
 /** The model of a run whose own runner is the Claude CLI; its login already owns the conversation. */
 function claudeCliModel(run: Run, context: AgentContext): string | undefined {
   if (!context.runner || !isKnownRunner(context.runner)) return undefined;
+  // A selected native profile is another account, and such a run records no account label.
+  if (run.nativeProfile || context.nativeSession?.profile) return undefined;
   const definition = getRunnerDefinition(context.runner);
   if (!definition.headlessPrintExecutables?.includes('claude')) return undefined;
   return [run.metrics.actualModel, context.model, run.metrics.model, definition.defaultModel].find(
     (model): model is string => !!model && model !== 'unknown' && definition.acceptsModel(model),
   );
+}
+
+/** Whether no account was bound, so the host's own login may see the conversation. */
+export function ranOnHostLogin(run: Run, context: AgentContext): boolean {
+  const label = run.metrics.providerAccountLabel;
+  // The launch recorded what `ambient` meant; today's account configuration may differ.
+  return !label || (label === AMBIENT_ACCOUNT_LABEL && context.nativeSession?.hostLogin === true);
 }
 
 export async function resolveDebriefProvider(
@@ -79,6 +89,8 @@ export function debriefQuestion(
   return [
     prompt,
     `The reply is rejected unless it matches this JSON Schema, including every length limit:\n${JSON.stringify(taskDebriefResponseSchema)}`,
+    // Models count characters loosely and otherwise write right up to a limit.
+    'Keep every string below 80% of its maxLength: one character over a limit rejects the whole reply.',
     'When observations were requested, each candidate cites at least one of their IDs, without repeats, and only IDs answered as explained or disputed. When none was requested, answers is an empty array, and candidates are still welcome, each with an empty observationIds array.',
     `Quoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quotedConversation}`,
   ].join('\n\n');

@@ -380,11 +380,9 @@ PI_STATIC_MODEL_FIELDS = ['id', 'name', 'api', 'reasoning', 'input', 'inputLimit
                           'contextWindow', 'maxTokens', 'thinkingLevelMap', 'compat']
 
 
-# Pi loads this from the trial's Pi home, and by path when a harness profile disables discovery.
-# It refuses tool calls that name the host's shared /tmp; the worker then retries under $TMPDIR.
+# Refuses tool calls that name the host's shared /tmp; the worker then retries under $TMPDIR.
 # Bash is matched as text, so a command that only mentions /tmp/ (a grep pattern) is refused too.
-PI_TMP_GUARD_NAME = 'farmslot-blind-tmp-guard.js'
-PI_TMP_GUARD = r'''import { realpathSync } from 'node:fs';
+TMP_GUARD = r'''import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -410,7 +408,7 @@ function isHostTmp(target) {
   return !process.env.TMPDIR || !inside(file, real(process.env.TMPDIR));
 }
 
-// As Pi's own tools read a path argument.
+// As the runners' own tools read a path argument.
 function toolPath(raw, cwd) {
   const name = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '');
   if (name.startsWith('file://')) return fileURLToPath(name);
@@ -424,19 +422,23 @@ const REFERENCE =
 // TMPDIR is always set here, so the fallback of `${TMPDIR:-/tmp}` is never used.
 const UNUSED_FALLBACK = /\$\{(?:TMPDIR|TMP|TEMP):?[-=]\/(?:private\/)?tmp\/?\}/g;
 
+const commandRefused = (command) =>
+  typeof command === 'string' &&
+  (command.replace(UNUSED_FALLBACK, '').match(REFERENCE) ?? []).some((name) =>
+    isHostTmp(path.resolve(name)),
+  );
+const fileRefused = (file, cwd) => typeof file === 'string' && isHostTmp(toolPath(file, cwd));
+'''
+
+# Pi loads this from the trial's Pi home, and by path when a harness profile disables discovery.
+PI_TMP_GUARD_NAME = 'farmslot-blind-tmp-guard.js'
+PI_TMP_GUARD = TMP_GUARD + r'''
 function refused(event, cwd) {
   const { command, path: file } = event.input ?? {};
-  if (event.toolName === 'bash')
-    return (
-      typeof command === 'string' &&
-      (command.replace(UNUSED_FALLBACK, '').match(REFERENCE) ?? []).some((name) =>
-        isHostTmp(path.resolve(name)),
-      )
-    );
+  if (event.toolName === 'bash') return commandRefused(command);
   return (
     ['read', 'write', 'edit', 'grep', 'find', 'ls'].includes(event.toolName) &&
-    typeof file === 'string' &&
-    isHostTmp(toolPath(file, cwd))
+    fileRefused(file, cwd)
   );
 }
 
@@ -445,6 +447,40 @@ export default function blindTmpGuard(pi) {
     refused(event, ctx?.cwd ?? process.cwd()) ? { block: true, reason: REFUSAL } : undefined,
   );
 }
+'''
+
+# A native Claude worker runs this as its PreToolUse hook (claude-headless.ts claudeBlindGuardArgs).
+CLAUDE_TMP_GUARD_NAME = 'claude-tmp-guard.mjs'
+CLAUDE_TMP_GUARD = TMP_GUARD + r'''
+let body = '';
+for await (const chunk of process.stdin) body += chunk;
+const { tool_name: tool, tool_input: input = {}, cwd = process.cwd() } = JSON.parse(body);
+// Only Glob's pattern is a path; Grep's is text to search for.
+const files = [input.file_path, input.notebook_path, input.path, input.filePath];
+if (tool === 'Glob') files.push(input.pattern);
+const commands = [input.command];
+// An MCP server names its arguments freely, so each one may be a path or a command, except those
+// that by name hold content.
+const CONTENT = /(?:content|text|body|message|description|query|pattern|string)s?$/i;
+const collect = (value, key) => {
+  if (typeof value === 'string') {
+    if (/^(?:file:\/)?\/[^\n]*$/.test(value)) files.push(value);
+    if (!CONTENT.test(key)) commands.push(value);
+  } else if (Array.isArray(value)) value.forEach((item) => collect(item, key));
+  else if (value && typeof value === 'object')
+    for (const [name, item] of Object.entries(value)) collect(item, name);
+};
+if (tool.startsWith('mcp__')) collect(input, '');
+if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd)))
+  console.log(
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: REFUSAL,
+      },
+    }),
+  );
 '''
 
 
@@ -1109,6 +1145,7 @@ def prepare_boundary(spec, capsule):
     (root / 'pi-configured').write_text(os.environ.get('PI_CODING_AGENT_DIR', ''))
     write_blind_pi_models(pi / 'models.json')
     write_blind_pi_guard(pi / 'extensions')
+    (root / CLAUDE_TMP_GUARD_NAME).write_text(CLAUDE_TMP_GUARD)
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'
     if not temporary.is_symlink():

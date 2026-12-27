@@ -1,11 +1,13 @@
 import { html, nothing } from 'lit';
 
-import type {
-  InteractiveChoiceCard,
-  InteractiveChoiceQuestion,
-  InteractiveNavigateCard,
+import {
+  formatUnansweredChoiceHint,
+  type InteractiveChoiceCard,
+  type InteractiveChoiceQuestion,
+  type InteractiveNavigateCard,
 } from '@farmslot/protocol';
 
+import { resolveChoiceAnswers } from './native-interactive-card-choice-model.js';
 import { renderCardLinks } from './native-interactive-card-shared-renderers.js';
 import type { NativeInteractiveCardHost } from './native-interactive-card-types.js';
 
@@ -107,6 +109,12 @@ function renderChoiceQuestion(
 
 export function renderChoiceCard(host: NativeInteractiveCardHost, card: InteractiveChoiceCard) {
   const canSubmit = host.canSubmitChoice(card);
+  const unansweredHint = host.locked
+    ? ''
+    : formatUnansweredChoiceHint(
+        card,
+        resolveChoiceAnswers(card, host.selectedOptions, host.customInputs),
+      );
   return html`<section
     class="card"
     data-testid="native-interactive-card"
@@ -149,7 +157,9 @@ export function renderChoiceCard(host: NativeInteractiveCardHost, card: Interact
       </div>
       ${host.disabled && host.disabledReason
         ? html`<span class="muted">${host.disabledReason}</span>`
-        : nothing}
+        : html`<span class="muted unanswered-hint" data-testid="interactive-choice-unanswered"
+            >${unansweredHint}</span
+          >`}
     </div>
   </section>`;
 }
