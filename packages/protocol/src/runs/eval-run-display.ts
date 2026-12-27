@@ -2,8 +2,10 @@
 import type { EvalRecipeLibraryRecord } from '../contracts/eval-recipe-libraries.js';
 import type { EvalRunDisplay, EvalRunDisplayCarrier } from '../contracts/eval-run-display.js';
 import type { EvalBlindTrial, EvalCase, EvalPackageSource } from '../contracts/evals.js';
+import type { FamilyObservabilityRunSummary } from '../contracts/family.js';
 
 import { evalReferenceView } from './eval-run-provenance.js';
+import { isEvalRun } from './eval-runs.js';
 import { evalRunDisplay, evalSourceTitle, evalTitleText } from './run-title.js';
 
 const SUMMARY_MAX_CHARS = 200;
@@ -139,12 +141,16 @@ export function evalRunIdentityView(
   };
 }
 
-/** A family of eval trials reads as its newest named trial's source; null for any other family. */
+/**
+ * A family of eval trials reads as its newest named trial's source. Null for any other family, one
+ * with a production run among its trials included: that family keeps its own work item.
+ */
 export function evalFamilyIdentityView(
-  runs: readonly (EvalRunDisplayCarrier & { ticketOrPr: string; createdAt: string })[],
+  runs: readonly (EvalRunDisplayCarrier &
+    Pick<FamilyObservabilityRunSummary, 'createdAt' | 'lane' | 'ticketOrPr'>)[],
 ): EvalRunIdentityView | null {
   const named = runs.filter((run) => evalRunDisplay(run));
-  if (named.length === 0) return null;
+  if (named.length === 0 || !runs.every(isEvalRun)) return null;
   return evalRunIdentityView(
     named.reduce((newest, run) => (run.createdAt > newest.createdAt ? run : newest)),
   );

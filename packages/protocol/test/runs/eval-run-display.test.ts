@@ -208,7 +208,11 @@ test('a family of trials reads as its newest named trial, and its own words stay
     blind: true,
     taskSummary: '',
   });
-  const trial = { ticketOrPr: 'EVAL-0123456789AB', summary: 'Opaque task' };
+  const trial = {
+    lane: 'comparison' as const,
+    ticketOrPr: 'EVAL-0123456789AB',
+    summary: 'Opaque task',
+  };
   const named = {
     ...trial,
     createdAt: '2026-12-02T00:00:00.000Z',
@@ -221,6 +225,13 @@ test('a family of trials reads as its newest named trial, and its own words stay
   ];
   assert.equal(evalFamilyIdentityView(runs)?.title, 'fix: render <Button> in toolbar');
   assert.equal(evalFamilyIdentityView([runs[2]]), null);
+  const root = {
+    ...trial,
+    lane: 'production' as const,
+    ticketOrPr: 'APP-7',
+    createdAt: '2026-11-01',
+  };
+  assert.equal(evalFamilyIdentityView([root, ...runs]), null, 'a production family keeps its own');
   assert.equal(runDisplayTitle(named).title, 'fix: render <Button> in toolbar');
   assert.equal(runOwnTitle(named).title, 'Opaque task');
 });

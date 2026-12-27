@@ -107,6 +107,13 @@ test('an earlier trial gets its display from its manifest, on reads only', async
   assert.deepEqual(display?.armLibraries, ['core', 'assets']);
   assert.equal(run.engineState?.evalExperiment?.display, undefined, 'the stored run is unchanged');
 
+  // Runs that only share the file and trial id never take a display that is already cached.
+  for (const change of [{ experimentId: 'x' }, { candidateStrategyFingerprint: 'x' }]) {
+    const other = trialRun('other', file);
+    Object.assign(other.engineState!.evalExperiment!, change);
+    assert.equal(await hydratedEvalRun(other), other);
+  }
+
   await rm(file);
   assert.deepEqual(withEvalRunDisplay(run), first, 'a manifest is read once');
 });
@@ -142,6 +149,12 @@ test('a missing, broken or foreign manifest leaves the run served as it is', asy
     'not a manifest': '{"version":1}',
     'another experiment': JSON.stringify({ ...manifest, experimentId: 'experiment-2' }),
     'another key': JSON.stringify({ ...manifest, experimentKey: '2' }),
+    'another strategy': JSON.stringify({
+      ...manifest,
+      candidateStrategies: [
+        { ...manifest.candidateStrategies[0], candidateStrategyFingerprint: 'other' },
+      ],
+    }),
     'without the trial': JSON.stringify({ ...manifest, trials: [] }),
   };
   for (const [name, content] of Object.entries(files)) {
@@ -164,8 +177,12 @@ test('a malformed library selection costs the arm, not the run', async (t) => {
   assert.deepEqual(displayOf(await hydratedEvalRun(run))?.armLibraries, []);
 });
 
-test('nothing an agent or model reads carries the display', async () => {
-  const run = trialRun('observed', '/none');
+test('nothing an agent or model reads carries the display', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'eval-run-display-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'experiment-manifest.json');
+  await writeEvalExperimentManifest(file, manifest);
+  const run = trialRun('observed', file);
   run.summary = 'Opaque task';
   run.engineState!.evalExperiment!.display = buildEvalRunDisplay(manifest.case, {
     label: 'OPERATOR label',
@@ -174,6 +191,7 @@ test('nothing an agent or model reads carries the display', async () => {
 
   const snapshot = await buildFamilyObservabilitySnapshotFromRuns([run], [run]);
   assert.equal(snapshot.runs[0]?.evalDisplay?.sourcePrNumber, 42, 'the operator page has it');
+  assert.equal(snapshot.experiments?.[0]?.case.caseId, 'app-42', 'and its experiment');
   let prompt = '';
   await generateFamilyReport(snapshot, true, {
     callLLM: async (params) => {
@@ -182,7 +200,10 @@ test('nothing an agent or model reads carries the display', async () => {
     },
   });
   assert.match(prompt, /Opaque task/);
-  assert.doesNotMatch(prompt, /evalDisplay|OPERATOR|keep totals|acme\/app#42/);
+  assert.doesNotMatch(
+    prompt,
+    /evalDisplay|OPERATOR|keep totals|acme\/app|app-42|wave 1|"prNumber":42/,
+  );
 });
 
 test('a recorded display is kept, and other runs are untouched', () => {
