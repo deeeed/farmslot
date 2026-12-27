@@ -5,9 +5,6 @@ import path from 'node:path';
 
 import { readTaskProvenance } from '@farmslot/agent-runtime';
 import {
-  EVAL_REVIEW_COMMENTS,
-  EVAL_REVIEW_REPORT,
-  type EvalEvidenceRequirement,
   evalFixTurnForPackage,
   type EvalPackageAxes,
   type EvalPackageSource,
@@ -31,6 +28,7 @@ import {
 import { writeAtomicText } from '../core/atomic-json.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
+import { finalizeEvidenceRequirements } from './evidence-requirements.js';
 import {
   readEvalExperimentManifest,
   updateEvalExperimentManifest,
@@ -436,49 +434,6 @@ function removeMissingData(items: string[], resolved: string[]): string[] {
   return items.filter((item) => !resolvedSet.has(item));
 }
 
-function finalizeEvidenceRequirements(
-  requirements: EvalEvidenceRequirement[] | undefined,
-  input: VisualEvidence & {
-    diff: FamilyDiffProvenance;
-    validationEvidence: FamilyObservabilityArtifact[];
-    /** The files that make up the worker's report. */
-    reportPaths: string[];
-  },
-): EvalEvidenceRequirement[] | undefined {
-  if (!requirements) return undefined;
-  const artifactPaths = new Set(input.validationEvidence.map((artifact) => artifact.path));
-  return requirements.map((requirement) => {
-    if (requirement.id === 'diff' && input.diff.available) {
-      return {
-        ...requirement,
-        state: 'present',
-        artifactPaths: input.diff.artifactPath
-          ? [input.diff.artifactPath]
-          : requirement.artifactPaths,
-      };
-    }
-    if (requirement.id === 'report' && input.reportPaths.every((file) => artifactPaths.has(file))) {
-      return { ...requirement, state: 'present', artifactPaths: input.reportPaths };
-    }
-    if (requirement.id === 'visuals' && input.visualEvidence.length > 0) {
-      return {
-        ...requirement,
-        state: 'present',
-        artifactPaths: input.visualEvidence.map((entry) => entry.artifact.path),
-      };
-    }
-    if (requirement.id === 'visuals' && input.rejectedVisualEvidence) {
-      const reasons = input.rejectedVisualEvidence.flatMap((m) => m.visualIntegrity?.reasons ?? []);
-      return {
-        ...requirement,
-        state: 'failed',
-        note: `Every visual was rejected: ${[...new Set(reasons)].join(', ')}`,
-      };
-    }
-    return requirement;
-  });
-}
-
 function isTemplateProvenanceRecord(value: unknown): value is TemplateProvenance {
   if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;
@@ -631,14 +586,15 @@ async function captureEvalPackage(
     ...(harnessProfile ? { harnessProfile } : {}),
     ...visuals,
     validationEvidence,
-    evidenceRequirements: finalizeEvidenceRequirements(currentPackage.evidenceRequirements, {
-      diff,
-      validationEvidence,
-      reportPaths: link.blind?.reviewInput
-        ? [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS]
-        : ['artifacts/report.md'],
-      ...visuals,
-    }),
+    evidenceRequirements: finalizeEvidenceRequirements(
+      currentPackage.evidenceRequirements,
+      link.blind,
+      {
+        diff,
+        validationEvidence,
+        ...visuals,
+      },
+    ),
     metrics,
     missingData: [...new Set(missingData)],
   };

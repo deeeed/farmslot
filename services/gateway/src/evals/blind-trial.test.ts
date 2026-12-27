@@ -224,11 +224,11 @@ const {
   DEFAULT_BLIND_KEEP_IGNORED,
   freezeBlindTrialFirstOutput,
   prepareBlindTrialGit,
-  recheckReviewCheckout,
   restoreBlindTrialGit,
   restoreFinishedBlindTrialGit,
   verifyBlindTrialForDispatch,
 } = await import('./blind-trial.js');
+const { recheckReviewCheckout } = await import('./review-checkout.js');
 const { FIRST_OUTPUT_DIFF_COPY } = await import('./output-diff-files.js');
 
 async function fixture(t: TestContext) {

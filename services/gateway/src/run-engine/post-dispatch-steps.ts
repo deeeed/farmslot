@@ -44,7 +44,7 @@ import {
   readSlotRow,
   updateSlotStatusIf,
 } from '../core/index.js';
-import { freezeBlindTrialFirstOutput, recheckReviewCheckout } from '../evals/blind-trial.js';
+import { freezeBlindTrialFirstOutput } from '../evals/blind-trial.js';
 import {
   EVAL_WORKER_BLOCKED_OUTPUT,
   evalJudgeCompleted,
@@ -56,6 +56,7 @@ import {
   readFrozenEvalFirstOutputPackage,
 } from '../evals/package-store.js';
 import { readProofOutput } from '../evals/proof-output.js';
+import { recheckReviewCheckout } from '../evals/review-checkout.js';
 import { isNodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { assertQaCompletion } from '../qa/completion.js';

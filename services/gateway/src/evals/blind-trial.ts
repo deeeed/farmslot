@@ -399,7 +399,7 @@ export async function verifyBlindTrialForDispatch(
 }
 
 /** Why the trial's isolation no longer holds. The caller rechecks slot ownership afterwards. */
-async function isolationProblem(run: Run): Promise<string | undefined> {
+export async function isolationProblem(run: Run): Promise<string | undefined> {
   try {
     const attempt = await verifyBlindTrialGit(run);
     return attempt && `Blind trial worker attempted GitHub access: ${attempt}`;
@@ -407,21 +407,6 @@ async function isolationProblem(run: Run): Promise<string | undefined> {
     // Retain failed isolation as invalid evidence, but never cross an ownership boundary.
     return (error as Error).message;
   }
-}
-
-/** A reviewer can still edit after it signals completion: checked again once it is idle. */
-export async function recheckReviewCheckout(runId: string): Promise<void> {
-  const run = getRun(runId);
-  const blind = run?.engineState?.evalExperiment?.blind;
-  if (!run || !blind?.reviewInput || !blind.firstOutput || blind.invalidReason) return;
-  const epoch = await ownedEpoch(run);
-  const invalidReason = await isolationProblem(run);
-  await ownedEpoch(run, epoch);
-  if (invalidReason)
-    await persistRunNow(
-      updateBlind(runId, { ...blind, invalidReason }),
-      'review trial checkout changed after its first output',
-    );
 }
 
 const firstOutputCaptures = new Map<string, Promise<void>>();

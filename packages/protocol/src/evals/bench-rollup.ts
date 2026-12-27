@@ -25,6 +25,23 @@ export interface EvalBenchRollupOptions {
   groupBy?: EvalBenchRollupGroupBy;
 }
 
+/** Adds what a trial measured to its arm, whatever its verdict. */
+function addMeasures(row: EvalBenchRollup, trial: EvalBenchTrial): void {
+  if (trial.reviewOutput) {
+    const { trials: reviewed, findings } = row.reviews ?? { trials: 0, findings: 0 };
+    row.reviews = { trials: reviewed + 1, findings: findings + trial.reviewOutput.findings };
+  }
+  // Include spending on unsuccessful or cancelled trials; null is never free.
+  if (trial.usage.costUsd !== null) {
+    row.costUsd += trial.usage.costUsd;
+    row.pricedTrials++;
+  }
+  if (trial.usage.turns !== null) {
+    row.turns += trial.usage.turns;
+    row.measuredTurnTrials++;
+  }
+}
+
 export function evalBenchRollups(
   trials: readonly EvalBenchTrial[],
   options?: EvalBenchRollupOptions,
@@ -133,19 +150,7 @@ export function evalBenchRollups(
         if (/^yes\b/i.test(trial.mergeable)) row.mergeable++;
       }
     } else row.unscored++;
-    if (trial.reviewOutput) {
-      const { trials: reviewed, findings } = row.reviews ?? { trials: 0, findings: 0 };
-      row.reviews = { trials: reviewed + 1, findings: findings + trial.reviewOutput.findings };
-    }
-    // Include spending on unsuccessful or cancelled trials; null is never free.
-    if (trial.usage.costUsd !== null) {
-      row.costUsd += trial.usage.costUsd;
-      row.pricedTrials++;
-    }
-    if (trial.usage.turns !== null) {
-      row.turns += trial.usage.turns;
-      row.measuredTurnTrials++;
-    }
+    addMeasures(row, trial);
   }
   return [...groups.values()]
     .map(({ row, cases }) => ({ ...row, cases: cases.size }))
