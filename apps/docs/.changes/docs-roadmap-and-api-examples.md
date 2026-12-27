@@ -1,0 +1,1 @@
+- Shorten the public roadmap to what works, what is being finished and what is being considered, and add tested Gateway API examples for the CLI and a WebSocket client.
