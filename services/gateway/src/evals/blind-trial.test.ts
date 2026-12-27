@@ -212,6 +212,13 @@ mock.module('./proof-output.js', {
     readProofOutput: async () => undefined,
   },
 });
+let reviewProblem: string | undefined;
+mock.module('./review-output.js', {
+  namedExports: {
+    freezeReviewOutput: async () => reviewProblem,
+    readReviewOutput: async () => undefined,
+  },
+});
 const {
   auditBlindTrialTask,
   DEFAULT_BLIND_KEEP_IGNORED,
@@ -221,6 +228,7 @@ const {
   restoreFinishedBlindTrialGit,
   verifyBlindTrialForDispatch,
 } = await import('./blind-trial.js');
+const { recheckReviewCheckout } = await import('./review-checkout.js');
 const { FIRST_OUTPUT_DIFF_COPY } = await import('./output-diff-files.js');
 
 async function fixture(t: TestContext) {
@@ -472,6 +480,44 @@ test('a recorded GitHub access attempt makes the frozen first output invalid', a
     'Blind trial worker attempted GitHub access: gh pr diff 291',
   );
   assert.equal(captures, 1);
+});
+
+test('a review that cannot be scored freezes as invalid with its reason', async (t) => {
+  await fixture(t);
+  reviewProblem = 'The reviewer left no report.';
+  t.after(() => (reviewProblem = undefined));
+  const blind = run.engineState!.evalExperiment!.blind!;
+  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
+  const source = { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) };
+  blind.reviewInput = { version: 1, source };
+  await freezeBlindTrialFirstOutput(run.id);
+  assert.equal(
+    run.engineState!.evalExperiment!.blind!.invalidReason,
+    'The reviewer left no report.',
+  );
+});
+
+test('a reviewer that edits after its first output voids the trial once it is idle', async (t) => {
+  await fixture(t);
+  const blind = () => run.engineState!.evalExperiment!.blind!;
+  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
+  await freezeBlindTrialFirstOutput(run.id);
+  const before = verifications;
+  verifyAllowed = false;
+  await recheckReviewCheckout(run.id);
+  assert.equal(verifications, before, 'an author trial may keep working');
+
+  blind().reviewInput = {
+    version: 1,
+    source: { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) },
+  };
+  verifyAllowed = true;
+  await recheckReviewCheckout(run.id);
+  assert.equal(blind().invalidReason, undefined, 'an untouched checkout stays valid');
+  verifyAllowed = false;
+  await recheckReviewCheckout(run.id);
+  assert.ok(blind().invalidReason);
+  assert.equal(captures, 1, 'the first output itself is never recaptured');
 });
 
 test('a finished trial restores its own Git and reports why it could not', async (t) => {

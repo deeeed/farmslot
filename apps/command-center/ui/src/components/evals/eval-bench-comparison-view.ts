@@ -5,6 +5,7 @@ import {
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
   EVAL_BENCH_TAB,
+  evalBenchArmText,
   type EvalBenchComparison,
   type EvalBenchResult,
   formatHarnessModelLabel,
@@ -153,7 +154,7 @@ export class EvalBenchComparisonView extends LitElement {
                 route: t.route,
               });
               return html`<option value=${t.runId} .selected=${ids[0] === t.runId}>
-                ${formatHarnessModelLabel(harness.id, t.model)} · ${t.route} · ${t.effort} ·
+                ${formatHarnessModelLabel(harness.id, t.model)} · ${evalBenchArmText(t)} ·
                 ${t.runId.slice(0, 8)}
               </option>`;
             })}
@@ -173,7 +174,7 @@ export class EvalBenchComparisonView extends LitElement {
                   route: t.route,
                 });
                 return html`<option value=${t.runId} .selected=${ids[1] === t.runId}>
-                  ${formatHarnessModelLabel(harness.id, t.model)} · ${t.route} · ${t.effort} ·
+                  ${formatHarnessModelLabel(harness.id, t.model)} · ${evalBenchArmText(t)} ·
                   ${t.runId.slice(0, 8)}
                 </option>`;
               })}

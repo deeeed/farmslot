@@ -2,6 +2,7 @@
 // gateway starts each through `eval.trial.start` under the suite's slot cap.
 import type { EvalDatasetCase } from '../contracts/eval-datasets.js';
 import { EVAL_NO_RECIPES_PROOF_REASON } from '../contracts/eval-recipe-libraries.js';
+import { type EvalReviewRange, evalReviewRangeProblem } from '../contracts/eval-review.js';
 import {
   type EvalPackageAxes,
   type EvalPackageSource,
@@ -18,7 +19,7 @@ import type {
   EvalTrialStartParams,
 } from '../rpc/eval.js';
 
-export const EVAL_TASK_PROFILES: readonly EvalTaskProfile[] = ['fix-bug', 'dev', 'proof'];
+export const EVAL_TASK_PROFILES: readonly EvalTaskProfile[] = ['fix-bug', 'dev', 'proof', 'review'];
 
 /** Runners an eval arm can use, the default first. */
 export const EVAL_ARM_RUNNERS: readonly ReviewRunnerId[] = [
@@ -37,7 +38,7 @@ export interface EvalLaunchProof {
   qaInputs?: Record<string, QaInput>;
 }
 
-export interface EvalLaunchCase {
+export interface EvalLaunchCase extends Partial<EvalReviewRange> {
   project: string;
   label: string;
   taskProfile: EvalTaskProfile;
@@ -93,6 +94,7 @@ export function evalDatasetLaunchCase(entry: EvalDatasetCase): EvalLaunchCase | 
     objective: entry.problemStatement ?? '',
     objectiveHash: entry.objectiveHash,
     datasetItemId: entry.caseId,
+    ...evalReviewRangeOf(entry),
     ...(proof
       ? {
           proof: {
@@ -103,6 +105,30 @@ export function evalDatasetLaunchCase(entry: EvalDatasetCase): EvalLaunchCase | 
         }
       : {}),
   };
+}
+
+/** The pinned change of a review case, and nothing for any other profile. */
+export function evalReviewRangeOf(
+  entry: { taskProfile: EvalTaskProfile } & Partial<EvalReviewRange>,
+): Partial<EvalReviewRange> {
+  const { taskProfile, baseCommit, headCommit } = entry;
+  return taskProfile === 'review' ? { baseCommit, headCommit } : {};
+}
+
+const REPOSITORY = /^[\w.-]+\/[\w.-]+$/;
+
+/** What a review case still lacks. Its range pins it, whatever commits its source recorded. */
+function reviewCaseProblem(
+  entry: Pick<EvalLaunchCase, 'label' | 'source'> & Partial<EvalReviewRange>,
+): string | null {
+  const { source, label } = entry;
+  const range = evalReviewRangeProblem(entry);
+  if (range) return `${label}: ${range}`;
+  if (source.kind === 'prior-run' || source.kind === 'package')
+    return `Review case ${label} needs a merged PR or a pinned git ref as its source.`;
+  return source.kind === 'git-ref' && !REPOSITORY.test(source.repository ?? '')
+    ? `Add the repository of ${label} as owner/repo.`
+    : null;
 }
 
 /** What a pinned ref still lacks. The gateway never resolves a ref, so its commits come with it. */
@@ -117,16 +143,18 @@ function pinnedRefProblem(
       ? `Use the full head commit of ${label}.`
       : null;
   if (!isFullCommit(source.headSha)) return `Add the full head commit to prove for ${label}.`;
-  return /^[\w.-]+\/[\w.-]+$/.test(source.repository ?? '')
+  return REPOSITORY.test(source.repository ?? '')
     ? null
     : `Add the repository of ${label} as owner/repo.`;
 }
 
 /** Why a case cannot launch yet; null when it can. */
 export function evalLaunchCaseProblem(
-  entry: Pick<EvalLaunchCase, 'label' | 'objective' | 'taskProfile' | 'proof' | 'source'>,
+  entry: Pick<EvalLaunchCase, 'label' | 'objective' | 'taskProfile' | 'proof' | 'source'> &
+    Partial<EvalReviewRange>,
 ): string | null {
-  const pinned = pinnedRefProblem(entry);
+  const pinned =
+    entry.taskProfile === 'review' ? reviewCaseProblem(entry) : pinnedRefProblem(entry);
   if (pinned) return pinned;
   if (!entry.objective.trim()) return `Add the ticket problem text for ${entry.label}.`;
   if (entry.taskProfile !== 'proof') return null;
@@ -142,6 +170,25 @@ export function evalNoRecipesProblem(
   return cases.some(({ taskProfile }) => taskProfile === 'proof')
     ? `No recipes is not available with proof cases: ${EVAL_NO_RECIPES_PROOF_REASON}.`
     : null;
+}
+
+/** Why an arm's named recipe libraries rule these cases out; null when they do not. */
+export function evalRecipeLibrariesProblem(
+  cases: readonly Pick<EvalLaunchCase, 'taskProfile'>[],
+  recipeLibraries: readonly string[] | undefined,
+): string | null {
+  return recipeLibraries?.length && cases.some(({ taskProfile }) => taskProfile === 'review')
+    ? `Recipe libraries (${recipeLibraries.join(', ')}) are not available with review cases: a reviewer reads the change and runs no recipe.`
+    : null;
+}
+
+/** The selection an arm runs with. A reviewer runs no recipe, whether or not its arm says so. */
+export function evalCaseRecipeLibraries(
+  taskProfile: EvalTaskProfile,
+  recipeLibraries: readonly string[] | undefined,
+): string[] | undefined {
+  if (recipeLibraries?.length) return [...recipeLibraries];
+  return taskProfile === 'review' || recipeLibraries ? [] : undefined;
 }
 
 /** What the `No recipes` choice means to the operator who makes it. */
@@ -160,6 +207,7 @@ export function evalExperimentCreateParams(
     ...(entry.objectiveHash ? { objectiveHash: entry.objectiveHash } : {}),
     datasetId,
     datasetItemId: entry.datasetItemId,
+    ...evalReviewRangeOf(entry),
     ...(entry.taskProfile === 'proof' && entry.proof
       ? {
           acceptanceCriteria: entry.proof.acceptanceCriteria,
@@ -174,12 +222,12 @@ export function evalSuiteCapGroupId(datasetId: string): string {
   return `suite-${datasetId}`;
 }
 
-/** A proof trial has no fix rounds: the gateway refuses the budget, so none is sent. */
+/** Proof and review trials have no fix rounds: the gateway refuses the budget, so none is sent. */
 export function evalCaseReviewRetries(
   taskProfile: EvalTaskProfile,
   reviewMaxRetries: number,
 ): number | undefined {
-  return taskProfile === 'proof' ? undefined : reviewMaxRetries;
+  return taskProfile === 'proof' || taskProfile === 'review' ? undefined : reviewMaxRetries;
 }
 
 /** The review axis an arm is recorded under, so a fix budget never reads as a first pass. */
@@ -195,12 +243,14 @@ export function evalArmAxes(input: {
   runner: string;
   model: string;
   reviewMaxRetries?: number;
-  /** A no-recipe arm has no recipe harness to record. */
+  /** A no-recipe arm has no recipe harness to record; neither has any arm on a review case. */
   noRecipes?: boolean;
 }): EvalPackageAxes {
   return {
     prompt: { name: input.taskProfile },
-    ...(input.noRecipes ? {} : { harness: { name: 'recipe-harness' } }),
+    ...(input.noRecipes || input.taskProfile === 'review'
+      ? {}
+      : { harness: { name: 'recipe-harness' } }),
     review: evalReviewAxis(input.reviewMaxRetries),
     runner: { name: input.runner },
     ...(input.model ? { model: { name: input.model } } : {}),

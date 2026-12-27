@@ -1,0 +1,1 @@
+- Add `farmslot eval dataset add-case --profile review` with `--repo` or `--pr`, `--base-commit` and `--head-commit`. `farmslot eval run` launches the case and refuses recipe libraries for it.

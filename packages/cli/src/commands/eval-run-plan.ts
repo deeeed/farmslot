@@ -4,6 +4,7 @@ import {
   evalArmAxes,
   type EvalBenchTrial,
   evalCandidateVariant,
+  evalCaseRecipeLibraries,
   evalCaseReviewRetries,
   evalCellTrialId,
   type EvalDatasetGetResult,
@@ -12,6 +13,7 @@ import {
   type EvalLaunchCase,
   evalLaunchCaseProblem,
   evalNoRecipesProblem,
+  evalRecipeLibrariesProblem,
   evalSlug,
   evalStableHash,
   isEvalReviewMaxRetries,
@@ -156,11 +158,13 @@ function launchArm(
   { taskProfile }: EvalLaunchCase,
   reviewMaxRetries?: number,
 ): EvalLaunchArm {
-  const { runner, model, recipeLibraries } = arm;
+  const { runner, model } = arm;
+  const recipeLibraries = evalCaseRecipeLibraries(taskProfile, arm.recipeLibraries);
   const noRecipes = recipeLibraries?.length === 0;
   const templateName = template?.split('/').pop() ?? taskProfile;
   return {
     ...arm,
+    recipeLibraries,
     variant: evalCandidateVariant({ taskProfile, templateName, runner, model }),
     axes: {
       ...evalArmAxes({ taskProfile, runner, model, reviewMaxRetries, noRecipes }),
@@ -228,6 +232,10 @@ export function planEvalRun(input: {
   if (!picked.length && !missing.length) problems.push(`Dataset ${datasetId} has no cases.`);
   if (request.arms.some(({ recipeLibraries }) => recipeLibraries?.length === 0))
     problems.push(...[evalNoRecipesProblem(picked) ?? []].flat());
+  for (const { label, recipeLibraries } of request.arms) {
+    const problem = evalRecipeLibrariesProblem(picked, recipeLibraries);
+    if (problem) problems.push(`Arm ${label}: ${problem}`);
+  }
   if (
     request.arms.some(({ skillsRef }) => skillsRef) &&
     picked.some(({ taskProfile }) => taskProfile === 'proof')

@@ -1,4 +1,5 @@
 import type { EvalRerunDimensions } from './eval-rerun.js';
+import type { EvalReviewOutputSummary } from './eval-review.js';
 import type { HarnessProfile } from './harness-profile.js';
 
 /** Read-only imported benchmark data. Scores remain the source judge's verdicts. */
@@ -47,6 +48,10 @@ export interface EvalBenchTrial extends EvalRerunDimensions {
   verdictVsMerged: string | null;
   mergeable: string | null;
   unscored: string | null;
+  /** The checklist a review trial followed, as its record names it. */
+  checklist?: string;
+  /** A review trial's findings, counted; absent for every other trial. */
+  reviewOutput?: EvalReviewOutputSummary;
   usage: EvalBenchUsage;
   original: EvalBenchOriginal | null;
 }
@@ -57,6 +62,8 @@ export interface EvalBenchRollup {
   modelId: string;
   route: string;
   effort: string;
+  /** Review arms that follow different checklists stay separate. */
+  checklist?: string;
   /** Resolved harness identity for `(Harness × Model)` grouping. */
   harnessId?: string;
   harnessLabel?: string;
@@ -69,6 +76,8 @@ export interface EvalBenchRollup {
   mergeable: number;
   mergeabilityKnown: number;
   unscored: number;
+  /** Review trials that left findings to count, and how many they left; absent without one. */
+  reviews?: { trials: number; findings: number };
   costUsd: number;
   pricedTrials: number;
   turns: number;

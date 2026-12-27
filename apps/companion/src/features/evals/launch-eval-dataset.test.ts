@@ -38,11 +38,12 @@ interface Sent {
 async function launch(
   refuse: (sent: Sent) => boolean = () => false,
   order: readonly EvalSheetArm[] = arms,
+  chosen = cases,
 ) {
   const sent: Sent[] = [];
   const outcome = await launchEvalDataset({
     datasetId: 'dataset-1',
-    cases,
+    cases: chosen,
     arms: order,
     reviewMaxRetries: 2,
     cap: 3,
@@ -162,4 +163,22 @@ test('the sheet names what blocks a launch', () => {
   assert.deepEqual(evalSheetProblems(cases, [arms[0], baseline]), []);
   const proof = { ...cases[0], taskProfile: 'proof' as const };
   assert.match(evalSheetProblems([proof], [baseline])[0], /No recipes is not available with proof/);
+});
+
+test('a review case launches with its commits and names a missing one', async () => {
+  const [baseCommit, headCommit] = ['a'.repeat(40), 'b'.repeat(40)];
+  const review = { ...cases[0], taskProfile: 'review' as const, baseCommit, headCommit };
+  assert.deepEqual(evalSheetProblems([review], arms), []);
+  const baseline = { ...arms[0], id: 'baseline', noRecipes: true };
+  assert.match(evalSheetProblems([review], [arms[0], baseline])[0], /same runner and model/);
+  assert.match(evalSheetProblems([{ ...review, headCommit: undefined }], arms)[0], /headCommit/);
+  const { sent } = await launch(undefined, arms, [review]);
+  const [created] = of(sent, Methods.EVAL_EXPERIMENT_CREATE);
+  assert.match(JSON.stringify(created.params), new RegExp(`${baseCommit}.*${headCommit}`));
+  const queued = of(sent, Methods.DISPATCH_QUEUE_ADD);
+  assert.equal(queued.length, 2);
+  for (const { params } of queued) {
+    assert.doesNotMatch(JSON.stringify(params), /"reviewMaxRetries"|recipe-harness/);
+    assert.match(JSON.stringify(params), /"recipeLibraries":\[\]/);
+  }
 });

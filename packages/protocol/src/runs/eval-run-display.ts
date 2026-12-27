@@ -72,7 +72,10 @@ function sourceFields(source: EvalPackageSource): Partial<EvalRunDisplay> {
   };
 }
 
-type EvalDisplayCase = Pick<EvalCase, 'caseId' | 'label' | 'problemStatement' | 'source'>;
+type EvalDisplayCase = Pick<
+  EvalCase,
+  'caseId' | 'label' | 'problemStatement' | 'source' | 'reviewInput'
+>;
 
 /** The display metadata of one trial, from its experiment's case and its own choices. */
 export function buildEvalRunDisplay(
@@ -82,7 +85,7 @@ export function buildEvalRunDisplay(
     blind?: Pick<EvalBlindTrial, 'exposed'>;
   },
 ): EvalRunDisplay {
-  const { source } = evalCase;
+  const { source, reviewInput } = evalCase;
   const reference = evalReferenceView(source).label;
   const jiraKey = sourceTicketKey(evalCase);
   const trialLabel = trial.label?.trim();
@@ -95,6 +98,14 @@ export function buildEvalRunDisplay(
     sourceKind: source.kind,
     ...sourceFields(source),
     ...(jiraKey ? { jiraKey } : {}),
+    ...(reviewInput
+      ? {
+          reviewRange: {
+            baseCommit: reviewInput.source.baseSha,
+            headCommit: reviewInput.source.headSha,
+          },
+        }
+      : {}),
     ...(trialLabel ? { trialLabel } : {}),
     armLibraries: armLibraries.filter((name): name is string => typeof name === 'string'),
     ...(Array.isArray(requested) && requested.length === 0 ? { noRecipes: true as const } : {}),
@@ -111,6 +122,8 @@ export interface EvalRunIdentityView {
   caseLabel: string;
   sourceUrl: string | null;
   jiraKey: string | null;
+  /** `Review 1a2b3c4..5d6e7f8`; null when the trial does not review a change. */
+  reviewRange: string | null;
   trialLabel: string | null;
   blind: boolean;
   /** `core + assets`, or `No recipes`; null when the trial made no selection. */
@@ -123,6 +136,11 @@ const comparable = (text: string) => text.replace(/^\w+(?:\([^)]*\))?!?:\s*/, ''
 
 const evalArmLabel = ({ armLibraries, noRecipes }: EvalRunDisplay): string | null =>
   noRecipes ? 'No recipes' : armLibraries.join(' + ') || null;
+
+const evalReviewRangeLabel = ({ reviewRange }: EvalRunDisplay): string | null =>
+  reviewRange
+    ? `Review ${reviewRange.baseCommit.slice(0, 7)}..${reviewRange.headCommit.slice(0, 7)}`
+    : null;
 
 /** Null for a run without display metadata: its surfaces stay as they are. */
 export function evalRunIdentityView(
@@ -138,6 +156,7 @@ export function evalRunIdentityView(
     caseLabel: display.caseLabel,
     sourceUrl: display.sourceUrl ?? null,
     jiraKey: display.jiraKey ?? null,
+    reviewRange: evalReviewRangeLabel(display),
     trialLabel: display.trialLabel ?? null,
     blind: display.blind,
     arm: evalArmLabel(display),
@@ -170,6 +189,8 @@ export function evalRunSearchTerms(run: EvalRunDisplayCarrier): string[] {
     display.sourceTitle,
     display.taskSummary,
     display.jiraKey,
+    display.reviewRange?.baseCommit,
+    display.reviewRange?.headCommit,
     display.trialLabel,
     ...display.armLibraries,
     evalArmLabel(display),

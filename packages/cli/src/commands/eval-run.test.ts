@@ -119,6 +119,36 @@ test('a dry run plans the same trials and writes nothing', async () => {
   assert.deepEqual(ids(real.trials), ids(dry.trials));
 });
 
+const [baseCommit, headCommit] = ['a'.repeat(40), 'b'.repeat(40)];
+
+test('a review wave carries its commits, and never a fix budget', async () => {
+  const review = stored('review', { taskProfile: 'review', baseCommit, headCommit });
+  const replies = {
+    [Methods.EVAL_DATASET_GET]: {
+      dataset: { datasetId: 'suite', project: 'shop' },
+      cases: [review],
+    },
+  };
+  const client = gateway(replies);
+  const arm = ['codex/m1', 'claude/m2'];
+  const wave = await evalRun(client, options({ arm, reviewMaxRetries: '2' }));
+  assert.equal(wave.trials.length, 2);
+  const [created] = client.sent.filter(({ method }) => method === Methods.EVAL_EXPERIMENT_CREATE);
+  assert.match(JSON.stringify(created.params), new RegExp(`"baseCommit":"${baseCommit}"`));
+  assert.match(JSON.stringify(created.params), new RegExp(`"headCommit":"${headCommit}"`));
+  for (const { params } of client.sent.filter(({ method }) => method === Methods.EVAL_TRIAL_START))
+    assert.doesNotMatch(JSON.stringify(params), /"reviewMaxRetries"|recipe-harness/);
+  await assert.rejects(
+    evalRun(gateway(replies), options({ arm: ['codex/m1,recipes=core'] })),
+    /not available with review cases/,
+  );
+  // A reviewer runs no recipe either way, so the baseline would pay for the same review twice.
+  await assert.rejects(
+    evalRun(gateway(replies), options({ arm: ['codex/m1', 'codex/m1,recipes=none'] })),
+    /Two arms are identical/,
+  );
+});
+
 test('a wave that breaks a guard is refused before any write', async () => {
   const proof = stored('proof', {
     taskProfile: 'proof',
@@ -250,6 +280,34 @@ test('a case comes from a PR and its problem text, or whole from a file', (t) =>
   assert.throws(() => addCaseParams({ ...flags, profile: 'proof' }), /pass it with --file/);
   assert.throws(() => addCaseParams({ ...flags, profile: 'chore' }), /taskProfile/);
   assert.throws(() => addCaseParams({ dataset: 'suite' }), /--file <json>, or with --pr/);
+  const review = {
+    dataset: 'suite',
+    profile: 'review',
+    repo: 'acme/shop',
+    problemFile,
+    baseCommit,
+    headCommit,
+  };
+  assert.deepEqual(addCaseParams(review).case, {
+    source: { kind: 'git-ref', ref: headCommit, repository: 'acme/shop' },
+    taskProfile: 'review',
+    baseCommit,
+    headCommit,
+    problemStatement: 'Totals are wrong',
+  });
+  const fromPr = addCaseParams({ ...review, repo: undefined, pr: 'acme/shop#7' });
+  assert.equal(fromPr.case.source.kind, 'merged-pr');
+  for (const [fields, expected] of [
+    [{ baseCommit: undefined }, /needs baseCommit.*--base-commit/],
+    [{ headCommit: undefined }, /needs headCommit/],
+    [{ headCommit: 'main' }, /needs headCommit/],
+    [{ profile: 'dev' }, /--repo goes with --profile review/],
+    [{ profile: 'dev', repo: undefined, pr: 'acme/shop#7' }, /go with --profile review/],
+    [{ pr: 'acme/shop#7' }, /not both/],
+  ] as const)
+    assert.throws(() => addCaseParams({ ...review, ...fields }), expected);
+  writeFileSync(file, JSON.stringify({ ...addCaseParams(review).case, headCommit: undefined }));
+  assert.throws(() => addCaseParams({ dataset: 'suite', file }), /needs headCommit/);
   writeFileSync(file, '{');
   assert.throws(() => addCaseParams({ dataset: 'suite', file }), /not valid JSON/);
 });

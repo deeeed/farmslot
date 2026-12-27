@@ -719,6 +719,61 @@ for (const verdict of ['pass', 'issues'] as const) {
   });
 }
 
+test('a review package has its report once both of its files are captured', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-review-report-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  const { packagePath, blind } = run.engineState!.evalExperiment!;
+  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
+  const source = { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) };
+  blind!.reviewInput = { version: 1, source };
+  await writeResultPackageManifest(packagePath, {
+    ...(await readResultPackageManifest(packagePath)),
+    evidenceRequirements: [{ id: 'report', label: 'Report', state: 'missing' }],
+  });
+  const report = path.join(root, 'task/artifacts/review-report.md');
+  await writeFile(report, '# Review\n');
+  const comments = path.join(root, 'task/artifacts/line-comments.json');
+  await writeFile(comments, '{"comments":[]}');
+  const { materializeRunBundle, openRunBundleStore } = await import('@farmslot/run-bundle');
+  const { runBundleHome, runBundleStore } = await import('../run-completion/retained-artifacts.js');
+  const { runsDirectory } = await import('../runs/store.js');
+  const taskDir = path.join(root, 'task');
+  const artifacts = await scanResultPackageArtifacts(taskDir, run);
+  await openRunBundleStore({ runsDir: runsDirectory(), home: runBundleHome(), create: true });
+  const { ref } = await materializeRunBundle({
+    store: await runBundleStore(),
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts,
+    manifestDigest: createHash('sha256').update(JSON.stringify(artifacts)).digest('hex'),
+    captureKey: 'eval-review-first-output',
+    commit: async () => {},
+  });
+  blind!.firstOutput!.artifactBundle = ref;
+  // The reviewer rewrites its answer after the capture its judge reads.
+  await writeFile(comments, '{"comments":[{"late":true}]}');
+  const { evidenceRequirements, validationEvidence } = await freezeEvalFirstOutputPackage(run, {});
+  const digest = (items: typeof artifacts) =>
+    items.find(({ path: file }) => file === 'artifacts/line-comments.json')?.sha256;
+  assert.ok(digest(artifacts));
+  assert.equal(digest(validationEvidence), digest(artifacts), 'the package lists what was judged');
+  run.steps = [
+    { name: 'review', status: 'done', outputs: { verdict: 'pass', retryCount: 0, attempts: [] } },
+  ];
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.equal(digest(finalized?.validationEvidence ?? []), digest(artifacts));
+  assert.deepEqual(evidenceRequirements, [
+    {
+      id: 'report',
+      label: 'Report',
+      state: 'present',
+      artifactPaths: ['artifacts/review-report.md', 'artifacts/line-comments.json'],
+    },
+  ]);
+});
+
 for (const retained of [true, false]) {
   test(`a fix turn is packaged beside the first output; frozen bundle retained: ${retained}`, async (t) => {
     const root = await mkdtemp(path.join(tmpdir(), 'eval-fix-turn-'));

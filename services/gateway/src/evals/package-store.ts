@@ -5,12 +5,12 @@ import path from 'node:path';
 
 import { readTaskProvenance } from '@farmslot/agent-runtime';
 import {
-  type EvalEvidenceRequirement,
   evalFixTurnForPackage,
   type EvalPackageAxes,
   type EvalPackageSource,
   type EvalProofInput,
   type EvalRecipeLibrarySelection,
+  type EvalReviewInput,
   type EvalTaskProfile,
   type FamilyDiffProvenance,
   type FamilyObservabilityArtifact,
@@ -28,6 +28,7 @@ import {
 import { writeAtomicText } from '../core/atomic-json.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
+import { finalizeEvidenceRequirements } from './evidence-requirements.js';
 import {
   readEvalExperimentManifest,
   updateEvalExperimentManifest,
@@ -54,6 +55,7 @@ import {
   type ScanResultPackageArtifactsOptions,
 } from './package-artifacts.js';
 import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
+import { suppliedSource } from './trial-policy.js';
 import { withPinnedRecipeLibraries } from './trial-recipe-libraries.js';
 import {
   captureVisualEvidence,
@@ -140,6 +142,7 @@ export function computeExperimentKey(input: {
   source: EvalPackageSource;
   taskProfile: EvalTaskProfile;
   proof?: EvalProofInput;
+  reviewInput?: EvalReviewInput;
   objectiveHash: string;
   rubricId: string;
   rubricVersion: string;
@@ -155,6 +158,7 @@ export function computeExperimentKey(input: {
     stableJson({
       kind: 'eval-experiment-key-v1',
       proof: input.proof,
+      reviewInput: input.reviewInput,
       project: input.project,
       source: canonicalSource(input.source),
       taskProfile: input.taskProfile,
@@ -431,47 +435,6 @@ function removeMissingData(items: string[], resolved: string[]): string[] {
   return items.filter((item) => !resolvedSet.has(item));
 }
 
-function finalizeEvidenceRequirements(
-  requirements: EvalEvidenceRequirement[] | undefined,
-  input: VisualEvidence & {
-    diff: FamilyDiffProvenance;
-    validationEvidence: FamilyObservabilityArtifact[];
-  },
-): EvalEvidenceRequirement[] | undefined {
-  if (!requirements) return undefined;
-  const artifactPaths = new Set(input.validationEvidence.map((artifact) => artifact.path));
-  return requirements.map((requirement) => {
-    if (requirement.id === 'diff' && input.diff.available) {
-      return {
-        ...requirement,
-        state: 'present',
-        artifactPaths: input.diff.artifactPath
-          ? [input.diff.artifactPath]
-          : requirement.artifactPaths,
-      };
-    }
-    if (requirement.id === 'report' && artifactPaths.has('artifacts/report.md')) {
-      return { ...requirement, state: 'present', artifactPaths: ['artifacts/report.md'] };
-    }
-    if (requirement.id === 'visuals' && input.visualEvidence.length > 0) {
-      return {
-        ...requirement,
-        state: 'present',
-        artifactPaths: input.visualEvidence.map((entry) => entry.artifact.path),
-      };
-    }
-    if (requirement.id === 'visuals' && input.rejectedVisualEvidence) {
-      const reasons = input.rejectedVisualEvidence.flatMap((m) => m.visualIntegrity?.reasons ?? []);
-      return {
-        ...requirement,
-        state: 'failed',
-        note: `Every visual was rejected: ${[...new Set(reasons)].join(', ')}`,
-      };
-    }
-    return requirement;
-  });
-}
-
 function isTemplateProvenanceRecord(value: unknown): value is TemplateProvenance {
   if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;
@@ -559,7 +522,8 @@ async function captureEvalPackage(
     (await scanResultPackageArtifacts(taskDir, run, false, artifactOptions));
   const visuals = await captureVisualEvidence(taskDir, run, validationEvidence, artifactOptions);
   const missingData = computeCaptureMissingData(currentPackage.missingData, {
-    diffAvailable: diff.available,
+    // A review leaves findings, so its empty diff is not missing.
+    diffAvailable: diff.available || Boolean(link.blind?.reviewInput),
     hasValidationEvidence: validationEvidence.length > 0,
     visuals,
     hasTemplateProvenance: Boolean(templateProvenance),
@@ -609,6 +573,7 @@ async function captureEvalPackage(
     ...currentPackage,
     ...withPinnedRecipeLibraries(currentPackage, taskDir),
     comparisonEligibility: trialComparisonEligibility(run, link.blind),
+    ...(await (await import('./review-output.js')).reviewOutputRecord(run)),
     ...(link.blind?.firstOutput?.proofPackage
       ? { proofOutputSha256: link.blind.firstOutput.proofPackage.sha256 }
       : {}),
@@ -622,11 +587,15 @@ async function captureEvalPackage(
     ...(harnessProfile ? { harnessProfile } : {}),
     ...visuals,
     validationEvidence,
-    evidenceRequirements: finalizeEvidenceRequirements(currentPackage.evidenceRequirements, {
-      diff,
-      validationEvidence,
-      ...visuals,
-    }),
+    evidenceRequirements: finalizeEvidenceRequirements(
+      currentPackage.evidenceRequirements,
+      link.blind,
+      {
+        diff,
+        validationEvidence,
+        ...visuals,
+      },
+    ),
     metrics,
     missingData: [...new Set(missingData)],
   };
@@ -655,6 +624,7 @@ export async function readFrozenEvalFirstOutputPackage(
     snapshot.diff.headSha !== first.headSha ||
     (run.engineState?.evalExperiment?.blind?.proof &&
       snapshot.proofOutputSha256 !== first.proofPackage?.sha256) ||
+    snapshot.reviewOutput?.sha256 !== first.reviewPackage?.sha256 ||
     snapshot.diff.baseSha !== first.diff.baseSha ||
     snapshot.packageHash !== computePackageHash(snapshot)
   )
@@ -689,6 +659,8 @@ export async function freezeEvalFirstOutputPackage(
   const { workerBundleRef, frozenValidationEvidence } = await resolveFirstOutputFreezeInputs(run);
   const snapshot = await captureEvalPackage(run, current, metrics, {
     bundleRef: workerBundleRef ?? null,
+    // The judge reads the captured review, so the package lists that capture, not a later edit.
+    preferBundle: Boolean(link.blind.reviewInput),
     ...(frozenValidationEvidence ? { frozenValidationEvidence } : {}),
   });
   const first = link.blind.firstOutput;
@@ -707,7 +679,7 @@ export async function freezeEvalFirstOutputPackage(
       snapshot.validationEvidence.filter(
         ({ path: file }) => !['artifacts/diff.txt', 'artifacts/diff-stat.json'].includes(file),
       ),
-      link.blind.proof && workerBundleRef
+      suppliedSource(link.blind) && workerBundleRef
         ? (relativePath) => resolveFrozenBundleSourcePath(run, workerBundleRef, relativePath)
         : undefined,
     ),
@@ -736,7 +708,7 @@ async function finalizeFrozenFirstOutputSnapshot(
     frozen.validationEvidence.map(({ path: file }) => file),
     {
       bundleRef: workerBundleRef ?? null,
-      preferBundle: Boolean((blind?.proof || blind?.fixTurn) && workerBundleRef),
+      preferBundle: Boolean((suppliedSource(blind) || blind?.fixTurn) && workerBundleRef),
     },
   );
   const verified = verifyFrozenEvidence(frozen, frozenActual, Boolean(blind?.fixTurn));

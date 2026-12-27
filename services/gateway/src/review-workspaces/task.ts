@@ -106,11 +106,11 @@ import {
   prepareReviewCoverage,
   verifyReviewCoverage,
 } from './coverage.js';
+import { parseSkillReviewLineComments } from './line-comments.js';
 import { resolveReviewWorkspacePool } from './pool.js';
 import {
   applySkillRoundConvergenceGuard,
   buildSkillReviewTaskMarkdown,
-  parseSkillReviewLineComments,
   skillReviewInputArtifactPaths,
   workspaceReviewBudgetAndConvergence,
   workspaceReviewDiffInstruction,

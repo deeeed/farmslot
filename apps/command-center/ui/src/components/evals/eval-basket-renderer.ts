@@ -1,12 +1,13 @@
 import { html, nothing } from 'lit';
 
-import type { EvalDatasetSummary } from '@farmslot/protocol';
+import { type EvalDatasetSummary, evalReviewRangeOf } from '@farmslot/protocol';
 
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 
 import {
   renderProfileBadge,
   renderProofFields,
+  renderReviewFields,
   renderTaskProfileChoice,
 } from './eval-case-fields.js';
 import {
@@ -39,7 +40,10 @@ function caseSourceText(item: EvalSelectedCase): string {
       : source.kind === 'package'
         ? source.packagePath
         : source.ref;
-  return `${item.project} · ${ref}`;
+  const { baseCommit, headCommit } = evalReviewRangeOf(item);
+  const range =
+    baseCommit && headCommit ? ` · ${baseCommit.slice(0, 7)}..${headCommit.slice(0, 7)}` : '';
+  return `${item.project} · ${ref}${range}`;
 }
 
 function renderDatasetPicker(options: EvalBasketOptions) {
@@ -128,6 +132,7 @@ function renderOwnCase(options: EvalBasketOptions, item: EvalSelectedCase) {
         <span class="field-label">Task profile</span>
         ${renderTaskProfileChoice(item.taskProfile, (taskProfile) => update({ taskProfile }))}
       </div>
+      ${renderReviewFields(item.taskProfile, item, update)}
       <label class="wide"
         >Ticket problem
         <textarea

@@ -18,7 +18,7 @@ import { github, type GitHubService } from '../integrations/github-client.js';
 
 import { FULL_COMMIT } from './blind-inputs.js';
 import { computeExperimentKey } from './package-store.js';
-import { usesEvalTrialCapsule } from './trial-policy.js';
+import { suppliedSource, usesEvalTrialCapsule } from './trial-policy.js';
 
 export const SCRUBBED_PROOF_IDENTITY = 'Farmslot Blind Eval <blind@farmslot.invalid>';
 export const SCRUBBED_PROOF_TIMESTAMP = '946684800 +0000';
@@ -58,8 +58,8 @@ export function buildScrubbedCommitSha(
   return createHash(algorithm).update(header).update(body).digest('hex');
 }
 
-/** Return the scrubbed base/head commits when present, or the raw proof commits for legacy records. */
-export function effectiveProofCommits(proof: EvalProofInput | EvalProofSource): {
+/** Return the scrubbed base/head commits when present, or the raw commits for legacy proof records. */
+export function effectiveProofCommits(proof: Pick<EvalProofInput, 'source'> | EvalProofSource): {
   baseSha: string;
   headSha: string;
 } {
@@ -387,14 +387,15 @@ export async function resolveTrialProof(
   );
 }
 
-/** Prepare options for a blind capsule trial, keeping Runway pinned to the real proof head commit. */
+/** Prepare options for a blind capsule trial, keeping Runway pinned to the real head commit of a supplied change. */
 export function blindPrepareBaseOptions(blind: EvalBlindTrial | undefined): {
   blindBaseSha?: string;
   pinnedPrepareBaseSha?: string;
 } {
   if (!usesEvalTrialCapsule(blind) || !blind) return {};
+  const source = suppliedSource(blind);
   return {
     blindBaseSha: blind.baseSha,
-    ...(blind.proof ? { pinnedPrepareBaseSha: blind.proof.source.headSha } : {}),
+    ...(source ? { pinnedPrepareBaseSha: source.headSha } : {}),
   };
 }

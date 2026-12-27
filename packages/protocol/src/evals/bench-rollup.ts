@@ -1,12 +1,54 @@
 import type { EvalBenchRollup, EvalBenchTrial } from '../contracts/eval-bench.js';
+import { evalReviewOutputText } from '../contracts/eval-review.js';
 import { resolveEvalHarnessIdentity } from '../contracts/harness-profile.js';
 
 const SOLVED = new Set(['MATCHES-REF', 'ACCEPTABLE-ALT']);
+
+/** The judge's verdict, with the finding counts of a review trial. */
+export function evalBenchVerdictText(
+  trial: Pick<EvalBenchTrial, 'unscored' | 'verdict' | 'reviewOutput'>,
+): string {
+  const verdict = trial.unscored ? `Unscored: ${trial.unscored}` : (trial.verdict ?? 'Unjudged');
+  return trial.reviewOutput ? `${verdict} · ${evalReviewOutputText(trial.reviewOutput)}` : verdict;
+}
+
+/** `hosted · high · strict.md`: what sets an arm apart beside its harness and model. */
+export function evalBenchArmText({
+  route,
+  effort,
+  checklist,
+}: Pick<EvalBenchTrial, 'route' | 'effort' | 'checklist'>): string {
+  return [route, effort, checklist].filter(Boolean).join(' · ');
+}
+
+/** `7 findings in 2 reviews`; null for an arm without a counted review. */
+export function evalBenchReviewsText({ reviews }: Pick<EvalBenchRollup, 'reviews'>): string | null {
+  if (!reviews) return null;
+  const { trials, findings } = reviews;
+  return `${findings} finding${findings === 1 ? '' : 's'} in ${trials} review${trials === 1 ? '' : 's'}`;
+}
 
 export type EvalBenchRollupGroupBy = 'harness-model' | 'model';
 
 export interface EvalBenchRollupOptions {
   groupBy?: EvalBenchRollupGroupBy;
+}
+
+/** Adds what a trial measured to its arm, whatever its verdict. */
+function addMeasures(row: EvalBenchRollup, trial: EvalBenchTrial): void {
+  if (trial.reviewOutput) {
+    const { trials: reviewed, findings } = row.reviews ?? { trials: 0, findings: 0 };
+    row.reviews = { trials: reviewed + 1, findings: findings + trial.reviewOutput.findings };
+  }
+  // Include spending on unsuccessful or cancelled trials; null is never free.
+  if (trial.usage.costUsd !== null) {
+    row.costUsd += trial.usage.costUsd;
+    row.pricedTrials++;
+  }
+  if (trial.usage.turns !== null) {
+    row.turns += trial.usage.turns;
+    row.measuredTurnTrials++;
+  }
 }
 
 export function evalBenchRollups(
@@ -34,18 +76,13 @@ export function evalBenchRollups(
     const extensionVersion = trial.harnessProfile?.extensionVersion ?? '';
     // Route and effort are part of an arm. In harness-model mode, harness profile,
     // extension version, and recorded-vs-inferred provenance stay distinct too.
-    const key =
-      groupBy === 'model'
-        ? JSON.stringify([trial.problemType, trial.modelId, trial.route, trial.effort])
-        : JSON.stringify([
-            trial.problemType,
-            harness.id,
-            extensionVersion,
-            harness.inferred ? 'inferred' : 'recorded',
-            trial.modelId,
-            trial.route,
-            trial.effort,
-          ]);
+    const arm = [trial.modelId, trial.route, trial.effort, trial.checklist];
+    const provenance = [harness.id, extensionVersion, harness.inferred ? 'inferred' : 'recorded'];
+    const key = JSON.stringify([
+      trial.problemType,
+      ...(groupBy === 'model' ? [] : provenance),
+      ...arm,
+    ]);
     let group = groups.get(key);
     if (!group) {
       group = {
@@ -60,6 +97,7 @@ export function evalBenchRollups(
           modelId: trial.modelId,
           route: trial.route,
           effort: trial.effort,
+          ...(trial.checklist ? { checklist: trial.checklist } : {}),
           harnessId: harness.id,
           harnessLabel: harness.label,
           harnessInferred: harness.inferred,
@@ -117,15 +155,7 @@ export function evalBenchRollups(
         if (/^yes\b/i.test(trial.mergeable)) row.mergeable++;
       }
     } else row.unscored++;
-    // Include spending on unsuccessful or cancelled trials; null is never free.
-    if (trial.usage.costUsd !== null) {
-      row.costUsd += trial.usage.costUsd;
-      row.pricedTrials++;
-    }
-    if (trial.usage.turns !== null) {
-      row.turns += trial.usage.turns;
-      row.measuredTurnTrials++;
-    }
+    addMeasures(row, trial);
   }
   return [...groups.values()]
     .map(({ row, cases }) => ({ ...row, cases: cases.size }))
@@ -138,6 +168,7 @@ export function evalBenchRollups(
           b.harnessProfile?.extensionVersion ?? '',
         ) ||
         a.route.localeCompare(b.route) ||
+        (a.checklist ?? '').localeCompare(b.checklist ?? '') ||
         a.effort.localeCompare(b.effort),
     );
 }

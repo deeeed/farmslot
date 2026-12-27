@@ -86,6 +86,8 @@ await store.upsertCase({
     proof: proofInputFixture(),
   },
 });
+// Review cases are added by hand in the proof, which starts from an empty dataset.
+const reviews = await store.create({ project: 'demo', label: 'Reviewer comparison' });
 // A project directory of its own, where a launch writes its experiments.
 const project = path.join(process.env.FARMSLOT_PROJECTS_DIR!, 'demo');
 mkdirSync(project, { recursive: true });
@@ -195,6 +197,7 @@ writeFileSync(
     dataset: dataset.datasetId,
     pinned: pinned.datasetId,
     proof: proof.datasetId,
+    reviews: reviews.datasetId,
   }),
 );
 // Three benchmark records of one case, so Scorecards has rows to rank and compare.
@@ -229,11 +232,50 @@ for (const [runId, runner, model, verdict, costUsd] of bench)
       usage: { costUsd, turns: 41, wallMinutes: 21 },
     }),
   );
+// Two finished reviews of one pinned change by one model with two checklists, for the scorecards and their comparison.
+const reviewBench = [
+  ['bench-review-1', 'codex', 'strict.md', 3],
+  ['bench-review-2', 'codex', 'quick.md', 1],
+] as const;
+for (const [runId, runner, template, major] of reviewBench)
+  writeFileSync(
+    path.join(benchRoot, `trial-records/${runId}.json`),
+    JSON.stringify({
+      schema: 'bench-trial/1',
+      runId,
+      dataset: 'shop-bench',
+      task: {
+        item: 'Review of the cart change',
+        profile: 'review',
+        area: 'Checkout',
+        sizeClass: 'small',
+        refRepo: 'example/shop',
+        refPr: 77,
+      },
+      arm: {
+        runner,
+        template,
+        model: 'GPT-6.3',
+        modelId: 'gpt-6.3',
+        effort: 'high',
+        route: 'hosted',
+      },
+      reference: { prereview: { base: 'base', head: 'head' } },
+      outcome: {
+        vsPrereview: { verdict: 'ACCEPTABLE-ALT' },
+        reviewOutput: { sha256: 'a'.repeat(64), findings: major, severities: { major } },
+      },
+      usage: { costUsd: 1, turns: 9, wallMinutes: 4 },
+    }),
+  );
 writeFileSync(
   path.join(benchRoot, 'trial-records/index.json'),
   JSON.stringify({
     schema: 'bench-trial-index/1',
-    trials: bench.map(([runId]) => ({ runId, file: `trial-records/${runId}.json` })),
+    trials: [...bench, ...reviewBench].map(([runId]) => ({
+      runId,
+      file: `trial-records/${runId}.json`,
+    })),
   }),
 );
 process.exit(0);

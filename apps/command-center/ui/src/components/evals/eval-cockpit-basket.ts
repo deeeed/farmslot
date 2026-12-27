@@ -4,6 +4,7 @@ import {
   EVAL_DATASET_VIEW,
   type EvalDatasetGetResult,
   type EvalDatasetListResult,
+  evalReviewRangeProblem,
   type EvalTaskProfile,
   isFullCommit,
   Methods,
@@ -31,6 +32,10 @@ import {
 } from './eval-dataset-launch.js';
 import {
   addCasesToBasket,
+  selectedCaseFromCatalog,
+  updateSelectedCase,
+} from './eval-selected-case.js';
+import {
   buildCaseCatalog,
   catalogItemFromManual,
   criteriaFromText,
@@ -40,9 +45,7 @@ import {
   type EvalSelectedCase,
   filterCaseCatalog,
   findCatalogItemForPrRef,
-  selectedCaseFromCatalog,
   sortCaseCatalog,
-  updateSelectedCase,
 } from './eval-suite-helpers.js';
 
 /** The cases of a planned suite: a stored dataset's, plus any the operator adds. */
@@ -244,7 +247,8 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
   }
 
   protected _matchingManualPrCatalogItem(): EvalCaseCatalogItem | null {
-    if (this._manualKind !== 'merged-pr') return null;
+    // A review reads its own pinned range, so the run that made the PR is not its source.
+    if (this._manualKind !== 'merged-pr' || this._manualTaskProfile === 'review') return null;
     return findCatalogItemForPrRef(this._catalogItems(), this._manualPrRef);
   }
 
@@ -252,6 +256,16 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
     const item = this._matchingManualPrCatalogItem() ?? this._manualItem();
     if (!item) {
       this._error = 'Fill the manual case source before adding it';
+      return;
+    }
+    const range = {
+      baseCommit: this._manualGitBaseSha.trim(),
+      headCommit: this._manualGitHeadSha.trim(),
+    };
+    const review = this._manualTaskProfile === 'review';
+    const rangeProblem = review ? evalReviewRangeProblem(range) : null;
+    if (rangeProblem) {
+      this._error = rangeProblem;
       return;
     }
     if (item.source.kind === 'git-ref' && !isFullCommit(item.source.baseSha)) {
@@ -266,6 +280,7 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
         acceptanceCriteria: criteriaFromText(this._manualCriteria),
         qaProfileId: this._manualQaProfile.trim(),
       },
+      ...(review ? range : {}),
     });
     this._manualLabel = '';
     this._manualObjective = '';

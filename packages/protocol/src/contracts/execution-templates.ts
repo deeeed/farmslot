@@ -1,3 +1,5 @@
+import { isRecord as isPlainRecord } from '../recipe/common.js';
+
 /** Portable execution-template contracts shared by control planes and workers. */
 
 export type ExecutionTemplateRunMode = 'autonomous' | 'interactive' | 'validation';
@@ -355,4 +357,46 @@ export interface ExecutionTemplateOptions {
   filteredSources: DomainRestrictedExecutionTemplateSource[];
   /** Configured selection defaults from the project pack, when any exist. */
   defaults?: ExecutionTemplateDefault[];
+}
+
+export function isPortableRelativePath(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    !value.startsWith('/') &&
+    !value.startsWith('\\\\') &&
+    !/^[A-Za-z]:[\\/]/.test(value) &&
+    !value.split(/[\\/]/).includes('..')
+  );
+}
+
+const isOptionalText = (value: unknown) => value == null || typeof value === 'string';
+
+export function isExecutionTemplateReference(value: unknown): value is ExecutionTemplateReference {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.id === 'string' &&
+    value.id.length > 0 &&
+    typeof value.sourceId === 'string' &&
+    value.sourceId.length > 0 &&
+    typeof value.flow === 'string' &&
+    value.flow.length > 0 &&
+    // Records persisted before templates lost their run mode still carry
+    // `runMode`; it is read tolerantly and never required.
+    Array.isArray(value.platforms) &&
+    value.platforms.every((item) => typeof item === 'string') &&
+    Array.isArray(value.labels) &&
+    value.labels.every((item) => typeof item === 'string') &&
+    isPortableRelativePath(value.relativePath) &&
+    (value.sourceRevision == null ||
+      (typeof value.sourceRevision === 'string' && /^[0-9a-f]{40}$/i.test(value.sourceRevision))) &&
+    (value.sourceDirty == null || typeof value.sourceDirty === 'boolean') &&
+    isOptionalText(value.version) &&
+    typeof value.sha256 === 'string' &&
+    /^[0-9a-f]{64}$/i.test(value.sha256) &&
+    (value.renderedSha256 == null ||
+      (typeof value.renderedSha256 === 'string' && /^[0-9a-f]{64}$/i.test(value.renderedSha256))) &&
+    (value.skillsSourceOverride == null ||
+      isSkillsSourceOverrideProvenance(value.skillsSourceOverride))
+  );
 }

@@ -24,6 +24,7 @@ import {
 } from '../tasks/execution-template-catalog.js';
 
 import { FULL_COMMIT, stablePatchId } from './blind-inputs.js';
+import { fetchCommittedRange } from './committed-range.js';
 import { sha256Text } from './package-store.js';
 import { fetchCommitTreeSha, scrubbedProofSource } from './proof-scrubbed-commits.js';
 
@@ -173,58 +174,29 @@ export async function resolveProofInput(
   )
     throw new Error('Proof profile requires explicit problem text and ordered acceptanceCriteria.');
   const anchors = proofSourceAnchors(resolved, retained);
-  const commit: unknown = await dependencies.request.rest<unknown>(
-    'GET',
-    `repos/${anchors.repository}/git/commits/${anchors.headSha}`,
-  );
-  if (
-    !isRecord(commit) ||
-    commit.sha !== anchors.headSha ||
-    !isRecord(commit.tree) ||
-    typeof commit.tree.sha !== 'string' ||
-    !FULL_COMMIT.test(commit.tree.sha)
-  )
-    throw new Error('Proof implementation commit/tree could not be verified.');
-  const parent = Array.isArray(commit.parents) ? commit.parents[0] : undefined;
-  const baseSha =
-    anchors.baseSha ??
-    (isRecord(parent) && typeof parent.sha === 'string' ? parent.sha : undefined);
-  if (!fullCommit(baseSha) || baseSha === anchors.headSha)
-    throw new Error('Proof implementation requires a distinct committed QA base.');
-  const metadata: unknown = await dependencies.request.rest<unknown>(
-    'GET',
-    `repos/${anchors.repository}/compare/${baseSha}...${anchors.headSha}`,
-  );
-  if (
-    !isRecord(metadata) ||
-    !isRecord(metadata.merge_base_commit) ||
-    metadata.merge_base_commit.sha !== baseSha
-  )
-    throw new Error('Proof QA base must be an ancestor of the implementation.');
-  const diff = await dependencies.request.rest<string>(
-    'GET',
-    `repos/${anchors.repository}/compare/${baseSha}...${anchors.headSha}`,
-    { headers: { Accept: 'application/vnd.github.diff' }, raw: true },
-  );
+  const {
+    baseSha,
+    treeSha,
+    diffText: diff,
+  } = await fetchCommittedRange(anchors, dependencies.request, {
+    commit: 'Proof implementation commit/tree could not be verified.',
+    base: 'Proof implementation requires a distinct committed QA base.',
+    ancestor: 'Proof QA base must be an ancestor of the implementation.',
+  });
   const patch = await stablePatchId(diff);
   const expected = await recordedDiff(resolved);
   if (!patch || (expected !== undefined && patch !== (await stablePatchId(expected))))
     throw new Error(
       'Proof committed QA range does not contain the complete recorded/PR change. Use an explicit complete committed source range.',
     );
-  await rejectKnownProofOverlap(
-    resolved,
-    commit.tree.sha,
-    anchors.repository,
-    dependencies.request,
-  );
+  await rejectKnownProofOverlap(resolved, treeSha, anchors.repository, dependencies.request);
   const baseTreeSha = await fetchCommitTreeSha(anchors.repository, baseSha, dependencies.request);
   const admitted = await dependencies.admitQa(params);
   const source: EvalProofSource = scrubbedProofSource(
     {
       baseSha,
       headSha: anchors.headSha,
-      treeSha: commit.tree.sha,
+      treeSha,
       diffSha256: sha256Text(diff),
       ...(expected !== undefined ? { recordedDiffSha256: sha256Text(expected) } : {}),
     },

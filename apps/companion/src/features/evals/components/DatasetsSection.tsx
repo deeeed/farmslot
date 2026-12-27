@@ -6,6 +6,7 @@ import {
   type EvalDatasetCase,
   type EvalDatasetSummary,
   type EvalPackageSource,
+  evalReviewRangeOf,
 } from '@farmslot/protocol';
 
 import { evalsStyles as styles } from '../styles/evals.styles';
@@ -62,7 +63,14 @@ function DatasetCard({
   );
 }
 
-function CaseCard({ entry }: { entry: EvalDatasetCase }) {
+/** `1a2b3c4..5d6e7f8`, the pinned change of a review case; empty for any other. */
+export function evalReviewRangeText(entry: EvalDatasetCase): string {
+  const { baseCommit, headCommit } = evalReviewRangeOf(entry);
+  return baseCommit && headCommit ? `${baseCommit.slice(0, 7)}..${headCommit.slice(0, 7)}` : '';
+}
+
+export function CaseCard({ entry }: { entry: EvalDatasetCase }) {
+  const range = evalReviewRangeText(entry);
   const split = evalCaseSplit(entry);
   return (
     <View testID="evals-case" style={styles.card}>
@@ -71,6 +79,7 @@ function CaseCard({ entry }: { entry: EvalDatasetCase }) {
         <Text style={styles.pill}>{entry.taskProfile}</Text>
         {split ? <Text style={styles.pill}>{split}</Text> : null}
         <Text style={styles.body}>{evalSourceRef(entry.source)}</Text>
+        {range ? <Text style={styles.body}>{range}</Text> : null}
       </View>
       {entry.problemStatement ? (
         <Text style={styles.body} numberOfLines={3}>

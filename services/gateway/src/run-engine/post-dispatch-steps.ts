@@ -56,6 +56,7 @@ import {
   readFrozenEvalFirstOutputPackage,
 } from '../evals/package-store.js';
 import { readProofOutput } from '../evals/proof-output.js';
+import { recheckReviewCheckout } from '../evals/review-checkout.js';
 import { isNodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { assertQaCompletion } from '../qa/completion.js';
@@ -438,6 +439,7 @@ async function freezeEvalWorkerFacts(run: Run, context: PostDispatchStepContext)
     updateRunStep(run.id, S.REVIEW, { detail: 'Waiting for the first worker turn to finish' });
     await (context.waitForEvalWorkerProgress?.() ?? delay(250));
   }
+  await recheckReviewCheckout(run.id);
   await (context.captureEvalWorkerOutput ?? captureRunOutput)(run.id, true, true);
   const cost = await (context.extractEvalWorkerCost ?? extractAndPersistSessionCost)(run.id);
   const current = getRun(run.id);

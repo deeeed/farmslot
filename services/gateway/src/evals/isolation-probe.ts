@@ -15,7 +15,7 @@ import { type RawProjectJson, resolveSlot } from '../core/config.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 
 import { sha256Text } from './package-store.js';
-import { usesTrialCdpPort } from './trial-policy.js';
+import { suppliedSource, usesTrialCdpPort } from './trial-policy.js';
 
 export const ISOLATION_PROBE_FILENAME = 'isolation-probe.json';
 
@@ -94,11 +94,11 @@ export function isolationProbeFailures(probe: IsolationProbe, blind: EvalBlindTr
 const PROBE_MISSING =
   'Blind trial minute-zero probe evidence is missing, so the worker does not start.';
 
-/** A capsule trial's isolation, once verified and, outside proof trials, probed. */
+/** A capsule trial's isolation, once verified and, outside proof and review trials, probed. */
 export function verifiedIsolation(blind: EvalBlindTrial): EvalTrialIsolation {
   const isolation = blind.isolation;
   if (!isolation?.verifiedAt) throw new Error('Blind trial Git preparation has not been verified.');
-  if (!blind.proof && !isolation.probe) throw new Error(PROBE_MISSING);
+  if (!suppliedSource(blind) && !isolation.probe) throw new Error(PROBE_MISSING);
   return isolation;
 }
 
@@ -133,7 +133,7 @@ export async function recordBoundaryReceipt(
   };
   if (receipt.probe === undefined) {
     // A first capsule preparation asks its boundary for the probe; no answer is no evidence.
-    if (!blind.proof && !blind.isolation?.verifiedAt) throw new Error(PROBE_MISSING);
+    if (!suppliedSource(blind) && !blind.isolation?.verifiedAt) throw new Error(PROBE_MISSING);
     return recorded;
   }
   const link = run.engineState?.evalExperiment;

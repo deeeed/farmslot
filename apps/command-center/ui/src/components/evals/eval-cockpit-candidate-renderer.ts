@@ -87,8 +87,8 @@ function renderReviewRounds(
       onSelect: options.setReviewMaxRetries,
     })}
     <p class="eval-help">
-      ${evalReviewRetriesHelp(reviewMaxRetries)} Applies to every arm; proof cases always run
-      without fix rounds.
+      ${evalReviewRetriesHelp(reviewMaxRetries)} Applies to every arm; proof and review cases always
+      run without fix rounds.
     </p>
   </section>`;
 }

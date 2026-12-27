@@ -1,0 +1,2 @@
+- Show the pinned commits of review eval cases, launch them from Evals, and say that proof and review cases run without fix rounds.
+- Show the checklist and finding counts of review arms in Scorecards and trial comparison, and the reviewed commits on live eval runs.

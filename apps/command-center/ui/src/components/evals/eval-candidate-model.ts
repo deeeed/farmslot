@@ -5,6 +5,7 @@ import {
   evalReviewAxis,
   type EvalTaskProfile,
   evalTaskProfileFlow,
+  type FlowType,
   type WorkerTemplateOption,
 } from '@farmslot/protocol';
 import { defaultModelForRunner, modelsForRunner } from '@farmslot/review-dispatch';
@@ -32,6 +33,10 @@ export const DEFAULT_EVAL_CANDIDATE_RUNNER = EVAL_CANDIDATE_RUNNERS[0] ?? '';
 
 export const DEFAULT_EVAL_REVIEW_MODE: EvalReviewMode = 'none';
 
+/** Flow whose worker templates an arm can pick. A review compares the project's review checklists. */
+export const evalTemplateFlow = (taskProfile: EvalTaskProfile): FlowType =>
+  taskProfile === 'review' ? 'review-pr' : evalTaskProfileFlow(taskProfile);
+
 /** The label an arm's review is recorded under. The suite's fix rounds are set apart from it. */
 export const EVAL_REVIEW_MODE_LABELS: Record<EvalReviewMode, string> = {
   none: 'From fix rounds',
@@ -42,6 +47,13 @@ export const EVAL_REVIEW_MODE_LABELS: Record<EvalReviewMode, string> = {
 export function candidateTemplateForTaskProfile(
   taskProfile: EvalTaskProfile,
 ): CandidateTemplateChoice {
+  if (taskProfile === 'review')
+    return {
+      path: '',
+      label: 'Built-in review checklist',
+      description: 'The same blind review checklist for every project.',
+      promptName: taskProfile,
+    };
   return {
     path: '',
     label: 'Configured project default',
@@ -199,7 +211,7 @@ export function candidateTemplateChoices(
   options: readonly WorkerTemplateOption[],
 ): CandidateTemplateChoice[] {
   const dynamic = options
-    .filter((option) => option.flowType === evalTaskProfileFlow(taskProfile))
+    .filter((option) => option.flowType === evalTemplateFlow(taskProfile))
     .map((option) => ({
       path: `templates/worker/${option.fileName}`,
       label: option.isDefault ? `${taskProfile} default` : (option.variant ?? option.fileName),
@@ -247,13 +259,16 @@ export function candidateRowForProfile(
   row: CandidateRow,
   taskProfile: EvalTaskProfile,
 ): CandidateRow {
-  return row.promptName.trim() ? row : { ...row, promptName: taskProfile };
+  // A reviewer runs no recipe, so its arm records neither libraries nor the recipe harness.
+  const own = taskProfile === 'review' ? { ...row, noRecipes: true } : row;
+  return own.promptName.trim() ? own : { ...own, promptName: taskProfile };
 }
 
 const PROFILE_ARM_LABELS: Record<EvalTaskProfile, string> = {
   'fix-bug': 'Bugfix replay',
   dev: 'Dev replay',
   proof: 'Proof eval',
+  review: 'Review eval',
 };
 
 /** An arm's name in a plan; each cell of a mixed plan is recorded under its own profile. */

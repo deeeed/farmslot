@@ -13,7 +13,7 @@ import {
   type EvalPackageAxes,
   type EvalPackageSource,
   type EvalProofInput,
-  type EvalRubricManifest,
+  type EvalReviewInput,
   type EvalSuiteCapGetParams,
   type EvalSuiteCapGetResult,
   type EvalSuiteCapUpdateParams,
@@ -28,6 +28,7 @@ import {
   type FamilyInputCommitMetadata,
   type FamilyObservabilityArtifact,
   isEvalPackageAxes,
+  isEvalTaskProfile,
   type ResultPackageManifest,
   type Run,
   type RunStartRefSource,
@@ -72,6 +73,14 @@ import {
   ensureProofScrubbedCommits,
   validateStoredProofCase,
 } from '../evals/proof-scrubbed-commits.js';
+import {
+  assertReviewCaseRange,
+  resolveReviewInput,
+  reviewCaseSource,
+  reviewDiffProvenance,
+  reviewTrialParams,
+  storedReviewInput,
+} from '../evals/review-profile.js';
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
 import {
   admitBlindTrial,
@@ -104,6 +113,7 @@ import {
   resolveCandidateTemplateProvenance,
   trialRunTransport,
 } from './eval/candidate-setup.js';
+import { DEFAULT_RUBRIC_ID, DEFAULT_RUBRIC_VERSION, defaultRubric } from './eval/rubric.js';
 import {
   type ResolvedEvalSource,
   resolveEvalSource,
@@ -120,9 +130,6 @@ import {
 } from './eval/trial-params.js';
 import { runCreate } from './run.js';
 
-const DEFAULT_RUBRIC_ID = 'eval-default';
-const DEFAULT_RUBRIC_VERSION = '1';
-
 function sourceSlug(source: EvalPackageSource): string {
   if (source.kind === 'merged-pr') return ticketSlug(`${source.repo}#${source.prNumber}`);
   if (source.kind === 'prior-run') return `run-${source.runId.slice(0, 8)}`;
@@ -132,23 +139,6 @@ function sourceSlug(source: EvalPackageSource): string {
       .replace(/[^a-zA-Z0-9_.-]/g, '-')
       .slice(0, 80) || 'git-ref'
   );
-}
-
-function defaultRubric(
-  taskProfile: EvalExperimentCreateParams['taskProfile'],
-  rubricId = DEFAULT_RUBRIC_ID,
-  rubricVersion = DEFAULT_RUBRIC_VERSION,
-): EvalRubricManifest {
-  return {
-    taskProfile,
-    rubricId,
-    rubricVersion,
-    requiredEvidence: [
-      { id: 'diff', label: 'Local diff captured', state: 'missing' },
-      { id: 'report', label: 'Worker report captured', state: 'missing' },
-      { id: 'visuals', label: 'Visual evidence captured when applicable', state: 'missing' },
-    ],
-  };
 }
 
 function commitMetadataFromDiff(diff: FamilyDiffProvenance): FamilyInputCommitMetadata | undefined {
@@ -186,7 +176,11 @@ function candidateStartRefForReferencePackage(
   referencePackage: ResultPackageManifest,
   proof?: EvalProofInput,
 ): { requestedRef: string; source: RunStartRefSource; auto: boolean } {
-  const base = proof?.source.headSha ?? packagedReferenceBase(referencePackage);
+  const { reviewInput } = referencePackage;
+  // A review starts on its neutral head, which prepare and the capsule both check.
+  const base = reviewInput
+    ? effectiveProofCommits(reviewInput).headSha
+    : (proof?.source.headSha ?? packagedReferenceBase(referencePackage));
   if (!base || !FULL_COMMIT.test(base))
     throw new Error("A blind trial requires the reference package's verified full base commit.");
   if (params.startRef?.trim() && params.startRef.trim() !== base)
@@ -200,6 +194,7 @@ function buildReferencePackage(input: {
   objectiveHash: string;
   taskProfile: EvalExperimentCreateParams['taskProfile'];
   proof?: EvalProofInput;
+  reviewInput?: EvalReviewInput;
   experimentKey: string;
   resolved: ResolvedEvalSource;
   contextArtifacts: FamilyObservabilityArtifact[];
@@ -243,6 +238,7 @@ function buildReferencePackage(input: {
     objectiveHash: input.objectiveHash,
     taskProfile: input.taskProfile,
     ...(input.proof ? { proof: input.proof } : {}),
+    ...(input.reviewInput ? { reviewInput: input.reviewInput } : {}),
     source: input.resolved.source,
     role: 'reference',
     ...(commitMetadata ? { baseline: commitMetadata } : {}),
@@ -289,8 +285,9 @@ function validateExperimentInput(params: EvalExperimentCreateParams) {
     throw new Error('Blind evals cannot select prior QA inputs');
   if (!params.project) throw new Error('Missing required field: project');
   if (!params.source) throw new Error('Missing required field: source');
-  if (!['dev', 'fix-bug', 'proof'].includes(params.taskProfile))
-    throw new Error('taskProfile must be dev, fix-bug or proof');
+  if (!isEvalTaskProfile(params.taskProfile))
+    throw new Error('taskProfile must be dev, fix-bug, proof or review');
+  assertReviewCaseRange(params);
   assertNativeCoverageRequest(params.nativeCoverage, 'Invalid eval.experiment.create params:');
   if (
     params.taskProfile !== 'proof' &&
@@ -351,6 +348,7 @@ async function freezeExperiment(input: {
   resolved: ResolvedEvalSource;
   existingPackage: ResultPackageManifest | undefined;
   proof: EvalProofInput | undefined;
+  reviewInput: EvalReviewInput | undefined;
   evalRoot: string;
   experimentManifestPath: string;
   referencePackagePath: string;
@@ -362,11 +360,15 @@ async function freezeExperiment(input: {
   rubricId: string;
   rubricVersion: string;
 }): Promise<EvalExperimentCreateResult> {
-  const { params, resolved, existingPackage, proof, evalRoot, objectiveHash } = input;
+  const { params, resolved, existingPackage, proof, reviewInput, evalRoot, objectiveHash } = input;
   const { experimentManifestPath, referencePackagePath, rubricId, rubricVersion } = input;
   const { experimentId, experimentKey, familyId, evalCaseId } = input;
   await mkdir(path.join(evalRoot, 'artifacts', RESULT_PACKAGE_DIR), { recursive: true });
-  const contextArtifacts = await writeMergedPrInputs(evalRoot, resolved);
+  const contextArtifacts = await writeMergedPrInputs(
+    evalRoot,
+    resolved,
+    params.taskProfile === 'review',
+  );
 
   const referencePackage = await writeResultPackageManifest(
     referencePackagePath,
@@ -376,6 +378,7 @@ async function freezeExperiment(input: {
       objectiveHash,
       taskProfile: params.taskProfile,
       proof,
+      reviewInput,
       experimentKey,
       resolved,
       contextArtifacts,
@@ -399,6 +402,7 @@ async function freezeExperiment(input: {
       source: resolved.source,
       taskProfile: params.taskProfile,
       ...(proof ? { proof } : {}),
+      ...(reviewInput ? { reviewInput } : {}),
       objectiveHash,
       problemStatement: params.objective?.trim() || undefined,
       referencePackageId: referencePackage.packageId,
@@ -430,8 +434,16 @@ export async function evalExperimentCreate(
   validateExperimentInput(params);
   const { resolved, package: existingPackage } = await resolveEvalSource(
     params.project,
-    params.source,
+    reviewCaseSource(params),
   );
+  const review =
+    params.taskProfile === 'review' ? await resolveReviewInput(params, resolved.source) : undefined;
+  if (review) {
+    const { reviewInput, diffText, repository } = review;
+    resolved.diffText = diffText;
+    resolved.diff = reviewDiffProvenance(reviewInput, diffText, repository);
+  }
+  const reviewInput = review?.reviewInput;
   const proofResolution =
     params.taskProfile === 'proof'
       ? await resolveProofInput(params, resolved, existingPackage)
@@ -466,6 +478,7 @@ export async function evalExperimentCreate(
     rubricId,
     rubricVersion,
     proof,
+    reviewInput,
     datasetId: params.datasetId,
     datasetItemId: params.datasetItemId,
   });
@@ -508,6 +521,7 @@ export async function evalExperimentCreate(
       resolved,
       existingPackage,
       proof,
+      reviewInput,
       evalRoot,
       experimentManifestPath,
       referencePackagePath,
@@ -739,13 +753,14 @@ export function evalTrialStart(
 }
 
 async function startTrial(
-  params: EvalTrialStartParams,
+  requested: EvalTrialStartParams,
   emit: (event: string, payload: unknown) => void,
   options: EvalTrialStartOptions,
   writes: ReturnType<typeof candidateWriteLease>,
 ): Promise<EvalTrialStartResult> {
   const startedAt = Date.now();
-  assertEvalTrialStartParams(params);
+  assertEvalTrialStartParams(requested);
+  let params = requested;
   for (const key of ['reviewRunner', 'reviewModel'] as const) {
     const value = params[key];
     if (value !== undefined && (typeof value !== 'string' || !value.trim()))
@@ -771,8 +786,10 @@ async function startTrial(
     );
   const evalCase = experimentManifest.case;
   assertProofKeepsRecipes(params, evalCase.taskProfile);
+  params = reviewTrialParams(params, evalCase.taskProfile);
   const referencePackage = await readResultPackageManifest(evalCase.referencePackagePath);
   const storedProof = validateStoredProofCase(experimentManifest, referencePackage, params);
+  const reviewInput = storedReviewInput(experimentManifest, referencePackage);
   const candidateStartRef = candidateStartRefForReferencePackage(
     params,
     referencePackage,
@@ -892,6 +909,7 @@ async function startTrial(
     objectiveHash: evalCase.objectiveHash,
     taskProfile: evalCase.taskProfile,
     ...(proof ? { proof } : {}),
+    ...(reviewInput ? { reviewInput } : {}),
     source: candidateSource ?? referencePackage.source,
     productRef: {
       requestedRef: candidateStartRef.requestedRef,
@@ -942,7 +960,7 @@ async function startTrial(
       ...reviewOverride,
       ...libraries,
       ...(params.postFreezeDebrief ? { postFreezeDebrief: true as const } : {}),
-      ...(params.candidateTemplatePath && templateResolution.executionTemplate
+      ...((params.candidateTemplatePath || reviewInput) && templateResolution.executionTemplate
         ? {
             candidateTemplate: {
               path: path.join(candidateDir, 'inputs', 'candidate-template.md'),

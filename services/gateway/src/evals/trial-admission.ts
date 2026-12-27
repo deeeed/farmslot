@@ -30,6 +30,7 @@ import { assertTrialNativeCoverage, boundSlotId } from './native-coverage-guard.
 import { assertTrialNativeHosts } from './native-host-guard.js';
 import { sha256Text } from './package-store.js';
 import { effectiveProofCommits } from './proof-scrubbed-commits.js';
+import { reviewCommitMarkers } from './review-profile.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
 import { directoryLease } from './write-lease.js';
 
@@ -172,7 +173,10 @@ export function trialExecutionPolicy(
   const request = params.isolation;
   const normalSlot =
     request === 'exposed' ||
-    (!proof && request !== 'capsule' && evalCase.source.kind !== 'merged-pr');
+    (!proof &&
+      evalCase.taskProfile !== 'review' &&
+      request !== 'capsule' &&
+      evalCase.source.kind !== 'merged-pr');
   if (normalSlot && params.recipeLibraries?.length === 0)
     throw new Error(
       `${EVAL_TRIAL_START_VALIDATION_PREFIX} recipeLibraries [] needs isolation capsule: only the capsule takes the recipe harness away from the worker`,
@@ -235,28 +239,37 @@ export async function admitBlindTrial(input: {
   requestedSlotId?: string | null;
 }): Promise<{ blind: EvalBlindTrial; problem: string }> {
   const { params, evalCase, referencePackage, proof } = input;
+  const { reviewInput } = evalCase;
+  const supplied = proof ?? reviewInput;
   const policy = trialExecutionPolicy(params, evalCase, proof);
-  const effective = proof ? effectiveProofCommits(proof) : undefined;
+  const effective = supplied ? effectiveProofCommits(supplied) : undefined;
   const allowed = effective
     ? [effective.baseSha, effective.headSha].flatMap((sha) => [sha, sha.slice(0, 7)])
     : [];
-  const markers = referenceInputMarkers(
-    referencePackage,
-    params.experimentManifestPath,
-    evalCase.referencePackagePath,
-  ).filter((marker) => !allowed.includes(marker));
+  const markers = [
+    ...new Set([
+      ...referenceInputMarkers(
+        referencePackage,
+        params.experimentManifestPath,
+        evalCase.referencePackagePath,
+      ),
+      ...(reviewInput ? reviewCommitMarkers(reviewInput) : []),
+    ]),
+  ].filter((marker) => !allowed.includes(marker));
   const problem = assertBlindProblem(evalCase.problemStatement, markers);
   const { sourceFilter } = await resolveProjectSourceDiffFilter(params.project);
   const rawDiff = await referenceDiffText(referencePackage, input.evalRoot);
-  if (proof && sha256Text(rawDiff) !== proof.source.diffSha256)
-    throw new Error('Supplied implementation diff changed after proof admission.');
+  if (supplied && sha256Text(rawDiff) !== supplied.source.diffSha256)
+    throw new Error(
+      `Supplied implementation diff changed after ${proof ? 'proof' : 'review'} admission.`,
+    );
   const referencePatchId = await stablePatchId(
-    proof ? rawDiff : sourceComparisonDiff(rawDiff, sourceFilter),
+    supplied ? rawDiff : sourceComparisonDiff(rawDiff, sourceFilter),
   );
   const commits = referenceCommits(referencePackage).filter(
     (sha) => !effective || ![effective.baseSha, effective.headSha].includes(sha),
   );
-  if (!referencePatchId || (!proof && commits.length === 0))
+  if (!referencePatchId || (!supplied && commits.length === 0))
     throw new Error('A blind trial requires a nonempty reference patch and head identity.');
   const slotId =
     input.requestedSlotId === undefined
@@ -287,6 +300,7 @@ export async function admitBlindTrial(input: {
     referencePatchId,
     forbiddenInputs: markers,
     ...(proof ? { proof } : {}),
+    ...(reviewInput ? { reviewInput } : {}),
   };
   return { blind, problem };
 }

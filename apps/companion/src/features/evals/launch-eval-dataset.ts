@@ -2,6 +2,7 @@ import {
   type DispatchQueueAddResult,
   evalArmAxes,
   evalCandidateVariant,
+  evalCaseRecipeLibraries,
   evalCaseReviewRetries,
   evalCellQueueParams,
   evalCellTrialId,
@@ -73,7 +74,11 @@ export function evalSheetProblems(
   arms: readonly EvalSheetArm[],
   plan?: EvalLinkedPlan | null,
 ): string[] {
-  const names = arms.map(({ label: _label, ...arm }) => evalArmLabel(arm));
+  // A reviewer runs no recipe either way, so a No recipes arm repeats its plain one.
+  const review = cases.some(({ taskProfile }) => taskProfile === 'review');
+  const names = arms.map(({ runner, model, noRecipes }) =>
+    evalArmLabel({ runner, model, noRecipes: noRecipes && !review }),
+  );
   return [
     ...linkedPlanProblem(plan),
     ...(cases.length ? [] : ['No case is picked.']),
@@ -119,7 +124,7 @@ export async function launchEvalDataset(input: {
     const cellId = `${entry.datasetItemId}:${arm.id}`;
     const retries = evalCaseReviewRetries(taskProfile, reviewMaxRetries);
     const { noRecipes, ...choice } = arm;
-    const recipeLibraries = noRecipes ? [] : undefined;
+    const recipeLibraries = evalCaseRecipeLibraries(taskProfile, noRecipes ? [] : undefined);
     const variant = evalCandidateVariant({ ...arm, taskProfile, templateName: taskProfile });
     await client.request<DispatchQueueAddResult>(
       Methods.DISPATCH_QUEUE_ADD,

@@ -161,6 +161,10 @@ export const evalCaseBadgeStyles = css`
     border-color: ${unsafeCSS(colors.accentHover)};
     color: color-mix(in srgb, ${unsafeCSS(colors.accentHover)} 62%, white);
   }
+  .profile-badge.review {
+    border-color: ${unsafeCSS(colors.accent)};
+    color: color-mix(in srgb, ${unsafeCSS(colors.accent)} 62%, white);
+  }
   .profile-badge.proof,
   .coverage-badge.covered {
     border-color: ${unsafeCSS(colors.statusOk)}88;

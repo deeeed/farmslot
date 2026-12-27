@@ -6,7 +6,11 @@ import {
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateParams,
   type EvalDatasetCreateResult,
+  evalExperimentSource,
+  evalLaunchCaseProblem,
   type EvalPackageSource,
+  type EvalReviewRange,
+  evalReviewRangeOf,
   type EvalTaskProfile,
   isFullCommit,
   Methods,
@@ -15,7 +19,7 @@ import {
 import { gateway } from '../../gateway-client.js';
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 
-import { renderTaskProfileChoice } from './eval-case-fields.js';
+import { renderReviewFields, renderTaskProfileChoice } from './eval-case-fields.js';
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalWizardStyles } from './eval-launch-wizard-renderer.js';
 import { normalizeGithubPrRef } from './github-pr-ref.js';
@@ -61,6 +65,7 @@ export class EvalDatasetEditor extends LitElement {
   @state() private ref = '';
   @state() private repository = '';
   @state() private baseSha = '';
+  @state() private range: Partial<EvalReviewRange> = {};
   @state() private split = '';
   @state() private problem = '';
   @state() private profile: EvalTaskProfile = 'fix-bug';
@@ -96,14 +101,26 @@ export class EvalDatasetEditor extends LitElement {
     return dataset.datasetId;
   }
   private async addCase(): Promise<string> {
+    const review = this.profile === 'review';
     const source = storedCaseSource({
       kind: this.kind,
       ref: this.ref,
       repository: this.repository,
-      baseSha: this.baseSha,
+      baseSha: review ? undefined : this.baseSha,
     });
     if (!source) throw new Error(`Enter a valid ${SOURCE_FIELDS[this.kind].label.toLowerCase()}.`);
-    if (source.kind === 'git-ref' && !isFullCommit(source.baseSha))
+    const launch = review ? evalExperimentSource(source) : null;
+    const problem =
+      launch &&
+      evalLaunchCaseProblem({
+        label: this.label.trim() || this.ref.trim(),
+        objective: this.problem,
+        taskProfile: this.profile,
+        source: launch,
+        ...this.range,
+      });
+    if (problem) throw new Error(problem);
+    if (!review && source.kind === 'git-ref' && !isFullCommit(source.baseSha))
       throw new Error('Enter the full base commit the worker starts from.');
     if (!this.problem.trim()) throw new Error('Add the ticket problem the worker has to solve.');
     const params: EvalDatasetCaseUpsertParams = {
@@ -111,6 +128,7 @@ export class EvalDatasetEditor extends LitElement {
       case: {
         source,
         taskProfile: this.profile,
+        ...evalReviewRangeOf({ taskProfile: this.profile, ...this.range }),
         problemStatement: this.problem.trim(),
         label: this.label.trim() || undefined,
         ...(this.split.trim() ? { metadata: { split: this.split.trim() } } : {}),
@@ -181,7 +199,12 @@ export class EvalDatasetEditor extends LitElement {
             placeholder: 'owner/repo',
           })
         : nothing}
-      ${this.kind === 'prior-run'
+      ${renderReviewFields(
+        this.profile,
+        this.range,
+        (patch) => (this.range = { ...this.range, ...patch }),
+      )}
+      ${this.kind === 'prior-run' || this.profile === 'review'
         ? nothing
         : this.field('Base commit', this.baseSha, (value) => (this.baseSha = value), {
             placeholder:

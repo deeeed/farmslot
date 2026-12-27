@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { EvalBenchTrial } from '../src/contracts/eval-bench.js';
-import { evalBenchCostSaving, evalBenchRollups } from '../src/evals/bench-rollup.js';
+import {
+  evalBenchArmText,
+  evalBenchCostSaving,
+  evalBenchReviewsText,
+  evalBenchRollups,
+  evalBenchVerdictText,
+} from '../src/evals/bench-rollup.js';
 
 function trial(overrides: Partial<EvalBenchTrial> = {}): EvalBenchTrial {
   return {
@@ -54,6 +60,34 @@ test('rollup uses pre-review scores, keeps mergeability separate and charges uns
   assert.equal(rows[0].costUsd, 6);
   assert.equal(rows[0].pricedTrials, 3);
   assert.equal(rows[0].turns, 20);
+});
+
+test('review trials count their findings beside the verdict, and no other row shows any', () => {
+  const review = (runId: string, findings: number) =>
+    trial({
+      runId,
+      problemType: 'review',
+      reviewOutput: { sha256: 'a'.repeat(64), findings, severities: { major: findings } },
+    });
+  const rows = evalBenchRollups([review('one', 2), review('two', 1), trial()]);
+  assert.deepEqual(rows.map(evalBenchReviewsText), [null, '3 findings in 2 reviews']);
+  const checklists = ['strict.md', 'quick.md'].map((checklist, index) => ({
+    ...review(checklist, index + 1),
+    checklist,
+  }));
+  for (const groupBy of ['model', 'harness-model'] as const)
+    assert.deepEqual(
+      evalBenchRollups(checklists, { groupBy }).map((row) => [
+        evalBenchArmText(row),
+        evalBenchReviewsText(row),
+      ]),
+      [
+        ['hosted · high · quick.md', '2 findings in 1 review'],
+        ['hosted · high · strict.md', '1 finding in 1 review'],
+      ],
+    );
+  assert.equal(evalBenchVerdictText(review('one', 2)), 'ACCEPTABLE-ALT · 2 findings · 2 major');
+  assert.equal(evalBenchVerdictText(trial({ unscored: 'cancelled' })), 'Unscored: cancelled');
 });
 
 test('different routes and efforts stay separate and missing costs produce no saving', () => {

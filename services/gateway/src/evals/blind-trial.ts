@@ -35,7 +35,7 @@ import {
   proofBoundarySpec,
   slotResourcePorts,
 } from './blind-boundary-launch.js';
-import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand, gitSpec } from './blind-git.js';
+import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand } from './blind-git.js';
 import {
   assertBlindRunInputs,
   buildBlindInputAuditCommand,
@@ -51,9 +51,13 @@ import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
 import { removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
 import { FIRST_OUTPUT_DIFF_COPY, readCheckpoint, writeOutputDiff } from './output-diff-files.js';
 import { sha256Text } from './package-store.js';
-import { proofBundleRefFromProofJson } from './proof-bundle-ref.js';
-import { freezeProofOutput, readProofOutput } from './proof-output.js';
-import { usesEvalTrialCapsule } from './trial-policy.js';
+import {
+  checkpointPackages,
+  freezeSuppliedOutput,
+  trialGitSpec,
+  verifySuppliedOutput,
+} from './supplied-output.js';
+import { suppliedSource, usesEvalTrialCapsule } from './trial-policy.js';
 
 function blindFor(run: Run): EvalBlindTrial {
   const blind = run.engineState?.evalExperiment?.blind;
@@ -194,7 +198,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       'park-ignored',
       vars,
       {
-        ...gitSpec(run, vars, blind, epoch, ''),
+        ...trialGitSpec(run, vars, blind, epoch, ''),
         priorWorkDirectory: EVAL_PRIOR_WORK_DIRECTORY,
         keepIgnored: [
           ...(await keptIgnoredPaths(run, vars, project)),
@@ -227,7 +231,12 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
   if (isolation && isolation.slotId !== vars.slotId)
     throw new Error('Blind trial isolation belongs to a different slot.');
   if (!isolation) {
-    const planned = await executeGit('plan', vars, gitSpec(run, vars, blind, epoch, ''), signal);
+    const planned = await executeGit(
+      'plan',
+      vars,
+      trialGitSpec(run, vars, blind, epoch, ''),
+      signal,
+    );
     if (typeof planned.repoKey !== 'string' || !/^[a-f0-9]{64}$/.test(planned.repoKey))
       throw new Error('Blind trial trusted repository identity is missing from isolation plan.');
     if (typeof planned.capsule !== 'string')
@@ -250,7 +259,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
     );
   const project = await loadProjectVars(run.project);
   const spec = {
-    ...gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
+    ...trialGitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
     keepIgnored: await keptIgnoredPaths(run, vars, project),
   };
   try {
@@ -269,7 +278,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       ...blindHostRoots(paths),
       ...(await nodeCaptureHelper(vars)),
       taskRoot: path.posix.join(vars.remoteRepo, resolveProjectTaskDirName(project.projectJson)),
-      ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
+      ...(suppliedSource(blind) || isolation.verifiedAt ? {} : { probe: true }),
     },
     signal,
     inWorkerLaunchEnvironment(run, vars, project),
@@ -326,7 +335,7 @@ export async function verifyBlindTrialGit(run: Run, vars?: SlotVars): Promise<st
   const receipt = await executeGit(
     'verify',
     vars,
-    gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
+    trialGitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
   );
   await ownedEpoch(run, epoch);
   return typeof receipt.githubAttempt === 'string' ? receipt.githubAttempt : undefined;
@@ -345,7 +354,7 @@ export async function verifyBlindTrialForDispatch(
       throw new Error('Normal-slot trial prior workspace cleanup is missing.');
     await ownedEpoch(run);
   }
-  if (blind.proof) {
+  if (suppliedSource(blind)) {
     if (!run.taskFile || !blind.isolation) throw new Error('Proof task isolation is missing.');
     // The boundary must protect the same Pi home the worker launches with, so it uses
     // dispatch's captured configuration rather than a fresh read of the hot-reloaded pool.
@@ -354,7 +363,7 @@ export async function verifyBlindTrialForDispatch(
     if (vars.slotId !== blind.isolation.slotId || !project)
       throw new Error('Proof dispatch configuration does not match its isolated slot.');
     const proofSpec = {
-      ...gitSpec(run, vars, blind, blind.isolation.slotEpoch, blind.isolation.capsulePath),
+      ...trialGitSpec(run, vars, blind, blind.isolation.slotEpoch, blind.isolation.capsulePath),
       ...(await proofBoundarySpec(run, run.taskFile, vars, project)),
       ...(await nodeCaptureHelper(vars)),
     };
@@ -389,6 +398,17 @@ export async function verifyBlindTrialForDispatch(
     );
 }
 
+/** Why the trial's isolation no longer holds. The caller rechecks slot ownership afterwards. */
+export async function isolationProblem(run: Run): Promise<string | undefined> {
+  try {
+    const attempt = await verifyBlindTrialGit(run);
+    return attempt && `Blind trial worker attempted GitHub access: ${attempt}`;
+  } catch (error) {
+    // Retain failed isolation as invalid evidence, but never cross an ownership boundary.
+    return (error as Error).message;
+  }
+}
+
 const firstOutputCaptures = new Map<string, Promise<void>>();
 
 export function freezeBlindTrialFirstOutput(runId: string): Promise<void> {
@@ -397,23 +417,6 @@ export function freezeBlindTrialFirstOutput(runId: string): Promise<void> {
   const capture = captureFirstOutput(runId).finally(() => firstOutputCaptures.delete(runId));
   firstOutputCaptures.set(runId, capture);
   return capture;
-}
-
-async function freezeProofOutputIntoFirstOutput(
-  run: Run,
-  firstOutput: NonNullable<EvalBlindTrial['firstOutput']>,
-): Promise<void> {
-  firstOutput.proofPackage = await freezeProofOutput(run);
-  const bundle = proofBundleRefFromProofJson(await readProofOutput(run, firstOutput.proofPackage));
-  if (bundle) firstOutput.artifactBundle = bundle;
-}
-
-async function verifyProofOutputForFirstOutput(
-  run: Run,
-  firstOutput: NonNullable<EvalBlindTrial['firstOutput']>,
-): Promise<void> {
-  const bundle = proofBundleRefFromProofJson(await readProofOutput(run, firstOutput.proofPackage));
-  if (bundle) firstOutput.artifactBundle = bundle;
 }
 
 async function captureFirstOutput(runId: string): Promise<void> {
@@ -427,7 +430,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
       blind.firstOutput.diffSha256
     )
       throw new Error('Frozen first-output diff changed.');
-    await readProofOutput(run);
+    await verifySuppliedOutput(run, blind.firstOutput);
     return;
   }
   const isolation = blind.isolation;
@@ -467,6 +470,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
     )
       throw new Error('Blind first-output checkpoint has a different owner.');
     const output = checkpoint.firstOutput;
+    const packages = checkpointPackages(blind, output);
     if (
       typeof output.headSha !== 'string' ||
       !FULL_COMMIT.test(output.headSha) ||
@@ -476,10 +480,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
       output.diffSha256 !== sha256Text(checkpoint.diffText) ||
       typeof output.patchId !== 'string' ||
       output.patchId !== (await stablePatchId(checkpoint.diffText)) ||
-      (blind.proof &&
-        (!isRecord(output.proofPackage) ||
-          typeof output.proofPackage.path !== 'string' ||
-          typeof output.proofPackage.sha256 !== 'string')) ||
+      !packages ||
       !isFamilyDiffProvenance(output.diff) ||
       output.diff.baseSha !== blind.baseSha ||
       output.diff.headSha !== output.headSha ||
@@ -493,27 +494,15 @@ async function captureFirstOutput(runId: string): Promise<void> {
       diffSha256: output.diffSha256,
       patchId: output.patchId,
       diff: output.diff,
-      ...(isRecord(output.proofPackage) &&
-      typeof output.proofPackage.path === 'string' &&
-      typeof output.proofPackage.sha256 === 'string'
-        ? { proofPackage: { path: output.proofPackage.path, sha256: output.proofPackage.sha256 } }
-        : {}),
+      ...packages,
     };
-    await verifyProofOutputForFirstOutput(run, firstOutput);
+    await verifySuppliedOutput(run, firstOutput);
     diffText = checkpoint.diffText;
     invalidReason = checkpoint.invalidReason;
   } else {
     if (run.steps.some((step) => step.name === 'review' && step.startedAt))
       invalidReason = 'First output was not frozen before review started.';
-    if (usesEvalTrialCapsule(blind)) {
-      try {
-        const attempt = await verifyBlindTrialGit(run);
-        if (attempt) invalidReason ??= `Blind trial worker attempted GitHub access: ${attempt}`;
-      } catch (error) {
-        // Retain failed isolation as invalid evidence, but never cross an ownership boundary.
-        invalidReason ??= (error as Error).message;
-      }
-    }
+    if (usesEvalTrialCapsule(blind)) invalidReason ??= await isolationProblem(run);
     await assertOwner();
     const snapshot = await captureRunDiffSnapshot(run);
     await assertOwner();
@@ -530,7 +519,8 @@ async function captureFirstOutput(runId: string): Promise<void> {
       patchId: await stablePatchId(diffText),
       diff,
     };
-    if (blind.proof) await freezeProofOutputIntoFirstOutput(run, firstOutput);
+    const unusable = await freezeSuppliedOutput(run, firstOutput, diffText);
+    invalidReason ??= unusable;
     await assertOwner();
     // One atomic checkpoint binds bytes and provenance before the run JSON write.
     // A restart reuses this exact first output rather than recapturing a later fix.
@@ -578,7 +568,14 @@ export async function restoreBlindTrialGit(
     'restore',
     vars,
     {
-      ...gitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath, isolation.slotId),
+      ...trialGitSpec(
+        run,
+        vars,
+        blind,
+        isolation.slotEpoch,
+        isolation.capsulePath,
+        isolation.slotId,
+      ),
       ...(dropTrialBranch ? { dropTrialBranch } : {}),
     },
     new AbortController().signal,

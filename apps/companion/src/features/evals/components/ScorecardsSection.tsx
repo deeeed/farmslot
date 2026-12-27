@@ -2,9 +2,11 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import {
+  evalBenchArmText,
+  evalBenchReviewsText,
   type EvalBenchRollup,
   evalBenchRollups,
-  type EvalBenchTrial,
+  evalBenchVerdictText,
   formatHarnessModelLabel,
   resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
@@ -16,11 +18,8 @@ const RECENT_TRIALS = 20;
 
 const usd = (value: number | null) => (value == null ? 'unmetered' : `$${value.toFixed(2)}`);
 
-function verdictOf(trial: EvalBenchTrial): string {
-  return trial.unscored ? `Unscored: ${trial.unscored}` : (trial.verdict ?? 'Unjudged');
-}
-
 function RollupCard({ row }: { row: EvalBenchRollup }) {
+  const reviews = evalBenchReviewsText(row);
   return (
     <View testID="evals-scorecard" style={styles.card}>
       <View style={styles.spread}>
@@ -32,9 +31,10 @@ function RollupCard({ row }: { row: EvalBenchRollup }) {
         </Text>
       </View>
       <Text style={styles.body}>
-        {row.problemType} · {row.route} · {row.effort}
+        {row.problemType} · {evalBenchArmText(row)}
       </Text>
       <Text style={styles.figure}>
+        {reviews ? `${reviews} · ` : ''}
         {row.mergeable}/{row.mergeabilityKnown} mergeable · {row.trials}{' '}
         {row.trials === 1 ? 'trial' : 'trials'} · {usd(row.pricedTrials ? row.costUsd : null)}
       </Text>
@@ -59,7 +59,8 @@ function Comparison({ state }: Pick<EvalsScreenModel, 'state'>) {
           <Text style={styles.title}>
             {formatHarnessModelLabel(resolveEvalHarnessIdentity(trial).id, trial.model)}
           </Text>
-          <Text style={styles.figure}>{verdictOf(trial)}</Text>
+          <Text style={styles.body}>{evalBenchArmText(trial)}</Text>
+          <Text style={styles.figure}>{evalBenchVerdictText(trial)}</Text>
           <Text style={styles.body}>
             Merged output: {trial.verdictVsMerged ?? 'unjudged'} · {trial.usage.turns ?? '—'} turns
             · {usd(trial.usage.costUsd)}
@@ -85,7 +86,7 @@ export function ScorecardsSection({ state, actions }: EvalsScreenModel) {
       <Text style={styles.body}>Solved trials against the original before review.</Text>
       {evalBenchRollups(data.trials).map((row) => (
         <RollupCard
-          key={[row.problemType, row.harnessId, row.modelId, row.route, row.effort].join('|')}
+          key={[row.problemType, row.harnessId, row.modelId, evalBenchArmText(row)].join('|')}
           row={row}
         />
       ))}
@@ -104,7 +105,7 @@ export function ScorecardsSection({ state, actions }: EvalsScreenModel) {
           >
             <Text style={styles.title}>{trial.item}</Text>
             <Text style={styles.body}>
-              {trial.model} · {verdictOf(trial)}
+              {trial.model} · {evalBenchArmText(trial)} · {evalBenchVerdictText(trial)}
             </Text>
           </Pressable>
         );

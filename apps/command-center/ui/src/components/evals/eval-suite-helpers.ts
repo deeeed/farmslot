@@ -1,9 +1,10 @@
 import {
   type DiffStat,
-  evalCaseBaseSha,
   type EvalExperimentSource,
   type EvalLaunchProof,
   type EvalPackageSource,
+  type EvalReviewRange,
+  evalReviewRangeOf,
   evalSlug as slugFor,
   evalStableHash as stableIdHash,
   type EvalTaskProfile,
@@ -65,7 +66,7 @@ export interface EvalCaseCatalogItem {
   reviewEvidenceCount?: number;
 }
 
-export interface EvalSelectedCase {
+export interface EvalSelectedCase extends Partial<EvalReviewRange> {
   selectionId: string;
   datasetItemId: string;
   sourceKey: string;
@@ -95,7 +96,10 @@ export interface EvalSelectedCase {
 
 /** What an operator can set on a basket case. */
 export type EvalCasePatch = Partial<
-  Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile' | 'proof'>
+  Pick<
+    EvalSelectedCase,
+    'label' | 'objective' | 'taskProfile' | 'proof' | 'baseCommit' | 'headCommit'
+  >
 >;
 
 export interface EvalCaseFilters {
@@ -118,7 +122,7 @@ const RUN_FLOW_LABELS: Record<string, string> = {
   'update-branch': 'UPD',
 };
 
-function normalizedText(value: string | null | undefined): string {
+export function normalizedText(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/\s+/g, ' ');
 }
 
@@ -166,11 +170,16 @@ export function datasetItemIdFor(input: {
   source: EvalExperimentSource;
   taskProfile: EvalTaskProfile;
   objective: string;
+  baseCommit?: string;
+  headCommit?: string;
 }): string {
   const projectKey = normalizedText(input.project).toLowerCase() || 'project';
   const sourceKey = canonicalSourceIdentity(input.source);
   const objectiveHash = objectiveHashFor(input.objective);
-  return `item-${slugFor(input.taskProfile)}-${stableIdHash(`${projectKey}|${sourceKey}|${input.taskProfile}|${objectiveHash}`)}`;
+  const { baseCommit, headCommit } = evalReviewRangeOf(input);
+  // Two ranges of one source are two reviews.
+  const range = baseCommit || headCommit ? `|${baseCommit}..${headCommit}`.toLowerCase() : '';
+  return `item-${slugFor(input.taskProfile)}-${stableIdHash(`${projectKey}|${sourceKey}|${input.taskProfile}|${objectiveHash}${range}`)}`;
 }
 
 export function datasetIdFor(input: {
@@ -600,77 +609,4 @@ export function formatCaseDate(
     ? date.toLocaleDateString(undefined, { month: 'short', day: '2-digit' })
     : item.primaryDate;
   return item.primaryDateLabel ? `${item.primaryDateLabel} ${display}` : display;
-}
-
-export function selectedCaseFromCatalog(
-  item: EvalCaseCatalogItem,
-  overrides: EvalCasePatch = {},
-): EvalSelectedCase {
-  const label = normalizedText(overrides.label) || item.label;
-  const objective = normalizedText(overrides.objective ?? item.objective);
-  const taskProfile = overrides.taskProfile ?? item.taskProfile;
-  const datasetItemId = datasetItemIdFor({
-    project: item.project,
-    source: item.source,
-    taskProfile,
-    objective,
-  });
-  return {
-    selectionId: datasetItemId,
-    datasetItemId,
-    sourceKey: item.sourceKey,
-    kind: item.kind,
-    source: item.source,
-    project: item.project,
-    label,
-    taskProfile,
-    objective,
-    objectiveHash: objectiveHashFor(objective),
-    statusLabel: item.statusLabel,
-    sourceStatusLabel: item.sourceStatusLabel,
-    runStatusLabel: item.runStatusLabel,
-    suitabilityLabel: item.suitabilityLabel,
-    warnings: item.warnings,
-    runId: item.runId,
-    familyId: item.familyId,
-    packagePath: item.packagePath,
-    baseSha: evalCaseBaseSha(item.source) ?? undefined,
-    ...(taskProfile === 'proof' && overrides.proof ? { proof: overrides.proof } : {}),
-  };
-}
-
-export function updateSelectedCase(item: EvalSelectedCase, patch: EvalCasePatch): EvalSelectedCase {
-  const objective = normalizedText(patch.objective ?? item.objective);
-  const taskProfile = patch.taskProfile ?? item.taskProfile;
-  const label = normalizedText(patch.label) || item.label;
-  const datasetItemId = datasetItemIdFor({
-    project: item.project,
-    source: item.source,
-    taskProfile,
-    objective,
-  });
-  return {
-    ...item,
-    selectionId: datasetItemId,
-    datasetItemId,
-    datasetId: undefined,
-    ...(item.datasetId && item.proof?.qaInputs
-      ? { qaInputsFrom: { datasetId: item.datasetId, caseId: item.datasetItemId } }
-      : {}),
-    label,
-    objective,
-    objectiveHash: objectiveHashFor(objective),
-    taskProfile,
-    proof: patch.proof ?? item.proof,
-  };
-}
-
-export function addCasesToBasket(
-  existing: readonly EvalSelectedCase[],
-  additions: readonly EvalSelectedCase[],
-): EvalSelectedCase[] {
-  const byId = new Map(existing.map((item) => [item.datasetItemId, item]));
-  for (const addition of additions)
-    if (!byId.has(addition.datasetItemId)) byId.set(addition.datasetItemId, addition);
-  return [...byId.values()];
 }

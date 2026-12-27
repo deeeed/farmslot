@@ -1,10 +1,12 @@
 import {
   EVAL_BENCH_TABS,
+  evalBenchArmText,
   type EvalBenchComparison,
   evalBenchCostSaving,
   type EvalBenchPatch,
   type EvalBenchTab,
   type EvalBenchUsage,
+  evalBenchVerdictText,
   formatHarnessModelLabel,
   resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
@@ -56,7 +58,7 @@ function overview(data: EvalBenchComparison): string {
   result += `<div class="table-scroll"><table><thead><tr><th>Measure</th><th class="original-col">Pinned original<br />${escape(original?.model ?? 'Pre-review output')}</th>${trials
     .map((t) => {
       const harness = trialHarness(t.trial);
-      return `<th>${escape(formatHarnessModelLabel(harness.id, t.trial.model))}<br /><small>${escape(t.trial.route)} · ${escape(t.trial.effort)}<br />${escape(t.trial.runId)}</small></th>`;
+      return `<th>${escape(formatHarnessModelLabel(harness.id, t.trial.model))}<br /><small>${escape(evalBenchArmText(t.trial))}<br />${escape(t.trial.runId)}</small></th>`;
     })
     .join('')}</tr></thead><tbody>`;
   result += row(
@@ -73,9 +75,7 @@ function overview(data: EvalBenchComparison): string {
   result += row(
     'Vs pre-review original',
     'Reference',
-    trials.map((t) =>
-      escape(t.trial.unscored ? `Unscored: ${t.trial.unscored}` : (t.trial.verdict ?? 'Unjudged')),
-    ),
+    trials.map((t) => escape(evalBenchVerdictText(t.trial))),
   );
   result += row(
     'Vs merged',

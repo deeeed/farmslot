@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  type EvalBlindTrial,
   isRecord,
   type ReviewValidationDepth,
   type Run,
@@ -14,7 +15,7 @@ import type { ReviewResult } from '../review/orchestrator.js';
 import { type FrozenReviewContribution, parseReviewSnapshotArtifact } from '../review/snapshots.js';
 import { atomicWriteTextFile, sha256Text } from '../run-engine/diff-artifact-utils.js';
 
-import { readProofOutput } from './proof-output.js';
+import { verifySuppliedOutput } from './supplied-output.js';
 
 export interface EvalJudgeReceipt {
   contextId?: string;
@@ -36,7 +37,7 @@ export async function readEvalReviewContribution(run: Run): Promise<FrozenReview
   const diffText = await readFile(first.diffPath, 'utf8');
   if (sha256Text(diffText) !== first.diffSha256)
     throw new Error('The frozen eval contribution changed');
-  await readProofOutput(run);
+  await verifySuppliedOutput(run, run.engineState?.evalExperiment?.blind?.firstOutput);
   return {
     snapshot: {
       source: 'local-git',
@@ -100,6 +101,17 @@ function readUsage(value: unknown): RunnerSessionUsage | undefined {
   return usage;
 }
 
+/** The verdict names the frozen proof or review it scored; a trial without one names neither. */
+function judgedSuppliedOutput(
+  value: Record<string, unknown>,
+  first: NonNullable<EvalBlindTrial['firstOutput']>,
+): boolean {
+  return (
+    value.proofSha256 === first.proofPackage?.sha256 &&
+    value.reviewSha256 === first.reviewPackage?.sha256
+  );
+}
+
 export async function readEvalJudgeReceipt(run: Run): Promise<EvalJudgeReceipt | null> {
   if (!run.engineState?.evalExperiment) return null;
   let value: unknown;
@@ -119,14 +131,14 @@ export async function readEvalJudgeReceipt(run: Run): Promise<EvalJudgeReceipt |
     value.runId !== run.id ||
     value.headSha !== first.headSha ||
     value.diffSha256 !== first.diffSha256 ||
-    (blind.proof && value.proofSha256 !== first.proofPackage?.sha256) ||
+    !judgedSuppliedOutput(value, first) ||
     typeof value.completedAt !== 'string' ||
     !Number.isFinite(Date.parse(value.completedAt)) ||
     !nullableString(value.contextId) ||
     !isRecord(value.result)
   )
     throw new Error('Eval judge receipt differs from its frozen first output');
-  await readProofOutput(run);
+  await verifySuppliedOutput(run, run.engineState?.evalExperiment?.blind?.firstOutput);
   const raw = value.result;
   if (!isRecord(raw.reviewSnapshot)) throw new Error('Eval judge snapshot is missing');
   const snapshot = parseReviewSnapshotArtifact(JSON.stringify(raw.reviewSnapshot));
@@ -213,7 +225,7 @@ export async function recordEvalJudgeResult(
     result.retryCount !== 0
   )
     throw new Error('Eval judge did not review the frozen first output');
-  await readProofOutput(run);
+  await verifySuppliedOutput(run, run.engineState?.evalExperiment?.blind?.firstOutput);
   const existing = await readEvalJudgeReceipt(run);
   if (existing) {
     const facts = (review: ReviewResult) =>
@@ -238,6 +250,7 @@ export async function recordEvalJudgeResult(
       headSha: first.headSha,
       diffSha256: first.diffSha256,
       ...(first.proofPackage ? { proofSha256: first.proofPackage.sha256 } : {}),
+      ...(first.reviewPackage ? { reviewSha256: first.reviewPackage.sha256 } : {}),
       contextId,
       completedAt: attempt?.completedAt ?? new Date().toISOString(),
       artifactPaths: attempt?.artifactPaths ?? [],
