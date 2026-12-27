@@ -1,0 +1,1 @@
+- Resume a native session whose process cleanup could not be confirmed (a failed `ps`, for example) as soon as its processes are gone, without restarting the native host.

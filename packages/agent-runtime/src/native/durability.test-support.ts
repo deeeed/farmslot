@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -33,7 +34,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   if(text==='self-resolved') {send({id:8,method:'item/commandExecution/requestApproval',params:{threadId:thread,command:'fixture tool'}});send({method:'serverRequest/resolved',params:{threadId:thread,requestId:8}});send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'completed'}}});return;}
   send({method:'item/started',params:{threadId:thread,item:{id:'tool',type:'commandExecution',command:'fixture tool'}}});
   if(text==='crash' && fs.existsSync('gate-crash-descendant')) while(!fs.existsSync('release-crash-descendant')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5);
-  const child = require('node:child_process').spawn(process.execPath,['-e',"setInterval(()=>{},1000)"],{stdio:'ignore',detached:true});
+  const child = require('node:child_process').spawn(process.execPath,['-e',"setInterval(()=>{},1000)",__filename],{stdio:'ignore',detached:true});
   fs.writeFileSync('descendant',String(child.pid));
   const complete=()=>{
    child.kill(); fs.appendFileSync('effects',text+'\\n');
@@ -85,6 +86,76 @@ async function until(predicate: () => boolean | Promise<boolean>) {
   }
 }
 
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * How a fixture's processes are launched: this Node, with the fixture's random home, its state
+ * root or its runner as one whole argument. A process that only names a file in that home, such as
+ * a log reader, is somebody else's and is never signaled.
+ */
+const argvPattern = (home: string) =>
+  `^(${literal(process.execPath)}|node) (.* )?(/private)?${literal(home)}(/state|/codex)?( |$)`;
+
+/** How long teardown keeps killing before it reports a survivor. */
+const SWEEP_MS = 3_000;
+
+/**
+ * Stops everything a fixture started once its test process is gone, however it went. The test
+ * runner kills a timed-out file with SIGKILL, so no handler inside it can; the detached hosts are
+ * in groups of their own and would run on. The pattern comes on stdin; end of input without `done`
+ * means the test process died.
+ */
+const reaper = `
+IFS= read -r pattern && [ -n "$pattern" ] || exit 0
+IFS= read -r finished && exit 0
+tries=0
+while [ $tries -lt 60 ]; do
+  pids=$(pgrep -f "$pattern"); status=$?
+  [ $status -eq 1 ] && exit 0
+  for pid in $pids; do kill -9 -- "-$pid"; kill -9 "$pid"; done
+  tries=$((tries + 1)); sleep 0.05
+done
+`;
+
+/** Starts the reaper for one fixture home; the result dismisses it. */
+function guardHome(home: string): () => void {
+  const child = spawn('/bin/sh', ['-c', reaper], {
+    detached: true,
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  child.stdin.write(`${argvPattern(home)}\n`);
+  child.unref();
+  if (child.stdin instanceof Socket) child.stdin.unref();
+  let guarding = true;
+  return () => {
+    if (guarding) child.stdin.end('done\n');
+    guarding = false;
+  };
+}
+
+/** Kills each process and, when it leads one, its group. */
+function killAll(pids: number[]): void {
+  for (const pid of pids)
+    for (const target of [-pid, pid])
+      try {
+        process.kill(target, 'SIGKILL');
+      } catch (error) {
+        if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      }
+}
+
+/**
+ * Kills everything started from a fixture home: supervisor, host, runners and their descendants
+ * all carry it in their argv. Synchronous, so a `finally` or `after` needs no await.
+ */
+function sweepHome(home: string): void {
+  const deadline = Date.now() + SWEEP_MS;
+  for (let left = nativeStack(home); left.length; left = nativeStack(home)) {
+    assert.ok(Date.now() < deadline, `fixture processes outlived teardown: ${left.join(', ')}`);
+    killAll(left);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+}
+
 interface DurabilityFixtureOptions {
   manualTurns?: boolean;
 }
@@ -94,6 +165,7 @@ function setup(options: DurabilityFixtureOptions = {}) {
   writeFileSync(join(cwd, 'codex'), fixture);
   if (options.manualTurns) writeFileSync(join(cwd, '.manual-turns'), '');
   chmodSync(join(cwd, 'codex'), 0o700);
+  const dismissReaper = guardHome(cwd);
   const oldPath = process.env.PATH;
   process.env.PATH = `${cwd}${delimiter}${oldPath}`;
   return {
@@ -107,6 +179,8 @@ function setup(options: DurabilityFixtureOptions = {}) {
     restore() {
       if (oldPath === undefined) delete process.env.PATH;
       else process.env.PATH = oldPath;
+      sweepHome(cwd);
+      dismissReaper();
       rmSync(cwd, { recursive: true, force: true });
     },
   };
@@ -115,10 +189,11 @@ function setup(options: DurabilityFixtureOptions = {}) {
 // Supervisor and host carry the unique home in their argv, so a failed or slow start
 // can still be found and killed even before host.json names them.
 function nativeStack(root: string): number[] {
-  return (spawnSync('pgrep', ['-f', root], { encoding: 'utf8' }).stdout ?? '')
-    .split('\n')
-    .filter(Boolean)
-    .map(Number);
+  const found = spawnSync('pgrep', ['-f', argvPattern(root)], { encoding: 'utf8' });
+  // Status 1 is no match. Any other failure proves nothing, so it never counts as an empty stack.
+  if (found.status !== 0 && found.status !== 1)
+    throw new Error(`pgrep failed: ${found.stderr}`, { cause: found.error });
+  return found.stdout.split('\n').filter(Boolean).map(Number);
 }
 
 /** Minimum time teardown keeps killing and polling after its first kill pass. */
@@ -133,20 +208,12 @@ async function stopNativeStack(
   fixture: ReturnType<typeof setup>,
   deadline = Date.now() + 3_000,
 ): Promise<void> {
-  const kill = (pid: number) => {
-    for (const target of [-pid, pid])
-      try {
-        process.kill(target, 'SIGKILL');
-      } catch (error) {
-        if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      }
-  };
   // The first kill pass always runs, and the stack gets a short grace to be reaped, even
   // when the caller's deadline has already passed; a late deadline must never skip cleanup.
   const stopBy = Math.max(deadline, Date.now() + KILL_GRACE_MS);
   let stack = nativeStack(fixture.root);
   while (stack.length) {
-    stack.forEach(kill);
+    killAll(stack);
     if (Date.now() >= stopBy) break;
     await new Promise((resolve) => setTimeout(resolve, 25));
     stack = nativeStack(fixture.root);
@@ -191,6 +258,7 @@ export {
   sessionRecordOf,
   setup,
   stopNativeStack,
+  sweepHome,
   testRepository,
   until,
 };

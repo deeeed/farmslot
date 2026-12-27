@@ -130,9 +130,9 @@ export async function confirmWorkerStopped(
       typeof record.info.exitCode === 'number' || typeof record.info.signal === 'string';
     if (!observedExit || !(await adapter?.verifyStoppedProcessTree?.())) throw new Error(absent);
     assertWorkerLease(state, owner, id, generation, leaseId, true);
-    if (ownedRecord(state, owner, id) !== record || record.adapter !== adapter || !terminal())
-      throw new Error(absent);
+    if (ownedRecord(state, owner, id) !== record) throw new Error(absent);
     if (record.info.processStopped) return snapshotSession(record);
+    if (record.adapter !== adapter || !terminal()) throw new Error(absent);
   }
   if (recordedLeaderAlive(record) || recordedGroupAlive(state, record)) throw new Error(absent);
   if (record.processes?.some((child) => processIdentityAlive(child.pid, child.identity)))

@@ -20,7 +20,7 @@ test('legacy stop attestation distinguishes a positively owned replacement gener
     safetyTier: 'full-auto',
     environment: { set: {}, unset: [] },
   };
-  const foreign = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
+  const foreign = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)', fixture.cwd], {
     detached: true,
     stdio: 'ignore',
   });

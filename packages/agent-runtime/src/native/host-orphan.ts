@@ -3,7 +3,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { readLastJournalInfoSync } from './journal-tail.js';
-import { journalProcesses, NativeProcessTree, type ProcessJournalEntry } from './process-tree.js';
+import { journalProcesses, type ProcessJournalEntry } from './process-journal.js';
+import { NativeProcessTree } from './process-tree.js';
 import { readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
 
 const STOP_WAIT_MS = 5_000;

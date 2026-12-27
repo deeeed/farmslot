@@ -159,6 +159,10 @@ export interface SessionRecord {
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
   startupAbort?: AbortController;
+  /** The adapter reported its session closed: it cleans up nothing more, confirmed or not. */
+  adapterEnded?: boolean;
+  /** Whether a detached group that only the process owner remembers still exists. */
+  detachedGroupsAlive?: (observations?: ProcessMetadataCache) => boolean;
   /** Closed after it had ended, so a start still reporting its failure does not undo that. */
   closedAfterEnd?: boolean;
   /** True when the last persisted record was stopped cleanly with its host. */

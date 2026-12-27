@@ -10,7 +10,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { NativeConversationJournal } from '../conversation.js';
-import { journalProcesses, type ProcessJournalEntry } from '../process-tree.js';
+import { journalProcesses, type ProcessJournalEntry } from '../process-journal.js';
 import { forEachJournalLineSync } from '../storage.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 

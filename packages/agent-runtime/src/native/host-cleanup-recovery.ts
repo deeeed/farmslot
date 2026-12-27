@@ -2,12 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import {
-  journalProcesses,
-  type ProcessIdentity,
-  type ProcessJournalEntry,
-  readNativeProcessSnapshot,
-} from './process-tree.js';
+import { journalProcesses, type ProcessJournalEntry } from './process-journal.js';
+import { type ProcessIdentity, readNativeProcessSnapshot } from './process-tree.js';
 import {
   alive,
   durableWrite,

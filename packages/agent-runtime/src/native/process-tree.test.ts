@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { NativeProcessTree } from './process-tree.js';
-import { alive } from './storage.js';
+import { alive, processStartIdentity } from './storage.js';
 
 test('a failed persistence observer reports failure without starving another owner', async (t) => {
   const failedTree = new NativeProcessTree(process.pid);
@@ -306,6 +306,7 @@ test('a detached group remains owned after its only observed launcher exits', as
   await exited;
   assert.equal(alive(worker), true);
   assert.equal(await tree.empty({ includeDetachedGroups: true }), false);
+  assert.equal(tree.detachedGroupsAlive(), true);
   // A dev server the worker left behind is the worker's own: stop ends it, so close settles
   // instead of failing on a survivor nothing signals.
   await tree.stop({ includeDetachedGroups: true });
@@ -313,6 +314,7 @@ test('a detached group remains owned after its only observed launcher exits', as
   while (alive(worker) && Date.now() < stopped)
     await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(alive(worker), false, 'stop ends the unobserved member of the detached group');
+  assert.equal(tree.detachedGroupsAlive(), false);
   assert.equal(await tree.empty({ includeDetachedGroups: true }), true);
 });
 
@@ -519,6 +521,32 @@ test('a targeted reread that names an exited PID still kills the stopped detache
     kill.mock.restore();
     syncBuiltinESMExports();
   }
+});
+
+test('only a detached group still led by its recorded leader, or by nobody, is still alive', async (t) => {
+  // Its input ends with this process, so it never outlives a killed test.
+  const other = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+    detached: true,
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  t.after(() => other.kill('SIGKILL'));
+  await once(other, 'spawn');
+  const group = other.pid!;
+  const birth = processStartIdentity(group);
+  const root = { pid: 100_038_300, parent: 1, group: 100_038_300, identity: 'root' };
+  const member = { pid: 100_038_301, parent: root.pid, group, identity: 'member' };
+  /** A tree that saw this group, with a leader born at `leader` or without one. */
+  const observed = (leader?: string) =>
+    new NativeProcessTree(root.pid, {
+      snapshot: new Map(
+        [root, member, ...(leader ? [{ pid: group, parent: 1, group, identity: leader }] : [])].map(
+          (entry) => [entry.pid, entry],
+        ),
+      ),
+    }).detachedGroupsAlive();
+  assert.equal(observed(birth), true);
+  assert.equal(observed('an earlier birth'), false, 'another leader reuses the group ID');
+  assert.equal(observed(), false, 'a leaderless group cannot regain a leader');
 });
 
 test('a distinct leader in the detached group proves numeric group reuse', async (t) => {

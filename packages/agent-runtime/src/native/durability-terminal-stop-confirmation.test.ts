@@ -21,13 +21,13 @@ test('an exited worker with retained handles can confirm stop and cancel its exa
   const child = 100038101;
   const birth = 'recorded process birth';
   let publish: ((event: NativeEventInput) => void) | undefined;
-  let stoppedAtOwner = true;
+  let stoppedAtOwner = false;
   t.mock.method(
     nativeRunnerDefinitions.codex.adapter,
     'start',
     async (options: NativeAdapterOptions, emit: (event: NativeEventInput) => void) => {
       publish = emit;
-      options.onSpawn?.(leader, 'fixture-process');
+      options.onSpawn?.(leader, 'fixture-process', () => !stoppedAtOwner);
       options.onProcessSnapshot?.([
         { pid: leader, parent: process.pid, group: leader, identity: birth },
         { pid: child, parent: leader, group: child, identity: birth },
@@ -113,15 +113,18 @@ test('an exited worker with retained handles can confirm stop and cancel its exa
     groupAlive = true;
     await assert.rejects(confirm, absent);
     groupAlive = false;
+    stoppedAtOwner = true;
     livePid = child;
     await assert.rejects(confirm, /observed native descendant is still alive/);
     unreadable = true;
     await assert.rejects(confirm, /Fixture census timed out/);
     assert.equal(manager.inspect('owner', id).processStopped, false);
+    stoppedAtOwner = false;
+    unreadable = false;
   });
 
+  // Every recorded process is gone, but a detached group only the owner remembers is not.
   livePid = undefined;
-  stoppedAtOwner = false;
   await assert.rejects(confirm, absent);
   assert.equal(manager.inspect('owner', id).processStopped, false);
 
@@ -132,7 +135,7 @@ test('an exited worker with retained handles can confirm stop and cancel its exa
   assert.equal(exited.signal, 'SIGTERM');
   const confirmed = await confirm();
   assert.equal(confirmed.processStopped, true);
-  assert.equal(confirmed.processStopReason, 'process-missing-attested');
+  assert.equal(confirmed.processStopReason, 'process-missing');
   const cancelled = await manager.cancelWorker('owner', id, leaseId, generation);
   assert.equal(cancelled.cancelled, true);
   assert.equal(cancelled.session?.nativeSessionId, 'retained-conversation');

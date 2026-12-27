@@ -7,6 +7,7 @@ import { resolveRunnerLaunchCommand } from './node-entrypoint.js';
 import { NativeProcessTree, type ProcessIdentity } from './process-tree.js';
 import type { NativeProcessSandbox } from './review-sandbox.js';
 import { NativeStderrCapture } from './stderr.js';
+import type { ProcessMetadataCache } from './storage.js';
 
 // Wait for the host's durable process registration before executing the native binary.
 // Reading one byte leaves all subsequent native JSON on stdin untouched.
@@ -70,6 +71,13 @@ function buildRegisteredLaunchArgs(
   ];
 }
 
+/** `detachedGroupsAlive`: whether a group the process detached still exists, stopped with it or not. */
+export type NativeProcessSpawned = (
+  pid: number,
+  identity: string,
+  detachedGroupsAlive?: (observations?: ProcessMetadataCache) => boolean,
+) => void;
+
 export class JsonLineProcess {
   readonly child: ChildProcessWithoutNullStreams;
   private nextId = 0;
@@ -92,6 +100,7 @@ export class JsonLineProcess {
   private readonly stderr: NativeStderrCapture;
   private readonly invalidStdout: string[] = [];
   private readonly includeDetachedGroups: boolean;
+  private readonly onProcessSnapshot?: (snapshot: ProcessIdentity[]) => void;
   private exitCode: number | null = null;
   private exitSignal: string | null = null;
   private pending = new Map<
@@ -105,7 +114,7 @@ export class JsonLineProcess {
     options: {
       cwd: string;
       env?: NodeJS.ProcessEnv;
-      onSpawn?: (pid: number, identity: string) => void;
+      onSpawn?: NativeProcessSpawned;
       onProcessSnapshot?: (snapshot: ProcessIdentity[]) => void;
       signal?: AbortSignal;
       processSandbox?: NativeProcessSandbox;
@@ -120,6 +129,7 @@ export class JsonLineProcess {
   ) {
     this.stderr = new NativeStderrCapture(options.env ?? process.env);
     this.includeDetachedGroups = options.includeDetachedGroups ?? false;
+    this.onProcessSnapshot = options.onProcessSnapshot;
     const identity = `farmslot-native-${randomUUID()}`;
     this.child = spawn(
       process.execPath,
@@ -241,7 +251,7 @@ export class JsonLineProcess {
                 // Loss of process ownership evidence fails this session and its cleanup claim.
                 this.beginCleanup(new Error('Native process census failed', { cause: error }));
               }, options.onProcessSnapshot);
-              options.onSpawn?.(pid, identity);
+              options.onSpawn?.(pid, identity, (seen) => tree.detachedGroupsAlive(seen));
               options.onProcessSnapshot?.(tree.snapshot());
               if (!this.closed) this.openGate();
             } catch (error) {
@@ -386,11 +396,16 @@ export class JsonLineProcess {
             ...(stdoutLines.length ? { stdoutLines } : {}),
           })
         : undefined;
-      this.onExit(redactedFailure, !this.cleanupError, {
-        exitCode: this.exitCode,
-        signal: this.exitSignal,
-        stderrTail,
-      });
+      try {
+        // Recovery rechecks the recorded processes, so record any that only cleanup discovered.
+        if (this.cleanupError && this.tree) this.onProcessSnapshot?.(this.tree.snapshot());
+      } finally {
+        this.onExit(redactedFailure, !this.cleanupError, {
+          exitCode: this.exitCode,
+          signal: this.exitSignal,
+          stderrTail,
+        });
+      }
     } catch (error) {
       // The owner could not record completion. Surface that failure to close's caller.
       this.cleanupError = new Error('Native process completion could not be recorded', {

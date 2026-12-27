@@ -1,7 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile, execFileSync } from 'node:child_process';
 
-import { alive } from './storage.js';
+import {
+  alive,
+  processGroupAlive,
+  processGroupId,
+  type ProcessMetadataCache,
+  recordedProcessGroupAlive,
+} from './storage.js';
 
 export interface ProcessIdentity {
   pid: number;
@@ -9,35 +15,7 @@ export interface ProcessIdentity {
   group: number;
   identity: string;
 }
-export interface ProcessJournalEntry {
-  info?: { generation: string };
-  processes?: ProcessIdentity[];
-  processesAdded?: ProcessIdentity[];
-}
 
-/** Process observations belong to one native generation, including delta journal writes. */
-export function journalProcesses(
-  entries: Iterable<ProcessJournalEntry>,
-): ProcessIdentity[] | undefined {
-  let generation: string | undefined;
-  let processes: ProcessIdentity[] | undefined;
-  let identities: Map<string, ProcessIdentity> | undefined;
-  for (const entry of entries) {
-    if (entry.info) {
-      if (generation !== entry.info.generation) processes = identities = undefined;
-      generation = entry.info.generation;
-    }
-    if (entry.processes !== undefined) {
-      processes = entry.processes;
-      identities = undefined;
-    }
-    if (entry.processesAdded) {
-      identities ??= new Map((processes ?? []).map((p) => [`${p.pid}:${p.identity}`, p]));
-      for (const p of entry.processesAdded) identities.set(`${p.pid}:${p.identity}`, p);
-    }
-  }
-  return identities ? [...identities.values()] : processes;
-}
 const columns = 'pid=,ppid=,pgid=,lstart=';
 // The standalone supervisor retains its synchronous startup boundary.
 // Gateway launch registration and cleanup use asynchronous censuses below.
@@ -484,6 +462,19 @@ export class NativeProcessTree {
     if (leader?.group !== group) return true;
     const recorded = this.detachedGroups.get(group);
     return recorded !== undefined && leader.identity === recorded;
+  }
+  /**
+   * Whether a group the worker detached still exists: only this tree remembers one whose observed
+   * members all exited. Same rules as `ownsDetachedGroup`, from probes that cost no `ps` once the
+   * group is gone; an unreadable one throws or counts as alive.
+   */
+  detachedGroupsAlive(observations?: ProcessMetadataCache): boolean {
+    return [...this.detachedGroups].some(([group, leader]) => {
+      if (leader !== undefined)
+        return recordedProcessGroupAlive(group, leader, undefined, observations);
+      if (!processGroupAlive(group)) return false;
+      return !(alive(group) && processGroupId(group, observations) === group);
+    });
   }
   private detachedMembers(snapshot: Map<number, ProcessIdentity>): ProcessIdentity[] {
     return [...snapshot.values()].filter(({ group }) => this.ownsDetachedGroup(group, snapshot));
