@@ -1,7 +1,7 @@
 // A blind eval's `pre_worker_unlock` hook runs at dispatch: after the run's runtime is ready, before
 // the worker launches, the same way whatever recipe libraries the worker gets.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -325,22 +325,21 @@ test('a cancel or release stops the hook and waits for it before the slot moves 
   // As release.ts does it: abort what the slot runs, then wait for it to settle.
   const started = path.join(root, 'started');
   t.after(() => rmSync(started, { force: true }));
-  const dispatched = dispatch(t, {
-    libraries: [],
-    hook: `(echo $BASHPID; exec sleep 30) > '${started}'`,
-  });
-  while (!existsSync(started) || !readFileSync(started, 'utf8').trim()) await timers.setTimeout(20);
-  const pid = Number(readFileSync(started, 'utf8'));
+  // `$$` of a shell of its own: Bash 3.2, which macOS ships, has no $BASHPID.
+  const hook = `sh -c 'echo $$ > "${started}"; exec sleep 30'`;
+  const dispatched = dispatch(t, { libraries: [], hook });
+  const pid = () => (existsSync(started) ? Number(readFileSync(started, 'utf8')) : 0);
+  for (let tries = 0; !pid() && tries < 200; tries++) await timers.setTimeout(20);
+  const child = pid();
+  assert.ok(child > 0, 'the hook started');
   assert.ok(activePrepareSlots.has(vars.slotId));
   const inflight = activePrepareAborts.get(vars.slotId)!;
   inflight.abort();
   await inflight.settled;
   assert.ok(!activePrepareSlots.has(vars.slotId));
-  assert.throws(
-    () => process.kill(pid, 0),
-    { code: 'ESRCH' },
-    'the hook is gone, not only its caller',
-  );
+  // `ps` lists a killed child as a zombie until it is reaped; only a running one could still write.
+  const state = spawnSync('ps', ['-o', 'state=', '-p', String(child)], { encoding: 'utf8' }).stdout;
+  assert.match(state.trim(), /^(Z.*)?$/, 'the hook stopped, not only its caller');
   assert.match((await dispatched).message, /aborted|cancelled/);
   assert.ok(!order.includes('recipe-gate'));
 });
