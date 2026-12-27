@@ -100,10 +100,13 @@ function UnansweredChoiceHint({
   hint: string;
   locked: boolean;
 }) {
-  if (locked || !hint) return null;
+  // Stays mounted so the card keeps its height, and Submit its place, when the hint clears.
   return (
-    <Text testID={`companion-interactive-unanswered-${cardKey}`} style={cardStyles.mutedText}>
-      {hint}
+    <Text
+      testID={`companion-interactive-unanswered-${cardKey}`}
+      style={[cardStyles.mutedText, cardStyles.unansweredHint]}
+    >
+      {locked ? '' : hint}
     </Text>
   );
 }
@@ -1580,6 +1583,13 @@ const cardStyles = StyleSheet.create({
   mutedText: {
     color: colors.textMuted,
     fontSize: fonts.sizeXs,
+  },
+  unansweredHint: {
+    flex: 1,
+    minWidth: 120,
+    minHeight: 26,
+    lineHeight: 13,
+    textAlignVertical: 'center',
   },
   questionBlock: {
     gap: spacing.xs + 2,

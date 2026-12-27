@@ -102,7 +102,7 @@ test('choice card says which questions still block submit, and never masks a ses
     Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
     return el;
   };
-  const hint = /interactive-choice-unanswered/;
+  const hint = /Select an option|Answer (question )?\d/;
 
   const single = mount({ ...card, questions: card.questions.slice(0, 1) });
   assert.match(litText(single.render()), /Select an option or type a custom answer/);

@@ -157,11 +157,9 @@ export function renderChoiceCard(host: NativeInteractiveCardHost, card: Interact
       </div>
       ${host.disabled && host.disabledReason
         ? html`<span class="muted">${host.disabledReason}</span>`
-        : unansweredHint
-          ? html`<span class="muted" data-testid="interactive-choice-unanswered"
-              >${unansweredHint}</span
-            >`
-          : nothing}
+        : html`<span class="muted unanswered-hint" data-testid="interactive-choice-unanswered"
+            >${unansweredHint}</span
+          >`}
     </div>
   </section>`;
 }

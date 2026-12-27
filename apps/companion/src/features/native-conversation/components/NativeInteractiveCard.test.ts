@@ -169,7 +169,7 @@ test('choice card says which answers still block submit unless the session itsel
 
   assert.match(render(1, false), /Select an option or type a custom answer/);
   assert.match(render(2, false), /Answer 2 remaining questions/);
-  assert.doesNotMatch(render(2, true), /companion-interactive-unanswered/);
+  assert.doesNotMatch(render(2, true), /Answer 2 remaining questions/);
 });
 
 test('renders dispatch card pre-seeded with project, task, flow, and runner/model/effort picker', async () => {
