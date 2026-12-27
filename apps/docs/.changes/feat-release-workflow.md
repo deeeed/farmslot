@@ -1,1 +1,1 @@
-- Add a guide to the Release workflow, which cuts, publishes and ships every Farmslot surface from GitHub Actions.
+- Add a guide to the Release workflow, which cuts and ships hosted Command Center, the npm packages and Companion from GitHub Actions.

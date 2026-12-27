@@ -6,7 +6,7 @@ description: Cut, publish and ship Farmslot from GitHub Actions, with a dry run 
 
 # Release workflow
 
-The **Release** workflow in GitHub Actions cuts and ships every Farmslot surface. Each action is a dry run until you check **execute**, and it executes only from `main`.
+The **Release** workflow in GitHub Actions cuts and ships hosted Command Center, the npm packages and Companion. Each action is a dry run until you check **execute**, and it executes only from `main`.
 
 ```bash
 gh workflow run release.yml -f action=cut                  # dry run
@@ -16,6 +16,7 @@ gh workflow run release.yml -f action=cut -f execute=true  # push the release br
 | Action             | A dry run shows                                           | Execute does                                                                          |
 | ------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `cut`              | Live release suites, then the new versions and changelogs | Pushes a release branch and links the pull request to open                            |
+| `cut-companion`    | The next Companion version and changelog                  | The same, for Companion                                                               |
 | `npm`              | Versions that are not on npm, and whether they pack       | Publishes them in dependency order, then waits until npm serves them                  |
 | `companion-update` | The EAS Update command                                    | Updates iOS and Android over the air                                                  |
 | `companion-build`  | The EAS Build command for one platform                    | Builds it. Android also goes to the internal and alpha tracks                         |
@@ -30,6 +31,13 @@ gh workflow run release.yml -f action=cut -f execute=true  # push the release br
 Running `npm` twice is safe. It skips versions that are already published.
 
 `capture-helper` ships a signed macOS binary, so the workflow leaves it alone.
+
+## Ship Companion
+
+- **JavaScript changes only:** run `companion-update`. It reaches installs of the current version.
+- **A new version, or native changes:** run `cut-companion`, merge its pull request, then run `companion-build` for each platform. Older installs do not get updates made for the new version.
+
+iOS builds are not submitted. Submit them with `release.sh --platform ios --skip-build --skip-update --submit`.
 
 ## Secrets
 
