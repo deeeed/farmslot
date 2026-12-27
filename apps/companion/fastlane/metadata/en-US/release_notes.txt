@@ -1,1 +1,4 @@
-Initial Farmslot mobile beta with gateway profiles, fleet monitoring, recipe evidence, worker terminals, pull request dashboards, and Expo Updates support.
+• Farmslot links from the desktop app now open on the matching screen
+• Chat shows which subagents are running, what they are doing and for how long
+• Chats, terminals and diffs stay smooth while agents stream
+• More agents are recognized in live terminals: Cursor, Pi, Grok, OpenCode and Antigravity

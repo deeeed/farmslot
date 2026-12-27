@@ -1,0 +1,1 @@
+- The demo farm can capture store screenshots from an iPhone, iPad or Android emulator.
