@@ -3,9 +3,9 @@
 // agent-device neither releases that claim nor lets anyone else open the device.
 import { execFile } from 'node:child_process';
 import { lstat, readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { isRecord } from '@farmslot/protocol';
@@ -16,7 +16,9 @@ const ORPHANED = 'owner-state-dir-gone';
 const CLI_TIMEOUT_MS = 30_000;
 /** A daemon closes its sessions and its XCTest runner before it exits. */
 const EXIT_WAIT_MS = 10_000;
-const DAEMON_COMMAND = /\/agent-device\/dist\/src\/(?:internal\/)?daemon\.js(?:\s|$)/u;
+/** Node running the daemon script itself, not a process that merely names that file. */
+const DAEMON_COMMAND =
+  /^(?:\/\S*\/)?node[\d.]*(?:\s+-\S+)*\s+\/\S*\/agent-device\/dist\/src\/(?:internal\/)?daemon\.js$/u;
 
 export interface DeviceClaimTarget {
   platform: 'ios' | 'android';
@@ -29,7 +31,7 @@ export interface DeviceClaimReclaimOptions {
   cliPath?: string;
 }
 
-interface StaleClaim {
+interface DeviceClaim {
   deviceKey: string;
   deviceId: string;
   classification: string;
@@ -46,7 +48,7 @@ function orphanedClaimKey(error: unknown): string | undefined {
   return typeof details.deviceKey === 'string' ? details.deviceKey : undefined;
 }
 
-function parseStaleClaim(value: unknown): StaleClaim | undefined {
+function parseClaim(value: unknown): DeviceClaim | undefined {
   if (!isRecord(value) || !isRecord(value.device) || !isRecord(value.owner)) return undefined;
   const { deviceKey, classification } = value;
   const { id: deviceId } = value.device;
@@ -72,8 +74,9 @@ function parseStaleClaim(value: unknown): StaleClaim | undefined {
   };
 }
 
-async function installedCliPath(): Promise<string> {
-  let directory = path.dirname(createRequire(import.meta.url).resolve('agent-device'));
+/** The CLI of the agent-device package this module imports, which exposes only its ESM entry. */
+export async function installedCliPath(): Promise<string> {
+  let directory = path.dirname(fileURLToPath(import.meta.resolve('agent-device')));
   for (;;) {
     const manifest = path.join(directory, 'package.json');
     try {
@@ -102,7 +105,7 @@ async function pathIsGone(target: string): Promise<boolean> {
 }
 
 /** Whether the claim's pid is still the detached agent-device daemon that recorded the claim. */
-async function isOrphanDaemon(claim: StaleClaim): Promise<boolean> {
+async function isOrphanDaemon(claim: DeviceClaim): Promise<boolean> {
   let stdout: string;
   try {
     ({ stdout } = await execFileAsync(
@@ -117,11 +120,9 @@ async function isOrphanDaemon(claim: StaleClaim): Promise<boolean> {
   }
   const match = /^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+(.+)$/u.exec(stdout.trim());
   if (!match || match[1] !== '1' || !DAEMON_COMMAND.test(match[3]!)) return false;
-  // macOS claims record `posix:<ms>`. Linux records boot id and clock ticks, which ps does not
-  // print; agent-device has already compared those to classify the claim.
-  return (
-    !claim.startTime?.startsWith('posix:') || claim.startTime === `posix:${Date.parse(match[2]!)}`
-  );
+  // The start time rules out a reused pid. Linux claims record boot id and clock ticks, which ps
+  // does not print: without a comparable start time nothing is stopped.
+  return claim.startTime === `posix:${Date.parse(match[2]!)}`;
 }
 
 async function stopDaemon(pid: number): Promise<boolean> {
@@ -161,12 +162,16 @@ export async function reclaimOrphanedDevice(
         timeout: CLI_TIMEOUT_MS,
       })
     ).stdout;
-  // Every device's stale claims, not only the target's: one daemon can hold several devices, and
+  const listClaims = async (...flags: string[]): Promise<unknown[]> => {
+    const status: unknown = JSON.parse(await cli(['status', ...flags, '--json']));
+    if (!isRecord(status) || !isRecord(status.data) || !Array.isArray(status.data.claims))
+      throw new Error('agent-device device status returned no claim list.');
+    return status.data.claims;
+  };
+  // Every device's claims, not only the target's: one daemon can hold several devices, and
   // stopping it would end the other sessions too. An unreadable entry could be one of them.
-  const status: unknown = JSON.parse(await cli(['status', '--stale', '--json']));
-  if (!isRecord(status) || !isRecord(status.data) || !Array.isArray(status.data.claims))
-    throw new Error('agent-device device status returned no claim list.');
-  const claims = status.data.claims.map(parseStaleClaim);
+  // `--stale` lists only reclaimable claims, and the plain list only the others.
+  const claims = [...(await listClaims('--stale')), ...(await listClaims())].map(parseClaim);
   const claim = claims.find((entry) => entry?.deviceKey === deviceKey);
   const targetId = target.udid ?? target.serial;
   if (!claim || claim.classification !== ORPHANED) return false;
@@ -178,13 +183,19 @@ export async function reclaimOrphanedDevice(
     `[agent-device] stopping orphaned daemon ${claim.pid}: it holds ${claim.deviceId} but its state directory ${claim.stateDir} is gone`,
   );
   if (!(await stopDaemon(claim.pid))) return false;
-  await cli([
-    'release',
-    '--platform',
-    target.platform,
-    target.platform === 'ios' ? '--udid' : '--serial',
-    claim.deviceId,
-    '--stale',
-  ]);
+  try {
+    await cli([
+      'release',
+      '--platform',
+      target.platform,
+      target.platform === 'ios' ? '--udid' : '--serial',
+      claim.deviceId,
+      '--stale',
+    ]);
+  } catch (error) {
+    // The owner is gone, so the retried open settles its claim itself or names what still holds it.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[agent-device] releasing the claim on ${claim.deviceId} failed: ${reason}`);
+  }
   return true;
 }

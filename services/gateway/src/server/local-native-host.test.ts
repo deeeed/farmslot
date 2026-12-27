@@ -1,4 +1,3 @@
-// @farmslot:serial. The drain test runs a real detached native host.
 // Local observation follows the effective owner through real credential-store changes.
 process.env.NODE_TEST_CONTEXT = '1';
 
@@ -168,33 +167,68 @@ test('a session busy at startup defers the refresh, then the drained host is rep
   assert.equal(adopted.mock.calls[0]?.arguments[0]?.id, session.id);
 });
 
-test('stopping the gateway or a validation stack leaves no drain armed on a stale host', async (t) => {
-  let checks = 0;
+test('stopping the gateway ends the drain, also during the startup refresh', async (t) => {
   const unused = async (): Promise<never> => assert.fail('the host must not be touched');
   const client = {
     metadata: () => ({ hostUpdatePending: true }),
-    liveSessions: async () => {
-      checks++;
-      return [];
-    },
+    liveSessions: async () => [],
     refreshStaleHost: async () => ({ refreshed: false, busy: ['chat (running)'] }),
     warm: unused,
     create: unused,
   };
   t.mock.method(console, 'warn', () => undefined);
-  t.after(() => {
-    delete process.env.FARMSLOT_DISABLE_ORCHESTRATION;
-    stopLocalNativeHostKeeper();
-  });
+  t.after(() => stopLocalNativeHostKeeper());
 
   startLocalNativeHost({ client, drainPollIntervalMs: 60_000 });
   await until(() => localNativeHostDrainArmed());
   stopLocalNativeHostKeeper();
   assert.equal(localNativeHostDrainArmed(), false);
 
+  // A first startup still refreshing when the gateway stops and starts again stays superseded.
+  let finishFirst = () => {};
+  let firstRead = false;
+  const first = {
+    ...client,
+    metadata: () => {
+      firstRead = true;
+      return { hostUpdatePending: true };
+    },
+    refreshStaleHost: () =>
+      new Promise<{ refreshed: boolean; busy: string[] }>((resolve) => {
+        finishFirst = () => resolve({ refreshed: false, busy: ['chat (running)'] });
+      }),
+  };
+  startLocalNativeHost({ client: first });
+  stopLocalNativeHostKeeper();
+  startLocalNativeHost({ client, drainPollIntervalMs: 60_000 });
+  finishFirst();
+  await until(() => localNativeHostDrainArmed());
+  await delay(20);
+  assert.equal(firstRead, false);
+});
+
+test('a validation stack never refreshes or drains the host of a home it may share', async (t) => {
+  let calls = 0;
+  const touched = async (): Promise<never> => {
+    calls++;
+    throw new Error('the host must not be touched');
+  };
+  t.after(() => {
+    delete process.env.FARMSLOT_DISABLE_ORCHESTRATION;
+    stopLocalNativeHostKeeper();
+  });
   process.env.FARMSLOT_DISABLE_ORCHESTRATION = '1';
-  startLocalNativeHost({ client, drainPollIntervalMs: 10 });
+  startLocalNativeHost({
+    client: {
+      metadata: () => ({ hostUpdatePending: true }),
+      liveSessions: touched,
+      refreshStaleHost: touched,
+      warm: touched,
+      create: touched,
+    },
+    drainPollIntervalMs: 10,
+  });
   await delay(50);
   assert.equal(localNativeHostDrainArmed(), false);
-  assert.equal(checks, 0);
+  assert.equal(calls, 0);
 });

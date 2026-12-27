@@ -307,7 +307,7 @@ export class NativeHostDrainMonitor {
         }
         throw error;
       }
-      if (hasActiveLiveSession(live)) return;
+      if (this.disposed || !this.armed || hasActiveLiveSession(live)) return;
       if (live.some((session) => this.keepsHost(session))) return;
       const result = await refreshAndRehydrateStaleHost(this.client, {
         allowAllIdleRunners: true,

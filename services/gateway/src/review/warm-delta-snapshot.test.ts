@@ -9,6 +9,7 @@ import { mock, test } from 'node:test';
 import { type ExecResult, NodeLinkFailure, type ReviewDiffSnapshot } from '@farmslot/protocol';
 
 const core = await import('../core/exec.js');
+const config = await import('../core/config.js');
 const slotWrites = await import('../methods/dispatch/slot-file-write.js');
 const gitMethods = await import('../methods/git.js');
 
@@ -17,6 +18,10 @@ const writtenDiffs = new Map<string, string>();
 let failFirstInterdiff = false;
 let interdiffCalls = 0;
 let injectInterdiffError: Error | null = null;
+let projectJson: Record<string, unknown> = {};
+mock.module('../core/config.js', {
+  namedExports: { ...config, loadProjectVars: async () => ({ projectJson }) },
+});
 mock.module('../core/exec.js', {
   namedExports: {
     ...core,
@@ -207,6 +212,17 @@ test('a blind trial re-review records its uncommitted fix; a committed re-review
   const diff = [...writtenDiffs].find(([file]) => file.endsWith(fixed.snapshot.diffPath!))?.[1];
   assert.match(diff ?? '', /\+export const app = 3;/);
   assert.match(diff ?? '', /\+export const more = 2;/);
+
+  // A source filter that allows nothing records nothing, as the trial's output capture does.
+  projectJson = {
+    diff_analysis: {
+      source_filter: { use_defaults: false, allowlist: { patterns: ['src/[ab].ts'] } },
+    },
+  };
+  const filtered = await reReview(6, blindRun);
+  projectJson = {};
+  assert.deepEqual(filtered.snapshot.diffStat, { files: 0, additions: 0, deletions: 0 });
+  assert.equal(filtered.snapshot.untrackedFiles, undefined);
 
   // The committed re-review of the same dirty tree covers commits only.
   const committed = await reReview(4, {});

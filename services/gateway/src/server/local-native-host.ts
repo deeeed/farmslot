@@ -18,6 +18,8 @@ import { localNativeOwner, ownsLocalNativeProfile } from '../security/native-own
 const keeper = new NativeHostKeeper(nativeSessionManager);
 let drainMonitor: NativeHostDrainMonitor | undefined;
 let stopped = false;
+/** Changes at every start and stop, so a startup superseded by either does nothing more. */
+let startup = 0;
 let hostSettled = false;
 let observedOwner: string | undefined;
 
@@ -70,13 +72,16 @@ function hostUpdatePending(client: NativeHostDrainClient): boolean {
  */
 export function startLocalNativeHost(options: LocalNativeHostOptions = {}): void {
   stopped = false;
+  const current = ++startup;
   hostSettled = false;
   observedOwner = undefined;
   drainMonitor?.dispose();
   const inTest = Boolean(process.env.NODE_TEST_CONTEXT);
-  // A validation stack may share the operator's home, and must not start or drain a host there.
+  // A validation stack may share the operator's home, and must not start or refresh a host there.
   const ownsHost = process.env.FARMSLOT_DISABLE_ORCHESTRATION !== '1';
-  const client = options.client ?? (inTest ? undefined : nativeSessionManager);
+  const client = ownsHost
+    ? (options.client ?? (inTest ? undefined : nativeSessionManager))
+    : undefined;
   const onRehydrated = (session: NativeSessionInfo) =>
     getCopilotRuntime().onNativeSessionRehydrated(session);
   const monitor = client
@@ -94,10 +99,9 @@ export function startLocalNativeHost(options: LocalNativeHostOptions = {}): void
         .catch((error: unknown) => console.error('[native] local host refresh failed:', error))
     : Promise.resolve();
   void refreshed.then(() => {
-    if (!stopped && ownsHost) {
-      if (!inTest) keeper.start();
-      if (client && hostUpdatePending(client)) monitor?.arm();
-    }
+    if (current !== startup) return;
+    if (ownsHost && !inTest) keeper.start();
+    if (client && hostUpdatePending(client)) monitor?.arm();
     hostSettled = true;
     reconcileLocalNativeObservation();
   });
@@ -110,6 +114,7 @@ export function localNativeHostDrainArmed(): boolean {
 
 export function stopLocalNativeHostKeeper(): void {
   stopped = true;
+  startup++;
   keeper.stop();
   drainMonitor?.dispose();
 }

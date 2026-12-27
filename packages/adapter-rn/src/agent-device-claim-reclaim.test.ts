@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
+import { installedCliPath } from './agent-device-claim-reclaim.js';
 import {
   type AgentDeviceClientLike,
   createAgentDeviceUiTransport,
@@ -17,7 +18,7 @@ const UDID = '699912B9-4B29-4C75-841D-D4A307E801AF';
 const OTHER_UDID = '2A68C927-6FAF-48E1-84D0-F03EE34F00A9';
 const keyOf = (udid: string) => `local:apple:ios:${udid}`;
 
-/** Prints the claims file for `status`; `release` empties it once the owner is dead. */
+/** `status` splits the claims as agent-device does; `release` empties them once the owner is dead. */
 const CLI = `
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
@@ -28,9 +29,12 @@ if (args[1] === 'release') {
   let alive = true;
   try { process.kill(claims[0].owner.pid, 0); } catch { alive = false; }
   if (alive) process.exit(1);
+  if (claims[0].releaseFails) { writeFileSync(file, '[]'); process.exit(1); }
   writeFileSync(file, '[]');
 }
-console.log(JSON.stringify({ success: true, data: { claims, devices: [] } }));
+const stale = ({ classification }) => /^owner-/.test(classification);
+const listed = claims.filter((claim) => stale(claim) === args.includes('--stale'));
+console.log(JSON.stringify({ success: true, data: { claims: listed, devices: [] } }));
 `;
 
 function alive(pid: number): boolean {
@@ -43,7 +47,7 @@ function alive(pid: number): boolean {
   }
 }
 
-function fixture(t: TestContext, options: { script?: string } = {}) {
+function fixture(t: TestContext, options: { script?: string; wrapped?: boolean } = {}) {
   const home = mkdtempSync(path.join(tmpdir(), 'agent-device-claim-'));
   const daemonFile = path.join(
     home,
@@ -51,11 +55,20 @@ function fixture(t: TestContext, options: { script?: string } = {}) {
   );
   mkdirSync(path.dirname(daemonFile), { recursive: true });
   writeFileSync(daemonFile, 'setInterval(() => {}, 1000);\n');
+  // A process that only names the daemon script in its arguments.
+  const viewer = path.join(home, 'viewer.js');
+  writeFileSync(viewer, 'setInterval(() => {}, 1000);\n');
   // The intermediate shell exits, so the daemon is re-parented to pid 1 like a real one.
   const pid = Number(
     execFileSync(
       '/bin/sh',
-      ['-c', '"$0" "$1" >/dev/null 2>&1 & echo $!', process.execPath, daemonFile],
+      [
+        '-c',
+        '"$0" "$@" >/dev/null 2>&1 & echo $!',
+        process.execPath,
+        ...(options.wrapped ? [viewer] : []),
+        daemonFile,
+      ],
       {
         encoding: 'utf8',
       },
@@ -144,12 +157,19 @@ test('an orphaned daemon whose state directory is gone is stopped, released and 
   assert.equal(device.opens(), 2);
   assert.deepEqual(device.calls(), [
     'device status --stale --json',
+    'device status --json',
     `device release --platform ios --udid ${UDID} --stale`,
   ]);
 });
 
 for (const [name, claims, classification] of [
   ['the state directory still exists', (d) => [d.claim({ stateDir: d.home })]],
+  ['no comparable start time was recorded', (d) => [d.claim({ startTime: null })]],
+  ['the start time is a Linux identity', (d) => [d.claim({ startTime: 'linux:boot:42' })]],
+  [
+    'the daemon also holds a claim that is not stale',
+    (d) => [d.claim(), { ...d.claim({}, OTHER_UDID), classification: 'unknown' }],
+  ],
   ['the owner pid was reused', (d) => [d.claim({ startTime: 'posix:1000' })]],
   ['the daemon also holds another device', (d) => [d.claim(), d.claim({}, OTHER_UDID)]],
   ['another claim cannot be read', (d) => [d.claim(), { classification: 'inconsistent' }]],
@@ -172,4 +192,24 @@ test('nothing is stopped when the owner pid is not an agent-device daemon', asyn
   await assert.rejects(device.open(), { code: 'DEVICE_IN_USE' });
   assert.equal(alive(device.pid), true);
   assert.equal(device.opens(), 1);
+});
+
+test('nothing is stopped when the owner only names the daemon script in its arguments', async (t) => {
+  const device = fixture(t, { wrapped: true });
+  device.setClaims([device.claim()]);
+  await assert.rejects(device.open(), { code: 'DEVICE_IN_USE' });
+  assert.equal(alive(device.pid), true);
+});
+
+test('a failed release still retries the open, whose own outcome stands', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => undefined);
+  const device = fixture(t);
+  device.setClaims([{ ...device.claim(), releaseFails: true }]);
+  await device.open();
+  assert.equal(device.opens(), 2);
+  assert.match(String(warnings.mock.calls.at(-1)?.arguments[0]), /releasing the claim .* failed/);
+});
+
+test('the installed agent-device CLI is found through its import-only entry', async () => {
+  assert.ok(existsSync(await installedCliPath()));
 });

@@ -231,7 +231,12 @@ export async function refreshAndRehydrateStaleHost(
   const warmAfterRetire = options.warmAfterRetire ?? true;
   const drain = createDrainRefreshPolicy(options.workerKeepPolicy);
   const { refreshed, busy } = await client.refreshStaleHost(
-    drain.policy,
+    // The last check before sessions are stopped: a service that is shutting down could not
+    // bring them back.
+    async (sessions) =>
+      shouldContinue()
+        ? drain.policy(sessions)
+        : new Map(sessions.map(({ id }) => [id, 'the service is stopping'])),
     options.allowAllIdleRunners ? { allowAllIdleRunners: true } : undefined,
   );
   if (!refreshed) {

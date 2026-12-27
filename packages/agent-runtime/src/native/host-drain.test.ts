@@ -671,3 +671,32 @@ test('NativeHostDrainMonitor lets a worker keep policy release idle workers and 
   assert.deepEqual(rehydrated, ['chat-1']);
   assert.equal(monitor.isArmed, false);
 });
+
+test('NativeHostDrainMonitor stops no session once disposed, however far its check got', async () => {
+  const chat = sessionFixture({ id: 'chat-1', state: 'idle' });
+  for (const disposeAt of ['liveSessions', 'refreshStaleHost'] as const) {
+    let retired = false;
+    const client: NativeHostDrainClient = {
+      metadata: () => ({ hostUpdatePending: true }),
+      liveSessions: async () => {
+        if (disposeAt === 'liveSessions') monitor.dispose();
+        return [chat];
+      },
+      refreshStaleHost: async (policy) => {
+        monitor.dispose();
+        const busy = [...((await policy?.([chat])) ?? new Map<string, string>()).values()];
+        retired = busy.length === 0;
+        return { refreshed: retired, busy };
+      },
+      warm: async () => assert.fail('no replacement host starts'),
+      create: async () => assert.fail('nothing is resumed'),
+    };
+    const monitor = new NativeHostDrainMonitor(client, {
+      pollIntervalMs: 60_000,
+      onLog: () => undefined,
+    });
+    monitor.arm();
+    await monitor.tick();
+    assert.equal(retired, false, disposeAt);
+  }
+});

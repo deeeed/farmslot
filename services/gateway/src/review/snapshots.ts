@@ -69,6 +69,7 @@ import {
 } from './terminal-result.js';
 
 const REVIEW_WINDOW = agentRoleWindow('review') ?? 'review';
+const NO_FILES_PATHSPEC = ':(exclude,glob)**';
 const REVIEW_DIFF_MAX_BUFFER = 5 * 1024 * 1024;
 const REVIEW_DIFF_EXEC_MAX_BUFFER = REVIEW_DIFF_MAX_BUFFER + 64 * 1024;
 
@@ -336,7 +337,13 @@ async function pinnedReviewContext(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   range: ReviewSnapshotRange,
 ): Promise<{ baseRef: string; pathspecs: string[] }> {
-  const pathspecs = range.workingTree ? (await resolveReviewPathspecs(vars)).pathspecs : ['.'];
+  let pathspecs = ['.'];
+  if (range.workingTree) {
+    ({ pathspecs } = await resolveReviewPathspecs(vars));
+    // A filter that allows nothing: the output capture records no source then, but Git without
+    // any pathspec would list every file.
+    if (pathspecs.length === 0) pathspecs = [NO_FILES_PATHSPEC];
+  }
   return { baseRef: range.baseRef ?? range.committedBaseSha!, pathspecs };
 }
 
