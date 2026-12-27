@@ -1,14 +1,33 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 
 import '../runtime/mock-pty.test-support.js';
 
 import { slotClaimBlockedByRelease } from '../dispatch/slot-scoring/claims.js';
 import { NodeExecUnconfirmedError } from '../fleet/node-rpc.js';
 
-import { orphanedSlotRestoresSettled } from './orphan-slot-reset.js';
-import { reconcileOrphanedSlots } from './recovery.js';
-import { isTerminalTeardownInFlight } from './terminal-teardown-registry.js';
+const deviceClaims = await import('../fleet/slot-device-claims.js');
+let onFreeDevice: (
+  slotId: string,
+  owner: string | null,
+  owns: (row: Row) => boolean,
+) => void = () => {};
+mock.module('../fleet/slot-device-claims.js', {
+  namedExports: {
+    ...deviceClaims,
+    releaseSlotDeviceClaims: async (
+      slotId: string,
+      owner: string | null,
+      { owns }: { owns: (row: Row) => boolean },
+    ) => {
+      onFreeDevice(slotId, owner, owns);
+      return null;
+    },
+  },
+});
+const { orphanedSlotRestoresSettled } = await import('./orphan-slot-reset.js');
+const { reconcileOrphanedSlots } = await import('./recovery.js');
+const { isTerminalTeardownInFlight } = await import('./terminal-teardown-registry.js');
 
 type Collaborators = Parameters<typeof reconcileOrphanedSlots>[0];
 type Row = Record<string, unknown>;
@@ -54,6 +73,22 @@ function orphanFleet(restore: Restore) {
   };
   return { rows, deps };
 }
+
+test('an orphan reset frees the simulator behind its fence, before the slot is ready', async (t) => {
+  const { rows, deps } = orphanFleet(async () => true);
+  const freed: string[] = [];
+  onFreeDevice = (slotId, owner, owns) => {
+    const row: Row = rows.get(slotId) ?? {};
+    assert.equal(owns(row), true);
+    assert.equal(row.phase, 'releasing');
+    freed.push(`${slotId} ${owner}`);
+  };
+  t.after(() => (onFreeDevice = () => {}));
+  await reconcileOrphanedSlots(deps);
+  await orphanedSlotRestoresSettled();
+  assert.deepEqual(freed.sort(), ['slot-a trial-a', 'slot-b run-b']);
+  assert.equal(rows.get('slot-a')?.lifecycle, 'ready');
+});
 
 test('a paused orphan restore keeps its slot fenced from claims while other slots reset', async () => {
   let release: (restored: boolean) => void = () => assert.fail('restore not started');

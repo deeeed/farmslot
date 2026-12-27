@@ -71,6 +71,7 @@ import { auditBlindTrialTask } from '../../evals/blind-trial.js';
 import { verifyBlindTrialWorkerForDispatch } from '../../evals/blind-trial-browser.js';
 import { usesNodeLink } from '../../fleet/node-link-policy.js';
 import { ensureRunRuntimeReady } from '../../fleet/runtime-ready.js';
+import { releaseSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import {
   invalidateArtifactTextCache,
   invalidateLiveRecipeContextMemo,
@@ -1432,6 +1433,7 @@ export async function dispatchExecute(
         primaryRoleForFlow(existingFlow),
       );
       await slotMod.killAllAgentWindows(vars);
+      await releaseSlotDeviceClaims(params.slotId, existingRunId, { step });
       await resetSlot(params.slotId, true);
     } else {
       throw new Error(
@@ -1440,10 +1442,9 @@ export async function dispatchExecute(
     }
   }
 
-  // 1. Claim slot — CAS'd against a mid-flight release. Release marks the
-  // slot busy/releasing before killing tmux and resets state unconditionally
-  // at its end, so a claim accepted during that window would be killed and
-  // then clobbered, leaving a zombie worker.
+  // 1. Claim slot — CAS'd against a mid-flight release. Release marks the slot busy/releasing
+  // before killing tmux and resets state unconditionally at its end, so a claim accepted during
+  // that window would be killed and then clobbered, leaving a zombie worker.
   options.assertCurrent?.();
   step('claim', 'Claiming slot...');
   const claim = await claimSlotStatusIf(
@@ -1484,8 +1485,7 @@ export async function dispatchExecute(
   }
   step('claim', 'Slot claimed, lifecycle=busy(dispatching)');
 
-  // 2. Prepare slot. Each wait below is its own sub-step, so dispatch timing shows which one
-  // a slow dispatch spent its time in instead of charging them all to `claim`.
+  // 2. Prepare slot. Each wait is its own sub-step, so dispatch timing does not charge it to `claim`.
   step('pressure', 'Waiting for host pressure admission...');
   await runPressureGate();
   step('retire', 'Retiring native workers left on the slot...');

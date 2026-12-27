@@ -40,6 +40,7 @@ import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion
 import { slotReadFileIfExists } from '../../core/slot-io.js';
 import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
 import { farmCommandRootsForSlot } from '../../fleet/farm-paths.js';
+import { releaseIdleSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { assertSlotMounted } from '../../fleet/slot-storage.js';
 import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
@@ -1949,12 +1950,11 @@ async function slotPrepareInner(
   //     exists to keep the warm server alive.
   const preflightOverridden = Boolean(prepareProfile?.hooks.preflight);
   if (phaseEnabled('preflight')) {
-    // A cancelled run's browser session can outlive it on the slot's CDP port
-    // (ADR-054 amendment, 2026-10-19). Every prepare that runs a preflight, the
-    // default or a profile's own, clears it; a browser a live lease holds stays.
+    // Clear an ended run's browser (ADR-054, 2026-10-19) unless a live lease holds it.
     const { reapAndClearSlotBrowserSession } =
       await import('../../run-lifecycle/browser-quarantine-clear.js');
     await reapAndClearSlotBrowserSession(vars, runtimeDir, step);
+    await releaseIdleSlotDeviceClaims(vars.slotId, params.runId ?? params.bindRunId, step);
   }
   if (phaseEnabled('preflight') && !preflightOverridden) {
     const devServerPort = vars.resourceVars.port;

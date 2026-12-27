@@ -52,6 +52,8 @@ let indexWaits = 0;
 let indexUnreadable = false;
 let claimAfterReap = false;
 let cdpPort: string | undefined;
+/** Set on a slot with an iOS simulator: what the agent-device claim program answers. */
+let claimResult: Record<string, unknown> | undefined;
 /** The browser session a cancelled run left on the slot's CDP port: pid -> survives SIGKILL. */
 let browserSession: Map<number, boolean>;
 /** Every slot command, to show what a release ran (and that it never asked who uses the checkout). */
@@ -78,6 +80,10 @@ const applies = (
 const execForTest = async (_vars: unknown, cmd: string) => {
   slotCommands.push(cmd);
   if (cmd.includes('config --local --get-all farmslot.blindRun')) return { ...ok(), exitCode: 1 };
+  if (cmd.includes('// agent-device ownership claims')) {
+    events.push('device-claims');
+    return ok(`FARMSLOT_NODE_PROGRAM_RESULT ${JSON.stringify(claimResult)}\n`);
+  }
   if (cmd.includes('FARMSLOT_OWNED_PATH_CLEANUP')) {
     events.push('owned-support');
     return ok(JSON.stringify({ removed: ['CLAUDE.local.md'] }));
@@ -256,7 +262,11 @@ mock.module('../../core/index.js', {
       host: 'macpro',
       machine: 'macpro',
       projectName: 'mm',
-      resourceVars: cdpPort ? { cdp_port: cdpPort } : {},
+      platform: claimResult ? 'ios' : undefined,
+      resourceVars: {
+        ...(cdpPort ? { cdp_port: cdpPort } : {}),
+        ...(claimResult ? { simulator: 'mm-1' } : {}),
+      },
     }),
     loadProjectVars: async () => ({
       runtimeDir: '.agent',
@@ -341,6 +351,10 @@ mock.module('../runtime-capabilities.js', {
     releaseRuntimeCapabilitiesForSlot: async () => ({ ok: true, released: [], failures: [] }),
     getRuntimeCapabilityRegistry: () => ({
       settledStatus: async () => ({ catalog: [], leases: [] }),
+      withSlotResourceShutdown: async (...args: unknown[]) => {
+        const shutdown = args[4] as () => Promise<unknown>;
+        return { ok: true, value: await shutdown() };
+      },
     }),
   },
 });
@@ -395,6 +409,7 @@ afterEach(async () => {
 
 beforeEach(async () => {
   fixtureRuns = [];
+  claimResult = undefined;
   recycleStartsRuntime = false;
   ownedSupport = false;
   recycledRuntime = undefined;
@@ -507,6 +522,16 @@ test('a plain release leaves a slot whose owner is failing until the failure is 
   assert.equal((await slotRelease({ slotId: SLOT_ID }, emit)).released, true, 'then it may go');
 });
 
+for (const outcome of ['free', 'held'] as const)
+  test(`release frees the slot simulator before its task goes; a ${outcome} claim keeps no slot`, async () => {
+    claimResult = { outcome, stopped: [], detail: 'fixture' };
+    slotRow.task_file = '.task/dev/proof/TASK.md';
+    assert.equal((await slotRelease({ slotId: SLOT_ID }, emit)).released, true);
+    assert.equal(events.filter((event) => event === 'device-claims').length, 1);
+    assert(events.indexOf('device-claims') < events.indexOf('task-clean'));
+    assert.equal(slotRow.lifecycle, 'ready');
+  });
+
 test('named discard retains a held result before removing its task and performs Close', async () => {
   const run = await heldResultForDiscard();
   const result = await slotRelease(
@@ -589,6 +614,14 @@ test('failed named-discard retention holds the source instead of deleting learni
   assert.equal(run.status, 'needs-decision');
   assert.equal(slotRow.lifecycle, 'held');
   assert.equal(events.includes('task-clean'), false);
+});
+
+test('a warm release frees the simulator again after its own preflight', async () => {
+  claimResult = { outcome: 'free', stopped: [] };
+  const result = await slotRelease({ slotId: SLOT_ID, forceReset: true, keepWarm: true }, emit);
+  assert.equal(result.released, true);
+  const claims = events.filter((event) => event === 'device-claims' || event === 'reset');
+  assert.deepEqual(claims, ['device-claims', 'device-claims', 'reset']);
 });
 
 for (const kind of ['cold', 'keep-work', 'keep-warm'] as const)

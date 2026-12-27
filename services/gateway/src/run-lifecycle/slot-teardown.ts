@@ -35,6 +35,7 @@ import {
 } from '../core/tmux.js';
 import type { ResourceShutdownOutcome } from '../fleet/slot-cleanup.js';
 import { closeoutReleasedRun } from '../fleet/slot-command-closeout.js';
+import { releaseSlotDeviceClaims } from '../fleet/slot-device-claims.js';
 import {
   activeRunOnSlotReason,
   isActiveSlotHolder,
@@ -707,7 +708,9 @@ export async function reclaimRunlessHold(
       !getRun(runId);
     const { restoreLeftoverBlindTrialGitBeforeReset: restore } =
       await import('../evals/blind-trial-leftover.js');
-    return (await restore(slotId, stillHeld, [runId])) && (await resetSlotIf(slotId, stillHeld));
+    if (!(await restore(slotId, stillHeld, [runId]))) return false;
+    await releaseSlotDeviceClaims(slotId, runId, { owns: stillHeld });
+    return await resetSlotIf(slotId, stillHeld);
   } finally {
     endTerminalTeardown(slotId);
   }
@@ -882,6 +885,8 @@ export async function shutdownRunSlotResources(
   const { getRuntimeCapabilityRegistry } = await import('../methods/runtime-capabilities.js');
   const registry = getRuntimeCapabilityRegistry();
   const failures: string[] = [];
+  // While the simulator still runs, so the daemon can close its session and test runner.
+  await releaseSlotDeviceClaims(slotId, run.id, { owns: stillOwned });
   for (const resource of [...resources].reverse()) {
     if (!resource.definition.controllable || !resource.definition.hooks?.shutdown) continue;
     if (!(await stillOwned())) return 'Slot ownership changed before runtime shutdown';

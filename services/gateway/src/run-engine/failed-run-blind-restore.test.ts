@@ -47,6 +47,24 @@ mock.module('../evals/blind-trial-leftover.js', {
     },
   },
 });
+const deviceClaims = await import('../fleet/slot-device-claims.js');
+const freed: string[] = [];
+mock.module('../fleet/slot-device-claims.js', {
+  namedExports: {
+    ...deviceClaims,
+    releaseSlotDeviceClaims: async (
+      slotId: string,
+      owner: string | null,
+      { owns }: { owns: (row: Readonly<Record<string, unknown>>) => boolean },
+    ) => {
+      const row = JSON.parse(await readFile(statusFile, 'utf8')).slots[0];
+      assert.equal(owns(row), true, 'freed under the reset fence');
+      assert.equal(row.phase, 'releasing', 'freed before the slot is ready');
+      freed.push(`${slotId} ${owner}`);
+      return null;
+    },
+  },
+});
 const { statusFile } = await import('../core/state.js');
 const { createRun, deleteRun, updateRun } = await import('../runs/store.js');
 const { cleanupSlotAfterRunFailure } = await import('./failed-run-slot-cleanup.js');
@@ -135,5 +153,6 @@ test('a run without a capsule resets without reading trial Git', async (t) => {
     async () => {},
   );
   assert.deepEqual(restores, []);
+  assert.equal(freed.at(-1), `normal-slot ${run.id}`);
   assert.equal((await slotRow()).lifecycle, 'ready');
 });

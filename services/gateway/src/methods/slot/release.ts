@@ -56,6 +56,7 @@ import { readBlindTrialMarker } from '../../evals/blind-restore-state.js';
 import { restoreBlindTrialGit } from '../../evals/blind-trial.js';
 import { measureSlotRetention } from '../../fleet/nested-checkouts.js';
 import { closeoutRunCommands } from '../../fleet/slot-command-closeout.js';
+import { releaseSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import {
   archiveSlotScaffolding,
   cleanupSlotOwnedPaths,
@@ -954,6 +955,8 @@ async function slotReleaseImpl(
       };
       await reap(() => cleanupSlotRunnerRuntimes(vars, { stillOwned }));
       await reap(() => closeoutRunCommands(vars, releasingRunId));
+      // Reported as a step; a claim that stays does not hold the slot.
+      await releaseSlotDeviceClaims(params.slotId, releasingRunId, { step, owns: stillOwned });
       await reap(() => reapSlotBrowserSession(vars, { stillOwned, includeSlotProfiles: true }));
       holdReason = reasons.join('; ') || null;
     }
@@ -1342,6 +1345,7 @@ async function slotReleaseImpl(
     } catch (err) {
       step('reprepare', `Re-prepare had issues: ${(err as Error).message}`);
     }
+    await releaseSlotDeviceClaims(params.slotId, releasedOwner, { step, owns: epochStillOurs });
     const stillBusy = await gitIndexBusy(vars, step);
     if (stillBusy) return holdAfterCleanupFailure(stillBusy, !keepWork);
     if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();

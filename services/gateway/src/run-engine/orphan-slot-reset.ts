@@ -11,6 +11,7 @@ import {
 } from '../core/state.js';
 import { activeRunSlotIds } from '../dispatch/slot-scoring.js';
 import { isManualReservationActive } from '../fleet/manual-reservation.js';
+import { releaseSlotDeviceClaims } from '../fleet/slot-device-claims.js';
 import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';
 
 import type { RunRecoveryCollaborators } from './recovery.js';
@@ -104,6 +105,9 @@ export async function resetOrphanedSlot(
       });
       return reopened ? 'held' : 'changed';
     }
+    await releaseSlotDeviceClaims(slot.slot, typeof ownerId === 'string' ? ownerId : null, {
+      owns: ownsFence,
+    });
     return (await deps.resetSlotIf(slot.slot, ownsFence)) ? 'reset' : 'changed';
   })()
     .then(
