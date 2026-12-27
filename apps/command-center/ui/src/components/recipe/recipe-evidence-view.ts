@@ -13,8 +13,6 @@ import {
   isVisualRecipeArtifact,
 } from '../workspace/recipe-artifact-kind.js';
 
-import { selectedRecipeRunRequestId } from './recipe-evidence-model.js';
-
 export interface RecipeHostLike {
   artifactManifest?: ArtifactRef[] | null;
   recipeJson?: string | null;
@@ -128,8 +126,8 @@ export function recipeArtifactUrl(input: {
     runId: input.runId,
     path: input.artifactPath,
   });
-  const recipeRunId = selectedRecipeRunRequestId(input.selectedRun);
-  if (recipeRunId) params.set('recipeRunId', recipeRunId);
+  // The package's own folder is named too: unqualified, its path can open an attempt's file.
+  if (input.selectedRun) params.set('recipeRunId', input.selectedRun.id);
   const entry = input.artifactManifest?.find(
     (manifestEntry) => manifestEntry.path === input.artifactPath,
   );

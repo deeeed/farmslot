@@ -1,8 +1,7 @@
 import { StyleSheet } from 'react-native';
 
-import { colors, fonts, radii, spacing } from '../../../lib/theme';
+import { colors, floatingCopilotGutter, fonts, radii, spacing } from '../../../lib/theme';
 export const runDetailStyles = StyleSheet.create({
-  center: { justifyContent: 'center', alignItems: 'center' },
   backFallbackButton: {
     backgroundColor: colors.accent + '20',
     borderRadius: radii.md,
@@ -105,8 +104,10 @@ export const runDetailStyles = StyleSheet.create({
   workspaceHeader: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: spacing.md,
+    // Badges and actions stay clear of the floating Co-Pilot button.
+    paddingRight: floatingCopilotGutter,
   },
   workspaceBadge: {
     borderRadius: 999,
@@ -116,13 +117,6 @@ export const runDetailStyles = StyleSheet.create({
   workspaceBadgeText: {
     fontSize: fonts.sizeXs,
     fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  workspaceRunMeta: {
-    color: colors.textMuted,
-    flex: 1,
-    fontSize: fonts.sizeXs,
-    textAlign: 'right',
     textTransform: 'uppercase',
   },
   workspaceGateButton: {
@@ -146,67 +140,6 @@ export const runDetailStyles = StyleSheet.create({
     fontSize: fonts.sizeSm,
     lineHeight: 20,
   },
-  runBeforeAfterPriorityPanel: {
-    backgroundColor: colors.accent + '10',
-    borderColor: colors.accent + '44',
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    gap: spacing.sm,
-    padding: spacing.sm,
-  },
-  runBeforeAfterPriorityActions: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-  },
-  runBeforeAfterPriorityCopy: {
-    color: colors.textMuted,
-    flex: 1,
-    fontSize: fonts.sizeXs,
-    fontWeight: '800',
-  },
-  runBeforeAfterPriorityButton: {
-    backgroundColor: colors.accent,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  runBeforeAfterPriorityButtonText: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-  },
-  runBeforeAfterPriorityRail: {
-    gap: spacing.sm,
-    paddingRight: spacing.md,
-  },
-  workspaceSignalRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  workspaceSignalChip: {
-    backgroundColor: colors.accent + '12',
-    borderColor: colors.accent + '33',
-    borderRadius: radii.md,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  workspaceSignalLabel: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-  },
-  workspaceSignalValue: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    marginTop: 2,
-    maxWidth: 120,
-  },
   workspaceEvidenceRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -225,138 +158,6 @@ export const runDetailStyles = StyleSheet.create({
     color: colors.accent,
     fontSize: fonts.sizeXs,
     fontWeight: '900',
-  },
-  workspacePreviewStrip: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingRight: spacing.md,
-  },
-  workspacePreviewButton: {
-    backgroundColor: colors.bgInput,
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  workspacePreviewImage: {
-    backgroundColor: colors.bgInput,
-    height: 64,
-    width: 88,
-  },
-  workspacePreviewDocumentTile: {
-    alignItems: 'center',
-    backgroundColor: colors.bgInput,
-    gap: spacing.xs,
-    height: 64,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
-    width: 96,
-  },
-  workspacePreviewDocumentKind: {
-    color: colors.accent,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-  },
-  workspacePreviewDocumentPath: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    lineHeight: 14,
-    textAlign: 'center',
-  },
-  workspaceGateRailPanel: {
-    backgroundColor: colors.bgInput,
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    gap: spacing.sm,
-    padding: spacing.sm,
-  },
-  workspaceGateRailHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  workspaceGateRailTitle: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  workspaceGateRailMeta: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-  },
-  workspaceGateRail: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingRight: spacing.md,
-  },
-  workspaceGateRailCard: {
-    backgroundColor: colors.bgCard,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    gap: spacing.xs,
-    minWidth: 184,
-    padding: spacing.md,
-  },
-  workspaceGateRailCardHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
-    justifyContent: 'space-between',
-  },
-  workspaceGateRailLabel: {
-    flex: 1,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  workspaceGateRailStatus: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-  },
-  workspaceGateRailCardTitle: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    lineHeight: 16,
-  },
-  workspaceGateRailMetrics: {
-    gap: 2,
-  },
-  workspaceGateRailMetric: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-  },
-  workspaceGateRailActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-  },
-  workspaceGateRailAction: {
-    backgroundColor: colors.bgInput,
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    minWidth: 72,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  workspaceGateRailActionLabel: {
-    color: colors.textMuted,
-    fontSize: 9,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  workspaceGateRailActionValue: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    marginTop: 1,
   },
   cockpitPanel: {
     backgroundColor: colors.bgInput,
@@ -398,15 +199,17 @@ export const runDetailStyles = StyleSheet.create({
   },
   cockpitRail: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
-    paddingRight: spacing.md,
   },
   cockpitTile: {
     backgroundColor: colors.bgCard,
     borderColor: colors.bgCardHover,
     borderRadius: radii.md,
     borderWidth: 1,
-    minWidth: 116,
+    flexBasis: '30%',
+    flexGrow: 1,
+    minWidth: 0,
     padding: spacing.md,
   },
   cockpitTileDisabled: {
@@ -688,111 +491,10 @@ export const runDetailStyles = StyleSheet.create({
   },
   metricLabel: { color: colors.textMuted, fontSize: fonts.sizeXs, marginBottom: spacing.xs },
   metricValue: { color: colors.textPrimary, fontSize: fonts.sizeMd, fontWeight: '600' },
-  artifactCountBadge: {
-    backgroundColor: colors.accent + '30',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: 4,
-  },
-  artifactCountText: {
-    color: colors.accent,
-    fontSize: fonts.sizeXs,
-    fontWeight: '600',
-  },
-  recipeSummary: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-  },
-  recipeRunStrip: {
-    marginBottom: spacing.md,
-  },
-  recipeRunCard: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgInput,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    marginRight: spacing.sm,
-    minWidth: 150,
-    padding: spacing.md,
-  },
-  recipeRunCardActive: {
-    backgroundColor: colors.accent + '18',
-    borderColor: colors.accent,
-  },
-  recipeRunLabel: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-  },
-  recipeRunLabelActive: {
-    color: colors.accent,
-  },
-  recipeRunMeta: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    marginTop: spacing.xs,
-    textTransform: 'uppercase',
-  },
-  recipeContextHint: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    lineHeight: 17,
-    marginBottom: spacing.md,
-  },
-  recipePairPreview: {
-    marginBottom: spacing.md,
-  },
-  thumbStrip: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginBottom: spacing.md,
-  },
-  artifactThumb: {
-    width: 64,
-    height: 48,
-    borderRadius: radii.sm,
-    backgroundColor: colors.bgInput,
-  },
-  recipeArtifactTile: {
-    alignItems: 'center',
-    backgroundColor: colors.bgInput,
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    height: 48,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.xs,
-    width: 78,
-  },
-  recipeArtifactTileKind: {
-    color: colors.accent,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  recipeArtifactTilePath: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    fontWeight: '800',
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  viewAllButton: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    backgroundColor: colors.accent + '20',
-    borderRadius: radii.sm,
-  },
   viewAllText: {
     color: colors.accent,
     fontSize: fonts.sizeSm,
     fontWeight: '600',
-  },
-  recipeControlsWrap: {
-    marginTop: spacing.md,
   },
   errorText: {
     color: colors.statusFail,

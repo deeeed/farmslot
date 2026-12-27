@@ -19,6 +19,8 @@ export interface EvalRunDisplay {
   trialLabel?: string;
   /** The recipe libraries of this arm; empty when the trial uses its domain's own. */
   armLibraries: string[];
+  /** Set for a no-recipe baseline: the trial selected an empty list of libraries. */
+  noRecipes?: true;
   /** False for a trial the operator chose to expose. */
   blind: boolean;
   /** First line of the problem that states the task; empty when the case has none. */

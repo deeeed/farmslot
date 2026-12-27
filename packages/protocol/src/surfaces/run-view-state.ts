@@ -2,6 +2,7 @@ import { viewListField, viewTextField, viewToggleField } from './view-state.js';
 
 /** Shared logical run panels, before a person selects URL overrides. */
 export const RUN_DETAIL_PANEL_DEFAULTS = {
+  'run-visual-proof': false,
   'run-step-progress': true,
   'run-review-history': false,
   'run-step-cost': true,

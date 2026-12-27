@@ -18,9 +18,9 @@ import {
 import { recordClaudeRateLimitEvent } from './account-quota.js';
 import { claudeApprovalReply, claudeDecisionReason } from './bypass-approval.js';
 import {
-  claudeBlindGuardArgs,
   claudeHeadlessDisallowedTools,
   claudeHeadlessEnvironment,
+  claudePolicyArgs,
   claudeToolKind,
   extractClaudeResultError,
 } from './claude-headless.js';
@@ -507,9 +507,7 @@ export const claudeNativeAdapter: NativeAdapter = {
     process = new JsonLineProcess(
       options.executable,
       [
-        ...(options.filesystemPolicy
-          ? claudeReadOnlyReviewArgs
-          : claudeBlindGuardArgs(options.env)),
+        ...claudePolicyArgs(options, claudeReadOnlyReviewArgs),
         ...(options.resultSchema
           ? ['--json-schema', JSON.stringify(nativeResultJsonSchema(options.resultSchema))]
           : []),

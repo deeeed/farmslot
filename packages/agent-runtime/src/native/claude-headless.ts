@@ -1,6 +1,7 @@
 import type { NativeSessionTool } from '@farmslot/protocol';
 
 import { modelQuestionsOffByRunner } from './model-questions.js';
+import type { NativeAdapterOptions } from './types.js';
 
 /** Headless turns cannot leave work waiting for a notification after they return. */
 export function claudeHeadlessEnvironment(
@@ -40,6 +41,23 @@ export function claudeBlindGuardArgs(env: NodeJS.ProcessEnv = {}): string[] {
     .join(' ');
   const PreToolUse = [{ matcher: GUARDED_TOOLS, hooks: [{ type: 'command', command }] }];
   return ['--settings', JSON.stringify({ disableAllHooks: false, hooks: { PreToolUse } })];
+}
+
+/**
+ * The launch's `--settings`, once: Claude applies only the last one it is given. A blind reviewer
+ * keeps the read-only review arguments, except that hooks stay on for the guard.
+ */
+export function claudePolicyArgs(
+  options: Pick<NativeAdapterOptions, 'env' | 'filesystemPolicy'>,
+  reviewArgs: readonly string[],
+): string[] {
+  const guardArgs = claudeBlindGuardArgs(options.env);
+  if (!options.filesystemPolicy) return guardArgs;
+  if (!guardArgs.length) return [...reviewArgs];
+  const settings = reviewArgs.indexOf('--settings') + 1;
+  if (!settings) return [...reviewArgs, ...guardArgs];
+  const merged = { ...JSON.parse(reviewArgs[settings]!), ...JSON.parse(guardArgs[1]!) };
+  return reviewArgs.map((arg, index) => (index === settings ? JSON.stringify(merged) : arg));
 }
 
 /** Extract structured error text and metadata from a failed Claude stream-json `result` frame. */

@@ -19,6 +19,7 @@ export const styles = StyleSheet.create({
     paddingLeft: spacing.md,
   },
   reviewerCard: { backgroundColor: colors.bgCard, borderRadius: radii.md, padding: spacing.md },
+  costSummary: { flexDirection: 'row', gap: spacing.md, minHeight: 32 },
   attemptSummary: { alignItems: 'center', flexDirection: 'row', gap: spacing.md, minHeight: 44 },
   grow: { flex: 1, gap: spacing.xs, minWidth: 0 },
   row: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },

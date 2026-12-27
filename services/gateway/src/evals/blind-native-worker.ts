@@ -9,6 +9,7 @@ import {
   blindBoundEnvironment,
   blindStaticEnvironment,
   type BlindTrialWorkerBoundary,
+  withoutRecipeNames,
 } from './blind-git.js';
 
 /**
@@ -40,12 +41,15 @@ export function blindNativeLaunch(input: {
 }): Pick<NativeWorkerLaunch, 'environment' | 'blind'> {
   const { boundary, vars, runner, model } = input;
   if (!boundary) return { environment: input.environment };
-  const names = [
-    ...new Set([
-      ...blindLaunchEnvironment(vars, runner, model),
-      ...Object.keys(blindBoundEnvironment(boundary)),
-    ]),
-  ];
+  const names = withoutRecipeNames(
+    [
+      ...new Set([
+        ...blindLaunchEnvironment(vars, runner, model),
+        ...Object.keys(blindBoundEnvironment(boundary)),
+      ]),
+    ],
+    boundary,
+  );
   const set = Object.fromEntries(
     Object.entries(input.environment.set).filter(([name]) => names.includes(name)),
   );

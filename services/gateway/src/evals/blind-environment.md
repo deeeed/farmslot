@@ -503,12 +503,25 @@ its own Node binary, so it applies whatever setting sources Claude loads. Those 
 guard, and in a trial its own hooks run again. The limits above apply here too. A Claude worker
 in a terminal pane has no guard.
 
+A capsule trial's native reviewer runs outside the capsule, so the gateway names the same file in
+its launch as `FARMSLOT_BLIND_CLAUDE_GUARD`. The hook exempts the reviewer's own `$TMPDIR`. A
+reviewer with a read-only filesystem policy keeps `--setting-sources user` and its sandbox, with
+the guard merged into its one `--settings` value; `disableAllHooks` is then `false`, so hooks in
+the operator's user settings run in that review too.
+
 ## Pinned harness
 
 While `MM_HARNESS_BIN` names an executable `mm-harness`, its directory comes right after
 `boundary/bin` on `PATH`, so a bare `mm-harness` is the pinned one and not a global install.
 Terminal and native workers outside a trial get the same order, without `boundary/bin`. A
 directory that holds anything else is not added: it could replace the project's own tools.
+
+A trial started with `recipeLibraries: []` is a no-recipe baseline. Preparation puts `mm-harness`
+and `recipe-runner` stand-ins in `boundary/bin` that print `<name> is disabled for this no-recipe
+baseline trial` and exit 1. The worker gets none of `MM_HARNESS_BIN`, `MM_HARNESS_LIBRARIES`,
+`RECIPE_LIBRARY_SELECTION` and `RECIPE_LIBRARY_PATH`. The provider root stays, because task
+commands resolve the task's binding with it, so a worker that runs the harness by its absolute
+path is not stopped. Host-side preparation, verification and cleanup keep the real harness.
 
 ### Screen recording (`capture-helper`)
 

@@ -1,0 +1,83 @@
+// Visual proof leads Run Detail, end to end on a private gateway and a real browser: captures
+// render above cost, metadata and the pipeline although 140+ documents sort before them; a still
+// and a recording open in the lightbox, a pair in its criterion's review; a run without captures
+// says so on one line.
+// Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-visual-first-evidence.mjs
+// WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
+import assert from 'node:assert/strict';
+
+import { log, open, resize, runProof } from './lib/sessions-proof-stack.mjs';
+
+const STATE = `const top=e=>e?Math.round(e.getBoundingClientRect().top):null;
+  const proof=id('run-visual-proof');
+  const tiles=ids('run-visual');
+  const box=proof?.getBoundingClientRect();
+  return {count:text(id('run-visual-count')),empty:text(id('run-visual-empty')),
+    tiles:tiles.map(e=>{const i=e.querySelector('img'),v=e.querySelector('video');
+      return {kind:e.dataset.kind,path:e.dataset.path,
+        loaded:i?i.complete&&i.naturalWidth>0:v.readyState>0&&v.videoWidth>0,
+        inside:e.getBoundingClientRect().left>=box.left&&e.getBoundingClientRect().right<=box.right}}),
+    pairs:ids('run-visual-pair').map(e=>e.dataset.claim),
+    tops:{proof:top(proof??id('run-visual-empty')),cost:top(id('run-cost')),
+      pipeline:top(all.find(e=>e.tagName==='RUN-PIPELINE')),results:top(id('run-results'))},
+    lightbox:all.filter(e=>shown(e)&&(e.naturalWidth>0||e.videoWidth>0)&&e.closest('.ml-stage')&&/^(IMG|VIDEO)$/.test(e.tagName)).map(e=>e.tagName),
+    review:text(id('evidence-review-criterion'))};`;
+
+const settled = (s) => s.tiles.length > 0 && s.tiles.every(({ loaded }) => loaded);
+const tile = (match) => `ids('run-visual').find(e=>${match})`;
+
+function leads({ tops }) {
+  assert.ok(tops.proof !== null && tops.cost !== null, JSON.stringify(tops));
+  assert.ok(tops.proof < tops.cost && tops.cost < tops.pipeline && tops.pipeline < tops.results);
+}
+
+async function prove({ page, drive, runs }) {
+  const { click, reach, shot } = drive;
+  const address = `#run/${runs.captures}`;
+  await resize(page, 1440, 900, false);
+  await open({ page }, address);
+  const wide = await reach((s) => settled(s) && s.pairs.length === 2, 'the captures', 90_000);
+  leads(wide);
+  assert.equal(wide.count, '11 screenshots · 2 videos');
+  assert.deepEqual(wide.pairs, ['AC-1', 'AC-2']);
+  assert.ok(wide.tiles.some(({ kind }) => kind === 'video'));
+  assert.ok(wide.tiles.every(({ path, inside }) => inside && /\.(png|mp4)$/.test(path)));
+  await shot('visual-first-1440');
+  log('1440x900');
+
+  await click(tile(`e.dataset.path.endsWith('screen-1.png')`));
+  await reach((s) => s.lightbox.includes('IMG'), 'the still in the lightbox');
+  await shot('lightbox-still');
+  await open({ page }, address);
+  await reach(settled, 'the captures again', 60_000);
+  await click(tile(`e.dataset.kind==='video'`));
+  await reach((s) => s.lightbox.includes('VIDEO'), 'the recording in the lightbox');
+  await shot('lightbox-video');
+  await open({ page }, address);
+  await reach((s) => settled(s) && s.pairs.length === 2, 'the pairs again', 60_000);
+  await click(tile(`e.closest('[data-claim="AC-1"]')`));
+  await reach(
+    (s) => s.review === 'The balance row shows the new total.' && s.lightbox.length > 0,
+    'the pair in its review',
+  );
+  await shot('pair-review');
+  log('viewers');
+
+  await resize(page, 390, 844, true);
+  await open({ page }, address);
+  const narrow = await reach((s) => settled(s) && s.pairs.length === 2, 'narrow', 60_000);
+  leads(narrow);
+  assert.ok(narrow.tiles.every(({ inside }) => inside));
+  await drive.read(`id('run-visual-proof').scrollIntoView({block:'start'});`);
+  await shot('visual-first-390');
+
+  await open({ page }, `#run/${runs.documents}`);
+  const none = await reach((s) => s.empty.startsWith('No visual'), 'the empty line', 60_000);
+  leads(none);
+  assert.deepEqual(none.tiles, []);
+  await shot('documents-only-390');
+  log('390x844');
+  return { wide, narrow, none };
+}
+
+await runProof('apps/command-center/scripts/visual-first-proof-fixture.mts', STATE, prove);

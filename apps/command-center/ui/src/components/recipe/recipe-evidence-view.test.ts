@@ -175,6 +175,15 @@ test("a fallback recipe is announced, and a file's address names its attempt", (
   );
 });
 
+test('a file of the package’s own folder is asked for by that folder', () => {
+  const url = recipeArtifactUrl({
+    runId: 'run-1',
+    artifactPath: 'artifacts/after.png',
+    selectedRun: { ...bundle, id: 'current-artifacts' },
+  });
+  assert.match(url, /recipeRunId=current-artifacts/);
+});
+
 test('the package shows its own files, not those of the attempts inside its folder', () => {
   const files = ['artifacts/recipe.json', 'artifacts/recipe-runs/first/check.png'].map((path) => ({
     path,

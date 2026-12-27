@@ -170,9 +170,15 @@ export function trialExecutionPolicy(
 ): Pick<EvalBlindTrial, 'executionPolicy' | 'exposed'> {
   assertTrialIsolationRequest(params, proof);
   const request = params.isolation;
-  if (request === 'exposed') return { executionPolicy: 'normal-slot', exposed: true };
-  if (!proof && request !== 'capsule' && evalCase.source.kind !== 'merged-pr')
-    return { executionPolicy: 'normal-slot' };
+  const normalSlot =
+    request === 'exposed' ||
+    (!proof && request !== 'capsule' && evalCase.source.kind !== 'merged-pr');
+  if (normalSlot && params.recipeLibraries?.length === 0)
+    throw new Error(
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} recipeLibraries [] needs isolation capsule: only the capsule takes the recipe harness away from the worker`,
+    );
+  if (normalSlot)
+    return { executionPolicy: 'normal-slot', ...(request === 'exposed' ? { exposed: true } : {}) };
   if (params.nativeProfile)
     throw new GatewayMethodError(
       'EVAL_CAPSULE_UNAVAILABLE',

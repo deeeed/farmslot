@@ -4,6 +4,8 @@ import type {
   RecipeRunArtifactGroup,
 } from '@farmslot/protocol';
 
+import { isImageRecipeArtifact, isVideoRecipeArtifact } from '../workspace/recipe-artifact-kind.js';
+
 export interface RecipeEvidenceResult {
   allArtifacts: ArtifactRef[];
   effectiveArtifacts: ArtifactRef[];
@@ -197,10 +199,6 @@ export function recipeNodeExists(recipeJson: string | null | undefined, nodeId: 
 export function sortRecipeEvidenceArtifacts(artifactManifest: ArtifactRef[]): ArtifactRef[] {
   const artifactOrder: Record<string, number> = {
     'pr-package-md': 0,
-    screenshot: 1,
-    'video-before': 2,
-    'video-after': 2,
-    video: 2,
     summary: 3,
     trace: 4,
     report: 5,
@@ -215,8 +213,13 @@ export function sortRecipeEvidenceArtifacts(artifactManifest: ArtifactRef[]): Ar
     other: 14,
     script: 15,
   };
+  // Captures lead whatever purpose their manifest gave them; many only say `image` or `other`.
+  const order = (artifact: ArtifactRef) => {
+    if (isImageRecipeArtifact(artifact)) return -2;
+    return isVideoRecipeArtifact(artifact) ? -1 : (artifactOrder[artifact.purpose] ?? 99);
+  };
   return [...artifactManifest].sort((a, b) => {
-    const orderDelta = (artifactOrder[a.purpose] ?? 99) - (artifactOrder[b.purpose] ?? 99);
+    const orderDelta = order(a) - order(b);
     return orderDelta !== 0 ? orderDelta : a.path.localeCompare(b.path);
   });
 }
