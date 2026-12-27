@@ -16,9 +16,11 @@ import {
 } from '../auth-error.js';
 import { applySessionCommandsUpdate, extractErrorStringArray } from '../commands.js';
 import { sessionInstructions } from '../observable-work-rule.js';
+import type { NativeProcessSpawned } from '../process.js';
 import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeProcessSandbox } from '../review-sandbox.js';
 import { bindSessionTask, SESSION_TASK_DIR_ENV } from '../session-task-dir.js';
+import type { NativeEventInput } from '../types.js';
 import type { NativeWorkerLaunch } from '../worker-launch.js';
 
 import { snapshotSession } from './conversation-view.js';
@@ -226,6 +228,23 @@ function launchEnvironment(
   return bound;
 }
 
+function recordSpawn(state: ManagerState, record: SessionRecord): NativeProcessSpawned {
+  return (pid, identity, detachedGroupsAlive) => {
+    record.detachedGroupsAlive = detachedGroupsAlive;
+    record.info.processPid = pid;
+    record.info.processIdentity = identity;
+    record.info.processStopped = false;
+    persistRecord(state, record);
+  };
+}
+
+function recordAdapterEvent(state: ManagerState, record: SessionRecord) {
+  return (event: NativeEventInput): void => {
+    if (event.type === 'session.closed') record.adapterEnded = true;
+    appendSessionEvent(state, record, event);
+  };
+}
+
 export async function launchAdapter(options: {
   state: ManagerState;
   record: SessionRecord;
@@ -275,13 +294,7 @@ export async function launchAdapter(options: {
         model: info.model,
         effort,
         approvalMode: info.approvalMode,
-        onSpawn: (pid, identity, detachedGroupsAlive) => {
-          record.detachedGroupsAlive = detachedGroupsAlive;
-          info.processPid = pid;
-          info.processIdentity = identity;
-          info.processStopped = false;
-          persistRecord(state, record);
-        },
+        onSpawn: recordSpawn(state, record),
         onProcessSnapshot: (snapshot) => recordProcessSnapshot(state, record, snapshot),
         onCommands: (commands) => {
           if (applySessionCommandsUpdate(info, discoveredSkills, commands))
@@ -312,10 +325,7 @@ export async function launchAdapter(options: {
             }
           : {}),
       },
-      (event) => {
-        if (event.type === 'session.closed') record.adapterEnded = true;
-        appendSessionEvent(state, record, event);
-      },
+      recordAdapterEvent(state, record),
     );
     record.adapter = await record.startup;
     info.nativeSessionId = record.adapter.nativeSessionId;

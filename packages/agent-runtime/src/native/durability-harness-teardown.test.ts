@@ -65,13 +65,19 @@ process.stdin.once('end', () => process.exit(1));
       sweepHome(home);
       rmSync(home, { recursive: true, force: true });
     });
-    const bystander = spawn('tail', ['-f', join(home, 'codex')], { stdio: 'ignore' });
-    t.after(() => bystander.kill('SIGKILL'));
+    // Somebody else's processes that only read a file of the fixture.
+    const log = join(home, 'state', 'host.log');
+    const bystanders = [
+      spawn('tail', ['-F', log], { stdio: 'ignore' }),
+      spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', log], { stdio: 'ignore' }),
+    ];
+    t.after(() => bystanders.forEach((bystander) => bystander.kill('SIGKILL')));
     assert.equal(nativeStack(home).length, processes);
     const exited = once(child, 'exit');
     if (end === 'throw') child.stdin.write('\n');
     else process.kill(-child.pid!, end);
     await exited;
     await until(() => nativeStack(home).length === 0);
-    assert.deepEqual([bystander.exitCode, bystander.signalCode], [null, null]);
+    for (const { exitCode, signalCode } of bystanders)
+      assert.deepEqual([exitCode, signalCode], [null, null]);
   });

@@ -86,12 +86,14 @@ async function until(predicate: () => boolean | Promise<boolean>) {
   }
 }
 
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
- * Everything a fixture starts is a Node process with the fixture's random home in its argv. A
- * `tail` or `pgrep` that only names that home is somebody else's, and is never signaled.
+ * How a fixture's processes are launched: this Node, with the fixture's random home, its state
+ * root or its runner as one whole argument. A process that only names a file in that home, such as
+ * a log reader, is somebody else's and is never signaled.
  */
-const argvPattern = (path: string) =>
-  `^([^ ]*/)?node .*${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
+const argvPattern = (home: string) =>
+  `^(${literal(process.execPath)}|node) (.* )?(/private)?${literal(home)}(/state|/codex)?( |$)`;
 
 /** How long teardown keeps killing before it reports a survivor. */
 const SWEEP_MS = 3_000;

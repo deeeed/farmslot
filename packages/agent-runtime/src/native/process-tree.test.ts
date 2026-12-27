@@ -524,9 +524,10 @@ test('a targeted reread that names an exited PID still kills the stopped detache
 });
 
 test('only a detached group still led by its recorded leader, or by nobody, is still alive', async (t) => {
-  const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  // Its input ends with this process, so it never outlives a killed test.
+  const other = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
     detached: true,
-    stdio: 'ignore',
+    stdio: ['pipe', 'ignore', 'ignore'],
   });
   t.after(() => other.kill('SIGKILL'));
   await once(other, 'spawn');
