@@ -614,13 +614,10 @@ export function selectSlotRecipePreviewArtifacts(
     ...recipeRuns.filter((group) => group.id !== selectedRecipeRunId && group.promoted),
     ...recipeRuns.filter((group) => group.id !== selectedRecipeRunId && !group.promoted),
   ];
-  const artifacts = orderedGroups.flatMap((group) => artifactsForRecipeRun(group));
-  const visual = artifacts.filter((artifact) => {
-    const kind = classifyArtifact(artifact);
-    return kind === 'image' || kind === 'video';
-  });
-  const fallback = artifacts.filter((artifact) => !visual.includes(artifact));
-  return [...visual, ...fallback].slice(0, limit);
+  return selectSlotRunEvidencePreviewArtifacts(
+    orderedGroups.flatMap((group) => artifactsForRecipeRun(group)),
+    limit,
+  );
 }
 
 export function selectSlotCompareTarget({
@@ -669,9 +666,12 @@ export function selectSlotGatePreviewArtifacts(
   limit = 4,
 ): ArtifactManifestEntry[] {
   const byPath = new Map(artifactManifest.map((artifact) => [artifact.path, artifact] as const));
-  return gate.artifactPaths
-    .slice(0, limit)
-    .map((path) => byPath.get(path) ?? { path, purpose: inferRunArtifactPurpose(path) });
+  return selectSlotRunEvidencePreviewArtifacts(
+    gate.artifactPaths.map(
+      (path) => byPath.get(path) ?? { path, purpose: inferRunArtifactPurpose(path) },
+    ),
+    limit,
+  );
 }
 
 export function selectSlotRecipeArtifactsForPreviewScope(

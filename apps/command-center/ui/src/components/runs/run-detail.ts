@@ -49,10 +49,11 @@ import { CIWatchPokeController } from './ci-watch-actions.js';
 import { LiveArtifactRefresh } from './run-artifact-live-refresh.js';
 import { RunDetailState } from './run-detail-state.js';
 import { runDetailStyles } from './run-detail-styles.js';
+import { runVisualProofStyles } from './run-visual-proof-styles.js';
 
 @customElement('run-detail')
 export class RunDetail extends RunDetailState implements RunDetailHost {
-  static styles = [runDetailStyles, evalRunBadgeStyles];
+  static styles = [runDetailStyles, runVisualProofStyles, evalRunBadgeStyles];
 
   @state({ hasChanged: resourcePresentationChanged })
   _runObservation: ResourceQueryState<RunGetResult> = { status: 'loading' };

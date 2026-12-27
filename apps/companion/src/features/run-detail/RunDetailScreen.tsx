@@ -8,7 +8,6 @@ import { createEvidenceReviewModel, runEvidencePending } from '@farmslot/adapter
 import {
   extractRunArtifactManifest,
   isTerminalRunStatus,
-  liveGateParkView,
   Methods,
   type RecipeRunArtifactGroup,
   reviewChainForRun,
@@ -34,6 +33,7 @@ import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { useRunOutputReport } from '../../hooks/useRunOutputReport';
 import { useRunResourcePosture } from '../../hooks/useRunResourcePosture';
 import {
+  type ArtifactManifestEntry,
   artifactsForRecipeRun,
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
   resolveRecipeRunSelection,
@@ -84,7 +84,6 @@ import { useWatchlistStore } from '../../store/watchlist';
 import { isRunInWatchlist } from '../../store/watchlist-model';
 import DecisionDetailScreen from '../decision-workspace/DecisionWorkspaceScreen';
 import { GateReviewEntryCard } from '../gate-review/components/gate-review-panels';
-import { NativeWorkerLinks } from '../native-conversation/components/NativeWorkerLinks';
 import { SourceStatusSection } from '../sources/SourceStatusSection';
 import { CancelledRunSlotRelease } from '../workspace-shared/CancelledRunSlotRelease';
 import { useReviewPackageTab } from '../workspace-shared/review-package-tabs';
@@ -101,12 +100,11 @@ import {
   RunFocusedArtifactCard,
   RunReviewWorkspaceSummary,
 } from './components/run-detail-panels';
-import { RunCostCard } from './components/RunCostCard';
 import { RunDetailHeaderCard } from './components/RunDetailHeaderCard';
 import { RunDetailModals } from './components/RunDetailModals';
 import { RunDetailSkeleton } from './components/RunDetailSkeleton';
-import { RunEvalProvenanceCard } from './components/RunEvalProvenanceCard';
-import { RunPosturePanel } from './components/RunPosturePanel';
+import { RunEvidenceLead } from './components/RunEvidenceLead';
+import { RunMetadataSection } from './components/RunMetadataSection';
 import { RunResultsCard } from './components/RunResultsCard';
 import { runDetailStyles as styles } from './styles/run-detail.styles';
 import { retryRunDetailReads, runDetailReadObservations } from './run-detail-reads';
@@ -122,6 +120,7 @@ import {
 import { useCancelledRunSlotRelease } from './use-cancelled-run-slot-release';
 import { useRunDetailRun } from './use-run-detail-run';
 import { useRunLiveCaptureAnnotator } from './use-run-live-capture-annotator';
+import { useRunVisualProof } from './use-run-visual-proof';
 
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 
@@ -278,6 +277,11 @@ export default function RunDetailScreen() {
   const pinnedUnavailableReason = pinnedDisplay.unavailableReason;
   const pinnedAwaitingReport = pinnedDisplay.awaitingReport;
   const pinnedManifest = pinnedDisplay.manifest;
+  const shownManifest = useMemo<ArtifactManifestEntry[]>(() => {
+    if (pinnedUnavailableReason) return [];
+    if (pinnedActive) return pinnedManifest ?? [];
+    return run ? extractRunArtifactManifest(run) : [];
+  }, [pinnedActive, pinnedManifest, pinnedUnavailableReason, run]);
   const evidenceModel = useMemo(
     () =>
       createEvidenceReviewModel({
@@ -291,13 +295,7 @@ export default function RunDetailScreen() {
         comparisonSnapshot: pinnedUnavailableReason
           ? undefined
           : recordedEvidence?.comparisonSnapshot,
-        artifacts: pinnedUnavailableReason
-          ? []
-          : pinnedActive
-            ? (pinnedManifest ?? [])
-            : run
-              ? extractRunArtifactManifest(run)
-              : [],
+        artifacts: shownManifest,
         criterionSourceUrl: run?.links?.find((link) => link.label === 'Jira')?.url,
         package: pinnedUnavailableReason ? undefined : recordedEvidence?.input,
         captureLinks: recordedEvidence?.captureLinks,
@@ -318,13 +316,21 @@ export default function RunDetailScreen() {
       evidencePin,
       outputReview,
       pinnedActive,
-      pinnedManifest,
       pinnedUnavailableReason,
       recordedEvidence,
-      run?.output,
+      shownManifest,
       evidencePending,
     ],
   );
+  const visualProof = useRunVisualProof({
+    run,
+    runArtifacts: shownManifest,
+    recipeRuns,
+    selectedRecipeRunId,
+    model: evidenceModel,
+    snapshotOnly: pinnedActive,
+    attemptsLoading: !recipeRunsLoaded && recipeObservation.status === 'loading',
+  });
   const runResults = useMemo(
     () =>
       run && !pinnedHistorical && !pinnedUnavailableReason && !pinnedAwaitingReport
@@ -657,7 +663,7 @@ export default function RunDetailScreen() {
   const openRunEvidenceArtifact = (
     artifactPath?: string,
     recipeRunId?: string | null,
-    filter?: ReturnType<typeof artifactFilterParamForWorkspaceNav>,
+    filter?: ReturnType<typeof artifactFilterParamForWorkspaceNav> | 'all',
   ) => {
     if (evidencePin.status === 'unavailable') return;
     const recipeRunParam =
@@ -692,7 +698,7 @@ export default function RunDetailScreen() {
         ...targetRouteContext(targetWorkspaceForArtifactRoute(recipeRunParam, targetFilter)),
         recipeRun: recipeRunParam,
         ...pinnedEvidenceParams,
-        ...(targetFilter ? { filter: targetFilter } : {}),
+        ...(targetFilter && targetFilter !== 'all' ? { filter: targetFilter } : {}),
         ...(artifactPath ? { artifact: artifactPath } : {}),
       },
     });
@@ -811,8 +817,19 @@ export default function RunDetailScreen() {
             {actionError}
           </Text>
         ) : null}
-        <RunCostCard run={run} />
-        <RunEvalProvenanceCard run={run} />
+        {isTimelineTab ? (
+          <RunMetadataSection run={run} posture={runPosture} />
+        ) : (
+          <RunEvidenceLead
+            {...visualProof}
+            unavailableReason={pinnedUnavailableReason}
+            awaitingPinnedReport={pinnedAwaitingReport}
+            runId={run.id}
+            gatewayUrl={gatewayUrl}
+            authHeaders={artifactAuthHeaders}
+            evidenceModel={evidenceModel}
+          />
+        )}
 
         {reviewStatus ? (
           <Text accessibilityLiveRegion="polite" style={baseStyles.textSecondary}>
@@ -833,13 +850,6 @@ export default function RunDetailScreen() {
           />
         ) : null}
 
-        <NativeWorkerLinks run={run} />
-
-        <RunPosturePanel
-          state={runPosture}
-          gatePark={liveGateParkView(run)}
-          reserveFor={run.resourcePosture}
-        />
         <ReviewPublication run={run} context="saved" />
         <ReviewHistoryPanel
           run={run}
@@ -983,16 +993,6 @@ export default function RunDetailScreen() {
           />
         ) : null}
 
-        {reviewPackageActiveTab === 'evidence' && pinnedUnavailableReason ? (
-          <View style={styles.section} testID="companion-pinned-evidence-unavailable">
-            <Text style={styles.errorText}>{pinnedUnavailableReason}</Text>
-          </View>
-        ) : reviewPackageActiveTab === 'evidence' && pinnedAwaitingReport ? (
-          <View style={styles.section} testID="companion-pinned-evidence-loading">
-            <Text style={baseStyles.textSecondary}>Loading pinned evidence snapshot…</Text>
-          </View>
-        ) : null}
-
         {reviewPackageActiveTab === 'evidence' &&
         !pinnedUnavailableReason &&
         !pinnedAwaitingReport &&
@@ -1011,24 +1011,19 @@ export default function RunDetailScreen() {
         !pinnedAwaitingReport ? (
           <RunReviewWorkspaceSummary
             run={run}
-            artifactManifest={pinnedManifest}
+            reports={visualProof.evidence.reports}
+            fileCount={shownManifest.length}
             gates={workspaceGates}
-            gatewayUrl={gatewayUrl}
-            artifactAuthHeaders={artifactAuthHeaders}
             recipeArtifactCount={visibleRecipeArtifactCount}
             recipeAvailable={recipeAvailable}
-            recipeRuns={recipeRuns}
             selectedRecipeRunId={selectedRecipeRunId}
             compareTarget={compareTarget}
             onOpenDecision={openDecisionWorkspace}
             onOpenArtifacts={(artifactPath) =>
-              openRunEvidenceArtifact(artifactPath, DECISION_EVIDENCE_RECIPE_RUN_PARAM)
-            }
-            onOpenRecipeArtifact={(artifactPath, recipeRunId) =>
               openRunEvidenceArtifact(
                 artifactPath,
-                recipeRunId,
-                artifactFilterParamForWorkspaceNav('compare'),
+                DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                artifactPath ? undefined : 'all',
               )
             }
             onOpenRecipe={() => {
@@ -1337,6 +1332,8 @@ export default function RunDetailScreen() {
             ))}
           </View>
         ) : null}
+
+        {isTimelineTab ? null : <RunMetadataSection run={run} posture={runPosture} />}
 
         {error && error !== actionError && <Text style={styles.errorText}>{error}</Text>}
 

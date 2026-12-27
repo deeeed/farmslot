@@ -77,6 +77,7 @@ import { renderRunDetailRecipePanel } from './recipe-evidence-controller.js';
 import { copyRunnerSessionCommand, openRunnerSessionOnHostForRun } from './session-controller.js';
 import { loadSelectedStepProgress } from './sync-controller.js';
 import type { RunDetailHost } from './types.js';
+import { renderRunDetailVisualProof } from './visual-proof-controller.js';
 
 export function renderRunDetailGateSection(host: RunDetailHost, run: Run) {
   const posture = postureGateStateForRender(host);
@@ -293,6 +294,7 @@ export function renderRunDetailHost(host: RunDetailHost) {
     _currentCiStatus: (run) => persistedCiStatusFromRun(run),
     _shouldShowCiStatus: (run) => shouldShowRunCiStatus(run),
     _renderCiStatus: (run) => renderRunDetailCiStatus(host, run),
+    _renderVisualProof: (run) => renderRunDetailVisualProof(host, run),
     _renderRunEvidence: (run) => renderRunDetailEvidence(host, run),
     _renderRunRecipe: (run) => renderRunDetailRecipePanel(host, run),
     _renderEvidenceOverlay: (run) => renderEvidenceLightbox(buildRunEvidenceContext(host, run)),

@@ -1,0 +1,1 @@
+- Add a browser proof that a run with captures leads with them on Command Center.
