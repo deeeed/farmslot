@@ -37,7 +37,11 @@ Running `npm` twice is safe. It skips versions that are already published.
 - **JavaScript changes only:** run `companion-update`. It reaches installs of the current version.
 - **A new version, or native changes:** run `cut-companion`, merge its pull request, then run `companion-build` for each platform. Older installs do not get updates made for the new version.
 
-iOS builds are not submitted. Submit them with `release.sh --platform ios --skip-build --skip-update --submit`.
+iOS builds are not submitted. Submit the latest one from a checkout:
+
+```bash
+bash apps/companion/scripts/release/release.sh --platform ios --skip-build --skip-update --submit --execute
+```
 
 ## Secrets
 

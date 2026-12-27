@@ -39,8 +39,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A dry run never replaces a waiting release.
-  group: release-${{ inputs.execute }}
+  # GitHub keeps one waiting run per group, so different releases must not share one.
+  group: release-${{ inputs.action }}-${{ inputs.platform }}-${{ inputs.execute }}
   cancel-in-progress: false
 
 defaults:
@@ -114,6 +114,10 @@ jobs:
           yarn quality:large-files
           yarn format:check
           git add -A
+          if git diff --cached --quiet; then
+            echo "::error::There is nothing to release."
+            exit 1
+          fi
           git diff --cached --stat
           git diff --cached --binary > "$RUNNER_TEMP/release.patch"
       - uses: actions/upload-artifact@v6
