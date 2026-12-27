@@ -17,15 +17,33 @@ export function requireDemoSimulator() {
 export const simctl = (command, ...args) =>
   execFileSync('xcrun', ['simctl', command, process.env.DEMO_SIMULATOR, ...args]);
 
-export async function capture({ call, url, log }) {
+export const idb = (...args) =>
+  execFileSync('idb', ['ui', ...args, '--udid', process.env.DEMO_SIMULATOR], { encoding: 'utf8' });
+
+export const find = (label) =>
+  JSON.parse(idb('describe-all')).find(
+    (element) => element.type !== 'Application' && label.test(element.AXLabel ?? ''),
+  )?.frame;
+
+/** The demo gateway's own record that a phone joined it, rather than what the phone shows. */
+export const isPaired = async (call) =>
+  (await call('credential.list', {})).credentials.some(({ origin }) => origin === 'paired');
+
+/** Returns once the phone is on this run's gateway. The gateway is new, so no older pairing counts. */
+export async function pair({ call, until, url, log }) {
   requireDemoSimulator();
-  const pairing = await call('pairing.create', {
-    gatewayUrl: url,
-    profileName: 'Studio',
-    authority: { kind: 'existing-principal', principalId: 'test-automation' },
-  });
-  const payload = buildGatewayPairingQrPayload(pairing, [{ gatewayUrl: url }]);
-  const link = `farmslot://pair?payload=${encodeURIComponent(JSON.stringify(payload))}`;
-  simctl('openurl', link);
+  if (!(await isPaired(call))) {
+    const pairing = await call('pairing.create', {
+      gatewayUrl: url,
+      profileName: 'Studio',
+      authority: { kind: 'existing-principal', principalId: 'test-automation' },
+    });
+    const payload = buildGatewayPairingQrPayload(pairing, [{ gatewayUrl: url }]);
+    const link = `farmslot://pair?payload=${encodeURIComponent(JSON.stringify(payload))}`;
+    simctl('openurl', link);
+    log('confirm the pairing on the phone, then open Home');
+    await until(() => isPaired(call), 'the phone joined the demo gateway', 180_000);
+  }
+  await until(() => find(/^Open chat/), 'the waiting chat on Home', 60_000);
   log('paired', process.env.DEMO_SIMULATOR);
 }

@@ -50,4 +50,6 @@ for (let bar = 0; bar < BARS; bar += 1) {
 }
 console.log(`speech: ${wrong.speech.join(', ') || 'purple and orange in turn'}`);
 console.log(`silence: ${wrong.silence.join(', ') || 'gray in every pause'}`);
+const right = !wrong.speech.length && !wrong.silence.length;
+console.log(`bars: ${right ? 'all' : 'not all'} as expected`);
 process.exit(0);

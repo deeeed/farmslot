@@ -1,7 +1,7 @@
 // The demo farm behind the docs captures: a private gateway with its own state, home and machine
 // name, playing the script in story.mjs. It never reads or touches the operator's farm.
 // Run: yarn --cwd apps/command-center/ui build
-//      FARMSLOT_CDP_PORT=<port> node --import tsx apps/docs/scripts/demo/stack.mjs web pair phone steer fleet
+//      FARMSLOT_CDP_PORT=<port> node --import tsx apps/docs/scripts/demo/stack.mjs web phone steer fleet
 // Each name is a capture module in this folder. DEMO_HOLD=<file> keeps the farm up instead, and
 // runs the module names written to that file until it reads `stop`.
 import { execFile, execFileSync } from 'node:child_process';
@@ -25,7 +25,9 @@ await import('./host.mjs');
 // A short, neutral path: chats show the folder they work in.
 const dev = '/Users/Shared/dev';
 mkdirSync(dev); // Fails if it exists, so only the run that made it removes it.
-process.once('exit', () => rmSync(dev, { recursive: true, force: true })); // Ctrl-C included.
+process.once('exit', () => rmSync(dev, { recursive: true, force: true }));
+const interrupted = () => process.exit(1);
+process.once('SIGINT', interrupted); // Until runProof stops the whole farm on Ctrl-C.
 
 const { env, base, fixture, log, runProof, source, temporary, tmux, until, url } =
   await import('../../../command-center/scripts/lib/sessions-proof-stack.mjs');
@@ -206,6 +208,7 @@ async function capture(ctx) {
   return {};
 }
 
+process.off('SIGINT', interrupted);
 await runProof(fileURLToPath(new URL('seed.mts', import.meta.url)), 'return {}', capture, {
   built: true,
 });

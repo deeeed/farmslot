@@ -1,24 +1,19 @@
-// Companion captures from the simulator named by DEMO_SIMULATOR, after `pair` and its first-run
-// dialogs. Taps go through idb by accessibility label; the clip approves the waiting command.
+// Companion captures from the simulator named by DEMO_SIMULATOR, once it joined the demo gateway.
+// Taps go through idb by accessibility label; the clip approves the waiting command.
 import { execFileSync, spawn } from 'node:child_process';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { temporary } from '../../../command-center/scripts/lib/sessions-proof-stack.mjs';
 
-import { requireDemoSimulator, simctl } from './pair.mjs';
+import { find, idb, pair, simctl } from './pair.mjs';
 import { demos, videos } from './web.mjs';
 
 const APP = 'net.siteed.farmslot';
-const idb = (...args) =>
-  execFileSync('idb', ['ui', ...args, '--udid', process.env.DEMO_SIMULATOR], { encoding: 'utf8' });
 
-export async function capture({ pace, state, sessions, until, log }) {
-  requireDemoSimulator();
-  const find = (label) =>
-    JSON.parse(idb('describe-all')).find(
-      (element) => element.type !== 'Application' && label.test(element.AXLabel ?? ''),
-    )?.frame;
+export async function capture(ctx) {
+  const { pace, state, sessions, until, log } = ctx;
+  await pair(ctx);
   const tap = async (label) => {
     const { x, y, width, height } = await until(() => find(label), `${label} on the phone`);
     idb('tap', String(Math.round(x + width / 2)), String(Math.round(y + height / 2)));
@@ -54,20 +49,25 @@ export async function capture({ pace, state, sessions, until, log }) {
     ...['simctl', 'io', process.env.DEMO_SIMULATOR],
     ...['recordVideo', '--codec', 'h264', '--force', recording],
   ]);
-  await delay(2000);
-  await tap(/^Open chat/);
-  await until(() => find(/adb install -r audiolab-demo\.apk/), 'the command from the script');
-  await until(() => find(/^Approve$/), 'the approval');
-  await delay(1800);
-  simctl('io', 'screenshot', path.join(demos, 'phone-approve.png'));
-  await tap(/^Approve$/);
-  const idle = async () => (await state(sessions.android)) === 'idle';
-  await until(idle, 'the Android lane finished', 60_000);
-  await delay(2500);
   const stopped = new Promise((resolve) => recorder.once('exit', resolve));
-  recorder.kill('SIGINT');
-  await stopped;
-  pace(250);
+  try {
+    await delay(2000);
+    await tap(/^Open chat/);
+    await until(() => find(/adb install -r audiolab-demo\.apk/), 'the command from the script');
+    await until(() => find(/^Approve$/), 'the approval');
+    await delay(1800);
+    simctl('io', 'screenshot', path.join(demos, 'phone-approve.png'));
+    if ((await state(sessions.android)) !== 'waiting')
+      throw new Error('The demo chat no longer waits for this approval');
+    await tap(/^Approve$/);
+    const idle = async () => (await state(sessions.android)) === 'idle';
+    await until(idle, 'the Android lane finished', 60_000);
+    await delay(2500);
+  } finally {
+    recorder.kill('SIGINT');
+    await stopped;
+    pace(250);
+  }
   execFileSync('ffmpeg', [
     ...['-loglevel', 'error', '-y', '-ss', '1.2', '-i', recording],
     ...['-vf', 'fps=30,scale=720:-2:flags=lanczos,format=yuv420p', '-an'],

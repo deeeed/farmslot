@@ -86,7 +86,7 @@
       "hold": {
         "action": "assert_output",
         "source": "colors-playing",
-        "contains": "speech: purple and orange in turn",
+        "contains": "bars: all as expected",
         "proves": ["AC-3"],
         "intent": "Check that the colors hold during playback",
         "next": "look-playing"

@@ -12,7 +12,7 @@
     "clear": "docusaurus clear",
     "deploy": "docusaurus deploy",
     "quality": "yarn workspace @farmslot/protocol build && yarn test && yarn build && git -C ../.. diff --exit-code -- apps/docs/docs docs/reference/template-variables.md",
-    "capture:demo": "node --import tsx scripts/demo/stack.mjs web pair phone steer fleet",
+    "capture:demo": "node --import tsx scripts/demo/stack.mjs web phone steer fleet",
     "capture:replay": "node scripts/demo/speaker-colors/capture.mjs",
     "capture:audiolab-demo": "node scripts/capture-audiolab-app-demo.mjs",
     "capture:echobridge-demo": "node scripts/capture-echobridge-app-demo.mjs",
