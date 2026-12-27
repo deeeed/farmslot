@@ -333,6 +333,7 @@ test('--store-metadata plans the upload and runs fastlane only with --execute', 
     const dry = f.run(['--store-metadata', '--platform', platform]);
     assert.equal(dry.status, 0, dry.stderr);
     assert.match(dry.stdout, new RegExp(`fastlane ${action}`));
+    assert.match(dry.stdout, platform === 'ios' ? /draft version/ : /then publishes it/);
   }
   assert.throws(() => f.calls(), { code: 'ENOENT' }, 'a dry run calls no tool');
 
@@ -361,10 +362,14 @@ test('--store-metadata refuses a listing the stores would reject', (t) => {
   const tablet = path.join(listing, 'images/tenInchScreenshots');
   cpSync(path.join(listing, 'images/icon.png'), path.join(tablet, '01_home_tablet.png'));
   writeFileSync(path.join(tablet, 'old.jpg'), '');
+  writeFileSync(path.join(tablet, '.DS_Store'), '');
+  mkdirSync(path.join(f.app, 'fastlane/play-metadata/fr-FR'));
   const result = f.run(['--store-metadata', '--execute']);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /01_home_tablet\.png is 512x512/);
   assert.match(result.stderr, /old\.jpg is unexpected/);
+  assert.match(result.stderr, /play-metadata\/fr-FR is unexpected/);
+  assert.doesNotMatch(result.stderr, /DS_Store/);
   assert.match(result.stderr, /short_description\.txt has 81 characters, the limit is 80/);
   assert.match(result.stderr, /featureGraphic\.png is 512x512, expected 1024x500/);
   assert.match(result.stderr, /phoneScreenshots has 0 images/);
@@ -377,7 +382,11 @@ test('--store-metadata refuses a listing the stores would reject', (t) => {
 
 test('--message never takes the next option as its text', (t) => {
   const f = fixture(t);
-  for (const args of [['--message', '--update-only', '--execute'], ['--message']]) {
+  for (const args of [
+    ['--message', '--update-only', '--execute'],
+    ['--message', '-h', '--execute'],
+    ['--message'],
+  ]) {
     const result = f.run(args);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /--message needs a value/);

@@ -28,7 +28,7 @@ PLATFORM_SET=0
 COMMAND_COUNT=0
 
 need_value() {
-  if [[ -z "${2:-}" || "$2" == --* ]]; then
+  if [[ -z "${2:-}" || "$2" == -* ]]; then
     echo "ERROR: $1 needs a value." >&2
     exit 1
   fi

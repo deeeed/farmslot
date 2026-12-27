@@ -37,6 +37,7 @@ export const STORES = {
     ],
     // The Deliverfile names the app, the folders and what to skip.
     command: ['deliver', '--overwrite_screenshots', 'true'],
+    outcome: 'Apple keeps the changes in the draft version.',
     credential: 'APP_STORE_CONNECT_API_KEY_PATH',
   },
   android: {
@@ -72,6 +73,7 @@ export const STORES = {
       ...['--skip_upload_apk', 'true', '--skip_upload_aab', 'true'],
       ...['--skip_upload_changelogs', 'true'],
     ],
+    outcome: 'Google reviews the new listing, then publishes it.',
     credential: 'SUPPLY_JSON_KEY',
   },
 };
@@ -88,6 +90,7 @@ export function pngHeader(buffer) {
 
 export function checkListing(root, { text, images }) {
   const problems = [];
+  const unexpected = new Set();
   for (const [name, limit] of Object.entries(text.limits)) {
     const file = `${text.dir}/${name}.txt`;
     const value = existsSync(path.join(root, file))
@@ -99,15 +102,25 @@ export function checkListing(root, { text, images }) {
     if (!length) problems.push(`${file} is missing or empty`);
     if (length > limit) problems.push(`${file} has ${length} ${unit}, the limit is ${limit}`);
   }
-  for (const dir of new Set(images.map((image) => image.dir))) {
+  const imageDirs = new Set(images.map((image) => image.dir));
+  // A folder beside en-US is another language, which fastlane would upload unchecked.
+  for (const dir of new Set([text.dir, ...imageDirs])) {
+    const languages = dir.split('/en-US')[0];
+    const others = readdirSync(path.join(root, languages), { withFileTypes: true }).filter(
+      (entry) => entry.isDirectory() && entry.name !== 'en-US',
+    );
+    for (const { name } of others) unexpected.add(`${languages}/${name}`);
+  }
+  for (const dir of imageDirs) {
     const folder = path.join(root, dir);
     for (const name of existsSync(folder) ? readdirSync(folder) : []) {
       const known = images.some(
         (image) => (image.dir === dir && image.match.test(name)) || image.dir === `${dir}/${name}`,
       );
-      if (!known) problems.push(`${dir}/${name} is unexpected, and fastlane may upload it`);
+      if (!known && !name.startsWith('.')) unexpected.add(`${dir}/${name}`);
     }
   }
+  for (const file of unexpected) problems.push(`${file} is unexpected, and fastlane may upload it`);
   for (const { dir, match, size, fits, min = 1, max = 1 } of images) {
     const folder = path.join(root, dir);
     const files = existsSync(folder) ? readdirSync(folder).filter((name) => match.test(name)) : [];
@@ -142,6 +155,7 @@ function main(argv) {
   console.log(`[release] The ${platform} listing meets the store's limits.`);
   const bin = process.env.FASTLANE_BIN ?? 'fastlane';
   console.log(`[release] ${[bin, ...store.command].join(' ')}`);
+  console.log(`[release] ${store.outcome}`);
   if (!execute) return;
   if (!process.env[store.credential])
     throw new Error(`Set ${store.credential} to the key file before uploading the listing`);

@@ -49,6 +49,8 @@ const framed = (raw, caption, width, height) => `<!doctype html><style>
 
 export async function capture(ctx) {
   const { sessions, page, log } = ctx;
+  if (!isAndroid && process.env.DEMO_STORE !== 'apple')
+    throw new Error('App Store stills need a farm started with DEMO_STORE=apple');
   await pair(ctx);
   for (const [name, caption, route] of SCREENS) {
     openLink(`farmslot://view/${route(sessions)}`);
