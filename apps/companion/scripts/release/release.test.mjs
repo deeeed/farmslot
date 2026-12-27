@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -364,11 +372,13 @@ test('--store-metadata refuses a listing the stores would reject', (t) => {
   writeFileSync(path.join(tablet, 'old.jpg'), '');
   writeFileSync(path.join(tablet, '.DS_Store'), '');
   mkdirSync(path.join(f.app, 'fastlane/play-metadata/fr-FR'));
+  symlinkSync(listing, path.join(f.app, 'fastlane/play-metadata/de-DE'));
   const result = f.run(['--store-metadata', '--execute']);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /01_home_tablet\.png is 512x512/);
   assert.match(result.stderr, /old\.jpg is unexpected/);
   assert.match(result.stderr, /play-metadata\/fr-FR is unexpected/);
+  assert.match(result.stderr, /play-metadata\/de-DE is unexpected/);
   assert.doesNotMatch(result.stderr, /DS_Store/);
   assert.match(result.stderr, /short_description\.txt has 81 characters, the limit is 80/);
   assert.match(result.stderr, /featureGraphic\.png is 512x512, expected 1024x500/);

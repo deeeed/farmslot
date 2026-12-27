@@ -107,7 +107,7 @@ export function checkListing(root, { text, images }) {
   for (const dir of new Set([text.dir, ...imageDirs])) {
     const languages = dir.split('/en-US')[0];
     const others = readdirSync(path.join(root, languages), { withFileTypes: true }).filter(
-      (entry) => entry.isDirectory() && entry.name !== 'en-US',
+      (entry) => !entry.isFile() && entry.name !== 'en-US',
     );
     for (const { name } of others) unexpected.add(`${languages}/${name}`);
   }
