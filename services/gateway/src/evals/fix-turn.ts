@@ -138,7 +138,7 @@ function deliveredRounds(run: Run, result: ReviewResult): number {
 }
 
 /** What the review loop's result says about the turn, and why it ended without a clean verdict. */
-function turnOutcome(run: Run, first: ReviewResult, result: ReviewResult) {
+function turnOutcome(run: Run, first: ReviewResult, result: ReviewResult, maxRetries: number) {
   const attempts = result.attempts ?? first.attempts ?? [];
   const retryCount = deliveredRounds(run, result);
   // Sent findings that are still open were never re-reviewed: that round's fix was lost.
@@ -149,7 +149,7 @@ function turnOutcome(run: Run, first: ReviewResult, result: ReviewResult) {
   let ended = result.reason;
   if (!ended && retryCount > 0 && !reviewed) ended = FIX_TURN_LOST;
   // Reviewed findings left over with rounds to spare: the worker could not be relaunched for them.
-  if (!ended && reviewed && verdict === 'issues' && retryCount < (first.maxRetries ?? 0))
+  if (!ended && reviewed && verdict === 'issues' && retryCount < maxRetries)
     ended = FIX_TURN_UNSENT;
   return { verdict, attempts, retryCount, ended };
 }
@@ -241,7 +241,12 @@ export async function runEvalFixTurn(
   const run = getRun(runId);
   const blind = run?.engineState?.evalExperiment?.blind;
   if (!run || !blind) throw new Error('Blind trial disappeared during its fix turn.');
-  const { verdict, attempts, retryCount, ended } = turnOutcome(run, first, result);
+  const { verdict, attempts, retryCount, ended } = turnOutcome(
+    run,
+    first,
+    result,
+    link.reviewMaxRetries,
+  );
   const delivered = retryCount > 0;
   const captured: Pick<EvalFixTurn, 'finalOutput' | 'reason'> = delivered
     ? await captureFinalOutput(run, blind, link.packagePath)

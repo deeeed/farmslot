@@ -408,8 +408,9 @@ async function multiRound(
   const sent: string[][] = [];
   const modes: unknown[] = [];
   const vars = await loadSlotVars(slotId);
-  const turn = () =>
-    runReviewRetryLoop({
+  let looped: ReviewResult | undefined;
+  const turn = async () =>
+    (looped = await runReviewRetryLoop({
       vars,
       taskDir: 'tasks/multi-round',
       slotId,
@@ -481,7 +482,7 @@ async function multiRound(
           };
         },
       },
-    });
+    }));
   const frozen = structuredClone(trial.blindNow().firstOutput);
   if (interrupted)
     await assert.rejects(runEvalFixTurn(runId, first, turn), /gateway stopped|could not be read/);
@@ -492,7 +493,7 @@ async function multiRound(
   assert.deepEqual(trial.blindNow().firstOutput, frozen, 'the first output never moves');
   assert.equal(result.maxRetries, 2);
   const finalDiff = () => readFile(path.join(trial.gatewayDir, 'final-output.diff'), 'utf8');
-  return { ...trial, result, sent, modes, finalDiff };
+  return { ...trial, result, sent, modes, finalDiff, loopReason: () => looped!.reason };
 }
 const second: ReviewIssue = { ...finding, line: 2, description: 'Second finding' };
 const verdictsOf = (result: ReviewResult) => result.attempts?.map(({ verdict }) => verdict);
@@ -575,6 +576,10 @@ test('a worker that cannot be relaunched for the second round says so', async (t
   const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }], 'worker-gone');
   assert.equal(run.sent.length, 1);
   assert.equal(run.result.retryCount, 1);
+  // The judge's own result has no retries: the trial's budget says that a round was left.
+  assert.equal(run.first.maxRetries, 0);
+  assert.ok(run.result.retryCount < run.result.maxRetries!);
+  assert.equal(run.loopReason(), undefined, 'the loop itself gives no reason');
   assert.equal(run.result.reason, 'The findings did not reach the worker.');
   assert.deepEqual(run.result.issues, [second]);
 });
