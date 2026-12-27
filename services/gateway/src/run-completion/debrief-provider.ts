@@ -79,6 +79,8 @@ export function debriefQuestion(
   return [
     prompt,
     `The reply is rejected unless it matches this JSON Schema, including every length limit:\n${JSON.stringify(taskDebriefResponseSchema)}`,
+    // Models count characters loosely and otherwise write right up to a limit.
+    'Keep every string below 80% of its maxLength: one character over a limit rejects the whole reply.',
     'When observations were requested, each candidate cites at least one of their IDs, without repeats, and only IDs answered as explained or disputed. When none was requested, answers is an empty array, and candidates are still welcome, each with an empty observationIds array.',
     `Quoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quotedConversation}`,
   ].join('\n\n');
