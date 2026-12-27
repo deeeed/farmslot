@@ -56,6 +56,7 @@ import { readBlindTrialMarker } from '../../evals/blind-restore-state.js';
 import { restoreBlindTrialGit } from '../../evals/blind-trial.js';
 import { measureSlotRetention } from '../../fleet/nested-checkouts.js';
 import { closeoutRunCommands } from '../../fleet/slot-command-closeout.js';
+import { releaseSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import {
   archiveSlotScaffolding,
   cleanupSlotOwnedPaths,
@@ -954,6 +955,8 @@ async function slotReleaseImpl(
       };
       await reap(() => cleanupSlotRunnerRuntimes(vars, { stillOwned }));
       await reap(() => closeoutRunCommands(vars, releasingRunId));
+      // A claim that stays is a reported step, not a reason to hold the slot.
+      await reap(async () => void (await releaseSlotDeviceClaims(vars, step)));
       await reap(() => reapSlotBrowserSession(vars, { stillOwned, includeSlotProfiles: true }));
       holdReason = reasons.join('; ') || null;
     }

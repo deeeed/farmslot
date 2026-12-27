@@ -35,6 +35,7 @@ import {
 } from '../core/tmux.js';
 import type { ResourceShutdownOutcome } from '../fleet/slot-cleanup.js';
 import { closeoutReleasedRun } from '../fleet/slot-command-closeout.js';
+import { releaseSlotDeviceClaims } from '../fleet/slot-device-claims.js';
 import {
   activeRunOnSlotReason,
   isActiveSlotHolder,
@@ -882,6 +883,8 @@ export async function shutdownRunSlotResources(
   const { getRuntimeCapabilityRegistry } = await import('../methods/runtime-capabilities.js');
   const registry = getRuntimeCapabilityRegistry();
   const failures: string[] = [];
+  // While the simulator still runs, so the daemon can close its session and test runner.
+  if (await stillOwned()) await releaseSlotDeviceClaims(await loadSlotVars(slotId));
   for (const resource of [...resources].reverse()) {
     if (!resource.definition.controllable || !resource.definition.hooks?.shutdown) continue;
     if (!(await stillOwned())) return 'Slot ownership changed before runtime shutdown';

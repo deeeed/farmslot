@@ -22,6 +22,7 @@ import {
   setCachedResourceStatus,
 } from './resource-manager.js';
 import { trackRunningStop } from './running-stops.js';
+import { releaseSlotDeviceClaims } from './slot-device-claims.js';
 import { cleanupSlotStorage } from './slot-storage-cleanup.js';
 
 const PER_RESOURCE_TIMEOUT_MS = 15_000;
@@ -285,6 +286,9 @@ async function runCleanup(slotId: string, reason: string): Promise<SlotCleanupRe
   // run's freshly started resource.
   const pending: Promise<ResourceShutdownOutcome>[] = [];
 
+  // While the simulator still runs, so the daemon can close its session and test runner.
+  const claimLeft = await releaseSlotDeviceClaims(await loadSlotVars(slotId));
+
   const outcomes: ResourceShutdownOutcome[] = [];
   for (const r of ordered) {
     const hasShutdownHook = !!r.definition.hooks?.shutdown;
@@ -322,7 +326,7 @@ async function runCleanup(slotId: string, reason: string): Promise<SlotCleanupRe
 
   const cleaned: string[] = [];
   const skipped: string[] = [];
-  const skippedReason: Record<string, string> = {};
+  const skippedReason: Record<string, string> = claimLeft ? { 'agent-device': claimLeft } : {};
   for (const o of outcomes) {
     if (o.kind === 'cleaned') {
       cleaned.push(o.resourceId);
