@@ -35,6 +35,7 @@ import {
   type RunGatePrerequisiteReason,
   type RunGateReadiness,
   runOutputReviewEnabled,
+  selectsNoRecipes,
   ticketCriteriaAsRegistered,
 } from '@farmslot/protocol';
 import { reviewFindingEntries, reviewFixInProgress } from '@farmslot/review-dispatch';
@@ -174,13 +175,18 @@ const { acceptanceContractIssues } =
     ): string[];
   };
 
+/**
+ * A scripted command run has no worker to record verdicts; its command result is its whole proof
+ * (ADR-043 Amendment 2). A no-recipe trial's worker has no recipe tooling to record them with.
+ */
+const recordsNoAcceptanceVerdicts = (run: Run) =>
+  isArtifactOnlyScriptedCommandRun(run) || selectsNoRecipes(run.engineState?.evalExperiment);
+
 export async function readGateAcceptance(
   run: Run,
   options?: GateAcceptanceOptions,
 ): Promise<GateAcceptanceRead> {
-  // A scripted command run has no worker to record verdicts; its command result is its
-  // whole proof (ADR-043 Amendment 2), so it carries no acceptance obligation.
-  if (isArtifactOnlyScriptedCommandRun(run)) return { criteria: [], ledger: null, issues: [] };
+  if (recordsNoAcceptanceVerdicts(run)) return { criteria: [], ledger: null, issues: [] };
   const expected = ticketCriteriaAsRegistered(
     run.ticketData?.acceptanceCriteria ?? [],
     run.acceptanceRegistration,

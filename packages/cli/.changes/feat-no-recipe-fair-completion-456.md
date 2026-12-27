@@ -1,0 +1,1 @@
+- Hosted task init accepts waived acceptance verdicts only for a request with an empty recipe library selection.

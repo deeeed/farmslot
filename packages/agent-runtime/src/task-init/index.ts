@@ -43,6 +43,7 @@ import {
   type TaskExecutionProvenance,
   type TaskRepinDocuments,
 } from './execution-provenance.js';
+import { acceptanceDocumentInput } from './recipe-proof-section.js';
 import { requiredSkillsTaskSection } from './required-skills.js';
 import { installedTaskCommands, retainedMarkCommand } from './runtime-command.js';
 import {
@@ -295,7 +296,7 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
           modePreamble: spec.modePreamble ?? '',
           vars,
           description: spec.task.description ?? '',
-          acceptanceCriteria: spec.task.acceptanceCriteria ?? [],
+          ...acceptanceDocumentInput(spec.task.acceptanceCriteria, terminalContract),
           affectedArea: spec.task.affectedArea,
           screenshotsMarkdown: spec.task.screenshotsMarkdown,
           commentsMarkdown: spec.task.commentsMarkdown,

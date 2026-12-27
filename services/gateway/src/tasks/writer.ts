@@ -81,6 +81,7 @@ import {
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
 import {
   assertTrialLibrariesBound,
+  noRecipeTerminalOptions,
   recordPinnedTrialLibraries,
   trialTaskLibraries,
 } from '../evals/trial-recipe-libraries.js';
@@ -1506,6 +1507,7 @@ export async function writeTaskFile(
     mode: run.mode ?? undefined,
     ...(run.engineState?.evalExperiment?.blind?.proof ? { proofMeasurement: true } : {}),
     ...(scriptedCommand ? { scriptedCommand: true } : {}),
+    ...noRecipeTerminalOptions(run),
   });
   if (
     run.flowType === 'review-pr' &&

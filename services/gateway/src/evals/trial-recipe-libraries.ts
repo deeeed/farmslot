@@ -260,6 +260,10 @@ export function trialTaskLibraries(
   };
 }
 
+/** A no-recipe trial's terminal contract waives the verdicts only recipe tooling can record. */
+export const noRecipeTerminalOptions = (run: Pick<Run, 'engineState'>): { noRecipes?: true } =>
+  selectsNoRecipes(run.engineState?.evalExperiment) ? { noRecipes: true } : {};
+
 /** What limits a trial worker's RECIPE_LIBRARY_PATH; empty without a selection and for a judge. */
 export function trialLibraryBindings(
   run: TrialRun,

@@ -226,7 +226,7 @@ function normalizeCommandLayer(layer) {
 /**
  * @param {WorkerTerminalProjectConfig | null | undefined} projectConfig
  * @param {string} flowType
- * @param {{ mode?: string | null, now?: string, proofMeasurement?: true, scriptedCommand?: true }} [options]
+ * @param {{ mode?: string | null, now?: string, proofMeasurement?: true, scriptedCommand?: true, noRecipes?: true }} [options]
  * @returns {WorkerTerminalContractDocument}
  */
 function resolveWorkerTerminalContract(projectConfig, flowType, options = {}) {
@@ -301,13 +301,18 @@ function resolveWorkerTerminalContract(projectConfig, flowType, options = {}) {
     projectConfig?.acceptance || flowLayer?.acceptance
       ? { ...projectConfig?.acceptance, ...flowLayer?.acceptance }
       : undefined;
-  const acceptance = acceptanceRules
+  const configuredAcceptance = acceptanceRules
     ? {
         ...(acceptanceRules.require ? { require: true } : {}),
         ...(acceptanceRules.allowWeak ? { allowWeak: true } : {}),
         ...(acceptanceRules.requireFresh ? { requireFresh: true } : {}),
       }
     : null;
+  // Only a no-recipe trial gets an explicit false: its worker has no recipe tooling to record
+  // verdicts with. A project's own `require: false` is dropped above and waives nothing.
+  const acceptance = options.noRecipes
+    ? { ...configuredAcceptance, require: false }
+    : configuredAcceptance;
 
   return {
     schemaVersion: 1,

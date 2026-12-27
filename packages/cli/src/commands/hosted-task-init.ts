@@ -446,18 +446,32 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
   const resolve: (
     config: unknown,
     flow: string,
-    options: { mode?: string; proofMeasurement?: true; scriptedCommand?: true },
+    options: {
+      mode?: string;
+      proofMeasurement?: true;
+      scriptedCommand?: true;
+      noRecipes?: true;
+    },
   ) => WorkerTerminalContractDocument = createRequire(import.meta.url)(
     '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
   ).resolveWorkerTerminalContract;
   const { flow, runMode: mode, terminalContract } = request.task;
   const proof = !request.scriptedCommand && flow === 'qa' && terminalContract?.proofMeasurement;
+  const noRecipes = request.recipeLibraries?.names.length === 0;
+  // An authored contract is otherwise taken as written, and the checker honors this waiver.
+  if (terminalContract?.acceptance?.require === false && !noRecipes)
+    throw refusal(
+      'Only a no-recipe eval trial may waive acceptance verdicts.',
+      'TASK_INIT_POLICY_CHANGED',
+      'Remove `acceptance.require: false` from the task terminal contract, then start the run again.',
+    );
   return hostedTerminalPolicy(
     request.task,
     resolve(isRecord(projectJson) ? projectJson.worker_terminal : undefined, flow, {
       mode,
       ...(request.scriptedCommand ? { scriptedCommand: true } : {}),
       ...(proof === true ? { proofMeasurement: true } : {}),
+      ...(noRecipes ? { noRecipes: true } : {}),
     }),
   );
 }
