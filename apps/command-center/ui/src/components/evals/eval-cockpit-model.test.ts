@@ -9,6 +9,7 @@ import type {
   ResultPackageManifest,
   Run,
 } from '@farmslot/protocol';
+import { evalCellTrialId } from '@farmslot/protocol';
 
 import { setObservedVisibleModels } from '../../utils/runner-visible-models.js';
 
@@ -21,7 +22,6 @@ import {
   candidateModelOptions,
   candidateTemplateChoices,
   candidateVariant,
-  capGroupIdForDataset,
   datasetIdForSelectedCases,
   defaultRows,
   evalPackageHarnessModel,
@@ -34,7 +34,6 @@ import {
   queuedEvalItemsForCapGroup,
   sanitizeCandidateRows,
   sanitizeSelectedCases,
-  trialIdForCell,
 } from './eval-cockpit-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 import type { EvalSelectedCase } from './eval-suite-helpers.js';
@@ -236,7 +235,9 @@ test('dataset and cap group helpers keep suite identity independent from candida
     datasetIdForSelectedCases([first, second], 'fallback'),
     datasetIdForSelectedCases([second, first], 'fallback'),
   );
-  assert.equal(capGroupIdForDataset('farm-abcd'), 'suite-farm-abcd');
+  const stored = { ...first, datasetId: 'saved' };
+  assert.equal(datasetIdForSelectedCases([stored], 'fallback'), 'saved');
+  assert.notEqual(datasetIdForSelectedCases([stored, second], 'fallback'), 'saved');
 });
 
 test('candidate label and variant helpers derive stable strategy display data', () => {
@@ -252,9 +253,10 @@ test('buildEvalCellQueueRequest keeps trial params and queue metadata in sync', 
   const selectedCase = makeCase();
   const row = makeRow({ label: 'Custom candidate', model: 'gpt-5.4 mini' });
   const evalResult = makeEvalResult({ experimentKey: 'experiment-fixture-key' });
-  const trialId = trialIdForCell({
+  const trialId = evalCellTrialId({
     datasetId: 'dataset-1',
     cellId: 'selection-1:candidate-a',
+    arm: { variant: 'fix-bug-codex' },
     repeat: false,
     nonce: 'ignored-for-stable-trials',
   });

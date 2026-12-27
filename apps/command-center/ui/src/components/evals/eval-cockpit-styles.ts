@@ -24,25 +24,11 @@ export const evalCockpitStyles = css`
     scrollbar-gutter: stable;
     align-content: start;
   }
-  .eval-hero,
   .eval-panel {
     border: 1px solid ${unsafeCSS(colors.textMuted)}22;
     border-radius: ${unsafeCSS(radii.md)};
     background: ${unsafeCSS(colors.bgCard)};
     padding: ${unsafeCSS(spacing.md)};
-  }
-  .eval-hero {
-    display: flex;
-    justify-content: space-between;
-    gap: ${unsafeCSS(spacing.md)};
-    align-items: flex-start;
-    border-color: ${unsafeCSS(colors.accent)}44;
-  }
-  .eyebrow {
-    color: ${unsafeCSS(colors.accent)};
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-size: 11px;
   }
   h2 {
     margin: 4px 0 8px;
@@ -90,53 +76,6 @@ export const evalCockpitStyles = css`
     font-weight: 700;
     font-size: 13px;
     margin-bottom: 8px;
-  }
-  .eval-scroll-help {
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: 11px;
-    border: 1px dashed ${unsafeCSS(colors.textMuted)}33;
-    border-radius: ${unsafeCSS(radii.sm)};
-    padding: 7px 9px;
-    background: ${unsafeCSS(colors.bgSurface)};
-  }
-  .term-panel {
-    border-color: ${unsafeCSS(colors.accent)}33;
-  }
-  .term-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 8px;
-  }
-  .term {
-    border: 1px solid ${unsafeCSS(colors.textMuted)}22;
-    border-radius: ${unsafeCSS(radii.sm)};
-    padding: 8px;
-    background: ${unsafeCSS(colors.bgSurface)};
-    display: grid;
-    gap: 4px;
-  }
-  .term strong {
-    font-size: 11px;
-    color: ${unsafeCSS(colors.textPrimary)};
-  }
-  .term span {
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: 11px;
-    line-height: 1.35;
-  }
-  .boundary-note {
-    margin-top: 10px;
-    border: 1px solid ${unsafeCSS(colors.accent)}33;
-    border-radius: ${unsafeCSS(radii.sm)};
-    padding: 10px;
-    background: ${unsafeCSS(colors.accent)}0d;
-  }
-  .boundary-note ul {
-    margin: 0;
-    padding-left: 18px;
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: 11px;
-    line-height: 1.5;
   }
   .eval-form-grid,
   .filter-grid {
@@ -221,60 +160,6 @@ export const evalCockpitStyles = css`
     border-color: ${unsafeCSS(colors.accent)};
     color: ${unsafeCSS(colors.accent)};
     background: ${unsafeCSS(colors.accent)}14;
-  }
-  .reference-summary-list {
-    display: grid;
-    gap: 8px;
-    margin-top: 10px;
-  }
-  .reference-summary-card {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    align-items: flex-start;
-    border: 1px solid ${unsafeCSS(colors.textMuted)}22;
-    border-radius: ${unsafeCSS(radii.sm)};
-    padding: ${unsafeCSS(spacing.sm)};
-    background: ${unsafeCSS(colors.bgSurface)};
-  }
-  .selected-reference-card {
-    gap: ${unsafeCSS(spacing.md)};
-  }
-  .selected-reference-main {
-    display: grid;
-    gap: 8px;
-    flex: 1;
-    min-width: 0;
-  }
-  .selected-reference-actions {
-    display: flex;
-    gap: 8px;
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-  .selected-reference-meta {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-  .reference-options {
-    border: 1px solid ${unsafeCSS(colors.textMuted)}22;
-    border-radius: ${unsafeCSS(radii.sm)};
-    background: ${unsafeCSS(colors.bgBase)};
-    padding: 8px;
-  }
-  .reference-options summary {
-    cursor: pointer;
-    color: ${unsafeCSS(colors.textSecondary)};
-    font-size: 11px;
-    font-weight: 700;
-  }
-  .reference-options-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 8px;
-    margin-top: 8px;
   }
   .modal-backdrop {
     position: fixed;
@@ -426,8 +311,7 @@ export const evalCockpitStyles = css`
   .manual-entry {
     margin-top: ${unsafeCSS(spacing.md)};
   }
-  .manual-toggle-row,
-  .candidate-controls {
+  .manual-toggle-row {
     display: flex;
     gap: 8px;
     align-items: center;
@@ -505,15 +389,6 @@ export const evalCockpitStyles = css`
     border-color: ${unsafeCSS(colors.textMuted)}33;
     color: ${unsafeCSS(colors.textMuted)};
   }
-  .candidate-trial-summary {
-    margin-top: 8px;
-    border: 1px solid ${unsafeCSS(colors.accent)}33;
-    border-radius: ${unsafeCSS(radii.sm)};
-    padding: 8px 10px;
-    background: ${unsafeCSS(colors.accent)}0d;
-    color: ${unsafeCSS(colors.textSecondary)};
-    font-size: 12px;
-  }
   .candidate-card-list {
     display: grid;
     gap: ${unsafeCSS(spacing.sm)};
@@ -550,11 +425,6 @@ export const evalCockpitStyles = css`
   }
   .dispatch-like-block {
     display: grid;
-    gap: 6px;
-  }
-  .choice-row {
-    display: flex;
-    flex-wrap: wrap;
     gap: 6px;
   }
   .choice-chip {
@@ -622,12 +492,6 @@ export const evalCockpitStyles = css`
     background: ${unsafeCSS(colors.bgBase)};
     display: grid;
     gap: 8px;
-  }
-  .base-choice-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
   }
   .base-choice-note {
     color: ${unsafeCSS(colors.textMuted)};
@@ -766,18 +630,6 @@ export const evalCockpitStyles = css`
   .stack {
     display: grid;
     gap: 4px;
-  }
-  .launch-action-panel {
-    border-color: ${unsafeCSS(colors.accent)}55;
-    background: ${unsafeCSS(colors.accent)}08;
-  }
-  .launch-note {
-    border: 1px solid ${unsafeCSS(colors.textMuted)}22;
-    border-radius: ${unsafeCSS(radii.sm)};
-    padding: 8px 10px;
-    color: ${unsafeCSS(colors.textMuted)};
-    background: ${unsafeCSS(colors.bgBase)};
-    font-size: 11px;
   }
   .eval-status {
     border: 1px solid ${unsafeCSS(colors.accent)}44;

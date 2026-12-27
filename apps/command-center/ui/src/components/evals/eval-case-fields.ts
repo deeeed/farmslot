@@ -1,0 +1,63 @@
+import { html, nothing } from 'lit';
+
+import { EVAL_TASK_PROFILES, type EvalTaskProfile } from '@farmslot/protocol';
+
+import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
+
+const PROFILE_HELP: Record<EvalTaskProfile, string> = {
+  'fix-bug': 'Repair a reported bug. Scored against the original fix.',
+  dev: 'Build a feature or change. Scored against the original work.',
+  proof: 'Prove acceptance criteria on a pinned head. No source change.',
+};
+
+export function renderProfileBadge(profile: EvalTaskProfile) {
+  return html`<span class="profile-badge ${profile}" title=${PROFILE_HELP[profile]}
+    >${profile}</span
+  >`;
+}
+
+export function renderSplitBadge(split: string) {
+  return split ? html`<span class="split-badge" title="Dataset split">${split}</span>` : nothing;
+}
+
+export function renderTaskProfileChoice(
+  value: EvalTaskProfile,
+  onSelect: (profile: EvalTaskProfile) => void,
+  unavailable: readonly EvalTaskProfile[] = [],
+) {
+  return renderChoiceButtons({
+    options: EVAL_TASK_PROFILES,
+    value,
+    titles: PROFILE_HELP,
+    ariaLabel: 'Task profile',
+    testId: 'eval-task-profile',
+    keys: true,
+    unavailable,
+    onSelect,
+  });
+}
+
+/** What only a proof case is asked for. */
+export function renderProofFields(
+  profile: EvalTaskProfile,
+  criteria: string,
+  qaProfile: string,
+  set: { criteria: (value: string) => void; qaProfile: (value: string) => void },
+) {
+  if (profile !== 'proof') return nothing;
+  return html`<label class="wide"
+      >Acceptance criteria, one per line
+      <textarea
+        rows="3"
+        .value=${criteria}
+        @input=${(event: InputEvent) => set.criteria((event.target as HTMLTextAreaElement).value)}
+      ></textarea>
+    </label>
+    <label
+      >QA profile
+      <input
+        placeholder="Profile id from the project"
+        .value=${qaProfile}
+        @input=${(event: InputEvent) => set.qaProfile((event.target as HTMLInputElement).value)}
+    /></label>`;
+}

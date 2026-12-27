@@ -57,6 +57,7 @@ export const env = {
   FARMSLOT_HOME: home,
   FARMSLOT_POOL_DIR: path.join(temporary, 'pool'),
   FARMSLOT_RUNS_DIR: path.join(temporary, 'runs'),
+  FARMSLOT_EVAL_DATASET_STORE_DIR: path.join(temporary, 'eval-datasets'),
   FARMSLOT_NATIVE_STATE_DIR: fixture.root,
   FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
   FARMSLOT_DISABLE_ORCHESTRATION: '1',

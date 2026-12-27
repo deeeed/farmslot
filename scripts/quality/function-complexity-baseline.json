@@ -137,10 +137,6 @@
       "lines": 62,
       "complexity": 27
     },
-    "apps/command-center/ui/src/components/dispatch/dispatch-wizard-view-renderer.ts::renderDispatchWizardView": {
-      "lines": 149,
-      "complexity": 13
-    },
     "apps/command-center/ui/src/components/dispatch/dispatch-wizard.ts::DispatchWizard._blockingState": {
       "lines": 121,
       "complexity": 49
@@ -150,48 +146,36 @@
       "complexity": 27
     },
     "apps/command-center/ui/src/components/dispatch/dispatch-wizard.ts::DispatchWizard.render": {
-      "lines": 267,
-      "complexity": 15
+      "lines": 252,
+      "complexity": 13
     },
     "apps/command-center/ui/src/components/evals/eval-bench-comparison-view.ts::EvalBenchComparisonView.render": {
       "lines": 141,
       "complexity": 10
     },
     "apps/command-center/ui/src/components/evals/eval-bench-view.ts::EvalBenchView.render": {
-      "lines": 241,
-      "complexity": 9
+      "lines": 230,
+      "complexity": 8
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-candidate-renderer.ts::renderEvalCockpitCandidateMatrix": {
-      "lines": 278,
-      "complexity": 7
+      "lines": 249,
+      "complexity": 4
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-candidate-renderer.ts::renderEvalCockpitCandidateMatrix.cb:options.candidateRows.map": {
-      "lines": 239,
+      "lines": 216,
       "complexity": 7
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-case-renderer.ts::renderEvalCockpitCaseBrowser": {
-      "lines": 363,
-      "complexity": 17
+      "lines": 249,
+      "complexity": 11
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-launcher.ts::launchEvalCockpitLocalSuite": {
-      "lines": 146,
-      "complexity": 19
+      "lines": 145,
+      "complexity": 15
     },
     "apps/command-center/ui/src/components/evals/eval-cockpit-manual-renderer.ts::renderEvalCockpitManualEntry": {
-      "lines": 138,
+      "lines": 131,
       "complexity": 6
-    },
-    "apps/command-center/ui/src/components/evals/eval-cockpit-model.ts::sanitizeCandidateRows.cb:rows.flatMap": {
-      "lines": 46,
-      "complexity": 27
-    },
-    "apps/command-center/ui/src/components/evals/eval-cockpit-model.ts::sanitizeSelectedCases.cb:value.flatMap": {
-      "lines": 48,
-      "complexity": 29
-    },
-    "apps/command-center/ui/src/components/evals/eval-cockpit-operational-renderer.ts::renderEvalCockpitOperationalSummary": {
-      "lines": 147,
-      "complexity": 12
     },
     "apps/command-center/ui/src/components/evals/eval-suite-helpers.ts::catalogItemFromPr": {
       "lines": 61,
@@ -758,8 +742,8 @@
       "complexity": 12
     },
     "apps/companion/src/app/_layout.tsx::CompanionRootLayout": {
-      "lines": 253,
-      "complexity": 20
+      "lines": 228,
+      "complexity": 18
     },
     "apps/companion/src/components/AcceptanceClaimList.tsx::AcceptanceClaimList": {
       "lines": 251,
@@ -1174,12 +1158,12 @@
       "complexity": 2
     },
     "apps/companion/src/features/review-dispatch/ReviewDispatchPicker.tsx::ReviewDispatchPicker": {
-      "lines": 279,
+      "lines": 243,
       "complexity": 17
     },
     "apps/companion/src/features/review-dispatch/ReviewDispatchPicker.tsx::ReviewDispatchPicker.cb:model.rows.map": {
-      "lines": 185,
-      "complexity": 22
+      "lines": 143,
+      "complexity": 21
     },
     "apps/companion/src/features/run-detail/RunDetailScreen.tsx::RunDetailScreen": {
       "lines": 1253,

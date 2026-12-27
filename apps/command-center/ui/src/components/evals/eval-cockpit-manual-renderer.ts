@@ -2,6 +2,9 @@ import { html, nothing } from 'lit';
 
 import type { EvalTaskProfile } from '@farmslot/protocol';
 
+import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
+
+import { renderProofFields, renderTaskProfileChoice } from './eval-case-fields.js';
 import type { EvalCaseCatalogItem, EvalCaseSourceKind } from './eval-suite-helpers.js';
 
 export interface EvalCockpitManualEntryRenderOptions {
@@ -16,6 +19,10 @@ export interface EvalCockpitManualEntryRenderOptions {
   manualGitRepository: string;
   manualLabel: string;
   manualObjective: string;
+  manualCriteria: string;
+  manualQaProfile: string;
+  setManualCriteria: (value: string) => void;
+  setManualQaProfile: (value: string) => void;
   matchingPrReference: EvalCaseCatalogItem | null;
   setManualProject: (value: string) => void;
   setManualKind: (value: EvalCaseSourceKind) => void;
@@ -35,23 +42,40 @@ function matchedReferenceLabel(matchingPrReference: EvalCaseCatalogItem | null):
     return 'If a matching Farmslot run is listed, Add will use that run instead of GitHub-only extraction.';
   }
   const sourceLabel =
-    matchingPrReference.source.kind === 'prior-run'
-      ? 'Run-backed Reference found'
-      : 'Merged PR found';
+    matchingPrReference.source.kind === 'prior-run' ? 'Matching run found' : 'Merged PR found';
   const runLabel = matchingPrReference.runId
     ? ` · run ${matchingPrReference.runId.slice(0, 8)}`
     : '';
   return `${sourceLabel}: ${matchingPrReference.label}${runLabel}`;
 }
 
+function renderSourceChoice(
+  options: Pick<EvalCockpitManualEntryRenderOptions, 'manualKind' | 'setManualKind'>,
+) {
+  return renderChoiceButtons({
+    options: ['merged-pr', 'prior-run', 'git-ref', 'package'] as const,
+    value: options.manualKind,
+    labels: {
+      'merged-pr': 'Merged PR',
+      'prior-run': 'Prior run',
+      'git-ref': 'Pinned git ref',
+      package: 'Package',
+    },
+    ariaLabel: 'Source',
+    testId: 'eval-manual-source',
+    keys: true,
+    onSelect: options.setManualKind,
+  });
+}
+
 export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRenderOptions) {
   return html`
     <div class="manual-entry">
       <div>
-        <div class="eval-panel-title">Exact reference entry</div>
+        <div class="eval-panel-title">Add an exact case</div>
         <div class="eval-muted">
           Paste a PR URL/ref when it is faster than browsing. Before launch, Farmslot checks the
-          current run catalog first and uses the matching run-backed Reference when one exists.
+          current run catalog first and uses the matching run when one exists.
         </div>
       </div>
       <div class="eval-form-grid">
@@ -69,36 +93,14 @@ export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRend
           </select>
           <small>Used only to pick the gateway project config for manual refs.</small>
         </label>
-        <label
-          >Source kind
-          <select
-            .value=${options.manualKind}
-            @change=${(event: Event) => {
-              options.setManualKind(
-                (event.target as HTMLSelectElement).value as EvalCaseSourceKind,
-              );
-            }}
-          >
-            <option value="merged-pr">merged PR</option>
-            <option value="prior-run">prior run</option>
-            <option value="package">package</option>
-            <option value="git-ref">git ref</option>
-          </select>
-        </label>
-        <label
-          >Task profile
-          <select
-            .value=${options.manualTaskProfile}
-            @change=${(event: Event) => {
-              options.setManualTaskProfile(
-                (event.target as HTMLSelectElement).value as EvalTaskProfile,
-              );
-            }}
-          >
-            <option value="fix-bug">fix-bug</option>
-            <option value="dev">dev</option>
-          </select>
-        </label>
+        <div class="wide field">
+          <span class="field-label">Source</span>
+          ${renderSourceChoice(options)}
+        </div>
+        <div class="wide field">
+          <span class="field-label">Task profile</span>
+          ${renderTaskProfileChoice(options.manualTaskProfile, options.setManualTaskProfile)}
+        </div>
         ${options.manualKind === 'merged-pr'
           ? html`
               <label
@@ -167,17 +169,32 @@ export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRend
             }}
         /></label>
         <label class="wide"
-          >Objective
-          <input
-            placeholder="optional case objective"
+          >Ticket problem
+          <textarea
+            rows="3"
+            placeholder="What the worker has to solve"
             .value=${options.manualObjective}
             @input=${(event: InputEvent) => {
-              options.setManualObjective((event.target as HTMLInputElement).value);
+              options.setManualObjective((event.target as HTMLTextAreaElement).value);
             }}
-        /></label>
+          ></textarea>
+        </label>
+        ${renderProofFields(
+          options.manualTaskProfile,
+          options.manualCriteria,
+          options.manualQaProfile,
+          {
+            criteria: options.setManualCriteria,
+            qaProfile: options.setManualQaProfile,
+          },
+        )}
       </div>
-      <button class="eval-button" @click=${() => options.addManualCase()}>
-        ${options.matchingPrReference ? 'Add matched Reference' : 'Add exact Reference'}
+      <button
+        class="eval-button primary"
+        data-testid="eval-manual-add"
+        @click=${() => options.addManualCase()}
+      >
+        ${options.matchingPrReference ? 'Add matched case' : 'Add case'}
       </button>
     </div>
   `;

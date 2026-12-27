@@ -23,6 +23,7 @@ import '../shared/hydrating-placeholder.js';
 
 import type { EffortLevel } from '../../utils/runner-options.js';
 
+import { renderDispatchHeader } from './dispatch-header-renderer.js';
 import {
   renderActiveComparisonBanner,
   renderProfileFitBanner,
@@ -30,7 +31,6 @@ import {
 } from './dispatch-wizard-banners-renderer.js';
 import { renderDispatchContextRail } from './dispatch-wizard-context-rail-renderer.js';
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
-import { renderDispatchHelp } from './dispatch-wizard-help.js';
 import { renderDispatchWizardPrimaryControls } from './dispatch-wizard-primary-controls-renderer.js';
 import { renderPublicationReviewConfig } from './dispatch-wizard-publication-review-renderer.js';
 
@@ -211,28 +211,6 @@ export function renderDispatchWizardView(ctx: DispatchWizardViewContext) {
           refreshPressureDecision: ctx.refreshPressureDecision,
           queueItems: ctx.queueItems,
         })}
-      </div>
-    </div>
-  `;
-}
-
-function renderDispatchHeader(ctx: DispatchWizardViewContext) {
-  const comparing = ctx.comparisonFlow || ctx.comparisonLane;
-  return html`
-    <div class="header">
-      <span class="header-title">Dispatch</span>
-      <div class="header-actions">
-        <button
-          type="button"
-          class="header-btn ${comparing ? 'active' : ''}"
-          data-testid="dispatch-compare-toggle"
-          aria-pressed=${String(comparing)}
-          title="Run a second runner or model on the same ticket/branch side-by-side"
-          @click=${() => (comparing ? ctx.exitComparisonMode() : ctx.enterComparisonFlow())}
-        >
-          ${comparing ? 'Comparing against a run' : 'Compare against a run'}
-        </button>
-        ${renderDispatchHelp()}
       </div>
     </div>
   `;

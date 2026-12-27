@@ -5,7 +5,6 @@ import {
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILTERS,
   EVAL_BENCH_GROUP_BY,
-  EVAL_BENCH_VIEW,
   evalBenchCostSaving,
   type EvalBenchFilter,
   type EvalBenchGroupMode,
@@ -18,9 +17,8 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './eval-bench-comparison-view.js';
-import './eval-dataset-view.js';
 
-import { browserViewState, ViewStateController } from '../../utils/view-state.js';
+import { ViewStateController } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
@@ -102,23 +100,16 @@ export class EvalBenchView extends LitElement {
           >${trial.reference.head ? 'Original usage not captured' : 'Original unavailable'}</span
         >`;
   }
-  private actions() {
-    return html`<button @click=${() => void this.data.retry()}>Refresh</button>
-      <button @click=${() => browserViewState.set(EVAL_BENCH_VIEW, 'datasets')}>
-        Compare datasets
-      </button>
-      <button @click=${() => browserViewState.set(EVAL_BENCH_VIEW, 'plan')}>Plan trials</button>`;
+  private refresh() {
+    return html`<button class="eval-button" @click=${() => void this.data.retry()}>
+      Refresh
+    </button>`;
   }
   private alternateView(data?: EvalBenchResult) {
-    if (this.view.state.get(EVAL_BENCH_VIEW) === 'datasets')
-      return html`<eval-dataset-view
-        .bench=${this.data.state}
-        .refreshBench=${this.data.retry}
-      ></eval-dataset-view>`;
     if (!data)
       return html`<div class="eval-cockpit">
         <p role="status">${this.data.state.error?.message ?? 'Reading benchmark records…'}</p>
-        ${this.actions()}
+        ${this.refresh()}
       </div>`;
     if (this.view.state.get(EVAL_BENCH_COMPARE).length)
       return html`<eval-bench-comparison-view .bench=${data}></eval-bench-comparison-view>`;
@@ -139,15 +130,13 @@ export class EvalBenchView extends LitElement {
     );
     const rows = evalBenchRollups(trials, { groupBy });
     return html`<div class="eval-cockpit">
-      <section class="eval-hero">
-        <div>
-          <div class="eyebrow">Eval cockpit</div>
-          <h2>Results by problem type and Harness × Model</h2>
-          <p>Main score: original before review. Merged output is a separate comparison.</p>
-          <small>${data.dataset ?? 'No benchmark dataset configured'}</small>
-        </div>
-        <div>${this.actions()}</div>
-      </section>
+      <div class="eval-panel-head">
+        <p>
+          Original before review is the main score; merged output is compared separately.
+          ${data.dataset ?? 'No benchmark dataset configured'}
+        </p>
+        ${this.refresh()}
+      </div>
       ${!data.configured
         ? html`<section class="eval-panel">
             No benchmark dataset is connected to this gateway.
@@ -367,14 +356,9 @@ export class EvalBenchView extends LitElement {
       .eval-cockpit {
         grid-template-columns: minmax(0, 1fr);
       }
-      .eval-panel,
-      .eval-hero {
+      .eval-panel {
         min-width: 0;
       }
-      .eval-hero {
-        flex-wrap: wrap;
-      }
-      h2,
       small,
       p {
         overflow-wrap: anywhere;

@@ -6,11 +6,13 @@ export const dispatchWizardLayoutStyles = css`
   /* ── Header bar with right-aligned actions ── */
   .header {
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: ${unsafeCSS(spacing.md)};
   }
 
   .header-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     position: relative;

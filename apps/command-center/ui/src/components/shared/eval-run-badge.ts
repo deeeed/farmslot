@@ -96,7 +96,10 @@ export function renderEvalRunIdentity(
   detail = false,
 ) {
   const view = evalRunIdentityView(run);
-  if (!view) return nothing;
+  return view ? renderEvalIdentity(view, detail) : nothing;
+}
+
+export function renderEvalIdentity(view: EvalRunIdentityView, detail: boolean) {
   return html`<div class="eval-identity" data-testid="eval-run-identity">
     ${renderEvalRunPills(view)}
     ${detail && view.sourceUrl

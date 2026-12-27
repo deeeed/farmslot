@@ -12,6 +12,8 @@ import type {
   WorkerTemplateOption,
 } from '@farmslot/protocol';
 
+import type { AppState } from '../../state.js';
+
 import { DEFAULT_CANDIDATE_ROW_COUNT, defaultRows } from './eval-cockpit-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 import type {
@@ -44,6 +46,8 @@ export abstract class EvalCockpitState extends LitElement {
   @state() _caseSortKey: EvalCaseSortKey = 'date';
   @state() _caseSortDirection: EvalCaseSortDirection = 'desc';
   @state() _selectedCases: EvalSelectedCase[] = [];
+  /** Ids taken from the link's dataset; null takes every case. */
+  @state() _datasetPick: string[] | null = null;
   @state() _previewCaseId = '';
   @state() _manualKind: EvalCaseSourceKind = 'merged-pr';
   @state() _manualPrRef = '';
@@ -54,6 +58,8 @@ export abstract class EvalCockpitState extends LitElement {
   @state() _manualProject = '';
   @state() _manualLabel = '';
   @state() _manualObjective = '';
+  @state() _manualCriteria = '';
+  @state() _manualQaProfile = '';
   @state() _manualTaskProfile: EvalTaskProfile = 'fix-bug';
   @state() _candidateRows: CandidateRow[] = defaultRows();
   @state() _candidateTemplateOptions: WorkerTemplateOption[] = [];
@@ -72,6 +78,7 @@ export abstract class EvalCockpitState extends LitElement {
   @state() _queueItems: QueueItem[] = [];
   @state() _evalSlotCap = 1;
   @state() _suiteCapGroupId = '';
+  @state() _slots: NonNullable<AppState['fleet']>['slots'] = [];
   @state() _globalProjectFilters: string[] = [];
   _nextCandidateNumber = DEFAULT_CANDIDATE_ROW_COUNT + 1;
   readonly _evalPackageSnapshots = new Map<

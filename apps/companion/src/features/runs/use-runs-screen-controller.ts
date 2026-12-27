@@ -182,6 +182,7 @@ function useRunsScopeHandlers({
   );
 
   const handleOpenFilters = useCallback(() => router.push('/run-filters'), [router]);
+  const handleOpenEvals = useCallback(() => router.push('/evals'), [router]);
   const handleClearSearch = useCallback(() => setSearchQuery(''), [setSearchQuery]);
 
   return {
@@ -193,6 +194,7 @@ function useRunsScopeHandlers({
     openHistory,
     handleChangeScope,
     handleOpenFilters,
+    handleOpenEvals,
     handleClearSearch,
   };
 }

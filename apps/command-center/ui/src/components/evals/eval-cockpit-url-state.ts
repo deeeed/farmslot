@@ -25,6 +25,9 @@ export interface CandidateRow {
   runner: string;
   model: string;
   repeat: boolean;
+  /** Names separated by commas or spaces; empty uses the project's own set. */
+  recipeLibraries: string;
+  skillsRef: string;
 }
 
 export type EvalReviewMode = 'none' | 'default' | 'custom';
@@ -39,7 +42,10 @@ export interface EvalCockpitUrlState {
   picker?: boolean;
   sort?: EvalCaseSortKey;
   dir?: EvalCaseSortDirection;
+  /** Cases kept only in this link. Stored ones are read from their dataset. */
   selected?: EvalSelectedCase[];
+  /** Cases taken from the link's dataset; all of them when absent. */
+  picked?: string[];
   candidates?: CandidateRow[];
   manual?: boolean;
   advanced?: boolean;

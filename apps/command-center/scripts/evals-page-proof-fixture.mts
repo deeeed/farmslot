@@ -1,0 +1,181 @@
+// Seeds the private gateway of prove-evals-page.mjs before it boots: two saved datasets and one
+// experiment with a trial in its second fix round, one that passed after a round and one failed.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { buildEvalRunDisplay, type EvalCaseDefinition, type Run } from '@farmslot/protocol';
+
+import { evalDatasetStore } from '../../../services/gateway/src/evals/dataset-store.js';
+import {
+  createRun,
+  getRun,
+  persistRunNow,
+  updateRun,
+} from '../../../services/gateway/src/runs/store.js';
+
+const output = process.argv[2]!;
+const store = evalDatasetStore();
+const dataset = await store.create({
+  project: 'demo',
+  label: 'Checkout regressions',
+  description: 'Bugs and small features from the checkout flow.',
+});
+const cases = [
+  [40348, 'fix-bug', 'Cart total after removing a coupon', 'dev'],
+  [40412, 'fix-bug', 'Saved address lost on back navigation', 'dev'],
+  [41020, 'dev', 'Show delivery estimate on the summary', 'holdout'],
+] as const;
+for (const [prNumber, taskProfile, label, split] of cases)
+  await store.upsertCase({
+    datasetId: dataset.datasetId,
+    case: {
+      taskProfile,
+      label,
+      source: {
+        kind: 'merged-pr',
+        repo: 'example/shop',
+        prNumber,
+        ...(split === 'dev' ? { baseSha: String(prNumber % 9).repeat(40) } : {}),
+      },
+      problemStatement: `${label}. Reproduce it on the checkout screen, then make the flow behave as the ticket asks.`,
+      metadata: { split },
+    },
+  });
+await store.create({ project: 'demo', label: 'Accessibility pass', description: 'Empty so far.' });
+
+const definition = {
+  caseId: 'shop-40348',
+  source: {
+    kind: 'merged-pr',
+    repo: 'example/shop',
+    prNumber: 40348,
+    title: 'fix: recompute the cart total when a coupon is removed',
+    url: 'https://example.org/example/shop/pull/40348',
+  },
+  taskProfile: 'fix-bug',
+  objectiveHash: 'objective',
+  problemStatement: 'The total keeps the discount after its coupon is removed.',
+  referencePackageId: 'package',
+  referencePackageHash: 'hash',
+  referencePackagePath: '/evals/reference.json',
+} satisfies EvalCaseDefinition;
+
+type Experiment = NonNullable<NonNullable<Run['engineState']>['evalExperiment']>;
+type Blind = NonNullable<Experiment['blind']>;
+const blind: Blind = {
+  version: 1,
+  baseSha: 'a'.repeat(40),
+  problemDigest: 'problem',
+  referenceCommits: [],
+  referencePatchId: 'patch',
+  forbiddenInputs: ['https://example.org/example/shop/pull/40348'],
+};
+const at = new Date().toISOString();
+
+let familyId: string | undefined;
+async function trial(
+  label: string,
+  arms: string[],
+  status: Run['status'],
+  runner: string,
+  model: string,
+  progress: Partial<Blind>,
+) {
+  const libraries = { requested: arms, resolved: [], harnessLibraries: '' };
+  const { id } = createRun({
+    flowType: 'fix-bug',
+    project: 'demo',
+    ticketOrPr: 'EVAL-40A1B2C3D4E5',
+    mode: 'interactive',
+    ...(familyId ? { familyId } : {}),
+  });
+  familyId ??= getRun(id)!.familyId;
+  const run = getRun(id)!;
+  updateRun(id, {
+    status,
+    lane: 'comparison',
+    completionPolicy: 'artifact-only',
+    metrics: { ...run.metrics, runner, model, sessionTurns: 41, durationMs: 1_260_000 },
+    engineState: {
+      evalExperiment: {
+        experimentId: 'experiment-proof',
+        experimentKey: 'proof',
+        experimentManifestPath: '/evals/experiment-manifest.json',
+        packagePath: '/evals/candidate.json',
+        candidateStrategyFingerprint: label,
+        trialId: label,
+        recipeLibraries: libraries,
+        reviewMaxRetries: 3,
+        display: buildEvalRunDisplay(definition, { label, recipeLibraries: libraries, blind }),
+        blind: { ...blind, ...progress },
+      },
+    },
+  });
+  await persistRunNow(getRun(id)!, 'evals page proof seed');
+  return id;
+}
+
+const running = await trial(
+  'Claude with recipes',
+  ['core', 'social-ai'],
+  'running',
+  'claude',
+  'opus',
+  {
+    fixTurnStartedAt: at,
+    fixTurnRounds: { retryCount: 1 } as Blind['fixTurnRounds'],
+  },
+);
+const passed = await trial(
+  'Codex with recipes',
+  ['core', 'social-ai'],
+  'done',
+  'codex',
+  'gpt-5.5',
+  {
+    fixTurnStartedAt: at,
+    fixTurn: { verdict: 'pass', retryCount: 1, delivered: true } as Blind['fixTurn'],
+  },
+);
+const failed = await trial('Codex, no recipes', ['core'], 'failed', 'codex', 'gpt-5.5', {});
+writeFileSync(output, JSON.stringify({ running, passed, failed, dataset: dataset.datasetId }));
+// Three benchmark records of one case, so Scorecards has rows to rank and compare.
+const benchRoot = process.env.FARMSLOT_EVAL_DATASET_ROOT!;
+mkdirSync(path.join(benchRoot, 'trial-records'), { recursive: true });
+const bench = [
+  ['bench-codex', 'codex', 'GPT-5.5', 'MATCHES-REF', 1.42],
+  ['bench-claude', 'claude', 'Opus', 'ACCEPTABLE-ALT', 2.1],
+  ['bench-claude-2', 'claude', 'Opus', 'WRONG', 1.8],
+] as const;
+for (const [runId, runner, model, verdict, costUsd] of bench)
+  writeFileSync(
+    path.join(benchRoot, `trial-records/${runId}.json`),
+    JSON.stringify({
+      schema: 'bench-trial/1',
+      runId,
+      dataset: 'shop-bench',
+      task: {
+        item: 'Cart total after removing a coupon',
+        profile: 'fix-bug',
+        area: 'Checkout',
+        sizeClass: 'small',
+        refRepo: 'example/shop',
+        refPr: 40348,
+      },
+      arm: { runner, model, modelId: model.toLowerCase(), effort: 'high', route: 'hosted' },
+      reference: { prereview: { base: 'base', head: 'head' } },
+      outcome: {
+        vsPrereview: { verdict, mergeable: verdict === 'WRONG' ? 'no' : 'yes' },
+        vsMerged: { verdict },
+      },
+      usage: { costUsd, turns: 41, wallMinutes: 21 },
+    }),
+  );
+writeFileSync(
+  path.join(benchRoot, 'trial-records/index.json'),
+  JSON.stringify({
+    schema: 'bench-trial-index/1',
+    trials: bench.map(([runId]) => ({ runId, file: `trial-records/${runId}.json` })),
+  }),
+);
+process.exit(0);

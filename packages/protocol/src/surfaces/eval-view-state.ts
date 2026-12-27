@@ -1,4 +1,10 @@
-import { viewChoiceField, viewListField, viewTextField } from './view-state.js';
+import {
+  viewChoiceField,
+  viewListField,
+  type ViewStateContext,
+  type ViewStateValues,
+  viewTextField,
+} from './view-state.js';
 
 export const EVAL_BENCH_VIEW = viewChoiceField('view', 'results', ['results', 'plan', 'datasets']);
 export const EVAL_BENCH_GROUP_MODES = ['harness-model', 'model'] as const;
@@ -41,3 +47,35 @@ export const EVAL_DATASET_VIEW = {
   strict: viewChoiceField('evalStrict', 'all', ['all', 'unnudged']),
   host: viewTextField('evalHost'),
 };
+
+export const EVAL_LAUNCH_STEPS = ['cases', 'arms', 'launch'] as const;
+export type EvalLaunchStep = (typeof EVAL_LAUNCH_STEPS)[number];
+/** Worker fix rounds a suite can opt in to, as choices; `eval.trial.start` takes the number. */
+export const EVAL_REVIEW_RETRY_CHOICES = ['0', '1', '2', '3', '4', '5'] as const;
+export type EvalReviewRetryChoice = (typeof EVAL_REVIEW_RETRY_CHOICES)[number];
+export const EVAL_LAUNCH_VIEW = {
+  step: viewChoiceField('evalStep', 'cases', EVAL_LAUNCH_STEPS),
+  retries: viewChoiceField('evalRetries', '0', EVAL_REVIEW_RETRY_CHOICES),
+};
+
+export type EvalsTab = ReturnType<typeof EVAL_BENCH_VIEW.read>;
+
+/** The tab a link opens. The live matrix once lived under `view=datasets`, and old links still say so. */
+export function evalsTab(view: Pick<ViewStateContext, 'get'>): EvalsTab {
+  const tab = view.get(EVAL_BENCH_VIEW);
+  return tab === 'datasets' && view.get(EVAL_DATASET_VIEW.mode) === 'live' ? 'results' : tab;
+}
+
+/** Opens a tab, ending a trial comparison and dropping the old live marker from Datasets. */
+export function openEvalsTab(values: ViewStateValues, tab: EvalsTab): void {
+  values.set(EVAL_BENCH_VIEW, tab);
+  values.set(EVAL_BENCH_COMPARE, []);
+  if (tab === 'datasets') values.set(EVAL_DATASET_VIEW.mode, 'eval');
+}
+
+/** Opens the launch flow for a stored dataset; both apps read the same link. */
+export function openEvalDatasetLaunch(values: ViewStateValues, datasetId: string): void {
+  openEvalsTab(values, 'plan');
+  values.set(EVAL_DATASET_VIEW.dataset, datasetId);
+  values.set(EVAL_LAUNCH_VIEW.step, 'cases');
+}

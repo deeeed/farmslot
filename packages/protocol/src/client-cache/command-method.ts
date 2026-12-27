@@ -58,6 +58,8 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.DISPATCH_QUEUE_UPDATE,
   Methods.DROP_DELETE,
   Methods.EVAL_ARCHIVE_PURGE,
+  // Asks hosts for their native builds: slow, so only an operator starts it.
+  Methods.EVAL_COVERAGE_PREFLIGHT,
   Methods.EVAL_DATASET_CASE_UPSERT,
   Methods.EVAL_DATASET_CREATE,
   Methods.EVAL_EXPERIMENT_CREATE,

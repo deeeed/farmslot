@@ -37,7 +37,7 @@ test('Quick Actions drop Co-Pilot where the overlay cannot open and add alpha ro
   const ids = items.map((item) => item.id);
   assert.equal(ids.includes('copilot'), false);
   assert.equal(ids.includes('devices'), false);
-  assert.ok(['intelligence', 'analytics', 'evals', 'finetune'].every((id) => ids.includes(id)));
+  assert.ok(['intelligence', 'analytics', 'finetune'].every((id) => ids.includes(id)));
   assert.equal(items.find((item) => item.id === 'decisions')?.badge, undefined);
 });
 

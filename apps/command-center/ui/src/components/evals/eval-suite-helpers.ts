@@ -1,12 +1,16 @@
-import { runDisplayTitle, runListEvidenceSummary } from '@farmslot/protocol';
 import {
   type DiffStat,
   type EvalExperimentSource,
+  type EvalLaunchProof,
   type EvalPackageSource,
+  evalSlug as slugFor,
+  evalStableHash as stableIdHash,
   type EvalTaskProfile,
   isTerminalRunStatus,
   type PRStatus,
   type Run,
+  runDisplayTitle,
+  runListEvidenceSummary,
   type RunListRow,
 } from '@farmslot/protocol';
 
@@ -71,7 +75,17 @@ export interface EvalSelectedCase {
   runId?: string;
   familyId?: string;
   packagePath?: string;
+  /** Set while the case is a stored one; an edited copy loses it. */
+  datasetId?: string;
+  /** Commit the case starts from, when its source recorded one. */
+  baseSha?: string;
+  proof?: EvalLaunchProof;
 }
+
+/** What an operator can set on a basket case. */
+export type EvalCasePatch = Partial<
+  Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile' | 'proof'>
+>;
 
 export interface EvalCaseFilters {
   query: string;
@@ -97,25 +111,12 @@ function normalizedText(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/\s+/g, ' ');
 }
 
-export function stableIdHash(input: string): string {
-  let hash = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  const mask = 0xffffffffffffffffn;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= BigInt(input.charCodeAt(i));
-    hash = (hash * prime) & mask;
-  }
-  return hash.toString(16).padStart(16, '0');
-}
-
-export function slugFor(value: string, fallback = 'item'): string {
-  return (
-    normalizedText(value)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48) || fallback
-  );
+/** One acceptance criterion per line. */
+export function criteriaFromText(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 export function objectiveHashFor(objective: string): string {
@@ -608,36 +609,9 @@ export function formatCaseDate(
   return item.primaryDateLabel ? `${item.primaryDateLabel} ${display}` : display;
 }
 
-export function generatedCandidateVariant(input: {
-  taskProfile?: EvalTaskProfile;
-  templateName?: string;
-  templateHash?: string;
-  runner?: string;
-  model?: string;
-  repeat?: boolean;
-}): string {
-  const taskSlug = slugFor(input.taskProfile ?? 'eval', 'eval');
-  const templateSlug = input.templateName ? slugFor(input.templateName, '') : '';
-  const templateIsDefaultForTask = [
-    taskSlug,
-    `${taskSlug}-md`,
-    `${taskSlug}-template`,
-    `${taskSlug}-template-md`,
-  ].includes(templateSlug);
-  const parts = [
-    taskSlug,
-    templateIsDefaultForTask ? '' : templateSlug || 'template',
-    input.runner || 'runner',
-    input.model || 'model',
-    input.templateHash ? input.templateHash.slice(0, 8) : '',
-    input.repeat ? 'repeat' : '',
-  ].filter(Boolean);
-  return slugFor(parts.join('-'), 'candidate').slice(0, 48);
-}
-
 export function selectedCaseFromCatalog(
   item: EvalCaseCatalogItem,
-  overrides: Partial<Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile'>> = {},
+  overrides: EvalCasePatch = {},
 ): EvalSelectedCase {
   const label = normalizedText(overrides.label) || item.label;
   const objective = normalizedText(overrides.objective ?? item.objective);
@@ -667,13 +641,11 @@ export function selectedCaseFromCatalog(
     runId: item.runId,
     familyId: item.familyId,
     packagePath: item.packagePath,
+    ...(taskProfile === 'proof' && overrides.proof ? { proof: overrides.proof } : {}),
   };
 }
 
-export function updateSelectedCase(
-  item: EvalSelectedCase,
-  patch: Partial<Pick<EvalSelectedCase, 'label' | 'objective' | 'taskProfile'>>,
-): EvalSelectedCase {
+export function updateSelectedCase(item: EvalSelectedCase, patch: EvalCasePatch): EvalSelectedCase {
   const objective = normalizedText(patch.objective ?? item.objective);
   const taskProfile = patch.taskProfile ?? item.taskProfile;
   const label = normalizedText(patch.label) || item.label;
@@ -687,22 +659,21 @@ export function updateSelectedCase(
     ...item,
     selectionId: datasetItemId,
     datasetItemId,
+    datasetId: undefined,
     label,
     objective,
     objectiveHash: objectiveHashFor(objective),
     taskProfile,
+    proof: patch.proof ?? item.proof,
   };
 }
 
 export function addCasesToBasket(
   existing: readonly EvalSelectedCase[],
-  additions: readonly EvalCaseCatalogItem[],
+  additions: readonly EvalSelectedCase[],
 ): EvalSelectedCase[] {
   const byId = new Map(existing.map((item) => [item.datasetItemId, item]));
-  for (const addition of additions) {
-    if (!addition.selectable) continue;
-    const selected = selectedCaseFromCatalog(addition);
-    if (!byId.has(selected.datasetItemId)) byId.set(selected.datasetItemId, selected);
-  }
+  for (const addition of additions)
+    if (!byId.has(addition.datasetItemId)) byId.set(addition.datasetItemId, addition);
   return [...byId.values()];
 }

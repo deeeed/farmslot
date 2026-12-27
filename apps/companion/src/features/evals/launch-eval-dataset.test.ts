@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { type EvalDatasetCase, Methods } from '@farmslot/protocol';
+
+import { evalSheetProblems, launchEvalDataset } from './launch-eval-dataset';
+
+const stored = (caseId: string, prNumber: number): EvalDatasetCase => ({
+  version: 1,
+  kind: 'eval-case',
+  caseId,
+  project: 'demo',
+  taskProfile: 'fix-bug',
+  label: `Case ${prNumber}`,
+  source: { kind: 'merged-pr', repo: 'example/shop', prNumber },
+  problemStatement: 'The total is stale',
+  objectiveHash: `objective-${prNumber}`,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  candidateStrategies: [],
+});
+const cases = [stored('case-1', 1), stored('case-2', 2)];
+const arms = [
+  { id: 'arm-1', runner: 'claude', model: 'opus' },
+  { id: 'arm-2', runner: 'codex', model: '' },
+];
+
+interface Sent {
+  method: string;
+  params: unknown;
+}
+
+async function launch(refuse: (sent: Sent) => boolean = () => false, order = arms) {
+  const sent: Sent[] = [];
+  const outcome = await launchEvalDataset({
+    datasetId: 'dataset-1',
+    cases,
+    arms: order,
+    reviewMaxRetries: 2,
+    cap: 3,
+    request: async <T>(method: string, params: unknown) => {
+      sent.push({ method, params });
+      if (refuse({ method, params })) throw new Error('refused');
+      const reply: unknown =
+        method === Methods.EVAL_EXPERIMENT_CREATE
+          ? {
+              experimentId: `experiment-${sent.length}`,
+              experimentKey: `key-${sent.length}`,
+              familyId: 'family',
+              experimentManifestPath: '/evals/manifest.json',
+              referencePackage: {},
+            }
+          : {};
+      return reply as T;
+    },
+  });
+  return { outcome, sent };
+}
+const of = (sent: Sent[], method: string) => sent.filter((entry) => entry.method === method);
+const trialIds = (sent: Sent[]) =>
+  of(sent, Methods.DISPATCH_QUEUE_ADD).map(
+    ({ params }) => /"trialId":"([^"]+)"/.exec(JSON.stringify(params))?.[1],
+  );
+
+test('a launch sets the cap once, then queues every case x arm with its fix budget', async () => {
+  const { outcome, sent } = await launch();
+  assert.deepEqual(outcome, { queued: 4, failures: [] });
+  assert.equal(sent[0].method, Methods.EVAL_SUITE_CAP_UPDATE);
+  assert.match(JSON.stringify(sent[0].params), /"cap":3/);
+  assert.equal(of(sent, Methods.EVAL_SUITE_CAP_UPDATE).length, 1);
+  assert.equal(of(sent, Methods.EVAL_EXPERIMENT_CREATE).length, 2);
+  const queued = of(sent, Methods.DISPATCH_QUEUE_ADD);
+  assert.equal(queued.length, 4);
+  for (const { params } of queued) assert.match(JSON.stringify(params), /"reviewMaxRetries":2/);
+  assert.equal(new Set(trialIds(sent)).size, 4);
+});
+
+test('another runner in the same row is another trial; the same one reuses its own', async () => {
+  const first = trialIds((await launch()).sent);
+  assert.deepEqual(trialIds((await launch()).sent), first);
+  const swapped = arms.map((arm, index) => ({ ...arm, id: arms[1 - index].id }));
+  const other = trialIds((await launch(undefined, swapped)).sent);
+  assert.equal(new Set([...first, ...other]).size, 8);
+});
+
+test('a refused case or arm is reported and never stops the rest', async () => {
+  const oneArm = await launch(
+    ({ method, params }) =>
+      method === Methods.DISPATCH_QUEUE_ADD && JSON.stringify(params).includes('codex'),
+  );
+  assert.equal(oneArm.outcome.queued, 2);
+  assert.deepEqual(oneArm.outcome.failures, ['Case 1 / codex: refused', 'Case 2 / codex: refused']);
+  const oneCase = await launch(
+    ({ method, params }) =>
+      method === Methods.EVAL_EXPERIMENT_CREATE && JSON.stringify(params).includes('case-1'),
+  );
+  assert.deepEqual(oneCase.outcome, { queued: 2, failures: ['Case 1: refused'] });
+  await assert.rejects(
+    launch(({ method }) => method === Methods.EVAL_SUITE_CAP_UPDATE),
+    /refused/,
+  );
+});
+
+test('the sheet names what blocks a launch', () => {
+  assert.deepEqual(evalSheetProblems(cases, arms), []);
+  assert.deepEqual(evalSheetProblems([], [arms[0], { ...arms[0], id: 'x' }]), [
+    'This dataset has no cases.',
+    'Two arms use the same runner and model.',
+  ]);
+  assert.deepEqual(evalSheetProblems(cases, [{ id: 'x', runner: '', model: '' }]), [
+    'Choose a runner for every arm.',
+  ]);
+});

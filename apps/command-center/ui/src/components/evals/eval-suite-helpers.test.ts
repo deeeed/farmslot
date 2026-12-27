@@ -18,7 +18,6 @@ import {
   datasetItemIdFor,
   filterCaseCatalog,
   findCatalogItemForPrRef,
-  generatedCandidateVariant,
   normalizeGithubPrRef,
   selectedCaseFromCatalog,
   sortCaseCatalog,
@@ -189,19 +188,6 @@ test('case catalog preview metadata links PRs, runs, diffs, and evidence counts'
   );
 });
 
-test('generated candidate variant is deterministic from selected dimensions', () => {
-  assert.equal(
-    generatedCandidateVariant({
-      taskProfile: 'fix-bug',
-      templateName: 'fix-bug.md',
-      templateHash: 'abcdef123456',
-      runner: 'codex',
-      model: 'gpt-5.5',
-    }),
-    'fix-bug-codex-gpt-5-5-abcdef12',
-  );
-});
-
 test('merged PR source identity does not reuse malformed refs as PR numbers', () => {
   assert.equal(
     canonicalSourceIdentity({ kind: 'merged-pr', ref: 'owner/repo' }),
@@ -349,7 +335,10 @@ test('manual entries and basket dedupe by dataset item id', () => {
   assert.ok(manual);
   assert.ok(sameSourceOtherProject);
   const selected = selectedCaseFromCatalog(manual!);
-  const basket = addCasesToBasket([selected], [manual!, sameSourceOtherProject!]);
+  const basket = addCasesToBasket(
+    [selected],
+    [selectedCaseFromCatalog(manual!), selectedCaseFromCatalog(sameSourceOtherProject!)],
+  );
   assert.equal(basket.length, 2);
   assert.equal(basket[0].datasetItemId, selected.datasetItemId);
   assert.notEqual(basket[0].datasetItemId, basket[1].datasetItemId);

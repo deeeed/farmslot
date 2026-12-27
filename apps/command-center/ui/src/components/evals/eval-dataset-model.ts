@@ -5,7 +5,6 @@ import {
   type EvalDatasetCase,
   type EvalDatasetGetResult,
   resolveEvalHarnessIdentity,
-  type RunListRow,
 } from '@farmslot/protocol';
 
 export function caseSource({ source }: EvalDatasetCase): string {
@@ -133,22 +132,6 @@ export function relativeVerdict(trial: EvalBenchTrial, baseline: EvalBenchTrial[
   const [b] = evalBenchRollups([trial]);
   if (!a.scored || !b.scored) return '';
   return a.solved === b.solved ? 'Parity' : b.solved ? 'Flip +' : 'Regression';
-}
-
-type LiveRow = Pick<
-  RunListRow,
-  'project' | 'familyId' | 'ticketOrPr' | 'flowType' | 'completionPolicy' | 'archivedAt'
->;
-export function liveFamilies<T extends LiveRow>(runs: readonly T[]) {
-  const groups = new Map<string, T[]>();
-  for (const run of runs) {
-    if (run.archivedAt || run.completionPolicy !== 'hold-for-promotion') continue;
-    const key = JSON.stringify([run.project, run.familyId, run.ticketOrPr, run.flowType]);
-    const group = groups.get(key) ?? [];
-    group.push(run);
-    groups.set(key, group);
-  }
-  return [...groups.values()];
 }
 
 // Intake is a CLI receipt, not a separate gateway method. A local receipt never leaves this view.
