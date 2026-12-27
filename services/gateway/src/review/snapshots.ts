@@ -6,7 +6,6 @@ import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import {
   agentRoleWindow,
   DEFAULT_BRANCH,
-  isRecord,
   isReviewerWindowName,
   NodeLinkFailure,
   type ReviewAttempt,
@@ -54,7 +53,7 @@ import {
 } from '../runners/session-process.js';
 
 import { captureReviewDiffPayload, isDiffTooLargeResult } from './diff-hash-stream.js';
-import { interdiffCommand, type InterdiffInput, parseInterdiffReceipt } from './interdiff.js';
+import { type ReviewDelta, reviewDeltaSinceReviewedHead } from './interdiff.js';
 import type { ReviewAgentResult } from './review-agent.js';
 import {
   clearSnapshotWriteFence,
@@ -70,6 +69,7 @@ import {
 } from './terminal-result.js';
 
 const REVIEW_WINDOW = agentRoleWindow('review') ?? 'review';
+const NO_FILES_PATHSPEC = ':(exclude,glob)**';
 const REVIEW_DIFF_MAX_BUFFER = 5 * 1024 * 1024;
 const REVIEW_DIFF_EXEC_MAX_BUFFER = REVIEW_DIFF_MAX_BUFFER + 64 * 1024;
 
@@ -276,6 +276,8 @@ export interface ReviewSnapshotRange {
   baseRef?: string;
   committedBaseSha?: string;
   committedHeadSha?: string;
+  /** With a committed range: also capture the uncommitted source changes on top of its head. */
+  workingTree?: boolean;
   frozenContribution?: FrozenReviewContribution;
   interdiff?: ReviewInterdiffReceipt;
   interdiffText?: string;
@@ -326,6 +328,25 @@ function withRetryableSnapshotExec(exec: typeof execOnSlot): typeof execOnSlot {
   };
 }
 
+function isImmutableRange(range: ReviewSnapshotRange | undefined): boolean {
+  if (!range || range.workingTree) return false;
+  return range.mode !== undefined || Boolean(range.committedBaseSha && range.committedHeadSha);
+}
+
+async function pinnedReviewContext(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  range: ReviewSnapshotRange,
+): Promise<{ baseRef: string; pathspecs: string[] }> {
+  let pathspecs = ['.'];
+  if (range.workingTree) {
+    ({ pathspecs } = await resolveReviewPathspecs(vars));
+    // A filter that allows nothing: the output capture records no source then, but Git without
+    // any pathspec would list every file.
+    if (pathspecs.length === 0) pathspecs = [NO_FILES_PATHSPEC];
+  }
+  return { baseRef: range.baseRef ?? range.committedBaseSha!, pathspecs };
+}
+
 export async function captureCurrentReviewSnapshot(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   range?: ReviewSnapshotRange,
@@ -340,11 +361,11 @@ export async function captureCurrentReviewSnapshot(
   const execReadOnce = withRetryableSnapshotExec(deps.exec);
   try {
     const pinned = range?.committedBaseSha && range?.committedHeadSha;
-    const immutableRange = range?.mode !== undefined || !!pinned;
+    const immutableRange = isImmutableRange(range);
     if (!!range?.committedBaseSha !== !!range?.committedHeadSha)
       throw new Error('Both committed range endpoints are required');
     const { baseRef, pathspecs } = pinned
-      ? { baseRef: range!.baseRef ?? range!.committedBaseSha!, pathspecs: ['.'] }
+      ? await pinnedReviewContext(vars, range!)
       : await deps.resolveContext(vars, range?.baseRef);
     const headResult = pinned
       ? { exitCode: 0, stdout: range!.committedHeadSha!, stderr: '' }
@@ -798,60 +819,6 @@ export async function captureReviewSnapshot(
       };
     }
   });
-}
-
-/** A lineage's change since its last reviewed head (ADR-063 Amendment 5). */
-export interface ReviewDelta {
-  /** `last..head`; after a rebase, the two `mergeBase..head` ranges `git range-diff` compared. */
-  comparedRanges: string[];
-  /** The `git range-diff` output, present only after a rebase. */
-  rangeDiff?: string;
-  interdiff?: ReviewInterdiffReceipt;
-}
-
-/**
- * The delta a re-review checks. While the current head descends from the reviewed head it is
- * `last..head`. After a rebase it compares the branch's own change at both heads, each against
- * its merge-base with the base branch, so changes that came only from the base are left out.
- */
-export async function reviewDeltaSinceReviewedHead(
-  exec: (command: string) => Promise<ExecResult>,
-  params: InterdiffInput,
-): Promise<ReviewDelta> {
-  const result = await exec(interdiffCommand(params));
-  if (result.exitCode !== 0) throw new Error(result.stderr || 'Review interdiff inspection failed');
-  const data: unknown = JSON.parse(result.stdout);
-  if (
-    !isRecord(data) ||
-    !Array.isArray(data.comparedRanges) ||
-    !data.comparedRanges.every((v) => typeof v === 'string')
-  )
-    throw new Error('Invalid review interdiff inspection result');
-  const interdiff = data.interdiff ? parseInterdiffReceipt(data.interdiff) : undefined;
-  if (interdiff) {
-    if (
-      !interdiff.oldHeadSha.startsWith(params.lastReviewedHeadSha) ||
-      !interdiff.newHeadSha.startsWith(params.headSha)
-    )
-      throw new Error('Pinned interdiff does not match the requested immutable heads');
-    const ranges = [
-      ...(interdiff.oldBaseSha ? [`${interdiff.oldBaseSha}..${interdiff.oldHeadSha}`] : []),
-      `${interdiff.newBaseSha}..${interdiff.newHeadSha}`,
-    ];
-    if (JSON.stringify(data.comparedRanges) !== JSON.stringify(ranges))
-      throw new Error('Interdiff ranges do not match its receipt');
-    if (
-      interdiff.qualification !== 'missing-objects' &&
-      (typeof data.rangeDiff !== 'string' ||
-        reviewDiffHash(data.rangeDiff) !== interdiff.rangeDiffHash)
-    )
-      throw new Error('Interdiff bytes do not match its pinned digest');
-  }
-  return {
-    comparedRanges: data.comparedRanges,
-    ...(typeof data.rangeDiff === 'string' ? { rangeDiff: data.rangeDiff } : {}),
-    ...(interdiff ? { interdiff } : {}),
-  };
 }
 
 /**

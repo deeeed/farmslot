@@ -3,12 +3,15 @@ import { mock, test, type TestContext } from 'node:test';
 
 import {
   type AgentContext,
+  type ExecResult,
   isReviewRoundNoVerdictSettlement,
   type Principal,
   type ReviewDiffSnapshot,
   type ReviewInterdiffReceipt,
   type Run,
 } from '@farmslot/protocol';
+
+import type { ReviewSnapshotRange } from './snapshots.js';
 
 await import('../runtime/mock-pty.test-support.js');
 const config = await import('../core/config.js');
@@ -346,11 +349,24 @@ mock.module('./reviewed-inputs.js', {
 mock.module('./snapshots.js', {
   namedExports: {
     ...snapshots,
-    captureReviewSnapshot: async () => ({
+    execReadOnlyReviewProbe: async (
+      ...args: Parameters<typeof snapshots.execReadOnlyReviewProbe>
+    ): Promise<ExecResult> =>
+      args[1] === 'git rev-parse HEAD'
+        ? { exitCode: 0, stdout: `${currentHead}\n`, stderr: '' }
+        : snapshots.execReadOnlyReviewProbe(...args),
+    captureReviewSnapshot: async (
+      _vars: unknown,
+      _taskDir: string,
+      _loopNumber: number,
+      _scope: unknown,
+      range?: ReviewSnapshotRange,
+    ) => ({
       snapshot: {
         source: 'local-git',
-        baseSha: 'b'.repeat(40),
+        baseSha: range?.committedBaseSha ?? 'b'.repeat(40),
         headSha: currentHead,
+        ...(range?.workingTree ? { diffHash: workingTreeHash } : {}),
         diffPath: 'artifacts/review.diff',
         capturedAt: new Date().toISOString(),
       },
@@ -515,6 +531,7 @@ async function prePublishRun(t: TestContext, ticketOrPr = 'WARM-PREPUBLISH') {
   return run;
 }
 
+const workingTreeHash = 'c'.repeat(64);
 const priorIssues = [{ file: 'a.ts', line: 3, description: 'finding' }];
 const review = (runId: string, options: Partial<Parameters<typeof runNativeReviewAgent>[0]> = {}) =>
   runNativeReviewAgent({
@@ -618,6 +635,42 @@ test('a comparison replay re-reviews its uncommitted fix at an unchanged head, r
   assert.match(task, /## The work is uncommitted/);
   assert.ok(task.includes(`--stat ${head}`), 'the scope names the working-tree diff against HEAD');
   // The delta is pinned at the unchanged head, so review.diff is empty: only the scope shows the fix.
+  assert.deepEqual(deltaCaptures, [head]);
+});
+
+test('a blind trial re-review records the working tree at its base, and the committed delta after it', async (t) => {
+  const run = await prePublishRun(t);
+  updateRun(run.id, { completionPolicy: 'artifact-only', lane: 'comparison' });
+  await review(run.id);
+  updateRun(run.id, {
+    engineState: {
+      ...getRun(run.id)!.engineState,
+      evalExperiment: {
+        experimentId: 'experiment',
+        experimentKey: 'key',
+        experimentManifestPath: '/tmp/experiment.json',
+        packagePath: '/tmp/package.json',
+        candidateStrategyFingerprint: 'candidate',
+        trialId: 'trial-1',
+        blind: {
+          version: 1,
+          baseSha: head,
+          problemDigest: 'problem',
+          referenceCommits: [],
+          referencePatchId: 'reference',
+          forbiddenInputs: [],
+        },
+      },
+    },
+  });
+  worktreeStatus = ' M a.ts\0';
+  const result = await reReview(run.id);
+  assert.equal(result.mode, 'warm');
+  assert.equal(result.reviewSnapshot?.diffHash, workingTreeHash);
+  assert.deepEqual(deltaCaptures, []);
+
+  currentHead = 'd'.repeat(40);
+  await reReview(run.id, { loopNumber: 3 });
   assert.deepEqual(deltaCaptures, [head]);
 });
 

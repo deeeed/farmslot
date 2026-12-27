@@ -46,6 +46,7 @@ import {
   annotateSkewedReadOrList,
   findRefreshBusyReasons,
 } from './host-drain.js';
+import type { NativeHostRefreshOptions } from './host-drain-rehydrate.js';
 import { connectionLost, lostWithHost, supervisorAlive } from './host-presence.js';
 import {
   checkNativeHostCompatibility,
@@ -151,10 +152,9 @@ export interface NativeIdleStopLimits {
 }
 
 /** The policy a refresh runs under, and whether it is one launch's own. */
-interface RefreshScope {
+interface RefreshScope extends NativeHostRefreshOptions {
   policy?: NativeHostRefreshPolicy;
   perLaunch: boolean;
-  allowAllIdleRunners?: boolean;
 }
 
 /** A launch waited for another refresh; its release list may no longer match the runs. */
@@ -482,13 +482,13 @@ export class NativeSessionClient {
    */
   refreshStaleHost(
     policy?: NativeHostRefreshPolicy,
-    options?: { allowAllIdleRunners?: boolean },
+    options?: NativeHostRefreshOptions,
   ): Promise<{ refreshed: boolean; busy: string[] }> {
     if (policy) return this.refreshUnder(policy, options);
     this.refreshing ??= this.refreshOnce({
       policy: this.refreshPolicy,
       perLaunch: false,
-      allowAllIdleRunners: options?.allowAllIdleRunners,
+      ...options,
     }).finally(() => {
       this.refreshing = undefined;
     });
@@ -498,7 +498,7 @@ export class NativeSessionClient {
   /** A refresh under one launch's own policy, from a fresh census, never another's result. */
   private async refreshUnder(
     policy: NativeHostRefreshPolicy,
-    options?: { allowAllIdleRunners?: boolean },
+    options?: NativeHostRefreshOptions,
   ): Promise<{ refreshed: boolean; busy: string[] }> {
     if (this.refreshing) {
       // A refresh's outcome belongs to the caller that asked for it; a failure only ends this wait.
@@ -508,7 +508,7 @@ export class NativeSessionClient {
     this.refreshing = this.refreshOnce({
       policy,
       perLaunch: true,
-      allowAllIdleRunners: options?.allowAllIdleRunners,
+      ...options,
     }).finally(() => {
       this.refreshing = undefined;
     });
@@ -629,6 +629,7 @@ export class NativeSessionClient {
           scope,
         );
     }
+    if (scope.shouldContinue?.() === false) return { refreshed: false, busy: ['service stopping'] };
     const stopped = await stopIdleSessionsNativeHost(this.root, host, live.length);
     if (stopped.stopped) return { refreshed: true, busy: [] };
     return this.busy(

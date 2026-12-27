@@ -6,10 +6,16 @@ import type {
 
 import { isNativeHostUnavailableError } from './host-unavailable.js';
 
+export interface NativeHostRefreshOptions {
+  allowAllIdleRunners?: boolean;
+  /** Asked last before idle sessions are stopped: a service shutting down can't resume them. */
+  shouldContinue?: () => boolean;
+}
+
 export interface RefreshAndRehydrateClient {
   refreshStaleHost(
     policy?: (sessions: NativeSessionInfo[]) => Promise<ReadonlyMap<string, string>>,
-    options?: { allowAllIdleRunners?: boolean },
+    options?: NativeHostRefreshOptions,
   ): Promise<{ refreshed: boolean; busy: string[] }>;
   warm(): Promise<void>;
   create(
@@ -230,10 +236,10 @@ export async function refreshAndRehydrateStaleHost(
   const shouldContinue = options.shouldContinue ?? (() => true);
   const warmAfterRetire = options.warmAfterRetire ?? true;
   const drain = createDrainRefreshPolicy(options.workerKeepPolicy);
-  const { refreshed, busy } = await client.refreshStaleHost(
-    drain.policy,
-    options.allowAllIdleRunners ? { allowAllIdleRunners: true } : undefined,
-  );
+  const { refreshed, busy } = await client.refreshStaleHost(drain.policy, {
+    allowAllIdleRunners: options.allowAllIdleRunners,
+    shouldContinue,
+  });
   if (!refreshed) {
     return { refreshed: false, busy, warmed: false, rehydrateAttempted: 0, rehydrated: 0 };
   }
