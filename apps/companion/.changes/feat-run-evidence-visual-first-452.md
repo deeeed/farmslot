@@ -1,0 +1,3 @@
+- Open a run's Evidence tab with its screenshots, videos and before/after pairs; each opens in the viewer.
+- Move the eval reference, worker conversations, resource posture and cost below the evidence, and fold the cost to one line.
+- List a run's written reports as compact links instead of document tiles, and wrap workspace shortcuts so none is cut off at the screen edge.

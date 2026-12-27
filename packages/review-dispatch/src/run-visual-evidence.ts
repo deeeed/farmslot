@@ -28,8 +28,6 @@ export type RunVisual<T extends RunArtifactManifestEntry = RunArtifactManifestEn
 export interface RunVisualPair<T extends RunArtifactManifestEntry = RunArtifactManifestEntry> {
   before: RunVisual<T>;
   after: RunVisual<T>;
-  /** The two files as the evidence model names them. */
-  modelPaths: { before: string; after: string };
   claimId: string;
 }
 
@@ -122,10 +120,10 @@ export function selectRunVisualEvidence<T extends RunArtifactManifestEntry>({
   }
 
   const pairs = pairVisuals({ byKey, runArtifacts, recipeRuns, selectedRecipeRunId, model });
-  for (const { before, after } of pairs) {
-    rank.set(before.key, 0);
-    rank.set(after.key, 0);
-  }
+  // Below every rank above, so pairs lead in the model's order with each side together.
+  pairs
+    .flatMap(({ before, after }) => [before.key, after.key])
+    .forEach((key, index, keys) => rank.set(key, index - keys.length));
   const visuals = [...byKey.values()].sort(
     (a, b) => (rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0),
   );
@@ -169,16 +167,7 @@ function pairVisuals<T extends RunArtifactManifestEntry>({
   const pairsIn = (artifacts: readonly { path: string }[], keyOf: (path: string) => string) =>
     model.pairedArtifacts(artifacts).flatMap(({ before, after, claimId }) => {
       const pair = { before: byKey.get(keyOf(before.path)), after: byKey.get(keyOf(after.path)) };
-      return pair.before && pair.after
-        ? [
-            {
-              before: pair.before,
-              after: pair.after,
-              modelPaths: { before: before.path, after: after.path },
-              claimId,
-            },
-          ]
-        : [];
+      return pair.before && pair.after ? [{ before: pair.before, after: pair.after, claimId }] : [];
     });
   const own = group ? pairsIn(group.artifactManifest ?? [], (path) => pathInRun(group, path)) : [];
   return own.length ? own : pairsIn(runArtifacts, (path) => path);

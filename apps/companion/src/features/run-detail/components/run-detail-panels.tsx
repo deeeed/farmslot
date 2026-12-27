@@ -256,7 +256,7 @@ export function RunFocusedArtifactCard({
           disabled={!diffAvailable}
         />
         <CockpitTile
-          label="Before→After"
+          label="Compare"
           value={detailCountLabel(comparePairCount, detailLoaded)}
           onPress={onOpenCompare}
           disabled={comparePairCount === 0}
@@ -369,11 +369,6 @@ export function RunReviewWorkspaceSummary({
           </Pressable>
         ) : null}
       </View>
-      {gate ? (
-        <Text style={styles.workspaceSummary}>
-          Gate blockers, package freshness and actions stay in the Gate tab.
-        </Text>
-      ) : null}
       {fileCount ? (
         <View style={styles.workspaceEvidenceRow}>
           {reports.slice(0, MAX_REPORT_CHIPS).map((artifact) => (
@@ -561,7 +556,7 @@ export function RunWorkspaceCockpit({
           onPress={onOpenArtifacts}
         />
         <CockpitTile
-          label="Before→After"
+          label="Compare"
           value={counts.beforeAfter}
           onPress={onOpenCompare}
           disabled={counts.beforeAfterDisabled}

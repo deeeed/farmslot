@@ -103,9 +103,9 @@ import {
 import { RunDetailHeaderCard } from './components/RunDetailHeaderCard';
 import { RunDetailModals } from './components/RunDetailModals';
 import { RunDetailSkeleton } from './components/RunDetailSkeleton';
+import { RunEvidenceLead } from './components/RunEvidenceLead';
 import { RunMetadataSection } from './components/RunMetadataSection';
 import { RunResultsCard } from './components/RunResultsCard';
-import { RunVisualProofPanel } from './components/RunVisualProofPanel';
 import { runDetailStyles as styles } from './styles/run-detail.styles';
 import { retryRunDetailReads, runDetailReadObservations } from './run-detail-reads';
 import {
@@ -117,10 +117,10 @@ import {
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
 } from './run-evidence';
-import { selectCompanionVisualEvidence } from './run-visual-proof';
 import { useCancelledRunSlotRelease } from './use-cancelled-run-slot-release';
 import { useRunDetailRun } from './use-run-detail-run';
 import { useRunLiveCaptureAnnotator } from './use-run-live-capture-annotator';
+import { useRunVisualProof } from './use-run-visual-proof';
 
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 
@@ -322,19 +322,14 @@ export default function RunDetailScreen() {
       evidencePending,
     ],
   );
-  const visualEvidence = useMemo(
-    () =>
-      selectCompanionVisualEvidence({
-        runArtifacts: shownManifest,
-        recipeRuns,
-        selectedRecipeRunId,
-        model: evidenceModel,
-      }),
-    [evidenceModel, recipeRuns, selectedRecipeRunId, shownManifest],
-  );
-  const visualsLoading =
-    Boolean(run && runHasTrimmedDetail(run)) ||
-    (!recipeRunsLoaded && recipeObservation.status === 'loading');
+  const visualProof = useRunVisualProof({
+    run,
+    runArtifacts: shownManifest,
+    recipeRuns,
+    selectedRecipeRunId,
+    model: evidenceModel,
+    attemptsLoading: !recipeRunsLoaded && recipeObservation.status === 'loading',
+  });
   const runResults = useMemo(
     () =>
       run && !pinnedHistorical && !pinnedUnavailableReason && !pinnedAwaitingReport
@@ -823,18 +818,11 @@ export default function RunDetailScreen() {
         ) : null}
         {isTimelineTab ? (
           <RunMetadataSection run={run} posture={runPosture} />
-        ) : pinnedUnavailableReason ? (
-          <View style={styles.section} testID="companion-pinned-evidence-unavailable">
-            <Text style={styles.errorText}>{pinnedUnavailableReason}</Text>
-          </View>
-        ) : pinnedAwaitingReport ? (
-          <View style={styles.section} testID="companion-pinned-evidence-loading">
-            <Text style={baseStyles.textSecondary}>Loading pinned evidence snapshot…</Text>
-          </View>
         ) : (
-          <RunVisualProofPanel
-            evidence={visualEvidence}
-            loading={visualsLoading}
+          <RunEvidenceLead
+            {...visualProof}
+            unavailableReason={pinnedUnavailableReason}
+            awaitingPinnedReport={pinnedAwaitingReport}
             runId={run.id}
             gatewayUrl={gatewayUrl}
             authHeaders={artifactAuthHeaders}
@@ -1029,7 +1017,7 @@ export default function RunDetailScreen() {
         !pinnedAwaitingReport ? (
           <RunReviewWorkspaceSummary
             run={run}
-            reports={visualEvidence.reports}
+            reports={visualProof.evidence.reports}
             fileCount={shownManifest.length}
             gates={workspaceGates}
             recipeArtifactCount={visibleRecipeArtifactCount}

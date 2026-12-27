@@ -8,7 +8,6 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { navigateHash } from '../../../utils/url-state.js';
-import { runAcceptanceCriterionEvidence } from '../../progress-tracker/acceptance-panel.js';
 import { pickRecipeEvidence, readRecipeEvidence } from '../../recipe/recipe-evidence-url-state.js';
 import { recipeRunArtifactUrl } from '../../workspace/workspace-artifacts.js';
 import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
@@ -17,11 +16,8 @@ import { runDetailRecipeEvidenceHash } from '../run-detail-url-state.js';
 import { collectRunEvidenceArtifacts } from '../run-utils.js';
 import { renderRunVisualProof, type RunDetailVisual } from '../run-visual-proof.js';
 
-import {
-  artifactUrlForRun,
-  onEvidenceArtifactClick,
-  openAcceptanceEvidence,
-} from './evidence-lightbox-controller.js';
+import { artifactUrlForRun, onEvidenceArtifactClick } from './evidence-lightbox-controller.js';
+import { buildComparisonContext } from './evidence-review-controller.js';
 import {
   buildPinnedManifestArtifacts,
   createPinnedArtifactUrlResolver,
@@ -84,27 +80,18 @@ function openVisual(
   );
 }
 
-/** A criterion's review compares its pair; without that review the capture opens on its own. */
+/** A pair opens as its side does in the acceptance comparison: in the criterion's review. */
 function openPair(
   host: RunDetailHost,
   pair: RunVisualPair<FamilyObservabilityArtifact>,
   visual: RunDetailVisual,
   fallback: () => void,
 ): void {
-  const row = runAcceptanceCriterionEvidence(host).find(({ id }) => id === pair.claimId);
-  const criterion = host.evidenceModel?.claims.find(({ id }) => id === pair.claimId);
-  const path = visual === pair.after ? pair.modelPaths.after : pair.modelPaths.before;
-  const index = row?.evidence.indexOf(path) ?? -1;
-  if (!row || !criterion || index < 0) {
-    fallback();
-    return;
-  }
-  openAcceptanceEvidence(host, {
-    criterion,
-    evidence: row.evidence,
-    index,
-    evidenceModel: host.evidenceModel ?? undefined,
-  });
+  const comparison = buildComparisonContext(host);
+  const row = comparison?.model.comparisons.find(({ claim }) => claim.id === pair.claimId);
+  const media = visual === pair.after ? row?.selectedAfter : row?.selectedBefore;
+  if (comparison && media) comparison.openMedia(media);
+  else fallback();
 }
 
 export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unknown {

@@ -20,8 +20,8 @@ const STATE = `const top=e=>e?Math.round(e.getBoundingClientRect().top):null;
     pairs:ids('run-visual-pair').map(e=>e.dataset.claim),
     tops:{proof:top(proof??id('run-visual-empty')),cost:top(id('run-cost')),
       pipeline:top(all.find(e=>e.tagName==='RUN-PIPELINE')),results:top(id('run-results'))},
-    lightbox:all.filter(e=>shown(e)&&e.closest('.ml-stage')&&/^(IMG|VIDEO)$/.test(e.tagName)).map(e=>e.tagName),
-    reviewer:all.some(e=>e.tagName==='EVIDENCE-REVIEWER'&&shown(e))};`;
+    lightbox:all.filter(e=>shown(e)&&(e.naturalWidth>0||e.videoWidth>0)&&e.closest('.ml-stage')&&/^(IMG|VIDEO)$/.test(e.tagName)).map(e=>e.tagName),
+    review:text(id('evidence-review-criterion'))};`;
 
 const settled = (s) => s.tiles.length > 0 && s.tiles.every(({ loaded }) => loaded);
 const tile = (match) => `ids('run-visual').find(e=>${match})`;
@@ -56,7 +56,10 @@ async function prove({ page, drive, runs }) {
   await open({ page }, address);
   await reach((s) => settled(s) && s.pairs.length === 2, 'the pairs again', 60_000);
   await click(tile(`e.closest('[data-claim="AC-1"]')`));
-  await reach((s) => s.reviewer || s.lightbox.length, 'the pair in its review');
+  await reach(
+    (s) => s.review === 'The balance row shows the new total.' && s.lightbox.length > 0,
+    'the pair in its review',
+  );
   await shot('pair-review');
   log('viewers');
 

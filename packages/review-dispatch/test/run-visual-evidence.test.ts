@@ -123,7 +123,7 @@ test('a claim’s pair leads, matched within the attempt the model reads', () =>
   );
   assert.deepEqual(
     evidence.visuals.slice(0, 2).map(({ label }) => label),
-    ['z-after.png', 'z-before.png'],
+    ['z-before.png', 'z-after.png'],
   );
 });
 

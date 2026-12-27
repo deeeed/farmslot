@@ -1,0 +1,2 @@
+- Lead run detail with the run's screenshots, videos and before/after pairs, ahead of its cost, metadata and documents.
+- List screenshots and videos before documents in recipe evidence.

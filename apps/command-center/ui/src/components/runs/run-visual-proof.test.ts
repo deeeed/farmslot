@@ -74,7 +74,6 @@ test('a criterion’s pair leads the grid and opens its comparison', () => {
   const pair: RunVisualPair<FamilyObservabilityArtifact> = {
     before,
     after,
-    modelPaths: { before: before.key, after: after.key },
     claimId: 'AC-1',
   };
   const view = renderRunVisualProof({ ...ctx, evidence: { ...ctx.evidence, pairs: [pair] } });

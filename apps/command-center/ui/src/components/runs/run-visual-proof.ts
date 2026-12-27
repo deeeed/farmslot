@@ -93,13 +93,21 @@ export function renderRunVisualProof(ctx: RunVisualProofContext): unknown {
           </button>`
         : nothing}
     </div>
-    ${pairs.map(
-      (pair) =>
-        html`<div class="visual-pair" data-testid="run-visual-pair" data-claim=${pair.claimId}>
-          ${renderTile(ctx, pair.before, () => ctx.openPair(pair, pair.before), 'Before')}
-          ${renderTile(ctx, pair.after, () => ctx.openPair(pair, pair.after), 'After')}
-        </div>`,
-    )}
+    ${pairs.length
+      ? html`<div class="visual-pairs">
+          ${pairs.map(
+            (pair) =>
+              html`<div
+                class="visual-pair"
+                data-testid="run-visual-pair"
+                data-claim=${pair.claimId}
+              >
+                ${renderTile(ctx, pair.before, () => ctx.openPair(pair, pair.before), 'Before')}
+                ${renderTile(ctx, pair.after, () => ctx.openPair(pair, pair.after), 'After')}
+              </div>`,
+          )}
+        </div>`
+      : nothing}
     ${shown.length
       ? html`<div class="visual-grid">
           ${shown.map((visual) => renderTile(ctx, visual, () => ctx.open(visual)))}

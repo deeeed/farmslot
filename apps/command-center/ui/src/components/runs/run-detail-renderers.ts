@@ -685,6 +685,9 @@ function hasReplayMetaRow(run: Run): boolean {
   return Boolean(run.startRef) && isComparisonReplayRun(run);
 }
 
+const renderRunEvalProvenance = (run: Run) =>
+  html`<run-eval-provenance .run=${run}></run-eval-provenance>`;
+
 export function renderRunDetailView(ctx: RunDetailViewContext) {
   const backToRuns = ctx.embedded
     ? nothing
@@ -852,8 +855,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
           ${r.qaAfterReview.error ? html`<p>${r.qaAfterReview.error}</p>` : nothing}
         </div>`
       : nothing}
-    ${ctx._renderVisualProof(r)} ${renderRunCost(r)}
-    <run-eval-provenance .run=${r}></run-eval-provenance>
+    ${ctx._renderVisualProof(r)} ${renderRunCost(r)} ${renderRunEvalProvenance(r)}
     <div class="meta">
       <div class="meta-item">
         <div class="meta-label">ID</div>

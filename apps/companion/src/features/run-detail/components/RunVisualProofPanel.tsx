@@ -85,7 +85,7 @@ export function RunVisualProofPanel({
           onOpenBefore={() => setOpenUri(urlFor(pair.before))}
           onOpenAfter={() => setOpenUri(urlFor(pair.after))}
           testIdPrefix="companion-run-before-after-primary"
-          eyebrow={pair.claimId}
+          eyebrow="Acceptance criterion"
           title="Before → after"
           hint={pairs.length > 1 ? `1 of ${pairs.length} pairs` : 'Swipe to compare'}
           imageHeight={160}

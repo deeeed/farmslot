@@ -7,9 +7,9 @@ const token = unsafeCSS;
 export const runVisualProofStyles = css`
   .visual-proof {
     display: grid;
-    gap: ${token(spacing.sm)};
+    gap: ${token(spacing.md)};
     margin-bottom: ${token(spacing.md)};
-    padding: ${token(spacing.sm)};
+    padding: ${token(spacing.md)};
     border: 1px solid ${token(colors.accent)}44;
     border-radius: ${token(radii.md)};
     background: ${token(colors.bgCard)};
@@ -25,6 +25,11 @@ export const runVisualProofStyles = css`
     margin: 0 0 ${token(spacing.sm)};
     font-size: ${token(fonts.sizeXs)};
     color: ${token(colors.textMuted)};
+  }
+  .visual-pairs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+    gap: ${token(spacing.md)};
   }
   .visual-pair {
     display: grid;
