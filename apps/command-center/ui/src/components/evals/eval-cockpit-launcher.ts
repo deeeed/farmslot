@@ -15,10 +15,13 @@ import {
 import { gateway } from '../../gateway-client.js';
 
 import {
-  buildEvalCellQueueRequest,
   candidateRecipeLibraries,
+  candidateRowForProfile,
   type CandidateTemplateChoice,
   candidateVariant,
+} from './eval-candidate-model.js';
+import {
+  buildEvalCellQueueRequest,
   launchCaseForSelected,
   mockPackageSourceFromExperimentSource,
 } from './eval-cockpit-model.js';
@@ -28,7 +31,7 @@ import type { EvalSelectedCase } from './eval-suite-helpers.js';
 import { buildLaunchCells, type EvalLaunchCell } from './eval-suite-launch-model.js';
 
 interface EvalCockpitLaunchCallbacks {
-  candidateLabel: (row: CandidateRow) => string;
+  candidateLabel: (row: CandidateRow, selectedCase: EvalSelectedCase) => string;
   slotCapForLaunch: (capGroupId: string) => Promise<number>;
   candidateTemplateChoices: (taskProfile: EvalTaskProfile) => CandidateTemplateChoice[];
   getSuiteCells: () => readonly EvalLaunchCell[];
@@ -129,13 +132,15 @@ export async function launchEvalCockpitLocalSuite(
   }
   options.setSuiteCapGroupId(options.capGroupId);
   options.setSuiteCells(
-    buildLaunchCells(
-      options.selectedCases,
-      options.rows.map((row) => ({
-        id: row.id,
-        label: options.candidateLabel(row),
-        enabled: row.enabled,
-      })),
+    options.selectedCases.flatMap((selectedCase) =>
+      buildLaunchCells(
+        [selectedCase],
+        options.rows.map((row) => ({
+          id: row.id,
+          label: options.candidateLabel(row, selectedCase),
+          enabled: row.enabled,
+        })),
+      ),
     ),
   );
   options.clearEvalPackageSnapshots();
@@ -209,7 +214,9 @@ export async function launchEvalCockpitLocalSuite(
           experimentManifestPath: evalResult.experimentManifestPath,
         });
         try {
-          options.setBusy(`Launching ${options.candidateLabel(row)} for ${selectedCase.label}`);
+          options.setBusy(
+            `Launching ${options.candidateLabel(row, selectedCase)} for ${selectedCase.label}`,
+          );
           if (options.mock) {
             mockPatchForCell(options, selectedCase, row, cellId, options.datasetId);
             continue;
@@ -218,7 +225,10 @@ export async function launchEvalCockpitLocalSuite(
             datasetId: options.datasetId,
             cellId,
             arm: {
-              variant: candidateVariant(row, options.selectedCases[0]),
+              variant: candidateVariant(
+                candidateRowForProfile(row, selectedCase.taskProfile),
+                selectedCase,
+              ),
               recipeLibraries: candidateRecipeLibraries(row),
               skillsRef: row.skillsRef.trim(),
             },
@@ -232,7 +242,6 @@ export async function launchEvalCockpitLocalSuite(
           const queueRequest = buildEvalCellQueueRequest({
             selectedCase,
             row,
-            primaryCase: options.selectedCases[0],
             choices: options.candidateTemplateChoices(selectedCase.taskProfile),
             projectFallback: options.project,
             evalResult,

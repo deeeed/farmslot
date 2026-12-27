@@ -5,6 +5,7 @@ import {
   type EvalDatasetGetResult,
   type EvalDatasetListResult,
   type EvalTaskProfile,
+  isFullCommit,
   Methods,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -26,6 +27,7 @@ import {
   datasetSelectedCases,
   launchableDatasetCases,
   pickedDatasetCases,
+  withStoredQaInputs,
 } from './eval-dataset-launch.js';
 import {
   addCasesToBasket,
@@ -52,6 +54,8 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
   );
   protected _queriedDataset = '';
 
+  /** Drops the shown suite; its trials keep running and stay under Live. */
+  protected abstract _newSuite(): void;
   protected abstract _alignDefaultCandidatesToTaskProfile(taskProfile: EvalTaskProfile): void;
 
   /** Reads the datasets while the launch flow shows them, and drops the cases of one left behind. */
@@ -60,7 +64,10 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
     const datasetId = this._benchView.state.get(EVAL_DATASET_VIEW.dataset);
     this._datasetList.setQuery(reading ? resourceQuery(Methods.EVAL_DATASET_LIST, {}) : undefined);
     if (!reading) return;
-    if (this._queriedDataset && this._queriedDataset !== datasetId) this._datasetPick = null;
+    if (this._queriedDataset !== datasetId) {
+      if (this._queriedDataset) this._datasetPick = null;
+      this._newSuite();
+    }
     this._queriedDataset = datasetId;
     this._dataset.setQuery(
       datasetId ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined,
@@ -76,7 +83,10 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
     const datasetId = this._benchView.state.get(EVAL_DATASET_VIEW.dataset);
     if (!data || data.dataset.datasetId !== datasetId) return;
     const stored = datasetSelectedCases(data, this._datasetPick);
-    const own = this._selectedCases.filter((item) => !item.datasetId);
+    const own = withStoredQaInputs(
+      this._selectedCases.filter((item) => !item.datasetId),
+      data,
+    );
     const wasEmpty = this._selectedCases.length === 0;
     this._selectedCases = addCasesToBasket(stored, own);
     if (wasEmpty && this._selectedCases.length)
@@ -101,6 +111,7 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
   }
 
   private _chooseDataset(datasetId: string): void {
+    if (datasetId === this._benchView.state.get(EVAL_DATASET_VIEW.dataset)) return;
     this._datasetPick = null;
     this._selectedCases = this._selectedCases.filter((item) => !item.datasetId);
     this._benchView.state.set(EVAL_DATASET_VIEW.dataset, datasetId);
@@ -227,6 +238,8 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
       packagePath: this._manualPackagePath,
       gitRef: this._manualGitRef,
       gitRepository: this._manualGitRepository,
+      gitBaseSha: this._manualGitBaseSha,
+      gitHeadSha: this._manualGitHeadSha,
     });
   }
 
@@ -239,6 +252,10 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
     const item = this._matchingManualPrCatalogItem() ?? this._manualItem();
     if (!item) {
       this._error = 'Fill the manual case source before adding it';
+      return;
+    }
+    if (item.source.kind === 'git-ref' && !isFullCommit(item.source.baseSha)) {
+      this._error = 'Enter the full base commit the worker starts from.';
       return;
     }
     this._addCaseToBasket(item, {
@@ -362,6 +379,8 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
       manualPackagePath: this._manualPackagePath,
       manualGitRef: this._manualGitRef,
       manualGitRepository: this._manualGitRepository,
+      manualGitBaseSha: this._manualGitBaseSha,
+      manualGitHeadSha: this._manualGitHeadSha,
       manualLabel: this._manualLabel,
       manualObjective: this._manualObjective,
       manualCriteria: this._manualCriteria,
@@ -396,6 +415,12 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
       },
       setManualGitRepository: (value) => {
         this._manualGitRepository = value;
+      },
+      setManualGitBaseSha: (value) => {
+        this._manualGitBaseSha = value;
+      },
+      setManualGitHeadSha: (value) => {
+        this._manualGitHeadSha = value;
       },
       setManualLabel: (value) => {
         this._manualLabel = value;

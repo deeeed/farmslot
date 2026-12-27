@@ -3,6 +3,7 @@
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-page.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { env, log, open, resize, runProof, temporary } from './lib/sessions-proof-stack.mjs';
@@ -17,6 +18,7 @@ const STATE = `const testText=n=>text(id(n));
     problems:testText('eval-launch-problems'),plan:testText('eval-plan-matrix'),
     status:testText('eval-operation-status'),launch:testText('eval-launch'),
     launchable:id('eval-launch')?.disabled===false,
+    cells:ids('eval-suite-cell').map(text),error:text(all.find(e=>e.classList?.contains('eval-error')&&shown(e))),
     trials:ids('eval-live-trial').map(text),rounds:ids('eval-fix-rounds').map(text),
     blind:ids('eval-run-blind').length,scores:all.filter(e=>e.tagName!=='STYLE'&&e.children.length===0&&shown(e)).map(e=>e.textContent).join(' '),
     nav:all.filter(e=>e.tagName==='A'&&(e.getAttribute('href')||'')==='#evals'&&shown(e)).map(text),
@@ -35,7 +37,7 @@ async function checked({ drive }, name) {
 async function proveDatasets(context, size) {
   const { drive, runs } = context;
   await open(context, '#evals?view=datasets');
-  await drive.reach((s) => s.tab === 'Datasets' && s.cards === 2, 'dataset cards');
+  await drive.reach((s) => s.tab === 'Datasets' && s.cards === 3, 'dataset cards');
   await checked(context, `${size}-datasets`);
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   const seen = await drive.reach((s) => s.badges.length === 3, 'case rows');
@@ -96,6 +98,11 @@ async function proveResults(context, size) {
   await checked(context, `${size}-scorecards`);
   await open(context, '#evals?view=datasets&evalMode=live');
   await drive.reach((s) => s.trials.length === 3 && s.bars === 1, 'an old live link');
+  await drive.click(test('evals-results-eval'));
+  await drive.reach(
+    (s) => s.tab === 'Live & Scorecards' && /shop-bench/.test(s.scores),
+    'its scorecards',
+  );
 }
 
 async function proveEntries(context, size) {
@@ -127,6 +134,57 @@ async function proveCreate(context) {
   log('create');
 }
 
+/** Submits a mixed plan with a ref pinned by hand, then reads what reached the dispatch queue. */
+async function proveSubmit(context) {
+  const { drive, call, runs } = context;
+  const base = '3'.repeat(40);
+  await open(context, `#evals?view=plan&dataset=${runs.pinned}`);
+  await drive.reach((s) => s.picked === 2, 'both pinned cases');
+  await drive.click(test('eval-add-cases'));
+  await drive.click(test('eval-manual-toggle'));
+  await drive.click(test('eval-manual-source-git-ref'));
+  await drive.type(test('eval-manual-problem'), 'Keep the basket after signing in');
+  await drive.click(test('eval-manual-add'));
+  await drive.reach((s) => /full base commit/.test(s.scores), 'a ref without its base is refused');
+  await drive.type(test('eval-manual-base'), base);
+  await checked(context, 'desktop-pinned-ref');
+  await drive.click(test('eval-manual-add'));
+  await drive.reach((s) => s.matrix.startsWith('3 cases × 1 arm = 3 trials'), 'three cases');
+  await drive.click("named('BUTTON','Close')");
+  await drive.click(test('eval-step-launch'));
+  await drive.reach((s) => s.launch === 'Launch 3 trials' && s.launchable, 'launchable');
+  await drive.click(test('eval-launch'));
+  await drive.reach((s) => s.cells.join() === 'queued,queued,queued', 'three queued cells', 60_000);
+  await checked(context, 'desktop-launched');
+  const { items } = await call('dispatch.queue.list', {});
+  const cells = items.filter((item) => item.queueKind === 'eval-cell').map((item) => item.evalCell);
+  const sent = cells.map(
+    ({ trialStartParams: { variant, axes, label }, experimentManifestPath }) => {
+      const { source, taskProfile } = JSON.parse(readFileSync(experimentManifestPath, 'utf8')).case;
+      assert.ok(variant.startsWith(`${taskProfile}-`), `${variant} names its case's profile`);
+      assert.equal(axes.prompt.name, taskProfile);
+      assert.match(label, taskProfile === 'dev' ? /^Dev replay/ : /^Bugfix replay/);
+      return `${taskProfile} ${source.kind} ${source.baseSha}`;
+    },
+  );
+  assert.deepEqual(sent.sort(), [
+    `dev git-ref ${'2'.repeat(40)}`,
+    `fix-bug git-ref ${'1'.repeat(40)}`,
+    `fix-bug git-ref ${base}`,
+  ]);
+  assert.equal(new Set(cells.map((cell) => cell.trialId)).size, 3);
+  // Another dataset is another suite: the launched one no longer stands where its plan goes.
+  await drive.click(test('eval-step-cases'));
+  await drive.click(test(`eval-dataset-choice-${runs.dataset}`));
+  await drive.reach((s) => s.picked === 3, 'the other dataset');
+  await drive.click(test(`eval-dataset-choice-${runs.dataset}`));
+  await drive.click(test('eval-step-launch'));
+  const next = await drive.reach((s) => /^Launch \d+ trials/.test(s.launch), 'a new plan');
+  assert.deepEqual(next.cells, []);
+  assert.equal(next.launch, 'Launch 4 trials', 'the same dataset again keeps its cases');
+  log('submit');
+}
+
 async function prove(context) {
   const { page, call, runs, drive } = context;
   const { runs: rows } = await call('run.list', { view: 'summary' });
@@ -145,8 +203,12 @@ async function prove(context) {
   }
   await resize(page, 1440, 900, false);
   await proveCreate(context);
-  return { checked: ['menu', 'dispatch', 'datasets', 'launch', 'live', 'scorecards', 'create'] };
+  await proveSubmit(context);
+  return {
+    checked: ['menu', 'dispatch', 'datasets', 'launch', 'live', 'scorecards', 'create', 'submit'],
+  };
 }
 
+env.FARMSLOT_PROJECTS_DIR = path.join(temporary, 'projects');
 env.FARMSLOT_EVAL_DATASET_ROOT = path.join(temporary, 'bench');
 await runProof('apps/command-center/scripts/evals-page-proof-fixture.mts', STATE, prove);

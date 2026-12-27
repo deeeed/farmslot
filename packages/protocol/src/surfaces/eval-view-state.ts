@@ -73,8 +73,21 @@ export function openEvalsTab(values: ViewStateValues, tab: EvalsTab): void {
   if (tab === 'datasets') values.set(EVAL_DATASET_VIEW.mode, 'eval');
 }
 
-/** Opens the launch flow for a stored dataset; both apps read the same link. */
+/** Shows one half of the results. An old live link names another tab, so the tab is set as well. */
+export function openEvalsResults(
+  values: ViewStateValues,
+  mode: ReturnType<typeof EVAL_DATASET_VIEW.mode.read>,
+): void {
+  values.set(EVAL_BENCH_VIEW, 'results');
+  values.set(EVAL_DATASET_VIEW.mode, mode);
+}
+
+/** The plan Command Center keeps in its link: picked cases, own cases and arms. */
+export const EVAL_PLAN_STATE = viewTextField('state');
+
+/** Opens the launch flow for every case of a stored dataset, leaving an earlier plan behind. */
 export function openEvalDatasetLaunch(values: ViewStateValues, datasetId: string): void {
+  values.set(EVAL_PLAN_STATE, '');
   openEvalsTab(values, 'plan');
   values.set(EVAL_DATASET_VIEW.dataset, datasetId);
   values.set(EVAL_LAUNCH_VIEW.step, 'cases');

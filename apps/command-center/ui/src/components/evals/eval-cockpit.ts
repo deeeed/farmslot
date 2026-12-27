@@ -10,6 +10,7 @@ import {
   type EvalsTab,
   evalsTab,
   openEvalDatasetLaunch,
+  openEvalsResults,
   openEvalsTab,
 } from '@farmslot/protocol';
 
@@ -21,7 +22,6 @@ import '../queue/dispatch-queue-panel.js';
 import { type AppState, getState, subscribe } from '../../state.js';
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
 
-import { candidateLabel } from './eval-cockpit-model.js';
 import { renderEvalCockpitOperationalSummary } from './eval-cockpit-operational-renderer.js';
 import { renderEvalCockpitPackageMatrix } from './eval-cockpit-package-renderer.js';
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
@@ -88,6 +88,7 @@ export class EvalCockpit extends EvalCockpitSuite {
     }
     if (changed.has('caseCatalogOverride') || changed.has('initialSelectedCaseIds'))
       this._seedInitialCases();
+    if (changed.has('_suiteCells')) this._maybeLoadSlotCapPreview();
     if (changed.has('_selectedCases')) {
       this._maybeLoadSlotCapPreview();
       void this._loadCandidateTemplateOptions();
@@ -112,6 +113,8 @@ export class EvalCockpit extends EvalCockpitSuite {
       this._referencePickerOpen = restored.state.referencePickerOpen;
       this._caseSortKey = restored.state.caseSortKey;
       this._caseSortDirection = restored.state.caseSortDirection;
+      // Another plan came in through the link, so the suite launched from the last one is not its.
+      this._newSuite();
       this._queriedDataset = this._benchView.state.get(EVAL_DATASET_VIEW.dataset);
       this._datasetPick = restored.state.datasetPick;
       this._selectedCases = [
@@ -120,7 +123,6 @@ export class EvalCockpit extends EvalCockpitSuite {
       ];
       this._syncDatasetCases();
       this._candidateRows = restored.state.candidateRows;
-      this._nextCandidateNumber = this._candidateRows.length + 1;
       this._manualEntryOpen = restored.state.manualEntryOpen;
       this._advancedStrategyOpen = restored.state.advancedStrategyOpen;
       this._lastUrlState = restored.encoded;
@@ -174,12 +176,6 @@ export class EvalCockpit extends EvalCockpitSuite {
     this._syncDatasetCases();
   };
 
-  private _newSuite(): void {
-    this._suiteCells = [];
-    this._suiteCapGroupId = '';
-    this._error = '';
-  }
-
   private _renderPlan() {
     const cases = this._selectedCases;
     const arms = this._enabledCandidates();
@@ -188,11 +184,7 @@ export class EvalCockpit extends EvalCockpitSuite {
       cases,
       arms: arms.map((row) => ({
         id: row.id,
-        label: candidateLabel(
-          row,
-          cases[0],
-          this._candidateTemplateChoices(cases[0]?.taskProfile ?? 'fix-bug'),
-        ),
+        label: this._candidateLabel(row),
       })),
       problems,
       reviewMaxRetries: this._reviewMaxRetries(),
@@ -232,7 +224,7 @@ export class EvalCockpit extends EvalCockpitSuite {
   private _openTab(tab: EvalsTab, live = false): void {
     this._benchView.state.update((values) => {
       openEvalsTab(values, tab);
-      if (live) values.set(EVAL_DATASET_VIEW.mode, 'live');
+      if (live) openEvalsResults(values, 'live');
     }, 'push');
   }
 
@@ -270,7 +262,7 @@ export class EvalCockpit extends EvalCockpitSuite {
     const { state } = this._benchView;
     const mode = state.get(EVAL_DATASET_VIEW.mode);
     return html`${renderEvalResultsSwitch(mode, (next) =>
-      state.set(EVAL_DATASET_VIEW.mode, next),
+      state.update((values) => openEvalsResults(values, next)),
     )}${mode === 'live'
       ? html`<div class="eval-cockpit"><eval-live-bakeoff></eval-live-bakeoff></div>`
       : html`<eval-bench-view></eval-bench-view>`}`;

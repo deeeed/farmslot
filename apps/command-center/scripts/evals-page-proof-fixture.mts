@@ -43,6 +43,35 @@ for (const [prNumber, taskProfile, label, split] of cases)
   });
 await store.create({ project: 'demo', label: 'Accessibility pass', description: 'Empty so far.' });
 
+// Refs pinned to commits need no GitHub, so this dataset launches for real on the private gateway.
+const pinned = await store.create({
+  project: 'demo',
+  label: 'Pinned refs',
+  description: 'One case of each profile, pinned to commits.',
+});
+for (const [taskProfile, digit] of [
+  ['fix-bug', '1'],
+  ['dev', '2'],
+] as const)
+  await store.upsertCase({
+    datasetId: pinned.datasetId,
+    case: {
+      taskProfile,
+      label: `Pinned ${taskProfile}`,
+      source: {
+        kind: 'git-ref',
+        ref: 'main',
+        repository: 'example/shop',
+        baseSha: digit.repeat(40),
+      },
+      problemStatement: `Do the ${taskProfile} work the ticket asks for.`,
+    },
+  });
+// A project directory of its own, where a launch writes its experiments.
+const project = path.join(process.env.FARMSLOT_PROJECTS_DIR!, 'demo');
+mkdirSync(project, { recursive: true });
+writeFileSync(path.join(project, 'project.json'), JSON.stringify({ name: 'demo' }));
+
 const definition = {
   caseId: 'shop-40348',
   source: {
@@ -138,7 +167,10 @@ const passed = await trial(
   },
 );
 const failed = await trial('Codex, no recipes', ['core'], 'failed', 'codex', 'gpt-5.5', {});
-writeFileSync(output, JSON.stringify({ running, passed, failed, dataset: dataset.datasetId }));
+writeFileSync(
+  output,
+  JSON.stringify({ running, passed, failed, dataset: dataset.datasetId, pinned: pinned.datasetId }),
+);
 // Three benchmark records of one case, so Scorecards has rows to rank and compare.
 const benchRoot = process.env.FARMSLOT_EVAL_DATASET_ROOT!;
 mkdirSync(path.join(benchRoot, 'trial-records'), { recursive: true });

@@ -5,8 +5,15 @@ import {
   type EvalDatasetGetResult,
   evalDatasetLaunchCase,
   evalLaunchCaseProblem,
+  type EvalLaunchProof,
+  type EvalTaskProfile,
 } from '@farmslot/protocol';
 
+import {
+  axesForCandidateRow,
+  candidateRecipeLibraries,
+  candidateRowForProfile,
+} from './eval-candidate-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 import { canonicalSourceIdentity, type EvalSelectedCase } from './eval-suite-helpers.js';
 
@@ -63,9 +70,47 @@ export function pickedDatasetCases(
   return picked.length === launchableDatasetCases(data).length ? null : picked;
 }
 
-/** What makes an arm its own candidate: everything but its row and its name. */
-function armIdentity({ id: _id, label: _label, enabled: _enabled, ...axes }: CandidateRow): string {
-  return JSON.stringify(axes);
+interface StoredQaInputs {
+  dataset: Pick<EvalDatasetGetResult['dataset'], 'datasetId'>;
+  cases: readonly {
+    caseId: string;
+    proof?: { qa: { inputs: NonNullable<EvalLaunchProof['qaInputs']> } };
+  }[];
+}
+
+/** QA inputs of edited copies, read back from the stored cases they came from. */
+export function withStoredQaInputs(
+  own: readonly EvalSelectedCase[],
+  data: StoredQaInputs,
+): EvalSelectedCase[] {
+  return own.map((item) => {
+    const { qaInputsFrom: from, proof } = item;
+    if (!from || !proof || proof.qaInputs || from.datasetId !== data.dataset.datasetId) return item;
+    const qaInputs = data.cases.find((entry) => entry.caseId === from.caseId)?.proof?.qa.inputs;
+    return qaInputs ? { ...item, proof: { ...proof, qaInputs } } : item;
+  });
+}
+
+/** What makes an arm its own candidate: what it runs, not its row, its name or its spelling. */
+function armIdentity(row: CandidateRow, taskProfile: EvalTaskProfile): string {
+  const own = candidateRowForProfile(row, taskProfile);
+  return JSON.stringify([
+    axesForCandidateRow(own),
+    candidateRecipeLibraries(own).sort(),
+    own.skillsRef.trim(),
+  ]);
+}
+
+/** Repeats run the same arm again on purpose, so only the others have to differ. */
+function hasIdenticalArms(arms: readonly CandidateRow[], taskProfile: EvalTaskProfile): boolean {
+  const once = arms.filter((row) => !row.repeat);
+  return new Set(once.map((row) => armIdentity(row, taskProfile))).size !== once.length;
+}
+
+function missingQaInputs(item: EvalSelectedCase): string[] {
+  return item.taskProfile === 'proof' && item.qaInputsFrom && !item.proof?.qaInputs
+    ? [`Choose the dataset ${item.label} was copied from, so its QA inputs can be read.`]
+    : [];
 }
 
 export function evalLaunchProblems(
@@ -75,9 +120,9 @@ export function evalLaunchProblems(
   return [
     ...(cases.length ? [] : ['Choose a dataset or add at least one case.']),
     ...(arms.length ? [] : ['Enable at least one arm.']),
-    ...(new Set(arms.map(armIdentity)).size === arms.length
-      ? []
-      : ['Two arms are identical. Change a runner, model, library, skills ref or template.']),
-    ...cases.flatMap((item) => evalLaunchCaseProblem(item) ?? []),
+    ...(hasIdenticalArms(arms, cases[0]?.taskProfile ?? 'fix-bug')
+      ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
+      : []),
+    ...cases.flatMap((item) => [evalLaunchCaseProblem(item) ?? [], missingQaInputs(item)].flat()),
   ];
 }

@@ -1,3 +1,4 @@
 - Evals is in the main menu without Alpha features, and Dispatch opens the blind suite planner directly.
 - Evals has three tabs under one header: Datasets, a 3-step Launch with 0 to 5 review fix rounds, and Live & Scorecards.
 - Create datasets, add cases, check native builds and launch a saved dataset from Evals.
+- Evals cases can be pinned to a git ref with its base and head commits, and plans with mixed task profiles record each trial under its own.

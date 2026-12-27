@@ -11,6 +11,7 @@ import {
   type EvalExperimentCreateResult,
   type EvalLaunchCase,
   evalLaunchCaseProblem,
+  type EvalLinkedPlan,
   evalSuiteCapGroupId,
   type EvalSuiteCapUpdateResult,
   Methods,
@@ -22,6 +23,8 @@ export interface EvalSheetArm {
   id: string;
   runner: string;
   model: string;
+  /** A name given in a linked plan; otherwise the arm is called by its runner and model. */
+  label?: string;
 }
 
 export interface EvalLaunchOutcome {
@@ -33,18 +36,38 @@ const CREATE_TIMEOUT_MS = 60_000;
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function evalArmLabel({ runner, model }: Pick<EvalSheetArm, 'runner' | 'model'>): string {
-  return [runner || 'Choose a runner', model].filter(Boolean).join(' / ');
+export function evalArmLabel({ runner, model, label }: Omit<EvalSheetArm, 'id'>): string {
+  return label || [runner || 'Choose a runner', model].filter(Boolean).join(' / ');
+}
+
+/** The cases a linked plan takes; every case without one. */
+export function plannedCases(
+  cases: readonly EvalDatasetCase[],
+  plan: EvalLinkedPlan | null,
+): readonly EvalDatasetCase[] {
+  const picked = plan?.picked;
+  return picked ? cases.filter((entry) => picked.includes(entry.caseId)) : cases;
+}
+
+/** Says what a linked plan sets that this sheet would drop; nothing when it can launch it. */
+export function linkedPlanProblem(plan?: EvalLinkedPlan | null): string[] {
+  if (!plan?.unsupported.length) return [];
+  const settings = plan.unsupported.join(', ');
+  return [
+    `This plan sets ${settings}. Launch it in Command Center, or close this sheet and launch the dataset again.`,
+  ];
 }
 
 /** What blocks the launch, for the operator to read before the button works. */
 export function evalSheetProblems(
   cases: readonly EvalDatasetCase[],
   arms: readonly EvalSheetArm[],
+  plan?: EvalLinkedPlan | null,
 ): string[] {
-  const names = arms.map(evalArmLabel);
+  const names = arms.map(({ runner, model }) => evalArmLabel({ runner, model }));
   return [
-    ...(cases.length ? [] : ['This dataset has no cases.']),
+    ...linkedPlanProblem(plan),
+    ...(cases.length ? [] : ['No case is picked.']),
     ...(arms.every((arm) => arm.runner) ? [] : ['Choose a runner for every arm.']),
     ...(new Set(names).size === names.length ? [] : ['Two arms use the same runner and model.']),
     ...cases.flatMap((entry) => {
@@ -64,16 +87,18 @@ export async function launchEvalDataset(input: {
   cases: readonly EvalDatasetCase[];
   arms: readonly EvalSheetArm[];
   reviewMaxRetries: number;
-  cap: number;
+  /** Only a cap the operator set here; the suite keeps its current one otherwise. */
+  cap?: number;
   client: Pick<GatewayClient, 'request'>;
 }): Promise<EvalLaunchOutcome> {
   const { datasetId, arms, reviewMaxRetries, client } = input;
   const capGroupId = evalSuiteCapGroupId(datasetId);
-  await client.request<EvalSuiteCapUpdateResult>(Methods.EVAL_SUITE_CAP_UPDATE, {
-    capGroupId,
-    suiteId: datasetId,
-    cap: input.cap,
-  });
+  if (input.cap !== undefined)
+    await client.request<EvalSuiteCapUpdateResult>(Methods.EVAL_SUITE_CAP_UPDATE, {
+      capGroupId,
+      suiteId: datasetId,
+      cap: input.cap,
+    });
   const outcome: EvalLaunchOutcome = { queued: 0, failures: [] };
   const launchArm = async (
     entry: EvalLaunchCase,

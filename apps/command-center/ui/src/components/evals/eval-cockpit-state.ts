@@ -14,7 +14,7 @@ import type {
 
 import type { AppState } from '../../state.js';
 
-import { DEFAULT_CANDIDATE_ROW_COUNT, defaultRows } from './eval-cockpit-model.js';
+import { defaultRows } from './eval-candidate-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 import type {
   EvalCaseCatalogItem,
@@ -55,6 +55,8 @@ export abstract class EvalCockpitState extends LitElement {
   @state() _manualPackagePath = '';
   @state() _manualGitRef = 'main';
   @state() _manualGitRepository = '';
+  @state() _manualGitBaseSha = '';
+  @state() _manualGitHeadSha = '';
   @state() _manualProject = '';
   @state() _manualLabel = '';
   @state() _manualObjective = '';
@@ -78,9 +80,12 @@ export abstract class EvalCockpitState extends LitElement {
   @state() _queueItems: QueueItem[] = [];
   @state() _evalSlotCap = 1;
   @state() _suiteCapGroupId = '';
+  /** Dataset the shown suite was launched for; the basket can move on without it. */
+  _suiteDatasetId = '';
+  /** Which suite the page shows; work of an earlier one no longer writes here. */
+  _suiteRevision = 0;
   @state() _slots: NonNullable<AppState['fleet']>['slots'] = [];
   @state() _globalProjectFilters: string[] = [];
-  _nextCandidateNumber = DEFAULT_CANDIDATE_ROW_COUNT + 1;
   readonly _evalPackageSnapshots = new Map<
     string,
     { revision: string; pkg: ResultPackageManifest; packagePath: string }

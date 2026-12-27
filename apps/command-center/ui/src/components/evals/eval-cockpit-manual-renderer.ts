@@ -17,6 +17,8 @@ export interface EvalCockpitManualEntryRenderOptions {
   manualPackagePath: string;
   manualGitRef: string;
   manualGitRepository: string;
+  manualGitBaseSha: string;
+  manualGitHeadSha: string;
   manualLabel: string;
   manualObjective: string;
   manualCriteria: string;
@@ -32,6 +34,8 @@ export interface EvalCockpitManualEntryRenderOptions {
   setManualPackagePath: (value: string) => void;
   setManualGitRef: (value: string) => void;
   setManualGitRepository: (value: string) => void;
+  setManualGitBaseSha: (value: string) => void;
+  setManualGitHeadSha: (value: string) => void;
   setManualLabel: (value: string) => void;
   setManualObjective: (value: string) => void;
   addManualCase: () => void;
@@ -66,6 +70,54 @@ function renderSourceChoice(
     keys: true,
     onSelect: options.setManualKind,
   });
+}
+
+/** The gateway never resolves a ref, so the operator names the commits a trial is pinned to. */
+function renderPinnedRef(options: EvalCockpitManualEntryRenderOptions) {
+  const field = (
+    label: string,
+    testId: string,
+    placeholder: string,
+    value: string,
+    set: (value: string) => void,
+  ) =>
+    html`<label
+      >${label}
+      <input
+        data-testid=${testId}
+        placeholder=${placeholder}
+        .value=${value}
+        @input=${(event: InputEvent) => set((event.target as HTMLInputElement).value)}
+    /></label>`;
+  const proof = options.manualTaskProfile === 'proof';
+  return html`${field(
+    'Git ref',
+    'eval-manual-ref',
+    'Branch, tag or commit',
+    options.manualGitRef,
+    options.setManualGitRef,
+  )}
+  ${field(
+    'Repository',
+    'eval-manual-repository',
+    'owner/repo',
+    options.manualGitRepository,
+    options.setManualGitRepository,
+  )}
+  ${field(
+    'Base commit',
+    'eval-manual-base',
+    'Full commit id the worker starts from',
+    options.manualGitBaseSha,
+    options.setManualGitBaseSha,
+  )}
+  ${field(
+    proof ? 'Head commit' : 'Head commit, optional',
+    'eval-manual-head',
+    proof ? 'Full commit id to prove' : 'Full commit id of the original work',
+    options.manualGitHeadSha,
+    options.setManualGitHeadSha,
+  )}`;
 }
 
 export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRenderOptions) {
@@ -138,27 +190,7 @@ export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRend
                 }}
             /></label>`
           : nothing}
-        ${options.manualKind === 'git-ref'
-          ? html`
-              <label
-                >Git ref
-                <input
-                  .value=${options.manualGitRef}
-                  @input=${(event: InputEvent) => {
-                    options.setManualGitRef((event.target as HTMLInputElement).value);
-                  }}
-              /></label>
-              <label
-                >Repository
-                <input
-                  placeholder="owner/repo"
-                  .value=${options.manualGitRepository}
-                  @input=${(event: InputEvent) => {
-                    options.setManualGitRepository((event.target as HTMLInputElement).value);
-                  }}
-              /></label>
-            `
-          : nothing}
+        ${options.manualKind === 'git-ref' ? renderPinnedRef(options) : nothing}
         <label
           >Label
           <input
@@ -172,6 +204,7 @@ export function renderEvalCockpitManualEntry(options: EvalCockpitManualEntryRend
           >Ticket problem
           <textarea
             rows="3"
+            data-testid="eval-manual-problem"
             placeholder="What the worker has to solve"
             .value=${options.manualObjective}
             @input=${(event: InputEvent) => {

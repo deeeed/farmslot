@@ -270,6 +270,7 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
               <div class="manual-toggle-row">
                 <button
                   class="link-button"
+                  data-testid="eval-manual-toggle"
                   @click=${() => {
                     options.setManualEntryOpen(!options.manualEntryOpen);
                   }}

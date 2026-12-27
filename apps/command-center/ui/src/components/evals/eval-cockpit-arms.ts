@@ -16,11 +16,10 @@ import {
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { RetainedNotice } from '../shared/retained-notice.js';
 
-import { EvalCockpitBasket } from './eval-cockpit-basket.js';
-import { renderEvalCockpitCandidateMatrix } from './eval-cockpit-candidate-renderer.js';
 import {
   applyCandidateRunner,
   candidateLabel,
+  candidateRowForProfile,
   type CandidateTemplateChoice,
   candidateTemplateChoices,
   candidateTemplateForTaskProfile,
@@ -29,8 +28,13 @@ import {
   defaultRows,
   enabledCandidateRows,
   generatedCandidateLabel,
-} from './eval-cockpit-model.js';
+  planCandidateLabel,
+  unusedCandidateId,
+} from './eval-candidate-model.js';
+import { EvalCockpitBasket } from './eval-cockpit-basket.js';
+import { renderEvalCockpitCandidateMatrix } from './eval-cockpit-candidate-renderer.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
+import type { EvalSelectedCase } from './eval-suite-helpers.js';
 
 /** The arms of a planned suite, and the fix rounds every one of them gets. */
 export abstract class EvalCockpitArms extends EvalCockpitBasket {
@@ -178,21 +182,30 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
     );
   }
 
-  protected _candidateLabel(row: CandidateRow): string {
-    const primaryCase = this._selectedCases[0];
-    return candidateLabel(
-      row,
-      primaryCase,
-      this._candidateTemplateChoices(primaryCase?.taskProfile ?? 'fix-bug'),
+  /** An arm's name for one case, or for the whole plan. */
+  protected _candidateLabel(row: CandidateRow, selectedCase?: EvalSelectedCase): string {
+    if (selectedCase) {
+      const { taskProfile } = selectedCase;
+      return candidateLabel(
+        candidateRowForProfile(row, taskProfile),
+        selectedCase,
+        this._candidateTemplateChoices(taskProfile),
+      );
+    }
+    const choices = this._candidateTemplateChoices(
+      this._selectedCases[0]?.taskProfile ?? 'fix-bug',
     );
+    return planCandidateLabel(row, this._selectedCases, choices);
   }
 
   protected _candidateVariant(row: CandidateRow): string {
-    return candidateVariant(row, this._selectedCases[0]);
+    const [primary] = this._selectedCases;
+    const own = primary ? candidateRowForProfile(row, primary.taskProfile) : row;
+    return candidateVariant(own, primary);
   }
 
   protected _addRow(): void {
-    const id = `candidate-${this._nextCandidateNumber++}`;
+    const id = unusedCandidateId(new Set(this._candidateRows.map((row) => row.id)));
     this._candidateRows = [
       ...this._candidateRows,
       {

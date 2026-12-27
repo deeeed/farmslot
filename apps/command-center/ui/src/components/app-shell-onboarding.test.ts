@@ -262,6 +262,7 @@ test('connected sidebar renders the primary routes, full-height Pinned Workspace
     'runs',
     'prs',
     'drops',
+    'evals',
     'config',
   ]);
   // Every link draws an outline icon, and the seven numbered ones show the key a browser tab gets.

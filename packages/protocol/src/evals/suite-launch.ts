@@ -53,10 +53,15 @@ export function evalExperimentSource(source: EvalPackageSource): EvalExperimentS
   }
 }
 
+/** A full commit id, the only form a trial can start from. */
+export function isFullCommit(value: string | undefined): value is string {
+  return value !== undefined && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value);
+}
+
 /** The commit a stored case starts from, when its source recorded one. */
 export function evalCaseBaseSha(source: EvalPackageSource | EvalExperimentSource): string | null {
   const baseSha = 'baseSha' in source ? source.baseSha : undefined;
-  return baseSha && /^[0-9a-f]{40}$/i.test(baseSha) ? baseSha : null;
+  return isFullCommit(baseSha) ? baseSha : null;
 }
 
 /** Split a case was filed under, such as `dev` or `holdout`; a convention, so any text is shown. */
@@ -89,10 +94,29 @@ export function evalDatasetLaunchCase(entry: EvalDatasetCase): EvalLaunchCase | 
   };
 }
 
+/** What a pinned ref still lacks. The gateway never resolves a ref, so its commits come with it. */
+function pinnedRefProblem(
+  entry: Pick<EvalLaunchCase, 'label' | 'taskProfile' | 'source'>,
+): string | null {
+  const { source, label } = entry;
+  if (source.kind !== 'git-ref') return null;
+  if (!isFullCommit(source.baseSha)) return `Add the full base commit of ${label}.`;
+  if (entry.taskProfile !== 'proof')
+    return source.headSha && !isFullCommit(source.headSha)
+      ? `Use the full head commit of ${label}.`
+      : null;
+  if (!isFullCommit(source.headSha)) return `Add the full head commit to prove for ${label}.`;
+  return /^[\w.-]+\/[\w.-]+$/.test(source.repository ?? '')
+    ? null
+    : `Add the repository of ${label} as owner/repo.`;
+}
+
 /** Why a case cannot launch yet; null when it can. */
 export function evalLaunchCaseProblem(
-  entry: Pick<EvalLaunchCase, 'label' | 'objective' | 'taskProfile' | 'proof'>,
+  entry: Pick<EvalLaunchCase, 'label' | 'objective' | 'taskProfile' | 'proof' | 'source'>,
 ): string | null {
+  const pinned = pinnedRefProblem(entry);
+  if (pinned) return pinned;
   if (!entry.objective.trim()) return `Add the ticket problem text for ${entry.label}.`;
   if (entry.taskProfile !== 'proof') return null;
   if (!entry.proof?.acceptanceCriteria.some((criterion) => criterion.trim()))

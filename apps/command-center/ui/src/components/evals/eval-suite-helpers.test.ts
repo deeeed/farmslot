@@ -18,11 +18,11 @@ import {
   datasetItemIdFor,
   filterCaseCatalog,
   findCatalogItemForPrRef,
-  normalizeGithubPrRef,
   selectedCaseFromCatalog,
   sortCaseCatalog,
 } from './eval-suite-helpers.js';
 import { buildLaunchCells, patchCell, summarizeLaunchCells } from './eval-suite-launch-model.js';
+import { normalizeGithubPrRef } from './github-pr-ref.js';
 
 function makeRun(overrides: Partial<Run> = {}): Run {
   return {
@@ -257,11 +257,42 @@ test('PR URL search matches existing prior-run rows even without hydrated PR dat
   });
   assert.equal(matches.length, 1);
   assert.equal(matches[0].runId, 'run-42292');
-  assert.equal(
-    findCatalogItemForPrRef(catalog, 'https://github.com/example-org/example-browser/pull/42292')
-      ?.runId,
-    'run-42292',
-  );
+  // The run never says which repository its PR is in, so a link to one PR does not take it.
+  const url = 'https://github.com/example-org/example-browser/pull/42292';
+  assert.equal(findCatalogItemForPrRef(catalog, url), null);
+  assert.equal(findCatalogItemForPrRef(catalog, '#42292')?.runId, 'run-42292');
+});
+
+test('a PR of one repository never matches the same number in another', () => {
+  const catalog = buildCaseCatalog({
+    prs: [makePr({ repo: 'different/app', pr: 77 }), makePr({ repo: 'other/app', pr: 77 })],
+    runs: [],
+  });
+  assert.equal(findCatalogItemForPrRef(catalog, 'https://github.com/example/shop/pull/77'), null);
+  assert.equal(findCatalogItemForPrRef(catalog, 'Different/App#77')?.prRef, 'different/app#77');
+  assert.equal(findCatalogItemForPrRef(catalog, '77'), null, 'two PRs have this number');
+  assert.equal(findCatalogItemForPrRef(catalog, 'app'), null);
+});
+
+test('a manual pinned ref carries its commits', () => {
+  const item = catalogItemFromManual({
+    kind: 'git-ref',
+    project: 'farm',
+    taskProfile: 'dev',
+    gitRef: 'main',
+    gitBaseSha: ` ${'a'.repeat(40)} `,
+    gitHeadSha: 'b'.repeat(40),
+  });
+  assert.ok(item);
+  const selected = selectedCaseFromCatalog(item);
+  assert.equal(selected.label, 'main · aaaaaaaa');
+  assert.equal(selected.baseSha, 'a'.repeat(40));
+  assert.deepEqual(JSON.parse(JSON.stringify(selected.source)), {
+    kind: 'git-ref',
+    ref: 'main',
+    baseSha: 'a'.repeat(40),
+    headSha: 'b'.repeat(40),
+  });
 });
 
 test('case catalog hides closed PRs that were not merged', () => {

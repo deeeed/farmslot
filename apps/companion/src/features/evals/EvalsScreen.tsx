@@ -79,6 +79,8 @@ export function EvalsScreen(model: EvalsScreenModel) {
       <LaunchSheet
         visible={state.launching}
         data={state.detail.data}
+        plan={state.plan}
+        planKey={state.planKey}
         onClose={actions.closeLaunch}
         onLaunched={actions.showLive}
       />

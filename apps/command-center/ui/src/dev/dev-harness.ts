@@ -998,6 +998,7 @@ export class DevHarness extends LitElement {
       taskProfile: 'dev',
       gitRef: 'template-regression-baseline',
       gitRepository: 'example-org/example-mobile',
+      gitBaseSha: 'a'.repeat(40),
       label: 'baseline git ref',
     });
     const caseCatalog = [

@@ -30,6 +30,23 @@ import { type EvalLaunchCell, patchCell } from './eval-suite-launch-model.js';
 
 /** A launched suite: its slot cap, its cells and the packages its runs return. */
 export abstract class EvalCockpitSuite extends EvalCockpitArms {
+  protected _newSuite(): void {
+    this._suiteRevision += 1;
+    this._slotCapRequestSeq += 1;
+    this._suiteCells = [];
+    this._suiteCapGroupId = '';
+    this._suiteDatasetId = '';
+    this._slotCapDirty = false;
+    this._slotCapDirtyGroupId = '';
+    this._loadedSlotCapGroupId = '';
+    this._evalResult = null;
+    this._evalResultsByCase = {};
+    this._appendResults = [];
+    this._evalPackageSnapshots.clear();
+    this._busy = '';
+    this._error = '';
+  }
+
   protected _applyEvalPackageToCells(
     run: RunListRow,
     pkg: ResultPackageManifest,
@@ -47,7 +64,9 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
     if (cached?.revision === revision) return;
     if (this._evalPackageLoads.has(revision)) return;
     this._evalPackageLoads.add(revision);
+    const suite = this._suiteRevision;
     const applyStored = (result: EvalTrialResultGetResult) => {
+      if (suite !== this._suiteRevision) return;
       this._evalPackageSnapshots.set(result.candidatePackagePath, {
         revision,
         pkg: result.candidatePackage,
@@ -65,6 +84,7 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
     )
       .then(applyStored)
       .catch((error) => {
+        if (suite !== this._suiteRevision) return;
         this._error = `Failed to load eval package for run ${run.id.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`;
       })
       .finally(() => {
@@ -142,7 +162,7 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
         Methods.EVAL_SUITE_CAP_UPDATE,
         {
           capGroupId,
-          suiteId: this._datasetId(),
+          suiteId: this._suiteCapGroupId ? this._suiteDatasetId : this._datasetId(),
           cap,
         },
         30_000,
@@ -158,8 +178,8 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
         this._evalSlotCap = previousCap;
         this._slotCapDirty = false;
         this._slotCapDirtyGroupId = '';
+        this._error = `Slot cap update failed: ${error instanceof Error ? error.message : String(error)}`;
       }
-      this._error = `Slot cap update failed: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
@@ -173,6 +193,7 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
     const cache = getResourceCache();
     const owner = getResourceWorkspaceKey();
     const connection = gateway.resourceConnectionId;
+    const suite = this._suiteRevision;
     if (gateway.connectionState !== 'connected')
       throw new Error('Connect before launching an evaluation');
     if (!cache) throw new Error('The offline store is not open yet');
@@ -185,8 +206,10 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
         connection === gateway.resourceConnectionId &&
         gateway.connectionState === 'connected',
     );
-    this._evalSlotCap = result.cap;
-    this._loadedSlotCapGroupId = result.capGroupId;
+    if (suite === this._suiteRevision) {
+      this._evalSlotCap = result.cap;
+      this._loadedSlotCapGroupId = result.capGroupId;
+    }
     return result.cap;
   }
 
@@ -196,7 +219,14 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
 
   protected async _launchLocalSuite(): Promise<void> {
     const datasetId = this._datasetId();
-    const capGroupId = this._capGroupId(datasetId);
+    const suite = (this._suiteRevision += 1);
+    // A launch goes on after the page moves to another suite, but no longer writes to it.
+    const shown =
+      <Args extends unknown[]>(write: (...args: Args) => void) =>
+      (...args: Args) => {
+        if (suite === this._suiteRevision) write(...args);
+      };
+    let launched: EvalLaunchCell[] = [];
     await launchEvalCockpitLocalSuite({
       mock: this.mock,
       project: this._project,
@@ -204,46 +234,50 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
       selectedCases: this._selectedCases,
       rows: this._enabledCandidates(),
       datasetId,
-      capGroupId,
+      capGroupId: this._capGroupId(datasetId),
       reviewMaxRetries: this._reviewMaxRetries(),
-      candidateLabel: (row) => this._candidateLabel(row),
+      candidateLabel: (row, selectedCase) => this._candidateLabel(row, selectedCase),
       slotCapForLaunch: (groupId) => this._slotCapForLaunch(groupId),
       candidateTemplateChoices: (taskProfile) => this._candidateTemplateChoices(taskProfile),
-      getSuiteCells: () => this._suiteCells,
-      setError: (message) => {
+      getSuiteCells: () => (suite === this._suiteRevision ? this._suiteCells : launched),
+      setError: shown((message) => {
         this._error = message;
-      },
-      setBusy: (message) => {
+      }),
+      setBusy: shown((message) => {
         this._busy = message;
-      },
-      setSuiteCapGroupId: (groupId) => {
+      }),
+      setSuiteCapGroupId: shown((groupId) => {
         this._suiteCapGroupId = groupId;
-      },
+        this._suiteDatasetId = datasetId;
+      }),
       setSuiteCells: (cells) => {
-        this._suiteCells = cells;
+        launched = cells;
+        shown(() => {
+          this._suiteCells = cells;
+        })();
       },
-      patchSuiteCell: (cellId, patch) => this._patchSuiteCell(cellId, patch),
-      clearEvalPackageSnapshots: () => this._evalPackageSnapshots.clear(),
-      resetAppendResults: () => {
+      patchSuiteCell: shown((cellId, patch) => this._patchSuiteCell(cellId, patch)),
+      clearEvalPackageSnapshots: shown(() => this._evalPackageSnapshots.clear()),
+      resetAppendResults: shown(() => {
         this._appendResults = [];
-      },
-      resetEvalResultsByCase: () => {
+      }),
+      resetEvalResultsByCase: shown(() => {
         this._evalResultsByCase = {};
-      },
-      setEvalResult: (result) => {
+      }),
+      setEvalResult: shown((result) => {
         this._evalResult = result;
-      },
-      recordEvalResultForCase: (selectionId, result) => {
+      }),
+      recordEvalResultForCase: shown((selectionId, result) => {
         this._evalResultsByCase = {
           ...this._evalResultsByCase,
           [selectionId]: result,
         };
-      },
-      markSlotCapSynced: (groupId) => {
+      }),
+      markSlotCapSynced: shown((groupId) => {
         this._slotCapDirty = false;
         this._slotCapDirtyGroupId = '';
         this._loadedSlotCapGroupId = groupId;
-      },
+      }),
     });
   }
 

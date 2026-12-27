@@ -1,3 +1,5 @@
+import { decodeEvalPlanState, encodeEvalPlanState, EVAL_PLAN_STATE } from '@farmslot/protocol';
+
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
 
 import type {
@@ -56,7 +58,7 @@ export interface EvalCockpitUrlParts {
   params: URLSearchParams;
 }
 
-const STATE_PARAM = 'state';
+const STATE_PARAM = EVAL_PLAN_STATE.key;
 const EVAL_COCKPIT_ROUTES = new Set(['evals', 'dev/eval-cockpit']);
 
 export function parseEvalCockpitUrlParts(hash: string = location.hash): EvalCockpitUrlParts | null {
@@ -66,25 +68,11 @@ export function parseEvalCockpitUrlParts(hash: string = location.hash): EvalCock
 }
 
 export function encodeEvalCockpitUrlState(state: EvalCockpitUrlState): string {
-  const json = JSON.stringify(state);
-  const bytes = new TextEncoder().encode(json);
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return encodeEvalPlanState(state);
 }
 
 export function decodeEvalCockpitUrlState(value: string): EvalCockpitUrlState | null {
-  try {
-    const padded =
-      value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (value.length % 4)) % 4);
-    const binary = atob(padded);
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    return parsed && typeof parsed === 'object' ? (parsed as EvalCockpitUrlState) : null;
-  } catch (_error) {
-    // URL state is user-editable; invalid state is ignored and the next valid interaction rewrites it.
-    return null;
-  }
+  return decodeEvalPlanState(value);
 }
 
 export function evalCockpitUrlStateFromHash(hash: string = location.hash): {

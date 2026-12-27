@@ -1,5 +1,6 @@
 import {
   type DiffStat,
+  evalCaseBaseSha,
   type EvalExperimentSource,
   type EvalLaunchProof,
   type EvalPackageSource,
@@ -13,6 +14,14 @@ import {
   runListEvidenceSummary,
   type RunListRow,
 } from '@farmslot/protocol';
+
+import {
+  githubPrUrl,
+  githubPrUrlFromRef,
+  normalizeGithubPrRef,
+  prNumberFromRef,
+  QUALIFIED_PR,
+} from './github-pr-ref.js';
 
 export type EvalCaseSourceKind = EvalExperimentSource['kind'];
 export type EvalCaseFilterKind = EvalCaseSourceKind | 'all';
@@ -80,6 +89,8 @@ export interface EvalSelectedCase {
   /** Commit the case starts from, when its source recorded one. */
   baseSha?: string;
   proof?: EvalLaunchProof;
+  /** The stored case an edited copy takes its QA inputs from; a link never carries them. */
+  qaInputsFrom?: { datasetId: string; caseId: string };
 }
 
 /** What an operator can set on a basket case. */
@@ -241,34 +252,6 @@ function prSearchText(pr: PRStatus): string {
     .toLowerCase();
 }
 
-function githubPrUrl(repo: string, prNumber: number): string {
-  return `https://github.com/${repo}/pull/${prNumber}`;
-}
-
-export function normalizeGithubPrRef(value: string | null | undefined): string {
-  const trimmed = normalizedText(value);
-  if (!trimmed) return '';
-  const urlMatch = trimmed.match(
-    /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#].*)?$/i,
-  );
-  if (urlMatch) return `${urlMatch[1]}#${urlMatch[2]}`;
-  const shorthandMatch = trimmed.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
-  if (shorthandMatch) return `${shorthandMatch[1]}#${shorthandMatch[2]}`;
-  return trimmed;
-}
-
-function githubPrUrlFromRef(ref: string | null | undefined): string {
-  const normalized = normalizeGithubPrRef(ref);
-  const match = normalized.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
-  return match ? githubPrUrl(match[1], Number(match[2])) : '';
-}
-
-function prNumberFromRef(ref: string | null | undefined): string {
-  const normalized = normalizeGithubPrRef(ref);
-  const match = normalized.match(/#(\d+)$/);
-  return match?.[1] ?? '';
-}
-
 function caseSearchHaystack(item: EvalCaseCatalogItem): string {
   return [
     item.searchText,
@@ -299,7 +282,7 @@ function githubPrUrlFromRun(run: RunListRow): string | undefined {
     (link) => /^pr$/i.test(link.label) && /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(link.url),
   );
   if (linked) return linked.url;
-  const match = run.ticketOrPr.match(/^([^/\s#]+\/[^/\s#]+)#(\d+)$/);
+  const match = run.ticketOrPr.match(QUALIFIED_PR);
   return match ? githubPrUrl(match[1], Number(match[2])) : undefined;
 }
 
@@ -448,6 +431,8 @@ export function catalogItemFromManual(input: {
   packagePath?: string;
   gitRef?: string;
   gitRepository?: string;
+  gitBaseSha?: string;
+  gitHeadSha?: string;
 }): EvalCaseCatalogItem | null {
   let source: EvalExperimentSource | null = null;
   if (input.kind === 'merged-pr') {
@@ -465,10 +450,20 @@ export function catalogItemFromManual(input: {
   } else {
     const ref = normalizedText(input.gitRef);
     if (!ref) return null;
-    source = { kind: 'git-ref', ref, repository: normalizedText(input.gitRepository) || undefined };
+    source = {
+      kind: 'git-ref',
+      ref,
+      repository: normalizedText(input.gitRepository) || undefined,
+      baseSha: normalizedText(input.gitBaseSha) || undefined,
+      headSha: normalizedText(input.gitHeadSha) || undefined,
+    };
   }
   const sourceKey = canonicalSourceIdentity(source);
-  const label = normalizedText(input.label) || sourceKey.replace(/^[^:]+:/, '');
+  const pinned =
+    source.kind === 'git-ref'
+      ? `${source.repository ? `${source.repository}@` : ''}${source.ref} · ${(source.baseSha ?? '').slice(0, 8)}`
+      : '';
+  const label = normalizedText(input.label) || pinned || sourceKey.replace(/^[^:]+:/, '');
   return {
     id: `manual-${stableIdHash(sourceKey)}`,
     sourceKey,
@@ -495,29 +490,27 @@ export function catalogItemFromManual(input: {
   };
 }
 
+/** The listed case of a PR. `owner/repo#N` and URLs name one PR; a bare number must have one match. */
 export function findCatalogItemForPrRef(
   items: readonly EvalCaseCatalogItem[],
   ref: string | null | undefined,
 ): EvalCaseCatalogItem | null {
   const normalized = normalizeGithubPrRef(ref).toLowerCase();
-  if (!normalized) return null;
-  const direct = items.find((item) => item.prRef?.toLowerCase() === normalized);
-  if (direct) return direct;
-  const sourceKey = canonicalSourceIdentity({ kind: 'merged-pr', ref: normalized });
-  const bySource = items.find((item) => item.sourceKey.toLowerCase() === sourceKey);
-  if (bySource) return bySource;
-  const prNumber = Number(prNumberFromRef(normalized));
-  if (Number.isFinite(prNumber)) {
-    const byPrNumber = items.find((item) => item.prNumber === prNumber);
-    if (byPrNumber) return byPrNumber;
+  if (QUALIFIED_PR.test(normalized)) {
+    const sourceKey = canonicalSourceIdentity({ kind: 'merged-pr', ref: normalized });
+    return (
+      items.find(
+        (item) =>
+          item.sourceKey === sourceKey ||
+          [item.prRef, item.prUrl].some(
+            (own) => normalizeGithubPrRef(own).toLowerCase() === normalized,
+          ),
+      ) ?? null
+    );
   }
-  const needles = caseSearchNeedles(normalized);
-  return (
-    items.find((item) => {
-      const haystack = caseSearchHaystack(item);
-      return needles.some((needle) => haystack.includes(needle));
-    }) ?? null
-  );
+  const prNumber = Number(normalized.match(/^#?(\d+)$/)?.[1]);
+  const numbered = items.filter((item) => item.prNumber === prNumber);
+  return numbered.length === 1 ? numbered[0] : null;
 }
 
 export function buildCaseCatalog(input: {
@@ -641,6 +634,7 @@ export function selectedCaseFromCatalog(
     runId: item.runId,
     familyId: item.familyId,
     packagePath: item.packagePath,
+    baseSha: evalCaseBaseSha(item.source) ?? undefined,
     ...(taskProfile === 'proof' && overrides.proof ? { proof: overrides.proof } : {}),
   };
 }
@@ -660,6 +654,9 @@ export function updateSelectedCase(item: EvalSelectedCase, patch: EvalCasePatch)
     selectionId: datasetItemId,
     datasetItemId,
     datasetId: undefined,
+    ...(item.datasetId && item.proof?.qaInputs
+      ? { qaInputsFrom: { datasetId: item.datasetId, caseId: item.datasetItemId } }
+      : {}),
     label,
     objective,
     objectiveHash: objectiveHashFor(objective),

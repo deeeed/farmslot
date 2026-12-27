@@ -5,6 +5,8 @@ import {
   EVAL_LAUNCH_VIEW,
   EVAL_REVIEW_RETRY_CHOICES,
   type EvalDatasetGetResult,
+  type EvalLinkedArm,
+  type EvalLinkedPlan,
   evalMatrixSummary,
   evalReviewRetriesHelp,
   type EvalSuiteCapGetResult,
@@ -30,6 +32,8 @@ import {
   type EvalSheetArm,
   evalSheetProblems,
   launchEvalDataset,
+  linkedPlanProblem,
+  plannedCases,
 } from '../launch-eval-dataset';
 import { evalsStyles as styles } from '../styles/evals.styles';
 
@@ -37,6 +41,7 @@ import { EvalButton } from './EvalButton';
 
 interface DraftArm {
   id: string;
+  label?: string;
   picker: ReviewDispatchViewModel;
 }
 
@@ -45,17 +50,43 @@ const newArm = (index: number): DraftArm => ({
   picker: new ReviewDispatchViewModel({ context: { allowedActions: ['configure'] } }),
 });
 
-const sheetArm = ({ id, picker }: DraftArm): EvalSheetArm => {
+function linkedArm({ id, label, runner, model }: EvalLinkedArm): DraftArm {
+  const picker = new ReviewDispatchViewModel({
+    context: { allowedActions: ['configure'], minRows: 0 },
+  });
+  picker.addRow({ runner, ...(model ? { model } : {}) });
+  return { id, label, picker };
+}
+
+/** The arms a linked plan names, or one to choose; `plan` then says what could not be read. */
+function startingArms(plan: EvalLinkedPlan | null): {
+  drafts: DraftArm[];
+  plan: EvalLinkedPlan | null;
+} {
+  if (!plan?.arms.length || plan.unsupported.length) return { drafts: [newArm(1)], plan };
+  try {
+    return { drafts: plan.arms.map(linkedArm), plan };
+  } catch (_error) {
+    // The picker refuses a runner or model this app does not list. The sheet then blocks the
+    // launch and says why, rather than running another arm.
+    const unsupported = ['a runner or model this app does not list'];
+    return { drafts: [newArm(1)], plan: { ...plan, unsupported } };
+  }
+}
+
+const sheetArm = ({ id, label, picker }: DraftArm): EvalSheetArm => {
   const { runner, model } = picker.toSelection();
-  return { id, runner: runner ?? '', model: model ?? '' };
+  return { id, label, runner: runner ?? '', model: model ?? '' };
 };
 
 /** Arms under edit; each keeps its own runner and model picker. */
-function useArms() {
+function useArms(linked: EvalLinkedPlan | null) {
   const next = useRef(2);
-  const [drafts, setDrafts] = useState<DraftArm[]>(() => [newArm(1)]);
+  const [start] = useState(() => startingArms(linked));
+  const [drafts, setDrafts] = useState(start.drafts);
   const [, repaint] = useState(0);
   return {
+    plan: start.plan,
     drafts,
     arms: drafts.map(sheetArm),
     changed: () => repaint((revision) => revision + 1),
@@ -74,7 +105,7 @@ function useSlotCap(datasetId: string) {
   );
   const { data, error } = useResourceQuery(query);
   const [edited, setCap] = useState<number | null>(null);
-  return { cap: edited ?? data?.cap, setCap, error: error?.message };
+  return { cap: edited ?? data?.cap, edited, setCap, error: error?.message };
 }
 
 function RetryChoices({
@@ -176,31 +207,39 @@ function ArmsEditor({ arms, busy }: { arms: ReturnType<typeof useArms>; busy: bo
   );
 }
 
-function LaunchForm({ data, onLaunched }: { data: EvalDatasetGetResult; onLaunched: () => void }) {
+function LaunchForm({
+  data,
+  plan,
+  onLaunched,
+}: {
+  data: EvalDatasetGetResult;
+  plan: EvalLinkedPlan | null;
+  onLaunched: () => void;
+}) {
   const view = useViewState();
   const connected = useHeldConnection();
   const retries = view.get(EVAL_LAUNCH_VIEW.retries);
   const { datasetId } = data.dataset;
-  const arms = useArms();
+  const arms = useArms(plan);
+  const cases = plannedCases(data.cases, plan);
   const slotCap = useSlotCap(datasetId);
   const [busy, setBusy] = useState(false);
   const [failures, setFailures] = useState<string[]>([]);
-  const problems = evalSheetProblems(data.cases, arms.arms);
-  const trials = data.cases.length * arms.arms.length;
+  const problems = evalSheetProblems(cases, arms.arms, arms.plan);
+  const trials = cases.length * arms.arms.length;
 
   const launch = async () => {
     const { client } = useConnectionStore.getState();
-    const { cap } = slotCap;
-    if (!client || cap === undefined) return;
+    if (!client) return;
     setBusy(true);
     setFailures([]);
     try {
       const outcome = await launchEvalDataset({
         datasetId,
-        cases: data.cases,
+        cases,
         arms: arms.arms,
         reviewMaxRetries: Number(retries),
-        cap,
+        cap: slotCap.edited ?? undefined,
         client,
       });
       setFailures(outcome.failures);
@@ -217,8 +256,13 @@ function LaunchForm({ data, onLaunched }: { data: EvalDatasetGetResult; onLaunch
   return (
     <BottomSheetScrollView testID="evals-launch-scroll" contentContainerStyle={styles.sheet}>
       <Text testID="evals-matrix" style={styles.total}>
-        {evalMatrixSummary(data.cases.length, arms.arms.length)}
+        {evalMatrixSummary(cases.length, arms.arms.length)}
       </Text>
+      {linkedPlanProblem(arms.plan).map((problem) => (
+        <Text key={problem} testID="evals-plan-refused" style={styles.warn}>
+          {problem}
+        </Text>
+      ))}
       <ArmsEditor arms={arms} busy={busy} />
       <View style={styles.section}>
         <Text style={styles.heading}>Review fix rounds</Text>
@@ -265,11 +309,16 @@ function LaunchForm({ data, onLaunched }: { data: EvalDatasetGetResult; onLaunch
 export function LaunchSheet({
   visible,
   data,
+  plan,
+  planKey,
   onClose,
   onLaunched,
 }: {
   visible: boolean;
   data?: EvalDatasetGetResult;
+  /** What a Command Center link planned; null launches every case with arms chosen here. */
+  plan: EvalLinkedPlan | null;
+  planKey: string;
   onClose: () => void;
   onLaunched: () => void;
 }) {
@@ -288,7 +337,7 @@ export function LaunchSheet({
       }
     >
       {data ? (
-        <LaunchForm key={data.dataset.datasetId} data={data} onLaunched={onLaunched} />
+        <LaunchForm key={planKey} data={data} plan={plan} onLaunched={onLaunched} />
       ) : (
         <Text style={[styles.body, styles.sheet]}>Reading dataset…</Text>
       )}

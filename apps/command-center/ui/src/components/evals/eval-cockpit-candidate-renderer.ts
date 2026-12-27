@@ -15,7 +15,7 @@ import { visibleReviewDispatchCatalog } from '../../utils/runner-visible-models.
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import type { ReviewDispatchChangeDetail } from '../shared/review-dispatch-picker.js';
 
-import { type CandidateTemplateChoice, EVAL_REVIEW_MODE_LABELS } from './eval-cockpit-model.js';
+import { type CandidateTemplateChoice, EVAL_REVIEW_MODE_LABELS } from './eval-candidate-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 
 const executionPickers = new WeakMap<CandidateRow, ReviewDispatchViewModel>();

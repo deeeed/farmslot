@@ -8,6 +8,7 @@ import {
   type EvalDatasetCreateResult,
   type EvalPackageSource,
   type EvalTaskProfile,
+  isFullCommit,
   Methods,
 } from '@farmslot/protocol';
 
@@ -17,7 +18,7 @@ import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { renderTaskProfileChoice } from './eval-case-fields.js';
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalWizardStyles } from './eval-launch-wizard-renderer.js';
-import { normalizeGithubPrRef } from './eval-suite-helpers.js';
+import { normalizeGithubPrRef } from './github-pr-ref.js';
 
 type StoredSourceKind = 'merged-pr' | 'prior-run' | 'git-ref';
 
@@ -102,6 +103,8 @@ export class EvalDatasetEditor extends LitElement {
       baseSha: this.baseSha,
     });
     if (!source) throw new Error(`Enter a valid ${SOURCE_FIELDS[this.kind].label.toLowerCase()}.`);
+    if (source.kind === 'git-ref' && !isFullCommit(source.baseSha))
+      throw new Error('Enter the full base commit the worker starts from.');
     if (!this.problem.trim()) throw new Error('Add the ticket problem the worker has to solve.');
     const params: EvalDatasetCaseUpsertParams = {
       datasetId: this.datasetId,
@@ -181,7 +184,11 @@ export class EvalDatasetEditor extends LitElement {
       ${this.kind === 'prior-run'
         ? nothing
         : this.field('Base commit', this.baseSha, (value) => (this.baseSha = value), {
-            placeholder: 'Full commit id, for the native build check',
+            placeholder:
+              this.kind === 'git-ref'
+                ? 'Full commit id the worker starts from'
+                : 'Full commit id, for the native build check',
+            testId: 'eval-case-base',
           })}
       ${this.field('Label', this.label, (value) => (this.label = value))}
       ${this.field('Split', this.split, (value) => (this.split = value), {

@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { type EvalDatasetCase, Methods } from '@farmslot/protocol';
 
-import { evalSheetProblems, launchEvalDataset } from './launch-eval-dataset';
+import { evalSheetProblems, launchEvalDataset, plannedCases } from './launch-eval-dataset';
 
 const stored = (caseId: string, prNumber: number): EvalDatasetCase => ({
   version: 1,
@@ -77,6 +77,32 @@ test('a launch sets the cap once, then queues every case x arm with its fix budg
   assert.equal(new Set(trialIds(sent)).size, 4);
 });
 
+test('a cap nobody changed here is left to the suite', async () => {
+  const sent: string[] = [];
+  await launchEvalDataset({
+    datasetId: 'dataset-1',
+    cases: [],
+    arms,
+    reviewMaxRetries: 0,
+    client: {
+      request: async (method: string) => {
+        sent.push(method);
+        throw new Error('nothing to send');
+      },
+    },
+  });
+  assert.deepEqual(sent, []);
+});
+
+test('a linked plan keeps its picks, and one this sheet cannot carry is refused', () => {
+  const plan = { picked: ['case-2'], arms: [], unsupported: [] };
+  assert.deepEqual(plannedCases(cases, plan), [cases[1]]);
+  assert.equal(plannedCases(cases, null).length, 2);
+  assert.deepEqual(evalSheetProblems(cases, arms, plan), []);
+  const refused = { ...plan, unsupported: ['recipe libraries'] };
+  assert.match(evalSheetProblems(cases, arms, refused)[0], /recipe libraries.*Command Center/);
+});
+
 test('another runner in the same row is another trial; the same one reuses its own', async () => {
   const first = trialIds((await launch()).sent);
   assert.deepEqual(trialIds((await launch()).sent), first);
@@ -106,7 +132,7 @@ test('a refused case or arm is reported and never stops the rest', async () => {
 test('the sheet names what blocks a launch', () => {
   assert.deepEqual(evalSheetProblems(cases, arms), []);
   assert.deepEqual(evalSheetProblems([], [arms[0], { ...arms[0], id: 'x' }]), [
-    'This dataset has no cases.',
+    'No case is picked.',
     'Two arms use the same runner and model.',
   ]);
   assert.deepEqual(evalSheetProblems(cases, [{ id: 'x', runner: '', model: '' }]), [

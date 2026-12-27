@@ -90,9 +90,9 @@ export function renderEvalCockpitOperationalSummary(
               >
               <span>${cell.candidateLabel}</span>
               <span
-                ><span class=${`status-pill ${cell.status}`}>${cell.status}</span>${cell.deduped
-                  ? html`<br /><small>idempotent reuse</small>`
-                  : nothing}</span
+                ><span class=${`status-pill ${cell.status}`} data-testid="eval-suite-cell"
+                  >${cell.status}</span
+                >${cell.deduped ? html`<br /><small>idempotent reuse</small>` : nothing}</span
               >
               <span
                 >${cell.packageStatus ?? 'pending'}${cell.packageId

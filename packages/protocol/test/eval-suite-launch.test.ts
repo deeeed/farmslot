@@ -3,9 +3,10 @@ import test from 'node:test';
 
 import {
   createViewStateContext,
+  encodeEvalPlanState,
   EVAL_BENCH_VIEW,
-  EVAL_DATASET_VIEW,
   EVAL_LAUNCH_VIEW,
+  EVAL_PLAN_STATE,
   evalArmAxes,
   evalCandidateVariant,
   evalCaseSplit,
@@ -15,11 +16,13 @@ import {
   evalExperimentCreateParams,
   evalFixRoundsLabel,
   evalLaunchCaseProblem,
+  evalLinkedPlan,
   evalMatrixSummary,
   evalRunFixRounds,
   evalRunGroups,
   evalsTab,
   openEvalDatasetLaunch,
+  openEvalsResults,
   type RunListRow,
 } from '../src/index.js';
 import { validViewRoute } from '../src/surfaces/view-links.js';
@@ -164,12 +167,52 @@ test('evals links keep old live links working and open a dataset in the launch f
     subscribe: () => () => {},
   });
   assert.equal(evalsTab(view), 'results');
-  view.set(EVAL_DATASET_VIEW.mode, 'eval');
-  assert.equal(evalsTab(view), 'datasets');
+  view.update((values) => openEvalsResults(values, 'eval'));
+  assert.equal(evalsTab(view), 'results', 'Scorecards on an old live link stays on the results');
+  view.set(EVAL_PLAN_STATE, 'an-earlier-plan');
   view.set(EVAL_LAUNCH_VIEW.step, 'launch');
   view.set(EVAL_LAUNCH_VIEW.retries, '5');
   view.update((values) => openEvalDatasetLaunch(values, 'shop-bugs'));
   assert.equal(view.get(EVAL_BENCH_VIEW), 'plan');
-  assert.equal(params.toString(), 'view=plan&evalRetries=5&dataset=shop-bugs');
+  assert.equal(params.toString(), 'evalRetries=5&view=plan&dataset=shop-bugs');
   assert.ok(validViewRoute(`#evals?${params}&evalStep=arms`));
+});
+
+test('a pinned ref needs the commits the gateway starts from', () => {
+  const problem = (source: object, taskProfile: 'dev' | 'proof' = 'dev') =>
+    evalLaunchCaseProblem({
+      label: 'Pinned',
+      objective: 'Fix it',
+      taskProfile,
+      source: { kind: 'git-ref', ref: 'main', ...source },
+      proof: { acceptanceCriteria: ['It works'], qaProfileId: 'qa' },
+    });
+  const baseSha = 'a'.repeat(40);
+  assert.match(problem({}) ?? '', /full base commit/);
+  assert.match(problem({ baseSha: 'abc123' }) ?? '', /full base commit/);
+  assert.equal(problem({ baseSha }), null);
+  assert.match(problem({ baseSha, headSha: 'abc' }) ?? '', /full head commit/);
+  assert.match(problem({ baseSha }, 'proof') ?? '', /full head commit/);
+  const headSha = 'b'.repeat(40);
+  assert.match(problem({ baseSha, headSha }, 'proof') ?? '', /repository/);
+  assert.equal(problem({ baseSha, headSha, repository: 'acme/shop' }, 'proof'), null);
+});
+
+test('a linked plan keeps its picks and plain arms, and names what it cannot carry', () => {
+  const plain = { id: 'candidate-2', enabled: true, runner: 'codex', model: 'm', label: 'Ünï' };
+  const linked = (state: object) => evalLinkedPlan(encodeEvalPlanState(state));
+  assert.equal(evalLinkedPlan(''), null);
+  assert.deepEqual(linked({ picked: ['a'], candidates: [plain, { ...plain, enabled: false }] }), {
+    picked: ['a'],
+    arms: [{ id: 'candidate-2', runner: 'codex', model: 'm', label: 'Ünï' }],
+    unsupported: [],
+  });
+  assert.deepEqual(
+    linked({
+      selected: [{}],
+      candidates: [{ ...plain, recipeLibraries: 'core', repeat: true, harnessRef: 'current' }],
+    })?.unsupported,
+    ['cases outside the dataset', 'recipe libraries', 'a repeated arm'],
+  );
+  assert.equal(evalLinkedPlan('not base64!')?.unsupported.length, 1);
 });

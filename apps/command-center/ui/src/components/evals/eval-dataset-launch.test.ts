@@ -3,13 +3,17 @@ import test from 'node:test';
 
 import type { EvalCaseCoverage, EvalDatasetCase, SlotStatus } from '@farmslot/protocol';
 
-import { candidateLabel, defaultRows } from './eval-cockpit-model.js';
+import { candidateLabel, defaultRows } from './eval-candidate-model.js';
+import { sanitizeSelectedCases } from './eval-cockpit-model.js';
+import { linkedCases } from './eval-cockpit-url-sync.js';
 import {
   datasetSelectedCases,
   evalLaunchProblems,
   pickedDatasetCases,
+  withStoredQaInputs,
 } from './eval-dataset-launch.js';
 import { evalCoverageView, evalSlotReadiness } from './eval-launch-readiness.js';
+import { updateSelectedCase } from './eval-suite-helpers.js';
 
 const stored = (caseId: string, prNumber: number): EvalDatasetCase => ({
   version: 1,
@@ -61,7 +65,30 @@ test('a launch needs cases, arms and arms that differ in more than their name', 
   assert.match(evalLaunchProblems(cases, [enabled, renamed])[0], /identical/);
   const libraries = { ...renamed, label: '', recipeLibraries: 'core, social-ai' };
   assert.deepEqual(evalLaunchProblems(cases, [enabled, libraries]), []);
+  const respelled = { ...libraries, id: 'third', recipeLibraries: 'social-ai  core' };
+  assert.match(evalLaunchProblems(cases, [libraries, respelled])[0], /identical/);
+  assert.deepEqual(evalLaunchProblems(cases, [enabled, { ...renamed, repeat: true }]), []);
   assert.match(candidateLabel(libraries, cases[0], []), /core \+ social-ai$/);
+});
+
+test('an edited proof copy reads its QA inputs back from the dataset, never from the link', () => {
+  const [entry] = datasetSelectedCases(data, null);
+  const qaInputs = { account: 'demo' };
+  const acceptanceCriteria = ['The total is right'];
+  const copy = updateSelectedCase(
+    { ...entry, taskProfile: 'proof', proof: { acceptanceCriteria, qaProfileId: 'qa', qaInputs } },
+    { label: 'Mine' },
+  );
+  assert.deepEqual(copy.proof?.qaInputs, qaInputs);
+  const link: unknown = JSON.parse(JSON.stringify(linkedCases([copy])));
+  assert.doesNotMatch(JSON.stringify(link), /"qaInputs"/);
+  const [restored] = sanitizeSelectedCases(link);
+  const [arm] = defaultRows();
+  assert.match(evalLaunchProblems([restored], [arm])[0], /QA inputs/);
+  const proofData = { ...data, cases: [{ caseId: 'case-1', proof: { qa: { inputs: qaInputs } } }] };
+  const [filled] = withStoredQaInputs([restored], proofData);
+  assert.deepEqual(filled.proof?.qaInputs, qaInputs);
+  assert.deepEqual(evalLaunchProblems([filled], [arm]), []);
 });
 
 test('coverage names the hosts that have the build, and says when none do', () => {

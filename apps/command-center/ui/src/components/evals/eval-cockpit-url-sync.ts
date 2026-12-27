@@ -2,7 +2,8 @@ import { isEvalTaskProfile } from '@farmslot/protocol';
 
 import { navigateHash } from '../../utils/url-state.js';
 
-import { sanitizeCandidateRows, sanitizeSelectedCases } from './eval-cockpit-model.js';
+import { sanitizeCandidateRows } from './eval-candidate-model.js';
+import { sanitizeSelectedCases } from './eval-cockpit-model.js';
 import {
   type CandidateRow,
   type EvalCockpitUrlState,
@@ -125,6 +126,16 @@ export function evalCockpitUrlStateChanged(
   return URL_STATE_FIELDS.some((key) => changed.has(key));
 }
 
+/** Stored cases are read from their dataset, and so are the QA inputs of a copy. */
+export function linkedCases(cases: readonly EvalSelectedCase[]): EvalSelectedCase[] {
+  return cases.flatMap((item) => {
+    if (item.datasetId) return [];
+    if (!item.proof?.qaInputs) return [item];
+    const { qaInputs: _qaInputs, ...proof } = item.proof;
+    return [{ ...item, proof }];
+  });
+}
+
 export function writeEvalCockpitUrlViewState(
   state: EvalCockpitUrlViewState,
   lastUrlState: string,
@@ -141,7 +152,7 @@ export function writeEvalCockpitUrlViewState(
     picker: state.referencePickerOpen || undefined,
     sort: state.caseSortKey,
     dir: state.caseSortDirection,
-    selected: state.selectedCases.filter((item) => !item.datasetId),
+    selected: linkedCases(state.selectedCases),
     picked: state.datasetPick ?? undefined,
     candidates: state.candidateRows,
     manual: state.manualEntryOpen || undefined,

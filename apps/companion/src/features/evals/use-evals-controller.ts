@@ -6,15 +6,18 @@ import {
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_VIEW,
   EVAL_DATASET_VIEW,
+  EVAL_PLAN_STATE,
   type EvalBenchComparison,
   type EvalBenchResult,
   type EvalDatasetGetResult,
   type EvalDatasetListResult,
+  evalLinkedPlan,
   evalRunGroups,
   type EvalsTab,
   evalsTab,
   Methods,
   openEvalDatasetLaunch,
+  openEvalsResults,
   openEvalsTab,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
@@ -80,6 +83,8 @@ export function useEvalsController() {
   const runs = useRunStore((state) => state.runs);
   const groups = useMemo(() => evalRunGroups(runs), [runs]);
   const [refreshing, setRefreshing] = useState(false);
+  const planState = view.get(EVAL_PLAN_STATE);
+  const plan = useMemo(() => evalLinkedPlan(planState), [planState]);
   const { queries } = reads;
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -93,6 +98,8 @@ export function useEvalsController() {
       mode: view.get(EVAL_DATASET_VIEW.mode),
       datasetId,
       launching: tab === 'plan' && Boolean(datasetId),
+      plan,
+      planKey: `${datasetId}:${planState}`,
       compared,
       list: reads.list,
       detail: reads.detail,
@@ -103,7 +110,8 @@ export function useEvalsController() {
     },
     actions: {
       setSegment: (next: EvalsSegment) => view.update((values) => openEvalsTab(values, next)),
-      setMode: (mode: EvalsResultsMode) => view.set(EVAL_DATASET_VIEW.mode, mode, 'replace'),
+      setMode: (mode: EvalsResultsMode) =>
+        view.update((values) => openEvalsResults(values, mode), 'replace'),
       openDataset: (id: string) =>
         view.update((values) => {
           values.set(EVAL_BENCH_VIEW, 'datasets');
@@ -114,7 +122,7 @@ export function useEvalsController() {
       showLive: () =>
         view.update((values) => {
           openEvalsTab(values, 'results');
-          values.set(EVAL_DATASET_VIEW.mode, 'live');
+          openEvalsResults(values, 'live');
         }),
       toggleCompared: (runId: string) =>
         view.set(EVAL_BENCH_COMPARE, toggleComparedTrial(compared, runId), 'replace'),
