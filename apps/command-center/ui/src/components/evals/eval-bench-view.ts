@@ -9,8 +9,11 @@ import {
   type EvalBenchFilter,
   type EvalBenchGroupMode,
   type EvalBenchResult,
+  evalBenchReviewsText,
+  type EvalBenchRollup,
   evalBenchRollups,
   type EvalBenchTrial,
+  evalBenchVerdictText,
   Methods,
   resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
@@ -99,6 +102,10 @@ export class EvalBenchView extends LitElement {
       : html`<span
           >${trial.reference.head ? 'Original usage not captured' : 'Original unavailable'}</span
         >`;
+  }
+  private reviews(row: EvalBenchRollup) {
+    const text = evalBenchReviewsText(row);
+    return text ? html`<br /><small data-testid="eval-bench-reviews">${text}</small>` : nothing;
   }
   private refresh() {
     return html`<button class="eval-button" @click=${() => void this.data.retry()}>
@@ -235,7 +242,7 @@ export class EvalBenchView extends LitElement {
                           </td>
                           <td>${r.problemType}<br /><small>${r.route} · ${r.effort}</small></td>
                           <td>${r.cases} / ${r.trials}</td>
-                          <td>${r.solved} / ${r.scored}</td>
+                          <td>${r.solved} / ${r.scored}${this.reviews(r)}</td>
                           <td>${r.mergeable} / ${r.mergeabilityKnown}</td>
                           <td>
                             ${r.pricedTrials ? cost(r.costUsd) : 'Unmetered'}<br /><small
@@ -303,9 +310,7 @@ export class EvalBenchView extends LitElement {
                             ${t.reference.head || 'Original unavailable'}</small
                           >
                         </td>
-                        <td>
-                          ${t.unscored ? `Unscored: ${t.unscored}` : (t.verdict ?? 'Unjudged')}
-                        </td>
+                        <td>${evalBenchVerdictText(t)}</td>
                         <td>${t.verdictVsMerged ?? 'Unjudged'}</td>
                         <td>${t.unscored ? 'Unscored' : (t.mergeable ?? 'Not assessed')}</td>
                         <td>

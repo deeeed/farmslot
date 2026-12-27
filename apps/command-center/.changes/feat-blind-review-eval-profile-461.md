@@ -1,1 +1,1 @@
-- Extend the Evals page browser proof to review cases: refused commit ranges, refused recipe libraries and queued trials, on desktop and phone.
+- Extend the Evals page browser proof to review cases: refused commit ranges, refused recipe libraries and queued trials, compared finding counts, on desktop and phone.

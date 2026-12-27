@@ -169,3 +169,8 @@ export function storedReviewInput(
     throw new Error('Frozen review experiment input identity changed.');
   return reviewInput;
 }
+
+/** Either original commit names the change on GitHub, where its review can be read. */
+export function reviewCommitMarkers({ source }: EvalReviewInput): string[] {
+  return [source.baseSha, source.headSha].flatMap((sha) => [sha, sha.slice(0, 7)]);
+}

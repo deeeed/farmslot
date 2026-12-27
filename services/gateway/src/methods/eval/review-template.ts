@@ -90,7 +90,12 @@ export async function resolveReviewTemplate(
   candidateTemplatePath: string | undefined,
   options: { domain?: string; env?: NodeJS.ProcessEnv },
 ) {
-  const { template } = axes;
+  const { template, prompt } = axes;
+  // A prompt is only a label here: two arms that differ by it alone would run the same review.
+  if (prompt && (prompt.path || prompt.hash || (prompt.name && prompt.name !== 'review')))
+    throw new Error(
+      'A review trial takes its instructions from its checklist. Compare prompts as checklists: name a review-pr template, or pass candidateTemplatePath.',
+    );
   const requested = template?.path?.trim() || template?.name?.trim();
   const source: ReviewTemplateSource = candidateTemplatePath
     ? {

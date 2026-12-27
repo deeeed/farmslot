@@ -5,11 +5,14 @@ import type { EvalExperimentCreateParams, EvalTrialStartParams } from '@farmslot
 
 import type { GitHubService, RestServiceOpts } from '../integrations/github-client.js';
 
+import { resolveReviewTemplate } from '../methods/eval/review-template.js';
+
 import { parseEvalReviewOutput } from './review-output.js';
 import {
   assertReviewCaseRange,
   resolveReviewInput,
   reviewCaseSource,
+  reviewCommitMarkers,
   reviewDiffProvenance,
   reviewTrialParams,
 } from './review-profile.js';
@@ -100,6 +103,10 @@ test('admission freezes the verified range as neutral commits', async () => {
   assert.deepEqual([treeSha, baseTreeSha], [headTree, baseTree]);
   assert.match(`${scrubbedBaseSha} ${scrubbedHeadSha}`, /^[a-f0-9]{40} [a-f0-9]{40}$/);
   assert.notEqual(scrubbedHeadSha, headCommit);
+  const markers = reviewCommitMarkers(reviewInput);
+  for (const sha of [baseCommit, headCommit])
+    for (const marker of [sha, sha.slice(0, 7)])
+      assert.ok(markers.includes(marker), `${marker} is kept from the reviewer`);
   const { files, additions, deletions } = reviewDiffProvenance(reviewInput, diffText, repository);
   assert.deepEqual([files, additions, deletions], [1, 1, 1]);
 
@@ -155,4 +162,12 @@ test('an answer counts only with a report and comments inside the checkout', () 
     ['# Review', text({ line: 0 }), /source-relative path/],
   ] as const)
     assert.throws(() => parseEvalReviewOutput(report, comments), expected);
+});
+
+test('a prompt that no trial would run is refused; the checklist is what an arm compares', async () => {
+  const resolve = (prompt: { name?: string; hash?: string; path?: string }) =>
+    resolveReviewTemplate('shop', { prompt }, undefined, {});
+  assert.equal((await resolve({ name: 'review' })).entry.flow, 'dev');
+  for (const prompt of [{ name: 'strict' }, { name: 'review', hash: 'abc' }, { path: 'a.md' }])
+    await assert.rejects(resolve(prompt), /Compare prompts as checklists/);
 });

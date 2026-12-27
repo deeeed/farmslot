@@ -719,6 +719,32 @@ for (const verdict of ['pass', 'issues'] as const) {
   });
 }
 
+test('a review package has its report once both of its files are captured', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-review-report-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  const { packagePath, blind } = run.engineState!.evalExperiment!;
+  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
+  const source = { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) };
+  blind!.reviewInput = { version: 1, source };
+  await writeResultPackageManifest(packagePath, {
+    ...(await readResultPackageManifest(packagePath)),
+    evidenceRequirements: [{ id: 'report', label: 'Report', state: 'missing' }],
+  });
+  const report = path.join(root, 'task/artifacts/review-report.md');
+  await writeFile(report, '# Review\n');
+  await writeFile(path.join(root, 'task/artifacts/line-comments.json'), '{"comments":[]}');
+  const { evidenceRequirements } = await freezeEvalFirstOutputPackage(run, {});
+  assert.deepEqual(evidenceRequirements, [
+    {
+      id: 'report',
+      label: 'Report',
+      state: 'present',
+      artifactPaths: ['artifacts/review-report.md', 'artifacts/line-comments.json'],
+    },
+  ]);
+});
+
 for (const retained of [true, false]) {
   test(`a fix turn is packaged beside the first output; frozen bundle retained: ${retained}`, async (t) => {
     const root = await mkdtemp(path.join(tmpdir(), 'eval-fix-turn-'));

@@ -211,7 +211,14 @@ async function proveResults(context, size) {
   await checked(context, `${size}-live`);
   await drive.click(test('evals-results-eval'));
   await drive.reach((s) => /shop-bench/.test(s.scores) && /GPT-5\.5/.test(s.scores), 'scorecards');
+  await drive.reach((s) => /3 findings in 1 review/.test(s.scores), 'finding counts per arm');
   await checked(context, `${size}-scorecards`);
+  await open(context, '#evals?view=results&compare=bench-review-1,bench-review-2');
+  await drive.reach(
+    (s) => /3 findings · 3 major/.test(s.scores) && /1 finding · 1 major/.test(s.scores),
+    'two reviews compared by their findings',
+  );
+  await checked(context, `${size}-review-comparison`);
   await open(context, '#evals?view=datasets&evalMode=live');
   await drive.reach((s) => s.trials.length === 3 && s.bars === 1, 'an old live link');
   await drive.click(test('evals-results-eval'));

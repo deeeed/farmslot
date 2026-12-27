@@ -53,6 +53,11 @@ export function EvalRunIdentity({
             {view.jiraKey}
           </Text>
         ) : null}
+        {view.reviewRange ? (
+          <Text testID="companion-eval-review-range" style={styles.text}>
+            {view.reviewRange}
+          </Text>
+        ) : null}
         {view.trialLabel ? <Text style={styles.muted}>{view.trialLabel}</Text> : null}
         {showId ? (
           <Text testID="companion-eval-opaque-id" style={styles.muted}>

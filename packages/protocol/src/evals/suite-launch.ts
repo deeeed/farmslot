@@ -182,6 +182,15 @@ export function evalRecipeLibrariesProblem(
     : null;
 }
 
+/** The selection an arm runs with. A reviewer runs no recipe, whether or not its arm says so. */
+export function evalCaseRecipeLibraries(
+  taskProfile: EvalTaskProfile,
+  recipeLibraries: readonly string[] | undefined,
+): string[] | undefined {
+  if (recipeLibraries?.length) return [...recipeLibraries];
+  return taskProfile === 'review' || recipeLibraries ? [] : undefined;
+}
+
 /** What the `No recipes` choice means to the operator who makes it. */
 export const EVAL_NO_RECIPES_HELP =
   'A baseline without recipe libraries or the recipe harness. It always runs in the blind capsule.';

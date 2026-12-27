@@ -1,2 +1,2 @@
-- Run blind `review` eval trials: a reviewer reads a frozen base to head change on neutral commits, leaves `review-report.md` and `line-comments.json`, and is scored on its findings. A trial that changes its checkout is invalid.
-- Record the reference diff of proof eval cases whose source is a pinned git ref.
+- Run blind `review` eval trials: a reviewer reads a frozen base to head change on neutral commits, leaves `review-report.md` and `line-comments.json`, and is scored on its findings. A trial that changes its checkout is invalid, also after its reviewer reports completion.
+- Read the finding counts of review trials from benchmark records.

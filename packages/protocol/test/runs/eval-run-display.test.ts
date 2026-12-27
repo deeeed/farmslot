@@ -60,6 +60,23 @@ test('an empty library selection is its own arm, and an omitted one is none', ()
   assert.deepEqual(armOf(), [null, false]);
 });
 
+test('a review trial names the change it reads, and a search finds it by commit', () => {
+  const [baseSha, headSha] = ['1a2b3c4', '5d6e7f8'].map((sha) => sha.padEnd(40, '0'));
+  const change = { baseSha, headSha, treeSha: 'c'.repeat(40), diffSha256: 'd'.repeat(64) };
+  const evalCase = { caseId: 'cart', source, problemStatement: TASK };
+  const reviewed = {
+    evalDisplay: buildEvalRunDisplay(
+      { ...evalCase, reviewInput: { version: 1, source: change } },
+      {},
+    ),
+    ticketOrPr: 'EVAL-1',
+  };
+  assert.equal(evalRunIdentityView(reviewed)?.reviewRange, 'Review 1a2b3c4..5d6e7f8');
+  assert.ok(evalRunSearchTerms(reviewed).includes(headSha));
+  const other = { evalDisplay: buildEvalRunDisplay(evalCase, {}), ticketOrPr: 'EVAL-1' };
+  assert.equal(evalRunIdentityView(other)?.reviewRange, null);
+});
+
 test('a stored empty selection is valid only without libraries', () => {
   const none = { requested: [], resolved: [], harnessLibraries: '' };
   assert.equal(isEvalRecipeLibrarySelection(none), true);

@@ -45,6 +45,22 @@ test('original verdict never falls back to the merged score or leaks raw record 
   assert.throws(() => parseBenchTrial({ ...value, usage: { costUsd: -1 } }, 'hash'));
 });
 
+test('a review record carries its finding counts, and a malformed count is refused', () => {
+  const value = fixture();
+  const reviewOutput = { sha256: 'a'.repeat(64), findings: 2, severities: { major: 2 } };
+  const record = (output: unknown) => ({
+    ...value,
+    outcome: { ...value.outcome, reviewOutput: output },
+  });
+  const parsed = parseBenchTrial(record({ ...reviewOutput, report: 'private' }), 'hash');
+  assert.deepEqual(parsed.reviewOutput, reviewOutput);
+  assert.equal('reviewOutput' in parseBenchTrial(value, 'hash'), false);
+  assert.throws(
+    () => parseBenchTrial(record({ ...reviewOutput, findings: -1 }), 'hash'),
+    /Invalid benchmark review output/,
+  );
+});
+
 test('configured index reads actual records, refreshes edits and rejects escaping paths', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'eval-bench-'));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -296,6 +296,8 @@ test('a pinned-commit review case is stored, validated and queued over RPC', asy
   for (const run of runs) {
     const link = run.engineState?.evalExperiment;
     const frozen = link?.blind?.reviewInput?.source;
+    for (const sha of [baseCommit, headCommit])
+      assert.ok(link?.blind?.forbiddenInputs.includes(sha), 'both original commits stay hidden');
     assert.deepEqual([frozen?.baseSha, frozen?.headSha], [baseCommit, headCommit]);
     assert.equal(
       link?.blind?.baseSha,

@@ -1,3 +1,4 @@
+import type { EvalReviewRange } from './eval-review.js';
 import type { EvalPackageSourceKind } from './evals.js';
 
 /**
@@ -15,6 +16,8 @@ export interface EvalRunDisplay {
   sourceTitle?: string;
   sourceUrl?: string;
   jiraKey?: string;
+  /** The change a review trial reads, by its original commits. */
+  reviewRange?: EvalReviewRange;
   /** The label the operator gave the trial; absent for a generated one. */
   trialLabel?: string;
   /** The recipe libraries of this arm; empty when the trial uses its domain's own. */

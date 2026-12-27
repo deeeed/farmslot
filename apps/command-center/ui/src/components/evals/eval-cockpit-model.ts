@@ -261,6 +261,13 @@ export function mockPackageSourceFromExperimentSource(
   };
 }
 
+/** A review's commits are its range: a stale pair kept from before an edit would contradict it. */
+function launchSource({ taskProfile, source }: EvalSelectedCase): EvalSelectedCase['source'] {
+  if (taskProfile !== 'review' || source.kind !== 'git-ref') return source;
+  const { baseSha: _base, headSha: _head, ...ref } = source;
+  return ref;
+}
+
 export function launchCaseForSelected(
   selected: EvalSelectedCase,
   projectFallback = '',
@@ -269,7 +276,7 @@ export function launchCaseForSelected(
     project: selected.project || projectFallback.trim(),
     label: selected.label,
     taskProfile: selected.taskProfile,
-    source: selected.source,
+    source: launchSource(selected),
     objective: selected.objective,
     // A basket case keys itself with a local hash; only a stored case's digest is the gateway's.
     ...(selected.datasetId ? { objectiveHash: selected.objectiveHash } : {}),

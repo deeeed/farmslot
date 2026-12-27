@@ -5,6 +5,8 @@ import path from 'node:path';
 
 import { readTaskProvenance } from '@farmslot/agent-runtime';
 import {
+  EVAL_REVIEW_COMMENTS,
+  EVAL_REVIEW_REPORT,
   type EvalEvidenceRequirement,
   evalFixTurnForPackage,
   type EvalPackageAxes,
@@ -439,6 +441,8 @@ function finalizeEvidenceRequirements(
   input: VisualEvidence & {
     diff: FamilyDiffProvenance;
     validationEvidence: FamilyObservabilityArtifact[];
+    /** The files that make up the worker's report. */
+    reportPaths: string[];
   },
 ): EvalEvidenceRequirement[] | undefined {
   if (!requirements) return undefined;
@@ -453,8 +457,8 @@ function finalizeEvidenceRequirements(
           : requirement.artifactPaths,
       };
     }
-    if (requirement.id === 'report' && artifactPaths.has('artifacts/report.md')) {
-      return { ...requirement, state: 'present', artifactPaths: ['artifacts/report.md'] };
+    if (requirement.id === 'report' && input.reportPaths.every((file) => artifactPaths.has(file))) {
+      return { ...requirement, state: 'present', artifactPaths: input.reportPaths };
     }
     if (requirement.id === 'visuals' && input.visualEvidence.length > 0) {
       return {
@@ -630,6 +634,9 @@ async function captureEvalPackage(
     evidenceRequirements: finalizeEvidenceRequirements(currentPackage.evidenceRequirements, {
       diff,
       validationEvidence,
+      reportPaths: link.blind?.reviewInput
+        ? [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS]
+        : ['artifacts/report.md'],
       ...visuals,
     }),
     metrics,

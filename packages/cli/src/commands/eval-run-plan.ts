@@ -4,6 +4,7 @@ import {
   evalArmAxes,
   type EvalBenchTrial,
   evalCandidateVariant,
+  evalCaseRecipeLibraries,
   evalCaseReviewRetries,
   evalCellTrialId,
   type EvalDatasetGetResult,
@@ -157,11 +158,13 @@ function launchArm(
   { taskProfile }: EvalLaunchCase,
   reviewMaxRetries?: number,
 ): EvalLaunchArm {
-  const { runner, model, recipeLibraries } = arm;
+  const { runner, model } = arm;
+  const recipeLibraries = evalCaseRecipeLibraries(taskProfile, arm.recipeLibraries);
   const noRecipes = recipeLibraries?.length === 0;
   const templateName = template?.split('/').pop() ?? taskProfile;
   return {
     ...arm,
+    recipeLibraries,
     variant: evalCandidateVariant({ taskProfile, templateName, runner, model }),
     axes: {
       ...evalArmAxes({ taskProfile, runner, model, reviewMaxRetries, noRecipes }),

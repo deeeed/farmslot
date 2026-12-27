@@ -416,11 +416,12 @@ export async function resolveEvalSource(
 export async function writeMergedPrInputs(
   evalRoot: string,
   resolved: ResolvedEvalSource,
+  isReview: boolean,
 ): Promise<FamilyObservabilityArtifact[]> {
   const inputsDir = path.join(evalRoot, 'inputs');
   if (!resolved.mergedPr) {
-    // A pinned ref has no diff of its own; a proof or review case resolved one from its commits.
-    if (resolved.source.kind !== 'git-ref' || resolved.diffText === undefined) return [];
+    // A pinned ref has no diff of its own; a review case resolved one from its commits.
+    if (!isReview || resolved.diffText === undefined) return [];
     await mkdir(inputsDir, { recursive: true });
     await writeFile(path.join(inputsDir, 'reference-diff.txt'), resolved.diffText, 'utf-8');
     return [

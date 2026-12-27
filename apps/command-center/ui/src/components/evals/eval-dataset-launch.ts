@@ -143,6 +143,10 @@ export function evalLaunchProblems(
       const problem = evalRecipeLibrariesProblem(cases, candidateRecipeLibraries(row));
       return problem ? [problem] : [];
     }),
+    ...(arms.some((row) => row.promptHash.trim()) &&
+    cases.some((item) => item.taskProfile === 'review')
+      ? ['A review case takes its instructions from a checklist. Compare prompts as templates.']
+      : []),
     ...(hasIdenticalArms(cases, arms, reviewMaxRetries)
       ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
       : []),

@@ -18,11 +18,15 @@ import { parseSkillReviewLineComments } from '../review-workspaces/line-comments
 import { readOptionalRetainedRunText } from '../run-completion/retained-artifacts.js';
 import { atomicWriteTextFile, sha256Text } from '../run-engine/diff-artifact-utils.js';
 
+import { isRunArtifactBundleRef } from './proof-bundle-ref.js';
+
 type FirstOutput = NonNullable<EvalBlindTrial['firstOutput']>;
 
 export interface EvalReviewOutput {
   report: string;
   comments: ReviewLineComment[];
+  /** The retained capture both files were read from. */
+  bundle?: RunArtifactBundleRef;
 }
 
 /** Keeps a path inside the checkout, as the review workspace does. */
@@ -86,7 +90,7 @@ export async function freezeReviewOutput(
     // An unusable answer is the trial's result: it is recorded as invalid with this reason.
     return (error as Error).message;
   }
-  const text = JSON.stringify({ version: 1, runId: run.id, reviewInput, ...output });
+  const text = JSON.stringify({ version: 1, runId: run.id, reviewInput, ...output, bundle });
   const file = path.join(path.dirname(link.packagePath), 'first-output.review.json');
   await atomicWriteTextFile(file, text);
   firstOutput.reviewPackage = { path: file, sha256: sha256Text(text) };
@@ -112,7 +116,13 @@ export async function readReviewOutput(
     typeof value.report !== 'string'
   )
     throw new Error('Frozen review output or the change it reviewed was altered');
-  return parseEvalReviewOutput(value.report, JSON.stringify({ comments: value.comments }));
+  const { bundle } = value;
+  if (bundle !== undefined && !isRunArtifactBundleRef(bundle))
+    throw new Error('Frozen review bundle reference is invalid');
+  return {
+    ...parseEvalReviewOutput(value.report, JSON.stringify({ comments: value.comments })),
+    ...(bundle ? { bundle } : {}),
+  };
 }
 
 /** What the scorecard counts; empty for a trial that left no usable review. */

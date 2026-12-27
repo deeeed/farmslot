@@ -112,6 +112,9 @@ export function renderEvalIdentity(view: EvalRunIdentityView, detail: boolean) {
         >`
       : html`<span data-testid="eval-run-source">${view.caseLabel}</span>`}
     ${view.jiraKey ? html`<span data-testid="eval-run-jira">${view.jiraKey}</span>` : nothing}
+    ${view.reviewRange
+      ? html`<span data-testid="eval-run-review-range">${view.reviewRange}</span>`
+      : nothing}
     ${view.trialLabel ? html`<span title="Trial label">${view.trialLabel}</span>` : nothing}
     ${detail
       ? html`<span class="eval-opaque-id" data-testid="eval-run-opaque-id">${view.opaqueId}</span>`

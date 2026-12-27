@@ -43,3 +43,23 @@ test('a review case shows its profile and pinned change; other cases show no ran
   assert.match(render(entry), /<span>review<\/span>.*example\/shop · main.*1a2b3c4\.\.5d6e7f8/);
   assert.doesNotMatch(render({ ...entry, taskProfile: 'dev' }), /1a2b3c4/);
 });
+
+test('a live review trial names the change it reads', async () => {
+  const { EvalRunIdentity } = await import('../../components/EvalRunIdentity');
+  const view = {
+    title: 'Review the cart change',
+    taskSummary: null,
+    caseLabel: 'example/shop · main',
+    sourceUrl: null,
+    jiraKey: null,
+    reviewRange: 'Review 1a2b3c4..5d6e7f8',
+    trialLabel: null,
+    blind: true,
+    arm: 'No recipes',
+    opaqueId: 'EVAL-1',
+  };
+  const render = (reviewRange: string | null) =>
+    renderToStaticMarkup(React.createElement(EvalRunIdentity, { view: { ...view, reviewRange } }));
+  assert.match(render(view.reviewRange), /companion-eval-review-range">Review 1a2b3c4\.\.5d6e7f8</);
+  assert.doesNotMatch(render(null), /companion-eval-review-range/);
+});

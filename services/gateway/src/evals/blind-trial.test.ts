@@ -224,6 +224,7 @@ const {
   DEFAULT_BLIND_KEEP_IGNORED,
   freezeBlindTrialFirstOutput,
   prepareBlindTrialGit,
+  recheckReviewCheckout,
   restoreBlindTrialGit,
   restoreFinishedBlindTrialGit,
   verifyBlindTrialForDispatch,
@@ -494,6 +495,29 @@ test('a review that cannot be scored freezes as invalid with its reason', async 
     run.engineState!.evalExperiment!.blind!.invalidReason,
     'The reviewer left no report.',
   );
+});
+
+test('a reviewer that edits after its first output voids the trial once it is idle', async (t) => {
+  await fixture(t);
+  const blind = () => run.engineState!.evalExperiment!.blind!;
+  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
+  await freezeBlindTrialFirstOutput(run.id);
+  const before = verifications;
+  verifyAllowed = false;
+  await recheckReviewCheckout(run.id);
+  assert.equal(verifications, before, 'an author trial may keep working');
+
+  blind().reviewInput = {
+    version: 1,
+    source: { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) },
+  };
+  verifyAllowed = true;
+  await recheckReviewCheckout(run.id);
+  assert.equal(blind().invalidReason, undefined, 'an untouched checkout stays valid');
+  verifyAllowed = false;
+  await recheckReviewCheckout(run.id);
+  assert.ok(blind().invalidReason);
+  assert.equal(captures, 1, 'the first output itself is never recaptured');
 });
 
 test('a finished trial restores its own Git and reports why it could not', async (t) => {

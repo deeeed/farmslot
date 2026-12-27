@@ -232,11 +232,43 @@ for (const [runId, runner, model, verdict, costUsd] of bench)
       usage: { costUsd, turns: 41, wallMinutes: 21 },
     }),
   );
+// Two finished reviews of one pinned change, for the scorecards and their comparison.
+const reviewBench = [
+  ['bench-review-1', 'codex', 'GPT-6.3', 3],
+  ['bench-review-2', 'claude', 'Sonnet 5.6', 1],
+] as const;
+for (const [runId, runner, model, major] of reviewBench)
+  writeFileSync(
+    path.join(benchRoot, `trial-records/${runId}.json`),
+    JSON.stringify({
+      schema: 'bench-trial/1',
+      runId,
+      dataset: 'shop-bench',
+      task: {
+        item: 'Review of the cart change',
+        profile: 'review',
+        area: 'Checkout',
+        sizeClass: 'small',
+        refRepo: 'example/shop',
+        refPr: 77,
+      },
+      arm: { runner, model, modelId: model.toLowerCase(), effort: 'high', route: 'hosted' },
+      reference: { prereview: { base: 'base', head: 'head' } },
+      outcome: {
+        vsPrereview: { verdict: 'ACCEPTABLE-ALT' },
+        reviewOutput: { sha256: 'a'.repeat(64), findings: major, severities: { major } },
+      },
+      usage: { costUsd: 1, turns: 9, wallMinutes: 4 },
+    }),
+  );
 writeFileSync(
   path.join(benchRoot, 'trial-records/index.json'),
   JSON.stringify({
     schema: 'bench-trial-index/1',
-    trials: bench.map(([runId]) => ({ runId, file: `trial-records/${runId}.json` })),
+    trials: [...bench, ...reviewBench].map(([runId]) => ({
+      runId,
+      file: `trial-records/${runId}.json`,
+    })),
   }),
 );
 process.exit(0);

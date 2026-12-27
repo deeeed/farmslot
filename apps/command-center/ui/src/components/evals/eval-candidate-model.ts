@@ -260,7 +260,9 @@ export function candidateRowForProfile(
   taskProfile: EvalTaskProfile,
 ): CandidateRow {
   // A reviewer runs no recipe, so its arm records neither libraries nor the recipe harness.
-  const own = taskProfile === 'review' ? { ...row, noRecipes: true } : row;
+  // Its checklist is its prompt, whatever profile the row was first made for.
+  const own: CandidateRow =
+    taskProfile === 'review' ? { ...row, noRecipes: true, promptName: 'review' } : row;
   return own.promptName.trim() ? own : { ...own, promptName: taskProfile };
 }
 

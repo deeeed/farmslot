@@ -61,6 +61,8 @@ const { unavailableDiff } = await import('./package-store.js');
 const { scrubbedProofSource } = await import('./proof-scrubbed-commits.js');
 const { freezeReviewOutput, readReviewOutput, reviewOutputRecord } =
   await import('./review-output.js');
+const { verifySuppliedOutput } = await import('./supplied-output.js');
+const { sha256Text } = await import('../run-engine/diff-artifact-utils.js');
 
 const sha = (letter: string) => letter.repeat(40);
 const source = scrubbedProofSource(
@@ -176,6 +178,22 @@ test('a review trial finishes with its two artifacts, which its judge scores', a
   assert.match(judge, /Judge a code review/);
   assert.match(judge, /Wrong total/);
   assert.match(judge, /````markdown\n# Review/, 'the report cannot close its own fence');
+
+  // A restart rebuilds the first output from its checkpoint, which keeps no bundle of its own.
+  const bundle = { storeId: 's', bundleDigest: 'b', taskKey: 'k', manifestDigest: 'm' };
+  const refreeze = (value: unknown) => {
+    const kept = { ...JSON.parse(readFileSync(frozen.reviewPackage!.path, 'utf8')), bundle: value };
+    const file = path.join(root, 'eval/recovered.json');
+    writeFileSync(file, JSON.stringify(kept));
+    return {
+      ...firstOutput(),
+      reviewPackage: { path: file, sha256: sha256Text(JSON.stringify(kept)) },
+    };
+  };
+  const recovered = refreeze(bundle);
+  await verifySuppliedOutput(run, recovered);
+  assert.deepEqual(recovered.artifactBundle, bundle);
+  await assert.rejects(verifySuppliedOutput(run, refreeze('x')), /bundle reference is invalid/);
 
   // The worker's later edits never reach the frozen answer; a changed freeze is refused.
   put(path.join(taskDir, 'artifacts/review-report.md'), '# Rewritten\n');

@@ -395,6 +395,32 @@ export async function verifyBlindTrialForDispatch(
     );
 }
 
+/** Why the trial's isolation no longer holds. The caller rechecks slot ownership afterwards. */
+async function isolationProblem(run: Run): Promise<string | undefined> {
+  try {
+    const attempt = await verifyBlindTrialGit(run);
+    return attempt && `Blind trial worker attempted GitHub access: ${attempt}`;
+  } catch (error) {
+    // Retain failed isolation as invalid evidence, but never cross an ownership boundary.
+    return (error as Error).message;
+  }
+}
+
+/** A reviewer can still edit after it signals completion: checked again once it is idle. */
+export async function recheckReviewCheckout(runId: string): Promise<void> {
+  const run = getRun(runId);
+  const blind = run?.engineState?.evalExperiment?.blind;
+  if (!run || !blind?.reviewInput || !blind.firstOutput || blind.invalidReason) return;
+  const epoch = await ownedEpoch(run);
+  const invalidReason = await isolationProblem(run);
+  await ownedEpoch(run, epoch);
+  if (invalidReason)
+    await persistRunNow(
+      updateBlind(runId, { ...blind, invalidReason }),
+      'review trial checkout changed after its first output',
+    );
+}
+
 const firstOutputCaptures = new Map<string, Promise<void>>();
 
 export function freezeBlindTrialFirstOutput(runId: string): Promise<void> {
@@ -488,15 +514,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
   } else {
     if (run.steps.some((step) => step.name === 'review' && step.startedAt))
       invalidReason = 'First output was not frozen before review started.';
-    if (usesEvalTrialCapsule(blind)) {
-      try {
-        const attempt = await verifyBlindTrialGit(run);
-        if (attempt) invalidReason ??= `Blind trial worker attempted GitHub access: ${attempt}`;
-      } catch (error) {
-        // Retain failed isolation as invalid evidence, but never cross an ownership boundary.
-        invalidReason ??= (error as Error).message;
-      }
-    }
+    if (usesEvalTrialCapsule(blind)) invalidReason ??= await isolationProblem(run);
     await assertOwner();
     const snapshot = await captureRunDiffSnapshot(run);
     await assertOwner();

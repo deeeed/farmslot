@@ -44,7 +44,7 @@ import {
   readSlotRow,
   updateSlotStatusIf,
 } from '../core/index.js';
-import { freezeBlindTrialFirstOutput } from '../evals/blind-trial.js';
+import { freezeBlindTrialFirstOutput, recheckReviewCheckout } from '../evals/blind-trial.js';
 import {
   EVAL_WORKER_BLOCKED_OUTPUT,
   evalJudgeCompleted,
@@ -438,6 +438,7 @@ async function freezeEvalWorkerFacts(run: Run, context: PostDispatchStepContext)
     updateRunStep(run.id, S.REVIEW, { detail: 'Waiting for the first worker turn to finish' });
     await (context.waitForEvalWorkerProgress?.() ?? delay(250));
   }
+  await recheckReviewCheckout(run.id);
   await (context.captureEvalWorkerOutput ?? captureRunOutput)(run.id, true, true);
   const cost = await (context.extractEvalWorkerCost ?? extractAndPersistSessionCost)(run.id);
   const current = getRun(run.id);

@@ -364,7 +364,11 @@ async function freezeExperiment(input: {
   const { experimentManifestPath, referencePackagePath, rubricId, rubricVersion } = input;
   const { experimentId, experimentKey, familyId, evalCaseId } = input;
   await mkdir(path.join(evalRoot, 'artifacts', RESULT_PACKAGE_DIR), { recursive: true });
-  const contextArtifacts = await writeMergedPrInputs(evalRoot, resolved);
+  const contextArtifacts = await writeMergedPrInputs(
+    evalRoot,
+    resolved,
+    params.taskProfile === 'review',
+  );
 
   const referencePackage = await writeResultPackageManifest(
     referencePackagePath,

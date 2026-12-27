@@ -2,9 +2,10 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import {
+  evalBenchReviewsText,
   type EvalBenchRollup,
   evalBenchRollups,
-  type EvalBenchTrial,
+  evalBenchVerdictText,
   formatHarnessModelLabel,
   resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
@@ -16,11 +17,8 @@ const RECENT_TRIALS = 20;
 
 const usd = (value: number | null) => (value == null ? 'unmetered' : `$${value.toFixed(2)}`);
 
-function verdictOf(trial: EvalBenchTrial): string {
-  return trial.unscored ? `Unscored: ${trial.unscored}` : (trial.verdict ?? 'Unjudged');
-}
-
 function RollupCard({ row }: { row: EvalBenchRollup }) {
+  const reviews = evalBenchReviewsText(row);
   return (
     <View testID="evals-scorecard" style={styles.card}>
       <View style={styles.spread}>
@@ -35,6 +33,7 @@ function RollupCard({ row }: { row: EvalBenchRollup }) {
         {row.problemType} · {row.route} · {row.effort}
       </Text>
       <Text style={styles.figure}>
+        {reviews ? `${reviews} · ` : ''}
         {row.mergeable}/{row.mergeabilityKnown} mergeable · {row.trials}{' '}
         {row.trials === 1 ? 'trial' : 'trials'} · {usd(row.pricedTrials ? row.costUsd : null)}
       </Text>
@@ -59,7 +58,7 @@ function Comparison({ state }: Pick<EvalsScreenModel, 'state'>) {
           <Text style={styles.title}>
             {formatHarnessModelLabel(resolveEvalHarnessIdentity(trial).id, trial.model)}
           </Text>
-          <Text style={styles.figure}>{verdictOf(trial)}</Text>
+          <Text style={styles.figure}>{evalBenchVerdictText(trial)}</Text>
           <Text style={styles.body}>
             Merged output: {trial.verdictVsMerged ?? 'unjudged'} · {trial.usage.turns ?? '—'} turns
             · {usd(trial.usage.costUsd)}
@@ -104,7 +103,7 @@ export function ScorecardsSection({ state, actions }: EvalsScreenModel) {
           >
             <Text style={styles.title}>{trial.item}</Text>
             <Text style={styles.body}>
-              {trial.model} · {verdictOf(trial)}
+              {trial.model} · {evalBenchVerdictText(trial)}
             </Text>
           </Pressable>
         );

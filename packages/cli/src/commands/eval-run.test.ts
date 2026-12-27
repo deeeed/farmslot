@@ -142,6 +142,11 @@ test('a review wave carries its commits, and never a fix budget', async () => {
     evalRun(gateway(replies), options({ arm: ['codex/m1,recipes=core'] })),
     /not available with review cases/,
   );
+  // A reviewer runs no recipe either way, so the baseline would pay for the same review twice.
+  await assert.rejects(
+    evalRun(gateway(replies), options({ arm: ['codex/m1', 'codex/m1,recipes=none'] })),
+    /Two arms are identical/,
+  );
 });
 
 test('a wave that breaks a guard is refused before any write', async () => {

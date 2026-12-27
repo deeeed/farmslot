@@ -35,6 +35,7 @@ const view: EvalRunIdentityView = {
   caseLabel: 'acme/app#40348',
   sourceUrl: 'https://github.com/acme/app/pull/40348',
   jiraKey: 'ASSETS-4452',
+  reviewRange: null,
   trialLabel: null,
   blind: true,
   arm: 'core + social-ai',

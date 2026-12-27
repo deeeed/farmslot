@@ -144,6 +144,15 @@ test('a review case keeps its commits through a basket edit and a link, and bloc
   const baseline = { ...arm, id: 'baseline', noRecipes: true };
   assert.match(evalLaunchProblems([item], [arm, baseline], 0)[0], /identical/);
   assert.equal(launchCaseForSelected({ ...item, taskProfile: 'dev' }).baseCommit, undefined);
+  assert.match(
+    evalLaunchProblems([item], [{ ...arm, promptHash: 'abc' }], 0)[0],
+    /instructions from a checklist/,
+  );
+  // The gateway fills a pinned ref's commits from the range, so an old pair is never sent.
+  const ref = { kind: 'git-ref' as const, ref: 'main', repository: 'example/shop' };
+  const pinned = { ...item, source: { ...ref, baseSha: baseCommit, headSha: headCommit } };
+  const moved = updateSelectedCase(pinned, { headCommit: 'd'.repeat(40) });
+  assert.deepEqual(launchCaseForSelected(moved).source, ref);
 });
 
 test('review arms pick among the review checklists of the project', () => {

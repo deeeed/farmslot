@@ -2494,6 +2494,36 @@ for (const mode of ['autonomous', 'interactive'] as const) {
   });
 }
 
+test('a review trial is checked again once its worker is idle, before any judge', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-review-idle-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = createRun({
+    flowType: 'dev',
+    mode: 'autonomous',
+    project: 'generic-project',
+    ticketOrPr: 'EVAL-REVIEW-IDLE',
+    slotId: 'eval-slot',
+    completionPolicy: 'artifact-only',
+  });
+  t.after(() => deleteTestRunIfPresent(run.id));
+  const { taskFile, engineState } = await firstOutputFixture(root, getRun(run.id)!);
+  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
+  engineState!.evalExperiment!.blind!.reviewInput = {
+    version: 1,
+    source: { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) },
+  };
+  updateRun(run.id, { taskFile, engineState });
+  // This run holds no slot, so the check cannot vouch for its checkout and refuses to go on.
+  await assert.rejects(
+    executeReviewStep(run.id, {
+      ...restartReplayContext(),
+      readEvalWorkerProgress: async () => ({ kind: 'idle' }),
+      executeReviewForRun: async () => assert.fail('An unchecked review must not be judged'),
+    }),
+    /no longer owns its slot epoch/,
+  );
+});
+
 test('a self-blocked eval first output is frozen with its reason and finalized without a judge', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'eval-blocked-review-'));
   t.after(() => rm(root, { recursive: true, force: true }));

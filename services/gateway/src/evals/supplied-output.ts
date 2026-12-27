@@ -42,9 +42,9 @@ export async function freezeSuppliedOutput(
 
 /** Refuses a frozen answer whose bytes changed. */
 export async function verifySuppliedOutput(run: Run, firstOutput?: FirstOutput): Promise<void> {
-  await readReviewOutput(run, firstOutput?.reviewPackage);
+  const review = await readReviewOutput(run, firstOutput?.reviewPackage);
   const proof = await readProofOutput(run, firstOutput?.proofPackage);
-  if (firstOutput) pinBundle(firstOutput, proofBundleRefFromProofJson(proof));
+  if (firstOutput) pinBundle(firstOutput, review?.bundle ?? proofBundleRefFromProofJson(proof));
 }
 
 function packageRef(value: unknown): { path: string; sha256: string } | undefined {

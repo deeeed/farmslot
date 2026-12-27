@@ -5,6 +5,7 @@ import {
   type EvalBenchPatch,
   type EvalBenchTab,
   type EvalBenchUsage,
+  evalBenchVerdictText,
   formatHarnessModelLabel,
   resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
@@ -73,9 +74,7 @@ function overview(data: EvalBenchComparison): string {
   result += row(
     'Vs pre-review original',
     'Reference',
-    trials.map((t) =>
-      escape(t.trial.unscored ? `Unscored: ${t.trial.unscored}` : (t.trial.verdict ?? 'Unjudged')),
-    ),
+    trials.map((t) => escape(evalBenchVerdictText(t.trial))),
   );
   result += row(
     'Vs merged',

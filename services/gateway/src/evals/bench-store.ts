@@ -8,7 +8,9 @@ import {
   evalBenchRollups,
   type EvalBenchTrial,
   type EvalBenchUsage,
+  type EvalReviewOutputSummary,
   type HarnessProfile,
+  isEvalReviewOutputSummary,
   isHarnessProfile,
   isRecord,
   parseEvalRerunDimensions,
@@ -151,6 +153,14 @@ function parseBenchHarnessProfile(
   return undefined;
 }
 
+/** `reviewOutput` of a review trial's result package, as its record copies it. */
+function parseReviewOutput(value: unknown): EvalReviewOutputSummary | undefined {
+  if (value == null) return undefined;
+  if (!isEvalReviewOutputSummary(value)) throw new Error('Invalid benchmark review output');
+  const { sha256, findings, severities } = value;
+  return { sha256, findings, severities };
+}
+
 export function parseBenchTrial(
   value: unknown,
   sha256: string,
@@ -174,6 +184,7 @@ export function parseBenchTrial(
   const harnessProfile = parseBenchHarnessProfile(v, arm);
   const rerun = parseEvalRerunDimensions(v);
   if (!rerun) throw new Error('Invalid benchmark rerun dimensions');
+  const reviewOutput = parseReviewOutput(outcome.reviewOutput);
   return {
     ...rerun,
     runId: string(v.runId, 'run ID'),
@@ -194,6 +205,7 @@ export function parseBenchTrial(
     verdictVsMerged: optionalString(judgedMerged.verdict),
     mergeable: optionalString(judgedPre.mergeable),
     unscored: optionalString(outcome.unscored),
+    ...(reviewOutput ? { reviewOutput } : {}),
     usage: usage(v.usage),
     original: matches[0] ?? null,
   };

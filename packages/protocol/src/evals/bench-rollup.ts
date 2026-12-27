@@ -1,7 +1,23 @@
 import type { EvalBenchRollup, EvalBenchTrial } from '../contracts/eval-bench.js';
+import { evalReviewOutputText } from '../contracts/eval-review.js';
 import { resolveEvalHarnessIdentity } from '../contracts/harness-profile.js';
 
 const SOLVED = new Set(['MATCHES-REF', 'ACCEPTABLE-ALT']);
+
+/** The judge's verdict, with the finding counts of a review trial. */
+export function evalBenchVerdictText(
+  trial: Pick<EvalBenchTrial, 'unscored' | 'verdict' | 'reviewOutput'>,
+): string {
+  const verdict = trial.unscored ? `Unscored: ${trial.unscored}` : (trial.verdict ?? 'Unjudged');
+  return trial.reviewOutput ? `${verdict} · ${evalReviewOutputText(trial.reviewOutput)}` : verdict;
+}
+
+/** `7 findings in 2 reviews`; null for an arm without a counted review. */
+export function evalBenchReviewsText({ reviews }: Pick<EvalBenchRollup, 'reviews'>): string | null {
+  if (!reviews) return null;
+  const { trials, findings } = reviews;
+  return `${findings} finding${findings === 1 ? '' : 's'} in ${trials} review${trials === 1 ? '' : 's'}`;
+}
 
 export type EvalBenchRollupGroupBy = 'harness-model' | 'model';
 
@@ -117,6 +133,10 @@ export function evalBenchRollups(
         if (/^yes\b/i.test(trial.mergeable)) row.mergeable++;
       }
     } else row.unscored++;
+    if (trial.reviewOutput) {
+      const { trials: reviewed, findings } = row.reviews ?? { trials: 0, findings: 0 };
+      row.reviews = { trials: reviewed + 1, findings: findings + trial.reviewOutput.findings };
+    }
     // Include spending on unsuccessful or cancelled trials; null is never free.
     if (trial.usage.costUsd !== null) {
       row.costUsd += trial.usage.costUsd;
