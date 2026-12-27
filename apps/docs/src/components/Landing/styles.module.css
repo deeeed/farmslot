@@ -228,6 +228,15 @@
   background: var(--raised);
 }
 
+.story .unseen {
+  clip-path: inset(50%);
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  position: absolute;
+  width: 1px;
+}
+
 .clip {
   position: relative;
   border-radius: 0.75rem;

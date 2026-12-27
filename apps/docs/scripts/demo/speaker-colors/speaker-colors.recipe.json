@@ -43,7 +43,7 @@
       "speakers": {
         "action": "assert_output",
         "source": "colors",
-        "contains": "bars: orange and purple",
+        "contains": "speech: purple and orange in turn",
         "proves": ["AC-1"],
         "intent": "Check that each speaker has their own color",
         "next": "look-silence"
@@ -57,7 +57,7 @@
       "silence": {
         "action": "assert_output",
         "source": "colors",
-        "contains": "silence: gray",
+        "contains": "silence: gray in every pause",
         "proves": ["AC-2"],
         "intent": "Check that silent parts stay gray",
         "next": "play"
@@ -86,7 +86,7 @@
       "hold": {
         "action": "assert_output",
         "source": "colors-playing",
-        "contains": "bars: orange and purple",
+        "contains": "speech: purple and orange in turn",
         "proves": ["AC-3"],
         "intent": "Check that the colors hold during playback",
         "next": "look-playing"

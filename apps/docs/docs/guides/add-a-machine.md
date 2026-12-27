@@ -55,9 +55,16 @@ Name one of its slots when you start the run.
 farmslot run create --project audiolab --flow-type qa --ticket AUDIO-12 --slot mini-1
 ```
 
-Your project needs a QA profile first. For a code review, use `--flow-type review-pr --review-machine mac-mini` instead.
+Your project needs a QA profile first.
 
-Without `--slot`, Farmslot picks a free slot that fits, on any machine.
+For a code review, name the pull request and the machine.
+
+```bash
+farmslot run create --project audiolab --flow-type review-pr \
+  --ticket acme/audiolab#212 --review-machine mac-mini
+```
+
+Without `--slot` or `--review-machine`, Farmslot picks a free slot that fits, on any machine.
 
 ## Good to know
 

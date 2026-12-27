@@ -1,11 +1,16 @@
-// Names the bar colors a user sees, from one captured row of the waveform on the running page.
-// A color far from all expected ones prints as hex, so a wrong color fails the recipe.
+// Reads the color of every bar a user sees, from one captured row of the waveform on the running
+// page, and compares it with who speaks at that moment. Prints each bar that differs.
 import { execFileSync } from 'node:child_process';
 
 import { CdpWebPage, listCdpTargets } from '@farmslot/recipe-runner/runtime/cdp';
 
 const EXPECTED = { purple: 0x6d4aff, orange: 0xf97316, gray: 0x49454f };
-const MINIMUM = 40; // Pixels: ignores bar edges and the playhead.
+// The sample: eight turns of 16 bars. Each ends with three silent ones, and the guest pauses once.
+const BARS = 128;
+const expected = (bar) => {
+  if (bar % 16 >= 13 || (bar >= 58 && bar < 64)) return 'gray';
+  return Math.floor(bar / 16) % 2 ? 'orange' : 'purple';
+};
 const channels = (color) => [color >> 16, (color >> 8) & 255, color & 255];
 const name = (rgb) =>
   Object.keys(EXPECTED).find((key) =>
@@ -27,17 +32,22 @@ const row = execFileSync(
   ['-v', 'error', '-i', '-', '-vf', crop, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
   { input: Buffer.from(data, 'base64') },
 );
-const counts = new Map();
-for (let i = 0; i < row.length; i += 3) {
-  const color = name([...row.subarray(i, i + 3)]);
-  counts.set(color, (counts.get(color) ?? 0) + 1);
+const pixels = row.length / 3;
+/** The color that fills most of a bar, so its edges and the playhead do not count. */
+function colorOf(bar) {
+  const counts = new Map();
+  for (let x = Math.ceil((bar * pixels) / BARS); x < ((bar + 1) * pixels) / BARS; x += 1) {
+    const color = name([...row.subarray(x * 3, x * 3 + 3)]);
+    counts.set(color, (counts.get(color) ?? 0) + 1);
+  }
+  return [...counts].sort(([, a], [, b]) => b - a)[0][0];
 }
-const seen = [...counts].filter(([, count]) => count >= MINIMUM).map(([color]) => color);
-console.log(
-  `bars: ${seen
-    .filter((color) => color !== 'gray')
-    .sort()
-    .join(' and ')}`,
-);
-console.log(`silence: ${seen.includes('gray') ? 'gray' : 'missing'}`);
+const wrong = { speech: [], silence: [] };
+for (let bar = 0; bar < BARS; bar += 1) {
+  const color = colorOf(bar);
+  if (color !== expected(bar))
+    wrong[expected(bar) === 'gray' ? 'silence' : 'speech'].push(`${bar} is ${color}`);
+}
+console.log(`speech: ${wrong.speech.join(', ') || 'purple and orange in turn'}`);
+console.log(`silence: ${wrong.silence.join(', ') || 'gray in every pause'}`);
 process.exit(0);

@@ -5,7 +5,7 @@ description: Turn an idea into a task an agent can finish, and start it when a s
 
 # Backlog and dispatch queue
 
-An idea becomes work in three steps. You refine it, mark it ready, and a free [slot](../concepts/mental-model.mdx#layer-1-where-work-runs) picks it up.
+An idea becomes work in three steps. You refine it, mark it ready and queue it. A free [slot](../concepts/mental-model.mdx#layer-1-where-work-runs) then picks it up.
 
 <img class="product-image" src="/img/demos/plan-lanes.png" alt="A plan with five steps, showing which one runs and which ones wait" />
 
@@ -27,6 +27,8 @@ An agent can help you refine the item. You decide when it is ready.
 
 ## Queue
 
-Ready items wait for a slot that fits. You can pick the runner, model, slot and priority, or leave them to the defaults.
+Queued items wait for a slot that fits. You can pick the runner, model, slot and priority, or leave them to the defaults.
+
+Farmslot can also queue ready items by itself. Turn on automatic dispatch for both the project and the item, and choose the item's slots.
 
 Tasks that depend on each other belong in a [work graph](../guides/roadmap-to-work-graph.md).

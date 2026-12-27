@@ -107,7 +107,7 @@ export function Clip({ className, label, ...video }) {
 /** The real recording, with its steps beside it. A claim counts once its check is over. */
 export function RealRun() {
   const ref = useRef(null);
-  const stopped = useRef(false); // By the visitor, so scrolling back must not start it again.
+  const stopped = useRef(false); // By the visitor or their motion setting: scrolling must not start it.
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
@@ -123,7 +123,7 @@ export function RealRun() {
     return () => seen.disconnect();
   }, []);
   const start = () => {
-    stopped.current = false;
+    stopped.current = calm();
     startMuted(ref.current);
   };
   const jump = (from) => {

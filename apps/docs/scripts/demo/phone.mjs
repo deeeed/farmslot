@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { temporary } from '../../../command-center/scripts/lib/sessions-proof-stack.mjs';
 
-import { simctl } from './pair.mjs';
+import { requireDemoSimulator, simctl } from './pair.mjs';
 import { demos, videos } from './web.mjs';
 
 const APP = 'net.siteed.farmslot';
@@ -14,6 +14,7 @@ const idb = (...args) =>
   execFileSync('idb', ['ui', ...args, '--udid', process.env.DEMO_SIMULATOR], { encoding: 'utf8' });
 
 export async function capture({ pace, state, sessions, until, log }) {
+  requireDemoSimulator();
   const find = (label) =>
     JSON.parse(idb('describe-all')).find(
       (element) => element.type !== 'Application' && label.test(element.AXLabel ?? ''),
@@ -55,6 +56,7 @@ export async function capture({ pace, state, sessions, until, log }) {
   ]);
   await delay(2000);
   await tap(/^Open chat/);
+  await until(() => find(/adb install -r audiolab-demo\.apk/), 'the command from the script');
   await until(() => find(/^Approve$/), 'the approval');
   await delay(1800);
   simctl('io', 'screenshot', path.join(demos, 'phone-approve.png'));

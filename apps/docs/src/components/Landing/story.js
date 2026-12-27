@@ -7,6 +7,18 @@ export const BEATS = [
   { id: 'decide', caption: 'Decide' },
 ];
 
+/** What the drawing shows at each beat, for people who cannot see it. */
+export const DRAWN = {
+  ask: 'Drawing: you ask, "Give each speaker their own color. Silent parts stay gray."',
+  split:
+    'Drawing: on your laptop, Codex adds the colors and Claude writes the docs. On a Mac mini, Codex checks on iPhone and Cursor checks on Android.',
+  claim:
+    'Drawing: Codex says, "Done! Each speaker has their own color now." The work is not proven.',
+  prove:
+    'Drawing: a check runs in the app and proves three things. Each speaker has a color, silent parts stay gray, and the colors hold while it plays.',
+  decide: 'Drawing: a phone shows that 3 of 3 checks are proven, with a button to approve.',
+};
+
 export const REQUEST = 'Give each speaker their own color. Silent parts stay gray.';
 
 export const MACHINES = [

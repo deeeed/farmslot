@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Clip, CopyCommand, Hud, RealRun, useScrollIndex } from '../components/Landing/parts';
 import { VIEWS } from '../components/Landing/scenes';
 import { Stage } from '../components/Landing/Stage';
-import { BEATS } from '../components/Landing/story';
+import { BEATS, DRAWN } from '../components/Landing/story';
 import styles from '../components/Landing/styles.module.css';
 import { COMPANION_INSTALL_DOCS_PATH } from '../data/companion-links';
 
@@ -53,6 +53,7 @@ function Story() {
             Read the docs
           </Link>
         </div>
+        <p className={styles.unseen}>{DRAWN.ask}</p>
       </section>
       <div className={styles.stageColumn}>
         <Stage beat={beat} />
@@ -63,12 +64,14 @@ function Story() {
           Agents share the job across your machines and the AI subscriptions you already pay for.{' '}
           <Link to="/docs/guides/add-a-machine">Start with one machine</Link>.
         </p>
+        <p className={styles.unseen}>{DRAWN.split}</p>
       </section>
       <section id="claim" className={styles.beat}>
         <h2>&quot;Done&quot; is only a claim.</h2>
         <p>
           No agent grades its own work. You said what done means, and Farmslot holds them to it.
         </p>
+        <p className={styles.unseen}>{DRAWN.claim}</p>
       </section>
       <section id="prove" className={styles.beat}>
         <h2>Your app settles it.</h2>
@@ -76,10 +79,12 @@ function Story() {
           The check runs in the real app and gets recorded. Keep it, and running it again uses zero
           model tokens.
         </p>
+        <p className={styles.unseen}>{DRAWN.prove}</p>
       </section>
       <section id="decide" className={styles.beat}>
         <h2>You decide, from anywhere.</h2>
         <p>See the evidence on your phone. Approve it, or send it back. Go on, press the button.</p>
+        <p className={styles.unseen}>{DRAWN.decide}</p>
       </section>
     </div>
   );

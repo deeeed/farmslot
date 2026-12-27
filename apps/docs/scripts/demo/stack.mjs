@@ -5,7 +5,7 @@
 // Each name is a capture module in this folder. DEMO_HOLD=<file> keeps the farm up instead, and
 // runs the module names written to that file until it reads `stop`.
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -15,12 +15,16 @@ import { installRunners } from './runners.mjs';
 import { COPILOT, DROPS, LANES, MACHINE, PROJECT } from './story.mjs';
 
 const host = fileURLToPath(new URL('host.mjs', import.meta.url));
+// No account folder or key of the operator's reaches the demo, whatever the shell exports.
+for (const name of Object.keys(process.env))
+  if (/^(CODEX|CLAUDE|CURSOR|GROK|XAI|GEMINI|GOOGLE|OPENCODE|PI|ANTHROPIC|OPENAI|XDG)/.test(name))
+    delete process.env[name];
 process.env.DEMO_MACHINE = MACHINE;
 process.env.NODE_OPTIONS = `--import=${host}`;
 await import('./host.mjs');
 // A short, neutral path: chats show the folder they work in.
 const dev = '/Users/Shared/dev';
-if (existsSync(dev)) throw new Error(`${dev} already exists; the demo creates and removes it`);
+mkdirSync(dev); // Fails if it exists, so only the run that made it removes it.
 process.once('exit', () => rmSync(dev, { recursive: true, force: true })); // Ctrl-C included.
 
 const { env, base, fixture, log, runProof, source, temporary, tmux, until, url } =
