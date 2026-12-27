@@ -13,6 +13,11 @@ import {
 } from '@farmslot/protocol';
 import { canonicalResourceJson } from '@farmslot/protocol/client-cache';
 
+import {
+  awaitedEvalRunDisplay,
+  evalRunDisplayRead,
+  withEvalRunDisplay,
+} from '../evals/run-display.js';
 import { runChangeStamp } from '../resources/run-changes.js';
 
 import { beginColdPeek, endColdPeek } from './store/cold-values.js';
@@ -34,6 +39,8 @@ interface ListedRun {
   summaryRow?: RunListRow;
   /** UTF-8 bytes of `summaryRow`'s JSON. */
   summaryBytes?: number;
+  /** The eval display this row was derived without; the row is derived again once it is read. */
+  awaitedDisplay?: string;
 }
 
 /** A run's served row, its size and its version are derived once per change, not once per read. */
@@ -48,16 +55,18 @@ function rowVersion(row: Run): string {
 function listedRun(run: Run): ListedRun {
   const stamp = runChangeStamp(run);
   const known = listed.get(run.id);
-  if (known?.stamp === stamp) return known;
+  const current = known?.stamp === stamp;
+  if (current && !(known.awaitedDisplay && evalRunDisplayRead(known.awaitedDisplay))) return known;
   beginColdPeek();
   try {
-    const served = operatorRunView(run);
+    const served = withEvalRunDisplay(operatorRunView(run));
     const row = runListRow(served);
     const derived: ListedRun = {
       stamp,
       version: rowVersion(trimRunForList(served)),
       row,
       bytes: Buffer.byteLength(JSON.stringify(row)),
+      awaitedDisplay: awaitedEvalRunDisplay(run),
     };
     listed.set(run.id, derived);
     return derived;
@@ -78,7 +87,7 @@ export function servedRunListRow(run: Run, view: RunListViewMode = 'full'): RunL
   if (!entry.summaryRow) {
     beginColdPeek();
     try {
-      entry.summaryRow = runListSummaryRow(operatorRunView(run));
+      entry.summaryRow = runListSummaryRow(withEvalRunDisplay(operatorRunView(run)));
     } finally {
       endColdPeek();
     }

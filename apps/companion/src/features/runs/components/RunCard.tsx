@@ -5,6 +5,7 @@ import { type GestureResponderEvent, Pressable, Text, View } from 'react-native'
 import {
   deriveRunLifecycleView,
   evalRunBadge,
+  evalRunIdentityView,
   extractRunArtifactManifest,
   isEvalRun,
   isTerminalRunStatus,
@@ -14,6 +15,7 @@ import {
 import { FLOW_COLORS, FLOW_LABELS, RUNNER_COLORS } from '@farmslot/theme';
 
 import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
+import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
 import { RunLinkedTickets } from '../../../components/RunLinkedTickets';
 import {
   RunElapsedTime,
@@ -159,11 +161,20 @@ function RunCardBody({
   onPressArchive: () => void;
 }) {
   const primaryVisualPair = visualPairs[0] ?? null;
+  const evalIdentity = evalRunIdentityView(run);
 
   return (
     <>
+      {evalIdentity ? (
+        <>
+          <RunTitle style={styles.evalRunTitle} title={evalIdentity.title} verbatim />
+          <EvalRunIdentity view={evalIdentity} />
+        </>
+      ) : null}
       <RunLinkedTickets key={run.id} run={run} compact />
-      {run.summary ? <RunTitle style={styles.runSummary} title={run.summary} /> : null}
+      {run.summary && !evalIdentity ? (
+        <RunTitle style={styles.runSummary} title={run.summary} />
+      ) : null}
       {tags.length > 0 ? (
         <View style={styles.tagRow}>
           {tags.map((tag) => (

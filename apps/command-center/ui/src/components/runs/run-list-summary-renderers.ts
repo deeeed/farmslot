@@ -1,6 +1,15 @@
 import { html, nothing } from 'lit';
 
-import type { PRStatus, RunCleanupResult, RunFamilyGroup, RunListRow } from '@farmslot/protocol';
+import {
+  evalRunDisplay,
+  type PRStatus,
+  type RunCleanupResult,
+  type RunFamilyGroup,
+  type RunListRow,
+} from '@farmslot/protocol';
+
+import { renderEvalRunIdentity } from '../shared/eval-run-badge.js';
+import { renderRunTitle } from '../shared/run-title.js';
 
 export interface CleanupPreviewHandlers {
   confirm: () => void | Promise<void>;
@@ -186,4 +195,16 @@ export function renderFamilySummaryRow(group: RunFamilyGroup, familyPR: PRStatus
       </div>
     </div>
   `;
+}
+
+/**
+ * A run row's title line, undefined when its family header already shows the same title. An eval
+ * trial always has one: only its row can say which source and arm it is.
+ */
+export function renderRunRowSummary(run: RunListRow, evalBadge: unknown, showSummary: boolean) {
+  const evalSource = evalRunDisplay(run);
+  if (!evalSource && !(showSummary && run.summary)) return undefined;
+  return html`<div class="run-row-summary ${evalSource ? 'eval-source' : ''}" role="gridcell">
+    ${evalBadge} ${renderRunTitle(run, 'run-title')} ${renderEvalRunIdentity(run)}
+  </div>`;
 }

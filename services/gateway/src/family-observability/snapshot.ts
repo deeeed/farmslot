@@ -7,6 +7,7 @@ import {
 import {
   buildFamilySummary,
   type EvalExperimentProjection,
+  evalRunDisplay,
   type FamilyLearningEntry,
   type FamilyObservabilityArtifact,
   type FamilyObservabilityRunSummary,
@@ -17,6 +18,7 @@ import {
   GATE_SUMMARY_KINDS,
   isActiveListRun,
   isRunArtifactMediaPath,
+  ownSummary,
   parseGitHubRef,
   prNumberFromRunInput,
   type RecipeQualitySignal,
@@ -554,6 +556,15 @@ function dedupeLearnings(items: FamilyLearningEntry[]): FamilyLearningEntry[] {
   });
 }
 
+function runIdentityFields(run: Run) {
+  return {
+    ticketOrPr: run.ticketOrPr,
+    branch: run.branch,
+    prNumber: prNumberFromRunInput(run),
+    evalDisplay: evalRunDisplay(run),
+  };
+}
+
 async function buildRunSummary(
   run: Run,
   recipeRecovery: RecipeProvenanceRecovery = null,
@@ -747,9 +758,7 @@ async function buildRunSummary(
     status: run.status,
     active: isActiveListRun(run),
     project: run.project,
-    ticketOrPr: run.ticketOrPr,
-    branch: run.branch,
-    prNumber: prNumberFromRunInput(run),
+    ...runIdentityFields(run),
     summary: run.summary ?? (workerReport ? taskTitleText(workerReport) || null : null),
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
@@ -903,7 +912,7 @@ export async function buildFamilyObservabilitySnapshotFromRuns(
   const experiments = await buildEvalExperimentProjections(familyRuns);
   // Single source of truth shared with the `#runs` family-group header so both
   // surfaces show the exact same family title.
-  const familySummary = buildFamilySummary(rootRun, latestRun, familyRuns);
+  const familySummary = buildFamilySummary(rootRun, latestRun, familyRuns, ownSummary);
   const missingData: string[] = [];
   if (evidence.length === 0) missingData.push('family-evidence');
   if (!runSummaries.some((run) => run.recipeJson)) missingData.push('family-recipe');

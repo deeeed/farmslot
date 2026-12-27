@@ -1,5 +1,7 @@
 import {
   deriveRunLifecycleView,
+  type EvalRunIdentityView,
+  evalRunIdentityView,
   isSlotFreedByPark,
   isTerminalRunStatus,
   type RunLifecycleView,
@@ -15,6 +17,8 @@ export interface RunDetailHeaderModel {
   statusLabel: string;
   ticketOrPr: string;
   summary: string | null;
+  /** An eval trial's operator-only source; null for any other run. */
+  evalIdentity: EvalRunIdentityView | null;
   slotId: string | null;
   slotFreedByPark: boolean;
   terminal: boolean;
@@ -38,6 +42,7 @@ export function runDetailHeaderModel(run: RunListRow): RunDetailHeaderModel {
     statusLabel: runActivityView(run)?.label ?? lifecycle.activityLabel ?? lifecycle.label,
     ticketOrPr: run.ticketOrPr,
     summary: run.summary ?? null,
+    evalIdentity: evalRunIdentityView(run),
     slotId: run.slotId,
     slotFreedByPark: isSlotFreedByPark(run),
     terminal: isTerminalRunStatus(run.status),

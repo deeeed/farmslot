@@ -61,6 +61,7 @@ import { beginGatewayShutdown, isGatewayShuttingDown } from './core/gateway-shut
 import { startGatewayTlsListener } from './core/gateway-tls-listener.js';
 import { isGatewayTestProcess } from './core/isolated-test-path.js';
 import { setGatewayListenAddress } from './core/listen-address.js';
+import { hydrateEvalRunDisplays } from './evals/run-display.js';
 import { loadEvalSuiteCaps } from './evals/suite-cap-store.js';
 import {
   getMachineHealth,
@@ -454,6 +455,8 @@ async function main(): Promise<void> {
   });
   // Restore PR ownership before periodic monitoring can perform its first check.
   await loadAllRuns();
+  // Before clients list them: trials older than the recorded display take it from their manifests.
+  await hydrateEvalRunDisplays(getAllRuns());
   // A row the warm-up could not derive is derived again by the versions read that needs it, which
   // reports the same failure to its caller; startup does not wait for, or fail on, the warm-up.
   void warmRunListVersions(getAllRuns, getRun).catch((error: unknown) =>

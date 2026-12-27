@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import {
+  evalRunIdentityView,
   type FamilyObservabilityArtifact,
   type FamilyObservabilityRunSummary,
   type RecipeRunArtifactGroup,
@@ -9,6 +10,7 @@ import {
   type TaskProgressStructured,
 } from '@farmslot/protocol';
 
+import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
 import { RunTitle } from '../../../components/RunTitle';
 import { TaskProgressPanel } from '../../../components/TaskProgressPanel';
 import {
@@ -118,6 +120,7 @@ const FocusedRunCardHeader = React.memo(function FocusedRunCardHeader({
   onFocusRun: () => void;
 }) {
   const statusColor = STATUS_COLORS[run.status] ?? colors.textMuted;
+  const evalIdentity = evalRunIdentityView(run);
   return (
     <>
       <View style={styles.focusRunHeader}>
@@ -129,13 +132,17 @@ const FocusedRunCardHeader = React.memo(function FocusedRunCardHeader({
         </Pressable>
       </View>
       <Text style={styles.focusRunTitle} numberOfLines={2}>
-        {run.ticketOrPr}
+        {evalIdentity?.title ?? run.ticketOrPr}
       </Text>
       <Text style={styles.focusRunMeta} numberOfLines={1}>
         {run.flowType} · {run.lane}
         {run.slotId ? ` · ${run.slotId}` : ''}
       </Text>
-      {run.summary ? <RunTitle style={baseStyles.textSecondary} title={run.summary} /> : null}
+      {evalIdentity ? (
+        <EvalRunIdentity view={evalIdentity} detail showId />
+      ) : run.summary ? (
+        <RunTitle style={baseStyles.textSecondary} title={run.summary} />
+      ) : null}
     </>
   );
 });

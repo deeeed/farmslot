@@ -224,6 +224,8 @@ export interface RunEngineState {
     postFreezeDebrief?: true;
     /** Trial-only recipe library selection; absent when the worker gets its domain's libraries. */
     recipeLibraries?: import('../eval-recipe-libraries.js').EvalRecipeLibrarySelection;
+    /** Operator screens only; worker, capsule and judge inputs must never read it. */
+    display?: import('../eval-run-display.js').EvalRunDisplay;
     blind?: import('../evals.js').EvalBlindTrial;
     /** Matrix/suite-wide cap group for eval queue accounting across per-case experiments. */
     capGroupId?: string;

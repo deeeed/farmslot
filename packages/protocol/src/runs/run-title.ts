@@ -1,6 +1,7 @@
+import type { EvalRunDisplay, EvalRunDisplayCarrier } from '../contracts/eval-run-display.js';
 import type { PendingDecision } from '../contracts/runs.js';
 
-export interface DisplayRun {
+export interface DisplayRun extends EvalRunDisplayCarrier {
   ticketOrPr?: string | null;
   summary?: string | null;
   ticketData?: { title?: string | null } | null;
@@ -19,8 +20,34 @@ const EVAL_TRIAL_TICKET = /^EVAL-[0-9A-F]{12}$/;
 const LEGACY_EVAL_REPLAY_SUMMARY =
   /^(?:Dev|Bugfix|QA|Review|PR Complete|Update Branch) eval replay [0-9a-f]{8} for /;
 
+/** The operator-only metadata of an eval trial, from any shape that carries a run. */
+export function evalRunDisplay(run: EvalRunDisplayCarrier): EvalRunDisplay | undefined {
+  return run.evalDisplay ?? run.engineState?.evalExperiment?.display;
+}
+
+/** The source's own title, else the task's first line, else the case. */
+export function evalSourceTitle(display: EvalRunDisplay, maxLength = 120): string {
+  return evalTitleText(display.sourceTitle || display.taskSummary || display.caseLabel, maxLength);
+}
+
 export function runDisplayTitle(
   run: DisplayRun,
+  maxLength = 120,
+  source: 'task' | 'summary' = 'task',
+): RunDisplayTitle {
+  // A blind trial's own title is its isolation preamble, so the operator reads the source's.
+  const display = evalRunDisplay(run);
+  if (display)
+    return { title: evalSourceTitle(display, maxLength), subtitle: run.ticketOrPr || null };
+  return runOwnTitle(run, maxLength, source);
+}
+
+/**
+ * The title from the run's own text, never an eval trial's source. For anything an agent or model
+ * can read: session prompts, watches and stored analytics.
+ */
+export function runOwnTitle(
+  run: Omit<DisplayRun, keyof EvalRunDisplayCarrier>,
   maxLength = 120,
   source: 'task' | 'summary' = 'task',
 ): RunDisplayTitle {

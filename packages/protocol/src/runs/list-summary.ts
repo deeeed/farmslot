@@ -175,9 +175,12 @@ function summaryEngineState(engineState: Run['engineState']): RunListEngineState
     interactiveDev,
     evalExperiment,
     publishGate,
-    ...kept
+    ...rest
   } = engineState;
   /* eslint-enable @typescript-eslint/no-unused-vars */
+  // Only the operator's display metadata: the link also holds blind inputs and host paths.
+  const display = evalExperiment?.display;
+  const kept = { ...rest, ...(display ? { evalExperiment: { display } } : {}) };
   if (!publishGate) return kept;
   const {
     gateSummary: _gateSummary,

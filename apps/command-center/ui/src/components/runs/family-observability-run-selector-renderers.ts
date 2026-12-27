@@ -10,6 +10,7 @@ import {
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
+import { renderEvalRunIdentity } from '../shared/eval-run-badge.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
 import { familyLedgerEntry } from './family-observability-diff-model.js';
@@ -140,7 +141,7 @@ function renderFamilyRunSelectorItem(
             >`
           : nothing}
       </div>
-      ${renderRunTitle(run, 'run-item-title')}
+      ${renderRunTitle(run, 'run-item-title')} ${renderEvalRunIdentity(run)}
       ${reason ? html`<div class="run-item-reason">${reason}</div>` : nothing}
       <div class="run-item-meta">
         ${run.runId.slice(0, 8)} · ${formatCreatedAt(run.createdAt)} ·

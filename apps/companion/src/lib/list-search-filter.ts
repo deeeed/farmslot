@@ -1,4 +1,5 @@
 import {
+  evalRunSearchTerms,
   type PendingDecision,
   resolveRunSlotId,
   runLinkedTicketRefs,
@@ -20,7 +21,7 @@ function matchesAny(needle: string, fields: ReadonlyArray<string | null | undefi
 
 /**
  * Case-insensitive client-side filter for run rows across title, ticket/PR, branch,
- * slot, project, flow type, tags, and run/family IDs.
+ * slot, project, flow type, tags, run/family IDs, and an eval run's source and arm.
  */
 export function filterRunsByQuery<T extends RunListRow>(runs: readonly T[], query: string): T[] {
   const needle = normalizeQuery(query);
@@ -40,6 +41,7 @@ export function filterRunsByQuery<T extends RunListRow>(runs: readonly T[], quer
       resolveRunSlotId(run),
       ...runLinkedTicketRefs(run),
       run.metrics.disposition?.replace(/_/g, ' '),
+      ...evalRunSearchTerms(run),
     ]),
   );
 }

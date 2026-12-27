@@ -920,6 +920,15 @@ test('evalTrialStart persists its judge override and creates a catalog candidate
   assert.equal(result.run?.executionTemplate?.id, 'fix-bug/default');
   assert.equal(result.run?.taskTemplate, undefined);
   assert.equal(result.run?.ticketOrPr.startsWith('EVAL-'), true);
+  assert.deepEqual(result.run?.engineState?.evalExperiment?.display, {
+    caseId: 'case-original-run',
+    caseLabel: `#run/${original.id.slice(0, 8)}`,
+    sourceKind: 'prior-run',
+    trialLabel: 'candidate start ref',
+    armLibraries: [],
+    blind: true,
+    taskSummary: 'Show the latest payment in Activity.',
+  });
   assert.equal(result.run?.startRef?.requestedRef, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   assert.deepEqual(result.run?.startRef?.source, { kind: 'manual' });
   assert.equal(result.candidatePackage.source.kind, 'prior-run');

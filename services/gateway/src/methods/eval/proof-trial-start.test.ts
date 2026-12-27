@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { type EvalExperimentManifest, runDisplayTitle } from '@farmslot/protocol';
+import { type EvalExperimentManifest, runDisplayTitle, runOwnTitle } from '@farmslot/protocol';
 
 import { farmslotRoot } from '../../core/config.js';
 import { proofInputFixture } from '../../evals/first-output.test-support.js';
@@ -197,7 +197,12 @@ test('proof trial creation admits QA and retains the supplied implementation for
   );
   assert.ok(untitled.run?.ticketData?.title, 'the worker title stays nonempty');
   assert.match(
-    runDisplayTitle(untitled.run, 120, 'summary').title,
+    runOwnTitle(untitled.run, 120, 'summary').title,
     /^QA eval replay [0-9a-f]{8} for proof-start$/,
+  );
+  assert.equal(
+    runDisplayTitle(untitled.run, 120, 'summary').title,
+    'Observe the supplied behavior',
+    'operators read what the trial asks for',
   );
 });

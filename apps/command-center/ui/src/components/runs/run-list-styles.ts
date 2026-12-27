@@ -264,6 +264,18 @@ export const runListStyles = css`
     align-items: baseline;
     gap: 6px;
   }
+  .run-row-summary.eval-source {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .run-row-summary.eval-source > .run-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 120px);
+  }
+  .run-row-summary > .eval-identity {
+    flex-basis: 100%;
+  }
   /* Eval runs stay in the list but read as evals at a glance. */
   .run-card.eval-run:not(.selected) {
     box-shadow: inset 3px 0 0 ${unsafeCSS(colors.lifecycleManual)};

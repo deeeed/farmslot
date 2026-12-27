@@ -67,7 +67,6 @@ import type { EvidenceReviewerView } from '../shared/evidence-reviewer-url-state
 import { getFileTransfersForRun } from '../shared/file-transfer-progress-store.js';
 import type { LightboxItem, LightboxSelection } from '../shared/media-lightbox-types.js';
 import { RUN_MIRROR_REFRESH_TITLE } from '../shared/run-mirror-refresh.js';
-import { renderRunTitle } from '../shared/run-title.js';
 
 import { isRecoverableBlockedWorkerRun } from './blocked-run-recovery-model.js';
 import { runSourceLinks, ticketUrlForRun } from './family-observability-link-model.js';
@@ -101,6 +100,7 @@ import {
   runDetailHeaderModel,
 } from './run-detail-model.js';
 import type { RunDetailPanelId } from './run-detail-panels.js';
+import { renderRunDetailSummary, renderRunDetailTitle } from './run-detail-title-renderers.js';
 import { renderToolUsagePanel } from './run-detail-tool-usage.js';
 import { runInventoryHashFromDetail } from './run-detail-url-state.js';
 import { runProgressSummary } from './run-list-model.js';
@@ -1510,19 +1510,8 @@ function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail:
         `
       : nothing}
     <div class="header">
-      <h2>
-        ${ticketUrl
-          ? html`<a
-              href=${ticketUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              style="color:inherit; text-decoration:none"
-              title="Open work item"
-              >${r.ticketOrPr}</a
-            >`
-          : r.ticketOrPr}
-      </h2>
-      ${renderEvalRunBadge(r, isEvalCandidateRun(r))} ${renderRunDetailHeaderBadgePills(badges)}
+      ${renderRunDetailTitle(r, ticketUrl)} ${renderEvalRunBadge(r, isEvalCandidateRun(r))}
+      ${renderRunDetailHeaderBadgePills(badges)}
       ${showHeaderRetryReview
         ? html`
             <button
@@ -1685,7 +1674,7 @@ function renderRunDetailHeader(ctx: RunDetailViewContext, r: RunListRow, detail:
           ${progress.text}
         </div>`
       : nothing}
-    ${r.summary ? html`${renderRunTitle(r, 'header-summary')}` : nothing}
+    ${renderRunDetailSummary(r)}
   `;
 }
 

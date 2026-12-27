@@ -9,7 +9,7 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 
 import { BLIND_EVAL_NO_COMMIT_RULE } from '@farmslot/agent-runtime';
-import { isRecord, type RequestFrame } from '@farmslot/protocol';
+import { type EvalRunDisplay, isRecord, type RequestFrame } from '@farmslot/protocol';
 import { invalidateProjectVarsCache } from '@farmslot/slot-config';
 
 import { withSlotCommandExecutor } from '../core/exec-scope.js';
@@ -338,6 +338,19 @@ test('review-fix templates resolve nested helpers in the active node and preserv
   assert.equal(params.cwd, undefined);
 });
 
+const OPERATOR_DISPLAY: EvalRunDisplay = {
+  caseId: 'OPERATOR-ONLY-case',
+  caseLabel: 'OPERATOR-ONLY/repo#1',
+  sourceKind: 'merged-pr',
+  sourceTitle: 'OPERATOR-ONLY title',
+  sourceUrl: 'https://example.invalid/OPERATOR-ONLY',
+  jiraKey: 'OPERATOR-ONLY',
+  trialLabel: 'OPERATOR-ONLY label',
+  armLibraries: [],
+  blind: true,
+  taskSummary: 'OPERATOR-ONLY task',
+};
+
 test('a blind trial fix brief carries the isolation rules and no reference path', async (t) => {
   const project = `.review-fix-blind-${process.pid}`;
   const root = path.join(farmslotRoot(), 'projects', project);
@@ -373,6 +386,7 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
       experimentManifestPath: '/gateway/experiment.json',
       trialId: 't',
       packagePath: '/gateway/package.json',
+      display: OPERATOR_DISPLAY,
       blind: {
         version: 1,
         executionPolicy: 'normal-slot',
@@ -386,6 +400,7 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
   };
   const blind = await expandReviewFixTemplate(vars, 'tasks/fix', run, issues);
   assert.doesNotMatch(blind, /fixture-reference-ref/);
+  assert.doesNotMatch(blind, /OPERATOR-ONLY/);
   assert.match(blind, /^diff \/src src$/mu);
   assert.match(blind, /## Blind eval isolation/);
   assert.match(plain, /7\. Commit locally\n.*git commit -m/);
@@ -410,6 +425,7 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
     updateRun(judged.id, { engineState: { evalExperiment } });
     const judge = await expandReviewTemplate(vars, 'tasks/review', judged.id, 'static-code');
     assert.equal(judge.includes('fixture-reference-ref'), !opted);
+    assert.doesNotMatch(judge, /OPERATOR-ONLY/);
     if (opted) assert.match(judge, /^JUDGE: diff \/src src \[\]$/mu);
   }
   // The judge's scope lists uncommitted and new files: the trial has no commit to compare.
@@ -434,5 +450,6 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
     () => expandReviewTemplate({ ...vars, remoteRepo: repo }, 'tasks/x', judged.id, 'static-code'),
   );
   assert.match(scoped, /edited\.ts/);
+  assert.doesNotMatch(scoped, /OPERATOR-ONLY/);
   assert.match(scoped, /added\.ts/);
 });

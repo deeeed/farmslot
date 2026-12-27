@@ -1,0 +1,1 @@
+- Eval runs carry an operator-only `display` (source title, PR, Jira key, case, trial and recipe arm) that run list rows, titles and search use; blind fields and host paths stay stripped.
