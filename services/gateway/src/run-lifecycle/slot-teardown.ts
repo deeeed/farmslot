@@ -884,7 +884,7 @@ export async function shutdownRunSlotResources(
   const registry = getRuntimeCapabilityRegistry();
   const failures: string[] = [];
   // While the simulator still runs, so the daemon can close its session and test runner.
-  if (await stillOwned()) await releaseSlotDeviceClaims(await loadSlotVars(slotId));
+  if (await stillOwned()) await releaseSlotDeviceClaims(slotId, run.id);
   for (const resource of [...resources].reverse()) {
     if (!resource.definition.controllable || !resource.definition.hooks?.shutdown) continue;
     if (!(await stillOwned())) return 'Slot ownership changed before runtime shutdown';

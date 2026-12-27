@@ -11,6 +11,7 @@ import {
   loadSlotVars,
   type RawProjectJson,
   readSlotField,
+  readSlotRow,
 } from '../core/index.js';
 import { ResourceHookNotSentError } from '../core/resource-command-error.js';
 
@@ -273,6 +274,13 @@ export async function slotCleanup(params: SlotCleanupParams): Promise<SlotCleanu
   }
 }
 
+/** While the simulator still runs, so the daemon can close its session. Names a claim left. */
+async function releaseDeviceClaims(slotId: string): Promise<Record<string, string>> {
+  const owner = (await readSlotRow(slotId))?.current_run_id ?? null;
+  const left = await releaseSlotDeviceClaims(slotId, owner);
+  return left ? { 'agent-device': left } : {};
+}
+
 async function runCleanup(slotId: string, reason: string): Promise<SlotCleanupResult> {
   const resources = await resolveSlotResources(slotId);
   console.log(`[slot-cleanup] slot=${slotId} reason=${reason} resources=${resources.length}`);
@@ -286,9 +294,7 @@ async function runCleanup(slotId: string, reason: string): Promise<SlotCleanupRe
   // run's freshly started resource.
   const pending: Promise<ResourceShutdownOutcome>[] = [];
 
-  // While the simulator still runs, so the daemon can close its session and test runner.
-  const claimLeft = await releaseSlotDeviceClaims(await loadSlotVars(slotId));
-
+  const skippedReason = await releaseDeviceClaims(slotId);
   const outcomes: ResourceShutdownOutcome[] = [];
   for (const r of ordered) {
     const hasShutdownHook = !!r.definition.hooks?.shutdown;
@@ -326,7 +332,6 @@ async function runCleanup(slotId: string, reason: string): Promise<SlotCleanupRe
 
   const cleaned: string[] = [];
   const skipped: string[] = [];
-  const skippedReason: Record<string, string> = claimLeft ? { 'agent-device': claimLeft } : {};
   for (const o of outcomes) {
     if (o.kind === 'cleaned') {
       cleaned.push(o.resourceId);

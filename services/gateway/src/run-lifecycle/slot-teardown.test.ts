@@ -320,7 +320,8 @@ const realDeviceClaims = await import('../fleet/slot-device-claims.js');
 mock.module('../fleet/slot-device-claims.js', {
   namedExports: {
     ...realDeviceClaims,
-    releaseSlotDeviceClaims: async () => {
+    releaseSlotDeviceClaims: async (slotId: string, owner: string | null) => {
+      assert.deepEqual([slotId, owner], [SLOT_ID, RUN_ID]);
       deviceClaimReleases.push(stoppedResources.length);
       return deviceClaimLeft;
     },

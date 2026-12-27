@@ -1954,7 +1954,7 @@ async function slotPrepareInner(
     const { reapAndClearSlotBrowserSession } =
       await import('../../run-lifecycle/browser-quarantine-clear.js');
     await reapAndClearSlotBrowserSession(vars, runtimeDir, step);
-    await releaseIdleSlotDeviceClaims(vars, step);
+    await releaseIdleSlotDeviceClaims(vars.slotId, params.runId ?? params.bindRunId, step);
   }
   if (phaseEnabled('preflight') && !preflightOverridden) {
     const devServerPort = vars.resourceVars.port;

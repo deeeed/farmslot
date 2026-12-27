@@ -11,7 +11,8 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-const CLI_TIMEOUT_MS = 30_000;
+const READ_TIMEOUT_MS = 10_000;
+const RELEASE_TIMEOUT_MS = 30_000;
 /** A daemon closes its sessions and its XCTest runner before it exits. */
 const EXIT_WAIT_MS = 10_000;
 const CLAIM_READS = 3;
@@ -53,7 +54,7 @@ function parseClaim(value) {
 export async function runDeviceCli(cliPath, args) {
   const { stdout } = await execFileAsync(process.execPath, [cliPath, 'device', ...args], {
     encoding: 'utf8',
-    timeout: CLI_TIMEOUT_MS,
+    timeout: args[0] === 'release' ? RELEASE_TIMEOUT_MS : READ_TIMEOUT_MS,
   });
   return stdout;
 }
@@ -153,8 +154,7 @@ async function claimsCli(request) {
   let reason;
   for (const cliPath of await cliCandidates(request)) {
     try {
-      await readDeviceClaims(cliPath);
-      return { cliPath };
+      return { cliPath, claims: await settledClaims(cliPath) };
     } catch (error) {
       const manifest = path.join(path.dirname(cliPath), '..', 'package.json');
       const text = await readFile(manifest, 'utf8').catch(absent);
@@ -169,7 +169,7 @@ async function claimsCli(request) {
 async function simulatorUdid(simulator) {
   const { stdout } = await execFileAsync('xcrun', ['simctl', 'list', 'devices', '-j'], {
     encoding: 'utf8',
-    timeout: CLI_TIMEOUT_MS,
+    timeout: READ_TIMEOUT_MS,
     maxBuffer: 16 * 1024 * 1024,
   });
   const matches = Object.values(JSON.parse(stdout).devices)
@@ -208,14 +208,13 @@ export async function main(request) {
   const stopped = [];
   const answer = (outcome, detail) => ({ outcome, stopped, ...(detail ? { detail } : {}) });
   if (process.platform !== 'darwin') return answer('skipped', 'not a macOS host');
-  const { cliPath, reason } = await claimsCli(request);
+  const { cliPath, claims, reason } = await claimsCli(request);
   if (!cliPath) return answer('skipped', reason);
   const udid = await simulatorUdid(request.simulator);
   if (!udid) return answer('skipped', `no single simulator matches ${request.simulator}`);
 
   const heldBy = (claims) =>
     claims.filter((claim) => claim?.deviceId.toLowerCase() === udid.toLowerCase());
-  const claims = await settledClaims(cliPath);
   if (!claims) return answer('held', 'the device claims kept changing while they were read');
   const reasons = [];
   for (const claim of heldBy(claims)) {
@@ -233,7 +232,7 @@ export async function main(request) {
       reasons.push(`agent-device release failed: ${messageOf(error).split('\n')[0]}`);
     }
   }
-  const left = claims.length ? await settledClaims(cliPath) : claims;
+  const left = heldBy(claims).length ? await settledClaims(cliPath) : claims;
   if (left?.every(Boolean) && !heldBy(left).length) return answer('free');
   return answer('held', reasons.join('; ') || 'a device claim could not be read or was left');
 }

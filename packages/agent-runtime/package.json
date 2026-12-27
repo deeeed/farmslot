@@ -162,6 +162,7 @@
     "scripts/**/*.cjs",
     "scripts/**/*.mjs",
     "scripts/acceptance-contract.d.cts",
+    "scripts/agent-device-claims.d.mts",
     "scripts/retained-recipe-attempt.d.cts",
     "scripts/execution-template-cli.mjs",
     "scripts/git-diff.d.cts",

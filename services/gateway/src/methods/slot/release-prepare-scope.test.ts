@@ -351,6 +351,10 @@ mock.module('../runtime-capabilities.js', {
     releaseRuntimeCapabilitiesForSlot: async () => ({ ok: true, released: [], failures: [] }),
     getRuntimeCapabilityRegistry: () => ({
       settledStatus: async () => ({ catalog: [], leases: [] }),
+      withSlotResourceShutdown: async (...args: unknown[]) => {
+        const shutdown = args[4] as () => Promise<unknown>;
+        return { ok: true, value: await shutdown() };
+      },
     }),
   },
 });
@@ -610,6 +614,14 @@ test('failed named-discard retention holds the source instead of deleting learni
   assert.equal(run.status, 'needs-decision');
   assert.equal(slotRow.lifecycle, 'held');
   assert.equal(events.includes('task-clean'), false);
+});
+
+test('a warm release frees the simulator again after its own preflight', async () => {
+  claimResult = { outcome: 'free', stopped: [] };
+  const result = await slotRelease({ slotId: SLOT_ID, forceReset: true, keepWarm: true }, emit);
+  assert.equal(result.released, true);
+  const claims = events.filter((event) => event === 'device-claims' || event === 'reset');
+  assert.deepEqual(claims, ['device-claims', 'device-claims', 'reset']);
 });
 
 for (const kind of ['cold', 'keep-work', 'keep-warm'] as const)

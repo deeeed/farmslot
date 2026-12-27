@@ -7,6 +7,7 @@ import {
 } from '../core/state.js';
 import { failedRunSlotCleanup } from '../dispatch/slot-scoring.js';
 import { runUsesEvalTrialCapsule } from '../evals/trial-policy.js';
+import { releaseSlotDeviceClaims } from '../fleet/slot-device-claims.js';
 import { getRun } from '../runs/store.js';
 
 import { releaseCompletedRunSlot, teardownWorkerOnSlot } from './method-ports.js';
@@ -120,6 +121,7 @@ export async function cleanupSlotAfterRunFailure(
       (Number(slot.slot_epoch) || 0) === (transition.epoch ?? -1);
     // Like a failed kill, a failed blind trial Git restore leaves the fence up.
     await restoreTrialGitBeforeReset(slotId, runId, reason, fenced, destructiveFailure);
+    await releaseSlotDeviceClaims(slotId, runId, { owns: fenced });
     await resetSlotIf(slotId, fenced);
     if (destructiveFailure) {
       console.warn(

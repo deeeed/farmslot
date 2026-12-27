@@ -14,11 +14,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import {
+  daemonStopRefusal,
   type DeviceClaim,
   readDeviceClaims,
+  stopDaemon,
 } from '@farmslot/agent-runtime/scripts/agent-device-claims.mjs';
-
-import type { SlotVars } from '../../services/gateway/src/core/config.js';
 
 const run = promisify(execFile);
 const providerRoot = process.env.AGENT_DEVICE_PROVIDER_ROOT;
@@ -26,14 +26,35 @@ const udid = process.env.AGENT_DEVICE_CANARY_UDID;
 assert(providerRoot && udid, 'Set AGENT_DEVICE_PROVIDER_ROOT and AGENT_DEVICE_CANARY_UDID');
 const cli = path.join(providerRoot, 'node_modules/agent-device/bin/agent-device.mjs');
 const home = await mkdtemp(path.join(os.tmpdir(), 'agent-device-teardown-'));
-await mkdir(path.join(home, 'projects/canary'), { recursive: true });
+// A farm of its own, so nothing here reads or writes the host's.
+const SLOT = 'agent-device-canary';
+const machine = os.hostname().split('.')[0]!;
+for (const dir of ['projects/canary', 'pool', 'home', 'runs'])
+  await mkdir(path.join(home, dir), { recursive: true });
 await writeFile(
   path.join(home, 'projects/canary/project.json'),
   JSON.stringify({
     name: 'canary',
     recipe: { provider: { module: 'canary', package: 'canary', root: { env: 'CANARY_ROOT' } } },
+    resources: { 'ios-sim': { type: 'device', platform: 'ios', label: 'iOS' } },
   }),
 );
+await writeFile(
+  path.join(home, `pool/${machine}.json`),
+  JSON.stringify({
+    schema_version: 2,
+    machine,
+    host: 'localhost',
+    os: 'darwin',
+    platform: 'ios',
+    project: 'canary',
+    env: { CANARY_ROOT: providerRoot },
+    slots: [{ id: SLOT, repo: home, session: SLOT, resources: { 'ios-sim': { simulator: udid } } }],
+  }),
+);
+process.env.FARMSLOT_HOME = path.join(home, 'home');
+process.env.FARMSLOT_RUNS_DIR = path.join(home, 'runs');
+process.env.FARMSLOT_POOL_DIR = path.join(home, 'pool');
 process.env.FARMSLOT_PROJECTS_DIR = path.join(home, 'projects');
 const { releaseSlotDeviceClaims } =
   await import('../../services/gateway/src/fleet/slot-device-claims.js');
@@ -83,24 +104,13 @@ function alive(pid: number) {
   }
 }
 
-const slot = {
-  slotId: 'agent-device-canary',
-  projectName: 'canary',
-  platform: 'ios',
-  host: 'localhost',
-  machine: os.hostname(),
-  remoteRepo: home,
-  resourceVars: { simulator: udid },
-  machineEnv: { CANARY_ROOT: providerRoot },
-} as SlotVars;
-
 assert.equal(await state(), 'Shutdown', 'the simulator is idle');
 assert.equal(await claim(), undefined, 'the simulator is unclaimed');
 try {
   const live = await open(path.join(home, 'live'));
   assert.equal(live.classification, 'live');
   log(`daemon ${live.pid} holds a live claim`);
-  assert.equal(await releaseSlotDeviceClaims(slot), null);
+  assert.equal(await releaseSlotDeviceClaims(SLOT, null), null);
   assert(!alive(live.pid), 'the live owner was stopped');
   assert.equal(await claim(), undefined);
   assert.equal(await state(), 'Booted', 'the teardown leaves the simulator running');
@@ -111,17 +121,23 @@ try {
   const orphan = await claim();
   assert.equal(orphan?.classification, 'owner-state-dir-gone');
   log(`daemon ${orphan.pid} outlived its state directory`);
-  assert.equal(await releaseSlotDeviceClaims(slot), null);
+  assert.equal(await releaseSlotDeviceClaims(SLOT, null), null);
   assert(!alive(orphan.pid), 'the orphaned owner was stopped');
   assert.equal(await claim(), undefined);
   log('PASS: deleted-state-dir claim cleared');
 } finally {
-  for (const pid of daemons) if (alive(pid)) process.kill(pid, 'SIGTERM');
-  for (let wait = 0; wait < 100 && [...daemons].some(alive); wait += 1)
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  // Also a daemon whose `open` failed after it claimed the simulator, found by its state directory.
+  const claims = (await readDeviceClaims(cli)) ?? [];
+  for (const left of claims) {
+    if (left?.deviceId !== udid || !left.stateDir.startsWith(`${home}${path.sep}`)) continue;
+    daemons.add(left.pid);
+    const refusal = await daemonStopRefusal(claims, left);
+    if (refusal) log(`left running: ${refusal}`);
+    else await stopDaemon(left.pid);
+  }
   if ((await state()) !== 'Shutdown') await simctl('shutdown', udid);
-  await rm(home, { recursive: true, force: true });
   assert.deepEqual([...daemons].filter(alive), [], 'no canary daemon is left');
   assert.equal(await state(), 'Shutdown');
+  await rm(home, { recursive: true, force: true });
   log('cleaned up: simulator shut down, no canary daemon left');
 }

@@ -955,8 +955,8 @@ async function slotReleaseImpl(
       };
       await reap(() => cleanupSlotRunnerRuntimes(vars, { stillOwned }));
       await reap(() => closeoutRunCommands(vars, releasingRunId));
-      // A claim that stays is a reported step, not a reason to hold the slot.
-      await reap(async () => void (await releaseSlotDeviceClaims(vars, step)));
+      await stillOwned();
+      await releaseSlotDeviceClaims(params.slotId, releasingRunId, { step }); // never holds the slot
       await reap(() => reapSlotBrowserSession(vars, { stillOwned, includeSlotProfiles: true }));
       holdReason = reasons.join('; ') || null;
     }
@@ -1345,6 +1345,7 @@ async function slotReleaseImpl(
     } catch (err) {
       step('reprepare', `Re-prepare had issues: ${(err as Error).message}`);
     }
+    await releaseSlotDeviceClaims(params.slotId, releasedOwner, { step, owns: epochStillOurs });
     const stillBusy = await gitIndexBusy(vars, step);
     if (stillBusy) return holdAfterCleanupFailure(stillBusy, !keepWork);
     if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
