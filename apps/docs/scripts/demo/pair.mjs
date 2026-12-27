@@ -68,6 +68,7 @@ export async function pair(ctx) {
       ({ origin, createdAt }) => origin === 'paired' && createdAt >= started,
     );
   await until(paired, 'the phone joined the demo gateway', 180_000);
+  await delay(10_000); // The app still has to save and open the profile before it may restart.
   // Dialogs and the pairing screen can swallow the link, so it opens again until the chat shows.
   await until(() => showsDemoChat(ctx), 'the demo farm on the phone', 180_000);
   log('paired', process.env.DEMO_SIMULATOR);

@@ -37,14 +37,13 @@ try {
 
   // The landing page jumps to a step by its time in the clip.
   const timeline = readFileSync(path.join(run, 'videos/recipe-run.mp4.timeline.json'), 'utf8');
-  const steps = JSON.parse(timeline).markers.map(({ nodeId, startRangeMs, endRangeMs }) => [
-    nodeId,
-    { from: Math.round(startRangeMs[1]) / 1000, to: Math.round(endRangeMs[1]) / 1000 },
-  ]);
-  writeFileSync(
-    at('../../../src/data/replay-steps.json'),
-    `${JSON.stringify(Object.fromEntries(steps), null, 2)}\n`,
+  const steps = Object.fromEntries(
+    JSON.parse(timeline).markers.map(({ nodeId, startRangeMs, endRangeMs }) => [
+      nodeId,
+      { from: Math.round(startRangeMs[1]) / 1000, to: Math.round(endRangeMs[1]) / 1000 },
+    ]),
   );
+  writeFileSync(at('../../../src/data/replay-steps.json'), `${JSON.stringify(steps, null, 2)}\n`);
 
   viewer = spawn(process.execPath, [cli, 'recipe', 'view', run], {
     cwd: root,
@@ -66,15 +65,11 @@ try {
   await delay(2000);
   await page.clickText('Look at the pauses between the bars');
   // Well into the step while it plays: a paused player covers the caption with its controls.
-  await page.evaluate(`new Promise((resolve) => {
-    const video = document.querySelector('.player video');
-    const from = video.currentTime;
-    const timer = setInterval(() => {
-      if (video.currentTime < from + 0.9) return;
-      clearInterval(timer);
-      resolve();
-    }, 20);
-  })`);
+  const { from } = steps['look-silence'];
+  await page.waitForExpression(
+    `document.querySelector('.player video').currentTime > ${from + 0.7}`,
+    { timeoutMs: 10_000 },
+  );
   const clip = await page.evaluate(`(() => {
     const { x, width } = document.querySelector('main').getBoundingClientRect();
     const { y, height } = document.querySelector('.player').getBoundingClientRect();
