@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Checks the App Store and Google Play listings in fastlane/ against the stores' limits, then prints
-// the fastlane upload of each. Only --execute runs it. No binary is uploaded or submitted for review.
+// the fastlane upload of each. Only --execute runs it. No binary is uploaded. App Store changes stay in the
+// draft version. Google Play reviews and publishes the new listing on its own.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -8,6 +9,12 @@ import { fileURLToPath } from 'node:url';
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SHOT = /\.png$/;
+
+/** Play phones: a side of 320 to 3840 px, with the long side at most twice the short one. */
+const fitsPhone = (short, long) => short >= 320 && long <= 3840 && long <= short * 2;
+/** Play tablets: a side of 1080 to 7680 px, at 16:9 or 9:16. */
+const fitsTablet = (short, long) =>
+  short >= 1080 && long <= 7680 && Math.abs(long - (short * 16) / 9) <= 1;
 
 export const STORES = {
   ios: {
@@ -38,8 +45,20 @@ export const STORES = {
       limits: { title: 30, short_description: 80, full_description: 4000 },
     },
     images: [
-      { dir: 'fastlane/play-metadata/en-US/images/phoneScreenshots', match: SHOT, min: 2, max: 8 },
-      { dir: 'fastlane/play-metadata/en-US/images/tenInchScreenshots', match: SHOT, max: 8 },
+      {
+        dir: 'fastlane/play-metadata/en-US/images/phoneScreenshots',
+        match: SHOT,
+        min: 2,
+        max: 8,
+        fits: fitsPhone,
+      },
+      {
+        dir: 'fastlane/play-metadata/en-US/images/tenInchScreenshots',
+        match: SHOT,
+        min: 4,
+        max: 8,
+        fits: fitsTablet,
+      },
       {
         dir: 'fastlane/play-metadata/en-US/images',
         match: /^featureGraphic\.png$/,
@@ -67,12 +86,6 @@ export function pngHeader(buffer) {
   };
 }
 
-/** Play accepts a side of 320 to 3840 px, with the long side at most twice the short one. */
-const fitsPlay = ({ width, height }) => {
-  const [short, long] = [width, height].sort((a, b) => a - b);
-  return short >= 320 && long <= 3840 && long <= short * 2;
-};
-
 export function checkListing(root, { text, images }) {
   const problems = [];
   for (const [name, limit] of Object.entries(text.limits)) {
@@ -80,11 +93,22 @@ export function checkListing(root, { text, images }) {
     const value = existsSync(path.join(root, file))
       ? readFileSync(path.join(root, file), 'utf8').trim()
       : '';
-    const length = [...value].length;
+    // Apple counts keywords in bytes and everything else in characters.
+    const [length, unit] =
+      name === 'keywords' ? [Buffer.byteLength(value), 'bytes'] : [[...value].length, 'characters'];
     if (!length) problems.push(`${file} is missing or empty`);
-    if (length > limit) problems.push(`${file} has ${length} characters, the limit is ${limit}`);
+    if (length > limit) problems.push(`${file} has ${length} ${unit}, the limit is ${limit}`);
   }
-  for (const { dir, match, size, min = 1, max = 1 } of images) {
+  for (const dir of new Set(images.map((image) => image.dir))) {
+    const folder = path.join(root, dir);
+    for (const name of existsSync(folder) ? readdirSync(folder) : []) {
+      const known = images.some(
+        (image) => (image.dir === dir && image.match.test(name)) || image.dir === `${dir}/${name}`,
+      );
+      if (!known) problems.push(`${dir}/${name} is unexpected, and fastlane may upload it`);
+    }
+  }
+  for (const { dir, match, size, fits, min = 1, max = 1 } of images) {
     const folder = path.join(root, dir);
     const files = existsSync(folder) ? readdirSync(folder).filter((name) => match.test(name)) : [];
     if (files.length < min || files.length > max)
@@ -94,7 +118,11 @@ export function checkListing(root, { text, images }) {
       if (!png) problems.push(`${dir}/${name} is not a PNG`);
       else if (png.alpha && name !== 'icon.png')
         problems.push(`${dir}/${name} has an alpha channel`);
-      else if (size ? png.width !== size[0] || png.height !== size[1] : !fitsPlay(png))
+      else if (
+        size
+          ? png.width !== size[0] || png.height !== size[1]
+          : !fits(...[png.width, png.height].sort((a, b) => a - b))
+      )
         problems.push(
           `${dir}/${name} is ${png.width}x${png.height}, expected ${size?.join('x') ?? 'a size Google Play accepts'}`,
         );
@@ -117,7 +145,13 @@ function main(argv) {
   if (!execute) return;
   if (!process.env[store.credential])
     throw new Error(`Set ${store.credential} to the key file before uploading the listing`);
-  const { status, error } = spawnSync(bin, store.command, { cwd: app, stdio: 'inherit' });
+  // fastlane reads any option from the environment, such as SUPPLY_TRACK_PROMOTE_TO.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => name === store.credential || !/^(DELIVER|SUPPLY|PRECHECK)_/.test(name),
+    ),
+  );
+  const { status, error } = spawnSync(bin, store.command, { cwd: app, stdio: 'inherit', env });
   if (error) throw new Error(`Cannot run ${bin}: ${error.message}`);
   process.exitCode = status ?? 1;
 }

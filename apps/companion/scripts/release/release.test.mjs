@@ -57,7 +57,7 @@ globalThis.fetch=async(url,options)=>{
   );
   const easStubBody = `const fs=require('node:fs');const args=process.argv.slice(2);
 const binName=require('node:path').basename(process.argv[1]);
-fs.appendFileSync(process.env.RELEASE_TEST_LOG,JSON.stringify({bin:binName,args})+'\\n');
+fs.appendFileSync(process.env.RELEASE_TEST_LOG,JSON.stringify({bin:binName,args,promote:process.env.SUPPLY_TRACK_PROMOTE_TO})+'\\n');
 if(binName==='npx'){
   if(args[0]!=='--yes'||!(args[1]||'').startsWith('eas-cli@')){console.error('unexpected npx args: '+args.join(' '));process.exit(2);}
   console.error('★ eas-cli@28.0.0 is now available.');
@@ -89,6 +89,7 @@ process.exit(1);
     };
     delete env.NODE_TEST_CONTEXT;
     delete env.EAS_CLI_BIN;
+    delete env.FASTLANE_BIN;
     delete env.EAS_CLI_VERSION;
     Object.assign(env, extra);
     return spawnSync('/bin/bash', [path.join(app, 'scripts/release/release.sh'), ...args], {
@@ -341,12 +342,13 @@ test('--store-metadata plans the upload and runs fastlane only with --execute', 
   assert.equal(noKey.status, 1);
   assert.match(noKey.stderr, /APP_STORE_CONNECT_API_KEY_PATH/);
 
-  const run = f.run(['--store-metadata', '--execute']);
+  const run = f.run(['--store-metadata', '--execute'], { SUPPLY_TRACK_PROMOTE_TO: 'production' });
   assert.equal(run.status, 0, run.stderr);
   const [call, ...others] = f.calls();
   assert.equal(others.length, 0);
   assert.equal(call.bin, 'fastlane');
   assert.equal(call.args[0], 'supply');
+  assert.equal(call.promote, undefined, 'an inherited fastlane option is dropped');
   assert.notEqual(f.run(['--store-metadata', '--submit']).status, 0);
 });
 
@@ -356,10 +358,29 @@ test('--store-metadata refuses a listing the stores would reject', (t) => {
   writeFileSync(path.join(listing, 'short_description.txt'), 'x'.repeat(81));
   cpSync(path.join(listing, 'images/icon.png'), path.join(listing, 'images/featureGraphic.png'));
   rmSync(path.join(listing, 'images/phoneScreenshots'), { recursive: true });
+  const tablet = path.join(listing, 'images/tenInchScreenshots');
+  cpSync(path.join(listing, 'images/icon.png'), path.join(tablet, '01_home_tablet.png'));
+  writeFileSync(path.join(tablet, 'old.jpg'), '');
   const result = f.run(['--store-metadata', '--execute']);
   assert.equal(result.status, 1);
+  assert.match(result.stderr, /01_home_tablet\.png is 512x512/);
+  assert.match(result.stderr, /old\.jpg is unexpected/);
   assert.match(result.stderr, /short_description\.txt has 81 characters, the limit is 80/);
   assert.match(result.stderr, /featureGraphic\.png is 512x512, expected 1024x500/);
   assert.match(result.stderr, /phoneScreenshots has 0 images/);
   assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing was uploaded');
+
+  writeFileSync(path.join(f.app, 'fastlane/metadata/en-US/keywords.txt'), 'é'.repeat(51));
+  const ios = f.run(['--store-metadata', '--platform', 'ios']);
+  assert.match(ios.stderr, /keywords\.txt has 102 bytes, the limit is 100/);
+});
+
+test('--message never takes the next option as its text', (t) => {
+  const f = fixture(t);
+  for (const args of [['--message', '--update-only', '--execute'], ['--message']]) {
+    const result = f.run(args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--message needs a value/);
+  }
+  assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing ran');
 });

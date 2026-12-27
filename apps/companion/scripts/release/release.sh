@@ -27,6 +27,13 @@ STORE_METADATA=0
 PLATFORM_SET=0
 COMMAND_COUNT=0
 
+need_value() {
+  if [[ -z "${2:-}" || "$2" == --* ]]; then
+    echo "ERROR: $1 needs a value." >&2
+    exit 1
+  fi
+}
+
 usage() {
   cat <<USAGE
 Usage: bash scripts/release/release.sh [options]
@@ -40,7 +47,8 @@ Options:
   --skip-build           Do not run EAS Build
   --skip-update          Do not run EAS Update
   --update-only          Publish one EAS Update to iOS and Android, no build or submission
-  --store-metadata       Check the store listing in fastlane/ and plan its upload, nothing else
+  --store-metadata       Check the store listing in fastlane/ and plan its upload, nothing else.
+                         With --execute, Google reviews and publishes it; Apple keeps it as a draft
   --cut-release          Regenerate companion release proposal from farmslot root
   --submit               Submit matching build (automatic for production Android)
   --local                Use local build for development profiles only
@@ -64,7 +72,7 @@ while [[ "$#" -gt 0 ]]; do
     --platform=*)
       PLATFORM="${1#*=}"; PLATFORM_SET=1; shift ;;
     --message)
-      MESSAGE="${2:-}"; shift 2 ;;
+      need_value "$1" "${2:-}"; MESSAGE="$2"; shift 2 ;;
     --message=*)
       MESSAGE="${1#*=}"; shift ;;
     --skip-build)

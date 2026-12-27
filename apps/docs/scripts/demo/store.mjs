@@ -1,5 +1,6 @@
 // App Store and Google Play stills of Companion on the demo farm. DEMO_SIMULATOR names an
 // iPhone 17 Pro Max or a 13-inch iPad called "Farmslot demo", or an emulator called "farmslot-demo".
+// For the App Store, start the farm with DEMO_STORE=apple.
 // `adb shell wm size 1600x2560` turns that emulator into a tablet. Each still is framed under a caption.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,7 @@ const SCREENS = [
   ['05_proof', 'Check proof, not promises', () => '#drops?drop=speaker-colors-board'],
 ];
 
-/** Where a still goes and the size its store wants. Apple takes the raw size, Play at most 2:1. */
+/** Where a still goes and the size its store wants. Apple takes the raw size, Play 9:16. */
 function listing(name, width, height) {
   if (!isAndroid) {
     const device = width > 1500 ? 'ipad_13' : 'iphone_69';
@@ -32,7 +33,7 @@ function listing(name, width, height) {
   const [folder, device] =
     width > 1500 ? ['tenInchScreenshots', 'tablet'] : ['phoneScreenshots', 'phone'];
   const file = `play-metadata/en-US/images/${folder}/${name}_${device}.png`;
-  return { file, width, height: Math.min(height, Math.round((width * 16) / 9)) };
+  return { file, width, height: Math.round((width * 16) / 9) };
 }
 
 /** The screen under its caption. */

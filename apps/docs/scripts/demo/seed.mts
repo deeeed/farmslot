@@ -28,7 +28,7 @@ import {
   updateRun,
 } from '../../../../services/gateway/src/runs/store.js';
 
-import { CRITERIA as STORY_CRITERIA, FLEET, MINI, PROJECT } from './story.mjs';
+import { CRITERIA as STORY_CRITERIA, FLEET, LANES, MINI, PROJECT } from './story.mjs';
 
 const output = process.argv[2]!;
 const root = path.dirname(output);
@@ -116,7 +116,7 @@ for (const [machine, slots] of Object.entries(FLEET))
 const originator = { kind: 'principal', principalId: 'test-automation' } as const;
 const steps: Array<[id: string, title: string, extra: Partial<WorkNode>]> = [
   ['colors', 'Color each speaker', { status: 'gated', latestRunId: review }],
-  ['android', 'Prove it on Android', { status: 'waiting' }],
+  ['android', LANES.android.work.title, { status: 'waiting' }],
   ['docs', 'Document speakerColors', { status: 'waiting' }],
   ['release', 'Release audio-ui', { status: 'waiting' }],
   ['silence', 'Trim long silences', { status: 'ready' }],

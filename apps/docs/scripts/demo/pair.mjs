@@ -5,17 +5,25 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { buildGatewayPairingQrPayload } from '@farmslot/protocol';
+import { buildGatewayPairingLink, buildGatewayPairingQrPayload } from '@farmslot/protocol';
 
 const APP = 'net.siteed.farmslot';
 export const isAndroid = /^emulator-\d+$/.test(process.env.DEMO_SIMULATOR ?? '');
 
-const adb = (...args) => execFileSync('adb', ['-s', process.env.DEMO_SIMULATOR, ...args]);
+/** The connection to the checked emulator. A serial can pass to another emulator, a transport id cannot. */
+let transport;
+const adb = (...args) => execFileSync('adb', ['-t', transport, ...args]);
 
 /** Only a simulator made for the demo is driven, so an operator's own app is never shown or tapped. */
 export function requireDemoSimulator() {
   if (isAndroid) {
-    if (!/^farmslot-demo\s/.test(adb('emu', 'avd', 'name').toString()))
+    const devices = execFileSync('adb', ['devices', '-l'], { encoding: 'utf8' }).split('\n');
+    const device = devices.find((line) => line.startsWith(`${process.env.DEMO_SIMULATOR} `));
+    transport = device?.match(/transport_id:(\d+)/)?.[1];
+    if (
+      !transport ||
+      adb('shell', 'getprop', 'ro.boot.qemu.avd_name').toString().trim() !== 'farmslot-demo'
+    )
       throw new Error('DEMO_SIMULATOR must be the serial of a new emulator named "farmslot-demo"');
     return;
   }
@@ -45,7 +53,10 @@ const shows = (label) =>
 
 export const openLink = (link) =>
   isAndroid
-    ? adb('shell', `am start -a android.intent.action.VIEW -d '${link}' ${APP}`)
+    ? adb(
+        'shell',
+        `am start -a android.intent.action.VIEW -d '${link.replaceAll("'", '%27')}' ${APP}`,
+      )
     : simctl('openurl', link);
 
 export const still = (file) =>
@@ -59,8 +70,8 @@ function restart() {
   return execFileSync('xcrun', [...launch, process.env.DEMO_SIMULATOR, APP]);
 }
 
-/** What the script's Android chat asks to run. */
-export const COMMAND = /adb install -r audiolab-demo\.apk/;
+/** What the script's waiting chat asks to run. */
+export const COMMAND = /install .*audiolab-demo\.ap[kp]/;
 
 /**
  * Restarts the app and opens the waiting chat by its id. Only this run's gateway knows that id, so the
@@ -92,8 +103,7 @@ export async function pair(ctx) {
     authority: { kind: 'existing-principal', principalId: 'test-automation' },
   });
   const payload = buildGatewayPairingQrPayload(pairing, [{ gatewayUrl: url }]);
-  const link = `farmslot://pair?payload=${encodeURIComponent(JSON.stringify(payload))}`;
-  openLink(link);
+  openLink(buildGatewayPairingLink(payload));
   log('confirm the pairing on the phone, then close its first-run dialogs');
   const paired = async () =>
     (await call('credential.list', {})).credentials.some(
