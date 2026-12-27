@@ -100,6 +100,7 @@ const sidebars = {
         'reference/task-directory-contract',
         'reference/domains',
         'reference/prepare-lifecycle',
+        'reference/release-workflow',
         'reference/recipe-protocol-v1',
         'reference/recipe-concepts',
         'reference/recipe-cli',
