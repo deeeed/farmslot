@@ -7,6 +7,7 @@ import {
   type EvalPackageAxisRef,
   type ResultPackageManifest,
   type Run,
+  selectsNoRecipes,
 } from '@farmslot/protocol';
 
 import {
@@ -335,6 +336,11 @@ export async function executeEvalHarnessLifecycle(
   const currentPackage = await readResultPackageManifest(link.packagePath);
   const harnessAxis = currentPackage.axes.harness;
   if (!harnessAxis) return { skipped: true };
+  // A no-recipe baseline's checkout never holds the harness, so there is none to verify or clean up.
+  if (selectsNoRecipes(link)) {
+    await updateHarnessLifecyclePackage(link.packagePath, phase, { [statusKey(phase)]: 'skipped' });
+    return { skipped: true, status: 'skipped' };
+  }
   if (phase === 'cleanup' && currentPackage.harnessLifecycle?.cleanupStatus === 'passed') {
     return {
       skipped: true,

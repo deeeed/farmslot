@@ -520,8 +520,14 @@ A trial started with `recipeLibraries: []` is a no-recipe baseline. Preparation 
 and `recipe-runner` stand-ins in `boundary/bin` that print `<name> is disabled for this no-recipe
 baseline trial` and exit 1. The worker gets none of `MM_HARNESS_BIN`, `MM_HARNESS_LIBRARIES`,
 `RECIPE_LIBRARY_SELECTION` and `RECIPE_LIBRARY_PATH`. The provider root stays, because task
-commands resolve the task's binding with it, so a worker that runs the harness by its absolute
-path is not stopped. Host-side preparation, verification and cleanup keep the real harness.
+commands resolve the task's binding with it. The gateway installs no harness for the trial and
+removes `temp/recipe/harness` before every dispatch, whatever a project hook left there.
+
+The Pi extension and Claude hook above also refuse a shell command that names either file by
+relative or absolute path, such as `./temp/recipe/harness/…/mm-harness`. They match text: a command
+that only lists such a path is refused, and one that hides it, such as a changed `PATH` with the
+bare name, is not. Codex has no such guard. A trial with recipes gets neither rule, and the
+trial's reviewer, which runs outside the boundary, keeps its commands.
 
 ### Screen recording (`capture-helper`)
 

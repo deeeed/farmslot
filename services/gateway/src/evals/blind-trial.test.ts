@@ -578,6 +578,46 @@ test('retained redispatch accepts candidate progress while rechecking Git isolat
   await assert.rejects(verifyBlindTrialForDispatch(run, true), /isolation changed/);
 });
 
+test('every dispatch of a no-recipe trial removes the harness from its own checkout', async (t) => {
+  await fixture(t);
+  const removals = async (requested: string[] | undefined, retained: boolean) => {
+    run.engineState!.evalExperiment!.recipeLibraries = requested && {
+      requested,
+      resolved: [],
+      harnessLibraries: requested.join(),
+    };
+    slotCommands.length = 0;
+    await verifyBlindTrialForDispatch(run, retained);
+    return slotCommands.filter((command) => command.includes('temp/recipe/harness')).length;
+  };
+  for (const retained of [false, true]) {
+    assert.equal(await removals([], retained), 1);
+    assert.equal(await removals(['core'], retained), 0);
+    assert.equal(await removals(undefined, retained), 0);
+  }
+  // A pool edit during dispatch: the checkout that loses files is the one that was verified.
+  run.engineState!.evalExperiment!.recipeLibraries = {
+    requested: [],
+    resolved: [],
+    harnessLibraries: '',
+  };
+  slotCommands.length = 0;
+  const captured = { ...vars, remoteRepo: '/captured/checkout' };
+  await verifyBlindTrialForDispatch(run, true, { vars: captured, project: undefined });
+  const touched = slotCommands.filter(
+    (command) => command.includes('"action":"verify"') || command.includes('temp/recipe/harness'),
+  );
+  assert.equal(touched.length, 2);
+  for (const command of touched) {
+    assert.ok(command.includes('/captured/checkout'), command);
+    assert.doesNotMatch(command, /"repo":"\/owned"|\/owned\/temp/);
+  }
+  // A checkout that is no longer this trial's keeps its harness.
+  verifyAllowed = false;
+  await assert.rejects(removals([], true), /isolation changed/);
+  assert.equal(slotCommands.filter((command) => command.includes('temp/recipe/harness')).length, 0);
+});
+
 function withProof(
   blind: NonNullable<NonNullable<Run['engineState']>['evalExperiment']>['blind'],
 ): void {
