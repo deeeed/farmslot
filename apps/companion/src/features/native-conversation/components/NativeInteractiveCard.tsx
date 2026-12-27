@@ -8,10 +8,11 @@ import {
   formatConfirmCardReply,
   formatDispatchCardReply,
   formatReviewGateCardReply,
+  formatUnansweredChoiceHint,
   type InteractiveCardLink,
   type InteractiveCardReceipt,
   type InteractiveCardTarget,
-  type InteractiveChoiceQuestion,
+  type InteractiveChoiceCard,
   type InteractiveDiffFile,
   type InteractiveDispatchSelection,
   type InteractiveMediaItem,
@@ -88,6 +89,31 @@ export interface NativeInteractiveCardProps {
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   resolveArtifactUrl?: (item: InteractiveMediaItem) => string;
+}
+
+function resolveChoiceAnswers(
+  card: InteractiveChoiceCard,
+  selectedOptions: ReadonlyMap<string, string[]>,
+  customInputs: ReadonlyMap<string, string>,
+): Map<string, string[]> {
+  return new Map(
+    card.questions.map((question) => {
+      const custom = (customInputs.get(question.id) ?? '').trim();
+      const picked = selectedOptions.get(question.id) ?? [];
+      if (!custom) return [question.id, picked];
+      if (!question.multiSelect) return [question.id, [custom]];
+      return [question.id, picked.includes(custom) ? picked : [...picked, custom]];
+    }),
+  );
+}
+
+function UnansweredChoiceHint({ cardKey, hint }: { cardKey: string; hint: string }) {
+  if (!hint) return null;
+  return (
+    <Text testID={`companion-interactive-unanswered-${cardKey}`} style={cardStyles.mutedText}>
+      {hint}
+    </Text>
+  );
 }
 
 export function NativeInteractiveCard({
@@ -1122,17 +1148,8 @@ export function NativeInteractiveCard({
   }
 
   if (card.kind === 'choice') {
-    const resolvedAnswers = (q: InteractiveChoiceQuestion): string[] => {
-      const custom = (customInputs.get(q.id) ?? '').trim();
-      const picked = selectedOptions.get(q.id) ?? [];
-      if (q.multiSelect) {
-        const merged = [...picked];
-        if (custom && !merged.includes(custom)) merged.push(custom);
-        return merged;
-      }
-      return custom ? [custom] : picked;
-    };
-    const allAnswered = card.questions.every((q) => resolvedAnswers(q).length > 0);
+    const answers = resolveChoiceAnswers(card, selectedOptions, customInputs);
+    const unansweredHint = formatUnansweredChoiceHint(card, answers);
     return (
       <View style={cardStyles.container} testID={`companion-interactive-card-${cardKey}`}>
         <View style={cardStyles.headerRow}>
@@ -1243,12 +1260,12 @@ export function NativeInteractiveCard({
           <Pressable
             testID={`companion-interactive-submit-${cardKey}`}
             accessibilityRole="button"
-            disabled={locked || !allAnswered}
-            style={[cardStyles.primaryButton, (locked || !allAnswered) && cardStyles.disabled]}
+            disabled={locked || unansweredHint !== ''}
+            style={[
+              cardStyles.primaryButton,
+              (locked || unansweredHint !== '') && cardStyles.disabled,
+            ]}
             onPress={() => {
-              const answers = new Map(
-                card.questions.map((question) => [question.id, resolvedAnswers(question)] as const),
-              );
               void emitReply(
                 formatChoiceCardReply(card, answers),
                 summarizeChoiceAnswers(card, answers),
@@ -1268,6 +1285,7 @@ export function NativeInteractiveCard({
           >
             <Text style={cardStyles.ghostButtonText}>Dismiss</Text>
           </Pressable>
+          <UnansweredChoiceHint cardKey={cardKey} hint={locked ? '' : unansweredHint} />
         </View>
       </View>
     );

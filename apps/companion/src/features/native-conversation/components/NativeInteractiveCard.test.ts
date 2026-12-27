@@ -155,6 +155,23 @@ test('renders open choice card with options, recommended pill, custom input, and
   assert.match(markup, /companion-interactive-custom-1:0-0/);
 });
 
+test('choice card says which answers still block submit unless the session itself is disabled', async () => {
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
+  const questions = ['q1', 'q2'].map((id) => ({ id, prompt: id, options: [{ label: 'Yes' }] }));
+  const render = (count: number, disabled: boolean) =>
+    renderToStaticMarkup(
+      React.createElement(NativeInteractiveCard, {
+        card: { kind: 'choice', title: 'Plan', questions: questions.slice(0, count) },
+        cardKey: '1:0',
+        disabled,
+      }),
+    );
+
+  assert.match(render(1, false), /Select an option or type a custom answer/);
+  assert.match(render(2, false), /Answer 2 remaining questions/);
+  assert.doesNotMatch(render(2, true), /companion-interactive-unanswered/);
+});
+
 test('renders dispatch card pre-seeded with project, task, flow, and runner/model/effort picker', async () => {
   const { NativeInteractiveCard } = await loadNativeInteractiveCard();
   const card: InteractiveDispatchCard = {

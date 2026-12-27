@@ -1,4 +1,8 @@
-import type { InteractiveChoiceCard, InteractiveChoiceQuestion } from '@farmslot/protocol';
+import {
+  type InteractiveChoiceCard,
+  type InteractiveChoiceQuestion,
+  unansweredChoiceQuestions,
+} from '@farmslot/protocol';
 
 export interface ChoiceSelectionUpdate {
   selectedOptions: Map<string, string[]>;
@@ -73,5 +77,5 @@ export function canSubmitChoiceAnswers(
   customInputs: ReadonlyMap<string, string>,
 ): boolean {
   const answers = resolveChoiceAnswers(card, selectedOptions, customInputs);
-  return card.questions.every((question) => (answers.get(question.id)?.length ?? 0) > 0);
+  return unansweredChoiceQuestions(card, answers).length === 0;
 }

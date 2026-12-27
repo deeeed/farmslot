@@ -13,8 +13,10 @@ import type { QueueItem } from '../src/contracts/dispatch.js';
 import type { SlotStatus } from '../src/contracts/slots.js';
 import type { InteractiveChoiceCard } from '../src/interactive-cards.js';
 import {
+  formatUnansweredChoiceHint,
   summarizeChoiceAnswers,
   summarizeDispatchSelection,
+  unansweredChoiceQuestions,
 } from '../src/native-session-models/interactive-card-summaries.js';
 import {
   activeRunStepName,
@@ -71,6 +73,43 @@ function makeQueueItem(overrides: Partial<QueueItem>): QueueItem {
     ...overrides,
   } as QueueItem;
 }
+
+test('unanswered choice questions are numbered from 1 and described for the submit hint', () => {
+  const question = (id: string) => ({ id, prompt: id, options: [{ label: 'Yes' }] });
+  const single: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'One',
+    questions: [question('q1')],
+  };
+  const multi: InteractiveChoiceCard = {
+    kind: 'choice',
+    title: 'Three',
+    questions: [question('q1'), question('q2'), question('q3')],
+  };
+  const answered = (...ids: string[]) => new Map(ids.map((id) => [id, ['Yes']]));
+
+  assert.equal(
+    formatUnansweredChoiceHint(single, new Map()),
+    'Select an option or type a custom answer',
+  );
+  assert.equal(
+    formatUnansweredChoiceHint(
+      { ...single, questions: [{ ...question('q1'), allowCustom: false }] },
+      new Map(),
+    ),
+    'Select an option',
+  );
+  assert.equal(formatUnansweredChoiceHint(single, answered('q1')), '');
+
+  assert.deepEqual(unansweredChoiceQuestions(multi, new Map([['q2', []]])), [1, 2, 3]);
+  assert.deepEqual(unansweredChoiceQuestions(multi, answered('q2')), [1, 3]);
+  assert.equal(formatUnansweredChoiceHint(multi, answered('q2')), 'Answer 2 remaining questions');
+  assert.equal(
+    formatUnansweredChoiceHint(multi, answered('q2', 'q3')),
+    'Answer question 1 to submit',
+  );
+  assert.equal(formatUnansweredChoiceHint(multi, answered('q1', 'q2', 'q3')), '');
+});
 
 test('summarizeChoiceAnswers and summarizeDispatchSelection format compact receipts', () => {
   const card: InteractiveChoiceCard = {
