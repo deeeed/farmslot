@@ -12,6 +12,7 @@ import {
 } from '../contracts/index.js';
 import type { RunListResult } from '../rpc/index.js';
 
+import { evalRunIdentityView } from './eval-run-display.js';
 import type { RunListDecisionPayload, RunListRow } from './list-row.js';
 
 function hasPendingDecision(run: RunListRow): boolean {
@@ -243,6 +244,10 @@ export function buildRunProjectAnalyticsSummaries(
  * (b) the worker-report side-channel is recoverable on the deep-dive page
  * via the runs list and the LLM `family.report.generate` button.
  */
+/** An eval run's stored summary can be its isolation preamble; its display title is not. */
+const summaryOf = (run: RunListRow | null) =>
+  run && (evalRunIdentityView(run)?.title ?? run.summary);
+
 export function buildFamilySummary(
   rootRun: RunListRow | null,
   latestRun: RunListRow | null,
@@ -255,11 +260,11 @@ export function buildFamilySummary(
     reference.ticketOrPr ||
     reference.familyId
   ).trim();
-  const latestSummary = (latestRun?.summary ?? rootRun?.summary ?? '').trim() || fallback;
+  const latestSummary = (summaryOf(latestRun) ?? summaryOf(rootRun) ?? '').trim() || fallback;
   // Comparison-only families have no production root: surface the newest variant's
   // summary so the header reflects what the operator most recently produced.
   if (!rootRun) return latestSummary;
-  const rootSummary = (rootRun.summary ?? '').trim() || fallback;
+  const rootSummary = (summaryOf(rootRun) ?? '').trim() || fallback;
   if (runs.length === 1 || rootSummary === latestSummary) {
     return rootSummary || `${runs.length} runs in family ${fallback}`;
   }

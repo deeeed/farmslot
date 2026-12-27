@@ -103,6 +103,12 @@ export const runCardStyles = StyleSheet.create({
     paddingVertical: spacing.xs,
   },
   evalBadgeText: { color: colors.accent },
+  evalRunTitle: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeMd,
+    fontWeight: '700',
+    marginTop: spacing.sm,
+  },
   runComparePreview: {
     backgroundColor: colors.bgInput,
     borderColor: colors.accent + '24',

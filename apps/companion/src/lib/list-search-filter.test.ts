@@ -40,6 +40,35 @@ function makeDecision(overrides: Partial<PendingDecision>): PendingDecision {
   };
 }
 
+test('filterRunsByQuery finds an eval run by its source and arm', () => {
+  const evalRow = makeRun({
+    id: 'run-eval',
+    lane: 'comparison',
+    ticketOrPr: 'EVAL-0123456789AB',
+    engineState: {
+      evalExperiment: {
+        display: {
+          caseId: 'mobile-40348',
+          caseLabel: 'acme/mobile#40348',
+          sourceKind: 'merged-pr',
+          sourceTitle: 'feat: add Tron to the carousel',
+          jiraKey: 'ASSETS-4452',
+          armLibraries: ['core', 'social-ai'],
+          blind: true,
+          taskSummary: 'Show Tron under Explore.',
+        },
+      },
+    },
+  });
+  const runs = [makeRun({}), evalRow];
+  for (const query of ['#40348', 'Tron', 'assets-4452', 'social-ai', 'EVAL-0123'])
+    assert.deepEqual(
+      filterRunsByQuery(runs, query).map((run) => run.id),
+      ['run-eval'],
+      query,
+    );
+});
+
 test('filterRunsByQuery returns all runs on blank query and matches key fields case-insensitively', () => {
   const runs = [
     makeRun({

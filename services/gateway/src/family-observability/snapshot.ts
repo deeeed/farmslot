@@ -7,6 +7,7 @@ import {
 import {
   buildFamilySummary,
   type EvalExperimentProjection,
+  evalRunDisplay,
   type FamilyLearningEntry,
   type FamilyObservabilityArtifact,
   type FamilyObservabilityRunSummary,
@@ -554,6 +555,16 @@ function dedupeLearnings(items: FamilyLearningEntry[]): FamilyLearningEntry[] {
   });
 }
 
+function runIdentityFields(run: Run) {
+  const evalDisplay = evalRunDisplay(run);
+  return {
+    ticketOrPr: run.ticketOrPr,
+    branch: run.branch,
+    prNumber: prNumberFromRunInput(run),
+    ...(evalDisplay ? { evalDisplay } : {}),
+  };
+}
+
 async function buildRunSummary(
   run: Run,
   recipeRecovery: RecipeProvenanceRecovery = null,
@@ -747,9 +758,7 @@ async function buildRunSummary(
     status: run.status,
     active: isActiveListRun(run),
     project: run.project,
-    ticketOrPr: run.ticketOrPr,
-    branch: run.branch,
-    prNumber: prNumberFromRunInput(run),
+    ...runIdentityFields(run),
     summary: run.summary ?? (workerReport ? taskTitleText(workerReport) || null : null),
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,

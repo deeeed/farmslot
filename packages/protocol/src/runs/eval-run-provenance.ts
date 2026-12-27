@@ -116,7 +116,8 @@ function httpUrl(value: string | undefined): string | null {
   return value && /^https?:\/\//i.test(value) ? value : null;
 }
 
-function referenceView(source: EvalPackageSource): EvalReferenceView {
+/** The reference an eval case names, with its link. */
+export function evalReferenceView(source: EvalPackageSource): EvalReferenceView {
   switch (source.kind) {
     case 'merged-pr':
       return {
@@ -234,7 +235,7 @@ export function evalRunProvenanceView(
   const base = commits.base ?? link?.blind?.baseSha ?? run.startRef?.resolvedSha;
   const caseLabel = manifest?.case.label?.trim();
   return {
-    reference: source ? referenceView(source) : null,
+    reference: source ? evalReferenceView(source) : null,
     tickets: runLinkedTicketsView(run)
       .tickets.filter((ticket) => ticket.named)
       .map(({ ref, url }) => ({ ref, url })),

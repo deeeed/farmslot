@@ -51,7 +51,7 @@ import {
   workspaceSignalTargetForDecisionLabel,
 } from '../../../lib/workspace-navigation';
 import { formatDuration } from '../../workspace-shared/format';
-import { pendingDecisionCount, TONE_COLORS } from '../run-detail-model';
+import { pendingDecisionCount, runEvidenceTitle, TONE_COLORS } from '../run-detail-model';
 import { runDetailStyles as styles } from '../styles/run-detail.styles';
 
 export function PipelineStepCard({
@@ -443,7 +443,7 @@ export function RunReviewWorkspaceSummary({
           </Text>
         )}
       </View>
-      <RunTitle style={styles.workspaceTitle} title={run.summary ?? run.ticketOrPr} />
+      <RunTitle style={styles.workspaceTitle} title={runEvidenceTitle(run)} />
       <Text style={styles.workspaceSummary} numberOfLines={4}>
         Review the run evidence here; gate blockers, review history, package freshness, and actions
         stay in the Gate tab.

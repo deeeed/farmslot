@@ -1,9 +1,11 @@
 import { css, unsafeCSS } from 'lit';
 
 import { colors } from '../../styles/theme-tokens.js';
+import { evalRunBadgeStyles } from '../shared/eval-run-badge.js';
 
 /** Hover and keyboard focus feedback for the family page's run cards and session links. */
 export const familyRowAffordanceStyles = css`
+  ${evalRunBadgeStyles}
   /* An overlay, so the selected tint and terminal-status gradient stay readable. */
   .run-item:hover,
   .comparison-card:hover {

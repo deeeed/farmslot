@@ -11,6 +11,7 @@ import {
   type RunForSlotResult,
   type RunGetParams,
   type RunGetResult,
+  runListPage,
   type RunListParams,
   type RunListResult,
   type RunRecipeRunsForRunParams,
@@ -26,6 +27,7 @@ import {
   SKIP_ACTIVE_RUN_SELECTION,
 } from '../../core/active-run-selection.js';
 import { GatewayMethodError } from '../../core/method-error.js';
+import { withEvalRunDisplay } from '../../evals/run-display.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { attachRetainedLiveRecipeContext } from '../../live-recipe/context.js';
 import { readPendingRecipeFlow } from '../../live-recipe/pending-flow.js';
@@ -71,7 +73,7 @@ interface PresentedRun {
 
 /** Serve a run to the UI with live-recipe context + lazy gate-summary backfill. */
 async function presentRun(run: Run): Promise<PresentedRun> {
-  run = presentTaskDebriefHistory(inspectedRun(run));
+  run = presentTaskDebriefHistory(withEvalRunDisplay(inspectedRun(run)));
   if (run.repeatReviewContext) {
     const chain = reviewChainForRun(run);
     const records: Run[] = [];
@@ -149,7 +151,7 @@ export async function runGet(params: RunGetParams): Promise<RunGetResult> {
   if (params.view === 'snapshot')
     return {
       run: {
-        ...presentTaskDebriefHistory(operatorRunView(run)),
+        ...presentTaskDebriefHistory(withEvalRunDisplay(operatorRunView(run))),
         costAccountingRevision: readCostAccountingRevision(run, run),
       },
     };
@@ -161,6 +163,15 @@ export async function runGet(params: RunGetParams): Promise<RunGetResult> {
     recoveryHints: runRecoveryHints(run),
     ...(retainedArtifactsOffline ? { retainedArtifactsOffline } : {}),
   };
+}
+
+/** A search reads the served rows, which carry an eval trial's display metadata. */
+function searchRuns(params: RunListParams): { runs: Run[]; totalCount: number } {
+  const page = runListPage(
+    getAllRuns().map((run) => servedRunListRow(run)),
+    params,
+  );
+  return { runs: getLiveRunsByIds(page.runs.map(({ id }) => id)), totalCount: page.totalCount };
 }
 
 export async function runList(params: RunListParams): Promise<RunListResult> {
@@ -191,7 +202,7 @@ export async function runList(params: RunListParams): Promise<RunListResult> {
   // summaries, not decision payloads. The lazy backfill happens where decisions
   // are consumed individually (runGet/runForSlot via presentRun, and
   // decisionList) — enriching every run in a list would be wasted work.
-  const result = listRuns(params);
+  const result = params.search ? searchRuns(params) : listRuns(params);
   // Summaries read the full runs; the listed rows then shed the fields only a
   // single run's page renders and carry the run's evidence summary (see
   // @farmslot/protocol runs/list-trim.ts `runListRow`), derived once per run change.

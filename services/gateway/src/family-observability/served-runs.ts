@@ -2,6 +2,7 @@
 import { operatorRunView, type Run } from '@farmslot/protocol';
 
 import { loadSlotVars, readSlotPools, type SlotPools } from '../core/config.js';
+import { withEvalRunDisplay } from '../evals/run-display.js';
 import { retainedArtifactRun } from '../run-completion/retained-artifacts.js';
 import { projectArchivedRunnerUsage } from '../runtime/session-usage.js';
 
@@ -17,8 +18,10 @@ export async function servedFamilyRuns(runs: Run[]): Promise<Run[]> {
     loadSlotVars(slotId, await (archivePools ??= Promise.resolve().then(readSlotPools)));
   return Promise.all(
     sortRunsByFreshness(runs).map(async (run) =>
-      operatorRunView(
-        await retainedArtifactRun(await projectArchivedRunnerUsage(run, lookupArchiveSlot)),
+      withEvalRunDisplay(
+        operatorRunView(
+          await retainedArtifactRun(await projectArchivedRunnerUsage(run, lookupArchiveSlot)),
+        ),
       ),
     ),
   );

@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  buildEvalRunDisplay,
   type CandidateStrategy,
   evalComparisonEligibility,
   type EvalExperimentCreateParams,
@@ -945,6 +946,7 @@ async function startTrial(
             },
           }
         : {}),
+      display: buildEvalRunDisplay(evalCase, { label: params.label, ...libraries, blind }),
       blind,
       capGroupId: params.capGroupId,
       suiteId: params.suiteId,

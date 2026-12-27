@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import type { RunListRow } from '@farmslot/protocol';
 
+import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
 import { RunLinkedTickets } from '../../../components/RunLinkedTickets';
 import { RunTitle } from '../../../components/RunTitle';
 import { baseStyles, colors, spacing } from '../../../lib/theme';
@@ -176,9 +177,12 @@ function RunDetailHeaderLines({
           </Text>
         </View>
       </View>
-      <Text style={styles.ticketText}>{header.ticketOrPr}</Text>
+      <Text style={styles.ticketText}>{header.evalIdentity?.title ?? header.ticketOrPr}</Text>
+      {header.evalIdentity ? <EvalRunIdentity view={header.evalIdentity} detail showId /> : null}
       {linkedTickets}
-      {header.summary ? <RunTitle style={baseStyles.textSecondary} title={header.summary} /> : null}
+      {header.summary && !header.evalIdentity ? (
+        <RunTitle style={baseStyles.textSecondary} title={header.summary} />
+      ) : null}
     </>
   );
 }

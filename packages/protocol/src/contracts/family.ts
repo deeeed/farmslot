@@ -1,4 +1,5 @@
 import type { AcceptanceStatusLedger, AcceptanceStatusSummary } from './acceptance.js';
+import type { EvalRunDisplay } from './eval-run-display.js';
 import type { EvalExperimentProjection } from './evals.js';
 import type { RecipeQualityArtifact, RecipeQualitySignal } from './recipes.js';
 import type {
@@ -133,6 +134,8 @@ export interface FamilyObservabilityRunSummary {
   branch: string | null;
   prNumber: number | null;
   summary: string | null;
+  /** Operator-only identity of an eval trial. */
+  evalDisplay?: EvalRunDisplay;
   createdAt: string;
   updatedAt: string;
   completedAt?: string;

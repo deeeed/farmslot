@@ -1,3 +1,4 @@
+import type { EvalRunDisplayCarrier } from '../contracts/eval-run-display.js';
 import {
   type HumanGrade,
   isActiveListRun,
@@ -7,8 +8,10 @@ import {
 } from '../contracts/runs.js';
 import type { RunListParams } from '../rpc/run.js';
 
+import { evalRunSearchTerms } from './eval-run-display.js';
 import { runLinkedTicketRefs } from './linked-tickets.js';
 import type { RunListRow } from './list-row.js';
+import { evalRunDisplay } from './run-title.js';
 import { resolveRunSlotId } from './slot-resolution.js';
 
 /** The run fields `run.list` filters, search and sorting read, on a full run or a projection. */
@@ -18,7 +21,8 @@ export type RunListFields = Pick<
 > &
   Partial<
     Pick<Run, 'archivedAt' | 'prNumber' | 'familyId' | 'lane' | 'variant' | 'summary' | 'tags'>
-  > & {
+  > &
+  EvalRunDisplayCarrier & {
     metrics: Pick<RunMetrics, 'outcome' | 'durationMs'>;
     humanGrade?: Pick<HumanGrade, 'recipe_semantic'>;
   };
@@ -55,7 +59,9 @@ export type RunListFilter = Pick<
 >;
 
 export function runListProjection(run: RunListRow): RunListProjection {
+  const evalDisplay = evalRunDisplay(run);
   return {
+    ...(evalDisplay ? { evalDisplay } : {}),
     projected: true,
     id: run.id,
     status: run.status,
@@ -87,6 +93,16 @@ function runListTerms(filter: RunListFilter) {
   return { filter, search: filter.search?.toLowerCase(), tags: normalizeRunTags(filter.tags) };
 }
 
+/** Tags are matched as stored, not lowercased, as the gateway always has. */
+function runMatchesSearch(run: RunListFields, search: string): boolean {
+  return (
+    run.ticketOrPr.toLowerCase().includes(search) ||
+    Boolean(run.summary?.toLowerCase().includes(search)) ||
+    Boolean(run.tags?.some((tag) => tag.includes(search))) ||
+    evalRunSearchTerms(run).some((term) => term.toLowerCase().includes(search))
+  );
+}
+
 /** A declared predicate, not a returned closure, so the authorization guard can follow `run.list` into it. */
 function runMatchesList(
   run: RunListFields,
@@ -105,14 +121,7 @@ function runMatchesList(
   if (filter.outcome && run.metrics.outcome !== filter.outcome) return false;
   if (filter.dateFrom && !(run.createdAt >= filter.dateFrom)) return false;
   if (filter.dateTo && !(run.createdAt <= filter.dateTo)) return false;
-  // Tags are matched as stored, not lowercased, as the gateway always has.
-  if (
-    search &&
-    !run.ticketOrPr.toLowerCase().includes(search) &&
-    !run.summary?.toLowerCase().includes(search) &&
-    !run.tags?.some((tag) => tag.includes(search))
-  )
-    return false;
+  if (search && !runMatchesSearch(run, search)) return false;
   if (tags.length > 0) {
     const own = new Set(normalizeRunTags(run.tags));
     if (!tags.every((tag) => own.has(tag))) return false;

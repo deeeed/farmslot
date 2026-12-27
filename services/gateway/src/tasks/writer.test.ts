@@ -25,6 +25,7 @@ import {
   BLIND_EVAL_NO_COMMIT_RULE,
 } from '@farmslot/agent-runtime';
 import {
+  buildEvalRunDisplay,
   DEFAULT_DEV_INTERACTIVE_PROFILE,
   enumerateChecklistCheckboxes,
   PLANNING_CONTEXT_MAX_RELATIONS,
@@ -1165,6 +1166,31 @@ test('blind eval worker inputs carry no PR number, URL, title or operator family
   blindRun.project = legacyProject;
   blindRun.familyId = operatorFamily;
   blindRun.engineState = makeArtifactOnlyReplayRun().engineState;
+  const source = {
+    kind: 'merged-pr' as const,
+    repo: 'example/repo',
+    prNumber: 4821,
+    url: 'https://github.com/example/repo/pull/4821',
+    title: 'Apply the loyalty discount to fees (LOYAL-77)',
+  };
+  // Operator screens name the source; the stored run holds it while the task is written.
+  const display = buildEvalRunDisplay(
+    { caseId: 'loyalty-case', source, problemStatement: 'Fees ignore the discount.' },
+    { label: 'operator-wave-9', blind: {} },
+  );
+  assert.equal(display.jiraKey, 'LOYAL-77');
+  Object.assign(blindRun.engineState!.evalExperiment!, {
+    display,
+    blind: {
+      version: 1,
+      executionPolicy: 'normal-slot',
+      baseSha: 'a'.repeat(40),
+      problemDigest: 'problem',
+      referenceCommits: [],
+      referencePatchId: 'reference',
+      forbiddenInputs: [],
+    },
+  });
   // The operator asked for a PR-bearing trial id; the worker-visible names stay opaque.
   blindRun.variant = candidateVariant('abcdef1234567890', 'pr-4821-retry');
   blindRun.branch = buildSmartBranch(
@@ -1195,17 +1221,14 @@ test('blind eval worker inputs carry no PR number, URL, title or operator family
       packageId: 'package-reference',
       packageHash: 'hash-reference',
       diff: unavailableDiff('eval-diff-pending'),
-      source: {
-        kind: 'merged-pr',
-        repo: 'example/repo',
-        prNumber: 4821,
-        url: 'https://github.com/example/repo/pull/4821',
-        title: 'Apply the loyalty discount to fees',
-      },
+      source,
     },
     '/eval/experiment.json',
     '/eval/reference.result-package.json',
   );
+  const { caseId, caseLabel, sourceTitle, sourceUrl, jiraKey, trialLabel, taskSummary } = display;
+  for (const shown of [caseId, caseLabel, sourceTitle, sourceUrl, jiraKey, trialLabel, taskSummary])
+    markers.push(shown!);
   assert.ok(markers.includes('4821') && markers.includes('pr4821'));
   const audit = spawnSync(
     'bash',
@@ -1214,7 +1237,12 @@ test('blind eval worker inputs carry no PR number, URL, title or operator family
   );
   assert.equal(audit.status, 0, audit.stderr);
   assertBlindWorkerSurfaces(
-    { 'task root': path.dirname(blindTask), branch: blindRun.branch, variant: blindRun.variant },
+    {
+      'task root': path.dirname(blindTask),
+      branch: blindRun.branch,
+      variant: blindRun.variant,
+      ticket: blindRun.ticketOrPr,
+    },
     markers,
   );
 

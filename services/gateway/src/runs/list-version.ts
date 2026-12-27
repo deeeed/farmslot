@@ -13,6 +13,7 @@ import {
 } from '@farmslot/protocol';
 import { canonicalResourceJson } from '@farmslot/protocol/client-cache';
 
+import { withEvalRunDisplay } from '../evals/run-display.js';
 import { runChangeStamp } from '../resources/run-changes.js';
 
 import { beginColdPeek, endColdPeek } from './store/cold-values.js';
@@ -51,7 +52,7 @@ function listedRun(run: Run): ListedRun {
   if (known?.stamp === stamp) return known;
   beginColdPeek();
   try {
-    const served = operatorRunView(run);
+    const served = withEvalRunDisplay(operatorRunView(run));
     const row = runListRow(served);
     const derived: ListedRun = {
       stamp,
@@ -78,7 +79,7 @@ export function servedRunListRow(run: Run, view: RunListViewMode = 'full'): RunL
   if (!entry.summaryRow) {
     beginColdPeek();
     try {
-      entry.summaryRow = runListSummaryRow(operatorRunView(run));
+      entry.summaryRow = runListSummaryRow(withEvalRunDisplay(operatorRunView(run)));
     } finally {
       endColdPeek();
     }

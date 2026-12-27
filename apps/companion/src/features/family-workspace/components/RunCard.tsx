@@ -1,9 +1,14 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import { type FamilyObservabilityRunSummary, type RunDecision } from '@farmslot/protocol';
+import {
+  evalRunIdentityView,
+  type FamilyObservabilityRunSummary,
+  type RunDecision,
+} from '@farmslot/protocol';
 
 import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
+import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
 import { RunTitle } from '../../../components/RunTitle';
 import { artifactUrl, groupVisualArtifactPairs } from '../../../lib/artifact-url';
 import { baseStyles, colors } from '../../../lib/theme';
@@ -194,6 +199,7 @@ export const RunCard = React.memo(function RunCard({
   onOpenPR,
 }: RunCardProps) {
   const statusColor = STATUS_COLORS[run.status] ?? colors.textMuted;
+  const evalIdentity = evalRunIdentityView(run);
   const readyDecision = selectReadyWorkspaceDecision(run);
   const reviewGateDecision = selectReviewGateWorkspaceDecision(run);
   const retroDecision = selectRetrospectiveWorkspaceDecision(run);
@@ -218,8 +224,8 @@ export const RunCard = React.memo(function RunCard({
     <Pressable style={[styles.runCard, active && styles.runCardActive]} onPress={onFocusRun}>
       <View style={styles.headerRow}>
         <View style={styles.runTitleBlock}>
-          <Text style={styles.runTitle} numberOfLines={1}>
-            {run.ticketOrPr}
+          <Text style={styles.runTitle} numberOfLines={evalIdentity ? 2 : 1}>
+            {evalIdentity?.title ?? run.ticketOrPr}
           </Text>
           <Text style={baseStyles.textMuted} numberOfLines={1}>
             {run.flowType} · {run.lane}
@@ -230,7 +236,11 @@ export const RunCard = React.memo(function RunCard({
           <Text style={[styles.runStatusText, { color: statusColor }]}>{run.status}</Text>
         </View>
       </View>
-      {run.summary ? <RunTitle style={baseStyles.textSecondary} title={run.summary} /> : null}
+      {evalIdentity ? (
+        <EvalRunIdentity view={evalIdentity} showId />
+      ) : run.summary ? (
+        <RunTitle style={baseStyles.textSecondary} title={run.summary} />
+      ) : null}
       <RunCardMetrics
         run={run}
         recipeValue={recipeValue}

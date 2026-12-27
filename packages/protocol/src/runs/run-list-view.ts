@@ -12,6 +12,7 @@ import {
 import type { SlotStatus } from '../contracts/slots.js';
 import { compareText } from '../text-order.js';
 
+import { evalRunSearchTerms } from './eval-run-display.js';
 import { isEvalRun } from './eval-runs.js';
 import { runLinkedTicketRefs } from './linked-tickets.js';
 import type { RunListRow } from './list-row.js';
@@ -258,5 +259,6 @@ function matchesSearch(run: Run | RunListRow | RunListProjection, search: string
     slotOf(run),
     run.metrics.disposition?.replace(/_/g, ' '),
     ...(run.tags ?? []),
+    ...evalRunSearchTerms(run),
   ].some((value) => value?.toLowerCase().includes(search));
 }

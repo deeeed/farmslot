@@ -62,8 +62,12 @@ export type RunListDecision = Omit<
   payload?: RunListDecisionPayload;
 };
 
+/** An eval trial link on a list row; a summary row keeps only the operator's display metadata. */
+export type RunListEvalExperiment = Partial<NonNullable<RunEngineState['evalExperiment']>>;
+
 /** Engine state on a list row, without the publish gate's summary. */
-export type RunListEngineState = Omit<RunEngineState, 'publishGate'> & {
+export type RunListEngineState = Omit<RunEngineState, 'publishGate' | 'evalExperiment'> & {
+  evalExperiment?: RunListEvalExperiment;
   publishGate?: Omit<NonNullable<RunEngineState['publishGate']>, 'gateSummary'>;
 };
 
