@@ -402,7 +402,7 @@ jobs:
         run: node "$DESKTOP/scripts/verify-bundle.mjs" "$DESKTOP/release/mac-arm64/Farmslot.app"
       - name: Write checksums
         working-directory: apps/command-center-desktop/release
-        run: shasum -a 256 ./*.dmg ./*.zip | sed 's# \./# #' | tee SHA256SUMS
+        run: shasum -a 256 -- *.dmg *.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ inputs.execute && 'farmslot-macos-notarized' || 'farmslot-macos-unsigned' }}
