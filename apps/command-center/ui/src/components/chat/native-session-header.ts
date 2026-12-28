@@ -315,14 +315,12 @@ function renderHeaderUtilityButtons(
 ) {
   const filesLabel = ctx.workspace ? 'Conversation' : ctx.compact ? 'Files' : 'Files / Changes';
   // The Cmd+D alias exists on a Mac only; the chord itself follows the operator's binding.
-  const workspaceKey =
-    shortcutHint('sessions.workspaceBesideAlias') || shortcutHint('sessions.workspaceBeside');
-  const workspaceKeys = [
+  const workspaceHints = [
     shortcutHint('sessions.workspaceBesideAlias'),
     shortcutHint('sessions.workspaceBeside'),
-  ]
-    .filter(Boolean)
-    .join(' / ');
+  ].filter(Boolean);
+  const workspaceKey = workspaceHints[0] ?? '';
+  const workspaceKeys = workspaceHints.join(' / ');
   return html`${session && showsWorkspaceToggle(ctx)
       ? html`<button
           aria-pressed=${ctx.workspace}
