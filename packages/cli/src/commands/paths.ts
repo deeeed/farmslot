@@ -1,3 +1,6 @@
+import { statSync } from 'node:fs';
+import path from 'node:path';
+
 import { type Command, Option } from 'commander';
 
 import {
@@ -5,6 +8,7 @@ import {
   type FarmRole,
   resolveReportedFarmPaths,
 } from '@farmslot/protocol/node/farm-paths';
+import { expandHome } from '@farmslot/protocol/node/farmslot-home';
 
 import { OutputContext } from '../output.js';
 
@@ -48,7 +52,12 @@ export function registerPathsCommand(program: Command): void {
     .command('migrate')
     .description('Move one stopped legacy instance to layout 2, or resume/roll back its journal')
     .option('--home <dir>', 'Existing legacy instance home (required)')
-    .option('--data <dir>', 'Data root (default: FARMSLOT_DATA or <home>/data)')
+    .option(
+      '--target-home <dir>',
+      'Home after migration; must be empty or absent (default: --home)',
+    )
+    .option('--data <dir>', 'Data root (default: FARMSLOT_DATA or <target home>/data)')
+    .option('--root <dir>', 'Farm checkout whose state migrates (default: FARMSLOT_ROOT)')
     .option('--plan', 'List moves, rewrites, retained paths and conflicts without writing')
     .option('--apply', 'Apply or resume the migration journal')
     .option('--rollback', 'Replay the latest migration journal backwards')
@@ -59,7 +68,12 @@ export function registerPathsCommand(program: Command): void {
         throw new Error('Select exactly one of --plan, --apply or --rollback');
       if (!opts.home?.trim()) throw new Error('--home must be nonempty');
       const result = await migratePaths(
-        { home: opts.home, data: opts.data },
+        {
+          home: opts.home,
+          targetHome: opts.targetHome,
+          data: opts.data,
+          ...(opts.root === undefined ? {} : selectedRoot(opts.root)),
+        },
         opts.plan ? 'plan' : opts.apply ? 'apply' : 'rollback',
       );
       const output = new OutputContext(opts.json ?? false);
@@ -71,12 +85,24 @@ export function registerPathsCommand(program: Command): void {
               const { expected: _expected, ...summary } = step;
               return summary;
             }
-            const { before: _before, body: _body, ...summary } = step;
-            return summary;
+            if (step.kind === 'symlink') {
+              const { before: _before, body: _body, ...summary } = step;
+              return summary;
+            }
+            const { before, after, content: _content, ...summary } = step;
+            return { ...summary, bytesBefore: before?.bytes ?? 0, bytes: after.bytes };
           }),
         });
       else {
         output.write(`Migration ${result.status}: ${result.journal}\n`);
+        for (const key of [
+          'farmRoot',
+          'sourceHome',
+          'targetHome',
+          'runArchiveRoot',
+          'gatewayPort',
+        ] as const)
+          output.write(`${key}\t${result[key]}\n`);
         for (const step of result.steps) {
           if (step.kind === 'move')
             output.write(
@@ -94,7 +120,17 @@ export function registerPathsCommand(program: Command): void {
     });
 }
 
+/** Every checkout-relative path must follow the selection, including those read from the env. */
+function selectedRoot(root: string): { checkoutRoot: string; env: NodeJS.ProcessEnv } {
+  const checkoutRoot = path.resolve(expandHome(root.trim()));
+  if (!root.trim() || !statSync(checkoutRoot, { throwIfNoEntry: false })?.isDirectory())
+    throw new Error(`--root must be an existing directory: ${root}`);
+  return { checkoutRoot, env: { ...process.env, FARMSLOT_ROOT: checkoutRoot } };
+}
+
 interface MigrateOptions extends PathsOptions {
+  targetHome?: string;
+  root?: string;
   data?: string;
   plan?: boolean;
   apply?: boolean;

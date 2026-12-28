@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
-import { assertLegacy, fixture, put } from './paths-migrate.test-support.js';
+import { assertLegacy, fixture, put, saveJournal } from './paths-migrate.test-support.js';
 import { inventory } from './paths-migrate-io.js';
 
 for (const copy of [false, true])
@@ -30,7 +30,7 @@ for (const copy of [false, true])
     const expected = await inventory(task);
     const plan = await planMigration(f.options);
     if (copy) for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
-    await put(plan.journal, plan);
+    await saveJournal(plan);
     await migratePaths(f.options, 'apply');
     const movedTask = path.join(plan.dataRoot, 'run-archive/run-a/old-generation/task');
     for (const [link, body] of [
@@ -91,7 +91,7 @@ for (const copy of [false, true])
     const before = await inventory(task);
     const plan = await planMigration(f.options);
     if (copy) for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
-    await put(plan.journal, plan);
+    await saveJournal(plan);
     await migratePaths(f.options, 'apply');
     const movedTask = path.join(plan.dataRoot, 'run-archive/run-a/old-generation/task');
     assert.equal(await readFile(path.join(movedTask, 'proof-link'), 'utf8'), 'real target bytes');

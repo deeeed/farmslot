@@ -1,0 +1,5 @@
+- `farmslot paths migrate --target-home <dir>` moves an instance to a new home, such as from `~/.farmslot-dev` to `~/.farmslot`. It rewrites paths to the old home, removes it once empty, and refuses a target that already holds files. `--rollback` restores the old home.
+- `paths migrate` handles session journals over 512 MB and plans of 25,000 or more steps. The migration journal is now line-based and appended to; journals from earlier versions still resume and roll back.
+- `paths migrate` skips marker files such as `.DS_Store`, and no longer refuses because of dependency lockfiles, archived runs or reused process IDs.
+- `paths migrate` refuses while a native chat host or supervisor uses either home, or while a gateway or node does, wherever it is installed.
+- `paths migrate --plan` shows the farm root, both homes, the run archive and the gateway port. It refuses to use the installed CLI as the farm root; pass `--root <dir>` or set `FARMSLOT_ROOT`.

@@ -7,8 +7,8 @@ import test from 'node:test';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
-import { fixture, put } from './paths-migrate.test-support.js';
-import { json } from './paths-migrate-plan.js';
+import { fixture, plannedBody, put } from './paths-migrate.test-support.js';
+import { json } from './paths-migrate-rewrite.js';
 
 for (const relative of [
   'checkout/.dispatch-queue.json',
@@ -49,12 +49,13 @@ for (const relative of [
     assert.deepEqual(plan.conflicts, []);
     const step = plan.steps.find((step) => step.kind === 'write' && step.source === file);
     assert.ok(step?.kind === 'write', file);
+    const body = await plannedBody(plan, step);
     assert.equal(
-      JSON.parse(step.body).previousPath,
+      JSON.parse(body).previousPath,
       path.join(f.home, 'state/review-workspaces/operations/previous'),
     );
     assert.equal(
-      JSON.parse(step.body).records[0].recoveryHandle.sessionPath,
+      JSON.parse(body).records[0].recoveryHandle.sessionPath,
       path.join(f.home, 'config/runner-profiles/codex/work/session.jsonl'),
     );
   });
@@ -121,7 +122,8 @@ for (const scope of ['sessions', 'nodes/node-a/sessions'])
     assert.deepEqual(plan.conflicts, []);
     const step = plan.steps.find((step) => step.kind === 'write' && step.source === file);
     assert.ok(step?.kind === 'write', file);
-    const row = JSON.parse(step.body);
+    const body = await plannedBody(plan, step);
+    const row = JSON.parse(body);
     assert.equal(
       row.context.profileDirectory,
       path.join(f.home, 'config/runner-profiles/codex/work'),
@@ -129,8 +131,8 @@ for (const scope of ['sessions', 'nodes/node-a/sessions'])
     assert.equal(row.info.cwd, path.join(f.home, 'config/runner-profiles/codex/work'));
     assert.deepEqual(row.event, event);
     assert.deepEqual(row.commands, commands);
-    assert.ok(step.body.includes(JSON.stringify(event)));
-    assert.ok(step.body.includes(JSON.stringify(commands)));
+    assert.ok(body.includes(JSON.stringify(event)));
+    assert.ok(body.includes(JSON.stringify(commands)));
     const original = await readFile(file);
     await migratePaths(f.options, 'apply');
     const paths = resolveFarmPaths({ home: f.home, role: 'gateway', env: {} });
@@ -138,7 +140,7 @@ for (const scope of ['sessions', 'nodes/node-a/sessions'])
       path.join(paths.state.nativeSessions, scope, 'session.journal'),
       'utf8',
     );
-    assert.equal(migrated, step.body);
+    assert.equal(migrated, body);
     await migratePaths(f.options, 'rollback');
     assert.deepEqual(await readFile(file), original);
   });
@@ -183,8 +185,9 @@ test('pass 2 producer audit: native journal preserves raw evidence rows and fiel
   assert.deepEqual(plan.conflicts, []);
   const step = plan.steps.find((step) => step.kind === 'write' && step.source === file);
   assert.ok(step?.kind === 'write');
+  const body = await plannedBody(plan, step);
   assert.equal(
-    step.body,
+    body,
     history +
       metadata.replace(
         `{"profileDirectory":"${directory}"}`,

@@ -1,15 +1,18 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import {
   chmod,
   copyFile,
   lstat,
   mkdir,
   open,
+  readdir,
   readlink,
   rename,
   rm,
   statfs,
   symlink,
+  writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -34,12 +37,26 @@ export async function info(file: string) {
   try {
     return await lstat(file);
   } catch (error) {
-    if (hasCode(error, 'ENOENT')) return undefined;
+    // Nothing exists below a plain file either, such as .DS_Store or .metadata_never_index.
+    if (hasCode(error, 'ENOENT') || hasCode(error, 'ENOTDIR')) return undefined;
     throw error;
   }
 }
 export function within(root: string, file: string): boolean {
   return file === root || file.startsWith(root + path.sep);
+}
+/** `file` and every directory above it. */
+export function* ancestors(file: string): Generator<string> {
+  for (let current = file; ; current = path.dirname(current)) {
+    yield current;
+    if (path.dirname(current) === current) return;
+  }
+}
+/** Sorted child paths, or none when `root` is absent, redirected or not a directory. */
+export async function children(root: string): Promise<string[]> {
+  return (await info(root))?.isDirectory()
+    ? (await readdir(root)).sort().map((name) => path.join(root, name))
+    : [];
 }
 export async function assertIdentity(
   file: string,
@@ -54,11 +71,13 @@ export async function assertIdentity(
   )
     throw new Error(`Migration bytes changed: ${file}`);
 }
-export async function assertUnredirected(file: string): Promise<void> {
-  for (let current = path.resolve(file); ; current = path.dirname(current)) {
+/** A caller checking many paths at once passes `verified`, so shared parents are read once. */
+export async function assertUnredirected(file: string, verified?: Set<string>): Promise<void> {
+  for (const current of ancestors(path.resolve(file))) {
+    if (verified?.has(current)) return;
     if ((await info(current))?.isSymbolicLink())
       throw new Error(`Migration path is redirected by symlink: ${current}`);
-    if (path.dirname(current) === current) return;
+    verified?.add(current);
   }
 }
 export async function existingParent(file: string): Promise<string> {
@@ -70,16 +89,70 @@ export async function availableBytes(file: string): Promise<number> {
   const value = await statfs(await existingParent(file));
   return value.bavail * value.bsize;
 }
-export async function atomicFile(file: string, body: string | Buffer, mode = 0o600): Promise<void> {
+/** Size and SHA-256 of a file's bytes, kept in place of the bytes themselves. */
+export interface ContentIdentity {
+  bytes: number;
+  digest: string;
+}
+type Chunks = AsyncIterable<Buffer>;
+
+export async function contentIdentity(chunks: Chunks): Promise<ContentIdentity> {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  for await (const chunk of chunks) {
+    hash.update(chunk);
+    bytes += chunk.length;
+  }
+  return { bytes, digest: hash.digest('hex') };
+}
+export function fileIdentity(file: string): Promise<ContentIdentity> {
+  return contentIdentity(createReadStream(file));
+}
+/** Pass chunks through, then fail the consumer unless they were exactly the expected bytes. */
+export async function* verified(
+  chunks: Chunks,
+  expected: ContentIdentity,
+  label: string,
+): AsyncGenerator<Buffer> {
+  const hash = createHash('sha256');
+  for await (const chunk of chunks) {
+    hash.update(chunk);
+    yield chunk;
+  }
+  if (hash.digest('hex') !== expected.digest)
+    throw new Error(`Migration content differs from its journal: ${label}`);
+}
+const NEWLINE = 0x0a;
+/** Every newline-separated segment as bytes, including the final one, which may be empty. */
+export async function* fileLines(file: string): AsyncGenerator<Buffer> {
+  let pending: Buffer[] = [];
+  for await (const chunk of createReadStream(file, { highWaterMark: 1 << 20 })) {
+    let start = 0;
+    for (let end; (end = chunk.indexOf(NEWLINE, start)) >= 0; start = end + 1) {
+      const segment = chunk.subarray(start, end);
+      yield pending.length ? Buffer.concat([...pending, segment]) : segment;
+      pending = [];
+    }
+    if (start < chunk.length) pending.push(chunk.subarray(start));
+  }
+  yield Buffer.concat(pending);
+}
+/** Replace a file after its new bytes are durable. A failed producer leaves the old file. */
+export async function atomicFile(file: string, body: string | Chunks, mode = 0o600): Promise<void> {
   const temporary = `${file}.migrate-${randomUUID()}.tmp`;
   const handle = await open(temporary, 'wx', mode);
   try {
-    await handle.writeFile(body);
-    await handle.sync();
-  } finally {
-    await handle.close();
+    try {
+      await writeFile(handle, body);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
   }
-  await rename(temporary, file);
   await syncDirectory(path.dirname(file));
 }
 export async function syncDirectory(directory: string): Promise<void> {
@@ -135,58 +208,93 @@ async function resolveLink(link: string, lookup: LinkLookup): Promise<string> {
   return resolved;
 }
 
+/** Moves by path, so finding the owner of a path does not scan every step. */
+export class MoveIndex {
+  readonly moves: MoveStep[];
+  private readonly sources = new Map<string, MoveStep>();
+  private readonly targets = new Map<string, MoveStep>();
+  private readonly sourceParents = new Set<string>();
+  private readonly targetParents = new Set<string>();
+
+  constructor(steps: readonly { kind: string }[]) {
+    this.moves = steps.filter((step): step is MoveStep => step.kind === 'move');
+    for (const step of this.moves) {
+      this.sources.set(step.source, step);
+      this.targets.set(step.target, step);
+      for (const parent of ancestors(step.source)) this.sourceParents.add(parent);
+      for (const parent of ancestors(step.target)) this.targetParents.add(parent);
+    }
+  }
+  fromSource(file: string): MoveStep | undefined {
+    return nearest(this.sources, file);
+  }
+  fromTarget(file: string): MoveStep | undefined {
+    return nearest(this.targets, file);
+  }
+  holdsSource(directory: string): boolean {
+    return this.sourceParents.has(directory);
+  }
+  holdsTarget(directory: string): boolean {
+    return this.targetParents.has(directory);
+  }
+}
+function nearest(steps: Map<string, MoveStep>, file: string): MoveStep | undefined {
+  for (const current of ancestors(file)) {
+    const step = steps.get(current);
+    if (step) return step;
+  }
+  return undefined;
+}
+
 /** The journal's original inventory also resolves links during resume and rollback. */
-function originalLookup(steps: MoveStep[], owner: string): LinkLookup {
+function originalLookup(index: MoveIndex, owner: string): LinkLookup {
   return async (file) => {
-    const source = steps.find((step) => within(step.source, file));
+    const source = index.fromSource(file);
     if (source && source.source !== owner)
       throw new Error(`Migration symlink traverses another migration source: ${source.source}`);
     if (source) return source.expected[path.relative(source.source, file)];
-    if (steps.some((step) => within(file, step.source))) return { kind: 'directory', digest: '' };
+    if (index.holdsSource(file)) return { kind: 'directory', digest: '' };
     return filesystemEntry(file);
   };
 }
 
 /** The journal keeps original link text; only the destination inventory is translated. */
-export async function movedInventory(
-  step: Pick<MoveStep, 'source' | 'target' | 'expected'>,
-  steps: MoveStep[],
-): Promise<Inventory> {
-  const result = { ...step.expected };
-  const lookup = originalLookup(steps, step.source);
-  for (const [relative, entry] of Object.entries(result)) {
+export async function movedInventory(step: MoveStep, index: MoveIndex): Promise<Inventory> {
+  const lookup = originalLookup(index, step.source);
+  const translated: Inventory = {};
+  for (const [relative, entry] of Object.entries(step.expected)) {
     if (entry.kind !== 'link' || !path.isAbsolute(entry.digest)) continue;
     const target = await resolveLink(entry.digest, lookup);
     if (within(step.source, target))
-      result[relative] = {
+      translated[relative] = {
         ...entry,
         digest: path.join(step.target, path.relative(step.source, target)),
       };
   }
-  return result;
+  return Object.keys(translated).length ? { ...step.expected, ...translated } : step.expected;
 }
 
 /** Resolve both trees and refuse any link whose real target changes during the move. */
-export async function assertMigratedLinks(steps: MoveStep[]): Promise<void> {
-  const destinations = await Promise.all(
-    steps.map(async (step) => ({ ...step, inventory: await movedInventory(step, steps) })),
-  );
+export async function assertMigratedLinks(index: MoveIndex): Promise<void> {
+  const destinations = new Map<MoveStep, Inventory>();
+  for (const step of index.moves) destinations.set(step, await movedInventory(step, index));
   const after: LinkLookup = async (file) => {
-    const destination = destinations.find((step) => within(step.target, file));
-    if (destination) return destination.inventory[path.relative(destination.target, file)];
-    if (steps.some((step) => within(step.source, file))) return undefined;
+    const destination = index.fromTarget(file);
+    if (destination)
+      return destinations.get(destination)?.[path.relative(destination.target, file)];
+    if (index.fromSource(file)) return undefined;
     // The migration creates these parents before installing any tree.
-    if (steps.some((step) => within(file, step.target))) return { kind: 'directory', digest: '' };
+    if (index.holdsTarget(file)) return { kind: 'directory', digest: '' };
     return filesystemEntry(file);
   };
-  for (const step of destinations)
-    for (const [relative, entry] of Object.entries(step.inventory)) {
+  for (const [step, destination] of destinations)
+    for (const [relative, entry] of Object.entries(destination)) {
       if (entry.kind !== 'link') continue;
       const original = await resolveLink(
         path.join(step.source, relative),
-        originalLookup(steps, step.source),
+        originalLookup(index, step.source),
       );
-      const owner = steps.find((move) => within(move.source, original));
+      const owner = index.fromSource(original);
       const expected = owner
         ? path.join(owner.target, path.relative(owner.source, original))
         : original;

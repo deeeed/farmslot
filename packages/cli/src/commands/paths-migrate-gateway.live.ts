@@ -12,7 +12,7 @@ import type { FleetStatus } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import type { MigrationOptions } from './paths-migrate.js';
-import { json } from './paths-migrate-plan.js';
+import { json } from './paths-migrate-rewrite.js';
 
 async function put(file: string, value: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
