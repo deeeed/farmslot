@@ -26,6 +26,7 @@ export const RECOVERY_CASES = [
   'fixer-scope',
   'eval-fix-turn',
   'eval-fix-restart',
+  'fix-node-away',
   'interrupted-teardown',
 ] as const;
 type RecoveryCase = (typeof RECOVERY_CASES)[number];
@@ -88,6 +89,7 @@ export async function runRecoveryMatrix(options: {
                   'out-of-band-commit',
                   'eval-fix-turn',
                   'eval-fix-restart',
+                  'fix-node-away',
                 ].includes(name),
                 ...REVIEWER,
                 mode: 'cold',
@@ -127,7 +129,7 @@ export async function runRecoveryMatrix(options: {
       binFiles: (holds) => {
         githubHolds = holds;
         writeFileSync(path.join(holds, 'recovery-fixture'), 'isolated');
-        return { claude: fakeClaude(holds, 'recovery-eval-fix-restart') };
+        return { claude: fakeClaude(holds, 'recovery-') };
       },
       seeds: Object.fromEntries(names.map((name) => [`recovery-${name}`, SEED])),
       slotFiles: (_slot, fixture) => ({
@@ -139,7 +141,11 @@ export async function runRecoveryMatrix(options: {
   };
   // Restarting a shared gateway interrupts unrelated cases. Each restarting case owns
   // its stack; all other jobs can now finish without a cross-case barrier.
-  const restarting: readonly RecoveryCase[] = ['eval-fix-restart', 'interrupted-teardown'];
+  const restarting: readonly RecoveryCase[] = [
+    'eval-fix-restart',
+    'fix-node-away',
+    'interrupted-teardown',
+  ];
   const groups: RecoveryCase[][] = [
     cases.filter((name) => !restarting.includes(name)),
     ...restarting.map((own) => cases.filter((name) => name === own)),
@@ -327,6 +333,7 @@ export async function runRecoveryMatrix(options: {
             'review-cap',
             'silent-reviewer',
             'out-of-band-commit',
+            'fix-node-away',
           ].includes(name)
             ? {
                 reviewMode: 'cold',

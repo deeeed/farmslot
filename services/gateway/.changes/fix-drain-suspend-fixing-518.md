@@ -2,3 +2,4 @@
 - A gateway restart while a blind eval trial's worker holds an accepted review fix resumes that fix instead of ending the trial's fix turn. The findings are not sent again, and the round counts once. A restart at any other point of the fix turn still ends it with the completed rounds.
 - A review waiting on its worker's fix no longer fails when its node is draining or briefly unreachable.
 - A gateway restart during a second or later automatic review fix no longer allows an extra fix pass.
+- A gateway restart no longer fails a run whose worker is applying review fixes when the slot's node takes longer than 15 seconds to reconnect. Recovery waits up to two minutes for the node, without holding back runs on other nodes.

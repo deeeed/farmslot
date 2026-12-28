@@ -552,28 +552,34 @@ function adoptedWorkerContexts(run: Run): AgentContext[] | undefined {
   );
 }
 
+/** Recovery's first action for this run is a command on its execution node. */
+const recoveryNeedsNode = (run: Run): boolean =>
+  (run.status === 'dispatching' &&
+    run.transport !== 'native' &&
+    Boolean(workerWithPromptSent(run))) ||
+  restartReentersReviewFix(run);
+
 /**
- * The order recovery takes runs in. An interrupted delivery on an absent node waits for it, as its
- * re-run would have, but only after every other run has recovered. Each node's runs share one wait
- * and no node waits on another. `waitErrors` keeps why a node never came back, by run.
+ * The order recovery takes runs in. An interrupted delivery or review-fix wait on an absent node
+ * waits for it, but only after every other run has recovered: REVIEW itself gives a node 15 s, then
+ * fails while the worker is still fixing. Each node's runs share one wait and no node waits on
+ * another. `waitErrors` keeps why a node never came back, by run.
  */
 async function* runsInRecoveryOrder(
   deps: RunRecoveryCollaborators,
   runs: Run[],
   waitErrors: Map<string, string>,
 ): AsyncGenerator<Run> {
-  const byNode = new Map<string, Run[]>();
+  const byNode = new Map<string, Array<{ run: Run; status: Run['status']; generation: number }>>();
   for (const run of runs) {
     const machine =
-      run.slotId &&
-      run.status === 'dispatching' &&
-      run.transport !== 'native' &&
-      workerWithPromptSent(run) &&
-      deps.waitForExecutionNode
+      run.slotId && recoveryNeedsNode(run) && deps.waitForExecutionNode
         ? await deps.absentExecutionNode?.(run.slotId)
         : null;
-    if (machine) byNode.set(machine, [...(byNode.get(machine) ?? []), run]);
-    else yield run;
+    if (machine) {
+      const held = { run, status: run.status, generation: run.engineState?.generation ?? 0 };
+      byNode.set(machine, [...(byNode.get(machine) ?? []), held]);
+    } else yield run;
   }
   const waits = new Map(
     [...byNode.keys()].map((machine) => [
@@ -587,11 +593,12 @@ async function* runsInRecoveryOrder(
   while (waits.size > 0) {
     const { machine, error } = await Promise.race(waits.values());
     waits.delete(machine);
-    for (const run of byNode.get(machine) ?? []) {
-      // The wait can outlast an operator's cancel or pause.
-      if (deps.getRun(run.id)?.status !== 'dispatching') continue;
+    for (const { run, status, generation } of byNode.get(machine) ?? []) {
+      // The wait can outlast an operator's cancel, pause or replay.
+      const current = deps.getRun(run.id);
+      if (current?.status !== status || runSupersededSince(current, generation)) continue;
       if (error) waitErrors.set(run.id, error);
-      yield run;
+      yield current;
     }
   }
 }

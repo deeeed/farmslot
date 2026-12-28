@@ -1,5 +1,5 @@
 // A drained gateway restart while an opted-in eval trial's worker is fixing. The fix never blocks the
-// drain, and the restarted gateway resumes it: the findings are not sent again, the same judge
+// drain, and the restarted gateway resumes it once the node is back: the findings are not sent again, the same judge
 // re-reviews, and the package keeps the output the resumed turn left.
 import assert from 'node:assert/strict';
 import { readFile, rm, writeFile } from 'node:fs/promises';
@@ -33,7 +33,8 @@ export async function runScenario(c) {
   assert.deepEqual(drain.blocking, [], 'a worker applying fixes never blocks a drain');
   assert.equal(drain.drained, true);
   assert.equal(fixOf(await c.get()).status, 'working', 'the fix is still running');
-  await c.stack.restartGateway({});
+  // Longer than the 15 s REVIEW gives an absent node.
+  await c.stack.restartGateway({ nodeAwayMs: 20_000 });
   await rm(hold);
 
   const done = await c.wait('the resumed trial finalizes', async (run) => {
