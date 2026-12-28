@@ -1,1 +1,0 @@
-- Decision cards answered, dispatched or dismissed in Command Center now close here right away, and yours close there. A Dismiss made offline is sent when the chat reconnects.

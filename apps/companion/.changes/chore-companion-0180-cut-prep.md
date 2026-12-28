@@ -1,1 +1,0 @@
-- Refresh What's New and the App Store release notes for 0.18.0.

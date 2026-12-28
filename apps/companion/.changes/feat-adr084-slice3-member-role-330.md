@@ -1,1 +1,0 @@
-- Open Chat for organization members, who have no farm access.

@@ -1,2 +1,0 @@
-- New Evals screen, opened from Advanced or Runs: browse and launch saved datasets, follow live trials and compare scorecards.
-- A Command Center plan link opens in Evals with its picked cases and arms, or says what only Command Center can launch.

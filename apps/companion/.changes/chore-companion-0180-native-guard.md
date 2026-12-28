@@ -1,1 +1,0 @@
-- Start version 0.18.0, which needs a new install from the store. Phones on 0.17.0 no longer receive updates made for the new native modules.

@@ -1,1 +1,0 @@
-- Shared links to a recipe artifact open it in the run's evidence, also when the run has no slot.

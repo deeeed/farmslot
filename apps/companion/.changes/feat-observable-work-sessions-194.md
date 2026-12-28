@@ -1,1 +1,0 @@
-- Sessions cards show a chat's Observable Work progress, with badges for an open decision and a verified pass.

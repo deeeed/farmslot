@@ -1,2 +1,0 @@
-- Show the plan guide and a "Draft with Co-Pilot" button on the Plan screen.
-- Keep the Live Plan title and Close button below the status bar.

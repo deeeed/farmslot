@@ -1,1 +1,0 @@
-- Show host-level ephemeral repair worktrees on Fleet machine sections with PR jump and a guarded Prune action.

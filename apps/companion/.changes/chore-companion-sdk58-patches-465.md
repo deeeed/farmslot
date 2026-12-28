@@ -1,1 +1,0 @@
-- Update the app to the latest Expo SDK 58 and React Native 0.88.2 fixes, including navigation, notifications, updates and audio recording. This needs a new app build.

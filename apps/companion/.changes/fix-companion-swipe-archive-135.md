@@ -1,2 +1,0 @@
-- Scrolling the Review list no longer slides run cards sideways: only a deliberate left swipe reveals Archive.
-- Close an open Archive action with a tap on the card, a right swipe or a scroll; only one card stays open at a time.

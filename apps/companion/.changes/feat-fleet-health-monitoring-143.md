@@ -1,1 +1,0 @@
-- Add a `Gateway + N/M Nodes` health pill to Fleet and a Fleet health screen with node cards, filters, recent incidents and pull-to-refresh.

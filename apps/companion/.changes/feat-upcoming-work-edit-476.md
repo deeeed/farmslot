@@ -1,2 +1,0 @@
-- Queued items in Plan and the dispatch queue open for editing: change the label, priority, allowed or pinned slot, publication reviews and sources without removing the item.
-- Sources for a dispatch accept a full commit as well as a pushed branch.
