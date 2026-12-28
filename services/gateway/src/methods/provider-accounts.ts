@@ -25,9 +25,9 @@ import {
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
 import { withAccountRefs } from '../runners/account-refs.js';
-import { fenceSpentPools } from '../runners/pool-fencing.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
+import { fenceSpentPools } from '../runners/quota-fencing.js';
 import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
 import { recordMachineSeatIdentities } from '../runners/seat-identity-cache.js';
 import {
