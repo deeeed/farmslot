@@ -80,6 +80,11 @@ export const EVAL_FILTER_VIEW = {
   tag: viewTextField('evalTag'),
 };
 
+export const EVAL_SORTS = ['newest', 'oldest'] as const;
+export type EvalSort = (typeof EVAL_SORTS)[number];
+/** Date order of every Evals list. It is no filter, so clearing those leaves it alone. */
+export const EVAL_SORT = viewChoiceField('evalSort', 'newest', EVAL_SORTS);
+
 /** Drops the search and filters of the list being left, so the next one opens whole. */
 export function clearEvalListFilters(values: Pick<ViewStateValues, 'set'>): void {
   for (const field of Object.values(EVAL_FILTER_VIEW)) values.set(field, '');

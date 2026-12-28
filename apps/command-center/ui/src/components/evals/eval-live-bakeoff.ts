@@ -4,6 +4,7 @@ import { customElement, state } from 'lit/decorators.js';
 import {
   clearEvalComparison,
   EVAL_BENCH_COMPARE,
+  EVAL_SORT,
   evalFixRoundsLabel,
   evalGroupIdentityView,
   evalLiveFilterGroups,
@@ -274,13 +275,14 @@ export class EvalLiveBakeoff extends LitElement {
             shown: matching.length,
             total: listed.length,
             noun: 'trials',
+            dated: true,
             extra: this.scope.render(listed.length),
           })
         : nothing}
       ${!listed.length && status === 'ready' && !this.scope.active
         ? html`<section class="eval-panel">No active or recent eval trials.</section>`
         : nothing}
-      ${evalRunGroups(matching).map((group) => this.group(group))}
+      ${evalRunGroups(matching, this.view.get(EVAL_SORT)).map((group) => this.group(group))}
       ${this.picks.bar(this.observation.data?.runs ?? [])}`;
   }
   static override styles = [

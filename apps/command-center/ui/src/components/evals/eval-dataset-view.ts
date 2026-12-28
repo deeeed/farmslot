@@ -7,12 +7,11 @@ import {
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_TAB,
   EVAL_DATASET_VIEW as fields,
+  EVAL_SORT,
   evalBenchArchiveNotice,
   type EvalBenchResult,
   type EvalBenchTrial,
   evalCaseFilterGroups,
-  evalCaseSplit,
-  type EvalDatasetCase,
   evalDatasetFilterGroups,
   type EvalDatasetGetResult,
   type EvalDatasetListResult,
@@ -20,6 +19,9 @@ import {
   filterEvalDatasets,
   Methods,
   openEvalsResults,
+  sortEvalCases,
+  sortEvalDatasets,
+  sortEvalRuns,
   type ViewStateHistory,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -31,7 +33,7 @@ import { ViewStateController } from '../../utils/view-state.js';
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { renderSplitBadge } from './eval-case-fields.js';
+import { renderSplitCounts } from './eval-case-fields.js';
 import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { EvalCoverageController, renderCoverageCheck } from './eval-coverage.js';
 import { renderEvalCaseDetail } from './eval-dataset-case-detail.js';
@@ -184,7 +186,10 @@ export class EvalDatasetView extends LitElement {
     const datasets = list.data?.datasets;
     const selected = this.view.get(fields.dataset);
     const view = selected || this.importing ? this.listFilters.view : this.view;
-    const shown = filterEvalDatasets(datasets ?? [], view);
+    const shown = sortEvalDatasets(
+      filterEvalDatasets(datasets ?? [], view),
+      this.view.get(EVAL_SORT),
+    );
     return html`${notice(list, 'datasets')}
       ${datasets?.length
         ? renderEvalFilterBar({
@@ -194,6 +199,7 @@ export class EvalDatasetView extends LitElement {
             shown: shown.length,
             total: datasets.length,
             noun: 'datasets',
+            dated: true,
           })
         : nothing}
       <div class="cards">
@@ -258,21 +264,14 @@ export class EvalDatasetView extends LitElement {
       ${this.forms.dataset ? this.editor('dataset', '') : nothing} ${this.datasetCards()}
     </div>`;
   }
-  private splits(cases: EvalDatasetCase[]) {
-    const counts = new Map<string, number>();
-    for (const entry of cases) {
-      const split = evalCaseSplit(entry);
-      if (split) counts.set(split, (counts.get(split) ?? 0) + 1);
-    }
-    return [...counts].map(([split, count]) => renderSplitBadge(`${split} ${count}`));
-  }
   private inspector() {
     const state = this.detail.state;
     const data = state.data;
     if (!data)
       return html`${notice(state, 'dataset')}
         <div class="bar">${this.refreshButton()}</div>`;
-    const { dataset, cases } = data;
+    const { dataset } = data;
+    const cases = sortEvalCases(data.cases, this.view.get(EVAL_SORT));
     const selected = this.view.get(fields.caseId);
     const strict = this.view.get(fields.strict) === 'unnudged';
     const host = this.view.get(fields.host);
@@ -303,7 +302,7 @@ export class EvalDatasetView extends LitElement {
               .join(' · ')}
           </p>
           ${this.tags.dataset(dataset)}
-          <div class="bar">${this.splits(cases)}${this.live.render(dataset.datasetId)}</div>
+          <div class="bar">${renderSplitCounts(cases)}${this.live.render(dataset.datasetId)}</div>
         </div>
         <div class="bar">
           ${renderCoverageCheck(
@@ -328,6 +327,7 @@ export class EvalDatasetView extends LitElement {
                 shown: visible.length,
                 total: cases.length,
                 noun: 'cases',
+                dated: true,
               })}
           ${this.benchQuery.state.data && !arms.length
             ? html`<p>
@@ -372,7 +372,7 @@ export class EvalDatasetView extends LitElement {
   }
   private liveCards(datasetId: string, caseId: string, base?: EvalArm) {
     const found = this.live.trials(datasetId);
-    const trials = found && (found.byCase.get(caseId) ?? []);
+    const trials = found && sortEvalRuns(found.byCase.get(caseId) ?? [], this.view.get(EVAL_SORT));
     const archived = base && { label: base.label, trials: base.byCase.get(caseId) ?? [] };
     const pinned = this.view.get(fields.baseline);
     return renderEvalLiveTrialCards({

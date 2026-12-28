@@ -1,0 +1,1 @@
+- Evals lists show the newest first, and follow the date order of an opened link (`evalSort=oldest`).

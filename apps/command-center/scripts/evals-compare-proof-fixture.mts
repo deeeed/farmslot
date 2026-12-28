@@ -68,6 +68,8 @@ const CRITERIA: readonly Criterion[] = [
   { text: 'The rounding rule lives in one file.', proofMode: 'review' },
 ];
 
+// Stored first, so it is the older one.
+const older = await evalDatasetStore().create({ project, label: 'Older dataset' });
 const { datasetId } = await evalDatasetStore().create({ project, label: 'Checkout regressions' });
 for (const [caseId, prNumber] of [
   ['cart-total', 101],
@@ -430,8 +432,9 @@ const write = (name: string, value: unknown) => {
 write('refs/cart-total-prereview.diff', PATCHES.original);
 const archived = [
   { runId: 'archive1-old', model: 'GPT-5.5', turns: 9, costUsd: 1.5, patch: PATCHES.skills },
-  // This gateway still holds the run behind this record.
+  // This gateway still holds the runs behind these records.
   { runId: skills, model: 'Opus', turns: 12, costUsd: null, patch: PATCHES.recipes },
+  { runId: recipes, model: 'Haiku', turns: 15, costUsd: 0.5, patch: PATCHES.recipes },
 ];
 for (const { runId, model, turns, costUsd, patch } of archived) {
   write(`trial-records/${runId}.json`, {
@@ -478,6 +481,7 @@ writeFileSync(
   output,
   JSON.stringify({
     datasetId,
+    older: older.datasetId,
     skills,
     recipes,
     running,

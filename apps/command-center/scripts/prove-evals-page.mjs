@@ -58,8 +58,10 @@ async function proveDatasets(context, size) {
   await checked(context, `${size}-datasets`);
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   const seen = await drive.reach((s) => s.badges.length === 3, 'case rows');
-  assert.ok(seen.badges[0].includes('fix-bug') && seen.badges[0].includes('dev'));
-  assert.ok(seen.badges[2].includes('holdout') && seen.badges[2].includes('Checked at launch'));
+  assert.ok(seen.badges.some((row) => row.includes('fix-bug') && row.includes('dev')));
+  assert.ok(
+    seen.badges.some((row) => row.includes('holdout') && row.includes('Checked at launch')),
+  );
   await checked(context, `${size}-dataset`);
 }
 

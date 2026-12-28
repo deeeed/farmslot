@@ -12,6 +12,7 @@ import {
   EVAL_LAUNCH_VIEW,
   EVAL_PACKAGE_GROUP,
   EVAL_PACKAGE_HARNESS,
+  EVAL_SORT,
 } from './eval-view-state.js';
 import {
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
@@ -282,6 +283,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   EVAL_BENCH_FILE.key,
   EVAL_COMPARE_DIFF_STYLE.key,
   EVAL_COMPARE_PICKS.key,
+  EVAL_SORT.key,
   ...Object.values(EVAL_BENCH_FILTERS).map((field) => field.key),
   RUN_VIEW_FIELDS.panels.key,
   ...Object.values(SUBSCRIPTIONS_VIEW).map((field) => field.key),

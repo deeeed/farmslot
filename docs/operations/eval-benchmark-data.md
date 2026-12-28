@@ -49,6 +49,10 @@ Changed-line counts come from retained text patches, classified by test paths ve
 
 The workbench has six tabs: Scorecard, Diffs, Evidence, Files, Findings and Scope. Scorecard differences are against the baseline chosen above it, and are coloured only between trials that are `done`. Metered cost is what a provider reported charging; API-equivalent value is the same usage at list prices. The two are never merged. Evidence shows the archive's acceptance ledger as cards and states what the archive did not capture.
 
+### Date order
+
+Evals lists show the newest first; `evalSort=oldest` in the link turns them around. A `bench-trial/1` record holds no date of its own, so an archived trial takes the start of its run when this gateway lists that run. The others come last, in archive order, and the table says how many they are. On the live matrix, groups with a running trial stay first either way.
+
 ### Live trials
 
 Compare on a trial, in the live matrix or on its case, picks up to three trials of one case that this gateway ran. `#evals?view=results&evalMode=live&compare=<run>,<run>` is the shareable link. Live comparisons use the same reads as run detail (`run.get`, the result package, recipe runs, the retained diff and the authenticated media route), so they need no dataset import and give a blind worker nothing new.

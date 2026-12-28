@@ -18,6 +18,7 @@ import {
   evalTrialCount,
   evalUsageLines,
 } from './eval-live-trials.js';
+import { renderEvalSort } from './eval-sort.js';
 
 export interface EvalLiveTrialCards {
   /** Undefined while the runs or the dataset are still read. */
@@ -94,7 +95,7 @@ export function renderEvalLiveTrialCards(options: EvalLiveTrialCards) {
   return html`<section data-testid="eval-case-live-trials">
     <div class="eval-panel-head">
       <h3>Live gateway trials</h3>
-      ${count}
+      <div class="bar">${trials?.length ? renderEvalSort() : nothing}${count}</div>
     </div>
     ${trials?.length
       ? html`<p>

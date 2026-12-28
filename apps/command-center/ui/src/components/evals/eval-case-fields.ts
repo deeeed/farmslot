@@ -1,6 +1,12 @@
 import { html, nothing } from 'lit';
 
-import { EVAL_TASK_PROFILES, type EvalReviewRange, type EvalTaskProfile } from '@farmslot/protocol';
+import {
+  EVAL_TASK_PROFILES,
+  evalCaseSplit,
+  type EvalDatasetCase,
+  type EvalReviewRange,
+  type EvalTaskProfile,
+} from '@farmslot/protocol';
 
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 
@@ -88,4 +94,14 @@ export function renderProofFields(
         .value=${qaProfile}
         @input=${(event: InputEvent) => set.qaProfile((event.target as HTMLInputElement).value)}
     /></label>`;
+}
+
+/** How many cases each split holds. */
+export function renderSplitCounts(cases: readonly EvalDatasetCase[]) {
+  const counts = new Map<string, number>();
+  for (const entry of cases) {
+    const split = evalCaseSplit(entry);
+    if (split) counts.set(split, (counts.get(split) ?? 0) + 1);
+  }
+  return [...counts].map(([split, count]) => renderSplitBadge(`${split} ${count}`));
 }

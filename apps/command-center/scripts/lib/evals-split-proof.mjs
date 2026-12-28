@@ -95,7 +95,8 @@ const DATASETS = '#evals?view=datasets';
 /** Cases switch inside the panel, and the list keeps its own search while a dataset is open. */
 async function proveDatasetPanel(context, size) {
   const { drive, runs } = context;
-  await open(context, DATASETS);
+  // In the order they were saved, so the case looked for is the last of three.
+  await open(context, `${DATASETS}&evalSort=oldest`);
   await drive.type("id('eval-search')", 'checkout');
   await reach(context, (s) => s.rows.length === 1, 'searched datasets');
   await press(context, runs.dataset);

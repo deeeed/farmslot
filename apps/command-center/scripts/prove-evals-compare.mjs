@@ -38,7 +38,12 @@ const STATE = `const bench=id('eval-compare-workbench');
     .map(e=>[e.dataset.measure,[...e.querySelectorAll('td')].map(c=>c.textContent.replace(/\\s+/g,' ').trim())]));
   const tab=all.find(e=>e.dataset?.testid?.startsWith('eval-compare-tab-')&&e.getAttribute('aria-pressed')==='true');
   const tabs=id('eval-compare-tab-evidence')?.closest('nav').getBoundingClientRect();
-  return {open:Boolean(bench),shell:bench?.shadowRoot?.textContent??bench?.textContent??'',tab:text(tab),notice:text(all.find(e=>e.getAttribute?.('role')==='status'&&e.closest?.('[data-testid="eval-compare-workbench"]')&&shown(e))),
+  const rowIds=n=>ids(n).map(e=>e.dataset.rowId);
+  return {sort:id('eval-sort')?.value,undated:text(id('eval-bench-undated')),
+    order:{runs:ids('eval-compare-pick').map(e=>e.dataset.runId),archive:rowIds('eval-open-bench-trial'),
+      datasets:ids('eval-dataset-card').map(e=>e.querySelector('[data-row-id]').dataset.rowId),
+      cases:ids('eval-case-row').map(e=>e.querySelector('.case').textContent.trim())},
+    open:Boolean(bench),shell:bench?.shadowRoot?.textContent??bench?.textContent??'',tab:text(tab),notice:text(all.find(e=>e.getAttribute?.('role')==='status'&&e.closest?.('[data-testid="eval-compare-workbench"]')&&shown(e))),
     picks:ids('eval-compare-pick').map(e=>[e.dataset.runId,e.getAttribute('aria-pressed'),e.disabled,e.title]),
     bar:text(id('eval-compare-bar')),compare:id('eval-compare-open')?.disabled===false,
     measures,tones:ids('eval-score-delta').map(e=>[e.className,text(e),getComputedStyle(e).color]),
@@ -60,7 +65,7 @@ const STATE = `const bench=id('eval-compare-workbench');
     tabsInView:Boolean(tabs&&tabs.top>=0&&tabs.bottom<=innerHeight),
     scrolled:bench?.scrollTop??0,
     wide:all.filter(e=>shown(e)&&e.closest?.('.evals-page,.eval-scroll,.shell')
-      &&!e.closest('.table-scroll,pre,.diff')&&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName+'.'+e.className)};`;
+      &&!e.closest('.table-scroll,.matrix,pre,.diff')&&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName+'.'+e.className)};`;
 const test = (name) => `id('${name}')`;
 const pick = (runId) => `ids('eval-compare-pick').find(e=>e.dataset.runId==='${runId}')`;
 
@@ -380,6 +385,52 @@ async function proveArchive(context, size) {
   await proveExport(context, size, 'archive');
 }
 
+/** Newest or oldest first on every list that holds eval history, kept through a reload. */
+async function proveSort(context, size) {
+  const { drive, page, runs } = context;
+  const { skills, recipes, running, otherCase, reverted, overwritten } = runs;
+  const choose = async (label) => {
+    await drive.read(`${test('eval-sort')}.focus()`);
+    await page.session.call('Input.dispatchKeyEvent', { type: 'char', text: label, key: label });
+  };
+  const finished = [skills, recipes, otherCase, reverted, overwritten];
+  const dataset = `#evals?view=datasets&dataset=${runs.datasetId}`;
+  const lists = [
+    // The experiment that still runs stays in front either way.
+    ['matrix', '#evals?view=results&evalMode=live', 'runs', finished, [running], []],
+    ['scorecards', '#evals?view=results', 'archive', [skills, recipes], [], [runs.archived]],
+    ['datasets', '#evals?view=datasets', 'datasets', [runs.older, runs.datasetId], [], []],
+    ['cases', dataset, 'cases', ['cart-total', 'receipt'], [], []],
+    [
+      'case',
+      `${dataset}&evalCase=cart-total`,
+      'runs',
+      [skills, recipes, running, reverted, overwritten],
+      [],
+      [],
+    ],
+  ];
+  for (const [name, route, key, dated, first, last] of lists) {
+    const oldest = [...first, ...dated, ...last];
+    const newest = [...first, ...dated.toReversed(), ...last];
+    const shows = (rows) => (s) => s.order[key].join() === rows.join();
+    await open(context, route);
+    const start = await drive.reach(shows(newest), `${name}: newest first by default`);
+    assert.doesNotMatch(start.hash, /evalSort/);
+    if (name === 'scorecards') assert.match(start.undated, /^1 of 3 have no date/);
+    await choose('O');
+    const turned = await drive.reach(shows(oldest), `${name}: oldest first`);
+    assert.match(turned.hash, /evalSort=oldest/);
+    await reload(context);
+    const kept = await drive.reach(shows(oldest), `${name}: oldest first after a reload`);
+    assert.equal(kept.sort, 'oldest');
+    await shot(context, `${size}-sort-${name}`);
+    await choose('N');
+    const back = await drive.reach(shows(newest), `${name}: newest first again`);
+    assert.doesNotMatch(back.hash, /evalSort/);
+  }
+}
+
 async function prove(context) {
   const { runs, page } = context;
   for (const [size, width, height] of SIZES) {
@@ -399,6 +450,7 @@ async function prove(context) {
     await proveThree(context, size);
     await proveOutputs(context, size);
     await proveArchive(context, size);
+    await proveSort(context, size);
   }
   return { checked: SIZES.map(([size]) => size) };
 }
