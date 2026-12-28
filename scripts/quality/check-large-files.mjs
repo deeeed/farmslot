@@ -56,6 +56,8 @@ export function classifyFile(
   } = {},
 ) {
   if (ignoredFiles.has(file) || IGNORED_QUALITY_BASELINES.has(file)) return null;
+  // Changelogs only grow, and every release cut would otherwise edit the baseline.
+  if (file === 'CHANGELOG.md' || file.endsWith('/CHANGELOG.md')) return null;
   if (IGNORED_SUFFIXES.some((suffix) => file.endsWith(suffix))) return null;
   if (file.split('/').some((part) => IGNORED_PATH_PARTS.has(part))) return null;
 

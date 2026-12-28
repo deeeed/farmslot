@@ -90,7 +90,7 @@ FSLOT="${FARMSLOT_ROOT:-$(cd "$ROOT/../.." && pwd)}"
 if [ -f "${FSLOT}/scripts/lib/capture-helper.sh" ]; then
   EMPTY_HOME="${WORK}/empty-home"
   mkdir -p "$EMPTY_HOME"
-  RESOLVED="$(HOME="$EMPTY_HOME" FARMSLOT_CAPTURE_HELPER_REPO_ROOT="" bash -c ". '${FSLOT}/scripts/lib/capture-helper.sh' && resolve_capture_helper_bin")"
+  RESOLVED="$(HOME="$EMPTY_HOME" FARMSLOT_CAPTURE_HELPER_REPO_ROOT="" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" bash -c ". '${FSLOT}/scripts/lib/capture-helper.sh' && resolve_capture_helper_bin")"
   if [ "$RESOLVED" = "$NATIVE" ]; then
     ok "farmslot resolve_capture_helper_bin -> isolated npm native"
   else
