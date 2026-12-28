@@ -342,3 +342,71 @@ test("the task view shows only the worker checklist's child units, not a reviewe
     ['worker-check'],
   );
 });
+
+test('status counts a criterion as proven only for a clean run on the checkout HEAD', (t) => {
+  const { target, dir } = task(t, 'fix/proof-source');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', target, ...args], { encoding: 'utf8' }).trim();
+  const attempt = 'artifacts/recipe-runs/attempt-1';
+  fs.mkdirSync(path.join(dir, attempt), { recursive: true });
+  const ledger = path.join(dir, 'artifacts/acceptance-status.json');
+  fs.writeFileSync(
+    ledger,
+    JSON.stringify({
+      schemaVersion: 1,
+      criteria: [
+        {
+          id: 'AC-1',
+          text: 'It works',
+          verdict: 'proven',
+          evidence: [`${attempt}/trace.json`],
+          recipeNodes: ['check'],
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    }),
+  );
+  const recorded = fs.readFileSync(ledger, 'utf8');
+  // The two fields the runner records, observed from the real checkout.
+  const recordRun = () =>
+    fs.writeFileSync(
+      path.join(dir, attempt, 'summary.json'),
+      JSON.stringify({
+        sourceCommit: git('rev-parse', 'HEAD'),
+        sourceDirty: git('status', '--porcelain', '--untracked-files=no') !== '',
+      }),
+    );
+  const row = () => collectTaskView(target, dir, Date.now()).acceptance![0]!.status!;
+
+  recordRun();
+  assert.equal(row().verdict, 'proven');
+
+  fs.writeFileSync(path.join(target, 'seed'), 'uncommitted');
+  recordRun();
+  assert.equal(row().verdict, 'weak');
+  assert.match(row().note!, /uncommitted changes/);
+  const contract = path.join(dir, 'inputs/worker-terminal-contract.json');
+  fs.writeFileSync(contract, JSON.stringify({ uncommittedOutput: true }));
+  assert.equal(row().verdict, 'proven', 'a blind trial leaves its output uncommitted on purpose');
+  fs.rmSync(contract);
+
+  git('checkout', '-q', '--', 'seed');
+  recordRun();
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    '-c',
+    'commit.gpgsign=false',
+    '-c',
+    'core.hooksPath=/dev/null',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'fix: later',
+  );
+  assert.equal(row().verdict, 'weak');
+  assert.match(row().note!, /not the reviewed commit/);
+  assert.equal(fs.readFileSync(ledger, 'utf8'), recorded);
+});

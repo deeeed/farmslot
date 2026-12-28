@@ -1,0 +1,1 @@
+- Task progress shows a criterion as `weak`, with the reason, when its recipe ran with uncommitted changes or on a commit other than the one under review. Acceptance evidence analysis refuses that proof as stale. Blind eval trials keep proof of their uncommitted output.

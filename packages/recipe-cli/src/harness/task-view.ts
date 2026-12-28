@@ -25,13 +25,16 @@ import {
   SUBTASKS_DIR,
   type TaskOperation,
   WORKER_SIGNAL_FILE,
+  WORKER_TERMINAL_CONTRACT_INPUT,
 } from '@farmslot/protocol';
 import {
   ACCEPTANCE_STATUS_ARTIFACT,
   acceptanceCriteriaView,
   acceptanceCriterionId,
+  acceptanceProofSummaryPaths,
   type AcceptanceCriterionView,
   type AcceptanceStatusLedger,
+  qualifyAcceptanceProofSources,
   validateAcceptanceStatusLedger,
 } from '@farmslot/protocol/contracts/acceptance';
 import { processStillRunning, readOperations } from '@farmslot/recipe-runner/runtime/operation';
@@ -348,6 +351,13 @@ export function collectTaskView(
         ),
       }
     : undefined;
+  const ledger = rawLedger
+    ? qualifyLedgerProofSource(
+        taskDir,
+        rawLedger as unknown as AcceptanceStatusLedger,
+        binding?.matchesCheckout === false ? undefined : base.checkout.head,
+      )
+    : null;
   const runId = pickString(handoff, 'attemptId');
   const project = pickString(handoff, 'project');
   const run =
@@ -376,10 +386,7 @@ export function collectTaskView(
       }),
       ...(criteria.length > 0 || rawLedger
         ? {
-            acceptance: acceptanceCriteriaView(
-              criteria,
-              rawLedger ? (rawLedger as unknown as AcceptanceStatusLedger) : null,
-            ),
+            acceptance: acceptanceCriteriaView(criteria, ledger),
           }
         : {}),
       fixture: section({
@@ -405,6 +412,26 @@ export function collectTaskView(
     },
     lifecycle,
   );
+}
+
+/** The recorded verdicts as they stand for the checkout's HEAD; the ledger file is not changed. */
+function qualifyLedgerProofSource(
+  taskDir: string,
+  ledger: AcceptanceStatusLedger,
+  headSha: string | undefined,
+): AcceptanceStatusLedger {
+  const summaries = new Map<string, unknown>();
+  for (const row of ledger.criteria.filter(({ verdict }) => verdict === 'proven'))
+    for (const file of acceptanceProofSummaryPaths(row)) {
+      const summary = summaries.has(file) ? undefined : readJsonObject(path.join(taskDir, file));
+      if (summary) summaries.set(file, summary);
+    }
+  if (!summaries.size) return ledger;
+  const contract = readJsonObject(path.join(taskDir, WORKER_TERMINAL_CONTRACT_INPUT));
+  return qualifyAcceptanceProofSources(ledger, summaries, {
+    headSha,
+    uncommittedOutput: contract?.uncommittedOutput === true,
+  });
 }
 
 function sameCheckout(left: string, right: string): boolean {

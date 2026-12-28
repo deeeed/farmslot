@@ -6,6 +6,7 @@ import {
   type AcceptanceEvidenceAnalyzeParams,
   type AcceptanceEvidenceGetParams,
   type AcceptanceEvidenceResult,
+  acceptanceProofSourceIssue,
   type AssessmentQuestions,
   type AssessmentRequest,
   type AssessmentResult,
@@ -40,6 +41,8 @@ import {
   readAcceptanceStatusLedger,
   readHandoffAcceptanceCriteria,
 } from '../tasks/acceptance-status.js';
+
+import { readProofSummaries, runProofTarget } from './task-proof-source.js';
 
 const VERSION = 'acceptance-evidence-v1';
 const HASH = /^[a-f0-9]{64}$/;
@@ -163,6 +166,11 @@ async function snapshot(
     recorded.evidence.length > 4
   )
     return { result: { eligible: false, reason: 'no-text-evidence' } };
+  // A judge reads only the evidence text, so it cannot see that the proof ran on other source.
+  const target = runProofTarget(getRun(runId));
+  for (const summary of (await readProofSummaries(io, dir, [recorded])).values())
+    if (acceptanceProofSourceIssue(summary, target))
+      return { result: { eligible: false, reason: 'stale' } };
   const evidence: Packet['evidence'] = [];
   const sources: Array<{ id: string; sourceId: string; digest: string }> = [];
   const root = await slotRealpath(io, dir);
