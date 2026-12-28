@@ -9,9 +9,9 @@ import {
   hasDesktopMacAsset,
   isNewerVersion,
   parseSemver,
-  validateFeedUrl,
   validateReleaseUrl,
 } from '../src/app-updater.mjs';
+import { validateUpdateUrl } from '../src/update-assets.mjs';
 
 const macAssets = [{ name: 'Farmslot-0.3.0-arm64.dmg' }, { name: 'Farmslot-0.3.0-arm64.zip' }];
 
@@ -65,14 +65,14 @@ test('release and feed URL validators reject untrusted schemes, hosts, paths, an
   }
 
   assert.equal(
-    validateFeedUrl('https://api.github.com/repos/deeeed/farmslot/releases?per_page=10'),
+    validateUpdateUrl('https://api.github.com/repos/deeeed/farmslot/releases?per_page=10'),
     'https://api.github.com/repos/deeeed/farmslot/releases?per_page=10',
   );
   assert.throws(() =>
-    validateFeedUrl('http://api.github.com/repos/deeeed/farmslot/releases/latest'),
+    validateUpdateUrl('http://api.github.com/repos/deeeed/farmslot/releases/latest'),
   );
   assert.equal(
-    validateFeedUrl('http://127.0.0.1:9999/releases', { allowLoopbackHttp: true }),
+    validateUpdateUrl('http://127.0.0.1:9999/releases', { allowLoopbackHttp: true }),
     'http://127.0.0.1:9999/releases',
   );
 });

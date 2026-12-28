@@ -36,7 +36,17 @@ For distribution, use an Apple **Developer ID Application** certificate and nota
 yarn workspace @farmslot/command-center-desktop package:mac:signed
 ```
 
-The command rejects missing or incomplete notarization credentials before building. It also accepts electron-builder's `APPLE_API_KEY`/`APPLE_API_KEY_ID`/`APPLE_API_ISSUER` or `APPLE_KEYCHAIN_PROFILE` credentials. After packaging, it verifies the app signature, the signature of the bundled helper, the stapled notarization ticket, and the Gatekeeper assessment. These checks cover the app inside the DMG/ZIP; the DMG itself is not signed. All checks must succeed before distributing the result. No automatic updater is included.
+The command rejects missing or incomplete notarization credentials before building. It also accepts electron-builder's `APPLE_API_KEY`/`APPLE_API_KEY_ID`/`APPLE_API_ISSUER` or `APPLE_KEYCHAIN_PROFILE` credentials. After packaging, it verifies the app signature, the signature of the bundled helper, the stapled notarization ticket, and the Gatekeeper assessment. These checks cover the app inside the DMG/ZIP; the DMG itself is not signed. All checks must succeed before distributing the result.
+
+## App updates
+
+The installed app checks the `desktop-v*` releases of `deeeed/farmslot` at launch and every six hours. When a newer version is available, **Download and Install** appears in the application menu, the menu-bar menu, Connection Settings and the **Check for Updates…** dialog. **Open Release Page** remains available for a manual download.
+
+Farmslot downloads the zip for its architecture and `SHA256SUMS` from GitHub, then checks the SHA-256, the code signature, the version and the bundle ID. A signed app also requires the update to be signed by the same Apple team. If a check fails, the download is deleted and the installed app is not changed.
+
+After the checks, choose **Restart Now**, or keep working: the update is then installed when you quit, and Farmslot stays closed. A helper waits for the app to exit, moves the old app aside and moves the new one into place. If that move fails, it restores the old app, and Farmslot reports the failure at the next launch.
+
+Farmslot cannot update itself when it runs from a disk image or a folder your account cannot change, when macOS runs it from a temporary copy, or when it is a development build. It then explains why and offers the release page. A release needs `Farmslot-<version>-<arch>.zip` and `SHA256SUMS` for in-app updates.
 
 ## Development app
 

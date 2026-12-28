@@ -276,6 +276,7 @@ const updateStatus = document.querySelector('#update-status');
 const checkUiUpdateButton = document.querySelector('#check-ui-update');
 const applyUiUpdateButton = document.querySelector('#apply-ui-update');
 const checkAppUpdateButton = document.querySelector('#check-app-update');
+const installAppUpdateButton = document.querySelector('#install-app-update');
 const openReleaseButton = document.querySelector('#open-release-url');
 
 function renderBuildAndUpdateState(preferences) {
@@ -320,8 +321,22 @@ function renderAppUpdate(appUpdate) {
   if (!appUpdate) return;
   const available = appUpdate.status === 'update-available' && Boolean(appUpdate.releaseUrl);
   openReleaseButton.hidden = !available;
-  if (available) {
-    openReleaseButton.textContent = `Update available: v${appUpdate.latestVersion}`;
+  const install = appUpdate.install ?? { phase: 'idle' };
+  const busy = ['downloading', 'verifying'].includes(install.phase);
+  installAppUpdateButton.hidden = !available && install.phase !== 'ready';
+  installAppUpdateButton.disabled = busy;
+  installAppUpdateButton.textContent =
+    install.phase === 'ready' ? 'Restart to Update' : 'Download and Install';
+  if (install.phase === 'downloading') {
+    const progress = install.percent === null ? '' : ` ${install.percent}%`;
+    updateStatus.textContent = `Downloading Farmslot v${install.version}…${progress}`;
+  } else if (install.phase === 'verifying') {
+    updateStatus.textContent = `Verifying Farmslot v${install.version}…`;
+  } else if (install.phase === 'ready') {
+    updateStatus.textContent = `Farmslot v${install.version} is ready. It is installed when you restart or quit.`;
+  } else if (install.phase === 'error') {
+    updateStatus.textContent = `Could not install Farmslot v${install.version}: ${install.error}`;
+  } else if (available) {
     updateStatus.textContent = `Farmslot v${appUpdate.latestVersion} is available (current: v${appUpdate.currentVersion}).`;
   } else if (appUpdate.status === 'up-to-date' && appUpdate.checkedAt) {
     updateStatus.textContent = `Farmslot v${appUpdate.currentVersion} is up to date.`;
@@ -370,6 +385,17 @@ checkAppUpdateButton.addEventListener('click', async () => {
     checkAppUpdateButton.disabled = false;
   }
 });
+
+installAppUpdateButton.addEventListener('click', async () => {
+  if (!window.farmslotDesktop.installAppUpdate) return;
+  try {
+    renderAppUpdate(await window.farmslotDesktop.installAppUpdate());
+  } catch (cause) {
+    updateStatus.textContent = cause.message;
+  }
+});
+
+window.farmslotDesktop.onAppUpdateState?.(renderAppUpdate);
 
 openReleaseButton.addEventListener('click', async () => {
   if (!window.farmslotDesktop.openReleaseUrl) return;

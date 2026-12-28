@@ -1,3 +1,5 @@
+import { fetchTrusted, resolveUpdateAssets } from './update-assets.mjs';
+
 export const DEFAULT_RELEASE_FEED_URL =
   'https://api.github.com/repos/deeeed/farmslot/releases?per_page=30';
 export const DEFAULT_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -5,7 +7,6 @@ export const MAX_RELEASE_FEED_BYTES = 2 * 1024 * 1024;
 
 const SEMVER_RE = /^(?:[a-z-]+-)?v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const DESKTOP_MAC_ASSET_RE = /^Farmslot-(?!Dev-)(?:.+?)(?:-(arm64|x64|universal))?\.(?:dmg|zip)$/i;
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 export function parseSemver(value) {
   if (typeof value !== 'string') return null;
@@ -103,22 +104,6 @@ export function validateReleaseUrl(value, options = {}) {
   return url.href;
 }
 
-export function validateFeedUrl(value, options = {}) {
-  const { allowLoopbackHttp = false } = options;
-  if (typeof value !== 'string' || value.length === 0 || value.length > 2048) {
-    throw new Error('Invalid release feed URL.');
-  }
-  const url = new URL(value);
-  if (url.username || url.password) {
-    throw new Error('Release feed URL must not contain embedded credentials.');
-  }
-  if (url.protocol === 'https:') return url.href;
-  if (url.protocol === 'http:' && allowLoopbackHttp && LOOPBACK_HOSTS.has(url.hostname)) {
-    return url.href;
-  }
-  throw new Error('Release feed URL must use https://.');
-}
-
 export function isUpdateCheckDisabled(env = process.env) {
   return (
     env.FARMSLOT_DESKTOP_DISABLE_UPDATE_CHECK === '1' ||
@@ -173,6 +158,33 @@ async function readFeedJsonWithLimit(response, maxBytes, signal) {
   return payload;
 }
 
+function findLatestRelease(candidates, targetArch) {
+  let bestRelease = null;
+  let bestSemver = null;
+  for (const item of candidates) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    if (item.draft === true || item.prerelease === true) continue;
+    if (!hasDesktopMacAsset(item, targetArch)) continue;
+    const tag = typeof item.tag_name === 'string' ? item.tag_name : '';
+    const parsed = parseSemver(tag);
+    if (!parsed) continue;
+    if (!bestSemver || compareSemver(parsed, bestSemver) > 0) {
+      bestRelease = item;
+      bestSemver = parsed;
+    }
+  }
+  return { bestRelease, bestSemver };
+}
+
+/** The files for an in-app update, or why only the release page can offer this release. */
+function readUpdateAssets(release, options) {
+  try {
+    return { assets: resolveUpdateAssets(release, options), assetsError: null };
+  } catch (error) {
+    return { assets: null, assetsError: error.message };
+  }
+}
+
 export async function checkForAppUpdate({
   currentVersion,
   feedUrl = process.env.FARMSLOT_DESKTOP_RELEASE_FEED_URL || DEFAULT_RELEASE_FEED_URL,
@@ -193,26 +205,15 @@ export async function checkForAppUpdate({
     return { status: 'error', currentVersion, error: 'Current app version is not valid semver.' };
   }
 
-  let validatedFeed;
-  try {
-    validatedFeed = validateFeedUrl(feedUrl, { allowLoopbackHttp });
-  } catch (error) {
-    return {
-      status: 'error',
-      currentVersion: parsedCurrent.normalized,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
 
   let payload;
   try {
-    const response = await fetchImpl(validatedFeed, {
-      method: 'GET',
-      redirect: 'follow',
+    const response = await fetchTrusted(feedUrl, {
+      allowLoopbackHttp,
+      fetchImpl,
       signal: controller.signal,
       headers: {
         Accept: 'application/vnd.github+json',
@@ -258,21 +259,7 @@ export async function checkForAppUpdate({
     };
   }
 
-  let bestRelease = null;
-  let bestSemver = null;
-
-  for (const item of candidates) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    if (item.draft === true || item.prerelease === true) continue;
-    if (!hasDesktopMacAsset(item, targetArch)) continue;
-    const tag = typeof item.tag_name === 'string' ? item.tag_name : '';
-    const parsed = parseSemver(tag);
-    if (!parsed) continue;
-    if (!bestSemver || compareSemver(parsed, bestSemver) > 0) {
-      bestRelease = item;
-      bestSemver = parsed;
-    }
-  }
+  const { bestRelease, bestSemver } = findLatestRelease(candidates, targetArch);
 
   if (!bestRelease || !bestSemver) {
     return {
@@ -318,6 +305,11 @@ export async function checkForAppUpdate({
       Number.isFinite(Date.parse(bestRelease.published_at))
         ? new Date(bestRelease.published_at).toISOString()
         : null,
+    ...readUpdateAssets(bestRelease, {
+      version: bestSemver.normalized,
+      arch: targetArch,
+      allowLoopbackHttp,
+    }),
   };
 }
 
@@ -341,6 +333,8 @@ export function createAppUpdater({
     releaseName: null,
     checkedAt: null,
     error: null,
+    assets: null,
+    assetsError: null,
   };
   let timer = null;
   let inflight = null;
@@ -366,6 +360,8 @@ export function createAppUpdater({
           releaseName: result.releaseName ?? null,
           checkedAt: new Date().toISOString(),
           error: result.error ?? null,
+          assets: result.assets ?? null,
+          assetsError: result.assetsError ?? null,
         };
         onStateChange(state);
         return state;
