@@ -1,0 +1,2 @@
+- Reconnect within 40 seconds of the gateway going silent, for example after a NAT drops the connection.
+- Offer the node link without `FARMSLOT_NODE_LINK_ENABLED` when the node has an issued identity. Set it to `0` to turn the link off.

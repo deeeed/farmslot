@@ -1,0 +1,2 @@
+- Show skeletons while views, chats, slots and workspace files load over a slow link. Views that were still loading used to be blank.
+- Cache the app's files in a service worker for browser users, so reloads start without waiting for the network. It leaves `/ws`, `/api/*`, sign-in and media alone, and Desktop does not use it.

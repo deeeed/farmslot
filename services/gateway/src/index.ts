@@ -885,9 +885,9 @@ async function main(): Promise<void> {
       });
       return;
     }
-    // Fall through: serve the built Command Center UI bundle for GET, else 404. An unknown or
+    // Fall through: serve the built Command Center UI bundle for GET and HEAD, else 404. An unknown or
     // removed API route (such as `/api/clips/*`) is a 404, never the SPA document.
-    if (req.method === 'GET' && !req.url?.startsWith('/api/') && serveStaticUi(req, res)) {
+    if (!req.url?.startsWith('/api/') && serveStaticUi(req, res)) {
       recordGatewayHttpRoute('http.ui');
       return;
     }

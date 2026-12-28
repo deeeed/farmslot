@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
+import { HTTP_FILES } from './lib/http-read-files.mjs';
 import {
   analyzeCachedPanelReads,
   applyBaseline,
   baselineEntries,
-  HTTP_FILES,
   IMPLEMENTATION_FILES,
   readCachedMethods,
 } from './check-cached-panel-reads.mjs';

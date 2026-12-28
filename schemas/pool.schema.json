@@ -4,7 +4,8 @@
   "title": "Pool Machine Config",
   "description": "Defines a machine in the agent farm pool: its SSH connection, default project, and available slots.",
   "type": "object",
-  "required": ["machine", "host", "ssh_user", "slots"],
+  "required": ["machine", "slots"],
+  "dependentRequired": { "host": ["ssh_user"] },
   "properties": {
     "$schema": {
       "type": "string",
@@ -38,7 +39,7 @@
     },
     "host": {
       "type": "string",
-      "description": "Hostname or IP for SSH connections. Use 'localhost' or '<machine>.local' for local machines.",
+      "description": "Hostname or IP for SSH connections. Use 'localhost' or '<machine>.local' for local machines. Leave it out for a machine the gateway cannot reach, such as one behind NAT: its slots then use the connection its node opened.",
       "examples": ["runner-a.local", "localhost"]
     },
     "ssh_user": {

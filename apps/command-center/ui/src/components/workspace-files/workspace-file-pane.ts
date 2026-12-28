@@ -9,6 +9,7 @@ import '../diff-viewer/code-viewer.js';
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { observeNativeResource } from '../chat/native-session-observation.js';
+import { renderFileSkeleton } from '../shared/loading-skeletons.js';
 import { isNonTextWorkspaceFile } from '../shared/workspace-file-preview.js';
 import { basename, extToLanguage } from '../slot-view/slot-view-model.js';
 
@@ -98,7 +99,7 @@ export class WorkspaceFilePane extends LitElement {
       </p>`;
     return error
       ? html`<p class="message" role="alert">${error.message}</p>`
-      : html`<p class="message" role="status">Loading…</p>`;
+      : renderFileSkeleton(`Loading ${basename(file.path)}`);
   }
 
   override render() {

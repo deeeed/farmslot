@@ -1,6 +1,7 @@
 import path from 'node:path';
 
 import { DEFAULT_TASK_DIR, type SlotSharedDevice } from '@farmslot/protocol';
+import { LINK_ONLY_USER } from '@farmslot/protocol/node/slot-by-repo';
 
 import { farmslotRoot } from '../repo-root.js';
 
@@ -59,6 +60,10 @@ function resolveSlotRemoteRepo(
       `Relative repo path '${repo}' is only valid for localhost slots (slot ${slotId})`,
     );
   }
+  if (repo.startsWith('~') && sshUser === LINK_ONLY_USER)
+    throw new Error(
+      `Repo path '${repo}' of slot ${slotId} needs 'ssh_user' in its pool, or an absolute path`,
+    );
   return resolveRemoteRepo(repo, osType, sshUser);
 }
 

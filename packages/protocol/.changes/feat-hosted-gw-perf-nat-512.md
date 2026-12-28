@@ -1,0 +1,3 @@
+- Add `node/socket-heartbeat`, which ends a WebSocket whose peer has gone silent.
+- Replace `configuredNodeLinkEnabled` with `configuredNodeLinkMode`, which tells an unset pool from one that names no SSH host.
+- Accept a pool file without `host` and `ssh_user`, for a machine the gateway cannot reach over SSH.

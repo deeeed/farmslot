@@ -7,10 +7,11 @@ import { deepFreeze } from '../deep-freeze.js';
 import { isRacyStamp } from '../file-stamp.js';
 
 import { currentFarmPaths, legacyRemoteFarmPaths } from './farm-paths.js';
-import { linkOnlyPool, NODE_LINK_FLAG } from './link-only-pool.js';
+import { hasNoSshTarget, linkOnlyPool, NODE_LINK_FLAG } from './link-only-pool.js';
 
 export {
   assertNoLinkOnlySsh,
+  LINK_ONLY_USER,
   linkOnlyPool,
   linkOnlyTarget,
   NODE_LINK_FLAG,
@@ -284,8 +285,14 @@ export async function findSlotByRepo<P extends SlotPoolFile = SlotPoolFile>(
   return candidates[0] ?? null;
 }
 
-/** One default-off setting, read by gateway routing and the existing node service. */
-export function configuredNodeLinkEnabled(machine: string, poolDirectory: string): boolean {
+/**
+ * How a machine's pool file routes its slots: `on` or `off` as set, `no-ssh` when unset and the
+ * pool names no SSH host, and `unset` otherwise.
+ */
+export type NodeLinkMode = 'on' | 'off' | 'no-ssh' | 'unset';
+
+/** One setting, read by gateway routing and the node service. */
+export function configuredNodeLinkMode(machine: string, poolDirectory: string): NodeLinkMode {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(machine))
     throw new Error('Invalid node machine identity');
   const file = path.join(poolDirectory, `${machine}.json`);
@@ -299,8 +306,8 @@ export function configuredNodeLinkEnabled(machine: string, poolDirectory: string
     try {
       content = readFileSync(file, 'utf8');
     } catch (error) {
-      // Older/private installations may have no canonical machine pool yet: the pilot stays off.
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+      // Older/private installations may have no canonical machine pool yet.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 'unset';
       throw error;
     }
     // The cache skips an unparsable pool; this policy must still refuse it, so parse to throw.
@@ -309,9 +316,18 @@ export function configuredNodeLinkEnabled(machine: string, poolDirectory: string
   if (!pool || typeof pool !== 'object' || !('machine' in pool) || pool.machine !== machine)
     throw new Error('Node-link policy requires its canonical machine pool');
   const env = 'env' in pool ? pool.env : undefined;
-  if (!env || typeof env !== 'object') return false;
-  const setting = Reflect.get(env, NODE_LINK_FLAG);
+  const setting: unknown =
+    env && typeof env === 'object' ? Reflect.get(env, NODE_LINK_FLAG) : undefined;
   if (setting !== undefined && setting !== '0' && setting !== '1')
     throw new Error(`${NODE_LINK_FLAG} must be 0 or 1`);
-  return setting === '1';
+  if (setting !== undefined) return setting === '1' ? 'on' : 'off';
+  return hasNoSshTarget(pool) ? 'no-ssh' : 'unset';
+}
+
+/** The `user@host` a machine's pool gives for SSH, or undefined when it gives none. */
+export function configuredSshTarget(machine: string, poolDirectory: string): string | undefined {
+  const pool = readCachedPoolFile(path.join(poolDirectory, `${machine}.json`))?.pool;
+  if (!pool || typeof pool !== 'object' || hasNoSshTarget(pool)) return undefined;
+  const { host, ssh_user: user } = pool as { host?: unknown; ssh_user?: unknown };
+  return `${String(user)}@${String(host)}`;
 }

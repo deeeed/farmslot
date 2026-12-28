@@ -4,6 +4,7 @@ import { gateway } from '../../gateway-client.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { buildEditorUrl, getEditorOption, openEditorUrl } from '../../utils/editor-links.js';
 import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
+import { renderFileSkeleton } from '../shared/loading-skeletons.js';
 import { renderMediaFallbackPane } from '../shared/media-preview-pane.js';
 import {
   classifyWorkspaceFile,
@@ -348,8 +349,10 @@ function renderSlotCodeViewer(
 /** Why a tab has nothing to show yet, such as one restored before its content was read. */
 function renderUnread(view: SlotView, tab: EditorTab) {
   const { error } = slotViewTabRead(view, tab);
+  if (!error && gateway.connectionState === 'connected')
+    return renderFileSkeleton(`Loading ${basename(realPath(tab.path))}`);
   return html`<div class="sv-empty-editor" role=${error ? 'alert' : 'status'}>
-    ${error || (gateway.connectionState === 'connected' ? 'Loading…' : NOT_SAVED)}
+    ${error || NOT_SAVED}
   </div>`;
 }
 

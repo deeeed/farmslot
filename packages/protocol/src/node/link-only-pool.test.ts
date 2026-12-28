@@ -32,10 +32,18 @@ test('a pool without a registration is not touched', () => {
   assert.equal(linkOnlyPool(pool), pool);
 });
 
+test('a pool that names no host gets the target that reaches nothing and keeps its slots', () => {
+  const pool = { machine: 'vps', slots: [{ id: 'vps-1' }] };
+  assert.deepEqual(linkOnlyPool(pool), { ...pool, ...linkOnlyTarget('vps') });
+  const named = { ...pool, ssh_user: 'dev' };
+  assert.deepEqual(linkOnlyPool(named), { ...named, host: linkOnlyTarget('vps').host });
+});
+
 test('no command line may name a link-only machine', () => {
   const { host, ssh_user } = linkOnlyTarget('sam-mbp');
   for (const argv of [
     ['ssh', '-t', `${ssh_user}@${host}`, 'true'],
+    ['ssh', `dev@${host}`, 'true'],
     ['/bin/bash', '-c', `rsync -a x ${ssh_user}@${host}:/tmp`],
   ])
     assert.throws(() => assertNoLinkOnlySsh(argv), /sam-mbp.*never over SSH/u);

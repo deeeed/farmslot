@@ -1,0 +1,1 @@
+- Add `prove-hosted-shell.mjs`, which checks loading skeletons, the shell cache and silent-drop detection against a private gateway.

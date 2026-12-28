@@ -34,7 +34,7 @@ function renderTerminalRoute(host: AppShellHost): TemplateResult {
 function renderDevRoute(host: AppShellHost): TemplateResult {
   if (!host.devHarnessLoaded) {
     void loadShellDevHarness(host);
-    return html`<hydrating-placeholder label="Loading dev harness"></hydrating-placeholder>`;
+    return html`<farm-hydrating message="Loading dev harness"></farm-hydrating>`;
   }
   return html`<dev-harness></dev-harness>`;
 }

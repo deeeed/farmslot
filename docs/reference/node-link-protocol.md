@@ -109,7 +109,11 @@ SSH is only for bootstrap/upgrade or an explicit audited operator fallback. A fa
 
 ## Pilot and conformance
 
-Default off. Set `env.FARMSLOT_NODE_LINK_ENABLED` to `"1"` in one idle node's canonical `pool/<machine>.json`, stage that matching configuration with the reviewed node service, and verify its capability gate. Omitted or `"0"` stays off. The gateway and node read the same setting. Persist the gateway's routing policy independently of socket liveness, so an offline pilot cannot silently revert to SSH. Flag-off preserves the existing supported transport; it does not change tmux defaults. Rollback requires a fresh drain and explicit operator decision while retaining uncertain receipts and journals.
+`env.FARMSLOT_NODE_LINK_ENABLED` in a machine's canonical `pool/<machine>.json` decides: `"1"` uses the link and `"0"` turns it off. When it is omitted, the gateway uses the link for a machine whose pool names no `host`. For a machine with an SSH host, it tries that host once before opening a slot terminal and uses the link if SSH fails. That choice lasts until the gateway restarts. A node with an issued identity offers the link unless its own pool says `"0"`.
+
+Both ends ping the connection every 10 seconds (`FARMSLOT_NODE_HEARTBEAT_MS`) and close it after two silent intervals, which detects a silent drop within 40 seconds. Received bytes and draining output count as an answer.
+
+The gateway and node read the same setting. Persist the gateway's routing policy independently of socket liveness, so an offline pilot cannot silently revert to SSH. `"0"` preserves the existing supported transport; it does not change tmux defaults. Rollback requires a fresh drain and explicit operator decision while retaining uncertain receipts and journals.
 
 Before enabling an operation, its real adapter must pass:
 

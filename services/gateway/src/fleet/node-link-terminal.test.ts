@@ -90,9 +90,23 @@ const { execThroughNodeLink } = await import('./node-link-process.js');
 const { handleNodeResponse, NodeExecUnconfirmedError } = await import('./node-rpc.js');
 const { resolveTerminalKey, terminalResize, terminalSubscribe, terminalUnsubscribe } =
   await import('../methods/terminal.js');
+const { usesNodeLink } = await import('./node-link-policy.js');
+const { slotTerminalLocality } = await import('./terminal-transport.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 
-async function linkedSlotNode(t: TestContext, root: string, machine: string, slotId: string) {
+const LINKED_POOL = {
+  host: 'remote.invalid',
+  ssh_user: 'fixture',
+  env: { FARMSLOT_NODE_LINK_ENABLED: '1' },
+};
+
+async function linkedSlotNode(
+  t: TestContext,
+  root: string,
+  machine: string,
+  slotId: string,
+  transport: object = LINKED_POOL,
+) {
   const repoDir = path.join(root, slotId);
   await mkdir(repoDir, { recursive: true });
   let server: WebSocketServer | undefined;
@@ -129,9 +143,7 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
       project: 'fixture-project',
       platform: 'cli',
       os: process.platform === 'darwin' ? 'darwin' : 'linux',
-      host: 'remote.invalid',
-      ssh_user: 'fixture',
-      env: { FARMSLOT_NODE_LINK_ENABLED: '1' },
+      ...transport,
       slots: [{ id: slotId, repo: repoDir, session: slotId }],
     }),
   );
@@ -839,5 +851,50 @@ test(
       (error: unknown) =>
         error instanceof Error && 'code' in error && error.code === 'TERMINAL_TARGET_RETIRED',
     );
+  },
+);
+
+// No pool here sets FARMSLOT_NODE_LINK_ENABLED. `.invalid` never resolves, so the real ssh client
+// fails to reach it as it would fail to reach a machine behind NAT.
+for (const [name, transport] of [
+  ['names no SSH host', {}],
+  ['names an SSH host the gateway cannot reach', { host: 'remote.invalid', ssh_user: 'fixture' }],
+] as const)
+  test(
+    `a slot terminal uses the node link when its pool ${name}`,
+    { timeout: 30_000 },
+    async (t) => {
+      const root = await realpath(await mkdtemp(path.join(tmpdir(), 'nl-term-default-')));
+      const machine = `nl-term-default-${Object.keys(transport).length}`;
+      const slotId = `${machine}-slot-1`;
+      const { grants } = await linkedSlotNode(t, root, machine, slotId, transport);
+      t.after(() => rm(root, { recursive: true, force: true }));
+
+      const target = { slotId, bareSession: true, interactive: true } as const;
+      const sub = await terminalSubscribe({ ...target, cols: 100, rows: 30 }, () => undefined);
+      t.after(() => terminalUnsubscribe(target, sub.handler, sub.ptyHandler));
+
+      assert.equal(usesNodeLink(machine), true);
+      assert(
+        grants.some((grant) => grant.process?.terminal !== undefined),
+        'the node owns the terminal',
+      );
+    },
+  );
+
+test(
+  'a pool that turns the link off keeps SSH, reachable or not',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'nl-term-off-')));
+    const machine = 'nl-term-off';
+    const slotId = `${machine}-slot-1`;
+    await linkedSlotNode(t, root, machine, slotId, {
+      ...LINKED_POOL,
+      env: { FARMSLOT_NODE_LINK_ENABLED: '0' },
+    });
+    t.after(() => rm(root, { recursive: true, force: true }));
+    assert.equal((await slotTerminalLocality(slotId)).sshTarget, 'fixture@remote.invalid');
+    assert.equal(usesNodeLink(machine), false);
   },
 );

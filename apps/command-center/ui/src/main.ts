@@ -1,4 +1,5 @@
 // Initialize the desktop connection before importing any gateway consumers.
+import { installShellWorker } from './service-worker/register-shell-worker.js';
 import { installHistoryShortcuts } from './utils/history-shortcuts.js';
 import { browserSharedViewReceipt } from './utils/shared-view-link.js';
 import { installStaleChunkReload } from './utils/stale-chunk-reload.js';
@@ -44,6 +45,7 @@ async function start(): Promise<void> {
   // The shell feeds this module the operator's overrides.
   const { liveShortcutBindings } = await import('./utils/keyboard-shortcuts-live.js');
   installHistoryShortcuts({ bindings: liveShortcutBindings });
+  await installShellWorker();
 }
 
 void start().catch((error: unknown) => {
