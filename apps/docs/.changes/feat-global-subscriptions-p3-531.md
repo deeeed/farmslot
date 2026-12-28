@@ -1,0 +1,1 @@
+- List the `native.session.quota.stopped` event in the gateway API reference.
