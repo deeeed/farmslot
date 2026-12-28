@@ -211,6 +211,9 @@ test('removing a gateway in the Desktop app also forgets what its page kept', as
   store.set(resourceIdentityStorageKey(B), '{}');
   const deleted: string[] = [];
   window.farmslotDesktop = {
+    loadConnection: async () => null,
+    saveConnection: async () => undefined,
+    onResume: () => () => undefined,
     listProfiles: async () => ({ activeProfileId: A, profiles }),
     saveProfile: async () => B,
     renameProfile: async () => undefined,
@@ -220,7 +223,7 @@ test('removing a gateway in the Desktop app also forgets what its page kept', as
       deleted.push(id);
       profiles = profiles.filter((profile) => profile.id !== id);
     },
-  } as unknown as Window['farmslotDesktop'];
+  };
   const desktop = gatewayProfiles();
   assert.ok(desktop);
   await assert.rejects(desktop.remove(A), /Switch to another gateway/);
