@@ -20,7 +20,10 @@ const VOID_ELEMENTS = new Set(
   'area base br col embed hr img input link meta param source track wbr'.split(' '),
 );
 const RAW_TEXT_ELEMENTS = new Set(['script', 'style', 'textarea', 'title']);
-const TAG = /<(\/?)([A-Za-z_][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
+// Attributes start at a blank or `/`, so a long unfinished name is given up on in one pass.
+const TAG = /<(\/?)([A-Za-z_][^\s/>]*)((?:[\s/](?:[^>"']|"[^"]*"|'[^']*')*)?)>/y;
+/** Anything but the whitespace both languages indent with; a non-breaking space is text. */
+const TEXT = /[^ \t\r\n\f]/;
 
 function endAfter(text: string, marker: string, from: number): number {
   const at = text.indexOf(marker, from);
@@ -30,9 +33,9 @@ function endAfter(text: string, marker: string, from: number): number {
 /** End of a doctype, whose internal subset can hold `>`. */
 function doctypeEnd(text: string, from: number): number {
   const close = text.indexOf('>', from);
-  const subset = text.indexOf('[', from);
-  if (close < 0 || subset < 0 || subset > close) return close < 0 ? -1 : close + 1;
-  const subsetEnd = text.indexOf(']', subset);
+  if (close < 0) return -1;
+  if (!text.slice(from, close).includes('[')) return close + 1;
+  const subsetEnd = text.indexOf(']', from);
   return subsetEnd < 0 ? -1 : endAfter(text, '>', subsetEnd);
 }
 
@@ -84,7 +87,7 @@ class MarkupParser {
 
   /** Text makes its element verbatim; outside every element there is none to keep it in. */
   private addText(end: number): boolean {
-    const blank = !this.text.slice(this.at, end).trim();
+    const blank = !TEXT.test(this.text.slice(this.at, end));
     this.at = end;
     if (blank) return true;
     this.parent.verbatim = true;

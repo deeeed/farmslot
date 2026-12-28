@@ -18,11 +18,25 @@ export interface RawContentView {
   pending: boolean;
 }
 
+/**
+ * Puts the line ends of `text` back into its highlighted `markup`, which has one LF for each. As a
+ * character reference: HTML parsing turns a literal CR into LF.
+ */
+function withLineEnds(markup: string, text: string): string {
+  const ends = text.match(/\r?\n/g) ?? [];
+  let line = 0;
+  return markup.replace(/\n/g, () => (ends[line++] === '\r\n' ? '&#xD;\n' : '\n'));
+}
+
 /** `text` highlighted as `language`, or plain when it is too large, plain text, or still loading. */
 export function rawContentView(text: string, language: string): RawContentView {
   if (language === PLAIN_LANGUAGE || text.length > RAW_HIGHLIGHT_MAX_CHARS)
     return { text, pending: false };
-  const highlighted = highlightedCodeHtml(text, language);
+  // The highlighter splits lines at LF only once CRLF is out of the way; a lone CR it would lose.
+  const lines = text.replaceAll('\r\n', '\n');
+  if (lines.includes('\r')) return { text, pending: false };
+  const markup = highlightedCodeHtml(lines, language);
+  const highlighted = lines === text ? markup : markup && withLineEnds(markup, text);
   return { text, highlighted, pending: highlighted === undefined };
 }
 

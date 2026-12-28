@@ -182,6 +182,32 @@ test('HTML knows void elements and leaves script, style, textarea and pre alone'
   );
 });
 
+test('a non-breaking space is text, not indentation', () => {
+  const inline = '<p><b>A</b>\u00a0<i>B</i></p>';
+  for (const language of ['html', 'xml'])
+    assert.equal(
+      prettifyRawContent(`<div>${inline}</div>`, language),
+      `<div>\n  ${inline}\n</div>`,
+      language,
+    );
+});
+
+test('unfinished and repetitive markup is refused or laid out in bounded time', () => {
+  const size = 400_000;
+  const started = performance.now();
+  for (const content of [
+    `<${'a'.repeat(size)}`,
+    `<a ${'b'.repeat(size)}`,
+    `<a ${'b="" '.repeat(size / 5)}`,
+    `<a ${`"'`.repeat(size / 2)}`,
+    `<r>${'<!x>'.repeat(size / 4)}</r`,
+    '<script>'.repeat(size / 8),
+  ])
+    for (const language of ['html', 'xml'])
+      assert.equal(prettifyRawContent(content, language), undefined);
+  assert.ok(performance.now() - started < 2000, `${performance.now() - started} ms`);
+});
+
 test('markup that does not pair up is refused', () => {
   for (const content of [
     '<a><b></a></b>',

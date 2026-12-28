@@ -59,6 +59,11 @@ const DROPS = {
   </body>
 </html>`,
   },
+  // Windows line ends, which HTML parsing would normalize.
+  crlf: {
+    text: '{"a": [1,\r\n2]}\r\n',
+    pretty: '{\n  "a": [\n    1,\n    2\n  ]\n}\n',
+  },
   xml: {
     text: `<?xml version="1.0"?><feed><!-- note --><entry id="1"><script>alert(1)</script><img src="x" onerror="alert(1)"/></entry></feed>`,
     pretty: `<?xml version="1.0"?>
@@ -117,11 +122,11 @@ async function proveDrops({ page, drive }, name, ids) {
   await drive.shot(`${name}-1-markdown-raw`);
   log(`${name} Markdown`, `${raw.colors} colors`);
 
-  for (const [index, kind] of ['json', 'html', 'xml'].entries()) {
+  for (const [index, kind] of ['json', 'html', 'xml', 'crlf'].entries()) {
     await drop(kind);
-    await togglePrettify(drive, DROPS[kind], `${name} ${kind}`, `${name}-${index + 2}-${kind}`);
+    await togglePrettify(drive, DROPS[kind], `${name} ${kind}`, `${name}-2.${index + 1}-${kind}`);
   }
-  log(`${name} JSON, HTML and XML`);
+  log(`${name} JSON, HTML, XML and CRLF`);
 
   await drop('log');
   await drive.reach((s) => s.rendered, `${name} log`);
@@ -134,7 +139,7 @@ async function proveDrops({ page, drive }, name, ids) {
   assert.deepEqual([plain.highlighted, plain.prettify, plain.text === LOG], [false, null, true]);
   assertSafe(plain, `${name} log`);
   assert.ok(logMs < 1000, `${name}: the log took ${logMs} ms`);
-  await drive.shot(`${name}-5-log`);
+  await drive.shot(`${name}-3-log`);
   log(`${name} log of ${LOG.length} characters`, `${Math.round(logMs)} ms`);
   return { logChars: LOG.length, logMs: Math.round(logMs) };
 }
@@ -179,7 +184,7 @@ async function prove({ page, drive, call, create, runs }) {
     { page },
     `#native?sessionId=${session.id}&executionNodeId=local&nativeDrop=${ids.json}`,
   );
-  await togglePrettify(drive, DROPS.json, 'beside Chat', 'desktop-6-chat');
+  await togglePrettify(drive, DROPS.json, 'beside Chat', 'desktop-4-chat');
   assert.equal((await drive.state()).host, 'WORKSPACE-DROP-PREVIEW');
   log('beside Chat');
 
@@ -197,7 +202,7 @@ async function prove({ page, drive, call, create, runs }) {
   assert.equal(evidence.host, 'RUN-RECIPE-EVIDENCE');
   assert.equal(JSON.parse(evidence.text).total, 2);
   assertSafe(evidence, 'run evidence');
-  await drive.shot('desktop-7-run-evidence');
+  await drive.shot('desktop-5-run-evidence');
   log('run evidence');
   return results;
 }

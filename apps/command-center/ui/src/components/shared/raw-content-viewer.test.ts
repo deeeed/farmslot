@@ -42,6 +42,16 @@ test('markup in every format is shown as escaped tokens, raw and prettified', as
   }
 });
 
+test('highlighting keeps every line end of the source', async () => {
+  await preloadCodeLanguage('json');
+  const mixed = '{\r\n"a": 1,\n"b": 2\r\n}\r\n';
+  const { highlighted } = rawContentView(mixed, 'json');
+  assert.ok(highlighted);
+  assert.doesNotMatch(highlighted, /\r/, 'a literal CR would be lost in parsing');
+  assert.equal(shownText(highlighted), mixed);
+  assert.deepEqual(rawContentView('{\r}', 'json'), { text: '{\r}', pending: false });
+});
+
 test('text is plain until its language loads, then highlighted', async () => {
   const first = rawContentView('a: 1', 'yaml');
   assert.deepEqual(first, { text: 'a: 1', highlighted: undefined, pending: true });
