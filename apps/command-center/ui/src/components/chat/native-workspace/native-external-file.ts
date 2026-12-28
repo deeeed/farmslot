@@ -23,8 +23,8 @@ import {
   type WorkspaceMediaZoom,
 } from './workspace-media.js';
 import { WorkspaceMediaState } from './workspace-media-controller.js';
-import { renderSourceContent } from './workspace-presenter.js';
 import type { WorkspaceCsvView } from './workspace-renderers.js';
+import { renderSourceContent } from './workspace-source-content.js';
 
 /** One file or folder outside a session's checkout, read-only, with the previews of Workspace. */
 @customElement('native-external-file')

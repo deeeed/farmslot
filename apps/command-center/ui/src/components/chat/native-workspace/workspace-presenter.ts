@@ -10,7 +10,6 @@ import type {
 
 import type { EditorId } from '../../../utils/editor-links.js';
 import type { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
-import { isTabularPath } from '../../shared/workspace-file-preview.js';
 import {
   buildChangeTree,
   collectTreeDirPaths,
@@ -31,15 +30,9 @@ import {
   renderFilesNav,
 } from './workspace-changes-nav.js';
 import type { WorkspaceExpandControl } from './workspace-chrome-controls.js';
-import {
-  getLoadedCsvPreviewRenderer,
-  hasCsvPreviewLoadFailed,
-  renderPendingCsvPreview,
-} from './workspace-csv-loader.js';
 import { computeEditorTargetMeta, type WorkspaceTab } from './workspace-effects.js';
 import {
   isBinaryMediaPath,
-  renderNativeWorkspaceSource,
   resolveSourceMediaKind,
   type WorkspaceHtmlView,
   type WorkspaceMediaBg,
@@ -54,6 +47,7 @@ import {
   type WorkspaceCsvView,
   type WorkspaceDiffLayout,
 } from './workspace-renderers.js';
+import { renderSourceContent } from './workspace-source-content.js';
 import {
   buildGitStatusMap,
   filterChangedFiles,
@@ -161,97 +155,6 @@ function diffStatFor(state: WorkspacePresenterState, path: string) {
   const baseRef = diffScope === 'branch' ? state.baseRef || undefined : undefined;
   const cached = state.cache?.diffs.peek(diffEntryCacheKey(path, diffScope, baseRef))?.value.diff;
   return cached ? parseDiffStats(cached) : undefined;
-}
-
-/** What the content of one file needs, whoever shows it. */
-export type SourceContentState = Pick<
-  WorkspacePresenterState,
-  | 'mediaState'
-  | 'mediaTarget'
-  | 'line'
-  | 'markdownView'
-  | 'svgView'
-  | 'htmlView'
-  | 'csvView'
-  | 'mediaBg'
-  | 'mediaZoom'
->;
-export type SourceContentActions = Pick<
-  WorkspacePresenterActions,
-  | 'onOpenExternalPath'
-  | 'onOpenPath'
-  | 'onSelectMediaBg'
-  | 'onSelectMediaZoom'
-  | 'onSelectHtmlView'
-  | 'onSelectCsvView'
-  | 'onRequestUpdate'
->;
-
-export function renderSourceContent(
-  state: SourceContentState,
-  actions: SourceContentActions,
-  source: NativeWorkspaceReadResult,
-) {
-  const media = state.mediaState;
-  const target = state.mediaTarget;
-  const wantsCsvTable =
-    !source.directory &&
-    (state.csvView ?? 'table') === 'table' &&
-    !(state.line > 0) &&
-    !hasCsvPreviewLoadFailed() &&
-    isTabularPath(source.path);
-  const csvRenderer = wantsCsvTable ? getLoadedCsvPreviewRenderer() : undefined;
-  const csvPreview = wantsCsvTable
-    ? csvRenderer
-      ? csvRenderer({
-          path: source.path,
-          content: source.content,
-          onSwitchRaw: () => actions.onSelectCsvView('raw'),
-        })
-      : renderPendingCsvPreview()
-    : undefined;
-  return renderNativeWorkspaceSource({
-    source,
-    line: state.line,
-    markdownView: state.markdownView,
-    svgView: state.svgView ?? 'preview',
-    htmlView: state.htmlView ?? 'preview',
-    csvPreview,
-    bg: state.mediaBg ?? 'checker',
-    zoom: state.mediaZoom ?? 'fit',
-    rate: media.rate,
-    duration: media.duration,
-    dimensions: media.dimensions,
-    loadError: media.loadError || undefined,
-    resolveSrc: () => media.resolveSrc(target, source),
-    onOpenEntry: (path) =>
-      /^~?\//.test(path) ? actions.onOpenExternalPath(path) : actions.onOpenPath(path),
-    onSelectBg: actions.onSelectMediaBg,
-    onSelectZoom: actions.onSelectMediaZoom,
-    onSelectHtmlView: actions.onSelectHtmlView,
-    onDimensions: (width, height) => {
-      media.dimensions = { width, height };
-      media.markLoaded();
-      actions.onRequestUpdate();
-    },
-    onSelectRate: (rate, el) => {
-      media.rate = rate;
-      if (el) el.playbackRate = rate;
-      actions.onRequestUpdate();
-    },
-    onLoadedMetadata: (kind, el) => {
-      if (Number.isFinite(el.duration) && el.duration > 0) media.duration = el.duration;
-      if (kind === 'video') {
-        const video = el as HTMLVideoElement;
-        if (video.videoWidth > 0 && video.videoHeight > 0) {
-          media.dimensions = { width: video.videoWidth, height: video.videoHeight };
-        }
-      }
-      media.markLoaded();
-      actions.onRequestUpdate();
-    },
-    onLoadError: (message) => media.handleLoadError(target, source, message),
-  });
 }
 
 function renderPreviewContent(state: WorkspacePresenterState, actions: WorkspacePresenterActions) {
