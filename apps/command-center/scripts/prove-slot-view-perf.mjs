@@ -286,6 +286,8 @@ async function terminalTabs() {
     const at = await centre(`${view}.querySelector('[data-testid=slot-panel-${tool}]')`);
     return timed(check, () => press(at));
   };
+  // The chat and the terminal take turns only as tabs of one panel.
+  await press(await centre(`${view}.querySelector('[data-testid=slot-panel-dock-bottom]')`));
   await scenario(
     'chat to terminal and back',
     async () =>

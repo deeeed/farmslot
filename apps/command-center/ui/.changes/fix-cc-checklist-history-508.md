@@ -2,3 +2,4 @@
 - Step progress in Run details lists every step whenever it is open, also while the worker fixes a review, instead of only the current one.
 - Long runner and model names wrap inside their card in Run details.
 - Back and Forward (`Cmd+[`, `Cmd+]`, `Alt+Left`, `Alt+Right`) move one screen at a time: opening a panel, step or folder no longer adds a stop. In the Desktop app `Cmd+[` and `Cmd+]` also work on keyboards that have no bracket key, and on Dvorak in both.
+- In Slot View the chat docked `Left` or `Right` has a full-height column of its own, outside the files and the editor. Terminal, Task and Problems stay in a panel below the editor that opens, closes and resizes separately. Docked `Bottom`, the chat is a tab of that panel as before.

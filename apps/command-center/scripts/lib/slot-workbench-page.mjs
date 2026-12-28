@@ -7,6 +7,9 @@ import { until } from './sessions-proof-stack.mjs';
 /** What the slot shows: `ide` has its parts, and `null` while there are none. */
 const IDE = `(()=>{const ide=id('slot-ide');if(!ide)return null;
   const box=e=>{const b=e?.getBoundingClientRect();return b&&b.width?{width:Math.round(b.width),height:Math.round(b.height),left:Math.round(b.left),top:Math.round(b.top),right:Math.round(b.right)}:null;};
+  const chat=id('slot-chat')&&shown(id('slot-chat')),dock=ide.querySelector('.sv-ide-main').dataset.dock;
+  // Docked below, the chat and the tabs over it are the panel.
+  const panelBox=()=>{const p=box(id('slot-panel')),c=dock==='bottom'&&chat&&box(id('slot-chat'));return p&&c?{...p,height:c.top+c.height-p.top}:p;};
   const tool=n=>[...(id(n)?.querySelectorAll('.sv-ide-body')??[])].find(shown)?.dataset.tool??'';
   const panes=ids('slot-editor-pane').map(pane=>{
     const tabs=[...pane.querySelector('tab-bar').shadowRoot.querySelectorAll('[role=tab]')];
@@ -17,13 +20,13 @@ const IDE = `(()=>{const ide=id('slot-ide');if(!ide)return null;
       width:Math.round(pane.getBoundingClientRect().width)};});
   const gate=all.find(e=>/^(READY|REVIEW)-WORKSPACE$/.test(e.tagName)&&shown(e));
   return {area:ide.dataset.area,fit:ide.classList.contains('narrow')?'one':ide.classList.contains('tight')?'pair':'all',
-    sidebar:tool('slot-sidebar'),panel:tool('slot-panel'),
-    dock:ide.querySelector('.sv-ide-main').dataset.dock,panes,editors:panes.map(p=>p.tabs).join(' | '),
+    sidebar:tool('slot-sidebar'),panel:tool('slot-panel')||(chat?'session':''),chat,
+    dock,panes,editors:panes.map(p=>p.tabs).join(' | '),
     panelTabs:[...(id('slot-panel')?.querySelectorAll('[role=tab]')??[])].map(t=>t.dataset.testid.slice(11)).join(' '),
     streams:all.find(e=>e.tagName==='RESOURCE-GRID'&&shown(e))?.streams?.map(s=>s.resourceId).join()??(id('slot-streams')?'open':''),
     gate:gate?gate.tagName.slice(0,-10).toLowerCase():'',
     changes:text(id('slot-activity-changes')),
-    box:{sidebar:box(id('slot-sidebar')),editor:box(id('slot-editor')),streams:box(id('slot-streams')),panel:box(id('slot-panel')),rail:box(ide.querySelector('.sv-rail'))}};})()`;
+    box:{sidebar:box(id('slot-sidebar')),editor:box(id('slot-editor')),streams:box(id('slot-streams')),panel:panelBox(),chat:box(id('slot-chat')),activity:box(id('slot-activity-bar')),rail:box(ide.querySelector('.sv-rail'))}};})()`;
 
 export const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   const chat=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e));

@@ -466,6 +466,7 @@ try {
     'candidate conversation and host controls',
   );
   await shot('after-conversation');
+  await page.click('[data-testid=slot-rail-panel]');
   await page.click('[data-testid=slot-panel-host-terminal]');
   await until(inspect, (v) => v.bare && v.native, 'candidate independent host target');
   assert.equal(new URLSearchParams((await inspect()).url.split('?')[1]).get('session'), 'host');
@@ -485,7 +486,7 @@ try {
   );
   save('settled-host.json', await inspect());
   await shot('after-host-restored');
-  await page.click('[data-testid=slot-panel-session]');
+  await page.click('[data-testid=slot-panel-close]');
   await until(
     inspect,
     (v) => !v.bare && v.native && v.composer && v.session === binding.sessionId,

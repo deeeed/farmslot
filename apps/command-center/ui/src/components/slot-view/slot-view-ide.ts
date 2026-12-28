@@ -32,6 +32,7 @@ import {
   isSidebarTool,
   type PanelDock,
   panelDock,
+  panelShown,
   type PanelTool,
   panelTool,
   shownTools,
@@ -45,7 +46,7 @@ const IDE_ROUTE = 'slot-ide';
 const NARROW = '(max-width: 1000px)';
 /** What every part needs side by side, each at its smallest. */
 const LEAST_WIDTH = 740;
-/** What the panel needs beside one other part. */
+/** What the chat needs beside one other part. */
 const LEAST_PAIR_WIDTH = 490;
 const DESKTOP_WIDTH = 1024;
 
@@ -55,7 +56,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Where a slot shows its tabs: the lists in the sidebar, files in the editor's two panes, devices
- * beside them, and the chat with the other tools in a panel docked left, right or below.
+ * beside them, the other tools in a panel below, and the chat in a column of its own on either side
+ * or as a tab of that panel.
  */
 export class SlotLayout extends WorkbenchPanes {
   /** The operator's own choice; `visit` is what the address shows over it. */
@@ -67,8 +69,10 @@ export class SlotLayout extends WorkbenchPanes {
   private observer?: ResizeObserver;
   /** The room the slot has, once measured. */
   private width = 0;
-  /** The part shown last: all a narrow screen shows, and what a tight one shows beside the panel. */
+  /** The part shown last: all a narrow screen shows, and what a tight one shows beside the chat. */
   area: IdeArea = 'panel';
+  /** What the panel showed before the chat took its place there. */
+  private lastTool: PanelTool = 'session';
   /** Tools shown since the slot arrived: those keep what was typed in them while hidden. */
   readonly opened = new Set<string>();
 
@@ -124,9 +128,20 @@ export class SlotLayout extends WorkbenchPanes {
     return panelDock(this.choices.dock);
   }
 
+  /** The chat has a column of its own. A narrow screen has it among the tabs of the panel. */
+  get detached(): boolean {
+    return !this.narrow && this.panelDock !== 'bottom';
+  }
+
   setPanelDock(dock: PanelDock): void {
+    const { panelTool: tool } = this.tools;
+    const wasBelow = this.panelDock === 'bottom';
+    const below = dock === 'bottom';
     this.saveChoices({ dock });
-    this.change({ panel: true });
+    if (below === wasBelow) this.change({ chat: true });
+    else if (below) this.change({ chat: true, panelTool: 'session' });
+    // The panel stays where the chat leaves it on one of the other tools.
+    else this.change({ chat: true, ...(tool === 'session' ? {} : { panel: true }) });
   }
 
   size(name: IdeSize): number {
@@ -150,7 +165,10 @@ export class SlotLayout extends WorkbenchPanes {
   // --- Sidebar, panel and streams ---
 
   get tools(): IdeTools {
-    return { ...this.own, ...this.visiting };
+    const tools = { ...this.own, ...this.visiting };
+    // The chat is no tab of the panel beside it, which has its last tool instead.
+    if (tools.panelTool === 'session' && this.detached) tools.panelTool = this.lastTool;
+    return tools;
   }
 
   get narrow(): boolean {
@@ -158,18 +176,20 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   /**
-   * A wide app sidebar can leave less than every part needs in a row. The panel then stays, and the
-   * sidebar, the editor and the streams take turns beside it. Above it they still have the room.
+   * A wide app sidebar can leave less than every part needs in a row. The chat then stays, and the
+   * sidebar, the editor with its panel, and the streams take turns beside it. Above a chat docked
+   * below they still have the room.
    */
   get tight(): boolean {
     if (this.narrow || this.width === 0 || this.width >= LEAST_WIDTH) return false;
-    return this.tools.panel && this.panelDock !== 'bottom';
+    return this.tools.chat && this.panelDock !== 'bottom';
   }
 
-  /** What a tight layout shows beside the panel. */
+  /** What a tight layout shows beside the chat. The panel is part of the editor's turn. */
   private get beside(): IdeArea {
     if (this.area !== 'panel') return this.area;
-    return this.tools.sidebar && !allTabs(this.panes).length ? 'sidebar' : 'editor';
+    const { sidebar, panel } = this.tools;
+    return sidebar && !panel && !allTabs(this.panes).length ? 'sidebar' : 'editor';
   }
 
   /** Whether the editor shows what became of its files. Otherwise the notice goes above every part. */
@@ -178,29 +198,38 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   sees(area: IdeArea): boolean {
+    const { chat, panel, panelTool: tool } = this.tools;
+    if (area === 'chat') return this.detached ? chat : this.sees('panel') && tool === 'session';
     if (this.narrow) return this.area === area;
-    if (this.tight && area !== 'panel') return this.beside === area;
+    if (area === 'panel' && !this.detached) return chat;
+    if (this.tight)
+      return area === 'panel' ? panel && this.beside !== 'sidebar' : this.beside === area;
     return area === 'editor' || this.tools[area];
   }
 
   /** The operator changed what is shown: it is their own from here on, with what a link opened. */
   private change(changes: Partial<IdeTools>, area?: IdeArea): void {
     const before = this.tools;
-    const { narrow, tight } = this;
+    const { narrow, tight, own: saved } = this;
     this.own = { ...before, ...changes };
     if (narrow || tight) {
       // Showing one part is no choice about the others.
-      const { sidebar, panel, streams } = before;
-      Object.assign(this.own, { sidebar, streams }, narrow && { panel });
+      const { sidebar, streams } = before;
+      const { chat, panel } = saved;
+      Object.assign(this.own, { sidebar, streams }, narrow && { chat, panel });
     }
-    // The panel is no turn of its own in a tight layout, which shows it anyway.
+    // The panel is no turn of its own in a tight layout: it comes with the editor or the streams.
     if (area && !(tight && area === 'panel')) this.area = area;
+    else if (area && this.beside === 'sidebar') this.area = 'editor';
     this.visiting = {};
-    const { sidebar, activity, panel } = this.own;
+    const { sidebar, activity, chat, panel, panelTool: tool } = this.own;
+    if (tool !== 'session') this.lastTool = tool;
     this.saveChoices({
       activity,
       ...(sidebar === before.sidebar ? {} : { sidebar: sidebar ? 'open' : 'closed' }),
-      ...(panel === before.panel ? {} : { panel: panel ? 'open' : 'closed' }),
+      // Saved as `panel` since the chat was always in one.
+      ...(chat === saved.chat ? {} : { panel: chat ? 'open' : 'closed' }),
+      ...(panel === saved.panel ? {} : { tools: panel ? 'open' : 'closed' }),
     });
     // What a link opened in the editor becomes the operator's own together with the tools.
     this.choose(this.panes);
@@ -216,6 +245,13 @@ export class SlotLayout extends WorkbenchPanes {
     else this.change({ sidebar: true }, 'sidebar');
   }
 
+  /** Shows or hides what holds the chat: its column, or the panel it is docked in. */
+  toggleChat(): void {
+    if (this.detached) this.change({ chat: !this.tools.chat });
+    else this.change({ chat: !this.sees('panel') }, 'panel');
+  }
+
+  /** Shows or hides the panel below the editor, beside a chat in its own column. */
   togglePanel(): void {
     this.change({ panel: !this.sees('panel') }, 'panel');
   }
@@ -230,16 +266,17 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   choosePanelTool(tool: PanelTool): void {
-    this.change({ panel: true, panelTool: tool }, 'panel');
+    this.change(panelShown(tool, this.panelDock), 'panel');
   }
 
   private initialTools(): IdeTools {
-    const { activity = '', sidebar, panel } = this.choices;
+    const { activity = '', sidebar, panel, tools } = this.choices;
     const desktop = typeof window === 'undefined' || window.innerWidth >= DESKTOP_WIDTH;
     return {
       activity: isSidebarTool(activity) ? activity : 'files',
       sidebar: sidebar ? sidebar === 'open' : desktop,
-      panel: panel !== 'closed',
+      chat: panel !== 'closed',
+      panel: tools === 'open',
       panelTool: 'session',
       streams: false,
       device: '',
@@ -317,7 +354,7 @@ export class SlotLayout extends WorkbenchPanes {
   override open(tab: WorkbenchTab, other = false): void {
     const area = slotTabArea(tab);
     if (area !== 'editor') {
-      this.change(toolShown(tab), area);
+      this.change(toolShown(tab, this.panelDock), area);
       return;
     }
     this.area = area;
@@ -328,7 +365,7 @@ export class SlotLayout extends WorkbenchPanes {
   override close(tab: Pick<WorkbenchTab, 'kind' | 'ref'>): void {
     const area = slotTabArea(tab);
     if (area !== 'editor') {
-      this.change(toolHidden(tab), area === 'panel' ? area : this.home);
+      this.change(toolHidden(tab, this.panelDock), area === 'panel' ? area : this.home);
       return;
     }
     if (typeof HTMLElement !== 'undefined' && this.view instanceof HTMLElement)
@@ -354,7 +391,10 @@ export class SlotLayout extends WorkbenchPanes {
   override applyAddress(): void {
     const { tabs } = super.named();
     const [first] = tabs;
-    this.visiting = Object.assign({}, ...[...tabs].reverse().map(toolShown));
+    this.visiting = Object.assign(
+      {},
+      ...[...tabs].reverse().map((tab) => toolShown(tab, this.panelDock)),
+    );
     this.area = first ? slotTabArea(first) : 'panel';
     super.applyAddress();
     // It can be in the pane without the focus, which a narrow screen does not show.
@@ -370,10 +410,11 @@ export class SlotLayout extends WorkbenchPanes {
 
   protected override ownerChanged(saved: unknown): void {
     this.opened.clear();
+    this.lastTool = 'session';
     this.own = this.initialTools();
     if (!isRecord(saved) || !isRecord(saved.tools)) return;
     const { panel, streams, device } = saved.tools;
-    this.own.panelTool = panelTool(panel);
+    this.own.panelTool = this.lastTool = panelTool(panel);
     this.own.streams = streams === true;
     this.own.device = typeof device === 'string' ? device : '';
   }

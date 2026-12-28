@@ -73,7 +73,6 @@ async function slotTask(ctx, size, slot) {
   await drive.reach((s) => s.ready && s.steps === 8, 'the Task tab lists its steps');
   // The phone shows one part at a time, so only the wide view has the files beside the steps.
   const folder = !size.startsWith('390');
-  if (folder) await drive.click(`id('slot-panel-dock-bottom')`);
   if (folder) await drive.click(leaf('src'));
   if (folder) await drive.click(leaf('ui'));
   if (folder) await drive.reach((s) => s.file, 'a folder in a folder opens');

@@ -293,7 +293,7 @@ const required = [
   '.sv-activity-bar',
   '.sv-sidebar',
   '.sv-ide-editors',
-  '.sv-panel',
+  '.sv-chat',
   '.sv-rail',
   '.sv-run-panel',
   'terminal-view',
@@ -312,7 +312,7 @@ for (const name of required) {
 // Authentication admits a new workspace after the saved, read-only preview.
 // Geometry covers both; stateful node identity is stable within the admitted workspace.
 for (const phase of ['live-arrivals', 'reload']) {
-  for (const name of ['.sv-panel', 'terminal-view']) {
+  for (const name of ['.sv-chat', 'terminal-view']) {
     const identities = new Set(
       snapshots
         .filter((sample) => sample.phase === phase && sample.connected)

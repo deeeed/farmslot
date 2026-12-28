@@ -302,6 +302,8 @@ async function gates(slots = '', shot = '10') {
     const after = await drive.reach((s) => !s.badge, 'the count goes');
     assert.equal(after.ide.panel, 'gate', 'the tab stays until the operator leaves it');
     await drive.shot(`${shot}-${kind}-decided`);
+    // Open for one slot is open for every slot; a phone shows one part at a time anyway.
+    if (!slots) await drive.click(testid('slot-panel-close'));
     log(`${slot} decided`);
   }
 }

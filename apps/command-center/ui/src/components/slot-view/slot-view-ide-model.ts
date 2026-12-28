@@ -3,13 +3,13 @@ import type { WorkbenchTab } from '../workbench/workbench-model.js';
 import { slotItem, type SlotTool, slotTool } from './slot-view-tabs.js';
 
 /** The parts of the IDE layout. A narrow screen shows one of them at a time. */
-export type IdeArea = 'sidebar' | 'editor' | 'panel' | 'streams';
+export type IdeArea = 'sidebar' | 'editor' | 'chat' | 'panel' | 'streams';
 
 const SIDEBAR_TOOLS = ['files', 'search', 'changes', 'branch', 'info'] as const;
 export type SidebarTool = (typeof SIDEBAR_TOOLS)[number];
-/** What the docked panel shows: the slot's chat or terminal, or one of the other tools. */
+/** What the panel shows: one of its tools, or the slot's chat or terminal when that is docked below. */
 export type PanelTool = 'session' | Exclude<SlotTool, SidebarTool>;
-/** Where the panel sits: beside the editor on either side, or below it. */
+/** Where the chat sits: in a column of its own on either side, or as a tab of the panel below. */
 export const PANEL_DOCKS = ['left', 'right', 'bottom'] as const;
 export type PanelDock = (typeof PANEL_DOCKS)[number];
 
@@ -21,6 +21,9 @@ export function panelDock(name: unknown): PanelDock {
 export interface IdeTools {
   sidebar: boolean;
   activity: SidebarTool;
+  /** What holds the chat is open: its own column, or the panel when it is docked below. */
+  chat: boolean;
+  /** The panel below the editor is open while the chat has its own column. */
   panel: boolean;
   panelTool: PanelTool;
   streams: boolean;
@@ -40,18 +43,27 @@ export function slotTabArea({ kind }: Pick<WorkbenchTab, 'kind'>): IdeArea {
 }
 
 /** What showing a tab changes. A tab of the editor changes nothing here. */
-export function toolShown(tab: Pick<WorkbenchTab, 'kind' | 'ref'>): Partial<IdeTools> {
+export function toolShown(
+  tab: Pick<WorkbenchTab, 'kind' | 'ref'>,
+  dock: PanelDock,
+): Partial<IdeTools> {
   const area = slotTabArea(tab);
   if (area === 'streams') return { streams: true, device: tab.ref };
   if (isSidebarTool(tab.kind)) return { sidebar: true, activity: tab.kind };
-  return area === 'panel' ? { panel: true, panelTool: panelTool(tab.kind) } : {};
+  return area === 'panel' ? panelShown(panelTool(tab.kind), dock) : {};
 }
 
-/** What closing a tab changes. A tool of the panel makes room for the chat or terminal. */
-export function toolHidden(tab: Pick<WorkbenchTab, 'kind'>): Partial<IdeTools> {
+/** What showing a tool of the panel changes. */
+export function panelShown(tool: PanelTool, dock: PanelDock): Partial<IdeTools> {
+  return { [dock === 'bottom' ? 'chat' : 'panel']: true, panelTool: tool };
+}
+
+/** What closing a tab changes. A tool of the panel makes room for a chat docked with it. */
+export function toolHidden(tab: Pick<WorkbenchTab, 'kind'>, dock: PanelDock): Partial<IdeTools> {
   const area = slotTabArea(tab);
   if (area === 'sidebar') return { sidebar: false };
-  return area === 'streams' ? { streams: false } : { panelTool: 'session' };
+  if (area === 'streams') return { streams: false };
+  return dock === 'bottom' ? { panelTool: 'session' } : { panel: false };
 }
 
 /** The tabs of the tools on screen. The chat or terminal of the panel is no tab. */

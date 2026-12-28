@@ -540,6 +540,7 @@ if (phase('d08')) {
   claims.slotPrDetected = true;
 
   // Review threads: the panel's Comments tab lists the fake PR's thread.
+  await clickElement(A, '[data-testid="slot-rail-panel"]');
   await clickElement(A, '[data-testid="slot-panel-comments"]');
   const threads = await until(
     (value) => value.slot?.commentsText?.includes(fixture.pr.threadBody),
