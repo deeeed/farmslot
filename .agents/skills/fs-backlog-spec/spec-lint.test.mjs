@@ -145,6 +145,8 @@ test('AC label and structure stripping agrees with the gateway', () => {
     ['  AC-7: A', 'A'],
     ['  2. **AC-8:** A', '2. A'],
     ['1. [ ] AC-9: A', '1. A'],
+    ['1. [X](https://x.com) A', '1. [X](https://x.com) A'],
+    ['- ```sh\n  yarn build', null],
     ['- ```sh\n  yarn build\n  ```', null],
     ['1. [ ] ~~~\n- ~~~\n~~~', null],
   ]) {

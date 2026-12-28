@@ -203,6 +203,16 @@ test('a fence opened on a list item closes before the next criterion and section
   }
 });
 
+test('an unclosed fence on a list item ends with that item', () => {
+  const markdown =
+    '## Acceptance Criteria\n- AC-1: Passes\n- ```sh\n  yarn build\n\n  # comment\n- AC-2: Built\n## Notes\nKept';
+  assert.deepEqual(extractBacklogAcceptanceCriteria(markdown), ['Passes', 'Built']);
+  assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), '## Notes\nKept');
+  const last = '## Acceptance Criteria\n- One\n- ```sh\n  yarn build\n## Notes\nKept';
+  assert.deepEqual(extractBacklogAcceptanceCriteria(last), ['One']);
+  assert.equal(stripBacklogAcceptanceCriteriaSection(last), '## Notes\nKept');
+});
+
 test('an authored label without text is not a criterion', () => {
   for (const line of ['AC-1:', '**AC-1:**', '1. AC-1:', '- [ ] AC-1:'])
     assert.deepEqual(extractBacklogAcceptanceCriteria(`## Acceptance Criteria\n${line}`), [], line);
@@ -223,6 +233,8 @@ test('only a leading AC label is stripped; prose and other markers are kept', ()
     ['1. AC-1: Text', '1. Text'],
     ['1. Text', '1. Text'],
     ['1. [ ] AC-1: Text', '1. Text'],
+    ['1. [X](https://x.com) opens', '1. [X](https://x.com) opens'],
+    ['- [x](https://x.com) opens', '[x](https://x.com) opens'],
     ['  AC-1: Text', 'Text'],
     ['  2. **AC-2:** Text', '2. Text'],
     ['AC-1 and AC-2 agree', 'AC-1 and AC-2 agree'],

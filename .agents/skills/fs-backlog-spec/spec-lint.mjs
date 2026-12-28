@@ -15,7 +15,8 @@ const AC_PROSE_HEADING =
   /^##\s+(?:how|what|why|writing|where\s+to)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without|to\s+write|(?:about|for|on|to)\s+writing)\s+Acceptance Criteria\s*$/i;
 
 // A fence can open on a list item's own line ("- ```sh"); its closing line never has a marker.
-const FENCE_OPEN = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*(`{3,}(?!.*`)|~{3,})/;
+// Such a fence also ends with its item, at the next line not indented past the item's marker.
+const FENCE_OPEN = /^(\s*)((?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*)(`{3,}(?!.*`)|~{3,})/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 // `### Library` groups criteria and `---` or `- - -` separates them; neither is a criterion.
 const AC_STRUCTURE_LINE = /^ {0,3}(?:#{3,6}\s+.*|([-*_])\s*(?:\1\s*){2,})$/;
@@ -41,12 +42,14 @@ export function parseAcceptanceCriteria(markdown) {
   let fence = null;
   for (const [i, line] of markdown.split(/\r?\n/).entries()) {
     if (fence !== null) {
-      if (FENCE_CLOSE.exec(line)?.[1].startsWith(fence)) fence = null;
-      continue;
+      const closed = FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
+      const itemEnded = line.trim() !== '' && line.search(/\S/) <= fence.itemIndent;
+      if (closed || itemEnded) fence = null;
+      if (closed || !itemEnded) continue;
     }
     const opening = FENCE_OPEN.exec(line);
     if (opening) {
-      fence = opening[1];
+      fence = { marker: opening[3], itemIndent: opening[2] ? opening[1].length : -1 };
       continue;
     }
     if (/^#{1,2}\s+\S/.test(line) || /^Backlog (?:notes|source):/i.test(line)) {
@@ -66,7 +69,7 @@ export function parseAcceptanceCriteria(markdown) {
     const text = line
       .trimStart()
       .replace(/^[-*]\s+/, '')
-      .replace(/^((?:\d+[.)]\s+)?)\[(?: |x|X)\]\s*/, '$1')
+      .replace(/^((?:\d+[.)]\s+)?)\[(?: |x|X)\](?![([])\s*/, '$1')
       .replace(AC_ID_LABEL, '$1$3')
       .replace(/^\d+[.)]\s*$/, '')
       .trim();
