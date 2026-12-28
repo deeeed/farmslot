@@ -12,6 +12,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { ObservabilityReading } from '../runners/observability-types.js';
+import { accountUsageForLive } from '../runs/account-attribution.js';
 import { getRun, updateRun } from '../runs/store.js';
 
 /**
@@ -119,7 +120,10 @@ export function recordLiveSessionUsage(
   }
   nextLive[usage.sessionKey] = usage;
   lastAcceptedBySession.set(keyForThrottle, nowMs);
-  updateRun(runId, { liveSessionUsage: nextLive });
+  updateRun(runId, {
+    liveSessionUsage: nextLive,
+    ...accountUsageForLive(run, usage, matched?.key),
+  });
   return true;
 }
 

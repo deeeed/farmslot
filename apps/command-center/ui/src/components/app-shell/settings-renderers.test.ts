@@ -24,18 +24,20 @@ async function createSettingsRegistry(options: { fail?: boolean } = {}) {
     if (options.fail) throw new Error('chunk 404');
   };
   const registry = createLazyViewRegistry<
-    'config' | 'doctor' | 'settings-interface' | 'settings-shortcuts'
+    'config' | 'doctor' | 'settings-interface' | 'settings-shortcuts' | 'settings-subscriptions'
   >({
     config: { label: 'Settings', load },
     doctor: { label: 'Doctor', load },
     'settings-interface': { label: 'Interface & Toolbar', load },
     'settings-shortcuts': { label: 'Shortcuts', load },
+    'settings-subscriptions': { label: 'Subscriptions', load },
   });
   await Promise.all([
     registry.load('config'),
     registry.load('doctor'),
     registry.load('settings-interface'),
     registry.load('settings-shortcuts'),
+    registry.load('settings-subscriptions'),
   ]);
   return registry;
 }

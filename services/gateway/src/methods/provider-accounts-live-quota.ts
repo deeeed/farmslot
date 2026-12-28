@@ -42,6 +42,11 @@ export function startLiveQuotaWatcher(
     profileId?: string;
     quota: NativeSeatQuota;
   }) => { fenced: boolean; resetsAt: string | null },
+  /** Every session of a changed owner, as its usage and profile are now. */
+  onSession: (
+    machine: string,
+    session: NativeSessionListResult['sessions'][number],
+  ) => void = () => {},
 ): () => void {
   const seenQuotaBySession = new Map<string, string>();
   const lastInspectByKey = new Map<string, number>();
@@ -57,6 +62,7 @@ export function startLiveQuotaWatcher(
     try {
       const sessions = await listAuthorizedNodeSessions(nodeId, ownerId);
       for (const session of sessions) {
+        onSession(nodeId, session);
         const quota = session.latestQuota;
         if (!quota?.windows.length) continue;
         if (seenQuotaBySession.get(session.id) === quota.observedAt) continue;

@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit';
 
-import { type SettingsSectionId, settingsTargetHash } from '@farmslot/protocol';
+import { type SettingsSectionId, settingsTargetHash, subscriptionsHash } from '@farmslot/protocol';
 
 import { renderConfigTip } from './config-tooltip.js';
 
@@ -75,6 +75,19 @@ export function renderSettingsOverview(isAdmin: boolean) {
           link.tip,
         );
       })}
+      ${isAdmin
+        ? renderConfigTip(
+            'cp-tip-jump-subscriptions',
+            html`<a
+              class="cp-jump-link"
+              href=${subscriptionsHash()}
+              aria-describedby="cp-tip-jump-subscriptions"
+              data-testid="cc-settings-jump-subscriptions"
+              >Subscriptions</a
+            >`,
+            'Opens the Subscriptions tab: quota, pace, login health and usage of every account.',
+          )
+        : nothing}
     </nav>
   </header>`;
 }

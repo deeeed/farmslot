@@ -20,6 +20,10 @@ export interface ExhaustionEntry {
   provider: string;
   /** Canonical account identity (`<provider>:<orgId|email>`) when known, for cross-node fencing. */
   accountIdentity?: string;
+  /** The one quota pool that is spent, when the account meters model groups separately. */
+  group?: string;
+  /** Every pool the account reported with it; the account is out only when all are spent. */
+  pools?: string[];
   tier: ExhaustionTier;
   exhaustedAt: string;
   expiresAt: string;
@@ -48,6 +52,11 @@ function normalizedIdentityKeys(options: {
   add(options.accountIdentity);
   for (const id of options.accountIdentities ?? []) add(id);
   return [...keys];
+}
+
+/** Pools of one label expire apart, so each has its own entry next to the whole-account one. */
+function entryKey(label: string, group: string | undefined): string {
+  return group ? `${label}|${group}` : label;
 }
 
 export function exhaustionLedgerPath(home = currentFarmPaths('node').config): string {
@@ -131,37 +140,58 @@ export function activeExhaustionEntries(
   );
 }
 
-/** Active exhaustion entry with the latest future expiry matching any local label or canonical identity. */
-export function findActiveExhaustion(
+/**
+ * Latest active entry of the matching account per pool; `undefined` keys a whole-account entry.
+ * An entry matches by its label or its canonical identity.
+ */
+export function activeExhaustionByPool(
   keys: readonly string[],
   options: { provider?: string; home?: string; now?: Clock; ledger?: ExhaustionLedgerFile } = {},
-): ExhaustionEntry | undefined {
+): Map<string | undefined, ExhaustionEntry> {
   const nowMs = (options.now ?? Date.now)();
-  const ledger = options.ledger ?? loadExhaustionLedger(options.home);
+  const byPool = new Map<string | undefined, ExhaustionEntry>();
   const exact = new Set(keys.filter(Boolean));
+  if (!exact.size) return byPool;
+  const ledger = options.ledger ?? loadExhaustionLedger(options.home);
   const lowered = new Set(keys.map((k) => k.trim().toLowerCase()).filter(Boolean));
-  if (!exact.size) return undefined;
-  let best: ExhaustionEntry | undefined;
-  let bestExpiry = -Infinity;
-  const consider = (entry: ExhaustionEntry | undefined) => {
-    if (!entry || typeof entry !== 'object') return;
-    if (options.provider && entry.provider !== options.provider) return;
-    const expiry = Date.parse(entry.expiresAt);
-    if (!Number.isFinite(expiry) || expiry <= nowMs) return;
-    if (expiry > bestExpiry) {
-      best = entry;
-      bestExpiry = expiry;
-    }
-  };
-  for (const key of exact) consider(ledger.entries[key]);
-  for (const key of lowered) consider(ledger.entries[key]);
-  for (const entry of Object.values(ledger.entries)) {
+  const named = (key: string) => exact.has(key) || lowered.has(key);
+  for (const [key, entry] of Object.entries(ledger.entries)) {
     if (!entry || typeof entry !== 'object') continue;
     const id =
       typeof entry.accountIdentity === 'string' ? entry.accountIdentity.trim().toLowerCase() : '';
-    if (id && lowered.has(id)) consider(entry);
+    if (!named(entry.group ? entry.label : key) && !(id && lowered.has(id))) continue;
+    if (options.provider && entry.provider !== options.provider) continue;
+    const expiry = Date.parse(entry.expiresAt);
+    if (!Number.isFinite(expiry) || expiry <= nowMs) continue;
+    const best = byPool.get(entry.group);
+    if (!best || expiry > Date.parse(best.expiresAt)) byPool.set(entry.group, entry);
   }
-  return best;
+  return byPool;
+}
+
+/**
+ * The entry that keeps an account from serving `group`, or undefined while it can. A whole-account
+ * entry always does. A spent pool blocks only its own models; for a model of unknown pool the
+ * account is blocked once every pool is spent, until the first of them refills.
+ */
+export function findActiveExhaustion(
+  keys: readonly string[],
+  options: {
+    provider?: string;
+    home?: string;
+    now?: Clock;
+    ledger?: ExhaustionLedgerFile;
+    group?: string;
+  } = {},
+): ExhaustionEntry | undefined {
+  const byPool = activeExhaustionByPool(keys, options);
+  const account = byPool.get(undefined);
+  if (account) return account;
+  if (options.group) return byPool.get(options.group);
+  const spent = [...byPool.values()];
+  const pools = new Set(spent.flatMap((entry) => entry.pools ?? []));
+  if (!pools.size || ![...pools].every((pool) => byPool.has(pool))) return undefined;
+  return spent.sort((x, y) => Date.parse(x.expiresAt) - Date.parse(y.expiresAt))[0];
 }
 
 export function isAccountExhausted(
@@ -173,6 +203,7 @@ export function isAccountExhausted(
     provider?: string;
     accountIdentity?: string | null;
     accountIdentities?: readonly string[];
+    group?: string;
   } = {},
 ): boolean {
   const keys = [label, ...normalizedIdentityKeys(options)];
@@ -219,6 +250,9 @@ export function markAccountExhausted(options: {
   accountIdentity?: string | null;
   /** Additional canonical identity aliases (e.g. both orgId and email keys). */
   accountIdentities?: readonly string[];
+  /** The spent pool and every pool of the account; omit both to fence the whole account. */
+  group?: string;
+  pools?: readonly string[];
   /** Exact provider ISO reset for the exhausted window, when reported. */
   resetsAt?: string | null;
   home?: string;
@@ -234,8 +268,10 @@ export function markAccountExhausted(options: {
   const identities = normalizedIdentityKeys(options);
   const primaryIdentity = identities[0];
   const prev =
-    ledger.entries[options.label] ??
-    identities.map((id) => ledger.entries[id]).find((item) => item !== undefined);
+    ledger.entries[entryKey(options.label, options.group)] ??
+    identities
+      .map((id) => ledger.entries[entryKey(id, options.group)])
+      .find((item) => item !== undefined);
 
   let tier: ExhaustionTier = 'session';
   if (prev) {
@@ -282,19 +318,21 @@ export function markAccountExhausted(options: {
     label: options.label,
     provider: options.provider ?? 'codex',
     ...(primaryIdentity ? { accountIdentity: primaryIdentity } : {}),
+    ...(options.group ? { group: options.group, pools: [...(options.pools ?? [])] } : {}),
     tier,
     exhaustedAt: new Date(nowMs).toISOString(),
     expiresAt: labelWindow.expiresAt,
     expirySource: labelWindow.expirySource,
     hadSuccessSinceExhaustion: false,
   };
-  ledger.entries[options.label] = entry;
+  ledger.entries[entryKey(options.label, options.group)] = entry;
   // Phase 1 records canonical identity fences alongside local labels for fleet-wide visibility;
   // Phase 2 (P1.1) wires `identitiesByLabel` into dispatch/failover selection.
   for (const identity of identities) {
     if (identity === options.label) continue;
-    const identityWindow = resolveUnexpired(ledger.entries[identity]);
-    ledger.entries[identity] = {
+    const key = entryKey(identity, options.group);
+    const identityWindow = resolveUnexpired(ledger.entries[key]);
+    ledger.entries[key] = {
       ...entry,
       label: identity,
       accountIdentity: primaryIdentity,

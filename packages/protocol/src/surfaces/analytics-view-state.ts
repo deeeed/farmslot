@@ -1,5 +1,5 @@
 import type { AnalyticsQueryParams } from '../contracts/analytics.js';
-import type { AnalyticsWindow } from '../contracts/analytics-cost.js';
+import { ANALYTICS_WINDOWS, type AnalyticsWindow } from '../contracts/analytics-cost.js';
 import { FLOW_TYPES, type FlowType } from '../contracts/runs/flows.js';
 
 import {
@@ -21,7 +21,7 @@ export type AnalyticsRange = AnalyticsWindow | 'all' | 'custom';
 export type AnalyticsMetric = 'value' | 'billed' | 'tokens';
 
 export const ANALYTICS_VIEW_TABS: readonly AnalyticsViewTab[] = ['cost', 'ops'];
-export const ANALYTICS_RANGES: readonly AnalyticsRange[] = ['24h', '7d', '30d', 'all', 'custom'];
+export const ANALYTICS_RANGES: readonly AnalyticsRange[] = [...ANALYTICS_WINDOWS, 'all', 'custom'];
 export const ANALYTICS_METRICS: readonly AnalyticsMetric[] = ['value', 'billed', 'tokens'];
 
 export const ANALYTICS_VIEW_FIELDS = {
@@ -118,7 +118,7 @@ export function clearAnalyticsFilters(values: ViewStateValues): void {
 /** A relative-window result older than this is re-read, since time passing emits no change. */
 export const ANALYTICS_WINDOW_MAX_AGE_MS = 5 * 60_000;
 
-/** Records age out of 24h/7d/30d with no append, so a settled relative window expires. */
+/** Records age out of a relative window with no append, so a settled relative window expires. */
 export function analyticsWindowExpired(
   range: AnalyticsRange,
   read: { status: string; observedAt?: number },
@@ -164,8 +164,8 @@ export function analyticsQueryParamsForView(view: AnalyticsViewSelection): Analy
   };
   if (view.projects.length === 1) params.project = view.projects[0];
   else if (view.projects.length > 1) params.projects = [...view.projects].sort();
-  if (view.range === '24h' || view.range === '7d' || view.range === '30d')
-    params.window = view.range;
+  const window = ANALYTICS_WINDOWS.find((id) => id === view.range);
+  if (window) params.window = window;
   else if (view.range === 'custom') {
     const since = dayStart(view.from);
     const toStart = dayStart(view.to);

@@ -102,14 +102,14 @@ export function registerAnalyticsCommand(program: Command): void {
     .option('--model <name>')
     .option('--since <iso>', 'Lower bound on record timestamp (inclusive)')
     .option('--until <iso>', 'Upper bound on record timestamp (exclusive)')
-    .option('--window <window>', 'Relative window resolved by the gateway: 24h, 7d or 30d')
+    .option('--window <window>', 'Relative window resolved by the gateway: 24h, 7d, 30d or 90d')
     .option('--cost', 'Include the cost and usage rollup')
     .action(async (opts: Record<string, string | boolean | undefined>, cmd: Command) => {
       const { client, output } = resolveContext(cmd);
       const text = (key: string) => (typeof opts[key] === 'string' ? opts[key] : undefined);
       const window = ANALYTICS_WINDOWS.find((w) => w === opts.window);
       if (opts.window !== undefined && !window) {
-        output.error('--window must be one of 24h, 7d, 30d');
+        output.error(`--window must be one of ${ANALYTICS_WINDOWS.join(', ')}`);
         process.exit(1);
       }
       const params: AnalyticsQueryParams = {

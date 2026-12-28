@@ -1,7 +1,11 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import type { ProviderRunnerAccountStatus } from '@farmslot/protocol';
+import {
+  accountDisplayName,
+  maskEmailText,
+  type ProviderRunnerAccountStatus,
+} from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 
@@ -84,7 +88,10 @@ export function renderRunnerAccountInventory(runner: ProviderRunnerAccountStatus
 
 function renderAccounts(runner: ProviderRunnerAccountStatus) {
   const inventory = runner.inventory;
-  if (!inventory) return html`${runner.usage?.accountEmail ?? runner.activeLabel ?? runner.status}`;
+  if (!inventory)
+    return html`${runner.usage?.accountEmail
+      ? accountDisplayName(runner.usage.accountEmail)
+      : maskEmailText(runner.activeLabel ?? runner.status)}`;
   if (inventory.status !== 'available')
     return html`<span
       >${inventory.error ??
@@ -98,9 +105,9 @@ function renderAccounts(runner: ProviderRunnerAccountStatus) {
       <div data-provider=${account.provider} data-account-id=${account.id}>
         <span>${account.provider}</span>
         ${account.email
-          ? html` · ${account.email}`
+          ? html` · ${accountDisplayName(account.email)}`
           : account.label && account.label !== 'ambient'
-            ? html` · ${account.label}`
+            ? html` · ${maskEmailText(account.label)}`
             : ''}
         ${account.authType !== 'unknown'
           ? html` · ${account.authType === 'oauth' ? 'OAuth' : 'API key'}`

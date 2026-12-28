@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -198,6 +199,25 @@ async function antigravityUsageQuota(context: {
 }
 
 /**
+ * The account email `agy` stores next to its login, the only field read from that file. Hosts that
+ * keep the login in the system keychain have no such file, and their account stays unidentified.
+ * Neither the file's contents nor a parse error (which quotes them) leaves this function.
+ */
+async function antigravityLoginEmail(env: NodeJS.ProcessEnv): Promise<string | null> {
+  const file = join(env.HOME || homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+  let email: unknown;
+  try {
+    ({ id_token_email: email } = accountObject(JSON.parse(await readFile(file, 'utf8'))));
+  } catch {
+    // Missing, unreadable or half-written: the login result stands without a name.
+    return null;
+  }
+  if (typeof email !== 'string') return null;
+  const trimmed = email.trim();
+  return /^[^\s@]{1,128}@[^\s@]{1,125}$/.test(trimmed) ? trimmed : null;
+}
+
+/**
  * Structured Antigravity account check over ACP `initialize` + read-only `session/list`.
  * Never opens a new conversation or parses CLI text. With `quota`, `agy usage --json` runs
  * alongside and its windows attach to an authenticated observation.
@@ -208,6 +228,8 @@ export async function observeAntigravityAccount(options: NativeAccountProbeOptio
     await antigravityAccountBinary(options),
     options,
     async (context) => {
+      // Read around the probe: a login that changed meanwhile leaves its quota without an owner.
+      const emailBefore = await antigravityLoginEmail(context.env);
       const quota = options.quota ? antigravityUsageQuota(context) : undefined;
       let exited = false;
       let cleanupConfirmed = false;
@@ -260,7 +282,13 @@ export async function observeAntigravityAccount(options: NativeAccountProbeOptio
         () => exited && cleanupConfirmed,
       );
       const usage = await quota;
-      return usage && state.login === 'authenticated' ? { ...state, ...usage } : state;
+      if (state.login !== 'authenticated') return state;
+      const email = emailBefore && (await antigravityLoginEmail(context.env));
+      const identified: NativeAccountState =
+        email && email === emailBefore
+          ? { ...state, identity: { email }, identityQuality: 'display-only' }
+          : state;
+      return usage ? { ...identified, ...usage } : identified;
     },
   );
 }

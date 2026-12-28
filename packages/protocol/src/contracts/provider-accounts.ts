@@ -24,6 +24,8 @@ export type ProviderRunnerAccountStatusKind =
 
 export interface ProviderRunnerCoolingEntry {
   label: string;
+  /** The one quota pool that cools; absent when the whole account does. */
+  group?: string;
   tier?: string;
   expiresAt?: string;
 }
@@ -60,6 +62,13 @@ export interface ProviderRunnerUsageMirror {
   accountEmail: string | null;
   /** Canonical account identity (`<runner>:<orgId|email>`) when reported, for fleet fencing and dedup. */
   accountIdentity?: string | null;
+  /**
+   * Opaque gateway-keyed reference to this account, safe in URLs and analytics. A login whose
+   * account the host does not report has a reference of its own. Older gateways omit it.
+   */
+  accountRef?: string;
+  /** References of the same account under its other identities (email next to organization). */
+  accountRefAliases?: string[];
   /** ISO timestamp when the runner's login expires, when reported. */
   loginExpiresAt?: string | null;
   /** Derived auth health (`ok`, `expiring_soon`, `expired`, `signed_out`). */
@@ -134,6 +143,8 @@ const MAX_OBSERVED_MACHINES = 64;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EMAIL = /^[^\s@]{1,128}@[^\s@]{1,125}$/;
 const ACCOUNT_IDENTITY = /^[a-z0-9][a-z0-9._-]{0,31}:[^\s\p{Cc}]{1,255}$/u;
+/** What a gateway issues as `accountRef`: never an email. */
+export const ACCOUNT_REF_PATTERN = /^acct_[a-f0-9]{24}$/;
 const AUTH_HEALTH_VALUES = ['ok', 'expiring_soon', 'expired', 'signed_out'] as const;
 
 /** Canonical account key (`<provider>:<orgId|email>`) for fleet deduplication and exhaustion fencing. */
@@ -244,6 +255,10 @@ function percent(value: unknown): number | null {
   return typeof value === 'number' && value >= 0 && value <= 100 ? value : null;
 }
 
+function accountRef(value: unknown): string | undefined {
+  return typeof value === 'string' && ACCOUNT_REF_PATTERN.test(value) ? value : undefined;
+}
+
 function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.find((item) => item === value);
 }
@@ -314,9 +329,13 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
       ? seat.failoverPriority
       : undefined;
   const observedAt = timestamp(usage.observedAt);
+  const ref = accountRef(usage.accountRef);
+  const aliases = list(usage.accountRefAliases, accountRef);
   return {
     accountEmail: email ? (usage.accountEmail as string) : null,
     ...(accountIdentity ? { accountIdentity } : {}),
+    ...(ref ? { accountRef: ref } : {}),
+    ...(aliases.length ? { accountRefAliases: aliases } : {}),
     ...(loginExpiresAt !== undefined ? { loginExpiresAt } : {}),
     ...(authHealth ? { authHealth } : {}),
     remainingPercent: percent(usage.remainingPercent),
@@ -364,8 +383,10 @@ function storedRunner(value: unknown): ProviderRunnerAccountStatus | undefined {
     if (!entry || !entryLabel) return undefined;
     const tier = identifier(entry.tier);
     const expiresAt = timestamp(entry.expiresAt);
+    const group = label(entry.group);
     return {
       label: entryLabel,
+      ...(group ? { group } : {}),
       ...(tier ? { tier } : {}),
       ...(expiresAt ? { expiresAt } : {}),
     };

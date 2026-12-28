@@ -268,6 +268,20 @@ test('Cmd+B toggles the app sidebar from a page or a field; Cmd+Shift+B is the S
   assert.equal(slot({ key: 'B', metaKey: true, shiftKey: true }), 'toggle-sidebar');
 });
 
+test('Mod+U opens Subscriptions, and only the chord the operator chose once rebound', () => {
+  const run = (event: ShortcutKeyEvent, mac: boolean, overrides = {}) =>
+    stepGlobalShortcut(null, event, PAGE, 0, mac, resolveShortcutBindings(overrides, mac)).action
+      .kind;
+  assert.equal(run(press('u', { metaKey: true }), true), 'toggle-subscriptions');
+  assert.equal(run(press('u', { ctrlKey: true }), false), 'toggle-subscriptions');
+  const rebound = { 'global.subscriptions': 'Mod+Shift+U' };
+  assert.equal(run(press('u', { metaKey: true }), true, rebound), 'none');
+  assert.equal(
+    run(press('U', { metaKey: true, shiftKey: true }), true, rebound),
+    'toggle-subscriptions',
+  );
+});
+
 test('tmux keeps Ctrl+B: a Mac terminal hands Cmd+B to the page, other terminals keep Ctrl+B', () => {
   const ctrlB = press('b', { ctrlKey: true, code: 'KeyB' });
   for (const mac of [true, false]) {

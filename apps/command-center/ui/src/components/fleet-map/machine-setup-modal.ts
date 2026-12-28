@@ -1,19 +1,19 @@
 import { html, nothing } from 'lit';
 
 import {
-  type FleetAccountSummary,
+  accountDisplayName,
   formatAuthExpiryWarning,
+  maskEmailText,
   type ProviderRunnerAccountStatus,
-  quotaWindowTitle,
   runnerQuotaRows,
   type SeatQuotaRowModel,
-  type SeatQuotaWindowModel,
-  utilizationTone,
+  subscriptionsHash,
+  tightestQuotaWindow,
 } from '@farmslot/protocol';
 
 import './machine-setup-bulk-switch.js';
 
-import { colors } from '../../styles/theme-tokens.js';
+import { quotaMeterStyles, renderQuotaMeter } from '../config/quota-meter.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
 
 import { machineSetupModalStyles } from './machine-setup-modal-styles.js';
@@ -21,8 +21,6 @@ import { machineSetupModalStyles } from './machine-setup-modal-styles.js';
 export interface MachineSetupModalParams {
   machine: string;
   runners: ProviderRunnerAccountStatus[];
-  /** Fleet-deduplicated accounts across all connected machines. */
-  fleetAccounts?: FleetAccountSummary[];
   checkedAt?: string;
   /** A seat-snapshot fetch is in flight for this machine. */
   fetching: boolean;
@@ -32,35 +30,6 @@ export interface MachineSetupModalParams {
   actionable: boolean;
   onClose: () => void;
   onRefresh: (force: boolean) => void;
-}
-
-const BAR_FILL = {
-  ok: '#22c55e',
-  warn: '#f59e0b',
-  fail: '#ef4444',
-  unknown: colors.textMuted,
-} as const;
-
-function renderUtilizationBar(window: SeatQuotaWindowModel) {
-  const used = window.used ?? 0;
-  const tone = utilizationTone(window.used);
-  return html`
-    <span class="setup-win" data-window=${window.label}>
-      <span>${quotaWindowTitle(window)}</span>
-      <span
-        class="setup-bar"
-        role="meter"
-        aria-label="${quotaWindowTitle(window)} utilization"
-        aria-valuenow=${used}
-        aria-valuemin="0"
-        aria-valuemax="100"
-      >
-        <span class="setup-bar-fill" style="width:${used}%;background:${BAR_FILL[tone]}"></span>
-      </span>
-      <span>${window.used === null ? 'n/a' : `${window.used}%`}</span>
-      ${window.resetIn ? html`<span class="setup-reset">resets ${window.resetIn}</span>` : nothing}
-    </span>
-  `;
 }
 
 function setupRowBadge(
@@ -81,14 +50,21 @@ function setupRowBadge(
   return { badgeClass: 'off', badgeText: '—' };
 }
 
+/** Only the limit an operator hits first; Subscriptions shows the rest. */
+function renderWorstWindow(windows: SeatQuotaRowModel['windows'], nowMs: number) {
+  const worst = tightestQuotaWindow(windows);
+  if (!worst) return nothing;
+  return html`<div class="setup-windows">
+    ${worst.group ? html`<span class="setup-reset">${worst.group}</span>` : nothing}
+    ${renderQuotaMeter(worst, nowMs)}
+  </div>`;
+}
+
 function renderSeatBreakdown(rows: readonly SeatQuotaRowModel[], nowMs: number) {
   if (rows.length <= 1) {
-    const windows = rows[0]?.windows ?? [];
-    return windows.length
-      ? html`<div class="setup-windows" data-testid="setup-quota-windows">
-          ${windows.map(renderUtilizationBar)}
-        </div>`
-      : nothing;
+    return html`<div data-testid="setup-quota-windows">
+      ${renderWorstWindow(rows[0]?.windows ?? [], nowMs)}
+    </div>`;
   }
   return html`
     <div data-testid="setup-quota-windows">
@@ -98,7 +74,9 @@ function renderSeatBreakdown(rows: readonly SeatQuotaRowModel[], nowMs: number) 
           <div class="setup-seat-block" data-testid="setup-seat-row" data-seat=${seat.profile}>
             <div class="setup-seat-head">
               <strong>${seat.profile}</strong>
-              ${seat.email ? html`<span class="setup-reset">${seat.email}</span>` : nothing}
+              ${seat.email
+                ? html`<span class="setup-reset">${accountDisplayName(seat.email)}</span>`
+                : nothing}
               ${seatWarning
                 ? html`<span class="setup-badge ${seatWarning.tone}">${seatWarning.label}</span>`
                 : nothing}
@@ -108,9 +86,7 @@ function renderSeatBreakdown(rows: readonly SeatQuotaRowModel[], nowMs: number) 
                   >`
                 : nothing}
             </div>
-            ${seat.windows.length
-              ? html`<div class="setup-windows">${seat.windows.map(renderUtilizationBar)}</div>`
-              : nothing}
+            ${renderWorstWindow(seat.windows, nowMs)}
           </div>
         `;
       })}
@@ -131,11 +107,11 @@ function renderSetupRow(r: ProviderRunnerAccountStatus, nowMs: number) {
         formatAuthExpiryWarning(r.usage?.authHealth, r.usage?.loginExpiresAt, nowMs))
       : null;
   const identityTitle = [
-    email,
+    email && accountDisplayName(email),
     label ? `label: ${label}` : null,
     r.usage?.loginMethod,
     r.usage?.loginExpiresAt ? `login expires: ${r.usage.loginExpiresAt}` : null,
-    r.usage?.error,
+    r.usage?.error && maskEmailText(r.usage.error),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -148,7 +124,7 @@ function renderSetupRow(r: ProviderRunnerAccountStatus, nowMs: number) {
       <span class="setup-runner">${r.runner}</span>
       <span
         class="setup-identity ${identity || r.inventory?.accounts.length ? '' : 'muted'}"
-        title=${identityTitle || r.usage?.error || ''}
+        title=${identityTitle}
       >
         ${renderRunnerAccountInventory(r)} ${renderSeatBreakdown(rows, nowMs)}
       </span>
@@ -164,41 +140,13 @@ function renderSetupRow(r: ProviderRunnerAccountStatus, nowMs: number) {
   `;
 }
 
-function renderFleetAccountsSection(fleetAccounts: readonly FleetAccountSummary[], nowMs: number) {
-  if (!fleetAccounts.length) return nothing;
-  return html`
-    <div class="setup-fleet-section" data-testid="setup-fleet-accounts">
-      <div class="setup-section-label">Fleet accounts (deduplicated)</div>
-      ${fleetAccounts.map((acct) => {
-        const warning = formatAuthExpiryWarning(acct.authHealth, acct.loginExpiresAt, nowMs);
-        return html`
-          <div class="setup-fleet-row" data-testid="setup-fleet-account-row">
-            <span class="setup-runner">${acct.runner}</span>
-            <span>${acct.email ?? acct.key}</span>
-            <span class="setup-fleet-machines">(${acct.machines.join(', ')})</span>
-            ${warning
-              ? html`<span class="setup-badge ${warning.tone}">${warning.label}</span>`
-              : nothing}
-            ${acct.cooling
-              ? html`<span class="setup-badge warn"
-                  >${acct.coolingFor ? `fenced ${acct.coolingFor}` : 'fenced'}</span
-                >`
-              : nothing}
-            ${acct.windows.map(renderUtilizationBar)}
-          </div>
-        `;
-      })}
-    </div>
-  `;
-}
-
 /** Node setup, drawn in the shadow root of the machine-group that opens it, which owns Escape. */
 export function renderMachineSetupModal(params: MachineSetupModalParams) {
-  const { machine, runners, fleetAccounts = [], actionable, onClose, onRefresh } = params;
+  const { machine, runners, actionable, onClose, onRefresh } = params;
   const nowMs = Date.now();
   return html`
     <style>
-      ${machineSetupModalStyles.cssText}
+      ${quotaMeterStyles.cssText} ${machineSetupModalStyles.cssText}
     </style>
     <div
       class="setup-backdrop"
@@ -256,7 +204,13 @@ export function renderMachineSetupModal(params: MachineSetupModalParams) {
                     Retry
                   </button>
                 </div>`}
-          ${renderFleetAccountsSection(fleetAccounts, nowMs)}
+          <a
+            class="setup-subscriptions-link"
+            data-testid="setup-subscriptions-link"
+            href=${subscriptionsHash(machine)}
+            @click=${onClose}
+            >All windows, pace and usage in Subscriptions →</a
+          >
           <machine-setup-bulk-switch
             .machine=${machine}
             .runners=${runners}

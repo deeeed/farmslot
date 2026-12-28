@@ -38,6 +38,7 @@ const cost: AnalyticsCostResult = {
     { model: 'litellm/gpt-5.4', provider: 'litellm', billing: 'metered', ...totals(2, 10) },
   ],
   bySeat: [{ seat: 'seat-a', billing: 'subscription', ...totals(10.5, 8990) }],
+  byAccount: [{ accountRef: 'acct_0123456789abcdef01234567', ...totals(10.5, 8990) }],
   byRole: { worker: totals(12.5, 9000) },
   byFlow: { dev: totals(12.25, 8980), chat: totals(0.25, 20) },
   topRuns: [],
@@ -56,6 +57,11 @@ test('CSV export round-trips every row, including quoted cells', () => {
   assert.equal(rows.find((r) => r.section === 'project')?.key, 'alpha, "quoted"\nproject');
   assert.equal(rows.find((r) => r.section === 'flow' && r.key === 'chat')?.valueUsd, '0.25');
   assert.throws(() => parseAnalyticsCostCsv('nope\n'), /Not an analytics cost export/);
+});
+
+test('CSV export of a result from before accounts were recorded has no account rows', () => {
+  const { byAccount: _byAccount, ...older } = cost;
+  assert.ok(!analyticsCostCsvRows(older).some(({ section }) => section === 'account'));
 });
 
 test('JSON export round-trips the cost result', () => {
@@ -94,7 +100,7 @@ test('query selectors are validated, typed and normalized for one cache key', ()
     analyticsQueryParams({ projects: ['b', 'a', 'b'], billing: ['metered'], window: '24h' }),
     { projects: ['a', 'b'], billing: ['metered'], window: '24h' },
   );
-  assert.throws(() => analyticsQueryParams({ window: '90d' }), /Invalid analytics window/);
+  assert.throws(() => analyticsQueryParams({ window: '180d' }), /Invalid analytics window/);
   assert.throws(() => analyticsQueryParams({ include: ['secrets'] }), /Invalid analytics include/);
   assert.throws(() => analyticsQueryParams({ projects: ['../x'] }), /Invalid domain selector/);
 });

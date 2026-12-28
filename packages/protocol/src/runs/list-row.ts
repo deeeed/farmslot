@@ -131,6 +131,7 @@ export type RunListRow = Omit<
   | 'engineState'
   | 'resourcePosture'
   | 'sessionUsage'
+  | 'accountUsage'
   | 'visualJudgmentReceipts'
   | 'templateProvenance'
   | 'dispatchRequest'
@@ -180,6 +181,7 @@ export type RunListRow = Omit<
 type DetailOnlyRunKeys =
   | 'resourcePosture'
   | 'sessionUsage'
+  | 'accountUsage'
   | 'visualJudgmentReceipts'
   | 'templateProvenance'
   | 'dispatchRequest'
@@ -214,6 +216,7 @@ export function stripDetailOnlyRunFields(run: Run): {
   const {
     resourcePosture,
     sessionUsage,
+    accountUsage,
     visualJudgmentReceipts,
     templateProvenance,
     dispatchRequest,

@@ -1,4 +1,5 @@
 import {
+  type AccountUsageSegment,
   addUsageTotals,
   type AnalyticsRecordUsage,
   type AnalyticsUsageRole,
@@ -11,6 +12,7 @@ import {
   resolveNativeSessionModelRates,
   type Run,
   type RunnerSessionUsage,
+  splitUsageByAccount,
   type UsageBillingMode,
 } from '@farmslot/protocol';
 import { runCostReceipts } from '@farmslot/review-dispatch';
@@ -52,6 +54,8 @@ export interface UsageSliceInput {
   recordedCostUsd: number | null;
   /** When the usage happened, for dated reference rates. */
   at: string;
+  /** Which account paid for which part, when recorded. */
+  accounts?: readonly AccountUsageSegment[];
 }
 
 const count = (value: number | null | undefined): number =>
@@ -87,6 +91,36 @@ export function usageSlice(input: UsageSliceInput): AnalyticsUsageSlice {
     role: input.role,
     sessionId: input.sessionId,
   };
+}
+
+const sharedReceipt = (costUsd: number | null) => ({
+  receipts: 0,
+  unpricedReceipts: 0,
+  ...(costUsd === null ? { unpricedShare: true as const } : {}),
+});
+
+/**
+ * The slice, or one slice per account when several paid for the session. Only subscription usage
+ * belongs to an account. The first slice carries the receipt, so it still counts once.
+ */
+export function accountSlices(input: UsageSliceInput): AnalyticsUsageSlice[] {
+  if (input.billing !== 'subscription' || !input.accounts?.length) return [usageSlice(input)];
+  const parts = splitUsageByAccount(
+    { ...input.tokens, costUsd: input.recordedCostUsd },
+    input.accounts,
+  );
+  return parts.map(({ accountRef, usage: { costUsd, ...tokens } }, index) => ({
+    ...usageSlice({ ...input, tokens, recordedCostUsd: costUsd }),
+    ...(accountRef ? { accountRef } : {}),
+    ...(index > 0 ? sharedReceipt(costUsd) : {}),
+  }));
+}
+
+/** Segments usable for a receipt that is only part of its session: those of a single account. */
+function soleAccount(
+  segments: readonly AccountUsageSegment[] | undefined,
+): readonly AccountUsageSegment[] | undefined {
+  return new Set(segments?.map(({ accountRef }) => accountRef)).size === 1 ? segments : undefined;
 }
 
 function receiptTokens(receipt: RunnerSessionUsage): SliceTokens {
@@ -244,18 +278,24 @@ export function buildRunUsage(
     const split = isCarried
       ? [{ model, tokens: receiptTokens(receipt), cost: recordedSessionCost(receipt) }]
       : receiptModels(receipt, model);
-    for (const [index, part] of split.entries())
+    const segments = key ? run.accountUsage?.[key] : undefined;
+    const accounts = isCarried || split.length > 1 ? soleAccount(segments) : segments;
+    const parts = split.flatMap((part) =>
+      accountSlices({
+        tokens: part.tokens,
+        model: part.model,
+        billing,
+        seat: role === 'worker' ? (run.metrics?.providerAccountLabel ?? null) : null,
+        role,
+        sessionId: receipt.runnerSessionId ?? null,
+        recordedCostUsd: part.cost,
+        at: receipt.completedAt ?? receipt.measuredAt,
+        accounts,
+      }),
+    );
+    for (const [index, slice] of parts.entries())
       slices.push({
-        ...usageSlice({
-          tokens: part.tokens,
-          model: part.model,
-          billing,
-          seat: role === 'worker' ? (run.metrics?.providerAccountLabel ?? null) : null,
-          role,
-          sessionId: receipt.runnerSessionId ?? null,
-          recordedCostUsd: part.cost,
-          at: receipt.completedAt ?? receipt.measuredAt,
-        }),
+        ...slice,
         provider: modelRouteProvider(receipt.model ?? routeModel),
         runner,
         // One receipt split across models still counts as one receipt.
@@ -271,6 +311,7 @@ export function buildNativeSessionUsage(
   live: LiveSessionUsage,
   billing: UsageBillingMode,
   fallbackModel: string | null,
+  accounts?: readonly AccountUsageSegment[],
 ): AnalyticsRecordUsage | undefined {
   if (!live.available && live.totalTokens == null) return undefined;
   const model = live.model ?? fallbackModel ?? 'unknown';
@@ -289,18 +330,17 @@ export function buildNativeSessionUsage(
         ? live.costUsd
         : null;
   return usageFromSlices(
-    [
-      usageSlice({
-        tokens,
-        model,
-        billing,
-        seat: null,
-        role: 'chat',
-        sessionId: live.runnerSessionId ?? live.nativeSessionId ?? null,
-        recordedCostUsd: recorded,
-        at: live.observedAt,
-      }),
-    ],
+    accountSlices({
+      tokens,
+      model,
+      billing,
+      seat: null,
+      role: 'chat',
+      sessionId: live.runnerSessionId ?? live.nativeSessionId ?? null,
+      recordedCostUsd: recorded,
+      at: live.observedAt,
+      accounts,
+    }),
     0,
   );
 }

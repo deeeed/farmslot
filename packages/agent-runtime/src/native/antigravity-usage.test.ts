@@ -75,6 +75,7 @@ const AGY = `#!${process.execPath}
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('1.6.1'); process.exit(0); }
 if (args[0] === 'usage') {
+  if (process.env.AGY_SWAP_FILE) require('node:fs').writeFileSync(process.env.AGY_SWAP_FILE, process.env.AGY_SWAP_LOGIN);
   if (!process.env.AGY_USAGE) { console.error('unknown command "usage"'); process.exit(2); }
   if (process.env.AGY_USAGE === 'fail') { console.error('quota service unavailable'); process.exit(1); }
   console.log(process.env.AGY_USAGE);
@@ -135,6 +136,41 @@ test('agy found only in ~/.local/bin reports quota windows; older agy keeps its 
     });
     assert.equal(failed.login, 'authenticated');
     assert.equal(failed.quotaError, 'read-failed');
+  } finally {
+    cleanup();
+  }
+});
+
+test('the account is named only by the token file, and only when it did not change', async () => {
+  const { home, cleanup } = fixture();
+  const file = join(home, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+  const login = (email: string) => JSON.stringify({ id_token_email: email, token: 'SECRET-TOKEN' });
+  const observe = async (extra: NodeJS.ProcessEnv = {}) => {
+    const env = {
+      HOME: home,
+      PATH: '/usr/bin:/bin',
+      AGY_USAGE: JSON.stringify(AGY_USAGE),
+      ...extra,
+    };
+    const state = await observeAntigravityAccount({ cwd: home, env, quota: true });
+    assert.equal(state.login, 'authenticated');
+    assert.equal(state.quota?.windows.length, 4);
+    assert.doesNotMatch(JSON.stringify(state), /SECRET-TOKEN/);
+    return [state.identity?.email, state.identityQuality];
+  };
+  try {
+    const nameless = await observe();
+    assert.equal(nameless[0], undefined);
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(file, login('ann@example.test'));
+    assert.deepEqual(await observe(), ['ann@example.test', 'display-only']);
+    // `agy usage` runs between the two reads; here it signs in as someone else.
+    const swap = { AGY_SWAP_FILE: file, AGY_SWAP_LOGIN: login('bob@example.test') };
+    assert.deepEqual(await observe(swap), nameless);
+    writeFileSync(file, '{"id_token_email": "ann@exa');
+    assert.deepEqual(await observe(), nameless);
+    rmSync(file);
+    assert.deepEqual(await observe(), nameless);
   } finally {
     cleanup();
   }

@@ -206,6 +206,10 @@ export interface RunnerDefinition {
    * subscription; `offered` lists its seats as provider fallback targets.
    */
   personalSeat?: { vendor: string; offered: boolean };
+  /** Quota pools its accounts meter apart, by the group name the provider reports. */
+  quotaPools?: readonly { group: string; models: RegExp }[];
+  /** The host's own login may send work through a configured gateway instead of its account. */
+  hostLoginMayRoute?: true;
   /** Structured provider authentication check before a worker process is launched. */
   authCheck?: (vars: SlotVars, model?: string | null) => string;
   /** Structured execution receipts for finite project-owned tasks. */
