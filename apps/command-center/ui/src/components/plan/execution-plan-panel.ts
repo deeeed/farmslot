@@ -42,6 +42,7 @@ import {
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { useViewState } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import { workInventoryTableStyles } from '../shared/work-inventory-table.js';
 import {
   WORK_GRAPH_GRAPH_PARAM,
   WORK_GRAPH_PROJECT_PARAM,
@@ -73,6 +74,13 @@ import {
 } from './execution-plan-model.js';
 import { executionPlanStyles } from './execution-plan-styles.js';
 import type { PlanCreatedDetail } from './plan-prompt-bar.js';
+import { planRunLazyView, planRunPanelStyles, renderPlanRunSplit } from './plan-run-panel.js';
+import {
+  openPlanRun,
+  PLAN_RUN_PARAM,
+  planRunFromHash,
+  PlanSplitController,
+} from './plan-split-view.js';
 
 @customElement('execution-plan-panel')
 export class ExecutionPlanPanel extends LitElement {
@@ -110,9 +118,16 @@ export class ExecutionPlanPanel extends LitElement {
   );
   private _unsub?: () => void;
   private _unsubLazyTabs?: () => void;
+  @state() private _runId = '';
+  private readonly _split = new PlanSplitController(this, () => this._closeRun());
   private readonly _onHashChange = () => this._syncTabFromHash();
 
-  static styles = [executionPlanStyles, executionPlanGuideStyles];
+  static styles = [
+    executionPlanStyles,
+    executionPlanGuideStyles,
+    workInventoryTableStyles,
+    planRunPanelStyles,
+  ];
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -124,7 +139,9 @@ export class ExecutionPlanPanel extends LitElement {
     this._graphsQuery.setQuery(workGraphsQuery);
     this._syncState(getState());
     this._unsub = subscribe((state) => this._syncState(state));
-    this._unsubLazyTabs = executionPlanLazyTabs.subscribe(() => this.requestUpdate());
+    const lazyViews = [executionPlanLazyTabs, planRunLazyView];
+    const unsubscribes = lazyViews.map((views) => views.subscribe(() => this.requestUpdate()));
+    this._unsubLazyTabs = () => unsubscribes.forEach((unsubscribe) => unsubscribe());
     void executionPlanLazyTabs.load(this._activeTab);
     window.addEventListener('hashchange', this._onHashChange);
   }
@@ -144,7 +161,17 @@ export class ExecutionPlanPanel extends LitElement {
     }
   }
 
+  /** Returns whether a run was open to close. */
+  private _closeRun(): boolean {
+    const { params } = parseHashRoute();
+    if (!this._runId) return false;
+    params.delete(PLAN_RUN_PARAM);
+    navigateHash(buildHash('plan', params), 'replace-route');
+    return true;
+  }
+
   private _syncTabFromHash(): void {
+    this._runId = planRunFromHash();
     const { route, params } = parseHashRoute();
     if (route === 'plan') {
       this._activeTab = resolvePlanTabFromParams(params, this.initialTab);
@@ -229,7 +256,7 @@ export class ExecutionPlanPanel extends LitElement {
     generation: number | null;
   }): Promise<void> {
     if (!run.machine) {
-      navigateHash(`#run/${run.runId}`);
+      openPlanRun(run.runId);
       return;
     }
     this._busyKey = `restore:${run.runId}`;
@@ -441,7 +468,7 @@ export class ExecutionPlanPanel extends LitElement {
                                 type="button"
                                 class="action-btn primary"
                                 @click=${() =>
-                                  navigateHash(`#run/${encodeURIComponent(item.runId)}`)}
+                                  openPlanRun(item.runId)}
                               >
                                 Open Decision
                               </button>
@@ -509,7 +536,7 @@ export class ExecutionPlanPanel extends LitElement {
                               type="button"
                               class="action-btn"
                               @click=${() =>
-                                navigateHash(`#run/${encodeURIComponent(item.restoreRunId!)}`)}
+                                openPlanRun(item.restoreRunId!)}
                             >
                               Open
                             </button>`
@@ -618,7 +645,7 @@ export class ExecutionPlanPanel extends LitElement {
           <button
             type="button"
             class="action-btn"
-            @click=${() => navigateHash(`#run/${encodeURIComponent(run.runId)}`)}
+            @click=${() => openPlanRun(run.runId)}
           >
             Open
           </button>
@@ -720,11 +747,16 @@ export class ExecutionPlanPanel extends LitElement {
             : nothing}
         </div>
 
-        ${renderExecutionPlanTabContent(
-          this._activeTab,
-          Boolean(afkGraph),
-          this._renderQueueMultiplexer(summary),
-        )}
+        ${renderPlanRunSplit({
+          content: renderExecutionPlanTabContent(
+            this._activeTab,
+            Boolean(afkGraph),
+            this._renderQueueMultiplexer(summary),
+          ),
+          runId: this._runId,
+          narrow: this._split.narrow,
+          onClose: () => this._closeRun(),
+        })}
       </div>
     `;
   }

@@ -3,6 +3,7 @@ import { resolveEffectiveWorkGraphProject } from '@farmslot/protocol';
 import { resolvePlanTabFromParams } from '@farmslot/protocol/surfaces/view-links';
 
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
+import { PLAN_LAYOUT_FIELD } from '../plan/plan-split-view.js';
 import { applyWorkInventorySort, parseWorkInventorySort } from '../shared/work-inventory-table.js';
 
 import {
@@ -18,7 +19,13 @@ export const WORK_GRAPH_VIEW_PARAM = 'view';
 export const WORK_GRAPH_SORT_PARAM = 'wgSort';
 export const WORK_GRAPH_SORT_DIRECTION_PARAM = 'wgDirection';
 
-export type WorkGraphCanvasViewMode = 'overview' | 'swimlanes' | 'dag';
+/** `list` is the plan list with no board open; `swimlanes` and `dag` open one beside it. */
+export type WorkGraphCanvasViewMode = 'overview' | 'list' | 'swimlanes' | 'dag';
+
+/** Whether this view has one plan's board open. */
+export function isWorkGraphBoardView(mode: WorkGraphCanvasViewMode | undefined): boolean {
+  return mode !== 'overview' && mode !== 'list';
+}
 
 export const WORK_GRAPH_SORT_URL = {
   sortParam: WORK_GRAPH_SORT_PARAM,
@@ -33,6 +40,8 @@ export interface WorkGraphUrlState {
   rawGraphId: string;
   rawNodeId: string;
   viewMode: WorkGraphCanvasViewMode;
+  /** The open board takes the whole width instead of sharing it with the list. */
+  fullBoard: boolean;
   sortKey: WorkGraphSortKey;
   sortDirection: WorkGraphSortDirection;
 }
@@ -43,6 +52,7 @@ export interface WorkGraphUrlWriteState {
   selectedGraphId: string;
   selectedNodeKey: string;
   viewMode?: WorkGraphCanvasViewMode;
+  fullBoard?: boolean;
   sortKey: WorkGraphSortKey;
   sortDirection: WorkGraphSortDirection;
 }
@@ -60,7 +70,7 @@ export function parseWorkGraphViewMode(
   route: string,
   hasExplicitGraph = false,
 ): WorkGraphCanvasViewMode {
-  if (raw === 'overview' || raw === 'swimlanes' || raw === 'dag') return raw;
+  if (raw === 'overview' || raw === 'list' || raw === 'swimlanes' || raw === 'dag') return raw;
   return defaultWorkGraphViewModeForRoute(route, hasExplicitGraph);
 }
 
@@ -91,6 +101,7 @@ export function readWorkGraphUrlState(
     rawGraphId,
     rawNodeId: params.get(WORK_GRAPH_NODE_PARAM)?.trim() ?? '',
     viewMode: parseWorkGraphViewMode(params.get(WORK_GRAPH_VIEW_PARAM), route, Boolean(rawGraphId)),
+    fullBoard: PLAN_LAYOUT_FIELD.read(params) === 'full',
     sortKey: sort.key,
     sortDirection: sort.direction,
   };
@@ -108,10 +119,10 @@ export function buildWorkGraphUrlHash(
   );
   if (effectiveProject) params.set(WORK_GRAPH_PROJECT_PARAM, effectiveProject);
   else params.delete(WORK_GRAPH_PROJECT_PARAM);
-  const isOverview = state.viewMode === 'overview';
-  const graphId = isOverview ? '' : state.selectedGraphId;
+  const boardOpen = isWorkGraphBoardView(state.viewMode);
+  const graphId = boardOpen ? state.selectedGraphId : '';
   const nodeId =
-    !isOverview && state.selectedNodeKey.startsWith(`${graphId}:`)
+    boardOpen && state.selectedNodeKey.startsWith(`${graphId}:`)
       ? state.selectedNodeKey.slice(graphId.length + 1)
       : '';
   if (graphId) params.set(WORK_GRAPH_GRAPH_PARAM, graphId);
@@ -124,6 +135,7 @@ export function buildWorkGraphUrlHash(
   } else {
     params.delete(WORK_GRAPH_VIEW_PARAM);
   }
+  PLAN_LAYOUT_FIELD.write(params, graphId && state.fullBoard ? 'full' : 'split');
   applyWorkInventorySort(
     params,
     { key: state.sortKey, direction: state.sortDirection },

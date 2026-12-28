@@ -172,7 +172,8 @@ export function renderWorkGraphSwitcherBar(options: {
   onSelectGraph: (graphId: string) => void;
   onSelectViewMode: (mode: WorkGraphCanvasViewMode) => void;
   onToggleQuickDrop: () => void;
-  onOpenInventory: () => void;
+  /** Omitted when the list is already on screen or one press away. */
+  onOpenInventory?: () => void;
 }): TemplateResult {
   const ordered = orderWorkGraphsForAutoOpen(options.graphs);
   const isOverview = options.viewMode === 'overview';
@@ -262,14 +263,16 @@ export function renderWorkGraphSwitcherBar(options: {
         >
           ${quickDropExpanded ? 'Hide Add steps' : '+ Add steps'}
         </button>
-        <button
-          type="button"
-          class="canvas-inventory-toggle"
-          data-testid="work-graph-inventory-toggle"
-          @click=${options.onOpenInventory}
-        >
-          All plans (${options.graphs.length})
-        </button>
+        ${options.onOpenInventory
+          ? html`<button
+              type="button"
+              class="canvas-inventory-toggle"
+              data-testid="work-graph-inventory-toggle"
+              @click=${options.onOpenInventory}
+            >
+              All plans (${options.graphs.length})
+            </button>`
+          : nothing}
       </div>
     </div>
   `;
@@ -277,20 +280,19 @@ export function renderWorkGraphSwitcherBar(options: {
 
 export function renderWorkGraphInventoryHeader(options: {
   count: number;
-  activeGraphId: string;
-  onReturnToCanvas: (graphId: string) => void;
+  onOpenOverview?: () => void;
 }): TemplateResult {
   return html`
     <div class="inventory-head-row">
       <h2 class="inventory-title">All plans (${options.count})</h2>
-      ${options.activeGraphId
+      ${options.onOpenOverview
         ? html`<button
             type="button"
             class="canvas-inventory-toggle"
-            data-testid="work-graph-inventory-toggle"
-            @click=${() => options.onReturnToCanvas(options.activeGraphId)}
+            data-testid="work-graph-open-overview"
+            @click=${options.onOpenOverview}
           >
-            Back to board
+            Overview
           </button>`
         : nothing}
     </div>

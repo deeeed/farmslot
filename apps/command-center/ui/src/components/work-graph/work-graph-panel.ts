@@ -51,15 +51,13 @@ import {
 } from '../../state.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { templateOptionsRequestKey } from '../dispatch/dispatch-wizard-template-options.js';
+import { openPlanRun, planRunFromHash,PlanSplitController } from '../plan/plan-split-view.js';
 import type { DispatchConfigChangeDetail } from '../shared/dispatch-config-editor.js';
 import { summarizeBacklogDispatchConfig } from '../shared/dispatch-config-summary.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import {
   focusWorkInventoryRow,
   nextSortState,
-  renderWorkInventoryRow,
-  renderWorkInventoryTable,
-  renderWorkInventoryTableHead,
   workInventoryTableStyles,
 } from '../shared/work-inventory-table.js';
 import { filterSlotsByGlobalFilters } from '../terminal/split-view-model.js';
@@ -74,8 +72,8 @@ import {
   type SwimlaneLane,
   type SwimlanesBoardModel,
 } from './swimlanes-model.js';
+import { renderWorkGraphBoardSplit } from './work-graph-board-split.js';
 import {
-  renderWorkGraphInventoryHeader,
   renderWorkGraphSwitcherBar,
   workGraphCanvasBarStyles,
 } from './work-graph-canvas-bar.js';
@@ -85,8 +83,6 @@ import {
   workGraphTitleForNode,
 } from './work-graph-diagram.js';
 import {
-  renderDismissFailure,
-  renderWorkGraphCloneButton,
   renderWorkGraphDismissButtons,
   renderWorkGraphDismissNotice,
   WorkGraphDismissController,
@@ -107,7 +103,7 @@ import {
   reorderWorkGraphLaneRpc,
   upsertWorkGraphEdgeRpc,
 } from './work-graph-mutations.js';
-import { workGraphNarrowStyles } from './work-graph-narrow-styles.js';
+import { workGraphNarrowStyles, workGraphSplitStyles } from './work-graph-narrow-styles.js';
 import {
   renderEmptyWorkGraphNodeDetail,
   renderWorkGraphNodeDetail,
@@ -116,15 +112,12 @@ import { buildNonBacklogNodeView } from './work-graph-node-views.js';
 import {
   buildWorkGraphOverlayWithMonitors,
   renderWorkGraphOverviewCanvas,
-  WORK_GRAPH_INVENTORY_COLUMNS,
   workGraphOverviewStyles,
 } from './work-graph-overview.js';
 import {
   defaultWorkGraphSortDirection,
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
-  sortWorkGraphInventory,
-  workGraphInventoryStats,
   type WorkGraphSortDirection,
   type WorkGraphSortKey,
 } from './work-graph-panel-model.js';
@@ -136,6 +129,7 @@ import { renderWorkGraphSwimlanes } from './work-graph-swimlanes.js';
 import { workGraphSwimlanesStyles } from './work-graph-swimlanes-styles.js';
 import {
   buildWorkGraphUrlHash,
+  isWorkGraphBoardView,
   readWorkGraphUrlState,
   reconcileScopedWorkGraphProject,
   type WorkGraphCanvasViewMode,
@@ -178,7 +172,7 @@ export class WorkGraphPanel extends LitElement {
   @state() private viewMode: WorkGraphCanvasViewMode = 'overview';
   @state() private sortKey: WorkGraphSortKey = 'updated';
   @state() private sortDirection: WorkGraphSortDirection = 'desc';
-  @state() private showInventoryList = false;
+  @state() private fullBoard = false;
   @state() private quickDropOpen = false;
   @state() private quickDropInput = '';
   @state() private quickDropProject = '';
@@ -235,6 +229,9 @@ export class WorkGraphPanel extends LitElement {
     return this.demoGraphs !== null || this.graphQuery.ready;
   }
   private unsub?: () => void;
+  /** The run panel takes the list's place, so it and the board are the two sides. */
+  @state() private runPanelOpen = false;
+  private readonly split = new PlanSplitController(this, () => this.closeOnEscape());
   private readonly onHashChange = () => this.applyUrlStateFromHash();
   private readonly onKeydown = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && this.configModalItemId) {
@@ -251,6 +248,7 @@ export class WorkGraphPanel extends LitElement {
     workGraphSwimlanesStyles,
     workGraphQuickDropStyles,
     workGraphEdgeControlsStyles,
+    workGraphSplitStyles,
     workGraphNarrowStyles,
   ];
 
@@ -320,6 +318,8 @@ export class WorkGraphPanel extends LitElement {
   private applyUrlStateFromHash() {
     const urlState = typeof location !== 'undefined' ? readWorkGraphUrlState() : null;
     if (!urlState) return;
+    this.runPanelOpen = Boolean(planRunFromHash());
+    this.fullBoard = urlState.fullBoard;
     this.selectedProject =
       resolveEffectiveWorkGraphProject(this.globalFilters.projects, urlState.selectedProject) ?? '';
     if (urlState.selectedProject && !this.selectedProject) {
@@ -327,7 +327,7 @@ export class WorkGraphPanel extends LitElement {
     }
     const { rawGraphId, rawNodeId } = urlState;
     this.viewMode = urlState.viewMode;
-    if (this.viewMode === 'overview') this.quickDropOpen = false;
+    if (!isWorkGraphBoardView(this.viewMode)) this.quickDropOpen = false;
     this.sortKey = urlState.sortKey;
     this.sortDirection = urlState.sortDirection;
     // Before graphs hydrate, keep raw URL selection and never rewrite the hash.
@@ -351,7 +351,7 @@ export class WorkGraphPanel extends LitElement {
     this.selectedGraphId = resolved.selectedGraphId;
     this.selectedNodeKey = resolved.selectedNodeKey;
     // Rewrite hash only when the URL carried a focused graph outside the filtered set.
-    if (this.viewMode !== 'overview' && resolved.changed) {
+    if (isWorkGraphBoardView(this.viewMode) && resolved.changed) {
       queueMicrotask(() => this.writeUrlState());
     }
   }
@@ -386,6 +386,7 @@ export class WorkGraphPanel extends LitElement {
       selectedGraphId: this.selectedGraphId,
       selectedNodeKey: this.selectedNodeKey,
       viewMode: this.viewMode,
+      fullBoard: this.fullBoard,
       sortKey: this.sortKey,
       sortDirection: this.sortDirection,
     });
@@ -396,9 +397,10 @@ export class WorkGraphPanel extends LitElement {
     if (this.viewMode === mode) return;
     this.viewMode = mode;
     this.mutationError = '';
-    if (mode === 'overview') {
+    if (!isWorkGraphBoardView(mode)) {
       this.selectedNodeKey = '';
       this.quickDropOpen = false;
+      this.fullBoard = false;
     } else if (!this.selectedGraphId) {
       const { selectedId } = resolveWorkGraphSelection(this.scopedGraphs(), '');
       this.selectedGraphId = selectedId;
@@ -408,10 +410,10 @@ export class WorkGraphPanel extends LitElement {
 
   private focusGraph(graphId: string, mode: 'dag' | 'swimlanes' = 'dag', nodeId = '') {
     this.selectedGraphId = graphId;
-    this.showInventoryList = false;
     this.viewMode = mode;
     this.selectedNodeKey = nodeId ? `${graphId}:${nodeId}` : '';
     this.writeUrlState();
+    this.revealNarrowBoard();
   }
 
   private setInventorySort(key: WorkGraphSortKey) {
@@ -427,16 +429,15 @@ export class WorkGraphPanel extends LitElement {
 
   private selectGraph(graphId: string) {
     this.selectedGraphId = graphId;
-    this.showInventoryList = false;
-    if (this.viewMode === 'overview') this.viewMode = 'dag';
+    if (!isWorkGraphBoardView(this.viewMode)) this.viewMode = 'dag';
     if (!this.selectedNodeKey.startsWith(`${graphId}:`)) this.selectedNodeKey = '';
     this.writeUrlState();
+    this.revealNarrowBoard();
   }
 
   private setProjectFilter(project: string) {
     this.selectedProject = project;
     if (!this.authoritativeGraphs) {
-      this.showInventoryList = true;
       this.writeUrlState('replace-route');
       return;
     }
@@ -447,16 +448,37 @@ export class WorkGraphPanel extends LitElement {
       const nodeGraphId = this.selectedNodeKey.split(':')[0] ?? '';
       if (!selectedId || nodeGraphId !== selectedId) this.selectedNodeKey = '';
     }
-    // Filtering must not leave the operator on a canvas they can no longer see.
-    if (!selectedId) this.showInventoryList = true;
     this.writeUrlState('replace-route');
   }
 
   private backToInventory() {
-    this.showInventoryList = true;
+    const graphId = this.selectedGraphId;
+    this.setViewMode('list');
+    void this.updateComplete.then(() => focusWorkInventoryRow(this.renderRoot, graphId));
+  }
+
+  /** On a phone the board replaces the list, which may have been scrolled well past its top. */
+  private revealNarrowBoard() {
+    if (!this.split.narrow) return;
     void this.updateComplete.then(() =>
-      focusWorkInventoryRow(this.renderRoot, this.selectedGraphId),
+      this.renderRoot
+        .querySelector('.work-inventory-detail-slot')
+        ?.scrollIntoView({ block: 'start' }),
     );
+  }
+
+  private setFullBoard(full: boolean) {
+    this.fullBoard = full;
+    this.writeUrlState();
+  }
+
+  /** The run panel closes itself first; a full-width board returns to the split before closing. */
+  private closeOnEscape(): boolean {
+    if (this.runPanelOpen || !isWorkGraphBoardView(this.viewMode) || !this.selectedGraphId)
+      return false;
+    if (this.fullBoard && !this.split.narrow) this.setFullBoard(false);
+    else this.backToInventory();
+    return true;
   }
 
   private activeGraphs(): WorkGraphProjection[] {
@@ -751,7 +773,7 @@ export class WorkGraphPanel extends LitElement {
     activeGraph: WorkGraphProjection,
     items: QuickDropParsedItem[],
   ): Promise<void> {
-    if (this.viewMode === 'overview' || items.length === 0) return;
+    if (!isWorkGraphBoardView(this.viewMode) || items.length === 0) return;
     const targetProject = this.quickDropProject || activeGraph.graph.project;
     this.quickDropBusy = true;
     this.quickDropError = '';
@@ -1149,7 +1171,7 @@ export class WorkGraphPanel extends LitElement {
       },
       isRemovePending: (nodeId) => this.stepRemoval.isPending(graph.graph.id, nodeId),
       onRemoveStep: (nodeId) => this.stepRemoval.press(graph.graph.id, nodeId),
-      onOpenRun: (runId) => navigateHash(`#run/${encodeURIComponent(runId)}`),
+      onOpenRun: (runId) => openPlanRun(runId),
     });
   }
 
@@ -1215,7 +1237,7 @@ export class WorkGraphPanel extends LitElement {
   }
 
   private toggleQuickDrop(project: string) {
-    if (this.viewMode === 'overview') {
+    if (!isWorkGraphBoardView(this.viewMode)) {
       this.quickDropOpen = false;
       return;
     }
@@ -1236,7 +1258,7 @@ export class WorkGraphPanel extends LitElement {
       onSelectGraph: (graphId) => this.focusGraph(graphId, 'dag'),
       onSelectViewMode: (mode) => this.setViewMode(mode),
       onToggleQuickDrop: () => this.toggleQuickDrop(graph.graph.project),
-      onOpenInventory: () => this.backToInventory(),
+      onOpenInventory: isOverview ? () => this.backToInventory() : undefined,
     });
     if (isOverview) {
       return html`
@@ -1313,66 +1335,23 @@ export class WorkGraphPanel extends LitElement {
     `;
   }
 
-  private renderInventoryRow(graph: WorkGraphProjection) {
-    const stats = workGraphInventoryStats(graph);
-    const selected = this.selectedGraphId === graph.graph.id && !this.showInventoryList;
-    return renderWorkInventoryRow({
-      row: {
-        id: graph.graph.id,
-        selected,
-        testId: `work-graph-row-${graph.graph.id}`,
-        onActivate: () => this.selectGraph(graph.graph.id),
-      },
-      cells: [
-        html`<span class=${`badge ${graph.graph.status}`}>${graph.graph.status}</span>`,
-        html`<span data-testid="work-graph-project">${graph.graph.project}</span>`,
-        html`<span class="item-ref" title=${graph.graph.id}>${graph.graph.id}</span>`,
-        html`<div class="title" title=${graph.graph.title}>
-          ${graph.graph.title}
-          ${this.demoGraphs === null
-            ? html`${renderWorkGraphCloneButton(this.dismiss, graph, 'inventory')}
-              ${this.dismiss.failure?.action === 'clone'
-                ? renderDismissFailure(this.dismiss, graph)
-                : nothing}`
-            : nothing}
-        </div>`,
-        html`<span data-testid="work-graph-progress">${stats.progress}%</span>`,
-        html`<span data-testid="work-graph-active">${stats.active}</span>`,
-        html`<span data-testid="work-graph-blocked">${stats.blocked}</span>`,
-        html`<span class="updated-cell" title=${graph.graph.updatedAt}
-          >${graph.graph.updatedAt.slice(0, 10)}</span
-        >`,
-      ],
+  /** The plan list with the open plan's board beside it, or instead of it. */
+  private renderBoardSplit(graphs: WorkGraphProjection[], graph: WorkGraphProjection | null) {
+    return renderWorkGraphBoardSplit({
+      graphs,
+      openGraphId: graph?.graph.id ?? '',
+      board: graph ? this.renderGraph(graph, graphs) : nothing,
+      narrow: this.split.narrow,
+      fullBoard: this.fullBoard,
+      runPanelOpen: this.runPanelOpen,
+      sort: { key: this.sortKey, direction: this.sortDirection },
+      dismiss: this.demoGraphs === null ? this.dismiss : undefined,
+      onSort: (key) => this.setInventorySort(key),
+      onOpenGraph: (graphId) => this.selectGraph(graphId),
+      onOpenOverview: () => this.setViewMode('overview'),
+      onClose: () => this.backToInventory(),
+      onFullBoard: (full) => this.setFullBoard(full),
     });
-  }
-
-  private renderInventory(graphs: WorkGraphProjection[], activeGraphId: string) {
-    const sorted = sortWorkGraphInventory(graphs, this.sortKey, this.sortDirection);
-    return html`
-      <section class="inventory-panel" data-testid="work-graph-inventory">
-        ${renderWorkGraphInventoryHeader({
-          count: sorted.length,
-          activeGraphId,
-          onReturnToCanvas: (graphId) => this.selectGraph(graphId),
-        })}
-        ${renderWorkInventoryTable({
-          columns: WORK_GRAPH_INVENTORY_COLUMNS,
-          head: renderWorkInventoryTableHead({
-            columns: WORK_GRAPH_INVENTORY_COLUMNS,
-            sort: { key: this.sortKey, direction: this.sortDirection },
-            onSort: (key) => this.setInventorySort(key),
-            testIdPrefix: 'work-graph',
-          }),
-          rows: sorted.map((graph) => this.renderInventoryRow(graph)),
-          isEmpty: sorted.length === 0,
-          empty: html`<div class="empty">
-            No plans yet. Describe one to Co-Pilot or start a blank plan above.
-          </div>`,
-          testId: 'work-inventory-table',
-          minWidth: '960px',
-        })}
-      </section>
-    `;
   }
 
   render() {
@@ -1383,11 +1362,13 @@ export class WorkGraphPanel extends LitElement {
       : { selectedId: this.selectedGraphId };
     const effectiveSelectedId = selectedId || this.selectedGraphId;
     const selectedGraph = graphs.find((graph) => graph.graph.id === effectiveSelectedId) ?? null;
-    const showCanvas = Boolean(selectedGraph) && !this.showInventoryList;
     const body =
-      showCanvas && selectedGraph
+      this.viewMode === 'overview' && selectedGraph
         ? this.renderGraph(selectedGraph, graphs)
-        : this.renderInventory(graphs, selectedGraph?.graph.id ?? '');
+        : this.renderBoardSplit(
+            graphs,
+            isWorkGraphBoardView(this.viewMode) ? selectedGraph : null,
+          );
 
     return html`
       <div class="header">

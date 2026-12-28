@@ -47,6 +47,24 @@ export const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortK
   { key: 'updated', label: 'Updated', width: '96px', testId: 'work-graph-sort-updated' },
 ];
 
+/** What still fits beside an open board: which plan, where it stands, how recent. */
+const SPLIT_COLUMN_WIDTHS: Partial<Record<WorkGraphSortKey, string>> = {
+  status: '84px',
+  title: 'minmax(120px, 1fr)',
+  progress: '70px',
+  updated: '84px',
+};
+
+export function workGraphInventoryColumns(
+  split: boolean,
+): WorkInventoryColumnDef<WorkGraphSortKey>[] {
+  if (!split) return WORK_GRAPH_INVENTORY_COLUMNS;
+  return WORK_GRAPH_INVENTORY_COLUMNS.flatMap((column) => {
+    const width = SPLIT_COLUMN_WIDTHS[column.key];
+    return width ? [{ ...column, width }] : [];
+  });
+}
+
 const monitoredPrByOverlayView = new WeakMap<
   WorkGraphNodeExecutionView,
   PlanMonitoredPRProjection

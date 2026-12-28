@@ -1,0 +1,1 @@
+- Add a browser proof for the `#plan` board and run split panels.

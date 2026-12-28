@@ -6,6 +6,7 @@ import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 import { renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import type { ExecutionPlanTab } from './execution-plan-model.js';
+import { openPlanRunLink } from './plan-split-view.js';
 
 export const executionPlanLazyTabs = createLazyViewRegistry<ExecutionPlanTab>({
   queue: {
@@ -49,7 +50,7 @@ export function renderExecutionPlanTabContent(
     return renderLazyView(
       executionPlanLazyTabs,
       'graph',
-      () => html`<work-graph-panel></work-graph-panel>`,
+      () => html`<work-graph-panel @click=${openPlanRunLink}></work-graph-panel>`,
     );
   }
   return renderLazyView(

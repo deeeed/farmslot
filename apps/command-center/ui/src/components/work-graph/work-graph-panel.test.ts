@@ -113,6 +113,7 @@ test('work-graph URL state reads and writes inside #plan graph tab and defaults 
     rawGraphId: 'wg_1',
     rawNodeId: 'n_2',
     viewMode: 'swimlanes',
+    fullBoard: false,
     sortKey: 'title',
     sortDirection: 'asc',
   });
@@ -180,6 +181,34 @@ test('work-graph URL state reads and writes inside #plan graph tab and defaults 
     ),
     null,
   );
+});
+
+test('the plan list and a full-width board survive a reload, and closing the board drops both', () => {
+  const write = (
+    viewMode: 'list' | 'swimlanes' | 'overview',
+    fullBoard: boolean,
+    hash: string,
+  ): string | null =>
+    buildWorkGraphUrlHash(
+      {
+        selectedProject: '',
+        selectedGraphId: 'wg_1',
+        selectedNodeKey: 'wg_1:n_1',
+        viewMode,
+        fullBoard,
+        sortKey: 'updated',
+        sortDirection: 'desc',
+      },
+      hash,
+    );
+  const full = write('swimlanes', true, '#plan?run=run-1');
+  assert.equal(full, '#plan?run=run-1&graph=wg_1&node=n_1&layout=full');
+  assert.equal(readWorkGraphUrlState(full!)?.fullBoard, true);
+  assert.equal(write('swimlanes', false, full!), '#plan?run=run-1&graph=wg_1&node=n_1');
+  const list = write('list', true, full!);
+  assert.equal(list, '#plan?run=run-1&view=list');
+  assert.equal(readWorkGraphUrlState(list!)?.viewMode, 'list');
+  assert.equal(write('overview', false, list!), '#plan?run=run-1');
 });
 
 function collectClickHandlers(value: unknown, out: Array<() => void> = []): Array<() => void> {
