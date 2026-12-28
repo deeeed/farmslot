@@ -157,6 +157,12 @@ export class ResourceQueryController<T> implements ReactiveController {
     return this.cache.retry(this.query);
   };
 
+  /** For after a write: a read already on its way may predate it, so this one follows that. */
+  readonly retryAfterWrite = async (): Promise<ResourceQueryState<T>> => {
+    if (!this.cache?.retryAfterPending || !this.query || !this.canObserve()) return this.retry();
+    return this.cache.retryAfterPending(this.query);
+  };
+
   private bind(force = false): void {
     if (!this.connected) return;
     const farm =

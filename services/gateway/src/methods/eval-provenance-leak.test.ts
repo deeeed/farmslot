@@ -71,7 +71,7 @@ put(
 const { makeEvalResultPackage } = await import('../run-engine/test-fixtures.js');
 const { writeResultPackageManifest } = await import('../evals/package-store.js');
 const { buildBlindInputAuditCommand } = await import('../evals/blind-inputs.js');
-const { evalDatasetCaseUpsert, evalDatasetCreate, evalDatasetGet } =
+const { evalDatasetCaseUpsert, evalDatasetCreate, evalDatasetGet, evalDatasetUpdate } =
   await import('./eval-datasets.js');
 const { evalExperimentCreate, evalTrialStart } = await import('./eval.js');
 const { initializeWrittenTask, writeTaskFile } = await import('../tasks/writer.js');
@@ -86,6 +86,7 @@ const provenance = {
   mergeCommitSha: 'abcdef0123'.repeat(4),
   mergedAt: '2026-03-04T05:06:07.000Z',
 };
+const tags = { dataset: 'leak-dataset-tag', case: 'leak-case-tag', added: 'leak-added-tag' };
 const problemStatement = 'Show the latest payment in Activity.';
 
 async function referencePackage(name: string, prNumber = 7123) {
@@ -133,9 +134,13 @@ const filesUnder = (directory: string): string[] =>
     .filter((entry) => entry.isFile())
     .map((entry) => path.join(entry.parentPath, entry.name));
 
-test('provenance reaches the operator and never a worker input', async () => {
+test('provenance and tags reach the operator and never a worker input', async () => {
   const { file, pkg } = await referencePackage('eval');
-  const { dataset } = await evalDatasetCreate({ project, label: 'Payments' });
+  const { dataset } = await evalDatasetCreate({
+    project,
+    label: 'Payments',
+    tags: [tags.dataset],
+  });
   const fields = {
     taskProfile: 'fix-bug' as const,
     source: { kind: 'package' as const, packageId: pkg.packageId, packagePath: file },
@@ -146,8 +151,17 @@ test('provenance reaches the operator and never a worker input', async () => {
   const plain = await evalDatasetCaseUpsert({ datasetId: dataset.datasetId, case: fields });
   const { case: entry } = await evalDatasetCaseUpsert({
     datasetId: dataset.datasetId,
-    case: { ...fields, caseId: plain.case.caseId, metadata: { ...provenance, split: 'dev' } },
+    case: {
+      ...fields,
+      caseId: plain.case.caseId,
+      metadata: { ...provenance, split: 'dev' },
+    },
+    tags: [tags.case],
   });
+  await evalDatasetUpdate({ datasetId: dataset.datasetId, tags: [tags.dataset, tags.added] });
+  const shown = await evalDatasetGet({ datasetId: dataset.datasetId });
+  assert.deepEqual(shown.dataset.tags, [tags.added, tags.dataset]);
+  assert.deepEqual(shown.cases[0]?.tags, [tags.case]);
   assert.equal(entry.problemStatement, problemStatement);
   assert.equal(entry.objectiveHash, plain.case.objectiveHash);
   assert.equal(entry.objectiveHash, createHash('sha256').update(problemStatement).digest('hex'));
@@ -195,12 +209,15 @@ test('provenance reaches the operator and never a worker input', async () => {
     provenance.baseSha.slice(0, 8),
     provenance.mergeCommitSha.slice(0, 8),
     ...EVAL_CASE_PROVENANCE_KEYS.filter((key) => key !== 'baseSha'),
+    ...Object.values(tags),
   ];
   const taskDir = path.dirname(taskFile);
   // Every file handed to the worker, and every run field its prompt, branch and capsule are made of.
   const surfaces = [
     ...filesUnder(taskDir).map((name) => [name, readFileSync(name, 'utf8')]),
     ['run', JSON.stringify(run)],
+    ['launch', JSON.stringify(launch)],
+    ['experiment', JSON.stringify(experiment.experimentManifest)],
   ];
   for (const [name, content] of surfaces)
     for (const marker of markers)
@@ -210,8 +227,10 @@ test('provenance reaches the operator and never a worker input', async () => {
     spawnSync('bash', ['-c', buildBlindInputAuditCommand(taskDir, markers)], { encoding: 'utf8' });
   const clean = audit();
   assert.equal(clean.status, 0, clean.stderr);
-  writeFileSync(path.join(taskDir, 'note.md'), `See ${provenance.jiraKey}`);
-  assert.notEqual(audit().status, 0);
+  for (const leak of [provenance.jiraKey, tags.case, tags.dataset]) {
+    writeFileSync(path.join(taskDir, 'note.md'), `See ${leak}`);
+    assert.notEqual(audit().status, 0, leak);
+  }
 });
 
 test('a dataset shows what its reference packages record, and skips the ones it cannot read', async () => {

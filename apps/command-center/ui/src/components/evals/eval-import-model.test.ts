@@ -9,7 +9,6 @@ import {
   evalImportSources,
   evalImportStoredCase,
   evalImportTargets,
-  evalStoredCaseFields,
   filterEvalImportTargets,
 } from './eval-import-model.js';
 import type { EvalTrialRow } from './eval-live-trials.js';
@@ -200,12 +199,6 @@ test('a stored case is reused only for the same project, target and problem', ()
   assert.equal(find({ source }), 'one', 'another base of a merged PR is the same case');
   assert.equal(find({ objectiveHash: 'other' }), undefined);
   assert.equal(find({}, 'web'), undefined);
-  assert.deepEqual(evalStoredCaseFields({ ...entry, label: 'By hand' }), {
-    caseId: 'one',
-    taskProfile: 'fix-bug',
-    source: entry.source,
-    objectiveHash: 'digest',
-  });
 });
 
 test('the same pull request in another project is not saved', () => {

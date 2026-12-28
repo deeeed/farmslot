@@ -81,11 +81,12 @@ await add('cart-total', 'Cart total ignores the discount', {
     baseSha: sha('a'),
     mergeCommitSha: sha('b'),
     mergedAt: '2026-04-05T10:00:00Z',
-    domain: 'checkout',
     split: 'holdout',
     cohort: 'wave-3',
   },
 });
+// Another dataset, so a tag has something to filter out.
+await store.create({ project, label: 'Search regressions' });
 await add('receipt', 'Receipt shows the old price', {
   source: pull(102),
   problemStatement: 'The receipt shows the old price.',

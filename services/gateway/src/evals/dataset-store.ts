@@ -10,15 +10,19 @@ import path from 'node:path';
 import {
   type CandidateStrategy,
   type EvalDatasetCase,
+  type EvalDatasetCaseInput,
   type EvalDatasetCaseUpsertParams,
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateParams,
   type EvalDatasetGetResult,
   type EvalDatasetManifest,
   type EvalDatasetSummary,
+  type EvalDatasetUpdateParams,
   isEvalDatasetCase,
+  isEvalDatasetCaseRef,
   isEvalDatasetManifest,
   isEvalStoreId,
+  normalizeRunTags,
   withEvalCaseProvenance,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -144,6 +148,12 @@ function mergeStrategies(
   return [...byFingerprint.values()];
 }
 
+/** The same rules as run tags. A record nobody tagged holds no list, as before tags existed. */
+function storedTags(tags: readonly string[] | undefined): string[] | undefined {
+  const normalized = normalizeRunTags(tags);
+  return normalized.length ? normalized : undefined;
+}
+
 function requireId(value: unknown, label: string): string {
   if (isEvalStoreId(value)) return value;
   throw new GatewayMethodError(
@@ -160,7 +170,7 @@ function assertMembership(entry: EvalDatasetCase, project: string): void {
     );
 }
 
-function objectiveHashOf(input: EvalDatasetCaseUpsertParams['case']): string {
+function objectiveHashOf(input: EvalDatasetCaseInput): string {
   if (input.objectiveHash?.trim()) return input.objectiveHash.trim();
   if (!input.problemStatement?.trim())
     throw new GatewayMethodError(
@@ -173,7 +183,7 @@ function objectiveHashOf(input: EvalDatasetCaseUpsertParams['case']): string {
 /** A stored case is shared, so changing what it asks would relabel other datasets' trials. */
 function assertSameWork(
   stored: EvalDatasetCase,
-  input: EvalDatasetCaseUpsertParams['case'],
+  input: EvalDatasetCaseInput,
   objectiveHash: string,
 ): void {
   const changed = [
@@ -329,6 +339,7 @@ export class EvalDatasetStore {
         project: params.project,
         label: params.label,
         description: params.description,
+        tags: storedTags(params.tags),
         metadata: params.metadata,
         caseIds,
       };
@@ -342,10 +353,29 @@ export class EvalDatasetStore {
     });
   }
 
+  update(params: EvalDatasetUpdateParams): Promise<EvalDatasetManifest> {
+    return this.mutate(async (store) => {
+      const dataset = this.dataset(store, params.datasetId);
+      const next: StoredDataset = {
+        ...dataset,
+        ...(params.label === undefined ? {} : { label: params.label }),
+        ...(params.description === undefined
+          ? {}
+          : { description: params.description.trim() || undefined }),
+        ...(params.tags === undefined ? {} : { tags: storedTags(params.tags) }),
+        updatedAt: new Date().toISOString(),
+      };
+      await this.saveDataset(store, next);
+      return this.view(store, next).dataset;
+    });
+  }
+
   upsertCase(params: EvalDatasetCaseUpsertParams): Promise<EvalDatasetCaseUpsertResult> {
     return this.mutate(async (store) => {
       const dataset = this.dataset(store, params.datasetId);
-      const input = params.case;
+      const input: EvalDatasetCaseInput = isEvalDatasetCaseRef(params.case)
+        ? this.storedCase(store, params.case.caseId)
+        : params.case;
       const { project } = dataset;
       const objectiveHash = objectiveHashOf(input);
       const identity = identityOf({ ...input, project, objectiveHash });
@@ -369,6 +399,7 @@ export class EvalDatasetStore {
       const entry: unknown = {
         ...existing,
         ...supplied,
+        tags: storedTags(params.tags ?? supplied.tags ?? existing?.tags),
         ...(params.metadataPatch
           ? {
               metadata: withEvalCaseProvenance(

@@ -2,6 +2,7 @@
 // cannot be stored neither stops the others nor disappears.
 import {
   type EvalDatasetCase,
+  type EvalDatasetCaseInput,
   type EvalDatasetCaseUpsertParams,
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateParams,
@@ -22,7 +23,6 @@ import {
   evalImportSources,
   evalImportStoredCase,
   type EvalImportTarget,
-  evalStoredCaseFields,
 } from './eval-import-model.js';
 
 /** Trial records read at once. Each names a whole package, so a long selection is not one burst. */
@@ -76,7 +76,7 @@ export async function saveEvalImport(
     problems: new Map(),
   };
   const ready: (Pick<EvalImportTarget, 'key' | 'project'> & {
-    fields: EvalDatasetCaseUpsertParams['case'];
+    fields: EvalDatasetCaseInput;
   })[] = [];
   const readable = targets.filter((target) => {
     if (!destination.datasetId || target.project === destination.project) return true;
@@ -126,7 +126,7 @@ export async function saveEvalImport(
     }
     const params: EvalDatasetCaseUpsertParams = {
       datasetId: outcome.datasetId,
-      case: match ? evalStoredCaseFields(match) : fields,
+      case: match ? { caseId: match.caseId } : fields,
     };
     try {
       const { case: entry } = await gateway.request<EvalDatasetCaseUpsertResult>(

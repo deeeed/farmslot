@@ -419,6 +419,10 @@
       "surface": "typed-command",
       "command": "farmslot eval dataset create"
     },
+    "eval.dataset.update": {
+      "surface": "typed-command",
+      "command": "farmslot eval dataset update"
+    },
     "eval.dataset.get": { "surface": "typed-command", "command": "farmslot eval dataset show" },
     "eval.dataset.list": { "surface": "typed-command", "command": "farmslot eval dataset list" },
     "eval.coverage.preflight": { "surface": "typed-command", "command": "farmslot eval coverage" },

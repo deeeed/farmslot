@@ -29,6 +29,7 @@ export interface EvalCaseDetailOptions {
   /** Opens Launch with only this case picked. */
   launch: () => void;
   saved: () => void;
+  tags: (entry: EvalDatasetCase) => unknown;
   pin: (arm: EvalArm) => unknown;
   /** The case's live trials, apart from the archived ones of the arms. */
   live: unknown;
@@ -85,6 +86,7 @@ export function renderEvalCaseDetail(options: EvalCaseDetailOptions) {
   return html`<div class="eval-panel-head">${back}${renderCaseBar(options, index)}</div>
     <div>
       <h2>${entry.label || entry.caseId}</h2>
+      ${options.tags(entry)}
       ${keyed(
         entry.caseId,
         html`<eval-case-provenance

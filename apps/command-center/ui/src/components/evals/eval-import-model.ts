@@ -3,7 +3,7 @@
 import {
   type EvalCase,
   type EvalDatasetCase,
-  type EvalDatasetCaseUpsertParams,
+  type EvalDatasetCaseInput,
   type EvalDatasetGetResult,
   evalExperimentSource,
   evalLaunchCaseProblem,
@@ -106,7 +106,7 @@ export function evalImportSources<T extends EvalTrialRow>(target: EvalImportTarg
   );
 }
 
-type ImportFields = EvalDatasetCaseUpsertParams['case'];
+type ImportFields = EvalDatasetCaseInput;
 
 export type EvalImportCase =
   | { fields: ImportFields; problem?: undefined }
@@ -206,20 +206,6 @@ export function evalImportStoredCase(
     )
       return entry;
   return undefined;
-}
-
-/** What names a stored case in an upsert. Every field left out keeps its stored value. */
-export function evalStoredCaseFields(entry: EvalDatasetCase): ImportFields {
-  const { caseId, taskProfile, source, objectiveHash, proof, baseCommit, headCommit } = entry;
-  return {
-    caseId,
-    taskProfile,
-    source,
-    objectiveHash,
-    ...(proof ? { proof } : {}),
-    ...(baseCommit ? { baseCommit } : {}),
-    ...(headCommit ? { headCommit } : {}),
-  };
 }
 
 export interface EvalImportDestination {

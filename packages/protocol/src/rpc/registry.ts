@@ -431,6 +431,7 @@ export const Methods = {
   EVAL_SUITE_CAP_GET: 'eval.suite.cap.get',
   EVAL_SUITE_CAP_UPDATE: 'eval.suite.cap.update',
   EVAL_DATASET_CREATE: 'eval.dataset.create',
+  EVAL_DATASET_UPDATE: 'eval.dataset.update',
   EVAL_DATASET_GET: 'eval.dataset.get',
   EVAL_DATASET_LIST: 'eval.dataset.list',
   EVAL_DATASET_CASE_UPSERT: 'eval.dataset.case.upsert',

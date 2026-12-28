@@ -12,6 +12,7 @@ import {
   evalCaseFilterGroups,
   type EvalDatasetCase,
   evalDatasetFilterGroups,
+  type EvalDatasetSummary,
   evalLiveFilterGroups,
   evalLiveRollups,
   evalLiveRollupView,
@@ -23,6 +24,8 @@ import {
   filterEvalDatasets,
   filterEvalRuns,
   filterEvalScorecardRuns,
+  isEvalDatasetCaseFields,
+  isEvalDatasetManifest,
   openEvalsTab,
 } from '../src/index.js';
 import { validViewRoute } from '../src/surfaces/view-links.js';
@@ -316,9 +319,94 @@ test('datasets filter by project, and cases by profile and split', () => {
   );
 });
 
+test('tags filter and search datasets and cases, and one tag is enough to show the choice', () => {
+  const dataset = (datasetId: string, tags?: string[]): EvalDatasetSummary => ({
+    version: 1,
+    kind: 'eval-dataset',
+    datasetId,
+    project: 'mobile',
+    label: datasetId,
+    createdAt: '',
+    updatedAt: '',
+    caseCount: 0,
+    ...(tags ? { tags } : {}),
+  });
+  const datasets = [dataset('one', ['cart', 'wave-1']), dataset('two', ['cart']), dataset('three')];
+  const found = (query: string) =>
+    filterEvalDatasets(datasets, link(query)).map(({ datasetId }) => datasetId);
+  assert.deepEqual(found('evalTag=cart'), ['one', 'two']);
+  assert.deepEqual(found('evalTag=car'), [], 'a tag is matched whole');
+  assert.deepEqual(found('q=wave-1'), ['one']);
+  assert.deepEqual(found('q=%23cart'), ['one', 'two']);
+  assert.deepEqual(evalDatasetFilterGroups(datasets, link()), [
+    {
+      field: EVAL_FILTER_VIEW.tag,
+      label: 'Tag',
+      options: [
+        { value: 'cart', label: '#cart' },
+        { value: 'wave-1', label: '#wave-1' },
+      ],
+    },
+  ]);
+  const labels = (rows: EvalDatasetSummary[], query = '') =>
+    evalDatasetFilterGroups(rows, link(query)).map((group) => group.label);
+  assert.deepEqual(labels([dataset('one', ['cart'])]), ['Tag']);
+  assert.deepEqual(labels([dataset('one')]), []);
+  assert.deepEqual(labels([dataset('one')], 'evalTag=gone'), ['Tag'], 'a set filter can be undone');
+
+  const entry = (caseId: string, tags?: string[]): EvalDatasetCase => ({
+    version: 1,
+    kind: 'eval-case',
+    caseId,
+    project: 'mobile',
+    taskProfile: 'dev',
+    objectiveHash: 'h',
+    createdAt: '',
+    updatedAt: '',
+    candidateStrategies: [],
+    source: { kind: 'merged-pr', repo: 'example/shop', prNumber: 7 },
+    ...(tags ? { tags } : {}),
+  });
+  const cases = [entry('x', ['flaky']), entry('y')];
+  assert.deepEqual(
+    filterEvalCases(cases, link('evalTag=flaky')).map(({ caseId }) => caseId),
+    ['x'],
+  );
+  assert.equal(filterEvalCases(cases, link('q=flaky')).length, 1);
+  assert.deepEqual(
+    evalCaseFilterGroups(cases, link()).map((group) => group.label),
+    ['Tag'],
+  );
+});
+
+test('stored tags are a list of text, and records without any stay readable', () => {
+  const manifest = {
+    version: 1,
+    kind: 'eval-dataset',
+    datasetId: 'one',
+    project: 'mobile',
+    label: 'One',
+    createdAt: '',
+    updatedAt: '',
+    items: [],
+  };
+  const fields = {
+    taskProfile: 'dev',
+    source: { kind: 'merged-pr', repo: 'example/shop', prNumber: 7 },
+  };
+  for (const tags of [undefined, [], ['cart']]) {
+    assert.equal(isEvalDatasetManifest({ ...manifest, tags }), true);
+    assert.equal(isEvalDatasetCaseFields({ ...fields, tags }), true);
+  }
+  for (const tags of ['cart', [1], null, {}]) {
+    assert.equal(isEvalDatasetManifest({ ...manifest, tags }), false);
+    assert.equal(isEvalDatasetCaseFields({ ...fields, tags }), false);
+  }
+});
+
 test('filters live in the link: valid to share, counted, cleared, and dropped with the tab', () => {
   const query =
-    'q=a&evalStatus=done&evalArm=none&evalProject=p&evalModel=m&evalProfile=dev&evalSplit=s';
+    'q=a&evalStatus=done&evalArm=none&evalProject=p&evalModel=m&evalProfile=dev&evalSplit=s&evalTag=t';
   assert.equal(validViewRoute(`#evals?${query}`), true);
   const view = link(`${query}&problem=dev&view=results`);
   const groups = evalLiveFilterGroups([], view);

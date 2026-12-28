@@ -38,6 +38,7 @@ export interface EvalMatrixOptions {
   base: EvalArm;
   coverage: EvalCoverageController;
   liveTrials: (entry: EvalDatasetCase) => unknown;
+  tags: (entry: EvalDatasetCase) => unknown;
   openEvidence: (trial: EvalBenchTrial, base?: EvalBenchTrial[]) => void;
 }
 
@@ -61,7 +62,7 @@ function renderTrial(
 }
 
 function renderCase(options: EvalMatrixOptions, entry: EvalDatasetCase) {
-  const { view, arms, base, coverage, liveTrials } = options;
+  const { view, arms, base, coverage, liveTrials, tags } = options;
   return html`<tr data-testid="eval-case-row">
     <th scope="row">
       <button class="case" @click=${() => view.set(fields.caseId, entry.caseId)}>
@@ -73,7 +74,7 @@ function renderCase(options: EvalMatrixOptions, entry: EvalDatasetCase) {
           evalCaseSplit(entry),
         )}${renderCoverageBadge(coverage.view(evalCoverageTarget(entry)))}
       </div>
-      ${entry.candidateStrategies.map((strategy) => strategy.label).join(' · ')}
+      ${tags(entry)} ${entry.candidateStrategies.map((strategy) => strategy.label).join(' · ')}
     </th>
     <td>${liveTrials(entry)}</td>
     ${arms.map(

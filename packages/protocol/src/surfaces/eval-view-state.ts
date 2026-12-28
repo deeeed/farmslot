@@ -57,6 +57,8 @@ export const EVAL_FILTER_VIEW = {
   model: viewTextField('evalModel'),
   profile: viewTextField('evalProfile'),
   split: viewTextField('evalSplit'),
+  /** A tag of the open list's rows: datasets, or the cases of the open dataset. */
+  tag: viewTextField('evalTag'),
 };
 
 /** Drops the search and filters of the list being left, so the next one opens whole. */

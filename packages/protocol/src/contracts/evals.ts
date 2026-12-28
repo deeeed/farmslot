@@ -241,6 +241,8 @@ export interface EvalDatasetManifest {
   project: string;
   label: string;
   description?: string;
+  /** Operator-only, normalized like run tags: they never reach a worker. */
+  tags?: string[];
   items: EvalDatasetItem[];
   metadata?: EvalMetadata;
 }
@@ -435,6 +437,8 @@ export interface EvalCase {
   referencePackageHash: string;
   referencePackagePath: string;
   label?: string;
+  /** Operator-only, normalized like run tags: they never reach a worker. */
+  tags?: string[];
   metadata?: EvalMetadata;
 }
 
@@ -742,6 +746,13 @@ export function isEvalMetadata(value: unknown): value is EvalMetadata {
   );
 }
 
+/** Tags as a caller or a record may hold them; writers normalize them with `normalizeRunTags`. */
+export function isEvalTags(value: unknown): value is string[] | undefined {
+  return (
+    value === undefined || (Array.isArray(value) && value.every((tag) => typeof tag === 'string'))
+  );
+}
+
 function isEvalDatasetItem(value: unknown): value is EvalDatasetItem {
   if (!isPlainRecord(value)) return false;
   return (
@@ -767,6 +778,7 @@ export function isEvalDatasetManifest(value: unknown): value is EvalDatasetManif
     isNonEmptyString(value.project) &&
     isNonEmptyString(value.label) &&
     isOptionalString(value.description) &&
+    isEvalTags(value.tags) &&
     Array.isArray(value.items) &&
     value.items.every(isEvalDatasetItem) &&
     (value.metadata == null || isEvalMetadata(value.metadata))
@@ -993,6 +1005,7 @@ function isEvalCase(value: unknown): value is EvalCase {
     typeof value.referencePackagePath === 'string' &&
     isOptionalString(value.label) &&
     isOptionalString(value.problemStatement) &&
+    isEvalTags(value.tags) &&
     (value.metadata == null || isEvalMetadata(value.metadata))
   );
 }

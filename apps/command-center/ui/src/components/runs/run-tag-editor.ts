@@ -46,6 +46,14 @@ export class RunTagEditor extends LitElement {
     .tag-pill:hover {
       background: ${unsafeCSS(colors.accent)}22;
     }
+    .tag-pill[aria-pressed='true'] {
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.accent)}33;
+    }
+    :is(.tag-pill, .tag-manage, .tag-save, .tag-cancel):focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accent)};
+      outline-offset: 2px;
+    }
     .tag-empty {
       color: ${unsafeCSS(colors.textMuted)};
       font-size: 10px;
@@ -108,6 +116,17 @@ export class RunTagEditor extends LitElement {
       align-items: center;
       text-decoration: none;
     }
+    .tag-pill,
+    .tag-input {
+      box-sizing: border-box;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 640px) {
+      :host([bare]) :is(.tag-pill, .tag-manage, .tag-save, .tag-cancel, .tag-input) {
+        min-height: 32px;
+      }
+    }
     .tag-error {
       flex-basis: 100%;
       color: ${unsafeCSS(colors.statusFail)};
@@ -132,6 +151,10 @@ export class RunTagEditor extends LitElement {
 
   @property({ reflect: true }) kind: 'tags' | 'tickets' = 'tags';
   @property({ type: Boolean }) compact = false;
+  /** Only the pills and the edit button, for a row or card that needs no label or empty text. */
+  @property({ type: Boolean, reflect: true }) bare = false;
+  /** The tag the list is filtered by; its pill shows as pressed. */
+  @property() activeTag?: string;
   @property({ attribute: false }) run?: RunListRow;
   @property({ attribute: false }) tags: readonly string[] = [];
   @property({ type: Boolean }) disabled = false;
@@ -217,6 +240,7 @@ export class RunTagEditor extends LitElement {
           <input
             id="tag-editor-input"
             class="tag-input"
+            data-testid="tag-input"
             placeholder=${tickets ? 'TEAM-123, TEAM-456' : 'demo, onboarding'}
             .value=${this.draft}
             ?disabled=${this.disabled || this.saving}
@@ -231,7 +255,12 @@ export class RunTagEditor extends LitElement {
               }
             }}
           />
-          <button class="tag-save" type="submit" ?disabled=${this.disabled || this.saving}>
+          <button
+            class="tag-save"
+            data-testid="tag-save"
+            type="submit"
+            ?disabled=${this.disabled || this.saving}
+          >
             ${this.saving ? 'Saving…' : 'Save'}
           </button>
           <button
@@ -249,7 +278,9 @@ export class RunTagEditor extends LitElement {
 
     return html`
       <div class="tag-row" @click=${(e: Event) => e.stopPropagation()}>
-        <span class="tag-label">${tickets ? 'Tickets' : 'Tags'}</span>
+        ${this.bare
+          ? nothing
+          : html`<span class="tag-label">${tickets ? 'Tickets' : 'Tags'}</span>`}
         ${tickets
           ? html`${tickets.tickets.map((ticket) =>
               ticket.url
@@ -267,17 +298,28 @@ export class RunTagEditor extends LitElement {
                 (tag) => html`
                   <button
                     class="tag-pill"
+                    data-testid="tag-pill"
                     title="Filter by tag ${tag}"
+                    aria-pressed=${this.activeTag === undefined
+                      ? nothing
+                      : String(this.activeTag === tag)}
                     @click=${() => this.filterTag?.(tag)}
                   >
                     #${tag}
                   </button>
                 `,
               )
-            : html`<span class="tag-empty">none</span>`}
+            : this.bare
+              ? nothing
+              : html`<span class="tag-empty">none</span>`}
         ${this.saveTags
-          ? html`<button class="tag-manage" ?disabled=${this.disabled} @click=${this.beginEdit}>
-              ${tags.length ? 'Manage' : '+ Add'}
+          ? html`<button
+              class="tag-manage"
+              data-testid="tag-manage"
+              ?disabled=${this.disabled}
+              @click=${this.beginEdit}
+            >
+              ${tags.length ? (this.bare ? 'Edit tags' : 'Manage') : this.bare ? '+ Tag' : '+ Add'}
             </button>`
           : nothing}
       </div>

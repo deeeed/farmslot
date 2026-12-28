@@ -44,4 +44,5 @@ function copyFilters(from: Pick<ViewStateValues, 'get'>, to: Pick<ViewStateValue
   copy(EVAL_FILTER_VIEW.model);
   copy(EVAL_FILTER_VIEW.profile);
   copy(EVAL_FILTER_VIEW.split);
+  copy(EVAL_FILTER_VIEW.tag);
 }

@@ -8,6 +8,7 @@ import {
   type EvalDatasetCreateParams,
   type EvalDatasetGetParams,
   type EvalDatasetListParams,
+  type EvalDatasetUpdateParams,
   type EvalExperimentCreateParams,
   type EvalSuiteCapGetParams,
   type EvalSuiteCapUpdateParams,
@@ -83,6 +84,7 @@ import {
   evalDatasetCreate,
   evalDatasetGet,
   evalDatasetList,
+  evalDatasetUpdate,
 } from '../methods/eval-datasets.js';
 import { familyObservabilityGet, familyReportGenerate } from '../methods/family-observability.js';
 import { intelligenceActionsSummary } from '../methods/intelligence.js';
@@ -201,6 +203,8 @@ async function routeEvalMethod(
       return handled(evalSuiteCapUpdate(p as EvalSuiteCapUpdateParams));
     case Methods.EVAL_DATASET_CREATE:
       return handled(evalDatasetCreate(p as EvalDatasetCreateParams));
+    case Methods.EVAL_DATASET_UPDATE:
+      return handled(evalDatasetUpdate(p as EvalDatasetUpdateParams));
     case Methods.EVAL_DATASET_GET:
       return handled(evalDatasetGet(p as EvalDatasetGetParams));
     case Methods.EVAL_DATASET_LIST:

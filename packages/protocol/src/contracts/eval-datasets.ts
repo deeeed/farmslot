@@ -8,6 +8,7 @@ import {
   isEvalMetadata,
   isEvalPackageSource,
   isEvalProofInput,
+  isEvalTags,
   isEvalTaskProfile,
 } from './evals.js';
 
@@ -64,6 +65,7 @@ export function isEvalDatasetCaseFields(value: unknown): value is EvalDatasetCas
       fields.referencePackageHash,
       fields.referencePackagePath,
     ].every(isOptionalText) &&
+    isEvalTags(fields.tags) &&
     (fields.metadata == null || isEvalMetadata(fields.metadata)) &&
     (fields.promptOrigin == null || isEvalPromptOrigin(fields.promptOrigin)) &&
     (fields.candidateStrategies == null ||
