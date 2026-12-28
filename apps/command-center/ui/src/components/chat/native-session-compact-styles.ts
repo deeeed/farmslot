@@ -24,6 +24,27 @@ export const nativeSessionCompactStyles = css`
     flex-wrap: wrap;
     overflow: visible;
   }
+  /* The composer scrolls, so even a hidden tooltip that leaves it on the right makes it scroll
+     sideways. In a narrow one, tooltips start at their row's left edge instead of their control. */
+  .composer {
+    container-type: inline-size;
+  }
+  @container (max-width: 560px) {
+    .quick-steer-bar,
+    .actions {
+      position: relative;
+    }
+    :is(.quick-steer-bar, .actions) > [data-tooltip] {
+      position: static;
+    }
+    .composer :is(.quick-steer-bar, .actions) > [data-tooltip]:not([data-tooltip=''])::after {
+      left: 0;
+      right: auto;
+      box-sizing: border-box;
+      max-width: min(260px, 100%);
+      transform: none;
+    }
+  }
   /* Compact inline mode for embedded Slot View & split-view panes */
   :host([compact]) {
     font-size: ${unsafeCSS(fonts.sizeXs)};

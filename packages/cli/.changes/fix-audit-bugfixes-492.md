@@ -1,0 +1,1 @@
+- `farmslot paths migrate --rollback` refuses before changing anything when an original volume lacks room for what it copies back.

@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
-import test, { mock } from 'node:test';
+import test, { mock, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
@@ -15,6 +15,23 @@ import {
   saveJournal,
 } from './paths-migrate.test-support.js';
 import { info } from './paths-migrate-io.js';
+
+/** Room for the journal and rewrites, not for the 4 MiB the original volume needs back. */
+const SMALL = { availableBytes: async () => 3 << 20 };
+
+async function crossVolume(t: TestContext) {
+  const f = await fixture(t);
+  const bulk = path.join(f.home, 'task-pins/pin/task/bulk.bin');
+  await fs.writeFile(bulk, Buffer.alloc(4 << 20, 1));
+  const plan = await planMigration(f.options);
+  for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+  await saveJournal(plan);
+  const move = plan.steps.find(
+    (step) => step.kind === 'move' && step.expected['pin/task/bulk.bin'],
+  );
+  assert.ok(move?.kind === 'move');
+  return { f, bulk, move };
+}
 
 test('cross-volume journal verifies files and tree bytes before deleting; rollback copies back', async (t) => {
   const f = await fixture(t);
@@ -55,6 +72,35 @@ for (const stop of ['move', 'write'] as const)
     await migratePaths(f.options, 'rollback');
     await assertLegacy(f);
   });
+
+test('rollback refuses when the original volume cannot hold what it copies back', async (t) => {
+  const { f, bulk, move } = await crossVolume(t);
+  await assertMigrated(f, await migratePaths(f.options, 'apply'));
+  await assert.rejects(migratePaths(f.options, 'rollback', SMALL), /Insufficient free space/);
+  assert.equal(await info(bulk), undefined);
+  await assertMigrated(f, await migratePaths(f.options, 'apply'));
+  assert.ok(await info(move.target));
+  await migratePaths(f.options, 'rollback');
+  await assertLegacy(f);
+  assert.equal((await info(bulk))?.size, 4 << 20);
+});
+
+test('rollback does not charge for originals an interrupted copy left in place', async (t) => {
+  const { f, bulk, move } = await crossVolume(t);
+  const interrupted = migratePaths(f.options, 'apply', {
+    checkpoint: async (plan, index) => {
+      const step = plan.steps[index];
+      if (step.target !== move.target || step.status !== 'done') return;
+      // As if killed after installing the copy, before removing its source.
+      await fs.cp(move.target, move.source, { recursive: true });
+      throw new Error('interrupted before source removal');
+    },
+  });
+  await assert.rejects(interrupted, /interrupted before source removal/);
+  await migratePaths(f.options, 'rollback', SMALL);
+  await assertLegacy(f);
+  assert.equal((await info(bulk))?.size, 4 << 20);
+});
 
 test('rollback resumes after interruption during cross-volume target removal', async (t) => {
   const f = await fixture(t);

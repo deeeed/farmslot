@@ -1,0 +1,1 @@
+- A tracker ticket and its attached spec that repeat a criterion under an `AC-N:` label now list it once.

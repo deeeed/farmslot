@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import type { Run, RunTicketData } from '@farmslot/protocol';
 
+import { acceptanceCriteriaFromMarkdown } from '../external/ticket-markdown.js';
 import { createRun, deleteRun, getRun, updateRun } from '../runs/store.js';
 
 import {
@@ -333,6 +334,50 @@ test('a context that is only an AC section adds criteria without touching the de
   );
   assert.equal(merged.description, trackerTicket.description);
   assert.deepEqual(merged.acceptanceCriteria, ['Tracker AC', 'Spec AC']);
+});
+
+test('a tracker ticket and its spec repeating a labelled criterion list it once', () => {
+  const section = [
+    '## Acceptance Criteria',
+    '- AC-1: Saves the draft',
+    '- **AC-2:** Restores it',
+    '- AC-3 - Clears it',
+  ].join('\n');
+  const ticket = {
+    ...trackerTicket,
+    acceptanceCriteria: acceptanceCriteriaFromMarkdown(section),
+  };
+  assert.equal(ticket.acceptanceCriteria[0], 'AC-1: Saves the draft');
+  const merged = mergeInitialContextIntoTicketData(ticket, section);
+  assert.strictEqual(merged, ticket);
+
+  const numbered = '## Acceptance Criteria\n1. AC-1: Saves the draft\n2. AC-4: Syncs it';
+  assert.deepEqual(mergeInitialContextIntoTicketData(ticket, numbered).acceptanceCriteria, [
+    ...ticket.acceptanceCriteria,
+    '2. Syncs it',
+  ]);
+
+  // The tracker's label-only layout has no hyphen and is already stripped there.
+  const unlabelled = {
+    ...trackerTicket,
+    acceptanceCriteria: acceptanceCriteriaFromMarkdown('AC1: Saves the draft'),
+  };
+  assert.deepEqual(
+    mergeInitialContextIntoTicketData(unlabelled, '## Acceptance Criteria\nAC1: Saves the draft')
+      .acceptanceCriteria,
+    ['Saves the draft'],
+  );
+
+  // Two criteria the ticket itself lists are never collapsed, nor is a label inside prose.
+  const authored = {
+    ...trackerTicket,
+    acceptanceCriteria: ['AC-1: Same', 'AC-2: Same', 'AC-1 and AC-2 agree'],
+  };
+  assert.deepEqual(
+    mergeInitialContextIntoTicketData(authored, '## Acceptance Criteria\n- AC-9: agree')
+      .acceptanceCriteria,
+    [...authored.acceptanceCriteria, 'agree'],
+  );
 });
 
 test('manual ticket data already carrying the spec is not duplicated', () => {

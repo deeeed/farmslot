@@ -8,7 +8,8 @@
  *   drain      releasing the turn runs the queue in order and empties the strip;
  *   card-kept  a worker's queued message arriving under an unanswered choice card leaves it open;
  *   setting    a `client-setting` card changes nothing until Apply, which reaches a second tab; Undo
- *              restores the saved value and another admin's client hears nothing.
+ *              restores the saved value and another admin's client hears nothing;
+ *   narrow     at 390x844 the composer never scrolls sideways; a reply to a relay names its sender.
  * Isolated (temp FARMSLOT_HOME/root, own ports). Needs Agent Chrome CDP (FARMSLOT_CDP_PORT, 9323).
  *   TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
  *     scripts/runner-validation/gateway/native-chat-queue-cards.mts --out <dir> [--only <node,...>]
@@ -26,10 +27,11 @@ import { parseArgs } from 'node:util';
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { proveClientSettingCard } from '../lib/client-setting-card-proof.mts';
-import { startProofBrowser } from '../lib/command-center-proof-browser.mts';
+import { startProofBrowser, watchPageErrors } from '../lib/command-center-proof-browser.mts';
 import { freePort, startReaper } from '../lib/isolated-stack.mts';
+import { proveNarrowComposer } from '../lib/narrow-composer-proof.mts';
 
-const NODES = ['focus', 'steer', 'queue', 'drain', 'card-kept', 'setting'] as const;
+const NODES = ['focus', 'steer', 'queue', 'drain', 'card-kept', 'setting', 'narrow'] as const;
 type ProofNode = (typeof NODES)[number];
 
 const { values } = parseArgs({
@@ -405,6 +407,12 @@ const run = async () => {
     await release();
     return proveClientSettingCard({ browser, output, route, operator: client, other, sendTurn });
   });
+  const page = await watchPageErrors(browser.uiUrl);
+  await check('narrow', async () => {
+    await release();
+    return proveNarrowComposer({ browser, page, route, sendTurn });
+  });
+  page.close();
 };
 
 try {

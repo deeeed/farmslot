@@ -5,7 +5,7 @@ description: Author or review a Farmslot backlog spec (.backlog/specs/**) — ru
 
 # FS Backlog Spec
 
-A spec under `.backlog/specs/` becomes a worker's contract: every acceptance criterion must be verifiable by the worker/reviewer inside one run. The gateway parses the `## Acceptance Criteria` section verbatim (`extractBacklogAcceptanceCriteria` in `services/gateway/src/backlog/spec.ts`), or, when there is none, every qualified `## … Acceptance Criteria` section, so write one criterion per line — a wrapped line becomes a second criterion when filed.
+A spec under `.backlog/specs/` becomes a worker's contract: every acceptance criterion must be verifiable by the worker/reviewer inside one run. The gateway reads one criterion per line from the `## Acceptance Criteria` section (`extractBacklogAcceptanceCriteria` in `services/gateway/src/backlog/spec.ts`), or, when there is none, every qualified `## … Acceptance Criteria` section, leaving out bullets, checkboxes, leading `AC-N:` labels, `###` subheadings, rules and fenced code. Keep each criterion on one line — a wrapped line becomes a second criterion when filed.
 
 ## Step 1 — Deterministic lint (required)
 

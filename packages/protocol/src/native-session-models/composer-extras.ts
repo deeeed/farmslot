@@ -1,3 +1,4 @@
+import { classifyNativeUserMessage } from '../client-cache/native-message-origin.js';
 import { formatNativeAttachmentBytes } from '../rpc/native-attachment.js';
 
 /** A paste this long, by either measure, becomes a chip instead of filling the composer. */
@@ -7,6 +8,7 @@ export const PASTE_CHIP_MIN_CHARS = 400;
 export const REPLY_QUOTE_MAX_LINES = 6;
 export const REPLY_QUOTE_MAX_CHARS = 400;
 const REPLY_PREVIEW_MAX_CHARS = 140;
+const REPLY_SENDER_MAX_CHARS = 80;
 
 /** Pasted text held beside the typed draft until the message is sent. */
 export interface ComposerPaste {
@@ -21,6 +23,8 @@ export interface ComposerReplyTarget {
   label: string;
   /** One line for the banner above the composer. */
   preview: string;
+  /** The quote's first line when neither the operator nor the agent wrote the message. */
+  relayHeader?: string;
   quote: string;
 }
 
@@ -32,7 +36,7 @@ const REPLY_HEADERS = {
 const CARD_FENCE = /^```farmslot-card\b[\s\S]*?^```[ \t]*$/gm;
 /** A quote this module put before a message: replying to a reply quotes only what it added. */
 const LEADING_REPLY_QUOTE =
-  /^> Replying to (?:my|your) earlier message:[^\n]*(?:\n>[^\n]*)*(?:\n|$)/;
+  /^> Replying to (?:(?:my|your) earlier|the watch|[^\n]+'s) message:[^\n]*(?:\n>[^\n]*)*(?:\n|$)/;
 
 export function pasteLineCount(text: string): number {
   return text.replace(/\n+$/, '').split('\n').length;
@@ -69,6 +73,15 @@ function clip(text: string, maxChars: number): string {
     .trimEnd()}…`;
 }
 
+/** A message in the operator's place can be another session's relay or a watch's wake. */
+function relayHeader(text: string): string | undefined {
+  const origin = classifyNativeUserMessage(text);
+  if (origin.kind === 'watch') return 'Replying to the watch message:';
+  if (origin.kind === 'worker')
+    return `Replying to ${clip(origin.name, REPLY_SENDER_MAX_CHARS)}'s message:`;
+  return undefined;
+}
+
 export function composerReplyTarget(
   author: ComposerReplyTarget['author'],
   label: string,
@@ -76,18 +89,20 @@ export function composerReplyTarget(
 ): ComposerReplyTarget {
   const shown = text.replace(CARD_FENCE, '').trim() || '[interactive card]';
   const own = shown.replace(LEADING_REPLY_QUOTE, '').trim() || shown;
+  const header = author === 'user' ? relayHeader(text) : undefined;
   const lines = own.split('\n');
   const kept = lines.slice(0, REPLY_QUOTE_MAX_LINES).join('\n').trimEnd();
   return {
     author,
     label,
+    ...(header ? { relayHeader: header } : {}),
     preview: clip(own.replace(/\s+/g, ' '), REPLY_PREVIEW_MAX_CHARS),
     quote: clip(lines.length > REPLY_QUOTE_MAX_LINES ? `${kept}\n…` : kept, REPLY_QUOTE_MAX_CHARS),
   };
 }
 
 function replyBlock(reply: ComposerReplyTarget): string {
-  return [REPLY_HEADERS[reply.author], ...reply.quote.split('\n')]
+  return [reply.relayHeader ?? REPLY_HEADERS[reply.author], ...reply.quote.split('\n')]
     .map((line) => (line ? `> ${line}` : '>'))
     .join('\n');
 }
