@@ -67,16 +67,13 @@ import {
   GatewayRequestTimeoutError,
   normalizeGatewayRequestOptions,
 } from './gateway-request-timeout.js';
+import { persistGatewaySelection, saveGatewayCredential } from './gateway-state-scope.js';
 import {
   clearGatewayMemoryAuth,
   filterConnectableGatewayUrls,
-  GATEWAY_CANDIDATES_STORAGE_KEY,
   GATEWAY_SESSION_EXPIRY_STORAGE_KEY,
   GATEWAY_SIGNED_OUT_STORAGE_KEY,
-  GATEWAY_SOURCE_STORAGE_KEY,
-  GATEWAY_URL_STORAGE_KEY,
   gatewayWebSocketToHttpOrigin,
-  replaceStoredGatewayAuthForHttp,
   setGatewayMemoryAuth,
 } from './gateway-url.js';
 import { LocalNetworkAccessGate } from './local-network-access.js';
@@ -397,7 +394,7 @@ export class GatewayClient {
             this.disposed
           )
             throw new PersonSessionCommittedError('Gateway connection changed during sign-in.');
-          replaceStoredGatewayAuthForHttp({});
+          saveGatewayCredential({});
           this.auth = { token: grant.accessToken };
           setGatewayMemoryAuth(this.auth, this.url, this.person);
           syncBrowserHttpAuthCookie({}, this.url);
@@ -676,7 +673,7 @@ export class GatewayClient {
       forgetLogin: async () => {
         await saveDesktopCredentials({});
         localStorage.removeItem(GATEWAY_SESSION_EXPIRY_STORAGE_KEY);
-        replaceStoredGatewayAuthForHttp({});
+        saveGatewayCredential({});
         localStorage.setItem(GATEWAY_SIGNED_OUT_STORAGE_KEY, 'true');
       },
       closeSession: () => {
@@ -1007,7 +1004,7 @@ export class GatewayClient {
       if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
       if (!this.explicitSignIn) {
         await saveDesktopCredentials({});
-        replaceStoredGatewayAuthForHttp({});
+        saveGatewayCredential({});
         throw new GatewayRequestError(
           'Sign in again to create a device session.',
           'AUTH_PERSON_SESSION_REQUIRED',
@@ -1043,7 +1040,7 @@ export class GatewayClient {
           'AUTH_FAILED',
         );
       await saveDesktopCredentials(this.auth, this.rememberMe);
-      replaceStoredGatewayAuthForHttp(this.auth);
+      saveGatewayCredential(this.auth);
       setGatewayMemoryAuth(this.auth, this.url);
       syncBrowserHttpAuthCookie(this.auth, this.url);
     } else if (isDesktopClient() && getDesktopConnection()?.pending && result.authMode === 'none') {
@@ -1378,12 +1375,7 @@ export class GatewayClient {
   }
 
   private persistConnection(): void {
-    if (isDesktopClient() || this.source === 'implicit') {
-      return;
-    }
-    localStorage.setItem(GATEWAY_URL_STORAGE_KEY, this.url);
-    localStorage.setItem(GATEWAY_CANDIDATES_STORAGE_KEY, JSON.stringify(this.urls));
-    localStorage.setItem(GATEWAY_SOURCE_STORAGE_KEY, 'stored');
+    if (!isDesktopClient()) persistGatewaySelection(this.url, this.urls, this.source);
   }
 
   private rejectAllPending(reason: string): void {

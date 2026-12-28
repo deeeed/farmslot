@@ -14,6 +14,12 @@ ipcRenderer.on('desktop:navigate', (_event, route) => {
 contextBridge.exposeInMainWorld('farmslotDesktop', {
   loadConnection: () => ipcRenderer.invoke('desktop:load-connection'),
   saveConnection: (connection) => ipcRenderer.invoke('desktop:save-connection', connection),
+  // Saved gateways, by id, name and address. No credential crosses this bridge.
+  listProfiles: () => ipcRenderer.invoke('desktop:list-profiles'),
+  saveProfile: (profile) => ipcRenderer.invoke('desktop:save-profile', profile),
+  switchProfile: (id) => ipcRenderer.invoke('desktop:switch-profile', id),
+  renameProfile: (id, name) => ipcRenderer.invoke('desktop:rename-profile', id, name),
+  deleteProfile: (id) => ipcRenderer.invoke('desktop:delete-profile', id),
   openUi: () => ipcRenderer.invoke('desktop:open-ui'),
   saveDevelopment: (value) => ipcRenderer.invoke('desktop:save-development', value),
   copyCurrentLink: () => ipcRenderer.invoke('desktop:copy-current-link'),

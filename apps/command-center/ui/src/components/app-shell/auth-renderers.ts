@@ -27,6 +27,16 @@ function renderTlsMissingHint(gatewayUrl: string) {
   </div>`;
 }
 
+/** The way back to another saved gateway while this one is unreachable or wants a sign-in. */
+function renderGatewaySwitcher(host: AppShellHost) {
+  return renderLazyView(
+    shellLazyPanels,
+    'gateway-switcher',
+    () => html`<gateway-switcher style="margin-top:14px"></gateway-switcher>`,
+    host,
+  );
+}
+
 // `<lna-prompt>` below registers lazily (local-network-access-check.ts) once a
 // socket is held for the user's permission.
 export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
@@ -38,6 +48,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
           <div class="onboarding-actions">
             <a href="/settings">Open connection settings</a>
           </div>
+          ${renderGatewaySwitcher(host)}
         </div>
       </section>
     `;
@@ -108,6 +119,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
               <a href="#doctor">Open doctor</a>
               <a href="#home">Continue to Home</a>
             </div>
+            ${renderGatewaySwitcher(host)}
           </article>
         </div>
       </div>
@@ -231,6 +243,7 @@ export function renderAuthScreen(host: AppShellHost) {
       >
         Connect
       </button>
+      ${renderGatewaySwitcher(host)}
     </form>
   `;
 }

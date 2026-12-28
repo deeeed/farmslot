@@ -1,7 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-
-import { parsePersonSessionAuth, parsePersonSessionToken } from '@farmslot/protocol';
+import { parsePersonSessionAuth } from '@farmslot/protocol';
 
 export function normalizeGatewayUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || rawUrl.length > 2048) {
@@ -75,44 +72,4 @@ export function validateConnection(value) {
     connection.personSession = session;
   }
   return connection;
-}
-
-export function createConnectionStore(directory, encryption) {
-  const path = join(directory, 'connection.encrypted');
-  return {
-    async load() {
-      let data;
-      try {
-        data = await readFile(path);
-      } catch (error) {
-        if (error.code === 'ENOENT') return null;
-        throw error;
-      }
-      if (!encryption.isEncryptionAvailable())
-        throw new Error('macOS credential encryption is unavailable.');
-      return validateConnection(JSON.parse(encryption.decryptString(data)));
-    },
-    async save(value) {
-      const connection = validateConnection(value);
-      if (connection.pending) throw new Error('Verify the pending sign-in before saving it.');
-      if (connection.password)
-        throw new Error(
-          'Passwords cannot be saved. Sign in through Command Center to create a device session.',
-        );
-      if (connection.token && parsePersonSessionToken(connection.token, 'fsa'))
-        throw new Error('Access tokens must stay in memory.');
-      if (!connection.rememberMe) {
-        await rm(path, { force: true });
-        await rm(`${path}.tmp`, { force: true });
-        return connection;
-      }
-      if (!encryption.isEncryptionAvailable())
-        throw new Error('macOS credential encryption is unavailable.');
-      const data = encryption.encryptString(JSON.stringify(connection));
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      await writeFile(`${path}.tmp`, data, { mode: 0o600 });
-      await rename(`${path}.tmp`, path);
-      return connection;
-    },
-  };
 }

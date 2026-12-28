@@ -1,0 +1,2 @@
+- Save several gateways by name and switch between them in one click from the connection popover, the sign-in screen or the connect screen. Each gateway keeps its own sign-in and open panes.
+- A connect link to another gateway no longer presents the previous gateway's saved token to it, and file and media requests go straight to the selected gateway instead of the one serving the page.

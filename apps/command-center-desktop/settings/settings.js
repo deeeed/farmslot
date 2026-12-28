@@ -68,6 +68,38 @@ try {
 }
 button.disabled = false;
 
+/** One click connects to a gateway saved earlier. Naming and removal live in Command Center. */
+async function renderSavedGateways() {
+  const { activeProfileId, profiles } = await window.farmslotDesktop.listProfiles();
+  const others = profiles.filter(({ id }) => id !== activeProfileId);
+  document.querySelector('#saved-gateways').hidden = others.length === 0;
+  document.querySelector('#saved-gateway-list').replaceChildren(
+    ...others.map(({ id, name, url }) => {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${name} (${url})`;
+      const connect = document.createElement('button');
+      connect.type = 'button';
+      connect.textContent = `Connect to ${name}`;
+      connect.addEventListener('click', async () => {
+        connect.disabled = true;
+        try {
+          await window.farmslotDesktop.switchProfile(id);
+          await window.farmslotDesktop.openUi();
+        } catch (cause) {
+          error.textContent = cause.message;
+          connect.disabled = false;
+        }
+      });
+      item.append(label, connect);
+      return item;
+    }),
+  );
+}
+await renderSavedGateways().catch((cause) => {
+  error.textContent = `Could not read the saved gateways. ${cause.message}`;
+});
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   error.textContent = '';

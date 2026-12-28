@@ -4,6 +4,7 @@ import { getDesktopConnection } from '../desktop-connection.js';
 import {
   GATEWAY_URL_STORAGE_KEY,
   gatewayWebSocketToHttpOrigin,
+  isLoopbackHostname,
   readGatewayAuth,
   withGatewayHttpAccess,
 } from '../gateway-url.js';
@@ -82,9 +83,34 @@ export function readGatewayHttpLocation(): GatewayHttpLocation | null {
   };
 }
 
+interface ImportMetaWithEnv extends ImportMeta {
+  env?: { PROD?: boolean; VITE_FARMSLOT_DEV_GATEWAY_PORT?: string };
+}
+
+/**
+ * Whether `/api` on this page's origin is answered by `gatewayOrigin`: the gateway that serves the
+ * page, or the one the dev server proxies to. For any other gateway a same-origin path would hand
+ * that gateway's credential to this one.
+ */
+export function pageServesGateway(
+  pageOrigin: string,
+  gatewayOrigin: string,
+  env = (import.meta as ImportMetaWithEnv).env,
+): boolean {
+  const page = new URL(pageOrigin);
+  const gateway = new URL(gatewayOrigin);
+  if (page.origin === gateway.origin) return true;
+  const sameMachine =
+    page.hostname === gateway.hostname ||
+    (isLoopbackHostname(page.hostname) && isLoopbackHostname(gateway.hostname));
+  if (!sameMachine) return false;
+  if (env?.PROD) return page.protocol === gateway.protocol && page.port === gateway.port;
+  return gateway.port === (env?.VITE_FARMSLOT_DEV_GATEWAY_PORT || '7777');
+}
+
 /**
  * Strip a gateway absolute URL to a same-origin path so dev-mode requests go through
- * Vite's /api proxy. Hosted /cc/ keeps the full gateway URL (UI and gateway differ).
+ * Vite's /api proxy. Hosted /cc/ and a gateway other than the page's own keep the full URL.
  */
 export function sameOriginGatewayHttpUrl(
   url: string,
@@ -98,7 +124,9 @@ export function sameOriginGatewayHttpUrl(
     const parsed = new URL(url, locationLike.href);
     if (
       parsed.origin === locationLike.origin ||
-      (parsed.origin === gatewayOrigin && !hostedCommandCenter)
+      (parsed.origin === gatewayOrigin &&
+        !hostedCommandCenter &&
+        pageServesGateway(locationLike.origin, gatewayOrigin))
     ) {
       return `${parsed.pathname}${parsed.search}${parsed.hash}`;
     }

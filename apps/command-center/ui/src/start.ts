@@ -3,10 +3,12 @@
 import './components/app-shell.js';
 import './components/resource-store-notice.js';
 
+import { reloadWindow } from './utils/app-shell-routing.js';
 import { requestPermission } from './utils/notifications.js';
 import { navigateHash } from './utils/url-state.js';
 import { initializeDesktopAttention } from './desktop-attention.js';
 import { gateway } from './gateway-client.js';
+import { onGatewaySwitchedElsewhere } from './gateway-profiles.js';
 import { initializeResourceCache } from './resource-cache.js';
 import { initState, onWorkspaceOwnerChange } from './state.js';
 
@@ -30,6 +32,13 @@ requestPermission();
 
 // macOS can leave a socket looking open after sleep even though its transport died.
 window.farmslotDesktop?.onResume(() => gateway.reconnect());
+
+// One browser is on one gateway: when another tab switches, follow it with a fresh document.
+onGatewaySwitchedElsewhere(() => {
+  gateway.disconnect();
+  navigateHash('#home', 'replace');
+  reloadWindow();
+});
 
 // Connect to the gateway
 gateway.connect();

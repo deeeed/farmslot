@@ -23,7 +23,8 @@ import {
 import { buildAppMenuItem, buildEditMenuItem, buildViewMenuItem } from './app-menus.mjs';
 import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
-import { createConnectionStore, validateConnection } from './connection.mjs';
+import { registerConnectionIpc } from './connection-ipc.mjs';
+import { createConnectionStore } from './connection-profiles.mjs';
 import { routeFromProfileLink } from './deep-links.mjs';
 import { menuAccelerators, parseMenuShortcuts } from './menu-shortcuts.mjs';
 import { attachHistoryNavigation, buildHistoryMenuItem } from './navigation-history.mjs';
@@ -1017,43 +1018,34 @@ if (!app.requestSingleInstanceLock()) {
       }
       app.dock?.setIcon(join(root, 'build', profile.icon));
       createTray();
-      ipcMain.handle('desktop:load-connection', (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        return connection;
-      });
-      ipcMain.handle('desktop:save-connection', async (event, value) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        const candidate = validateConnection(value);
-        if (candidate.pending && connection?.personSession)
-          throw new Error('Sign out this device before switching accounts.');
-        const previousUrl = connection?.url ?? null;
-        connection = candidate.pending ? candidate : await store.save(candidate);
-        let reloaded = false;
-        if (candidate.pending) {
-          // Keep the renderer alive so an in-progress password/pairing sign-in exchange can complete.
-          await resetUiToBaked({ reload: false });
-        } else if (candidate.personSession === null || previousUrl !== connection.url) {
-          reloaded = await resetUiToBaked({ reload: true });
-        } else {
-          updateTray();
-        }
-        const nextCsp = contentSecurityPolicyForConnection(connection);
-        if (
-          !reloaded &&
-          window &&
-          !window.isDestroyed() &&
-          shouldReloadUiForCspChange({
+      registerConnectionIpc(ipcMain, {
+        store,
+        assertSender: (event) =>
+          assertTrustedSender(event, window, server.origin, developmentUrl()),
+        getConnection: () => connection,
+        setConnection: (next) => {
+          connection = next;
+        },
+        resetUi: resetUiToBaked,
+        refreshTray: updateTray,
+        forgetRoute: () => {
+          pendingRoute = null;
+          savePreferences({ route: '#home' });
+          attention = { connected: false, ready: false, decisions: 0 };
+        },
+        reloadForCsp: () => {
+          if (!window || window.isDestroyed()) return;
+          const reload = shouldReloadUiForCspChange({
             isPending: connection.pending === true,
             previousCsp: lastServedUiCsp,
-            nextCsp,
+            nextCsp: contentSecurityPolicyForConnection(connection),
             isOnUiPage: isUiPage(window.webContents.getURL(), server.origin, developmentUrl()),
-          })
-        ) {
-          window.webContents.reloadIgnoringCache();
-        }
-        if (!connection.pending && !developmentUrl()) {
-          void checkUiUpdate({ notify: true });
-        }
+          });
+          if (reload) window.webContents.reloadIgnoringCache();
+        },
+        checkUiUpdate: () => {
+          if (!developmentUrl()) void checkUiUpdate({ notify: true });
+        },
       });
       ipcMain.handle('desktop:load-preferences', (event) => {
         assertTrustedSender(event, window, server.origin, developmentUrl());
