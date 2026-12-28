@@ -19,7 +19,7 @@ export function readHideTestsPref(): boolean {
   return browserViewState.get(hideTestsField);
 }
 export function writeHideTestsPref(hide: boolean): void {
-  browserViewState.set(hideTestsField, hide);
+  browserViewState.set(hideTestsField, hide, 'replace');
 }
 export function subscribeHideTestsPref(listener: (hide: boolean) => void): () => void {
   return browserViewState.subscribe(() => listener(readHideTestsPref()));

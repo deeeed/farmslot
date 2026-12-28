@@ -83,7 +83,11 @@ export class SubtaskOpenState {
         return browserViewState.get(viewToggleOverrideField('subtasks', key, initial));
       },
       set: (id, open) => {
-        browserViewState.set(viewToggleOverrideField('subtasks', `${run}:${id}`, false), open);
+        browserViewState.set(
+          viewToggleOverrideField('subtasks', `${run}:${id}`, false),
+          open,
+          'replace',
+        );
       },
     };
     this.scopes.set(run, scope);

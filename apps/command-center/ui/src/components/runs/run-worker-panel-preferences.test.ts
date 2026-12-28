@@ -16,7 +16,7 @@ test('worker disclosures round-trip through the URL, retain run binding and omit
   Object.defineProperty(globalThis, 'history', {
     configurable: true,
     value: {
-      pushState(_data: unknown, _title: string, url: string) {
+      replaceState(_data: unknown, _title: string, url: string) {
         location.hash = url;
       },
     },

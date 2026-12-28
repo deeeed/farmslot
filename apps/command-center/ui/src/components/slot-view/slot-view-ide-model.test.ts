@@ -21,7 +21,7 @@ test('every tab has one place', () => {
   assert.equal(panelTool('gone'), 'session', 'a tool saved by another version is the chat');
 });
 
-test('a panel docks left, right or below, and right when a saved dock is unknown', () => {
+test('a chat docks left, right or below, and right when a saved dock is unknown', () => {
   assert.deepEqual(['left', 'right', 'bottom', 'top', undefined].map(panelDock), [
     'left',
     'right',

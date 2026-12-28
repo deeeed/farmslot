@@ -194,6 +194,26 @@ Two modes meant two places for the same chat, and a slot saved in Chat mode had 
 
 This replaces the modes of Amendment 2 and what Amendment 1 says about Slot View's main column and toolbar. The shared workbench stays, for Session Detail.
 
+## Amendment 4 (2026-12-28): the chat in a column of its own
+
+Amendment 3 moved the whole panel, so a chat beside the editor took Terminal, Task and Problems with it, and none of them could be read next to the conversation. Now only the chat moves:
+
+| Dock              | Layout, left to right                                                                          |
+| ----------------- | ---------------------------------------------------------------------------------------------- |
+| `left`            | Chat, activity bar and sidebar, editor over the panel, rail                                    |
+| `right` (default) | Activity bar and sidebar, editor over the panel, chat, rail                                    |
+| `bottom`          | Activity bar and sidebar, editor over the panel, rail. The chat is the first tab of that panel |
+
+**Beside the editor, the chat and the panel are independent.** The chat has the full height. The panel holds Terminal, Task, Problems and the other tools, never a second Chat tab, and is closed until the operator or a link opens it. Each has its own button in the rail and its own size. It opens with Task until another tool is chosen, never with a gate, and the address names the tool it shows.
+
+**Changing the dock shows the chat and keeps the panel.** Docked below, the chat becomes the tab on screen. When it leaves, the panel has its last tool again if it was open. A slot without structured chat has its terminal in place of the chat.
+
+**The chat has one place in the page.** Styles alone put it left, right or under the tabs of the panel, so it never mounts again and a half-typed message stays.
+
+**Less room** works as in Amendment 3, with the chat in place of the panel: below 740px the chat stays and the panel comes with the editor or the streams. Where one place is shown at a time, the chat is a tab of the panel, whatever the dock.
+
+**Storage:** under `slot-ide`, `panel` keeps saying whether the chat, or the panel that holds it, is open. `tools` says it for the panel beside a chat. `left`, `right` and `bottom` are the three sizes; the panel has `bottom` with and without the chat.
+
 ## References
 
 - ADR-009: Slot Workspace Architecture (predecessor)

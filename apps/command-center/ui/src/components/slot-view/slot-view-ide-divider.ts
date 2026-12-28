@@ -7,7 +7,7 @@ const LABELS: Record<IdeSize, string> = {
   sidebar: 'Resize the sidebar',
   left: 'Resize the chat panel',
   right: 'Resize the chat panel',
-  bottom: 'Resize the chat panel',
+  bottom: 'Resize the panel',
   streams: 'Resize the streams',
   split: 'Resize the two editors',
 };
@@ -22,12 +22,17 @@ interface DragStart {
 const starts = new WeakMap<Element, DragStart>();
 
 function startOf(name: IdeSize, divider: Element, grow: 1 | -1, event: PointerEvent): DragStart {
-  // The panel follows its divider in the page wherever it is docked, so it never mounts again.
+  // The chat follows its divider in the page wherever it is docked, so it never mounts again.
   const after = grow === -1 || name === 'left';
   const sized = after ? divider.nextElementSibling : divider.previousElementSibling;
   const box = sized?.getBoundingClientRect();
   const row = divider.parentElement?.getBoundingClientRect().width ?? 0;
-  if (name === 'bottom') return { at: event.clientY, size: box?.height ?? 0, unit: 1 };
+  if (name === 'bottom') {
+    // Everything below the divider: the panel, with the chat under its tabs when it is docked there.
+    const floor = divider.closest('.sv-ide')?.getBoundingClientRect().bottom ?? 0;
+    const top = divider.getBoundingClientRect().bottom;
+    return { at: event.clientY, size: floor - top, unit: 1 };
+  }
   const width = box?.width ?? 0;
   if (name !== 'split' || !(row > 0)) return { at: event.clientX, size: width, unit: 1 };
   return { at: event.clientX, size: (width / row) * 100, unit: 100 / row };

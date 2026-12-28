@@ -421,6 +421,40 @@ test('a selected canvas or hash-linked step stays visible while progress is coll
   rememberCollapsiblePanel('run-step-progress', true, true);
 });
 
+test('open step progress lists every step whoever is at work, without repeating the current one', () => {
+  const step = (name: string, status: Run['steps'][number]['status']) => ({ name, status });
+  const monitored = [step('monitor', 'done')];
+  const working: Partial<Run>[] = [
+    { status: 'monitoring', steps: [step('monitor', 'running')] },
+    { status: 'reviewing', steps: [...monitored, step('review', 'running')] },
+    {
+      status: 'reviewing',
+      steps: [...monitored, step('review', 'running')],
+      agentContexts: [agent('review-fix')],
+    },
+    {
+      status: 'human-gating',
+      steps: [...monitored, step('human-gate', 'running')],
+      agentContexts: [agent('review-fix')],
+    },
+    { status: 'fixing', steps: [...monitored, step('ci-watch', 'running')] },
+  ];
+  const element = pipeline();
+  for (const change of working) {
+    element.run = { ...run, ...change };
+    const text = litText(element.render());
+    assert.match(text, /<progress-tracker/, `${change.status} lists its steps`);
+    assert.doesNotMatch(text, /<run-checklist-progress/);
+  }
+  // The inspector of the step at work already lists them.
+  element.selectedStepName = 'monitor';
+  assert.doesNotMatch(litText(element.render()), /<progress-tracker/);
+  element.selectedStepName = undefined;
+  // What the list does not say is still said.
+  element.taskProgressNotice = { kind: 'saved', text: 'Saved progress' };
+  assert.match(litText(element.render()), /<run-checklist-progress[\s\S]*<progress-tracker/);
+});
+
 test('background transfer activity never inserts a row above the live panels', async () => {
   const element = pipeline();
   const afterCanvas = () => {

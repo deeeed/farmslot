@@ -8,32 +8,29 @@ import type { TabInfo } from '../workspace/tab-bar.js';
 
 import type { SlotView } from './slot-view.js';
 import { renderIdeDivider } from './slot-view-ide-divider.js';
+import { isSidebarTool, type SidebarTool } from './slot-view-ide-model.js';
 import {
-  isSidebarTool,
-  PANEL_DOCKS,
-  type PanelDock,
-  type PanelTool,
-  type SidebarTool,
-  slotTabArea,
-} from './slot-view-ide-model.js';
+  gateBadge,
+  mountedTools,
+  ownerOf,
+  renderChat,
+  renderPanel,
+} from './slot-view-ide-panel-renderers.js';
 import {
   renderFileNotice,
-  renderGateCard,
   renderNewFilePrompt,
   renderRecoveryOverlay,
-  renderRunPanel,
-  renderSession,
-  type ToolButton,
   toolButtons,
 } from './slot-view-main-renderers.js';
 import { slotViewSession } from './slot-view-session-model.js';
 import { isFileTab, slotItem, slotTool } from './slot-view-tabs.js';
-import { isKeptSlotTab, slotTabLabel, slotViewGate } from './slot-view-workbench.js';
+import { slotTabLabel, slotViewGate } from './slot-view-workbench.js';
 import { renderSlotViewTab } from './slot-view-workbench-renderers.js';
 
-/** Lists on the left, files in the middle, and the chat docked on either side of them or below. */
+/** Lists on the left, files over their panel, and the chat outside both or as a tab of that panel. */
 export function renderSlotViewBody(view: SlotView) {
   const layout = view._workbench;
+  const center = layout.sees('editor') || layout.sees('streams');
   return html`${layout.noticeInEditor ? nothing : renderFileNotice(view)}
     <div
       class="sv-body sv-ide ${layout.narrow ? 'narrow' : layout.tight ? 'tight' : ''}"
@@ -41,11 +38,14 @@ export function renderSlotViewBody(view: SlotView) {
       data-area=${layout.narrow ? layout.area : ''}
     >
       ${renderActivityBar(view)} ${renderSidebar(view)}
-      <div class="sv-ide-main" data-dock=${layout.panelDock}>
-        <div class="sv-ide-center" ?hidden=${!layout.sees('editor') && !layout.sees('streams')}>
-          ${renderEditors(view)} ${renderStreams(view)}
+      <div class="sv-ide-main" data-dock=${layout.detached ? layout.panelDock : 'bottom'}>
+        <div class="sv-ide-stack" ?hidden=${!center && !layout.sees('panel')}>
+          <div class="sv-ide-center" ?hidden=${!center}>
+            ${renderEditors(view)} ${renderStreams(view)}
+          </div>
+          ${renderPanel(view)}
         </div>
-        ${renderPanel(view)}
+        ${renderChat(view)}
       </div>
       ${renderRail(view)} ${renderRecoveryOverlay(view)}
     </div>`;
@@ -54,7 +54,7 @@ export function renderSlotViewBody(view: SlotView) {
 // --- Activity bar and sidebar ---
 
 /** 16x16 outlines in the button's own color, as in the app's own sidebar. */
-const ICONS: Record<SidebarTool | 'editor' | 'chat' | 'streams', string> = {
+const ICONS: Record<SidebarTool | 'editor' | 'chat' | 'panel' | 'streams', string> = {
   files: 'M5.5 1.75h4.75l3 3v6.5H5.5zM10 2v3h3M2.75 4.75v9.5h7.5',
   search: 'M10.75 6.5a4.25 4.25 0 1 1-8.5 0 4.25 4.25 0 0 1 8.5 0zM9.6 9.6l4.4 4.4',
   changes:
@@ -63,6 +63,7 @@ const ICONS: Record<SidebarTool | 'editor' | 'chat' | 'streams', string> = {
   info: 'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 7.5V11M8 5h.01',
   editor: 'M5.5 4 1.75 8l3.75 4M10.5 4l3.75 4-3.75 4',
   chat: 'M2 2.75h12v8.5H7.5L4.5 14v-2.75H2z',
+  panel: 'M2 2.75h12v10.5H2zM2 9h12',
   streams: 'M4.5 1.75h7v12.5h-7zM7.25 12h1.5',
 };
 
@@ -110,24 +111,6 @@ function renderActivityBar(view: SlotView) {
     )}
   </div>`;
 }
-
-/** Tools that are open, or were and hold what the operator did in them. */
-function mountedTools<Tool extends PanelTool | SidebarTool>(
-  view: SlotView,
-  active: Tool,
-  shown: boolean,
-  here: (tool: string) => tool is Tool,
-): Tool[] {
-  const { opened } = view._workbench;
-  if (shown) opened.add(active);
-  return [...opened]
-    .filter(here)
-    .filter((tool) => (shown && tool === active) || isKeptSlotTab({ kind: tool }))
-    .sort();
-}
-
-/** What a hidden tool holds belongs to one slot or run. */
-const ownerOf = (view: SlotView) => `${view.slotId} ${view._workbenchRunId}`;
 
 function renderSidebar(view: SlotView) {
   const layout = view._workbench;
@@ -270,164 +253,16 @@ function renderStreams(view: SlotView) {
     </div>`;
 }
 
-// --- Docked panel ---
+// --- Rail ---
 
-type PanelTab = Omit<ToolButton, 'tool'> & { tool: PanelTool; label: string };
-
-function panelTabs(view: SlotView): PanelTab[] {
-  const { chat } = slotViewSession(view);
-  const { panelTool } = view._workbench.tools;
-  const tools = toolButtons(view).flatMap(({ tool, count }) =>
-    isSidebarTool(tool) ? [] : [{ tool, count, label: slotTabLabel(view, slotTool(tool)) }],
-  );
-  const at = (tool: PanelTool) => tools.filter((tab) => tab.tool === tool);
-  const terminal = at('host-terminal');
-  const gate = slotViewGate(view);
-  const listed: PanelTool[] = ['host-terminal', 'gate'];
-  return [
-    { tool: 'session', count: 0, label: chat ? 'Chat' : terminal.length ? 'Worker' : 'Terminal' },
-    ...terminal,
-    ...(gate || panelTool === 'gate'
-      ? [{ tool: 'gate' as const, count: gate ? 1 : 0, label: gate ? gate.label : 'Gate' }]
-      : []),
-    ...tools.filter(({ tool }) => !listed.includes(tool)),
-    // An address can name a tool this slot does not offer now.
-    ...(panelTool === 'session' || panelTool === 'gate' || at(panelTool).length
-      ? []
-      : [{ tool: panelTool, count: 0, label: slotTabLabel(view, slotTool(panelTool)) }]),
-  ];
-}
-
-const isPanelTool = (tool: string): tool is Exclude<PanelTool, 'session'> =>
-  tool !== 'session' && slotTabArea({ kind: tool }) === 'panel';
-
-function moveInPanelTabs(view: SlotView, tabs: readonly PanelTab[], event: KeyboardEvent): void {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const at = tabs.findIndex(({ tool }) => tool === view._workbench.tools.panelTool);
-  const to = {
-    ArrowLeft: tabs.at(at - 1),
-    ArrowRight: tabs[(at + 1) % tabs.length],
-    Home: tabs[0],
-    End: tabs.at(-1),
-  }[event.key];
-  if (!to) return;
-  event.preventDefault();
-  view._workbench.choosePanelTool(to.tool);
-  void view.updateComplete.then(() =>
-    view.querySelector<HTMLElement>('.sv-panel-tab[aria-selected="true"]')?.focus(),
-  );
-}
-
-const DOCKS: Record<PanelDock, { label: string; title: string }> = {
-  left: { label: 'Left', title: 'Dock left of the editor' },
-  right: { label: 'Right', title: 'Dock right of the editor' },
-  bottom: { label: 'Bottom', title: 'Dock below the editor' },
-};
-
-const gateBadge = (tool: PanelTool, count: number) =>
-  tool === 'gate' && count
-    ? html`<span
-        class="sv-review-badge"
-        data-testid="slot-gate-badge"
-        aria-label="1 gate waiting for you"
-        >1</span
-      >`
-    : count
-      ? html`<span class="sv-tool-count">${count}</span>`
-      : nothing;
-
-function renderPanel(view: SlotView) {
-  const layout = view._workbench;
-  const shown = layout.sees('panel');
-  const dock = layout.panelDock;
-  const { panelTool } = layout.tools;
-  const tabs = panelTabs(view);
-  const size = `${dock === 'bottom' ? 'height' : 'width'}:${layout.size(dock)}px`;
-  const beside = layout.sees('editor') || layout.sees('streams');
-  return html`${shown && beside && !layout.narrow
-      ? renderIdeDivider(layout, dock, dock === 'left' ? 1 : -1)
-      : nothing}
-    <section
-      class="sv-panel"
-      data-testid="slot-panel"
-      aria-label="Chat and tools"
-      style=${size}
-      ?hidden=${!shown}
-    >
-      <div class="sv-panel-bar">
-        <div
-          class="sv-panel-tabs"
-          role="tablist"
-          aria-label="Chat and tools"
-          @keydown=${(event: KeyboardEvent) => moveInPanelTabs(view, tabs, event)}
-        >
-          ${tabs.map(({ tool, count, label }) => {
-            const active = tool === panelTool;
-            return html`<button
-              type="button"
-              role="tab"
-              class="sv-panel-tab"
-              data-testid="slot-panel-${tool}"
-              aria-selected=${active}
-              tabindex=${active ? 0 : -1}
-              @click=${() => layout.choosePanelTool(tool)}
-            >
-              ${label}${gateBadge(tool, count)}
-            </button>`;
-          })}
-        </div>
-        <div class="sv-panel-controls" role="group" aria-label="Panel position">
-          ${PANEL_DOCKS.map(
-            (choice) =>
-              html`<button
-                type="button"
-                class="sv-panel-control sv-panel-dock"
-                data-testid="slot-panel-dock-${choice}"
-                aria-pressed=${dock === choice}
-                title=${DOCKS[choice].title}
-                @click=${() => layout.setPanelDock(choice)}
-              >
-                ${DOCKS[choice].label}
-              </button>`,
-          )}
-          <button
-            type="button"
-            class="sv-panel-control"
-            data-testid="slot-panel-close"
-            aria-label="Hide the panel"
-            title="Hide the panel; the button at the right edge shows it again"
-            @click=${() => layout.togglePanel()}
-          >
-            ×
-          </button>
-        </div>
-      </div>
-      <div class="sv-ide-body" data-tool="session" ?hidden=${panelTool !== 'session'}>
-        ${renderRunPanel(view)}${renderGateCard(view)}${renderSession(view)}
-      </div>
-      ${repeat(
-        mountedTools(view, panelTool, shown, (tool): tool is PanelTool => isPanelTool(tool)),
-        (tool) => `${ownerOf(view)} ${tool}`,
-        (tool) =>
-          html`<div
-            class="sv-ide-body"
-            data-testid="slot-panel-body"
-            data-tool=${tool}
-            ?hidden=${tool !== panelTool}
-          >
-            ${isPanelTool(tool) ? renderSlotViewTab(view, slotTool(tool)) : nothing}
-          </div>`,
-      )}
-    </section>`;
-}
-
-/** Shows and hides the panel and the streams. Where parts take turns it also shows the editor. */
+/** Shows and hides the chat, the panel and the streams. Where parts take turns it also shows the editor. */
 function renderRail(view: SlotView) {
   const layout = view._workbench;
+  const { detached } = layout;
   const chat = slotViewSession(view).chat ? 'Chat' : 'Terminal';
   const panel = layout.sees('panel');
   const button = (
-    name: 'editor' | 'chat' | 'streams',
+    name: 'editor' | 'chat' | 'panel' | 'streams',
     label: string,
     pressed: boolean,
     press: () => void,
@@ -449,7 +284,10 @@ function renderRail(view: SlotView) {
     ${layout.narrow || layout.tight
       ? button('editor', 'Editor', layout.sees('editor'), () => layout.showEditor())
       : nothing}
-    ${button('chat', chat, panel, () => layout.togglePanel(), gate)}
+    ${detached
+      ? html`${button('chat', chat, layout.sees('chat'), () => layout.toggleChat())}
+        ${button('panel', 'Panel', panel, () => layout.togglePanel(), gate)}`
+      : button('chat', chat, panel, () => layout.toggleChat(), gate)}
     ${view._resources.length || layout.sees('streams')
       ? button('streams', 'Streams', layout.sees('streams'), () => layout.toggleStreams())
       : nothing}

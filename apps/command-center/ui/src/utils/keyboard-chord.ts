@@ -78,7 +78,8 @@ function altKeyByPlace(event: ChordKeyEvent): string | undefined {
 
 /**
  * The key a press names, whatever Shift or Option made of it: a letter or digit as typed, so other
- * layouts keep their letters, and punctuation by its physical key, since Shift and Option change it.
+ * layouts keep their letters, and punctuation as typed, or by its physical key where Shift or
+ * Option changed it or the layout has no such key there.
  */
 export function chordKeyOf(event: ChordKeyEvent): string | null {
   if (MODIFIER_KEYS.has(event.key)) return null;
@@ -88,6 +89,7 @@ export function chordKeyOf(event: ChordKeyEvent): string | null {
   const code = event.code ?? '';
   const letter = /^Key([A-Z])$/.exec(code) ?? /^Digit([0-9])$/.exec(code);
   if (letter) return letter[1];
+  if (!event.shiftKey && !event.altKey && PUNCTUATION.has(event.key)) return event.key;
   if (CODE_KEYS[code]) return CODE_KEYS[code];
   if (NAMED_KEYS[event.key]) return NAMED_KEYS[event.key];
   if (/^F([1-9]|1[0-2])$/.test(event.key)) return event.key;

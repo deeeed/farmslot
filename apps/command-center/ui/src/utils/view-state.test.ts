@@ -5,7 +5,12 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 import { viewTextField, viewToggleField } from '@farmslot/protocol';
 
-import { browserViewState, viewBinding, ViewStateBindings } from './view-state.js';
+import {
+  browserViewState,
+  PanelViewBindings,
+  viewBinding,
+  ViewStateBindings,
+} from './view-state.js';
 
 class Host implements ReactiveControllerHost {
   readonly controllers = new Set<ReactiveController>();
@@ -32,6 +37,9 @@ test('configured fields restore before render and persist a control update atomi
   Object.defineProperty(globalThis, 'history', {
     configurable: true,
     value: {
+      replaceState(_data: unknown, _title: string, url: string) {
+        location.hash = url;
+      },
       pushState(_data: unknown, _title: string, url: string) {
         location.hash = url;
         entries.push(url);
@@ -96,4 +104,43 @@ test('configured fields restore before render and persist a control update atomi
     false,
     'a collapsed default must not inherit the old expanded value',
   );
+});
+
+test('bindings for open panels replace the entry, so Back leaves the screen', (t) => {
+  const original = new Map(
+    ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  const location = { hash: '#runs?run=kept' };
+  const modes: string[] = [];
+  const write = (mode: string) => (_data: unknown, _title: string, url: string) => {
+    location.hash = url;
+    modes.push(mode);
+  };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: { pushState: write('push'), replaceState: write('replace') },
+  });
+  let open = false;
+  const bindings = new PanelViewBindings(new Host(), [
+    viewBinding(
+      viewToggleField('panels', 'details', false),
+      () => open,
+      (value) => {
+        open = value;
+      },
+    ),
+  ]);
+  t.after(() => {
+    bindings.hostDisconnected();
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  bindings.hostConnected();
+  open = true;
+  bindings.hostUpdate();
+  assert.equal(location.hash, '#runs?run=kept&panels=details');
+  assert.deepEqual(modes, ['replace']);
 });

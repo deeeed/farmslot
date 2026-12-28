@@ -148,6 +148,7 @@ export const runDetailStyles = css`
     font-size: 12px;
   }
   .meta-item {
+    min-width: 0;
     background: ${unsafeCSS(colors.bgCard)};
     border-radius: ${unsafeCSS(radii.sm)};
     padding: ${unsafeCSS(spacing.sm)};
@@ -182,6 +183,7 @@ export const runDetailStyles = css`
   }
   .meta-value {
     color: ${unsafeCSS(colors.textPrimary)};
+    overflow-wrap: anywhere;
   }
   .model-drift {
     display: inline-block;

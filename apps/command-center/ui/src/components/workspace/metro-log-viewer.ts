@@ -4,7 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { viewTextField } from '@farmslot/protocol';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 
 const MAX_VISIBLE_LINES = 1000;
 
@@ -18,7 +18,7 @@ export class MetroLogViewer extends LitElement {
   private _scrollContainer: HTMLElement | null = null;
   private _userScrolled = false;
 
-  private readonly displayChoices = new ViewStateBindings(this, [
+  private readonly displayChoices = new PanelViewBindings(this, [
     viewBinding(
       viewTextField('logFilter'),
       () => this.filter,

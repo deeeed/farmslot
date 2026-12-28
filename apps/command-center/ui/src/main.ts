@@ -41,8 +41,7 @@ async function start(): Promise<void> {
   await shell;
   if (gitHubReturn)
     void (await import('./utils/github-account.js')).finishGitHubReturn(gitHubReturn);
-  // The shell feeds this module the operator's overrides; the desktop app's History menu keeps
-  // the first chord of Back and Forward.
+  // The shell feeds this module the operator's overrides.
   const { liveShortcutBindings } = await import('./utils/keyboard-shortcuts-live.js');
   installHistoryShortcuts({ bindings: liveShortcutBindings });
 }

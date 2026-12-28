@@ -5,6 +5,7 @@ import { Directive, directive, type Part, PartType } from 'lit/directive.js';
 import {
   createViewStateContext,
   type ViewStateContext,
+  type ViewStateHistory,
   type ViewStateValues,
   viewToggleField,
 } from '@farmslot/protocol';
@@ -122,6 +123,7 @@ export function viewBinding<T>(
 
 /** Restores before first paint, then atomically records changes made by existing controls. */
 export class ViewStateBindings implements ReactiveController {
+  protected readonly history: ViewStateHistory = 'push';
   private unsubscribe?: () => void;
   constructor(
     private host: ReactiveControllerHost,
@@ -153,11 +155,16 @@ export class ViewStateBindings implements ReactiveController {
     if (changes.length)
       browserViewState.update((values) => {
         for (const change of changes) change(values);
-      });
+      }, this.history);
   }
   hostDisconnected(): void {
     this.unsubscribe?.();
   }
+}
+
+/** For open panels, folders and filters: Back leaves the screen instead of stepping through them. */
+export class PanelViewBindings extends ViewStateBindings {
+  protected override readonly history = 'replace';
 }
 
 /** Native details elements use the same configured fields as shared panel renderers. */
@@ -188,7 +195,7 @@ class ViewDetails extends AsyncDirective {
   };
   private toggle = () => {
     if (this.element && this.element.open !== browserViewState.get(this.field))
-      browserViewState.set(this.field, this.element.open);
+      browserViewState.set(this.field, this.element.open, 'replace');
   };
   private attach() {
     if (this.unsubscribe || !this.isConnected) return;

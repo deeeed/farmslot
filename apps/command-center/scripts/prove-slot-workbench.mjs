@@ -22,6 +22,7 @@ import {
   tmux,
   until,
 } from './lib/sessions-proof-stack.mjs';
+import { dockParts } from './lib/slot-dock-proof.mjs';
 import { ideParts } from './lib/slot-ide-proof.mjs';
 import {
   activity,
@@ -302,6 +303,8 @@ async function gates(slots = '', shot = '10') {
     const after = await drive.reach((s) => !s.badge, 'the count goes');
     assert.equal(after.ide.panel, 'gate', 'the tab stays until the operator leaves it');
     await drive.shot(`${shot}-${kind}-decided`);
+    // Open for one slot is open for every slot; a phone shows one part at a time anyway.
+    if (!slots) await drive.click(testid('slot-panel-close'));
     log(`${slot} decided`);
   }
 }
@@ -346,7 +349,8 @@ async function prove({ client, call, create, page, drive, runs }) {
   await resize(page, 1600, 1000, false);
   const drops = await pushDrops(client);
   ctx = { call, create, page, drive, runs, sent, drops, keys: keyboard(page) };
-  const parts = { ...ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }), ...PARTS };
+  const helpers = { visit, reloaded, askForLinks, goTo, log };
+  const parts = { ...dockParts(ctx, helpers), ...ideParts(ctx, helpers), ...PARTS };
   const only = process.env.WORKBENCH_PROOF_ONLY?.split(',') ?? Object.keys(parts);
   for (const part of only) await parts[part]();
   return { checked: only };

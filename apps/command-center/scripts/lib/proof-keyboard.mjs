@@ -26,3 +26,22 @@ export function keyboard(page) {
   };
   return { press, type };
 }
+
+const HISTORY_KEYS = {
+  '[': ['BracketLeft', 219],
+  ']': ['BracketRight', 221],
+  ArrowLeft: ['ArrowLeft', 37],
+  ArrowRight: ['ArrowRight', 39],
+};
+
+/**
+ * One press of a Back or Forward key, held with Cmd (`Meta`) or Option (`Alt`). `typed` is what
+ * another keyboard layout types there.
+ */
+export async function pressHistory(page, key, held, typed = key) {
+  const [code, windowsVirtualKeyCode] = HISTORY_KEYS[key];
+  const modifiers = held === 'Meta' ? META : ALT;
+  const event = { key: typed, code, windowsVirtualKeyCode, modifiers };
+  await page.session.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
+  await page.session.call('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+}

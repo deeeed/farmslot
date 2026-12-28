@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { navigateHash } from '../../utils/url-state.js';
+import { hashParams, navigateHash } from '../../utils/url-state.js';
 
 import { slotItem, slotTool } from './slot-view-tabs.js';
 import {
@@ -74,4 +74,19 @@ test('host terminal choice survives slot links without changing the selected wor
   assert.equal(getSlotViewHashParam('contextId', hash), 'proof-worker');
   assert.equal(getSlotViewHashParam('runId', hash), 'proof-run');
   assert.equal(getSlotViewHashParam('session', slotViewHash({ ...selection, shown: [] })), null);
+});
+
+test('a slot refresh keeps open steps and folders, and a link to a slot names none', () => {
+  const panels = new URLSearchParams(
+    'stepDetails=run-1%3AREVIEW-FIX.md%3Aroot%3A2&subtasks=%21run-1%3Aworker&treeOpen=src&treeOpen=src%2Fui&branchFilesClosed=&commentFilter=all&diffMode=line-by-line&file=old.ts',
+  );
+  const params = hashParams(slotViewHash({ slotId: 'demo', runId: 'run-1', panels }));
+  assert.equal(params.get('stepDetails'), 'run-1:REVIEW-FIX.md:root:2');
+  assert.equal(params.get('subtasks'), '!run-1:worker');
+  assert.deepEqual(params.getAll('treeOpen'), ['src', 'src/ui']);
+  assert.equal(params.get('branchFilesClosed'), '');
+  assert.equal(params.get('commentFilter'), 'all');
+  assert.equal(params.get('diffMode'), 'line-by-line');
+  assert.equal(params.get('file'), null);
+  assert.equal(slotViewHash({ slotId: 'demo', runId: 'run-1' }), '#slot/demo?runId=run-1');
 });

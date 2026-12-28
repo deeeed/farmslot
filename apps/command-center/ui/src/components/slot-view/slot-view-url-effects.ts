@@ -138,6 +138,7 @@ export function syncSlotViewUrlState(
     shown: view._workbench?.addressTabs,
     historyOpen: view._historyOpen,
     historyRun: view._historyRunId,
+    panels: hashParams(),
   });
   if (location.hash !== newHash) {
     navigateHash(newHash, 'replace');

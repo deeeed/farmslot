@@ -47,8 +47,9 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
       assert.ok(!/layout|tab=|workbench/.test(s.hash), `no default in the address: ${s.hash}`);
       await drive.reach((n) => Boolean(n.chat) === chat && n.terminal === !chat, `${slot} session`);
       assert.deepEqual([s.gateCard, s.badge], slot.startsWith('wb-re') ? [true, '1'] : [false, '']);
-      const { sidebar, editor, panel } = s.ide.box;
-      assert.ok(sidebar.left < editor.left && editor.left < panel.left, 'left to right');
+      const { sidebar, editor, chat: column, panel } = s.ide.box;
+      assert.ok(sidebar.left < editor.left && editor.left < column.left, 'left to right');
+      assert.equal(panel, null, 'the panel is closed');
       assert.ok(editor.width > 500, `the editor has room: ${editor.width}`);
       await drive.shot(`ide-1-${slot}`);
     }
@@ -109,7 +110,7 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
     // The narrowest window that still shows everything, with everything open.
     await resize(page, 1024, 900, false);
     const tight = await ide((s) => s.streams && s.box.streams, 'all of it at 1024px');
-    const { sidebar: list, editor, streams, panel } = tight.ide.box;
+    const { sidebar: list, editor, streams, chat: panel } = tight.ide.box;
     for (const [left, right] of [
       [list, editor],
       [editor, streams],
@@ -225,9 +226,12 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
     await drag(ctx, testid('slot-divider-sidebar'), 100, 0);
     const wide = (await ide((s) => s.box.sidebar.width > width + 80, 'wider')).ide.box.sidebar
       .width;
+    await drive.click(testid('slot-rail-panel'));
     await drive.click(panelTab('task'));
-    await ide((s) => s.panel === 'task', 'Task');
+    await ide((s) => s.panel === 'task' && s.chat, 'Task, below the editor and beside the chat');
     await drive.click(testid('slot-panel-dock-bottom'));
+    await ide((s) => s.panel === 'session', 'the chat joins the panel');
+    await drive.click(panelTab('task'));
     const below = await ide(
       (s) => s.dock === 'bottom' && s.box.panel.top > s.box.editor.top + 100,
       'below',
@@ -258,7 +262,7 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
     await drive.click(dockButton('right'));
     await ide((s) => s.dock === 'right', 'beside the editor');
     await visit('wb-tmux');
-    await drive.click(panelTab('session'));
+    await drive.click(testid('slot-panel-close'));
     await drive.click(activity('files'));
     await ide((s) => s.sidebar === 'files' && s.panel === 'session', 'as it was');
     log('ide layout');
@@ -279,114 +283,14 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
       [again.ide.panel, again.ide.editors, again.ide.sidebar],
       ['gate', 'README.md?*', 'files'],
     );
-    await drive.click(panelTab('session'));
-    await ide((s) => s.panel === 'session', 'back in the chat');
+    assert.ok(again.ide.chat, 'the chat stays beside it');
+    await drive.click(testid('slot-panel-close'));
+    await ide((s) => s.panel === 'session', 'the chat alone');
     assert.equal(
       (await call('run.get', { runId: runs['wb-ready'] })).run.decisions[0].resolvedAction,
       undefined,
     );
     log('ide gate');
-  }
-
-  /** The panel on every side: its place, its divider, its size, and what a reload keeps. */
-  async function docks() {
-    await visit('wb-chat');
-    await drive.click(`id('native-message')`);
-    await keys.type('half a thought');
-    for (const [dock, by, before] of [
-      ['left', [90, 0], ({ panel, editor }) => panel.right <= editor.left],
-      ['bottom', [0, -90], ({ panel, editor }) => panel.top >= editor.top + editor.height],
-      ['right', [-90, 0], ({ panel, editor }) => panel.left >= editor.right],
-    ]) {
-      await drive.click(dockButton(dock));
-      const at = await ide((s) => s.dock === dock && before(s.box), `docked ${dock}`);
-      assert.equal(
-        await drive.read(`return id('native-message').value`),
-        'half a thought',
-        'docking keeps what was typed',
-      );
-      const side = dock === 'bottom' ? 'height' : 'width';
-      const size = at.ide.box.panel[side];
-      await drag(ctx, testid(`slot-divider-${dock}`), ...by);
-      const grown = await ide((s) => s.box.panel[side] > size + 60, `${dock} grows away`);
-      await drive.read(`${testid(`slot-divider-${dock}`)}.focus()`);
-      await keys.press(
-        dock === 'left' ? 'ArrowLeft' : dock === 'right' ? 'ArrowRight' : 'ArrowDown',
-      );
-      const kept = await ide((s) => s.box.panel[side] < grown.ide.box.panel[side] - 10, 'by key');
-      const again = await reloaded('wb-chat');
-      assert.equal(again.ide.dock, dock, 'after a reload');
-      assert.ok(Math.abs(again.ide.box.panel[side] - kept.ide.box.panel[side]) <= 2, 'its size');
-      assert.ok(before(again.ide.box), JSON.stringify(again.ide.box));
-      await drive.shot(`ide-5-${dock}`);
-      await drive.click(testid('slot-panel-close'));
-      await ide((s) => !s.panel && s.box.rail, 'closed, with the button that opens it');
-      await drive.click(testid('slot-rail-chat'));
-      await ide((s) => s.panel === 'session' && s.dock === dock, 'open where it was');
-      await drive.reach((s) => s.composer, 'the chat');
-    }
-    await drive.read(`id('native-message').select()`);
-    await keys.press('Backspace');
-    log('ide docks');
-  }
-
-  /** The chat and the rail are on screen beside the widest app sidebar, on every dock. */
-  async function room() {
-    const query = `?runId=${runs['wb-chat']}&tab=diff&panels=sidebar&sidebarWidth=420`;
-    for (const [width, height, fit] of [
-      [1920, 1080, 'all'],
-      [1440, 900, 'all'],
-      [1100, 800, 'pair'],
-      [1010, 800, 'pair'],
-    ]) {
-      await resize(page, width, height, false);
-      const seen = await visit('wb-chat', query);
-      for (const dock of ['left', 'bottom', 'right']) {
-        await drive.click(dockButton(dock));
-        // Above the panel the other parts always have the room.
-        const wanted = dock === 'bottom' ? 'all' : fit;
-        const now = await ide((s) => s.dock === dock && s.fit === wanted, `${dock} at ${width}`);
-        const { sidebar, panel, rail } = now.ide.box;
-        const boxes = JSON.stringify(now.ide.box);
-        assert.deepEqual([now.ide.sidebar, now.ide.panel], ['branch', 'session'], boxes);
-        assert.ok(rail.right === width && rail.width === 40 && rail.height > 300, boxes);
-        assert.ok(
-          panel.width >= (dock === 'bottom' ? 200 : 240) &&
-            panel.left >= 420 &&
-            panel.right <= rail.left,
-          boxes,
-        );
-        assert.ok(sidebar.width >= 120, boxes);
-        assert.equal(now.overflow, 0, 'nothing beside the page');
-        await drive.shot(`ide-7-${width}-${dock}`);
-      }
-      assert.ok(seen.hash.includes('tab=diff'), seen.hash);
-    }
-    // Streams above the chat need more than the editor alone; the list gives way, never the rail.
-    await drive.click(dockButton('bottom'));
-    await drive.click(testid('slot-rail-streams'));
-    const streaming = await ide((s) => s.box.streams, 'streams above the chat');
-    const { sidebar: list, editor, streams, rail } = streaming.ide.box;
-    const boxes = JSON.stringify(streaming.ide.box);
-    assert.ok(list.right <= editor.left && editor.right <= streams.left, boxes);
-    assert.ok(streams.width >= 120 && streams.right <= rail.left && rail.right === 1010, boxes);
-    await drive.shot('ide-7-1010-streams');
-    await drive.click(testid('slot-rail-streams'));
-    await drive.click(dockButton('right'));
-    await ide((s) => !s.box.streams && s.fit === 'pair', 'two again');
-    // Two at a time: a file takes the place of the list, and the rail leads between them.
-    await drive.click(inSidebar('committed.ts'));
-    await ide((s) => /committed\.ts/.test(s.editors) && !s.sidebar && s.panel, 'the file');
-    await drive.click(activity('files'));
-    await ide((s) => s.sidebar === 'files' && !s.box.editor && s.panel, 'a list');
-    await drive.click(testid('slot-rail-editor'));
-    await ide((s) => s.box.editor && !s.sidebar && s.panel, 'the file again');
-    await resize(page, 1600, 1000, false);
-    // An address of the former Chat layout shows the one there is, and is not kept.
-    const old = await visit('wb-chat', '?layout=chat&workbench=split&tab=diff');
-    assert.deepEqual([old.ide.sidebar, old.ide.panel], ['branch', 'session']);
-    assert.doesNotMatch(old.hash, /layout|workbench/);
-    log('ide room');
   }
 
   /** What Arthur gets to see. */
@@ -428,7 +332,7 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
     ]) {
       await drive.click(open);
       const seen = await ide((s) => s.area === area && s.box[box]?.width >= 310, area);
-      const { rail, ...parts } = seen.ide.box;
+      const { rail, chat: _chat, activity: _bar, ...parts } = seen.ide.box;
       assert.ok(rail && rail.top < seen.ide.box[box].top, 'below the row that leads to every part');
       assert.equal(Object.values(parts).filter(Boolean).length, 1, `${area} alone`);
       await drive.shot(`ide-4-phone-${area}`);
@@ -448,5 +352,5 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
     log('ide phone');
   }
 
-  return { firstLook, openers, tabs, layout, gate, docks, room, pictures, phone };
+  return { firstLook, openers, tabs, layout, gate, pictures, phone };
 }

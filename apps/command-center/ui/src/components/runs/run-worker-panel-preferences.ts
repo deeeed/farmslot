@@ -21,7 +21,7 @@ export function rememberRunWorkerPanel(
   kind: RunWorkerPanelKind,
   open: boolean,
 ): void {
-  if (owner && runId) browserViewState.set(panelField(runId, kind), open);
+  if (owner && runId) browserViewState.set(panelField(runId, kind), open, 'replace');
 }
 
 export function toggleRunWorkerPanel(

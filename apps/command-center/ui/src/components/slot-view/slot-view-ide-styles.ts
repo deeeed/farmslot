@@ -68,6 +68,7 @@ function frame(): string {
       slot-view .sv-ide-editors,
       slot-view .sv-ide-pane,
       slot-view .sv-panel,
+      slot-view .sv-chat,
       slot-view .sv-streams,
       slot-view .sv-ide-body {
         display: flex;
@@ -103,6 +104,7 @@ function frame(): string {
 function editors(): string {
   return `
       slot-view .sv-ide-main,
+      slot-view .sv-ide-stack,
       slot-view .sv-ide-center,
       slot-view .sv-ide-panes {
         display: flex;
@@ -110,12 +112,20 @@ function editors(): string {
         min-width: 0;
         min-height: 0;
       }
-      slot-view .sv-ide-main[data-dock='bottom'] {
+      slot-view .sv-ide-main,
+      slot-view .sv-ide-stack {
         flex-direction: column;
       }
-      /* The panel stays where it is in the page, so docking never mounts the chat again. */
-      slot-view .sv-ide-main[data-dock='left'] {
-        flex-direction: row-reverse;
+      /* The chat stays where it is in the page, so docking never mounts it again. In a column of its
+         own it is laid out in one row with the activity bar, the sidebar, the editor and the rail. */
+      slot-view .sv-ide-main:not([data-dock='bottom']) {
+        display: contents;
+      }
+      slot-view .sv-ide-main[data-dock='left'] > .sv-chat {
+        order: -2;
+      }
+      slot-view .sv-ide-main[data-dock='left'] > .sv-divider {
+        order: -1;
       }
       slot-view .sv-ide-editors {
         flex: 1 1 0;
@@ -127,18 +137,14 @@ function editors(): string {
       }
       /* What is beside the editor gives way first, down to these widths. */
       slot-view .sv-ide-main,
+      slot-view .sv-ide-stack,
       slot-view .sv-ide-center {
         min-width: 160px;
       }
       slot-view .sv-ide-main:has(.sv-streams),
+      slot-view .sv-ide-stack:has(.sv-streams),
       slot-view .sv-ide-center:has(> .sv-streams) {
         min-width: 285px;
-      }
-      slot-view .sv-ide-main:not([data-dock='bottom']):has(> .sv-panel:not([hidden])) {
-        min-width: 405px;
-      }
-      slot-view .sv-ide-main:not([data-dock='bottom']):has(.sv-streams):has(> .sv-panel:not([hidden])) {
-        min-width: 530px;
       }
       slot-view .sv-new-file-error {
         flex: none;
@@ -196,20 +202,43 @@ function editors(): string {
 `;
 }
 
-/** The docked panel, the dividers, and how every button answers. */
+/** The panel, the chat, the dividers, and how every button answers. */
 function panel(): string {
   return `
-      slot-view .sv-panel {
+      slot-view .sv-panel,
+      slot-view .sv-chat {
         flex: 0 1 auto;
         background: ${colors.bgBase};
       }
-      slot-view .sv-ide-main:not([data-dock='bottom']) > .sv-panel {
+      slot-view .sv-panel {
+        min-height: 100px;
+        max-height: 75%;
+      }
+      slot-view .sv-chat {
         min-width: 240px;
         max-width: 70%;
       }
-      slot-view .sv-ide-main[data-dock='bottom'] > .sv-panel {
-        min-height: 100px;
-        max-height: 75%;
+      /* Docked below, the chat is under the tabs of the panel, which has no more than those. */
+      slot-view .sv-panel.tabs-only {
+        flex: none;
+        height: auto !important;
+        min-height: 0;
+      }
+      slot-view .sv-ide-main[data-dock='bottom'] > .sv-chat {
+        min-width: 0;
+        max-width: none;
+        min-height: 69px;
+        max-height: calc(75% - 31px);
+      }
+      slot-view .sv-chat-title {
+        flex: 1;
+        min-width: 0;
+        padding: 0 10px;
+        overflow: hidden;
+        color: ${colors.textPrimary};
+        font: ${fonts.sizeXs}/30px ${fonts.mono};
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       slot-view .sv-panel-bar {
         display: flex;
@@ -276,25 +305,20 @@ function panel(): string {
 }
 
 /**
- * Less room than every part needs. Tight: the panel, and one other part beside it. Narrow: one part
+ * Less room than every part needs. Tight: the chat, and one other part beside it. Narrow: one part
  * at a time, under one row of buttons.
  */
 function narrow(): string {
   return `
+      slot-view .sv-ide.tight .sv-ide-stack,
       slot-view .sv-ide.tight .sv-ide-center {
         min-width: 160px;
       }
-      slot-view .sv-ide.tight > .sv-ide-main {
-        min-width: 405px !important;
-      }
       slot-view .sv-ide.tight .sv-streams,
-      slot-view .sv-ide.tight .sv-ide-center[hidden] ~ .sv-panel {
+      slot-view .sv-ide.tight .sv-ide-stack[hidden] ~ .sv-chat {
         flex: 1 1 0;
         width: auto !important;
         max-width: none;
-      }
-      slot-view .sv-ide.tight > .sv-ide-main:has(> .sv-ide-center[hidden]) {
-        min-width: 240px !important;
       }
       slot-view .sv-ide.narrow {
         display: grid;
@@ -322,6 +346,7 @@ function narrow(): string {
         grid-column: 1 / -1;
       }
       slot-view .sv-ide.narrow .sv-ide-center,
+      slot-view .sv-ide.narrow .sv-ide-stack,
       slot-view .sv-ide.narrow > .sv-ide-main {
         min-width: 0 !important;
       }
@@ -330,12 +355,16 @@ function narrow(): string {
       }
       slot-view .sv-ide.narrow .sv-sidebar,
       slot-view .sv-ide.narrow .sv-streams,
-      slot-view .sv-ide.narrow .sv-ide-main > .sv-panel {
+      slot-view .sv-ide.narrow .sv-chat,
+      slot-view .sv-ide.narrow .sv-panel:not(.tabs-only) {
         flex: 1 1 0;
         width: auto !important;
         height: auto !important;
         max-width: none;
-        max-height: none;
+        max-height: none !important;
+      }
+      slot-view .sv-ide-stack:has(> .sv-ide-center[hidden]):has(> .tabs-only) {
+        flex: none;
       }
       slot-view .sv-ide.narrow .sv-panel-dock,
       slot-view .sv-ide.narrow .sv-panel-control {

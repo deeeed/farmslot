@@ -6,7 +6,7 @@ import { marked } from 'marked';
 import { Methods, type PRReviewThread, viewChoiceField, viewTextField } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
 
 import { prCommentsPanelStyles } from './pr-comments-panel-styles.js';
@@ -84,7 +84,7 @@ export class PRCommentsPanel extends LitElement {
     }) as EventListener);
   }
 
-  private readonly displayChoices = new ViewStateBindings(this, [
+  private readonly displayChoices = new PanelViewBindings(this, [
     viewBinding(
       viewChoiceField<FilterMode>('commentFilter', 'unresolved', [
         'unresolved',

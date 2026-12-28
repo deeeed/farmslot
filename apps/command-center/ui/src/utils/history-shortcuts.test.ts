@@ -192,7 +192,7 @@ test('Alt+ArrowLeft/Right skip inside INPUT, TEXTAREA, SELECT, contentEditable, 
   }
 });
 
-test('installHistoryShortcuts binds in browser mode, and in desktop mode leaves the menu its chord', () => {
+test('installHistoryShortcuts goes back on Cmd+[ and Alt+Left, once each, until it is removed', () => {
   const listeners: Array<(event: HistoryShortcutEventLike) => void> = [];
   const target = {
     addEventListener: (_type: 'keydown', listener: (event: HistoryShortcutEventLike) => void) => {
@@ -207,24 +207,8 @@ test('installHistoryShortcuts binds in browser mode, and in desktop mode leaves 
     },
   };
 
-  const desktopHistory = createHistoryRecorder();
-  const cleanupDesktop = installHistoryShortcuts({
-    isDesktop: () => true,
-    mac: true,
-    target,
-    history: desktopHistory.history,
-  });
-  // The History menu owns Cmd+[; the page runs only Alt+Left.
-  assert.equal(listeners.length, 1);
-  listeners[0]?.(createKeyEvent({ metaKey: true, key: '[', code: 'BracketLeft' }));
-  listeners[0]?.(createKeyEvent({ altKey: true, key: 'ArrowLeft', code: 'ArrowLeft' }));
-  cleanupDesktop();
-  assert.equal(listeners.length, 0);
-  assert.deepEqual(desktopHistory.calls, ['back']);
-
   const browserHistory = createHistoryRecorder();
   const cleanupBrowser = installHistoryShortcuts({
-    isDesktop: () => false,
     mac: true,
     target,
     history: browserHistory.history,
@@ -236,10 +220,24 @@ test('installHistoryShortcuts binds in browser mode, and in desktop mode leaves 
   assert.ok(dispatch);
   dispatch(fakeEvent);
   assert.equal(fakeEvent.prevented, true);
-  assert.deepEqual(browserHistory.calls, ['back']);
+  // Prevented, so the desktop app's History menu does not also go back.
+  dispatch(fakeEvent.prevented ? { ...fakeEvent, defaultPrevented: true } : fakeEvent);
+  dispatch(createKeyEvent({ altKey: true, key: 'ArrowLeft', code: 'ArrowLeft' }));
+  assert.deepEqual(browserHistory.calls, ['back', 'back']);
 
   cleanupBrowser();
   assert.equal(listeners.length, 0);
+});
+
+test('brackets follow the keyboard layout: as typed, else by their place', () => {
+  const back = (key: string, code: string) =>
+    resolveHistoryShortcutDirection(createKeyEvent({ metaKey: true, key, code }), true);
+  // French, German and US: the key right of P, whatever it types.
+  for (const key of ['^', 'ü', '[']) assert.equal(back(key, 'BracketLeft'), 'back');
+  // Dvorak types the brackets on the US minus and equal keys, and a slash right of P.
+  assert.equal(back('[', 'Minus'), 'back');
+  assert.equal(back(']', 'Equal'), 'forward');
+  assert.equal(back('/', 'BracketLeft'), null);
 });
 
 test('a terminal off a Mac keeps Ctrl+[, and a rebound Back replaces its defaults', () => {
