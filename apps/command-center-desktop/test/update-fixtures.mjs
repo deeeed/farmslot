@@ -19,7 +19,7 @@ export function sign(app) {
   execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'pipe' });
 }
 
-export function makeApp(parent, version, { id = 'io.farmslot.test' } = {}) {
+export function makeApp(parent, version, { id = 'io.farmslot.test', minimumSystem = '13.0' } = {}) {
   const app = join(parent, 'Farmslot.app');
   mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
   mkdirSync(join(app, 'Contents/Resources'));
@@ -30,6 +30,7 @@ export function makeApp(parent, version, { id = 'io.farmslot.test' } = {}) {
     `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Farmslot</string>
 <key>CFBundleIdentifier</key><string>${id}</string>
+<key>LSMinimumSystemVersion</key><string>${minimumSystem}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
 </dict></plist>`,

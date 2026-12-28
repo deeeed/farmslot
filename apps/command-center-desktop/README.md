@@ -44,7 +44,7 @@ The installed app checks the `desktop-v*` releases of `deeeed/farmslot` at launc
 
 Farmslot downloads the zip for its architecture and `SHA256SUMS` from GitHub, then checks the SHA-256, the code signature, the version and the bundle ID. A signed app also requires the update to be signed by the same Apple team. If a check fails, the download is deleted and the installed app is not changed.
 
-After the checks, choose **Restart Now**, or keep working: the update is then installed when you quit, and Farmslot stays closed. A helper waits for the app to exit, moves the old app aside and moves the new one into place. If that move fails, it restores the old app, and Farmslot reports the failure at the next launch.
+After the checks, choose **Restart Now**, or keep working: the update is then installed when you quit, and Farmslot stays closed. A helper waits for the app to exit, then exchanges the old and new apps in one step, so an installed app always exists. If macOS cannot open the new version, the helper restores the old one, and Farmslot reports the failure at the next launch. If you installed another version in the meantime, the helper leaves it alone.
 
 Farmslot cannot update itself when it runs from a disk image or a folder your account cannot change, when macOS runs it from a temporary copy, or when it is a development build. It then explains why and offers the release page. A release needs `Farmslot-<version>-<arch>.zip` and `SHA256SUMS` for in-app updates.
 

@@ -97,7 +97,7 @@ export async function verifySignature(app, runningApp) {
   return requirement;
 }
 
-async function readPlistValue(app, key) {
+export async function readPlistValue(app, key) {
   const plist = join(app, 'Contents/Info.plist');
   const args = ['-extract', key, 'raw', '-o', '-', plist];
   return (await run('/usr/bin/plutil', args)).stdout.trim();

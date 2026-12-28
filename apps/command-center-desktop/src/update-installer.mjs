@@ -9,11 +9,12 @@ import { checksumFor } from './update-assets.mjs';
 import {
   extractApp,
   inspectInstallTarget,
+  readPlistValue,
   verifyIdentity,
   verifySignature,
 } from './update-bundle.mjs';
 import { downloadFile, MAX_CHECKSUMS_BYTES, MAX_ZIP_BYTES } from './update-download.mjs';
-import { launchSwap, takeSwapResult } from './update-swap.mjs';
+import { fingerprintApp, launchSwap, takeSwapResult } from './update-swap.mjs';
 
 const run = promisify(execFile);
 const IDLE = { phase: 'idle', version: null, percent: null, error: null };
@@ -24,6 +25,7 @@ async function removeWorkDir(directory) {
 }
 
 export function createUpdateInstaller({
+  currentVersion,
   executable,
   isPackaged,
   development = false,
@@ -49,6 +51,10 @@ export function createUpdateInstaller({
   async function stage({ version, zip, checksums }, signal) {
     const target = await inspectTarget();
     if (!target.path) throw new Error(target.reason);
+    const installed = await fingerprintApp(target.path);
+    if ((await readPlistValue(target.path, 'CFBundleShortVersionString')) !== currentVersion) {
+      throw new Error('Farmslot was replaced after it started. Quit and reopen it.');
+    }
     const workDir = await mkdtemp(join(tempRoot, 'farmslot-update-'));
     try {
       const options = { signal, stallTimeoutMs, allowLoopbackHttp };
@@ -73,7 +79,7 @@ export function createUpdateInstaller({
       const requirement = await verifySignature(app, target.path);
       await verifyIdentity(app, target.path, version);
       signal.throwIfAborted();
-      return { app, requirement, target: target.path, version, workDir };
+      return { app, installed, requirement, target: target.path, version, workDir };
     } catch (error) {
       await removeWorkDir(workDir);
       throw error;
@@ -111,9 +117,9 @@ export function createUpdateInstaller({
     controller?.abort();
     await inflight;
     if (!staged) return false;
-    const { app, requirement, target, version, workDir } = staged;
+    const { app, ...update } = staged;
     staged = null;
-    await launchSwap({ staged: app, target, workDir, resultPath, version, relaunch, requirement });
+    await launchSwap({ ...update, staged: app, resultPath, relaunch });
     return true;
   }
 

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  renameSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -13,7 +21,7 @@ import {
   verifySignature,
 } from '../src/update-bundle.mjs';
 import { createUpdateInstaller } from '../src/update-installer.mjs';
-import { launchSwap, takeSwapResult } from '../src/update-swap.mjs';
+import { fingerprintApp, launchSwap, takeSwapResult } from '../src/update-swap.mjs';
 
 import {
   installedVersion,
@@ -38,6 +46,7 @@ async function setup(t, { release: releaseOptions, app: appOptions, tamper, ...o
   const states = [];
   const tempRoot = join(root, 'temp');
   const installer = createUpdateInstaller({
+    currentVersion: '0.2.0',
     executable: join(installed, 'Contents/MacOS/Farmslot'),
     isPackaged: true,
     resultPath: join(root, 'result'),
@@ -202,6 +211,7 @@ test('the swap waits for the app to quit, then replaces it and cleans up', macOn
     resultPath: join(root, 'result'),
     version: '0.3.0',
     relaunch: false,
+    installed: await fingerprintApp(installed),
     pid: app.pid,
   });
   const done = once(helper, 'exit');
@@ -212,13 +222,16 @@ test('the swap waits for the app to quit, then replaces it and cleans up', macOn
   assert.equal(installedVersion(installed), '0.3.0');
   assert.deepEqual(readdirSync(join(root, 'installed')), ['Farmslot.app']);
   assert.deepEqual(readdirSync(tempRoot), []);
-  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', installed]);
+  verify(installed);
   assert.equal((await takeSwapResult(join(root, 'result'))).outcome, 'installed');
   assert.equal(await takeSwapResult(join(root, 'result')), null);
 });
 
+const verify = (app) =>
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], { stdio: 'pipe' });
+
 /** Swap a staged 0.3.0 over an installed 0.2.0 for an app that has already quit. */
-async function swap(t, { prepare = () => {}, ...options } = {}) {
+async function swap(t, { keepRunning, nextApp, prepare = () => {}, ...options } = {}) {
   const root = tempDir(t);
   // Quotes, spaces and shell syntax in a path must reach the helper unchanged.
   const parent = join(root, `it's $(touch pwned) "here"`);
@@ -226,55 +239,120 @@ async function swap(t, { prepare = () => {}, ...options } = {}) {
   mkdirSync(parent);
   mkdirSync(workDir);
   const target = makeApp(parent, '0.2.0');
-  const staged = makeApp(workDir, '0.3.0');
-  prepare({ staged, target });
+  const staged = makeApp(workDir, '0.3.0', nextApp);
+  const installed = await fingerprintApp(target);
+  prepare({ parent, root, staged, target });
   const app = runningApp(t);
-  if (!options.keepRunning) app.quit();
-  const resultPath = join(root, 'result');
-  const swapOptions = { staged, target, workDir, resultPath, version: '0.3.0', relaunch: false };
-  const helper = await launchSwap({ ...swapOptions, pid: app.pid, ...options });
-  await once(helper, 'exit');
-  const names = readdirSync(parent);
-  return {
-    names,
-    result: await takeSwapResult(resultPath),
+  if (!keepRunning) app.quit();
+  const helper = await launchSwap({
+    staged,
     target,
-    version: installedVersion(target),
-  };
+    workDir,
+    installed,
+    resultPath: join(root, 'result'),
+    version: '0.3.0',
+    relaunch: false,
+    pid: app.pid,
+    ...options,
+  });
+  await once(helper, 'exit');
+  verify(target);
+  assert.deepEqual(readdirSync(parent), ['Farmslot.app']);
+  const result = await takeSwapResult(join(root, 'result'));
+  return { result, staged, version: installedVersion(target) };
 }
 
-test('the swap restores the previous app when the update cannot be moved', macOnly, async (t) => {
-  // An immutable folder can be read and verified, but not moved.
-  const setFlag = (flag, path) => execFileSync('/usr/bin/chflags', [flag, path]);
-  let locked;
-  const outcome = await swap(t, {
-    prepare: ({ staged }) => {
-      locked = staged;
-      setFlag('uchg', staged);
-    },
+test('the swap restores the previous app when macOS cannot open the update', macOnly, async (t) => {
+  const { result, version } = await swap(t, {
+    relaunch: true,
+    nextApp: { minimumSystem: '99.0' },
   });
-  setFlag('nouchg', locked);
-  assert.equal(outcome.version, '0.2.0');
-  assert.deepEqual(outcome.names, ['Farmslot.app']);
-  assert.equal(outcome.result.outcome, 'failed');
-  assert.match(outcome.result.message, /previous version was restored/);
-  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', outcome.target]);
+  assert.equal(version, '0.2.0');
+  assert.equal(result.outcome, 'failed');
+  assert.match(result.message, /previous version was restored/);
 });
 
-test('the swap leaves the app alone when it cannot proceed', macOnly, async (t) => {
-  const outcomes = await Promise.all([
-    swap(t, {
-      prepare: ({ staged }) => appendFileSync(join(staged, 'Contents/Resources/version.txt'), 'x'),
-    }),
-    swap(t, { requirement: 'anchor apple generic' }),
-    swap(t, { keepRunning: true, maxWaitSeconds: 0 }),
-  ]);
-  const messages = [/damaged/, /damaged/, /did not quit/];
-  for (const [index, { names, result, version }] of outcomes.entries()) {
+test('the swap keeps the installed app when it cannot proceed', macOnly, async (t) => {
+  const setFlag = (flag, path) => execFileSync('/usr/bin/chflags', [flag, path]);
+  const cases = [
+    [
+      {
+        prepare: ({ staged }) =>
+          appendFileSync(join(staged, 'Contents/Resources/version.txt'), 'x'),
+      },
+      /damaged/,
+    ],
+    [{ requirement: 'anchor apple generic' }, /damaged/],
+    [{ keepRunning: true, maxWaitSeconds: 0 }, /did not quit/],
+    // An immutable app can be read and verified, but not moved.
+    [{ prepare: ({ staged }) => setFlag('uchg', staged) }, /could not be moved into place/],
+  ];
+  const outcomes = await Promise.all(cases.map(([options]) => swap(t, options)));
+  for (const [index, { result, staged, version }] of outcomes.entries()) {
+    if (existsSync(staged)) setFlag('nouchg', staged);
     assert.equal(version, '0.2.0');
-    assert.deepEqual(names, ['Farmslot.app']);
-    assert.match(result.message, messages[index]);
+    assert.equal(result.outcome, 'failed');
+    assert.match(result.message, cases[index][1]);
   }
+});
+
+test('the swap leaves a version installed in the meantime alone', macOnly, async (t) => {
+  const { result, version } = await swap(t, {
+    prepare: ({ parent, root }) => {
+      const other = join(root, 'other');
+      mkdirSync(other);
+      const newer = makeApp(other, '0.4.0');
+      renameSync(join(parent, 'Farmslot.app'), join(other, 'old.app'));
+      renameSync(newer, join(parent, 'Farmslot.app'));
+    },
+  });
+  assert.equal(version, '0.4.0');
+  assert.equal(result.outcome, 'skipped');
+});
+
+/** Swap from this disk to an app on a new disk image, whose file system is `format`. */
+async function swapOntoVolume(t, format) {
+  const root = tempDir(t);
+  const [image, mount] = [join(root, 'disk.dmg'), join(root, 'mount')];
+  const hdiutil = (...args) => execFileSync('/usr/bin/hdiutil', args, { stdio: 'pipe' });
+  hdiutil('create', '-size', '20m', '-fs', format, '-volname', 'FarmslotTest', image);
+  hdiutil('attach', image, '-nobrowse', '-mountpoint', mount);
+  try {
+    const target = makeApp(mount, '0.2.0');
+    const workDir = join(root, 'work');
+    mkdirSync(workDir);
+    const helper = await launchSwap({
+      staged: makeApp(workDir, '0.3.0'),
+      target,
+      workDir,
+      installed: await fingerprintApp(target),
+      resultPath: join(root, 'result'),
+      version: '0.3.0',
+      relaunch: false,
+      pid: 2 ** 30, // Above the highest process ID, so the app counts as already quit.
+    });
+    await once(helper, 'exit');
+    const { outcome } = await takeSwapResult(join(root, 'result'));
+    const apps = readdirSync(mount).filter((name) => name.includes('Farmslot'));
+    return { apps, outcome, version: installedVersion(target) };
+  } finally {
+    hdiutil('detach', mount, '-force');
+  }
+}
+
+test('the swap installs onto another APFS volume', macOnly, async (t) => {
+  const expected = { apps: ['Farmslot.app'], outcome: 'installed', version: '0.3.0' };
+  assert.deepEqual(await swapOntoVolume(t, 'APFS'), expected);
+});
+
+test('a volume without an atomic exchange keeps the installed app', macOnly, async (t) => {
+  const expected = { apps: ['Farmslot.app'], outcome: 'failed', version: '0.2.0' };
+  assert.deepEqual(await swapOntoVolume(t, 'HFS+'), expected);
+});
+
+test('an app replaced after it started does not update itself', macOnly, async (t) => {
+  const context = await setup(t, { currentVersion: '0.1.0' });
+  await assertRefused(context, /replaced after it started/);
 });
 
 test('a failed swap is reported once at the next launch', macOnly, async (t) => {

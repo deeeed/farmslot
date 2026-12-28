@@ -35,12 +35,19 @@ function createPrompts(showMessageBox, openReleasePage) {
     return buttons[response];
   }
 
-  async function offerReleasePage(message, detail, type) {
+  async function offerReleasePage(message, detail, { type, url } = {}) {
     const choice = await ask(message, detail, ['Close', 'Open Release Page'], type);
-    if (choice === 'Open Release Page') await openReleasePage();
+    if (choice === 'Open Release Page') await openReleasePage(url);
   }
 
-  return { ask, offerReleasePage };
+  /** Report a failed install. The release check may have failed, so the link comes from the version. */
+  const reportFailure = ({ version, error }) =>
+    offerReleasePage(`Could not install v${version}.`, error, {
+      type: 'error',
+      url: `https://github.com/deeeed/farmslot/releases/tag/desktop-v${version}`,
+    });
+
+  return { ask, offerReleasePage, reportFailure };
 }
 
 /** Explain why this app cannot install the update itself. Returns whether it is blocked. */
@@ -108,6 +115,7 @@ export function createAppUpdates({
   let relaunch = false;
   const installer = createUpdateInstaller({
     ...installerOptions,
+    currentVersion,
     onStateChange: (state) => {
       setProgress(progressBarValue(state));
       onStateChange();
@@ -120,13 +128,11 @@ export function createAppUpdates({
     return { ...release, install: installer.getState() };
   }
 
-  async function openReleasePage() {
-    const { status, releaseUrl } = updater.getState();
-    if (status !== 'update-available' || !releaseUrl) return;
-    await openExternal(validateReleaseUrl(releaseUrl));
+  async function openReleasePage(url = updater.getState().releaseUrl) {
+    if (url) await openExternal(validateReleaseUrl(url));
   }
 
-  const { ask, offerReleasePage } = createPrompts(showMessageBox, openReleasePage);
+  const { ask, offerReleasePage, reportFailure } = createPrompts(showMessageBox, openReleasePage);
 
   function restart() {
     if (installer.getState().phase !== 'ready') return;
@@ -147,7 +153,7 @@ export function createAppUpdates({
     const result = await installer.install(assets);
     if (isQuitting()) return;
     if (result.phase === 'error') {
-      await offerReleasePage(`Could not install v${result.version}.`, result.error, 'error');
+      await reportFailure(result);
     } else if (result.phase === 'ready') {
       const choice = await ask(
         `${profileName} v${result.version} is ready to install.`,
@@ -176,9 +182,7 @@ export function createAppUpdates({
   async function start() {
     updater.start();
     const [failed] = await Promise.all([installer.reportLastSwap(), updater.checkNow()]);
-    if (failed && !isQuitting()) {
-      await offerReleasePage(`Could not install v${failed.version}.`, failed.error, 'error');
-    }
+    if (failed && !isQuitting()) await reportFailure(failed);
   }
 
   const guard = createGuard(reportError);
