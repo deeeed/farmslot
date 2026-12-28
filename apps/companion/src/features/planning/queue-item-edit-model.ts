@@ -27,10 +27,14 @@ export type QueueItemPatch = Omit<DispatchQueueUpdateParams, 'itemId'>;
 const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
 const isRestore = (item: QueueItem) => item.kind === 'restore' || item.queueKind === 'restore';
 
+/** What the operator asked for: after a failed dispatch `slotId` holds the slot that was tried. */
+const requestedSlot = (item: QueueItem & { requestedSlotId?: string | null }) =>
+  item.requestedSlotId ?? '';
+
 export const draftOfQueueItem = (item: QueueItem): QueueItemDraft => ({
   label: item.label ?? '',
   priority: `${item.priority}`,
-  slotId: item.slotId ?? '',
+  slotId: requestedSlot(item),
   allowedSlots: item.allowedSlots ?? [],
   sourceSelections: item.sourceSelections ?? [],
   freshChain: Boolean(item.reviewContext?.freshChain),
@@ -92,16 +96,24 @@ export function queueItemPlacementLock(item: QueueItem): string {
   const machine = item.reviewWorkspaceTarget?.machine;
   if (machine) return `Runs on ${machine}, not on a slot.`;
   if (isRestore(item)) return 'A parked run returns to its own machine.';
-  return item.flowType === 'review-pr' && item.reviewValidationDepth !== 'full-live'
-    ? 'A static review runs on a review machine, not on a slot.'
-    : '';
+  if (item.flowType === 'review-pr' && item.reviewValidationDepth !== 'full-live')
+    return 'A static review runs on a review machine, not on a slot.';
+  return item.prWork ? 'PR automation picks the slot from its own settings on every dispatch.' : '';
+}
+
+/** A comparison review that continues nothing is always started fresh by the gateway. */
+function mustStartFresh(item: QueueItem): boolean {
+  if (item.flowType !== 'review-pr' || item.reviewValidationDepth === 'full-live') return false;
+  const comparison = item.lane === 'comparison' && Boolean(item.variant?.trim());
+  return comparison && !item.reviewContext?.reviewLineages.some(Boolean);
 }
 
 export function queueItemSections(item: QueueItem) {
   return {
     sources: !isRestore(item),
     // A WARM review continues its lineage, so only a COLD one can start a fresh chain.
-    freshChain: item.flowType === 'review-pr' && item.reviewMode !== 'warm',
+    freshChain:
+      item.flowType === 'review-pr' && item.reviewMode !== 'warm' && !mustStartFresh(item),
     reviews:
       Boolean(item.reviewSequence?.length) ||
       item.flowType === 'fix-bug' ||
@@ -110,7 +122,8 @@ export function queueItemSections(item: QueueItem) {
 }
 
 export function queueItemDraftProblem(item: QueueItem, draft: QueueItemDraft): string {
-  if (!/^\s*[1-9]\d{0,8}\s*$/.test(draft.priority))
+  // Parked runs are queued at 0. The value the gateway holds is always fine to keep.
+  if (draft.priority !== `${item.priority}` && !/^\s*[1-9]\d{0,8}\s*$/.test(draft.priority))
     return 'Priority must be a whole number of 1 or more.';
   const outside = draft.allowedSlots.length > 0 && !draft.allowedSlots.includes(draft.slotId);
   return draft.slotId && outside && !queueItemPlacementLock(item)
@@ -139,6 +152,29 @@ export function queueItemReviewPicker(item: QueueItem) {
   }
 }
 
+/** The edited plan; an incomplete one stays empty while the picker's errors block the save. */
+export function reviewsOfPicker(
+  item: QueueItem,
+  picker: ReviewDispatchViewModel,
+): NonNullable<QueueItemDraft['reviews']> {
+  if (!picker.valid) return { sequence: [] };
+  const sequence = picker.toSequence();
+  if (picker.freshChain) return { sequence, context: picker.toReviewContext() };
+  const before = item.reviewSequenceContext?.reviewLineages ?? [];
+  // `toReviewContext` forgets a COLD row's lineage, so one that was queued with it is kept here.
+  const wasCold = (runner: string, context: unknown) =>
+    (item.reviewSequence ?? []).some(
+      (review, index) =>
+        review.mode === 'cold' && review.runner === runner && !differs(before[index], context),
+    );
+  const reviewLineages = picker.rows.map((row) =>
+    row.selection.mode === 'warm' || wasCold(row.selection.runner, row.context)
+      ? row.context
+      : null,
+  );
+  return reviewLineages.some(Boolean) ? { sequence, context: { reviewLineages } } : { sequence };
+}
+
 /** Usable slots of the item's project, and every slot it already names. */
 export function queueItemSlotIds(item: QueueItem, slots: readonly SlotStatus[]): string[] {
   const usable = slots.filter(
@@ -159,5 +195,6 @@ export const queueItemFacts = (item: QueueItem): string[] =>
       .join(' · '),
     item.prepareProfile ? `Prepare ${item.prepareProfile}` : '',
     item.branch ? `Branch ${item.branch}` : '',
+    mustStartFresh(item) ? 'Starts a fresh review chain' : '',
     item.waitingReason ?? '',
   ].filter(Boolean);

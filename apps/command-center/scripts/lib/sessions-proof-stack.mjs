@@ -105,6 +105,8 @@ async function stopChildren() {
 let gatewayProcess;
 /** For a proof of what a page does without its gateway. */
 export const stopGateway = () => stopChild(gatewayProcess);
+/** Holds the gateway's answers until released, as a slow connection would. */
+export const holdGateway = (held) => gatewayProcess.kill(held ? 'SIGSTOP' : 'SIGCONT');
 export const tmux = (...args) => execFileSync('tmux', args, { env: base, encoding: 'utf8' });
 
 /** Also starts it again after `stopGateway`, over the same state. */

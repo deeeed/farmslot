@@ -109,11 +109,14 @@ const item = (extra: Partial<QueueItem> = {}): QueueItem => ({
 /** The gateway: its queue, and the refusal it gives next. */
 let items: QueueItem[] = [];
 let refusal = '';
+/** Holds the gateway's answer to the next update. */
+let answered: Promise<void> | undefined;
 const updates: Record<string, unknown>[] = [];
 const client = {
   async request(method: string, params: Record<string, unknown>) {
     assert.equal(method, Methods.DISPATCH_QUEUE_UPDATE);
     updates.push(params);
+    if (answered) await answered;
     if (refusal) throw new Error(refusal);
     const { itemId, ...patch } = params;
     const saved = Object.fromEntries(
@@ -162,11 +165,18 @@ mock.module('../../lib/resource-cache', {
 });
 
 let render = () => {};
-async function publish(next: QueueItem[], status: 'ready' | 'stale' = 'ready') {
+async function publish(
+  next: QueueItem[],
+  status: 'ready' | 'stale' = 'ready',
+  backlog: 'ready' | 'stale' = status,
+) {
   items = next;
-  const read = (data: unknown): ResourceQueryState => ({ status, data, observedAt: 1 });
-  states.set(Methods.DISPATCH_QUEUE_LIST, read({ items }));
-  states.set(Methods.BACKLOG_LIST, read({ items: [] }));
+  states.set(Methods.DISPATCH_QUEUE_LIST, { status, data: { items }, observedAt: 1 });
+  states.set(Methods.BACKLOG_LIST, {
+    status: backlog,
+    data: { items: [{ id: 'bl-1' }] },
+    observedAt: 1,
+  });
   await act(async () => {
     for (const listener of observers) listener();
     render();
@@ -202,7 +212,7 @@ async function open(queued: QueueItem) {
   const { default: DispatchQueueScreen } = await import('./DispatchQueueScreen');
   const dom = installMinimalDom();
   const root = createRoot(dom.container);
-  const actions = { back() {}, async retry() {} };
+  const actions = { back() {}, retry: () => undefined };
   render = () =>
     root.render(
       React.createElement(DispatchQueueScreen, {
@@ -215,9 +225,10 @@ async function open(queued: QueueItem) {
             bottomPadding: 0,
           },
           actions,
-        } as unknown as React.ComponentProps<typeof DispatchQueueScreen>['screen'],
+        },
       }),
     );
+  answered = undefined;
   await publish([queued]);
   await press(`companion-queue-${queued.id}`);
   assert.ok(isOpen(), 'a press on the card opens it');
@@ -310,12 +321,60 @@ test('an item that left the queue or is only saved offline is locked', async () 
   await publish([]);
   assertLocked(screen.text(), /no longer queued/);
   await publish([item()], 'stale');
-  assertLocked(screen.text(), /Connect to edit this item/);
+  assertLocked(screen.text(), /waits for a current read/);
 });
 
 test('an item whose backlog item is gone opens locked', async () => {
   using screen = await open(item({ backlogItemId: 'bl-gone' }));
   assertLocked(screen.text(), /backlog item is gone/);
+});
+
+test('a linked item waits for a current backlog, which decides whether it is orphaned', async () => {
+  const linked = item({ backlogItemId: 'bl-1' });
+  using screen = await open(linked);
+  await type('label', 'Kept');
+  assert.equal(canSave(), true);
+  await publish([linked], 'ready', 'stale');
+  assertLocked(screen.text(), /waits for a current read/);
+});
+
+test('a save that ends after its sheet was dismissed leaves the next item open', async () => {
+  using _screen = await open(item());
+  const other = item({ id: 'q-2', ticketOrPr: 'WAL-2', priority: 20 });
+  await publish([item(), other]);
+  for (const refused of ['', 'Queue item is claimed']) {
+    let release = () => {};
+    answered = new Promise((resolve) => (release = resolve));
+    refusal = refused;
+    await press('companion-queue-q-1');
+    await type('label', `Late ${refused}`);
+    await press(id('save'));
+    await press(id('cancel'));
+    await press('companion-queue-q-2');
+    await type('label', 'Draft of the second');
+    await act(async () => {
+      release();
+      await answered;
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    assert.equal(control(id('label')).value, 'Draft of the second');
+    assert.equal(feedback.toasts.getSnapshot().at(-1)?.message, refused || undefined);
+    await press(id('cancel'));
+  }
+});
+
+test('a parked run at priority 0 can be renamed', async () => {
+  using _screen = await open(item({ kind: 'restore', priority: 0 }));
+  await type('label', 'Later');
+  await press(id('save'));
+  assert.deepEqual(updates, [{ itemId: 'q-1', label: 'Later' }]);
+});
+
+test('the slot a failed dispatch tried is not a pin, so picking it is saved', async () => {
+  using _screen = await open(Object.assign(item({ slotId: 'wal-1' }), { requestedSlotId: null }));
+  await press(id('pin-wal-1'));
+  await press(id('save'));
+  assert.deepEqual(updates, [{ itemId: 'q-1', slotId: 'wal-1' }]);
 });
 
 test('dropping the last planned review clears the plan', async () => {
@@ -326,4 +385,20 @@ test('dropping the last planned review clears the plan', async () => {
   await press(id('save'));
   assert.equal(updates.length, 1);
   assert.equal(updates[0].reviewSequence, null);
+});
+
+test('dropping one review keeps the lineage a COLD one was queued with', async () => {
+  const cold = { runner: 'codex', model: null, effort: null, mode: 'cold' as const };
+  const lineage = { reviewId: 'r1', familyId: 'f1' };
+  using _screen = await open(
+    item({
+      reviewSequence: [cold, { ...cold, runner: 'claude' }],
+      reviewSequenceContext: { reviewLineages: [lineage, null] },
+    }),
+  );
+  await press('drop-review');
+  await press(id('save'));
+  assert.deepEqual(updates, [
+    { itemId: 'q-1', reviewSequence: [cold], reviewSequenceContext: { reviewLineages: [lineage] } },
+  ]);
 });

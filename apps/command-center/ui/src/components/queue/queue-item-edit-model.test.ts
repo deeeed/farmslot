@@ -13,6 +13,7 @@ import {
   queueItemPatch,
   queueItemPlacementLock,
   queueItemReviewPicker,
+  queueItemReviews,
   queueItemRevision,
   queueItemSlotOptions,
 } from './queue-item-edit-model.js';
@@ -32,8 +33,14 @@ function queued(overrides: Partial<QueueItem> = {}): QueueItem {
   };
 }
 
+/** As the gateway sends an item: what was asked for, next to the slot it last tried. */
+const pinnedTo = (requestedSlotId: string | null, overrides: Partial<QueueItem> = {}): QueueItem =>
+  Object.assign(queued({ slotId: requestedSlotId ?? undefined, ...overrides }), {
+    requestedSlotId,
+  });
+
 test('an untouched draft saves nothing and each edit sends only its own field', () => {
-  const item = queued({ slotId: 'a', allowedSlots: ['a', 'b'], reviewSequence: [review] });
+  const item = pinnedTo('a', { allowedSlots: ['a', 'b'], reviewSequence: [review] });
   const draft = queueItemDraft(item);
   assert.deepEqual(queueItemPatch(item, draft), {});
   assert.deepEqual(queueItemPatch(item, { ...draft, allowedSlots: ['b', 'a'] }), {});
@@ -144,4 +151,54 @@ test('fixed facts leave out what the item does not carry', () => {
   const labels = queueItemFacts(queued({ runner: 'codex' })).map(([label]) => label);
   assert.ok(labels.includes('Runner'));
   assert.ok(!labels.includes('Transport'));
+});
+
+test("the slot a failed dispatch tried is not shown as the operator's pin", () => {
+  const tried = pinnedTo(null, { slotId: 'a' });
+  const draft = queueItemDraft(tried);
+  assert.equal(draft.slotId, '');
+  assert.deepEqual(queueItemPatch(tried, { ...draft, slotId: 'a' }), { slotId: 'a' });
+  assert.equal(queueItemRevision(tried), queueItemRevision(pinnedTo(null)));
+});
+
+test('a parked run keeps its priority of 0 and an edit still needs 1 or more', () => {
+  const parked = queued({ kind: 'restore', priority: 0 });
+  const draft = { ...queueItemDraft(parked), label: 'Later' };
+  assert.deepEqual(queueItemDraftErrors(parked, draft), []);
+  assert.deepEqual(queueItemPatch(parked, draft), { label: 'Later' });
+  assert.equal(queueItemDraftErrors(queued(), { ...draft, priority: '0' }).length, 1);
+});
+
+test('editing one review keeps the lineage of the others, COLD ones too', () => {
+  const lineage = { reviewId: 'r1', familyId: 'f1' };
+  const item = queued({
+    reviewSequence: [review, { ...review, runner: 'claude' }],
+    reviewSequenceContext: { reviewLineages: [lineage, null] },
+  });
+  const { picker } = queueItemReviewPicker(item);
+  const draft = queueItemDraft(item);
+  assert.deepEqual(queueItemPatch(item, { ...draft, reviews: queueItemReviews(item, picker) }), {});
+  picker.setEffort(picker.rows[1].id, 'high');
+  picker.moveRow(picker.rows[0].id, 1);
+  assert.deepEqual(queueItemReviews(item, picker).context, { reviewLineages: [null, lineage] });
+  // Another runner cannot continue that review.
+  picker.setRunner(picker.rows[1].id, 'claude');
+  assert.equal(queueItemReviews(item, picker).context, undefined);
+});
+
+test('settings the gateway decides by itself are not offered', () => {
+  const prWork = {
+    kind: 'repair' as const,
+    id: 'work-1',
+    sourceId: 'source-1',
+    pr: { host: 'github.com', repo: 'example/shop', number: 1 },
+    headSha: 'a'.repeat(40),
+  };
+  assert.match(queueItemPlacementLock(queued({ prWork })), /PR automation/);
+  const comparison = queued({ flowType: 'review-pr', lane: 'comparison', variant: 'b' });
+  assert.equal(canStartFreshChain(comparison), false);
+  assert.deepEqual(
+    queueItemFacts(comparison).find(([label]) => label === 'Review'),
+    ['Review', 'fresh chain'],
+  );
 });

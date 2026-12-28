@@ -161,6 +161,9 @@ export class DispatchQueuePanel extends LitElement {
       @dismiss=${() => {
         this._editorItemId = '';
       }}
+      @save-refused=${(event: CustomEvent<string>) => {
+        this._error = event.detail;
+      }}
     ></queue-item-editor>`;
   }
 

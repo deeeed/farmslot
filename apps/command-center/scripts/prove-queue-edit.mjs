@@ -12,6 +12,7 @@ import { GatewayClient } from '../../../packages/cli/src/gateway-client.ts';
 import { at, visit } from './lib/front-door-stack.mjs';
 import {
   env,
+  holdGateway,
   log,
   reload,
   resize,
@@ -199,6 +200,10 @@ async function prove(ctx) {
 
   // Clearing: no pin, any slot, no reviews.
   await click(pinButton(''));
+  await keys.press('ArrowRight');
+  await reach((s) => s.editor.pin === 'door-1', 'an arrow key picks the next slot');
+  await keys.press('ArrowLeft');
+  await reach((s) => s.editor.pin === '', 'an arrow key picks no pin');
   await click(
     "all.find(e=>e.tagName==='SLOT-CHOICE-ROW'&&!e.dataset.slotId&&shown(e))?.shadowRoot.querySelector('.cand-id')",
   );
@@ -229,6 +234,26 @@ async function prove(ctx) {
   await click("id('queue-edit-cancel')");
   await closed();
   log('refusal');
+
+  // A save still under way when its editor is closed leaves the next item's editor alone.
+  await click(editButton('edit-3'));
+  await opened('EDIT-3');
+  await fill('queue-edit-label', 'Saved late');
+  holdGateway(true);
+  try {
+    await click("id('queue-edit-save')");
+    await click("id('queue-edit-cancel')");
+    await closed();
+    await click(editButton('edit-4'));
+    await opened('EDIT-4');
+  } finally {
+    holdGateway(false);
+  }
+  await reach((s) => s.rows.some((each) => each.name === 'Saved late'), 'the late save');
+  assert.match((await drive.state()).editor?.title ?? '', /EDIT-4/, 'the next editor stays open');
+  await click("id('queue-edit-cancel')");
+  await closed();
+  log('late save');
 
   // Another client changes, then removes, the row under an open edit.
   await click(editButton('edit-4'));

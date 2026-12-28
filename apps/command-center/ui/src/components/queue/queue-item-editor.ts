@@ -30,6 +30,7 @@ import {
   queueItemPatch,
   queueItemPlacementLock,
   queueItemReviewPicker,
+  queueItemReviews,
   queueItemRevision,
   queueItemSlotOptions,
 } from './queue-item-edit-model.js';
@@ -112,9 +113,12 @@ export class QueueItemEditor extends LitElement {
     this.error = '';
     try {
       await save(base, queueItemPatch(base, draft));
-      this.close();
+      // Closed while saving, the panel may already show another item.
+      if (this.isConnected) this.close();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
+      if (!this.isConnected)
+        this.dispatchEvent(new CustomEvent<string>('save-refused', { detail: this.error }));
     } finally {
       this.busy = false;
     }
@@ -146,13 +150,8 @@ export class QueueItemEditor extends LitElement {
   }
 
   private reviewsChanged(): void {
-    const picker = this.reviewPicker;
-    // An incomplete plan has no payload yet; its reason shows and blocks the save meanwhile.
-    this.change({
-      reviews: picker?.valid
-        ? { sequence: picker.toSequence(), context: picker.toReviewContext() }
-        : { sequence: [] },
-    });
+    if (this.base && this.reviewPicker)
+      this.change({ reviews: queueItemReviews(this.base, this.reviewPicker) });
   }
 
   private renderPlacement(item: QueueItem, draft: QueueItemDraft, disabled: boolean) {
@@ -182,6 +181,7 @@ export class QueueItemEditor extends LitElement {
         labels: { '': 'Not pinned' },
         value: draft.slotId,
         ariaLabel: 'Pinned slot',
+        keys: true,
         testId: 'queue-edit-pin',
         unavailable: options.filter((option) => option.disabled).map((option) => option.slotId),
         disabled,

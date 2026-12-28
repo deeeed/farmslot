@@ -1,2 +1,3 @@
 - Upcoming Work items open with a click or the Edit button. Change the label, priority, allowed or pinned slot, publication reviews and sources in place instead of removing the item and queuing it again.
 - The editor shows what was fixed when the item was queued, says why an item cannot be edited, and keeps your draft when the gateway refuses a change or the item changes meanwhile.
+- Sources for a dispatch accept a full commit as well as a pushed branch.

@@ -27,11 +27,15 @@ export interface QueueItemDraft {
   reviews?: { sequence: ReviewSequence; context?: ReviewRequestContext };
 }
 
+/** The slot the operator asked for. `slotId` also holds the last placement a failed dispatch tried. */
+const pinnedSlot = (item: QueueItem & { requestedSlotId?: string | null }): string =>
+  item.requestedSlotId ?? '';
+
 export function queueItemDraft(item: QueueItem): QueueItemDraft {
   return {
     label: item.label ?? '',
     priority: String(item.priority),
-    slotId: item.slotId ?? '',
+    slotId: pinnedSlot(item),
     allowedSlots: [...(item.allowedSlots ?? [])],
     sourceSelections: structuredClone(item.sourceSelections ?? []),
     freshChain: item.reviewContext?.freshChain === true,
@@ -54,6 +58,7 @@ export function queueItemPlacementLock(item: QueueItem): string {
     return 'A parked run returns to its own machine.';
   if (item.flowType === 'review-pr' && item.reviewValidationDepth !== 'full-live')
     return 'A static review runs on a review machine, not on a slot.';
+  if (item.prWork) return 'PR automation picks the slot from its own settings on every dispatch.';
   return '';
 }
 
@@ -62,9 +67,17 @@ export function queueItemHasReviewPlan(item: QueueItem): boolean {
   return Boolean(item.reviewSequence?.length) || publicationReviewsEnabled(item.flowType, mode);
 }
 
+/** The gateway starts a fresh chain for a comparison review that continues no earlier one. */
+const alwaysFreshChain = (item: QueueItem): boolean =>
+  item.flowType === 'review-pr' &&
+  item.reviewValidationDepth !== 'full-live' &&
+  item.lane === 'comparison' &&
+  Boolean(item.variant?.trim()) &&
+  !item.reviewContext?.reviewLineages.some(Boolean);
+
 /** A WARM review continues its lineage, so only a COLD one can start a fresh chain. */
 export const canStartFreshChain = (item: QueueItem): boolean =>
-  item.flowType === 'review-pr' && item.reviewMode !== 'warm';
+  item.flowType === 'review-pr' && item.reviewMode !== 'warm' && !alwaysFreshChain(item);
 
 /** The plan's picker, and why a plan queued by an older version could not be read into it. */
 export function queueItemReviewPicker(item: QueueItem): {
@@ -90,10 +103,36 @@ export function queueItemReviewPicker(item: QueueItem): {
   }
 }
 
+/** The edited plan. An incomplete one has no payload yet: the picker's errors hold up the save. */
+export function queueItemReviews(
+  item: QueueItem,
+  picker: ReviewDispatchViewModel,
+): NonNullable<QueueItemDraft['reviews']> {
+  if (!picker.valid) return { sequence: [] };
+  if (picker.freshChain)
+    return { sequence: picker.toSequence(), context: picker.toReviewContext() };
+  // The picker drops the lineage of a COLD row. A row that was queued with one keeps it.
+  const queuedCold = (item.reviewSequence ?? []).flatMap((review, index) => {
+    const lineage = item.reviewSequenceContext?.reviewLineages[index];
+    return review.mode === 'cold' && lineage ? [JSON.stringify([review.runner, lineage])] : [];
+  });
+  const reviewLineages = picker.rows.map(({ selection, context }) =>
+    selection.mode === 'warm' || queuedCold.includes(JSON.stringify([selection.runner, context]))
+      ? context
+      : null,
+  );
+  return {
+    sequence: picker.toSequence(),
+    context: reviewLineages.some(Boolean) ? { reviewLineages } : undefined,
+  };
+}
+
 export function queueItemDraftErrors(item: QueueItem, draft: QueueItemDraft): string[] {
   const errors: string[] = [];
   const priority = Number(draft.priority);
-  if (!draft.priority.trim() || !Number.isSafeInteger(priority) || priority < 1)
+  // A parked run is queued at 0, ahead of everything; whatever the gateway holds stays valid.
+  const kept = draft.priority === String(item.priority);
+  if (!kept && (!draft.priority.trim() || !Number.isSafeInteger(priority) || priority < 1))
     errors.push('Priority must be a whole number of 1 or more.');
   if (
     !queueItemPlacementLock(item) &&
@@ -187,7 +226,12 @@ export function queueItemFacts(item: QueueItem): [label: string, value: string][
     ['App', item.app],
     ['Domain', item.domain],
     ['Branch', item.branch],
-    ['Review', [item.reviewMode, item.reviewValidationDepth].filter(Boolean).join(' / ')],
+    [
+      'Review',
+      [item.reviewMode, item.reviewValidationDepth, alwaysFreshChain(item) ? 'fresh chain' : '']
+        .filter(Boolean)
+        .join(' / '),
+    ],
     ['Tags', item.tags?.join(', ')],
     ['Queued', new Date(item.createdAt).toLocaleString()],
     ['Waiting', item.waitingReason],

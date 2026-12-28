@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
 import {
+  isSourceCommitId,
   SOURCE_VIEW_ACTION_LABELS,
   sourceObservationAge,
   type SourceSelection,
@@ -41,14 +42,16 @@ function SourceRow({
   controller: SourceStatusController;
 }) {
   const view = snapshot.view!;
+  // A dispatch can name an exact commit; a pin follows a branch.
+  const refLabel = view.draft ? 'Pushed branch or full commit' : 'Pushed branch';
   return (
     <View style={styles.row} testID={`source-${row.declaration.id}`}>
       <Text style={styles.facts}>{row.declaration.id}</Text>
       {view.editable && (
         <TextInput
-          accessibilityLabel={`Pushed branch for ${row.declaration.id}`}
+          accessibilityLabel={`${refLabel} for ${row.declaration.id}`}
           testID={`source-${row.declaration.id}-branch`}
-          placeholder="Pushed branch"
+          placeholder={refLabel}
           placeholderTextColor={styles.placeholder.color}
           autoCapitalize="none"
           autoCorrect={false}
@@ -56,7 +59,11 @@ function SourceRow({
           value={row.selection?.ref ?? ''}
           editable={snapshot.canEdit}
           onChangeText={(ref) =>
-            controller.select({ sourceId: row.declaration.id, selection: 'branch', ref })
+            controller.select({
+              sourceId: row.declaration.id,
+              selection: view.draft && isSourceCommitId(ref) ? 'commit' : 'branch',
+              ref,
+            })
           }
         />
       )}
