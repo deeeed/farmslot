@@ -1,12 +1,20 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
-import type { RecipeSourceProvenance } from '@farmslot/protocol';
+import {
+  isRecord,
+  type RecipeConformanceSource,
+  type RecipeLibraryRevision,
+  type RecipeSourceProvenance,
+} from '@farmslot/protocol';
 import { preparedSourceValueAsync } from '@farmslot/recipe-runner';
 
 import { countCallWork } from './call-timings.js';
 import { sourceIsDirty, type SourceProvenanceSnapshot } from './execution-provenance.js';
 import { gitReadArgs, gitReadEnv, gitTopLevel, readHeadCommit } from './git-read.js';
+import { isPathWithin } from './paths.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -68,4 +76,42 @@ async function freshGitLibraryProvenance(
     // discovery still works and provenance remains explicitly absent.
     return {};
   }
+}
+
+function packageRevision(root: string): string | undefined {
+  const file = path.join(root, 'package.json');
+  if (!fs.existsSync(file)) return undefined;
+  const manifest: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return isRecord(manifest) &&
+    typeof manifest.name === 'string' &&
+    typeof manifest.version === 'string'
+    ? `${manifest.name}@${manifest.version}`
+    : undefined;
+}
+
+/**
+ * The revision each library is pinned from, read at its source. A checkout names its commit; an
+ * untracked source, such as one under node_modules, names its own package or the provider package
+ * that bundles it, never the commit of the repository around it. A plain directory has no
+ * revision and is left out; its binding still records its fingerprint.
+ */
+export async function libraryRevisions(
+  libraries: readonly (RecipeConformanceSource & { name: string; path?: string })[],
+  providerPackageRoot: string,
+): Promise<RecipeLibraryRevision[]> {
+  const revisions = await Promise.all(
+    libraries.map(async (library): Promise<RecipeLibraryRevision | undefined> => {
+      const { name, path: root } = library;
+      if (!root) return undefined;
+      const git = await gitLibraryProvenance(root, library);
+      if (git.revision) return { name, revision: git.revision, dirty: git.dirty === true };
+      const revision =
+        packageRevision(root) ??
+        (isPathWithin(providerPackageRoot, root)
+          ? packageRevision(providerPackageRoot)
+          : undefined);
+      return revision ? { name, revision, dirty: false } : undefined;
+    }),
+  );
+  return revisions.filter((entry) => entry !== undefined);
 }

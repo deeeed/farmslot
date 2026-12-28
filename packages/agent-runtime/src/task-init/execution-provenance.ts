@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   isRecord,
   type RecipeConformanceIdentity,
-  type RecipeConformanceSource,
+  type RecipeLibraryRevision,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
@@ -19,6 +19,7 @@ import {
   taskInputDigests,
   taskInstallationDigests,
 } from './pin.js';
+import { isBindingIdentity, isReceipt } from './receipt-validation.js';
 
 export type TaskRecipeBindingIdentity = Pick<
   RecipeConformanceIdentity,
@@ -49,6 +50,8 @@ export interface TaskExecutionProvenance {
   packageTreeSha256: string;
   recordedAt: string;
   bindingIdentity: TaskRecipeBindingIdentity | null;
+  /** Kept out of the identity: a source checkout may move while the task keeps its pin. */
+  librarySources?: RecipeLibraryRevision[];
   retainedInputs: TaskRetainedInput[];
 }
 
@@ -83,6 +86,7 @@ export interface RetainedCopy {
 export interface PinnedSelection {
   bindingIdentity: TaskRecipeBindingIdentity | null;
   selectedConfiguration?: string;
+  librarySources?: RecipeLibraryRevision[];
 }
 
 /** Where a retained source, or a file under it, lives in the pin. */
@@ -177,82 +181,6 @@ export function taskExecutionPin(taskDir: string, input: TaskExecutionInput): st
 
 const sha256 = (file: string): string =>
   createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-
-function isRetainedInput(value: unknown): value is TaskRetainedInput {
-  return (
-    isRecord(value) &&
-    typeof value.source === 'string' &&
-    typeof value.path === 'string' &&
-    typeof value.sha256 === 'string'
-  );
-}
-
-function isSource(value: unknown): value is RecipeConformanceSource {
-  return (
-    isRecord(value) &&
-    (value.head === null || typeof value.head === 'string') &&
-    typeof value.status === 'string' &&
-    typeof value.sourceFingerprint === 'string' &&
-    (value.dirtyDigest === undefined ||
-      value.dirtyDigest === null ||
-      typeof value.dirtyDigest === 'string')
-  );
-}
-
-function isBindingIdentity(value: unknown): value is TaskRecipeBindingIdentity | null {
-  if (value === null) return true;
-  return (
-    isRecord(value) &&
-    typeof value.project === 'string' &&
-    typeof value.adapter === 'string' &&
-    typeof value.target === 'string' &&
-    (value.app === null || typeof value.app === 'string') &&
-    (value.domain === null || typeof value.domain === 'string') &&
-    isSource(value.provider) &&
-    (value.implementation === undefined ||
-      (Array.isArray(value.implementation) &&
-        value.implementation.every(
-          (entry) => isRecord(entry) && typeof entry.name === 'string' && isSource(entry),
-        ))) &&
-    Array.isArray(value.libraries) &&
-    value.libraries.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.name === 'string' &&
-        (entry.path === undefined || typeof entry.path === 'string') &&
-        isSource(entry),
-    ) &&
-    Array.isArray(value.configuration) &&
-    value.configuration.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.path === 'string' &&
-        typeof entry.sourceFingerprint === 'string',
-    )
-  );
-}
-
-function isReceipt(value: unknown): value is TaskExecutionProvenance {
-  return (
-    isRecord(value) &&
-    value.schemaVersion === 1 &&
-    typeof value.pin === 'string' &&
-    isRecord(value.package) &&
-    typeof value.package.name === 'string' &&
-    typeof value.package.version === 'string' &&
-    isRecord(value.source) &&
-    typeof value.source.kind === 'string' &&
-    typeof value.source.packageRoot === 'string' &&
-    typeof value.resolvedExecutable === 'string' &&
-    typeof value.entrySha256 === 'string' &&
-    typeof value.packageTreeSha256 === 'string' &&
-    typeof value.recordedAt === 'string' &&
-    isBindingIdentity(value.bindingIdentity) &&
-    Array.isArray(value.retainedInputs) &&
-    value.retainedInputs.length > 0 &&
-    value.retainedInputs.every(isRetainedInput)
-  );
-}
 
 /** Verify through the trusted installed runtime before invoking the recorded executable. */
 export function verifyTaskExecutionProvenance(
@@ -543,12 +471,14 @@ function writeTaskExecution(
         retainedInputs.push({ ...entry, path: path.join(pin, path.relative(staging, entry.path)) });
       retainedInputs.push({ ...copied, path: path.join(pin, relative) });
     }
-    const selected = pinnedSelection(input, retainedInputs, (pinned) =>
-      path.join(staging, path.relative(pin, pinned)),
+    const { selectedConfiguration, ...recorded } = pinnedSelection(
+      input,
+      retainedInputs,
+      (pinned) => path.join(staging, path.relative(pin, pinned)),
     );
     fs.mkdirSync(path.join(taskDir, 'inputs'), { recursive: true });
-    if (selected.selectedConfiguration !== undefined) {
-      fs.writeFileSync(staged(selection), selected.selectedConfiguration, { flag: 'wx' });
+    if (selectedConfiguration !== undefined) {
+      fs.writeFileSync(staged(selection), selectedConfiguration, { flag: 'wx' });
       retainedInputs.push({
         source: selection,
         path: selection,
@@ -587,7 +517,7 @@ function writeTaskExecution(
           ? cli.sha256
           : taskInputDigest(copiedPackage),
       recordedAt: new Date().toISOString(),
-      bindingIdentity: selected.bindingIdentity,
+      ...recorded,
       retainedInputs,
     };
     if (repin) {
@@ -627,7 +557,7 @@ function writeTaskExecution(
       fs.renameSync(staged(receiptPath), receiptPath);
       swapped = true;
       if (repin?.documents) installRepinDocuments(taskDir, pin, repin.documents);
-      if (selected.selectedConfiguration !== undefined) fs.renameSync(staged(selection), selection);
+      if (selectedConfiguration !== undefined) fs.renameSync(staged(selection), selection);
     }
     return receipt;
   } finally {

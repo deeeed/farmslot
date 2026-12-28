@@ -30,6 +30,15 @@ import { buildTraceLabels, type TraceLabels } from '../run-traces/labels.js';
 import { archiveRefsOf } from '../runners/session-archive.js';
 import { runsDirectory } from '../runs/store.js';
 
+import {
+  BINDING_RECEIPT_FILE,
+  type BindingReceiptDocument,
+  episodeProvenance,
+  RECIPE_BINDING_FILE,
+  type RecipeBindingDocument,
+  type RunEpisodeProvenance,
+} from './run-episode-provenance.js';
+
 export const RUN_EPISODE_SCHEMA = 'farmslot-episode-v1';
 /** The first retry pass after an upgrade covers runs that ended this long before it. */
 const FIRST_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -109,46 +118,6 @@ export interface RunEpisode {
     media: number;
   };
 }
-
-export interface RunEpisodeProvenance {
-  /** Task-relative file the libraries were copied from. */
-  source: typeof RECIPE_BINDING_FILE | typeof BINDING_RECEIPT_FILE;
-  /** The recipe provider; null when it is not a versioned package or the task was repinned. */
-  provider: { package: string; version: string } | null;
-  /** `revision` is the library's git commit; a packaged library has only its fingerprint. */
-  libraries: {
-    name: string;
-    revision: string | null;
-    fingerprint: string | null;
-    dirty: boolean;
-  }[];
-  /** When the receipt was written on the node; null when the libraries came from the binding. */
-  recordedAt: string | null;
-  /**
-   * Whether the completion step captured the output, which refreshes the
-   * receipt, and no agent attempt began after it. False otherwise (cancelled
-   * while monitoring, even after a manual mirror refresh, or during a review fix
-   * after completion): a repin after `recordedAt` is then not reflected.
-   */
-  mirrored: boolean;
-}
-
-interface BindingIdentity {
-  libraries?: unknown;
-}
-/** The binding fields the episode copies; written by task init on the node. */
-export interface RecipeBindingDocument {
-  provider?: { package?: unknown; version?: unknown };
-  identity?: BindingIdentity | null;
-}
-/** The node-verified receipt; release refreshes the gateway copy, also after a repin. */
-export interface BindingReceiptDocument {
-  bindingIdentity?: BindingIdentity | null;
-  recordedAt?: unknown;
-}
-
-export const RECIPE_BINDING_FILE = 'inputs/recipe-binding.json';
-export const BINDING_RECEIPT_FILE = 'artifacts/harness-provenance.json';
 
 /** A referenced bundle whose manifest could not be read, with the reason. */
 export interface UnreadableEpisodeBundle {
@@ -332,48 +301,6 @@ export function buildRunEpisode(
       undigested,
       media,
     },
-  };
-}
-
-const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
-
-function libraryList(identity: BindingIdentity | null | undefined) {
-  const entries: unknown = identity?.libraries;
-  if (!Array.isArray(entries)) return null;
-  return entries
-    .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object')
-    .filter((library) => text(library.name))
-    .map((library) => ({
-      name: text(library.name)!,
-      revision: text(library.head),
-      fingerprint: text(library.sourceFingerprint),
-      dirty: text(library.dirtyDigest) !== null,
-    }));
-}
-
-/**
- * Libraries come from the receipt when it holds them: a repin refreshes the
- * receipt on the gateway but not the binding. The provider is copied only while
- * both name the same libraries. An unbound task (`identity: null`) has none.
- */
-export function episodeProvenance(
-  binding: RecipeBindingDocument | undefined,
-  receipt: BindingReceiptDocument | undefined,
-  mirrored: boolean,
-): RunEpisodeProvenance | null {
-  const bound = libraryList(binding?.identity);
-  const verified = libraryList(receipt?.bindingIdentity);
-  const libraries = verified ?? bound;
-  if (!libraries) return null;
-  const repinned = !!verified && !!bound && JSON.stringify(verified) !== JSON.stringify(bound);
-  const name = text(binding?.provider?.package);
-  const version = text(binding?.provider?.version);
-  return {
-    source: verified ? BINDING_RECEIPT_FILE : RECIPE_BINDING_FILE,
-    provider: name && version && !repinned ? { package: name, version } : null,
-    libraries,
-    recordedAt: verified ? text(receipt?.recordedAt) : null,
-    mirrored,
   };
 }
 

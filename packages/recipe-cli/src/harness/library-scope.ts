@@ -4,6 +4,7 @@ import {
   libraryAppliesToDomain,
   type ProjectConfig,
   type ProjectRecipeLibrary,
+  type RecipeLibraryRevision,
 } from '@farmslot/protocol';
 
 import type { TaskProjectSelection } from './project-helpers.js';
@@ -82,11 +83,11 @@ export function parseBoundLibraries(
 
 /**
  * What a binding records of a selection: its names, the declarations they resolved to on this node,
- * and the commit of each source, which the task's pinned copies no longer have.
+ * and the revision of each source, which the task's pinned copies no longer have.
  */
 export function recordedSelection(
   recipeLibraries: readonly string[] | undefined,
-  libraries: readonly { name: string; head: string | null }[],
+  librarySources: readonly RecipeLibraryRevision[],
   { recipe }: ProjectConfig,
 ) {
   if (!recipeLibraries) return {};
@@ -95,6 +96,6 @@ export function recordedSelection(
     libraryDeclarations: (recipe?.libraries ?? []).filter(({ name }) =>
       recipeLibraries.includes(name),
     ),
-    libraryHeads: Object.fromEntries(libraries.map(({ name, head }) => [name, head])),
+    libraryHeads: Object.fromEntries(librarySources.map(({ name, revision }) => [name, revision])),
   };
 }

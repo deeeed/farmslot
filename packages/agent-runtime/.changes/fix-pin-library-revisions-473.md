@@ -1,0 +1,1 @@
+- Task receipts record `librarySources`: the source revision and uncommitted state of every pinned recipe library that has one.

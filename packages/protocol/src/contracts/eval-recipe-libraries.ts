@@ -20,6 +20,7 @@ export interface EvalRecipeLibrarySource {
 export interface EvalPinnedRecipeLibrary {
   /** Name in the task binding; a bundled library is recorded under the provider's own name. */
   name: string;
+  /** Git commit or `<package>@<version>` of its source; null for a plain directory. */
   head: string | null;
   sourceFingerprint: string;
 }

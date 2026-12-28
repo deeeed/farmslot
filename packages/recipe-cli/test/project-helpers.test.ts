@@ -546,6 +546,12 @@ test('a shared library checkout moved during the run leaves the task on its pinn
     fs.readFileSync(path.join(f.taskDir, 'inputs/recipe-binding.json'), 'utf8'),
   ) as { identity: typeof receipt.bindingIdentity };
   assert.deepEqual(binding.identity, receipt.bindingIdentity);
+  assert.equal(bound.head, null, 'the pinned copy has no Git history');
+  assert.deepEqual(
+    receipt.librarySources?.find(({ name }) => name === 'shared'),
+    { name: 'shared', revision, dirty: false },
+    'the receipt records the commit the copy was pinned from',
+  );
   // A rollout moves the shared checkout while the run is in flight.
   fs.writeFileSync(path.join(shared, 'recipes', 'flow.md'), 'version rolled out mid-run\n');
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'rollout');
@@ -556,7 +562,9 @@ test('a shared library checkout moved during the run leaves the task on its pinn
     'version bound at prepare\n',
   );
   assert.equal(verifySelectedTask(f.taskDir).pin, receipt.pin);
-  assert.equal(retainTaskExecution(f.taskDir, execution).pin, receipt.pin, 'a rerun keeps the pin');
+  const rerun = retainTaskExecution(f.taskDir, execution);
+  assert.equal(rerun.pin, receipt.pin, 'a rerun keeps the pin');
+  assert.deepEqual(rerun.librarySources, receipt.librarySources);
   await withTaskProjectHost(
     { ...options, tokens: ['--library', `shared=${shared}`] },
     f.taskDir,
