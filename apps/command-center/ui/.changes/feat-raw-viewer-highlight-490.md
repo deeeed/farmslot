@@ -1,0 +1,2 @@
+- Raw text has syntax highlighting in the Drops page, the drop preview beside Chat, the Raw tab of Markdown drops, and run recipe evidence.
+- A `Prettify` button indents JSON, JSON Lines, HTML and XML for reading. Turn it off to see the original text again.

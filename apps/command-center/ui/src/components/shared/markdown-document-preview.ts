@@ -1,6 +1,8 @@
 import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 import { Directive, directive, type Part, PartType } from 'lit/directive.js';
 
+import './raw-content-viewer.js';
+
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { highlightGeneration } from '../../utils/code-highlight.js';
@@ -186,14 +188,6 @@ export const markdownDocumentStyles = css`
   .md-doc-rendered th {
     background: ${unsafeCSS(colors.bgSurface)};
   }
-  .md-doc-raw {
-    margin: 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-family: ${unsafeCSS(fonts.mono)};
-    font-size: 13px;
-    line-height: 1.55;
-  }
 `;
 
 export interface MarkdownCodeBlockElement {
@@ -366,7 +360,11 @@ export function renderMarkdownDocument(options: MarkdownDocumentOptions): Templa
       data-testid="${testIdPrefix}-markdown-raw-body"
       ?hidden=${view !== 'raw'}
     >
-      <pre class="md-doc-raw">${markdown}</pre>
+      <raw-content-viewer
+        .content=${markdown}
+        .mimeType=${'text/markdown'}
+        .active=${view === 'raw'}
+      ></raw-content-viewer>
     </div>
   </div>`;
 }

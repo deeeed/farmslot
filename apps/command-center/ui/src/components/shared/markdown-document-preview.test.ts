@@ -73,9 +73,12 @@ test('both views stay mounted and the toggle only flips their hidden bindings', 
   for (const markup of [raw, rendered]) {
     assert.match(
       markup,
-      /<pre class="md-doc-raw"># Title\n\n<script>alert\(1\)<\/script>\n<\/pre>/,
+      /<raw-content-viewer\s+\.content=# Title\n\n<script>alert\(1\)<\/script>\n\s+\.mimeType=text\/markdown/,
     );
   }
+  // Only a Raw view that shows is highlighted.
+  assert.match(raw, /\.active=true/);
+  assert.match(rendered, /\.active=false/);
   assert.match(raw, /aria-pressed=false\s+data-testid="drops-markdown-rendered"/);
   assert.match(raw, /aria-pressed=true\s+data-testid="drops-markdown-raw"/);
 });

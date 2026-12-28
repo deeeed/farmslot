@@ -267,7 +267,9 @@ async function otherKinds({ page, contextTargets }, { click, reach, shot, state 
   const text = () =>
     page.evaluate(
       inPage(
-        `return all.find(e=>e.tagName==='WORKSPACE-DROP-PREVIEW')?.shadowRoot.textContent.replace(/\\s+/g,' ')??'';`,
+        // A text drop is in the raw viewer's own shadow root.
+        `const r=all.find(e=>e.tagName==='WORKSPACE-DROP-PREVIEW')?.shadowRoot;
+          return [r,r?.querySelector('raw-content-viewer')?.shadowRoot].map(e=>e?.textContent??'').join(' ').replace(/\\s+/g,' ');`,
       ),
     );
   // These links are in the reader's own message.

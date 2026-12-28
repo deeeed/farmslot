@@ -39,7 +39,11 @@ import {
 import { dropAnnotationsStyles } from '../../clipboard/drop-annotations-styles.js';
 import { DropFrameLinks } from '../../clipboard/drop-frame-links.js';
 import { DropToolsController } from '../../clipboard/drop-tools-controller.js';
-import { renderDropActions, renderDropBody } from '../../clipboard/drop-tools-renderers.js';
+import {
+  renderDropActions,
+  renderDropBody,
+  renderDropText,
+} from '../../clipboard/drop-tools-renderers.js';
 import { loadDropArtifactGrant } from '../../shared/gateway-media-src.js';
 import {
   markdownDocumentStyles,
@@ -247,8 +251,7 @@ export class WorkspaceDropPreview extends LitElement {
   }
 
   private renderBody(drop: DropItem, title: string) {
-    if (!drop.artifact)
-      return html`<div class="text-preview"><pre class="text-pre">${drop.text}</pre></div>`;
+    if (!drop.artifact) return renderDropText(drop);
     if (this.grantError) return html`<div class="error" role="alert">${this.grantError}</div>`;
     if (!this.grant) return html`<div class="empty">Loading sandboxed artifact…</div>`;
     if (isImageArtifact(drop))
