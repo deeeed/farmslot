@@ -46,7 +46,8 @@ Options:
   --message <text>       EAS Update message
   --skip-build           Do not run EAS Build
   --skip-update          Do not run EAS Update
-  --update-only          Publish one EAS Update to iOS and Android, no build or submission
+  --update-only          Publish one EAS Update to iOS and Android, no build or submission.
+                         Refused unless native inputs match the companion-v<version> tag
   --store-metadata       Check the store listing in fastlane/ and plan its upload, nothing else.
                          With --execute, Google reviews and publishes it; Apple keeps it as a draft
   --cut-release          Regenerate companion release proposal from farmslot root
@@ -142,7 +143,6 @@ if [[ "${UPDATE_ONLY}" -eq 1 ]]; then
   SKIP_BUILD=1
   PLATFORM="all"
 fi
-
 platforms=("${PLATFORM}")
 PLAY_RELEASE=0
 if [[ "${VARIANT}" == "production" && "${PLATFORM}" == "android" ]]; then
@@ -184,6 +184,13 @@ if [[ "${CUT_RELEASE}" -eq 1 ]]; then
   run_cmd node "${REPO_ROOT}/scripts/release/curate-changelog.mjs" --group companion --out .release-cut/proposal.json
   echo "[release] Review ${REPO_ROOT}/.release-cut/proposal.json, then run:"
   echo "[release]   yarn release:cut --group companion --from-proposal .release-cut/proposal.json --execute"
+fi
+
+# An update also reaches apps that are already installed, even when this run builds a new one.
+if [[ "${SKIP_UPDATE}" -eq 0 ]]; then
+  native_base_args=()
+  [[ "${SKIP_BUILD}" -eq 1 ]] || native_base_args=(--new-build)
+  node "${SCRIPT_DIR}/check-native-base.mjs" ${native_base_args[@]+"${native_base_args[@]}"}
 fi
 
 CAPTURE_BUILD=0

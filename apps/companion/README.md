@@ -317,7 +317,7 @@ The app is linked to the configured EAS project ID
 
 - `updates.url` is `https://u.expo.dev/${EAS_PROJECT_ID}`
 - `extra.eas.projectId` is set for EAS services
-- `runtimeVersion` targets binaries matching `${appVersion}-native.1` (bumping off plain `appVersion` whenever native plugin changes such as `withNoWebSocketRedirects` require a new binary so OTA updates never reach older builds lacking that native protection)
+- `runtimeVersion` is the `package.json` version, so an update reaches every install of that version on its channel and platform. Bump the version whenever a native change needs a new binary.
 - `expo-updates` is enabled with embedded-update fallback; publish UI-only fixes with `yarn update:development`, `yarn update:preview`, or `yarn update:production` after validating the matching dev-client/TestFlight/internal build
 - the app checks for OTA updates on launch and auto-reloads after downloading a compatible update; Settings includes an OTA status card for manual checks and diagnostics
 
@@ -345,6 +345,13 @@ yarn submit:production --execute  # submit latest production builds
 `preview_apk` uses the same `preview` update channel as the preview iOS/internal
 build so a single `yarn update:preview --message "..."` reaches both. Release
 wrappers are dry-run by default and require `--execute` before mutating EAS.
+
+`yarn update:production` publishes right away through `release.sh --update-only`. `release.sh` refuses
+an update when a native input changed since the `companion-v<version>` tag, or when that tag does not
+exist and the run makes no new build. Native inputs are every package Companion's dependencies
+resolve to in `yarn.lock`, their patches, the app and EAS config, `deps/`, `modules/`, `plugins/` and
+the scripts native builds run. A JavaScript-only package counts too. Bump the version and ship a
+native build instead. `yarn update:preview` and `yarn update:development` are not checked.
 
 ### Publish an APK GitHub Release
 
