@@ -8,7 +8,6 @@ import {
   isRecord,
   isTerminalRunStatus,
   type Run,
-  selectsNoRecipes,
 } from '@farmslot/protocol';
 import { EVAL_PRIOR_WORK_DIRECTORY } from '@farmslot/protocol/node/farm-paths';
 import { TASK_DIRECTORY_LAYOUT } from '@farmslot/protocol/task-layout';
@@ -24,7 +23,6 @@ import {
 import { execLocal, execOnSlot } from '../core/exec.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
 import { nodeCaptureHelper } from '../host-services/node-capture-helper.js';
-import { recipeCheckoutRoots } from '../host-services/recipe-harness-ops.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
@@ -50,7 +48,7 @@ import {
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
 import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
-import { removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
+import { noRecipeParking, removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
 import { FIRST_OUTPUT_DIFF_COPY, readCheckpoint, writeOutputDiff } from './output-diff-files.js';
 import { sha256Text } from './package-store.js';
 import {
@@ -263,10 +261,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
   const spec = {
     ...trialGitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
     keepIgnored: await keptIgnoredPaths(run, vars, project),
-    // What removeUnselectedRecipeHarness deletes: parked, the slot's originals return.
-    ...(selectsNoRecipes(run.engineState?.evalExperiment)
-      ? { parkWhole: recipeCheckoutRoots() }
-      : {}),
+    ...noRecipeParking(run),
   };
   try {
     await executeGit('isolate', vars, spec, signal);
