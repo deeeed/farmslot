@@ -322,6 +322,18 @@ for (const [access, home] of [
     }
   });
 
+test('a startup link is spent once, so a later sign-in still reaches the chat list', async (t) => {
+  for (const url of ['/run/r1', '/evidence/r1', chat('a')])
+    for (const access of ['native', 'member'] as const) {
+      const app = await open(t, url);
+      await app.go(() => useConnectionStore.setState({ workspaceAccess: 'none' }));
+      assert.deepEqual(app.stack(), ['tab:settings'], url);
+      await app.go(() => useConnectionStore.setState({ workspaceAccess: access }));
+      assert.deepEqual(app.stack(), ['native'], url);
+      await app.unmount();
+    }
+});
+
 test('without farm access every farm tab gives way to Settings', async (t) => {
   for (const tab of FARM_TABS) {
     const app = await open(t, `/(tabs)/${tab}`, 'none');

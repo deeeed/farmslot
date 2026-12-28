@@ -11,9 +11,9 @@ export default function Index() {
   const status = useConnectionStore((state) => state.status);
   const client = useConnectionStore((state) => state.client);
   const initializing = useConnectionStore((state) => state.initializing);
-  const handlingStartup = useStartupRunRedirect(access);
   const { key } = useRoute();
   const stored = useStoredStack((state) => state.routes.some((route) => route.key === key));
+  const handlingStartup = useStartupRunRedirect(access, stored);
   if (handlingStartup || !stored) return null;
   if (!client || initializing || (status === 'connecting' && access === 'none')) return null;
   return <Redirect href={workspaceHome(access)} />;
