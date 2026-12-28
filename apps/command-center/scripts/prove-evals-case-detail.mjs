@@ -206,8 +206,11 @@ async function proveEdit(context, size, route) {
   await replace('jiraUrl', `https://jira.example.com/browse/${key}`);
   await shot(context, `${size}-provenance-edit`, test('eval-case-choice'));
   await drive.click(test('eval-provenance-save'));
-  const saved = await drive.reach((s) => !s.form && s.links.jira, 'saved');
-  assert.equal(saved.links.jira[1], `https://jira.example.com/browse/${key}`);
+  // The form closes before the case is read again, and the other size left its own link here.
+  await drive.reach(
+    (s) => !s.form && s.links.jira?.[1] === `https://jira.example.com/browse/${key}`,
+    'saved link',
+  );
   const after = await read();
   assert.deepEqual(after.metadata, {
     split: 'dev',

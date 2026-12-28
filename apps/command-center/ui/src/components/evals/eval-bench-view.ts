@@ -2,10 +2,10 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
+  clearEvalComparison,
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
   EVAL_BENCH_GROUP_BY,
-  EVAL_BENCH_TAB,
   evalBenchArchiveNotice,
   evalBenchArmText,
   evalBenchCostSaving,
@@ -55,12 +55,8 @@ export class EvalBenchView extends LitElement {
   private readonly split = new EvalSplitController(this, {
     // Without the archive there is nothing to compare, and the list says why.
     selected: () => (this.data.state.data ? (this.compared()[0] ?? '') : ''),
-    close: () =>
-      this.view.state.update((values) => {
-        values.set(EVAL_BENCH_COMPARE, []);
-        values.set(EVAL_BENCH_TAB, 'patches');
-        values.set(EVAL_BENCH_FILE, '');
-      }, 'replace'),
+    close: () => this.view.state.update((values) => clearEvalComparison(values), 'replace'),
+    wide: () => this.compared().length > 0,
   });
 
   @state() private runs = getState().runsObservation;

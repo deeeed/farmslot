@@ -2,6 +2,7 @@ import {
   viewChoiceField,
   viewListField,
   type ViewStateContext,
+  type ViewStateField,
   type ViewStateValues,
   viewTextField,
 } from './view-state.js';
@@ -29,11 +30,29 @@ export const EVAL_BENCH_FILTERS = {
 };
 export type EvalBenchFilter = keyof typeof EVAL_BENCH_FILTERS;
 
-export const EVAL_BENCH_TABS = ['patches', 'files', 'acceptance', 'findings', 'drift'] as const;
+export const EVAL_BENCH_TABS = [
+  'scorecard',
+  'patches',
+  'evidence',
+  'files',
+  'findings',
+  'drift',
+] as const;
 export type EvalBenchTab = (typeof EVAL_BENCH_TABS)[number];
+/** The compared trials: archived ones, or live ones under `evalMode=live`. */
 export const EVAL_BENCH_COMPARE = viewListField('compare', [], 'csv');
-export const EVAL_BENCH_TAB = viewChoiceField('tab', 'patches', EVAL_BENCH_TABS);
+const BENCH_TAB = viewChoiceField('tab', 'scorecard', EVAL_BENCH_TABS);
+export const EVAL_BENCH_TAB: ViewStateField<EvalBenchTab> = {
+  ...BENCH_TAB,
+  // Links from before the Evidence tab name its acceptance half.
+  read: (params) =>
+    params.get(BENCH_TAB.key) === 'acceptance' ? 'evidence' : BENCH_TAB.read(params),
+};
 export const EVAL_BENCH_FILE = viewTextField('file');
+export const EVAL_COMPARE_DIFF_STYLE = viewChoiceField('evalDiff', 'unified', ['unified', 'split']);
+/** Live trials ticked for a comparison that is not open yet. */
+export const EVAL_COMPARE_PICKS = viewListField('evalPick', [], 'csv');
+export const EVAL_COMPARE_LIVE_MAX = 3;
 
 export const EVAL_DATASET_VIEW = {
   dataset: viewTextField('dataset'),
@@ -84,10 +103,18 @@ export function evalsTab(view: Pick<ViewStateContext, 'get'>): EvalsTab {
   return tab === 'datasets' && view.get(EVAL_DATASET_VIEW.mode) === 'live' ? 'results' : tab;
 }
 
+/** Ends a trial comparison and drops the trials picked for the next one. */
+export function clearEvalComparison(values: Pick<ViewStateValues, 'set'>): void {
+  values.set(EVAL_BENCH_COMPARE, []);
+  values.set(EVAL_COMPARE_PICKS, []);
+  values.set(EVAL_BENCH_TAB, 'scorecard');
+  values.set(EVAL_BENCH_FILE, '');
+}
+
 /** Opens a tab, ending a trial comparison and dropping the old live marker from Datasets. */
 export function openEvalsTab(values: ViewStateValues, tab: EvalsTab): void {
   values.set(EVAL_BENCH_VIEW, tab);
-  values.set(EVAL_BENCH_COMPARE, []);
+  clearEvalComparison(values);
   clearEvalListFilters(values);
   if (tab === 'datasets') values.set(EVAL_DATASET_VIEW.mode, 'eval');
 }
@@ -99,6 +126,14 @@ export function openEvalsResults(
 ): void {
   values.set(EVAL_BENCH_VIEW, 'results');
   values.set(EVAL_DATASET_VIEW.mode, mode);
+  // The archive and the live matrix name different trials.
+  clearEvalComparison(values);
+}
+
+/** Opens the compare workbench on live trials of one case. */
+export function openEvalLiveComparison(values: ViewStateValues, runIds: readonly string[]): void {
+  openEvalsResults(values, 'live');
+  values.set(EVAL_BENCH_COMPARE, runIds.slice(0, EVAL_COMPARE_LIVE_MAX));
 }
 
 /** The plan Command Center keeps in its link: picked cases, own cases and arms. */

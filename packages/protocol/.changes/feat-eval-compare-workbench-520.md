@@ -1,0 +1,2 @@
+- Evals comparisons share one model and scorecard for archived and live trials: `evalArchiveWorkbench`, `evalCompareScorecard` and `evalComparePatches`.
+- Compare links take `tab=scorecard` (the new default) and `tab=evidence`; old `tab=acceptance` links open Evidence. `evalPick` holds live trials picked for a comparison and `evalDiff` the diff layout.

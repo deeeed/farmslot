@@ -18,7 +18,7 @@ const layout = ({ drive }) =>
     focus:(()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;
       return a?.dataset?.rowId??'';})(),
     detail:detail.filter(e=>e.tagName!=='STYLE'&&!e.children.length).map(e=>e.textContent.trim()).join(' '),
-    sideways:[...list,...detail].filter(e=>e.matches('.eval-cockpit,.eval-split-body,.comparison-shell,run-detail')
+    sideways:[...list,...detail].filter(e=>e.matches('.eval-cockpit,.eval-split-body,[data-testid=eval-compare-workbench],run-detail')
       &&e.scrollWidth>e.clientWidth+1).map(e=>e.tagName+'.'+e.className)};`);
 
 async function reach(context, check, label) {
@@ -216,7 +216,7 @@ export async function proveSplit(context, size) {
       'scorecards',
       '#evals?view=results',
       ['bench-codex', 'bench-claude'],
-      { shows: /patches/, scrolls: true, full: true },
+      { shows: /Scorecard Diffs Evidence/, scrolls: true, full: true },
     ],
     ['launch', '#evals?view=plan', null, { shows: /Source key/ }],
   ];

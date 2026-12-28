@@ -237,7 +237,7 @@ async function proveResults(context, size) {
   ];
   await until(async () => {
     const cells = await drive.read(
-      "return all.filter(e=>/^T[HD]$/.test(e.tagName)&&e.closest('.comparison-shell')).map(e=>e.textContent).join(' ')",
+      "return all.filter(e=>/^T[HD]$/.test(e.tagName)&&e.closest('[data-testid=eval-compare-workbench]')).map(e=>e.textContent).join(' ')",
     );
     return compared.every((text) => text.test(cells));
   }, 'two reviews compared by their findings, each naming its checklist');

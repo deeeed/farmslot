@@ -8,6 +8,7 @@ import {
 } from '../../apps/command-center/ui/src/components/evals/eval-comparison-html.js';
 import { GatewayClient } from '../../packages/cli/src/gateway-client.js';
 import type { EvalBenchComparison } from '../../packages/protocol/src/contracts/eval-bench.js';
+import { evalArchiveWorkbench } from '../../packages/protocol/src/evals/compare-model.js';
 import { automationGatewayTarget } from '../lib/gateway-profile.mjs';
 
 const target = await automationGatewayTarget();
@@ -37,6 +38,7 @@ try {
     result.original && result.original.usage.costUsd !== null,
     'Original measured usage is unavailable',
   );
+  const workbench = evalArchiveWorkbench(result);
   for (const trial of result.trials) {
     if (expected === 'identity-unverified') {
       assert.equal(trial.patch.text, null);
@@ -68,18 +70,18 @@ try {
       if (expected === 'identity-unverified' || expected === 'patch-missing') {
         const file = result.originalPatch.files[0]?.path;
         assert(file, 'An original file must be available to exercise filtering');
-        const filtered = renderEvalComparisonBody(result, 'patches', file);
+        const filtered = renderEvalComparisonBody(workbench, 'patches', file);
         assert(filtered.includes(trial.patch.missingReason ?? 'missing reason required'));
         assert(!filtered.includes('This output does not change the selected file'));
         assert(
-          !renderEvalComparisonBody(result, 'drift').includes(
+          !renderEvalComparisonBody(workbench, 'drift').includes(
             'No extra files in retained patches.',
           ),
         );
       }
     }
   }
-  const html = exportEvalComparisonHtml(result);
+  const html = exportEvalComparisonHtml(workbench);
   assert(html.startsWith('<!doctype html>'));
   assert(html.includes('Content-Security-Policy') && html.includes("default-src 'none'"));
   assert(

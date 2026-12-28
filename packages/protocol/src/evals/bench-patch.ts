@@ -1,6 +1,10 @@
 import { createTwoFilesPatch, formatPatch, parsePatch } from 'diff';
 
-import type { EvalBenchDiffFile } from '../contracts/eval-bench.js';
+import type {
+  EvalBenchDiffFile,
+  EvalBenchPatch,
+  EvalBenchPatchTotals,
+} from '../contracts/eval-bench.js';
 
 export function benchDiffFiles(patch: string): EvalBenchDiffFile[] {
   let parsed: ReturnType<typeof parsePatch>;
@@ -28,6 +32,31 @@ export function benchDiffFiles(patch: string): EvalBenchDiffFile[] {
       kind: test ? 'test' : /\.(md|txt|json|ya?ml|lock)$/.test(filePath) ? 'other' : 'code',
     };
   });
+}
+
+export const missingBenchPatch = (
+  missingReason: string,
+  sha256: string | null = null,
+): EvalBenchPatch => ({ text: null, sha256, files: [], totals: null, missingReason });
+
+/** A retained patch with its files counted. Throws on a unified patch that cannot be parsed. */
+export function readBenchPatch(text: string, sha256: string | null): EvalBenchPatch {
+  const files = benchDiffFiles(text);
+  if (text.trim() && !files.length)
+    return missingBenchPatch('Retained artifact is not a parseable unified patch', sha256);
+  const totals: EvalBenchPatchTotals = {
+    additions: 0,
+    deletions: 0,
+    codeLines: 0,
+    testLines: 0,
+    otherLines: 0,
+  };
+  for (const { additions, deletions, kind } of files) {
+    totals.additions += additions;
+    totals.deletions += deletions;
+    totals[`${kind}Lines`] += additions + deletions;
+  }
+  return { text, sha256, files, totals, missingReason: null };
 }
 
 /** Callback mode yields between edit lengths. All calls share their caller's deadline. */

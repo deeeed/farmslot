@@ -5,9 +5,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import {
   clearEvalListFilters,
   EVAL_BENCH_COMPARE,
-  EVAL_BENCH_FILE,
   EVAL_BENCH_TAB,
-  EVAL_BENCH_VIEW,
   EVAL_DATASET_VIEW as fields,
   evalBenchArchiveNotice,
   type EvalBenchResult,
@@ -21,6 +19,7 @@ import {
   filterEvalCases,
   filterEvalDatasets,
   Methods,
+  openEvalsResults,
   type ViewStateHistory,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -33,6 +32,7 @@ import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { renderSplitBadge } from './eval-case-fields.js';
+import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { EvalCoverageController, renderCoverageCheck } from './eval-coverage.js';
 import { renderEvalCaseDetail } from './eval-dataset-case-detail.js';
 import { notice } from './eval-dataset-cells.js';
@@ -86,6 +86,7 @@ export class EvalDatasetView extends LitElement {
     escapable: () => !this.forms.case && !this.importing,
   });
   private readonly live = new EvalLiveCounts(this, this.view);
+  private readonly picks = new EvalComparePicks(this.view);
   private readonly sticky = new EvalStickyController(this);
   private unsub?: () => void;
 
@@ -379,6 +380,8 @@ export class EvalDatasetView extends LitElement {
       baseline: evalLiveBaseline(trials ?? [], pinned, archived, evalLiveTrialLabel),
       pin: (runId) => this.view.set(fields.baseline, runId),
       count: this.live.render(datasetId, caseId),
+      pick: (run) => this.picks.button(run, trials ?? []),
+      picks: this.picks.bar(trials ?? []),
     });
   }
   private archiveNotice() {
@@ -454,10 +457,9 @@ export class EvalDatasetView extends LitElement {
       other.runId !== trial.runId &&
       JSON.stringify(other.reference) === JSON.stringify(trial.reference);
     this.view.update((v) => {
+      openEvalsResults(v, 'eval');
       v.set(EVAL_BENCH_COMPARE, pair ? [other.runId, trial.runId] : [trial.runId]);
-      v.set(EVAL_BENCH_VIEW, 'results');
       v.set(EVAL_BENCH_TAB, 'patches');
-      v.set(EVAL_BENCH_FILE, '');
     });
   }
   private importer() {
@@ -487,6 +489,7 @@ export class EvalDatasetView extends LitElement {
     evalStickyStyles,
     evalLiveCountStyles,
     evalSplitStyles,
+    evalComparePickStyles,
     caseSwitchStyles,
   ];
 }

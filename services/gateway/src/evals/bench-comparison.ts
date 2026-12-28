@@ -1,14 +1,14 @@
 import {
-  benchDiffFiles,
   createBenchPatchDiff,
   type EvalBenchComparison,
   type EvalBenchComparisonGetParams,
   type EvalBenchCriterion,
-  type EvalBenchDiffFile,
   type EvalBenchFileComparison,
   type EvalBenchFinding,
   type EvalBenchPatch,
   type EvalBenchTrialDetail,
+  missingBenchPatch,
+  readBenchPatch,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -36,40 +36,15 @@ async function optionalSource<T>(read: () => Promise<T>) {
 }
 async function patchSource(root: string, file: string): Promise<EvalBenchPatch> {
   const source = await optionalSource(() => readBenchText(root, file));
-  if (!source)
-    return {
-      text: null,
-      sha256: null,
-      files: [],
-      totals: null,
-      missingReason: 'Retained patch not available',
-    };
-  let files: EvalBenchDiffFile[];
+  if (!source) return missingBenchPatch('Retained patch not available');
   try {
-    files = benchDiffFiles(source.text);
+    return readBenchPatch(source.text, source.sha256);
   } catch {
     throw new GatewayMethodError(
       'BENCHMARK_SOURCE_INVALID',
       'Retained unified patch cannot be parsed',
     );
   }
-  if (source.text.trim() && !files.length)
-    return {
-      text: null,
-      sha256: source.sha256,
-      files: [],
-      totals: null,
-      missingReason: 'Retained artifact is not a parseable unified patch',
-    };
-  const totals = { additions: 0, deletions: 0, codeLines: 0, testLines: 0, otherLines: 0 };
-  for (const file of files) {
-    totals.additions += file.additions;
-    totals.deletions += file.deletions;
-    if (file.kind === 'code') totals.codeLines += file.additions + file.deletions;
-    else if (file.kind === 'test') totals.testLines += file.additions + file.deletions;
-    else totals.otherLines += file.additions + file.deletions;
-  }
-  return { text: source.text, sha256: source.sha256, files, totals, missingReason: null };
 }
 function findings(value: unknown): EvalBenchFinding[] {
   return (Array.isArray(value) ? value : []).map((entry) => {
@@ -135,13 +110,7 @@ export async function readEvalBenchComparison(
   if (!Array.isArray(index.trials)) throw new Error('Invalid benchmark index');
   const originalPatch = first.reference.head
     ? await patchSource(root, `refs/${first.item}-prereview.diff`)
-    : {
-        text: null,
-        sha256: null,
-        files: [],
-        totals: null,
-        missingReason: 'Pre-review original unavailable',
-      };
+    : missingBenchPatch('Pre-review original unavailable');
   const trials: EvalBenchTrialDetail[] = [];
   const deadline = performance.now() + 5000;
   const budgetNote =
@@ -172,7 +141,7 @@ export async function readEvalBenchComparison(
       'Retained worker identity unverified; patch and acceptance ledger are unavailable.';
     const patch: EvalBenchPatch = identityVerified
       ? await patchSource(root, `${worker}/diff-vs-base.patch`)
-      : { text: null, sha256: null, files: [], totals: null, missingReason: identityNote };
+      : missingBenchPatch(identityNote);
     const sameBase =
       identityVerified &&
       !!candidateBase &&

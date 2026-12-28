@@ -1,0 +1,4 @@
+- Compare up to three live trials of one eval case from the live matrix or from the case itself, in the same workbench as archived benchmark trials.
+- Compared diffs are highlighted, with a file filter and a unified or split layout. Diff-of-diffs and the exported HTML report colour added and removed lines.
+- The new Evidence tab shows each compared trial's screenshots and videos, its proof of every acceptance criterion and its review findings side by side.
+- The comparison scorecard covers outcome, efficiency, code footprint and configuration, each against a baseline you can choose.

@@ -2,6 +2,8 @@ import { css, html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
+  clearEvalComparison,
+  EVAL_BENCH_COMPARE,
   EVAL_DATASET_VIEW,
   evalFixRoundsLabel,
   evalGroupIdentityView,
@@ -21,6 +23,7 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import '../runs/run-detail.js';
+import './eval-live-comparison.js';
 
 import { getResourceCache } from '../../resource-cache.js';
 import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../state.js';
@@ -30,6 +33,7 @@ import { runInventoryHashFromDetail } from '../runs/run-detail-url-state.js';
 import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
@@ -64,18 +68,30 @@ const OPEN_RUN: ViewStateField<string> = {
   },
 };
 
+/** The detail that shows several trials instead of one run. */
+const COMPARISON = 'comparison';
+
 @customElement('eval-live-bakeoff')
 export class EvalLiveBakeoff extends LitElement {
   @state() private observation = getState().runsObservation;
   private readonly view = new ViewStateController(this).state;
   private readonly split = new EvalSplitController(this, {
-    selected: () => this.inspecting,
-    close: () => this.view.set(OPEN_RUN, '', 'replace'),
+    selected: () => this.inspecting || (this.comparing ? COMPARISON : ''),
+    close: () =>
+      this.view.update((values) => {
+        values.set(OPEN_RUN, '');
+        clearEvalComparison(values);
+      }, 'replace'),
+    wide: () => this.comparing,
   });
   private readonly scope = new EvalTrialScope(this, this.view);
   private readonly sticky = new EvalStickyController(this);
+  private readonly picks = new EvalComparePicks(this.view);
   private get inspecting() {
     return this.view.get(OPEN_RUN);
+  }
+  private get comparing() {
+    return !this.inspecting && this.view.get(EVAL_BENCH_COMPARE).length > 0;
   }
   private readonly detail = new ResourceQueryController<RunGetResult>(this);
   private unsub?: () => void;
@@ -90,7 +106,11 @@ export class EvalLiveBakeoff extends LitElement {
   }
   private inspect(runId: string) {
     if (this.inspecting === runId) this.split.close();
-    else this.view.set(OPEN_RUN, runId);
+    else
+      this.view.update((values) => {
+        clearEvalComparison(values);
+        values.set(OPEN_RUN, runId);
+      }, 'push');
   }
   private get held() {
     return this.observation.data?.runs.some(
@@ -155,6 +175,7 @@ export class EvalLiveBakeoff extends LitElement {
         : nothing}
       ${this.usage(run)}
       <small>Run ${run.id.slice(0, 8)}</small>
+      <div class="bar">${this.picks.button(run, this.observation.data?.runs ?? [])}</div>
     </article>`;
   }
   private group({ kind, runs, active }: EvalRunGroup<RunListRow>) {
@@ -223,10 +244,15 @@ export class EvalLiveBakeoff extends LitElement {
   override render() {
     return this.split.render({
       testId: 'eval-live-layout',
-      label: 'Trial',
+      label: this.comparing ? 'Comparison' : 'Trial',
       list: html`<div class="eval-cockpit eval-scroll">${this.list()}</div>`,
-      detail: () => this.runPanel(),
-      runIds: [this.inspecting],
+      detail: () =>
+        this.comparing
+          ? html`<eval-live-comparison
+              .runs=${this.observation.data?.runs ?? []}
+            ></eval-live-comparison>`
+          : this.runPanel(),
+      runIds: this.comparing ? this.view.get(EVAL_BENCH_COMPARE) : [this.inspecting],
     });
   }
   private list() {
@@ -271,7 +297,8 @@ export class EvalLiveBakeoff extends LitElement {
       ${!listed.length && status === 'ready' && !this.scope.active
         ? html`<section class="eval-panel">No active or recent eval trials.</section>`
         : nothing}
-      ${evalRunGroups(matching).map((group) => this.group(group))}`;
+      ${evalRunGroups(matching).map((group) => this.group(group))}
+      ${this.picks.bar(this.observation.data?.runs ?? [])}`;
   }
   static override styles = [
     datasetStyles,
@@ -280,6 +307,7 @@ export class EvalLiveBakeoff extends LitElement {
     evalStickyStyles,
     evalTrialScopeStyles,
     evalSplitStyles,
+    evalComparePickStyles,
     css`
       .run-panel {
         display: flex;
