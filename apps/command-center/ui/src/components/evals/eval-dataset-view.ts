@@ -53,7 +53,7 @@ import { evalLiveTrialLabel, renderEvalLiveTrialCards } from './eval-live-trial-
 import { EVAL_LIVE_SCOPE, evalLiveBaseline } from './eval-live-trials.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
-import { newestStoredDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
+import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
 import { EvalDatasetTags } from './eval-tags.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
@@ -268,8 +268,7 @@ export class EvalDatasetView extends LitElement {
   private inspector() {
     const own = this.detail.state;
     const datasetId = this.view.get(fields.dataset);
-    const listed = this.list.state.data?.datasets.find((entry) => entry.datasetId === datasetId);
-    const data = newestStoredDataset(listed, own.data);
+    const data = storedDataset(this.list.state.data, datasetId, own.data);
     // Until its own read answers, as without a connection, the dataset shows as the list has it.
     const state = own.data || own.error || !data ? own : this.list.state;
     if (!data)

@@ -37,7 +37,7 @@ import {
   updateSelectedCase,
 } from './eval-selected-case.js';
 import { EvalSplitController } from './eval-split-panel.js';
-import { newestStoredDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
+import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
 import {
   buildCaseCatalog,
   catalogItemFromManual,
@@ -89,11 +89,7 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
   /** The chosen dataset. The list is read on every visit, the dataset only when it is chosen. */
   private get _storedDataset(): EvalStoredDataset | undefined {
     const datasetId = this._benchView.state.get(EVAL_DATASET_VIEW.dataset);
-    const listed = this._datasetList.state.data?.datasets.find(
-      (entry) => entry.datasetId === datasetId,
-    );
-    const data = newestStoredDataset(listed, this._dataset?.state.data);
-    return data?.dataset.datasetId === datasetId ? data : undefined;
+    return storedDataset(this._datasetList.state.data, datasetId, this._dataset?.state.data);
   }
 
   protected _syncDatasetCases(): void {

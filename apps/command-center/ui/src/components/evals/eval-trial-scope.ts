@@ -25,7 +25,7 @@ import {
   evalTrialCount,
   indexEvalTrials,
 } from './eval-live-trials.js';
-import { newestStoredDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
+import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
 
 const RUN = viewTextField('run');
 
@@ -57,7 +57,7 @@ export class EvalTrialScope implements ReactiveController {
   }
 
   private get source(): EvalStoredDataset | undefined {
-    return newestStoredDataset(this.listed, this.detail.state.data);
+    return storedDataset(this.list.state.data, this.datasetId, this.detail.state.data);
   }
 
   private get datasetId(): string {

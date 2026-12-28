@@ -35,6 +35,16 @@ export function newestStoredDataset(
   return { dataset, cases, references: held?.references };
 }
 
+/** The newest snapshot of one dataset, by its id. */
+export function storedDataset(
+  list: EvalDatasetListResult | undefined,
+  datasetId: string,
+  own: EvalDatasetGetResult | undefined,
+): EvalStoredDataset | undefined {
+  const listed = list?.datasets.find((entry) => entry.datasetId === datasetId);
+  return newestStoredDataset(listed, own?.dataset.datasetId === datasetId ? own : undefined);
+}
+
 const NONE: readonly EvalDatasetListEntry[] = [];
 
 interface Held {
