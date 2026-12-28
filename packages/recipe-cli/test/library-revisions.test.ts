@@ -39,7 +39,6 @@ test('a library revision names its own source: commit, package, bundling provide
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'app');
   const head = git('rev-parse', 'HEAD');
   const context: HarnessContext = {
-    repoRoot: root,
     target: { value: root, source: 'default', detail: 'cwd' },
     ports: {},
   };
