@@ -16,6 +16,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const lint = path.join(here, 'spec-lint.mjs');
 const good = path.join(here, 'fixtures/good-spec.md');
 const bad = path.join(here, 'fixtures/bad-spec.md');
+const grouped = path.join(here, 'fixtures/grouped-ac-spec.md');
 
 function runCli(args) {
   try {
@@ -97,12 +98,52 @@ test('AC parsing agrees with the gateway on qualified, repeated, prose and fence
     ['## API Acceptance Criteria\n- A\n## Backlog notes\n## Acceptance Criteria\n- B', ['A']],
     ['```md\n```js\n## Backend Acceptance Criteria\n- A\n```', []],
     ['```md\n## Backend Acceptance Criteria\n- A\n```', []],
-    ['## Acceptance Criteria\n```sh\n# x\n```\n- A', ['```sh', '# x', '```', 'A']],
+    ['## Acceptance Criteria\n```sh\n# x\n```\n- A', ['A']],
+    ['## Acceptance Criteria\n```yarn test``` passes\n- A', ['```yarn test``` passes', 'A']],
   ];
   for (const [text, expected] of cases) {
     const ours = parseAcceptanceCriteria(text).criteria.map((criterion) => criterion.text);
     assert.deepEqual(ours, expected, text);
     assert.deepEqual(ours, gatewayExtract(text), text);
+  }
+});
+
+test('grouped criteria with authored AC labels parse to the criteria alone', () => {
+  const text = readFileSync(grouped, 'utf-8');
+  const ours = parseAcceptanceCriteria(text).criteria;
+  assert.equal(ours.length, 14);
+  for (const { text: criterion } of ours) assert.doesNotMatch(criterion, /^#|AC-\d/);
+  assert.equal(ours[0].text, '`yarn test src/trim` passes.');
+  assert.equal(ours[13].text, 'Changelog entry added in `CHANGELOG.md`.');
+  assert.deepEqual(
+    ours.map((c) => c.text),
+    gatewayExtract(text),
+  );
+  // Diagnostics still point at the authored line, past the skipped headings.
+  const source = text.split('\n');
+  for (const [i, { line }] of ours.entries())
+    assert.ok(source[line - 1].startsWith(`AC-${i + 1}: `));
+  assert.match(runCli([grouped]).stdout, /: 14 acceptance criteria/);
+});
+
+test('AC label and structure stripping agrees with the gateway', () => {
+  for (const [line, expected] of [
+    ['- [ ] **AC-1:** A', 'A'],
+    ['* __AC-1__: A', 'A'],
+    ['ac-2. A', 'A'],
+    ['AC-3 — A', 'A'],
+    ['**AC-4: Title** rest', '**Title** rest'],
+    ['1. AC-5: A', '1. A'],
+    ['AC-1 and AC-2 agree', 'AC-1 and AC-2 agree'],
+    ['AC-1-specific prose', 'AC-1-specific prose'],
+    ['#### Group', null],
+    ['***', null],
+    ['AC-6:', null],
+  ]) {
+    const text = `## Acceptance Criteria\n${line}\n- Last`;
+    const ours = parseAcceptanceCriteria(text).criteria.map((c) => c.text);
+    assert.deepEqual(ours, expected === null ? ['Last'] : [expected, 'Last'], line);
+    assert.deepEqual(ours, gatewayExtract(text), line);
   }
 });
 

@@ -14,14 +14,22 @@ const AC_HEADING = /^##\s+(?:\S.*\s)?Acceptance Criteria\s*$/i;
 const AC_PROSE_HEADING =
   /^##\s+(?:how|what|why|writing|where\s+to)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without|to\s+write|(?:about|for|on|to)\s+writing)\s+Acceptance Criteria\s*$/i;
 
+// `### Library` groups criteria and `---` separates them; neither is a criterion.
+const AC_STRUCTURE_LINE = /^ {0,3}(?:#{3,6}\s+.*|[-*_]{3,}\s*)$/;
+// An authored `AC-1:`, `AC-1.`, `AC-1 -` or bold `**AC-1:**` label. Criteria are numbered by
+// position, so keeping it renders `AC-2 AC-1: …`. A separator is required: `AC-1 and AC-2 agree`
+// is prose. A list number before the label and bold that continues past it are kept.
+const AC_ID_LABEL =
+  /^((?:\d+[.)]\s+)?)(?:(\*\*|__)AC-\d+(?:(?::|\.|\s+[-–—])\s*\2|\2(?::|(?:\.|\s+[-–—])(?=\s|$)))|(\*\*|__)?AC-\d+(?::|(?:\.|\s+[-–—])(?=\s|$)))\s*/i;
+
 /**
  * Parse the acceptance-criteria sections with the SAME rules as the gateway's
  * extractBacklogAcceptanceCriteria (services/gateway/src/backlog/spec.ts):
  * read the first exact heading outside fenced code, or every qualified one when
- * none is exact, stop at the next `#`/`##` heading or legacy backlog context boundary, strip a leading
- * `-`/`*` marker and checkbox, and keep every remaining nonblank line as its
- * own criterion. Parity matters because the filed item's parsed AC must equal
- * what was linted.
+ * none is exact, stop at the next `#`/`##` heading or legacy backlog context boundary, skip
+ * subheadings, horizontal rules and fenced code, strip a leading `-`/`*` marker, checkbox and
+ * authored `AC-N` label, and keep every remaining nonblank line as its own criterion.
+ * Parity matters because the filed item's parsed AC must equal what was linted.
  * Returns entries with their 1-based source line for diagnostics.
  */
 export function parseAcceptanceCriteria(markdown) {
@@ -29,12 +37,16 @@ export function parseAcceptanceCriteria(markdown) {
   let open = null;
   let fence = null;
   for (const [i, line] of markdown.split(/\r?\n/).entries()) {
-    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    const marker = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line);
     if (fence !== null) {
       if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = null;
-    } else if (marker) {
+      continue;
+    }
+    if (marker) {
       fence = marker[1];
-    } else if (/^#{1,2}\s+\S/.test(line) || /^Backlog (?:notes|source):/i.test(line)) {
+      continue;
+    }
+    if (/^#{1,2}\s+\S/.test(line) || /^Backlog (?:notes|source):/i.test(line)) {
       open = null;
       if (
         sections.length > 0 &&
@@ -47,10 +59,11 @@ export function parseAcceptanceCriteria(markdown) {
       }
       continue;
     }
-    if (!open) continue;
+    if (!open || AC_STRUCTURE_LINE.test(line)) continue;
     const text = line
       .replace(/^\s*[-*]\s+/, '')
       .replace(/^\[(?: |x|X)\]\s*/, '')
+      .replace(AC_ID_LABEL, '$1$3')
       .trim();
     if (text) open.criteria.push({ line: i + 1, text });
   }
