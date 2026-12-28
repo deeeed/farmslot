@@ -269,6 +269,18 @@ test('a stale native host of the gateway itself warns, whatever the node there r
   assert.match(stale!.detail, /: the gateway's native\/host\.js still runs runtime 0\.55\.0$/);
   assert.match(stale!.hint!, /native sessions on .+ go idle/);
 
+  // The pool names this machine other than its hostname: `--machine` takes the pool's name.
+  const poolFile = path.join(privatePool, 'parity-local.json');
+  t.after(() => rm(poolFile, { force: true }));
+  await writeFile(
+    poolFile,
+    JSON.stringify({ machine: 'parity-local', host: 'localhost', ssh_user: 'fixture', slots: [] }),
+  );
+  const named = await nodeParitySection(async () => [
+    { machine: 'parity-local', host: 'localhost', deploy: { refusal: 'fixture' }, slotless: true },
+  ]);
+  assert.ok(named.checks.some((entry) => entry.id === 'gateway-native-host:parity-local'));
+
   await record({ runtimeVersion: RUNTIME_VERSION, runtimeBuild: currentRuntimeBuild() });
   assert.equal(await check(), undefined, 'a refreshed host clears the warning');
 

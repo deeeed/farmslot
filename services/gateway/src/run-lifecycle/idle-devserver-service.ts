@@ -512,10 +512,10 @@ async function devServersBlocker(
     (resource) => resource.status === 'running' || resource.status === 'stale',
   );
   if (active) return { reason: `dev server ${active.id} ${active.status}`, definite: true };
-  const recipe = recipeActivity(slotId);
-  if (recipe) return { reason: recipe, definite: true };
   if (await capabilityRetains(slotId))
     return { reason: 'retained by a capability lease', definite: true };
+  const recipe = recipeActivity(slotId); // Last, so one admitted during the reads counts.
+  if (recipe) return { reason: recipe, definite: true };
   return up[0] ? { reason: `dev server ${up[0].id} ${up[0].status}`, definite: false } : null;
 }
 

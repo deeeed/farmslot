@@ -233,3 +233,20 @@ test('a running recipe keeps the dev server of a slot without a worker, until it
   await recipe;
   await assertReaped(t);
 });
+
+test('a recipe whose closeout was never confirmed keeps the dev server after a gateway restart', async (t) => {
+  t.after(stopServer);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  // What the recipe left on the slot row; this process, like a restarted gateway, tracks none.
+  const hold = (held_reason: string | null) =>
+    updateSlotStatusIf(slotId, () => true, {
+      lifecycle: held_reason ? 'held' : 'ready',
+      held_reason,
+    });
+  await hold('Recipe process closeout unconfirmed: lost reply');
+  await idleWindow(t);
+  assert.equal(serverAlive(), true, 'its process may still run');
+
+  await hold(null);
+  await assertReaped(t);
+});

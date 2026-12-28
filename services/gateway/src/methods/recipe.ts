@@ -95,6 +95,7 @@ import {
   activeReruns,
   assertRecipeSlotFree,
   releaseRecipeTracking,
+  UNCONFIRMED_RECIPE_CLOSEOUT,
 } from './recipe-active-runs.js';
 import {
   ensureSlotRecipeReadyForRerun,
@@ -117,7 +118,6 @@ interface WarmthResult {
 
 // Recipe teardown may include app/provider cleanup. Other exec callers keep their 5s default.
 const RECIPE_CLOSEOUT_MS = 30_000;
-const UNCONFIRMED_RECIPE_CLOSEOUT = 'Recipe process closeout unconfirmed: ';
 
 type RecipeSlotOwner = Awaited<ReturnType<typeof readSlotRow>>;
 

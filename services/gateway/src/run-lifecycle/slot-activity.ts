@@ -1,5 +1,5 @@
 // What keeps a slot in use when no agent works on it: its capability leases and running recipe.
-import { activeReruns } from '../methods/recipe-active-runs.js';
+import { activeReruns, UNCONFIRMED_RECIPE_CLOSEOUT } from '../methods/recipe-active-runs.js';
 import { getRuntimeCapabilityRegistry } from '../methods/runtime-capabilities.js';
 import { claimsDevice } from '../runtime-capabilities/device-target.js';
 
@@ -34,7 +34,10 @@ export function recipeActivity(slotId: string): string | null {
  * the whole slot: a recipe driving a phone needs the dev server, which the lease does not name.
  * A queued lease holds nothing yet, and a failed one would keep the slot busy for good.
  */
-export async function slotActivity(slotId: string): Promise<string | null> {
+export async function slotActivity(slotId: string, heldReason: unknown): Promise<string | null> {
+  // After a gateway restart only the slot row still names a recipe that may be running.
+  if (typeof heldReason === 'string' && heldReason.startsWith(UNCONFIRMED_RECIPE_CLOSEOUT))
+    return 'recipe closeout unconfirmed';
   const { catalog, leases } = await getRuntimeCapabilityRegistry().settledStatus(slotId);
   const devices = new Set(catalog.filter(claimsDevice).map(({ id }) => id));
   const held = leases.find(

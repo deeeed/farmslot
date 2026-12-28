@@ -29,7 +29,6 @@ import {
   type ProviderRootProbe,
   providerRootRequests,
 } from '../host-services/provider-roots.js';
-import { nativeSessionManager } from '../runners/native/manager.js';
 
 import {
   buildShaChecks,
@@ -459,9 +458,6 @@ export async function nodeParitySection(
   gateway: { buildSha?: string } = gatewayBuild,
 ): Promise<GatewayDoctorSection> {
   const reports = await probe();
-  const gatewayHost = gatewayNativeHostChecks(os.hostname().split('.')[0]!, () =>
-    nativeSessionManager.metadata(),
-  );
   return {
     id: 'node-parity',
     label: 'Node parity',
@@ -486,7 +482,7 @@ export async function nodeParitySection(
               detail: 'no node connected',
             },
           ]),
-      ...gatewayHost,
+      ...(await gatewayNativeHostChecks(reports)),
     ],
   };
 }
