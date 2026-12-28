@@ -1,0 +1,1 @@
+- Rate-limited chats show a banner with Resume at reset, Switch account and Dismiss. Settings can resume them automatically; it is off by default.

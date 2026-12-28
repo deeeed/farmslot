@@ -53,6 +53,7 @@ import {
   setSessionApprovalMode,
   waitCommandStatus,
 } from './manager/session-control.js';
+import { assertLastCommand, listQuotaStates, readSessionQuota } from './manager/session-quota.js';
 import { listSessionWaits } from './manager/session-waits.js';
 import {
   continueWorkerSession,
@@ -282,6 +283,14 @@ export class NativeSessionManager {
     return archiveSessions(this.state, owner, ids);
   }
 
+  quotaStates(owner: string, ids: readonly string[]) {
+    return listQuotaStates(this.state, owner, ids);
+  }
+
+  quotaRead(owner: string, id: string) {
+    return readSessionQuota(this.state, owner, id);
+  }
+
   listWaits(owner: string) {
     return listSessionWaits(this.state, owner);
   }
@@ -381,11 +390,14 @@ export class NativeSessionManager {
     commandId: string,
     text: string,
     attachments?: NativeChatAttachmentInput[],
+    expectedLastCommandId?: string,
   ): Promise<NativeSessionSendResult> {
     return Promise.resolve(
-      this.whenReady(owner, id, () =>
-        sendSessionInput(this.state, owner, id, commandId, text, attachments),
-      ),
+      this.whenReady(owner, id, () => {
+        // Nothing runs between this check and the enqueue, so one of two racing messages is first.
+        assertLastCommand(this.state, owner, id, commandId, expectedLastCommandId);
+        return sendSessionInput(this.state, owner, id, commandId, text, attachments);
+      }),
     );
   }
 

@@ -5,13 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import os from 'node:os';
 import { resolve } from 'node:path';
 
-import {
-  type EvalTrialStartParams,
-  Events,
-  Methods,
-  primaryRoleForFlow,
-  providerAccountsChangedKeys,
-} from '@farmslot/protocol';
+import { type EvalTrialStartParams, Events, Methods, primaryRoleForFlow } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 import { gatewayLogPath, startServiceLogCap } from '@farmslot/protocol/node/service-log';
 
@@ -134,7 +128,7 @@ import { initRuntimePosture } from './methods/runtime-posture.js';
 import { reconcileStalePrepareLocks } from './methods/slot.js';
 import { isUiBundleRoute, serveStaticUi, serveUiBundleRoute } from './methods/static-ui.js';
 import { wireGatewayDomainPorts } from './methods/wire-domain-ports.js';
-import { startNativeControl } from './native-control/start.js';
+import { accountSampleChanged, startNativeControl } from './native-control/start.js';
 import { startNodeEnrollments } from './node-enrollment/service.js';
 import { startMonitor } from './observability/fleet-monitor.js';
 import { measureGatewayHttpRequest, recordGatewayHttpRoute } from './observability/performance.js';
@@ -440,9 +434,7 @@ async function main(): Promise<void> {
         const machines = (params as { machines?: string[] }).machines;
         return !machines || machines.includes(machine);
       }),
-    changed: (machine) => {
-      for (const key of providerAccountsChangedKeys(machine)) resourceRevisions.advance(key);
-    },
+    changed: (machine) => accountSampleChanged(machine, resourceRevisions),
   });
   stopUpstreamInterest = upstreamObservers.subscribe(() => {
     notifyPRListInterest();
@@ -488,7 +480,7 @@ async function main(): Promise<void> {
     ENABLE_ORCHESTRATION,
     broadcastPrincipalEvent,
   );
-  startNativeControl(gatewayAuthRuntime);
+  startNativeControl(gatewayAuthRuntime, broadcast);
   // Rehydrate the persisted normalized pressure ring BEFORE ordinary
   // fleet/resource recovery so pressure charts and dispatch admission
   // warm-start instead of waiting for three live 30s samples.

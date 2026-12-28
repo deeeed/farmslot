@@ -44,7 +44,7 @@ for (const name of [
   'CopilotNotificationMonitor',
   'GatewayConnectionIndicator',
   'GlobalFilterCoordinator',
-  'PRPushRegistration',
+  'OwnerNotifications',
   'ResourceStoreNotice',
   'ShareIntakeCoordinator',
   'WhatsNewMonitor',

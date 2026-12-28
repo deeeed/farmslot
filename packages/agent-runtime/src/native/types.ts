@@ -7,6 +7,7 @@ import type {
   NativeSessionAdvertisedCommand,
   NativeSessionCapabilities,
   NativeSessionEvent,
+  NativeSessionQuotaReading,
   NativeSessionResponse,
   SafetyTier,
 } from '@farmslot/protocol';
@@ -74,6 +75,8 @@ export interface NativeAdapterSession {
   send(text: string, commandId: string, attachments?: NativeAdapterAttachment[]): Promise<void>;
   /** No ordinary turn, task signal or source inspection is permitted during maintenance. */
   compact?(focus: string): Promise<NativeContextCompactionEvidence>;
+  /** Quota read live under this session's own login; absent when the runner has no such read. */
+  readQuota?(): Promise<Pick<NativeSessionQuotaReading, 'windows' | 'ordinaryUsageAllowed'>>;
   /** Changes only the next idle standalone turn. Never grants worker authority. */
   setApprovalMode?(mode: NativeApprovalMode): Promise<void>;
   /** Adds input to the running turn (`capabilities.steer`); rejects when the runner refuses it. */

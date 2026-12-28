@@ -41,6 +41,7 @@ export const Events = {
   NATIVE_SESSION_CARD_RECEIPTS_CHANGED: 'native.session.cardReceipts.changed',
   NATIVE_SESSION_OUTLINE_CHANGED: 'native.session.outline.changed',
   NATIVE_SESSION_WATCHES_CHANGED: 'native.session.watches.changed',
+  NATIVE_SESSION_QUOTA_STOPPED: 'native.session.quota.stopped',
   RESOURCE_CHANGED: 'resource.changed',
   // Fleet state changes
   FLEET_UPDATED: 'fleet.updated',

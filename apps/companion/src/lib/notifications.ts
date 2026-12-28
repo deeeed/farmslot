@@ -3,7 +3,12 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { type PendingDecision, type Run, shouldDeliverNotification } from '@farmslot/protocol';
+import {
+  type NativeSessionQuotaStoppedPayload,
+  type PendingDecision,
+  type Run,
+  shouldDeliverNotification,
+} from '@farmslot/protocol';
 
 import { selectNotificationPreferences, useAttentionPrefsStore } from '../store/attention-prefs';
 import { useWatchlistStore } from '../store/watchlist';
@@ -249,6 +254,23 @@ export async function notifyCopilotReply(input: CopilotReplyNotificationInput) {
       title: input.title,
       body: input.body,
       data: { route: input.route ?? '/(tabs)/copilot' },
+      sound: preferences.sound,
+    },
+    trigger: null,
+  });
+}
+
+export async function notifyQuotaStopped(stopped: NativeSessionQuotaStoppedPayload) {
+  const preferences = selectNotificationPreferences(useAttentionPrefsStore.getState());
+  if (!shouldDeliverNotification(preferences, { category: 'copilot' }).deliver) return;
+  const { sessionId, executionNodeId, message } = stopped;
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'Rate-limited chat stopped',
+      body: message,
+      data: {
+        route: `/native?sessionId=${encodeURIComponent(sessionId)}&executionNodeId=${encodeURIComponent(executionNodeId)}`,
+      },
       sound: preferences.sound,
     },
     trigger: null,

@@ -4,12 +4,15 @@ import {
   Events,
   Methods,
   type NativeSessionInfo,
+  type NativeSessionQuotaStop,
   type NativeSessionWatch,
   type NativeSessionWatchCancelParams,
   type NativeSessionWatchCancelResult,
+  type NativeSessionWatchCreateParams,
   type NativeSessionWatchListParams,
   type NativeSessionWatchListResult,
 } from '@farmslot/protocol';
+import { nativeQuotaReadKey } from '@farmslot/protocol/native-session-models';
 
 import type { GatewayClient } from './native-conversation-controller.types';
 
@@ -23,6 +26,17 @@ export interface NativeSessionWatchesModel {
   error: string;
   cancellingId: string | null;
   cancel: (watchId: string) => void;
+  /** Set while the chat's last turn failed on a spent account. */
+  quotaStop?: NativeSessionQuotaStop;
+  /** Asks the gateway to resume the chat once its account's limit resets. */
+  resumeAtReset: (failedCommandId: string) => void;
+}
+
+interface Listed {
+  scope: string;
+  watches: readonly NativeSessionWatch[];
+  error: string;
+  quotaStop?: NativeSessionQuotaStop;
 }
 
 function errorCode(error: unknown): string {
@@ -48,12 +62,15 @@ function changedFor(payload: unknown, sessionId: string, executionNodeId: string
 export function useNativeSessionWatches(
   client: GatewayClient,
   connected: boolean,
-  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'> | undefined,
+  session:
+    | (Pick<NativeSessionInfo, 'id' | 'executionNodeId'> & Parameters<typeof nativeQuotaReadKey>[0])
+    | undefined,
 ): NativeSessionWatchesModel {
   const sessionId = session?.id;
   const nodeId = session?.executionNodeId;
   const scope = sessionId && nodeId ? `${nodeId}:${sessionId}` : '';
-  const [listed, setListed] = useState({ scope: '', watches: NO_WATCHES, error: '' });
+  const quotaKey = nativeQuotaReadKey(session);
+  const [listed, setListed] = useState<Listed>({ scope: '', watches: NO_WATCHES, error: '' });
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -63,11 +80,20 @@ export function useNativeSessionWatches(
     let latest = 0;
     const load = () => {
       const request = ++latest;
-      const params: NativeSessionWatchListParams = { sessionId, executionNodeId: nodeId };
+      const params: NativeSessionWatchListParams = {
+        sessionId,
+        executionNodeId: nodeId,
+        ...(quotaKey ? { includeQuota: true } : {}),
+      };
       client.request<NativeSessionWatchListResult>(Methods.NATIVE_SESSION_WATCH_LIST, params).then(
         (result) => {
           if (live && request === latest)
-            setListed({ scope: listScope, watches: result.watches, error: '' });
+            setListed({
+              scope: listScope,
+              watches: result.watches,
+              error: '',
+              quotaStop: result.quotaStop,
+            });
         },
         (error: unknown) => {
           if (!live || request !== latest) return;
@@ -89,7 +115,25 @@ export function useNativeSessionWatches(
       live = false;
       unsubscribe();
     };
-  }, [client, connected, sessionId, nodeId]);
+  }, [client, connected, sessionId, nodeId, quotaKey]);
+
+  const resumeAtReset = useCallback(
+    (failedCommandId: string) => {
+      if (!client || !sessionId || !nodeId) return;
+      const params: NativeSessionWatchCreateParams = {
+        sessionId,
+        executionNodeId: nodeId,
+        watch: { kind: 'quota', failedCommandId },
+      };
+      // The gateway announces the new watch, and that event lists it here.
+      client
+        .request(Methods.NATIVE_SESSION_WATCH_CREATE, params)
+        .catch((error: unknown) =>
+          setListed((prev) => ({ ...prev, error: `Resume failed: ${messageOf(error)}` })),
+        );
+    },
+    [client, sessionId, nodeId],
+  );
 
   const cancel = useCallback(
     (watchId: string) => {
@@ -119,5 +163,7 @@ export function useNativeSessionWatches(
     error: current ? listed.error : '',
     cancellingId,
     cancel,
+    resumeAtReset,
+    ...(current && quotaKey && listed.quotaStop ? { quotaStop: listed.quotaStop } : {}),
   };
 }

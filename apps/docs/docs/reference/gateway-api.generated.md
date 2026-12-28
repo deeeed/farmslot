@@ -655,6 +655,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `native.session.cardReceipts.changed` | native    | Native Session CardReceipts Changed gateway event. |
 | `native.session.delta`                | native    | Native Session Delta gateway event.                |
 | `native.session.outline.changed`      | native    | Native Session Outline Changed gateway event.      |
+| `native.session.quota.stopped`        | native    | Native Session Quota Stopped gateway event.        |
 | `native.session.watches.changed`      | native    | Native Session Watches Changed gateway event.      |
 | `node.connected`                      | node      | Node Connected gateway event.                      |
 | `node.disconnected`                   | node      | Node Disconnected gateway event.                   |

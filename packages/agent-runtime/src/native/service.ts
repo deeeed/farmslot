@@ -1,7 +1,8 @@
 import {
-  NATIVE_ATTACHMENT_MAX_COUNT,
+  NATIVE_SESSION_COMMAND_SUPERSEDED,
+  NATIVE_SESSION_QUOTA_READ,
+  NATIVE_SESSION_QUOTA_STATES,
   NATIVE_SESSION_TASK_STATUS,
-  type NativeChatAttachmentInput,
   type NativeSessionCreateParams,
   type NativeSessionRequester,
   type NativeSessionResponse,
@@ -25,6 +26,7 @@ import {
 } from './ipc-decoders.js';
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { isNativeProfileRoute, routeNativeProfile } from './profile-service.js';
+import { routeSessionQuota, routeSessionSend } from './session-send-route.js';
 import { attachSessionTask, readSessionTask } from './session-task.js';
 import { sessionWork } from './session-work.js';
 import { NATIVE_DETAIL_METHODS, workScope } from './session-work-read.js';
@@ -34,40 +36,10 @@ import { createInWorkspace } from './worktree.js';
 
 export { NativeSessionMethodError } from './method-error.js';
 export { parseNativeSessionRequester } from './requester.js';
+export { nativeSendDelivery } from './session-send-route.js';
 
 /** Internal gateway-to-node passive command-receipt lookup (never a public gateway RPC). */
 export const NATIVE_SESSION_COMMAND_STATUS = 'native.session.commandStatus';
-
-/** A send's `delivery`: `steer`, or none for an ordinary send. */
-export function nativeSendDelivery(params: Record<string, unknown>): 'steer' | undefined {
-  if (params.delivery === undefined || params.delivery === 'steer') return params.delivery;
-  throw new NativeSessionMethodError('INVALID_PARAMS', "delivery must be 'steer'");
-}
-
-function parseAttachmentInputs(
-  params: Record<string, unknown>,
-): NativeChatAttachmentInput[] | undefined {
-  if (params.attachments === undefined) return undefined;
-  if (!Array.isArray(params.attachments))
-    throw new NativeSessionMethodError('INVALID_PARAMS', 'attachments must be an array');
-  if (params.attachments.length > NATIVE_ATTACHMENT_MAX_COUNT)
-    throw new NativeSessionMethodError(
-      'INVALID_PARAMS',
-      `At most ${NATIVE_ATTACHMENT_MAX_COUNT} attachments are allowed per message`,
-    );
-  if (params.attachments.length === 0) return undefined;
-  return params.attachments.map((item) => {
-    if (!item || typeof item !== 'object' || Array.isArray(item))
-      throw new NativeSessionMethodError('INVALID_PARAMS', 'Each attachment must be an object');
-    const attachmentId = (item as Record<string, unknown>).attachmentId;
-    if (typeof attachmentId !== 'string' || !attachmentId.trim())
-      throw new NativeSessionMethodError(
-        'INVALID_PARAMS',
-        'attachmentId must be a nonempty string',
-      );
-    return { attachmentId: attachmentId.trim() };
-  });
-}
 
 function parseAttachmentChunk(params: Record<string, unknown>): NativeAttachmentChunkPayload {
   const attachmentId = string(params, 'attachmentId');
@@ -122,7 +94,8 @@ function toNativeSessionMethodError(error: unknown): NativeSessionMethodError {
     code === 'NOT_FOUND' ||
     code === 'ALREADY_CONSUMED' ||
     code === 'INVALID_PARAMS' ||
-    code === 'NATIVE_SESSION_BUSY'
+    code === 'NATIVE_SESSION_BUSY' ||
+    code === NATIVE_SESSION_COMMAND_SUPERSEDED
   ) {
     return new NativeSessionMethodError(code, message);
   }
@@ -389,6 +362,9 @@ export async function routeNativeSession(
       case Methods.NATIVE_SESSION_TASK_ATTACH:
       case NATIVE_SESSION_TASK_STATUS:
         return await routeSessionTask(client, principal, method, p);
+      case NATIVE_SESSION_QUOTA_STATES:
+      case NATIVE_SESSION_QUOTA_READ:
+        return await routeSessionQuota(client, principal, method, p);
       case NATIVE_SESSION_LIST_WAITS:
         return client.listWaits(principal);
       case Methods.NATIVE_SESSION_LIST:
@@ -403,22 +379,8 @@ export async function routeNativeSession(
           parseAttachmentChunk(p),
         );
       }
-      case Methods.NATIVE_SESSION_SEND: {
-        const commandId = string(p, 'commandId');
-        const attachments = parseAttachmentInputs(p);
-        const text =
-          typeof p.text === 'string' && (p.text.trim() || attachments?.length)
-            ? p.text
-            : (() => {
-                throw new NativeSessionMethodError(
-                  'INVALID_PARAMS',
-                  'text must be a nonempty string unless attachments are included',
-                );
-              })();
-        return nativeSendDelivery(p) === 'steer'
-          ? await client.steer(principal, string(p, 'sessionId'), commandId, text, attachments)
-          : await client.send(principal, string(p, 'sessionId'), commandId, text, attachments);
-      }
+      case Methods.NATIVE_SESSION_SEND:
+        return await routeSessionSend(client, principal, p);
       case Methods.NATIVE_SESSION_RESPOND: {
         const response: NativeSessionResponse = {};
         if (p.decision !== undefined) {

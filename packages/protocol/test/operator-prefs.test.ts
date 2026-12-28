@@ -34,6 +34,7 @@ test('only personal preferences validate', () => {
     'ui.showAccountProfiles',
     'chat.chapters.enabled',
     'chat.chapters.model',
+    'chat.quota.autoResume',
     'ui.keyboardShortcuts',
     'launch.memory',
     'lead.mode',

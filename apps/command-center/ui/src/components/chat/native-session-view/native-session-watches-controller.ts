@@ -4,10 +4,12 @@ import {
   Events,
   Methods,
   type NativeSessionInfo,
+  type NativeSessionQuotaStop,
   type NativeSessionWatch,
   type NativeSessionWatchesChangedPayload,
   type NativeSessionWatchListResult,
 } from '@farmslot/protocol';
+import { nativeQuotaReadKey } from '@farmslot/protocol/native-session-models';
 
 import { gateway } from '../../../gateway-client.js';
 import type { NativeSessionApi } from '../native-workspace.js';
@@ -41,7 +43,10 @@ export class NativeSessionWatchesController implements ReactiveController {
   watches: readonly NativeSessionWatch[] = [];
   /** Read failure other than an older gateway; shown in the Activity drawer, never as a banner. */
   error = '';
+  /** Set while the chat's last turn failed on a spent account. */
+  quotaStop?: NativeSessionQuotaStop;
   private key = '';
+  private quotaKey = '';
   private sequence = 0;
   private stopEvents?: () => void;
 
@@ -69,14 +74,19 @@ export class NativeSessionWatchesController implements ReactiveController {
     this.stopEvents?.();
     this.stopEvents = undefined;
     this.key = '';
+    this.quotaKey = '';
     this.sequence++;
   }
 
   hostUpdated(): void {
     const key = watchTargetKey(this.host);
-    if (key === this.key) return;
+    const quotaKey = key && nativeQuotaReadKey(this.host.session);
+    const sameTarget = key === this.key;
+    if (sameTarget && quotaKey === this.quotaKey) return;
     this.key = key;
-    if (this.watches.length || this.error) {
+    this.quotaKey = quotaKey;
+    if (!sameTarget || !quotaKey) this.quotaStop = undefined;
+    if (!sameTarget && (this.watches.length || this.error)) {
       this.watches = [];
       this.error = '';
       this.host.requestUpdate();
@@ -90,12 +100,18 @@ export class NativeSessionWatchesController implements ReactiveController {
     const sequence = ++this.sequence;
     let watches: readonly NativeSessionWatch[] = [];
     let error = '';
+    let quotaStop: NativeSessionQuotaStop | undefined;
     try {
       const result = await this.host.api.request<NativeSessionWatchListResult>(
         Methods.NATIVE_SESSION_WATCH_LIST,
-        { sessionId: session.id, executionNodeId: session.executionNodeId },
+        {
+          sessionId: session.id,
+          executionNodeId: session.executionNodeId,
+          ...(this.quotaKey ? { includeQuota: true } : {}),
+        },
       );
       watches = result?.watches ?? [];
+      quotaStop = result?.quotaStop;
     } catch (cause) {
       if (!isUnsupportedWatchRead(cause)) {
         error = cause instanceof Error ? cause.message : String(cause);
@@ -103,8 +119,21 @@ export class NativeSessionWatchesController implements ReactiveController {
     }
     if (sequence !== this.sequence) return;
     this.watches = watches;
+    this.quotaStop = quotaStop;
     this.error = error;
     this.host.requestUpdate();
+  }
+
+  /** Asks the gateway to resume the chat once its account's limit resets. */
+  async resumeAtReset(failedCommandId: string): Promise<void> {
+    const session = this.host.session;
+    if (!session) return;
+    await this.host.api.request(Methods.NATIVE_SESSION_WATCH_CREATE, {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      watch: { kind: 'quota', failedCommandId },
+    });
+    await this.refresh();
   }
 
   /**

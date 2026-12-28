@@ -8,6 +8,7 @@ import {
   CONTEXT_TOO_LARGE_USER_ACTION,
   foldNativeSessionAnalyticsEvent,
   hasNativeSessionAnalyticsAccumulatorData,
+  isRecord,
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
 } from '@farmslot/protocol';
@@ -140,6 +141,8 @@ function applyTurnCompleted(
   const settle = (command: StoredCommand) => {
     command.state = event.status === 'completed' ? 'completed' : 'failed';
     command.outcome = event.status;
+    const limited = isRecord(event.data) ? event.data.usageLimited : undefined;
+    if (typeof limited === 'boolean') command.usageLimited = limited;
   };
   const command = event.commandId && record.commands.get(event.commandId);
   if (command) {

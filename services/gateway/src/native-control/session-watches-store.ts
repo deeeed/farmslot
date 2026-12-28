@@ -26,6 +26,19 @@ export interface WatchRequester {
   generation: number;
 }
 
+/** What a quota watch was armed on; any change of it ends the watch. */
+export interface StoredQuotaWatch {
+  accountContextId: string;
+  model?: string;
+  effort?: string;
+  /** The newest completed command when armed: retries are counted per completed turn. */
+  completedCommandId?: string;
+  /** The wake the host took, while its turn has no outcome yet. */
+  sentCommandId?: string;
+  /** Every retry was refused. */
+  stopped?: true;
+}
+
 export interface StoredSessionWatch extends NativeSessionWatch {
   ownerPrincipalId: string;
   requestedBy?: WatchRequester;
@@ -35,6 +48,7 @@ export interface StoredSessionWatch extends NativeSessionWatch {
   deliveredSignals?: Record<string, string>;
   /** Observation time of the last signals woken for; an older observation is ignored. */
   signalsAt?: string;
+  quota?: StoredQuotaWatch;
 }
 
 /** The client view: owner, requester, undelivered wakes and revisions stay in the gateway. */
@@ -45,6 +59,7 @@ export function publicWatch(watch: StoredSessionWatch): NativeSessionWatch {
     requestedBy: _by,
     deliveredSignals: _delivered,
     signalsAt: _signalsAt,
+    quota: _quota,
     ...rest
   } = watch;
   return rest;
@@ -212,7 +227,10 @@ export class SessionWatchStore {
     }
     for (const list of ended.values()) {
       list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      for (const stale of list.slice(ENDED_WATCHES_KEPT_PER_SESSION)) this.watches.delete(stale.id);
+      // The newest quota watch holds the chat's retry count, which only a completed turn resets.
+      const retries = list.find((watch) => watch.quota);
+      for (const stale of list.slice(ENDED_WATCHES_KEPT_PER_SESSION))
+        if (stale !== retries) this.watches.delete(stale.id);
     }
   }
 }

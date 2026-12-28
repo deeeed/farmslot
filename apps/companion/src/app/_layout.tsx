@@ -15,7 +15,7 @@ import { GatewayConnectionIndicator } from '../components/GatewayConnectionIndic
 import { GlobalFilterCoordinator } from '../components/GlobalFilterCoordinator';
 import { NativeUpdateBanner } from '../components/NativeUpdateBanner';
 import { OfflineShown } from '../components/offline-shown';
-import { PRPushRegistration } from '../components/PRPushRegistration';
+import { OwnerNotifications } from '../components/OwnerNotifications';
 import { ResourceStoreNotice } from '../components/ResourceStoreNotice';
 import { ShareIntakeCoordinator } from '../components/ShareIntakeCoordinator';
 import { WhatsNewMonitor } from '../components/WhatsNewMonitor';
@@ -121,7 +121,7 @@ function CompanionRootLayout() {
           ) : null}
           {access === 'farm' && !isStoreScreenshotMode ? (
             <>
-              <PRPushRegistration />
+              <OwnerNotifications />
               {copilotEnabled ? <CopilotNotificationMonitor /> : null}
               <WhatsNewMonitor />
               {featureFlagsHydrated && dropsEnabled ? <ClipBanner /> : null}

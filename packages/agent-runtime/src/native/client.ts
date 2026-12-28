@@ -60,7 +60,7 @@ import {
 } from './host-runtime.js';
 import { nativeHostUnavailableError } from './host-unavailable.js';
 import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
-import type { WorkerContinuation } from './ipc-decoders.js';
+import { type QuotaRequest, sessionSendRequest, type WorkerContinuation } from './ipc-decoders.js';
 import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
 import type { SessionModelTarget } from './session-model-target.js';
@@ -914,6 +914,9 @@ export class NativeSessionClient {
       response,
     });
   }
+  quota<T>(request: QuotaRequest) {
+    return this.call<T>(request);
+  }
   listWaits(owner: string) {
     if (!existsSync(join(this.root, 'host.json')) && !existsSync(join(this.root, 'sessions')))
       return Promise.resolve([]);
@@ -953,15 +956,11 @@ export class NativeSessionClient {
     commandId: string,
     text: string,
     attachments?: NativeChatAttachmentInput[],
+    expectedLastCommandId?: string,
   ) {
-    return this.call<NativeSessionSendResult>({
-      method: 'send',
-      owner,
-      id,
-      commandId,
-      text,
-      ...(attachments?.length ? { attachments } : {}),
-    });
+    return this.call<NativeSessionSendResult>(
+      sessionSendRequest('send', owner, id, commandId, text, attachments, expectedLastCommandId),
+    );
   }
   /** An older host refuses this as an unknown method instead of queueing the message. */
   steer(
@@ -971,14 +970,9 @@ export class NativeSessionClient {
     text: string,
     attachments?: NativeChatAttachmentInput[],
   ) {
-    return this.call<NativeSessionSendResult>({
-      method: 'steer',
-      owner,
-      id,
-      commandId,
-      text,
-      ...(attachments?.length ? { attachments } : {}),
-    });
+    return this.call<NativeSessionSendResult>(
+      sessionSendRequest('steer', owner, id, commandId, text, attachments),
+    );
   }
   uploadAttachment(owner: string, id: string, attachment: NativeAttachmentChunkPayload) {
     return this.call<NativeSessionAttachmentUploadResult>({

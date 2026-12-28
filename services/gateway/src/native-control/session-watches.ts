@@ -12,11 +12,12 @@ import { GatewayMethodError } from '../core/method-error.js';
 
 import { WAKE_RETRY_MS, WatchFiring } from './session-watch-firing.js';
 import { WatchLanes } from './session-watch-lanes.js';
+import type { SessionWatchHooks, SessionWatchPorts, WatchTarget } from './session-watch-ports.js';
+import { QUOTA_WAKE_REASON, QuotaWatches } from './session-watch-quota.js';
 import {
   evaluateWatchTrigger,
   runReason,
   type WatchRunSnapshot,
-  type WatchTriggerPorts,
 } from './session-watch-triggers.js';
 import {
   admitWatch,
@@ -42,32 +43,6 @@ class EngineStoppedError extends Error {
   }
 }
 
-export type WatchTarget = Pick<
-  StoredSessionWatch,
-  'executionNodeId' | 'sessionId' | 'ownerPrincipalId'
->;
-
-export interface SessionWatchPorts extends WatchTriggerPorts {
-  now(): number;
-  sendWake(
-    owner: string,
-    params: { executionNodeId: string; sessionId: string; commandId: string; text: string },
-  ): Promise<unknown>;
-  /** Tells the session's admitted viewers that its watches changed. */
-  publish(target: WatchTarget): void;
-  /** Whether a run or PR watch's creator may still read what it watches. Absent: always. */
-  canRead?(requester: WatchRequester): boolean;
-  /** A session already recorded closed, so its watches are pruned at startup. */
-  sessionClosed?(target: WatchTarget): boolean;
-}
-
-export interface SessionWatchHooks {
-  /** Each committed transition of one run, in order, with the state that write recorded. */
-  observeRun?(runId: string, changed: (transition: WatchRunSnapshot) => void): () => void;
-  /** A PR snapshot was refreshed by gateway PR monitoring. */
-  observePrs?(changed: (repo: string, pr: number) => void): () => void;
-}
-
 const sessionKey = (w: Pick<WatchTarget, 'executionNodeId' | 'sessionId'>) =>
   `${w.executionNodeId}\u0000${w.sessionId}`;
 
@@ -89,12 +64,27 @@ export class SessionWatchEngine {
   private reconcileAttempt = 0;
 
   private readonly firing: WatchFiring;
+  readonly quota: QuotaWatches;
 
   constructor(
     readonly store: SessionWatchStore,
     private readonly ports: SessionWatchPorts,
     private readonly hooks: SessionWatchHooks = {},
   ) {
+    this.quota = new QuotaWatches({
+      store,
+      ports: ports.quota,
+      now: () => ports.now(),
+      epoch: () => this.epoch,
+      running: () => this.running,
+      assertAlive: (epoch) => this.assertAlive(epoch),
+      lane: (id, work) => this.lanes.run(id, work),
+      create: (owner, input, quota) => this.create(owner, input, undefined, { quota }),
+      commit: (id, next, epoch) => this.commit(id, next, epoch),
+      retire: (id) => this.retire(id),
+      schedule: () => this.schedule(),
+      background: (work, what) => this.background(work, what),
+    });
     this.firing = new WatchFiring({
       store,
       ports,
@@ -108,6 +98,8 @@ export class SessionWatchEngine {
       dropRunSubscription: (id) => this.dropRunSubscription(id),
       background: (work, what) => this.background(work, what),
       isStopped: (error) => error instanceof EngineStoppedError,
+      admitQuotaWake: (watch, epoch) => this.quota.admit(watch, epoch),
+      quotaWakeSent: (watch) => this.quota.observe(watch.executionNodeId, watch.ownerPrincipalId),
     });
   }
 
@@ -132,6 +124,7 @@ export class SessionWatchEngine {
     for (const unsubscribe of this.runSubscriptions.values()) unsubscribe();
     this.runSubscriptions.clear();
     this.lanes.clearAllRetries();
+    this.quota.stop();
     if (this.timer) clearTimeout(this.timer);
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.timer = undefined;
@@ -213,6 +206,7 @@ export class SessionWatchEngine {
     owner: string,
     input: NormalizedNativeSessionWatchCreate,
     requestedBy?: WatchRequester,
+    extra: Pick<StoredSessionWatch, 'quota'> = {},
   ): Promise<{ watch: NativeSessionWatch; created: boolean }> {
     const epoch = this.epoch;
     const eventDriven = input.spec.kind === 'run' || input.spec.kind === 'pr';
@@ -233,6 +227,7 @@ export class SessionWatchEngine {
         updatedAt: now,
         ticks: 0,
         ...this.initialSchedule(input.spec),
+        ...extra,
       };
       return { change: { id: next.id, next }, result: { watch: next, created: true } };
     });
@@ -326,6 +321,7 @@ export class SessionWatchEngine {
 
   /** Re-reads every run and PR watch's target; the fallback for a missed event. */
   async sweep(epoch = this.epoch): Promise<void> {
+    this.quota.sweep();
     for (const watch of this.active()) {
       if (watch.spec.kind !== 'run' && watch.spec.kind !== 'pr') continue;
       try {
@@ -360,6 +356,7 @@ export class SessionWatchEngine {
     if (spec.kind === 'timer') return { nextFireAt: spec.fireAt };
     if (spec.kind === 'interval')
       return { nextFireAt: new Date(this.ports.now() + spec.intervalMs).toISOString() };
+    if (spec.kind === 'quota') return { nextFireAt: this.quota.firstWakeAt(spec) };
     return {};
   }
 
@@ -454,6 +451,8 @@ export class SessionWatchEngine {
     if (!watch || watch.state !== 'active' || watch.ticks !== expectedTicks) return;
     if (!watch.nextFireAt || Date.parse(watch.nextFireAt) > now) return;
     if (watch.spec.kind === 'timer') await this.firing.fire(watch, 'timer elapsed', true, epoch);
+    if (watch.spec.kind === 'quota')
+      await this.firing.fire(watch, QUOTA_WAKE_REASON, false, epoch, { nextFireAt: undefined });
     if (watch.spec.kind === 'interval') {
       const tick = watch.ticks + 1;
       const final = tick >= watch.spec.maxTicks;

@@ -3,8 +3,9 @@
 import type { RunStatus } from '../contracts/runs/status.js';
 
 import { isNativeSessionId, parseGitHubPrWorkLinkFromUrl } from './native-session-links.js';
+import { NATIVE_QUOTA_RETRY_MS, type NativeSessionQuotaStop } from './native-session-quota.js';
 
-export type NativeSessionWatchKind = 'run' | 'pr' | 'timer' | 'interval';
+export type NativeSessionWatchKind = 'run' | 'pr' | 'timer' | 'interval' | 'quota';
 /**
  * `archived`: the run was archived or left the live store. `needs-decision` also matches an active
  * run in any status while a decision waits for a person (never its retrospective).
@@ -25,11 +26,27 @@ export const NATIVE_PR_WATCH_TRIGGERS = [
 export type NativeSessionPrWatchTrigger = (typeof NATIVE_PR_WATCH_TRIGGERS)[number];
 export type NativeSessionWatchState = 'active' | 'fired' | 'cancelled' | 'expired';
 
+/** Gateway-created: resumes a chat whose last turn failed on a spent account. */
+export interface NativeSessionQuotaWatchSpec {
+  kind: 'quota';
+  /** Opaque account reference; never an email. */
+  accountRef: string;
+  /** The spent quota pool, for an account that meters model groups apart. */
+  group?: string;
+  /** The wake goes out only while this is still the chat's newest command. */
+  failedCommandId: string;
+  /** Latest reset among the account's spent windows. */
+  resetsAt: string;
+  /** Retries used since the last completed turn, 0 to 3. A provider reset does not refill them. */
+  attempt: number;
+}
+
 export type NativeSessionWatchSpec =
   | { kind: 'run'; runId: string; states: NativeSessionRunWatchState[] }
   | { kind: 'pr'; repo: string; number: number; on: NativeSessionPrWatchTrigger[] }
   | { kind: 'timer'; fireAt: string }
-  | { kind: 'interval'; intervalMs: number; maxTicks: number };
+  | { kind: 'interval'; intervalMs: number; maxTicks: number }
+  | NativeSessionQuotaWatchSpec;
 
 export interface NativeSessionWatch {
   id: string;
@@ -61,16 +78,22 @@ export interface NativeSessionWatchListParams {
   executionNodeId?: string;
   /** Also return recently fired, cancelled and expired watches. */
   includeInactive?: boolean;
+  /** Also read whether the chat is stopped on a spent account. Asks the provider once. */
+  includeQuota?: boolean;
 }
 export interface NativeSessionWatchListResult {
   watches: NativeSessionWatch[];
+  /** With `includeQuota`: set while the last turn failed on a spent account. */
+  quotaStop?: NativeSessionQuotaStop;
 }
 
 export type NativeSessionWatchSpecInput =
   | { kind: 'run'; runId: string; states?: NativeSessionRunWatchState[] }
   | { kind: 'pr'; pr: string; on?: NativeSessionPrWatchTrigger[] }
   | { kind: 'timer'; afterMs?: number; fireAt?: string }
-  | { kind: 'interval'; intervalMs: number; maxTicks: number };
+  | { kind: 'interval'; intervalMs: number; maxTicks: number }
+  /** The gateway reads the account and reset itself; the caller only names the failure it saw. */
+  | { kind: 'quota'; failedCommandId: string };
 
 export interface NativeSessionWatchCreateParams {
   sessionId: string;
@@ -242,6 +265,7 @@ export function normalizeNativeSessionWatchSpec(
       };
     }
     default:
+      // A quota watch never passes here: the gateway builds its spec from what the host reports.
       return fail('watch.kind must be run, pr, timer or interval');
   }
 }
@@ -318,6 +342,7 @@ export function sameNativeSessionWatchTarget(
       a.number === b.number &&
       a.on.join() === b.on.join()
     );
+  if (a.kind === 'quota' && b.kind === 'quota') return a.failedCommandId === b.failedCommandId;
   return false;
 }
 
@@ -335,6 +360,10 @@ export function describeNativeSessionWatch(
       return `timer at ${spec.fireAt}`;
     case 'interval':
       return `every ${formatNativeWatchDuration(spec.intervalMs)} (${watch.ticks}/${spec.maxTicks})`;
+    case 'quota':
+      return spec.attempt
+        ? `auto-resume retry ${spec.attempt}/${NATIVE_QUOTA_RETRY_MS.length}`
+        : `auto-resume at limit reset ${spec.resetsAt}`;
   }
 }
 

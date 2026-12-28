@@ -45,6 +45,14 @@ const HOST_CAPABILITY_REQUIREMENTS: readonly CapabilityRequirement[] = [
     message: 'Native host upgrade required to change the model of a chat',
   },
   {
+    needed: (request) =>
+      request.method === 'quotaStates' ||
+      request.method === 'quotaRead' ||
+      ('expectedLastCommandId' in request && request.expectedLastCommandId !== undefined),
+    supported: (host) => Boolean(host.supportsSendGuard),
+    message: 'Native host upgrade required to resume a rate-limited chat',
+  },
+  {
     needed: (request) => request.method === 'restoreFiles',
     supported: (host) => Boolean(host.supportsFileRestore),
     message: "Native host upgrade required to restore a turn's files",

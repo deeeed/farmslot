@@ -184,11 +184,40 @@ export class DispatchPreferencesSection extends LitElement {
             this._preferences['chat.composer.delivery'],
             (delivery) => this._save({ 'chat.composer.delivery': delivery }),
           )}
+          ${this.composerOnly ? nothing : this._renderQuotaResumePreference()}
           ${this.composerOnly ? nothing : this._renderChapterPreferences()}
           ${this._renderPreferenceError()}
         </div>
       </div>
     `;
+  }
+
+  private _renderQuotaResumePreference() {
+    const enabled = this._preferences['chat.quota.autoResume'];
+    return html`<div
+      class="cp-auto-card-head cp-feature-row"
+      data-setting-id="chat.quota.autoResume"
+    >
+      <div>
+        <div class="cp-auto-title">Resume rate-limited chats</div>
+        <div class="cp-auto-subtitle">
+          When a chat stops on its account's usage limit, the gateway sends one message to continue
+          it after the limit resets. Off by default; each chat also offers this on its own.
+        </div>
+      </div>
+      <label class="cp-switch-row">
+        <input
+          type="checkbox"
+          data-testid="cc-settings-quota-auto-resume"
+          .checked=${live(enabled)}
+          @change=${(event: Event) =>
+            void this._save({
+              'chat.quota.autoResume': (event.target as HTMLInputElement).checked,
+            }).then(() => this.requestUpdate())}
+        />
+        ${enabled ? 'Enabled' : 'Disabled'}
+      </label>
+    </div>`;
   }
 
   private _renderChapterPreferences() {

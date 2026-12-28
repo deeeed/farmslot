@@ -29,6 +29,7 @@ import {
   PINNED_SLOTS_CHANGED,
 } from '../../utils/pinned-slots.js';
 import { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail } from '../../utils/quick-asks-events.js';
+import { startQuotaStopNotifications } from '../../utils/quota-stop-notification.js';
 import { createUiUpdatePoller, getCurrentLoadedEntryAsset } from '../../utils/ui-update-check.js';
 import { nextSignInSecret } from '../app-shell-sign-in.js';
 import type { CopilotPromptRequestDetail } from '../chat/copilot-handoff-prompts.js';
@@ -233,6 +234,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
       void shellLazyPanels.load('file-transfer-banner');
     }
   };
+  const unsubQuotaStops = startQuotaStopNotifications();
   const unsubTransfers = subscribeFileTransferStore(syncTransferBanner);
   syncTransferBanner();
   const unsubResourceCache = subscribeResourceCache(() => {
@@ -281,6 +283,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     unsub();
     unsubLazyPanels();
     unsubTransfers();
+    unsubQuotaStops();
     unsubResourceCache();
   };
 }

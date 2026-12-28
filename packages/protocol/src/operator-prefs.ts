@@ -31,6 +31,11 @@ export interface SessionChapterPreferences {
   'chat.chapters.model': string;
 }
 
+/** Lets the gateway send a message on its own, so no card may propose it. Off unless turned on. */
+export interface QuotaResumePreferences {
+  'chat.quota.autoResume': boolean;
+}
+
 /** Most keyboard shortcut overrides one identity keeps. */
 export const MAX_KEYBOARD_SHORTCUT_OVERRIDES = 100;
 
@@ -66,6 +71,7 @@ export interface MinePreferences {
 export type OperatorUiPreferences = {
   [K in OperatorPrefChoiceKey]: (typeof OPERATOR_PREF_VALUES)[K][number];
 } & SessionChapterPreferences &
+  QuotaResumePreferences &
   KeyboardShortcutPreferences &
   LaunchPreferences &
   LeadPreferences &
@@ -85,6 +91,7 @@ export const DEFAULT_OPERATOR_UI_PREFERENCES: Readonly<OperatorUiPreferences> = 
   'ui.showAccountProfiles': false,
   'chat.chapters.enabled': false,
   'chat.chapters.model': '',
+  'chat.quota.autoResume': false,
   'ui.keyboardShortcuts': {},
   'launch.memory': EMPTY_LAUNCH_MEMORY,
   'lead.mode': DEFAULT_LEAD_MODE,
@@ -173,7 +180,8 @@ function isOperatorPrefValue<K extends OperatorPrefKey>(
   key: K,
   value: unknown,
 ): value is OperatorUiPreferences[K] {
-  if (key === 'chat.chapters.enabled') return typeof value === 'boolean';
+  if (key === 'chat.chapters.enabled' || key === 'chat.quota.autoResume')
+    return typeof value === 'boolean';
   if (key === 'chat.chapters.model') return value === '' || isChapterModel(value);
   if (key === 'ui.keyboardShortcuts') return isKeyboardShortcutOverrides(value);
   if (key === 'launch.memory') return isLaunchMemory(value);
@@ -231,6 +239,7 @@ export function resolveOperatorPrefs(saved: unknown): OperatorUiPreferences {
     'ui.showAccountProfiles': savedOrDefault(source, 'ui.showAccountProfiles'),
     'chat.chapters.enabled': savedOrDefault(source, 'chat.chapters.enabled'),
     'chat.chapters.model': savedOrDefault(source, 'chat.chapters.model'),
+    'chat.quota.autoResume': savedOrDefault(source, 'chat.quota.autoResume'),
     'ui.keyboardShortcuts': savedOrDefault(source, 'ui.keyboardShortcuts'),
     'launch.memory': savedOrDefault(source, 'launch.memory'),
     'lead.mode': savedOrDefault(source, 'lead.mode'),
@@ -274,6 +283,7 @@ const OPERATOR_PREF_LABELS: Readonly<Record<OperatorPrefKey, string>> = {
   'ui.showAccountProfiles': 'Show multi-account runner profiles',
   'chat.chapters.enabled': 'Model-written chapter titles',
   'chat.chapters.model': 'Chapter model',
+  'chat.quota.autoResume': 'Resume rate-limited chats',
   'ui.keyboardShortcuts': 'Keyboard shortcuts',
   'launch.memory': 'Last machine and recent folders',
   'lead.mode': 'Lead Mode',

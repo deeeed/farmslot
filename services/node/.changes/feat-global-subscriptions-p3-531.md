@@ -1,0 +1,1 @@
+- Forward the guard that lets a manual reply win over an automatic resume.

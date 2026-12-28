@@ -9,6 +9,7 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_ENSURE
   | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
   | typeof Methods.NATIVE_SESSION_SWITCH_PROFILE
+  | typeof Methods.NATIVE_SESSION_WATCH_CREATE
   | typeof Methods.NATIVE_SESSION_SET_MODEL
   | typeof Methods.NATIVE_SESSION_RESTORE_FILES
   | typeof Methods.NATIVE_SESSION_RENAME

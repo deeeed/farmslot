@@ -34,8 +34,8 @@ export const COPILOT_CLIENT_SETTING_HINT = [
   'Client-setting cards accept only',
   OPERATOR_PREF_CHOICE_KEYS.map(
     (key) => `\`${key}\` (${OPERATOR_PREF_VALUES[key].join('|')})`,
-  ).join(', ') + '; link any other setting with `navigate`.',
-  'Only the operator clicking Apply changes it; you get no reply.',
+  ).join(', ') + '; link others with `navigate`.',
+  "Only the operator's Apply changes it; you get no reply.",
 ].join(' ');
 
 export interface CopilotProjectIndexEntry {

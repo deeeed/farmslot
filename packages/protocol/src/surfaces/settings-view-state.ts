@@ -19,6 +19,7 @@ export const SETTING_SECTIONS = {
   'chat.composer.delivery': 'chat-composer',
   'chat.chapters.enabled': 'chat-composer',
   'chat.chapters.model': 'chat-composer',
+  'chat.quota.autoResume': 'chat-composer',
   'dispatch.sessionTransport': 'dispatch',
   'ui.showAccountProfiles': 'dispatch',
   'ui.density': 'interface',

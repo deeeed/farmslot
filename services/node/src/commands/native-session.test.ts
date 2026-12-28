@@ -43,6 +43,7 @@ test('node native execution rejects other owners and conflicting execution ident
     supportsFileRestore: true,
     supportsSessionTask: true,
     supportsExecStdin: true,
+    supportsSendGuard: true,
   });
   await assert.rejects(
     service.route({
