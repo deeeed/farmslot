@@ -5,11 +5,14 @@ import test, { type TestContext } from 'node:test';
 
 import { WebSocketServer } from 'ws';
 
+import { resourceIdentityStorageKey } from '@farmslot/local-store';
+
 import { installFakeGateway } from './testing/fake-gateway.js';
 import type { GatewayClient } from './gateway-client.js';
 import {
   browserGatewayProfiles,
   GATEWAY_PROFILES_KEY,
+  gatewayProfiles,
   openGatewayState,
 } from './gateway-profiles.js';
 import { documentOwnsGatewayState, GATEWAY_STATE_OWNER_KEY } from './gateway-state-scope.js';
@@ -117,6 +120,43 @@ test('a connect link to another gateway never finds the previous credential', as
   assert.equal(store.get(GATEWAY_TOKEN_STORAGE_KEY), 'token-a');
 });
 
+test('a connect link that joins two gateways gets neither credential and loses none', async (t) => {
+  const store = browserOnA(t);
+  const other = 'ws://127.0.0.1:18103/ws';
+  await browserGatewayProfiles.add('B', B);
+  await browserGatewayProfiles.activate(B);
+  openGatewayState();
+  store.set(GATEWAY_TOKEN_STORAGE_KEY, 'token-b');
+  await browserGatewayProfiles.add('Other', other);
+  await browserGatewayProfiles.activate(other);
+  openGatewayState();
+
+  followConnectLink({ gateways: [A, B] });
+  openGatewayState();
+  assert.equal(store.has(GATEWAY_TOKEN_STORAGE_KEY), false);
+  location.hash = '';
+  await browserGatewayProfiles.activate(other);
+  openGatewayState();
+  for (const [url, token] of [
+    [A, 'token-a'],
+    [B, 'token-b'],
+  ]) {
+    await browserGatewayProfiles.activate(url);
+    openGatewayState();
+    assert.equal(store.get(GATEWAY_TOKEN_STORAGE_KEY), token);
+  }
+});
+
+test('a connect link cannot send a saved credential to an address it adds', async (t) => {
+  const store = browserOnA(t);
+  await browserGatewayProfiles.add('B', B);
+  await browserGatewayProfiles.activate(B);
+  openGatewayState();
+  followConnectLink({ gateways: ['ws://unknown.example/ws', A] });
+  openGatewayState();
+  assert.equal(store.has(GATEWAY_TOKEN_STORAGE_KEY), false);
+});
+
 test('the first start after an update already separates a connect link from the saved gateway', (t) => {
   const { store } = installFakeGateway(t);
   store.set(GATEWAY_URL_STORAGE_KEY, A);
@@ -161,6 +201,34 @@ test('removing a gateway forgets its device session and credential, and never th
   await browserGatewayProfiles.remove(A);
   assert.doesNotMatch(JSON.stringify([...store]), /token-a|18101/);
   assert.deepEqual(await new CommandCenterPersonSessionStorage([B]).load(), session);
+});
+
+test('removing a gateway in the Desktop app also forgets what its page kept', async (t) => {
+  const { store } = installFakeGateway(t);
+  let profiles = [A, B].map((url) => ({ id: url, name: url, url, rememberMe: true }));
+  const parked = `farmslot.gateway.state:${B}`;
+  store.set(parked, JSON.stringify({ [PANES]: '["slot-of-b"]' }));
+  store.set(resourceIdentityStorageKey(B), '{}');
+  const deleted: string[] = [];
+  window.farmslotDesktop = {
+    listProfiles: async () => ({ activeProfileId: A, profiles }),
+    saveProfile: async () => B,
+    renameProfile: async () => undefined,
+    switchProfile: async () => undefined,
+    deleteProfile: async (id: string) => {
+      if (id === A) throw new Error('Switch to another gateway before removing this one.');
+      deleted.push(id);
+      profiles = profiles.filter((profile) => profile.id !== id);
+    },
+  } as unknown as Window['farmslotDesktop'];
+  const desktop = gatewayProfiles();
+  assert.ok(desktop);
+  await assert.rejects(desktop.remove(A), /Switch to another gateway/);
+  assert.equal(store.has(parked), true);
+  await desktop.remove(B);
+  assert.deepEqual(deleted, [B]);
+  assert.equal(store.has(parked), false);
+  assert.equal(store.has(resourceIdentityStorageKey(B)), false);
 });
 
 /** A real gateway socket on its own port that records every credential it is shown. */

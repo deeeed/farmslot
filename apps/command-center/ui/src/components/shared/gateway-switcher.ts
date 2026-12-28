@@ -135,7 +135,7 @@ export class GatewaySwitcher extends LitElement {
       // A new document is the isolation: no socket, subscription, cache or credential of the
       // gateway being left survives it. Its addresses name things the other gateway lacks.
       gateway.disconnect();
-      navigateHash('#home', 'replace');
+      navigateHash('#home', 'replace', null, { inheritGlobalFilters: false });
       reloadWindow();
     });
   }

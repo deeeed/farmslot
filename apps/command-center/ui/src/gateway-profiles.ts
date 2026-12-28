@@ -113,15 +113,17 @@ const defaultName = (url: string): string => new URL(url).host.slice(0, MAX_NAME
 const matching = (profiles: readonly SavedProfile[], urls: readonly string[]) =>
   profiles.find((profile) => addresses(profile).some((url) => urls.includes(url)));
 
-/** The addresses of the gateway this browser is on. */
+/** The addresses of the gateway this browser is on; none on a static host before one is chosen. */
 function currentUrls(): string[] {
-  return resolveBrowserGatewayConnection().urls;
+  const { urls, source } = resolveBrowserGatewayConnection();
+  return !isDesktopClient() && source === 'implicit' && isStaticHostedBundle() ? [] : urls;
 }
 
 /** The saved list with the current gateway in it, which a single-gateway browser never saved. */
-function withCurrent(): { active: SavedProfile; profiles: SavedProfile[] } {
+function withCurrent(): { active: SavedProfile | null; profiles: SavedProfile[] } {
   const saved = readSaved();
   const urls = currentUrls();
+  if (urls.length === 0) return { active: null, profiles: saved };
   const known = matching(saved, urls);
   if (known) return { active: known, profiles: saved };
   const active = savedProfile(defaultName(urls[0]), urls);
@@ -140,15 +142,22 @@ function selectAddresses(urls: readonly string[], set: StorageSet): void {
   set(GATEWAY_SOURCE_STORAGE_KEY, 'stored');
 }
 
+/** Drops everything this browser kept for a gateway that was removed from the saved list. */
+function forgetGateway(urls: string[], set: StorageSet): void {
+  forgetParkedState(urls, set);
+  forgetPersonSession(urls, set);
+  for (const url of urls) set(resourceIdentityStorageKey(url), null);
+}
+
 /**
  * Runs before the gateway client exists. When this document opens another gateway than the last
  * one (a connect link, the connect form, Desktop settings), the previous gateway's credential and
  * open panes are put away first, so the client can only find what belongs to its own gateway.
  */
 export function openGatewayState(): void {
+  if (currentUrls().length === 0) return;
   const { urls, source } = resolveBrowserGatewayConnection();
   const desktop = isDesktopClient();
-  if (!desktop && source === 'implicit' && isStaticHostedBundle()) return;
   const stored = desktop ? null : localStorage.getItem(GATEWAY_URL_STORAGE_KEY);
   let owner = gatewayStateOwner();
   if (!owner && !desktop) {
@@ -176,7 +185,12 @@ export function openGatewayState(): void {
           JSON.stringify([...saved, savedProfile(defaultName(previous), [previous])]),
         );
     }
-    exchangeGatewayState(previous, urls, set);
+    // A link can claim that unrelated addresses are one gateway. The client offers its credential
+    // to each of them, so one comes back only when a saved gateway already has them all.
+    const known =
+      urls.length === 1 ||
+      readSaved().some((profile) => urls.every((url) => addresses(profile).includes(url)));
+    exchangeGatewayState(previous, urls[0], known ? urls : [], set);
     // With the state, so another tab that follows this one resolves the same gateway.
     if (!desktop) selectAddresses(urls, set);
   });
@@ -197,7 +211,7 @@ export const browserGatewayProfiles: GatewayProfileStore = {
   async list() {
     const { active, profiles } = withCurrent();
     return {
-      activeProfileId: active.id,
+      activeProfileId: active?.id ?? null,
       profiles: profiles.map(({ id, name, url }) => ({ id, name, url })),
     };
   },
@@ -218,27 +232,24 @@ export const browserGatewayProfiles: GatewayProfileStore = {
   },
   async remove(id) {
     const { active, profiles } = withCurrent();
-    if (id === active.id) throw new Error('Switch to another gateway before removing this one.');
+    if (id === active?.id) throw new Error('Switch to another gateway before removing this one.');
     const removed = profiles.find((profile) => profile.id === id);
     if (!removed) return;
-    const urls = addresses(removed);
     changeStorage((set) => {
       set(GATEWAY_PROFILES_KEY, JSON.stringify(profiles.filter((profile) => profile !== removed)));
-      forgetParkedState(urls, set);
-      forgetPersonSession(urls, set);
-      for (const url of urls) set(resourceIdentityStorageKey(url), null);
+      forgetGateway(addresses(removed), set);
     });
   },
   async activate(id) {
     const { active, profiles } = withCurrent();
     const target = profiles.find((profile) => profile.id === id);
     if (!target) throw new Error('That gateway is no longer saved.');
-    if (target.id === active.id) return;
+    if (target.id === active?.id) return;
     const urls = addresses(target);
     changeStorage((set) => {
       set(GATEWAY_PROFILES_KEY, JSON.stringify(profiles));
       // The address changes in the same step as the credential, so no reader sees a mix.
-      exchangeGatewayState(gatewayStateOwner() ?? active.url, urls, set);
+      exchangeGatewayState(gatewayStateOwner() ?? active?.url ?? null, urls[0], urls, set);
       selectAddresses(urls, set);
     });
   },
@@ -256,7 +267,11 @@ function desktopGatewayProfiles(): GatewayProfileStore | undefined {
       await saveProfile({ name: profileName(name), url: profileUrl(url) });
     },
     rename: (id, name) => renameProfile(id, profileName(name)),
-    remove: (id) => deleteProfile(id),
+    remove: async (id) => {
+      const removed = (await listProfiles()).profiles.find((profile) => profile.id === id);
+      await deleteProfile(id);
+      if (removed) changeStorage((set) => forgetGateway([removed.url], set));
+    },
     activate: (id) => switchProfile(id),
   };
 }

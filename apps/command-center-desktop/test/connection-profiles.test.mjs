@@ -238,6 +238,23 @@ test('a token refresh that ends after a switch stays with its own gateway', asyn
   );
 });
 
+test('a token refresh that arrives while a switch is being written cannot undo the switch', async (t) => {
+  const { invoke, files } = await connectionIpc(t);
+  await invoke('save-connection', { url: LOCAL, personSession: personSession('a') });
+  const remote = await invoke('save-profile', { name: 'Remote', url: REMOTE });
+  await Promise.all([
+    invoke('switch-profile', remote),
+    invoke('save-connection', { url: LOCAL, personSession: personSession('d') }),
+  ]);
+  assert.equal((await invoke('load-connection')).url, REMOTE);
+  const saved = await files.saved();
+  assert.equal(saved.activeProfileId, remote);
+  assert.deepEqual(
+    saved.profiles.find(({ url }) => url === LOCAL).personSession,
+    personSession('d'),
+  );
+});
+
 test('connecting to another address keeps the signed-in gateway, and only a verified login is saved', async (t) => {
   const { invoke, files, calls } = await connectionIpc(t);
   await invoke('save-connection', { url: LOCAL, personSession: personSession('a') });

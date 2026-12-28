@@ -36,7 +36,7 @@ window.farmslotDesktop?.onResume(() => gateway.reconnect());
 // One browser is on one gateway: when another tab switches, follow it with a fresh document.
 onGatewaySwitchedElsewhere(() => {
   gateway.disconnect();
-  navigateHash('#home', 'replace');
+  navigateHash('#home', 'replace', null, { inheritGlobalFilters: false });
   reloadWindow();
 });
 

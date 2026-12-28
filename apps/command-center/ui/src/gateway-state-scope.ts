@@ -73,10 +73,15 @@ export function changeStorage(change: (set: (key: string, value: string | null) 
   }
 }
 
-/** Puts the current gateway's own values away and brings back those of `urls`, in one step. */
+/**
+ * Puts the current gateway's own values away and brings back those of the gateway at `selected`,
+ * in one step. `addresses` are the ones known to be that gateway: only one of them holds its
+ * values, and a record found under any other address stays where it is.
+ */
 export function exchangeGatewayState(
-  owner: string,
-  urls: readonly string[],
+  owner: string | null,
+  selected: string,
+  addresses: readonly string[],
   set: (key: string, value: string | null) => void,
 ): void {
   const leaving: Record<string, string> = {};
@@ -87,13 +92,15 @@ export function exchangeGatewayState(
   }
   // A password an older build stored is never copied: that gateway asks for it again.
   set(GATEWAY_PASSWORD_STORAGE_KEY, null);
-  set(PARKED_STATE_PREFIX + owner, Object.keys(leaving).length ? JSON.stringify(leaving) : null);
-  for (const url of urls) {
-    const parked = readParked(localStorage.getItem(PARKED_STATE_PREFIX + url));
+  if (owner !== null && Object.keys(leaving).length)
+    set(PARKED_STATE_PREFIX + owner, JSON.stringify(leaving));
+  const holder = addresses.find((url) => localStorage.getItem(PARKED_STATE_PREFIX + url) !== null);
+  if (holder) {
+    const parked = readParked(localStorage.getItem(PARKED_STATE_PREFIX + holder));
     for (const [key, value] of Object.entries(parked)) set(key, value);
-    set(PARKED_STATE_PREFIX + url, null);
+    set(PARKED_STATE_PREFIX + holder, null);
   }
-  set(GATEWAY_STATE_OWNER_KEY, urls[0]);
+  set(GATEWAY_STATE_OWNER_KEY, selected);
 }
 
 export function forgetParkedState(

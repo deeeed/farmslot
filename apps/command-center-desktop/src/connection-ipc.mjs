@@ -6,6 +6,34 @@ import { validateConnection } from './connection.mjs';
  */
 export function registerConnectionIpc(ipcMain, host) {
   const { store } = host;
+  let lastSelection = Promise.resolve();
+
+  /**
+   * One change of the live connection at a time: a token refresh that arrives while a switch is
+   * still being written must see the gateway that switch selects, not the one it leaves.
+   */
+  function exclusive(change) {
+    const previous = lastSelection;
+    lastSelection = (async () => {
+      await Promise.allSettled([previous]);
+      return change();
+    })();
+    return lastSelection;
+  }
+
+  /** Saves or holds the connection; false when it belongs to a gateway this app already left. */
+  async function applyConnection(candidate, previous) {
+    if (!candidate.pending && previous && candidate.url !== previous.url) {
+      // The page of the gateway this app just left finished a token refresh. Keep the rotated
+      // credential with that gateway, and stay on the current one.
+      await store.updateInactive(candidate);
+      return false;
+    }
+    if (candidate.pending && previous?.personSession && candidate.url === previous.url)
+      throw new Error('Sign out this device before switching accounts.');
+    host.setConnection(candidate.pending ? candidate : await store.save(candidate));
+    return true;
+  }
 
   async function connectionChanged(previousUrl) {
     const connection = host.getConnection();
@@ -26,17 +54,14 @@ export function registerConnectionIpc(ipcMain, host) {
     'desktop:load-connection': () => host.getConnection(),
     'desktop:save-connection': async (value) => {
       const candidate = validateConnection(value);
-      const previous = host.getConnection();
-      if (!candidate.pending && previous && candidate.url !== previous.url) {
-        // The page of the gateway this app just left finished a token refresh. Keep the rotated
-        // credential with that gateway, and stay on the current one.
-        await store.updateInactive(candidate);
-        return;
-      }
-      if (candidate.pending && previous?.personSession && candidate.url === previous.url)
-        throw new Error('Sign out this device before switching accounts.');
-      host.setConnection(candidate.pending ? candidate : await store.save(candidate));
-      await connectionChanged(previous?.url ?? null);
+      const { applied, previousUrl } = await exclusive(async () => {
+        const previous = host.getConnection();
+        return {
+          applied: await applyConnection(candidate, previous),
+          previousUrl: previous?.url ?? null,
+        };
+      });
+      if (applied) await connectionChanged(previousUrl);
     },
     'desktop:list-profiles': () => {
       const saved = store.list();
@@ -46,14 +71,15 @@ export function registerConnectionIpc(ipcMain, host) {
     },
     'desktop:save-profile': (value) => store.add(value),
     'desktop:rename-profile': (id, name) => store.rename(id, name),
-    'desktop:delete-profile': async (id) => {
-      const profile = store.list().profiles.find((candidate) => candidate.id === id);
-      if (profile && profile.url === host.getConnection()?.url)
-        throw new Error('Switch to another gateway before removing this one.');
-      await store.remove(id);
-    },
+    'desktop:delete-profile': (id) =>
+      exclusive(async () => {
+        const profile = store.list().profiles.find((candidate) => candidate.id === id);
+        if (profile && profile.url === host.getConnection()?.url)
+          throw new Error('Switch to another gateway before removing this one.');
+        await store.remove(id);
+      }),
     'desktop:switch-profile': async (id) => {
-      host.setConnection(await store.activate(id));
+      await exclusive(async () => host.setConnection(await store.activate(id)));
       // The caller loads a new document, so nothing of the previous gateway stays in memory.
       host.forgetRoute();
       await host.resetUi({ reload: false });
