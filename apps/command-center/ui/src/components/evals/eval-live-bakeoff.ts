@@ -15,6 +15,8 @@ import {
   runDisplayTitle,
   type RunGetResult,
   type RunListRow,
+  type ViewStateField,
+  viewTextField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -22,8 +24,9 @@ import '../runs/run-detail.js';
 
 import { getResourceCache } from '../../resource-cache.js';
 import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../state.js';
-import { hashRoute } from '../../utils/url-state.js';
+import { buildHash, hashRoute, parseHashRoute } from '../../utils/url-state.js';
 import { ViewStateController } from '../../utils/view-state.js';
+import { runInventoryHashFromDetail } from '../runs/run-detail-url-state.js';
 import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
@@ -45,16 +48,30 @@ function frozenHead({ run }: RunGetResult) {
   return null;
 }
 
+const RUN = viewTextField('run');
+/** The open run, under the parameter run detail knows. Older links name it as a held candidate. */
+const OPEN_RUN: ViewStateField<string> = {
+  key: RUN.key,
+  read: (params) => RUN.read(params) || EVAL_DATASET_VIEW.hold.read(params),
+  write: (params, runId) => {
+    // The step, files and evidence picked in one run mean nothing in the next, or in the list.
+    const kept = parseHashRoute(runInventoryHashFromDetail(buildHash('evals', params))).params;
+    for (const key of [...params.keys()]) if (!kept.has(key)) params.delete(key);
+    EVAL_DATASET_VIEW.hold.write(params, '');
+    RUN.write(params, runId);
+  },
+};
+
 @customElement('eval-live-bakeoff')
 export class EvalLiveBakeoff extends LitElement {
   @state() private observation = getState().runsObservation;
   private readonly view = new ViewStateController(this).state;
   private readonly split = new EvalSplitController(this, {
     selected: () => this.inspecting,
-    close: () => this.view.set(EVAL_DATASET_VIEW.hold, '', 'replace'),
+    close: () => this.view.set(OPEN_RUN, '', 'replace'),
   });
   private get inspecting() {
-    return this.view.get(EVAL_DATASET_VIEW.hold);
+    return this.view.get(OPEN_RUN);
   }
   private readonly detail = new ResourceQueryController<RunGetResult>(this);
   private unsub?: () => void;
@@ -69,7 +86,7 @@ export class EvalLiveBakeoff extends LitElement {
   }
   private inspect(runId: string) {
     if (this.inspecting === runId) this.split.close();
-    else this.view.set(EVAL_DATASET_VIEW.hold, runId);
+    else this.view.set(OPEN_RUN, runId);
   }
   private get held() {
     return this.observation.data?.runs.some(

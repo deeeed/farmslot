@@ -141,35 +141,49 @@ async function proveDraftKept(context) {
   assert.equal(await drive.read("return id('eval-dataset-name')?.value"), 'Half typed');
 }
 
-/** What run detail links to its own page opens that page, never Evals under the run's address. */
+/** A choice inside run detail stays beside the list or opens the run's page; the address always says which. */
 async function proveRunLinks(context) {
   const { drive, runs } = context;
-  const opensRun = (label) =>
+  const agrees = (before, label) =>
     until(
       () =>
         drive.read(
-          `return location.hash.startsWith('#run/${runs.passed}')&&!all.some(e=>e.tagName==='EVAL-COCKPIT'&&shown(e))
-            &&all.some(e=>e.tagName==='RUN-DETAIL'&&shown(e));`,
+          `const evals=all.some(e=>e.tagName==='EVAL-COCKPIT'&&shown(e));
+            const beside=location.hash.startsWith('#evals?')&&new URLSearchParams(location.hash.split('?')[1]).get('run')==='${runs.passed}';
+            return location.hash!==${JSON.stringify(before)}&&all.some(e=>e.tagName==='RUN-DETAIL'&&shown(e))
+              &&(evals?beside:location.hash.startsWith('#run/${runs.passed}'));`,
         ),
       label,
     );
   // Wide enough that run detail previews a file beside its tree, where `Full view` is.
   await resize(context.page, 2400, 1000, false);
-  for (const [act, label] of [
+  for (const [param, act, label] of [
     [
+      'run',
       () => drive.type("all.find(e=>e.placeholder==='Filter files'&&shown(e))", 'a'),
-      'filtering its files opens the run page',
+      'filtering its files keeps address and page together',
     ],
     // The viewer stops this click before it leaves run detail.
-    [() => drive.click("named('BUTTON','Full view')"), 'a file in full view opens the run page'],
+    // Links from before the panel name the run as a held candidate.
+    ['evalHold', () => drive.click("named('BUTTON','Full view')"), 'and so does its full view'],
   ]) {
-    await open(context, `#evals?view=results&evalMode=live&evalHold=${runs.passed}`);
+    await open(context, `#evals?view=results&evalMode=live&${param}=${runs.passed}`);
     await reach(context, (s) => s.mode === 'split' && /cart total/.test(s.detail), 'a linked run');
     await drive.click("id('run-artifacts-toggle')");
+    const before = await drive.read('return location.hash');
     await act();
-    await opensRun(label);
+    await agrees(before, label);
   }
   await resize(context.page, 1440, 900, false);
+  // The step and file picked in a run leave the link with it.
+  const picked = `run=${runs.passed}&step=done&artifactQuery=note`;
+  await open(context, `#evals?view=results&evalMode=live&q=codex&${picked}`);
+  await reach(context, (s) => s.mode === 'split' && /cart total/.test(s.detail), 'a linked step');
+  await drive.click("id('eval-split-close')");
+  await reach(context, (s) => s.mode === 'list-only', 'closed again');
+  const { hash } = await drive.state();
+  assert.ok(/evalMode=live/.test(hash) && /q=codex/.test(hash), hash);
+  assert.doesNotMatch(hash, /[?&](run|step|artifactQuery)=/);
 }
 
 /** Two trials of one change side by side, picked from the list. */
