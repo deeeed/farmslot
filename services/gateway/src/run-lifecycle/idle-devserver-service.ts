@@ -32,7 +32,6 @@ import {
 } from '../fleet/resource-manager.js';
 import { probeResourceProcess } from '../fleet/resource-process.js';
 import { ensureResourceReady } from '../fleet/runtime-ready.js';
-import { getRuntimeCapabilityRegistry } from '../methods/runtime-capabilities.js';
 import {
   prepareIdentityPath,
   readRecordedPrepareScope,
@@ -61,6 +60,7 @@ import {
   type ProcessCensusRow,
 } from './process-census.js';
 import { reapIdentifiedSlotProcesses } from './process-reap.js';
+import { capabilityRetains, recipeActivity, slotActivity } from './slot-activity.js';
 import { tryWithRunTransition } from './transition-coordinator.js';
 
 /** `ps -o etime` as seconds: `[[dd-]hh:]mm:ss`. */
@@ -169,27 +169,6 @@ interface OwnedListener extends IdleDevServerPointer {
 }
 const ownedListeners = new Map<string, OwnedListener>();
 
-/** Whether a capability lease keeps `resourceId`, or any resource of the slot when omitted. */
-async function capabilityRetains(slotId: string, resourceId?: string): Promise<boolean> {
-  const status = await getRuntimeCapabilityRegistry().settledStatus(slotId);
-  return status.leases.some((lease) => {
-    if (lease.state === 'released' && !lease.keepWarmUntil && !lease.providerCleanupDeferred)
-      return false;
-    if (resourceId === undefined) return true;
-    const entry = status.catalog.find((entry) => entry.id === lease.capabilityId);
-    if (!entry) return true; // A removed provider with surviving ownership is still protected.
-    if (entry.affectedResources)
-      return entry.affectedResources.some((claim) => claim.resourceId === resourceId);
-    const actions = Object.values(entry.actions);
-    // Legacy slot actions have no declared resource mapping; guessing could stop another owner.
-    return actions.some(
-      (action) =>
-        action.kind === 'slot-action' ||
-        (action.kind === 'resource' && action.resourceId === resourceId),
-    );
-  });
-}
-
 async function slotProcessCensus(slotId: string): Promise<ProcessCensusRow[]> {
   const result = await execOnSlot(
     await loadSlotVars(slotId),
@@ -255,6 +234,7 @@ const idleDevServers = new IdleDevServerReaper({
   progress: async (run) => (await readRunProgress(run)).kind,
   preparing: (slotId) => activePrepareSlots.has(slotId) && !stoppingSlots.has(slotId),
   retained: capabilityRetains,
+  activity: slotActivity,
   resources: resolveSlotResources,
   decide: logDecision,
   explain: (slotId, resourceId) => {
@@ -517,8 +497,8 @@ function scopeQuietBlocker(row: SlotRow, slotId: string, live: Set<string>): str
 }
 
 /**
- * A dev server not definitely stopped, or a lease on the slot. `definite` is false for a status
- * not yet reported (a restart or node reconnect): that blocks a stop but keeps a timed window.
+ * A dev server not definitely stopped, or a recipe or lease on the slot. `definite` is false for a
+ * status not yet reported (a restart or node reconnect): that blocks a stop but keeps a timed window.
  */
 async function devServersBlocker(
   slotId: string,
@@ -534,6 +514,8 @@ async function devServersBlocker(
   if (active) return { reason: `dev server ${active.id} ${active.status}`, definite: true };
   if (await capabilityRetains(slotId))
     return { reason: 'retained by a capability lease', definite: true };
+  const recipe = recipeActivity(slotId); // Last, so one admitted during the reads counts.
+  if (recipe) return { reason: recipe, definite: true };
   return up[0] ? { reason: `dev server ${up[0].id} ${up[0].status}`, definite: false } : null;
 }
 

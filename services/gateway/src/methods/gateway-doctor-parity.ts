@@ -33,6 +33,7 @@ import {
 import {
   buildShaChecks,
   captureStreamChecks,
+  gatewayNativeHostChecks,
   nativeHostSkewChecks,
   providerRootChecks,
   slotlessNodeChecks,
@@ -461,16 +462,27 @@ export async function nodeParitySection(
     id: 'node-parity',
     label: 'Node parity',
     machines: reports.map(({ machine }) => machine),
-    checks: reports.length
-      ? [
-          ...nodeParityChecks(reports),
-          ...slotlessNodeChecks(reports),
-          ...providerRootChecks(reports),
-          ...buildShaChecks(reports, gateway),
-          ...workerCliChecks(reports),
-          ...nativeHostSkewChecks(reports),
-          ...captureStreamChecks(reports),
-        ]
-      : [{ id: 'node-parity', label: 'Nodes', ok: true, warn: true, detail: 'no node connected' }],
+    checks: [
+      ...(reports.length
+        ? [
+            ...nodeParityChecks(reports),
+            ...slotlessNodeChecks(reports),
+            ...providerRootChecks(reports),
+            ...buildShaChecks(reports, gateway),
+            ...workerCliChecks(reports),
+            ...nativeHostSkewChecks(reports),
+            ...captureStreamChecks(reports),
+          ]
+        : [
+            {
+              id: 'node-parity',
+              label: 'Nodes',
+              ok: true,
+              warn: true,
+              detail: 'no node connected',
+            },
+          ]),
+      ...(await gatewayNativeHostChecks(reports)),
+    ],
   };
 }

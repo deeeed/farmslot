@@ -1,5 +1,7 @@
 // Doctor-only node-parity checks about what is deployed: each node's build against the gateway's,
 // and the recipe provider roots its pool env names.
+import os from 'node:os';
+
 import {
   type GatewayDoctorCheck,
   type MachineHealth,
@@ -8,12 +10,15 @@ import {
 } from '@farmslot/protocol';
 import { farmInstanceForHome } from '@farmslot/protocol/node/farm-paths';
 
+import { isLocal } from '../core/locality.js';
 import { getMachineHealth } from '../fleet/node-health.js';
+import { loadPoolConfigs } from '../fleet/state.js';
 import {
   describeProviderRoot,
   providerRootBlocker,
   type ProviderRootProbe,
 } from '../host-services/provider-roots.js';
+import { nativeSessionManager } from '../runners/native/manager.js';
 
 import type { NodeParityReport } from './gateway-doctor-parity.js';
 
@@ -91,6 +96,50 @@ export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): Gate
       detail: `${machine}: native/host.js still runs runtime ${build?.nativeHostRuntimeVersion ?? 'of an older build'}`,
       hint: `let the native sessions on ${machine} go idle; the node's host then refreshes, and until then native eval trials it would run are refused`,
     }));
+}
+
+/**
+ * The same for the host the gateway itself runs, which serves the slots on its machine: it goes
+ * stale on its own, whatever the node service there reports.
+ */
+export async function gatewayNativeHostChecks(
+  reports: readonly NodeParityReport[],
+): Promise<GatewayDoctorCheck[]> {
+  // Named as the node on this machine is, so `--machine` finds it; a pool can name it otherwise.
+  const local = new Set(
+    (await loadPoolConfigs())
+      .filter((pool) => isLocal(pool.host, pool.machine))
+      .map((pool) => pool.machine),
+  );
+  const machine =
+    reports.find((report) => local.has(report.machine))?.machine ?? os.hostname().split('.')[0]!;
+  // The CLI reads the machine from the id, as for `probe:<machine>`.
+  const check = { id: `gateway-native-host:${machine}`, ok: true, warn: true };
+  let host: ReturnType<typeof nativeSessionManager.metadata>;
+  try {
+    host = nativeSessionManager.metadata();
+  } catch (error) {
+    // Its files cannot be read while it starts or stops; the rest of the report still stands.
+    if (!(error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE'))
+      throw error;
+    return [
+      {
+        ...check,
+        label: 'Gateway native host',
+        detail: `${machine}: the gateway's native/host.js could not be checked: ${error.message}`,
+        hint: 'run the doctor again; if this persists, check host.log in the native sessions directory',
+      },
+    ];
+  }
+  if (!host.hostUpdatePending) return [];
+  return [
+    {
+      ...check,
+      label: 'Gateway native host refresh pending',
+      detail: `${machine}: the gateway's native/host.js still runs runtime ${host.hostRuntimeVersion ?? 'of an older build'}`,
+      hint: `let the gateway's native sessions on ${machine} go idle; its host then refreshes, and until then native eval trials on slots local to the gateway are refused`,
+    },
+  ];
 }
 
 /**

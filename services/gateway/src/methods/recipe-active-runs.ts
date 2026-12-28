@@ -8,6 +8,9 @@ export interface ActiveRerun {
   unconfirmed?: boolean;
 }
 
+/** Starts the `held_reason` of a slot whose recipe process may still run; it outlives a restart. */
+export const UNCONFIRMED_RECIPE_CLOSEOUT = 'Recipe process closeout unconfirmed: ';
+
 export const activeReruns = new Map<string, ActiveRerun>();
 onSlotReset((slotId) => {
   if (activeReruns.get(slotId)?.unconfirmed) activeReruns.delete(slotId);

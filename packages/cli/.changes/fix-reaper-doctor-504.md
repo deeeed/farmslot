@@ -1,0 +1,1 @@
+- `farmslot doctor --nodes --machine <name>` shows a stale gateway-local native host only for the machine the gateway runs on.
