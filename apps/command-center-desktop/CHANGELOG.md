@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.2.4 - 2026-12-29
+
+### New in this version
+
+- Packaged Farmslot Desktop builds show their real short commit SHA in the version label instead of `(dev)`.
+- Rate-limited chats show a banner with `Resume at reset`, `Switch account` and `Dismiss`. Settings → Chat composer can resume them automatically; it is off by default.
+- Settings → Subscriptions shows banked limit resets and their expiry, with a confirmed **Use reset** action for Codex accounts.
+- Evals loads live trial counts and import marks in one read instead of one per dataset, and a listed dataset opens without a connection.
+- The Devices page says a missing device tool "is not installed on this host" instead of showing the raw shell error.
+
+### Needs an updated gateway
+
+- Resuming chats, using a reset and the single Evals read need a gateway and nodes that include them. An older gateway still reads each Evals dataset on its own.
+- Devices no longer lists a missing `simctl`, `adb` or `emulator` on a machine whose slots do not need it.
+- Pull requests honor a recorded no-rerun decision and leave out older recipe captures.
+- Frozen `wss://` connections are dropped as quickly as `ws://` ones, and workspace panels keep working when the system runs out of file watchers.
+
 ## 0.2.3 - 2026-12-29
 
 ### New in this version
