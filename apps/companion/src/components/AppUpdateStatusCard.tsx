@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { type AppUpdateStatus, useAppUpdates } from '../hooks/useAppUpdates';
+import { type NativeUpdateState, useNativeUpdate } from '../hooks/useNativeUpdate';
 import { useManualWhatsNewPayload } from '../hooks/useWhatsNewRuntime';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
@@ -24,6 +25,12 @@ function statusColor(status: AppUpdateStatus): string {
   return colors.statusOk;
 }
 
+function nativeUpdateLabel({ status, availableVersion }: NativeUpdateState): string {
+  if (availableVersion) return `${availableVersion} available`;
+  if (status === 'failed') return 'could not check';
+  return status === 'checked' ? 'up to date' : 'checking';
+}
+
 export interface AppUpdateStatusCardProps {
   /** Set by a host that is itself a sheet: it closes first, since iOS refuses a nested modal. */
   onOpenWhatsNew?: () => void;
@@ -31,6 +38,7 @@ export interface AppUpdateStatusCardProps {
 
 export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps) {
   const updateState = useAppUpdates();
+  const nativeUpdate = useNativeUpdate();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const whatsNewPayload = useManualWhatsNewPayload();
   const busy =
@@ -60,12 +68,21 @@ export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps
         <UpdateDetail label="Runtime" value={updateState.runtimeVersion ?? 'unknown'} />
         <UpdateDetail label="Launch" value={updateState.isEmbeddedLaunch ? 'embedded' : 'OTA'} />
         <UpdateDetail label="Update ID" value={updateState.currentUpdateId ?? 'embedded'} />
+        {nativeUpdate.supported ? (
+          <UpdateDetail
+            label="App version"
+            value={`${nativeUpdate.installedVersion} · ${nativeUpdateLabel(nativeUpdate)}`}
+          />
+        ) : null}
       </View>
 
       <View style={styles.buttonRow}>
         <Pressable
           style={[styles.button, !canCheck && styles.disabledButton]}
-          onPress={() => void updateState.checkUpdates({ silent: false })}
+          onPress={() => {
+            void updateState.checkUpdates({ silent: false });
+            if (nativeUpdate.supported) void nativeUpdate.refresh({ force: true });
+          }}
           disabled={!canCheck}
         >
           {busy && updateState.status !== 'restarting' ? <ActivityIndicator color="#fff" /> : null}
@@ -77,6 +94,16 @@ export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps
             onPress={() => void updateState.reloadDownloadedUpdate()}
           >
             <Text style={styles.buttonText}>Restart</Text>
+          </Pressable>
+        ) : null}
+        {nativeUpdate.availableVersion ? (
+          <Pressable
+            style={[styles.button, styles.secondaryButton]}
+            onPress={nativeUpdate.openStore}
+            accessibilityRole="link"
+            testID="app-update-open-store-button"
+          >
+            <Text style={styles.buttonText}>Get {nativeUpdate.availableVersion}</Text>
           </Pressable>
         ) : null}
         {whatsNewPayload ? (

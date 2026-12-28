@@ -13,6 +13,7 @@ import { FallbackHeaderBack } from '../components/FallbackHeaderBack';
 import { FeedbackRootView } from '../components/FeedbackOutlet';
 import { GatewayConnectionIndicator } from '../components/GatewayConnectionIndicator';
 import { GlobalFilterCoordinator } from '../components/GlobalFilterCoordinator';
+import { NativeUpdateBanner } from '../components/NativeUpdateBanner';
 import { OfflineShown } from '../components/offline-shown';
 import { PRPushRegistration } from '../components/PRPushRegistration';
 import { ResourceStoreNotice } from '../components/ResourceStoreNotice';
@@ -278,6 +279,7 @@ function CompanionRootLayout() {
             </Stack.Protected>
           </Stack>
           {!isStoreScreenshotMode ? <AppUpdateBanner /> : null}
+          {!isStoreScreenshotMode ? <NativeUpdateBanner /> : null}
           {!isStoreScreenshotMode ? <ResourceStoreNotice /> : null}
           {!isStoreScreenshotMode ? <AppEnvironmentIndicator /> : null}
           {!isStoreScreenshotMode ? <QuickActionsRoot /> : null}
