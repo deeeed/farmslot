@@ -105,7 +105,8 @@ export class SubscriptionResets extends LitElement {
 
   private async load(): Promise<void> {
     const seat = this.seats[0];
-    if (!seat || !this.account.resetCredits?.availableCount || this.loading) return;
+    // With no credit left, an attempt whose answer was lost can still need its retry.
+    if (!seat || !this.account.resetCredits || this.loading) return;
     this.loading = true;
     this.error = '';
     try {
@@ -269,9 +270,11 @@ export class SubscriptionResets extends LitElement {
     const outdated = this.account.seats.some((seat) => seat.resetSupport === 'node-outdated');
     const credits = this.details?.resetCredits ?? this.account.resetCredits;
     const label = resetCreditsLabel(credits, this.now);
-    if (!label && !this.message && !this.confirming) return nothing;
+    const offered = Boolean(label || this.details?.unresolved);
+    if (!offered && !this.message && !this.confirming) return nothing;
     return html`<div data-testid="subscription-resets">
-      ${label ? html`<strong>${label}</strong>` : nothing} ${label ? this.renderChoices() : nothing}
+      ${label ? html`<strong>${label}</strong>` : nothing}
+      ${offered ? this.renderChoices() : nothing}
       ${label && !this.seats.length && outdated
         ? html`<span class="muted">Update this node to use resets</span>`
         : nothing}

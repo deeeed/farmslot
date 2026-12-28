@@ -283,7 +283,7 @@ interface CodexRateLimits {
 
 /** One initialized `codex app-server`, limited to its account methods. */
 class CodexAccountServer {
-  /** The last `account/rateLimits/updated`, newer than the read it arrived during. */
+  /** `account/rateLimits/updated` of the read in progress, which it is newer than. */
   private updated?: RateLimitSnapshot;
 
   constructor(private readonly child: JsonLineProcess) {}
@@ -299,6 +299,12 @@ class CodexAccountServer {
           message: 'Account observation does not implement client operations',
         },
       });
+  }
+
+  private takeUpdate(): RateLimitSnapshot | undefined {
+    const { updated } = this;
+    this.updated = undefined;
+    return updated;
   }
 
   async start(): Promise<void> {
@@ -319,6 +325,7 @@ class CodexAccountServer {
     );
     // API-key logins have no plan windows; signed-out seats have no account to read.
     if (!quota || state.login === 'signed-out' || state.mode === 'api') return state;
+    this.takeUpdate();
     const response = (await within(
       this.child.request('account/rateLimits/read', { excludeResetCreditDetails: !resetDetails }),
       RATE_LIMIT_READ_TIMEOUT_MS,
@@ -327,9 +334,10 @@ class CodexAccountServer {
       console.warn('[native-account] codex rate-limit read unavailable');
       return undefined;
     })) as CodexRateLimits | undefined;
+    const updated = this.takeUpdate();
     const windows = codexRateLimitWindows({
-      primary: this.updated?.primary ?? response?.rateLimits?.primary,
-      secondary: this.updated?.secondary ?? response?.rateLimits?.secondary,
+      primary: updated?.primary ?? response?.rateLimits?.primary,
+      secondary: updated?.secondary ?? response?.rateLimits?.secondary,
     });
     const resetCredits = codexResetCredits(response?.rateLimitResetCredits);
     const accountId = accountString(response?.accountId);
@@ -350,8 +358,6 @@ class CodexAccountServer {
   }
 
   consumeReset(idempotencyKey: string, creditId: string | undefined): Promise<unknown> {
-    // Updates sent before the reset describe the limits it replaces.
-    this.updated = undefined;
     return this.child.request('account/rateLimitResetCredit/consume', {
       idempotencyKey,
       ...(creditId ? { creditId } : {}),

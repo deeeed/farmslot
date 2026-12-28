@@ -24,7 +24,8 @@ export function scriptedAccount(email, accountId, credits = ['credit-1', 'credit
     })),
     /** Idempotency key to the credit it spent. */
     keys: {},
-    /** 'answer' | 'silent' (spends, never answers) | 'exit' (spends, dies) | 'stale' | 'old' */
+    /** 'answer' | 'silent' (spends, never answers) | 'exit' (spends, dies) | 'stale' | 'old' |
+     *  'late' (the first read after a reset also carries a notification with the old limits) */
     mode: 'answer',
     /** Every request that reached the account, in order. */
     calls: [],
@@ -57,6 +58,7 @@ const file = () => fs.readFileSync(${JSON.stringify(pointer)}, 'utf8').trim();
 const load = () => JSON.parse(fs.readFileSync(file(), 'utf8'));
 const save = (account) => { const temp = file() + '.' + process.pid; fs.writeFileSync(temp, JSON.stringify(account)); fs.renameSync(temp, file()); };
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+let late;
 function limits(account, details) {
   const window = (name, minutes) => ({ usedPercent: account.used[name], windowDurationMins: minutes, resetsAt: account.resetsAt[name] });
   const credits = account.credits.filter((credit) => credit.status === 'available');
@@ -84,11 +86,14 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (method === 'account/read')
     return send({ id, result: { account: { type: 'chatgpt', email: account.email, planType: 'pro' }, requiresOpenaiAuth: true } });
   if (method === 'account/rateLimits/read') {
+    if (late) send({ method: 'account/rateLimits/updated', params: { rateLimits: late } });
+    late = undefined;
     // Not journalled in the account: two hosts read at once, and only consumption is exclusive.
     fs.appendFileSync(file() + '.reads', JSON.stringify(params) + '\\n');
     return send({ id, result: limits(account, !params.excludeResetCreditDetails) });
   }
   if (method === 'account/rateLimitResetCredit/consume' && account.mode !== 'old') {
+    if (account.mode === 'late') late = limits(account).rateLimits;
     const outcome = consume(account, params);
     account.calls.push({ method, ...params, outcome });
     save(account);

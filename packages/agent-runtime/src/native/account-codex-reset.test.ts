@@ -68,6 +68,16 @@ test('a reset answers with a new sample, and its retry spends nothing more', asy
   assert.equal(readAccount(file).credits.filter((c) => c.status === 'redeemed').length, 1);
 });
 
+test('an old quota notification does not outlive the read it arrived in', async (t) => {
+  const { file, spend } = seat(t);
+  editAccount(file, (account) => (account.mode = 'late'));
+  const result = await spend('key-1');
+  assert.deepEqual(
+    result.status === 'answered' && result.quota?.windows.map((window) => window.remainingPercent),
+    [100, 100],
+  );
+});
+
 test('another login, or one that cannot be read, is refused before anything is sent', async (t) => {
   const { file, spend } = seat(t);
   // The same email in another workspace has its own quota and credits.

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,12 +15,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   consumeCalls,
   editAccount,
-  installScriptedCodex,
   readAccount,
   scriptedAccount,
   writeAccount,
 } from '../../../scripts/lib/scripted-codex-account.mjs';
 
+import { machineHome } from './lib/scripted-agent-home.mjs';
 import {
   base,
   env,
@@ -45,52 +45,10 @@ const other = path.join(temporary, 'accounts/other.json');
 writeAccount(shared, scriptedAccount(EMAIL, 'workspace-1'));
 writeAccount(other, scriptedAccount('bob.proof@example.test', 'workspace-2'));
 
-const USAGE = {
-  status: 'SUCCESS',
-  command: {
-    name: 'usage',
-    data: {
-      groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: 0 }] }],
-    },
-  },
-};
-const AGY = `#!${process.execPath}
-const args = process.argv.slice(2);
-if (args.includes('--version')) { console.log('1.6.1'); process.exit(0); }
-if (args[0] === 'usage') { console.log(${JSON.stringify(JSON.stringify(USAGE))}); process.exit(0); }
-require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
-  const m = JSON.parse(line);
-  const result = m.method === 'initialize' ? { protocolVersion: 1 } : { sessions: [] };
-  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n');
-});
-`;
-
-/** A home whose only agent is a scripted one; no other login of this machine can be found. */
-function machineHome(name, runner) {
-  const home = path.join(temporary, `home-${name}`);
-  const bin = path.join(home, '.local/bin');
-  const pointer = path.join(home, 'login');
-  mkdirSync(bin, { recursive: true });
-  if (runner === 'codex') {
-    // The host-level probe reads the email from an unsigned token; nothing here is a credential.
-    const claims = Buffer.from(JSON.stringify({ email: EMAIL })).toString('base64url');
-    mkdirSync(path.join(home, '.codex'));
-    writeFileSync(
-      path.join(home, '.codex/auth.json'),
-      JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: `e30.${claims}.proof` } }),
-      { mode: 0o600 },
-    );
-    installScriptedCodex(path.join(bin, 'codex'), pointer, shared);
-  } else {
-    writeFileSync(path.join(bin, 'agy'), AGY);
-    chmodSync(path.join(bin, 'agy'), 0o755);
-  }
-  const PATH = [bin, path.dirname(process.execPath), '/opt/homebrew/bin', '/usr/bin', '/bin'];
-  return { pointer, env: { HOME: home, PATH: [...PATH, '/usr/sbin', '/sbin'].join(':') } };
-}
-
-const local = machineHome('local', 'codex');
-const remotes = { studio: machineHome('studio', 'codex'), attic: machineHome('attic', 'agy') };
+const home = (name, runner) =>
+  machineHome(temporary, name, runner, { email: EMAIL, account: shared });
+const local = home('local', 'codex');
+const remotes = { studio: home('studio', 'codex'), attic: home('attic', 'agy') };
 Object.assign(env, local.env, { FARMSLOT_ANALYTICS_DIR: path.join(temporary, 'analytics') });
 for (const machine of Object.keys(remotes)) {
   const repo = path.join(temporary, `slot-${machine}`);
@@ -303,6 +261,96 @@ async function proveCalls({ call, page, signIn, person, operator }) {
   );
 }
 
+/** Requests without a named credit, and a host that moves to another workspace of the same email. */
+async function proveSeparateAttempts({ page }) {
+  const ask = pageCall(page);
+  const spendAgain = (mode) =>
+    editAccount(shared, (account) => {
+      account.used = { primary: 100, secondary: 81 };
+      account.mode = mode;
+    });
+  writeAccount(shared, {
+    ...scriptedAccount(EMAIL, 'workspace-1', ['joined-1', 'joined-2']),
+    mode: 'exit',
+  });
+  const ref = (await seats(ask))[LOCAL].seat.accountRef;
+  const use = (machine, extra = {}, accountRef = ref) => ({
+    machine,
+    runner: 'codex',
+    profile: 'ambient',
+    accountRef,
+    requestId: randomUUID(),
+    ...extra,
+  });
+
+  // Two requests share one attempt whose answer is lost; the second one's id must stay tied to it.
+  const [first, second] = [use(LOCAL), use('studio')];
+  const lost = await Promise.allSettled([
+    ask('providerAccounts.useReset', first),
+    ask('providerAccounts.useReset', second),
+  ]);
+  assert.deepEqual(
+    lost.map(({ reason }) => reason?.code),
+    ['RESET_OUTCOME_UNKNOWN', 'RESET_OUTCOME_UNKNOWN'],
+  );
+  editAccount(shared, (account) => (account.mode = 'answer'));
+  const answer = await ask('providerAccounts.useReset', second);
+  assert.equal(answer.outcome, 'alreadyRedeemed');
+  spendAgain('answer');
+  await seats(ask);
+  assert.deepEqual(await ask('providerAccounts.useReset', second), answer);
+  assert.deepEqual(await ask('providerAccounts.useReset', first), answer);
+  assert.equal(new Set(consumeCalls(shared).map((c) => c.idempotencyKey)).size, 1);
+  assert.equal(spentCredits(), 1, 'a joined request cannot spend a second credit');
+  log('a joined request stayed tied to its attempt');
+
+  // The last credit is spent and its answer lost, while studio signs in to another workspace.
+  spendAgain('exit');
+  await refused(
+    ask('providerAccounts.useReset', use(LOCAL, { creditId: 'joined-2' })),
+    'RESET_OUTCOME_UNKNOWN',
+  );
+  const sibling = path.join(temporary, 'accounts/sibling.json');
+  writeAccount(sibling, scriptedAccount(EMAIL, 'workspace-3', ['joined-2']));
+  writeFileSync(remotes.studio.pointer, sibling);
+  const moved = (await seats(ask)).studio.seat.accountRef;
+  assert.notEqual(moved, ref, 'another workspace is another account');
+  const own = await ask(
+    'providerAccounts.useReset',
+    use('studio', { creditId: 'joined-2' }, moved),
+  );
+  assert.deepEqual([own.outcome, own.limits], ['reset', 'confirmed']);
+  assert.equal(consumeCalls(sibling).length, 1);
+  assert.notEqual(
+    consumeCalls(sibling)[0].idempotencyKey,
+    consumeCalls(shared).at(-1).idempotencyKey,
+    'with a key of its own',
+  );
+  writeFileSync(remotes.studio.pointer, shared);
+  await seats(ask);
+  log('two workspaces of one email kept separate attempts');
+}
+
+/** No credit is left, but the attempt whose answer was lost can still be retried on screen. */
+async function proveLastCreditRecovery(ctx) {
+  const { drive } = ctx;
+  editAccount(shared, (account) => (account.mode = 'answer'));
+  const before = consumeCalls(shared).length;
+  await open(ctx, '#config/subscriptions');
+  const listed = await drive.reach((s) => s.rows.some(({ name }) => name === MASKED), 'the row');
+  await drive.click(expand(listed.rows.findIndex(({ name }) => name === MASKED)));
+  await drive.reach((s) => s.unresolved, 'the unanswered attempt without any credit left');
+  await drive.click(testid('subscription-use-reset'));
+  await drive.reach((s) => /Retry the earlier reset/.test(s.dialog), 'the retry');
+  await drive.click(testid('subscription-reset-confirm'));
+  await drive.reach((s) => s.result, 'its answer', 60_000);
+  const calls = consumeCalls(shared);
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1).idempotencyKey, calls.at(-2).idempotencyKey);
+  await drive.reach((s) => !s.unresolved, 'nothing left to recover');
+  log('an attempt with the last credit was recovered on screen');
+}
+
 const assertMasked = ({ body }, label) =>
   assert.ok(!/ann\.proof|bob\.proof/.test(body), `${label} masks emails`);
 const testid = (name) => `id(${JSON.stringify(name)})`;
@@ -395,6 +443,8 @@ async function prove({ call, signIn }) {
     await until(async () => (await call('nodes.list', {})).nodes.length === 3, 'three nodes');
     const { page, drive } = await signIn(person.secret);
     const audit = await proveCalls({ call, page, signIn, person, operator });
+    await proveSeparateAttempts({ page });
+    await proveLastCreditRecovery({ page, drive });
     for (const [width, height] of [
       [1440, 900],
       [390, 844],

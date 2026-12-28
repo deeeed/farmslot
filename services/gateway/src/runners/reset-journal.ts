@@ -5,12 +5,14 @@
  */
 import {
   closeSync,
+  fstatSync,
   fsyncSync,
+  ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
   truncateSync,
-  writeSync,
+  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 
@@ -19,19 +21,33 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
 
-export interface ResetAttemptLine {
+/** A seat's account: its own reference, then those of its less specific identities. */
+export interface ResetAccount {
+  accountRef: string;
+  accountRefAliases: string[];
+}
+
+/** Two workspaces of one email share only that alias, and their credits are separate. */
+export function sameAccount(a: ResetAccount, b: ResetAccount): boolean {
+  return (
+    a.accountRef === b.accountRef ||
+    a.accountRefAliases.includes(b.accountRef) ||
+    b.accountRefAliases.includes(a.accountRef)
+  );
+}
+
+export interface ResetAttemptLine extends ResetAccount {
   /**
    * `requested` and `retried` precede a send; `refused` sent nothing; `unresolved` got no answer;
-   * `settled` carries the provider's.
+   * `settled` carries the provider's; `joined` ties a second request to the attempt it waits for.
    */
-  event: 'requested' | 'retried' | 'refused' | 'unresolved' | 'settled';
+  event: 'requested' | 'retried' | 'refused' | 'unresolved' | 'settled' | 'joined';
   at: string;
   /** Principal id of the person who confirmed it. */
   actor: string;
   requestId: string;
-  accountRef: string;
-  /** The account's references under its other identities. */
-  accountRefAliases: string[];
+  /** The other request of a `joined` line. */
+  joinedId?: string;
   machine: string;
   runner: string;
   profile: string;
@@ -47,7 +63,7 @@ export interface ResetAttempt {
   requestId: string;
   runner: string;
   creditId?: string;
-  accountRefs: string[];
+  account: ResetAccount;
   sends: number;
   /** Absent while no answer is known: the credit may be spent. */
   result?: ProviderAccountsUseResetResult;
@@ -60,6 +76,7 @@ export function resetJournalPath(): string {
 }
 
 export class ResetJournal {
+  /** By request id; requests that joined an attempt share its entry. */
   private readonly attempts = new Map<string, ResetAttempt>();
   /** Account reference to the latest sample that confirmed limits after a reset. */
   private readonly confirmed = new Map<string, number>();
@@ -89,20 +106,31 @@ export class ResetJournal {
   }
 
   private apply(line: ResetAttemptLine): void {
-    const accountRefs = [line.accountRef, ...line.accountRefAliases];
+    const { accountRef, accountRefAliases } = line;
     const attempt = this.attempts.get(line.requestId);
     if (line.event === 'requested' || line.event === 'retried') {
-      this.attempts.set(line.requestId, {
-        requestId: line.requestId,
-        runner: line.runner,
-        ...(line.creditId ? { creditId: line.creditId } : {}),
-        accountRefs: [...new Set([...(attempt?.accountRefs ?? []), ...accountRefs])],
-        sends: (attempt?.sends ?? 0) + 1,
-      });
+      if (!attempt) {
+        this.attempts.set(line.requestId, {
+          requestId: line.requestId,
+          runner: line.runner,
+          ...(line.creditId ? { creditId: line.creditId } : {}),
+          account: { accountRef, accountRefAliases },
+          sends: 1,
+        });
+        return;
+      }
+      attempt.sends += 1;
+      // A host that knows the workspace names the account better than an email-only one.
+      if (!attempt.account.accountRefAliases.length)
+        attempt.account = { accountRef, accountRefAliases };
+    } else if (line.event === 'joined') {
+      if (attempt && line.joinedId) this.attempts.set(line.joinedId, attempt);
     } else if (line.event === 'refused') {
       // A refused retry says nothing about the send before it.
-      if (attempt?.sends === 1) this.attempts.delete(line.requestId);
-      else if (attempt) attempt.sends -= 1;
+      if (!attempt) return;
+      attempt.sends -= 1;
+      if (attempt.sends) return;
+      for (const [id, entry] of this.attempts) if (entry === attempt) this.attempts.delete(id);
     } else if (line.event === 'settled' && attempt && line.outcome && line.limits) {
       attempt.result = {
         requestId: line.requestId,
@@ -110,7 +138,7 @@ export class ResetJournal {
         limits: line.limits,
       };
       if (line.confirmedAt)
-        for (const ref of accountRefs)
+        for (const ref of [accountRef, ...accountRefAliases])
           this.confirmed.set(
             ref,
             Math.max(this.confirmed.get(ref) ?? 0, Date.parse(line.confirmedAt)),
@@ -122,8 +150,16 @@ export class ResetJournal {
     mkdirSync(path.dirname(this.file), { recursive: true });
     const fd = openSync(this.file, 'a', 0o600);
     try {
-      writeSync(fd, `${JSON.stringify(line)}\n`);
-      fsyncSync(fd);
+      const { size } = fstatSync(fd);
+      try {
+        // Unlike one write call, this repeats until the whole line is out.
+        writeFileSync(fd, `${JSON.stringify(line)}\n`);
+        fsyncSync(fd);
+      } catch (error) {
+        // Part of a line would run into the next one and make the history unreadable.
+        ftruncateSync(fd, size);
+        throw error;
+      }
     } finally {
       closeSync(fd);
     }
@@ -135,19 +171,19 @@ export class ResetJournal {
   }
 
   /** The attempt on this account whose outcome is unknown, if any. */
-  unresolved(accountRefs: readonly string[]): ResetAttempt | undefined {
+  unresolved(account: ResetAccount): ResetAttempt | undefined {
     return [...this.attempts.values()].find(
-      (attempt) => !attempt.result && attempt.accountRefs.some((ref) => accountRefs.includes(ref)),
+      (attempt) => !attempt.result && sameAccount(attempt.account, account),
     );
   }
 
   /** The attempt that already spent this very credit. */
-  spent(accountRefs: readonly string[], creditId: string): ResetAttempt | undefined {
+  spent(account: ResetAccount, creditId: string): ResetAttempt | undefined {
     return [...this.attempts.values()].find(
-      ({ result, creditId: used, accountRefs: refs }) =>
+      ({ result, creditId: used, account: spender }) =>
         used === creditId &&
         (result?.outcome === 'reset' || result?.outcome === 'alreadyRedeemed') &&
-        refs.some((ref) => accountRefs.includes(ref)),
+        sameAccount(spender, account),
     );
   }
 

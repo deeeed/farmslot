@@ -19,7 +19,12 @@ import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { hostRecordAccountSuccess } from '../runners/provider-account-host.js';
-import { type ResetAttemptLine, resetJournal } from '../runners/reset-journal.js';
+import {
+  type ResetAccount,
+  type ResetAttemptLine,
+  resetJournal,
+  sameAccount,
+} from '../runners/reset-journal.js';
 import {
   observeSeat,
   resetSupport,
@@ -37,15 +42,13 @@ import {
   retainedAccountSnapshots,
 } from './provider-accounts.js';
 
-interface ResolvedSeat {
+interface ResolvedSeat extends ResetAccount {
   vars: SlotVars;
   binding: SeatBinding;
   runner: string;
   /** What the host must still report when it spends the credit. */
   identity: string;
   emailIdentity: string | null;
-  accountRef: string;
-  accountRefAliases: string[];
 }
 
 const REFUSALS: Record<
@@ -139,7 +142,7 @@ export async function providerAccountsResetOptions(
   if (canonicalAccountIdentity(seat.runner, observation.identity ?? {}) !== seat.identity)
     throw new GatewayMethodError(...REFUSALS['identity-changed']);
   const { windows, observedAt, resetCredits } = observation.quota;
-  const pending = resetJournal().unresolved([seat.accountRef, ...seat.accountRefAliases]);
+  const pending = resetJournal().unresolved(seat);
   return {
     windows,
     observedAt,
@@ -155,8 +158,22 @@ export async function providerAccountsResetOptions(
   };
 }
 
+/** Whether an email-only login could be any of several workspaces, as last sampled. */
+function emailIsShared({ runner, emailIdentity }: ResolvedSeat): boolean {
+  const workspaces = retainedAccountSnapshots()
+    .flatMap(({ runners }) => runners.find((row) => row.runner === runner)?.seats ?? [])
+    .filter(
+      (row) => canonicalAccountIdentity(runner, { email: row.accountEmail }) === emailIdentity,
+    )
+    .flatMap((row) => row.accountIdentity ?? [])
+    .filter((found) => found !== emailIdentity);
+  return new Set(workspaces).size > 1;
+}
+
 /** Machine to the seat labels that hold this account, as last sampled. */
-function seatsOfAccount({ runner, identity, emailIdentity }: ResolvedSeat): Map<string, string[]> {
+function seatsOfAccount(seat: ResolvedSeat): Map<string, string[]> {
+  const { runner, identity } = seat;
+  const emailIdentity = emailIsShared(seat) ? null : seat.emailIdentity;
   return new Map(
     retainedAccountSnapshots().flatMap(({ machine, runners }) => {
       const labels = (runners.find((row) => row.runner === runner)?.seats ?? []).flatMap((row) =>
@@ -243,10 +260,16 @@ async function spend(
   return { requestId, outcome, limits };
 }
 
-const running = new Map<
-  string,
-  { creditId?: string; result: Promise<ProviderAccountsUseResetResult> }
->();
+interface RunningAttempt {
+  attempt: Attempt;
+  result: Promise<ProviderAccountsUseResetResult>;
+}
+const running = new Set<RunningAttempt>();
+
+/** Ties another request to an attempt first, so its own retry cannot start a second one. */
+function join(attempt: Attempt, joinedId: string, actor: string): void {
+  if (!resetJournal().find(joinedId)) record({ ...attempt, actor }, { event: 'joined', joinedId });
+}
 
 export async function providerAccountsUseReset(
   value: unknown,
@@ -262,35 +285,43 @@ export async function providerAccountsUseReset(
   const params = useResetParams(value);
   const { creditId, machine, profile, runner } = params;
   const journal = resetJournal();
-  const settled = () => {
+  const settled = (seat: ResetAccount) => {
     const known = journal.find(params.requestId);
     if (!known) return undefined;
-    if (known.creditId !== creditId || !known.accountRefs.includes(params.accountRef))
+    if (known.creditId !== creditId || !sameAccount(known.account, seat))
       throw invalid('requestId names another attempt');
     return known.result;
   };
-  const earlier = settled();
+  const earlier = settled({ accountRef: params.accountRef, accountRefAliases: [] });
   if (earlier) return earlier;
   const seat = await resolveSeat(params);
+  if (seat.identity === seat.emailIdentity && emailIsShared(seat))
+    throw new GatewayMethodError(
+      'RESET_UNAVAILABLE',
+      'This machine does not say which workspace it is signed in to. Update its runner. Nothing was used.',
+    );
 
   // Nothing below awaits before the account is claimed.
-  const refs = [seat.accountRef, ...seat.accountRefAliases];
-  const active = refs.flatMap((ref) => running.get(ref) ?? [])[0];
+  const actor = caller.principal.id;
+  const active = [...running].find((entry) => sameAccount(entry.attempt, seat));
   if (active) {
-    if (active.creditId === creditId) return active.result;
+    if (active.attempt.creditId === creditId) {
+      join(active.attempt, params.requestId, actor);
+      return active.result;
+    }
     throw new GatewayMethodError('RESET_IN_PROGRESS', 'Another reset of this account is running.');
   }
-  const answered = settled() ?? (creditId ? journal.spent(refs, creditId)?.result : undefined);
+  const answered = settled(seat) ?? (creditId ? journal.spent(seat, creditId)?.result : undefined);
   if (answered) return answered;
-  const pending = journal.unresolved(refs);
+  const pending = journal.unresolved(seat);
   if (pending && pending.creditId !== creditId)
     throw new GatewayMethodError(
       'RESET_UNRESOLVED',
       'An earlier reset of this account has no known outcome. Retry that one first.',
       { details: { requestId: pending.requestId } },
     );
-  const result = spend(seat, {
-    actor: caller.principal.id,
+  const attempt: Attempt = {
+    actor,
     requestId: pending?.requestId ?? params.requestId,
     accountRef: seat.accountRef,
     accountRefAliases: seat.accountRefAliases,
@@ -298,11 +329,13 @@ export async function providerAccountsUseReset(
     runner,
     profile,
     ...(creditId ? { creditId } : {}),
-  });
-  for (const ref of refs) running.set(ref, { ...(creditId ? { creditId } : {}), result });
+  };
+  if (pending) join(attempt, params.requestId, actor);
+  const entry = { attempt, result: spend(seat, attempt) };
+  running.add(entry);
   try {
-    return await result;
+    return await entry.result;
   } finally {
-    for (const ref of refs) running.delete(ref);
+    running.delete(entry);
   }
 }
