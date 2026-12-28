@@ -132,7 +132,13 @@ export async function saveJournal(plan: MigrationPlan): Promise<void> {
 export async function startService(
   t: TestContext,
   f: { root: string },
-  options: { entry?: string; name?: string; args?: string[]; env?: NodeJS.ProcessEnv } = {},
+  options: {
+    entry?: string;
+    name?: string;
+    args?: string[];
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ): Promise<number> {
   const entry = path.join(f.root, options.entry ?? 'other-install/dist/index.js');
   await put(entry, 'process.send({ ready: true }); setInterval(() => {}, 1000);');
@@ -142,6 +148,7 @@ export async function startService(
   });
   const child = fork(entry, options.args ?? [], {
     execArgv: [],
+    cwd: options.cwd,
     env: { HOME: f.root, PATH: process.env.PATH, ...options.env },
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });

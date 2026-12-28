@@ -47,6 +47,8 @@ test('dependency lockfiles, archived blocked runs and reused process ids do not 
   });
   const foreign = await startService(t, f, { entry: 'simulator/launchd_sim.js' });
   await put(path.join(f.runs, 'gateway-7777.pid'), `${foreign}\n`);
+  const service = await startService(t, f);
+  await put(path.join(f.runs, 'gateway-7778.pid'), `${service}\n`);
   assert.equal((await migratePaths(f.options, 'apply')).status, 'complete');
 });
 
@@ -94,6 +96,17 @@ test('a node installed anywhere refuses when its environment selects either home
   });
   await assert.rejects(migratePaths(options, 'apply'), /node is running .*node-target/);
   assert.ok(await info(path.join(f.home, 'task-pins')));
+});
+
+test('a relative home belongs to the directory its node runs in', async (t) => {
+  const f = await fixture(t);
+  await startService(t, f, {
+    entry: 'relative-node/dist/index.js',
+    name: '@farmslot/node',
+    cwd: f.root,
+    env: { FARMSLOT_HOME: './home' },
+  });
+  await assert.rejects(migratePaths(f.options, 'apply'), /relative-node/);
 });
 
 test('a node without a selected home is using the default one', async (t) => {

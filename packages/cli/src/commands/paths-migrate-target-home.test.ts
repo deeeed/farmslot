@@ -151,6 +151,67 @@ for (const finish of ['apply', 'rollback'] as const)
     await assertLegacy(f);
   });
 
+test('two migrations of one home to different targets cannot both start', async (t) => {
+  const f = await renameFixture(t);
+  const before = await inventory(f.home);
+  const targets = ['first', 'second'].map((name) => path.join(f.root, name));
+  const results = await Promise.allSettled(
+    targets.map((targetHome) => migratePaths({ ...f.options, targetHome }, 'apply')),
+  );
+  const winner = results.findIndex((result) => result.status === 'fulfilled');
+  assert.ok(winner >= 0);
+  const loser = results[1 - winner];
+  assert.equal(loser.status, 'rejected');
+  // The loser changed nothing and does not hold its target.
+  assert.deepEqual(await files(targets[1 - winner]), []);
+  await migratePaths({ ...f.options, targetHome: targets[winner] }, 'rollback');
+  assert.deepEqual(await inventory(f.home), before);
+  await assertLegacy(f);
+});
+
+test('a link to a directory the rename removes refuses before mutation', async (t) => {
+  const f = await renameFixture(t);
+  await put(path.join(f.home, 'runner-profiles/codex/auth.json'), 'opaque');
+  await symlink(f.current, path.join(f.home, 'runner-profiles/codex/archive'));
+  const before = await inventory(f.root);
+  await assert.rejects(migratePaths(f.options, 'apply'), /symlink would dangle/);
+  assert.deepEqual(await inventory(f.root), before);
+});
+
+test('a slot checkout inside the source home keeps only its own parents', async (t) => {
+  const f = await renameFixture(t);
+  const slot = path.join(f.home, 'slots/one');
+  await put(path.join(slot, 'work.txt'), 'uncommitted');
+  await put(path.join(f.checkout, 'pool/local.json'), { slots: [{ repo: slot }] });
+  const before = await inventory(f.home);
+  await migratePaths(f.options, 'apply');
+  assert.deepEqual(await files(f.home), [path.join(slot, 'work.txt')]);
+  assert.deepEqual(await readdir(f.home), ['slots']);
+  await migratePaths(f.options, 'rollback');
+  assert.deepEqual(await inventory(f.home), before);
+});
+
+for (const finish of ['apply', 'rollback'] as const)
+  test(`a rewrite killed while streaming leaves nothing that blocks ${finish}`, async (t) => {
+    const f = await renameFixture(t);
+    const before = await inventory(f.home);
+    await assert.rejects(
+      migratePaths(f.options, 'apply', {
+        async checkpoint(plan, index) {
+          const step = plan.steps[index];
+          if (step.kind !== 'write' || !step.target.endsWith('a.journal')) return;
+          // What SIGKILL leaves: a partial file inside the moved session tree.
+          await put(`${step.target}.migrate-${plan.id}.partial`, 'partly written');
+          throw new Error('killed');
+        },
+      }),
+      /killed/,
+    );
+    await migratePaths(f.options, finish);
+    if (finish === 'apply') await migratePaths(f.options, 'rollback');
+    assert.deepEqual(await inventory(f.home), before);
+  });
+
 test('a cross-volume rename copies, then removes, the source home', async (t) => {
   const f = await renameFixture(t);
   const before = await inventory(f.home);

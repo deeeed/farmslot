@@ -162,10 +162,12 @@ for (const refusal of [
 ] as const)
   test(`apply refuses ${refusal} without moving legacy files`, async (t) => {
     const f = await fixture(t);
+    // Its environment selects another home, so only the recorded id can refuse.
+    const other = { name: '@farmslot/gateway', env: { FARMSLOT_HOME: path.join(f.root, 'other') } };
     if (refusal === 'gateway-pid')
-      await put(path.join(f.runs, 'gateway-65419.pid'), String(await startService(t, f)));
+      await put(path.join(f.runs, 'gateway-65419.pid'), String(await startService(t, f, other)));
     if (refusal === 'node-pid')
-      await put(path.join(f.home, 'node.pid'), String(await startService(t, f)));
+      await put(path.join(f.home, 'node.pid'), String(await startService(t, f, other)));
     if (refusal === 'non-terminal')
       await put(path.join(f.runs, 'run-b.json'), { id: 'run-b', status: 'blocked' });
     if (refusal === 'staged-archive')

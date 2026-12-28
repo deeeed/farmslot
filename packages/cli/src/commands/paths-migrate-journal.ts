@@ -12,6 +12,7 @@ import {
   contentIdentity,
   type FileIdentity,
   fileLines,
+  info,
 } from './paths-migrate-io.js';
 import type { MigrationPlan, MigrationStep, MoveStep } from './paths-migrate-plan.js';
 import { json, record } from './paths-migrate-rewrite.js';
@@ -252,11 +253,20 @@ export async function readJournal(file: string): Promise<MigrationPlan> {
   for (const event of events) applyEvent(value, event);
   return value;
 }
-/** The newest journal kept in the home a migration produces. */
-export async function latestJournal(home: string): Promise<MigrationPlan | undefined> {
-  const file = (await children(path.join(home, 'backups')))
+async function newestJournal(home: string): Promise<string | undefined> {
+  return (await children(path.join(home, 'backups')))
     .filter((entry) => /^migrate-.*\.json$/.test(path.basename(entry)))
     .at(-1);
+}
+/** Changes whenever a process starts or continues a migration into this home. */
+export async function journalStamp(home: string): Promise<string> {
+  const file = await newestJournal(home);
+  const value = file ? await info(file) : undefined;
+  return value ? [file, value.ino, value.size, value.mtimeMs].join(':') : '';
+}
+/** The newest journal kept in the home a migration produces. */
+export async function latestJournal(home: string): Promise<MigrationPlan | undefined> {
+  const file = await newestJournal(home);
   if (!file) return undefined;
   await assertUnredirected(file);
   const plan = await readJournal(file);

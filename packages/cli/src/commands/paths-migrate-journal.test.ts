@@ -9,12 +9,12 @@ import {
   assertLegacy,
   assertMigrated,
   fixture,
-  plannedBody,
   put,
   saveJournal,
 } from './paths-migrate.test-support.js';
 import { journalLines, latestJournal } from './paths-migrate-journal.js';
 import type { MigrationPlan } from './paths-migrate-plan.js';
+import { renderWrite } from './paths-migrate-rewrite.js';
 
 const STEPS = 25_000;
 /** Add moves that never started, as a crash early in a large migration leaves them. */
@@ -34,6 +34,7 @@ test('a journal of 25,000 steps appends state changes and rolls back', async (t)
   const f = await fixture(t);
   const plan = await planMigration(f.options);
   addPendingMoves(plan, f.root);
+  plan.status = 'applying';
   await saveJournal(plan);
   const sizes: number[] = [];
   await assert.rejects(
@@ -120,36 +121,56 @@ test('native journals stream without entering the plan and keep every other byte
   assert.ok((await readFile(file)).equals(original));
 });
 
-test('a version 1 journal, which embeds document bytes, still resumes and rolls back', async (t) => {
-  const f = await fixture(t);
-  const {
-    sourceHome,
-    targetHome: _target,
-    sourceDirs: _dirs,
-    ...plan
-  } = await planMigration(f.options);
-  const steps = [];
-  for (const step of plan.steps) {
-    if (step.kind !== 'write') {
-      steps.push(step);
-      continue;
+for (const interrupted of [false, true])
+  test(`a version 1 journal resumes and rolls back, interrupted=${interrupted}`, async (t) => {
+    const f = await fixture(t);
+    let current = await planMigration(f.options);
+    if (interrupted) {
+      let writes = 0;
+      await assert.rejects(
+        migratePaths(f.options, 'apply', {
+          async checkpoint(saved, index) {
+            const step = saved.steps[index];
+            if (step.kind === 'write' && step.status === 'done' && ++writes === 3)
+              throw new Error('interrupted');
+          },
+        }),
+        /interrupted/,
+      );
+      current = (await latestJournal(f.home))!;
+      assert.ok(current.steps.some((step) => step.kind === 'write' && step.backup));
     }
-    const { before, after: _after, content, ...rest } = step;
-    const full = { ...plan, sourceHome, targetHome: sourceHome, sourceDirs: [] };
-    const body =
-      content.kind === 'manifest'
-        ? JSON.stringify({ runId: 'run-a', entries: [] }, null, 2) + '\n'
-        : await plannedBody(full, step);
-    steps.push({
-      ...rest,
-      body,
-      ...(before && step.source ? { before: await readFile(step.source, 'utf8') } : {}),
-    });
-  }
-  await put(plan.journal, { ...plan, version: 1, home: sourceHome, steps });
-  const applied = await migratePaths(f.options, 'apply');
-  assert.equal(applied.status, 'complete');
-  assert.equal(applied.targetHome, f.home);
-  await migratePaths(f.options, 'rollback');
-  await assertLegacy(f);
-});
+    const steps = [];
+    for (const step of current.steps) {
+      if (step.kind !== 'write') {
+        steps.push(step);
+        continue;
+      }
+      // Version 1 embedded both versions of each document.
+      const { before, after: _after, content: _content, ...rest } = step;
+      const chunks: Buffer[] = [];
+      const done = step.status === 'done';
+      const source = interrupted ? step.target : step.source;
+      if (!done && _content.kind === 'manifest' && !interrupted)
+        chunks.push(Buffer.from('{ "runId": "run-a", "entries": [] }\n'));
+      else if (done) chunks.push(await readFile(step.target));
+      else for await (const chunk of renderWrite(current, step, source)) chunks.push(chunk);
+      const original = step.backup ?? source;
+      steps.push({
+        ...rest,
+        body: Buffer.concat(chunks).toString('utf8'),
+        ...(before && original ? { before: await readFile(original, 'utf8') } : {}),
+      });
+    }
+    const { sourceHome, targetHome: _target, sourceDirs: _dirs, ...plan } = current;
+    await put(plan.journal, { ...plan, version: 1, home: sourceHome, steps });
+    if (interrupted) {
+      await migratePaths(f.options, 'rollback');
+      await assertLegacy(f);
+    }
+    const applied = await migratePaths(f.options, 'apply');
+    assert.equal(applied.status, 'complete');
+    assert.equal(applied.targetHome, f.home);
+    await migratePaths(f.options, 'rollback');
+    await assertLegacy(f);
+  });

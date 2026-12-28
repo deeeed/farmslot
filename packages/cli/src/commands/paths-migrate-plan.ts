@@ -657,11 +657,12 @@ export async function planMigration(options: MigrationOptions): Promise<Migratio
   for (const entry of plan.mappings)
     if (entry.source === entry.target || within(next.data.root, entry.source))
       plan.stays.push({ path: entry.source, reason: 'External data already under the data root' });
-  const moves = new MoveIndex(plan.steps);
+  let moves = new MoveIndex(plan.steps, []);
   if (renamed && !plan.conflicts.length) {
     const remainder = await sourceRemainder(home, moves, [...slotRoots, legacy.code.checkout]);
     plan.sourceDirs = remainder.directories;
     plan.conflicts.push(...remainder.conflicts);
+    moves = new MoveIndex(plan.steps, plan.sourceDirs);
   }
   try {
     await assertMigratedLinks(moves);

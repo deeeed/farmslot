@@ -1,28 +1,20 @@
 import { createReadStream } from 'node:fs';
-import {
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  readlink,
-  rename,
-  rm,
-  rmdir,
-  symlink,
-} from 'node:fs/promises';
+import { open, readdir, readFile, readlink, rename, rm, rmdir, symlink } from 'node:fs/promises';
 import path from 'node:path';
 
 import { forgetFarmInstanceMarkers } from '@farmslot/protocol/node/farm-paths';
 import { expandHome } from '@farmslot/protocol/node/farmslot-home';
 
 import {
-  claimedTarget,
+  assertPlanCurrent,
   claimSource,
   createTargetHome,
   type MigrationHomes,
   releaseSource,
   removeSourceDirectories,
   resolveHomes,
+  restoreSourceDirectories,
+  sourceClaim,
 } from './paths-migrate-home.js';
 import {
   assertIdentity,
@@ -32,6 +24,7 @@ import {
   availableBytes,
   type ContentIdentity,
   copyTree,
+  createDirectory,
   fileIdentity,
   hasCode,
   info,
@@ -41,7 +34,12 @@ import {
   syncDirectory,
   verified,
 } from './paths-migrate-io.js';
-import { journalLines, latestJournal, MigrationJournal } from './paths-migrate-journal.js';
+import {
+  journalLines,
+  journalStamp,
+  latestJournal,
+  MigrationJournal,
+} from './paths-migrate-journal.js';
 import { assertOffline } from './paths-migrate-offline.js';
 import {
   type MigrationOptions,
@@ -86,7 +84,7 @@ async function assertSafe(
 ): Promise<void> {
   if (plan.conflicts.length) throw new Error(`Migration conflicts:\n${plan.conflicts.join('\n')}`);
   await assertOffline(plan, env);
-  await assertMigratedLinks(new MoveIndex(plan.steps));
+  await assertMigratedLinks(new MoveIndex(plan.steps, plan.sourceDirs));
   const unredirected = new Set<string>();
   for (const mapping of plan.mappings) {
     await assertUnredirected(mapping.source, unredirected);
@@ -176,7 +174,7 @@ async function ensureDirectory(migration: Migration, directory: string): Promise
   await ensureDirectory(migration, path.dirname(directory));
   if (!migration.plan.createdDirs.includes(directory))
     await migration.journal.record({ event: 'directory', path: directory });
-  await mkdir(directory, { recursive: true });
+  await createDirectory(directory);
 }
 async function moveStep(migration: Migration, step: MoveStep, index: number): Promise<void> {
   const { plan, journal } = migration;
@@ -246,6 +244,12 @@ async function symlinkStep(
 }
 const same = (left: ContentIdentity, right: ContentIdentity) => left.digest === right.digest;
 
+/** Remove what a killed rewrite left beside its target, inside a tree whose contents are verified. */
+async function clearPartial(plan: MigrationPlan, step: MigrationStep): Promise<string> {
+  const temporary = `${step.target}.migrate-${plan.id}.partial`;
+  await rm(temporary, { force: true });
+  return temporary;
+}
 async function writeStep(
   migration: Migration,
   step: Extract<MigrationStep, { kind: 'write' }>,
@@ -253,6 +257,7 @@ async function writeStep(
 ): Promise<void> {
   const { plan, journal } = migration;
   await ensureDirectory(migration, path.dirname(step.target));
+  const temporary = await clearPartial(plan, step);
   const current = (await info(step.target)) ? await fileIdentity(step.target) : undefined;
   if (current && same(current, step.after)) return;
   if (current && (!step.before || !same(current, step.before)))
@@ -269,9 +274,14 @@ async function writeStep(
     step.target,
     verified(renderWrite(plan, step), step.after, step.target),
     step.mode,
+    temporary,
   );
 }
-async function undoWrite(step: Extract<MigrationStep, { kind: 'write' }>): Promise<void> {
+async function undoWrite(
+  plan: MigrationPlan,
+  step: Extract<MigrationStep, { kind: 'write' }>,
+): Promise<void> {
+  const temporary = await clearPartial(plan, step);
   if (!step.before) {
     if (!(await info(step.target))) return;
     if (!same(await fileIdentity(step.target), step.after))
@@ -288,6 +298,7 @@ async function undoWrite(step: Extract<MigrationStep, { kind: 'write' }>): Promi
     step.target,
     verified(createReadStream(step.backup), step.before, step.backup),
     step.mode,
+    temporary,
   );
 }
 async function undoMove(migration: Migration, step: MoveStep, index: number): Promise<void> {
@@ -298,7 +309,7 @@ async function undoMove(migration: Migration, step: MoveStep, index: number): Pr
   );
   if (await info(step.target)) {
     if (step.rollbackPhase !== 'copy-verified') await assertIdentity(step.target, destination);
-    await mkdir(path.dirname(step.source), { recursive: true });
+    await createDirectory(path.dirname(step.source));
     if (step.method === 'rename') {
       if (await info(step.source)) throw new Error(`Rollback source exists: ${step.source}`);
       await rename(step.target, step.source);
@@ -308,6 +319,8 @@ async function undoMove(migration: Migration, step: MoveStep, index: number): Pr
         if (await info(step.source)) await assertIdentity(step.source, step.expected, true);
         await copyTree(step.target, step.source, step.expected);
         await assertIdentity(step.source, step.expected);
+        // The restored tree must be reachable after a power failure before the copy is deleted.
+        await syncDirectory(path.dirname(step.source));
         await journal.record({ event: 'step', index, state: { rollbackPhase: 'copy-verified' } });
       }
       await removeVerifiedSource(step.target, step.source, destination, step.expected);
@@ -324,7 +337,6 @@ async function undoMove(migration: Migration, step: MoveStep, index: number): Pr
 async function applySteps(migration: Migration, hooks: MigrationHooks): Promise<void> {
   const { plan, journal } = migration;
   await journal.record({ event: 'status', status: 'applying' });
-  await claimSource(plan);
   for (const [index, step] of plan.steps.entries()) {
     if (step.status === 'done') continue;
     await journal.record({ event: 'step', index, state: { status: 'running' } });
@@ -343,13 +355,13 @@ async function applySteps(migration: Migration, hooks: MigrationHooks): Promise<
 async function rollbackSteps(migration: Migration): Promise<void> {
   const { plan, journal } = migration;
   await journal.record({ event: 'status', status: 'rolling-back' });
-  await claimSource(plan);
+  await restoreSourceDirectories(plan);
   for (let index = plan.steps.length - 1; index >= 0; index--) {
     const step = plan.steps[index];
     if (!step.status || step.status === 'undone') continue;
     await assertUnredirected(redirectable(step));
     if (step.kind === 'symlink') await symlinkStep(plan, step, true);
-    else if (step.kind === 'write') await undoWrite(step);
+    else if (step.kind === 'write') await undoWrite(plan, step);
     else await undoMove(migration, step, index);
     await journal.record({ event: 'step', index, state: { status: 'undone' } });
   }
@@ -370,7 +382,7 @@ async function currentMigration(
   { sourceHome, targetHome }: MigrationHomes,
   mode: 'plan' | 'apply' | 'rollback',
 ): Promise<MigrationPlan | undefined> {
-  const claimed = await claimedTarget(sourceHome);
+  const claimed = (await sourceClaim(sourceHome))?.targetHome;
   if (claimed && claimed !== targetHome)
     throw new Error(`Home is migrating to ${claimed}; pass --target-home ${claimed}`);
   const latest = await latestJournal(targetHome);
@@ -389,6 +401,7 @@ export async function migratePaths(
   const homes = resolveHomes(options);
   await assertUnredirected(homes.sourceHome);
   await assertUnredirected(homes.targetHome);
+  const stamp = await journalStamp(homes.targetHome);
   const existing = await currentMigration(options, homes, mode);
   if (existing?.status === 'rolled-back') return existing;
   if (
@@ -404,16 +417,19 @@ export async function migratePaths(
   const plan = existing ?? (await planMigration(options));
   await assertSafe(plan, options.env ?? process.env, hooks);
   await createTargetHome(plan);
-  await mkdir(path.dirname(plan.journal), { recursive: true });
+  await createDirectory(path.dirname(plan.journal));
   const lock = path.join(plan.targetHome, 'backups', 'migrate.lock');
   if (!(await acquireLock(lock))) return migratePaths(options, mode, hooks);
   try {
+    if ((await journalStamp(homes.targetHome)) !== stamp)
+      throw new Error('Another process continued this migration; run again');
     if (mode === 'apply' && plan.status === 'rolling-back')
       throw new Error('Rollback is in progress; finish --rollback first');
     if (mode === 'apply' && plan.status === 'complete') return plan;
     const journal = await MigrationJournal.open(plan);
     try {
-      const migration = { plan, journal, index: new MoveIndex(plan.steps) };
+      await takeSource(plan, homes);
+      const migration = { plan, journal, index: new MoveIndex(plan.steps, plan.sourceDirs) };
       if (mode === 'apply') await applySteps(migration, hooks);
       else await rollbackSteps(migration);
     } finally {
@@ -424,6 +440,27 @@ export async function migratePaths(
     // This process wrote or removed the instance marker: path resolution reads it again.
     forgetFarmInstanceMarkers();
     await rm(lock);
+  }
+}
+/** Claim the source. A fresh plan that lost it leaves neither a claim nor a journal behind. */
+async function takeSource(plan: MigrationPlan, homes: MigrationHomes): Promise<void> {
+  const fresh = plan.status === 'planned';
+  if (fresh && !(await info(plan.sourceHome))) {
+    await rm(plan.journal);
+    throw new Error(`Source home changed after planning; run again: ${plan.sourceHome}`);
+  }
+  if (!fresh) await createDirectory(plan.sourceHome, plan.sourceDirs[0]?.mode);
+  let claimed = false;
+  try {
+    await claimSource(plan);
+    claimed = true;
+    if (!fresh) return;
+    await assertUnmigrated(homes);
+    await assertPlanCurrent(plan);
+  } catch (error) {
+    if (fresh && claimed) await releaseSource(plan);
+    if (fresh) await rm(plan.journal);
+    throw error;
   }
 }
 async function assertUnmigrated({ sourceHome, targetHome }: MigrationHomes): Promise<void> {

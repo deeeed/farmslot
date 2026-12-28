@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import {
   chmod,
   copyFile,
+  link,
   lstat,
   mkdir,
   open,
@@ -146,9 +147,16 @@ export async function* fileLines(file: string): AsyncGenerator<Buffer> {
   }
   yield Buffer.concat(pending);
 }
-/** Replace a file after its new bytes are durable. A failed producer leaves the old file. */
-export async function atomicFile(file: string, body: string | Chunks, mode = 0o600): Promise<void> {
-  const temporary = `${file}.migrate-${randomUUID()}.tmp`;
+/**
+ * Replace a file after its new bytes are durable. A failed producer leaves the old file. A caller
+ * writing inside a migrated tree names the temporary file, so it can clear one a crash left.
+ */
+export async function atomicFile(
+  file: string,
+  body: string | Chunks,
+  mode = 0o600,
+  temporary = `${file}.migrate-${randomUUID()}.tmp`,
+): Promise<void> {
   const handle = await open(temporary, 'wx', mode);
   try {
     try {
@@ -163,6 +171,30 @@ export async function atomicFile(file: string, body: string | Chunks, mode = 0o6
     throw error;
   }
   await syncDirectory(path.dirname(file));
+}
+/** Create a file with its full content, or return false when another process already has it. */
+export async function createExclusive(file: string, body: string, id: string): Promise<boolean> {
+  const temporary = `${file}.${id}.tmp`;
+  await rm(temporary, { force: true });
+  await atomicFile(temporary, body);
+  try {
+    await link(temporary, file);
+    return true;
+  } catch (error) {
+    if (hasCode(error, 'EEXIST')) return false;
+    throw error;
+  } finally {
+    await rm(temporary, { force: true });
+    await syncDirectory(path.dirname(file));
+  }
+}
+/** Create missing directories durably: data moved into them must survive a power failure. */
+export async function createDirectory(directory: string, mode?: number): Promise<void> {
+  if (await info(directory)) return;
+  await createDirectory(path.dirname(directory));
+  await mkdir(directory, { recursive: true });
+  if (mode !== undefined) await chmod(directory, mode);
+  await syncDirectory(path.dirname(directory));
 }
 export async function syncDirectory(directory: string): Promise<void> {
   const handle = await open(directory, 'r');
@@ -225,7 +257,11 @@ export class MoveIndex {
   private readonly sourceParents = new Set<string>();
   private readonly targetParents = new Set<string>();
 
-  constructor(steps: readonly { kind: string }[]) {
+  private readonly removed: Set<string>;
+
+  /** `removed` lists source directories that no longer exist once the migration completes. */
+  constructor(steps: readonly { kind: string }[], removed: readonly { path: string }[]) {
+    this.removed = new Set(removed.map((directory) => directory.path));
     this.moves = steps.filter((step): step is MoveStep => step.kind === 'move');
     for (const step of this.moves) {
       this.sources.set(step.source, step);
@@ -242,6 +278,9 @@ export class MoveIndex {
   }
   holdsSource(directory: string): boolean {
     return this.sourceParents.has(directory);
+  }
+  isRemoved(directory: string): boolean {
+    return this.removed.has(directory);
   }
   holdsTarget(directory: string): boolean {
     return this.targetParents.has(directory);
@@ -291,7 +330,7 @@ export async function assertMigratedLinks(index: MoveIndex): Promise<void> {
     const destination = index.fromTarget(file);
     if (destination)
       return destinations.get(destination)?.[path.relative(destination.target, file)];
-    if (index.fromSource(file)) return undefined;
+    if (index.fromSource(file) || index.isRemoved(file)) return undefined;
     // The migration creates these parents before installing any tree.
     if (index.holdsTarget(file)) return { kind: 'directory', digest: '' };
     return filesystemEntry(file);

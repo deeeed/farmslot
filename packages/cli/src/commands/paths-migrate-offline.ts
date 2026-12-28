@@ -1,6 +1,6 @@
 /** Proof that no gateway, node or native chat host is using either home of a migration. */
 import { execFile } from 'node:child_process';
-import { readFile, realpath } from 'node:fs/promises';
+import { readFile, readlink, realpath } from 'node:fs/promises';
 import net from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -82,23 +82,20 @@ async function assertLocksFree(plan: MigrationPlan, processes: Processes): Promi
     for (const file of await children(runs))
       if (/^gateway-.*\.pid$/.test(path.basename(file))) services.add(file);
   // A recorded id can outlive its process and be reused, so its owner must look like the writer.
-  for (const [files, owner] of [
-    [services, SERVICE_ENTRY],
-    [commands, CLI_RUNTIME],
-  ] as const)
-    for (const file of files) {
-      if (!(await info(file))?.isFile()) continue;
-      const pid = await lockOwner(file);
-      if (owner.test(processes.get(pid) ?? ''))
-        throw new Error(`Instance gateway or node is running (pid ${pid}): ${file}`);
-    }
+  for (const file of [...services, ...commands]) {
+    if (!(await info(file))?.isFile()) continue;
+    const pid = await lockOwner(file);
+    const command = processes.get(pid) ?? '';
+    if (commands.has(file) ? CLI_RUNTIME.test(command) : await isService(pid, command))
+      throw new Error(`Instance gateway or node is running (pid ${pid}): ${file}`);
+  }
   for (const file of presence) {
     if (!file.endsWith('.json')) continue;
     const value = await json(file);
     if (
       record(value) &&
       typeof value.pid === 'number' &&
-      SERVICE_ENTRY.test(processes.get(value.pid) ?? '')
+      (await isService(value.pid, processes.get(value.pid) ?? ''))
     )
       throw new Error(`Instance gateway is running (pid ${value.pid}): ${file}`);
   }
@@ -162,11 +159,34 @@ async function environment(
 async function realFile(file: string): Promise<string> {
   return (await info(file)) ? realpath(file) : path.resolve(file);
 }
+/** A process's own working directory; undefined when it cannot be read. */
+async function workingDirectory(pid: number): Promise<string | undefined> {
+  try {
+    if (process.platform === 'linux') return await readlink(`/proc/${pid}/cwd`);
+    const { stdout } = await run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']);
+    return /^n(\/.*)$/m.exec(stdout)?.[1];
+  } catch (error) {
+    // The process exited, or belongs to another user. The caller treats both as unknown.
+    if (error instanceof Error && 'code' in error) return undefined;
+    throw error;
+  }
+}
+/** Resolve a path as the process itself does, not relative to this command. */
+async function processPath(pid: number, value: string): Promise<string | undefined> {
+  const expanded = expandHome(value.trim());
+  if (path.isAbsolute(expanded)) return realFile(expanded);
+  const directory = await workingDirectory(pid);
+  return directory && realFile(path.join(directory, expanded));
+}
 /** The Farmslot package an entrypoint belongs to, or undefined when no manifest identifies it. */
-async function entryPackage(entry: string, env: Environment): Promise<string | undefined> {
-  const directory = path.isAbsolute(entry) ? '/' : env('PWD')[0];
-  if (directory) {
-    const manifest = path.join(path.resolve(directory, entry), '../../package.json');
+async function entryPackage(
+  pid: number,
+  entry: string,
+  env: Environment,
+): Promise<string | undefined> {
+  const file = await processPath(pid, entry);
+  if (file) {
+    const manifest = path.join(file, '../../package.json');
     try {
       const value = await json(manifest);
       if (record(value) && typeof value.name === 'string') return value.name;
@@ -181,16 +201,33 @@ async function entryPackage(entry: string, env: Environment): Promise<string | u
   }
   return env('npm_package_name')[0];
 }
-async function usesHome(env: Environment, homes: Set<string>, explicit: boolean): Promise<boolean> {
+async function usesHome(
+  pid: number,
+  env: Environment,
+  homes: Set<string>,
+  explicit: boolean,
+): Promise<boolean> {
   let selected = env('FARMSLOT_HOME').filter((value) => value.trim());
   if (!selected.length && !explicit) {
     const fallback = path.relative(homedir(), currentFarmPaths('node', {}).home);
     const users = env('HOME');
     selected = (users.length ? users : [homedir()]).map((user) => path.join(user, fallback));
   }
-  for (const value of selected)
-    if (homes.has(await realFile(expandHome(value.trim())))) return true;
+  for (const value of selected) {
+    const home = await processPath(pid, value);
+    // A home that cannot be resolved may be this one.
+    if (!home || homes.has(home)) return true;
+  }
   return false;
+}
+/** Whether a recorded id still belongs to a gateway or node. Unidentified code may be one. */
+async function isService(pid: number, command: string): Promise<boolean> {
+  const entry = SERVICE_ENTRY.exec(command)?.[1];
+  if (!entry) return false;
+  const env = await environment(pid, command);
+  if (env === 'gone') return false;
+  const owner = await entryPackage(pid, entry, env ?? (() => []));
+  return owner === undefined || SERVICE_PACKAGE.test(owner);
 }
 /** A gateway or node of these homes, wherever it is installed. */
 async function serviceUsesHome(pid: number, command: string, homes: Set<string>): Promise<boolean> {
@@ -198,12 +235,12 @@ async function serviceUsesHome(pid: number, command: string, homes: Set<string>)
   if (!entry) return false;
   const env = await environment(pid, command);
   if (env === 'gone') return false;
-  const owner = await entryPackage(entry, env ?? (() => []));
+  const owner = await entryPackage(pid, entry, env ?? (() => []));
   if (owner !== undefined && !SERVICE_PACKAGE.test(owner)) return false;
   // Unidentified code counts only when its environment names the home; an unreadable
   // environment of a known Farmslot service cannot prove the home is free.
   if (!env) return owner !== undefined;
-  return usesHome(env, homes, owner === undefined);
+  return usesHome(pid, env, homes, owner === undefined);
 }
 async function assertProcessesStopped(plan: MigrationPlan, processes: Processes): Promise<void> {
   const { checkout, node } = plan.legacy.code;
@@ -221,8 +258,8 @@ async function assertProcessesStopped(plan: MigrationPlan, processes: Processes)
   for (const [pid, command] of processes) {
     const native = NATIVE_ENTRY.exec(command);
     if (native) {
-      const root = await realFile(native[2].trim());
-      if (nativeRoots.some((entry) => within(entry, root) || root.startsWith(`${entry} `)))
+      const root = await processPath(pid, native[2]);
+      if (!root || nativeRoots.some((entry) => within(entry, root) || root.startsWith(`${entry} `)))
         throw new Error(`Native chat ${native[1]} is running (pid ${pid}): ${native[2].trim()}`);
     }
     if (entrypoints.some((entry) => command.includes(entry)))
