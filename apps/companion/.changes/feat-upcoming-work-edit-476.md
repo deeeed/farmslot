@@ -1,0 +1,1 @@
+- Queued items in Plan and the dispatch queue open for editing: change the label, priority, allowed or pinned slot, publication reviews and sources without removing the item.

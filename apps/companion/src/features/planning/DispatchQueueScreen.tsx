@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
+
+import type { QueueItem } from '@farmslot/protocol';
 
 import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
 import { HeaderBackButton } from '../../components/FallbackHeaderBack';
@@ -8,6 +11,7 @@ import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-hea
 import { colors } from '../../lib/theme';
 
 import { planningListStyles as styles } from './styles/planning-lists';
+import { QueueItemSheet } from './QueueItemSheet';
 import type { useDispatchQueueController } from './use-dispatch-queue-controller';
 
 export default function DispatchQueueScreen({
@@ -17,6 +21,7 @@ export default function DispatchQueueScreen({
 }) {
   const { state, actions } = screen;
   const scroll = useCollapsibleHeaderScroll();
+  const [editing, setEditing] = useState<QueueItem | null>(null);
   return (
     <View style={styles.container} testID="companion-dispatch-queue">
       <CollapsibleHeaderBar
@@ -59,7 +64,13 @@ export default function DispatchQueueScreen({
           )
         }
         renderItem={({ item }) => (
-          <View style={styles.card} testID={`companion-queue-${item.id}`}>
+          <Pressable
+            style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+            testID={`companion-queue-${item.id}`}
+            accessibilityRole="button"
+            accessibilityHint="Opens this item to view or edit it"
+            onPress={() => setEditing(item)}
+          >
             <Text style={styles.heading}>{item.label || item.ticketOrPr}</Text>
             <Text style={styles.status}>{item.status}</Text>
             <Text style={styles.meta}>
@@ -68,9 +79,11 @@ export default function DispatchQueueScreen({
             <Text style={styles.ref}>{item.ticketOrPr}</Text>
             <Text style={styles.ref}>{item.id}</Text>
             {item.waitingReason ? <Text style={styles.meta}>{item.waitingReason}</Text> : null}
-          </View>
+            <Text style={styles.buttonText}>Edit</Text>
+          </Pressable>
         )}
       />
+      <QueueItemSheet item={editing} onClose={() => setEditing(null)} />
     </View>
   );
 }

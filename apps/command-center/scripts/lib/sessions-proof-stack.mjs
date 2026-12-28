@@ -107,7 +107,8 @@ let gatewayProcess;
 export const stopGateway = () => stopChild(gatewayProcess);
 export const tmux = (...args) => execFileSync('tmux', args, { env: base, encoding: 'utf8' });
 
-async function startGateway() {
+/** Also starts it again after `stopGateway`, over the same state. */
+export async function startGateway() {
   const gateway = start('gateway', 'services/gateway/src/index.ts', env);
   gatewayProcess = gateway;
   const healthy = async () => {
@@ -332,7 +333,7 @@ async function withStack(seedScript, stateBody, prove, built, slots) {
   const seeded = path.join(temporary, 'seed.json');
   execFileSync(process.execPath, ['--import', 'tsx', seedScript, seeded], {
     cwd: source,
-    env: { ...env, NODE_TEST_CONTEXT: '' },
+    env: { ...env, NODE_TEST_CONTEXT: '', FARMSLOT_TEST_STATUS_FILE: '' },
     stdio: 'inherit',
   });
   const runs = JSON.parse(readFileSync(seeded, 'utf8'));
