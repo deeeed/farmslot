@@ -69,7 +69,7 @@ test('NativeCopyableCard exposes copy accessibility action on header without tra
       text: 'Hello world',
       roleLabel: 'You',
       testID: 'companion-native-entry-1',
-      isUser: true,
+      origin: 'operator',
       footer: React.createElement('button', { 'data-testid': 'nested-edit' }, 'Edit'),
       children: React.createElement(
         React.Fragment,

@@ -14,6 +14,7 @@ import {
   viewToggleField,
 } from '@farmslot/protocol';
 import {
+  classifyNativeUserMessage,
   interactiveCardKeys,
   nativeCommandText,
   nativeEntryPreview,
@@ -200,20 +201,20 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
       ? nativeTurnUsageLabel(turnUsage)
       : undefined;
   const plan = entry.event.plan;
-  const roleLabel =
-    entry.kind === 'user'
-      ? 'You'
-      : entry.kind === 'assistant'
-        ? 'Assistant'
-        : entry.kind === 'tool'
-          ? 'Tool'
-          : entry.kind === 'resolution'
-            ? 'Request'
-            : plan?.kind === 'proposal'
-              ? 'Proposed plan'
-              : plan
-                ? 'Plan'
-                : 'Status';
+  const origin = entry.kind === 'user' ? classifyNativeUserMessage(entry.text) : undefined;
+  const roleLabel = origin
+    ? origin.label
+    : entry.kind === 'assistant'
+      ? 'Assistant'
+      : entry.kind === 'tool'
+        ? 'Tool'
+        : entry.kind === 'resolution'
+          ? 'Request'
+          : plan?.kind === 'proposal'
+            ? 'Proposed plan'
+            : plan
+              ? 'Plan'
+              : 'Status';
   if (!plan && entry.kind !== 'tool') {
     const hasFooter = (entry.kind === 'changes' && Boolean(entry.event.changes)) || telemetryLabel;
     return (
@@ -224,8 +225,9 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
         text={entry.text}
         roleLabel={roleLabel}
         testID={`companion-native-entry-${entry.key}`}
-        isUser={entry.kind === 'user'}
-        onReply={replyAction(entry, roleLabel, onReply)}
+        origin={origin?.kind}
+        prose={entry.kind === 'assistant'}
+        onReply={replyAction(entry, origin?.name ?? roleLabel, onReply)}
         footer={
           hasFooter ? (
             <>
@@ -554,7 +556,7 @@ export function NativePendingMessageCard({
       text={text}
       roleLabel={`You · ${delivery}`}
       testID="companion-native-pending-message"
-      isUser
+      origin="operator"
     >
       <NativeMessageAttachments attachments={attachments} previewUris={attachmentPreviewUris} />
       {text ? (

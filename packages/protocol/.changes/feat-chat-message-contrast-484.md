@@ -1,0 +1,1 @@
+- `classifyNativeUserMessage` tells the operator's own chat messages from `[from: <sender>]` relays and `[watch:<kind>]` wakes.

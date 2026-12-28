@@ -8,6 +8,7 @@ import {
   type RunCreateParams,
 } from '@farmslot/protocol';
 import {
+  classifyNativeUserMessage,
   interactiveCardKeys,
   nativeDeliveryLabel,
   nativeEntryPreview,
@@ -243,9 +244,12 @@ function renderMessageEntryContent(
   turnUsage: NativeTurnUsage | undefined,
   supersededCards: ReadonlySet<number> | undefined,
 ) {
-  const metaLabel =
-    entry.kind === 'user' ? 'You' : entry.kind === 'assistant' ? session.runner : entry.event.at;
-  return html`<span class="meta">${metaLabel}</span>
+  const origin = entry.kind === 'user' ? classifyNativeUserMessage(entry.text) : undefined;
+  return html`${origin
+      ? html`<span class="author-badge" data-testid="native-message-author">${origin.label}</span>`
+      : html`<span class="meta"
+          >${entry.kind === 'assistant' ? session.runner : entry.event.at}</span
+        >`}
     <div class="text">
       ${entry.kind === 'user'
         ? renderMessageAttachments(entry.event.attachments, host.sentAttachmentPreviews)
@@ -262,13 +266,16 @@ function renderMessageEntryContent(
             )
           : nothing}
     </div>
-    ${entry.kind === 'user' && entry.text && canReply(host)
+    ${origin && entry.text && canReply(host)
       ? html`<button
           type="button"
           class="message-reply"
           data-testid="native-message-reply"
           title="Reply to this message"
-          @click=${() => startReply(host, 'user', entry.text)}
+          @click=${() => {
+            startReply(host, 'user', entry.text);
+            if (host.replyTarget) host.replyTarget = { ...host.replyTarget, label: origin.name };
+          }}
         >
           Reply
         </button>`
@@ -336,8 +343,11 @@ export function renderTimelineEntry(
       body = renderMessageEntryContent(host, entry, session, turnUsage, options?.supersededCards);
     }
   }
+  const relay = entry.kind === 'user' && classifyNativeUserMessage(entry.text).kind !== 'operator';
   return html`<article
-    class="${entry.kind}${proposal ? ' proposal' : ''}${highlighted ? ' artifact-highlight' : ''}"
+    class="${entry.kind}${relay ? ' relay' : ''}${proposal ? ' proposal' : ''}${highlighted
+      ? ' artifact-highlight'
+      : ''}"
     data-sequence=${entry.key}
     ?hidden=${hidden}
   >
@@ -353,7 +363,7 @@ export function renderPendingLocalCommand(
   if (!host.localCommand || nativeMessageShown(host.transcript.events, host.localCommand.commandId))
     return nothing;
   return html`<article class="user">
-    <span class="meta">You · ${nativeDeliveryLabel(lastReceipt)}</span>
+    <span class="author-badge">You · ${nativeDeliveryLabel(lastReceipt)}</span>
     <div class="text">
       ${renderMessageAttachments(host.localCommand.attachments, host.sentAttachmentPreviews)}
       ${host.localCommand.text

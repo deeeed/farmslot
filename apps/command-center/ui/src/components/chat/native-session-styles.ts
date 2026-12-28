@@ -340,12 +340,52 @@ export const nativeSessionStyles = css`
   }
   article.user {
     margin-left: 12%;
-    background: ${unsafeCSS(colors.bgCard)};
+    background: color-mix(in srgb, ${unsafeCSS(colors.accent)} 16%, ${unsafeCSS(colors.bgCard)});
+    border: 1px solid ${unsafeCSS(colors.accent)};
+    border-right-width: 4px;
     border-radius: 6px;
     padding: 10px;
   }
+  /* Another session or a watch wrote it: on the agent's side, without the operator's accent. */
+  article.user.relay {
+    margin-left: 0;
+    margin-right: 12%;
+    background: ${unsafeCSS(colors.bgSurface)};
+    border: 1px dashed ${unsafeCSS(colors.borderControl)};
+    border-left: 4px solid ${unsafeCSS(colors.borderControl)};
+  }
+  /* A session name can be long: shorten it before the preview and Cancel lose their room. */
+  .reply-banner .reply-banner-author {
+    flex-shrink: 1;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .author-badge {
+    display: inline-block;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 1px 8px;
+    border-radius: 9px;
+    background: ${unsafeCSS(colors.accentDim)};
+    color: #ffffff;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .relay .author-badge {
+    background: ${unsafeCSS(colors.bgControl)};
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
   article.assistant {
     margin-right: 3%;
+  }
+  /* Replies read as text on the page; only messages sent to the agent sit in a box. */
+  article.assistant chat-message .cm-assistant {
+    padding: 0;
+    background: transparent;
+    border-color: transparent;
   }
   pre,
   .text {
