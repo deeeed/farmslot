@@ -322,6 +322,85 @@ export class DispatchQueuePanel extends LitElement {
     }
   }
 
+  private _renderRow(item: QueueItem) {
+    return html`
+      <div
+        class="row ${this._dragId === item.id ? 'dragging' : ''}"
+        data-testid="queue-row"
+        data-item-id=${item.id}
+        @click=${(event: MouseEvent) => this._openFromRow(event, item)}
+        .draggable=${!this.readonly && this._commandsReady}
+        @dragstart=${() => {
+          this._dragId = item.id;
+        }}
+        @dragend=${() => {
+          this._dragId = '';
+        }}
+        @dragover=${(event: DragEvent) => event.preventDefault()}
+        @drop=${(event: DragEvent) => {
+          event.preventDefault();
+          this._reorder(item.id);
+        }}
+      >
+        <span class="handle" title="Drag to reorder">≡</span>
+        <div class="main">
+          <span class="label">${queueItemLabel(item)}</span>
+          <span class="meta"
+            >${item.project} ·
+            ${item.ticketOrPr}${item.prepareProfile ? ` · prep:${item.prepareProfile}` : ''}${item
+              .evalCell?.capGroupId
+              ? ` · ${item.evalCell.capGroupId}`
+              : ''}</span
+          >
+          ${graphContext(item, this._backlogItems, this._workGraphs)
+            ? html`<span class="meta graph"
+                >${graphContext(item, this._backlogItems, this._workGraphs)}</span
+              >`
+            : nothing}
+          ${this._isOrphan(item)
+            ? html`<span class="meta warn"
+                >orphaned backlog link — remove to discard stale queue row</span
+              >`
+            : nothing}
+          ${this._queueBlocker(item)
+            ? html`<span class="meta warn">${this._queueBlocker(item)}</span>`
+            : nothing}
+        </div>
+        <span class="kind">${kindLabel(item)}</span>
+        ${this._renderSlotControl(item)}
+        <input
+          class="priority"
+          type="number"
+          min="1"
+          .value=${String(item.priority)}
+          ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
+          @change=${(event: Event) =>
+            this._update(item, {
+              priority: Number((event.target as HTMLInputElement).value),
+            })}
+        />
+        <button
+          title=${this.readonly ? 'Show this item' : 'Edit this item'}
+          aria-label=${`${this.readonly ? 'View' : 'Edit'} ${queueItemLabel(item)}`}
+          data-testid="queue-edit"
+          @click=${() => {
+            this._editorItemId = item.id;
+          }}
+        >
+          ${this.readonly ? 'View' : 'Edit'}
+        </button>
+        <button
+          title="Remove from queue"
+          ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
+          @click=${() => this._remove(item)}
+        >
+          x
+        </button>
+        ${this._renderSlotPickerDetails(item)}
+      </div>
+    `;
+  }
+
   render() {
     const rows = [...this._rows].sort(
       (a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt),
@@ -353,93 +432,7 @@ export class DispatchQueuePanel extends LitElement {
           : nothing}
         ${rows.length === 0
           ? html`<div class="empty">No queued work</div>`
-          : html`
-              <div class="rows">
-                ${rows.map(
-                  (item) => html`
-                    <div
-                      class="row ${this._dragId === item.id ? 'dragging' : ''}"
-                      data-testid="queue-row"
-                      data-item-id=${item.id}
-                      @click=${(event: MouseEvent) => this._openFromRow(event, item)}
-                      .draggable=${!this.readonly && this._commandsReady}
-                      @dragstart=${() => {
-                        this._dragId = item.id;
-                      }}
-                      @dragend=${() => {
-                        this._dragId = '';
-                      }}
-                      @dragover=${(event: DragEvent) => event.preventDefault()}
-                      @drop=${(event: DragEvent) => {
-                        event.preventDefault();
-                        this._reorder(item.id);
-                      }}
-                    >
-                      <span class="handle" title="Drag to reorder">≡</span>
-                      <div class="main">
-                        <span class="label">${queueItemLabel(item)}</span>
-                        <span class="meta"
-                          >${item.project} ·
-                          ${item.ticketOrPr}${item.prepareProfile
-                            ? ` · prep:${item.prepareProfile}`
-                            : ''}${item.evalCell?.capGroupId
-                            ? ` · ${item.evalCell.capGroupId}`
-                            : ''}</span
-                        >
-                        ${graphContext(item, this._backlogItems, this._workGraphs)
-                          ? html`<span class="meta graph"
-                              >${graphContext(item, this._backlogItems, this._workGraphs)}</span
-                            >`
-                          : nothing}
-                        ${this._isOrphan(item)
-                          ? html`<span class="meta warn"
-                              >orphaned backlog link — remove to discard stale queue row</span
-                            >`
-                          : nothing}
-                        ${this._queueBlocker(item)
-                          ? html`<span class="meta warn">${this._queueBlocker(item)}</span>`
-                          : nothing}
-                      </div>
-                      <span class="kind">${kindLabel(item)}</span>
-                      ${this._renderSlotControl(item)}
-                      <input
-                        class="priority"
-                        type="number"
-                        min="1"
-                        .value=${String(item.priority)}
-                        ?disabled=${this.readonly ||
-                        !this._commandsReady ||
-                        this._busyItem === item.id}
-                        @change=${(event: Event) =>
-                          this._update(item, {
-                            priority: Number((event.target as HTMLInputElement).value),
-                          })}
-                      />
-                      <button
-                        title=${this.readonly ? 'Show this item' : 'Edit this item'}
-                        aria-label=${`${this.readonly ? 'View' : 'Edit'} ${queueItemLabel(item)}`}
-                        data-testid="queue-edit"
-                        @click=${() => {
-                          this._editorItemId = item.id;
-                        }}
-                      >
-                        ${this.readonly ? 'View' : 'Edit'}
-                      </button>
-                      <button
-                        title="Remove from queue"
-                        ?disabled=${this.readonly ||
-                        !this._commandsReady ||
-                        this._busyItem === item.id}
-                        @click=${() => this._remove(item)}
-                      >
-                        x
-                      </button>
-                      ${this._renderSlotPickerDetails(item)}
-                    </div>
-                  `,
-                )}
-              </div>
-            `}
+          : html` <div class="rows">${rows.map((item) => this._renderRow(item))}</div> `}
         ${this._renderEditor()}
       </section>
     `;

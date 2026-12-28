@@ -19,6 +19,7 @@ import {
   type QueueItemDraft,
   queueItemDraftProblem,
   queueItemLock,
+  type QueueItemPatch,
   queueItemReviewPicker,
   queueItemRevision,
   queueItemSlotIds,
@@ -30,38 +31,59 @@ const formOf = (item: QueueItem) => ({
   ...queueItemReviewPicker(item),
 });
 
-/** The form over one queued item. `opened` is the row as it was pressed. */
-export function useQueueItemEditor(opened: QueueItem, onSaved: () => void) {
+/** The item as the gateway now holds it, and what stands in the way of editing it. */
+function useQueuedItem(opened: QueueItem) {
   const access = useWorkspaceRenderAccess();
   const connected = useConnectionStore((state) => state.status === 'connected');
-  const slots = useFleetStore((state) => state.fleet?.slots);
   const queue = useResourceQuery(access === 'farm' ? dispatchQueuePlanningQuery : undefined);
   const backlog = useResourceQuery(access === 'farm' ? backlogPlanningQuery : undefined);
+  const live = queue.data ? queue.data.items.find((item) => item.id === opened.id) : opened;
+  const orphaned =
+    backlog.status === 'ready' &&
+    Boolean(opened.backlogItemId) &&
+    !backlog.data?.items.some((item) => item.id === opened.backlogItemId);
+  const ready = connected && queue.status === 'ready';
+  const locked = queueItemLock(live, orphaned);
+  return {
+    live,
+    queued: queue.data,
+    editable: ready && !locked,
+    lock: locked || (ready ? '' : 'Saved queue. Connect to edit this item.'),
+  };
+}
+
+/** Why the edit cannot be saved as it stands; empty when it can. */
+function editProblem(
+  { base, draft, picker }: ReturnType<typeof formOf>,
+  patch: QueueItemPatch,
+  sourceRefusal: string | undefined,
+): string {
+  return (
+    queueItemDraftProblem(base, draft) ||
+    (draft.reviews ? (picker.errors[0] ?? '') : '') ||
+    // Unchanged selections are not sent, so facts still loading do not hold up the rest.
+    (patch.sourceSelections ? (sourceRefusal ?? '') : '')
+  );
+}
+
+/** The form over one queued item. `opened` is the row as it was pressed. */
+export function useQueueItemEditor(opened: QueueItem, onSaved: () => void) {
+  const slots = useFleetStore((state) => state.fleet?.slots);
+  const { live, queued, editable, lock } = useQueuedItem(opened);
   const [form, setForm] = useState(() => formOf(opened));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sourceRefusal, setSourceRefusal] = useState<string>();
 
   const { base, draft, picker, problem: planProblem } = form;
-  const live = queue.data ? queue.data.items.find((item) => item.id === opened.id) : opened;
-  const orphaned =
-    backlog.status === 'ready' &&
-    Boolean(base.backlogItemId) &&
-    !backlog.data?.items.some((item) => item.id === base.backlogItemId);
   const patch = patchOfQueueItem(base, draft);
   const dirty = Object.keys(patch).length > 0;
   const moved = Boolean(live) && queueItemRevision(live!) !== queueItemRevision(base);
   // An unedited form follows the gateway; an edited one keeps its draft and says so.
   if (live && moved && !dirty && !busy) setForm(formOf(live));
 
-  const ready = connected && queue.status === 'ready';
-  const lock = queueItemLock(live, orphaned);
-  const problem =
-    queueItemDraftProblem(base, draft) ||
-    (draft.reviews ? (picker.errors[0] ?? '') : '') ||
-    // Unchanged selections are not sent, so facts still loading do not hold up the rest.
-    (patch.sourceSelections ? (sourceRefusal ?? '') : '');
-  const canSave = ready && !lock && dirty && !moved && !busy && !problem;
+  const problem = editProblem(form, patch, sourceRefusal);
+  const canSave = editable && dirty && !moved && !busy && !problem;
 
   const change = (next: Partial<QueueItemDraft>) => {
     setForm((current) => ({ ...current, draft: { ...current.draft, ...next } }));
@@ -72,7 +94,7 @@ export function useQueueItemEditor(opened: QueueItem, onSaved: () => void) {
     setBusy(true);
     setError('');
     try {
-      const command = currentPlanningRead(dispatchQueuePlanningQuery, queue.data);
+      const command = currentPlanningRead(dispatchQueuePlanningQuery, queued);
       const result = await command.client.request<DispatchQueueUpdateResult>(
         Methods.DISPATCH_QUEUE_UPDATE,
         { itemId: base.id, ...patch },
@@ -92,10 +114,10 @@ export function useQueueItemEditor(opened: QueueItem, onSaved: () => void) {
       picker,
       planProblem,
       slotIds: useMemo(() => queueItemSlotIds(base, slots ?? []), [base, slots]),
-      disabled: !ready || busy || Boolean(lock),
+      disabled: !editable || busy,
       canSave,
       busy,
-      lock: lock || (ready ? '' : 'Saved queue. Connect to edit this item.'),
+      lock,
       moved: moved && !busy && !lock,
       problem: error || (dirty ? problem : ''),
     },
