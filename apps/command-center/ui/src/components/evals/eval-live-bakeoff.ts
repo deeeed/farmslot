@@ -177,12 +177,16 @@ export class EvalLiveBakeoff extends LitElement {
    * Run detail writes its artifact and evidence choices as links to the run's own page, some without
    * a navigation. The page then has to follow, or Evals would stay shown under another address.
    */
-  private readonly followRunLink = () => {
-    const runId = this.inspecting;
-    requestAnimationFrame(() => {
-      if (this.isConnected && hashRoute() === `run/${runId}`)
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-    });
+  private readonly followRunLink = {
+    // Some of its viewers stop their clicks, so these are seen on the way in.
+    capture: true,
+    handleEvent: () => {
+      const runId = this.inspecting;
+      requestAnimationFrame(() => {
+        if (this.isConnected && hashRoute() === `run/${runId}`)
+          window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+    },
   };
   private runPanel() {
     return html`<div

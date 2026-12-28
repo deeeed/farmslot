@@ -2,7 +2,7 @@
 // Escape end it, and on a phone Back returns to the list where it was left.
 import assert from 'node:assert/strict';
 
-import { log, open, until } from './sessions-proof-stack.mjs';
+import { log, open, resize, until } from './sessions-proof-stack.mjs';
 
 const LAYOUT = `const slot=all.find(e=>e.classList?.contains('work-inventory-layout')&&shown(e));
   const within=s=>slot?[...walk(slot.querySelector(s))].filter(shown):[];
@@ -130,6 +130,11 @@ async function proveDraftKept(context) {
   await reach(context, (s) => s.mode === 'split', 'a linked dataset');
   await drive.click("id('eval-create-dataset')");
   await drive.type("id('eval-dataset-name')", 'Half typed');
+  // Adding a case beside it opens a second form, and neither replaces the other.
+  await drive.click("id('eval-add-case')");
+  await drive.type("id('eval-case-ref')", 'https://github.com/example/shop/pull/77');
+  assert.equal(await drive.read("return id('eval-dataset-name')?.value"), 'Half typed');
+  await drive.click("id('eval-add-case')");
   await drive.read("id('eval-dataset-save').focus()");
   await escape(context);
   await reach(context, (s) => s.mode === 'list-only', 'Escape closes the panel');
@@ -139,18 +144,32 @@ async function proveDraftKept(context) {
 /** What run detail links to its own page opens that page, never Evals under the run's address. */
 async function proveRunLinks(context) {
   const { drive, runs } = context;
-  await open(context, `#evals?view=results&evalMode=live&evalHold=${runs.passed}`);
-  await reach(context, (s) => s.mode === 'split' && /cart total/.test(s.detail), 'a linked run');
-  await drive.click("id('run-artifacts-toggle')");
-  await drive.type("all.find(e=>e.placeholder==='Filter files'&&shown(e))", 'a');
-  await until(
-    () =>
-      drive.read(
-        `return location.hash.startsWith('#run/${runs.passed}')&&!all.some(e=>e.tagName==='EVAL-COCKPIT'&&shown(e))
-          &&all.some(e=>e.tagName==='RUN-DETAIL'&&shown(e));`,
-      ),
-    'filtering its files opens the run page',
-  );
+  const opensRun = (label) =>
+    until(
+      () =>
+        drive.read(
+          `return location.hash.startsWith('#run/${runs.passed}')&&!all.some(e=>e.tagName==='EVAL-COCKPIT'&&shown(e))
+            &&all.some(e=>e.tagName==='RUN-DETAIL'&&shown(e));`,
+        ),
+      label,
+    );
+  // Wide enough that run detail previews a file beside its tree, where `Full view` is.
+  await resize(context.page, 2400, 1000, false);
+  for (const [act, label] of [
+    [
+      () => drive.type("all.find(e=>e.placeholder==='Filter files'&&shown(e))", 'a'),
+      'filtering its files opens the run page',
+    ],
+    // The viewer stops this click before it leaves run detail.
+    [() => drive.click("named('BUTTON','Full view')"), 'a file in full view opens the run page'],
+  ]) {
+    await open(context, `#evals?view=results&evalMode=live&evalHold=${runs.passed}`);
+    await reach(context, (s) => s.mode === 'split' && /cart total/.test(s.detail), 'a linked run');
+    await drive.click("id('run-artifacts-toggle')");
+    await act();
+    await opensRun(label);
+  }
+  await resize(context.page, 1440, 900, false);
 }
 
 /** Two trials of one change side by side, picked from the list. */

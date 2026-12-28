@@ -47,10 +47,12 @@ import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
+type DatasetForm = 'dataset' | 'case';
+
 @customElement('eval-dataset-view')
 export class EvalDatasetView extends LitElement {
-  /** The open form: a new dataset in the list, or a new case in the open dataset. */
-  @state() private editing: '' | 'dataset' | 'case' = '';
+  /** The open forms: a new dataset in the list, a new case in the open dataset. Each keeps its draft. */
+  @state() private forms = { dataset: false, case: false };
   private readonly benchQuery = new ResourceQueryController<EvalBenchResult>(this);
   private readonly coverage = new EvalCoverageController(this);
   private readonly list = new ResourceQueryController<EvalDatasetListResult>(this);
@@ -60,7 +62,7 @@ export class EvalDatasetView extends LitElement {
   private readonly split = new EvalSplitController(this, {
     selected: () => this.view.get(fields.dataset),
     close: () => this.choose('', 'replace'),
-    escapable: () => this.editing !== 'case',
+    escapable: () => !this.forms.case,
   });
 
   protected override willUpdate() {
@@ -73,7 +75,7 @@ export class EvalDatasetView extends LitElement {
   }
   private choose(datasetId: string, history: ViewStateHistory = 'push') {
     // A new dataset is typed into the list, which stays as it is.
-    if (this.editing === 'case') this.editing = '';
+    this.showForm('case', false);
     if (datasetId && !this.view.get(fields.dataset)) this.listFilters.hold(this.view);
     this.view.update((v) => {
       v.set(fields.dataset, datasetId);
@@ -95,12 +97,16 @@ export class EvalDatasetView extends LitElement {
     void this.detail.retry();
     void this.benchQuery.retry();
   };
-  private saved(datasetId: string) {
-    this.editing = '';
-    this.choose(datasetId);
+  private showForm(form: DatasetForm, open: boolean) {
+    this.forms = { ...this.forms, [form]: open };
+  }
+  private saved(form: DatasetForm, datasetId: string) {
+    this.showForm(form, false);
+    // Opening the new dataset would drop a case still being typed into another one.
+    if (!this.forms.case) this.choose(datasetId);
     this.refresh();
   }
-  private editor(datasetId: string) {
+  private editor(form: DatasetForm, datasetId: string) {
     const { slots = [] } = getState().fleet ?? {};
     const projects = [
       ...slots.map((slot) => slot.project),
@@ -109,8 +115,8 @@ export class EvalDatasetView extends LitElement {
     return html`<eval-dataset-editor
       .datasetId=${datasetId}
       .projects=${[...new Set(projects.filter(Boolean))].sort()}
-      @eval-dataset-saved=${(event: CustomEvent<string>) => this.saved(event.detail)}
-      @eval-dataset-cancel=${() => (this.editing = '')}
+      @eval-dataset-saved=${(event: CustomEvent<string>) => this.saved(form, event.detail)}
+      @eval-dataset-cancel=${() => this.showForm(form, false)}
     ></eval-dataset-editor>`;
   }
   private launch(datasetId: string) {
@@ -169,13 +175,13 @@ export class EvalDatasetView extends LitElement {
       </div>
       ${datasets?.length === 0 ? html`<p>No datasets stored on this gateway.</p>` : nothing}`;
   }
-  private editButton(form: 'dataset' | 'case') {
-    const open = this.editing === form;
+  private editButton(form: DatasetForm) {
+    const open = this.forms[form];
     return html`<button
       class="eval-button"
       data-testid=${form === 'case' ? 'eval-add-case' : 'eval-create-dataset'}
       aria-expanded=${open}
-      @click=${() => (this.editing = open ? '' : form)}
+      @click=${() => this.showForm(form, !open)}
     >
       ${form === 'case' ? 'Add case' : 'New dataset'}
     </button>`;
@@ -189,7 +195,7 @@ export class EvalDatasetView extends LitElement {
         <h2>Saved datasets</h2>
         <div class="bar">${this.refreshButton()}${this.editButton('dataset')}</div>
       </div>
-      ${this.editing === 'dataset' ? this.editor('') : nothing} ${this.datasetCards()}
+      ${this.forms.dataset ? this.editor('dataset', '') : nothing} ${this.datasetCards()}
     </div>`;
   }
   /** Commit each case starts from, for the native build check. */
@@ -252,7 +258,7 @@ export class EvalDatasetView extends LitElement {
           )}
         </div>
       </div>
-      ${this.editing === 'case' ? this.editor(dataset.datasetId) : nothing}
+      ${this.forms.case ? this.editor('case', dataset.datasetId) : nothing}
       ${!cases.length
         ? html`<p>No cases in this dataset.</p>`
         : html` ${this.archiveNotice()}
