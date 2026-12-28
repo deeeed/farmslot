@@ -114,13 +114,21 @@ test('completion refuses an unmapped owner before it pushes to a linked PR', asy
   );
 });
 
-test('every PR write refuses an unmapped owner; reads keep the ambient account', async () => {
+test('every repository write refuses an unmapped owner; reads keep the ambient account', async () => {
   writeRouting({ 'work-org': 'work-user' });
   for (const write of [
     createPr,
     () => github.prEdit('personal/app', 7, { title: 'fix: b' }),
     () => github.prComment('personal/app', 7, 'Comment'),
     () => github.prReady('personal/app', 7),
+    () => github.rest('PATCH', 'repos/personal/app/issues/comments/1', { body: { body: 'b' } }),
+    () => github.rest('POST', '/repos/personal/app/pulls/7/comments', { body: { body: 'b' } }),
+    () =>
+      github.graphql(
+        'mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }',
+        { id: 'T_1' },
+        { repo: 'personal/app' },
+      ),
   ])
     await assert.rejects(async () => write(), refusal);
   assert.equal(fixture.requests.length, 0);

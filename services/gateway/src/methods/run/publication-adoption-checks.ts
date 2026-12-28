@@ -73,7 +73,11 @@ export function assertSameAdoption(
     (headSha !== undefined && recorded.headSha !== headSha)
   )
     throw new Error('Conflicting human publication adoption');
-  if (adopter.subjectKind === 'service' && recorded.match?.type !== 'content-match')
+  // `match` compares the observed head; an attested older head was never shown to match.
+  const matched =
+    recorded.match?.type === 'content-match' &&
+    recorded.match.compared.headSha === recorded.headSha;
+  if (adopter.subjectKind === 'service' && !matched)
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
       'This publication was adopted on a person attestation; only a person may continue it.',

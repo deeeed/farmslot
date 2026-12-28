@@ -187,23 +187,24 @@ export function resolveLocalGitHubAccountForOwner(
 }
 
 /**
- * Refuse a GitHub write to `repo` when github-accounts.json exists but maps no account for its
- * owner: the ambient `gh` account would publish under an identity nobody chose. Without the
- * file, a single-account machine keeps using its ambient account.
+ * The login for a GitHub write to `repo`, checked and resolved from one read of the routing.
+ * Throws when github-accounts.json exists but maps no account for the owner: the ambient `gh`
+ * account would publish under an identity nobody chose. Without the file, `undefined` keeps a
+ * single-account machine on its ambient account.
  */
-export function assertLocalGitHubAccountForWrite(
+export function resolveLocalGitHubAccountForWrite(
   repo: string,
   options: ReadGitHubAccountRoutingOptions = {},
-): void {
+): string | undefined {
   const routing = readLocalGitHubAccountRouting(options);
-  if (!routing.fileExists) return;
   const owner = extractGitHubOwnerFromRepo(repo);
-  if (owner && (routing.byOwner.has(owner.toLowerCase()) || routing.byOwner.has('*'))) return;
+  const login = owner && (routing.byOwner.get(owner.toLowerCase()) ?? routing.byOwner.get('*'));
+  if (login || !routing.fileExists) return login || undefined;
   throw new GitHubAccountRoutingError(
     owner
-      ? `Refusing to publish to ${repo}: GitHub owner "${owner}" has no mapped account in ${routing.filePath}. ` +
+      ? `Refusing to write to ${repo}: GitHub owner "${owner}" has no mapped account in ${routing.filePath}. ` +
           `Add "${owner}": "<gh login>" (or a "*" default) to ${GITHUB_ACCOUNTS_ROUTING_FILENAME} on the gateway machine, then retry.`
-      : `Refusing to publish to "${repo}": its GitHub owner cannot be read, so no account in ${routing.filePath} applies.`,
+      : `Refusing to write to "${repo}": its GitHub owner cannot be read, so no account in ${routing.filePath} applies.`,
   );
 }
 

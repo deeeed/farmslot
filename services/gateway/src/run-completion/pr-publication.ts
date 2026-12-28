@@ -12,7 +12,7 @@ import {
   type Run,
 } from '@farmslot/protocol';
 import { formatDuration as formatDurationShared } from '@farmslot/protocol/format';
-import { assertLocalGitHubAccountForWrite } from '@farmslot/protocol/node/github-account-routing';
+import { resolveLocalGitHubAccountForWrite } from '@farmslot/protocol/node/github-account-routing';
 
 import { isConventionalCommitSubject } from '../../../../scripts/quality/conventional-subject.mjs';
 import { loadProjectVars } from '../core/config.js';
@@ -394,7 +394,7 @@ export async function markPRReady(ciRepo: string, prNumber: number): Promise<PrR
  */
 export function assertPublicationRepository(repo: string | null): asserts repo is string {
   if (!repo) throw new Error('no ci.repo configured');
-  assertLocalGitHubAccountForWrite(repo);
+  resolveLocalGitHubAccountForWrite(repo);
 }
 
 /** Placeholder title and body of a draft whose final text is not published yet. */

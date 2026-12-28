@@ -258,6 +258,8 @@ test('a service cannot attest, a non-admin cannot adopt, and a mismatch still re
 test('a service cannot continue a run on the receipt of a person attestation', async (t) => {
   const run = gatedRun(t);
   publishedDiff = reviewedDiff.replace('configured()', 'somethingElse()');
+  const older = gatedRun(t);
+  publishedDiff = reviewedDiff.replace('configured()', 'somethingElse()');
   const grant = await runtime.writer.exchangePersonCredential(personCredential.secret, {
     deviceName: 'Adoption fixture',
     deviceKind: 'cli',
@@ -266,6 +268,16 @@ test('a service cannot continue a run on the receipt of a person attestation', a
   assert.equal(attested.receipt.match?.type, 'attested');
   assert.equal(attested.receipt.approver.subjectKind, undefined);
   await assert.rejects(adopt(serviceCredential.secret, run), /only a person may continue it/);
+
+  // The current head matches, but the person attested an older one.
+  publishedDiff = reviewedDiff;
+  const historical = await adopt(grant.accessToken, older, {
+    ...attestation,
+    headSha: reviewedHead,
+  });
+  assert.equal(historical.receipt.match?.type, 'content-match');
+  assert.equal(historical.receipt.headSha, reviewedHead);
+  await assert.rejects(adopt(serviceCredential.secret, older), /only a person may continue it/);
   assert.deepEqual(
     getRun(run.id)?.engineState?.publishGate?.humanPublicationAdoption,
     attested.receipt,

@@ -442,7 +442,8 @@ service, its credential and `subjectKind: 'service'`.
 A request with any attestation field MUST come from a person's active device
 session, through the authorizer of existing human attestations, and refuses
 services, blank reasons and an absent explicit attestation. A service MUST NOT
-continue a run on a receipt recorded by a person's attestation.
+continue a run on a receipt that rests on a person's attestation, including an attested
+head older than the one the content match compared.
 The person attests that this exact head was reviewed and its publication was
 approved, including any external review used after the pipeline's round cap.
 
