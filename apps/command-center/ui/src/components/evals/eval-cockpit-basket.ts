@@ -35,6 +35,7 @@ import {
   selectedCaseFromCatalog,
   updateSelectedCase,
 } from './eval-selected-case.js';
+import { EvalSplitController } from './eval-split-panel.js';
 import {
   buildCaseCatalog,
   catalogItemFromManual,
@@ -187,9 +188,16 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
     });
   }
 
+  private readonly _caseSplit = new EvalSplitController(this, {
+    selected: () => this._previewCase()?.id ?? '',
+    close: () => {
+      this._previewCaseId = '';
+    },
+  });
+
   protected _previewCase(): EvalCaseCatalogItem | null {
-    const items = this._filteredCatalogItems();
-    return items.find((item) => item.id === this._previewCaseId) ?? items[0] ?? null;
+    if (!this._referencePickerOpen || !this._previewCaseId) return null;
+    return this._filteredCatalogItems().find((item) => item.id === this._previewCaseId) ?? null;
   }
 
   protected _catalogItemForSelectedCase(selected: EvalSelectedCase): EvalCaseCatalogItem | null {
@@ -336,9 +344,10 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
   }
 
   protected _renderCaseBrowser() {
+    const preview = this._previewCase();
     return renderEvalCockpitCaseBrowser({
       items: this._filteredCatalogItems(),
-      preview: this._previewCase(),
+      preview,
       projects: evalCatalogProjectOptions(this._catalogItems()),
       statuses: evalCatalogStatusOptions(this._catalogItems()),
       referencePickerOpen: this._referencePickerOpen,
@@ -380,6 +389,14 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
         this._manualEntryOpen = open;
       },
       renderManualEntry: () => this._renderManualEntry(),
+      renderSplit: (list, detail) =>
+        this._caseSplit.render({
+          testId: 'eval-case-layout',
+          label: 'Case preview',
+          list,
+          detail,
+          runIds: preview?.runId ? [preview.runId] : [],
+        }),
     });
   }
 

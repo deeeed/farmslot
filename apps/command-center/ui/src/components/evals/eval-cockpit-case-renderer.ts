@@ -1,6 +1,8 @@
-import { html, nothing } from 'lit';
+import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import { EVAL_TASK_PROFILES } from '@farmslot/protocol';
+
+import { colors } from '../../styles/theme-tokens.js';
 
 import {
   type EvalCaseCatalogItem,
@@ -39,6 +41,8 @@ export interface EvalCockpitCaseBrowserRenderOptions {
   addCaseToBasket: (item: EvalCaseCatalogItem) => void;
   setManualEntryOpen: (open: boolean) => void;
   renderManualEntry: () => unknown;
+  /** The case table beside the preview of the case picked in it. */
+  renderSplit: (list: TemplateResult, detail: () => unknown) => unknown;
 }
 
 function renderManualToggle(options: EvalCockpitCaseBrowserRenderOptions) {
@@ -60,8 +64,127 @@ function renderManualToggle(options: EvalCockpitCaseBrowserRenderOptions) {
     ${options.manualEntryOpen ? options.renderManualEntry() : nothing}`;
 }
 
+function renderCaseRow(options: EvalCockpitCaseBrowserRenderOptions, item: EvalCaseCatalogItem) {
+  return html`<div
+    class=${`reference-table case-row ${options.previewCaseId === item.id ? 'previewing' : ''}`}
+    @click=${() => {
+      options.setPreviewCaseId(options.previewCaseId === item.id ? '' : item.id);
+    }}
+  >
+    <div>
+      <button
+        class="case-open"
+        data-testid="eval-case-open"
+        data-row-id=${item.id}
+        aria-expanded=${options.previewCaseId === item.id}
+      >
+        ${item.primary}
+      </button>
+      <small>${item.secondary}</small>
+    </div>
+    <span class="badge muted-badge">${item.kind === 'merged-pr' ? 'merged PR' : item.kind}</span>
+    <span class=${`run-type-chip ${item.carrierType ?? item.taskProfile}`}
+      >${item.carrierLabel ?? (item.taskProfile === 'fix-bug' ? 'BUG' : 'DEV')}</span
+    >
+    <span><small>${item.project}</small></span>
+    <span class="status-stack">
+      <small>${item.sourceStatusLabel}</small>
+      ${item.runStatusLabel ? html`<small>${item.runStatusLabel}</small>` : nothing}
+    </span>
+    <span><small>${formatCaseDate(item)}</small></span>
+    <button
+      class="eval-button primary add-reference"
+      ?disabled=${!item.selectable}
+      @click=${(e: Event) => {
+        e.stopPropagation();
+        options.addCaseToBasket(item);
+      }}
+    >
+      Add case
+    </button>
+  </div>`;
+}
+
+function renderCaseTable(options: EvalCockpitCaseBrowserRenderOptions) {
+  return html`<div class="reference-table-wrap">
+    <div class="reference-table reference-head">
+      ${[
+        ['title', 'Title'],
+        ['kind', 'Kind'],
+        ['profile', 'Profile'],
+        ['project', 'Project'],
+        ['status', 'Status'],
+        ['date', 'Date'],
+      ].map(
+        ([key, label]) => html`
+          <button class="sort-head" @click=${() => options.setCaseSort(key as EvalCaseSortKey)}>
+            ${label}${options.caseSortKey === key
+              ? ` ${options.caseSortDirection === 'asc' ? '↑' : '↓'}`
+              : ''}
+          </button>
+        `,
+      )}
+      <span>Action</span>
+    </div>
+    <div class="reference-table-body">
+      ${options.items.length
+        ? options.items.map((item) => renderCaseRow(options, item))
+        : html`<div class="empty-state">No cases match the current filters.</div>`}
+    </div>
+  </div>`;
+}
+
+function renderCasePreview(options: EvalCockpitCaseBrowserRenderOptions) {
+  const { preview } = options;
+  if (!preview) return nothing;
+  return html`<div class="case-preview" data-testid="eval-case-preview">
+    <div class="preview-title">${preview.primary}</div>
+    <div class="eval-muted">${preview.secondary}</div>
+    ${options.renderPreviewLinks(preview)} ${options.renderPreviewStats(preview)}
+    <dl>
+      <dt>Source</dt>
+      <dd>${preview.kind}</dd>
+      <dt>Project</dt>
+      <dd>${preview.project}</dd>
+      <dt>Run type</dt>
+      <dd>${preview.carrierLabel ?? preview.taskProfile}</dd>
+      <dt>Source status</dt>
+      <dd>${preview.sourceStatusLabel}</dd>
+      ${preview.runStatusLabel
+        ? html`<dt>Run status</dt>
+            <dd>${preview.runStatusLabel}</dd>`
+        : nothing}
+      <dt>Selectable</dt>
+      <dd>${preview.suitabilityLabel}</dd>
+      <dt>Date</dt>
+      <dd>${formatCaseDate(preview)}</dd>
+      <dt>Task profile</dt>
+      <dd>${preview.taskProfile}</dd>
+      ${preview.runId
+        ? html`<dt>Run</dt>
+            <dd>${preview.runId}</dd>`
+        : nothing}
+      ${preview.familyId
+        ? html`<dt>Family</dt>
+            <dd>${preview.familyId}</dd>`
+        : nothing}
+      <dt>Source key</dt>
+      <dd>${preview.sourceKey}</dd>
+    </dl>
+    ${preview.warnings.length
+      ? html`<div class="eval-error slim">${preview.warnings.join(' ')}</div>`
+      : nothing}
+    <button
+      class="eval-button primary"
+      ?disabled=${!preview.selectable}
+      @click=${() => options.addCaseToBasket(preview)}
+    >
+      Add case
+    </button>
+  </div>`;
+}
+
 export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRenderOptions) {
-  const preview = options.preview;
   return html`
     ${options.referencePickerOpen
       ? html`
@@ -165,129 +288,7 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                   `,
                 )}
               </div>
-              <div class="reference-picker-layout">
-                <div class="reference-table-wrap">
-                  <div class="reference-table reference-head">
-                    ${[
-                      ['title', 'Title'],
-                      ['kind', 'Kind'],
-                      ['profile', 'Profile'],
-                      ['project', 'Project'],
-                      ['status', 'Status'],
-                      ['date', 'Date'],
-                    ].map(
-                      ([key, label]) => html`
-                        <button
-                          class="sort-head"
-                          @click=${() => options.setCaseSort(key as EvalCaseSortKey)}
-                        >
-                          ${label}${options.caseSortKey === key
-                            ? ` ${options.caseSortDirection === 'asc' ? '↑' : '↓'}`
-                            : ''}
-                        </button>
-                      `,
-                    )}
-                    <span>Action</span>
-                  </div>
-                  <div class="reference-table-body">
-                    ${options.items.length
-                      ? options.items.map(
-                          (item) => html`
-                            <div
-                              class=${`reference-table case-row ${options.previewCaseId === item.id ? 'previewing' : ''}`}
-                              @click=${() => {
-                                options.setPreviewCaseId(item.id);
-                              }}
-                            >
-                              <div>
-                                <div><strong>${item.primary}</strong></div>
-                                <small>${item.secondary}</small>
-                              </div>
-                              <span class="badge muted-badge"
-                                >${item.kind === 'merged-pr' ? 'merged PR' : item.kind}</span
-                              >
-                              <span class=${`run-type-chip ${item.carrierType ?? item.taskProfile}`}
-                                >${item.carrierLabel ??
-                                (item.taskProfile === 'fix-bug' ? 'BUG' : 'DEV')}</span
-                              >
-                              <span><small>${item.project}</small></span>
-                              <span class="status-stack">
-                                <small>${item.sourceStatusLabel}</small>
-                                ${item.runStatusLabel
-                                  ? html`<small>${item.runStatusLabel}</small>`
-                                  : nothing}
-                              </span>
-                              <span><small>${formatCaseDate(item)}</small></span>
-                              <button
-                                class="eval-button primary add-reference"
-                                ?disabled=${!item.selectable}
-                                @click=${(e: Event) => {
-                                  e.stopPropagation();
-                                  options.addCaseToBasket(item);
-                                }}
-                              >
-                                Add case
-                              </button>
-                            </div>
-                          `,
-                        )
-                      : html`<div class="empty-state">No cases match the current filters.</div>`}
-                  </div>
-                </div>
-                <div class="case-preview">
-                  ${preview
-                    ? html`
-                        <div class="eval-panel-title">Preview</div>
-                        <div class="preview-title">${preview.primary}</div>
-                        <div class="eval-muted">${preview.secondary}</div>
-                        ${options.renderPreviewLinks(preview)}
-                        ${options.renderPreviewStats(preview)}
-                        <dl>
-                          <dt>Source</dt>
-                          <dd>${preview.kind}</dd>
-                          <dt>Project</dt>
-                          <dd>${preview.project}</dd>
-                          <dt>Run type</dt>
-                          <dd>${preview.carrierLabel ?? preview.taskProfile}</dd>
-                          <dt>Source status</dt>
-                          <dd>${preview.sourceStatusLabel}</dd>
-                          ${preview.runStatusLabel
-                            ? html`<dt>Run status</dt>
-                                <dd>${preview.runStatusLabel}</dd>`
-                            : nothing}
-                          <dt>Selectable</dt>
-                          <dd>${preview.suitabilityLabel}</dd>
-                          <dt>Date</dt>
-                          <dd>${formatCaseDate(preview)}</dd>
-                          <dt>Task profile</dt>
-                          <dd>${preview.taskProfile}</dd>
-                          ${preview.runId
-                            ? html`<dt>Run</dt>
-                                <dd>${preview.runId}</dd>`
-                            : nothing}
-                          ${preview.familyId
-                            ? html`<dt>Family</dt>
-                                <dd>${preview.familyId}</dd>`
-                            : nothing}
-                          <dt>Source key</dt>
-                          <dd>${preview.sourceKey}</dd>
-                        </dl>
-                        ${preview.warnings.length
-                          ? html`<div class="eval-error slim">${preview.warnings.join(' ')}</div>`
-                          : nothing}
-                        <button
-                          class="eval-button primary"
-                          ?disabled=${!preview.selectable}
-                          @click=${() => options.addCaseToBasket(preview)}
-                        >
-                          Add case
-                        </button>
-                      `
-                    : html`<div class="empty-state">
-                        Select a case to preview source metadata.
-                      </div>`}
-                </div>
-              </div>
+              ${options.renderSplit(renderCaseTable(options), () => renderCasePreview(options))}
               ${renderManualToggle(options)}
             </section>
           </div>
@@ -295,3 +296,26 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
       : nothing}
   `;
 }
+
+/** After the cockpit's own styles, which draw the table and the dialog around it. */
+export const evalCasePickerStyles = css`
+  .reference-modal .work-inventory-layout.split {
+    grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  }
+  .reference-modal > * {
+    min-width: 0;
+  }
+  .case-open {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: bold;
+    text-align: left;
+    cursor: pointer;
+  }
+  .case-row:hover {
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+`;

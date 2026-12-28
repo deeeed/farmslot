@@ -7,6 +7,8 @@ import { buildEvalRunDisplay, type EvalCaseDefinition, type Run } from '@farmslo
 
 import { evalDatasetStore } from '../../../services/gateway/src/evals/dataset-store.js';
 import { proofInputFixture } from '../../../services/gateway/src/evals/first-output.test-support.js';
+import { outputManifestDigest } from '../../../services/gateway/src/run-completion/output.js';
+import { retainRunArtifacts } from '../../../services/gateway/src/run-completion/retained-artifacts.js';
 import {
   createRun,
   getRun,
@@ -187,6 +189,27 @@ const passed = await trial(
     fixTurn: { verdict: 'pass', retryCount: 1, delivered: true } as Blind['fixTurn'],
   },
 );
+// Enough files that run detail offers to filter them.
+const files = Array.from({ length: 10 }, (_, index) => ({
+  path: `artifacts/note-${index}.md`,
+  purpose: 'report',
+  type: 'markdown',
+}));
+const taskDir = path.join(project, 'eval-trial');
+mkdirSync(path.join(taskDir, 'artifacts'), { recursive: true });
+writeFileSync(path.join(taskDir, 'TASK.md'), 'Keep the cart total right.\n');
+for (const file of files) writeFileSync(path.join(taskDir, file.path), 'A note.\n');
+updateRun(passed, {
+  taskFile: path.join(taskDir, 'TASK.md'),
+  output: {
+    capturedAt: at,
+    workerFinished: true,
+    artifactManifest: files,
+    manifestDigest: outputManifestDigest(files),
+  },
+});
+await persistRunNow(getRun(passed)!, 'evals page proof files');
+await retainRunArtifacts(passed);
 const failed = await trial('Codex, no recipes', [], 'failed', 'codex', 'gpt-5.5', {});
 writeFileSync(
   output,

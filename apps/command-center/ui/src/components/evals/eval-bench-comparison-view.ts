@@ -8,6 +8,7 @@ import {
   evalBenchArmText,
   type EvalBenchComparison,
   type EvalBenchResult,
+  type EvalBenchTrial,
   formatHarnessModelLabel,
   Methods,
   resolveEvalHarnessIdentity,
@@ -25,6 +26,16 @@ import {
   exportEvalComparisonHtml,
   renderEvalComparisonBody,
 } from './eval-comparison-html.js';
+
+/** Whether two trials worked on the same pinned change, so they can be compared. */
+export function sameBenchCase(a: EvalBenchTrial, b: EvalBenchTrial): boolean {
+  return (
+    a.item === b.item &&
+    a.dataset === b.dataset &&
+    a.problemType === b.problemType &&
+    JSON.stringify(a.reference) === JSON.stringify(b.reference)
+  );
+}
 
 @customElement('eval-bench-comparison-view')
 export class EvalBenchComparisonView extends LitElement {
@@ -50,13 +61,6 @@ export class EvalBenchComparisonView extends LitElement {
         : undefined,
     );
   }
-  private showResults(): void {
-    this.view.state.update((values) => {
-      values.set(EVAL_BENCH_COMPARE, []);
-      values.set(EVAL_BENCH_TAB, 'patches');
-      values.set(EVAL_BENCH_FILE, '');
-    });
-  }
   private setTrials(first: string, second = ''): void {
     this.view.state.update((values) => {
       values.set(EVAL_BENCH_COMPARE, [first, second].filter(Boolean));
@@ -77,16 +81,7 @@ export class EvalBenchComparisonView extends LitElement {
     const ids = this.ids();
     const bench = this.bench;
     const first = bench?.trials.find((t) => t.runId === ids[0]);
-    const choices =
-      first && bench
-        ? bench.trials.filter(
-            (t) =>
-              t.item === first.item &&
-              t.dataset === first.dataset &&
-              t.problemType === first.problemType &&
-              JSON.stringify(t.reference) === JSON.stringify(first.reference),
-          )
-        : [];
+    const choices = first && bench ? bench.trials.filter((t) => sameBenchCase(t, first)) : [];
     const cases = [
       ...new Map(
         (this.bench?.trials ?? []).map((t) => [
@@ -109,7 +104,6 @@ export class EvalBenchComparisonView extends LitElement {
       : [];
     return html`<div class="comparison-shell">
       <nav>
-        <button @click=${() => this.showResults()}>Results</button>
         <button @click=${() => void this.data.retry()}>Refresh</button>
         <button
           ?disabled=${!data}
@@ -130,10 +124,7 @@ export class EvalBenchComparisonView extends LitElement {
               (t) =>
                 html`<option
                   value=${t.runId}
-                  .selected=${first?.item === t.item &&
-                  first.dataset === t.dataset &&
-                  first.problemType === t.problemType &&
-                  JSON.stringify(first.reference) === JSON.stringify(t.reference)}
+                  .selected=${Boolean(first && sameBenchCase(first, t))}
                 >
                   ${t.item} · ${t.problemType}
                 </option>`,

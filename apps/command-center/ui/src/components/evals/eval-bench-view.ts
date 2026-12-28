@@ -1,9 +1,11 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
   EVAL_BENCH_COMPARE,
+  EVAL_BENCH_FILE,
   EVAL_BENCH_GROUP_BY,
+  EVAL_BENCH_TAB,
   evalBenchArchiveNotice,
   evalBenchArmText,
   evalBenchCostSaving,
@@ -24,15 +26,16 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import './eval-bench-comparison-view.js';
-
 import { getState, subscribe } from '../../state.js';
+import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { sameBenchCase } from './eval-bench-comparison-view.js';
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { renderEvalLiveScorecards } from './eval-live-scorecards.js';
+import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 
 function display(value: number | null | undefined): string {
   return value == null
@@ -47,6 +50,16 @@ function cost(value: number | null | undefined): string {
 export class EvalBenchView extends LitElement {
   private readonly data = new ResourceQueryController<EvalBenchResult>(this);
   private readonly view = new ViewStateController(this);
+  private readonly split = new EvalSplitController(this, {
+    // Without the archive there is nothing to compare, and the list says why.
+    selected: () => (this.data.state.data ? (this.compared()[0] ?? '') : ''),
+    close: () =>
+      this.view.state.update((values) => {
+        values.set(EVAL_BENCH_COMPARE, []);
+        values.set(EVAL_BENCH_TAB, 'patches');
+        values.set(EVAL_BENCH_FILE, '');
+      }, 'replace'),
+  });
 
   @state() private runs = getState().runsObservation;
   private unsubscribe?: () => void;
@@ -60,6 +73,41 @@ export class EvalBenchView extends LitElement {
   disconnectedCallback(): void {
     this.unsubscribe?.();
     super.disconnectedCallback();
+  }
+  private compared(): readonly string[] {
+    return this.view.state.get(EVAL_BENCH_COMPARE);
+  }
+  private compare(...runIds: string[]): void {
+    if (runIds.join() === this.compared().join()) return this.split.close();
+    this.view.state.update((values) => {
+      values.set(EVAL_BENCH_COMPARE, runIds);
+      values.set(EVAL_BENCH_FILE, '');
+    });
+  }
+  /** A press on the row opens the trial, except on what the row itself offers. */
+  private readonly pressRow = (event: MouseEvent, trial: EvalBenchTrial): void => {
+    if (event.target instanceof Element && event.target.closest('a, button')) return;
+    this.compare(trial.runId);
+  };
+  private trialButtons(trial: EvalBenchTrial, open: EvalBenchTrial | undefined) {
+    const expanded = this.compared().includes(trial.runId);
+    const pairs = open && open.runId !== trial.runId && sameBenchCase(open, trial);
+    return html`<button
+        data-testid="eval-open-bench-trial"
+        data-row-id=${trial.runId}
+        aria-expanded=${expanded}
+        @click=${() => this.compare(trial.runId)}
+      >
+        Compare
+      </button>
+      ${pairs && !expanded
+        ? html`<button
+            data-testid="eval-compare-with-open"
+            @click=${() => this.compare(open.runId, trial.runId)}
+          >
+            Add to comparison
+          </button>`
+        : nothing}`;
   }
   private groupBy(): EvalBenchGroupMode {
     return this.view.state.get(EVAL_BENCH_GROUP_BY);
@@ -111,10 +159,22 @@ export class EvalBenchView extends LitElement {
     </button>`;
   }
   render() {
+    return this.split.render({
+      testId: 'eval-bench-layout',
+      label: 'Trial comparison',
+      list: this.list(),
+      detail: () =>
+        html`<eval-bench-comparison-view
+          .bench=${this.data.state.data ?? null}
+        ></eval-bench-comparison-view>`,
+      runIds: this.compared(),
+      // Its own pickers change the trials, and keep their focus while they do.
+      detailKey: 'comparison',
+    });
+  }
+  private list() {
     const { data } = this.data.state;
     const { state: view } = this.view;
-    if (data && view.get(EVAL_BENCH_COMPARE).length)
-      return html`<eval-bench-comparison-view .bench=${data}></eval-bench-comparison-view>`;
     const live = (this.runs.data?.runs ?? []).filter(isEvalTrialRun);
     const archived = data?.trials ?? [];
     const liveRows = filterEvalScorecardRuns(live, view);
@@ -257,6 +317,8 @@ export class EvalBenchView extends LitElement {
     </section>`;
   }
   private trialTable(trials: EvalBenchTrial[]) {
+    const compared = this.compared();
+    const open = this.data.state.data?.trials.find((t) => t.runId === compared[0]);
     return html`<section class="eval-panel">
       <h3>Trials and pinned originals</h3>
       <div class="table-scroll">
@@ -274,7 +336,10 @@ export class EvalBenchView extends LitElement {
           <tbody>
             ${trials.map((t) => {
               const harness = this.trialHarness(t);
-              return html`<tr>
+              return html`<tr
+                class="trial-row ${compared.includes(t.runId) ? 'selected' : ''}"
+                @click=${(event: MouseEvent) => this.pressRow(event, t)}
+              >
                 <td>
                   <strong>${t.item}</strong><br />
                   <span class="harness-model-cell" data-testid="eval-bench-trial-harness">
@@ -290,11 +355,9 @@ export class EvalBenchView extends LitElement {
                     <span class="harness-sep">×</span>
                     <strong>${t.model}</strong>
                   </span>
-                  <br /><button @click=${() => this.view.state.set(EVAL_BENCH_COMPARE, [t.runId])}>
-                    Compare</button
-                  ><br /><small>${t.area} · ${t.sizeClass} · ${evalBenchArmText(t)}</small><br /><a
-                    href=${`#run/${encodeURIComponent(t.runId)}`}
-                    >${t.runId.slice(0, 8)}</a
+                  <br />${this.trialButtons(t, open)}<br /><small
+                    >${t.area} · ${t.sizeClass} · ${evalBenchArmText(t)}</small
+                  ><br /><a href=${`#run/${encodeURIComponent(t.runId)}`}>${t.runId.slice(0, 8)}</a
                   ><br /><small
                     >${t.reference.base || 'Base unavailable'} →
                     ${t.reference.head || 'Original unavailable'}</small
@@ -341,6 +404,7 @@ export class EvalBenchView extends LitElement {
   static styles = [
     evalCockpitStyles,
     evalFilterBarStyles,
+    evalSplitStyles,
     css`
       :host {
         display: block;
@@ -369,6 +433,17 @@ export class EvalBenchView extends LitElement {
       }
       button {
         cursor: pointer;
+      }
+      button:hover,
+      button[aria-expanded='true'],
+      .trial-row:hover {
+        background: ${unsafeCSS(colors.bgCardHover)};
+      }
+      .trial-row {
+        cursor: pointer;
+      }
+      .trial-row.selected {
+        ${unsafeCSS(selectedItemDeclarations)}
       }
       a {
         color: #a5a8ff;

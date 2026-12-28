@@ -1,6 +1,6 @@
 import { css, unsafeCSS } from 'lit';
 
-import { colors } from '../../styles/theme-tokens.js';
+import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
 import { planningChoiceStyles } from '../shared/planning-controls.js';
 
 import { armResourceStyles } from './eval-cockpit-arm-resources.js';
@@ -18,7 +18,8 @@ export const datasetStyles = [
       line-height: 1.5;
       overflow-wrap: anywhere;
     }
-    :host(eval-dataset-view) {
+    :host(:is(eval-dataset-view, eval-live-bakeoff)) {
+      display: block;
       height: 100%;
     }
     .eval-cockpit {
@@ -220,3 +221,21 @@ export const datasetStyles = [
     }
   `,
 ];
+
+/** Every case of the open dataset, one press apart, and the wider detail its matrix needs. */
+export const caseListStyles = css`
+  :host {
+    --eval-split-columns: minmax(300px, 1fr) minmax(0, 2fr);
+  }
+  .case-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 128px;
+    overflow-y: auto;
+    padding: 3px;
+  }
+  .case-list button[aria-current='true'] {
+    ${unsafeCSS(selectedItemDeclarations)}
+  }
+`;

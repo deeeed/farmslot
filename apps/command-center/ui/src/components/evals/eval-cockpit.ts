@@ -22,6 +22,7 @@ import '../queue/dispatch-queue-panel.js';
 import { type AppState, getState, subscribe } from '../../state.js';
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
 
+import { evalCasePickerStyles } from './eval-cockpit-case-renderer.js';
 import { renderEvalCockpitOperationalSummary } from './eval-cockpit-operational-renderer.js';
 import { renderEvalCockpitPackageMatrix } from './eval-cockpit-package-renderer.js';
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
@@ -35,6 +36,7 @@ import { EvalCoverageController } from './eval-coverage.js';
 import { evalLaunchProblems } from './eval-dataset-launch.js';
 import { renderEvalLaunchPlan } from './eval-launch-plan-renderer.js';
 import { evalWizardStyles, renderEvalLaunchWizard } from './eval-launch-wizard-renderer.js';
+import { evalSplitStyles } from './eval-split-panel.js';
 import {
   evalCaseBadgeStyles,
   evalPageStyles,
@@ -264,7 +266,7 @@ export class EvalCockpit extends EvalCockpitSuite {
     return html`${renderEvalResultsSwitch(mode, (next) =>
       state.update((values) => openEvalsResults(values, next)),
     )}${mode === 'live'
-      ? html`<div class="eval-cockpit"><eval-live-bakeoff></eval-live-bakeoff></div>`
+      ? html`<eval-live-bakeoff></eval-live-bakeoff>`
       : html`<eval-bench-view></eval-bench-view>`}`;
   }
 
@@ -280,5 +282,7 @@ export class EvalCockpit extends EvalCockpitSuite {
     evalPageStyles,
     evalWizardStyles,
     evalCaseBadgeStyles,
+    evalSplitStyles,
+    evalCasePickerStyles,
   ];
 }

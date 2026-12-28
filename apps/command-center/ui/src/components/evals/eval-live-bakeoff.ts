@@ -1,4 +1,4 @@
-import { html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
@@ -15,17 +15,24 @@ import {
   runDisplayTitle,
   type RunGetResult,
   type RunListRow,
+  type ViewStateField,
+  viewTextField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import '../runs/run-detail.js';
+
 import { getResourceCache } from '../../resource-cache.js';
 import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../state.js';
+import { buildHash, hashRoute, parseHashRoute } from '../../utils/url-state.js';
 import { ViewStateController } from '../../utils/view-state.js';
+import { runInventoryHashFromDetail } from '../runs/run-detail-url-state.js';
 import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
+import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 
 function frozenHead({ run }: RunGetResult) {
   for (const step of run.steps) {
@@ -41,12 +48,30 @@ function frozenHead({ run }: RunGetResult) {
   return null;
 }
 
+const RUN = viewTextField('run');
+/** The open run, under the parameter run detail knows. Older links name it as a held candidate. */
+const OPEN_RUN: ViewStateField<string> = {
+  key: RUN.key,
+  read: (params) => RUN.read(params) || EVAL_DATASET_VIEW.hold.read(params),
+  write: (params, runId) => {
+    // The step, files and evidence picked in one run mean nothing in the next, or in the list.
+    const kept = parseHashRoute(runInventoryHashFromDetail(buildHash('evals', params))).params;
+    for (const key of [...params.keys()]) if (!kept.has(key)) params.delete(key);
+    EVAL_DATASET_VIEW.hold.write(params, '');
+    RUN.write(params, runId);
+  },
+};
+
 @customElement('eval-live-bakeoff')
 export class EvalLiveBakeoff extends LitElement {
   @state() private observation = getState().runsObservation;
   private readonly view = new ViewStateController(this).state;
+  private readonly split = new EvalSplitController(this, {
+    selected: () => this.inspecting,
+    close: () => this.view.set(OPEN_RUN, '', 'replace'),
+  });
   private get inspecting() {
-    return this.view.get(EVAL_DATASET_VIEW.hold);
+    return this.view.get(OPEN_RUN);
   }
   private readonly detail = new ResourceQueryController<RunGetResult>(this);
   private unsub?: () => void;
@@ -60,16 +85,32 @@ export class EvalLiveBakeoff extends LitElement {
     super.disconnectedCallback();
   }
   private inspect(runId: string) {
-    this.view.set(EVAL_DATASET_VIEW.hold, this.inspecting === runId ? '' : runId);
+    if (this.inspecting === runId) this.split.close();
+    else this.view.set(OPEN_RUN, runId);
+  }
+  private get held() {
+    return this.observation.data?.runs.some(
+      (run) => run.id === this.inspecting && run.completionPolicy === 'hold-for-promotion',
+    );
   }
   protected override willUpdate() {
-    const runId = this.inspecting;
-    const current =
-      runId &&
-      this.observation.data?.runs.some(
-        (run) => run.id === runId && run.completionPolicy === 'hold-for-promotion',
-      );
-    this.detail.setQuery(current ? resourceQuery(Methods.RUN_GET, { runId }) : undefined);
+    this.detail.setQuery(
+      this.held ? resourceQuery(Methods.RUN_GET, { runId: this.inspecting }) : undefined,
+    );
+  }
+  private openButton(run: RunListRow, label: string) {
+    return html`<button
+      class="case"
+      data-testid="eval-open-trial"
+      data-row-id=${run.id}
+      aria-expanded=${this.inspecting === run.id}
+      @click=${() => this.inspect(run.id)}
+    >
+      ${label}
+    </button>`;
+  }
+  private cardClass(run: RunListRow) {
+    return `eval-panel eval-open-card ${this.inspecting === run.id ? 'selected' : ''}`;
   }
   private receipt() {
     const { data, error } = this.detail.state;
@@ -92,9 +133,9 @@ export class EvalLiveBakeoff extends LitElement {
     const { metrics } = run;
     const view = evalRunIdentityView(run);
     const rounds = evalRunFixRounds(run);
-    return html`<article class="eval-panel" data-testid="eval-live-trial">
+    return html`<article class=${this.cardClass(run)} data-testid="eval-live-trial">
       <div class="eval-panel-head">
-        <strong>${view?.trialLabel || view?.arm || run.variant || run.id.slice(0, 8)}</strong>
+        ${this.openButton(run, view?.trialLabel || view?.arm || run.variant || run.id.slice(0, 8))}
         <span class="status-pill ${run.status}">${run.status}</span>
       </div>
       <p>
@@ -109,7 +150,7 @@ export class EvalLiveBakeoff extends LitElement {
           >`
         : nothing}
       ${this.usage(run)}
-      <a href=${`#run/${encodeURIComponent(run.id)}`}>Run ${run.id.slice(0, 8)}</a>
+      <small>Run ${run.id.slice(0, 8)}</small>
     </article>`;
   }
   private group({ kind, runs, active }: EvalRunGroup<RunListRow>) {
@@ -134,11 +175,10 @@ export class EvalLiveBakeoff extends LitElement {
   }
   private card(run: RunListRow) {
     const { metrics } = run;
-    const selected = this.inspecting === run.id;
-    return html`<article class="eval-panel">
+    return html`<article class=${this.cardClass(run)} data-testid="eval-live-hold">
       <div class="eval-panel-head">
-        <strong>${run.variant || metrics.actualModel || metrics.model || run.id}</strong
-        ><span class="badge">${run.completionPolicy}</span>
+        ${this.openButton(run, run.variant || metrics.actualModel || metrics.model || run.id)}
+        <span class="badge">${run.completionPolicy}</span>
       </div>
       <p>
         ${[metrics.runner, metrics.actualModel ?? metrics.model, run.slotId]
@@ -147,16 +187,45 @@ export class EvalLiveBakeoff extends LitElement {
       </p>
       <strong>${run.status}</strong> ·
       ${run.prNumber ? `Published PR #${run.prNumber}` : 'No PR recorded'} ${this.usage(run)}
-      <div class="eval-panel-head">
-        <a href=${`#run/${encodeURIComponent(run.id)}`}>Run ${run.id.slice(0, 8)}</a>
-        <button class="eval-button" aria-expanded=${selected} @click=${() => this.inspect(run.id)}>
-          Inspect hold
-        </button>
-      </div>
-      ${selected ? this.receipt() : nothing}
+      <small>Run ${run.id.slice(0, 8)}</small>
     </article>`;
   }
+  /**
+   * Run detail writes its artifact and evidence choices as links to the run's own page, some without
+   * a navigation. The page then has to follow, or Evals would stay shown under another address.
+   */
+  private readonly followRunLink = {
+    // Some of its viewers stop their clicks, so these are seen on the way in.
+    capture: true,
+    handleEvent: () => {
+      const runId = this.inspecting;
+      requestAnimationFrame(() => {
+        if (this.isConnected && hashRoute() === `run/${runId}`)
+          window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+    },
+  };
+  private runPanel() {
+    return html`<div
+      class="run-panel"
+      @click=${this.followRunLink}
+      @input=${this.followRunLink}
+      @keydown=${this.followRunLink}
+    >
+      ${this.held ? html`<div class="eval-panel">${this.receipt()}</div>` : nothing}
+      <run-detail .runId=${this.inspecting} embedded></run-detail>
+    </div>`;
+  }
   override render() {
+    return this.split.render({
+      testId: 'eval-live-layout',
+      label: 'Trial',
+      list: html`<div class="eval-cockpit">${this.list()}</div>`,
+      detail: () => this.runPanel(),
+      runIds: [this.inspecting],
+    });
+  }
+  private list() {
     const { error, data, status } = this.observation;
     const listed = evalRunGroups(data?.runs ?? []).flatMap((group) => group.runs);
     const matching = filterEvalRuns(listed, this.view);
@@ -198,5 +267,21 @@ export class EvalLiveBakeoff extends LitElement {
         : nothing}
       ${evalRunGroups(matching).map((group) => this.group(group))}`;
   }
-  static override styles = [datasetStyles, evalRunBadgeStyles, evalFilterBarStyles];
+  static override styles = [
+    datasetStyles,
+    evalRunBadgeStyles,
+    evalFilterBarStyles,
+    evalSplitStyles,
+    css`
+      .run-panel {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+      run-detail {
+        flex: 1;
+        min-height: 0;
+      }
+    `,
+  ];
 }
