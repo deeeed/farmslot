@@ -102,6 +102,36 @@ test('two datasets share one stored case, and a fresh store reads the same data'
   assert.equal(seeded.dataset.items[0]?.datasetItemId, first.case.caseId);
 });
 
+test('metadata edits made at once all last, through either dataset', async () => {
+  await create({ datasetId: 'one', label: 'One' });
+  await create({ datasetId: 'two', label: 'Two' });
+  const { case: stored } = await upsert('one', { metadata: { split: 'dev', domain: 'cart' } });
+  await upsert('two', {});
+  const patch = (datasetId: string, metadataPatch: unknown) =>
+    call<EvalDatasetCaseUpsertResult>(Methods.EVAL_DATASET_CASE_UPSERT, {
+      datasetId,
+      case: {
+        caseId: stored.caseId,
+        taskProfile: stored.taskProfile,
+        source: stored.source,
+        objectiveHash: stored.objectiveHash,
+      },
+      metadataPatch,
+    });
+  await Promise.all([
+    patch('one', { jiraKey: 'SHOP-1' }),
+    patch('two', { cohort: 'wave-3' }),
+    patch('one', { domain: '' }),
+  ]);
+  const [entry] = (await get('two')).cases;
+  assert.deepEqual(entry?.metadata, { split: 'dev', jiraKey: 'SHOP-1', cohort: 'wave-3' });
+  assert.equal(entry?.objectiveHash, stored.objectiveHash);
+  assert.equal(entry?.problemStatement, stored.problemStatement);
+  for (const refused of [{ prUrl: 'javascript:alert(1)' }, { split: 1 }, 'split', null])
+    await assert.rejects(patch('one', refused), { code: 'EVAL_DATASET_INVALID' });
+  assert.deepEqual((await get('one')).cases[0], entry);
+});
+
 test('a stored case never changes what it asks', async () => {
   await create({ datasetId: 'wave', label: 'Wave' });
   const { case: stored } = await upsert('wave', { caseId: 'price-flicker' });

@@ -6,6 +6,7 @@ import {
   evalRunFixRounds,
   evalRunIdentityView,
   evalRunModel,
+  isTerminalRunStatus,
   type RunListRow,
 } from '@farmslot/protocol';
 
@@ -49,7 +50,10 @@ function renderCard(run: RunListRow, { baseline, pin }: EvalLiveTrialCards) {
     ${view?.trialLabel && view.arm ? html`<span class="badge">${view.arm}</span>` : nothing}
     <strong class="status-pill ${run.status}">${run.status}</strong>
     ${rounds ? html`<div>${evalFixRoundsLabel(rounds)}</div>` : nothing}
-    ${evalUsageLines(evalLiveUsage(run), isBase ? undefined : baseline?.usage).map(
+    ${evalUsageLines(
+      evalLiveUsage(run),
+      isBase || !isTerminalRunStatus(run.status) ? undefined : baseline?.usage,
+    ).map(
       ({ text, delta, better }) =>
         // Less is only better in a trial that finished, so no other one is coloured.
         html`<div>

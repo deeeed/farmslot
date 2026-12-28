@@ -159,6 +159,7 @@ const [first, second] = [
   }),
 ];
 await trial('Unmetered arm', 'failed', { runner: 'pi', model: 'local', sessionTurns: 5 });
+await trial('Running arm', 'monitoring', { runner: 'codex', model: 'gpt-5.5', sessionTurns: 3 });
 
 const bench = path.join(process.env.FARMSLOT_EVAL_DATASET_ROOT!, 'trial-records');
 mkdirSync(bench, { recursive: true });

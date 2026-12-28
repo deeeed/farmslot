@@ -10,7 +10,6 @@ import {
   type EvalDatasetCase,
   type EvalDatasetCaseUpsertParams,
   type EvalDatasetCaseUpsertResult,
-  type EvalDatasetGetResult,
   Methods,
   withEvalCaseProvenance,
 } from '@farmslot/protocol';
@@ -53,20 +52,11 @@ export class EvalCaseProvenance extends LitElement {
     if (this.error) return;
     this.busy = true;
     try {
-      const { datasetId } = this;
-      const { caseId } = this.entry;
-      // An upsert replaces the metadata whole, and the page may show a saved copy of the case.
-      const { cases } = await gateway.request<EvalDatasetGetResult>(Methods.EVAL_DATASET_GET, {
-        datasetId,
-      });
-      const current = cases.find((entry) => entry.caseId === caseId);
-      if (!current) throw new Error('This case is no longer in the dataset.');
+      // Only what was typed: the page may show a saved copy, and someone else may edit the rest.
       const params: EvalDatasetCaseUpsertParams = {
-        datasetId,
-        case: {
-          ...evalStoredCaseFields(current),
-          metadata: withEvalCaseProvenance(current.metadata, draft),
-        },
+        datasetId: this.datasetId,
+        case: evalStoredCaseFields(this.entry),
+        metadataPatch: draft,
       };
       await gateway.request<EvalDatasetCaseUpsertResult>(Methods.EVAL_DATASET_CASE_UPSERT, params);
       this.draft = null;

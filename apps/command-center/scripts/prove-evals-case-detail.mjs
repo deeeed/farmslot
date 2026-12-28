@@ -59,7 +59,7 @@ async function proveCase(context, size) {
   const { drive, runs } = context;
   const route = `#evals?view=datasets&dataset=${runs.datasetId}`;
   await open(context, `${route}&evalCase=cart-total`);
-  const seen = await drive.reach((s) => s.live.length === 3 && s.archived.length === 2, 'the case');
+  const seen = await drive.reach((s) => s.live.length === 4 && s.archived.length === 2, 'the case');
   assert.deepEqual(seen.links, {
     pr: [
       'PRexample/shop#101 ↗',
@@ -113,7 +113,7 @@ async function proveTrials(context, size) {
   const pinned = await drive.reach((s) => s.liveBase[0] === runs.first, 'a live baseline');
   assert.match(pinned.hash, new RegExp(`evalBase=${runs.first}`));
   assert.match(pinned.liveNote, /Compared with Codex arm/);
-  // The failed trial recorded only its turns.
+  // The failed trial recorded only its turns, and the running one is not compared yet.
   assert.deepEqual([...pinned.deltas].sort(), ['+$0.2500', '+6 turns', '−15 turns', '−2.5 min']);
   assert.ok(pinned.live.some((card) => /Claude arm.*claude · claude-opus.*done/.test(card)));
   assert.equal(pinned.archived.length, 2, 'the archived cards stay');
@@ -129,7 +129,7 @@ async function proveTrials(context, size) {
     await drive.click(`ids('${link}').find(e=>e.getAttribute('href')==='${hash}')`);
     await drive.reach((s) => s.detail && s.hash.startsWith(`#run/${runs.second}`), hash);
     await open(context, pinned.hash);
-    await drive.reach((s) => s.live.length === 3, 'back to the case');
+    await drive.reach((s) => s.live.length === 4, 'back to the case');
   }
   log(`${size}-trials`);
 }
@@ -196,6 +196,18 @@ async function proveEdit(context, size, route) {
     }),
     /jiraUrl/,
   );
+  // Someone else edits another field while this form is open.
+  const cohort = `wave-${size}`;
+  await call('eval.dataset.case.upsert', {
+    datasetId: runs.datasetId,
+    case: {
+      caseId: 'receipt',
+      taskProfile: before.taskProfile,
+      source: before.source,
+      objectiveHash: before.objectiveHash,
+    },
+    metadataPatch: { cohort },
+  });
   await replace('jiraUrl', `https://jira.example.com/browse/${key}`);
   await shot(context, `${size}-provenance-edit`, test('eval-case-choice'));
   await drive.click(test('eval-provenance-save'));
@@ -204,6 +216,7 @@ async function proveEdit(context, size, route) {
   const after = await read();
   assert.deepEqual(after.metadata, {
     split: 'dev',
+    cohort,
     jiraKey: key,
     jiraUrl: `https://jira.example.com/browse/${key}`,
   });

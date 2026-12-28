@@ -7,6 +7,8 @@ import {
   type EvalDatasetGetResult,
   evalExperimentSource,
   evalLaunchCaseProblem,
+  type EvalMetadata,
+  type EvalPackageSource,
   type EvalReviewRange,
   evalRunDisplay,
   type EvalRunDisplayCarrier,
@@ -120,6 +122,19 @@ function runTicket(run: ImportRun) {
     : { jiraKey: evalRunDisplay(run)?.jiraKey };
 }
 
+/** What the run recorded, without its ticket when the case already names another one. */
+function recordedProvenance(source: EvalPackageSource, own?: EvalMetadata, run?: ImportRun) {
+  const { jiraKey, jiraUrl, ...rest } = evalSourceProvenance(source, run && runTicket(run));
+  const ticket = {
+    ...(jiraKey ? { jiraKey } : {}),
+    ...(jiraUrl ? { jiraUrl } : {}),
+  };
+  const other = (['jiraKey', 'jiraUrl'] as const).some(
+    (key) => own?.[key] !== undefined && own[key] !== ticket[key],
+  );
+  return other ? rest : { ...rest, ...ticket };
+}
+
 /** The case to store for a trial, from the case its experiment recorded, or why it cannot be. */
 export function evalImportCase(
   stored: EvalCase | undefined,
@@ -157,7 +172,7 @@ export function evalImportCase(
   });
   if (problem) return { problem };
   // Operator-only: where the case comes from, which no launch sends to a worker.
-  const kept = { ...evalSourceProvenance(source, run && runTicket(run)), ...metadata };
+  const kept = { ...recordedProvenance(source, metadata, run), ...metadata };
   const fields: ImportFields = {
     source,
     taskProfile,
@@ -193,17 +208,18 @@ export function evalImportStoredCase(
   return undefined;
 }
 
-/** What adds a stored case to one more dataset and changes nothing the others show. */
+/** What names a stored case in an upsert. Every field left out keeps its stored value. */
 export function evalStoredCaseFields(entry: EvalDatasetCase): ImportFields {
-  const {
-    version: _version,
-    kind: _kind,
-    project: _project,
-    createdAt: _createdAt,
-    updatedAt: _updatedAt,
-    ...fields
-  } = entry;
-  return fields;
+  const { caseId, taskProfile, source, objectiveHash, proof, baseCommit, headCommit } = entry;
+  return {
+    caseId,
+    taskProfile,
+    source,
+    objectiveHash,
+    ...(proof ? { proof } : {}),
+    ...(baseCommit ? { baseCommit } : {}),
+    ...(headCommit ? { headCommit } : {}),
+  };
 }
 
 export interface EvalImportDestination {

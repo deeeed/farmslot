@@ -60,6 +60,11 @@ export interface EvalDatasetCaseUpsertParams {
     /** SHA-256 of `problemStatement` when omitted. A stored case's objective never changes. */
     objectiveHash?: string;
   };
+  /**
+   * Metadata keys to change, leaving the others as stored; empty text removes a key. Unlike
+   * `case.metadata`, which replaces the whole, two edits at once both last.
+   */
+  metadataPatch?: Record<string, string>;
 }
 export interface EvalDatasetCaseUpsertResult {
   dataset: EvalDatasetManifest;

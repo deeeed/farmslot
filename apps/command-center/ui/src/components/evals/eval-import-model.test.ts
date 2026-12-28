@@ -173,6 +173,11 @@ test('an import keeps the commits and ticket its run recorded, and metadata set 
     mergedAt: '2026-02-03T00:00:00Z',
   });
   assert.equal(metadata(byHand)?.metadata?.jiraKey, 'SHOP-7');
+  assert.equal(metadata(byHand)?.metadata?.jiraUrl, undefined, 'not the address of SHOP-42');
+  const sameTicket = { ...byHand, metadata: { jiraKey: 'SHOP-42' } };
+  assert.match(String(metadata(sameTicket)?.metadata?.jiraUrl), /SHOP-42$/);
+  const otherUrl = { ...byHand, metadata: { jiraUrl: 'https://jira.example.com/browse/SHOP-7' } };
+  assert.equal(metadata(otherUrl)?.metadata?.jiraKey, undefined, 'nor its key beside another URL');
   assert.equal(metadata(byHand)?.metadata?.split, 'dev');
   assert.equal(metadata(byHand)?.objectiveHash, evalCase.objectiveHash);
   assert.equal(metadata(byHand)?.problemStatement, evalCase.problemStatement);
@@ -200,8 +205,6 @@ test('a stored case is reused only for the same project, target and problem', ()
     taskProfile: 'fix-bug',
     source: entry.source,
     objectiveHash: 'digest',
-    candidateStrategies: [],
-    label: 'By hand',
   });
 });
 

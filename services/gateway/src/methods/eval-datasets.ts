@@ -12,6 +12,7 @@ import {
   evalReviewRangeProblem,
   isEvalDatasetCaseFields,
   isRecord,
+  withEvalCaseProvenance,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -56,7 +57,15 @@ export async function evalDatasetCaseUpsert(
   }
   if (!isEvalDatasetCaseFields(input))
     invalid('eval.dataset.case.upsert needs a case with a valid source and taskProfile');
-  const provenance = evalCaseProvenanceProblem(input.metadata);
+  const patch: unknown = params.metadataPatch;
+  if (
+    patch !== undefined &&
+    !(isRecord(patch) && Object.values(patch).every((value) => typeof value === 'string'))
+  )
+    invalid('metadataPatch must hold text by metadata key; empty text removes a key');
+  const provenance =
+    evalCaseProvenanceProblem(input.metadata) ??
+    evalCaseProvenanceProblem(withEvalCaseProvenance({}, params.metadataPatch ?? {}));
   if (provenance) invalid(provenance);
   const { objectiveHash } = params.case;
   if (objectiveHash !== undefined && !isText(objectiveHash))

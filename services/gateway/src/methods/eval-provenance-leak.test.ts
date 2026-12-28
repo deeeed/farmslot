@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { cp, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { cp, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -88,7 +88,7 @@ const provenance = {
 };
 const problemStatement = 'Show the latest payment in Activity.';
 
-async function referencePackage(name: string) {
+async function referencePackage(name: string, prNumber = 7123) {
   // Three levels below the diff it retains, as experiments store their packages.
   const file = path.join(root, name, 'case/artifacts/reference.json');
   put(
@@ -104,8 +104,8 @@ async function referencePackage(name: string) {
       source: {
         kind: 'merged-pr',
         repo: 'owner/repo',
-        prNumber: 7123,
-        url: 'https://github.com/owner/repo/pull/7123',
+        prNumber,
+        url: `https://github.com/owner/repo/pull/${prNumber}`,
         baseSha: startSha,
         headSha: 'd'.repeat(40),
         headRef: 'fix/payment-order',
@@ -247,6 +247,36 @@ test('a dataset shows what its reference packages record, and skips the ones it 
       diff: { files: 1, additions: 1, deletions: 1 },
     },
   });
+});
+
+test('a package replaced or deleted after it was read stops showing its old facts', async () => {
+  const { file, pkg } = await referencePackage('replaced');
+  const other = await referencePackage('replacement', 7124);
+  const { dataset } = await evalDatasetCreate({ project, label: 'Replaced' });
+  // Far more cases than are read at once, half of them pinned to the package as first stored.
+  const ids = Array.from({ length: 40 }, (_, index) => `shared-${index}`);
+  for (const [index, caseId] of ids.entries())
+    await evalDatasetCaseUpsert({
+      datasetId: dataset.datasetId,
+      case: {
+        caseId,
+        taskProfile: 'fix-bug',
+        source: { kind: 'merged-pr', repo: 'owner/repo', prNumber: 7123 },
+        problemStatement: `Case ${caseId}.`,
+        referencePackagePath: index < 20 ? file : path.join(root, `absent-${index}.json`),
+        ...(index < 10 ? { referencePackageHash: pkg.packageHash } : {}),
+      },
+    });
+  const urls = async () => {
+    const { references } = await evalDatasetGet({ datasetId: dataset.datasetId });
+    return Object.values(references ?? {}).map(({ url }) => url?.split('/').pop());
+  };
+  const together = await Promise.all(Array.from({ length: 5 }, urls));
+  for (const seen of together) assert.deepEqual(seen, Array(20).fill('7123'));
+  await rename(other.file, file);
+  assert.deepEqual(await urls(), Array(10).fill('7124'), 'only the cases that pin no hash');
+  await rm(file);
+  assert.deepEqual(await urls(), []);
 });
 
 test('an unsafe address or a malformed commit is refused before anything is stored', async () => {

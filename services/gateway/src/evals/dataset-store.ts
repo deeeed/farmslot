@@ -19,6 +19,7 @@ import {
   isEvalDatasetCase,
   isEvalDatasetManifest,
   isEvalStoreId,
+  withEvalCaseProvenance,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
@@ -368,6 +369,14 @@ export class EvalDatasetStore {
       const entry: unknown = {
         ...existing,
         ...supplied,
+        ...(params.metadataPatch
+          ? {
+              metadata: withEvalCaseProvenance(
+                supplied.metadata ?? existing?.metadata,
+                params.metadataPatch,
+              ),
+            }
+          : {}),
         version: 1,
         kind: 'eval-case',
         caseId,
