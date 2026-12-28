@@ -185,6 +185,43 @@ async function report<T>(
   }
 }
 
+function registerAddCase(dataset: Command): void {
+  dataset
+    .command('add-case')
+    .description('Store a case and add it to a dataset. The same work is stored once')
+    .requiredOption('--dataset <id>', 'Dataset to add it to')
+    .option('--file <json>', 'Whole case: { source, taskProfile, problemStatement, ... }')
+    .option('--pr <owner/repo#N>', 'Merged PR the case replays, instead of --file')
+    .option('--repo <owner/repo>', 'Repository of a review case that has no PR, instead of --pr')
+    .option('--base-commit <sha>', 'Full commit a review case starts from; needs --profile review')
+    .option('--head-commit <sha>', 'Full last commit a review case reads; needs --profile review')
+    .option('--problem-file <file>', 'Ticket problem text the worker reads; needed without --file')
+    .option('--profile <profile>', 'fix-bug (default), dev or review; not with --file')
+    .option('--label <text>', 'Name people see; not with --file')
+    .option('--split <name>', 'Split to file it under, such as dev or holdout; not with --file')
+    .option(
+      '--tag <tag>',
+      'Replace the tags of the case; repeatable or comma-separated, --tag "" removes them',
+      collectTags,
+    )
+    .option(
+      '--case-id <id>',
+      'Id of the stored case (default: found or generated). Alone, it tags or adds that case',
+    )
+    .action((options: AddCaseOptions, cmd: Command) =>
+      report(
+        cmd,
+        async (client) =>
+          client.call<EvalDatasetCaseUpsertResult>(
+            Methods.EVAL_DATASET_CASE_UPSERT,
+            addCaseParams(options),
+          ),
+        ({ outcome, case: entry, dataset: { datasetId, items } }) =>
+          `${outcome} ${entry.caseId} in ${datasetId} (${items.length} case(s))\n`,
+      ),
+    );
+}
+
 export function registerEvalDatasetCommand(evals: Command): void {
   const dataset = evals
     .command('dataset')
@@ -271,38 +308,5 @@ export function registerEvalDatasetCommand(evals: Command): void {
       },
     );
 
-  dataset
-    .command('add-case')
-    .description('Store a case and add it to a dataset. The same work is stored once')
-    .requiredOption('--dataset <id>', 'Dataset to add it to')
-    .option('--file <json>', 'Whole case: { source, taskProfile, problemStatement, ... }')
-    .option('--pr <owner/repo#N>', 'Merged PR the case replays, instead of --file')
-    .option('--repo <owner/repo>', 'Repository of a review case that has no PR, instead of --pr')
-    .option('--base-commit <sha>', 'Full commit a review case starts from; needs --profile review')
-    .option('--head-commit <sha>', 'Full last commit a review case reads; needs --profile review')
-    .option('--problem-file <file>', 'Ticket problem text the worker reads; needed without --file')
-    .option('--profile <profile>', 'fix-bug (default), dev or review; not with --file')
-    .option('--label <text>', 'Name people see; not with --file')
-    .option('--split <name>', 'Split to file it under, such as dev or holdout; not with --file')
-    .option(
-      '--tag <tag>',
-      'Replace the tags of the case; repeatable or comma-separated, --tag "" removes them',
-      collectTags,
-    )
-    .option(
-      '--case-id <id>',
-      'Id of the stored case (default: found or generated). Alone, it tags or adds that case',
-    )
-    .action((options: AddCaseOptions, cmd: Command) =>
-      report(
-        cmd,
-        async (client) =>
-          client.call<EvalDatasetCaseUpsertResult>(
-            Methods.EVAL_DATASET_CASE_UPSERT,
-            addCaseParams(options),
-          ),
-        ({ outcome, case: entry, dataset: { datasetId, items } }) =>
-          `${outcome} ${entry.caseId} in ${datasetId} (${items.length} case(s))\n`,
-      ),
-    );
+  registerAddCase(dataset);
 }
