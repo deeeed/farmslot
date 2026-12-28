@@ -52,6 +52,11 @@ assert.equal(
 );
 assert.ok(packageJson.files.includes('scripts/evidence-manifest.d.cts'));
 assert.equal(
+  packageJson.exports['./scripts/no-rerun-decision.cjs'].types,
+  './scripts/no-rerun-decision.d.cts',
+);
+assert.ok(packageJson.files.includes('scripts/no-rerun-decision.d.cts'));
+assert.equal(
   packageJson.exports['./scripts/acceptance-contract.cjs'].types,
   './scripts/acceptance-contract.d.cts',
 );

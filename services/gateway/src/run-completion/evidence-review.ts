@@ -29,6 +29,7 @@ import { getProjectFieldRaw, loadProjectVars } from '../core/config.js';
 import { withPublicationProvenance } from './evidence-attestation.js';
 import type { EvidenceManifest } from './evidence-manifest.js';
 import { resolveSelectedEvidenceRef } from './evidence-paths.js';
+import { packageWaivesRecipeAttempt } from './no-rerun-evidence.js';
 import { linkPublishedEvidence, type PrBodyEvidence } from './pr-body-render.js';
 import { type PublishedEvidence, publishSelectedEvidence } from './publication-artifacts.js';
 import type { PublicationEvidenceSelection } from './publication-evidence-policy.js';
@@ -110,6 +111,8 @@ export async function freezePackageEvidenceReview(
   input: FreezeEvidenceReviewInput,
 ): Promise<{ review: ReadyGateEvidenceReview; evidence: PrBodyEvidence } | undefined> {
   if (!run.taskFile) return undefined;
+  // The bundle names the new head, and a waived attempt's verdicts are not about it.
+  if (packageWaivesRecipeAttempt(input.evidenceManifest)) return undefined;
   // Capture moves media into the retained bundle and releases the staging copies, so the recipe
   // attempt is read from there. A run that retained nothing captured no attempt.
   const source = await retainedArtifactRun(run);

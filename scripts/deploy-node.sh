@@ -251,10 +251,13 @@ fi
 # ERR_MODULE_NOT_FOUND on startup. Walk the workspace graph from services/node's
 # package.json instead, so any future @farmslot/* dependency — direct or
 # transitive — is picked up automatically.
-resolve_farmslot_deps() {
-  local resolver
-  resolver="$(mktemp "${TMPDIR:-/tmp}/deploy-node-resolve-XXXXXX.mjs")"
-  trap 'rm -f "$resolver"' RETURN
+resolve_farmslot_deps() (
+  # A directory, because BSD mktemp randomizes only trailing Xs: with the suffix on the template,
+  # two deploys on one Mac shared a single file name. The function is a subshell, so its own EXIT
+  # trap removes the directory on every way out.
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/deploy-node-resolve-XXXXXX")" || exit 1
+  trap 'rm -rf "$dir"' EXIT
+  resolver="$dir/resolve.mjs"
   cat > "$resolver" <<'RESOLVER'
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -302,7 +305,7 @@ for (const name of seen) {
 }
 RESOLVER
   node "$resolver" "$REPO_ROOT" "$SCRIPT_DIR/build-dist-atomic.mjs"
-}
+)
 
 build_node_dependencies() {
   FARMSLOT_DEPS="$(resolve_farmslot_deps)"

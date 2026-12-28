@@ -60,9 +60,11 @@ export function startSocketHeartbeat(
       socket.terminate();
       return;
     }
+    // Read before the ping: over TLS the ping's own bytes stay counted until they are encrypted,
+    // and their leaving the count would pass for a peer that reads.
+    buffered = socket.bufferedAmount;
     socket.ping();
     pinged = true;
-    buffered = socket.bufferedAmount;
   }, intervalMs);
   timer.unref();
   const stop = () => clearInterval(timer);

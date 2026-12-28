@@ -1,0 +1,1 @@
+- Share the reading of a recorded no-rerun decision (`scripts/no-rerun-decision.cjs`), so the gateway accepts exactly the decisions the task artifact check accepts.

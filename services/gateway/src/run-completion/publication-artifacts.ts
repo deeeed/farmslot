@@ -32,7 +32,6 @@ import {
   type EvidenceManifest,
   evidenceManifestArtifactPaths,
   normalizeEvidenceManifestArtifactPath,
-  validateEvidenceManifest,
 } from './evidence-manifest.js';
 import {
   exactEvidenceKeys,
@@ -45,10 +44,17 @@ import {
   githubArtifactsRepoPublisher,
 } from './github-artifacts-publisher.js';
 import { assertNotHumanTainted, type HumanTaintOwner } from './human-taint.js';
+import { waivedStaleSelection } from './no-rerun-evidence.js';
 import {
   assertPublicationEvidenceSelection,
   type PublicationEvidenceSelection,
 } from './publication-evidence-policy.js';
+import {
+  localPublicationManifestReadIO,
+  type PublicationManifestReadIO,
+  readEvidenceManifestFile,
+  type ResolvedPublicationManifest,
+} from './publication-manifest-file.js';
 import { assertPublicationTextSafe, PublicationSecretError } from './publication-secrets.js';
 import { retainedReadyGatePackage } from './ready-gate-package.js';
 import { verifyFrozenPublicationEvidence } from './recorded-publication-evidence.js';
@@ -689,100 +695,6 @@ function stripBareEvidenceFilenamesOutsideCode(body: string): string {
   return out;
 }
 
-function prefixPromotedEvidenceManifestPath(
-  value: string | undefined,
-  artifactRoot: string | null,
-): string | undefined {
-  if (!artifactRoot || typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(trimmed)) return value;
-  const normalized = trimmed.replace(/\\/g, '/').replace(/^\.\/+/, '');
-  const withoutArtifacts = normalized.startsWith('artifacts/')
-    ? normalized.slice('artifacts/'.length)
-    : normalized;
-  if (withoutArtifacts === artifactRoot || withoutArtifacts.startsWith(`${artifactRoot}/`)) {
-    return `artifacts/${withoutArtifacts}`;
-  }
-  return `artifacts/${artifactRoot}/${withoutArtifacts}`;
-}
-
-function prefixPromotedEvidenceManifest(
-  manifest: EvidenceManifest,
-  artifactRoot: string | null,
-): EvidenceManifest {
-  if (!artifactRoot) return manifest;
-  return {
-    ...manifest,
-    before_after_pairs: manifest.before_after_pairs?.map((pair) => ({
-      ...pair,
-      before: prefixPromotedEvidenceManifestPath(pair.before, artifactRoot),
-      after: prefixPromotedEvidenceManifestPath(pair.after, artifactRoot),
-    })),
-    standalone: manifest.standalone?.map((entry) => ({
-      ...entry,
-      file: prefixPromotedEvidenceManifestPath(entry.file, artifactRoot) ?? entry.file,
-    })),
-    omit: manifest.omit?.map((entry) =>
-      typeof entry === 'string'
-        ? (prefixPromotedEvidenceManifestPath(entry, artifactRoot) ?? entry)
-        : {
-            ...entry,
-            file: prefixPromotedEvidenceManifestPath(entry.file, artifactRoot) ?? entry.file,
-          },
-    ),
-    videos: manifest.videos
-      ? {
-          ...manifest.videos,
-          before: prefixPromotedEvidenceManifestPath(manifest.videos.before, artifactRoot),
-          after: prefixPromotedEvidenceManifestPath(manifest.videos.after, artifactRoot),
-        }
-      : undefined,
-  };
-}
-
-type EvidenceManifestFileRead =
-  | { manifest: EvidenceManifest; sourceBytes: string }
-  | { issues: string[] };
-
-async function readEvidenceManifestFile(
-  manifestPath: string,
-  artifactRoot: string | null,
-  sourceBytes: string,
-): Promise<EvidenceManifestFileRead> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(sourceBytes);
-  } catch (error) {
-    const issues = [`manifest: invalid JSON: ${(error as Error).message}`];
-    console.warn(
-      `[run-completion] invalid evidence manifest ${manifestPath}: ${issues.join('; ')}`,
-    );
-    return { issues };
-  }
-  const issues = validateEvidenceManifest(parsed);
-  if (issues.length > 0) {
-    console.warn(
-      `[run-completion] invalid evidence manifest ${manifestPath}: ${issues.join('; ')}`,
-    );
-    return { issues };
-  }
-  return {
-    manifest: prefixPromotedEvidenceManifest(parsed as EvidenceManifest, artifactRoot),
-    sourceBytes,
-  };
-}
-
-export interface ResolvedPublicationManifest {
-  manifest: EvidenceManifest;
-  sourcePath: string;
-  sourceBytes: string;
-  declarationSources?: Array<{ file: string; bytes: string }>;
-  selectedArtifactRoot?: string;
-  pointerPath?: string;
-  pointerBytes?: string;
-  additionalArtifactRoots?: string[];
-}
-
 /** Existing run capture authority, separate from the selected head's claims. */
 export interface PublicationBaselineContext {
   baseSha?: string;
@@ -972,21 +884,6 @@ export function publicationBaselineContext(
     taint: { id: run.id, humanInterventions: run.humanInterventions },
   };
 }
-
-export interface PublicationManifestReadIO {
-  readText(file: string): Promise<string | null>;
-}
-
-const localPublicationManifestReadIO: PublicationManifestReadIO = {
-  async readText(file) {
-    try {
-      return await readFile(file, 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
-  },
-};
 
 export async function assertPublicationManifestOwnership(
   manifest: EvidenceManifest,
@@ -1438,6 +1335,13 @@ export async function resolvePublicationManifest(
       return null;
     },
   );
+  if (contractVersion !== 0 && selected?.artifactRoot) {
+    const waived = await waivedStaleSelection(selected.artifactRoot, artifactsDir, io, baseline);
+    if (waived) {
+      await assertNotHumanTainted(baseline?.taint, waived, artifactsDir, io);
+      return waived;
+    }
+  }
   for (const { manifestPath, artifactRoot, pointerBytes } of evidenceManifestCandidatePaths(
     taskDir,
     artifactsDir,
