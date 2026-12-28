@@ -4,7 +4,6 @@ import { customElement, state } from 'lit/decorators.js';
 import {
   clearEvalComparison,
   EVAL_BENCH_COMPARE,
-  EVAL_DATASET_VIEW,
   evalFixRoundsLabel,
   evalGroupIdentityView,
   evalLiveFilterGroups,
@@ -17,8 +16,6 @@ import {
   runDisplayTitle,
   type RunGetResult,
   type RunListRow,
-  type ViewStateField,
-  viewTextField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -27,15 +24,15 @@ import './eval-live-comparison.js';
 
 import { getResourceCache } from '../../resource-cache.js';
 import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../state.js';
-import { buildHash, hashRoute, parseHashRoute } from '../../utils/url-state.js';
+import { hashRoute } from '../../utils/url-state.js';
 import { ViewStateController } from '../../utils/view-state.js';
-import { runInventoryHashFromDetail } from '../runs/run-detail-url-state.js';
 import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
+import { EVAL_OPEN_RUN } from './eval-open-run.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 import { EvalTrialScope, evalTrialScopeStyles } from './eval-trial-scope.js';
@@ -54,20 +51,6 @@ function frozenHead({ run }: RunGetResult) {
   return null;
 }
 
-const RUN = viewTextField('run');
-/** The open run, under the parameter run detail knows. Older links name it as a held candidate. */
-const OPEN_RUN: ViewStateField<string> = {
-  key: RUN.key,
-  read: (params) => RUN.read(params) || EVAL_DATASET_VIEW.hold.read(params),
-  write: (params, runId) => {
-    // The step, files and evidence picked in one run mean nothing in the next, or in the list.
-    const kept = parseHashRoute(runInventoryHashFromDetail(buildHash('evals', params))).params;
-    for (const key of [...params.keys()]) if (!kept.has(key)) params.delete(key);
-    EVAL_DATASET_VIEW.hold.write(params, '');
-    RUN.write(params, runId);
-  },
-};
-
 /** The detail that shows several trials instead of one run. */
 const COMPARISON = 'comparison';
 
@@ -79,7 +62,7 @@ export class EvalLiveBakeoff extends LitElement {
     selected: () => this.inspecting || (this.comparing ? COMPARISON : ''),
     close: () =>
       this.view.update((values) => {
-        values.set(OPEN_RUN, '');
+        values.set(EVAL_OPEN_RUN, '');
         clearEvalComparison(values);
       }, 'replace'),
     wide: () => this.comparing,
@@ -88,7 +71,7 @@ export class EvalLiveBakeoff extends LitElement {
   private readonly sticky = new EvalStickyController(this);
   private readonly picks = new EvalComparePicks(this.view);
   private get inspecting() {
-    return this.view.get(OPEN_RUN);
+    return this.view.get(EVAL_OPEN_RUN);
   }
   private get comparing() {
     return !this.inspecting && this.view.get(EVAL_BENCH_COMPARE).length > 0;
@@ -109,7 +92,7 @@ export class EvalLiveBakeoff extends LitElement {
     else
       this.view.update((values) => {
         clearEvalComparison(values);
-        values.set(OPEN_RUN, runId);
+        values.set(EVAL_OPEN_RUN, runId);
       }, 'push');
   }
   private get held() {

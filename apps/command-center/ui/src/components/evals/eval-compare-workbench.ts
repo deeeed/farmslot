@@ -51,6 +51,8 @@ export class EvalCompareWorkbenchView extends LitElement {
   @property({ attribute: false }) data: EvalCompareWorkbench | null = null;
   /** Said instead of the comparison, or above one that is still being completed. */
   @property() notice = '';
+  /** True while the patches are still compared, so a report would miss their differences. */
+  @property({ type: Boolean }) comparing = false;
   /** The controls that choose which trials are compared. */
   @property({ attribute: false }) choices: unknown = nothing;
   @property({ attribute: false }) refresh: () => void = () => {};
@@ -245,6 +247,7 @@ export class EvalCompareWorkbenchView extends LitElement {
       (path) => path,
       (path, index) => this.fileDiffs(data, path, index < OPEN_FILES),
     )}
+    ${this.comparing ? html`<p role="status">Comparing the patches…</p>` : nothing}
     ${data.patchDiffs.map((diff) => this.patchDiff(data, diff, files.includes(file) ? file : ''))}`;
   }
 
@@ -294,7 +297,7 @@ export class EvalCompareWorkbenchView extends LitElement {
           <button @click=${() => this.refresh()}>Refresh</button>
           <button
             data-testid="eval-compare-export"
-            ?disabled=${!data}
+            ?disabled=${!data || this.comparing}
             @click=${() => {
               if (data) this.download(data);
             }}

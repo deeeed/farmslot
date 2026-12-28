@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  benchPatchSha256,
   createBenchPatchDiff,
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_TAB,
@@ -220,6 +221,17 @@ test('patches are compared only when both trials start from one verified commit'
   assert.deepEqual(
     evalCompareScope(subject('left'), subject('right', { patch: patchOf('src/other.ts', 'z') })),
     { extra: ['src/other.ts'], missing: ['src/cart.ts'] },
+  );
+});
+
+test('an output without a change is an empty patch, not a missing one', async () => {
+  const empty = readBenchPatch('', null);
+  assert.deepEqual([empty.files, empty.totals?.additions, empty.missingReason], [[], 0, null]);
+  const diff = await evalComparePatches(subject('left'), subject('right', { patch: empty }));
+  assert.match(diff.text ?? '', /^-\+left$/m);
+  assert.equal(
+    benchPatchSha256(new TextEncoder().encode('abc')),
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
   );
 });
 

@@ -38,7 +38,7 @@ const STATE = `const bench=id('eval-compare-workbench');
     .map(e=>[e.dataset.measure,[...e.querySelectorAll('td')].map(c=>c.textContent.replace(/\\s+/g,' ').trim())]));
   const tab=all.find(e=>e.dataset?.testid?.startsWith('eval-compare-tab-')&&e.getAttribute('aria-pressed')==='true');
   const tabs=id('eval-compare-tab-evidence')?.closest('nav').getBoundingClientRect();
-  return {open:Boolean(bench),tab:text(tab),notice:text(all.find(e=>e.getAttribute?.('role')==='status'&&e.closest?.('[data-testid="eval-compare-workbench"]')&&shown(e))),
+  return {open:Boolean(bench),shell:bench?.shadowRoot?.textContent??bench?.textContent??'',tab:text(tab),notice:text(all.find(e=>e.getAttribute?.('role')==='status'&&e.closest?.('[data-testid="eval-compare-workbench"]')&&shown(e))),
     picks:ids('eval-compare-pick').map(e=>[e.dataset.runId,e.getAttribute('aria-pressed'),e.disabled,e.title]),
     bar:text(id('eval-compare-bar')),compare:id('eval-compare-open')?.disabled===false,
     measures,tones:ids('eval-score-delta').map(e=>[e.className,text(e),getComputedStyle(e).color]),
@@ -98,7 +98,7 @@ async function provePicking(context, size, from) {
   );
   assert.match(opened.hash, new RegExp(`compare=${skills}(,|%2C)${recipes}`));
   assert.match(opened.hash, /evalMode=live/);
-  assert.doesNotMatch(opened.hash, /evalPick/);
+  assert.doesNotMatch(opened.hash, /evalPick|[?&]run=/);
   return opened;
 }
 
@@ -288,9 +288,26 @@ async function proveExport({ drive, page }, size, name) {
 }
 
 async function proveBaseline({ drive, page, runs }) {
-  await drive.click(test('eval-compare-tab-scorecard'));
+  // Every frame drawn while the baseline changes: differences from the old one must not outlive it.
+  await drive.click(test('eval-compare-tab-patches'));
+  await drive.reach((s) => s.dod.length === 1, 'differences from the first baseline');
+  await drive.read(`window.__frames=[];const watch=()=>{const now=[...walk(document)];
+    const of=t=>now.filter(e=>e.dataset?.testid===t);
+    window.__frames.push([of('eval-compare-baseline')[0]?.selectedOptions[0]?.value??'',
+      of('eval-diff-of-diffs').map(e=>e.textContent).join('')]);
+    window.__watch=requestAnimationFrame(watch);};watch();`);
   await drive.read(`${test('eval-compare-baseline')}.focus()`);
   await page.session.call('Input.dispatchKeyEvent', { type: 'char', text: 'F', key: 'F' });
+  await drive.reach(
+    (s) => /Skills only: diff-of-diffs vs Full recipes/.test(s.dod[0]?.text ?? ''),
+    'differences from the second baseline',
+  );
+  const frames = await drive.read('cancelAnimationFrame(window.__watch);return window.__frames');
+  const stale = frames.filter(
+    ([base, text]) => base === runs.recipes && /diff-of-diffs vs Skills only/.test(text),
+  );
+  assert.deepEqual(stale, [], 'no frame shows the old differences under the new baseline');
+  await drive.click(test('eval-compare-tab-scorecard'));
   const moved = await drive.reach(
     (s) => s.measures.turns?.[0] === '20 −6 (−23%)',
     'differences from the other baseline',
@@ -311,6 +328,31 @@ async function proveThree(context, size) {
   );
   assert.equal(three.measures.turns[2], '3', 'a running total has no difference');
   await shot(context, `${size}-live-three`);
+}
+
+/** An output that ends without a change, and a patch that is no longer the frozen one. */
+async function proveOutputs(context, size) {
+  const { drive, runs } = context;
+  const trials = [runs.skills, runs.reverted, runs.overwritten];
+  await open(context, `#evals?view=results&evalMode=live&compare=${trials}`);
+  const { measures } = await drive.reach(
+    (s) => s.measures.files?.length === 3 && s.measures.files[0] !== 'No patch',
+    'three outputs',
+  );
+  assert.deepEqual(measures.files, ['1', '0 −1', 'No patch']);
+  assert.equal(measures.head[1], '9'.repeat(40), 'the reverted output, not the first one');
+  await tab(context, 'patches', 'Diffs');
+  await drive.reach(
+    (s) => s.dod.length === 2 && /not the one its output was frozen with/.test(s.shell),
+    'why the overwritten patch is not shown',
+  );
+  await shot(context, `${size}-live-outputs`);
+  // Another case of the same pull request is not comparable, even through a link.
+  await open(context, `#evals?view=results&evalMode=live&compare=${runs.skills},${runs.otherCase}`);
+  await drive.reach(
+    (s) => /Only live trials of the same case/.test(s.shell) && !s.measures.turns,
+    'two cases of one pull request are refused',
+  );
 }
 
 async function proveArchive(context, size) {
@@ -344,7 +386,9 @@ async function prove(context) {
     await resize(page, width, height, size === 'phone');
     await open(context, `#evals?view=datasets&dataset=${runs.datasetId}&evalCase=cart-total`);
     await provePicking(context, size, 'case');
-    await open(context, '#evals?view=results&evalMode=live');
+    // Beside an open run on desktop, which the comparison then replaces.
+    const beside = size === 'desktop' ? `&run=${runs.running}` : '';
+    await open(context, `#evals?view=results&evalMode=live${beside}`);
     const { hash } = await provePicking(context, size, 'matrix');
     await open(context, hash);
     await proveLiveScorecard(context, size);
@@ -353,6 +397,7 @@ async function prove(context) {
     await proveExport(context, size, 'live');
     await proveBaseline(context);
     await proveThree(context, size);
+    await proveOutputs(context, size);
     await proveArchive(context, size);
   }
   return { checked: SIZES.map(([size]) => size) };

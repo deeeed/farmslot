@@ -4,6 +4,7 @@ import { css, html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  benchPatchSha256,
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
   EVAL_COMPARE_LIVE_MAX,
@@ -35,7 +36,11 @@ import { readFailureText, ResourceQueryController } from '../shared/resource-que
 
 import { sameEvalCase } from './eval-compare-picks.js';
 import { evalLiveTrialLabel } from './eval-live-trial-cards.js';
-import { evalLiveSubject, evalTrialPatchSource } from './eval-live-trial-model.js';
+import {
+  evalLiveSubject,
+  type EvalTrialPatchSource,
+  evalTrialPatchSource,
+} from './eval-live-trial-model.js';
 import { evalRunQuery, evalRunRecipesQuery } from './eval-trial-evidence.js';
 
 interface HeldPatch {
@@ -45,10 +50,36 @@ interface HeldPatch {
 
 const READING = missingBenchPatch('Reading the retained patch…');
 
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+/** The patch the trial froze: the copy kept with the output first, and only the exact bytes. */
+async function readTrialPatch(
+  runId: string,
+  path: string,
+  { sha256, bundleDigest }: Pick<EvalTrialPatchSource, 'sha256' | 'bundleDigest'>,
+): Promise<EvalBenchPatch> {
+  let problem = '';
+  for (const bundle of bundleDigest ? [bundleDigest, undefined] : [undefined]) {
+    try {
+      const bytes = await fetchRunArtifactBytes({ runId, path, bundleDigest: bundle });
+      const digest = benchPatchSha256(bytes);
+      if (!sha256 || digest === sha256)
+        return readBenchPatch(new TextDecoder().decode(bytes), digest);
+      problem = 'The patch kept by this run is not the one its output was frozen with.';
+    } catch (error) {
+      // The other copy may still be readable; when none is, this is shown in place of the patch.
+      problem ||= error instanceof Error ? error.message : String(error);
+    }
+  }
+  return missingBenchPatch(problem);
 }
+
+const NO_DIFFS: readonly EvalComparePatchDiff[] = [];
+
+/** What a set of patch differences was made from. */
+const patchDiffKey = (subjects: readonly EvalCompareSubject[], baselineId: string) =>
+  JSON.stringify([
+    baselineId,
+    ...subjects.map(({ id, patch, baseSha }) => [id, patch.sha256, patch.missingReason, baseSha]),
+  ]);
 
 /** Everything read about one compared trial. */
 class TrialReads {
@@ -89,7 +120,7 @@ class TrialReads {
   private readPatch(run: Run): void {
     const source = evalTrialPatchSource(run);
     // A frozen patch never changes; a trial that has none yet may still leave one.
-    const key = JSON.stringify([run.id, source?.path, source?.headSha]);
+    const key = JSON.stringify([run.id, source]);
     if (this.patch?.key === key) return;
     const settle = (patch: EvalBenchPatch) => {
       if (this.patch?.key !== key) return;
@@ -108,13 +139,21 @@ class TrialReads {
       };
       return;
     }
+    const { path, missingReason } = source;
+    if (!path) {
+      this.patch = {
+        key,
+        patch:
+          missingReason === 'no-source-diff'
+            ? readBenchPatch('', source.sha256)
+            : missingBenchPatch(
+                `This output's patch was not kept: ${missingReason ?? 'no reason'}.`,
+              ),
+      };
+      return;
+    }
     this.patch = { key, patch: READING };
-    fetchRunArtifactBytes({ runId: run.id, path: source.path })
-      .then(async (bytes) => readBenchPatch(new TextDecoder().decode(bytes), await sha256(bytes)))
-      .then(settle, (error: unknown) =>
-        // The comparison goes on without this patch and says why in its place.
-        settle(missingBenchPatch(error instanceof Error ? error.message : String(error))),
-      );
+    void readTrialPatch(run.id, path, source).then(settle);
   }
 
   /** The same object until one of its reads changes, so what is derived from it is kept. */
@@ -139,12 +178,14 @@ class TrialReads {
 @customElement('eval-live-comparison')
 export class EvalLiveComparison extends LitElement {
   @property({ attribute: false }) runs: readonly RunListRow[] = [];
-  @state() private patchDiffs: readonly EvalComparePatchDiff[] = [];
+  /** Differences between patches, with the patches and baseline they were made from. */
+  @state() private compared?: { key: string; diffs: readonly EvalComparePatchDiff[] };
   private readonly view = new ViewStateController(this).state;
   private readonly reads = Array.from(
     { length: EVAL_COMPARE_LIVE_MAX },
     () => new TrialReads(this),
   );
+  /** The comparison being computed or shown. */
   private diffKey = '';
   private held?: { inputs: readonly unknown[]; data: EvalCompareWorkbench };
 
@@ -175,7 +216,10 @@ export class EvalLiveComparison extends LitElement {
       .filter((subject) => subject !== undefined);
     if (!subjects.length || subjects.length < ids.length) return null;
     const baselineId = this.baselineId(subjects);
-    const inputs = [...subjects, baselineId, this.patchDiffs];
+    // Differences of the trials or baseline chosen before are never shown, nor exported.
+    const patchDiffs =
+      this.compared?.key === patchDiffKey(subjects, baselineId) ? this.compared.diffs : NO_DIFFS;
+    const inputs = [...subjects, baselineId, patchDiffs];
     const held = this.held;
     if (
       held &&
@@ -195,7 +239,7 @@ export class EvalLiveComparison extends LitElement {
         dataset: this.view.get(EVAL_DATASET_VIEW.dataset) || null,
         baselineId,
         subjects,
-        patchDiffs: this.patchDiffs,
+        patchDiffs,
       },
     };
     return this.held.data;
@@ -203,17 +247,14 @@ export class EvalLiveComparison extends LitElement {
 
   /** Compared again only when a patch or the baseline changes. */
   private comparePatches({ subjects, baselineId }: EvalCompareWorkbench): void {
-    const key = JSON.stringify([
-      baselineId,
-      ...subjects.map(({ id, patch, baseSha }) => [id, patch.sha256, patch.missingReason, baseSha]),
-    ]);
+    const key = patchDiffKey(subjects, baselineId);
     if (key === this.diffKey || subjects.some(({ patch }) => patch === READING)) return;
     this.diffKey = key;
     const base = subjects.find(({ id }) => id === baselineId);
     if (!base) return;
     const others = subjects.filter(({ id }) => id !== baselineId);
     void Promise.all(others.map((subject) => evalComparePatches(base, subject))).then((diffs) => {
-      if (this.diffKey === key) this.patchDiffs = diffs;
+      if (this.diffKey === key) this.compared = { key, diffs };
     });
   }
 
@@ -281,6 +322,9 @@ export class EvalLiveComparison extends LitElement {
         ? 'Only live trials of the same case can be compared.'
         : this.notice(data, ids)}
       .choices=${this.choices(ids)}
+      .comparing=${Boolean(
+        data && this.compared?.key !== patchDiffKey(data.subjects, data.baselineId),
+      )}
       .readable=${new Set(ids)}
       .refresh=${() => this.reads.forEach((read) => read.retry())}
     ></eval-compare-workbench>`;

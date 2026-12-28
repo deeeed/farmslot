@@ -2,7 +2,6 @@
 // checked recipe packages, screenshots, a recording and review rounds; a trial of another case; and
 // an archived comparison, one of whose trials this gateway still holds the run of.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,8 +10,6 @@ import {
   buildEvalRunDisplay,
   type EvalBlindTrial,
   type EvalPackageSource,
-  readBenchPatch,
-  type ReviewAttempt,
   type Run,
   type RunnerSessionUsage,
 } from '@farmslot/protocol';
@@ -37,6 +34,18 @@ import {
   writePackage,
 } from './lib/evidence-run-fixture.mjs';
 import { PATCHES } from './lib/evals-compare-patches.mjs';
+import {
+  sha,
+  BASE,
+  createdAt,
+  diffOf,
+  digest,
+  usage,
+  tools,
+  firstOutput,
+  attempt,
+  issue,
+} from './lib/evals-compare-records.mjs';
 import { png } from './lib/proof-png.mjs';
 
 const output = process.argv[2]!;
@@ -46,9 +55,6 @@ const directory = path.join(process.env.FARMSLOT_PROJECTS_DIR!, project);
 mkdirSync(directory, { recursive: true });
 writeFileSync(path.join(directory, 'project.json'), JSON.stringify({ name: project }));
 
-const sha = (letter: string) => letter.repeat(40);
-const BASE = sha('a');
-const createdAt = '2026-01-02T03:04:05.000Z';
 const minutes = (value: number) => value * 60_000;
 const pull = (prNumber: number): EvalPackageSource => ({
   kind: 'merged-pr',
@@ -65,7 +71,8 @@ const CRITERIA: readonly Criterion[] = [
 const { datasetId } = await evalDatasetStore().create({ project, label: 'Checkout regressions' });
 for (const [caseId, prNumber] of [
   ['cart-total', 101],
-  ['receipt', 102],
+  // Asks something else of the same pull request.
+  ['receipt', 101],
 ] as const)
   await evalDatasetStore().upsertCase({
     datasetId,
@@ -77,22 +84,6 @@ for (const [caseId, prNumber] of [
       problemStatement: `Fix ${caseId}.`,
     },
   });
-
-const diffOf = (text: string, name: string, headSha: string) => {
-  const { files, totals } = readBenchPatch(text, null);
-  return {
-    source: 'artifact' as const,
-    available: true,
-    files: files.length,
-    additions: totals!.additions,
-    deletions: totals!.deletions,
-    kind: 'contribution' as const,
-    artifactPath: `artifacts/${name}`,
-    baseSha: BASE,
-    headSha,
-  };
-};
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 
 interface Trial {
   label: string;
@@ -112,7 +103,7 @@ interface Trial {
 async function link(id: string, trial: Trial): Promise<string> {
   const run = getRun(id)!;
   const caseId = trial.caseId ?? 'cart-total';
-  const source = pull(caseId === 'receipt' ? 102 : 101);
+  const source = pull(101);
   const home = path.join(directory, 'trials', id);
   const packagePath = path.join(home, 'package.json');
   const manifestPath = path.join(home, 'experiment.json');
@@ -213,31 +204,6 @@ async function link(id: string, trial: Trial): Promise<string> {
   return id;
 }
 
-const usage = (
-  role: string,
-  runner: string,
-  fields: Partial<RunnerSessionUsage>,
-): RunnerSessionUsage => ({
-  role,
-  roles: [role],
-  runner,
-  runnerSessionId: `${role}-${runner}-${JSON.stringify(fields).length}`,
-  identityKind: 'conversation',
-  kind: 'agent',
-  measuredAt: createdAt,
-  source: 'runner-transcript',
-  ...fields,
-});
-const tools = (toolCalls: number, compactions: number): RunnerSessionUsage['toolUsage'] => ({
-  attribution: 'issuedAt',
-  toolCalls,
-  toolCallsByName: { shell: toolCalls },
-  toolCallsBeforeFirstMark: null,
-  untimedToolCalls: 0,
-  steps: [],
-  compactions,
-});
-
 async function evidenceTrial(
   name: string,
   color: readonly [number, number, number],
@@ -269,32 +235,6 @@ async function evidenceTrial(
   }
   return outputReviewRun(name, task, { project });
 }
-
-const firstOutput = (text: string, name: string, headSha: string) => ({
-  headSha,
-  capturedAt: createdAt,
-  diffPath: name,
-  diffSha256: digest(text),
-  patchId: digest(text).slice(0, 40),
-  diff: diffOf(text, name, headSha),
-});
-const attempt = (
-  loopNumber: number,
-  verdict: ReviewAttempt['verdict'],
-  issues: ReviewAttempt['issues'],
-): ReviewAttempt => ({
-  mode: 'agent',
-  loopNumber,
-  verdict,
-  unresolvedCount: issues!.length,
-  issues,
-});
-const issue = (severity: 'blocker' | 'minor' | 'nit', description: string) => ({
-  severity,
-  description,
-  file: 'src/cart.ts',
-  line: 2,
-});
 
 const skills = await link(
   await evidenceTrial(
@@ -420,6 +360,67 @@ const otherCase = await link(plain(), {
   metrics: { runner: 'codex', model: 'gpt-5.5', sessionTurns: 8 },
 });
 
+// Its fix took everything back, so nothing is left to compare.
+const reverted = await link(
+  await evidenceTrial(
+    'EVAL-REVERTED',
+    [90, 60, 20],
+    { 'first-output.diff': PATCHES.skills },
+    false,
+    sha('b'),
+  ),
+  {
+    label: 'Reverted fix',
+    status: 'done',
+    libraries: [],
+    metrics: { runner: 'codex', model: 'gpt-5.5', sessionTurns: 9 },
+    blind: {
+      firstOutput: firstOutput(PATCHES.skills, 'first-output.diff', sha('b')),
+      fixTurn: {
+        completedAt: createdAt,
+        verdict: 'issues',
+        delivered: true,
+        retryCount: 1,
+        attempts: [attempt(1, 'issues', [issue('minor', 'Wrong file.')]), attempt(2, 'issues', [])],
+        finalOutput: {
+          headSha: sha('9'),
+          capturedAt: createdAt,
+          diffSha256: digest(''),
+          patchId: 'empty',
+          diff: {
+            source: 'artifact',
+            available: false,
+            files: 0,
+            additions: 0,
+            deletions: 0,
+            kind: 'contribution',
+            baseSha: BASE,
+            headSha: sha('9'),
+            missingReason: 'no-source-diff',
+          },
+        },
+      },
+    },
+  },
+);
+// A later capture wrote another patch over the one its first output was frozen with.
+const overwritten = await link(
+  await evidenceTrial(
+    'EVAL-OVERWRITTEN',
+    [60, 20, 90],
+    { 'first-output.diff': PATCHES.recipes },
+    false,
+    sha('b'),
+  ),
+  {
+    label: 'Overwritten patch',
+    status: 'done',
+    libraries: [],
+    metrics: { runner: 'codex', model: 'gpt-5.5', sessionTurns: 7 },
+    blind: { firstOutput: firstOutput(PATCHES.skills, 'first-output.diff', sha('b')) },
+  },
+);
+
 const benchRoot = process.env.FARMSLOT_EVAL_DATASET_ROOT!;
 const write = (name: string, value: unknown) => {
   const target = path.join(benchRoot, name);
@@ -475,6 +476,15 @@ write('trial-records/index.json', {
 });
 writeFileSync(
   output,
-  JSON.stringify({ datasetId, skills, recipes, running, otherCase, archived: 'archive1-old' }),
+  JSON.stringify({
+    datasetId,
+    skills,
+    recipes,
+    running,
+    otherCase,
+    reverted,
+    overwritten,
+    archived: 'archive1-old',
+  }),
 );
 process.exit(0);

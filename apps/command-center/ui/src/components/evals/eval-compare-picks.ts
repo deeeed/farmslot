@@ -11,12 +11,19 @@ import {
 } from '@farmslot/protocol';
 
 import { evalLiveTrialLabel } from './eval-live-trial-cards.js';
-import { evalTargetKeys, evalTrialTarget } from './eval-live-trials.js';
+import { evalTargetKeys, type EvalTrialRow, evalTrialTarget } from './eval-live-trials.js';
+import { EVAL_OPEN_RUN } from './eval-open-run.js';
 
-/** Trials of the same work share one of the keys that name it. */
-export function sameEvalCase(a: RunListRow, b: RunListRow): boolean {
-  const keys = new Set(evalTargetKeys(evalTrialTarget(a)));
-  return evalTargetKeys(evalTrialTarget(b)).some((key) => keys.has(key));
+/**
+ * Two cases may share a pull request and ask different things, so the case id a launch recorded
+ * decides (a generated one holds the objective's hash). Only trials without one go by their source.
+ */
+export function sameEvalCase(a: EvalTrialRow, b: EvalTrialRow): boolean {
+  const [one, other] = [a, b].map(evalTrialTarget);
+  const [keys, otherKeys] = [one, other].map(evalTargetKeys);
+  if (one.caseId || other.caseId)
+    return Boolean(one.caseId && other.caseId) && keys[0] === otherKeys[0];
+  return otherKeys.some((key) => keys.includes(key));
 }
 
 export class EvalComparePicks {
@@ -79,14 +86,14 @@ export class EvalComparePicks {
         ?disabled=${picked.length < 2}
         title=${picked.length < 2 ? 'Pick another trial of this case' : 'Open the comparison'}
         @click=${() =>
-          this.view.update(
-            (values) =>
-              openEvalLiveComparison(
-                values,
-                picked.map(({ id }) => id),
-              ),
-            'push',
-          )}
+          this.view.update((values) => {
+            // A run open beside the list would otherwise stay in front of the comparison.
+            values.set(EVAL_OPEN_RUN, '');
+            openEvalLiveComparison(
+              values,
+              picked.map(({ id }) => id),
+            );
+          }, 'push')}
       >
         Compare ${picked.length < 2 ? 'trials' : picked.length}
       </button>

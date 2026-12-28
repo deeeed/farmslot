@@ -7,6 +7,7 @@ import {
 import {
   EVAL_COMPARE_NO_METRICS,
   type EvalBenchPatch,
+  type EvalBlindTrial,
   type EvalCompareCriterion,
   type EvalCompareFinding,
   type EvalCompareMetrics,
@@ -18,7 +19,6 @@ import {
   evalRunIdentityView,
   evalRunModel,
   evalTotalInputTokens,
-  type FamilyDiffProvenance,
   type FamilyObservabilityArtifact,
   isTerminalRunStatus,
   type ResultPackageManifest,
@@ -113,39 +113,60 @@ export function evalTrialEvidence(
 }
 
 export interface EvalTrialPatchSource {
-  path: string;
+  /** Null when there is nothing to read: the output changes nothing, or its patch was not kept. */
+  path: string | null;
   baseSha: string | null;
   headSha: string | null;
+  /** Digest of the frozen bytes; null for a patch no freeze recorded. */
+  sha256: string | null;
+  /** The retained copy frozen with the output, which a later capture cannot replace. */
+  bundleDigest?: string;
+  /** Why a frozen output has no patch; `no-source-diff` when it changes nothing. */
+  missingReason?: string;
   note: string;
 }
 
-const patchSource = (diff: FamilyDiffProvenance | undefined, note: string) =>
-  diff?.artifactPath
-    ? {
-        path: diff.artifactPath,
-        baseSha: diff.baseSha ?? null,
-        headSha: diff.headSha ?? null,
-        note,
-      }
-    : null;
+type FrozenOutput = Pick<
+  NonNullable<EvalBlindTrial['firstOutput']>,
+  'headSha' | 'diffSha256' | 'diff' | 'artifactBundle'
+>;
 
-/** The newest retained patch of a trial: after its fix rounds, else its frozen first output. */
+const patchSource = (
+  { headSha, diffSha256, diff, artifactBundle }: FrozenOutput,
+  baseSha: string | null,
+  note: string,
+): EvalTrialPatchSource => ({
+  path: diff.artifactPath ?? null,
+  baseSha: diff.baseSha ?? baseSha,
+  headSha,
+  sha256: diffSha256,
+  bundleDigest: artifactBundle?.bundleDigest,
+  missingReason: diff.missingReason,
+  note,
+});
+
+/** The newest output of a trial: after its fix rounds, else its frozen first output. */
 export function evalTrialPatchSource(run: Run): EvalTrialPatchSource | null {
   const blind = run.engineState?.evalExperiment?.blind;
-  const rounds = blind?.fixTurn?.retryCount ?? 1;
-  const known =
-    patchSource(
-      blind?.fixTurn?.finalOutput?.diff,
-      `Final output, after ${rounds} fix round${rounds === 1 ? '' : 's'}`,
-    ) ?? patchSource(blind?.firstOutput?.diff, 'First output, as frozen for the judge');
   const baseSha = blind?.baseSha ?? run.startRef?.resolvedSha ?? null;
-  if (known) return { ...known, baseSha: known.baseSha ?? baseSha };
+  const turn = blind?.fixTurn;
+  const count = turn?.retryCount || 1;
+  const rounds = `${count} fix round${count === 1 ? '' : 's'}`;
+  if (turn?.finalOutput)
+    return patchSource(turn.finalOutput, baseSha, `Final output, after ${rounds}`);
+  if (blind?.firstOutput)
+    return patchSource(
+      blind.firstOutput,
+      baseSha,
+      `First output, as frozen for the judge${turn?.delivered ? `; the output after ${rounds} was not captured` : ''}`,
+    );
   const artifact = collectRunEvidenceArtifacts(run).find(isWorkspaceDiffArtifact);
   return artifact
     ? {
         path: artifact.path,
         baseSha,
         headSha: null,
+        sha256: null,
         note: 'Workspace diff retained by the run',
       }
     : null;

@@ -1,1 +1,1 @@
-- Archived benchmark comparisons count patch lines with the same shared reader as live ones. Their results do not change.
+- Archived benchmark comparisons count patch lines with the same shared reader as live ones. An empty patch now counts no files.
