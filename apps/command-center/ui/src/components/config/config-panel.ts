@@ -18,11 +18,11 @@ import type {
   SlotStatus,
 } from '@farmslot/protocol';
 import {
-  fleetDeduplicatedAccounts,
   isNotificationSnoozed,
   Methods,
   NOTIFICATION_CATEGORY_DEFINITIONS,
   NOTIFICATION_SNOOZE_PRESETS,
+  subscriptionsHash,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -83,7 +83,7 @@ import type { ConfigSidebarPolicyId } from './config-search-model.js';
 import { renderSettingsOverview } from './config-settings-overview.js';
 import { renderConfigSidebar } from './config-sidebar.js';
 import { CONFIG_TIP_CSS, renderConfigHelp } from './config-tooltip.js';
-import { renderFleetAccountsSummary, renderRunnerQuota } from './seat-quota-rows.js';
+import { renderRunnerQuota } from './seat-quota-rows.js';
 import {
   SETTING_SPOTLIGHT_CSS,
   SettingSpotlightController,
@@ -689,7 +689,6 @@ export class ConfigPanel extends LitElement {
     const snapshot = this._seatsQuery.state.data;
     const snap = snapshot?.machines.find((row) => row.machine === machine);
     const runners = snap?.runners ?? [];
-    const fleetAccounts = snapshot ? fleetDeduplicatedAccounts(snapshot, Date.now()) : [];
     const fetching = this._seatsQuery.state.status === 'loading' || this._seatsRefreshing;
     const error = this._seatsRefreshError || this._seatsQuery.state.error?.message;
     return html`
@@ -736,7 +735,15 @@ export class ConfigPanel extends LitElement {
             </div>
           `,
         )}
-        ${renderFleetAccountsSummary(fleetAccounts)}
+        <div class="cp-info-row">
+          <span class="cp-info-label">Quota and usage</span>
+          <a
+            class="cp-info-value"
+            data-testid="config-subscriptions-link"
+            href=${subscriptionsHash(machine)}
+            >All windows, pace and usage in Subscriptions →</a
+          >
+        </div>
         <config-native-profiles-section
           .machine=${machine}
           .fleetSlots=${this._fleetSlots}

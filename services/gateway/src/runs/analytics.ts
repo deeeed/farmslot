@@ -51,6 +51,7 @@ function analyticsInputKey(run: Run): string {
     run.metrics?.runner ?? null,
     run.metrics?.model ?? null,
     run.metrics?.actualModel ?? null,
+    run.accountUsage ?? null,
     (run.sessionUsage ?? []).map((row) => [row.model ?? null, row.actualModel ?? null]),
   ]);
 }

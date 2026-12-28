@@ -88,6 +88,8 @@ test('one row per seat with active/cooling state from the host ledger', () => {
       remaining: 62,
       resetIn: '3h 12m',
       resetsAt: '2026-12-19T03:12:00Z',
+      windowMinutes: 300,
+      observedAt: null,
     },
     {
       kind: 'secondary',
@@ -97,6 +99,8 @@ test('one row per seat with active/cooling state from the host ledger', () => {
       remaining: 27,
       resetIn: '2d 22h',
       resetsAt: '2026-12-21T22:28:31Z',
+      windowMinutes: 10080,
+      observedAt: null,
     },
   ]);
   assert.equal(rows[3]?.error, 'signed-out');
@@ -113,6 +117,8 @@ test('one row per seat with active/cooling state from the host ledger', () => {
       remaining: null,
       resetIn: 'now',
       resetsAt: '2026-12-18T23:00:00Z',
+      windowMinutes: 300,
+      observedAt: null,
     },
   ]);
   assert.deepEqual(seatQuotaRows({}, NOW), []);

@@ -12,6 +12,7 @@ import { loadSlotVars } from '../core/config.js';
 import { reviewWorkspaceCommandEnvOptions } from '../review-workspaces/skills.js';
 import { reviewWorkspaceRunnerVars } from '../runners/review-workspace-context.js';
 import { recoverWorkspaceUsageBindings } from '../runners/session-usage-recovery.js';
+import { accountUsageForReceipt } from '../runs/account-attribution.js';
 import { getRun, getRunWithArchived, persistRunNow, updateRun } from '../runs/store.js';
 
 import {
@@ -43,6 +44,7 @@ export function recordRunSessionUsage(runId: string, receipt: RunnerSessionUsage
   const nextCount = nextLive ? Object.keys(nextLive).length : 0;
   updateRun(runId, {
     sessionUsage,
+    ...accountUsageForReceipt(run, receipt, sessionUsageKey(receipt)),
     ...(previousCount !== nextCount ? { liveSessionUsage: nextLive } : {}),
   });
 }

@@ -1,4 +1,5 @@
 import {
+  type AccountUsageSegment,
   ANALYTICS_RECORD_SCHEMA_VERSION,
   type AnalyticsSessionSource,
   type NativeSessionInfo,
@@ -9,6 +10,7 @@ import { loadSlotVars } from '../core/config.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { resolveUsageBilling } from '../runners/usage-billing.js';
 
+import { noteNativeAccountUsage } from './account-attribution.js';
 import { appendAnalyticsRecord } from './analytics-sink.js';
 import { buildNativeSessionUsage } from './analytics-usage.js';
 
@@ -27,6 +29,9 @@ type ClosedSession = Pick<
   | 'workerManaged'
   | 'liveUsage'
   | 'workLinks'
+  | 'profileId'
+  | 'startedAt'
+  | 'customEnvironment'
 >;
 
 /**
@@ -62,7 +67,12 @@ function sessionHost(executionNodeId: string): string {
 export function buildSessionAnalyticsRecord(
   session: ClosedSession,
   source: AnalyticsSessionSource,
-  context: { project: string; host: string; ts: string },
+  context: {
+    project: string;
+    host: string;
+    ts: string;
+    accounts?: readonly AccountUsageSegment[];
+  },
 ): SessionAnalyticsRecord | null {
   const live = session.liveUsage;
   if (session.workerManaged || !live) return null;
@@ -70,7 +80,7 @@ export function buildSessionAnalyticsRecord(
   // `local-free` is the runtime's structured local-inference flag on the usage itself.
   const billing =
     live.costSource === 'local-free' ? 'local' : resolveUsageBilling(session.runner, model);
-  const usage = buildNativeSessionUsage(live, billing, model);
+  const usage = buildNativeSessionUsage(live, billing, model, context.accounts);
   if (!usage) return null;
   return {
     schemaVersion: ANALYTICS_RECORD_SCHEMA_VERSION,
@@ -99,7 +109,9 @@ export async function recordNativeSessionAnalytics(
     session.workLinks?.project ??
     (await projectForWorkspace(session.executionNodeId, session.cwd)) ??
     'unattributed';
+  const accounts = await noteNativeAccountUsage(session.executionNodeId, session);
   const record = buildSessionAnalyticsRecord(session, source, {
+    ...(accounts ? { accounts } : {}),
     project,
     host: sessionHost(session.executionNodeId),
     // The last usage observation dates the spend, so re-observing a closed session after a

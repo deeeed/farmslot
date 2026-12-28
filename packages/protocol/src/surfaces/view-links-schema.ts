@@ -16,6 +16,7 @@ import {
   RUN_VIEW_FIELDS,
   runDetailPanelField,
 } from './run-view-state.js';
+import { SUBSCRIPTIONS_VIEW } from './subscriptions-view-state.js';
 import { VIEW_STATE_PARAMETERS } from './view-state.js';
 import { WORKBENCH_POSITION_VIEW } from './workbench-view-state.js';
 
@@ -279,6 +280,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   EVAL_BENCH_FILE.key,
   ...Object.values(EVAL_BENCH_FILTERS).map((field) => field.key),
   RUN_VIEW_FIELDS.panels.key,
+  ...Object.values(SUBSCRIPTIONS_VIEW).map((field) => field.key),
   WORKBENCH_POSITION_VIEW.key,
   ...VIEW_STATE_PARAMETERS,
 ]);

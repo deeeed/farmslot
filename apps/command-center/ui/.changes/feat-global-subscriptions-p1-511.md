@@ -1,0 +1,2 @@
+- Add Settings → Subscriptions with quota pace, login health and usage per account, opened with `Mod+U`.
+- Mask account emails by default and shorten the per-machine quota rows to the window closest to its limit.

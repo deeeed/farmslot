@@ -5,7 +5,7 @@
 
 import {
   canonicalAccountIdentity,
-  exhaustedWindowResetsAt,
+  exhaustedQuotaPools,
   type NativeSeatQuota,
   type ProviderAccountsSnapshotParams,
   type ProviderAccountsSnapshotResult,
@@ -24,8 +24,10 @@ import {
   type ProviderSeatRunnerSample,
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
+import { withAccountRefs } from '../runners/account-refs.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
+import { fenceSpentPools } from '../runners/quota-fencing.js';
 import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
 import { recordMachineSeatIdentities } from '../runners/seat-identity-cache.js';
 import {
@@ -34,10 +36,14 @@ import {
   type RunnerActiveSubscription,
 } from '../runners/status-provider.js';
 import {
-  findActiveExhaustion,
+  activeExhaustionByPool,
   loadExhaustionLedger,
-  markAccountExhausted,
 } from '../runners/usage-exhaustion-ledger.js';
+import {
+  flushAccountAttribution,
+  noteNativeAccountUsage,
+  startAccountAttribution,
+} from '../runs/account-attribution.js';
 
 import { startLiveQuotaWatcher } from './provider-accounts-live-quota.js';
 
@@ -126,21 +132,14 @@ function recordExhaustedMirror(
   nowMs: number,
   home?: string,
 ): 'written' | 'none' | 'failed' {
-  const resetsAt = mirror?.windows?.length ? exhaustedWindowResetsAt(mirror.windows, nowMs) : null;
-  if (!resetsAt) return 'none';
+  const windows = mirror?.windows ?? [];
+  if (!exhaustedQuotaPools(windows, nowMs).length) return 'none';
   const accountIdentities = canonicalKeysForUsage(runner, mirror);
   if (!accountIdentities.length && label === AMBIENT_ACCOUNT_LABEL && runner !== 'codex') {
     return 'none';
   }
   try {
-    markAccountExhausted({
-      label: accountIdentities[0] ?? label,
-      provider: runner,
-      accountIdentities,
-      resetsAt,
-      ...(home ? { home } : {}),
-      now: () => nowMs,
-    });
+    fenceSpentPools({ runner, label, identities: accountIdentities, windows, nowMs, home });
     return 'written';
   } catch (err) {
     // Optional exhaustion-ledger write: preserve fresh identity/quota and mark cooling as failed.
@@ -156,21 +155,27 @@ function mergeIdentityCoolingWithStatus(
   localCooling: readonly ProviderRunnerCoolingEntry[] = [],
   options: { home?: string; now?: () => number } = {},
 ): { entries: ProviderRunnerCoolingEntry[]; failed: boolean } {
+  const slot = (label: string, group?: string) => `${label}|${group ?? ''}`;
   const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
-  for (const entry of localCooling) byLabel.set(entry.label, entry);
+  for (const entry of localCooling) byLabel.set(slot(entry.label, entry.group), entry);
   try {
     const ledger = loadExhaustionLedger(options.home, { strict: true });
     const now = options.now ?? Date.now;
     const check = (label: string, keys: readonly string[]) => {
       if (!keys.length) return;
-      const hit = findActiveExhaustion(keys, { provider: row.runner, ledger, now });
-      if (!hit) return;
-      const existing = byLabel.get(label);
-      if (
-        !existing ||
-        (hit.expiresAt && (!existing.expiresAt || hit.expiresAt > existing.expiresAt))
-      ) {
-        byLabel.set(label, { label, tier: hit.tier, expiresAt: hit.expiresAt });
+      for (const [group, hit] of activeExhaustionByPool(keys, {
+        provider: row.runner,
+        ledger,
+        now,
+      })) {
+        const existing = byLabel.get(slot(label, group));
+        if (existing?.expiresAt && existing.expiresAt >= hit.expiresAt) continue;
+        byLabel.set(slot(label, group), {
+          label,
+          ...(group ? { group } : {}),
+          tier: hit.tier,
+          expiresAt: hit.expiresAt,
+        });
       }
     };
     const hostKeys = canonicalKeysForUsage(row.runner, row.usage);
@@ -401,19 +406,25 @@ export function ingestLiveQuotaUpdate(options: {
 }): { fenced: boolean; resetsAt: string | null; identities: string[] } {
   const now = options.now ?? Date.now;
   const nowMs = now();
-  const resetsAt = exhaustedWindowResetsAt(options.quota.windows, nowMs);
+  const { windows } = options.quota;
+  const spent = exhaustedQuotaPools(windows, nowMs);
+  const resetsAt =
+    spent
+      .map((pool) => pool.resetsAt)
+      .sort()
+      .at(-1) ?? null;
   if (!resetsAt) return { fenced: false, resetsAt: null, identities: [] };
   const identities = options.accountIdentities?.length
     ? [...options.accountIdentities]
     : resolveCanonicalIdentitiesFromSnapshots(options.machine, options.runner, options.profileId);
   if (!identities.length) return { fenced: false, resetsAt, identities: [] };
-  markAccountExhausted({
+  fenceSpentPools({
+    runner: options.runner,
     label: identities[0]!,
-    provider: options.runner,
-    accountIdentities: identities,
-    resetsAt,
-    ...(options.home ? { home: options.home } : {}),
-    now,
+    identities,
+    windows,
+    nowMs,
+    home: options.home,
   });
   observation.syncCooling((_m, row) =>
     mergeIdentityCooling(row, row.cooling, {
@@ -429,7 +440,7 @@ export function providerAccountsSnapshot(
   params: ProviderAccountsSnapshotParams = {},
   interest?: ProviderAccountsReadInterest,
 ): Promise<ProviderAccountsSnapshotResult> {
-  return observation.read(params, params.forceRefresh === true, interest);
+  return observation.read(params, params.forceRefresh === true, interest).then(withAccountRefs);
 }
 
 export function forgetProviderAccountsClientInterest(clientId: string): void {
@@ -454,8 +465,18 @@ export function startProviderAccountsObservation(options: {
   activeObservation = owner;
   hasVisibleInterest = options.hasInterest;
   notifyChanged = options.changed;
+  // Never rejects: a damaged file only restarts the attribution.
+  void startAccountAttribution();
   observation.start();
-  const stopLiveQuota = startLiveQuotaWatcher((input) => ingestLiveQuotaUpdate(input));
+  const stopLiveQuota = startLiveQuotaWatcher(
+    (input) => ingestLiveQuotaUpdate(input),
+    (node, session) => {
+      noteNativeAccountUsage(node, session).catch((error: unknown) => {
+        // Unnamed usage stays unattributed; the session itself is unaffected.
+        console.warn(`[analytics] account attribution failed: ${String(error)}`);
+      });
+    },
+  );
   // Ticks check due owners each minute; active observers stay 5m apart, connected nodes 15m floor.
   const timer = setInterval(() => void observation.tick(), 60_000);
   timer.unref();
@@ -465,6 +486,7 @@ export function startProviderAccountsObservation(options: {
     stopLiveQuota();
     hasVisibleInterest = () => false;
     await observation.stop();
+    await flushAccountAttribution();
     notifyChanged = () => {};
     if (activeObservation === owner) activeObservation = undefined;
   };

@@ -122,6 +122,7 @@ const globalKey = (id: string, label: string, defaults: readonly string[]): Shor
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   globalKey('global.commandBar', 'Command Bar', ['Mod+K', 'Mod+J']),
   globalKey('global.captureIdea', 'Capture an Idea', ['Mod+I']),
+  globalKey('global.subscriptions', 'Subscriptions', ['Mod+U']),
   // A browser keeps Cmd+Shift+T to reopen a tab, and macOS may take Cmd+H to hide the app.
   globalKey('global.quickShell', 'Quick Shell', ['Mod+Shift+T', 'Alt+Shift+T']),
   globalKey('global.fleetHealth', 'Fleet Health', ['Mod+H', 'Alt+H']),

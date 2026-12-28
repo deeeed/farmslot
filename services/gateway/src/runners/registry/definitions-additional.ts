@@ -278,6 +278,10 @@ export const SCRIPTED_INTERACTIVE_RUNNER: RunnerDefinition = {
 export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
   id: 'antigravity',
   personalSeat: { vendor: 'antigravity', offered: true },
+  quotaPools: [
+    { group: 'Gemini Models', models: /^gemini\b/i },
+    { group: 'Claude and GPT models', models: /^(?:claude|gpt)\b/i },
+  ],
   harnessProfile: {
     id: 'antigravity-official',
     runner: 'antigravity',

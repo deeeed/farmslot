@@ -42,6 +42,7 @@ const cost = (fields: Partial<AnalyticsCostResult> = {}): AnalyticsCostResult =>
   byProject: [],
   byModel: [],
   bySeat: [],
+  byAccount: [],
   byRole: {},
   byFlow: {},
   topRuns: [],
@@ -157,8 +158,8 @@ test('each tab has its own empty state, and an older gateway is not an empty one
 test('custom dates from a link are an option only while they apply', () => {
   const values = (range: AnalyticsViewSelection['range']) =>
     analyticsRangeOptions(range).map((option) => option.value);
-  assert.deepEqual(values('7d'), ['24h', '7d', '30d', 'all']);
-  assert.deepEqual(values('custom'), ['24h', '7d', '30d', 'all', 'custom']);
+  assert.deepEqual(values('7d'), ['24h', '7d', '30d', '90d', 'all']);
+  assert.deepEqual(values('custom'), ['24h', '7d', '30d', '90d', 'all', 'custom']);
   assert.equal(customRangeLabel(selection()), null);
   assert.equal(
     customRangeLabel(selection({ range: 'custom', from: '2026-12-01' })),

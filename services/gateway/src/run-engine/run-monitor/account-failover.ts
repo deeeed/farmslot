@@ -77,13 +77,15 @@ export function monitoredSeatLabel(ctx: MonitorLoopContext): string | undefined 
 
 /** Fence the spent seat, so neither this run's candidates nor the next dispatch picks it. */
 export async function fenceExhaustedAccount(ctx: MonitorLoopContext): Promise<void> {
-  const runner = monitoredWorker(ctx).context?.runner;
+  const { run, context } = monitoredWorker(ctx);
+  const runner = context?.runner;
   const label = monitoredSeatLabel(ctx);
   if (!label || !runner) return;
   await markSeatExhausted({
     vars: await loadSlotVars(ctx.slotId),
     label,
     provider: normalizeRunner(runner),
+    model: context?.model ?? run?.metrics.model,
   });
 }
 

@@ -24,6 +24,7 @@ import {
   NATIVE_WORKER_INPUT_METHODS,
   routeNativeWorkerInput,
 } from '../runners/native/worker-input.js';
+import { noteNativeAccountUsage } from '../runs/account-attribution.js';
 import { isAdminPrincipal } from '../security/authorization.js';
 import { nativeOwnerCanUseWorkers, requireNativeSessionOwner } from '../security/native-owner.js';
 import {
@@ -423,12 +424,18 @@ export async function nativeSessionRoute(
       }
       return routeNativeExecution(owner, method, effectiveParams, requester);
     };
+    // Both sides of a switch are read, so each account keeps exactly the turns it paid for.
+    const switching = method === Methods.NATIVE_SESSION_SWITCH_PROFILE;
+    if (switching && inspectedSession)
+      await noteNativeAccountUsage(executionNodeId, inspectedSession);
     const result =
       validatedName !== undefined || isResumeWithoutExplicitName
         ? await withOwnerNameLock(lockScopeKey, executeMutation)
         : await executeMutation();
     if (delegated && standaloneOwner(actingPrincipal, executionNodeId) !== owner)
       throw new GatewayMethodError('AUTH_FORBIDDEN', 'Native target owner changed');
+    const switched = switching && (result as { session?: NativeSessionInfo } | undefined)?.session;
+    if (switched) await noteNativeAccountUsage(executionNodeId, switched);
     if (SESSION_SETTING_METHODS.includes(method))
       publishNativeSessionChange(executionNodeId, owner);
     if (

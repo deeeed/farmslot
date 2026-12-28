@@ -295,6 +295,7 @@ test('tab and range ids label themselves', () => {
     '24h',
     '7d',
     '30d',
+    '90d',
     'All',
     'Custom',
   ]);

@@ -79,6 +79,7 @@ export * from './slot-recovery.js';
 export * from './slot-selection.js';
 export * from './slot-upkeep.js';
 export * from './slots.js';
+export * from './subscription-view.js';
 export * from './task.js';
 export * from './task-debrief.js';
 export * from './template-placeholders.js';

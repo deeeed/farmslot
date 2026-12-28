@@ -144,7 +144,7 @@ function hasValidCodexCliOAuth(): boolean {
  * Determine whether the local Codex CLI routes through `codex-lb` rather than native OAuth.
  * Reads only the provider name from `~/.codex/config.toml` (never secrets).
  */
-function localCodexCliUsesLb(): boolean {
+export function localCodexCliUsesLb(): boolean {
   const configPath = path.join(homedir(), '.codex', 'config.toml');
   try {
     if (existsSync(configPath)) {

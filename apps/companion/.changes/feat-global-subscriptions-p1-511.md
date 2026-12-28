@@ -1,0 +1,1 @@
+- Mask subscription emails and show which Antigravity model pool is cooling.

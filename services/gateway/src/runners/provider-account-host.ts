@@ -382,7 +382,11 @@ export async function hostMarkAccountExhausted(options: {
   resetsAt?: string | null;
   /** Canonical account identities to fence immediately across alias labels and hosts. */
   accountIdentities?: readonly string[];
+  /** The one spent pool, and all pools, of an account that meters model groups apart. */
+  group?: string;
+  pools?: readonly string[];
 }): Promise<void> {
+  const { group, pools } = options;
   const provider = options.provider ?? 'codex';
   const resetsAt = options.resetsAt ?? null;
   const identities = options.accountIdentities?.length
@@ -393,6 +397,7 @@ export async function hostMarkAccountExhausted(options: {
       label: options.label,
       provider,
       resetsAt,
+      ...(group ? { group, pools } : {}),
       ...(identities.length ? { accountIdentities: identities } : {}),
     });
     return;
@@ -403,8 +408,11 @@ export async function hostMarkAccountExhausted(options: {
       provider,
       accountIdentities: identities,
       resetsAt,
+      ...(group ? { group, pools } : {}),
     });
   }
+  // The host's own ledger knows whole accounts only, and would cool the other pools too.
+  if (group) return;
   await runHostCli(options.vars, [
     'mark-exhausted',
     '--label',

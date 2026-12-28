@@ -1,0 +1,1 @@
+- Accept `90d` in `farmslot analytics --window`.

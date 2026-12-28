@@ -10,10 +10,13 @@
 import { nativeRunnerDefinitions } from '@farmslot/agent-runtime/native/registry';
 import {
   canonicalAccountIdentity,
+  exhaustedQuotaPools,
   exhaustedWindowResetsAt,
   type NativeAccountObservation,
   type ProviderRunnerUsageMirror,
+  type ProviderUsageWindow,
   providerUsageWindow,
+  quotaPools,
 } from '@farmslot/protocol';
 import { resolveRunnerPath } from '@farmslot/slot-config';
 
@@ -23,6 +26,8 @@ import { getNode } from '../fleet/machine-registry.js';
 
 import { hostListProviderSeats, hostMarkAccountExhausted } from './provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL, type ConfiguredProviderSeat } from './provider-accounts.js';
+import { modelQuotaPool } from './quota-pools.js';
+import { getRunnerDefinition, isKnownRunner } from './registry.js';
 import { observeRemoteRunnerAccount } from './remote-runner-account.js';
 import { getSeatIdentitiesByLabel } from './seat-identity-cache.js';
 
@@ -291,7 +296,11 @@ async function observeExhaustedSeat(
   vars: SlotVars,
   runner: string,
   label: string,
-): Promise<{ resetsAt: string | null; accountIdentities: string[] }> {
+): Promise<{
+  resetsAt: string | null;
+  accountIdentities: string[];
+  windows?: ProviderUsageWindow[];
+}> {
   const keys = new Set<string>(getSeatIdentitiesByLabel(vars.machine, runner).get(label) ?? []);
   if (!reportsSeatQuota(runner)) return { resetsAt: null, accountIdentities: [...keys] };
   try {
@@ -310,6 +319,7 @@ async function observeExhaustedSeat(
       : null;
     if (byEmail) keys.add(byEmail);
     return {
+      windows: observation?.quota?.windows ?? [],
       resetsAt: exhaustedWindowResetsAt(observation?.quota?.windows ?? [], Date.now()),
       accountIdentities: [...keys],
     };
@@ -337,11 +347,34 @@ export async function markSeatExhausted(options: {
   vars: SlotVars;
   label: string;
   provider: string;
+  /** What the seat was running; it names the spent pool of an account that has several. */
+  model?: string | null;
 }): Promise<void> {
-  const { resetsAt, accountIdentities } = await observeExhaustedSeat(
-    options.vars,
-    options.provider,
-    options.label,
-  );
-  await hostMarkAccountExhausted({ ...options, resetsAt, accountIdentities });
+  const {
+    resetsAt,
+    accountIdentities,
+    windows = [],
+  } = await observeExhaustedSeat(options.vars, options.provider, options.label);
+  const { vars, label, provider, model } = options;
+  const declared = isKnownRunner(provider) ? getRunnerDefinition(provider).quotaPools : undefined;
+  if (!declared) {
+    await hostMarkAccountExhausted({ vars, label, provider, resetsAt, accountIdentities });
+    return;
+  }
+  const reported = quotaPools(windows);
+  const pools = reported.length ? reported : declared.map(({ group }) => group);
+  const spent = exhaustedQuotaPools(windows, Date.now());
+  const pool = modelQuotaPool(provider, model);
+  if (pool && !spent.some(({ group }) => group === pool)) spent.push({ group: pool, resetsAt: '' });
+  if (!spent.length)
+    console.warn(`[runner-seats] ${vars.machine}/${provider} hit a limit of an unknown pool`);
+  for (const { group, resetsAt: reopensAt } of spent)
+    await hostMarkAccountExhausted({
+      vars,
+      label,
+      provider,
+      resetsAt: reopensAt || null,
+      accountIdentities,
+      ...(group ? { group, pools } : {}),
+    });
 }
