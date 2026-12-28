@@ -1,0 +1,1 @@
+- Document the `desktop-macos` release action and its signing secrets.
