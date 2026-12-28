@@ -199,6 +199,12 @@ function runningApp(t) {
   return { pid: child.pid, quit: () => child.stdin.end() };
 }
 
+/** Wait for the swap helper. It is unref'd so the app can quit, which would also end this test. */
+function helperExit(helper) {
+  helper.ref();
+  return once(helper, 'exit');
+}
+
 test('the swap waits for the app to quit, then replaces it and cleans up', macOnly, async (t) => {
   const { assets, installed, installer, root, tempRoot } = await setup(t);
   await installer.install(assets);
@@ -214,7 +220,7 @@ test('the swap waits for the app to quit, then replaces it and cleans up', macOn
     installed: await fingerprintApp(installed),
     pid: app.pid,
   });
-  const done = once(helper, 'exit');
+  const done = helperExit(helper);
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(installedVersion(installed), '0.2.0');
   app.quit();
@@ -255,7 +261,7 @@ async function swap(t, { keepRunning, nextApp, prepare = () => {}, ...options } 
     pid: app.pid,
     ...options,
   });
-  await once(helper, 'exit');
+  await helperExit(helper);
   verify(target);
   assert.deepEqual(readdirSync(parent), ['Farmslot.app']);
   const result = await takeSwapResult(join(root, 'result'));
@@ -331,7 +337,7 @@ async function swapOntoVolume(t, format) {
       relaunch: false,
       pid: 2 ** 30, // Above the highest process ID, so the app counts as already quit.
     });
-    await once(helper, 'exit');
+    await helperExit(helper);
     const { outcome } = await takeSwapResult(join(root, 'result'));
     const apps = readdirSync(mount).filter((name) => name.includes('Farmslot'));
     return { apps, outcome, version: installedVersion(target) };
