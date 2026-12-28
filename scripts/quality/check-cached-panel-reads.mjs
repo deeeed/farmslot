@@ -37,8 +37,7 @@ export const IMPLEMENTATION_FILES = new Set([
   'apps/companion/src/farmslot/sources-cache-proof.ts',
 ]);
 
-// ADR-071 Amendment 2: the only application modules that may fetch over HTTP, each with its reason.
-// Artifact text and diffs are not here: they belong in the content store.
+// ADR-071 Amendment 2: the only modules that may fetch over HTTP. Artifact text and diffs may not.
 export const HTTP_FILES = new Map([
   [
     'apps/command-center/ui/src/artifact-response.ts',
@@ -52,6 +51,7 @@ export const HTTP_FILES = new Map([
   ['apps/companion/src/lib/held-content.ts', 'content store: verifies bytes, then stores them'],
   ['apps/companion/src/components/MediaViewer.tsx', 'large media fetched on open'],
   ['apps/companion/src/farmslot/recipe-bridge-relay.ts', 'local recipe runner, not the gateway'],
+  ['apps/companion/src/lib/native-update-check.ts', 'public GitHub release tags, not the gateway'],
   [
     'apps/command-center/ui/src/utils/gateway-origin.ts',
     'connection: the authenticated gateway fetch',
