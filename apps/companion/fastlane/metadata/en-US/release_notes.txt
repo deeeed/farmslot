@@ -1,4 +1,6 @@
-• Farmslot links from the desktop app now open on the matching screen
-• Chat shows which subagents are running, what they are doing and for how long
-• Chats, terminals and diffs stay smooth while agents stream
-• More agents are recognized in live terminals: Cursor, Pi, Grok, OpenCode and Antigravity
+• A new Home shows the decisions that need you, active work and your ideas
+• Chats, runs and terminals are in one list you can search, filter and group
+• Watch and control your simulators and phones from the Devices screen
+• Launch evals, follow their trials and compare scorecards
+• Change a chat's model between turns, or restore the files a turn changed
+• See spend, tokens and weekly quotas

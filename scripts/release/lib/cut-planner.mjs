@@ -15,7 +15,7 @@ import {
 } from './lockstep-cohort.mjs';
 import { readJson } from './workspace-utils.mjs';
 
-const RELEASE_NOTES_TARGETS = {
+export const RELEASE_NOTES_TARGETS = {
   'apps/command-center/ui': 'apps/command-center/ui/src/generated/release-notes.json',
   'services/gateway': 'services/gateway/release-notes.json',
   'apps/companion': 'apps/companion/src/generated/release-notes.json',
