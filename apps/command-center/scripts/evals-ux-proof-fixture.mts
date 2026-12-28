@@ -53,7 +53,7 @@ for (let prNumber = 100; prNumber < 124; prNumber++)
       ...(prNumber === 101 ? { caseId: 'Checkout-101' } : {}),
     },
   });
-// Asks something else of PR 101, whose only trial names the case above.
+// Asks something else of PR 101, so both cases show its only trial.
 await store.upsertCase({
   datasetId: saved.datasetId,
   case: {
@@ -63,8 +63,14 @@ await store.upsertCase({
     problemStatement: 'Keep the receipt of checkout step 101.',
   },
 });
-for (let index = 1; index <= 20; index++)
-  await store.create({ project: index % 2 ? 'demo' : 'web', label: `Older dataset ${index}` });
+let older = '';
+for (let index = 1; index <= 20; index++) {
+  const { datasetId, project } = await store.create({
+    project: index % 2 ? 'demo' : 'web',
+    label: `Older dataset ${index}`,
+  });
+  if (project === 'demo') older = datasetId;
+}
 
 interface Seed {
   repo: string;
@@ -75,6 +81,8 @@ interface Seed {
   status: Run['status'];
   problem?: string;
   caseId?: string;
+  /** The dataset its launch named. */
+  suiteId?: string;
   /** Started from an earlier run instead of a pull request. */
   priorRun?: string;
 }
@@ -151,6 +159,7 @@ async function trial(seed: Seed): Promise<string> {
         packagePath,
         candidateStrategyFingerprint: label,
         trialId: label,
+        ...(seed.suiteId ? { suiteId: seed.suiteId } : {}),
         display: buildEvalRunDisplay(evalCase, { label, blind: {} }),
         blind: {
           version: 1,
@@ -169,12 +178,14 @@ async function trial(seed: Seed): Promise<string> {
 
 const shop = { repo: 'example/shop', project: 'demo', status: 'done' } as const;
 const text = (prNumber: number) => `Correct behavior ${prNumber} as the ticket asks.`;
-for (const [label, base] of [
-  ['First arm', 'a'],
-  ['Second arm', 'a'],
-  ['Other base', 'b'],
+// PR 100 under an old wave name, under no dataset, and under another saved dataset.
+for (const [label, base, suiteId] of [
+  ['First arm', 'a', 'dec-wave-1'],
+  ['Second arm', 'a', undefined],
+  ['Other base', 'b', undefined],
+  ['Other dataset', 'a', older],
 ] as const)
-  await trial({ ...shop, prNumber: 100, base, label, problem: text(100) });
+  await trial({ ...shop, prNumber: 100, base, label, suiteId, problem: text(100) });
 const single = await trial({
   ...shop,
   prNumber: 101,

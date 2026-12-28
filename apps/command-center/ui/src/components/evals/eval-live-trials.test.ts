@@ -100,7 +100,7 @@ const count = (runs: EvalTrialRow[], data: EvalDatasetGetResult, stored: string[
   };
 };
 
-test('a trial without a dataset matches a case by repository, PR and profile', () => {
+test('a trial without a dataset matches a case by repository and PR, whatever its profile', () => {
   const data = dataset('suite', [
     ['one', pr(1)],
     ['two', pr(2)],
@@ -113,8 +113,8 @@ test('a trial without a dataset matches a case by repository, PR and profile', (
     trial({ id: 'other-profile', repo: 'demo/app', pr: 1, flow: 'qa' }),
   ];
   assert.deepEqual(count(runs, data), {
-    all: ['new', 'old'],
-    byCase: { one: ['new', 'old'], two: [] },
+    all: ['new', 'old', 'other-profile'],
+    byCase: { one: ['new', 'old', 'other-profile'], two: [] },
   });
 });
 
@@ -129,18 +129,16 @@ test('a trial of another project is never counted', () => {
   assert.deepEqual(count([run], data).all, []);
 });
 
-test('a trial that names one of two cases on a PR counts only for that one', () => {
+test('two cases on a PR both show its history, and the dataset counts each trial once', () => {
   const data = dataset('suite', [
     ['Total', pr(1)],
     ['Tax', pr(1), { objectiveHash: 'other' }],
   ]);
-  const runs = [
-    trial({ id: 'named', repo: 'demo/app', pr: 1, caseId: 'total', suiteId: 'suite' }),
-    trial({ id: 'unnamed', repo: 'demo/app', pr: 1 }),
-  ];
-  const { byCase } = count(runs, data);
-  assert.deepEqual([...byCase.Total].sort(), ['named', 'unnamed']);
-  assert.deepEqual(byCase.Tax, ['unnamed']);
+  const run = trial({ id: 'named', repo: 'demo/app', pr: 1, caseId: 'total', suiteId: 'suite' });
+  assert.deepEqual(count([run], data), {
+    all: ['named'],
+    byCase: { Total: ['named'], Tax: ['named'] },
+  });
 });
 
 test('a pinned ref is told by its base commit, and never by one shared with a PR', () => {
@@ -155,33 +153,39 @@ test('a pinned ref is told by its base commit, and never by one shared with a PR
   assert.deepEqual(count(runs, data).all, ['same']);
 });
 
-test('an explicit stored dataset owns its trials, and an unknown id falls back to the target', () => {
+test('a trial that names an old wave, not a stored dataset, matches by its target', () => {
+  const data = dataset('suite', [
+    ['one', pr(1)],
+    ['pinned', { kind: 'git-ref', ref: 'main', repository: 'demo/app', baseSha: A }],
+  ]);
+  const runs = [
+    trial({ id: 'wave-pr', repo: 'demo/app', pr: 1, suiteId: 'dec-wave-1' }),
+    trial({ id: 'wave-ref', repo: 'demo/app', base: A, suiteId: 'dec-wave-1' }),
+  ];
+  assert.deepEqual(count(runs, data), {
+    all: ['wave-pr', 'wave-ref'],
+    byCase: { one: ['wave-pr'], pinned: ['wave-ref'] },
+  });
+});
+
+test('a trial whose dataset id is null matches by its target', () => {
+  const run = trial({ id: 'x', repo: 'demo/app', pr: 1 });
+  assert.equal(evalTrialTarget(run).datasetId, null);
+  assert.deepEqual(count([run], dataset('suite', [['one', pr(1)]])).all, ['x']);
+});
+
+test('a trial of another stored dataset stays off this card and shows in the case history', () => {
   const data = dataset('suite', [['one', pr(1)]]);
   const runs = [
     trial({ id: 'mine', repo: 'demo/app', pr: 1, suiteId: 'suite' }),
     trial({ id: 'theirs', repo: 'demo/app', pr: 1, suiteId: 'other' }),
-    trial({ id: 'unstored', repo: 'demo/app', pr: 1, suiteId: 'long-gone' }),
     trial({ id: 'removed-case', repo: 'demo/app', pr: 8, suiteId: 'suite' }),
   ];
-  const found = count(runs, data, ['other']);
-  assert.deepEqual([...found.all].sort(), ['mine', 'removed-case', 'unstored']);
-  assert.deepEqual([...found.byCase.one].sort(), ['mine', 'unstored']);
-});
-
-test('review trials of one PR are told apart by their range', () => {
-  const range = { baseCommit: A, headCommit: B };
-  const data = dataset('suite', [['review', pr(1), { taskProfile: 'review', ...range }]]);
-  const runs = [
-    trial({ id: 'same', repo: 'demo/app', pr: 1, flow: 'dev', range }),
-    trial({
-      id: 'other',
-      repo: 'demo/app',
-      pr: 1,
-      flow: 'dev',
-      range: { baseCommit: B, headCommit: A },
-    }),
-  ];
-  assert.deepEqual(count(runs, data).all, ['same']);
+  assert.deepEqual(count(runs, data, ['other']), {
+    all: ['mine', 'removed-case'],
+    byCase: { one: ['mine', 'theirs'] },
+  });
+  assert.deepEqual(count(runs, dataset('other', [['same', pr(1)]]), ['suite']).all, ['theirs']);
 });
 
 test('a case without a repository matches by its id, and archived runs never count', () => {

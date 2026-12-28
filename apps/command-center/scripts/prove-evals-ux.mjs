@@ -166,7 +166,8 @@ async function proveCounts(context, size) {
     (s) => s.counts.includes(COUNTS),
     'the dataset counts its trials',
   );
-  assert.equal(cards.counts.filter((count) => count === 'No live trials').length, 20);
+  assert.equal(cards.counts.filter((count) => count === 'No live trials').length, 19);
+  assert.ok(cards.counts.includes('1 live trial →'), 'the other dataset counts its own');
   await checked(context, `${size}-counts-cards`);
   await drive.click(`ids('eval-live-count').find(e=>text(e)==='${COUNTS}')`);
   const live = await drive.reach((s) => s.trials.length === 4, 'only its trials');
@@ -185,11 +186,20 @@ async function proveCounts(context, size) {
   const back = await drive.reach((s) => s.caseRows.length === 25, 'back to the dataset');
   assert.match(back.hash, new RegExp(`dataset=${runs.dataset}`));
   assert.deepEqual(back.caseRows.slice(0, 3), [
-    '3 live trials →',
+    '4 live trials →',
     '1 live trial →',
     'No live trials',
   ]);
-  assert.equal(back.caseRows.at(-1), 'No live trials', 'a sibling case on PR 101 has none');
+  assert.equal(back.caseRows.at(-1), '1 live trial →', 'a sibling case shows the same history');
+  // Three count for this dataset; the fourth was launched from another one.
+  await drive.click(
+    `all.filter(e=>e.dataset?.testid==='eval-live-count'&&e.closest('tr')&&shown(e))[0]`,
+  );
+  const history = await drive.reach((s) => s.trials.length === 4, 'the whole history of PR 100');
+  assert.match(history.scope, /^4 live trials of Checkout regressions · Checkout case 100/);
+  assert.ok(history.trials.some((trial) => /Other dataset/.test(trial)));
+  await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
+  await drive.reach((s) => s.caseRows.length === 25, 'the dataset again');
 
   // One trial opens at once, in the panel; the case then lists each of its own.
   await drive.click(
@@ -200,11 +210,11 @@ async function proveCounts(context, size) {
   await drive.click(test('eval-split-close'));
   await drive.reach((s) => s.trials.length === 1 && /Checkout case 101/.test(s.scope), 'its case');
   await drive.click(test('eval-scope-clear'));
-  await drive.reach((s) => s.trials.length === 27 && !s.scope, 'every trial again');
+  await drive.reach((s) => s.trials.length === 28 && !s.scope, 'every trial again');
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   await drive.reach((s) => s.caseRows.length === 25, 'the matrix');
   await drive.click(`all.find(e=>e.classList?.contains('case')&&e.closest('.matrix')&&shown(e))`);
-  await drive.reach((s) => s.caseTrials.length === 3, 'the live trials of a case');
+  await drive.reach((s) => s.caseTrials.length === 4, 'the live trials of a case');
   await checked(context, `${size}-counts-case`);
   await drive.click(test('eval-case-live-trial'));
   await drive.reach((s) => s.detail, 'a trial from its case');
@@ -212,7 +222,7 @@ async function proveCounts(context, size) {
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   await drive.click(test('evals-tab-results'));
   await drive.click(test('evals-results-live'));
-  await drive.reach((s) => s.trials.length === 27 && !s.scope, 'the whole matrix');
+  await drive.reach((s) => s.trials.length === 28 && !s.scope, 'the whole matrix');
   log(`${size}-counts`);
 }
 
@@ -231,7 +241,7 @@ async function proveGuide(context, size) {
   await drive.reach((s) => s.guide === 1, 'open again');
   await drive.click(test('evals-guide-results'));
   await drive.reach(
-    (s) => s.tab === 'Live & Scorecards' && s.trials.length === 27,
+    (s) => s.tab === 'Live & Scorecards' && s.trials.length === 28,
     'step 3 opens it',
   );
   await drive.click(test('evals-guide-dismiss'));
