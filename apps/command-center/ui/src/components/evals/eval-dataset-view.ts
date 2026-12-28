@@ -53,6 +53,7 @@ import { evalLiveTrialLabel, renderEvalLiveTrialCards } from './eval-live-trial-
 import { EVAL_LIVE_SCOPE, evalLiveBaseline } from './eval-live-trials.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
+import { storedDatasetsQuery } from './eval-stored-datasets.js';
 import { EvalDatasetTags } from './eval-tags.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
@@ -107,7 +108,7 @@ export class EvalDatasetView extends LitElement {
 
   protected override willUpdate() {
     const datasetId = this.view.get(fields.dataset);
-    this.list.setQuery(resourceQuery(Methods.EVAL_DATASET_LIST, {}));
+    this.list.setQuery(storedDatasetsQuery());
     this.detail.setQuery(
       datasetId ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined,
     );

@@ -59,6 +59,7 @@ test('reads screens used to send directly are cached with stable identities', ()
     ['eval.suite.cap.get', { capGroupId: 'group-1' }],
     ['eval.dataset.get', { datasetId: 'wave-1' }],
     ['eval.dataset.list', { project: 'farm' }],
+    ['eval.dataset.list', { includeCases: true }],
     ['eval.trial.result.get', { runId: 'run-1' }],
     ['finetune.index', { project: 'p' }],
     ['machine.pause.status', { machine: 'node-a' }],
@@ -86,6 +87,18 @@ test('reads screens used to send directly are cached with stable identities', ()
     resourceQuery('resource.device.inventory', { slotId: 's', refresh: false }).id,
     resourceQuery('resource.device.inventory', { slotId: 's' }).id,
   );
+});
+
+test('a dataset list with cases is kept apart from the plain one', () => {
+  const list = (params?: unknown) => resourceQuery('eval.dataset.list', params);
+  assert.deepEqual(list({ includeCases: true }).params, { includeCases: true });
+  assert.deepEqual(list({ project: 'farm', includeCases: true }).params, {
+    project: 'farm',
+    includeCases: true,
+  });
+  assert.notEqual(list({ includeCases: true }).id, list({}).id);
+  assert.equal(list({ includeCases: false }).id, list({}).id);
+  assert.throws(() => list({ includeCases: 'yes' }), /includeCases/);
 });
 
 test('imperative variants and unsafe selectors stay outside the cache', () => {

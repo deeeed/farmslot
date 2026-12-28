@@ -15,8 +15,8 @@ import {
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateParams,
   type EvalDatasetGetResult,
+  type EvalDatasetListEntry,
   type EvalDatasetManifest,
-  type EvalDatasetSummary,
   type EvalDatasetUpdateParams,
   isEvalDatasetCase,
   isEvalDatasetCaseRef,
@@ -284,9 +284,13 @@ export class EvalDatasetStore {
     return entry;
   }
 
+  private casesOf(store: LoadedStore, caseIds: readonly string[]): EvalDatasetCase[] {
+    return caseIds.map((caseId) => this.storedCase(store, caseId));
+  }
+
   private view(store: LoadedStore, dataset: StoredDataset): EvalDatasetGetResult {
     const { caseIds, ...fields } = dataset;
-    const cases = caseIds.map((caseId) => this.storedCase(store, caseId));
+    const cases = this.casesOf(store, caseIds);
     return structuredClone({
       dataset: {
         ...fields,
@@ -309,12 +313,18 @@ export class EvalDatasetStore {
     return this.view(store, this.dataset(store, datasetId));
   }
 
-  async list(project?: string): Promise<EvalDatasetSummary[]> {
-    const { datasets } = await this.load();
-    return [...datasets.values()]
+  async list(project?: string, includeCases = false): Promise<EvalDatasetListEntry[]> {
+    const store = await this.load();
+    return [...store.datasets.values()]
       .filter((dataset) => project === undefined || dataset.project === project)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map(({ caseIds, ...fields }) => structuredClone({ ...fields, caseCount: caseIds.length }));
+      .map(({ caseIds, ...fields }) =>
+        structuredClone({
+          ...fields,
+          caseCount: caseIds.length,
+          ...(includeCases ? { cases: this.casesOf(store, caseIds) } : {}),
+        }),
+      );
   }
 
   create(params: EvalDatasetCreateParams): Promise<EvalDatasetManifest> {

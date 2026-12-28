@@ -1,9 +1,10 @@
 // Sticky filters and headers, live trial counts, the guide and the import from past runs on
 // `#evals`, by real clicks, typing and wheel turns against a private gateway, desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-ux.mjs
-// EVALS_UX_ONLY=guide, sticky, counts or import runs one part. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
+// EVALS_UX_ONLY=reads, guide, sticky, counts or import runs one part. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   env,
@@ -41,6 +42,8 @@ const test = (name) => `id('${name}')`;
 /** The open panel comes after the list, which has the same filters. */
 const last = (name) => `ids('${name}').at(-1)`;
 const COUNTS = '4 live trials →';
+const COUNTED = (count) => /live trials?( →)?$/.test(count);
+const CHECKOUT_CARD = `ids('eval-dataset-card').find(e=>text(e.querySelector('.case'))==='Checkout regressions')`;
 
 async function checked({ drive }, name) {
   await drive.shot(name);
@@ -159,16 +162,58 @@ async function proveSticky(context, size) {
   }
 }
 
+/** Every dataset is counted from one list that brings the cases, never from a read of each. */
+async function proveReads(context, size) {
+  const { drive, page } = context;
+  const sent = [];
+  await page.session.call('Network.enable');
+  const stop = page.session.on('Network.webSocketFrameSent', ({ response }) => {
+    if (!response.payloadData.startsWith('{')) return;
+    const { method, params } = JSON.parse(response.payloadData);
+    if (/^eval\.dataset\./.test(method)) sent.push([method, params]);
+  });
+  await open(context, '#evals?view=datasets');
+  const { cards } = await drive.reach(
+    (s) => s.cards >= 21 && s.counts.length === s.cards && s.counts.every(COUNTED),
+    'every dataset counted',
+  );
+  // Reads of single datasets would start as soon as the list is shown.
+  await delay(500);
+  assert.deepEqual(sent, [['eval.dataset.list', { includeCases: true }]]);
+  sent.length = 0;
+  await drive.click(CHECKOUT_CARD + ".querySelector('.case')");
+  await drive.reach((s) => s.caseRows.length === 25, 'the open dataset');
+  assert.deepEqual(
+    sent.map(([method]) => method),
+    ['eval.dataset.get'],
+    'an open dataset is still read on its own',
+  );
+  sent.length = 0;
+  await drive.click("all.filter(e=>e.tagName==='BUTTON'&&text(e)==='Refresh'&&shown(e)).at(-1)");
+  await until(() => sent.length >= 2, 'a refresh');
+  await delay(500);
+  assert.deepEqual(sent.map(([method]) => method).sort(), [
+    'eval.dataset.get',
+    'eval.dataset.list',
+  ]);
+  stop();
+  await page.session.call('Network.disable');
+  log(`${size}-reads`, `${cards} datasets, 1 eval.dataset.list, 0 eval.dataset.get`);
+}
+
 async function proveCounts(context, size) {
   const { drive, runs } = context;
   await open(context, '#evals?view=datasets');
+  // The dataset the desktop pass imports has four live trials too, so this one goes by its name.
   const cards = await drive.reach(
-    (s) => s.counts.includes(COUNTS),
-    'the dataset counts its trials',
+    (s) => s.counts.includes(COUNTS) && s.counts.every(COUNTED),
+    'the datasets count their trials',
   );
   assert.equal(cards.counts.filter((count) => count === 'No live trials').length, 20);
   await checked(context, `${size}-counts-cards`);
-  await drive.click(`ids('eval-live-count').find(e=>text(e)==='${COUNTS}')`);
+  const count = `${CHECKOUT_CARD}.querySelector('[data-testid=eval-live-count]')`;
+  assert.equal(await drive.read(`return text(${count})`), COUNTS);
+  await drive.click(count);
   const live = await drive.reach((s) => s.trials.length === 4, 'only its trials');
   assert.match(live.scope, /^4 live trials of Checkout regressions/);
   assert.match(live.hash, /from=dataset/);
@@ -370,6 +415,7 @@ async function proveImport(context, size) {
 async function prove(context) {
   const only = process.env.EVALS_UX_ONLY;
   const parts = {
+    reads: proveReads,
     guide: proveGuide,
     sticky: proveSticky,
     counts: proveCounts,

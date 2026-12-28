@@ -1534,12 +1534,18 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.EVAL_DATASET_LIST]: {
     timeoutMs: 30_000,
     persisted: true,
-    maxBytes: 4 * mb,
-    retention: keptUpTo(8 * mb),
+    // With `includeCases` one answer holds what a read of each dataset held before.
+    maxBytes: 20 * mb,
+    retention: keptUpTo(40 * mb),
     live: false,
     normalizeParams: (params: unknown) => {
-      const { project } = domainParams(params, ['project']);
-      return project === undefined ? {} : idParams({ project }, ['project']);
+      const { project, includeCases } = domainParams(params, ['project', 'includeCases']);
+      if (includeCases !== undefined && typeof includeCases !== 'boolean')
+        throw new Error('includeCases must be a boolean');
+      return {
+        ...(project === undefined ? {} : idParams({ project }, ['project'])),
+        ...(includeCases ? { includeCases } : {}),
+      };
     },
     dependencies: () => [],
   },

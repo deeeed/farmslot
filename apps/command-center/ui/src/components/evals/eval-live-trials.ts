@@ -4,7 +4,7 @@ import {
   type EvalBenchTrial,
   evalCaseBaseSha,
   type EvalDatasetCase,
-  type EvalDatasetGetResult,
+  type EvalDatasetManifest,
   evalRunDisplay,
   evalRunProfile,
   isEvalTrialRun,
@@ -155,9 +155,15 @@ export interface EvalDatasetTrials<T> {
 const newestFirst = <T extends EvalTrialRow>(runs: Iterable<T>): T[] =>
   [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+/** What telling the trials of a dataset takes: which one it is, and its cases. */
+export interface EvalStoredCases {
+  dataset: Pick<EvalDatasetManifest, 'datasetId' | 'label'>;
+  cases: readonly EvalDatasetCase[];
+}
+
 export function evalDatasetTrials<T extends EvalTrialRow>(
   index: EvalTrialIndex<T>,
-  { dataset, cases }: EvalDatasetGetResult,
+  { dataset, cases }: EvalStoredCases,
 ): EvalDatasetTrials<T> {
   const named = index.byDataset.get(dataset.datasetId) ?? [];
   const namedByKey = new Map<string, T[]>();

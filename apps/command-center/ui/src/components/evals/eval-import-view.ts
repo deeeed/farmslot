@@ -5,7 +5,6 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   EVAL_FILTER_VIEW,
   EVAL_TASK_PROFILES,
-  type EvalDatasetGetResult,
   type EvalDatasetSummary,
   type RunListRow,
   viewChoiceField,
@@ -27,7 +26,7 @@ import {
   filterEvalImportTargets,
 } from './eval-import-model.js';
 import { type EvalImportOutcome, saveEvalImport } from './eval-import-save.js';
-import { evalTrialCount } from './eval-live-trials.js';
+import { type EvalStoredCases, evalTrialCount } from './eval-live-trials.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
@@ -40,7 +39,7 @@ type Target = EvalImportTarget<RunListRow>;
 export class EvalImportView extends LitElement {
   @property({ attribute: false }) datasets: readonly EvalDatasetSummary[] = [];
   /** The cases of those datasets, as far as they are read. */
-  @property({ attribute: false }) stored: readonly EvalDatasetGetResult[] = [];
+  @property({ attribute: false }) stored: readonly EvalStoredCases[] = [];
   /** How many of them are not read, so a target may be saved without saying so. */
   @property({ type: Number }) unread = 0;
   @state() private observation = getState().runsObservation;
