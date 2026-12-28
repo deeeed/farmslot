@@ -47,7 +47,7 @@ import {
   fsWriteChunk,
   fsWriteFiles,
 } from './commands/fs.js';
-import { observeNodeNativeAccount } from './commands/native-account.js';
+import { nodeAccountRequest } from './commands/native-account.js';
 import { NativeNodeSessions } from './commands/native-session.js';
 import { optionalExpectedHash, requireNumber, requireString } from './commands/request-params.js';
 import {
@@ -153,6 +153,7 @@ const NODE_OBSERVATION_CAPABILITIES = {
   textReads: 1,
   batchReads: 1,
   runnerAccounts: 1,
+  accountResets: 1,
   storage: 1,
 } as const;
 
@@ -564,16 +565,8 @@ async function handleRequest(
         break;
       }
       case 'native.session': {
-        sendResponse(
-          frame.id,
-          true,
-          params.observe === true
-            ? await nativeSessions.routeObserved(params)
-            : await nativeSessions.route(params),
-          undefined,
-          undefined,
-          socket,
-        );
+        const result = await nativeSessions.request(params);
+        sendResponse(frame.id, true, result, undefined, undefined, socket);
         break;
       }
       case 'native.observation.configure': {
@@ -587,15 +580,10 @@ async function handleRequest(
         );
         break;
       }
-      case 'native.account.observe': {
-        sendResponse(
-          frame.id,
-          true,
-          await observeNodeNativeAccount(params),
-          undefined,
-          undefined,
-          socket,
-        );
+      case 'native.account.observe':
+      case 'native.account.useReset': {
+        const result = await nodeAccountRequest(frame.method, params);
+        sendResponse(frame.id, true, result, undefined, undefined, socket);
         break;
       }
       case 'task.runtime': {

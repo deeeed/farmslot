@@ -412,6 +412,11 @@ export class NativeNodeSessions {
     return this.client.archiveSessions(this.declaration!.ownerPrincipalId, ids as string[]);
   }
 
+  /** A read marked `observe` may use the retained envelope; everything else is routed once. */
+  request(params: Record<string, unknown>): Promise<unknown> {
+    return params.observe === true ? this.routeObserved(params) : this.route(params);
+  }
+
   /** The gateway's `native.session` request; its fields are checked here. */
   async route(value: Partial<Record<keyof NativeNodeSessionEnvelope, unknown>>): Promise<unknown> {
     if (!this.declaration || value.owner !== this.declaration.ownerPrincipalId)

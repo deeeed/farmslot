@@ -26,8 +26,13 @@ export function normalizeBuildInfo(raw, fallbackVersion = '0.0.0') {
   return { version, commitSha, builtAt, dirty, arch };
 }
 
-export function readBuildInfo(root, fallbackVersion = '0.0.0') {
+/**
+ * Packaged apps keep build-info.json in Contents/Resources, outside app.asar: electron-builder
+ * leaves files listed in `extraResources` out of the archive. Pass `process.resourcesPath` there.
+ */
+export function readBuildInfo(root, fallbackVersion = '0.0.0', resourcesPath = undefined) {
   const candidates = [join(root, 'ui-dist', 'build-info.json'), join(root, 'build-info.json')];
+  if (resourcesPath) candidates.push(join(resourcesPath, 'build-info.json'));
   for (const filePath of candidates) {
     try {
       const parsed = JSON.parse(readFileSync(filePath, 'utf8'));

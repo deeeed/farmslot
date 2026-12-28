@@ -14,6 +14,15 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import {
+  ACCOUNT_RESET_OUTCOMES,
+  type AccountResetCredits,
+  accountResetCredits,
+  canonicalAccountIdentity,
+  type NativeAccountResetResult,
+  quotaAvailable,
+} from '@farmslot/protocol';
+
+import {
   accountObject,
   accountProtocolProbe,
   accountString,
@@ -22,8 +31,12 @@ import {
   unavailableAccount,
 } from './account-common.js';
 import { codexRateLimitWindows } from './account-quota.js';
-import type { NativeAccountProbeOptions, NativeAccountState } from './account-types.js';
-import { JsonLineProcess } from './process.js';
+import type {
+  NativeAccountProbeOptions,
+  NativeAccountResetOptions,
+  NativeAccountState,
+} from './account-types.js';
+import { JsonLineProcess, NativeRequestRefused } from './process.js';
 
 const RATE_LIMIT_READ_TIMEOUT_MS = 8_000;
 type RateLimitSnapshot = { primary?: unknown; secondary?: unknown } | null;
@@ -237,33 +250,119 @@ export function codexProfileEnvironment(
   };
 }
 
-/** Live quota over the probe's app-server; absent when the account cannot report one. */
-async function codexSeatQuota(
-  read: () => Promise<unknown>,
-  updated: () => unknown,
-): Promise<Pick<NativeAccountState, 'quota'>> {
+/** `rateLimitResetCredits` of `account/rateLimits/read`; `credits` is null without details. */
+function codexResetCredits(value: unknown): AccountResetCredits | undefined {
+  const summary = value as { availableCount?: unknown; credits?: unknown } | null | undefined;
+  return accountResetCredits({
+    availableCount: summary?.availableCount,
+    ...(Array.isArray(summary?.credits)
+      ? { options: summary.credits.filter((credit) => credit?.status === 'available') }
+      : {}),
+  });
+}
+
+async function within<T>(request: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
-  const response = await Promise.race([
-    read(),
-    new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('timeout')), RATE_LIMIT_READ_TIMEOUT_MS);
-    }),
-  ]).catch(() => {
-    // Quota is advisory: the login still stands. Provider error text may carry account data.
-    console.warn('[native-account] codex rate-limit read unavailable');
-    return undefined;
-  });
-  clearTimeout(timer);
-  // A sparse `account/rateLimits/updated` during the probe is newer than the read.
-  const readSnapshot = (response as { rateLimits?: RateLimitSnapshot } | undefined)?.rateLimits;
-  const live = updated() as RateLimitSnapshot | undefined;
-  const windows = codexRateLimitWindows({
-    primary: live?.primary ?? readSnapshot?.primary,
-    secondary: live?.secondary ?? readSnapshot?.secondary,
-  });
-  return windows.length
-    ? { quota: { windows, source: 'native-rpc', observedAt: new Date().toISOString() } }
-    : {};
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface CodexRateLimits {
+  rateLimits?: RateLimitSnapshot;
+  rateLimitResetCredits?: unknown;
+  accountId?: unknown;
+}
+
+/** One initialized `codex app-server`, limited to its account methods. */
+class CodexAccountServer {
+  /** `account/rateLimits/updated` of the read in progress, which it is newer than. */
+  private updated?: RateLimitSnapshot;
+
+  constructor(private readonly child: JsonLineProcess) {}
+
+  receive(message: Record<string, unknown>): void {
+    if (message.method === 'account/rateLimits/updated')
+      this.updated = (message.params as { rateLimits?: RateLimitSnapshot } | undefined)?.rateLimits;
+    if (message.id !== undefined && message.method)
+      this.child.write({
+        id: message.id,
+        error: {
+          code: -32601,
+          message: 'Account observation does not implement client operations',
+        },
+      });
+  }
+
+  private takeUpdate(): RateLimitSnapshot | undefined {
+    const { updated } = this;
+    this.updated = undefined;
+    return updated;
+  }
+
+  async start(): Promise<void> {
+    await this.child.request('initialize', {
+      clientInfo: { name: 'farmslot-account-status', version: '1' },
+      capabilities: { experimentalApi: true },
+    });
+    this.child.write({ method: 'initialized', params: {} });
+  }
+
+  /** Login, and live quota when asked for; quota is absent when the account cannot report one. */
+  async state({
+    quota,
+    resetDetails,
+  }: Pick<NativeAccountProbeOptions, 'quota' | 'resetDetails'>): Promise<NativeAccountState> {
+    const state = codexAccountState(
+      await this.child.request('account/read', { refreshToken: false }),
+    );
+    // API-key logins have no plan windows; signed-out seats have no account to read.
+    if (!quota || state.login === 'signed-out' || state.mode === 'api') return state;
+    this.takeUpdate();
+    const response = (await within(
+      this.child.request('account/rateLimits/read', { excludeResetCreditDetails: !resetDetails }),
+      RATE_LIMIT_READ_TIMEOUT_MS,
+    ).catch(() => {
+      // Quota is advisory: the login still stands. Provider error text may carry account data.
+      console.warn('[native-account] codex rate-limit read unavailable');
+      return undefined;
+    })) as CodexRateLimits | undefined;
+    const updated = this.takeUpdate();
+    const windows = codexRateLimitWindows({
+      primary: updated?.primary ?? response?.rateLimits?.primary,
+      secondary: updated?.secondary ?? response?.rateLimits?.secondary,
+    });
+    const resetCredits = codexResetCredits(response?.rateLimitResetCredits);
+    const accountId = accountString(response?.accountId);
+    return {
+      ...state,
+      ...(accountId ? { identity: { ...state.identity, accountId } } : {}),
+      ...(windows.length
+        ? {
+            quota: {
+              windows,
+              source: 'native-rpc',
+              observedAt: new Date().toISOString(),
+              ...(resetCredits ? { resetCredits } : {}),
+            },
+          }
+        : {}),
+    };
+  }
+
+  consumeReset(idempotencyKey: string, creditId: string | undefined): Promise<unknown> {
+    return this.child.request('account/rateLimitResetCredit/consume', {
+      idempotencyKey,
+      ...(creditId ? { creditId } : {}),
+    });
+  }
 }
 
 export function codexAccountState(value: unknown): NativeAccountState {
@@ -286,52 +385,94 @@ export function codexAccountState(value: unknown): NativeAccountState {
     identityQuality: email ? 'display-only' : 'unavailable',
   };
 }
-export function observeCodexAccount(options: NativeAccountProbeOptions) {
+function withCodexAccountServer(
+  options: NativeAccountProbeOptions,
+  probe: (server: CodexAccountServer) => Promise<NativeAccountState>,
+) {
   return observeNativeAccount('codex', 'codex', options, async (context) => {
     let exited = false;
     let cleanupConfirmed = false;
-    let updatedRateLimits: unknown;
     const child = new JsonLineProcess(
       context.executable,
       ['app-server'],
       context,
-      (message) => {
-        if (message.method === 'account/rateLimits/updated')
-          updatedRateLimits = (message.params as { rateLimits?: unknown } | undefined)?.rateLimits;
-        if (message.id !== undefined && message.method)
-          child.write({
-            id: message.id,
-            error: {
-              code: -32601,
-              message: 'Account observation does not implement client operations',
-            },
-          });
-      },
+      (message) => server.receive(message),
       (_error, stopped) => {
         exited = true;
         cleanupConfirmed = stopped;
       },
     );
+    const server = new CodexAccountServer(child);
     return accountProtocolProbe(
       child,
       async () => {
-        await child.request('initialize', {
-          clientInfo: { name: 'farmslot-account-status', version: '1' },
-          capabilities: { experimentalApi: true },
-        });
-        child.write({ method: 'initialized', params: {} });
-        const state = codexAccountState(
-          await child.request('account/read', { refreshToken: false }),
-        );
-        // API-key logins have no plan windows; signed-out seats have no account to read.
-        if (!options.quota || state.login === 'signed-out' || state.mode === 'api') return state;
-        const quota = await codexSeatQuota(
-          () => child.request('account/rateLimits/read', { excludeResetCreditDetails: true }),
-          () => updatedRateLimits,
-        );
-        return { ...state, ...quota };
+        await server.start();
+        return probe(server);
       },
       () => exited && cleanupConfirmed,
     );
   });
+}
+
+export function observeCodexAccount(options: NativeAccountProbeOptions) {
+  return withCodexAccountServer(options, (server) => server.state(options));
+}
+
+const RESET_TIMEOUT_MS = 30_000;
+/** The provider can answer the first read after a reset from before it. */
+const RESET_REREAD_DELAYS_MS = [0, 750, 1_500];
+
+/** JSON-RPC codes the app-server answers with before it contacts the provider. */
+function refusedBeforeSending(error: unknown): boolean {
+  if (!(error instanceof NativeRequestRefused)) return false;
+  const { code } = JSON.parse(error.message) as { code?: unknown };
+  return code === -32600 || code === -32601 || code === -32602;
+}
+
+/**
+ * Spends one banked reset of the login the operator confirmed, in the same app-server process that
+ * just named that login, then reads the limits again. Any failure after sending is `unknown`: the
+ * credit may be spent, and only a retry with the same key is safe.
+ */
+export async function useCodexReset(
+  options: NativeAccountResetOptions,
+): Promise<NativeAccountResetResult> {
+  let result: NativeAccountResetResult = { status: 'refused', reason: 'unavailable' };
+  await withCodexAccountServer(options, async (server) => {
+    const read = { quota: true };
+    const before = await server.state(read);
+    // Without the quota read the workspace is unknown, so the login cannot be compared.
+    if (before.login !== 'authenticated' || !before.quota) return before;
+    const matches = (state: NativeAccountState) =>
+      canonicalAccountIdentity('codex', state.identity ?? {}) === options.expectedIdentity;
+    if (!matches(before)) {
+      result = { status: 'refused', reason: 'identity-changed' };
+      return before;
+    }
+    result = { status: 'unknown' };
+    let answer: unknown;
+    try {
+      answer = await within(
+        server.consumeReset(options.idempotencyKey, options.creditId),
+        options.timeoutMs ?? RESET_TIMEOUT_MS,
+      );
+    } catch (error) {
+      if (refusedBeforeSending(error)) result = { status: 'refused', reason: 'unsupported' };
+      return before;
+    }
+    const reported = (answer as { outcome?: unknown } | null)?.outcome;
+    const outcome = ACCOUNT_RESET_OUTCOMES.find((known) => known === reported);
+    if (!outcome) return before;
+    result = { status: 'answered', outcome };
+    const applied = outcome === 'reset' || outcome === 'alreadyRedeemed';
+    let after = before;
+    for (const delay of applied ? RESET_REREAD_DELAYS_MS : [0]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      after = await server.state(read);
+      if (after.quota && matches(after)) result = { ...result, quota: after.quota };
+      if (result.quota && quotaAvailable(result.quota.windows)) break;
+    }
+    return after;
+  });
+  return result;
 }

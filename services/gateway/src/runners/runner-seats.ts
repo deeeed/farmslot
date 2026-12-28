@@ -7,7 +7,6 @@
  * `rate_limit_event` its sessions recorded. Remote hosts use `native.account.observe`.
  * Fail-open: a seat without native quota still returns its identity row.
  */
-import { nativeRunnerDefinitions } from '@farmslot/agent-runtime/native/registry';
 import {
   canonicalAccountIdentity,
   exhaustedQuotaPools,
@@ -18,26 +17,19 @@ import {
   providerUsageWindow,
   quotaPools,
 } from '@farmslot/protocol';
-import { resolveRunnerPath } from '@farmslot/slot-config';
 
-import type { loadSlotVars } from '../core/config.js';
-import { isLocal } from '../core/locality.js';
-import { getNode } from '../fleet/machine-registry.js';
-
-import { hostListProviderSeats, hostMarkAccountExhausted } from './provider-account-host.js';
+import { hostMarkAccountExhausted } from './provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL, type ConfiguredProviderSeat } from './provider-accounts.js';
 import { modelQuotaPool } from './quota-pools.js';
 import { getRunnerDefinition, isKnownRunner } from './registry.js';
-import { observeRemoteRunnerAccount } from './remote-runner-account.js';
+import {
+  observeSeat,
+  runnerAccount,
+  type SeatBinding,
+  seatBindings,
+  type SlotVars,
+} from './runner-seat-probe.js';
 import { getSeatIdentitiesByLabel } from './seat-identity-cache.js';
-
-type SlotVars = Awaited<ReturnType<typeof loadSlotVars>>;
-
-/** One seat to probe. A null `configured` is the login the host uses without a binding. */
-interface SeatBinding {
-  label: string;
-  configured: ConfiguredProviderSeat | null;
-}
 
 /** One observed seat row; `hostDefault` marks the login the host-level usage probe reads. */
 export interface RunnerSeat {
@@ -46,72 +38,7 @@ export interface RunnerSeat {
 }
 
 function reportsSeatQuota(runner: string): boolean {
-  return (
-    Object.hasOwn(nativeRunnerDefinitions, runner) &&
-    nativeRunnerDefinitions[runner]!.account.reportsQuota === true
-  );
-}
-
-/** Seats by dispatch label: an account configured as `ambient` replaces the implicit host login. */
-async function seatBindings(vars: SlotVars, runner: string): Promise<SeatBinding[]> {
-  const configured = (await hostListProviderSeats({ vars, provider: runner })).map((seat) => ({
-    label: seat.label,
-    configured: seat,
-  }));
-  return configured.some((seat) => seat.label === AMBIENT_ACCOUNT_LABEL)
-    ? configured
-    : [{ label: AMBIENT_ACCOUNT_LABEL, configured: null }, ...configured];
-}
-
-async function observeSeat(
-  vars: SlotVars,
-  runner: string,
-  { configured: seat }: SeatBinding,
-): Promise<{ observation?: NativeAccountObservation; error?: string }> {
-  const account = nativeRunnerDefinitions[runner]!.account;
-  if (seat && !seat.directory) return { error: 'quota unavailable: credential file not found' };
-  const unset = seat ? account.unset : [];
-  const executable = resolveRunnerPath(vars, runner).trim() || undefined;
-  if (isLocal(vars.host, vars.machine)) {
-    // Legacy credential-home accounts deliberately symlink auth.json for probe isolation;
-    // do not run Codex native shadow-home materialization (which refuses symlinked auth.json) on them.
-    const profile = seat?.directory
-      ? runner === 'codex' && seat.kind === 'account'
-        ? { CODEX_HOME: seat.directory }
-        : account.environment(seat.directory)
-      : {};
-    const env: NodeJS.ProcessEnv = { ...process.env, ...vars.machineEnv };
-    for (const name of unset) delete env[name];
-    return {
-      observation: await account.observe({
-        cwd: '/',
-        ...(executable ? { executable } : {}),
-        env: { ...env, ...profile },
-        quota: true,
-      }),
-    };
-  }
-  // Never call local `account.environment()` on remote paths (would materialize shadow dirs on gateway).
-  const remoteProfile = seat?.directory
-    ? runner === 'codex'
-      ? { CODEX_HOME: seat.directory }
-      : runner === 'claude'
-        ? {
-            CLAUDE_CONFIG_DIR: seat.directory,
-            CLAUDE_SECURESTORAGE_CONFIG_DIR: seat.directory,
-          }
-        : account.environment(seat.directory)
-    : {};
-  const node = getNode(vars.machine);
-  if (node?.observationCapabilities?.runnerAccounts !== 1) return { error: 'node-not-connected' };
-  return observeRemoteRunnerAccount(
-    node,
-    runner,
-    executable,
-    { ...vars.machineEnv, ...remoteProfile },
-    unset,
-    true,
-  );
+  return runnerAccount(runner)?.reportsQuota === true;
 }
 
 /** One seat row: identity + native windows; the primary window fills legacy fields. */
@@ -125,10 +52,7 @@ export function seatUsage(
   const windows = observation?.quota?.windows ?? [];
   const primary = windows.find((window) => window.kind === 'primary') ?? windows[0];
   const accountIdentity = observation
-    ? canonicalAccountIdentity(observation.runner, {
-        organizationId: observation.identity?.organizationId,
-        email: observation.identity?.email,
-      })
+    ? canonicalAccountIdentity(observation.runner, observation.identity ?? {})
     : null;
   const error =
     result.error ??
@@ -157,6 +81,7 @@ export function seatUsage(
         : {}),
     },
     ...(observation?.quota ? { observedAt: observation.quota.observedAt } : {}),
+    ...(observation?.quota?.resetCredits ? { resetCredits: observation.quota.resetCredits } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -308,10 +233,7 @@ async function observeExhaustedSeat(
     if (!binding) return { resetsAt: null, accountIdentities: [...keys] };
     const { observation } = await observeSeat(vars, runner, binding);
     const primary = observation
-      ? canonicalAccountIdentity(runner, {
-          organizationId: observation.identity?.organizationId,
-          email: observation.identity?.email,
-        })
+      ? canonicalAccountIdentity(runner, observation.identity ?? {})
       : null;
     if (primary) keys.add(primary);
     const byEmail = observation?.identity?.email

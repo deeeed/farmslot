@@ -6,6 +6,7 @@
 import {
   canonicalAccountIdentity,
   exhaustedQuotaPools,
+  type MachineProviderAccountsSnapshot,
   type NativeSeatQuota,
   type ProviderAccountsSnapshotParams,
   type ProviderAccountsSnapshotResult,
@@ -24,17 +25,15 @@ import {
   type ProviderSeatRunnerSample,
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
-import { withAccountRefs } from '../runners/account-refs.js';
+import { accountRefOrNull, withAccountRefs } from '../runners/account-refs.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { fenceSpentPools } from '../runners/quota-fencing.js';
+import { resetJournal } from '../runners/reset-journal.js';
+import { resetSupport } from '../runners/runner-seat-probe.js';
 import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
 import { recordMachineSeatIdentities } from '../runners/seat-identity-cache.js';
-import {
-  FLEET_SUBSCRIPTION_RUNNERS,
-  getHostRunnerSubscriptions,
-  type RunnerActiveSubscription,
-} from '../runners/status-provider.js';
+import { getHostRunnerSubscriptions } from '../runners/status-provider.js';
 import {
   activeExhaustionByPool,
   loadExhaustionLedger,
@@ -45,72 +44,12 @@ import {
   startAccountAttribution,
 } from '../runs/account-attribution.js';
 
+import {
+  statusFromSubscription,
+  unavailableRunners,
+  usageFromSubscription,
+} from './provider-account-rows.js';
 import { startLiveQuotaWatcher } from './provider-accounts-live-quota.js';
-
-function statusFromSubscription(
-  sub: RunnerActiveSubscription,
-): ProviderRunnerAccountStatus['status'] {
-  if (sub.inventory) {
-    if (sub.inventory.status === 'unavailable') return 'error';
-    if (sub.inventory.status === 'unsupported') return 'unsupported';
-    if (!sub.supportsAccountBinding) return sub.inventory.accounts.length ? 'ambient' : 'unknown';
-  }
-  if (sub.source === 'error' && !sub.accountEmail && !sub.accountLabel) return 'error';
-  if (sub.source === 'unsupported' && !sub.accountEmail) return 'unsupported';
-  if (sub.supportsAccountBinding) {
-    if (sub.accountLabel && sub.accountLabel !== 'ambient' && sub.source !== 'ambient') {
-      return 'bound';
-    }
-    return 'ambient';
-  }
-  if (sub.accountEmail || sub.usedPercent != null || sub.remainingPercent != null) {
-    return 'ambient';
-  }
-  return 'unsupported';
-}
-
-function usageFromSubscription(sub: RunnerActiveSubscription): ProviderRunnerUsageMirror | null {
-  if (
-    !sub.accountEmail &&
-    !sub.authHealth &&
-    sub.remainingPercent == null &&
-    sub.usedPercent == null &&
-    !sub.resetsAt &&
-    !sub.loginMethod &&
-    !sub.error
-  ) {
-    return null;
-  }
-  const accountIdentity =
-    sub.accountIdentity ?? canonicalAccountIdentity(sub.runner, { email: sub.accountEmail });
-  return {
-    accountEmail: sub.accountEmail,
-    ...(accountIdentity ? { accountIdentity } : {}),
-    ...(sub.loginExpiresAt !== undefined ? { loginExpiresAt: sub.loginExpiresAt } : {}),
-    ...(sub.authHealth ? { authHealth: sub.authHealth } : {}),
-    remainingPercent: sub.remainingPercent,
-    usedPercent: sub.usedPercent,
-    resetsAt: sub.resetsAt,
-    ...(sub.windows?.length ? { windows: sub.windows } : {}),
-    loginMethod: sub.loginMethod,
-    // Prefer status-provider source (native auth / codexbar / bind).
-    source:
-      sub.source === 'claude-auth' ||
-      sub.source === 'grok-auth' ||
-      sub.source === 'codex-auth' ||
-      sub.source === 'cursor-auth' ||
-      sub.source === 'antigravity-auth' ||
-      sub.source === 'codexbar' ||
-      sub.source === 'farmslot-bind' ||
-      sub.source === 'active-profile' ||
-      sub.source === 'ambient'
-        ? sub.source
-        : sub.codexBarProviderId
-          ? 'codexbar'
-          : null,
-    ...(sub.error ? { error: sub.error } : {}),
-  };
-}
 
 function canonicalKeysForUsage(
   runner: string,
@@ -123,6 +62,12 @@ function canonicalKeysForUsage(
   const byEmail = canonicalAccountIdentity(runner, { email: usage.accountEmail });
   if (byEmail) keys.add(byEmail);
   return [...keys];
+}
+
+/** A sample read before a confirmed reset must not fence the account again. */
+function readBeforeReset(identities: readonly string[], observedAt: string | undefined): boolean {
+  const ref = observedAt && identities[0] ? accountRefOrNull(identities[0]) : null;
+  return ref !== null && resetJournal().supersedes(ref, observedAt!);
 }
 
 function recordExhaustedMirror(
@@ -139,6 +84,7 @@ function recordExhaustedMirror(
     return 'none';
   }
   try {
+    if (readBeforeReset(accountIdentities, mirror?.observedAt)) return 'none';
     fenceSpentPools({ runner, label, identities: accountIdentities, windows, nowMs, home });
     return 'written';
   } catch (err) {
@@ -230,25 +176,6 @@ async function coolingForCodex(
   }
 }
 
-function unavailableRunners(
-  status: ProviderRunnerAccountStatus['status'],
-  error?: string,
-): ProviderRunnerAccountStatus[] {
-  return FLEET_SUBSCRIPTION_RUNNERS.map((runner) => ({
-    runner,
-    status,
-    inventory: {
-      status: 'unavailable',
-      scope: 'host-default',
-      accounts: [],
-      error: 'Execution host unavailable',
-    },
-    activeLabel: null,
-    ...(error ? { error } : { source: null }),
-    usage: null,
-  }));
-}
-
 async function sampleMachine(machine: string, slotId: string): Promise<ProviderSeatSample> {
   let vars: Awaited<ReturnType<typeof loadSlotVars>>;
   try {
@@ -301,6 +228,7 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
       if (seatWrite === 'written') recordedFleetFence = true;
       else if (seatWrite === 'failed') coolingWriteFailed = true;
     }
+    const support = resetSupport(vars, sub.runner);
     const baseRow: ProviderRunnerAccountStatus = {
       runner: sub.runner,
       ...(sub.inventory ? { inventory: sub.inventory } : {}),
@@ -309,6 +237,7 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
       source: sub.source,
       usage: joined.usage,
       ...(joined.seats.length ? { seats: joined.seats } : {}),
+      ...(support ? { resetSupport: support } : {}),
       ...(sub.error && status === 'error' ? { error: sub.error } : {}),
     };
     const mergedCooling = mergeIdentityCoolingWithStatus(baseRow, localCodexEntries, {
@@ -418,6 +347,8 @@ export function ingestLiveQuotaUpdate(options: {
     ? [...options.accountIdentities]
     : resolveCanonicalIdentitiesFromSnapshots(options.machine, options.runner, options.profileId);
   if (!identities.length) return { fenced: false, resetsAt, identities: [] };
+  if (readBeforeReset(identities, options.quota.observedAt))
+    return { fenced: false, resetsAt: null, identities };
   fenceSpentPools({
     runner: options.runner,
     label: identities[0]!,
@@ -441,6 +372,27 @@ export function providerAccountsSnapshot(
   interest?: ProviderAccountsReadInterest,
 ): Promise<ProviderAccountsSnapshotResult> {
   return observation.read(params, params.forceRefresh === true, interest).then(withAccountRefs);
+}
+
+export function retainedAccountSnapshots(): MachineProviderAccountsSnapshot[] {
+  return observation.retainedSnapshots();
+}
+
+/** Take matching cooling entries off the retained rows at once, ahead of the next sample. */
+export function dropAccountCooling(
+  ended: (
+    machine: string,
+    row: ProviderRunnerAccountStatus,
+    entry: ProviderRunnerCoolingEntry,
+  ) => boolean,
+): void {
+  observation.syncCooling((machine, row) =>
+    row.cooling?.filter((entry) => !ended(machine, row, entry)),
+  );
+}
+
+export function resampleProviderAccounts(machines: readonly string[]): Promise<void> {
+  return observation.resample(machines);
 }
 
 export function forgetProviderAccountsClientInterest(clientId: string): void {

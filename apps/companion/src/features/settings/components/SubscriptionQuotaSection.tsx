@@ -9,6 +9,7 @@ import {
   type ProviderQuotaRowModel,
   quotaTone,
   quotaWindowTitle,
+  resetCreditsLabel,
   type SeatQuotaWindowModel,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -59,7 +60,16 @@ function QuotaWindow({ window }: { window: SeatQuotaWindowModel }) {
   );
 }
 
-function QuotaRow({ row, isLast }: { row: ProviderQuotaRowModel; isLast: boolean }) {
+function QuotaRow({
+  row,
+  now,
+  isLast,
+}: {
+  row: ProviderQuotaRowModel;
+  now: number;
+  isLast: boolean;
+}) {
+  const resets = resetCreditsLabel(row.resetCredits, now);
   const state = row.state === 'cooling' ? `cooling ${row.coolingFor ?? ''}`.trim() : row.state;
   return (
     <View
@@ -83,6 +93,7 @@ function QuotaRow({ row, isLast }: { row: ProviderQuotaRowModel; isLast: boolean
       ) : (
         <Text style={styles.muted}>{maskEmailText(row.error ?? 'Quota not reported')}</Text>
       )}
+      {resets ? <Text style={styles.muted}>{resets}</Text> : null}
       {row.sampleAge ? <Text style={styles.muted}>Read {row.sampleAge} ago</Text> : null}
     </View>
   );
@@ -116,6 +127,7 @@ export function SubscriptionQuotaSection() {
           <QuotaRow
             key={`${row.machine}:${row.runner}:${row.profile}`}
             row={row}
+            now={now}
             isLast={index === rows.length - 1}
           />
         ))

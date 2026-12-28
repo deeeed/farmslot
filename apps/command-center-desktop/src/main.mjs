@@ -57,7 +57,7 @@ import { desktopViewLinkFromUrl, resolveCopyCurrentViewLink } from './view-links
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const buildInfo = readBuildInfo(root, metadata.version);
+const buildInfo = readBuildInfo(root, metadata.version, process.resourcesPath);
 const profile = desktopProfile(
   app.isPackaged ? metadata.desktopProfile : process.env.FARMSLOT_DESKTOP_PROFILE,
 );

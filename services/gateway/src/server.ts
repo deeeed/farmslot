@@ -821,6 +821,7 @@ async function dispatchMessage(
     state.authenticated = true;
     liftPreAuthPayloadLimit(state);
     state.clientKind = clientKind;
+    state.clientName = authParams.clientName;
     state.authMode = result.mode ?? authRuntime.auth.mode;
     state.authenticatedAt = Date.now();
     state.authentication = result.authentication;

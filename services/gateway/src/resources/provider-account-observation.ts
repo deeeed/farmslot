@@ -202,6 +202,18 @@ export class ProviderAccountObservation {
     }
   }
 
+  /** Probe these machines anew, never joining a probe that started earlier. */
+  async resample(machines: readonly string[]): Promise<void> {
+    await Promise.all(
+      machines.map(async (machine) => {
+        const seats = this.machines.get(machine);
+        if (!seats) return;
+        await seats.pending;
+        await this.refresh(seats);
+      }),
+    );
+  }
+
   private async topology(): Promise<Map<string, string> | undefined> {
     let topology: Map<string, string>;
     try {

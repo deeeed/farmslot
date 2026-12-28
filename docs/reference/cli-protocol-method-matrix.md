@@ -465,9 +465,11 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## providerAccounts.\*
 
-| Method                      | Surface       | CLI command      | TUI | Note |
-| --------------------------- | ------------- | ---------------- | --- | ---- |
-| `providerAccounts.snapshot` | typed-command | `farmslot quota` |     |      |
+| Method                          | Surface       | CLI command      | TUI | Note                                                                                   |
+| ------------------------------- | ------------- | ---------------- | --- | -------------------------------------------------------------------------------------- |
+| `providerAccounts.snapshot`     | typed-command | `farmslot quota` |     |                                                                                        |
+| `providerAccounts.resetOptions` | na            |                  |     | Settings → Subscriptions reads the banked resets of the account it opens.              |
+| `providerAccounts.useReset`     | na            |                  |     | A person confirms this in Command Center. The gateway refuses CLI and service callers. |
 
 ## prPush.\*
 

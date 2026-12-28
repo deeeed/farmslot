@@ -359,7 +359,9 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `principal.reuseRetiredId`              | principal        | bounded-write | —                                  | —                                  | Principal ReuseRetiredId gateway method.              |
 | `principal.revokeRole`                  | principal        | bounded-write | —                                  | —                                  | Principal RevokeRole gateway method.                  |
 | `project.integrationStatus`             | project          | read-only     | `ProjectIntegrationMaturityParams` | `ProjectIntegrationMaturityResult` | Project IntegrationStatus gateway method.             |
+| `providerAccounts.resetOptions`         | providerAccounts | bounded-write | —                                  | —                                  | ProviderAccounts ResetOptions gateway method.         |
 | `providerAccounts.snapshot`             | providerAccounts | bounded-write | —                                  | —                                  | ProviderAccounts Snapshot gateway method.             |
+| `providerAccounts.useReset`             | providerAccounts | bounded-write | —                                  | —                                  | ProviderAccounts UseReset gateway method.             |
 | `recipe.cancel`                         | recipe           | bounded-write | —                                  | —                                  | Recipe Cancel gateway method.                         |
 | `recipe.command`                        | recipe           | bounded-write | —                                  | —                                  | Recipe Command gateway method.                        |
 | `recipe.projectHookCommand`             | recipe           | bounded-write | —                                  | —                                  | Recipe ProjectHookCommand gateway method.             |

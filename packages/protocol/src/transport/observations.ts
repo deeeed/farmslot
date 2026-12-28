@@ -12,6 +12,8 @@ export interface NodeObservationCapabilities {
   batchReads?: 1;
   /** The node handles native.account.observe through the shared runner registry. */
   runnerAccounts?: 1;
+  /** The node answers `native.account.useReset` and reads reset details on request. */
+  accountResets?: 1;
   /** The node answers `storage.watch.start` and reports volumes that go away or come back. */
   storage?: 1;
 }

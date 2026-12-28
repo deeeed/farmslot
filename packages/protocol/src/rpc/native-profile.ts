@@ -63,7 +63,13 @@ export interface NativeAccountObservation {
   authHealth?: NativeAccountAuthHealth;
   /** Native login channel; not a claim about subscription eligibility or billed cost. */
   mode: 'subscription' | 'api' | 'other' | 'unknown';
-  identity?: { subjectId?: string; email?: string; organizationId?: string };
+  identity?: {
+    subjectId?: string;
+    email?: string;
+    organizationId?: string;
+    /** Provider workspace whose members are metered one by one, unlike `organizationId`. */
+    accountId?: string;
+  };
   identityQuality: 'stable-subject' | 'display-only' | 'unavailable';
   /** Live per-seat quota from the runner's native channel, when it exposes one. */
   quota?: NativeSeatQuota;

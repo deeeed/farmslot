@@ -21,6 +21,24 @@ export interface ProviderUsageWindow {
   group?: string;
 }
 
+/** One banked reset the account may spend. `id` is the provider's opaque handle, not a credential. */
+export interface ResetCreditOption {
+  id: string;
+  title?: string;
+  description?: string;
+  /** Null when the credit never expires; absent when the provider did not say. */
+  expiresAt?: string | null;
+}
+
+/** Banked limit resets of one account. Routine samples carry the count alone. */
+export interface AccountResetCredits {
+  availableCount: number;
+  /** Earliest expiry among `options`, when any expires. */
+  nextExpiresAt?: string;
+  /** Read on demand. The provider may cap the list below `availableCount`. */
+  options?: ResetCreditOption[];
+}
+
 /** Native per-seat quota sample attached to one profile's account observation. */
 export interface NativeSeatQuota {
   windows: ProviderUsageWindow[];
@@ -30,6 +48,8 @@ export interface NativeSeatQuota {
    */
   source: 'native-rpc' | 'native-event';
   observedAt: string;
+  /** Absent when the provider reports no banked resets for this account. */
+  resetCredits?: AccountResetCredits;
 }
 
 import type { NativeProfileScope } from '../rpc/native-profile.js';
@@ -130,6 +150,14 @@ export function exhaustedWindowResetsAt(
   return latest === null ? null : new Date(latest).toISOString();
 }
 
+/** Every reported window is known to have quota left. Unknown percentages prove nothing. */
+export function quotaAvailable(windows: readonly ProviderUsageWindow[]): boolean {
+  return (
+    windows.length > 0 &&
+    windows.every(({ remainingPercent }) => remainingPercent !== null && remainingPercent > 0)
+  );
+}
+
 /** One spent quota pool; `group` is absent for an account with a single pool. */
 export interface ExhaustedQuotaPool {
   group?: string;
@@ -156,6 +184,55 @@ export function exhaustedQuotaPools(
   });
 }
 
+const MAX_RESET_OPTIONS = 32;
+
+function text(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' && value.length <= max && !/^\s*$|\p{Cc}/u.test(value)
+    ? value.trim()
+    : undefined;
+}
+
+/** Whether a value can be the provider's handle of one banked reset. */
+export function isResetCreditId(value: unknown): value is string {
+  return typeof value === 'string' && /^[\x21-\x7e]{1,256}$/.test(value);
+}
+
+function resetCreditOption(value: unknown): ResetCreditOption[] {
+  if (!value || typeof value !== 'object') return [];
+  const raw = value as Record<string, unknown>;
+  if (!isResetCreditId(raw.id)) return [];
+  const title = text(raw.title, 128);
+  const description = text(raw.description, 512);
+  const expiresAt = raw.expiresAt === null ? null : (isoTimestamp(raw.expiresAt) ?? undefined);
+  return [
+    {
+      id: raw.id,
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    },
+  ];
+}
+
+/** Bounded projection of banked resets; undefined without a usable count. */
+export function accountResetCredits(value: unknown): AccountResetCredits | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const count = raw.availableCount;
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return undefined;
+  const options = Array.isArray(raw.options)
+    ? raw.options.slice(0, MAX_RESET_OPTIONS).flatMap(resetCreditOption)
+    : undefined;
+  const nextExpiresAt =
+    options?.flatMap(({ expiresAt }) => (expiresAt ? [expiresAt] : [])).sort()[0] ??
+    isoTimestamp(raw.nextExpiresAt);
+  return {
+    availableCount: count,
+    ...(nextExpiresAt ? { nextExpiresAt } : {}),
+    ...(options ? { options } : {}),
+  };
+}
+
 /** Bounded projection of a native seat quota sample; undefined when empty. */
 export function nativeSeatQuota(value: unknown): NativeSeatQuota | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -163,5 +240,7 @@ export function nativeSeatQuota(value: unknown): NativeSeatQuota | undefined {
   const windows = providerUsageWindows(raw.windows);
   const observedAt = isoTimestamp(raw.observedAt);
   const source = raw.source === 'native-rpc' || raw.source === 'native-event' ? raw.source : null;
-  return windows.length && observedAt && source ? { windows, source, observedAt } : undefined;
+  if (!windows.length || !observedAt || !source) return undefined;
+  const resetCredits = accountResetCredits(raw.resetCredits);
+  return { windows, source, observedAt, ...(resetCredits ? { resetCredits } : {}) };
 }

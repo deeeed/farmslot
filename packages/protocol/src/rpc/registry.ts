@@ -444,6 +444,8 @@ export const Methods = {
   FINETUNE_EXPORT_SFT: 'finetune.exportSFT',
   FINETUNE_EXPORT_DPO: 'finetune.exportDPO',
   PROVIDER_ACCOUNTS_SNAPSHOT: 'providerAccounts.snapshot', // Operator seats; labels only
+  PROVIDER_ACCOUNTS_RESET_OPTIONS: 'providerAccounts.resetOptions', // Banked resets of one seat, read live
+  PROVIDER_ACCOUNTS_USE_RESET: 'providerAccounts.useReset', // Spends one; a signed-in person only
   LLM_AUTH_LIST: 'llm.auth.list',
   LLM_AUTH_ADD: 'llm.auth.add',
   LLM_AUTH_REMOVE: 'llm.auth.remove',

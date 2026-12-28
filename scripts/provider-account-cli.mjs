@@ -9,7 +9,7 @@
  *   node scripts/provider-account-cli.mjs list-eligible --provider codex [--exclude a,b]
  *   node scripts/provider-account-cli.mjs mark-exhausted --label L [--provider codex] [--resets-at ISO]
  *   node scripts/provider-account-cli.mjs list-seats --provider codex|claude
- *   node scripts/provider-account-cli.mjs record-success --label L
+ *   node scripts/provider-account-cli.mjs record-success --label L [--provider codex]
  *   node scripts/provider-account-cli.mjs get-active --provider codex
  *   node scripts/provider-account-cli.mjs set-active --provider codex --label L
  *   node scripts/provider-account-cli.mjs select --slot-id S [--provider codex] [--preferred L] [--exclude a,b]
@@ -79,7 +79,7 @@ function main() {
         'probe-identity --provider codex|grok',
         'list-seats [--provider codex]',
         'mark-exhausted --label L [--provider codex] [--resets-at ISO]',
-        'record-success --label L',
+        'record-success --label L [--provider codex]',
         'get-active --provider codex',
         'set-active --provider codex --label L',
       ],
@@ -265,7 +265,7 @@ function main() {
 
   if (action === 'record-success') {
     if (!args.label) throw new Error('missing --label');
-    recordAccountSuccess({ label: args.label, home });
+    recordAccountSuccess({ label: args.label, provider: args.provider, home });
     emit({ ok: true, action, home, label: args.label });
     return;
   }
