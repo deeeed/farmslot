@@ -61,7 +61,7 @@ import {
   type HarnessHostConfig,
   validateRelativeRecipePath,
 } from './host.js';
-import { gitLibraryProvenance } from './library-provenance.js';
+import { gitLibraryProvenance, recordAttestedSources } from './library-provenance.js';
 import { applicableLibraries, isSelectedLibrary, selectedLibraryNames } from './library-scope.js';
 import { type CliOptions, optionString, type ParsedArgs } from './parse-args.js';
 import {
@@ -1127,6 +1127,7 @@ export async function resolveProjectContext(
   projectProviders.set(context, structuredClone(provider));
   projectLibraries.set(context, structuredClone(libraries));
   providerOutputRoots.set(context, excludedRoots);
+  recordAttestedSources(context, attestedCommits);
   // Only a provider the attestation actually stamped (inside its materialized root) keeps it.
   if (provider.identity.head === providerCommit)
     providerAttestedCommits.set(context, providerCommit);

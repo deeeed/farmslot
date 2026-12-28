@@ -1,5 +1,9 @@
 // Shape checks for a task's recorded execution receipt and recipe binding.
-import { isRecord, type RecipeConformanceSource } from '@farmslot/protocol';
+import {
+  isRecord,
+  type RecipeConformanceSource,
+  type RecipeLibraryRevision,
+} from '@farmslot/protocol';
 
 import type {
   TaskExecutionProvenance,
@@ -61,6 +65,15 @@ export function isBindingIdentity(value: unknown): value is TaskRecipeBindingIde
   );
 }
 
+function isLibrarySource(value: unknown): value is RecipeLibraryRevision {
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    typeof value.revision === 'string' &&
+    typeof value.dirty === 'boolean'
+  );
+}
+
 export function isReceipt(value: unknown): value is TaskExecutionProvenance {
   return (
     isRecord(value) &&
@@ -77,6 +90,8 @@ export function isReceipt(value: unknown): value is TaskExecutionProvenance {
     typeof value.packageTreeSha256 === 'string' &&
     typeof value.recordedAt === 'string' &&
     isBindingIdentity(value.bindingIdentity) &&
+    (value.librarySources === undefined ||
+      (Array.isArray(value.librarySources) && value.librarySources.every(isLibrarySource))) &&
     Array.isArray(value.retainedInputs) &&
     value.retainedInputs.length > 0 &&
     value.retainedInputs.every(isRetainedInput)

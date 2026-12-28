@@ -10,6 +10,7 @@ import type { ProjectConfig } from '@farmslot/protocol';
 import { withPreparedSourceWitness } from '@farmslot/recipe-runner';
 
 import { configureHarnessAdapters, harnessAdapters } from '../src/harness/adapters.js';
+import { libraryIdentity } from '../src/harness/conformance.js';
 import { loadProjectProvider, resolveProjectContext } from '../src/harness/context.js';
 import {
   inputSourceSnapshot,
@@ -17,6 +18,7 @@ import {
   sourceSnapshot,
 } from '../src/harness/execution-provenance.js';
 import { configureHarnessHost, harnessHost } from '../src/harness/host.js';
+import { libraryRevisions } from '../src/harness/library-provenance.js';
 
 type ProviderDeclaration = NonNullable<ProjectConfig['recipe']>['provider'];
 
@@ -967,6 +969,11 @@ test('locked provider and library revisions use attested commits without Git met
   const context = await resolveProjectContext(options);
   assert.equal(context.project?.provider.identity.head, commit);
   assert.equal(context.project?.libraries[0].identity.head, commit);
+  // A binding records the unattested snapshot of the exported tree, which has no head.
+  assert.deepEqual(
+    await libraryRevisions([libraryIdentity('team', library, library)], context, helper),
+    [{ name: 'team', revision: commit, dirty: false }],
+  );
   assert.equal(globals.bindingImports, 0);
   await loadProjectProvider(context);
   assert.equal(globals.bindingImports, 1);

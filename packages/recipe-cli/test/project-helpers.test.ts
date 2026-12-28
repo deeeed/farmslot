@@ -561,6 +561,14 @@ test('a shared library checkout moved during the run leaves the task on its pinn
     fs.readFileSync(path.join(bound.path!, 'recipes', 'flow.md'), 'utf8'),
     'version bound at prepare\n',
   );
+  // The execution read the first commit, but this task copies the source after the rollout.
+  const raced = path.join(path.dirname(f.taskDir), 'raced');
+  fs.mkdirSync(raced, { recursive: true });
+  assert.deepEqual(
+    retainTaskExecution(raced, execution).librarySources?.find(({ name }) => name === 'shared'),
+    { name: 'shared', revision, dirty: true },
+    'a source that moved before the copy is never recorded as a clean commit',
+  );
   assert.equal(verifySelectedTask(f.taskDir).pin, receipt.pin);
   const rerun = retainTaskExecution(f.taskDir, execution);
   assert.equal(rerun.pin, receipt.pin, 'a rerun keeps the pin');

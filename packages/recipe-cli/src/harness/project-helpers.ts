@@ -24,9 +24,9 @@ import {
   resolveHarnessContext,
 } from './context.js';
 import { ProjectBindingError } from './context-state.js';
-import { libraryRevisions } from './library-provenance.js';
+import { libraryRevisions, librarySourceMoved } from './library-provenance.js';
 import { boundLibraryOptions, parseBoundLibraries, recordedSelection } from './library-scope.js';
-import { isPathWithin } from './paths.js';
+import { isPathWithin, recipeOutputRoots } from './paths.js';
 import {
   type ProjectRecipeHost,
   type ProjectRecipeHostOptions,
@@ -146,6 +146,7 @@ export async function projectTaskExecution(
   const binding = host.context.project;
   if (!binding) throw new Error('Task initialization requires a resolved project.');
   const workspace = providerWorkspace(host);
+  const artifactsDir = path.join(binding.checkoutRoot, binding.artifactDir);
   const conformance = await recipeConformanceIdentity(host.engine, {
     project: binding.name,
     app: binding.app,
@@ -154,7 +155,7 @@ export async function projectTaskExecution(
     providerRoot: binding.provider.root,
     configurationPaths: [binding.configPath, ...(binding.manifest ? [binding.manifest] : [])],
     librarySources: host.librarySources,
-    artifactsDir: path.join(binding.checkoutRoot, binding.artifactDir),
+    artifactsDir,
     implementationSources: [{ name: 'farmslot', root: install.packageRoot }],
     recipes: [],
   });
@@ -180,7 +181,8 @@ export async function projectTaskExecution(
     libraries,
     configuration,
   };
-  const librarySources = await libraryRevisions(libraries, workspace);
+  const outputRoots = [artifactsDir, ...recipeOutputRoots(host.context.target.value, binding)];
+  const librarySources = await libraryRevisions(libraries, host.context, workspace);
   const selection: TaskProjectSelection = {
     ...(binding.manifest ? { manifest: binding.manifest } : {}),
     bundledLibrary: host.engine.bundledLibrary.name,
@@ -205,6 +207,7 @@ export async function projectTaskExecution(
     // Libraries outside the provider bind to their retained copies, so a shared library
     // checkout moved during the run cannot reach it. Provider-bundled ones follow the provider.
     pinSelection: (copy) => {
+      const moved = new Set<string>();
       const identity: TaskRecipeBindingIdentity = {
         ...bindingIdentity,
         libraries: libraries.map((library) => {
@@ -212,6 +215,13 @@ export async function projectTaskExecution(
             library.path && !isPathWithin(binding.provider.root, library.path)
               ? copy(library.path)
               : undefined;
+          // A rerun reads the finished pin, whose sources were compared when it was copied.
+          if (
+            retained &&
+            retained.staged !== retained.pinned &&
+            librarySourceMoved(library, outputRoots)
+          )
+            moved.add(library.name);
           return retained
             ? libraryIdentity(library.name, retained.pinned, retained.staged)
             : library;
@@ -219,7 +229,9 @@ export async function projectTaskExecution(
       };
       return {
         bindingIdentity: identity,
-        librarySources,
+        librarySources: librarySources.map((source) =>
+          moved.has(source.name) ? { ...source, dirty: true } : source,
+        ),
         selectedConfiguration: JSON.stringify({ ...selection, identity }),
       };
     },

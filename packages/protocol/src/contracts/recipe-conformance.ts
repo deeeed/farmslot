@@ -15,7 +15,10 @@ export interface RecipeLibraryRevision {
   name: string;
   /** The source's Git commit, or `<package>@<version>` for an installed package. */
   revision: string;
-  /** The source had uncommitted changes, so `revision` alone does not name the pinned bytes. */
+  /**
+   * The source had uncommitted changes, or changed while it was copied, so `revision` alone does
+   * not name the pinned bytes.
+   */
   dirty: boolean;
 }
 
