@@ -78,9 +78,9 @@ import type { PlanCreatedDetail } from './plan-prompt-bar.js';
 import { planRunLazyView, planRunPanelStyles, renderPlanRunSplit } from './plan-run-panel.js';
 import {
   openPlanRun,
-  PLAN_RUN_PARAM,
   planRunFromHash,
   PlanSplitController,
+  planWithoutRunHash,
 } from './plan-split-view.js';
 
 @customElement('execution-plan-panel')
@@ -183,10 +183,8 @@ export class ExecutionPlanPanel extends LitElement {
 
   /** Returns whether a run was open to close. */
   private _closeRun(): boolean {
-    const { params } = parseHashRoute();
     if (!this._runId) return false;
-    params.delete(PLAN_RUN_PARAM);
-    navigateHash(buildHash('plan', params), 'replace-route');
+    navigateHash(planWithoutRunHash(), 'replace-route');
     return true;
   }
 

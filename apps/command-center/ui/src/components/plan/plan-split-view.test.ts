@@ -3,8 +3,8 @@ import { test } from 'node:test';
 
 import {
   planRunFromHash,
-  planRunFullHash,
   planRunHash,
+  planWithoutRunHash,
   runIdFromRunHash,
 } from './plan-split-view.js';
 
@@ -18,14 +18,11 @@ test('a run opens beside the plan without losing the plan view', () => {
   assert.equal(planRunHash('run-1', '#dev/work-graph'), '#run/run-1');
 });
 
-test('the full run page keeps the global filters and drops the plan view', () => {
-  assert.equal(
-    planRunFullHash(
-      'run-1',
-      '#plan?tab=queue&projects=demo&graph=wg_1&view=dag&layout=full&run=run-1',
-    ),
-    '#run/run-1?projects=demo',
-  );
+test('closing or switching the run drops what was open inside it', () => {
+  const plan = '#plan?tab=queue&projects=demo';
+  const step = `${plan}&run=run-1&step=ci-pass&artifact=after.png`;
+  assert.equal(planWithoutRunHash(step), plan);
+  assert.equal(planRunHash('run-2', step), `${plan}&run=run-2`);
 });
 
 test('only a link to a run page names a run', () => {

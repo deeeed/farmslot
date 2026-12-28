@@ -334,10 +334,21 @@ async function main() {
     await drive.reach((s) => s.runId === runs.parked && s.runLoaded, 'the parked run again');
     await reload({ page });
     await drive.reach((s) => s.run === 'split' && s.runLoaded, 'a reload keeps the run open');
+    await drive.click(
+      "all.find(e=>e.localName==='text'&&e.textContent.trim()==='monitor'&&shown(e))",
+    );
+    seen = await drive.reach((s) => s.hash.includes('step=monitor'), 'a step opens in the run');
+    assert.match(seen.hash, /^#plan\?.*run=/, 'and stays on the plan');
+    assert.equal(seen.run, 'split');
+    await drive.shot('1440-queue-run-step');
+    await reload({ page });
+    seen = await drive.reach((s) => s.run === 'split' && s.runLoaded, 'a reload keeps both');
+    assert.match(seen.hash, /^#plan\?.*step=monitor/);
     await drive.click("id('plan-run-open-full')");
     seen = await drive.reach((s) => s.hash.startsWith('#run/'), 'Open full is the run page');
     assert.ok(seen.hash.startsWith(`#run/${runs.parked}`));
     assert.doesNotMatch(seen.hash, /tab=|[?&]run=/);
+    assert.match(seen.hash, /step=monitor/, 'with the step still open');
 
     await resize(page, 390, 844, true);
     await open({ page }, '#plan?view=list');

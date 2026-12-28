@@ -5,9 +5,10 @@ import { viewChoiceField } from '@farmslot/protocol';
 import { isClosingLayer } from '../../utils/closing-layer.js';
 import { deepQueryAll, isShown } from '../../utils/keyboard-focus.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
+import { RUN_DETAIL_SELECTION_PARAMS } from '../runs/run-detail-url-state.js';
 
 /** The run shown beside `#plan`, under the same parameter as the runs inventory. */
-export const PLAN_RUN_PARAM = 'run';
+const PLAN_RUN_PARAM = 'run';
 /** Whether the open plan shares the width with the list or takes all of it. */
 export const PLAN_LAYOUT_FIELD = viewChoiceField('layout', 'split', ['split', 'full']);
 
@@ -22,25 +23,6 @@ const LAYERS_ABOVE = [
 ].join(', ');
 
 const NARROW_QUERY = '(max-width: 860px)';
-/** Parameters that only mean something on `#plan`; a run's own page does not carry them. */
-const PLAN_ONLY_PARAMS = [
-  PLAN_RUN_PARAM,
-  PLAN_LAYOUT_FIELD.key,
-  'tab',
-  'graph',
-  'node',
-  'view',
-  'guide',
-  'item',
-  'workGraphProject',
-  'wgSort',
-  'wgDirection',
-  'sort',
-  'direction',
-  'backlogProject',
-  'backlogStatus',
-] as const;
-
 export function planRunFromHash(hash: string = location.hash): string {
   const { route, params } = parseHashRoute(hash);
   return route === 'plan' ? (params.get(PLAN_RUN_PARAM)?.trim() ?? '') : '';
@@ -48,17 +30,17 @@ export function planRunFromHash(hash: string = location.hash): string {
 
 /** `#plan` with this run beside it. Outside `#plan` (the dev harness) it is the run's own page. */
 export function planRunHash(runId: string, hash: string = location.hash): string {
-  const { route, params } = parseHashRoute(hash);
-  if (route !== 'plan') return buildHash(`run/${encodeURIComponent(runId)}`);
+  if (parseHashRoute(hash).route !== 'plan') return buildHash(`run/${encodeURIComponent(runId)}`);
+  const { route, params } = parseHashRoute(planWithoutRunHash(hash));
   params.set(PLAN_RUN_PARAM, runId);
   return buildHash(route, params);
 }
 
-/** The run's own page, keeping what the panel had open inside the run but not the plan's view. */
-export function planRunFullHash(runId: string, hash: string = location.hash): string {
+/** `#plan` without the run beside it, or anything that was open inside that run. */
+export function planWithoutRunHash(hash: string = location.hash): string {
   const { params } = parseHashRoute(hash);
-  for (const key of PLAN_ONLY_PARAMS) params.delete(key);
-  return buildHash(`run/${encodeURIComponent(runId)}`, params);
+  for (const key of [PLAN_RUN_PARAM, ...RUN_DETAIL_SELECTION_PARAMS]) params.delete(key);
+  return buildHash('plan', params);
 }
 
 /** The run a plain link to a run page names, or nothing for any other address. */

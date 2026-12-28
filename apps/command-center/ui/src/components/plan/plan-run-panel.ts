@@ -2,6 +2,7 @@ import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
+import { standaloneRunDetailHash } from '../runs/run-detail-url-state.js';
 import { renderLazyView } from '../shared/lazy-view-renderer.js';
 import {
   inventoryShowsDetail,
@@ -9,8 +10,6 @@ import {
   renderWorkInventoryDetailClose,
   renderWorkInventoryLayout,
 } from '../shared/work-inventory-table.js';
-
-import { planRunFullHash } from './plan-split-view.js';
 
 export const planRunLazyView = createLazyViewRegistry<'run'>({
   run: {
@@ -75,7 +74,7 @@ export function renderPlanRunSplit(options: {
             <a
               class="plan-run-full-link"
               data-testid="plan-run-open-full"
-              href=${planRunFullHash(options.runId)}
+              href=${standaloneRunDetailHash(options.runId)}
               >Open full ↗</a
             >
           </div>
