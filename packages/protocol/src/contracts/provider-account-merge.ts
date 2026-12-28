@@ -1,7 +1,7 @@
 /** How seat rows of one account combine: freshest window samples, cooling per pool, login health. */
 import type { NativeAccountAuthHealth } from '../rpc/native-profile.js';
 
-import type { ProviderRunnerCoolingEntry } from './provider-accounts.js';
+import { canonicalAccountIdentity, type ProviderRunnerCoolingEntry } from './provider-accounts.js';
 import type { SeatQuotaWindowModel } from './provider-quota-view.js';
 import { formatResetCountdown } from './reset-countdown.js';
 
@@ -120,4 +120,18 @@ export function mergeWindowList(
   return merged
     .filter((w) => !UNTIMED.has(w.label) || !timedGroups.has(w.group ?? ''))
     .sort((a, b) => order(a.label) - order(b.label) || a.label.localeCompare(b.label));
+}
+
+/** The organization identities seen with each email identity. */
+export function organizationsByEmail(
+  rows: readonly { runner: string; email: string | null; accountIdentity: string | null }[],
+): Map<string, Set<string>> {
+  const organizations = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
+    const id = row.accountIdentity?.trim().toLowerCase();
+    if (!emailKey || !id || id === emailKey) continue;
+    organizations.set(emailKey, (organizations.get(emailKey) ?? new Set()).add(id));
+  }
+  return organizations;
 }

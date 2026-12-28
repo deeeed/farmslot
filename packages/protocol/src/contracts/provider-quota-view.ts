@@ -10,6 +10,7 @@ import {
   type CoolingPool,
   mergeCoolingPools,
   mergeWindowList,
+  organizationsByEmail,
   worseAuthHealth,
 } from './provider-account-merge.js';
 import {
@@ -332,18 +333,6 @@ export function providerQuotaRows(
         })),
       ),
     );
-}
-
-/** The organization identities seen with each email identity. */
-function organizationsByEmail(rows: readonly ProviderQuotaRowModel[]): Map<string, Set<string>> {
-  const organizations = new Map<string, Set<string>>();
-  for (const row of rows) {
-    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
-    const id = row.accountIdentity?.trim().toLowerCase();
-    if (!emailKey || !id || id === emailKey) continue;
-    organizations.set(emailKey, (organizations.get(emailKey) ?? new Set()).add(id));
-  }
-  return organizations;
 }
 
 function rowRefs(row: Pick<SeatQuotaRowModel, 'accountRef' | 'accountRefAliases'>): string[] {
