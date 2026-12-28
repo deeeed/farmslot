@@ -269,13 +269,6 @@ test(
     const begun = await round.gatewayDrain('begin');
     assert.equal(begun.drained, true, 'a worker applying fixes never blocks a drain');
     assert.deepEqual(begun.blocking, []);
-    // The gateway may exit now, so what recovery resumes from is already on disk.
-    const saved = JSON.parse(
-      readFileSync(join(runsDirectory(), `${round.run.id}.json`), 'utf8'),
-    ) as Run;
-    assert.equal(saved.status, 'fixing');
-    assert.equal(saved.agentContexts?.[0]?.promptAcceptance?.turnToken, TURN);
-    assert.deepEqual(saved.engineState?.reviewFixRetry, { attempt: 1, retryCount: 1 });
 
     round.finishFix();
     await round.held();
@@ -383,6 +376,29 @@ for (const [name, change] of boundaries)
         }),
     );
   });
+
+test('what recovery resumes from is on disk before the review leaves the census', async (t) => {
+  const run = fixingRun();
+  t.after(() => deleteTestRunIfPresent(run.id));
+  recordAcceptedFix(run.id);
+  await withStepDrainAdmission(
+    run.id,
+    S.REVIEW,
+    0,
+    () => {},
+    undefined,
+    () =>
+      awaitReviewFixSignal(run.id, TURN, 2, async () => {
+        // Read at once: a background write queued by the update has not landed yet.
+        const file = join(runsDirectory(), `${run.id}.json`);
+        const saved = JSON.parse(readFileSync(file, 'utf8')) as Run;
+        assert.deepEqual(gatewayDrainStatus().blocking, []);
+        assert.equal(saved.status, 'fixing');
+        assert.equal(saved.agentContexts?.[0]?.promptAcceptance?.turnToken, TURN);
+        assert.deepEqual(saved.engineState?.reviewFixRetry, { attempt: 0, retryCount: 2 });
+      }),
+  );
+});
 
 test('a wait that fails after its run was cancelled reports the abandoned step first', async (t) => {
   const run = fixingRun();
