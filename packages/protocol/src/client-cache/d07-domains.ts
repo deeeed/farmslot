@@ -34,6 +34,16 @@ export function idParams(params: unknown, fields: readonly string[]): Record<str
   return value;
 }
 
+export function evalDatasetListParams(params: unknown): Record<string, unknown> {
+  const { project, includeCases } = domainParams(params, ['project', 'includeCases']);
+  if (includeCases !== undefined && typeof includeCases !== 'boolean')
+    throw new Error('includeCases must be a boolean');
+  return {
+    ...(project === undefined ? {} : { project: domainId(project, 'project') }),
+    ...(includeCases ? { includeCases } : {}),
+  };
+}
+
 export function assessmentHistoryParams(params: unknown): Record<string, unknown> {
   const value = domainParams(params, ['before', 'limit', 'consumer']);
   if (value.before !== undefined && (typeof value.before !== 'string' || value.before.length > 100))

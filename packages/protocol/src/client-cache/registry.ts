@@ -32,6 +32,7 @@ import {
   copilotRuntimeKey,
   domainId,
   domainParams,
+  evalDatasetListParams,
   idParams,
   observerEvidenceParams,
   prAutomationDependencies,
@@ -1538,15 +1539,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     maxBytes: 20 * mb,
     retention: keptUpTo(40 * mb),
     live: false,
-    normalizeParams: (params: unknown) => {
-      const { project, includeCases } = domainParams(params, ['project', 'includeCases']);
-      if (includeCases !== undefined && typeof includeCases !== 'boolean')
-        throw new Error('includeCases must be a boolean');
-      return {
-        ...(project === undefined ? {} : idParams({ project }, ['project'])),
-        ...(includeCases ? { includeCases } : {}),
-      };
-    },
+    normalizeParams: evalDatasetListParams,
     dependencies: () => [],
   },
   [Methods.EVAL_SUITE_CAP_GET]: {
