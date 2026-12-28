@@ -1,4 +1,5 @@
 import {
+  type ReadyGatePrPackage,
   type RecipeVisualJudgmentReceipt,
   recordedEvidenceClosureIdentity,
   type RecordedEvidencePackageInput,
@@ -10,6 +11,8 @@ import {
   type Run,
 } from '@farmslot/protocol';
 import { reviewFindingEntries } from '@farmslot/review-dispatch';
+
+import { packageWaivesRecipeAttempt } from '../run-completion/no-rerun-evidence.js';
 
 import { selectedSourceInputs, visualReviewAuthority } from './claim-reviews.js';
 import type { RecordedEvidenceSource } from './recorded-evidence-sources.js';
@@ -65,6 +68,23 @@ function evidenceFindingClaim(
     (token) => /^ac-\d+$/u.test(token) && !declared.some((id) => id.toLowerCase() === token),
   );
   return ids.length === 1 && !foreign ? ids[0] : undefined;
+}
+
+/** Whether a person's confirmed judgment could settle a finding on this package's recipe proof. */
+export function mayClaimReceiptsSettleFindings(
+  run: Run,
+  prPackage: ReadyGatePrPackage,
+  reviews: readonly ReviewStatus[],
+): boolean {
+  return Boolean(
+    !packageWaivesRecipeAttempt(prPackage.evidenceManifest) &&
+    reviews.some((review) => review.verdict === 'issues') &&
+    run.visualJudgmentReceipts?.some(
+      (receipt) =>
+        (receipt.kind ?? 'person-reviewed') === 'person-reviewed' &&
+        receipt.verdict === 'confirmed',
+    ),
+  );
 }
 
 /**

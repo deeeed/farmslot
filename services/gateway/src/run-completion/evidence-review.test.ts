@@ -188,6 +188,16 @@ test('a still the package did not select never enters the bundle', async () => {
   );
 });
 
+test('an attempt the package waived never lends its verdicts to the new head', async () => {
+  const run = await taskRun('waived', 'acme');
+  const decision = { path: 'artifacts/no-rerun.json', purpose: 'evidence-manifest-source' };
+  const waived = { ...input([]), evidenceManifest: [decision] };
+  assert.equal(await freezePackageEvidenceReview(run, waived), undefined);
+  // The worker's own file waives nothing until the gateway froze it as the selection.
+  const mirrored = { ...input([]), evidenceManifest: [{ ...decision, purpose: 'other' }] };
+  assert.ok(await freezePackageEvidenceReview(run, mirrored));
+});
+
 test('mode off posts the table and publishes nothing', async () => {
   const run = await taskRun('off', 'quiet');
   const frozen = await freezePackageEvidenceReview(run, input([STILL]));

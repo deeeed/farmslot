@@ -63,10 +63,10 @@ import { planMirrorPackage, referencedRecipeRunRoots } from './mirror-package-pl
 import { PR_BODY_ARTIFACT, PR_PROSE_ARTIFACT } from './pr-body-render.js';
 import {
   publicationBaselineContext,
-  type PublicationManifestReadIO,
   readSelectedPublicationManifest,
   resolvePublicationManifest,
 } from './publication-artifacts.js';
+import type { PublicationManifestReadIO } from './publication-manifest-file.js';
 import { gateReviewArtifactPaths, prBodyCitedArtifactPaths } from './publish-package-scope.js';
 import type { RunArtifactAcquisition } from './retained-artifacts.js';
 import { assertTaskActionInputsComplete } from './task-action-inputs.js';

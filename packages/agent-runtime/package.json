@@ -94,6 +94,10 @@
       "types": "./scripts/context-compaction.d.cts",
       "default": "./scripts/context-compaction.cjs"
     },
+    "./scripts/no-rerun-decision.cjs": {
+      "types": "./scripts/no-rerun-decision.d.cts",
+      "default": "./scripts/no-rerun-decision.cjs"
+    },
     "./scripts/evidence-manifest.cjs": {
       "types": "./scripts/evidence-manifest.d.cts",
       "default": "./scripts/evidence-manifest.cjs"
@@ -171,6 +175,7 @@
     "scripts/review-coverage.d.cts",
     "scripts/context-compaction.d.cts",
     "scripts/evidence-manifest.d.cts",
+    "scripts/no-rerun-decision.d.cts",
     "scripts/farm-git.d.cts",
     "scripts/pi-tool-output-sanitize.d.mts"
   ],
