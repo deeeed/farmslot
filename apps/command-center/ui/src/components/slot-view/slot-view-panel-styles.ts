@@ -2,49 +2,10 @@ import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 
 export function renderSlotViewPanelStyles(): string {
   return `
-      /* --- Toolbar, gate card and workbench tabs --- */
-      slot-view .sv-toolbar {
-        display: flex;
-        flex-shrink: 0;
-        gap: 2px;
-        padding: 2px 8px;
-        overflow-x: auto;
-        scrollbar-width: none;
-        background: ${colors.bgSurface};
-        border-bottom: 1px solid #1e1e36;
-      }
-      slot-view .sv-tool {
-        display: inline-flex;
-        flex-shrink: 0;
-        align-items: center;
-        gap: 6px;
-        min-height: 24px;
-        padding: 0 8px;
-        color: ${colors.textSecondary};
-        background: transparent;
-        border: 0;
-        border-radius: ${radii.sm};
-        font: ${fonts.sizeXs} ${fonts.mono};
-        cursor: pointer;
-      }
-      slot-view .sv-tool[aria-pressed='true'] {
-        color: ${colors.textAccent};
-        background-image: linear-gradient(${colors.accent}1a, ${colors.accent}1a);
-      }
-      slot-view .sv-tool:hover {
-        color: ${colors.textPrimary};
-        background: ${colors.bgCardHover};
-      }
-      slot-view .sv-tool:focus-visible,
+      /* --- Gate card and tabs --- */
       slot-view .sv-run-action:focus-visible,
       slot-view .sv-new-file-btn:focus-visible {
         outline: 1px solid ${colors.accent};
-      }
-      slot-view .sv-workbench-toggle {
-        position: sticky;
-        right: 0;
-        margin-left: auto;
-        background: ${colors.bgSurface};
       }
       slot-view .sv-tool-count,
       slot-view .sv-task-count {

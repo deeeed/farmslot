@@ -1,6 +1,5 @@
 // Panels stay as the operator left them, end to end: a private gateway with a busy slot and a slot
-// at its ready gate, two native chats, real clicks and real reloads. IDE mode comes first; the
-// workbench parts then run in Chat mode, chosen in the header. Saving is also broken on
+// at its ready gate, two native chats, real clicks and real reloads. Saving is also broken on
 // purpose once, and the reload check must then fail.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-slot-panel-state.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
@@ -31,23 +30,22 @@ env.PANEL_PROOF_MACHINE = hostname();
 
 const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   const has=s=>{const e=view?.querySelector(s);return Boolean(e&&shown(e));};
-  const tab=k=>ids('workbench-tab').some(e=>e.dataset.kind===k&&e.getAttribute('aria-selected')==='true'&&shown(e));
+  const tool=k=>has('[data-testid="slot-panel"] .sv-ide-body[data-tool="'+k+'"]');
   return {slot:view?.slotId??'',lifecycle:view?._slot?.lifecycle??'',run:view?._linkedRun?.id??'',
     urlReady:Boolean(view?._fileUrlReady),
-    chatShown:has('[data-testid="slot-session"]'),
     ide:has('[data-testid="slot-ide"]')?[...view.querySelectorAll('[data-testid="slot-sidebar"] .sv-ide-body,[data-testid="slot-panel"] .sv-ide-body')]
       .filter(shown).map(e=>e.dataset.tool).join()+' '+view.querySelector('.sv-ide-main').dataset.dock:'',
-    panels:[tab('device')&&'device',tab('task')&&'task',has('.sv-run-bar')&&text(view.querySelector('.sv-run-bar')).endsWith('\\u25BE')&&'run',
-      tab('gate')&&'gate'].filter(Boolean).join(),
+    panels:[has('[data-testid="slot-streams"]')&&'device',tool('task')&&'task',has('.sv-run-bar')&&text(view.querySelector('.sv-run-bar')).endsWith('\\u25BE')&&'run',
+      tool('gate')&&'gate'].filter(Boolean).join(),
     badge:text(view?.querySelector('[data-testid="slot-gate-badge"]')),
     gateShown:all.some(e=>e.tagName==='READY-WORKSPACE'&&shown(e)),
     chat:ids('native-message').length===1,workspace:all.some(e=>e.tagName==='NATIVE-WORKSPACE'&&shown(e)),
     chatId:all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&!e.compact)?.session?.id??''};`;
 
-const TASK = "id('slot-tool-task')";
+const TASK = "id('slot-panel-task')";
+const SESSION = "id('slot-panel-session')";
 const RUN_BAR = "document.querySelector('.sv-run-bar')";
 const OPEN_GATE = "id('slot-gate-open')";
-const CLOSE_WORKBENCH = "id('workbench-close')";
 const WORKSPACE = "id('native-workspace-toggle')";
 
 /** The slot has its run, and its panels have not moved for 700 ms. */
@@ -63,7 +61,7 @@ async function settled(drive, slot, run) {
   }, `${slot} settled`);
 }
 
-/** IDE mode keeps the list, the dock and the open tools for every slot, and a tool for one. */
+/** Slot View keeps the list, the dock and the open tools for every slot, and a tool for one. */
 async function proveIde({ page, drive, runs }) {
   const { click, reach, shot } = drive;
   const goTo = (hash) => page.evaluate(`location.hash=${JSON.stringify(hash)}`);
@@ -94,11 +92,16 @@ async function proveIde({ page, drive, runs }) {
   assert.equal(await gate(), 'session bottom', 'and saves nothing');
   await shot('0-ide');
 
-  await click("id('slot-mode-chat')");
-  await reach((s) => !s.ide && s.chatShown, 'Chat mode');
-  await reload({ page });
-  await settled(drive, 'panel-gate', runs.gate);
-  assert.equal((await drive.state()).ide, '', 'Chat mode survives a reload');
+  for (const dock of ['left', 'right']) {
+    await click(`id('slot-panel-dock-${dock}')`);
+    await reach((s) => s.ide === `session ${dock}`, `the panel on the ${dock}`);
+    await reload({ page });
+    assert.equal(await gate(), `session ${dock}`, 'where it stays after a reload');
+  }
+  await goTo('#slot/panel-busy');
+  assert.equal(await busy(), 'task right', 'for every slot');
+  await click(SESSION);
+  await reach((s) => s.ide === 'session right', 'the chat again');
   log('ide');
 }
 
@@ -113,14 +116,14 @@ async function proveSlots({ page, drive, runs }, chat) {
   assert.deepEqual([first.lifecycle, first.panels], ['busy', ''], 'a busy slot opens nothing');
   await click(TASK);
   await reach((s) => s.panels === 'task', 'Task opens');
-  await click(RUN_BAR);
-  await reach((s) => s.panels === 'task,run', 'run steps open');
   await reload({ page });
-  assert.equal((await busy()).panels, 'task,run', 'open panels survive a reload');
+  assert.equal((await busy()).panels, 'task', 'an open tool survives a reload');
   await shot('1-open-after-reload');
 
-  await click(TASK);
-  await reach((s) => s.panels === 'run', 'Task closes');
+  await click(SESSION);
+  await reach((s) => s.panels === '', 'Task closes');
+  await click(RUN_BAR);
+  await reach((s) => s.panels === 'run', 'run steps open');
   await goTo('#runs');
   await reach((s) => !s.slot, 'Runs');
   await goTo(`#native?sessionId=${chat.id}&executionNodeId=local`);
@@ -143,7 +146,7 @@ async function proveSlots({ page, drive, runs }, chat) {
   await reload({ page });
   assert.equal((await gate()).panels, 'gate', 'an opened gate survives a reload');
   await shot('4-gate-open');
-  await click(CLOSE_WORKBENCH);
+  await click(SESSION);
   await reach((s) => s.panels === '', 'the gate closes');
   await reload({ page });
   assert.equal((await gate()).panels, '', 'a closed gate survives a reload');
@@ -223,7 +226,7 @@ async function breakSaving({ page, drive, runs }) {
   await page.evaluate(`(()=>{const set=Storage.prototype.setItem;
     Storage.prototype.setItem=function(k,v){if(!k.startsWith('farmslot:workbench:'))set.call(this,k,v);};})()`);
   await drive.click(TASK);
-  await drive.reach((s) => s.panels === 'task,run', 'Task opens');
+  await drive.reach((s) => s.panels === 'task', 'Task opens');
   // The address of an open tab names it, so only the plain address shows what was saved.
   await open({ page }, '#slot/panel-busy');
   assert.equal((await settled(drive, 'panel-busy', runs.busy)).panels, 'run', 'nothing was saved');

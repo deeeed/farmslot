@@ -2,7 +2,6 @@ import type { PanelOwner } from '../../utils/panel-state-storage.js';
 import { hashParams } from '../../utils/url-state.js';
 import type { WorkbenchTab } from '../workbench/workbench-model.js';
 import type { NamedWorkbench } from '../workbench/workbench-options.js';
-import { namedWorkbenchPosition } from '../workbench/workbench-panes.js';
 
 import type { SlotView } from './slot-view.js';
 import { SlotLayout } from './slot-view-ide.js';
@@ -12,7 +11,6 @@ import {
   isSlotTool,
   knownSlotTab,
   SLOT_TOOLS,
-  slotItem,
   slotTabsFromParams,
   slotTool,
 } from './slot-view-tabs.js';
@@ -26,6 +24,7 @@ export function slotTabLabel(view: SlotView, tab: WorkbenchTab): string {
     );
     return twin ? realPath(tab.ref).split('/').slice(-2).join('/') : name;
   }
+  if (tab.kind === 'external-file') return basename(tab.ref);
   if (tab.kind === 'device')
     return view._resources.find(({ id }) => id === tab.ref)?.definition.label ?? 'Device';
   if (tab.kind === 'gate') return slotViewGate(view)?.label ?? SLOT_TOOLS.gate;
@@ -54,14 +53,6 @@ const KEPT: ReadonlySet<string> = new Set([
 
 export const isKeptSlotTab = ({ kind }: Pick<WorkbenchTab, 'kind'>) => KEPT.has(kind);
 
-/** Panels saved before the workbench held them, as the tabs they became. */
-function tabsFromPanels(open: Record<string, boolean>): WorkbenchTab[] {
-  return [
-    ...(open.resource ? [slotItem('device', '')] : []),
-    ...(open.task ? [slotTool('task')] : []),
-  ];
-}
-
 /**
  * Whose tabs a slot shows: the slot's, or those of the run an address pins while the slot works on
  * another one.
@@ -77,8 +68,7 @@ export function createSlotViewWorkbench(view: SlotView): SlotLayout {
     route: 'slot',
     owner: () => slotWorkbenchOwner(view),
     named(): NamedWorkbench {
-      const params = hashParams();
-      return { tabs: slotTabsFromParams(params), position: namedWorkbenchPosition(params) };
+      return { tabs: slotTabsFromParams(hashParams()), position: '' };
     },
     nameable: (tab) => tab.ref !== '' || isSlotTool(tab.kind),
     known: knownSlotTab,
@@ -87,7 +77,6 @@ export function createSlotViewWorkbench(view: SlotView): SlotLayout {
     render: (tab) => renderSlotViewTab(view, tab),
     keep: isKeptSlotTab,
     home: () => slotTool('files'),
-    seed: (open) => (view._workbench.ide ? [] : tabsFromPanels(open)),
     changed: () => view.requestUpdate('_workbench'),
   });
 }

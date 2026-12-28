@@ -33,7 +33,7 @@ const ITEM_PARAMS = {
   drop: 'drop',
   'run-step': 'step',
 } as const;
-type SlotItem = keyof typeof ITEM_PARAMS | 'diff';
+type SlotItem = keyof typeof ITEM_PARAMS | 'diff' | 'external-file';
 
 export const slotTool = (kind: SlotTool): WorkbenchTab => ({ kind, ref: '' });
 export const slotItem = (kind: SlotItem, ref: string, preview = false): WorkbenchTab => ({
@@ -97,6 +97,8 @@ export function writeSlotTabParams(params: URLSearchParams, tabs: readonly Workb
     if (kind === 'file' || kind === 'diff') set('file', ref);
     else if (kind === 'device' || kind === 'drop' || kind === 'run-step')
       set(ITEM_PARAMS[kind], ref);
+    // Only the chat that linked it can read it, so no address names it.
+    else if (kind === 'external-file') continue;
     else if (kind === 'host-terminal') slotSessionField.write(params, 'host');
     else if (kind === 'info') set('activity', 'info');
     // A tool of the IDE's panel has taken `tab`.
@@ -107,7 +109,7 @@ export function writeSlotTabParams(params: URLSearchParams, tabs: readonly Workb
 
 /** Whether a slot can show the tab. */
 export function knownSlotTab({ kind }: WorkbenchTab): boolean {
-  return kind === 'diff' || kind in ITEM_PARAMS || isSlotTool(kind);
+  return kind === 'diff' || kind === 'external-file' || kind in ITEM_PARAMS || isSlotTool(kind);
 }
 
 type TabbedView = { _workbench: Pick<WorkbenchPanes, 'tabs' | 'shown'> };

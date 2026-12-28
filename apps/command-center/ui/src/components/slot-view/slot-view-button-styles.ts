@@ -11,7 +11,7 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 /** One look for every action button of the header, the info sidebar and the editor toolbar. */
 export function renderSlotViewButtonStyles(): string {
-  const button = `slot-view :is(.sv-run-ctrl, .sv-slot-action-btn, .sv-open-editor-btn, .sv-editor-btn, .sv-mode-choice, .sv-action-btn, .sv-slot-switcher-select, .sv-slot-switcher-step, .sv-filter-btn, .sv-search-mode-btn, .sv-mode-toggle, .sv-resource-chip, .sv-new-file-ok, .sv-new-file-cancel, .sv-recovery-btn, .sv-workspace-absence-btn)`;
+  const button = `slot-view :is(.sv-run-ctrl, .sv-slot-action-btn, .sv-open-editor-btn, .sv-editor-btn, .sv-action-btn, .sv-slot-switcher-select, .sv-slot-switcher-step, .sv-filter-btn, .sv-search-mode-btn, .sv-mode-toggle, .sv-resource-chip, .sv-new-file-ok, .sv-new-file-cancel, .sv-recovery-btn, .sv-workspace-absence-btn)`;
   return `
       ${button} {
         ${controlDeclarations}
@@ -59,19 +59,19 @@ export function renderSlotViewButtonStyles(): string {
         margin-left: ${spacing.sm};
       }
       /* Joined groups: neighbours share one border. */
-      slot-view :is(.sv-editor-btn, .sv-mode-choice, .sv-search-mode-btn, .sv-slot-switcher-step, .sv-slot-switcher-select) {
+      slot-view :is(.sv-editor-btn, .sv-search-mode-btn, .sv-slot-switcher-step, .sv-slot-switcher-select) {
         border-radius: 0;
       }
-      slot-view :is(.sv-editor-btn, .sv-mode-choice, .sv-search-mode-btn, .sv-slot-switcher-step):first-child {
+      slot-view :is(.sv-editor-btn, .sv-search-mode-btn, .sv-slot-switcher-step):first-child {
         border-radius: ${radii.sm} 0 0 ${radii.sm};
       }
-      slot-view :is(.sv-editor-btn, .sv-mode-choice, .sv-search-mode-btn, .sv-slot-switcher-step):last-child {
+      slot-view :is(.sv-editor-btn, .sv-search-mode-btn, .sv-slot-switcher-step):last-child {
         border-radius: 0 ${radii.sm} ${radii.sm} 0;
       }
-      slot-view :is(.sv-editor-btn, .sv-mode-choice, .sv-search-mode-btn) + button {
+      slot-view :is(.sv-editor-btn, .sv-search-mode-btn) + button {
         margin-left: -1px;
       }
-      slot-view :is(.sv-editor-btn.active, .sv-mode-choice[aria-pressed='true'], .sv-search-mode-btn.active) {
+      slot-view :is(.sv-editor-btn.active, .sv-search-mode-btn.active) {
         position: relative;
         z-index: 1;
       }

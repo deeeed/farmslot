@@ -37,6 +37,7 @@ import {
 env.XDG_STATE_HOME = path.join(temporary, 'state');
 delete env.OBSERVABLE_WORK_ROOT;
 
+const SLOT_FILE = '#slot/proof-1?file=README.md';
 const ROUTES = ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops', 'evals'];
 
 async function proveSidebar({ page, drive, keys }) {
@@ -265,23 +266,15 @@ async function proveTerminal(ctx) {
 }
 
 async function proveSlotAndDrops(ctx) {
-  const { page, drive, keys, client } = ctx;
+  const { page, drive, client } = ctx;
   const { reach } = drive;
-  // Chat mode has the workbench; prove-slot-workbench.mjs has these keys in IDE mode.
-  await open({ page }, '#slot/proof-1?layout=chat');
   // Option+W is not for terminals, and the slot's terminal takes the focus when it connects.
-  await reach(
-    (s) => s.slot === false && s.live && s.focus === 'terminal',
-    'the slot with its workbench closed',
-  );
-  await page.evaluate(BLUR);
-  await keys.press('Meta+Shift+b');
-  await reach((s) => s.slot === true, 'the slot files');
-  await closes(ctx, 'Alt+w', 'the slot workbench', (s) => s.slot === false);
-  await page.evaluate(BLUR);
-  await keys.press('Meta+Shift+b');
-  await reach((s) => s.slot === true, 'files back');
-  await closes(ctx, 'Meta+w', 'the slot workbench', (s) => s.slot === false);
+  for (const chord of ['Alt+w', 'Meta+w']) {
+    await open({ page }, SLOT_FILE);
+    await reach((s) => s.slot === 'README.md' && s.live, 'the slot with a file open');
+    await page.evaluate(BLUR);
+    await closes(ctx, chord, 'the slot file', (s) => s.slot === '');
+  }
 
   const { drop } = await client.call('drop.push', {
     kind: 'artifact',
@@ -317,17 +310,12 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
       (s) => s.panes.length === 0,
     ],
     [
-      'slot workbench',
-      '#slot/proof-1?layout=chat',
-      (s) => s.slot !== null,
-      "document.querySelector('farm-app').querySelector('slot-view')._workbench.setPosition=()=>{};",
-      async () => {
-        // The run before this one may have left it open.
-        if (!(await drive.state()).slot) await keys.press('Meta+Shift+b');
-        await drive.reach((s) => s.slot === true, 'the slot files');
-        await keys.press('Alt+w');
-      },
-      (s) => s.slot === false,
+      'slot file',
+      SLOT_FILE,
+      (s) => s.slot === 'README.md',
+      "document.querySelector('farm-app').querySelector('slot-view')._workbench.closeTop=()=>{};",
+      () => keys.press('Alt+w'),
+      (s) => s.slot === '',
     ],
     [
       'close key',

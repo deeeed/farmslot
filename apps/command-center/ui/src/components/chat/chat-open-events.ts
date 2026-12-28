@@ -18,6 +18,8 @@ export interface ChatOpenDiffDetail {
 
 declare global {
   interface HTMLElementEventMap {
+    /** The Files shortcut in a chat whose files the view around it shows. */
+    'chat-toggle-files': CustomEvent<void>;
     'chat-open-file': CustomEvent<ChatOpenFileDetail>;
     'chat-open-diff': CustomEvent<ChatOpenDiffDetail>;
   }

@@ -1,9 +1,11 @@
 import type { ChatOpenDropDetail } from '../chat/chat-drop-link.js';
 import type { ChatOpenDiffDetail, ChatOpenFileDetail } from '../chat/chat-open-events.js';
 import type { NativeSessionView } from '../chat/native-session-view.js';
+import { resolveExternalClickPath } from '../chat/native-session-view/native-session-view-launch-effects.js';
 import { workspaceLinkPath } from '../chat/native-session-view/workspace-link-path.js';
 
 import type { SlotView } from './slot-view.js';
+import { openSlotViewExternalFile } from './slot-view-external-file.js';
 import { openSlotViewIndexedFile } from './slot-view-file-navigation-effects.js';
 import { slotLinkTabs } from './slot-view-link-model.js';
 import { slotItem } from './slot-view-tabs.js';
@@ -33,10 +35,24 @@ function take(event: Event): void {
 function openFile(view: SlotView, event: CustomEvent<ChatOpenFileDetail>): void {
   const { path, line = 0, column = 0, otherPane = false } = event.detail;
   const file = slotPath(view, event, path);
-  // Outside the checkout, the chat reads it from the session's machine itself.
-  if (!file) return;
+  if (!file) {
+    openOutside(view, event);
+    return;
+  }
   take(event);
   void openSlotViewIndexedFile(view, file, line, column, otherPane);
+}
+
+/** Outside the checkout only the session's machine has the file. A peeked session shows its own. */
+function openOutside(view: SlotView, event: CustomEvent<ChatOpenFileDetail>): void {
+  const chat = sourceChat(event);
+  const session = chat?.session;
+  if (!session?.cwd || !chat?.externalWorkspace) return;
+  const { path, line = 0, otherPane = false } = event.detail;
+  const file = resolveExternalClickPath(path, session.cwd);
+  if (!file) return;
+  take(event);
+  openSlotViewExternalFile(view, session.id, { path: file, line }, otherPane);
 }
 
 function openDrop(view: SlotView, event: CustomEvent<ChatOpenDropDetail>): void {
@@ -86,6 +102,7 @@ export function connectSlotViewLinks(view: SlotView): void {
   view.addEventListener('chat-open-file', (event) => openFile(view, event), options);
   view.addEventListener('chat-open-drop', (event) => openDrop(view, event), options);
   view.addEventListener('chat-open-diff', (event) => openDiff(view, event), options);
+  view.addEventListener('chat-toggle-files', () => view._workbench.toggleFiles(), options);
   view.addEventListener('click', (event) => openAnchor(view, event), options);
   connected.set(view, () => stop.abort());
 }

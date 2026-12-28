@@ -1,7 +1,6 @@
 import { readSavedContext, saveSavedContext } from '../../utils/panel-state-storage.js';
 import { safeLsGet, safeLsRemove } from '../../utils/storage.js';
 import {
-  clampWorkbenchShare,
   hasWorkbenchPrefs,
   readWorkbenchPrefs,
   saveWorkbenchPrefs,
@@ -47,34 +46,17 @@ function retiredLayout(): Record<string, unknown> | undefined {
 }
 
 /**
- * Takes over the sizes and the chosen agent contexts of the former layout once, for the first
- * owner to appear, and removes it. Sizes left at their default are not taken over.
+ * Takes over the pinned folder's height and the chosen agent contexts of the former layout once,
+ * for the first owner to appear, and removes it.
  */
-export function importRetiredSlotViewLayout(
-  scope: string,
-  screen = { width: window.innerWidth, height: window.innerHeight },
-): void {
+export function importRetiredSlotViewLayout(scope: string): void {
   const old = retiredLayout();
   if (old) {
-    const changed = (name: string, initial: number) => {
-      const value = old[name];
-      return typeof value === 'number' && value > 0 && value !== initial ? value : undefined;
-    };
-    const drawer = changed('reviewPanelWidth', 480);
-    const pinned = changed('pinnedHeight', DEFAULT_SIZES.pinned);
-    // The gates were read in the drawer, and chat had the terminal's height below the editor.
-    const chat = changed('terminalHeight', 250);
+    const { pinnedHeight: height } = old;
+    const pinned = typeof height === 'number' && height > 0 ? height : DEFAULT_SIZES.pinned;
     const saved =
       hasWorkbenchPrefs(SLOT_WORKBENCH_ROUTE, scope) ||
-      saveWorkbenchPrefs(
-        SLOT_WORKBENCH_ROUTE,
-        {
-          ...(drawer ? { side: clampWorkbenchShare(drawer / screen.width) } : {}),
-          ...(chat ? { top: clampWorkbenchShare(1 - chat / screen.height) } : {}),
-          ...(pinned ? { sizes: { pinned } } : {}),
-        },
-        scope,
-      );
+      saveWorkbenchPrefs(SLOT_WORKBENCH_ROUTE, { sizes: { pinned } }, scope);
     // Refused by the browser: keep the former layout for the next visit.
     if (!saved) return;
     for (const [slotId, contextId] of Object.entries(

@@ -272,7 +272,7 @@ export abstract class SlotViewState extends LitElement {
 
   /** Asks for the path of a new file, in `folder` when one is given. */
   _promptNewFile(folder = ''): void {
-    if (this._workbench.ide && this._workbench.narrow) this._workbench.showEditor();
+    if (this._workbench.narrow || this._workbench.tight) this._workbench.showEditor();
     this._newFilePath = folder && `${folder}/`;
     this._newFileError = '';
     this._newFilePrompt = true;

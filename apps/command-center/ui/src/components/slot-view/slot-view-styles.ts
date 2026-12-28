@@ -2,7 +2,6 @@ import { html } from 'lit';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { renderMediaPreviewPaneStyles } from '../shared/media-preview-pane-styles.js';
-import { workbenchStyles } from '../workbench/workbench-styles.js';
 
 import { renderSlotViewButtonStyles } from './slot-view-button-styles.js';
 import { renderSlotViewIdeStyles } from './slot-view-ide-styles.js';
@@ -26,7 +25,6 @@ const SLOT_VIEW_CSS = `
         background: ${colors.bgCardHover};
         text-decoration: underline;
       }
-      ${workbenchStyles}
       ${renderSlotViewShellStyles()}
       ${renderSlotViewWorkspaceStyles()}
       ${renderMediaPreviewPaneStyles('slot-view ')}

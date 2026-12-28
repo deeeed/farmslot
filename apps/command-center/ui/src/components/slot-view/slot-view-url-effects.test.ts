@@ -19,8 +19,8 @@ const { handleSlotViewHashChange, syncSlotViewUrlState } =
   await import('./slot-view-url-effects.js');
 
 /** The workbench of a slot the view has settled on, with what the address names. */
-function shownWorkbench() {
-  const workbench = slotWorkbench([], 'runner-1');
+function shownWorkbench(slotId = 'runner-1') {
+  const workbench = slotWorkbench([], slotId);
   workbench.hostUpdate();
   return workbench;
 }
@@ -61,10 +61,10 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   syncSlotViewUrlState({ ...view, isConnected: false });
   assert.deepEqual(writes, []);
   syncSlotViewUrlState(view);
-  assert.deepEqual(writes, ['#slot/runner-1?layout=chat&file=new.ts']);
+  assert.deepEqual(writes, ['#slot/runner-1?file=new.ts']);
   location.hash = '#slot/runner-1/workspace';
   syncSlotViewUrlState(view);
-  assert.equal(writes.at(-1), '#slot/runner-1?layout=chat&file=new.ts');
+  assert.equal(writes.at(-1), '#slot/runner-1?file=new.ts');
   assert.equal(writes.length, 2);
   location.hash = '#slot/runner-1?contextId=native-worker';
   workbench.open(slotTool('host-terminal'));
@@ -93,7 +93,7 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
 test('?tab=diff shows the Branch tab for that visit, also before the first files are read', (t) => {
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
   const previousHistory = Object.getOwnPropertyDescriptor(globalThis, 'history');
-  const location = { hash: '#slot/runner-1' };
+  const location = { hash: '#slot/runner-3' };
   const writes: string[] = [];
   Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
   Object.defineProperty(globalThis, 'history', {
@@ -109,10 +109,10 @@ test('?tab=diff shows the Branch tab for that visit, also before the first files
       else Reflect.deleteProperty(globalThis, key);
     }
   });
-  const _workbench = shownWorkbench();
+  const _workbench = shownWorkbench('runner-3');
   _workbench.open(slotTool('changes'));
   const view: SlotViewHashChangeTarget = {
-    slotId: 'runner-1',
+    slotId: 'runner-3',
     _slot: null,
     isConnected: true,
     _fileUrlReady: false,
@@ -123,17 +123,17 @@ test('?tab=diff shows the Branch tab for that visit, also before the first files
   };
   const shown = () => _workbench.shown.map(({ kind }) => kind);
 
-  location.hash = '#slot/runner-1?tab=diff&history=1&historyRun=run-1';
+  location.hash = '#slot/runner-3?tab=diff&history=1&historyRun=run-1';
   handleSlotViewHashChange(view);
   assert.deepEqual(shown(), ['branch']);
   assert.deepEqual([view._historyOpen, view._historyRunId], [true, 'run-1']);
   // The address keeps naming the tab while it is on screen.
-  location.hash = '#slot/runner-1?file=a.ts';
-  syncSlotViewUrlState({ slotId: 'runner-1', isConnected: true, _workbench });
-  assert.equal(writes.at(-1), '#slot/runner-1?layout=chat&tab=diff');
+  location.hash = '#slot/runner-3?file=a.ts';
+  syncSlotViewUrlState({ slotId: 'runner-3', isConnected: true, _workbench });
+  assert.equal(writes.at(-1), '#slot/runner-3?tab=diff');
 
   // Back returns to what the operator had open.
-  location.hash = '#slot/runner-1';
+  location.hash = '#slot/runner-3';
   handleSlotViewHashChange(view);
   assert.deepEqual(shown(), ['changes']);
   assert.deepEqual([view._historyOpen, view._historyRunId], [false, '']);

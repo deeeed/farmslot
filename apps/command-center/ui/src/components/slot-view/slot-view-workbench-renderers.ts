@@ -11,6 +11,7 @@ import type { RecipeCompleteDetail } from '../workspace/recipe-output-panel.js';
 
 import type { SlotView } from './slot-view.js';
 import { renderSlotViewDraftStrip, renderSlotViewEditStrip } from './slot-view-edit-renderers.js';
+import { renderSlotViewExternalFile } from './slot-view-external-file.js';
 import { renderSlotViewAgentContexts } from './slot-view-panel-renderers.js';
 import { slotViewSession, slotViewSessionRunId } from './slot-view-session-model.js';
 import { renderEditor, renderEditorHeader } from './slot-view-source-renderers.js';
@@ -19,6 +20,7 @@ import { isFileTab, isSlotTool, type SlotTool } from './slot-view-tabs.js';
 /** What one workbench tab of a slot shows. */
 export function renderSlotViewTab(view: SlotView, tab: WorkbenchTab): unknown {
   if (isFileTab(tab)) return renderFileTab(view, tab);
+  if (tab.kind === 'external-file') return renderSlotViewExternalFile(view, tab.ref);
   if (tab.kind === 'device') return renderDeviceTab(view, tab);
   if (tab.kind === 'drop')
     return html`<workspace-drop-preview

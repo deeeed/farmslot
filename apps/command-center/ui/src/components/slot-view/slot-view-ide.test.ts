@@ -40,7 +40,6 @@ mock.module('../../utils/panel-state-scope.js', {
 const { SlotLayout } = await import('./slot-view-ide.js');
 const { slotViewHash } = await import('./slot-view-url-state.js');
 const { hashParams } = await import('../../utils/url-state.js');
-const { namedWorkbenchPosition } = await import('../workbench/workbench-panes.js');
 
 /** A page load of `hash`, or of the address as it is. */
 function arrive(slotId = 'a', hash = `#slot/${slotId}`) {
@@ -48,10 +47,7 @@ function arrive(slotId = 'a', hash = `#slot/${slotId}`) {
   const layout = new SlotLayout(new FakeControllerHost(), {
     route: 'slot',
     owner: () => ({ kind: 'slot', slotId }),
-    named: () => ({
-      tabs: slotTabsFromParams(hashParams()),
-      position: namedWorkbenchPosition(hashParams()),
-    }),
+    named: () => ({ tabs: slotTabsFromParams(hashParams()), position: '' }),
     nameable: () => true,
     known: () => true,
     label: ({ kind, ref }) => ref || kind,
@@ -67,13 +63,7 @@ type Layout = ReturnType<typeof arrive>;
 const names = (tabs: readonly WorkbenchTab[]) =>
   tabs.map(({ kind, ref }) => (ref ? `${kind}:${ref}` : kind)).join(' ');
 const seen = (layout: Layout) => names(layout.shown);
-const link = (layout: Layout, slotId = 'a') =>
-  slotViewHash({
-    slotId,
-    shown: layout.addressTabs,
-    layout: layout.addressMode,
-    workbench: layout.addressPosition,
-  });
+const link = (layout: Layout, slotId = 'a') => slotViewHash({ slotId, shown: layout.addressTabs });
 const file = (path: string) => slotItem('file', path);
 
 beforeEach(() => {
@@ -82,9 +72,9 @@ beforeEach(() => {
   screen.narrow = false;
 });
 
-test('a slot opens in IDE mode, with the files and the chat, and nothing else', () => {
+test('a slot opens with the files and the chat, and nothing else', () => {
   const layout = arrive();
-  assert.deepEqual([layout.mode, seen(layout)], ['ide', 'files']);
+  assert.equal(seen(layout), 'files');
   assert.deepEqual([layout.sees('panel'), layout.tools.panelTool], [true, 'session']);
   assert.equal(link(layout), '#slot/a', 'the address names no default');
   assert.equal(stored.size, 0, 'arriving saves nothing');
@@ -154,24 +144,71 @@ test('an address shows its items for one visit, and names what is on screen', ()
   assert.equal(seen(arrive()), 'gate changes', 'until the operator changes something');
 });
 
-test('the mode is kept, each has its own tabs, and the file on screen stays on screen', () => {
+test('an address or a saved choice of the former Chat layout shows the one there is', () => {
+  const key = 'farmslot:workbench-prefs:v1:me';
+  stored.set(key, JSON.stringify({ 'slot-ide': { choices: { mode: 'chat', dock: 'left' } } }));
+  const layout = arrive('a', '#slot/a?layout=chat&workbench=split&file=a.ts&tab=task');
+  assert.equal(seen(layout), 'file:a.ts task files');
+  assert.deepEqual([layout.sees('panel'), layout.panelDock], [true, 'left']);
+  assert.equal(link(layout), '#slot/a?file=a.ts&tab=task', 'and the address drops the names');
+});
+
+test('the panel docks left, right or below, each with its own size, for every slot', () => {
   const layout = arrive();
+  assert.equal(layout.panelDock, 'right');
+  layout.setPanelDock('left');
+  layout.resize('left', 520, true);
+  const other = arrive('b');
+  assert.deepEqual([other.panelDock, other.size('left'), other.size('right')], ['left', 520, 440]);
+  other.togglePanel();
+  other.setPanelDock('bottom');
+  assert.deepEqual([other.panelDock, other.sees('panel')], ['bottom', true], 'docking shows it');
+  assert.equal(arrive().panelDock, 'bottom');
+});
+
+test('a wide app sidebar never takes the chat away: the other parts take turns beside it', () => {
+  const room = (width: number, hash?: string) => {
+    const layout = arrive('a', hash);
+    Reflect.set(layout, 'width', width);
+    return layout;
+  };
+  const parts = (layout: Layout) =>
+    (['sidebar', 'editor', 'streams', 'panel'] as const).filter((area) => layout.sees(area)).join();
+  // 1440px less a sidebar of 420px has room for all of it.
+  assert.equal(parts(room(1020, '#slot/a?tab=diff')), 'sidebar,editor,panel');
+
+  const layout = room(680, '#slot/a?tab=diff');
+  assert.deepEqual([layout.narrow, layout.tight], [false, true]);
+  assert.deepEqual([parts(layout), seen(layout)], ['sidebar,panel', 'branch']);
+  assert.equal(layout.noticeInEditor, false, 'the notice shows without the editor');
   layout.open(file('a.ts'));
-  layout.open(slotTool('task'));
-  address.hash = link(layout);
-  layout.setMode('chat');
-  layout.hostUpdate();
-  assert.equal(address.hash, '#slot/a?file=a.ts&layout=chat');
-  assert.deepEqual([layout.position, seen(layout)], ['side', 'file:a.ts']);
-  layout.open(slotTool('files'));
-  const again = arrive();
-  assert.deepEqual([again.mode, seen(again)], ['chat', 'files'], 'the workbench of Chat mode');
-  again.setMode('ide');
-  again.hostUpdate();
-  assert.equal(address.hash, '#slot/a');
-  assert.equal(seen(again), 'file:a.ts task files');
-  assert.equal(arrive('a', '#slot/a?layout=chat').mode, 'chat', 'an address can ask for one');
-  assert.equal(arrive().mode, 'ide', 'for that visit');
+  assert.equal(parts(layout), 'editor,panel', 'a file takes the place of the list');
+  assert.equal(layout.noticeInEditor, true);
+  layout.open(slotItem('device', 'sim'));
+  assert.equal(parts(layout), 'streams,panel');
+  layout.choosePanelTool('task');
+  assert.equal(parts(layout), 'streams,panel', 'a tool of the panel changes nothing beside it');
+  layout.toggleFiles();
+  assert.equal(parts(layout), 'sidebar,panel');
+  layout.toggleFiles();
+  assert.equal(parts(layout), 'editor,panel');
+  layout.setPanelDock('bottom');
+  assert.equal(parts(layout), 'sidebar,editor,panel', 'above the panel there is room');
+  layout.setPanelDock('left');
+  assert.equal(parts(layout), 'editor,panel');
+  layout.togglePanel();
+  assert.equal(parts(layout), 'sidebar,editor', 'and without it');
+  layout.togglePanel();
+  assert.equal(parts(layout), 'editor,panel');
+  assert.equal(parts(room(480, '#slot/a?tab=diff')), 'sidebar', 'only one fits');
+});
+
+test('a file outside the checkout has a tab that no address names', () => {
+  const layout = arrive();
+  layout.open(slotItem('external-file', '/tmp/run.log', true));
+  assert.equal(seen(layout), 'external-file:/tmp/run.log files');
+  assert.equal(link(layout), '#slot/a');
+  assert.equal(seen(arrive()), 'external-file:/tmp/run.log files', 'a reload keeps it');
 });
 
 test('a narrow screen shows one part, and changes nothing of the wide layout', () => {

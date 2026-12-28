@@ -75,7 +75,7 @@ return {
   runId: view?._linkedRun?.id,
   recovery: view?._recoveryPhase,
   workspaceStatus: view?._workspaceReads?.status,
-  mode: view?._workbench?.mode,
+  dock: view?.querySelector('.sv-ide-main')?.dataset.dock,
   topRows: [...(view?.children ?? [])]
     .map((node) => {
       const rect = node.getBoundingClientRect();

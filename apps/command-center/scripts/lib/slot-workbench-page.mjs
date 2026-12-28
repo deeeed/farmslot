@@ -4,41 +4,50 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { META } from './proof-keyboard.mjs';
 import { until } from './sessions-proof-stack.mjs';
 
+/** What the slot shows: `ide` has its parts, and `null` while there are none. */
+const IDE = `(()=>{const ide=id('slot-ide');if(!ide)return null;
+  const box=e=>{const b=e?.getBoundingClientRect();return b&&b.width?{width:Math.round(b.width),height:Math.round(b.height),left:Math.round(b.left),top:Math.round(b.top),right:Math.round(b.right)}:null;};
+  const tool=n=>[...(id(n)?.querySelectorAll('.sv-ide-body')??[])].find(shown)?.dataset.tool??'';
+  const panes=ids('slot-editor-pane').map(pane=>{
+    const tabs=[...pane.querySelector('tab-bar').shadowRoot.querySelectorAll('[role=tab]')];
+    const viewer=walk(pane).find(e=>e.tagName==='CODE-VIEWER');
+    return {tabs:tabs.map(t=>(t.querySelector('.diff-indicator')?'diff:':'')+t.dataset.path+(t.classList.contains('preview')?'?':'')+(t.classList.contains('active')?'*':'')).join(' '),
+      caret:viewer?._editor?.getPosition()?.lineNumber??0,
+      text:walk(pane).filter(e=>!e.children.length&&!e.shadowRoot&&!/^(STYLE|SCRIPT)$/.test(e.tagName)&&shown(e)).map(text).filter(Boolean).join(' ').slice(0,900),
+      width:Math.round(pane.getBoundingClientRect().width)};});
+  const gate=all.find(e=>/^(READY|REVIEW)-WORKSPACE$/.test(e.tagName)&&shown(e));
+  return {area:ide.dataset.area,fit:ide.classList.contains('narrow')?'one':ide.classList.contains('tight')?'pair':'all',
+    sidebar:tool('slot-sidebar'),panel:tool('slot-panel'),
+    dock:ide.querySelector('.sv-ide-main').dataset.dock,panes,editors:panes.map(p=>p.tabs).join(' | '),
+    panelTabs:[...(id('slot-panel')?.querySelectorAll('[role=tab]')??[])].map(t=>t.dataset.testid.slice(11)).join(' '),
+    streams:all.find(e=>e.tagName==='RESOURCE-GRID'&&shown(e))?.streams?.map(s=>s.resourceId).join()??(id('slot-streams')?'open':''),
+    gate:gate?gate.tagName.slice(0,-10).toLowerCase():'',
+    changes:text(id('slot-activity-changes')),
+    box:{sidebar:box(id('slot-sidebar')),editor:box(id('slot-editor')),streams:box(id('slot-streams')),panel:box(id('slot-panel')),rail:box(ide.querySelector('.sv-rail'))}};})()`;
+
 export const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
-  const layout=id('workbench-layout');
-  const tabs=ids('workbench-tab').map(e=>({kind:e.dataset.kind,ref:e.dataset.ref,active:e.getAttribute('aria-selected')==='true',pane:Number(e.closest('[data-pane]').dataset.pane)}));
-  const name=t=>t.kind+(t.ref?':'+t.ref:'');
-  const bodies=ids('workbench-body');
-  // The text on screen, through the components inside.
-  const deep=b=>walk(b).filter(e=>!e.children.length&&!/^(STYLE|SCRIPT)$/.test(e.tagName)&&shown(e)).map(text).filter(Boolean).join(' ');
   const chat=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e));
-  const dock=id('workbench')?.getBoundingClientRect();
-  const viewer=bodies.map(b=>b.querySelector('code-viewer')).find(Boolean);
   return {slot:view?.slotId??'',run:view?._linkedRun?.id??'',live:Boolean(view?._isLive),
-    position:layout?.dataset.position??'',tabs:tabs.map(name).join(' '),
-    pane0:tabs.filter(t=>t.pane===0).map(t=>name(t)+(t.active?'*':'')).join(' '),
-    pane1:tabs.filter(t=>t.pane===1).map(t=>name(t)+(t.active?'*':'')).join(' '),
-    shows:tabs.filter(t=>t.active).map(name).join(' '),
-    bodies:bodies.map(b=>deep(b).slice(0,600)).join('|'),
-    caret:viewer?._editor?.getPosition()?.lineNumber??0,
     chat:chat?.session?.id??'',composer:ids('native-message').length===1,
+    chatText:chat?text(chat).slice(-600):'',
     links:chat?[...chat.shadowRoot.querySelectorAll('a')].length:0,
+    filesButton:ids('native-workspace-toggle').length,nested:all.filter(e=>e.tagName==='NATIVE-WORKSPACE').length,
     terminal:all.some(e=>e.tagName==='TERMINAL-VIEW'&&shown(e)&&!e.nativeWorker),
     gateCard:Boolean(id('slot-gate-card')),badge:text(id('slot-gate-badge')),
-    gate:bodies.some(b=>b.querySelector('ready-workspace'))?'ready':bodies.some(b=>b.querySelector('review-workspace'))?'review':'',
-    resolved:view?._linkedRun?.decisions?.map(d=>d.resolvedAction??'').join()??'',
-    device:all.find(e=>e.tagName==='RESOURCE-GRID'&&shown(e))?.streams?.map(s=>s.resourceId).join()??'',
-    readError:view?._workspaceReads?.error??'',
-    heights:bodies.filter(shown).map(b=>Math.round(b.getBoundingClientRect().height)).sort((a,b)=>b-a),
-    width:dock?Math.round(dock.width):0,height:dock?Math.round(dock.height):0};`;
+    ide:${IDE}};`;
 
 export const testid = (name) => `id(${JSON.stringify(name)})`;
 export const chatText = (label) =>
   `(all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e))?.shadowRoot&&[...walk(all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e)).shadowRoot)].filter(e=>/^(A|BUTTON|CODE)$/.test(e.tagName)&&e.textContent.trim()===${JSON.stringify(label)}&&shown(e)).at(-1))`;
-export const tabButton = (kind, ref = '') =>
-  `ids('workbench-tab').find(e=>e.dataset.kind===${JSON.stringify(kind)}&&e.dataset.ref===${JSON.stringify(ref)})`;
-export const closeButton = (kind, ref = '') =>
-  `${tabButton(kind, ref)}?.parentElement.querySelector('.wb-tab-close')`;
+/** The last element on screen with this text, in the sidebar. */
+export const inSidebar = (label) =>
+  `[...walk(id('slot-sidebar'))].filter(e=>shown(e)&&!e.children.length&&e.textContent.trim()===${JSON.stringify(label)}).at(-1)`;
+/** An open tab of the editor, by its path or key. */
+export const editorTab = (path, part = '') =>
+  `ids('workspace-open-tab').find(e=>e.dataset.path===${JSON.stringify(path)})${part}`;
+export const activity = (tool) => testid(`slot-activity-${tool}`);
+export const panelTab = (tool) => testid(`slot-panel-${tool}`);
+export const dockButton = (dock) => testid(`slot-panel-dock-${dock}`);
 export const inChat = (test) =>
   `[...walk(all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e)).shadowRoot)].filter(e=>shown(e)&&${test}).at(-1)`;
 export const changedFile = (name) =>

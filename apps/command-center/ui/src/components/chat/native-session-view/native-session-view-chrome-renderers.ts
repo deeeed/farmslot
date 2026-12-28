@@ -326,6 +326,26 @@ function headerCards(host: NativeSessionViewState, artifacts: readonly Conversat
   };
 }
 
+/** Reads again what the header reports as failed. */
+function refreshHeaderReads(host: NativeSessionViewState): void {
+  const cache = getResourceCache();
+  const owner = getResourceNativeOwnerId();
+  if (!cache || !owner) return;
+  if (host.historyTarget) {
+    cache.conversations?.retry(host.historyTarget);
+    return;
+  }
+  const queries = [
+    nativeObservationQuery(Methods.NATIVE_SESSION_LIST, {}, owner),
+    nativeObservationQuery(Methods.NATIVE_SESSION_CATALOG, {}, owner),
+  ];
+  void Promise.all(
+    queries.filter((query) => cache.read(query).error).map((query) => cache.retry(query)),
+  ).catch((cause) => {
+    host.error = cause instanceof Error ? cause.message : String(cause);
+  });
+}
+
 export function buildHeaderContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
@@ -363,6 +383,7 @@ export function buildHeaderContext(
     busy: host.busy,
     workspace: host.workspace,
     workspaceAllowed: host.workspaceAllowed,
+    externalWorkspace: host.externalWorkspace,
     taskHistory: host.taskHistory,
     fullscreen: host.fullscreen,
     toggleFullscreen: () => void toggleFullscreen(host),
@@ -380,24 +401,7 @@ export function buildHeaderContext(
       host.historyObservation.status === 'unsupported' ||
       host.inventoryUnsupported ||
       host.catalogUnsupported,
-    refresh: () => {
-      const cache = getResourceCache();
-      const owner = getResourceNativeOwnerId();
-      if (!cache || !owner) return;
-      if (host.historyTarget) {
-        cache.conversations?.retry(host.historyTarget);
-        return;
-      }
-      const queries = [
-        nativeObservationQuery(Methods.NATIVE_SESSION_LIST, {}, owner),
-        nativeObservationQuery(Methods.NATIVE_SESSION_CATALOG, {}, owner),
-      ];
-      void Promise.all(
-        queries.filter((query) => cache.read(query).error).map((query) => cache.retry(query)),
-      ).catch((cause) => {
-        host.error = cause instanceof Error ? cause.message : String(cause);
-      });
-    },
+    refresh: () => refreshHeaderReads(host),
     toggleWorkspace: () => {
       setWorkspaceOpen(host, !host.workspace);
       host.workspaceExpanded = false;

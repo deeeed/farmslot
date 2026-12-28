@@ -4,15 +4,12 @@ export function renderSlotViewIdeStyles(): string {
   return [frame, editors, panel, narrow].map((styles) => styles()).join('');
 }
 
-/** The mode switch, the activity bar, the right rail and the sidebar. */
+/** The activity bar, the right rail and the sidebar. */
 function frame(): string {
   return `
       /* There before the slot is read, so what is below never moves. */
       slot-view .sv-preconditions {
         min-height: 17px;
-      }
-      slot-view .sv-mode-switch {
-        display: inline-flex;
       }
       slot-view .sv-ide [hidden] {
         display: none;
@@ -116,6 +113,10 @@ function editors(): string {
       slot-view .sv-ide-main[data-dock='bottom'] {
         flex-direction: column;
       }
+      /* The panel stays where it is in the page, so docking never mounts the chat again. */
+      slot-view .sv-ide-main[data-dock='left'] {
+        flex-direction: row-reverse;
+      }
       slot-view .sv-ide-editors {
         flex: 1 1 0;
         min-width: 160px;
@@ -129,13 +130,14 @@ function editors(): string {
       slot-view .sv-ide-center {
         min-width: 160px;
       }
+      slot-view .sv-ide-main:has(.sv-streams),
       slot-view .sv-ide-center:has(> .sv-streams) {
         min-width: 285px;
       }
-      slot-view .sv-ide-main[data-dock='right']:has(> .sv-panel:not([hidden])) {
+      slot-view .sv-ide-main:not([data-dock='bottom']):has(> .sv-panel:not([hidden])) {
         min-width: 405px;
       }
-      slot-view .sv-ide-main[data-dock='right']:has(.sv-streams):has(> .sv-panel:not([hidden])) {
+      slot-view .sv-ide-main:not([data-dock='bottom']):has(.sv-streams):has(> .sv-panel:not([hidden])) {
         min-width: 530px;
       }
       slot-view .sv-new-file-error {
@@ -201,7 +203,7 @@ function panel(): string {
         flex: 0 1 auto;
         background: ${colors.bgBase};
       }
-      slot-view .sv-ide-main[data-dock='right'] > .sv-panel {
+      slot-view .sv-ide-main:not([data-dock='bottom']) > .sv-panel {
         min-width: 240px;
         max-width: 70%;
       }
@@ -273,9 +275,27 @@ function panel(): string {
 `;
 }
 
-/** One part at a time, under one row of buttons. */
+/**
+ * Less room than every part needs. Tight: the panel, and one other part beside it. Narrow: one part
+ * at a time, under one row of buttons.
+ */
 function narrow(): string {
   return `
+      slot-view .sv-ide.tight .sv-ide-center {
+        min-width: 160px;
+      }
+      slot-view .sv-ide.tight > .sv-ide-main {
+        min-width: 405px !important;
+      }
+      slot-view .sv-ide.tight .sv-streams,
+      slot-view .sv-ide.tight .sv-ide-center[hidden] ~ .sv-panel {
+        flex: 1 1 0;
+        width: auto !important;
+        max-width: none;
+      }
+      slot-view .sv-ide.tight > .sv-ide-main:has(> .sv-ide-center[hidden]) {
+        min-width: 240px !important;
+      }
       slot-view .sv-ide.narrow {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
