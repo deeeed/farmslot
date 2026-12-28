@@ -9,9 +9,23 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const APP = 'apps/companion';
-const NATIVE_PATHS = ['app.config.ts', 'app.json', 'eas.json', 'deps', 'modules', 'plugins'].map(
-  (name) => `${APP}/${name}`,
-);
+const NATIVE_PATHS = [
+  'app.config.ts',
+  'app.config.js',
+  'app.config.json',
+  'app.json',
+  'eas.json',
+  'react-native.config.js',
+  'android',
+  'deps',
+  'ios',
+  'modules',
+  'plugins',
+  'scripts/eas-build-pre-install.sh',
+  'scripts/install-sherpa-prebuilts.mjs',
+].map((name) => `${APP}/${name}`);
+// A run that also builds may start a version, so the tag may not exist yet.
+const newBuild = process.argv.includes('--new-build');
 
 function refuse(message) {
   console.error(`ERROR: refusing this update. ${message}`);
@@ -35,12 +49,14 @@ const packageName = (descriptor) => /^(@?[^@]+)@/.exec(descriptor)[1];
 function parseLockfile(text) {
   const byDescriptor = new Map();
   const byName = new Map();
-  for (const block of text.split('\n\n')) {
+  for (const block of text.replace(/[ \t\r]+$/gm, '').split('\n\n')) {
     const resolution = /^ {2}resolution: "(.+)"$/m.exec(block)?.[1];
     if (!resolution) continue;
     const dependencies = /^ {2}dependencies:\n((?: {4}.+\n?)+)/m.exec(block)?.[1] ?? '';
     const entry = {
       resolution,
+      // React Native and Expo modules declare one of these as a peer.
+      isAppModule: /^ {4}"?(expo|react-native)"?: /m.test(block),
       dependencies: new Map(
         [...dependencies.matchAll(/^ {4}"?([^":]+)"?: "?(.+?)"?$/gm)].map((m) => [m[1], m[2]]),
       ),
@@ -55,38 +71,70 @@ function parseLockfile(text) {
   return { byDescriptor, byName };
 }
 
-/** Every package Companion's runtime dependencies resolve to, directly or through others. */
-function resolvedPackages(lockfile, manifest) {
-  const { byDescriptor, byName } = parseLockfile(lockfile);
+/**
+ * Every package Companion's runtime dependencies resolve to, directly or through others.
+ * A JavaScript-only package counts too, because yarn.lock does not say which packages are native.
+ */
+function resolvedPackages(read) {
+  const { byDescriptor, byName } = parseLockfile(read('yarn.lock'));
+  const manifest = JSON.parse(read(`${APP}/package.json`));
   const app = byDescriptor.get(`${manifest.name}@workspace:${APP}`);
   if (!app) refuse(`yarn.lock has no entry for ${manifest.name}.`);
-  const resolved = new Set();
-  const queue = Object.keys(manifest.dependencies).map((name) => [
-    name,
-    app.dependencies.get(name),
-  ]);
-  while (queue.length > 0) {
-    const [name, range] = queue.pop();
+  const find = (name, range) => {
     const exact = byDescriptor.get(`${name}@${range}`);
     // A root "resolutions" entry replaces the range, so match by name instead.
     const entries = exact ? [exact] : byName.get(name);
     if (!entries) refuse(`yarn.lock does not resolve ${name}@${range}. Run yarn install.`);
-    for (const entry of entries) {
+    return entries;
+  };
+
+  const resolved = new Set();
+  const queue = [];
+  const direct = { ...manifest.devDependencies, ...manifest.dependencies };
+  for (const [name, range] of Object.entries(direct)) {
+    const locked = app.dependencies.get(name);
+    if (locked !== range && locked !== `npm:${range}`) {
+      refuse(`yarn.lock has ${name}@${locked}, package.json has ${range}. Run yarn install.`);
+    }
+    const entries = find(name, locked);
+    // Expo also links native modules found in the app's own devDependencies.
+    if (!(name in manifest.dependencies) && !entries.some((entry) => entry.isAppModule)) continue;
+    queue.push([name, locked]);
+    // Which version the app itself uses matters when another package keeps the old one.
+    for (const entry of entries) resolved.add(`${name}@direct:${entry.resolution}`);
+  }
+  while (queue.length > 0) {
+    for (const entry of find(...queue.pop())) {
       if (resolved.has(entry.resolution)) continue;
       resolved.add(entry.resolution);
-      queue.push(...entry.dependencies);
+      const workspace = /@workspace:(.+)$/.exec(entry.resolution)?.[1];
+      if (!workspace) {
+        queue.push(...entry.dependencies);
+        continue;
+      }
+      // yarn.lock mixes a workspace's devDependencies in, and those never reach the app.
+      const pkg = JSON.parse(read(`${workspace}/package.json`));
+      for (const name of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
+        queue.push([name, entry.dependencies.get(name)]);
+      }
     }
   }
   return resolved;
 }
 
-const manifest = JSON.parse(readFileSync(path.join(repoRoot, APP, 'package.json'), 'utf8'));
+const inCheckout = (file) => readFileSync(path.join(repoRoot, file), 'utf8');
+const manifest = JSON.parse(inCheckout(`${APP}/package.json`));
 const tag = `companion-v${manifest.version}`;
 const tagRef = `refs/tags/${tag}`;
-if (spawnSync('git', ['rev-parse', '-q', '--verify', tagRef], { cwd: repoRoot }).status !== 0) {
+if (git('tag', '--list', tag).trim() !== tag) {
+  const hint = 'If it already shipped, run git fetch --tags.';
+  if (newBuild) {
+    console.log(`[release] No ${tag} tag, so this build starts ${manifest.version}. ${hint}`);
+    process.exit(0);
+  }
   refuse(
     `There is no ${tag} tag, so no native build is known to run ${manifest.version} updates. ` +
-      'Ship and tag the native build first. If it already shipped, run git fetch --tags.',
+      `Ship and tag the native build first. ${hint}`,
   );
 }
 const atTag = (file) => git('show', `${tagRef}:${file}`);
@@ -95,8 +143,8 @@ if (baseManifest.version !== manifest.version) {
   refuse(`${tag} points at Companion ${baseManifest.version}.`);
 }
 
-const before = resolvedPackages(atTag('yarn.lock'), baseManifest);
-const after = resolvedPackages(readFileSync(path.join(repoRoot, 'yarn.lock'), 'utf8'), manifest);
+const before = resolvedPackages(atTag);
+const after = resolvedPackages(inCheckout);
 const patches = [...before, ...after].flatMap(
   (r) => r.match(/\.yarn\/patches\/[^:#&]+\.patch/g) ?? [],
 );

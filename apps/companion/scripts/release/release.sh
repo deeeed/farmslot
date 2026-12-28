@@ -143,9 +143,11 @@ if [[ "${UPDATE_ONLY}" -eq 1 ]]; then
   SKIP_BUILD=1
   PLATFORM="all"
 fi
-# An update without a new build reaches apps that are already installed.
-if [[ "${SKIP_BUILD}" -eq 1 && "${SKIP_UPDATE}" -eq 0 ]]; then
-  node "${SCRIPT_DIR}/check-native-base.mjs"
+# An update also reaches apps that are already installed, even when this run builds a new one.
+if [[ "${SKIP_UPDATE}" -eq 0 ]]; then
+  native_base_args=()
+  [[ "${SKIP_BUILD}" -eq 1 ]] || native_base_args=(--new-build)
+  node "${SCRIPT_DIR}/check-native-base.mjs" ${native_base_args[@]+"${native_base_args[@]}"}
 fi
 
 platforms=("${PLATFORM}")
