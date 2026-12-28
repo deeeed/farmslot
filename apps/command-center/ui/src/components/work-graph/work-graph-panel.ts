@@ -51,7 +51,7 @@ import {
 } from '../../state.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { templateOptionsRequestKey } from '../dispatch/dispatch-wizard-template-options.js';
-import { openPlanRun, planRunFromHash,PlanSplitController } from '../plan/plan-split-view.js';
+import { openPlanRun, planRunFromHash, PlanSplitController } from '../plan/plan-split-view.js';
 import type { DispatchConfigChangeDetail } from '../shared/dispatch-config-editor.js';
 import { summarizeBacklogDispatchConfig } from '../shared/dispatch-config-summary.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -73,10 +73,7 @@ import {
   type SwimlanesBoardModel,
 } from './swimlanes-model.js';
 import { renderWorkGraphBoardSplit } from './work-graph-board-split.js';
-import {
-  renderWorkGraphSwitcherBar,
-  workGraphCanvasBarStyles,
-} from './work-graph-canvas-bar.js';
+import { renderWorkGraphSwitcherBar, workGraphCanvasBarStyles } from './work-graph-canvas-bar.js';
 import {
   renderWorkGraphDiagram,
   renderWorkGraphNodeCard,
@@ -1365,10 +1362,7 @@ export class WorkGraphPanel extends LitElement {
     const body =
       this.viewMode === 'overview' && selectedGraph
         ? this.renderGraph(selectedGraph, graphs)
-        : this.renderBoardSplit(
-            graphs,
-            isWorkGraphBoardView(this.viewMode) ? selectedGraph : null,
-          );
+        : this.renderBoardSplit(graphs, isWorkGraphBoardView(this.viewMode) ? selectedGraph : null);
 
     return html`
       <div class="header">

@@ -467,8 +467,7 @@ export class ExecutionPlanPanel extends LitElement {
                               <button
                                 type="button"
                                 class="action-btn primary"
-                                @click=${() =>
-                                  openPlanRun(item.runId)}
+                                @click=${() => openPlanRun(item.runId)}
                               >
                                 Open Decision
                               </button>
@@ -535,8 +534,7 @@ export class ExecutionPlanPanel extends LitElement {
                           ? html`<button
                               type="button"
                               class="action-btn"
-                              @click=${() =>
-                                openPlanRun(item.restoreRunId!)}
+                              @click=${() => openPlanRun(item.restoreRunId!)}
                             >
                               Open
                             </button>`
@@ -642,11 +640,7 @@ export class ExecutionPlanPanel extends LitElement {
                 </button>
               `
             : nothing}
-          <button
-            type="button"
-            class="action-btn"
-            @click=${() => openPlanRun(run.runId)}
-          >
+          <button type="button" class="action-btn" @click=${() => openPlanRun(run.runId)}>
             Open
           </button>
         </div>

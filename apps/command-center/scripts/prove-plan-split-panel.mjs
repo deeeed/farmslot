@@ -15,9 +15,8 @@ const planId = (index) => `wg_plan_${String(index).padStart(2, '0')}`;
 
 /** Runs in its own process, in the gateway's environment, before the gateway boots. */
 async function seed(resultFile) {
-  const { createRun, getRun, persistRunNow, updateRun } = await import(
-    '../../../services/gateway/src/runs/store.ts'
-  );
+  const { createRun, getRun, persistRunNow, updateRun } =
+    await import('../../../services/gateway/src/runs/store.ts');
   const run = async (ticketOrPr, summary) => {
     const { id } = createRun({ flowType: 'dev', project: PROJECT, ticketOrPr });
     updateRun(id, {
@@ -33,9 +32,8 @@ async function seed(resultFile) {
   const parked = await run('APP-14', 'Add the export endpoint');
   const other = await run('APP-15', 'Show exports in Settings');
   // Only a backlog step carries its run into the step's details.
-  const { createBacklogItem, flushBacklogForTests } = await import(
-    '../../../services/gateway/src/backlog/store.ts'
-  );
+  const { createBacklogItem, flushBacklogForTests } =
+    await import('../../../services/gateway/src/backlog/store.ts');
   const { item } = await createBacklogItem(
     {
       project: PROJECT,
@@ -127,9 +125,8 @@ function sideBySide([list, detail], width) {
 }
 
 async function main() {
-  const { env, log, open, reload, resize, runProof, temporary } = await import(
-    './lib/sessions-proof-stack.mjs'
-  );
+  const { env, log, open, reload, resize, runProof, temporary } =
+    await import('./lib/sessions-proof-stack.mjs');
   const farm = path.join(temporary, 'farm');
   for (const marker of ['CLAUDE.md', 'scripts/dev.sh', 'services/gateway/package.json']) {
     mkdirSync(path.dirname(path.join(farm, marker)), { recursive: true });
@@ -245,7 +242,10 @@ async function main() {
     await open({ page }, `#plan?graph=${planId(1)}`);
     const pill = `id('swimlanes-parked-item-${runs.parked}')`;
     await drive.click(pill);
-    seen = await drive.reach((s) => s.run === 'split' && s.runLoaded, 'a parked run beside a board');
+    seen = await drive.reach(
+      (s) => s.run === 'split' && s.runLoaded,
+      'a parked run beside a board',
+    );
     sideBySide(seen.runSlots, 1440);
     assert.match(seen.hash, /^#plan\?/);
     assert.equal(seen.board, 'detail-only', 'the board stays, without the list');
