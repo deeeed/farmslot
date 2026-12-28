@@ -3,7 +3,10 @@ import { memo, type ReactNode, useMemo } from 'react';
 import { Linking, Pressable, type StyleProp, Text, type TextStyle, View } from 'react-native';
 
 import { dropTextLinkParts } from '@farmslot/protocol';
-import { nativeMessageCopyLabel } from '@farmslot/protocol/client-cache';
+import {
+  nativeMessageCopyLabel,
+  type NativeUserMessageOrigin,
+} from '@farmslot/protocol/client-cache';
 
 import { openResolvedDropLink, resolveActionableDropLink } from '../../../lib/clip-link';
 import { toast } from '../../../lib/feedback';
@@ -48,7 +51,8 @@ export function NativeCopyableCard({
   text,
   roleLabel,
   testID,
-  isUser = false,
+  origin,
+  prose = false,
   onReply,
   footer,
   children,
@@ -57,7 +61,10 @@ export function NativeCopyableCard({
   text: string;
   roleLabel: string;
   testID?: string;
-  isUser?: boolean;
+  /** Who sent a message in the operator's position; absent on everything else. */
+  origin?: NativeUserMessageOrigin['kind'];
+  /** Plain text on the page, without a card around it: the agent's replies. */
+  prose?: boolean;
   onReply?: () => void;
   /** Interactive controls kept as direct siblings outside the long-press body wrapper. */
   footer?: ReactNode;
@@ -65,8 +72,12 @@ export function NativeCopyableCard({
 }) {
   const { copied, copy } = useCopyText(id, text);
   const onLongPress = onReply ?? (() => void copy());
+  const relay = origin !== undefined && origin !== 'operator';
   return (
-    <View testID={testID} style={[styles.card, isUser && styles.user]}>
+    <View
+      testID={testID}
+      style={[styles.card, prose && styles.prose, origin && (relay ? styles.relay : styles.user)]}
+    >
       <View style={styles.cardHeaderRow}>
         <Pressable
           accessibilityLabel={`${roleLabel} message`}
@@ -83,7 +94,13 @@ export function NativeCopyableCard({
           onLongPress={onLongPress}
           style={styles.cardHeaderLabel}
         >
-          <Text style={styles.cardRole}>{roleLabel}</Text>
+          <Text
+            style={
+              origin ? [styles.authorBadge, relay && styles.authorBadgeRelay] : styles.cardRole
+            }
+          >
+            {roleLabel}
+          </Text>
         </Pressable>
         {onReply && copied === undefined ? (
           <Pressable

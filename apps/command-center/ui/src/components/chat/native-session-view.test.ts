@@ -3871,6 +3871,30 @@ test('Reply sits on each message, targets it, and is dropped with the conversati
   );
 });
 
+test('relays and watch wakes are tagged with who sent them, not shown as You', () => {
+  const view = new NativeSessionView();
+  const session = { id: 'sess-1', executionNodeId: 'local', runner: 'claude' };
+  Object.defineProperty(view, 'inputAllowed', { configurable: true, value: true });
+  Object.assign(view, { session, selectedId: 'sess-1' });
+  const render = (text: string) => {
+    const event = { sequence: 1, sessionId: 'sess-1', generation: 'gen-1', text };
+    const item = { key: 1, kind: 'user', text, event: { ...event, type: 'command.submitted' } };
+    return Reflect.apply(renderTimelineEntry, undefined, [view, item, session]);
+  };
+  for (const [text, author, className, badge] of [
+    ['Ship it', 'You', 'user', 'You'],
+    ['Why [from: worker]?', 'You', 'user', 'You'],
+    ['[from: worker | waiting] approve?', 'worker', 'user relay', 'From worker'],
+    ['[watch:interval] tick 1/3', 'Watch · interval', 'user relay', 'Watch · interval'],
+  ] as const) {
+    const markup = litText(render(text)).replace(/\s+/g, ' ');
+    assert.ok(markup.includes(`class="${className}"`), `${text}: ${markup}`);
+    assert.ok(markup.includes(`data-testid="native-message-author">${badge}</span>`), markup);
+    litButtonClick(render(text), 'native-message-reply')?.();
+    assert.equal(Reflect.get(view, 'replyTarget')?.label, author);
+  }
+});
+
 test('a chat message shows Reply beside Copy only when it can be replied to', () => {
   const element = new ChatMessageElement();
   // Sanitizing the markdown needs a DOM; the buttons around it do not.

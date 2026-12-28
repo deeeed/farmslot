@@ -68,18 +68,20 @@ mock.module('./NativeMessageActions', {
   namedExports: {
     NativeCopyableCard: ({
       roleLabel,
+      origin,
       testID,
       footer,
       children,
     }: {
       roleLabel: string;
+      origin?: string;
       testID?: string;
       footer?: ReactNode;
       children?: ReactNode;
     }) =>
       React.createElement(
         'div',
-        { 'data-testid': testID },
+        { 'data-testid': testID, 'data-origin': origin },
         React.createElement('span', {}, roleLabel),
         children,
         footer,
@@ -268,4 +270,20 @@ test('NativeTimelineCard renders turn telemetry pill below assistant answers', a
   assert.match(markup, /1\.2k in · 420 out · 68 tok\/s · local/);
   // Compact chat bubbles omit the prominent Copy button row (copy is via long-press).
   assert.doesNotMatch(markup, /companion-native-copy/);
+});
+
+test('NativeTimelineCard tags relays and watch wakes with who sent them, not You', async () => {
+  const NativeTimelineCard = await loadNativeTimelineCard();
+  for (const [text, origin, badge] of [
+    ['Ship it', 'operator', 'You'],
+    ['Why [from: worker]?', 'operator', 'You'],
+    ['[from: worker | waiting] approve?', 'worker', 'From worker'],
+    ['[watch:interval] tick 1/3', 'watch', 'Watch · interval'],
+  ] as const) {
+    const [entry] = nativeTimeline([event(1, 'command.submitted', { text })]);
+    const markup = renderToStaticMarkup(
+      React.createElement(NativeTimelineCard, { entry, onDisclosure: () => {} }),
+    );
+    assert.ok(markup.includes(`data-origin="${origin}"><span>${badge}</span>`), markup);
+  }
 });

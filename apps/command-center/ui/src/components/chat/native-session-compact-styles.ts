@@ -247,6 +247,10 @@ export const nativeSessionCompactStyles = css`
     margin-left: 8%;
     padding: 6px 8px;
   }
+  :host([compact]) article.user.relay {
+    margin-left: 0;
+    margin-right: 8%;
+  }
   :host([compact]) .composer {
     padding: 5px 8px;
     gap: 4px;

@@ -192,7 +192,7 @@ export const nativeStyles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  cardHeaderLabel: { flexGrow: 1 },
+  cardHeaderLabel: { flexGrow: 1, flexShrink: 1 },
   cardRole: {
     color: colors.textMuted,
     fontSize: fonts.sizeXs,
@@ -205,7 +205,38 @@ export const nativeStyles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 14,
   },
-  user: { borderLeftWidth: 3, borderLeftColor: colors.accent },
+  prose: {
+    backgroundColor: 'transparent',
+    borderColor: 'transparent',
+    paddingHorizontal: spacing.xs,
+  },
+  user: {
+    marginLeft: '12%',
+    backgroundColor: colors.accent + '33',
+    borderColor: colors.accent,
+    borderRightWidth: 4,
+  },
+  /** Another session or a watch wrote it: on the agent's side, without the operator's accent. */
+  relay: {
+    marginRight: '12%',
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderStrong,
+    borderLeftWidth: 4,
+    borderLeftColor: colors.textMuted,
+  },
+  authorBadge: {
+    alignSelf: 'flex-start',
+    overflow: 'hidden',
+    paddingHorizontal: spacing.md,
+    paddingVertical: 1,
+    borderRadius: radii.sm,
+    backgroundColor: colors.accentDim,
+    color: '#ffffff',
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+    lineHeight: 14,
+  },
+  authorBadgeRelay: { backgroundColor: colors.bgCardHover, color: colors.textSecondary },
   code: {
     color: colors.textSecondary,
     fontSize: fonts.sizeXs,
