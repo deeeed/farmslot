@@ -1,13 +1,15 @@
 // The Evals page end to end on a private gateway: menu entry, Dispatch entry, datasets, the 3-step
 // launch and the live matrix, by real clicks and typing on desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-page.mjs
-// EVALS_PROOF_ONLY=filters runs only the search, filter and unavailable-archive part.
+// EVALS_PROOF_ONLY=filters runs only the search, filter and unavailable-archive part, and
+// EVALS_PROOF_ONLY=split only the list beside its detail.
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import { readFileSync, renameSync } from 'node:fs';
-import { createServer } from 'node:http';
 import path from 'node:path';
 
+import { startGithubStub } from './lib/evals-proof-github.mjs';
+import { proveSplit } from './lib/evals-split-proof.mjs';
 import { env, log, open, resize, runProof, temporary, until } from './lib/sessions-proof-stack.mjs';
 
 const STATE = `const testText=n=>text(id(n));
@@ -64,7 +66,8 @@ async function proveDatasets(context, size) {
 /** Launch dataset fills the wizard, a pick survives a reload, and each step says what is planned. */
 async function proveLaunch(context, size) {
   const { drive } = context;
-  await drive.click(test('eval-launch-dataset'));
+  // The list beside the open dataset has the same button on every card.
+  await drive.click(`ids('eval-launch-dataset').at(-1)`);
   const all = await drive.reach((s) => s.tab === 'Launch' && s.picked === 3, 'every case picked');
   assert.match(all.matrix, /^3 cases × 1 arm = 3 trials/);
   await checked(context, `${size}-launch-1-cases`);
@@ -275,7 +278,9 @@ async function proveFilters(context, size) {
   await drive.reach((s) => s.cards === 1 && s.match.startsWith('1 of 5'), 'dataset search');
   await checked(context, `${size}-datasets-filtered`);
   await drive.click(`all.find(e=>e.classList?.contains('case')&&shown(e))`);
-  await drive.reach((s) => s.badges.length === 3 && !s.match, 'an opened dataset starts whole');
+  // Beside it on a desktop, the list keeps its own search.
+  const beside = size.startsWith('desktop') ? /^1 of 5/ : /^$/;
+  await drive.reach((s) => s.badges.length === 3 && beside.test(s.match), 'it starts whole');
   await pick(context, 'eval-filter-evalProfile', 'dev');
   await drive.reach((s) => s.badges.length === 1 && s.badges[0].includes('holdout'), 'profile');
   await checked(context, `${size}-cases-filtered`);
@@ -417,14 +422,26 @@ async function proveSubmit(context) {
   log('submit');
 }
 
+async function proveSplits(context) {
+  for (const [size, width, height] of SIZES) {
+    await resize(context.page, width, height, size === 'phone');
+    await proveSplit({ ...context, checked }, size);
+  }
+}
+
 async function prove(context) {
   const { page, call, runs, drive } = context;
+  const only = process.env.EVALS_PROOF_ONLY;
+  if (only === 'split') {
+    await proveSplits(context);
+    return { checked: ['split'] };
+  }
   const { runs: rows } = await call('run.list', { view: 'summary' });
   const row = rows.find((run) => run.id === runs.running);
   assert.deepEqual(Object.keys(row.engineState.evalExperiment).sort(), ['display', 'fixRounds']);
   for (const [size, width, height] of SIZES) {
     await resize(page, width, height, size === 'phone');
-    if (process.env.EVALS_PROOF_ONLY === 'filters') {
+    if (only === 'filters') {
       await proveListControls(context, size);
       continue;
     }
@@ -437,9 +454,9 @@ async function prove(context) {
     await proveListControls(context, size);
     await proveEntries(context, size);
   }
+  if (only !== 'filters') await proveSplits(context);
   await proveArchiveNeverRead(context);
-  if (process.env.EVALS_PROOF_ONLY === 'filters')
-    return { checked: ['filters', 'archive-unavailable'] };
+  if (only === 'filters') return { checked: ['filters', 'archive-unavailable'] };
   await resize(page, 1440, 900, false);
   await proveCreate(context);
   await proveSubmit(context);
@@ -452,6 +469,7 @@ async function prove(context) {
       'no-recipes',
       'review',
       'live',
+      'split',
       'scorecards',
       'filters',
       'archive-unavailable',
@@ -461,37 +479,7 @@ async function prove(context) {
   };
 }
 
-/** The commits of a review case, answered here so its launch never reads GitHub. */
-const github = createServer(({ url, headers }, response) => {
-  const commit = /\/git\/commits\/([0-9a-f]{40})$/.exec(url)?.[1];
-  const base = /\/compare\/([0-9a-f]{40})\.\.\.[0-9a-f]{40}$/.exec(url)?.[1];
-  const diff =
-    'diff --git a/cart.ts b/cart.ts\n--- a/cart.ts\n+++ b/cart.ts\n@@ -1 +1 @@\n-old\n+new\n';
-  const pull = {
-    number: 77,
-    title: 'fix: cart total',
-    merged: true,
-    merged_at: '2026-01-01T00:00:00Z',
-    merge_commit_sha: 'b'.repeat(40),
-    base: { ref: 'main', sha: 'a'.repeat(40) },
-    head: { ref: 'fix/cart', sha: 'b'.repeat(40) },
-  };
-  const files = [{ filename: 'cart.ts', status: 'modified', additions: 1, deletions: 1 }];
-  const body = commit
-    ? { sha: commit, tree: { sha: commit }, parents: [{ sha: 'a'.repeat(40) }] }
-    : base
-      ? { merge_base_commit: { sha: base } }
-      : { '/repos/example/shop/pulls/77': pull, '/repos/example/shop/pulls/77/files': files }[
-          url.split('?')[0]
-        ];
-  if (base && headers.accept?.includes('diff')) return response.end(diff);
-  response.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
-  response.end(JSON.stringify(body ?? { message: 'Not Found' }));
-});
-await new Promise((resolve) => github.listen(0, '127.0.0.1', resolve));
-github.unref();
-env.FARMSLOT_GITHUB_API_URL = `http://127.0.0.1:${github.address().port}`;
-
+env.FARMSLOT_GITHUB_API_URL = await startGithubStub();
 env.FARMSLOT_PROJECTS_DIR = path.join(temporary, 'projects');
 env.FARMSLOT_EVAL_DATASET_ROOT = path.join(temporary, 'bench');
 await runProof('apps/command-center/scripts/evals-page-proof-fixture.mts', STATE, prove);

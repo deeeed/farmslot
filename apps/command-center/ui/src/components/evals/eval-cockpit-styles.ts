@@ -195,12 +195,6 @@ export const evalCockpitStyles = css`
     z-index: 2;
     padding-bottom: 8px;
   }
-  .reference-picker-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1.8fr) minmax(280px, 0.75fr);
-    gap: ${unsafeCSS(spacing.md)};
-    align-items: start;
-  }
   .reference-table-wrap {
     min-width: 0;
     overflow: auto;
@@ -743,9 +737,6 @@ export const evalCockpitStyles = css`
     text-decoration: none;
   }
   @media (max-width: 960px) {
-    .reference-picker-layout {
-      grid-template-columns: 1fr;
-    }
     .modal-backdrop {
       padding: 10px;
     }
