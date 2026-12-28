@@ -6,28 +6,14 @@
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-desktop-drop-links.mjs
 // DESKTOP_PROOF_ELECTRON names an Electron binary other than the installed one.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { CdpWebPage } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
-
+import { desktopApp } from './lib/desktop-proof-app.mjs';
 import { dropFrame, STATE, targets } from './lib/drop-proof-frame.mjs';
 import { input } from './lib/drop-proof-input.mjs';
-import {
-  base,
-  driver,
-  log,
-  runProof,
-  source,
-  temporary,
-  until,
-  url,
-} from './lib/sessions-proof-stack.mjs';
+import { driver, log, runProof, temporary, until, url } from './lib/sessions-proof-stack.mjs';
 
-const app = path.join(source, 'apps/command-center-desktop');
 const gateway = url.replace('ws:', 'http:');
 const WEB = 'https://github.com/deeeed/farmslot';
 const LINKS = {
@@ -46,59 +32,10 @@ const opened = path.join(temporary, 'opened-externally.txt');
 const external = () =>
   existsSync(opened) ? readFileSync(opened, 'utf8').split('\n').filter(Boolean) : [];
 
-/** A debugging port nobody listens on, so the proof never drives another browser. */
-const port = await new Promise((resolve, reject) => {
-  const probe = createServer().once('error', reject);
-  probe.listen(0, '127.0.0.1', () => {
-    const { port: free } = probe.address();
-    probe.close(() => resolve(free));
-  });
-});
+/** The app must not open the operator's browser, so that call is recorded instead. */
+const RECORD = `require('electron').shell.openExternal=async(url)=>require('node:fs').appendFileSync(${JSON.stringify(opened)},url+'\\n');`;
 
-/** The app with its own profile. It must not open the operator's browser, so that call is recorded. */
-function startDesktop() {
-  const hook = path.join(temporary, 'record-external.cjs');
-  writeFileSync(
-    hook,
-    `require('electron').shell.openExternal=async(url)=>require('node:fs').appendFileSync(${JSON.stringify(opened)},url+'\\n');`,
-  );
-  const binary =
-    process.env.DESKTOP_PROOF_ELECTRON ?? createRequire(path.join(app, 'package.json'))('electron');
-  return spawn(binary, ['-r', hook, app], {
-    env: {
-      ...base,
-      FARMSLOT_DESKTOP_USER_DATA: path.join(temporary, 'desktop'),
-      FARMSLOT_DESKTOP_CDP_PORT: String(port),
-    },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-}
-
-async function signIn(token) {
-  const target = await until(
-    () =>
-      targets(port).then(
-        (all) => all.find((entry) => entry.type === 'page' && entry.url.endsWith('/settings')),
-        () => undefined, // Electron is not listening yet.
-      ),
-    'Desktop connection settings',
-    60_000,
-  );
-  const page = await CdpWebPage.connectToTarget(target);
-  const connection = JSON.stringify({ url, token, rememberMe: false });
-  await page.evaluate(`farmslotDesktop.saveConnection(${connection})`);
-  log('Desktop started');
-  // Not awaited: the page that asked is gone before it could answer.
-  await page.evaluate('void farmslotDesktop.openUi()');
-  await until(
-    () => page.evaluate("location.pathname==='/cc/'&&!!document.querySelector('.fa-main')"),
-    'signed-in Desktop',
-    60_000,
-  );
-  return page;
-}
-
-async function proveDesktop(page, id) {
+async function proveDesktop(page, port, id) {
   const drive = driver(page, STATE);
   const keys = input(page);
   const errors = [];
@@ -108,7 +45,6 @@ async function proveDesktop(page, id) {
     if (response.status === 401) refused.push(response.url.split('?')[0]);
   });
   await drive.click("named('BUTTON','Got it')");
-  log('Desktop signed in');
   const signedIn = async (label) => {
     assert.equal(await drive.read(`return all.some(e=>e.matches('.auth-secret'))`), false, label);
     assert.deepEqual(refused, [], `${label}: no 401`);
@@ -179,19 +115,7 @@ async function prove({ call, token }) {
     ).drop;
   await push('links-target', TARGET);
   const { id } = await push('links-board', BOARD);
-  const desktop = startDesktop();
-  const exited = new Promise((resolve) => desktop.once('exit', resolve));
-  let page;
-  try {
-    page = await signIn(token);
-    return await proveDesktop(page, id);
-  } finally {
-    page?.session.close();
-    desktop.kill('SIGTERM');
-    const timer = setTimeout(() => desktop.kill('SIGKILL'), 10_000);
-    await exited;
-    clearTimeout(timer);
-  }
+  return desktopApp(token, RECORD, (page, port) => proveDesktop(page, port, id));
 }
 
 await runProof('apps/command-center/scripts/sessions-workbench-proof-fixture.mts', STATE, prove, {

@@ -375,7 +375,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   }
 
   toggleSidebar() {
-    browserViewState.set(SIDEBAR_PANEL_FIELD, !this._sidebarExpanded);
+    browserViewState.set(SIDEBAR_PANEL_FIELD, !this._sidebarExpanded, 'replace');
   }
 
   onSidebarResizeStart = (e: PointerEvent) => {

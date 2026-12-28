@@ -38,15 +38,21 @@ export class FileTree extends LitElement {
   @state() private _ctxMenu: { x: number; y: number; entry: FileEntry } | null = null;
   private _requestedExpandPaths = new Set<string>();
 
-  private readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      TREE_OPEN_FIELD,
-      () => (this.disableUrlSync ? browserViewState.get(TREE_OPEN_FIELD) : [...this.expandedPaths]),
-      (value) => {
-        if (!this.disableUrlSync) this.expandedPaths = new Set(value);
-      },
-    ),
-  ]);
+  private readonly displayChoices = new ViewStateBindings(
+    this,
+    [
+      viewBinding(
+        TREE_OPEN_FIELD,
+        () =>
+          this.disableUrlSync ? browserViewState.get(TREE_OPEN_FIELD) : [...this.expandedPaths],
+        (value) => {
+          if (!this.disableUrlSync) this.expandedPaths = new Set(value);
+        },
+      ),
+    ],
+    undefined,
+    'replace',
+  );
 
   static styles = fileTreeStyles;
 

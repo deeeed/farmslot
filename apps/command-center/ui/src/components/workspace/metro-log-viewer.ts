@@ -18,15 +18,20 @@ export class MetroLogViewer extends LitElement {
   private _scrollContainer: HTMLElement | null = null;
   private _userScrolled = false;
 
-  private readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      viewTextField('logFilter'),
-      () => this.filter,
-      (value) => {
-        this.filter = value;
-      },
-    ),
-  ]);
+  private readonly displayChoices = new ViewStateBindings(
+    this,
+    [
+      viewBinding(
+        viewTextField('logFilter'),
+        () => this.filter,
+        (value) => {
+          this.filter = value;
+        },
+      ),
+    ],
+    undefined,
+    'replace',
+  );
 
   static styles = css`
     :host {

@@ -20,7 +20,7 @@ Object.defineProperty(globalThis, 'location', { configurable: true, value: locat
 Object.defineProperty(globalThis, 'history', {
   configurable: true,
   value: {
-    pushState(_data: unknown, _title: string, url: string) {
+    replaceState(_data: unknown, _title: string, url: string) {
       location.hash = url;
     },
   },

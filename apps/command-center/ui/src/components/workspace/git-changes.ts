@@ -125,22 +125,27 @@ export class GitChanges extends LitElement {
   }
   private _wtByPathCache: { source: GitChange[]; map: Map<string, GitChange[]> } | null = null;
 
-  private readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      viewChoiceField<FileListViewMode>('changesView', 'tree', ['tree', 'list']),
-      () => this._viewMode,
-      (value) => {
-        this._viewMode = value;
-      },
-    ),
-    viewBinding(
-      viewListField('changesClosed'),
-      () => [...this._collapsedTreePaths],
-      (value) => {
-        this._collapsedTreePaths = new Set(value);
-      },
-    ),
-  ]);
+  private readonly displayChoices = new ViewStateBindings(
+    this,
+    [
+      viewBinding(
+        viewChoiceField<FileListViewMode>('changesView', 'tree', ['tree', 'list']),
+        () => this._viewMode,
+        (value) => {
+          this._viewMode = value;
+        },
+      ),
+      viewBinding(
+        viewListField('changesClosed'),
+        () => [...this._collapsedTreePaths],
+        (value) => {
+          this._collapsedTreePaths = new Set(value);
+        },
+      ),
+    ],
+    undefined,
+    'replace',
+  );
 
   static styles = [
     stateChipStyles,

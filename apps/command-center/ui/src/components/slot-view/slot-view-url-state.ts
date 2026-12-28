@@ -11,7 +11,15 @@ export interface SlotViewUrlState {
   shown?: readonly WorkbenchTab[];
   historyOpen?: boolean;
   historyRun?: string;
+  /** The address of the slot on screen, whose panels stay as they are. */
+  panels?: URLSearchParams;
 }
+
+/** What the slot's own panels keep in the address: open steps, folders and sections, and filters. */
+const PANEL_PARAMS = [
+  ...['panels', 'stepDetails', 'subtasks', 'treeOpen', 'changesView', 'changesClosed'],
+  ...['branchFilesView', 'branchFilesClosed', 'problemSource', 'logFilter'],
+];
 
 export function isSlotViewHashForSlot(slotId: string, hash: string = location.hash): boolean {
   const route = hashRoute(hash);
@@ -26,6 +34,10 @@ export function slotViewHash(state: SlotViewUrlState): string {
   if (state.historyOpen) {
     params.set('history', '1');
     if (state.historyRun) params.set('historyRun', state.historyRun);
+  }
+  for (const key of PANEL_PARAMS) {
+    const value = state.panels?.get(key);
+    if (value) params.set(key, value);
   }
   return buildHash(`slot/${state.slotId}`, params);
 }

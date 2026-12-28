@@ -5,6 +5,7 @@ import { Directive, directive, type Part, PartType } from 'lit/directive.js';
 import {
   createViewStateContext,
   type ViewStateContext,
+  type ViewStateHistory,
   type ViewStateValues,
   viewToggleField,
 } from '@farmslot/protocol';
@@ -127,6 +128,8 @@ export class ViewStateBindings implements ReactiveController {
     private host: ReactiveControllerHost,
     private bindings: readonly ViewStateBinding[],
     private onRestore?: () => void,
+    /** `replace` for choices, such as an open panel, that Back should not step through. */
+    private history: ViewStateHistory = 'push',
   ) {
     host.addController(this);
   }
@@ -153,7 +156,7 @@ export class ViewStateBindings implements ReactiveController {
     if (changes.length)
       browserViewState.update((values) => {
         for (const change of changes) change(values);
-      });
+      }, this.history);
   }
   hostDisconnected(): void {
     this.unsubscribe?.();
@@ -188,7 +191,7 @@ class ViewDetails extends AsyncDirective {
   };
   private toggle = () => {
     if (this.element && this.element.open !== browserViewState.get(this.field))
-      browserViewState.set(this.field, this.element.open);
+      browserViewState.set(this.field, this.element.open, 'replace');
   };
   private attach() {
     if (this.unsubscribe || !this.isConnected) return;

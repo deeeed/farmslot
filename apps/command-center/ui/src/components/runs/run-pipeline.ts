@@ -150,15 +150,20 @@ export class RunPipeline extends LitElement {
   private _unsubTransfer: (() => void) | null = null;
   private _releaseTransfer: (() => void) | null = null;
 
-  private readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      viewToggleField('panels', 'monitor-details', false),
-      () => this.monitorExpanded,
-      (value) => {
-        this.monitorExpanded = value;
-      },
-    ),
-  ]);
+  private readonly displayChoices = new ViewStateBindings(
+    this,
+    [
+      viewBinding(
+        viewToggleField('panels', 'monitor-details', false),
+        () => this.monitorExpanded,
+        (value) => {
+          this.monitorExpanded = value;
+        },
+      ),
+    ],
+    undefined,
+    'replace',
+  );
 
   static styles = [runPipelineStyles, acceptancePanelStyles, spentSoFarStyles];
 
@@ -170,7 +175,11 @@ export class RunPipeline extends LitElement {
       if (runChanged || terminal) this.cancelPending = false;
       if (runChanged) this.transferProgress = primaryTransferForRun(this.run?.id);
     }
-    if (!this.autoExpandDone && (changed.has('run') || changed.has('taskProgress'))) {
+    if (
+      !this.collapsiblePanels &&
+      !this.autoExpandDone &&
+      (changed.has('run') || changed.has('taskProgress'))
+    ) {
       if (this._activeTaskProgress()) {
         this.monitorExpanded = true;
         this.autoExpandDone = true;
@@ -288,23 +297,32 @@ export class RunPipeline extends LitElement {
     `;
   }
 
-  private renderChecklist() {
+  /** The one-line checklist. Above the full list only what that list does not say is left of it. */
+  private renderChecklist(listed = false) {
+    const acknowledgedAt = checklistProgressExecution(this.taskProgress, this.run)?.acknowledgedAt;
+    if (listed && !this.taskProgressNotice && !acknowledgedAt) return nothing;
     return html`<run-checklist-progress
-      .run=${this.run}
+      .run=${listed && this.taskProgressNotice?.kind !== 'saved' ? undefined : this.run}
       .progress=${this.taskProgress}
       .showSubtasks=${true}
       .stale=${this.taskProgressNotice?.kind === 'saved'}
       .error=${this.taskProgressNotice?.kind === 'error' ? this.taskProgressNotice.text : undefined}
-      .acknowledgedAt=${checklistProgressExecution(this.taskProgress, this.run)?.acknowledgedAt}
+      .acknowledgedAt=${acknowledgedAt}
     ></run-checklist-progress>`;
   }
 
   private renderProgressSection() {
-    return this.monitorExpanded &&
-      this._activeTaskProgress() &&
-      pipelineDetachedProgressVisible(this.run, this.selectedStepName, this._activeTaskProgress())
-      ? this.renderProgressPanel()
+    const progress = this._shownTaskProgress();
+    return (this.collapsiblePanels || this.monitorExpanded) &&
+      progress &&
+      pipelineDetachedProgressVisible(this.run, this.selectedStepName, progress)
+      ? this.renderProgressPanel(progress)
       : nothing;
+  }
+
+  /** A collapsible panel lists whatever checklist its header counts; its header alone closes it. */
+  private _shownTaskProgress(): TaskProgressStructured | undefined {
+    return this.collapsiblePanels ? this._effectiveTaskProgress() : this._activeTaskProgress();
   }
 
   private renderAcceptanceSection(panel = this.renderAcceptancePanel()) {
@@ -350,10 +368,9 @@ export class RunPipeline extends LitElement {
             open: progressOpen,
             onToggle: () => this.togglePanel('run-step-progress'),
             body: () =>
-              html`${renderSpentSoFar(this.liveSpend)}${this.renderChecklist()}<slot
-                  name="canvas-detail"
-                ></slot
-                >${this.renderProgressSection()}`,
+              html`${renderSpentSoFar(this.liveSpend)}${this.renderChecklist(
+                  Boolean(this._effectiveTaskProgress()?.totalSteps),
+                )}<slot name="canvas-detail"></slot>${this.renderProgressSection()}`,
           })
         : nothing}
       ${detachedInspector || !hasProgress ? html`<slot name="canvas-detail"></slot>` : nothing}
@@ -461,11 +478,9 @@ export class RunPipeline extends LitElement {
       reviewTaskProgress: this._reviewTaskProgress(),
       transferProgress: this.transferProgress,
       toggleProgressPanel: () => {
-        // A collapsed step-progress panel opens to show what was asked for.
-        if (this.collapsiblePanels && !runDetailPanelOpen('run-step-progress')) {
-          toggleRunDetailPanel('run-step-progress');
-          this.monitorExpanded = true;
-          this.requestUpdate();
+        if (this.collapsiblePanels) {
+          // A collapsed step-progress panel opens to show what was asked for.
+          if (!runDetailPanelOpen('run-step-progress')) this.togglePanel('run-step-progress');
           return;
         }
         this.monitorExpanded = !this.monitorExpanded;
@@ -523,9 +538,7 @@ export class RunPipeline extends LitElement {
     });
   }
 
-  private renderProgressPanel() {
-    const progress = this._activeTaskProgress();
-    if (!progress) return nothing;
+  private renderProgressPanel(progress: TaskProgressStructured) {
     return html`<progress-tracker
       .structured=${progress}
       .openScope=${this.subtaskOpen.scope(this.run?.id)}
@@ -535,7 +548,7 @@ export class RunPipeline extends LitElement {
       .run=${this.run}
       .runActive=${isRunWorking(this.run)}
       .liveSpend=${this.collapsiblePanels ? undefined : this.liveSpend}
-      closable
+      ?closable=${!this.collapsiblePanels}
       @progress-close=${() => {
         this.monitorExpanded = false;
       }}

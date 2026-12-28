@@ -14,15 +14,20 @@ export class ProblemsPanel extends LitElement {
 
   @state() private _sourceFilter: string | null = null; // null = all
 
-  private readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      viewTextField('problemSource'),
-      () => this._sourceFilter ?? '',
-      (value) => {
-        this._sourceFilter = value || null;
-      },
-    ),
-  ]);
+  private readonly displayChoices = new ViewStateBindings(
+    this,
+    [
+      viewBinding(
+        viewTextField('problemSource'),
+        () => this._sourceFilter ?? '',
+        (value) => {
+          this._sourceFilter = value || null;
+        },
+      ),
+    ],
+    undefined,
+    'replace',
+  );
 
   static styles = css`
     :host {

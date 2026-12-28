@@ -18,7 +18,7 @@ export function rememberCollapsiblePanel(
   open: boolean,
   defaultOpen: boolean,
 ): void {
-  browserViewState.set(viewToggleField('panels', panelId, defaultOpen), open);
+  browserViewState.set(viewToggleField('panels', panelId, defaultOpen), open, 'replace');
 }
 
 export function toggleCollapsiblePanel(panelId: string, defaultOpen: boolean): boolean {

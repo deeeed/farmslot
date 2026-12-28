@@ -97,22 +97,27 @@ export class BranchChangedFiles extends LitElement {
     map: Map<string, WorktreeChangeEntry[]>;
   } | null = null;
 
-  private readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      viewChoiceField<FileListViewMode>('branchFilesView', 'tree', ['tree', 'list']),
-      () => this._viewMode,
-      (value) => {
-        this._viewMode = value;
-      },
-    ),
-    viewBinding(
-      () => viewListField('branchFilesClosed', this._defaultCollapsedPaths()),
-      () => [...this._collapsed],
-      (value) => {
-        this._collapsed = new Set(value);
-      },
-    ),
-  ]);
+  private readonly displayChoices = new ViewStateBindings(
+    this,
+    [
+      viewBinding(
+        viewChoiceField<FileListViewMode>('branchFilesView', 'tree', ['tree', 'list']),
+        () => this._viewMode,
+        (value) => {
+          this._viewMode = value;
+        },
+      ),
+      viewBinding(
+        () => viewListField('branchFilesClosed', this._defaultCollapsedPaths()),
+        () => [...this._collapsed],
+        (value) => {
+          this._collapsed = new Set(value);
+        },
+      ),
+    ],
+    undefined,
+    'replace',
+  );
 
   static styles = [
     stateChipStyles,
