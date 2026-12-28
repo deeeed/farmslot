@@ -2,10 +2,11 @@
   "version": "0.43.0",
   "date": "2026-12-28",
   "items": [
-    "review cases to the Evals launch form and the dataset editor, with base and head commits, and show finding counts beside each result package",
-    "View the checklist and finding counts of review arms in Scorecards and trial comparison, and the reviewed commits on live eval runs",
-    "Your own chat messages stand out with an accent fill, border and `You` badge. Messages from other sessions and watches move to the left with a `From <sender>` or `Watch · <kind>` badge instead of `You`",
-    "Assistant replies in session chat read as plain text, without a box around them",
-    "a `No recipes` choice to each arm on the Evals launch form. It is unavailable with proof cases and says why"
+    "Save several gateways by name and switch between them in one click",
+    "Slot View shows files, editor and chat side by side, with the chat docked left, right or bottom",
+    "Your own chat messages stand out, and messages from other sessions and watches name their sender",
+    "Raw drops, documents and run evidence have syntax highlighting and a `Prettify` button",
+    "Evals search and filters stay in reach, datasets show their live trials, and past runs can be imported as cases",
+    "Plan boards and their runs open beside the plan list"
   ]
 }
