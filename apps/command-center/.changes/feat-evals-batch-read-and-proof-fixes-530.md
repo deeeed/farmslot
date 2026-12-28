@@ -1,2 +1,1 @@
-- Evals datasets load their live trial counts and import marks with one `eval.dataset.list` read instead of one read per dataset. Against an older gateway each dataset is still read on its own.
 - The Evals browser proofs pass with all their parts together, and a proof's second browser no longer waits forever when Chrome hides its window.
