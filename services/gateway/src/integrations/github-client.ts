@@ -7,10 +7,8 @@ import { createHash } from 'node:crypto';
 
 import { Events, type GitHubRateLimitPayload } from '@farmslot/protocol';
 import {
-  assertLocalGitHubAccountForWrite,
   extractGitHubOwnerFromRepo,
   extractGitHubOwnerFromRestPath,
-  resolveLocalGitHubAccountForOwner,
 } from '@farmslot/protocol/node/github-account-routing';
 
 import { GitHubHttpError } from './github-errors.js';
@@ -33,6 +31,7 @@ import {
   type PRListFilters,
   type RestOpOpts,
 } from './github-operations.js';
+import { resolveLocalOwnerRouting, resolvePrWriteRouting } from './github-owner-routing.js';
 import {
   githubQueryBudget,
   GitHubQueryBudgetError,
@@ -277,23 +276,6 @@ function attachTypedSharedSignal<T>(entry: TypedInFlightEntry, signal?: AbortSig
 }
 
 type TypedOpFn<T> = (ctx: GhCommandContext) => Promise<GitHubOpResult<T>>;
-
-function resolveLocalOwnerRouting(
-  owner: string | undefined,
-  account?: GhRequestOpts['account'],
-): string | null | undefined {
-  if (account) return undefined;
-  return owner ? (resolveLocalGitHubAccountForOwner(owner) ?? null) : null;
-}
-
-/** Routing for a PR write: an unmapped owner refuses instead of using the ambient account. */
-function resolvePrWriteRouting(
-  repo: string,
-  account?: GhRequestOpts['account'],
-): string | null | undefined {
-  if (!account) assertLocalGitHubAccountForWrite(repo);
-  return resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), account);
-}
 
 /**
  * Middleware for typed ops: semaphore, query-budget guard, in-flight dedup,

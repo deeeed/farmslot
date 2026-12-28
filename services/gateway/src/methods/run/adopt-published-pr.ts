@@ -43,6 +43,12 @@ import { withRunSources } from '../../sources/runtime.js';
 
 import type { releaseCompletedRunSlot } from './lifecycle-control.js';
 import {
+  adoptionIdentity,
+  assertMatchingPublication,
+  assertPublicationRun,
+  assertSameAdoption,
+} from './publication-adoption-checks.js';
+import {
   comparePublishedContent,
   type PublishedContentComparison,
 } from './publication-content-match.js';
@@ -115,78 +121,6 @@ function contentMismatchMessage(
     `If a person reviewed this publication, adopt its head with: farmslot run adopt-published-pr ${run.id} ` +
     `--pr ${prUrl} --head ${prHead} --attest-reviewed-publication --reason "<why this head is approved>"`
   );
-}
-
-function adoptionIdentity(run: Run): string {
-  return JSON.stringify({
-    generation: run.engineState?.generation ?? 0,
-    archivedAt: run.archivedAt ?? null,
-    project: run.project,
-    branch: run.branch,
-    status: run.status,
-    sourcePlan: run.sourcePlan,
-    sourceProvenance: run.sourceProvenance,
-    gate: run.engineState?.publishGate,
-    prNumber: run.prNumber,
-    publications: run.prPublications,
-    decisions: run.decisions,
-  });
-}
-
-function assertPublicationRun(run: Run): void {
-  if (
-    run.readOnly ||
-    !['dev', 'fix-bug'].includes(run.flowType) ||
-    run.completionPolicy === 'artifact-only'
-  )
-    throw new Error(
-      'Only writable dev or fix-bug publication runs accept human-published PR adoption',
-    );
-  if (!run.branch) throw new Error('Publication adoption requires the retained run branch');
-  if (run.engineState?.publishGate?.publicationStatus === 'pending_publish')
-    throw new Error('Reconcile the in-flight publication before adoption');
-}
-
-function assertMatchingPublication(run: Run, repository: string, number: number): void {
-  const numbers = [run.prNumber, run.engineState?.publishGate?.prNumber, run.prWork?.pr.number];
-  if (numbers.some((entry) => entry != null && entry > 0 && entry !== number))
-    throw new Error('The run already links a different PR');
-  for (const publication of run.prPublications ?? []) {
-    if (
-      publication.pr.repo.toLowerCase() !== repository.toLowerCase() ||
-      publication.pr.number !== number
-    )
-      throw new Error('The run already records a different publication');
-  }
-  for (const link of run.links ?? []) {
-    if (link.label.toLowerCase() !== 'pr') continue;
-    const ref = parseGitHubPullUrl(link.url);
-    if (!ref || ref.repo.toLowerCase() !== repository.toLowerCase() || ref.number !== number)
-      throw new Error('The run already links a different publication repository or PR');
-  }
-}
-
-/**
- * A recorded adoption answers a repeated request only for the same PR and head. A service adopts
- * by content match alone, so it never continues a run on a person's attestation.
- */
-function assertSameAdoption(
-  recorded: HumanPublicationAdoptionReceipt,
-  ref: { repo: string; number: number },
-  headSha: string | undefined,
-  adopter: PublicationAdopter,
-): void {
-  if (
-    recorded.repository.toLowerCase() !== ref.repo.toLowerCase() ||
-    recorded.prNumber !== ref.number ||
-    (headSha !== undefined && recorded.headSha !== headSha)
-  )
-    throw new Error('Conflicting human publication adoption');
-  if (adopter.subjectKind === 'service' && recorded.match?.type !== 'content-match')
-    throw new GatewayMethodError(
-      'AUTH_FORBIDDEN',
-      'This publication was adopted on a person attestation; only a person may continue it.',
-    );
 }
 
 function unavailableReadiness(error: unknown): RunGatePrerequisiteReason[] {
