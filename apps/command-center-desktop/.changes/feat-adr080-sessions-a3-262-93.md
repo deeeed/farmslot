@@ -1,1 +1,0 @@
-- A copied or saved run-list link uses the Sessions address, `#terminal?kind=run`. Links already saved as `#runs` still open the run list.

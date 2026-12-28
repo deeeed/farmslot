@@ -1,1 +1,0 @@
-- Route inbound Companion native deep links (`/workspace/run/...`, `/workspace/slot/...`, `/evidence/...`, `/plan`, `/drops`, `/copilot`, `/work-graphs`, `/pr-automation`, `/workers`, `/native-file`) into their matching Command Center hash routes via `@farmslot/protocol/surfaces/view-links`.

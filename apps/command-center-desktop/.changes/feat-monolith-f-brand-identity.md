@@ -1,1 +1,0 @@
-- Refresh macOS app icons (`icon.png`, `icon-dev.png`) and menu-bar tray glyphs (`tray-icon.png`, `tray-icon-dev.png`) with the unified Farmslot Monolith F brand identity.
