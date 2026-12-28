@@ -1,1 +1,2 @@
 - Your own chat messages stand out with an accent fill, border and `You` badge. Messages from other sessions and watches move to the left with a `From <sender>` or `Watch · <kind>` badge instead of `You`.
+- Assistant replies in session chat read as plain text, without a box around them.
