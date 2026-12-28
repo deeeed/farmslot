@@ -30,7 +30,7 @@ Artifacts are written to `release/`: a standalone `.app` under `mac-arm64/`, plu
 
 Packaging also builds `packages/capture-helper` and bundles it as `Farmslot.app/Contents/Helpers/capture-helper`, so it needs Xcode. A gateway or node on the same Mac uses the helper of an app installed in `/Applications` or `~/Applications` when it has no override and no workspace build.
 
-For distribution, use an Apple **Developer ID Application** certificate and notarization credentials. Apple Development certificates do not satisfy this requirement. Configure electron-builder's signing variables, such as `CSC_LINK` and `CSC_KEY_PASSWORD`, and notarization credentials `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`, then run:
+For distribution, use an Apple **Developer ID Application** certificate and notarization credentials. Apple Development certificates do not satisfy this requirement. Install it in your login keychain, or set `CSC_KEYCHAIN` to the keychain that holds it. Do not use `CSC_LINK`: this version of electron-builder cannot unlock its temporary keychain on recent macOS. Set the notarization credentials `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`, then run:
 
 ```sh
 yarn workspace @farmslot/command-center-desktop package:mac:signed

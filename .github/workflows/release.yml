@@ -359,12 +359,35 @@ jobs:
           # The runner's 7 GB of memory gives Node a 2 GB heap; the UI build needs more.
           NODE_OPTIONS: --max-old-space-size=4096
         run: yarn workspace @farmslot/command-center-desktop package:mac
+      - name: Import the signing certificate
+        if: inputs.execute
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          # Not left to electron-builder: 26.15.3 unlocks its keychain with the certificate password,
+          # which newer macOS versions refuse (electron-userland/electron-builder#10167).
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$certificate"' EXIT
+          printf '%s' "${CSC_LINK##*base64,}" | base64 --decode > "$certificate"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain" # Never lock during the build.
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          if ! security find-identity -v -p codesigning "$keychain" | grep -q '"Developer ID Application: '; then
+            echo "::error::CSC_LINK has no valid Developer ID Application certificate."
+            exit 1
+          fi
       - name: Build, sign and notarize
         if: inputs.execute
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
           APPLE_API_KEY_PEM: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
