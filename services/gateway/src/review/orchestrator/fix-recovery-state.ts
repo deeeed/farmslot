@@ -1,5 +1,6 @@
 import {
   type AgentContext,
+  type ReviewAttempt,
   type ReviewDiffSnapshot,
   type ReviewIssue,
   type ReviewMode,
@@ -16,7 +17,7 @@ import { debugReviewLog, readPersistedReviewSnapshot } from '../snapshots.js';
 
 import { readReviewFixIssues } from './fix-signals.js';
 import { resolveRecoveredFixBaseSha } from './policy.js';
-import { type SlotVars } from './types.js';
+import { type AdoptedFixTurn, type SlotVars } from './types.js';
 
 export interface RecoveredFixState {
   issues: ReviewIssue[];
@@ -33,6 +34,34 @@ export interface RecoveredFixState {
   recheckLoop: number;
   reviewSnapshot: ReviewDiffSnapshot | undefined;
   priorResult: ReviewAgentResult;
+  /** An adopted turn's full history. Others rebuild the reviewed attempt from the slot. */
+  recordedAttempts?: ReviewAttempt[];
+}
+
+/**
+ * Older contexts can be migrated only after their opaque worker attempt matches. Bind the review
+ * generation then; never infer it from clocks.
+ */
+async function bindLegacyFixScope(
+  runId: string,
+  fixContext: AgentContext,
+  artifactScope: string,
+): Promise<boolean> {
+  const rebound = await upsertAgentContext(
+    runId,
+    'review-fix',
+    { id: fixContext.id },
+    {
+      resolvePatch: (current) =>
+        current &&
+        current.attemptStartedAt === fixContext.attemptStartedAt &&
+        current.signalAttemptId === fixContext.signalAttemptId &&
+        !current.artifactScope
+          ? { id: fixContext.id, artifactScope }
+          : null,
+    },
+  );
+  return Boolean(rebound);
 }
 
 export async function loadRecoveredFixState(opts: {
@@ -46,6 +75,7 @@ export async function loadRecoveredFixState(opts: {
   mode: ReviewMode;
   reviewId: string | null | undefined;
   validationDepth: ReviewValidationDepth;
+  adoptFixTurn?: AdoptedFixTurn;
 }): Promise<RecoveredFixState | null> {
   const {
     vars,
@@ -59,28 +89,17 @@ export async function loadRecoveredFixState(opts: {
     reviewId,
     validationDepth,
   } = opts;
-  // Older contexts can be migrated only after their opaque worker attempt
-  // matches. Bind the review generation then; never infer it from clocks.
-  if (findingsArtifactScope && !fixContext.artifactScope) {
-    if (!fixSignal) return null;
-    const rebound = await upsertAgentContext(
-      runId,
-      'review-fix',
-      { id: fixContext.id },
-      {
-        resolvePatch: (current) =>
-          current &&
-          current.attemptStartedAt === fixContext.attemptStartedAt &&
-          current.signalAttemptId === fixContext.signalAttemptId &&
-          !current.artifactScope
-            ? { id: fixContext.id, artifactScope: findingsArtifactScope }
-            : null,
-      },
-    );
-    if (!rebound) return null;
-  }
+  if (
+    findingsArtifactScope &&
+    !fixContext.artifactScope &&
+    !(fixSignal && (await bindLegacyFixScope(runId, fixContext, findingsArtifactScope)))
+  )
+    return null;
 
-  const issues = await readReviewFixIssues(vars, taskDir);
+  // An adopted turn's findings are the recorded ones: its worker can edit the slot's copy.
+  const recordedAttempts = opts.adoptFixTurn?.attempts;
+  const raised = recordedAttempts?.at(-1);
+  const issues = raised ? (raised.issues ?? []) : await readReviewFixIssues(vars, taskDir);
   if (issues === null) return null;
   if (issues.length === 0) {
     await upsertAgentContext(
@@ -120,7 +139,10 @@ export async function loadRecoveredFixState(opts: {
         typeof context.reviewLoopNumber === 'number',
     );
   const reviewedLoop =
-    reviewedContext?.reviewLoopNumber ?? ownerReview?.attempts?.at(-1)?.loopNumber ?? 1;
+    raised?.loopNumber ??
+    reviewedContext?.reviewLoopNumber ??
+    ownerReview?.attempts?.at(-1)?.loopNumber ??
+    1;
   const reviewedLaunchTimes = [
     reviewedContext?.startedAt,
     reviewedContext?.attemptStartedAt,
@@ -128,18 +150,19 @@ export async function loadRecoveredFixState(opts: {
   const recheckLoop = reviewedLoop + 1;
   // A pipeline review has no gate row: what it reviewed is in the snapshot it persisted.
   const reviewSnapshot =
+    raised?.reviewSnapshot ??
     ownerReview?.reviewSnapshot ??
     (await readPersistedReviewSnapshot(vars, taskDir, reviewedLoop, findingsArtifactScope))
       ?.snapshot;
   const priorResult: ReviewAgentResult = {
     reviewId: lineage,
     mode: ownerReview?.mode ?? mode,
-    session: ownerReview?.session,
+    session: raised?.session ?? ownerReview?.session,
     reviewerSessionId: ownerReview?.reviewerSessionId,
     verdict: 'issues',
     issues,
     validationDepth,
-    usage: ownerReview?.usage,
+    usage: raised?.usage ?? ownerReview?.usage,
     reviewSnapshot,
   };
   return {
@@ -152,5 +175,6 @@ export async function loadRecoveredFixState(opts: {
     recheckLoop,
     reviewSnapshot,
     priorResult,
+    ...(recordedAttempts ? { recordedAttempts: [...recordedAttempts] } : {}),
   };
 }

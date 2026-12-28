@@ -373,6 +373,76 @@ test('a cancel during the node wait stands', async () => {
   assert.deepEqual(started, []);
 });
 
+/** A run whose REVIEW waits on its worker's fix. */
+function fixingRun(id: string, slotId: string, fields: Partial<Run> = {}): Run {
+  const run = runOnSlot(id, slotId, PROMPT_SENT_AT);
+  const reviewAt = run.steps.findIndex((step) => step.name === 'review');
+  return {
+    ...run,
+    status: 'fixing',
+    steps: run.steps.map((step, index) => ({
+      ...step,
+      status: index < reviewAt ? 'done' : index === reviewAt ? 'running' : 'pending',
+    })),
+    ...fields,
+  };
+}
+
+test('a review-fix wait on an absent node resumes once it connects, on every transport', async () => {
+  const runs = [
+    fixingRun('fixing', 'away-slot-1'),
+    fixingRun('reconciling', 'away-slot-2', { status: 'reconciling' }),
+    fixingRun('native', 'away-slot-3', { transport: 'native' }),
+    fixingRun('present', 'healthy-slot'),
+  ];
+  const { deps, waits, started } = restartAcrossNodes(runs, {
+    'away-slot-1': 'away-node',
+    'away-slot-2': 'away-node',
+    'away-slot-3': 'away-node',
+  });
+
+  const recovered = recoverActiveRuns(deps);
+  await until(() => started.length > 0 && waits.size > 0);
+  assert.deepEqual(started, ['present'], 'REVIEW is not re-entered without its node');
+  assert.equal(waits.get('away-node')?.calls, 1);
+  waits.get('away-node')!.arrive();
+  await recovered;
+  assert.deepEqual(started, ['present', 'fixing', 'reconciling', 'native']);
+});
+
+test('a fix run cancelled, paused or replayed during the node wait is left alone', async () => {
+  const cancelled = fixingRun('cancelled', 'away-slot-1');
+  const paused = fixingRun('paused', 'away-slot-2');
+  const replayed = fixingRun('replayed', 'away-slot-3');
+  const { deps, waits, started } = restartAcrossNodes([cancelled, paused, replayed], {
+    'away-slot-1': 'away-node',
+    'away-slot-2': 'away-node',
+    'away-slot-3': 'away-node',
+  });
+  deps.resetSlotIf = async () => false;
+
+  const recovered = recoverActiveRuns(deps);
+  await until(() => waits.size === 1);
+  cancelled.status = 'cancelled';
+  paused.status = 'paused';
+  replayed.engineState = { ...replayed.engineState, generation: 1 };
+  waits.get('away-node')!.arrive();
+  await recovered;
+  assert.deepEqual(started, []);
+});
+
+test('a fix run whose node never returns re-enters REVIEW, which reports it', async () => {
+  const { deps, waits, started } = restartAcrossNodes([fixingRun('fixing', 'away-slot')], {
+    'away-slot': 'away-node',
+  });
+  const recovered = recoverActiveRuns(deps);
+  await until(() => waits.size === 1);
+  assert.deepEqual(started, []);
+  waits.get('away-node')!.expire(new Error('No node connected for machine away-node'));
+  await recovered;
+  assert.deepEqual(started, ['fixing']);
+});
+
 test('a run with no interrupted delivery never asks after its node', async () => {
   const unsent = restartAt(dispatchingRun('scripted'));
   unsent.deps.absentExecutionNode = unexpected;

@@ -17,10 +17,12 @@ import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { readReviewFeedbackFiles } from '../host-services/review-slot-ops.js';
 import { withNativeReviewMutation } from '../review/native-review-operation.js';
 import type { ReviewResult } from '../review/orchestrator.js';
+import { type AdoptedFixTurn, FixTurnNotAdoptedError } from '../review/orchestrator/types.js';
 import { reviewFeedbackPathsForFix } from '../review/template-paths.js';
 import { resolveWorkerTaskDir } from '../review/templates.js';
 import { sha256Text } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
+import { recordedFixTurn } from '../run-engine/review-fix-wait.js';
 import { getRun, persistRunNow } from '../runs/store.js';
 import { slotTaskRelPath } from '../tasks/checklist-target.js';
 
@@ -168,6 +170,25 @@ async function settleInterruptedContexts(run: Run): Promise<void> {
   }
 }
 
+/**
+ * The interrupted turn's open round, when its findings are known to have reached the worker: a
+ * drained restart leaves it so. The recorded history replaces whatever the slot says now.
+ */
+function interruptedRound(
+  run: Run,
+  first: ReviewResult,
+  rounds: EvalBlindTrial['fixTurnRounds'],
+): AdoptedFixTurn | undefined {
+  const turn = recordedFixTurn(run);
+  const attempts = rounds?.attempts ?? first.attempts ?? [];
+  // Rounds are saved before each later send, so the open round follows them by exactly one.
+  return turn?.contextId === evalFixContext(run)?.id &&
+    turn?.retryCount === (rounds?.retryCount ?? 0) + 1 &&
+    attempts.at(-1)?.issues?.length
+    ? { ...turn, attempts: [...attempts] }
+    : undefined;
+}
+
 /** Whether anything the fix brief gives the worker, inline or as a file, names a reference. */
 async function findingsMentionReference(
   run: Run,
@@ -216,12 +237,13 @@ export async function admitEvalFixRound(
  * Gives an opted-in trial its fix rounds once the judge's first verdict is `issues`, records what
  * they left, and returns the review step's result. `runTurn` runs the review loop: it delivers each
  * round's findings and re-reviews until a pass or the trial's `reviewMaxRetries`. A recorded turn is
- * returned as is; one that was interrupted ends without another send or review.
+ * returned as is. One interrupted while its worker held an accepted fix resumes that wait, without
+ * sending the round again; one interrupted anywhere else ends with its completed rounds.
  */
 export async function runEvalFixTurn(
   runId: string,
   judged: ReviewResult,
-  runTurn: () => Promise<ReviewResult>,
+  runTurn: (adopt?: AdoptedFixTurn) => Promise<ReviewResult>,
 ): Promise<ReviewResult> {
   const before = getRun(runId);
   const link = before?.engineState?.evalExperiment;
@@ -229,15 +251,27 @@ export async function runEvalFixTurn(
   const first = { ...judged, maxRetries: link.reviewMaxRetries };
   if (judged.verdict !== 'issues' || !judged.issues?.length) return first;
   if (link.blind.fixTurn) return resultOfFixTurn(first, link.blind.fixTurn);
+  const endInterrupted = async () => {
+    await settleInterruptedContexts(getRun(runId) ?? before);
+    return endWithCompletedRounds(runId, first, FIX_TURN_INTERRUPTED, link.blind?.fixTurnRounds);
+  };
+  let result: ReviewResult;
   if (link.blind.fixTurnStartedAt) {
-    await settleInterruptedContexts(before);
-    return endWithCompletedRounds(runId, first, FIX_TURN_INTERRUPTED, link.blind.fixTurnRounds);
+    const adopt = interruptedRound(before, first, link.blind.fixTurnRounds);
+    if (!adopt) return endInterrupted();
+    try {
+      result = await runTurn(adopt);
+    } catch (error) {
+      // Expected: the open pass no longer matches its record, and nothing was sent.
+      if (error instanceof FixTurnNotAdoptedError) return endInterrupted();
+      throw error;
+    }
+  } else {
+    if (await findingsMentionReference(before, judged.issues))
+      return endWithCompletedRounds(runId, first, FIX_TURN_SKIPPED);
+    await saveBlind(runId, { fixTurnStartedAt: new Date().toISOString() }, 'eval fix turn started');
+    result = await runTurn();
   }
-  if (await findingsMentionReference(before, judged.issues))
-    return endWithCompletedRounds(runId, first, FIX_TURN_SKIPPED);
-  await saveBlind(runId, { fixTurnStartedAt: new Date().toISOString() }, 'eval fix turn started');
-
-  const result = await runTurn();
   const run = getRun(runId);
   const blind = run?.engineState?.evalExperiment?.blind;
   if (!run || !blind) throw new Error('Blind trial disappeared during its fix turn.');

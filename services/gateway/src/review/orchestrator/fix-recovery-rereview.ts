@@ -46,7 +46,8 @@ export interface ReReviewRecoveredFixOpts {
 
 function buildRecoveredCapOrBlockResult(opts: {
   state: RecoveredFixState;
-  initialAttempt: ReviewAttempt;
+  /** The attempts before this fix; the last one raised its findings. */
+  priorAttempts: ReviewAttempt[];
   fixDelta: FixDeltaCapture;
   mode: ReviewMode;
   validationDepth: ReviewValidationDepth;
@@ -58,7 +59,7 @@ function buildRecoveredCapOrBlockResult(opts: {
 }): ReviewResult | null {
   const {
     state,
-    initialAttempt,
+    priorAttempts,
     fixDelta,
     mode,
     validationDepth,
@@ -79,7 +80,7 @@ function buildRecoveredCapOrBlockResult(opts: {
       maxRetries,
       fixDelta: fixDelta.snapshot,
       attempts: [
-        initialAttempt,
+        ...priorAttempts,
         {
           mode,
           loopNumber: recheckLoop,
@@ -107,7 +108,7 @@ function buildRecoveredCapOrBlockResult(opts: {
       reviewSnapshot: priorResult.reviewSnapshot,
       fixDelta: fixDelta.snapshot,
       attempts: [
-        initialAttempt,
+        ...priorAttempts,
         {
           mode,
           loopNumber: recheckLoop,
@@ -131,8 +132,8 @@ function buildRecoveredCapOrBlockResult(opts: {
     ...priorResult,
     reason: capReason,
     fixDelta: fixDelta.snapshot,
-    attempts: [initialAttempt],
-    timeline: initialAttempt.timeline ?? [],
+    attempts: priorAttempts,
+    timeline: priorAttempts.flatMap((attempt) => attempt.timeline ?? []),
     retryCount: recoveredRetryCount,
     maxRetries,
     // The fix reached the worker; an operator's Request Review re-reviews it.
@@ -145,7 +146,8 @@ function buildRecoveredCapOrBlockResult(opts: {
 function buildRecoveredPartialBlockResult(opts: {
   retryResult: ReviewAgentResult;
   priorResult: ReviewAgentResult;
-  initialAttempt: ReviewAttempt;
+  /** The attempts before this fix; the last one raised its findings. */
+  priorAttempts: ReviewAttempt[];
   recheckLoop: number;
   fixDelta: FixDeltaCapture;
   workerBlockReason: string;
@@ -157,7 +159,7 @@ function buildRecoveredPartialBlockResult(opts: {
   const {
     retryResult,
     priorResult,
-    initialAttempt,
+    priorAttempts,
     recheckLoop,
     fixDelta,
     workerBlockReason,
@@ -181,7 +183,7 @@ function buildRecoveredPartialBlockResult(opts: {
     usage: reviewed.usage,
     reviewSnapshot: reviewed.reviewSnapshot,
     fixDelta: fixDelta.snapshot,
-    attempts: [initialAttempt, secondAttempt],
+    attempts: [...priorAttempts, secondAttempt],
     timeline: secondAttempt.timeline,
     retryCount: recoveredRetryCount,
     maxRetries,
@@ -212,7 +214,7 @@ function recordedAttemptsWithReviewed(
 
 async function runRecoveredReReviewAgentPass(
   opts: ReReviewRecoveredFixOpts,
-  initialAttempt: ReviewAttempt,
+  priorAttempts: ReviewAttempt[],
   fixDelta: FixDeltaCapture,
   workerBlockReason: string | null,
 ): Promise<ReviewResult> {
@@ -262,7 +264,7 @@ async function runRecoveredReReviewAgentPass(
       verdict: 'blocked',
       reason: workerBlockReason ?? error.message,
       fixDelta: fixDelta.snapshot,
-      attempts: [initialAttempt],
+      attempts: priorAttempts,
       retryCount: opts.recoveredRetryCount,
       maxRetries: opts.maxRetries,
       feedbackSent: true,
@@ -274,7 +276,7 @@ async function runRecoveredReReviewAgentPass(
     return buildRecoveredPartialBlockResult({
       retryResult,
       priorResult,
-      initialAttempt,
+      priorAttempts,
       recheckLoop,
       fixDelta,
       workerBlockReason,
@@ -305,7 +307,12 @@ async function runRecoveredReReviewAgentPass(
     // The re-review ran and was admitted at recheckLoop. Without these attempts the
     // loop would re-number it from the retry count, which no round admission names.
     priorAttempts: [
-      ...recordedAttemptsWithReviewed(ownerReview?.attempts, initialAttempt, reviewedLaunchTimes),
+      ...(opts.state.recordedAttempts ??
+        recordedAttemptsWithReviewed(
+          ownerReview?.attempts,
+          priorAttempts.at(-1)!,
+          reviewedLaunchTimes,
+        )),
       reviewAttemptFromResult(reviewResult, recheckLoop),
     ],
     retryCount: opts.recoveredRetryCount,
@@ -337,7 +344,7 @@ export async function reReviewRecoveredFix(
     captureFixDeltaSnapshot(opts.vars, opts.taskDir, recheckLoop, fixBaseSha, opts.artifactScope),
   );
   if (runSupersededSince(getRun(opts.runId), opts.recoveryGeneration)) return null;
-  const initialAttempt: ReviewAttempt = {
+  const reviewedAttempt: ReviewAttempt = {
     mode: priorResult.mode ?? opts.mode,
     session: priorResult.session,
     usage: priorResult.usage,
@@ -348,10 +355,11 @@ export async function reReviewRecoveredFix(
     validationDepth: opts.validationDepth,
     ...(reviewSnapshot ? { reviewSnapshot } : {}),
   };
+  const priorAttempts = opts.state.recordedAttempts ?? [reviewedAttempt];
   if (workerBlockReason && fixDeltaIsKnownEmpty(fixDelta.snapshot)) {
     return buildRecoveredCapOrBlockResult({
       state: opts.state,
-      initialAttempt,
+      priorAttempts,
       fixDelta,
       mode: opts.mode,
       validationDepth: opts.validationDepth,
@@ -367,7 +375,7 @@ export async function reReviewRecoveredFix(
     opts.runId,
     opts.fixSignal,
     priorResult,
-    ownerReview?.attempts?.length ? ownerReview.attempts : [initialAttempt],
+    ownerReview?.attempts?.length ? ownerReview.attempts : priorAttempts,
     fixDelta,
     opts.recoveredRetryCount,
     opts.maxRetries,
@@ -380,7 +388,7 @@ export async function reReviewRecoveredFix(
   const capReason = capRun ? await reviewNoVerdictCapReason(capRun) : undefined;
   const capped = buildRecoveredCapOrBlockResult({
     state: opts.state,
-    initialAttempt,
+    priorAttempts,
     fixDelta,
     mode: opts.mode,
     validationDepth: opts.validationDepth,
@@ -391,5 +399,5 @@ export async function reReviewRecoveredFix(
     capReason,
   });
   if (capped) return capped;
-  return runRecoveredReReviewAgentPass(opts, initialAttempt, fixDelta, workerBlockReason);
+  return runRecoveredReReviewAgentPass(opts, priorAttempts, fixDelta, workerBlockReason);
 }

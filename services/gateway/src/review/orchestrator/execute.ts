@@ -29,8 +29,10 @@ import {
 import { recoverReviewFixPass } from './fix-recovery.js';
 import { runReviewRetryLoop } from './retry-loop.js';
 import {
+  type AdoptedFixTurn,
   type BroadcastFn,
   effortRecordedByReview,
+  FixTurnNotAdoptedError,
   type ReviewOptions,
   type ReviewResult,
 } from './types.js';
@@ -55,8 +57,12 @@ export async function executeReview(
     const { reconcileUnconfirmedReviewStops } = await import('../reconcile-unconfirmed-stops.js');
     await reconcileUnconfirmedReviewStops(runId);
     const withFixTurn = (first: ReviewResult) =>
-      runEvalFixTurn(runId, first, () =>
-        executeOwnedReview(runId, slotId, { ...options, resumeFromResult: first }),
+      runEvalFixTurn(runId, first, (adoptFixTurn?: AdoptedFixTurn) =>
+        executeOwnedReview(runId, slotId, {
+          ...options,
+          resumeFromResult: first,
+          ...(adoptFixTurn ? { adoptFixTurn } : {}),
+        }),
       );
     const cached = await readEvalJudgeReceipt(getRun(runId) ?? run);
     if (cached) {
@@ -277,6 +283,7 @@ async function executeOwnedReview(
           mode: plan.mode,
           reviewId: plan.reviewId,
           findingsArtifactScope: plan.artifactScope,
+          adoptFixTurn: options.adoptFixTurn,
           ...(options.reservedFixPass
             ? {
                 reservedFixPass: {
@@ -301,6 +308,9 @@ async function executeOwnedReview(
         effort: plan.effort,
       };
     }
+
+    if (options.adoptFixTurn)
+      throw new FixTurnNotAdoptedError('Recovery declined the interrupted fix turn');
 
     if (options.resumeFromResult && !plan.refunded) {
       return await resumeReviewFromRecordedResult(plan, options);

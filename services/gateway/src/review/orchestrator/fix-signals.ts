@@ -2,6 +2,10 @@ import { type ReviewIssue, type WorkerSignal } from '@farmslot/protocol';
 
 import { resolveAgentTarget, selectAgentContext } from '../../agents/contexts.js';
 import {
+  isNodeRequestNotAcceptedError,
+  isNodeTransportUnavailableError,
+} from '../../fleet/node-transport-errors.js';
+import {
   readReviewFixChecklistFile,
   readReviewFixSignalFile,
 } from '../../host-services/review-slot-ops.js';
@@ -123,6 +127,12 @@ function signalAttemptMatchesExpected(
   return !expected || observedAttemptId === expected;
 }
 
+/**
+ * Poll for this pass's terminal fix signal. A node that is draining, restarting or briefly
+ * unreachable says nothing about the worker, so an unanswered poll is repeated and its time does
+ * not count as inactivity. A drain bounds its own refusals; any other silence fails the wait
+ * after `timeoutMs`.
+ */
 export async function waitForWorkerSignal(
   vars: SlotVars,
   taskDir: string,
@@ -135,15 +145,30 @@ export async function waitForWorkerSignal(
 ): Promise<WorkerSignal | undefined> {
   const signalPath = slotTaskRelPath(vars, taskDir, REVIEW_FIX_CHECKLIST_TARGET.signal);
 
-  const start = Date.now();
+  let start = Date.now();
   let lastProgressAt = start;
+  let answeredAt = start;
+  let deferred = false;
   let lastObservedSignal = baseline;
   let lastExpectedAttemptId =
     typeof expectedAttemptId === 'function' ? expectedAttemptId() : expectedAttemptId;
   let nextTurnStateCheckAt = start;
   const turnStatePollMs = Math.min(10_000, Math.max(2_000, Math.floor(timeoutMs / 2)));
   const maxActiveMs = Math.max(timeoutMs, Math.min(FEEDBACK_MAX_ACTIVE_MS, timeoutMs * 4));
+  const deferPoll = (error: unknown, polledAt: number) => {
+    assertNativeReviewOperationCurrent();
+    if (!isNodeTransportUnavailableError(error)) throw error;
+    // A refusal is an answer: the node is there, and its drain or shutdown bounds it.
+    if (isNodeRequestNotAcceptedError(error)) answeredAt = Date.now();
+    else if (Date.now() - answeredAt >= timeoutMs) throw error;
+    if (!deferred) console.warn(`[review] fix signal reads deferred: ${error.message}`);
+    deferred = true;
+    const unanswered = Date.now() - polledAt;
+    start += unanswered;
+    lastProgressAt += unanswered;
+  };
   while (Date.now() - start < maxActiveMs && Date.now() - lastProgressAt < timeoutMs) {
+    const polledAt = Date.now();
     await new Promise((r) => setTimeout(r, Math.min(pollMs, timeoutMs)));
     assertNativeReviewOperationCurrent();
     const expected =
@@ -154,7 +179,13 @@ export async function waitForWorkerSignal(
       lastObservedSignal = baseline;
       lastExpectedAttemptId = expected;
     }
-    const raw = await readOptionalReviewFixSignal(vars, signalPath);
+    let raw: string | null;
+    try {
+      raw = await readOptionalReviewFixSignal(vars, signalPath);
+    } catch (error) {
+      deferPoll(error, polledAt);
+      continue;
+    }
     assertNativeReviewOperationCurrent();
     if (raw && raw !== lastObservedSignal) {
       lastObservedSignal = raw;
@@ -175,9 +206,16 @@ export async function waitForWorkerSignal(
       }
     }
     if (turnActive && Date.now() >= nextTurnStateCheckAt) {
+      try {
+        if (await turnActive()) lastProgressAt = Date.now();
+      } catch (error) {
+        deferPoll(error, polledAt);
+        continue;
+      }
       nextTurnStateCheckAt = Date.now() + turnStatePollMs;
-      if (await turnActive()) lastProgressAt = Date.now();
     }
+    answeredAt = Date.now();
+    deferred = false;
   }
   onTimeout?.(lastExpectedAttemptId);
   return undefined;

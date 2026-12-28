@@ -6,13 +6,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
-import WebSocket from 'ws';
+import type WebSocket from 'ws';
 
 import {
   type DrainAction,
@@ -21,7 +20,6 @@ import {
   Methods,
   type NodeDrainStatusResult,
   type RequestFrame,
-  type ResponseFrame,
 } from '@farmslot/protocol';
 
 await import('../runtime/mock-pty.test-support.js');
@@ -38,8 +36,7 @@ const {
 } = await import('../core/gateway-drain.js');
 const { startDrainCancelReconciler } = await import('./drain.js');
 const { runDrained, waitForDrain } = await import('../../../../packages/cli/src/commands/drain.js');
-const { createGatewayAuthRuntime, initializeGatewayIdentity } = await import('../security/auth.js');
-const { createWebSocketServer } = await import('../server.js');
+const { connect, request, startServer } = await import('./drain-rpc.test-support.js');
 const { NodeDrain } = await import('../../../node/src/drain.js');
 const { exec } = await import('../../../node/src/commands/exec.js');
 
@@ -585,52 +582,4 @@ function answerAsDaemon(
         if (frame.method === 'node.drain') onDrainAnswered?.(frame);
       });
   });
-}
-
-async function startServer() {
-  const home = mkdtempSync(join(tmpdir(), 'farmslot-drain-rpc-'));
-  const runtime = createGatewayAuthRuntime({ FARMSLOT_HOME: home, GATEWAY_HOST: '127.0.0.1' });
-  initializeGatewayIdentity(runtime, { host: '127.0.0.1' });
-  const server = createServer();
-  const wss = createWebSocketServer(server, runtime);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('missing test server address');
-  return {
-    url: `ws://127.0.0.1:${address.port}`,
-    close: async () => {
-      for (const client of wss.clients) client.terminate();
-      await new Promise<void>((resolve) => wss.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-      rmSync(home, { recursive: true, force: true });
-    },
-  };
-}
-
-async function connect(url: string): Promise<WebSocket> {
-  const ws = new WebSocket(url);
-  await new Promise<void>((resolve, reject) => {
-    ws.once('open', resolve);
-    ws.once('error', reject);
-  });
-  return ws;
-}
-
-let requestId = 0;
-async function request(ws: WebSocket, method: string, params: unknown): Promise<ResponseFrame> {
-  const id = `drain-test-${++requestId}`;
-  const response = new Promise<ResponseFrame>((resolve, reject) => {
-    const onMessage = (data: WebSocket.RawData) => {
-      const frame = JSON.parse(data.toString()) as ResponseFrame;
-      if (frame.type !== 'res' || frame.id !== id) return;
-      ws.off('message', onMessage);
-      resolve(frame);
-    };
-    ws.on('message', onMessage);
-    ws.once('error', reject);
-  });
-  ws.send(JSON.stringify({ type: 'req', id, method, params } satisfies RequestFrame));
-  return response;
 }

@@ -85,7 +85,25 @@ export interface ReviewOptions {
   rereview?: ReReviewContinuation;
   /** Send back: the first resumed fix pass is already charged by a persisted reservation. */
   reservedFixPass?: ReservedFixPass;
+  /** Resume the fix turn a restart interrupted, or fail with `FixTurnNotAdoptedError`. */
+  adoptFixTurn?: AdoptedFixTurn;
 }
+
+/**
+ * An eval trial's fix turn that reached the worker before the gateway restarted. The wait for it
+ * continues; its findings are not delivered again and its worker is not relaunched.
+ */
+export interface AdoptedFixTurn {
+  contextId: string;
+  turnToken: string;
+  /** Fix passes charged so far, this one included. */
+  retryCount: number;
+  /** Every attempt before this fix; the last one raised its findings. */
+  attempts: ReviewAttempt[];
+}
+
+/** Recovery declined the interrupted turn, so continuing it would send its findings again. */
+export class FixTurnNotAdoptedError extends Error {}
 
 /** One pre-charged worker-fix pass; the loop consumes it without another increment. */
 export interface ReservedFixPass {

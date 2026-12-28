@@ -12,7 +12,7 @@ import { writeJson } from '../lib/isolated-stack.mjs';
 import { startRemoteNodeStack } from '../lib/remote-node-stack.mjs';
 import { startRecoveryGithub } from './recovery-github.mjs';
 import { requireRecoveryFaultSupport } from './recovery-prerequisites.mjs';
-import { canaryPack, canaryRunParams, REVIEWER, SEED } from './fixtures.mjs';
+import { canaryPack, canaryRunParams, fakeClaude, REVIEWER, SEED } from './fixtures.mjs';
 import type { CheckResult } from './outcome.mjs';
 import { stepTimings } from './outcome.mjs';
 import type { Log } from './run-driver.mjs';
@@ -26,6 +26,7 @@ export const RECOVERY_CASES = [
   'fixer-scope',
   'eval-fix-turn',
   'eval-fix-restart',
+  'fix-node-away',
   'interrupted-teardown',
 ] as const;
 type RecoveryCase = (typeof RECOVERY_CASES)[number];
@@ -88,6 +89,7 @@ export async function runRecoveryMatrix(options: {
                   'out-of-band-commit',
                   'eval-fix-turn',
                   'eval-fix-restart',
+                  'fix-node-away',
                 ].includes(name),
                 ...REVIEWER,
                 mode: 'cold',
@@ -95,9 +97,14 @@ export async function runRecoveryMatrix(options: {
                 review_timeout_min: 0.5,
                 review_inactivity_timeout_min: 0.5,
               },
-              // The scripted worker edits a .txt file; the eval cases score it as source.
+              // The scripted worker edits a .txt file and the Claude fixture .ts files; the eval
+              // cases score both as source.
               ...(name.startsWith('eval-fix-')
-                ? { diff_analysis: { source_filter: { allowlist: { extensions: ['.txt'] } } } }
+                ? {
+                    diff_analysis: {
+                      source_filter: { allowlist: { extensions: ['.txt', '.ts'] } },
+                    },
+                  }
                 : {}),
               ci: { enabled: true, repo: 'fixture/recovery' },
               ci_watch: { poll_interval_s: 0.02, timeout_min: 0.1 },
@@ -122,7 +129,7 @@ export async function runRecoveryMatrix(options: {
       binFiles: (holds) => {
         githubHolds = holds;
         writeFileSync(path.join(holds, 'recovery-fixture'), 'isolated');
-        return {};
+        return { claude: fakeClaude(holds, 'recovery-') };
       },
       seeds: Object.fromEntries(names.map((name) => [`recovery-${name}`, SEED])),
       slotFiles: (_slot, fixture) => ({
@@ -134,7 +141,11 @@ export async function runRecoveryMatrix(options: {
   };
   // Restarting a shared gateway interrupts unrelated cases. Each restarting case owns
   // its stack; all other jobs can now finish without a cross-case barrier.
-  const restarting: readonly RecoveryCase[] = ['eval-fix-restart', 'interrupted-teardown'];
+  const restarting: readonly RecoveryCase[] = [
+    'eval-fix-restart',
+    'fix-node-away',
+    'interrupted-teardown',
+  ];
   const groups: RecoveryCase[][] = [
     cases.filter((name) => !restarting.includes(name)),
     ...restarting.map((own) => cases.filter((name) => name === own)),
@@ -322,6 +333,7 @@ export async function runRecoveryMatrix(options: {
             'review-cap',
             'silent-reviewer',
             'out-of-band-commit',
+            'fix-node-away',
           ].includes(name)
             ? {
                 reviewMode: 'cold',

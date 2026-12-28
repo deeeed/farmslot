@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test, type TestContext } from 'node:test';
 
-import { type AgentContext, FLOW_STEPS, type Run } from '@farmslot/protocol';
+import { type AgentContext, FLOW_STEPS, type ReviewIssue, type Run } from '@farmslot/protocol';
 
 import '../runtime/mock-pty.test-support.js';
 
@@ -38,7 +38,9 @@ const runningCurrentAttempt = {
 };
 let fixSignal: Record<string, string> = finishedCurrentAttempt;
 let enteredWait = () => {};
+let onWatch = () => {};
 const reReviewLoops: number[] = [];
+let reReviewIssues: ReviewIssue[] = [];
 let paneCommand = 'scripted-runner';
 let tmuxTimeouts: RegExp | undefined;
 let reviewDiffStat: string | undefined;
@@ -46,6 +48,7 @@ let fixDelta:
   | Awaited<ReturnType<typeof import('./snapshots.js').captureFixDeltaSnapshot>>
   | undefined;
 let signalRemovals = 0;
+let signalReads = 0;
 const tmuxInput: string[] = [];
 let onRespawn = (_command: string) => {};
 let checklistRestores = 0;
@@ -93,12 +96,14 @@ mock.module('../core/exec.js', {
       if (command.includes('review-diff-stat.json'))
         return { exitCode: reviewDiffStat ? 0 : 1, stderr: '', stdout: reviewDiffStat ?? '' };
       // The launch acknowledgement's read leads with the file's mtime.
-      if (command.includes('REVIEW-FIX-SIGNAL.json'))
+      if (command.includes('REVIEW-FIX-SIGNAL.json')) {
+        signalReads += 1;
         return {
           exitCode: 0,
           stderr: '',
           stdout: `${command.includes('stat -') ? '1\n' : ''}${JSON.stringify(fixSignal)}`,
         };
+      }
       if (command.includes('REVIEW-FIX.md'))
         return {
           exitCode: 0,
@@ -193,13 +198,13 @@ mock.module('./native-review-agent.js', {
     ...reviewer,
     runNativeReviewAgent: async (input: { loopNumber: number }) => {
       reReviewLoops.push(input.loopNumber);
-      return { verdict: 'pass' as const, issues: [] };
+      return { verdict: reReviewIssues.length ? 'issues' : 'pass', issues: reReviewIssues };
     },
   },
 });
 const watcher = await import('../tasks/watcher.js');
 mock.module('../tasks/watcher.js', {
-  namedExports: { ...watcher, watchContext: async () => {} },
+  namedExports: { ...watcher, watchContext: async () => onWatch() },
 });
 const preflight = await import('../run-engine/worker-launch-preflight.js');
 mock.module('../run-engine/worker-launch-preflight.js', {
@@ -243,6 +248,8 @@ const { createRun, getRun, updateRun } = await import('../runs/store.js');
 const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { recoverActiveRuns } = await import('../run-engine/recovery.js');
+const { withStepDrainAdmission } = await import('../run-engine/drain-admission.js');
+const { gatewayDrainStatus } = await import('../core/gateway-drain.js');
 const { runPause, runResumeTransitionLocked } = await import('../methods/run/lifecycle-control.js');
 const { runPauseRefusal } = await import('../run-lifecycle/step-status.js');
 // The native and capability readers can preload the facade before their mocks exist.
@@ -266,6 +273,7 @@ async function reviewFixRunAtReload(
 ): Promise<Run> {
   fixSignal = finishedCurrentAttempt;
   reReviewLoops.length = 0;
+  reReviewIssues = [];
   tmuxInput.length = 0;
   tmuxTimeouts = undefined;
   reviewDiffStat = undefined;
@@ -507,8 +515,9 @@ test('restart resumes the live fix wait and never adopts a signal from an earlie
       throw new Error('Recovery returned before entering its fix wait');
     }),
   ]);
-  await flush();
-  t.mock.timers.tick(2000);
+  // The wait arms after its run record is on disk; tick until it has read the old signal.
+  const readsBeforeWait = signalReads;
+  await until(() => signalReads > readsBeforeWait, 2000, t);
   await flush();
   assert.deepEqual(reReviewLoops, [], 'a signal from an earlier attempt is not this fix');
   assert.equal(fixContext(run.id)?.status, 'working');
@@ -517,8 +526,7 @@ test('restart resumes the live fix wait and never adopts a signal from an earlie
 
   // The worker finishes the live attempt while recovery waits.
   fixSignal = finishedCurrentAttempt;
-  t.mock.timers.tick(2000);
-  await flush();
+  await settled(t, reviewing);
   const result = await reviewing;
   assert.deepEqual(reReviewLoops, [2]);
   assert.equal(result.verdict, 'pass');
@@ -590,6 +598,157 @@ for (const runner of ['scripted', 'claude'] as const)
     assert.equal(result.fixDeliveryFailure, undefined);
     assert.equal(fixContext(run.id)?.status, 'complete');
   });
+
+test('a fix wait recovered after one restart leaves the next drain clear too', async (t) => {
+  const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+  const [context] = getRun(run.id)!.agentContexts!;
+  updateRun(run.id, {
+    agentContexts: [
+      {
+        ...context!,
+        promptAcceptance: {
+          runner: 'claude',
+          deliveryStartedAt: context!.promptDeliveryStartedAt!,
+          turnToken: 'accepted-turn',
+          observedAt: 0,
+          sessionId: 'session',
+          sessionPath: '/session',
+        },
+      },
+    ],
+  });
+  fixSignal = runningCurrentAttempt;
+  paneCommand = WORKER_PANE.claude;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T17:26:42Z') });
+  let waiting = false;
+  enteredWait = () => {
+    waiting = true;
+  };
+  let settledReview = false;
+  const reviewing = withStepDrainAdmission(
+    run.id,
+    'review',
+    0,
+    () => {},
+    undefined,
+    () => executeReview(run.id, vars.slotId, { validationDepth: 'static-code' }),
+  ).finally(() => {
+    settledReview = true;
+  });
+  await until(() => waiting || settledReview);
+  // It leaves the census once its run record is on disk.
+  await until(() => gatewayDrainStatus().blocking.length === 0 || settledReview);
+  assert.equal(settledReview, false);
+  assert.deepEqual(gatewayDrainStatus().blocking, []);
+
+  fixSignal = finishedCurrentAttempt;
+  await until(() => settledReview, 2000, t);
+  assert.equal((await reviewing)?.verdict, 'pass');
+  assert.deepEqual(reReviewLoops, [2]);
+});
+
+// `watchContext` is a no-op here, as a remote watch is for a file written before it was armed.
+for (const [name, bound] of [
+  ['first start', undefined],
+  ['reopened attempt', 'an-older-attempt'],
+] as const)
+  test(`a ${name} the worker marked while the gateway was down still completes its fix`, async (t) => {
+    const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+    const [context] = getRun(run.id)!.agentContexts!;
+    updateRun(run.id, {
+      agentContexts: [
+        { ...context!, signalAttemptId: bound, attemptStartedAt: '2026-11-01T17:01:11.352Z' },
+      ],
+    });
+    fixSignal = runningCurrentAttempt;
+    paneCommand = WORKER_PANE.claude;
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T17:26:42Z') });
+    let waiting = false;
+    enteredWait = () => {
+      waiting = true;
+    };
+    let returned = false;
+    const reviewing = executeReview(run.id, vars.slotId, {
+      validationDepth: 'static-code',
+    }).finally(() => {
+      returned = true;
+    });
+    await until(() => waiting || returned);
+    assert.equal(returned, false);
+    assert.equal(fixContext(run.id)?.signalAttemptId, CURRENT_ATTEMPT);
+
+    fixSignal = finishedCurrentAttempt;
+    await until(() => returned, 2000, t);
+    assert.equal(returned, true, 'the completion of the running attempt was refused');
+    assert.equal((await reviewing).verdict, 'pass');
+    assert.deepEqual(reReviewLoops, [2]);
+    assert.deepEqual(tmuxInput, [], 'nothing is sent again');
+  });
+
+test('a fix that finishes while recovery arms its watch ends the wait', async (t) => {
+  const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+  const [context] = getRun(run.id)!.agentContexts!;
+  updateRun(run.id, { agentContexts: [{ ...context!, signalAttemptId: undefined }] });
+  fixSignal = finishedEarlierAttempt;
+  onWatch = () => {
+    fixSignal = finishedCurrentAttempt;
+  };
+  t.after(() => {
+    onWatch = () => {};
+    enteredWait = () => {};
+  });
+  enteredWait = () => assert.fail('nothing is left to wait for');
+  const result = await executeReview(run.id, vars.slotId, { validationDepth: 'static-code' });
+  assert.equal(result.verdict, 'pass');
+  assert.deepEqual(reReviewLoops, [2]);
+  assert.equal(fixContext(run.id)?.signalAttemptId, CURRENT_ATTEMPT);
+});
+
+test('a last automatic fix that never answers after a restart says its findings were sent', async (t) => {
+  const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+  updateRun(run.id, {
+    engineState: {
+      ...run.engineState,
+      reviewFixAttempt: 2,
+      reviewFixRetry: { attempt: 2, retryCount: 2 },
+    },
+  });
+  fixSignal = runningCurrentAttempt;
+  paneCommand = WORKER_PANE.claude;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T17:26:42Z') });
+  let returned = false;
+  const reviewing = executeReview(run.id, vars.slotId, { validationDepth: 'static-code' }).finally(
+    () => {
+      returned = true;
+    },
+  );
+  await until(() => returned, 60_000, t);
+  assert.equal(returned, true, 'the wait never gave up');
+  const result = await reviewing;
+  assert.equal(result.verdict, 'issues');
+  assert.equal(result.retryCount, 2);
+  assert.equal(result.feedbackSent, true);
+  assert.equal(fixContext(run.id)?.status, 'failed');
+  assert.deepEqual(reReviewLoops, []);
+  assert.deepEqual(tmuxInput, [], 'no third fix is sent');
+});
+
+test('a restart during the last automatic fix never grants another one', async (t) => {
+  const run = await reviewFixRunAtReload(t, 'tmux');
+  updateRun(run.id, {
+    engineState: {
+      ...run.engineState,
+      reviewFixAttempt: 2,
+      reviewFixRetry: { attempt: 2, retryCount: 2 },
+    },
+  });
+  reReviewIssues = [{ file: 'a.ts', line: 1, description: 'Still wrong', severity: 'major' }];
+  const result = await executeReview(run.id, vars.slotId, { validationDepth: 'static-code' });
+  assert.equal(result.verdict, 'issues');
+  assert.equal(result.retryCount, 2, 'both passes stay charged');
+  assert.equal(reReviewLoops.length, 1);
+  assert.deepEqual(tmuxInput, [], 'no third fix is sent');
+});
 
 for (const runner of ['scripted', 'claude'] as const)
   test(`a recorded ${runner} send nothing confirms fails REVIEW for the card, with the worker and its checklist kept`, async (t) => {

@@ -1466,7 +1466,7 @@ test('cancelled replay waits for demand cleanup and reads its persisted reclaim 
     await cleanupHeld;
     updateRun(run.id, {
       slotReclaimed: {
-        slotId: 'fixture-slot',
+        slotId: '',
         byRunId: 'replacement',
         at: new Date().toISOString(),
       },
@@ -5388,6 +5388,50 @@ test('a review replay keeps the fix pass its worker blocked', () => {
     undefined,
   );
 });
+
+for (const [fixStatus, kept] of [
+  ['working', { attempt: 2, retryCount: 2 }],
+  ['complete', undefined],
+] as const)
+  test(`a review replay ${kept ? 'keeps the charge of' : 'forgets'} a ${fixStatus} fix`, async (t) => {
+    const run = createRun({ flowType: 'dev', project: 'farmslot-farm', ticketOrPr: 'PROJ-518' });
+    t.after(async () => {
+      if (getRun(run.id)) await evictTestRun(run.id, 'failed');
+    });
+    const reviewIndex = run.steps.findIndex((step) => step.name === 'review');
+    updateRun(run.id, {
+      status: 'review-failed',
+      taskFile: path.join(runsDirectory(), 'charged-fix', 'TASK.md'),
+      engineState: {
+        reviewFixAttempt: 2,
+        reviewFixRetry: { attempt: 2, retryCount: 2, turnToken: 'accepted-turn' },
+      },
+      agentContexts: [
+        {
+          id: 'review-fix',
+          role: 'review-fix',
+          runId: run.id,
+          slotId: '',
+          label: 'Fix',
+          status: fixStatus,
+          taskFile: 'tasks/charged-fix/REVIEW-FIX.md',
+        },
+      ],
+      steps: run.steps.map((step, index) => ({
+        ...step,
+        status: index < reviewIndex ? 'done' : index === reviewIndex ? 'failed' : 'skipped',
+      })),
+    });
+    let replayed: Run | undefined;
+    await runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, {
+      startEngine: async (id) => {
+        replayed = getRun(id);
+      },
+    });
+    assert.ok(replayed);
+    // Its accepted turn is dropped either way: a replay never adopts an eval's fix turn.
+    assert.deepEqual(replayed.engineState?.reviewFixRetry, kept);
+  });
 
 test('review replay clears the capacity hold so restart can observe the retry', async (t) => {
   const run = createRun({ flowType: 'dev', project: 'farmslot-farm', ticketOrPr: 'PROJ-215' });

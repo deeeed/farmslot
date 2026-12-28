@@ -544,12 +544,12 @@ ${FAKE_WORKER_FINISH}
  * mid-turn until /exit; holds/worker keeps it mid-turn. Then it finishes its task and waits at its
  * prompt until /exit. The two prompt holds are read when the prompt arrives, so lifting them only
  * affects the next launch. holds/claude-no-session keeps it from reporting a session, so a fix
- * round reaches it typed at its prompt. On a reviewed project it commits the work its reviewer
+ * round reaches it typed at its prompt. On a `reviewed` project it commits the work its reviewer
  * flags, and otherwise a fix round reaches it as Claude's does: a resumed session with the prompt
  * on argv. holds/fix keeps its fix mid-round. Any input mid-turn, submitted or not, goes to
  * claude-input.log.
  */
-export const fakeClaude = (holds: string): string => `#!/usr/bin/env node
+export const fakeClaude = (holds: string, reviewed = REVIEW_PROJECT): string => `#!/usr/bin/env node
 'use strict';
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
@@ -645,7 +645,7 @@ setTimeout(() => process.exit(0), 15 * 60_000);
   } else {
     const taskFile = path.resolve(cwd, prompt.match(/\\S*TASK\\.md/)[0]);
     const taskDir = path.dirname(taskFile);
-    if (path.basename(cwd).startsWith(${JSON.stringify(REVIEW_PROJECT)})) {
+    if (path.basename(cwd).startsWith(${JSON.stringify(reviewed)})) {
       fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
       fs.writeFileSync(path.join(cwd, 'src/format-name.ts'), ${JSON.stringify(`${FORMAT_NAME}\n`)});
       fs.writeFileSync(path.join(cwd, 'src/debug-trace.ts'), ${JSON.stringify(`${LEFTOVER}\n`)});

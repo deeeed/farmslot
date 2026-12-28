@@ -8,13 +8,21 @@ import {
 } from '@farmslot/protocol';
 
 import { upsertAgentContext } from '../../agents/contexts.js';
+import { awaitReviewFixSignal } from '../../run-engine/review-fix-wait.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { getRunnerDefinition, normalizeRunner } from '../../runners/registry.js';
 import { getRun, updateRun } from '../../runs/store.js';
-import { REVIEW_FIX_CHECKLIST_TARGET, slotTaskRelPath } from '../../tasks/checklist-target.js';
+import {
+  REVIEW_FIX_CHECKLIST_TARGET,
+  slotTaskRelPath,
+  syncChecklistTargetForRole,
+} from '../../tasks/checklist-target.js';
 import { watchContext } from '../../tasks/watcher.js';
-import { recoveredFixSignalMatches } from '../../tasks/worker-signal-context.js';
-import { terminalWorkerSignalFromRaw } from '../../tasks/worker-signals.js';
+import {
+  applyRunningWorkerSignalToContext,
+  recoveredFixSignalMatches,
+} from '../../tasks/worker-signal-context.js';
+import { normalizeWorkerSignal, terminalWorkerSignalFromRaw } from '../../tasks/worker-signals.js';
 import { finishReviewCleanup } from '../cleanup.js';
 import {
   assertNativeReviewOperationCurrent,
@@ -44,6 +52,7 @@ import {
   reviewSessionForReplay,
 } from './policy.js';
 import {
+  type AdoptedFixTurn,
   FEEDBACK_TIMEOUT_MS,
   type FixPromptDeliveryResult,
   resolveWorkerModel,
@@ -300,6 +309,7 @@ async function awaitRecoveredFixSignalWithWatcher(opts: {
   taskDir: string;
   runId: string;
   recoveryGeneration: number;
+  recoveredRetryCount: number;
   fixContext: AgentContext;
   rawSignal: string | null;
   workerRunner: string;
@@ -332,19 +342,25 @@ async function awaitRecoveredFixSignalWithWatcher(opts: {
   let fixSignal: WorkerSignal | undefined;
   try {
     const deliveredTurnToken = delivery.status === 'delivered' ? delivery.turnToken : undefined;
-    fixSignal = await waitForWorkerSignal(
-      vars,
-      taskDir,
-      FEEDBACK_TIMEOUT_MS,
-      rawSignal ?? '',
-      () => reviewFixHasActivity(vars, runId, workerRunner, deliveredTurnToken),
+    fixSignal = await awaitReviewFixSignal(
+      runId,
+      deliveredTurnToken,
+      opts.recoveredRetryCount,
       () =>
-        getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id)
-          ?.signalAttemptId ?? undefined,
-      (attemptId) => {
-        expiredAttemptId = attemptId;
-      },
-      getRunnerDefinition(workerRunner, getRun(runId)?.scripted).feedbackTiming?.pollMs,
+        waitForWorkerSignal(
+          vars,
+          taskDir,
+          FEEDBACK_TIMEOUT_MS,
+          rawSignal ?? '',
+          () => reviewFixHasActivity(vars, runId, workerRunner, deliveredTurnToken),
+          () =>
+            getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id)
+              ?.signalAttemptId ?? undefined,
+          (attemptId) => {
+            expiredAttemptId = attemptId;
+          },
+          getRunnerDefinition(workerRunner, getRun(runId)?.scripted).feedbackTiming?.pollMs,
+        ),
     );
   } catch (error) {
     waitFailure = error;
@@ -353,6 +369,45 @@ async function awaitRecoveredFixSignalWithWatcher(opts: {
     await finishReviewCleanup(waitFailure, [() => fixWatcher.stop()]);
   }
   return fixSignal ? { outcome: 'signal', fixSignal } : { outcome: 'timeout', expiredAttemptId };
+}
+
+/**
+ * Take over what the worker signalled before the watch was armed: a remote watch reports later
+ * writes only. A running signal binds its attempt id, without which the wait refuses that
+ * attempt's completion; a terminal one already ends the wait.
+ */
+async function reconcileRetainedFixSignal(
+  vars: SlotVars,
+  runId: string,
+  fixContext: AgentContext,
+  fixSignalPath: string,
+): Promise<WorkerSignal | undefined> {
+  const raw = await readOptionalReviewFixSignal(vars, fixSignalPath);
+  assertNativeReviewOperationCurrent();
+  const current =
+    getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id) ?? fixContext;
+  const finished = matchingRecoveredFixSignal(runId, current, raw);
+  if (finished || !raw) return finished;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // The worker may be mid-write; the wait reads the file again.
+    return undefined;
+  }
+  const normalized = normalizeWorkerSignal(parsed);
+  if (!normalized.ok) return undefined;
+  const { signal } = normalized;
+  if (
+    signal.status === 'running' &&
+    signal.attemptId &&
+    signal.attemptId !== current.signalAttemptId &&
+    recoveredFixSignalMatches(signal, current)
+  )
+    await withNativeReviewMutation(() =>
+      applyRunningWorkerSignalToContext(vars.slotId, runId, signal, 'review-fix', fixContext.id),
+    );
+  return undefined;
 }
 
 export async function reconcileAndAwaitRecoveredFixSignal(opts: {
@@ -377,6 +432,7 @@ export async function reconcileAndAwaitRecoveredFixSignal(opts: {
   start: number;
   fixSendMayBeExecuting: () => boolean;
   setProgressDetail: (runId: string, detail: string) => void;
+  adoptFixTurn?: AdoptedFixTurn;
 }): Promise<RecoveredFixWaitOutcome> {
   // The progress watcher below only observes checkboxes. Restore the signal
   // subscription too, so recovery can bind a new worker attempt before waiting.
@@ -384,6 +440,23 @@ export async function reconcileAndAwaitRecoveredFixSignal(opts: {
     await watchContext(opts.vars.slotId, opts.fixContext, {
       assertCurrent: async () => assertNativeReviewOperationCurrent(),
     });
+  }
+  const retained = await reconcileRetainedFixSignal(
+    opts.vars,
+    opts.runId,
+    opts.fixContext,
+    opts.fixSignalPath,
+  );
+  if (retained) return { outcome: 'signal', fixSignal: retained };
+  if (opts.adoptFixTurn) {
+    // The interrupted step may have pointed the worker's mark helper back at TASK.md.
+    await withNativeReviewMutation(() =>
+      syncChecklistTargetForRole(opts.vars, opts.taskDir, 'review-fix', {
+        ciBaseRef: opts.fixContext.deliveryBaselineRef,
+      }),
+    );
+    const delivery = { status: 'delivered', turnToken: opts.adoptFixTurn.turnToken } as const;
+    return awaitRecoveredFixSignalWithWatcher({ ...opts, delivery });
   }
   const { delivery, fixSignal } = await resolveRecoveredFixDelivery(opts);
   if (fixSignal) return { outcome: 'signal', fixSignal };

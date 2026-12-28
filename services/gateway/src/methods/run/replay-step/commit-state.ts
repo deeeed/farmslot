@@ -38,6 +38,7 @@ import {
   replayGateReceipts,
   resetPublishGateApprovalForReplay,
   retainReplayLifetimeUsage,
+  reviewFixChargeForReplay,
 } from './state-helpers.js';
 import {
   activeStatusForReplayStep,
@@ -316,6 +317,7 @@ export function commitReplayState(input: CommitReplayStateInput): void {
       ...engineStateForReplay,
       reviewFullInputsAtLaunch: undefined,
       reviewFixInputsAtLaunch: undefined,
+      reviewFixRetry: reviewFixChargeForReplay(engineStateForReplay, activeFixTaskFile),
     };
   }
   // Explicit review retry consumes the operator hold; restart must observe its new reviewer.

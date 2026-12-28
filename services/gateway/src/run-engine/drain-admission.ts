@@ -8,6 +8,8 @@ import { admitDisruptiveStep, isDisruptiveStep } from '../core/gateway-drain.js'
 import { isGatewayShuttingDown } from '../core/gateway-shutdown.js';
 import { getRun, updateRunStep } from '../runs/store.js';
 
+import { runSupersededSince } from './run-generation.js';
+
 const releaseNothing = () => {};
 
 /**
@@ -36,7 +38,7 @@ interface StepAdmission {
   generation: number;
   broadcast: Broadcast;
   machine: string | undefined;
-  /** The census token this step holds now; a no-op while an operator wait suspended it. */
+  /** The census token this step holds now; a no-op while a restart-safe wait suspended it. */
   release: () => void;
   /** False once the step settled, so work it left running cannot re-admit it. */
   active: boolean;
@@ -76,29 +78,59 @@ export async function withStepDrainAdmission<T>(
   }
 }
 
+/** The run stopped wanting its step before the step returned to the census. */
+export class StepDrainAbandonedError extends Error {
+  constructor(runId: string, step: string, options?: ErrorOptions) {
+    super(`run ${runId.slice(0, 8)} stopped before its ${step} step could continue`, options);
+    this.name = 'StepDrainAbandonedError';
+  }
+}
+
 /**
- * Wait for an operator decision outside the drain census: the wait is restart-safe, so the
- * step leaves the census while the card is open and is admitted again before it resumes.
- * Returns `abandoned` when the run stopped wanting the step while re-admission was held.
+ * Run `wait` outside the drain census, then admit the step again before it continues. Only for a
+ * wait that changes nothing and that startup recovery resumes: a drain reports drained, and the
+ * gateway may exit, at any point of it. A failed wait is admitted again too, as its cleanup writes
+ * to the slot. Throws `StepDrainAbandonedError`, with any error of the wait as its cause, when the
+ * run was cancelled, paused, replayed or shut down before it was admitted again.
+ */
+export async function suspendStepDrainDuringWait<T>(wait: () => Promise<T>): Promise<T> {
+  const admission = stepAdmission.getStore();
+  if (!admission?.active || admission.suspended) return wait();
+  const { runId, step, machine, generation, broadcast } = admission;
+  admission.suspended = true;
+  admission.release();
+  admission.release = releaseNothing;
+  try {
+    const [settled] = await Promise.allSettled([wait()]);
+    // A cancel, pause or shutdown during the wait already spent its wake: never hold for it.
+    const release = stepStillWanted(runId, generation)
+      ? await admitOnMachine(runId, step, machine, generation, broadcast)
+      : null;
+    if (release) admission.release = release;
+    const cause: unknown = settled.status === 'rejected' ? settled.reason : undefined;
+    // First: a step that was not admitted again must not run its failure cleanup either.
+    if (!release) throw new StepDrainAbandonedError(runId, step, { cause });
+    if (settled.status === 'rejected') throw cause;
+    return settled.value;
+  } finally {
+    admission.suspended = false;
+  }
+}
+
+/**
+ * Wait for an operator decision outside the drain census: the open card is restart-safe.
+ * Returns `abandoned` when the run stopped wanting the step before it was admitted again.
  */
 export async function suspendStepDrainAdmission<T>(
   executor: (resolve: (value: T) => void) => void,
   abandoned: T,
 ): Promise<T> {
-  const admission = stepAdmission.getStore();
-  if (!admission?.active || admission.suspended) return new Promise<T>(executor);
-  admission.suspended = true;
-  admission.release();
-  admission.release = releaseNothing;
   try {
-    const answer = await new Promise<T>(executor);
-    const { runId, step, machine, generation, broadcast } = admission;
-    const release = await admitOnMachine(runId, step, machine, generation, broadcast);
-    if (!release) return abandoned;
-    admission.release = release;
-    return answer;
-  } finally {
-    admission.suspended = false;
+    return await suspendStepDrainDuringWait(() => new Promise<T>(executor));
+  } catch (error) {
+    // Only the held re-admission was given up; the caller settles that as its own answer.
+    if (error instanceof StepDrainAbandonedError) return abandoned;
+    throw error;
   }
 }
 
@@ -123,6 +155,10 @@ export async function whileDrainAdmits<T>(
   }
 }
 
+function stepStillWanted(runId: string, generation: number): boolean {
+  return !isGatewayShuttingDown() && !runSupersededSince(getRun(runId), generation);
+}
+
 async function admitOnMachine(
   runId: string,
   step: string,
@@ -143,16 +179,7 @@ async function admitOnMachine(
       updateRunStep(runId, step, { detail: `Held until drain ends (${reason})` });
       broadcast(Events.RUN_UPDATED, { run: getRun(runId) });
     },
-    stillWanted: () => {
-      const run = getRun(runId);
-      return (
-        !isGatewayShuttingDown() &&
-        !!run &&
-        run.status !== 'cancelled' &&
-        run.status !== 'paused' &&
-        (run.engineState?.generation ?? 0) === generation
-      );
-    },
+    stillWanted: () => stepStillWanted(runId, generation),
   });
   // The hold notice gives way to whatever the step showed before it.
   if (release && held) updateRunStep(runId, step, { detail: previousDetail });
