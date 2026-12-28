@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-web` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.19.44 - 2026-12-28
+
+- Align workspace dependency ranges with the @farmslot/adapter-sdk@0.32.1, @farmslot/protocol@0.99.0, @farmslot/recipe-runner@0.53.1 release cohort.
+
 ## 0.19.43 - 2026-12-27
 
 - Web dapp launch in a blind trial without a trial CDP port resolves the slot's browser port as an ordinary launch does.

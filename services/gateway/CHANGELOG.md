@@ -6,6 +6,26 @@ All notable changes to `@farmslot/gateway` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.46.0 - 2026-12-28
+
+- Run blind `review` eval trials: a reviewer reads a frozen base to head change on neutral commits, leaves `review-report.md` and `line-comments.json`, and is scored on its findings. A trial that changes its checkout is invalid, also after its reviewer reports completion.
+- Read the finding counts of review trials from benchmark records.
+- Refuse a proof trial that selects no recipe libraries (`recipeLibraries: []`), because recipes are the only output of a proof trial. Dev and fix-bug no-recipe baselines are unchanged.
+- Blind eval isolation of a partial clone fetches exactly the missing objects, including paths a sparse checkout leaves out, and refuses if any is still missing.
+- Projects can declare a `pre_worker_unlock` hook that unlocks the app fixture before every blind eval worker, with or without recipe libraries.
+- A blind eval trial with `recipeLibraries: []` no longer installs the recipe harness, and any copy in its checkout is removed before each worker dispatch once the checkout is verified as that trial's.
+- Pi and Claude workers of such a trial can no longer run `mm-harness` or `recipe-runner` by relative or absolute path. Trials with recipes are unchanged.
+- `hooks.pre_worker_unlock` now runs when a blind eval's worker is dispatched, right after the slot's runtime is started and healthy, instead of at the end of slot preparation, where a prepare profile could leave the app stopped. It no longer receives `FARMSLOT_PREPARE_PROFILE`.
+- Backlog specs that group acceptance criteria under subheadings or label them `AC-1:` now produce only the real criteria: subheadings, horizontal rules and fenced code are skipped, and the authored label is no longer doubled.
+- A tracker ticket and its attached spec that repeat a criterion under an `AC-N:` label now list it once.
+- Blind eval workers on native Claude or Pi, and the native Claude reviewer, can no longer read, list or search a `*-ref` checkout outside the trial's own checkout.
+- A blind eval trial with `recipeLibraries: []` also loses prepared recipe overlays and earlier recipe run and call evidence before each worker dispatch. Trials with recipes are unchanged.
+- Run episodes name the source revision of each pinned recipe library instead of `null`, for standard runs and eval trials, and report uncommitted library changes as `dirty`.
+- An eval problem that lists no acceptance criteria uses its own opening statement as the criterion instead of a generic sentence.
+- Task progress shows a criterion as `weak`, with the reason, when its recipe ran with uncommitted changes or on a commit other than the one under review. Acceptance evidence analysis refuses that proof as stale. Blind eval trials keep proof of their uncommitted output.
+- The publish gate refuses state proof whose recipe ran with uncommitted changes or on a commit other than the package head. An evidence attestation cannot approve it, and a follow-up run no longer inherits it from its parent.
+- Proof a repair keeps from an earlier recipe run must match the commit that run's package selected.
+
 ## 0.45.0 - 2026-12-27
 
 - Blind capsule workers receive the provider root their task is bound to, under the variable the project names in `recipe.provider.root.env` (a `*_PACKAGE_ROOT` name), so task-retained provider tools run without a manual export.

@@ -6,6 +6,38 @@ All notable changes to `@farmslot/command-center-ui` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.43.0 - 2026-12-28
+
+- Add review cases to the Evals launch form and the dataset editor, with base and head commits, and show finding counts beside each result package.
+- Show the checklist and finding counts of review arms in Scorecards and trial comparison, and the reviewed commits on live eval runs.
+- Your own chat messages stand out with an accent fill, border and `You` badge. Messages from other sessions and watches move to the left with a `From <sender>` or `Watch · <kind>` badge instead of `You`.
+- Assistant replies in session chat read as plain text, without a box around them.
+- Add a `No recipes` choice to each arm on the Evals launch form. It is unavailable with proof cases and says why.
+- Evals: datasets, live trials, scorecard trials and Launch case previews open beside their list, as on Runs. One press switches between them; Close details, Escape, or Back to list on a phone returns to the list where you left it.
+- Evals: an open dataset lists its cases for one-press switching, and a scorecard trial of the same change can be added to the open comparison from its row.
+- Evals search and filters stay in reach while a list scrolls, fold away with **Hide filters**, and keep the table headers in view below them.
+- Saved datasets and their cases show how many live trials ran on them, matched by dataset or by repository, pull request and profile. A count opens those trials in the live matrix, with a way back to the dataset. Archived benchmark trials are counted apart.
+- A short guide explains the three steps of the Evals page. Dismiss it once, and open it again with **? Guide**.
+- **Import from past runs** lists the targets of past live trials that no dataset holds yet and saves the ones you pick as cases of a new or existing dataset. A target that recorded no problem text says so instead of being saved.
+- Evals: search and filters on the live matrix, datasets, dataset cases and Scorecards.
+- Evals: Scorecards show the trials this gateway ran, and stay usable when the benchmark archive is unavailable.
+- Save several gateways by name and switch between them in one click from the connection popover, the sign-in screen or the connect screen. Each gateway keeps its own sign-in and open panes.
+- A connect link to another gateway no longer presents the previous gateway's saved token to it, and file and media requests go straight to the selected gateway instead of the one serving the page.
+- `#plan` keeps the plan list on screen and opens the selected plan's board beside it, with Close details, Escape and Open full; phones show the board alone with Back to list.
+- Opening a parked, queued or step run from `#plan` shows it beside the plan instead of leaving the page.
+- Raw text has syntax highlighting in the Drops page, the drop preview beside Chat, the Raw tab of Markdown drops, and run recipe evidence.
+- A `Prettify` button indents JSON, JSON Lines, HTML and XML for reading. Turn it off to see the original text again.
+- Slot View is one view with files, editor and chat side by side. The `IDE | Chat` switch is gone, and old `layout=chat` links open the one view.
+- Dock the slot's chat panel on the left, right or bottom. The side and its size survive a reload.
+- Keep the chat panel and its rail on screen beside a wide app sidebar, including on `tab=diff` links.
+- Open every file link of a slot's chat in the slot's editor. The chat no longer has a second `Files` drawer there; Session Detail, Runs and Sessions keep theirs.
+- Upcoming Work items open with a click or the Edit button. Change the label, priority, allowed or pinned slot, publication reviews and sources in place instead of removing the item and queuing it again.
+- The editor shows what was fixed when the item was queued, says why an item cannot be edited, and keeps your draft when the gateway refuses a change or the item changes meanwhile.
+- Sources for a dispatch accept a full commit as well as a pushed branch.
+- The chat composer no longer scrolls sideways on narrow screens: control tooltips stay inside it.
+- Mermaid diagrams: the separate renderer no longer bundles the code highlighter and protocol package, which makes the built UI about 11 MB smaller.
+- Sidebar shortcuts now follow the sidebar order: Cmd+1 opens Home, Cmd+2 Fleet, and so on to Cmd+9 for Evals. In a browser tab, use Option+1 to Option+9.
+
 ## 0.42.0 - 2026-12-27
 
 - Add lazy `#sessions` master-detail workbench UI behind the `sessionsWorkbench` setting covering all five row archetypes (`native-chat`, `run`, `terminal`, `lead`, `copilot`), `Run.origin` tree nesting, read-only capability lease strip, URL parameter round-trips, and foreign-principal redaction.

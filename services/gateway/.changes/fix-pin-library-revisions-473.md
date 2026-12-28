@@ -1,2 +1,0 @@
-- Run episodes name the source revision of each pinned recipe library instead of `null`, for standard runs and eval trials, and report uncommitted library changes as `dirty`.
-- An eval problem that lists no acceptance criteria uses its own opening statement as the criterion instead of a generic sentence.

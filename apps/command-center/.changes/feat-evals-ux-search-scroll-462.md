@@ -1,1 +1,0 @@
-- The Evals browser proof covers search, filters and Scorecards without a readable benchmark archive.

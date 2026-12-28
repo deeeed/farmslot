@@ -6,6 +6,11 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.39.0 - 2026-12-28
+
+- Binding a task records the git commit, or `<package>@<version>`, that each recipe library was pinned from. Pinned copies have no Git history, so their revision was lost.
+- `status` shows a criterion as `weak`, not `proven`, when its recipe ran with uncommitted changes or on a commit other than the checkout HEAD.
+
 ## 0.38.0 - 2026-12-27
 
 - Recipes in an unsandboxed blind trial without a trial CDP port use the slot's browser instead of refusing to run. A sandboxed trial still requires its allocated port.

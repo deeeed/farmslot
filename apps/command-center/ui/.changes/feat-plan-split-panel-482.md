@@ -1,2 +1,0 @@
-- `#plan` keeps the plan list on screen and opens the selected plan's board beside it, with Close details, Escape and Open full; phones show the board alone with Back to list.
-- Opening a parked, queued or step run from `#plan` shows it beside the plan instead of leaving the page.

@@ -1,1 +1,0 @@
-- Evals lists share one search and filter contract (`filterEvalRuns`, `filterEvalScorecardRuns`, `filterEvalDatasets`, `filterEvalCases`), and `evalLiveRollups` computes scorecards from the eval trials a gateway ran.

@@ -1,12 +1,12 @@
 {
-  "version": "0.42.0",
-  "date": "2026-12-27",
+  "version": "0.43.0",
+  "date": "2026-12-28",
   "items": [
-    "Home shows progress, ideas and what needs you, with a chat-first Command Bar",
-    "Runs moved into Sessions, behind a Run list link. Old Runs links still work",
-    "Slot View opens as a chat or an IDE, and Cmd+P opens indexed workspace files by name",
-    "Switch a chat's model between turns, continue it in another runner, or restore the files of a turn",
-    "Comment on diff lines in a chat and send the comments in one message",
-    "The Evals page compares models and setups on the same task, and shows each run's source PR and ticket when it has them"
+    "Save several gateways by name and switch between them in one click",
+    "Slot View shows files, editor and chat side by side, with the chat docked left, right or bottom",
+    "Your own chat messages stand out, and messages from other sessions and watches name their sender",
+    "Raw drops, documents and run evidence have syntax highlighting and a `Prettify` button",
+    "Evals search and filters stay in reach, datasets show their live trials, and past runs can be imported as cases",
+    "Plan boards and their runs open beside the plan list"
   ]
 }

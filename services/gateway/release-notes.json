@@ -1,12 +1,12 @@
 {
-  "version": "0.45.0",
-  "date": "2026-12-27",
+  "version": "0.46.0",
+  "date": "2026-12-28",
   "items": [
-    "Sign in with GitHub, tie access to organization membership, and let members add their own machines",
-    "Wake a chat when a pull request gets a review, feedback or a merge conflict",
-    "Switch exhausted agents to another account, using the quota left on each seat",
-    "Lend one shared device to slots in turn, with a cleanup check in between",
-    "Stop leftover agent-device daemons when a slot is released or prepared",
-    "**Breaking:** the `claude-acp` runner is removed, use `claude`. The `git.files` method is removed, use `fs.index`"
+    "Run blind review evals: a reviewer reads a pinned change and is scored on its findings",
+    "Recipe proof counts only when it ran on the commit under review with no uncommitted changes. The publish gate refuses the rest",
+    "Task and run records name the source revision of each pinned recipe library",
+    "Acceptance criteria keep only the real criteria, without subheadings, doubled labels or repeats",
+    "Projects can unlock their app before each blind eval worker with a `pre_worker_unlock` hook",
+    "Blind eval workers can no longer read reference checkouts outside their own trial"
   ]
 }

@@ -1,1 +1,0 @@
-- `hooks.pre_worker_unlock` now runs when a blind eval's worker is dispatched, right after the slot's runtime is started and healthy, instead of at the end of slot preparation, where a prepare profile could leave the app stopped. It no longer receives `FARMSLOT_PREPARE_PROFILE`.

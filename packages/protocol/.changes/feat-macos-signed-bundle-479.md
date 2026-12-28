@@ -1,1 +1,0 @@
-- Find `capture-helper` inside an installed `Farmslot.app`, after overrides and workspace builds and before npm and `PATH` installs. Its source is reported as `app-bundle`.

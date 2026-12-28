@@ -1,1 +1,0 @@
-- Replying to a `[from: <sender>]` relay or a `[watch:<kind>]` wake tells the agent who wrote the quoted message instead of calling it "my earlier message".

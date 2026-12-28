@@ -1,1 +1,0 @@
-- Binding a task records the git commit, or `<package>@<version>`, that each recipe library was pinned from. Pinned copies have no Git history, so their revision was lost.
