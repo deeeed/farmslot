@@ -1,0 +1,1 @@
+- Refuse a `~/` repository on a pool that has neither `host` nor `ssh_user`, because its home directory is unknown.
