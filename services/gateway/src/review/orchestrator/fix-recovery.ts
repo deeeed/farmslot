@@ -101,7 +101,8 @@ async function handleRecoveredFixTimeout(
   // Keep the path-scoped watch alive for a same-run successor attempt. A running
   // signal can adopt a new opaque attempt immediately after the settlement CAS;
   // role-scoped teardown here would then remove the successor's observability.
-  if (opts.maxRetries <= 1) {
+  // No round is left: the findings went to a worker that never answered.
+  if (opts.recoveredRetryCount >= opts.maxRetries) {
     return {
       verdict: 'issues',
       issues: state.issues,

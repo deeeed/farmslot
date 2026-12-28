@@ -3,3 +3,6 @@
 - A review waiting on its worker's fix no longer fails when its node is draining or briefly unreachable.
 - A gateway restart during a second or later automatic review fix no longer allows an extra fix pass.
 - A gateway restart no longer fails a run whose worker is applying review fixes when the slot's node takes longer than 15 seconds to reconnect. Recovery waits up to two minutes for the node, without holding back runs on other nodes.
+- A review fix whose worker started or reopened it while the gateway was down is no longer ignored when it completes on a remote node.
+- Replaying the review step while a review fix is still active keeps the fix passes already used, so the replay allows no extra automatic pass.
+- After a gateway restart, a last automatic review fix whose worker never answers is reported as sent but unanswered.

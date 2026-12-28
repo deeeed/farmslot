@@ -450,6 +450,25 @@ for (const round of [1, 2] as const)
     assert.ok(trial.blindNow().fixTurn?.finalOutput, 'what the worker left is captured');
   });
 
+test('a resumed last round whose worker never answers is reported as lost', async (t) => {
+  const trial = await stoppedWhileFixing(t, 2);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  let ended = false;
+  const settled = trial.restart().finally(() => (ended = true));
+  const deadline = performance.now() + 4000;
+  while (!ended && performance.now() < deadline) {
+    // Only the wait runs on this clock: the capture after it times real git commands.
+    if (trial.fix().status === 'working') t.mock.timers.tick(60_000);
+    await nextTurn();
+  }
+  assert.equal(ended, true, 'the wait never gave up');
+  const result = await settled;
+  assert.equal(result.reason, FIX_TURN_LOST);
+  assert.equal(result.retryCount, 2);
+  assert.deepEqual(result.issues, [second]);
+  assert.equal(trial.fix().promptDeliveryStartedAt, trial.sentAt, 'nothing is sent again');
+});
+
 test('a resumed fix wait stays out of the drain census until its worker ends', async (t) => {
   const trial = await stoppedWhileFixing(t, 1);
   let ended = false;

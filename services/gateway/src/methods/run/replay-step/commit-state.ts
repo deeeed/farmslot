@@ -312,11 +312,16 @@ export function commitReplayState(input: CommitReplayStateInput): void {
     params.freshDispatch || plan.nativeFreshRestart,
   );
   if (plan.replayStepName === PS.REVIEW && engineStateForReplay) {
+    const { reviewFixRetry } = engineStateForReplay;
     engineStateForReplay = {
       ...engineStateForReplay,
       reviewFullInputsAtLaunch: undefined,
       reviewFixInputsAtLaunch: undefined,
-      reviewFixRetry: undefined,
+      // A fix the replay keeps stays charged. Its turn is not adopted: a replay ends an eval's.
+      reviewFixRetry:
+        activeFixTaskFile && reviewFixRetry
+          ? { attempt: reviewFixRetry.attempt, retryCount: reviewFixRetry.retryCount }
+          : undefined,
     };
   }
   // Explicit review retry consumes the operator hold; restart must observe its new reviewer.

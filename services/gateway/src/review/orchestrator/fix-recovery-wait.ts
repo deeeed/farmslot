@@ -18,8 +18,11 @@ import {
   syncChecklistTargetForRole,
 } from '../../tasks/checklist-target.js';
 import { watchContext } from '../../tasks/watcher.js';
-import { recoveredFixSignalMatches } from '../../tasks/worker-signal-context.js';
-import { terminalWorkerSignalFromRaw } from '../../tasks/worker-signals.js';
+import {
+  applyRunningWorkerSignalToContext,
+  recoveredFixSignalMatches,
+} from '../../tasks/worker-signal-context.js';
+import { normalizeWorkerSignal, terminalWorkerSignalFromRaw } from '../../tasks/worker-signals.js';
 import { finishReviewCleanup } from '../cleanup.js';
 import {
   assertNativeReviewOperationCurrent,
@@ -368,6 +371,45 @@ async function awaitRecoveredFixSignalWithWatcher(opts: {
   return fixSignal ? { outcome: 'signal', fixSignal } : { outcome: 'timeout', expiredAttemptId };
 }
 
+/**
+ * Take over what the worker signalled before the watch was armed: a remote watch reports later
+ * writes only. A running signal binds its attempt id, without which the wait refuses that
+ * attempt's completion; a terminal one already ends the wait.
+ */
+async function reconcileRetainedFixSignal(
+  vars: SlotVars,
+  runId: string,
+  fixContext: AgentContext,
+  fixSignalPath: string,
+): Promise<WorkerSignal | undefined> {
+  const raw = await readOptionalReviewFixSignal(vars, fixSignalPath);
+  assertNativeReviewOperationCurrent();
+  const current =
+    getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id) ?? fixContext;
+  const finished = matchingRecoveredFixSignal(runId, current, raw);
+  if (finished || !raw) return finished;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // The worker may be mid-write; the wait reads the file again.
+    return undefined;
+  }
+  const normalized = normalizeWorkerSignal(parsed);
+  if (!normalized.ok) return undefined;
+  const { signal } = normalized;
+  if (
+    signal.status === 'running' &&
+    signal.attemptId &&
+    signal.attemptId !== current.signalAttemptId &&
+    recoveredFixSignalMatches(signal, current)
+  )
+    await withNativeReviewMutation(() =>
+      applyRunningWorkerSignalToContext(vars.slotId, runId, signal, 'review-fix', fixContext.id),
+    );
+  return undefined;
+}
+
 export async function reconcileAndAwaitRecoveredFixSignal(opts: {
   vars: SlotVars;
   taskDir: string;
@@ -399,6 +441,13 @@ export async function reconcileAndAwaitRecoveredFixSignal(opts: {
       assertCurrent: async () => assertNativeReviewOperationCurrent(),
     });
   }
+  const retained = await reconcileRetainedFixSignal(
+    opts.vars,
+    opts.runId,
+    opts.fixContext,
+    opts.fixSignalPath,
+  );
+  if (retained) return { outcome: 'signal', fixSignal: retained };
   if (opts.adoptFixTurn) {
     // The interrupted step may have pointed the worker's mark helper back at TASK.md.
     await withNativeReviewMutation(() =>

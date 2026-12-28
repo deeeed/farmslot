@@ -38,6 +38,7 @@ const runningCurrentAttempt = {
 };
 let fixSignal: Record<string, string> = finishedCurrentAttempt;
 let enteredWait = () => {};
+let onWatch = () => {};
 const reReviewLoops: number[] = [];
 let reReviewIssues: ReviewIssue[] = [];
 let paneCommand = 'scripted-runner';
@@ -203,7 +204,7 @@ mock.module('./native-review-agent.js', {
 });
 const watcher = await import('../tasks/watcher.js');
 mock.module('../tasks/watcher.js', {
-  namedExports: { ...watcher, watchContext: async () => {} },
+  namedExports: { ...watcher, watchContext: async () => onWatch() },
 });
 const preflight = await import('../run-engine/worker-launch-preflight.js');
 mock.module('../run-engine/worker-launch-preflight.js', {
@@ -644,6 +645,92 @@ test('a fix wait recovered after one restart leaves the next drain clear too', a
   await until(() => settledReview, 2000, t);
   assert.equal((await reviewing)?.verdict, 'pass');
   assert.deepEqual(reReviewLoops, [2]);
+});
+
+// `watchContext` is a no-op here, as a remote watch is for a file written before it was armed.
+for (const [name, bound] of [
+  ['first start', undefined],
+  ['reopened attempt', 'an-older-attempt'],
+] as const)
+  test(`a ${name} the worker marked while the gateway was down still completes its fix`, async (t) => {
+    const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+    const [context] = getRun(run.id)!.agentContexts!;
+    updateRun(run.id, {
+      agentContexts: [
+        { ...context!, signalAttemptId: bound, attemptStartedAt: '2026-11-01T17:01:11.352Z' },
+      ],
+    });
+    fixSignal = runningCurrentAttempt;
+    paneCommand = WORKER_PANE.claude;
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T17:26:42Z') });
+    let waiting = false;
+    enteredWait = () => {
+      waiting = true;
+    };
+    let returned = false;
+    const reviewing = executeReview(run.id, vars.slotId, {
+      validationDepth: 'static-code',
+    }).finally(() => {
+      returned = true;
+    });
+    await until(() => waiting || returned);
+    assert.equal(returned, false);
+    assert.equal(fixContext(run.id)?.signalAttemptId, CURRENT_ATTEMPT);
+
+    fixSignal = finishedCurrentAttempt;
+    await until(() => returned, 2000, t);
+    assert.equal(returned, true, 'the completion of the running attempt was refused');
+    assert.equal((await reviewing).verdict, 'pass');
+    assert.deepEqual(reReviewLoops, [2]);
+    assert.deepEqual(tmuxInput, [], 'nothing is sent again');
+  });
+
+test('a fix that finishes while recovery arms its watch ends the wait', async (t) => {
+  const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+  const [context] = getRun(run.id)!.agentContexts!;
+  updateRun(run.id, { agentContexts: [{ ...context!, signalAttemptId: undefined }] });
+  fixSignal = finishedEarlierAttempt;
+  onWatch = () => {
+    fixSignal = finishedCurrentAttempt;
+  };
+  t.after(() => {
+    onWatch = () => {};
+    enteredWait = () => {};
+  });
+  enteredWait = () => assert.fail('nothing is left to wait for');
+  const result = await executeReview(run.id, vars.slotId, { validationDepth: 'static-code' });
+  assert.equal(result.verdict, 'pass');
+  assert.deepEqual(reReviewLoops, [2]);
+  assert.equal(fixContext(run.id)?.signalAttemptId, CURRENT_ATTEMPT);
+});
+
+test('a last automatic fix that never answers after a restart says its findings were sent', async (t) => {
+  const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+  updateRun(run.id, {
+    engineState: {
+      ...run.engineState,
+      reviewFixAttempt: 2,
+      reviewFixRetry: { attempt: 2, retryCount: 2 },
+    },
+  });
+  fixSignal = runningCurrentAttempt;
+  paneCommand = WORKER_PANE.claude;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T17:26:42Z') });
+  let returned = false;
+  const reviewing = executeReview(run.id, vars.slotId, { validationDepth: 'static-code' }).finally(
+    () => {
+      returned = true;
+    },
+  );
+  await until(() => returned, 60_000, t);
+  assert.equal(returned, true, 'the wait never gave up');
+  const result = await reviewing;
+  assert.equal(result.verdict, 'issues');
+  assert.equal(result.retryCount, 2);
+  assert.equal(result.feedbackSent, true);
+  assert.equal(fixContext(run.id)?.status, 'failed');
+  assert.deepEqual(reReviewLoops, []);
+  assert.deepEqual(tmuxInput, [], 'no third fix is sent');
 });
 
 test('a restart during the last automatic fix never grants another one', async (t) => {
