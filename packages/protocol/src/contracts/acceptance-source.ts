@@ -84,17 +84,19 @@ function acceptanceProofSourceIssue(
   return undefined;
 }
 
-/** One execution's issue; a retained original answers for its own package head, not the target. */
-function executionIssue(
-  { summary, retained }: ProofExecution,
-  documents: ReadonlyMap<string, unknown>,
+/**
+ * Why one recipe execution does not prove its commit, from its parsed summary. A repair's
+ * `retained` original answers for the package head its repair scope recorded, not the target.
+ */
+export function recipeExecutionSourceIssue(
+  summary: unknown,
   target: AcceptanceProofTarget,
+  retained?: { scope: unknown; recipeRunId: string },
 ): string | undefined {
-  const document = documents.get(summary);
-  if (!retained) return acceptanceProofSourceIssue(document, target);
-  const headSha = retainedSourceHead(documents.get(retained.scope), retained.recipeRunId);
-  const issue = acceptanceProofSourceIssue(document, { ...target, headSha });
-  if (issue || headSha || !isRecord(document) || !('sourceCommit' in document)) return issue;
+  if (!retained) return acceptanceProofSourceIssue(summary, target);
+  const headSha = retainedSourceHead(retained.scope, retained.recipeRunId);
+  const issue = acceptanceProofSourceIssue(summary, { ...target, headSha });
+  if (issue || headSha || !isRecord(summary) || !('sourceCommit' in summary)) return issue;
   return 'Repair scope names no commit for the retained recipe run, so its source is unverified.';
 }
 
@@ -109,9 +111,16 @@ export function acceptanceRowSourceIssue(
   target: AcceptanceProofTarget,
 ): string | undefined {
   const executions = proofExecutions(row);
-  for (const execution of executions) {
-    if (!documents.has(execution.summary)) continue;
-    const issue = executionIssue(execution, documents, target);
+  for (const { summary, retained } of executions) {
+    if (!documents.has(summary)) continue;
+    const issue = recipeExecutionSourceIssue(
+      documents.get(summary),
+      target,
+      retained && {
+        scope: documents.get(retained.scope),
+        recipeRunId: retained.recipeRunId,
+      },
+    );
     if (issue) return issue;
   }
   // The engine writes a summary beside every trace; schema 1 rows are worker-authored history.

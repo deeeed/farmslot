@@ -9,7 +9,9 @@ import {
   isAuthorizedOverride,
   isRecord,
   type ProjectVisualClaimReviewPolicy,
+  type ReadyGatePrPackage,
   type RecipeClaimEvidence,
+  recipeExecutionSourceIssue,
   type RecordedEvidencePackageInput,
   type RecordedEvidenceState,
   type Run,
@@ -158,6 +160,8 @@ export function describeUnsatisfiedClaimVerdictPolicy({
 
 interface RecordedAcceptanceContext {
   run: Run;
+  /** The package under this gate; its head is the commit state proof must have run on. */
+  evidencePackage?: ReadyGatePrPackage | null;
   acceptance: GateAcceptanceRead;
   inputs: readonly RecordedEvidencePackageInput[];
   visualPolicy?: ProjectVisualClaimReviewPolicy;
@@ -172,6 +176,65 @@ interface RecordedAcceptanceContext {
   /** Only the already-qualified original rows, never worker-declared exemptions. */
   qualifiedInheritedCriterionIds?: readonly string[];
 }
+
+/** The package whose head the proof must match: a parent's approved one, else this gate's. */
+function proofPackage({ run, reviewBinding, evidencePackage }: RecordedAcceptanceContext) {
+  if (reviewBinding !== 'approved') return evidencePackage;
+  const approved = run.engineState?.publishGate?.approvedPackageHash;
+  return run.decisions
+    .map(({ payload }) => (payload?.kind === 'ready' ? payload.prPackage : undefined))
+    .find((prPackage) => prPackage && prPackage.packageHash === approved);
+}
+
+/**
+ * Refuses state proof whose recipe ran with uncommitted changes or on another commit. Visual
+ * captures carry their own source check, and a review claim rests on the code review. An output
+ * without a package has no commit to match: its blind trial or QA case is judged elsewhere.
+ */
+function proofSourceReasons(
+  context: RecordedAcceptanceContext,
+  reviewed: readonly (readonly RecipeClaimEvidence[])[],
+): RunGatePrerequisiteReason[] {
+  const headSha = proofPackage(context)?.headSha;
+  if (!headSha) return [];
+  const target = {
+    headSha,
+    uncommittedOutput: Boolean(context.run.engineState?.evalExperiment?.blind),
+  };
+  const issues = context.inputs.flatMap((input, index) => {
+    const proven = (reviewed[index] ?? []).filter(
+      ({ id, verdict, proofMode }) =>
+        verdict === 'proven' &&
+        proofMode !== 'visual' &&
+        proofMode !== 'review' &&
+        !context.qualifiedInheritedCriterionIds?.includes(id),
+    );
+    return selectedSourceInputs(input).flatMap(({ input: source, claimIds }) => {
+      const ids = proven.map(({ id }) => id).filter((id) => claimIds.has(id));
+      if (!ids.length) return [];
+      const retained =
+        source === input
+          ? undefined
+          : { scope: input.repair?.scope, recipeRunId: source.claims?.recipeRunId ?? '' };
+      const issue = recipeExecutionSourceIssue(source.summary, target, retained);
+      return issue ? [`${issue.replace(/\.$/u, '')}${formatClaimIdList(ids)}.`] : [];
+    });
+  });
+  // Not an evidence policy: a human attestation cannot vouch for what commit was tested.
+  return issues.map((issue) => ({
+    code: 'evidence-source-mismatch',
+    prerequisite: 'evidence',
+    message: `${issue} Run the recipe on the committed head and refresh the gate package.`,
+    actionId: 'hold',
+  }));
+}
+
+const overrideRefreshReason = (message: string): RunGatePrerequisiteReason => ({
+  code: 'evidence-override-refresh-required',
+  prerequisite: 'evidence',
+  message,
+  actionId: 'hold',
+});
 
 /** One evidence/claim assessment for completion, publication and inherited proof. */
 export function assessRecordedAcceptance(context: RecordedAcceptanceContext): {
@@ -236,12 +299,9 @@ export function assessRecordedAcceptance(context: RecordedAcceptanceContext): {
       [...(context.claimOverrideReceiptIds ?? [])].sort(),
     )
   )
-    reasons.push({
-      code: 'evidence-override-refresh-required',
-      prerequisite: 'evidence',
-      message: 'Human claim overrides changed. Refresh and review the gate package.',
-      actionId: 'hold',
-    });
+    reasons.push(
+      overrideRefreshReason('Human claim overrides changed. Refresh and review the gate package.'),
+    );
   if (
     context.reviewBinding !== 'current' &&
     !isDeepStrictEqual(
@@ -254,13 +314,11 @@ export function assessRecordedAcceptance(context: RecordedAcceptanceContext): {
       [...(context.visualJudgmentReceiptIds ?? [])].sort(),
     )
   )
-    reasons.push({
-      code: 'evidence-override-refresh-required',
-      prerequisite: 'evidence',
-      message:
+    reasons.push(
+      overrideRefreshReason(
         'Visual review or its delegation policy changed. Refresh and review the gate package.',
-      actionId: 'hold',
-    });
+      ),
+    );
   const valid =
     inputs.length > 0 &&
     inputs.every((input) => validateRecordedEvidencePackage(input).status === 'valid');
@@ -385,6 +443,7 @@ export function assessRecordedAcceptance(context: RecordedAcceptanceContext): {
       actionId: 'hold',
     });
   } else {
+    reasons.push(...proofSourceReasons(context, reviewed));
     const policies: Array<[RunGatePrerequisiteReason['evidencePolicy'], boolean, string]> = [
       [
         'execution-verdict',

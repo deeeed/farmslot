@@ -81,6 +81,7 @@ mock.module('../runs/store.js', {
 const { taskProgress } = await import('./task.js');
 const { makeReadyGatePackage } = await import('../run-engine/test-fixtures.js');
 const { acceptanceEvidenceGet } = await import('./acceptance-evidence.js');
+const { collectRunGateReadiness } = await import('../run-engine/gate-prerequisites.js');
 const { runBundleStore } = await import('../run-completion/retained-artifacts.js');
 const { computeReadyGatePackageHash, sha256Text } =
   await import('../run-completion/ready-gate-package.js');
@@ -442,12 +443,27 @@ async function followUp(taskDir: string, headSha: string): Promise<void> {
 async function inherited() {
   const result = await taskProgress({ slotId: SLOT, runId: run.id });
   assert.equal(result.acceptanceStatusError, undefined);
-  const row = result.acceptanceStatus!.criteria[0]!;
-  assert.equal(row.inheritedFrom?.parentRunId, parent!.id);
-  return row;
+  return result.acceptanceStatus?.criteria[0];
 }
 
-test('proof inherited from a parent counts only for the head that parent was approved at', async (t) => {
+/** What the publish gate says about the evidence of the run whose approval these fixtures froze. */
+async function gateEvidence() {
+  const payload = parent!.decisions[0]!.payload;
+  assert.ok(payload?.kind === 'ready' && payload.prPackage);
+  const ledger = JSON.parse(ledgerText(path.dirname(parent!.taskFile!)));
+  const { reasons } = await collectRunGateReadiness(parent!, payload.prPackage, {
+    acceptance: async () => ({
+      criteria: [{ id: 'AC-1', text: CRITERION }],
+      ledger,
+      issues: [],
+    }),
+    deterministic: async () => {},
+    progress: async () => ({ kind: 'idle' as const }),
+  });
+  return reasons.filter(({ prerequisite }) => prerequisite === 'evidence');
+}
+
+test('the publish gate and inheritance accept proof only from the package head', async (t) => {
   t.after(() => {
     parent = undefined;
   });
@@ -458,7 +474,10 @@ test('proof inherited from a parent counts only for the head that parent was app
     await followUp(taskDir, head);
     // The follow-up's own later commit is not what the parent proved.
     commit('follow-up');
-    assert.equal((await inherited()).verdict, 'proven');
+    const row = await inherited();
+    assert.equal(row?.verdict, 'proven');
+    assert.equal(row?.inheritedFrom?.parentRunId, parent!.id);
+    assert.deepEqual(await gateEvidence(), []);
   });
   await t.test('uncommitted changes', async (t) => {
     const { taskDir } = fixture(t);
@@ -466,16 +485,19 @@ test('proof inherited from a parent counts only for the head that parent was app
     writeFileSync(path.join(repoRoot, 'app.txt'), 'uncommitted');
     await prove(taskDir);
     await followUp(taskDir, head);
-    const row = await inherited();
-    assert.equal(row.verdict, 'weak');
-    assert.match(row.note!, /uncommitted changes/);
+    assert.equal(await inherited(), undefined);
+    const [reason, ...rest] = await gateEvidence();
+    assert.equal(reason?.code, 'evidence-source-mismatch');
+    assert.match(reason.message, /uncommitted changes.*AC-1/);
+    assert.deepEqual(rest, []);
   });
   await t.test('another commit', async (t) => {
     const { taskDir, baseline } = fixture(t);
     await prove(taskDir);
     await followUp(taskDir, commit('fix'));
-    const row = await inherited();
-    assert.equal(row.verdict, 'weak');
-    assert.ok(row.note!.includes(baseline.slice(0, 12)));
+    assert.equal(await inherited(), undefined);
+    const [reason] = await gateEvidence();
+    assert.equal(reason?.code, 'evidence-source-mismatch');
+    assert.ok(reason.message.includes(baseline.slice(0, 12)), reason.message);
   });
 });
