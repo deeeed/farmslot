@@ -78,13 +78,13 @@ const CHORD_ROUTE_LABELS: Readonly<Record<ChordRoute, string>> = {
   settings: 'Settings',
 };
 
-/** Home answers to `g h` and the Farmslot mark, so the digits keep the pages they always opened. */
-const UNNUMBERED_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>(['onboarding', 'home']);
+/** Setup leaves the sidebar once connected, so it takes no digit. */
+const UNNUMBERED_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>(['onboarding']);
 
-/** The top sidebar routes `Mod+1` … `Mod+7` and `Alt+1` … `Alt+7` open, in sidebar order. */
+/** The top sidebar routes `Mod+1` … `Mod+9` and `Alt+1` … `Alt+9` open, in sidebar order. */
 export const NUMBERED_ROUTES: readonly { route: ShellRoute; label: string }[] =
   SHELL_NAV_ITEMS.filter((item) => item.section === 'primary' && !UNNUMBERED_ROUTES.has(item.route))
-    .slice(0, 7)
+    .slice(0, 9)
     .map(({ route, label }) => ({ route, label }));
 
 export function numberedRouteActionId(index: number): string {

@@ -37,40 +37,33 @@ import {
 env.XDG_STATE_HOME = path.join(temporary, 'state');
 delete env.OBSERVABLE_WORK_ROOT;
 
-const ROUTES = ['fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'];
-/** The numbered links. Home leads the sidebar and has no digit. */
-const numbered = (s) => s.links.slice(1);
+const ROUTES = ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops', 'evals'];
 
 async function proveSidebar({ page, drive, keys }) {
   const { reach, shot } = drive;
   await open({ page }, '#fleet?panels=sidebar');
-  const wide = await reach((s) => s.expanded && s.links.length === 8, 'expanded sidebar');
+  const wide = await reach(
+    (s) => s.expanded && s.links.length === ROUTES.length,
+    'expanded sidebar',
+  );
   assert.deepEqual(
     wide.links.map((link) => link.route),
-    ['home', ...ROUTES],
+    ROUTES,
   );
   for (const { route, svg, stroke, glyph, gap } of wide.links) {
     assert.deepEqual([svg, stroke, glyph], ['16x16', '1.5px', ''], route);
-    if (route === 'home') continue;
     assert.ok(gap >= 6 && gap <= 16, `${route} key at the right edge: ${gap}`);
   }
-  const hints = (s) =>
-    numbered(s)
-      .map((link) => link.hint)
-      .join(' ');
-  assert.equal(wide.links[0].hint, '');
-  assert.equal(hints(wide), '⌥1 ⌥2 ⌥3 ⌥4 ⌥5 ⌥6 ⌥7');
+  const hints = (s) => s.links.map((link) => link.hint).join(' ');
+  assert.equal(hints(wide), '⌥1 ⌥2 ⌥3 ⌥4 ⌥5 ⌥6 ⌥7 ⌥8 ⌥9');
   await shot('1-expanded-tab');
   await setAppWindow(page, true);
-  await reach((s) => hints(s) === '⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7', 'Cmd hints in an app window');
+  await reach((s) => hints(s) === '⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7 ⌘8 ⌘9', 'Cmd hints in an app window');
   await shot('2-expanded-app');
 
   await keys.press('Meta+b');
   await reach(
-    (s) =>
-      !s.expanded &&
-      s.links.every((l) => l.centered && !l.hint) &&
-      numbered(s).every((l) => l.key.endsWith(':0')),
+    (s) => !s.expanded && s.links.every((l) => l.centered && !l.hint && l.key.endsWith(':0')),
     'Cmd+B collapses to centered icons',
   );
   await shot('3-collapsed');
@@ -83,14 +76,14 @@ async function proveSidebar({ page, drive, keys }) {
     [false, 'Alt', 'Alt'],
   ]) {
     await setAppWindow(page, appWindow);
-    const shown = (s) => s.held === mark && numbered(s).every((l, i) => l.key === `${i + 1}:1`);
+    const shown = (s) => s.held === mark && s.links.every((l, i) => l.key === `${i + 1}:1`);
     await keys.hold(modifier);
     await reach(shown, `holding ${modifier} shows the digits`);
     const waited = await page.evaluate('window.proofHoldMs');
     assert.ok(waited >= 149 && waited < 1_000, `digits after ${waited} ms`);
     await shot(`4-hold-${modifier}`);
     await keys.release(modifier);
-    await reach((s) => !s.held && numbered(s).every((l) => l.key.endsWith(':0')), 'keyup clears');
+    await reach((s) => !s.held && s.links.every((l) => l.key.endsWith(':0')), 'keyup clears');
     for (const [name, fire] of [
       ['blur', "window.dispatchEvent(new Event('blur'))"],
       ['visibilitychange', "document.dispatchEvent(new Event('visibilitychange'))"],
@@ -103,7 +96,7 @@ async function proveSidebar({ page, drive, keys }) {
     }
     // The other modifier jumps too but is not the one shown, and a quick chord flashes nothing.
     await keys.hold(modifier);
-    await keys.press(`${modifier}+2`);
+    await keys.press(`${modifier}+3`);
     await delay(250);
     const quick = await drive.state();
     assert.deepEqual([quick.held, quick.hash.split('?')[0]], ['', '#decisions']);
@@ -115,15 +108,15 @@ async function proveSidebar({ page, drive, keys }) {
     await page.session.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hover });
     const key = appWindow ? '⌘' : '⌥';
     const tip = await reach((s) => s.tipShown, 'tooltip on hover');
-    assert.deepEqual(tip.tipShown, { text: `Fleet · ${key}1`, clear: true, level: true });
+    assert.deepEqual(tip.tipShown, { text: `Fleet · ${key}2`, clear: true, level: true });
     await shot(`5-tooltip-${modifier}`);
     await page.session.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 500 });
     await reach((s) => !s.tipShown, 'tooltip goes');
     await page.evaluate("document.querySelector('.fa-palette-trigger').focus()");
     await keys.press('Tab');
-    await reach((s) => s.tipShown?.text === 'Home', 'Home has a tooltip and no key');
+    await reach((s) => s.tipShown?.text === `Home · ${key}1`, 'Home tooltip on keyboard focus');
     await keys.press('Tab');
-    await reach((s) => s.tipShown?.text === `Fleet · ${key}1`, 'tooltip on keyboard focus');
+    await reach((s) => s.tipShown?.text === `Fleet · ${key}2`, 'tooltip on keyboard focus');
     await page.evaluate('document.activeElement.blur()');
   }
   log('sidebar');
@@ -339,7 +332,7 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     [
       'close key',
       '#fleet',
-      (s) => s.links.length === 8,
+      (s) => s.links.length === ROUTES.length,
       swallow("e.code==='KeyW'"),
       async () => {
         await keys.press('Meta+Shift+k');
@@ -351,15 +344,15 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     [
       'jump key',
       '#fleet',
-      (s) => s.links.length === 8,
-      swallow("e.code==='Digit6'"),
-      () => keys.press('Alt+6'),
+      (s) => s.links.length === ROUTES.length,
+      swallow("e.code==='Digit7'"),
+      () => keys.press('Alt+7'),
       (s) => s.hash.startsWith('#prs'),
     ],
     [
       'hold',
       '#fleet',
-      (s) => s.links.length === 8 && !s.expanded,
+      (s) => s.links.length === ROUTES.length && !s.expanded,
       "document.querySelector('farm-app').setAttribute=()=>{};",
       () => keys.hold('Alt'),
       (s) => s.held === 'Alt',
@@ -367,7 +360,7 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     [
       'hold clear',
       '#fleet',
-      (s) => s.links.length === 8 && !s.expanded,
+      (s) => s.links.length === ROUTES.length && !s.expanded,
       "document.querySelector('farm-app').removeAttribute=()=>{};",
       async () => {
         await keys.hold('Alt');

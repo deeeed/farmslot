@@ -1,0 +1,1 @@
+- Sidebar shortcuts now follow the sidebar order: Cmd+1 opens Home, Cmd+2 Fleet, and so on to Cmd+9 for Evals. In a browser tab, use Option+1 to Option+9.

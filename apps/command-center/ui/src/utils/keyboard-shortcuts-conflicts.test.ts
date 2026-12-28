@@ -23,7 +23,7 @@ test('an override that takes another action’s chord is refused, naming the hol
     /Sessions grid/,
   );
   // The browser-tab alternates are taken as well.
-  assert.match(overrideConflict('nav.back', { 'nav.back': 'Alt+3' }, true) ?? '', /Sessions/);
+  assert.match(overrideConflict('nav.back', { 'nav.back': 'Alt+4' }, true) ?? '', /Sessions/);
   assert.match(overrideConflict('nav.back', { 'nav.back': 'Alt+W' }, true) ?? '', /Close the top/);
   // Resetting a default another action took meanwhile is refused as well.
   assert.match(
