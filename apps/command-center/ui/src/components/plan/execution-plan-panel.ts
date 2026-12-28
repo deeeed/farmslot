@@ -121,12 +121,13 @@ export class ExecutionPlanPanel extends LitElement {
   private _unsubLazyTabs?: () => void;
   @state() private _runId = '';
   private _runOpener?: { target: HTMLElement | null; scrollTop: number };
-  /** Pinned panels start below the summary strip, whose height follows its wrapping. */
-  private readonly _stripSize = new ResizeObserver(([entry]) => {
-    const strip = entry?.target;
-    if (!(strip instanceof HTMLElement)) return;
+  /** Pinned panels fit between the summary strip, whose height follows its wrapping, and the end. */
+  private readonly _viewSize = new ResizeObserver(() => {
+    const strip = this.renderRoot.querySelector<HTMLElement>('.strip');
+    if (!strip) return;
     const pinned = getComputedStyle(strip).position === 'sticky' ? strip.offsetHeight : 0;
     this.style.setProperty('--plan-sticky-top', `${pinned + 8}px`);
+    this.style.setProperty('--plan-view-height', `${this.clientHeight}px`);
   });
   private readonly _split = new PlanSplitController(this, () => this._closeRun());
   private readonly _onHashChange = () => this._syncTabFromHash();
@@ -140,7 +141,7 @@ export class ExecutionPlanPanel extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    this._observeStrip();
+    this._observeView();
     this._activeTab = this.initialTab;
     this._syncTabFromHash();
     this._fleetQuery.setQuery(fleetQuery);
@@ -158,7 +159,7 @@ export class ExecutionPlanPanel extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
-    this._stripSize.disconnect();
+    this._viewSize.disconnect();
     this._unsub?.();
     this._unsub = undefined;
     this._unsubLazyTabs?.();
@@ -167,12 +168,14 @@ export class ExecutionPlanPanel extends LitElement {
   }
 
   firstUpdated(): void {
-    this._observeStrip();
+    this._observeView();
   }
 
-  private _observeStrip(): void {
+  private _observeView(): void {
     const strip = this.renderRoot.querySelector('.strip');
-    if (strip) this._stripSize.observe(strip);
+    if (!strip) return;
+    this._viewSize.observe(strip);
+    this._viewSize.observe(this);
   }
 
   updated(changed: Map<string, unknown>): void {

@@ -340,6 +340,13 @@ async function main() {
     seen = await drive.reach((s) => s.hash.includes('step=monitor'), 'a step opens in the run');
     assert.match(seen.hash, /^#plan\?.*run=/, 'and stays on the plan');
     assert.equal(seen.run, 'split');
+    // Scrolled to the end, where a panel taller than its room would be pushed up under the summary.
+    await drive.read("all.find(e=>e.tagName==='EXECUTION-PLAN-PANEL').scrollTop=1e6;return true;");
+    await drive.reach(
+      (s) => s.runSlots[1][2] >= s.stripBottom,
+      'the run stays clear of the pinned summary',
+      3_000,
+    );
     await drive.shot('1440-queue-run-step');
     await reload({ page });
     seen = await drive.reach((s) => s.run === 'split' && s.runLoaded, 'a reload keeps both');

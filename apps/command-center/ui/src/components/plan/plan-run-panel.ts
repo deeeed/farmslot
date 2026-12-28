@@ -45,7 +45,7 @@ export const planRunPanelStyles = css`
   /* The run stays beside the row that opened it while either side scrolls. */
   .work-inventory-layout.split[data-testid='plan-run-layout'] > .work-inventory-detail-slot {
     align-self: start;
-    max-height: calc(100vh - var(--plan-sticky-top) - 72px);
+    max-height: calc(var(--plan-view-height, 100vh) - var(--plan-sticky-top) - 72px);
     overflow: auto;
     position: sticky;
     top: var(--plan-sticky-top);
