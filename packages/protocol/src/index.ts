@@ -22,6 +22,7 @@ export * from './contracts/runner-reasoning.js';
 export { deepFreeze } from './deep-freeze.js';
 export * from './evals/bench-patch.js';
 export * from './evals/bench-rollup.js';
+export * from './evals/case-provenance.js';
 export * from './evals/list-filters.js';
 export * from './evals/live-rollup.js';
 export * from './evals/plan-link.js';

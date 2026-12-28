@@ -5,8 +5,6 @@ import {
   clearEvalListFilters,
   EVAL_DATASET_VIEW,
   type EvalDatasetSummary,
-  evalRunIdentityView,
-  evalRunModel,
   openEvalsResults,
   type RunListRow,
   type ViewStateContext,
@@ -109,35 +107,6 @@ export class EvalLiveCounts {
       ${evalTrialCount(trials.length)} →
     </button>`;
   }
-
-  /** Each live trial of one case, one press from its run. */
-  renderCaseTrials(datasetId: string, caseId: string) {
-    const trials = this.trials(datasetId)?.byCase.get(caseId) ?? [];
-    return html`<section class="eval-panel" data-testid="eval-case-live-trials">
-      <div class="eval-panel-head">
-        <strong>Live trials</strong>${this.render(datasetId, caseId)}
-      </div>
-      ${trials.length
-        ? html`<div class="live-list">
-            ${trials.map((run) => {
-              const identity = evalRunIdentityView(run);
-              const arm = identity?.trialLabel || identity?.arm || run.variant || 'Trial';
-              return html`<button
-                class="eval-button"
-                data-testid="eval-case-live-trial"
-                @click=${() => openEvalLiveTrials(this.view, datasetId, caseId, run.id)}
-              >
-                ${arm}<small
-                  >${[run.status, evalRunModel(run), run.id.slice(0, 8)]
-                    .filter(Boolean)
-                    .join(' · ')}</small
-                >
-              </button>`;
-            })}
-          </div>`
-        : nothing}
-    </section>`;
-  }
 }
 
 export const evalLiveCountStyles = css`
@@ -147,19 +116,5 @@ export const evalLiveCountStyles = css`
   .live-none {
     font-size: 12px;
     color: ${unsafeCSS(colors.textSecondary)};
-  }
-  .live-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-    gap: 6px;
-    max-height: 260px;
-    margin-top: 8px;
-    overflow-y: auto;
-  }
-  .live-list button {
-    text-align: left;
-  }
-  .live-list small {
-    margin: 2px 0 0;
   }
 `;

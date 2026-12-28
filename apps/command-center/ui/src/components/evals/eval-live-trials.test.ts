@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { EvalDatasetCase, EvalDatasetGetResult, EvalPackageSource } from '@farmslot/protocol';
+import type {
+  EvalBenchTrial,
+  EvalDatasetCase,
+  EvalDatasetGetResult,
+  EvalPackageSource,
+} from '@farmslot/protocol';
 import { validViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
 import {
   EVAL_LIVE_SCOPE,
   evalDatasetTrials,
+  evalLiveBaseline,
   type EvalTrialRow,
   evalTrialTarget,
+  evalUsageLines,
   indexEvalTrials,
 } from './eval-live-trials.js';
 
@@ -203,4 +210,51 @@ test('the scoped live matrix is a valid link', () => {
       `#evals?view=results&evalMode=live&dataset=suite&evalCase=one&${EVAL_LIVE_SCOPE.key}=dataset`,
     ),
   );
+});
+
+test('live trials compare with the pinned trial, else the archived baseline, else the first done', () => {
+  const run = (id: string, day: number, status: 'done' | 'monitoring' | 'failed' = 'done') => ({
+    id,
+    status,
+    createdAt: `2026-12-0${day}T00:00:00.000Z`,
+    metrics: { durationMs: day * 60_000, sessionTurns: day, costEstimate: day },
+  });
+  const trials = [run('late', 4), run('running', 3, 'monitoring'), run('first', 2)];
+  trials.push(run('broken', 1, 'failed'));
+  const usage = { wallMinutes: 9, turns: 9, costUsd: null };
+  const archive = (count: number) => ({
+    label: 'Wave 1',
+    trials: Array.from({ length: count }, () => ({ usage }) as Pick<EvalBenchTrial, 'usage'>),
+  });
+  const base = (pinned: string, archived?: ReturnType<typeof archive>) =>
+    evalLiveBaseline(trials, pinned, archived, (entry) => entry.id);
+  assert.equal(base('late', archive(1))?.runId, 'late');
+  assert.deepEqual(base('', archive(1)), {
+    label: 'Wave 1 (archived)',
+    usage: { minutes: 9, turns: 9, costUsd: null },
+  });
+  // Several archived trials are no single baseline, and a failed trial is never a default one.
+  assert.equal(base('', archive(2))?.runId, 'first');
+  assert.equal(base('another arm')?.runId, 'first');
+  assert.equal(base('running')?.usage, undefined, 'a running trial has only partial totals');
+  assert.equal(
+    evalLiveBaseline([trials[1]], '', undefined, () => ''),
+    null,
+  );
+});
+
+test('usage shows signed differences, and none for what was not recorded', () => {
+  const base = { minutes: 10, turns: 20, costUsd: 0.5 };
+  const seen = (...args: Parameters<typeof evalUsageLines>) =>
+    evalUsageLines(...args).map(({ text, delta, better }) => [text, delta, better]);
+  assert.deepEqual(seen({ minutes: 7.5, turns: 26, costUsd: 0.50001 }, base), [
+    ['7.5 min', '−2.5 min', true],
+    ['26 turns', '+6 turns', false],
+    ['Est. $0.5000', 'same', null],
+  ]);
+  assert.deepEqual(seen({ minutes: null, turns: 0, costUsd: null }, { ...base, turns: null }), [
+    ['Duration not recorded', '', null],
+    ['0 turns', '', null],
+    ['Unmetered', '', null],
+  ]);
 });

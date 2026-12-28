@@ -1,7 +1,9 @@
-import { html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import type { EvalDatasetCase } from '@farmslot/protocol';
+
+import { colors } from '../../styles/theme-tokens.js';
 
 import { intakeReceipt } from './eval-dataset-model.js';
 import { datasetStyles } from './eval-dataset-styles.js';
@@ -42,22 +44,28 @@ export class EvalIntakeView extends LitElement {
   override render() {
     const { metadata, problemStatement, promptOrigin } = this.entry;
     const before = this.receipt?.before ?? metadata?.originalText;
-    const after = this.receipt?.after ?? problemStatement;
+    // The stored prompt has its own section; only a receipt can show one the case lacks.
+    const after = problemStatement == null ? this.receipt?.after : undefined;
     const diff = this.receipt?.diff ?? metadata?.beforeAfterDiff;
-    return html`<section class="eval-panel">
-      <div class="eval-panel-head">
-        <strong>Intake · before / after</strong
-        ><small>${promptOrigin ?? 'Origin not recorded'}</small>
-      </div>
+    const stored = [metadata?.originalText, metadata?.beforeAfterDiff].some(
+      (text) => typeof text === 'string',
+    );
+    return html`<details class="eval-panel" data-testid="eval-intake" ?open=${stored}>
+      <summary>
+        <strong>Intake · original ticket and diff</strong>
+        <small>${stored ? (promptOrigin ?? 'Origin not recorded') : 'Not stored'}</small>
+      </summary>
       <div class="cards">
         <div>
           <h3>Before · ticket</h3>
           <pre>${typeof before === 'string' ? before : 'Original text not stored.'}</pre>
         </div>
-        <div>
-          <h3>After · worker prompt</h3>
-          <pre>${after ?? 'Prompt not stored.'}</pre>
-        </div>
+        ${after === undefined
+          ? nothing
+          : html`<div>
+              <h3>After · worker prompt</h3>
+              <pre>${after}</pre>
+            </div>`}
       </div>
       <h3>Intake diff</h3>
       ${typeof diff !== 'string'
@@ -91,7 +99,26 @@ ${diff
           </button>`
         : nothing}
       ${this.error ? html`<p role="alert">${this.error}</p>` : nothing}
-    </section>`;
+    </details>`;
   }
-  static override styles = datasetStyles;
+  static override styles = [
+    datasetStyles,
+    css`
+      summary {
+        cursor: pointer;
+        border-radius: 4px;
+      }
+      summary:hover {
+        background: ${unsafeCSS(colors.bgCardHover)};
+      }
+      summary:focus-visible {
+        outline: 2px solid ${unsafeCSS(colors.accent)};
+        outline-offset: 2px;
+      }
+      summary small {
+        display: inline;
+        margin-left: 8px;
+      }
+    `,
+  ];
 }

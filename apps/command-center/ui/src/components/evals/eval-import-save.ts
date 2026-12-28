@@ -36,10 +36,10 @@ async function readCase(target: EvalImportTarget): Promise<EvalImportCase> {
   for (const { id } of evalImportSources(target)) {
     let found: EvalImportCase;
     try {
-      const { experimentManifest } = await readStored(
+      const { experimentManifest, run } = await readStored(
         resourceQuery<EvalTrialResultGetResult>(Methods.EVAL_TRIAL_RESULT_GET, { runId: id }),
       );
-      found = evalImportCase(experimentManifest?.case, target.title, target.project);
+      found = evalImportCase(experimentManifest?.case, target.title, target.project, run);
     } catch (error) {
       // Shown on the target's own row; the remaining targets are still worth reading.
       found = { problem: `Its trial record could not be read: ${reason(error)}` };

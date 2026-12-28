@@ -1,0 +1,5 @@
+- An eval case shows its pull request, Jira ticket, base and merge commits as links under its title, with its domain, split, cohort and merge date. They can be edited there and never reach a worker.
+- Eval cases switch from a `Case X of Y` list between Previous and Next, and `Launch trial` opens Launch with only that case picked.
+- The worker prompt of an eval case is formatted and has a Copy button. Its intake stays closed when nothing was stored.
+- Live trials of an eval case show side by side with their status, duration, turns and cost against a baseline you can pin, and link to Run details and the diff.
+- Cases imported from past runs keep the pull request, commits and Jira ticket their run recorded.

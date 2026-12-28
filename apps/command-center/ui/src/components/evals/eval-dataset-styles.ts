@@ -1,6 +1,6 @@
 import { css, unsafeCSS } from 'lit';
 
-import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
+import { colors } from '../../styles/theme-tokens.js';
 import { planningChoiceStyles } from '../shared/planning-controls.js';
 
 import { armResourceStyles } from './eval-cockpit-arm-resources.js';
@@ -222,20 +222,21 @@ export const datasetStyles = [
   `,
 ];
 
-/** Every case of the open dataset, one press apart, and the wider detail its matrix needs. */
-export const caseListStyles = css`
+/** The case switcher, and the wider detail the matrix needs. */
+export const caseSwitchStyles = css`
   :host {
     --eval-split-columns: minmax(300px, 1fr) minmax(0, 2fr);
   }
-  .case-list {
+  .case-switch label {
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
-    max-height: 128px;
-    overflow-y: auto;
-    padding: 3px;
+    min-width: 0;
+    white-space: nowrap;
   }
-  .case-list button[aria-current='true'] {
-    ${unsafeCSS(selectedItemDeclarations)}
+  .case-switch select {
+    width: 220px;
+    min-width: 0;
+    text-overflow: ellipsis;
   }
 `;

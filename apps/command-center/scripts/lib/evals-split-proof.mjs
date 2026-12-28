@@ -101,7 +101,9 @@ async function proveDatasetPanel(context, size) {
   await press(context, runs.dataset);
   await drive.click(`all.find(e=>e.classList?.contains('case')&&e.closest('.matrix')&&shown(e))`);
   await reach(context, (s) => /Back to matrix/.test(s.detail), 'case detail');
-  await drive.click("ids('eval-case-choice')[2]");
+  await drive.click("id('eval-case-next')");
+  await drive.reach((s) => /evalCase=/.test(s.hash), 'the next case');
+  await drive.click("id('eval-case-next')");
   await drive.reach((s) => /evalCase=/.test(s.hash), 'case in the link');
   const seen = await reach(context, (s) => /41020/.test(s.detail), 'another case in one press');
   assert.equal(seen.mode, size === 'desktop' ? 'split' : 'detail-only');
