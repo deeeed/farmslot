@@ -1,0 +1,1 @@
+- `farmslot-session` tells native sessions to message other Farmslot sessions with `farmslot chat send`, not runner-local tools or a plain-text ending.

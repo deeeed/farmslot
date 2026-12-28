@@ -55,6 +55,10 @@ resolve_capture_helper_bin() {
   npm_root="$(npm root -g 2>/dev/null || true)"
   local command_path=""
   command_path="$(command -v capture-helper 2>/dev/null || true)"
+  # Same order as packages/protocol/src/node/capture-helper-path.ts: the app bundle ranks after
+  # overrides and the checkout, before npm and PATH. Set the directory to empty to skip /Applications.
+  local system_apps="${FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR-/Applications}"
+  local in_app="Farmslot.app/Contents/Helpers/capture-helper"
   local candidate native
   for candidate in \
     "${CAPTURE_HELPER_PATH:-}" \
@@ -63,6 +67,8 @@ resolve_capture_helper_bin() {
     "${repo_root:+${npm_pkg:+${repo_root}/node_modules/${npm_pkg}/native/capture-helper}}" \
     "${repo_root:+${repo_root}/node_modules/@farmslot/capture-helper/native/capture-helper}" \
     "${repo_root:+${repo_root}/node_modules/@siteed/capture-helper/native/capture-helper}" \
+    "${system_apps:+${system_apps}/${in_app}}" \
+    "${HOME:+${HOME}/Applications/${in_app}}" \
     "${HOME:+${npm_pkg:+${HOME}/.npm-global/lib/node_modules/${npm_pkg}/native/capture-helper}}" \
     "${HOME:+${HOME}/.npm-global/lib/node_modules/@farmslot/capture-helper/native/capture-helper}" \
     "${HOME:+${HOME}/.npm-global/lib/node_modules/@siteed/capture-helper/native/capture-helper}" \

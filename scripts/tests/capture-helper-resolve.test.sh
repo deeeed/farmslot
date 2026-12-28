@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/lib/capture-helper.sh resolution precedence tests:
 # CAPTURE_HELPER_PATH > SITEED_CAPTURE_HELPER_BIN > packages/capture-helper/native/capture-helper
-# > node_modules/@farmslot/capture-helper > legacy @siteed/capture-helper > PATH.
+# > node_modules/@farmslot/capture-helper > /Applications/Farmslot.app > ~/Applications/Farmslot.app
+# > global npm (@farmslot, then legacy @siteed) > PATH.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -54,7 +55,7 @@ PATH_HELPER="$FAKE_PATH_BIN/capture-helper"
 make_exec "$PATH_HELPER"
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
 )"
 assert_eq "PATH fallback" "$actual" "$PATH_HELPER"
@@ -64,7 +65,7 @@ LEGACY_NPM_ROOT="$NPM_GLOBAL_ROOT/@siteed/capture-helper/native/capture-helper"
 make_exec "$LEGACY_NPM_ROOT"
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
 )"
 assert_eq "legacy @siteed npm-root beats PATH" "$actual" "$LEGACY_NPM_ROOT"
@@ -72,7 +73,7 @@ assert_eq "legacy @siteed npm-root beats PATH" "$actual" "$LEGACY_NPM_ROOT"
 # 2b. Legacy @siteed/capture-helper still resolves even when FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE=@farmslot/capture-helper
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE="@farmslot/capture-helper" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
 )"
@@ -83,7 +84,7 @@ LEGACY_HOME_GLOBAL="$FAKE_HOME/.npm-global/lib/node_modules/@siteed/capture-help
 make_exec "$LEGACY_HOME_GLOBAL"
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
 )"
 assert_eq "legacy @siteed HOME/.npm-global beats npm-root" "$actual" "$LEGACY_HOME_GLOBAL"
@@ -93,7 +94,7 @@ REPO_SCOPED="$FAKE_REPO/node_modules/@farmslot/capture-helper/native/capture-hel
 make_exec "$REPO_SCOPED"
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
 )"
 assert_eq "node_modules/@farmslot/capture-helper beats legacy @siteed" "$actual" "$REPO_SCOPED"
@@ -103,7 +104,7 @@ MONOREPO_BIN="$FAKE_REPO/packages/capture-helper/native/capture-helper"
 make_exec "$MONOREPO_BIN"
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
 )"
 assert_eq "monorepo packages/capture-helper beats node_modules" "$actual" "$MONOREPO_BIN"
@@ -113,7 +114,7 @@ ENV_LEGACY="$WORK/env-legacy-capture-helper"
 make_exec "$ENV_LEGACY"
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     SITEED_CAPTURE_HELPER_BIN="$ENV_LEGACY" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
 )"
@@ -126,7 +127,7 @@ make_exec "$WRAPPER_PKG/native/capture-helper"
 ln -s "$WRAPPER_PKG/bin/capture-helper.js" "$WORK/capture-helper-shim"
 actual="$(
   env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
-    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="" \
     SITEED_CAPTURE_HELPER_BIN="$ENV_LEGACY" \
     CAPTURE_HELPER_PATH="$WORK/capture-helper-shim" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
@@ -149,5 +150,50 @@ assert_eq "install.sh capture_helper_bin resolves monorepo native binary" "$actu
 default_npm_expr="$(grep -oE 'FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE:-[^}"]+' "$REPO_ROOT/install.sh" | head -1)"
 default_npm_pkg="${default_npm_expr#FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE:-}"
 assert_eq "install.sh default npm package" "$default_npm_pkg" "@farmslot/capture-helper"
+
+# 10. App bundle ranks after overrides and the checkout, before npm and PATH, as in Node's
+# capture-helper-path.ts. Removing +x from each winner must hand over to the next one.
+APP_ROOT="$WORK/app-bundle"
+IN_APP="Farmslot.app/Contents/Helpers/capture-helper"
+RANKED=(
+  "$APP_ROOT/override-capture-helper"
+  "$APP_ROOT/siteed-capture-helper"
+  "$APP_ROOT/repo/packages/capture-helper/native/capture-helper"
+  "$APP_ROOT/repo/node_modules/@farmslot/capture-helper/native/capture-helper"
+  "$APP_ROOT/system/$IN_APP"
+  "$APP_ROOT/home/Applications/$IN_APP"
+  "$APP_ROOT/home/.npm-global/lib/node_modules/@farmslot/capture-helper/native/capture-helper"
+  "$LEGACY_NPM_ROOT"
+  "$PATH_HELPER"
+)
+for helper in "${RANKED[@]}"; do make_exec "$helper"; done
+resolve_ranked() {
+  env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$APP_ROOT/home" \
+    CAPTURE_HELPER_PATH="${RANKED[0]}" \
+    SITEED_CAPTURE_HELPER_BIN="${RANKED[1]}" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$APP_ROOT/repo" \
+    FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR="$1" \
+    bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
+}
+for helper in "${RANKED[@]}"; do
+  assert_eq "app-bundle precedence" "$(resolve_ranked "$APP_ROOT/system")" "$helper"
+  chmod -x "$helper"
+done
+
+# 11. An empty applications directory skips the system bundle, not the per-user one.
+chmod +x "${RANKED[4]}" "${RANKED[5]}"
+assert_eq "empty applications dir" "$(resolve_ranked "")" "${RANKED[5]}"
+
+# 12. Unset, the system directory is /Applications. Compared only, so no app needs installing.
+SYSTEM_HELPER="/Applications/$IN_APP"
+expected="${RANKED[5]}"
+[ ! -x "$SYSTEM_HELPER" ] || expected="$SYSTEM_HELPER"
+actual="$(
+  env -i PATH="$STUB_BIN:/usr/bin:/bin" HOME="$APP_ROOT/home" \
+    bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
+)"
+assert_eq "default applications dir" "$actual" "$expected"
+grep -qF 'FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR-/Applications}' "$HELPER_LIB" ||
+  fail "system applications directory must default to /Applications"
 
 echo "[capture-helper-resolve] PASS"
