@@ -24,6 +24,8 @@ import {
 import '../../config/dispatch-preferences-section.js';
 import '../native-subagents-ui.js';
 
+import { gateway } from '../../../gateway-client.js';
+import { renderChatSkeleton } from '../../shared/loading-skeletons.js';
 import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
 import {
   resolveCommandCenterComposerState,
@@ -292,9 +294,11 @@ function renderActiveSessionBody(
             )}
             ${renderPendingLocalCommand(host, session, lastReceipt)}
             ${!host.transcript.events.length
-              ? html`<p class="empty">
-                  ${host.caughtUp ? 'Send a task to begin.' : 'Loading conversation…'}
-                </p>`
+              ? host.caughtUp
+                ? html`<p class="empty">Send a task to begin.</p>`
+                : renderChatSkeleton(
+                    host.connected ? 'Loading conversation' : 'Reconnecting to the gateway',
+                  )
               : nothing}
             <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
           </div>
@@ -414,9 +418,10 @@ function renderMainContent(
       sessionAnalytics,
       historyWindow,
     );
-  return html`<p class="empty">
-    ${host.selectedId ? 'Loading saved session…' : 'Connect to the gateway to choose a runner.'}
-  </p>`;
+  if (host.selectedId) return renderChatSkeleton('Loading saved session');
+  if (gateway.connectionState === 'connecting')
+    return renderChatSkeleton('Connecting to the gateway');
+  return html`<p class="empty">Connect to the gateway to choose a runner.</p>`;
 }
 
 export function renderNativeSessionView(host: NativeSessionViewState) {

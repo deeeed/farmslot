@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { gunzipSync } from 'node:zlib';
 
 import {
   buildUiBundleManifest,
@@ -207,4 +208,103 @@ test('serveStaticUi sends baseline CSP and hardening headers on index.html and a
   assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(assetRes.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(assetRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+});
+
+test('static UI: gzip, 404 for missing assets, immutable only under assets, and HEAD like GET', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-static-ui-http-'));
+  const uiDist = join(dir, 'dist');
+  await mkdir(join(uiDist, 'assets'), { recursive: true });
+  const index = `<!doctype html><title>Command Center</title>${'<p>shell</p>'.repeat(200)}`;
+  const script = 'console.log("farmslot");\n'.repeat(500);
+  const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  await writeFile(join(uiDist, 'index.html'), index);
+  await writeFile(join(uiDist, 'sw.js'), '// worker');
+  await writeFile(join(uiDist, 'assets', 'index-abc123.js'), script);
+  await writeFile(join(uiDist, 'assets', 'logo-abc123.png'), image);
+
+  const server = await startTestServer((req, res) => {
+    if (!serveStaticUi(req, res, { uiDistDir: uiDist })) {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  t.after(async () => {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  /** The bytes on the wire: fetch would undo the encoding and hide the length. */
+  const send = (method: string, path: string, encoding?: string) =>
+    new Promise<{ status?: number; headers: IncomingMessage['headers']; body: Buffer }>(
+      (resolveResponse, reject) => {
+        const headers = encoding ? { 'Accept-Encoding': encoding } : {};
+        httpRequest(`${server.origin}${path}`, { method, headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () =>
+            resolveResponse({
+              status: res.statusCode,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            }),
+          );
+        })
+          .on('error', reject)
+          .end();
+      },
+    );
+
+  const asset = '/assets/index-abc123.js';
+  for (const [path, source] of [
+    ['/', index],
+    [asset, script],
+  ]) {
+    const zipped = await send('GET', path, 'br, gzip');
+    assert.equal(zipped.status, 200);
+    assert.equal(zipped.headers['content-encoding'], 'gzip');
+    assert.equal(zipped.headers.vary, 'Accept-Encoding');
+    assert.equal(zipped.headers['content-length'], String(zipped.body.byteLength));
+    assert.ok(zipped.body.byteLength < source.length / 2);
+    assert.equal(gunzipSync(zipped.body).toString(), source);
+
+    for (const refused of [undefined, 'br', 'gzip;q=0, *']) {
+      const plain = await send('GET', path, refused);
+      assert.equal(plain.headers['content-encoding'], undefined);
+      assert.equal(plain.headers.vary, 'Accept-Encoding');
+      assert.equal(plain.headers['content-length'], String(source.length));
+      assert.equal(plain.body.toString(), source);
+    }
+    for (const encoding of [undefined, 'gzip']) {
+      const get = await send('GET', path, encoding);
+      const head = await send('HEAD', path, encoding);
+      assert.equal(head.status, 200);
+      assert.equal(head.body.byteLength, 0);
+      const { date: _get, ...expected } = get.headers;
+      const { date: _head, ...actual } = head.headers;
+      assert.deepEqual(actual, expected);
+    }
+  }
+
+  const png = await send('GET', '/assets/logo-abc123.png', 'gzip');
+  assert.equal(png.headers['content-encoding'], undefined);
+  assert.equal(png.headers.vary, undefined);
+  assert.deepEqual(png.body, image);
+
+  const immutable = 'public, max-age=31536000, immutable';
+  assert.equal((await send('GET', asset)).headers['cache-control'], immutable);
+  assert.equal((await send('GET', '/')).headers['cache-control'], 'no-cache');
+  assert.equal((await send('GET', '/sw.js')).headers['cache-control'], 'no-cache');
+
+  for (const path of ['/assets/index-old.js', '/assets/', '/assets', '/assets/..%2f..%2fsecret'])
+    for (const method of ['GET', 'HEAD']) {
+      const missing = await send(method, path, 'gzip');
+      assert.equal(missing.status, 404, `${method} ${path}`);
+      assert.equal(missing.headers['cache-control'], 'no-store');
+      assert.doesNotMatch(missing.body.toString(), /<!doctype/);
+    }
+  assert.equal((await send('GET', '/runs/some-route')).body.toString(), index);
+  assert.equal((await send('POST', '/')).status, 404);
+
+  // A rebuilt file is compressed again, never answered from the older build.
+  await writeFile(join(uiDist, 'index.html'), '<!doctype html><title>Next build</title>');
+  assert.match(gunzipSync((await send('GET', '/', 'gzip')).body).toString(), /Next build/);
 });

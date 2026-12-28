@@ -11,12 +11,22 @@ export function linkOnlyTarget(machine: string): { host: string; ssh_user: strin
   return { host: `${machine}${LINK_ONLY_SUFFIX}`, ssh_user: LINK_ONLY_USER };
 }
 
+/** Whether a pool names no host to reach over SSH, as for a machine behind NAT. */
+export function hasNoSshTarget(pool: object): boolean {
+  const host = 'host' in pool ? pool.host : undefined;
+  return typeof host !== 'string' || !host.trim() || host.endsWith(LINK_ONLY_SUFFIX);
+}
+
 /**
  * Applied to every pool file as it is read, so that a hand edit cannot give a registered machine
- * SSH, review capacity or an enabled slot.
+ * SSH, review capacity or an enabled slot. An operator's pool without a host keeps its slots and
+ * gets the target that reaches nothing.
  */
 export function linkOnlyPool(pool: object): object {
-  if (!('registration' in pool) || pool.registration === undefined) return pool;
+  if (!('registration' in pool) || pool.registration === undefined)
+    return 'machine' in pool && hasNoSshTarget(pool)
+      ? { ...pool, ...linkOnlyTarget(String(pool.machine)) }
+      : pool;
   const slots: unknown[] = 'slots' in pool && Array.isArray(pool.slots) ? pool.slots : [];
   return {
     ...pool,
@@ -37,6 +47,6 @@ export function assertNoLinkOnlySsh(argv: readonly string[]): void {
   const named = argv.join(' ').match(/link-only@([\w.-]+)\.link-only\.invalid/u);
   if (named)
     throw new Error(
-      `${named[1]} is a member's machine. The gateway reaches it only through its node connection, never over SSH.`,
+      `${named[1]} has no SSH target. The gateway reaches it only through its node connection, never over SSH.`,
     );
 }

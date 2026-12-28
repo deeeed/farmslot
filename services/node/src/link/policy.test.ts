@@ -4,20 +4,36 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { configuredNodeLinkEnabled, NODE_LINK_FLAG } from '@farmslot/protocol/node/slot-by-repo';
+import { configuredNodeLinkMode, NODE_LINK_FLAG } from '@farmslot/protocol/node/slot-by-repo';
 
-test('pilot defaults off and remains configured while its socket is absent', async (t) => {
+import { offersNodeLink } from './offer.js';
+
+test('the pool alone decides the link mode, whether or not its socket is present', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'node-link-policy-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  assert.equal(configuredNodeLinkEnabled('fixture', root), false);
-  await writeFile(path.join(root, 'fixture.json'), JSON.stringify({ machine: 'fixture', env: {} }));
-  assert.equal(configuredNodeLinkEnabled('fixture', root), false);
+  assert.equal(configuredNodeLinkMode('fixture', root), 'unset');
+  await writeFile(
+    path.join(root, 'fixture.json'),
+    JSON.stringify({ machine: 'fixture', host: 'fixture.example', ssh_user: 'dev', env: {} }),
+  );
+  assert.equal(configuredNodeLinkMode('fixture', root), 'unset');
   await writeFile(
     path.join(root, 'fixture.json'),
     JSON.stringify({ machine: 'fixture', env: { [NODE_LINK_FLAG]: '1' } }),
   );
-  assert.equal(configuredNodeLinkEnabled('fixture', root), true);
+  assert.equal(configuredNodeLinkMode('fixture', root), 'on');
   // No connection registry participates in this decision, so disconnect cannot enable SSH.
-  assert.equal(configuredNodeLinkEnabled('fixture', root), true);
-  assert.throws(() => configuredNodeLinkEnabled('../other', root), /identity/);
+  assert.equal(configuredNodeLinkMode('fixture', root), 'on');
+  assert.throws(() => configuredNodeLinkMode('../other', root), /identity/);
+});
+
+test('a node offers its link unless its pool turns it off, given an issued identity', () => {
+  const issued = { subjectKind: 'node', generation: 0 };
+  assert.equal(offersNodeLink('unset', issued), true);
+  assert.equal(offersNodeLink('no-ssh', issued), true);
+  assert.equal(offersNodeLink('off', issued), false);
+  assert.equal(offersNodeLink('unset', { subjectKind: 'operator', generation: 0 }), false);
+  assert.equal(offersNodeLink('unset', undefined), false);
+  // The explicit setting still fails loudly in the handshake when the identity is missing.
+  assert.equal(offersNodeLink('on', undefined), true);
 });

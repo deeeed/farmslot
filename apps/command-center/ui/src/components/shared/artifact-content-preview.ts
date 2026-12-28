@@ -7,6 +7,7 @@ import { colors } from '../../styles/theme-tokens.js';
 
 import { artifactContentPreviewWindow } from './artifact-content-search-model.js';
 import { gatewayMediaSrc } from './gateway-media-src.js';
+import { renderFileSkeleton } from './loading-skeletons.js';
 import { renderMediaFallbackPane } from './media-preview-pane.js';
 import { mediaPreviewPaneStyles } from './media-preview-pane-styles.js';
 import { isNonTextWorkspaceFile } from './workspace-file-preview.js';
@@ -135,7 +136,7 @@ export class ArtifactContentPreview extends LitElement {
       ${this.error
         ? html`<p role="status">${this.error}</p>`
         : this.text === undefined
-          ? html`<p>Loading file…</p>`
+          ? renderFileSkeleton('Loading file')
           : html`<pre aria-label="File contents">
 ${window!.lines.map(
                 (line, index) =>

@@ -2,6 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import { inferMimeTypeFromPath } from '../../utils/artifact-file-types.js';
 
+import { renderImageSkeleton } from './loading-skeletons.js';
 import {
   AUDIO_PLAYBACK_RATES,
   formatMediaByteSize,
@@ -130,7 +131,7 @@ export function renderImagePreviewPane(ctx: ImagePreviewPaneContext): TemplateRe
                 }}
                 @error=${() => ctx.onLoadError?.('Unable to decode image preview.')}
               />`
-            : html`<p class="empty">Loading image…</p>`}
+            : renderImageSkeleton('Loading image')}
         </div>`}
   </div>`;
 }

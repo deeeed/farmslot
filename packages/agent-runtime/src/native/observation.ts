@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { type FSWatcher, statSync, watch } from 'node:fs';
+import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { NativeProfileStatusResult } from '@farmslot/protocol';
@@ -12,6 +12,7 @@ import {
 } from './account-profiles.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
 import { nearestDirectory, scanObservedHost, statIfPresent } from './observation-host.js';
+import { DirectoryWatchers } from './observation-watchers.js';
 import { routeNativeProfile } from './profile-service.js';
 import { sessionWork } from './session-work.js';
 import {
@@ -32,9 +33,6 @@ export {
   readsNativeSessions,
   sameNativeSource,
 } from './source-receipt.js';
-
-/** Recursive fs.watch is native on macOS and Windows; on Linux it is per-file and inode-bound. */
-const REARM_EVERY_EVENT = process.platform === 'linux';
 
 export interface NativeSourceSnapshot {
   digest: string;
@@ -63,8 +61,10 @@ export function canonicalTrustedExecutablesDigest(
 
 /** One process owner per host. Observes durable journal commits, including other processes. */
 export class NativeHostObservation {
-  private watchers: FSWatcher[] = [];
-  private armedIdentity = '';
+  private readonly watchers = new DirectoryWatchers(
+    () => void this.changed(),
+    () => this.fail('watcher-error'),
+  );
   private receipt: NativeSourceReceipt;
   /** The receipt revision of the last session change, so session reads outlive profile samples. */
   private sessionRevision = 0;
@@ -239,8 +239,7 @@ export class NativeHostObservation {
     this.generation++;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
+    this.watchers.close();
     if (this.receipt.ready) this.fail('source-stopped');
   }
 
@@ -379,42 +378,25 @@ export class NativeHostObservation {
     if (changed.includes('native-session')) this.sessionRevision = this.receipt.revision;
     this.publish(this.current());
   }
-  /** Re-arms only when a watched directory moved, appeared or was replaced. Closing a
-   * recursive watcher blocks the event loop for seconds on a large tree, so unchanged
-   * targets keep their watchers across events. Linux is the exception: Node emulates
-   * recursive watching there with per-file inotify watchers that stay on a replaced file's
-   * old inode, so every event re-arms to follow atomic metadata commits. */
+  /**
+   * Watches the directories a scan reads, and nothing below them: the native root, its `sessions`
+   * (whose metadata receipt every commit replaces) and the account configuration's directory. The
+   * workspaces, caches and run records under the same home never reach a scan. Re-arms only when a
+   * watched directory moved, appeared or was replaced.
+   */
   private arm(force = true): void {
-    const targets = new Map<string, boolean>();
-    const root = nearestDirectory(this.client.root);
-    targets.set(root, root === this.client.root);
-    const configParent = nearestDirectory(dirname(providerAccountsConfigPath(this.home)));
-    targets.set(configParent, targets.get(configParent) ?? false);
+    const targets = new Set([
+      nearestDirectory(this.client.root),
+      nearestDirectory(join(this.client.root, 'sessions')),
+      nearestDirectory(dirname(providerAccountsConfigPath(this.home))),
+    ]);
     const identity = [...targets]
-      .map(([path, recursive]) => {
+      .map((path) => {
         const stats = statSync(path);
-        return `${path}\0${recursive}\0${stats.dev}:${stats.ino}`;
+        return `${path}\0${stats.dev}:${stats.ino}`;
       })
       .join('\n');
-    if (!force && !REARM_EVERY_EVENT && this.watchers.length > 0 && identity === this.armedIdentity)
-      return;
-    for (const watcher of this.watchers) watcher.close();
-    this.watchers = [];
-    this.armedIdentity = identity;
-
-    for (const [path, recursive] of targets) {
-      const watcher = watch(path, { recursive }, (_event, filename) => {
-        // Streaming hosts commit a small metadata receipt on semantic transitions.
-        // Text appends are delivered by the existing host socket, never journal rescans.
-        const name = filename?.toString();
-        if (name && (name.endsWith('.journal') || name.endsWith('.tmp'))) return;
-        void this.changed();
-      });
-      watcher.on('error', () => {
-        this.fail('watcher-error');
-      });
-      this.watchers.push(watcher);
-    }
+    this.watchers.arm([...targets], identity, force);
   }
   private async changed(): Promise<void> {
     if (this.stopped) return;

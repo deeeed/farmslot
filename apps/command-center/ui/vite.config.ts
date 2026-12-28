@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { resolve } from 'path';
@@ -111,6 +112,30 @@ const LAZY_CLIENT_CACHE_MODULES = [
 export default defineConfig({
   base,
   plugins: [
+    {
+      name: 'shell-worker',
+      apply: 'build',
+      generateBundle: {
+        order: 'post',
+        handler(_options, bundle) {
+          const source = readFileSync(
+            resolve(__dirname, 'src/service-worker/shell-worker.js'),
+            'utf8',
+          );
+          // Fingerprinted names change with their content, so they name the build.
+          const version = createHash('sha256')
+            .update(source)
+            .update(Object.keys(bundle).sort().join('\n'))
+            .digest('hex')
+            .slice(0, 16);
+          this.emitFile({
+            type: 'asset',
+            fileName: 'sw.js',
+            source: source.replace('__SHELL_VERSION__', version),
+          });
+        },
+      },
+    },
     {
       name: 'operator-ui-reload-policy',
       configureServer(server) {

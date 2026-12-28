@@ -10,6 +10,7 @@ import type {
 
 import type { EditorId } from '../../../utils/editor-links.js';
 import type { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
+import { renderFileSkeleton } from '../../shared/loading-skeletons.js';
 import {
   buildChangeTree,
   collectTreeDirPaths,
@@ -170,9 +171,8 @@ function renderPreviewContent(state: WorkspacePresenterState, actions: Workspace
     }
     return actions.renderDiff(state.diff);
   }
-  return html`<p class="empty">
-    ${state.loading ? 'Loading workspace…' : 'Select a file to inspect.'}
-  </p>`;
+  if (state.loading) return renderFileSkeleton('Loading workspace');
+  return html`<p class="empty">Select a file to inspect.</p>`;
 }
 
 function renderWorkspaceNavContent(

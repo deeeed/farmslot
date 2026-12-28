@@ -8,7 +8,7 @@
 // Desktop clients also sync the built bundle over /api/ui-bundle/manifest and
 // /api/ui-bundle/files/<path> while preserving their local 127.0.0.1/cc/ origin.
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, type Stats, statSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join, normalize, relative, resolve, sep } from 'node:path';
@@ -16,6 +16,7 @@ import { join, normalize, relative, resolve, sep } from 'node:path';
 import { farmslotRoot } from '../core/index.js';
 
 import { mimeForPath } from './filesystem/range-serving.js';
+import { sendUiFile } from './static-ui-response.js';
 
 const UI_DIST = resolve(farmslotRoot(), 'apps', 'command-center', 'ui', 'dist');
 
@@ -434,19 +435,27 @@ export async function serveUiBundleRoute(
 export const STATIC_UI_CSP =
   "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+/** A file's stats, or undefined when no regular file is there. */
+function regularFile(path: string): Stats | undefined {
+  const stats = statSync(path, { throwIfNoEntry: false });
+  return stats?.isFile() ? stats : undefined;
+}
+
 /**
- * Serve a GET request from the built UI bundle. Returns false (caller 404s) when
- * no bundle exists. With a bundle present, real files are served directly and any
- * other path falls back to index.html so the SPA's client-side routes resolve.
+ * Serve a GET or HEAD request from the built UI bundle. Returns false (caller 404s) when no bundle
+ * exists. With a bundle present, real files are served directly, a missing `/assets/*` file is a 404,
+ * and any other path falls back to index.html so the SPA's client-side routes resolve.
  */
 export function serveStaticUi(
   req: IncomingMessage,
   res: ServerResponse,
   options?: { uiDistDir?: string },
 ): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   const uiDistDir = options?.uiDistDir ?? UI_DIST;
   const indexHtml = join(uiDistDir, 'index.html');
-  if (!existsSync(indexHtml)) return false;
+  const indexStats = regularFile(indexHtml);
+  if (!indexStats) return false;
 
   let requestPath: string;
   try {
@@ -455,28 +464,37 @@ export function serveStaticUi(
     // Malformed percent-encoding is never a real asset — let the caller 404.
     return false;
   }
+  if (requestPath.includes('\0')) return false;
 
   const candidate = normalize(join(uiDistDir, requestPath));
   // Reject path traversal: the resolved file must stay inside uiDistDir.
-  const inside = candidate === uiDistDir || candidate.startsWith(uiDistDir + sep);
-  const isFile = inside && existsSync(candidate) && statSync(candidate).isFile();
-  const target = isFile ? candidate : indexHtml;
+  const found = candidate.startsWith(uiDistDir + sep) ? regularFile(candidate) : undefined;
+  const isAsset = candidate.startsWith(join(uiDistDir, 'assets') + sep);
+  if (!found && (isAsset || /^\/assets(\/|$)/.test(requestPath))) {
+    // Never the document: a proxy that caches `/assets/` for a year would keep it under a script's name.
+    res.writeHead(404, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(req.method === 'HEAD' ? undefined : 'Not found');
+    return true;
+  }
+  const target = found ? candidate : indexHtml;
 
-  // Vite fingerprints asset filenames (immutable); index.html must revalidate so
-  // a fresh build is picked up on the next load.
-  const isDocument = target === indexHtml;
-  res.writeHead(200, {
+  // Vite fingerprints the filenames under assets/, so those never change. Everything else, such as
+  // index.html and the service worker, must revalidate so the next load picks up a fresh build.
+  sendUiFile(req, res, target, found ?? indexStats, {
     'Content-Type': mimeForPath(target),
-    'Cache-Control': isDocument ? 'no-cache' : 'public, max-age=31536000, immutable',
+    'Cache-Control': isAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
-    ...(isDocument ? { 'Content-Security-Policy': STATIC_UI_CSP } : {}),
-  });
-  const stream = createReadStream(target);
-  stream.on('error', (err) => {
-    console.error(`[static-ui] read error ${target}: ${err.message}`);
+    ...(target === indexHtml ? { 'Content-Security-Policy': STATIC_UI_CSP } : {}),
+  }).catch((error: unknown) => {
+    // A build that replaces the bundle can remove the file between its stat and its read.
+    console.error(`[static-ui] could not serve ${target}: ${(error as Error).message}`);
+    if (!res.headersSent) res.writeHead(503, { 'Cache-Control': 'no-store', 'Retry-After': '2' });
     res.end();
   });
-  stream.pipe(res);
   return true;
 }

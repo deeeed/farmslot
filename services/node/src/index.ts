@@ -19,7 +19,7 @@ import {
   type ResponseFrame,
 } from '@farmslot/protocol';
 import { startServiceLogCap } from '@farmslot/protocol/node/service-log';
-import { configuredNodeLinkEnabled } from '@farmslot/protocol/node/slot-by-repo';
+import { configuredNodeLinkMode } from '@farmslot/protocol/node/slot-by-repo';
 
 import { handleDeviceRpc, stopAllDeviceControl } from './commands/device-rpc.js';
 import { exec, resolveExecPoolDir } from './commands/exec.js';
@@ -49,6 +49,7 @@ import {
 } from './commands/fs.js';
 import { observeNodeNativeAccount } from './commands/native-account.js';
 import { NativeNodeSessions } from './commands/native-session.js';
+import { optionalExpectedHash, requireNumber, requireString } from './commands/request-params.js';
 import {
   getResourceWatchRuntimeStats,
   type ResourceStatusChange,
@@ -88,6 +89,7 @@ import {
   stopWorkspaceWatch,
 } from './commands/workspace-watch.js';
 import { NodeLinkAgent } from './link/agent.js';
+import { offersNodeLink } from './link/offer.js';
 import { NODE_LINK_CAPABILITIES } from './link/operations.js';
 import {
   AUTH_RETRY_DELAY,
@@ -107,6 +109,7 @@ import {
   registerNode,
   waitsForApproval,
 } from './gateway-handshake.js';
+import { watchGatewaySocket } from './gateway-heartbeat.js';
 import { streamNativeConversation } from './native-conversation-stream.js';
 
 // Cap the install's service log (scripts/deploy-node.sh) before registration is logged.
@@ -129,7 +132,8 @@ const scrollTerminalPane = createTerminalScroller(tmux.tmuxOutput);
 
 const drain = new NodeDrain();
 const execConnections = new Map<WebSocket, ExecRequests>();
-const nodeLinkEnabled = configuredNodeLinkEnabled(MACHINE_NAME, resolveExecPoolDir());
+const nodeLinkMode = configuredNodeLinkMode(MACHINE_NAME, resolveExecPoolDir());
+const nodeLinkEnabled = nodeLinkMode === 'on';
 const nodeLinks = new Map<WebSocket, NodeLinkAgent>();
 type NodeLinkCloseout = { ok: true } | { ok: false; error: unknown };
 const nodeLinkCloseouts = new Map<WebSocket, Promise<NodeLinkCloseout>>();
@@ -190,6 +194,7 @@ function connect(): void {
     ...(nodeLinkEnabled ? { maxPayload: NODE_LINK_LIMITS.frameBytes } : {}),
   });
   ws = socket;
+  watchGatewaySocket(socket);
   const requests = new ExecRequests();
   execConnections.set(socket, requests);
 
@@ -297,6 +302,7 @@ async function handshake(socket: WebSocket): Promise<void> {
     const authentication = await started.authentication;
     step = 'registration';
     const capture = await started.discovery;
+    const offersLink = offersNodeLink(nodeLinkMode, authentication.principal);
     const registered = await registerNode(socket, {
       machine: MACHINE_NAME,
       pid: process.pid,
@@ -307,7 +313,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       execCancellation: true,
       taskRuntime: 1,
       conditionalWrites: true,
-      ...(nodeLinkEnabled ? { nodeLink: NODE_LINK_CAPABILITIES } : {}),
+      ...(offersLink ? { nodeLink: NODE_LINK_CAPABILITIES } : {}),
       terminalInputSequence: tmuxKeepsPaneOptions(tmux.TMUX_VERSION),
       observationCapabilities: NODE_OBSERVATION_CAPABILITIES,
     });
@@ -325,7 +331,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       console.warn(
         'Persistent node-link capability is unavailable on this gateway; legacy node services remain connected.',
       );
-    if (nodeLinkEnabled && registered.nodeLink?.commands === 1) {
+    if (offersLink && registered.nodeLink?.commands === 1) {
       const principal = authentication.principal;
       if (!principal || principal.subjectKind !== 'node' || principal.generation === undefined)
         throw new GatewayRequestError(
@@ -437,34 +443,6 @@ function sendResponse(
   destination.send(JSON.stringify(frame));
 }
 
-// Extract a string param, throwing if missing
-function requireString(params: Record<string, unknown>, key: string): string {
-  const val = params[key];
-  if (typeof val !== 'string') throw new Error(`Missing required string param: ${key}`);
-  return val;
-}
-
-/** A file version precondition: a SHA-256 hex string, or null where the path must not exist. */
-function optionalExpectedHash(
-  params: Record<string, unknown>,
-  absentAllowed: boolean,
-): string | null | undefined {
-  const value = params.expectedHash;
-  if (value === undefined || typeof value === 'string' || (absentAllowed && value === null))
-    return value;
-  throw new Error(
-    absentAllowed ? 'expectedHash must be a string or null' : 'expectedHash must be a string',
-  );
-}
-
-function requireNumber(params: Record<string, unknown>, key: string): number {
-  const val = params[key];
-  if (typeof val !== 'number' || !Number.isFinite(val)) {
-    throw new Error(`Missing required number param: ${key}`);
-  }
-  return val;
-}
-
 /** Screen frames always go to the current gateway socket (it changes on reconnect). */
 const screenTransport: StreamTransport = {
   send: (frame) => {
@@ -510,7 +488,7 @@ async function handleRequest(
 
   try {
     if (frame.method.startsWith('node.link.')) {
-      if (!nodeLinkEnabled)
+      if (nodeLinkMode === 'off')
         throw new NodeLinkFailure('NODE_LINK_DISABLED', 'Node-link pilot is disabled.');
       if (nodeLinkCloseouts.size) {
         // A replacement cannot admit effects until every original owner confirms cleanup.

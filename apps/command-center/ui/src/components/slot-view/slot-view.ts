@@ -46,6 +46,7 @@ import { setPinnedSlotLabel } from '../../utils/pinned-slots-edit.js';
 import { progressReadNotice } from '../../utils/progress-read-status.js';
 import { currentRecoveryEpoch, waitForRecoveryHydration } from '../../utils/reconnect.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
+import { renderChatSkeleton } from '../shared/loading-skeletons.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderSlotPreparePreconditionStrip } from '../shared/slot-prepare-precondition-strip.js';
 import type { FileEntry } from '../workspace/file-tree.js';
@@ -835,7 +836,7 @@ export class SlotView extends SlotViewState {
   override render() {
     const slot = this._slot;
     if (this._loading && !slot) {
-      return html`<div style="padding:24px; color:${colors.textMuted}">Loading...</div>`;
+      return renderChatSkeleton('Loading slot');
     }
     // When no slot data is available (e.g., dev harness with just fileEntries), render workspace only
     const hasSlotData = !!slot;

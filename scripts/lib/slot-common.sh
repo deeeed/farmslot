@@ -145,10 +145,11 @@ is_local() {
 SSH_CONNECT_OPTS=(-o ConnectTimeout=10 -o BatchMode=yes)
 RSYNC_SSH="ssh ${SSH_CONNECT_OPTS[*]}"
 
-# A member's own machine (ADR-084) is reached only through its node connection.
+# A member's own machine (ADR-084), or one whose pool names no host, is reached only through its
+# node connection.
 refuse_link_only() {
   [[ "$1" != *.link-only.invalid ]] || {
-    echo "$2 is a member's machine; the farm never connects to it over SSH." >&2
+    echo "$2 has no SSH target; the farm reaches it only through its node connection." >&2
     return 1
   }
 }

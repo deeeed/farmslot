@@ -615,6 +615,11 @@
       "import": "./dist/node/slot-by-repo.js",
       "default": "./dist/node/slot-by-repo.js"
     },
+    "./node/socket-heartbeat": {
+      "types": "./dist/node/socket-heartbeat.d.ts",
+      "import": "./dist/node/socket-heartbeat.js",
+      "default": "./dist/node/socket-heartbeat.js"
+    },
     "./surfaces/view-links": {
       "types": "./dist/surfaces/view-links.d.ts",
       "import": "./dist/surfaces/view-links.js",

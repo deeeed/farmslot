@@ -1,0 +1,2 @@
+- Watch only the directories session observation reads, instead of everything under the native session root.
+- Poll every 5 seconds, with one warning, when Linux has no file watchers left. Co-Pilot no longer reports its source as unavailable.

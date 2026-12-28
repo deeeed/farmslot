@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
-  configuredNodeLinkEnabled,
+  configuredNodeLinkMode,
   findSlotByRepo,
   isIgnoredPoolFile,
   NODE_LINK_FLAG,
@@ -332,20 +332,20 @@ test('a new backup in the pool directory is listed once, not on every later read
 
 test('node-link policy reads the cached machine pool and still refuses a malformed one', (t) => {
   const dir = tempDir(t);
-  assert.equal(
-    configuredNodeLinkEnabled('m1', join(dir, 'missing')),
-    false,
-    'no pool directory: the pilot stays off',
-  );
-  assert.equal(configuredNodeLinkEnabled('m1', dir), false, 'no machine pool: the pilot stays off');
+  assert.equal(configuredNodeLinkMode('m1', join(dir, 'missing')), 'unset', 'no pool directory');
+  assert.equal(configuredNodeLinkMode('m1', dir), 'unset', 'no machine pool');
   pool(dir, 'm1.json', { machine: 'm1', env: { [NODE_LINK_FLAG]: '1' } });
-  assert.equal(configuredNodeLinkEnabled('m1', dir), true);
+  assert.equal(configuredNodeLinkMode('m1', dir), 'on');
   pool(dir, 'm1.json', { machine: 'm1', env: { [NODE_LINK_FLAG]: '0' } });
-  assert.equal(configuredNodeLinkEnabled('m1', dir), false);
+  assert.equal(configuredNodeLinkMode('m1', dir), 'off');
+  pool(dir, 'm1.json', { machine: 'm1', host: 'm1.example', ssh_user: 'dev' });
+  assert.equal(configuredNodeLinkMode('m1', dir), 'unset');
+  pool(dir, 'm1.json', { machine: 'm1' });
+  assert.equal(configuredNodeLinkMode('m1', dir), 'no-ssh');
   pool(dir, 'm1.json', '{ not json');
-  assert.throws(() => configuredNodeLinkEnabled('m1', dir), SyntaxError);
+  assert.throws(() => configuredNodeLinkMode('m1', dir), SyntaxError);
   pool(dir, 'm1.json', { machine: 'other', env: {} });
-  assert.throws(() => configuredNodeLinkEnabled('m1', dir), /canonical machine pool/);
+  assert.throws(() => configuredNodeLinkMode('m1', dir), /canonical machine pool/);
 });
 
 test('the pool filter follows the environment of each call, not the cached listing', (t) => {
@@ -373,8 +373,8 @@ test('one unreadable pool file does not switch off or fail another machine', (t)
   pool(dir, 'm2.json', { machine: 'm2', env: { [NODE_LINK_FLAG]: '1' } });
   chmodSync(join(dir, 'm2.json'), 0o000);
   try {
-    assert.equal(configuredNodeLinkEnabled('m1', dir), true);
-    assert.throws(() => configuredNodeLinkEnabled('m2', dir), { code: 'EACCES' });
+    assert.equal(configuredNodeLinkMode('m1', dir), 'on');
+    assert.throws(() => configuredNodeLinkMode('m2', dir), { code: 'EACCES' });
   } finally {
     chmodSync(join(dir, 'm2.json'), 0o600);
   }

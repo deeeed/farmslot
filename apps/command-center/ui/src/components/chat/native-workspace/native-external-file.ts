@@ -8,6 +8,7 @@ import '../../diff-viewer/pierre-views.js';
 
 import { gateway } from '../../../gateway-client.js';
 import { colors, fonts } from '../../../styles/theme-tokens.js';
+import { renderFileSkeleton } from '../../shared/loading-skeletons.js';
 import { isTabularPath } from '../../shared/workspace-file-preview.js';
 import {
   nativeExternalFileQuery,
@@ -137,7 +138,7 @@ export class NativeExternalFile extends LitElement {
       </p>`;
     return error
       ? html`<p class="message" role="alert">${error.message}</p>`
-      : html`<p class="message" role="status">Loading…</p>`;
+      : renderFileSkeleton('Loading file');
   }
 }
 

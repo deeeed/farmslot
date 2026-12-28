@@ -1,5 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
+import './hydrating-placeholder.js';
+
 import { reloadWindow } from '../../utils/app-shell-routing.js';
 import type { LazyViewRegistry } from '../../utils/lazy-views.js';
 
@@ -84,9 +86,10 @@ export function renderLazyView<K extends string>(
       </div>
     `;
   }
-  return html`<hydrating-placeholder
-    label=${`Loading ${registry.getLabel(key)}`}
-  ></hydrating-placeholder>`;
+  return html`<farm-hydrating
+    data-skeleton="view"
+    message=${`Loading ${registry.getLabel(key)}`}
+  ></farm-hydrating>`;
 }
 
 export interface RenderLazyOverlayOptions {

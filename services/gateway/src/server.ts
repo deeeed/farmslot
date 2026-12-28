@@ -173,6 +173,7 @@ import {
   startLocalNativeHost,
   stopLocalNativeHostKeeper,
 } from './server/local-native-host.js';
+import { watchNodeSocket } from './server/node-heartbeat.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { activateStreamSubscription } from './server/routes/stream.js';
 import {
@@ -255,6 +256,7 @@ export function createWebSocketServer(
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage) => {
     const clientId = `c${++clientSeq}`;
     let initializedState: ClientState | undefined;
+    watchNodeSocket(ws, _req.socket, () => initializedState?.clientKind === 'node');
 
     // Attach this before credential refresh so even a connection-initialization failure
     // cannot turn a subsequent socket error into an unhandled process error.
