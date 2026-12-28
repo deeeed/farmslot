@@ -1,0 +1,1 @@
+- Drop a frozen peer over `wss://` as soon as over `ws://`: the heartbeat no longer takes its own ping leaving the TLS write buffer for an answer.

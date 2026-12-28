@@ -20,6 +20,7 @@ import {
 } from '@farmslot/recipe-runner/evidence';
 
 import { parseQaResult } from '../qa/completion.js';
+import { isNoRerunDecisionPath } from '../run-completion/no-rerun-evidence.js';
 import {
   resolveSelectedEvidenceRef,
   verifyReadyGatePackageHash,
@@ -212,6 +213,41 @@ export async function readGateRecordedEvidenceSources(
   return sources;
 }
 
+/** A version 1 package frozen without a selected-attempt pointer. */
+async function readUnpointedPublicationSources(
+  run: Run,
+  inventory: readonly ArtifactRef[],
+  bundleRef?: RunArtifactBundleRef,
+): Promise<RecordedEvidenceSource[]> {
+  // A no-rerun decision left the stale attempt out, so only non-recipe captures are frozen.
+  if (
+    !recordedEvidenceRoots(inventory).length &&
+    inventory.some(
+      ({ path: file, purpose }) =>
+        purpose === 'evidence-manifest-source' && isNoRerunDecisionPath(file),
+    )
+  )
+    return [];
+  const sources = inventory.filter(
+    (artifact) =>
+      artifact.purpose === 'evidence-manifest-source' &&
+      path.posix.basename(artifact.path) === 'evidence-manifest.json',
+  );
+  const root = sources.length === 1 ? path.posix.dirname(sources[0]!.path) : undefined;
+  if (!root || !inventory.some((artifact) => artifact.path === `${root}/recipe-invocation.json`))
+    throw new RecordedEvidenceReadError(
+      'evidence-selection-missing',
+      'The gate package has no frozen selected recipe attempt. Refresh the gate package or re-run the recipe.',
+    );
+  return readFrozenRecordedEvidenceSources(
+    run,
+    inventory.filter((artifact) => artifact.path.startsWith(`${root}/`)),
+    [],
+    bundleRef,
+    { selectedArtifactRoot: root },
+  );
+}
+
 /** Publication preparation and consumption share the same frozen attempt selection. */
 export async function readFrozenPublicationRecipeSources(
   run: Run,
@@ -317,26 +353,7 @@ export async function readFrozenPublicationRecipeSources(
       ? [...selectedSources, ...additionalSources]
       : selectedSources;
   }
-  if (contractVersion === 1) {
-    const sources = inventory.filter(
-      (artifact) =>
-        artifact.purpose === 'evidence-manifest-source' &&
-        path.posix.basename(artifact.path) === 'evidence-manifest.json',
-    );
-    const root = sources.length === 1 ? path.posix.dirname(sources[0]!.path) : undefined;
-    if (!root || !inventory.some((artifact) => artifact.path === `${root}/recipe-invocation.json`))
-      throw new RecordedEvidenceReadError(
-        'evidence-selection-missing',
-        'The gate package has no frozen selected recipe attempt. Refresh the gate package or re-run the recipe.',
-      );
-    return readFrozenRecordedEvidenceSources(
-      run,
-      inventory.filter((artifact) => artifact.path.startsWith(`${root}/`)),
-      [],
-      bundleRef,
-      { selectedArtifactRoot: root },
-    );
-  }
+  if (contractVersion === 1) return readUnpointedPublicationSources(run, inventory, bundleRef);
   if (!recordedEvidenceRoots(inventory, selectedKeys).length) return [];
   return readFrozenRecordedEvidenceSources(run, inventory, selectedKeys, bundleRef);
 }

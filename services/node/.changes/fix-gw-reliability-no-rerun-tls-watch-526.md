@@ -1,0 +1,2 @@
+- Reconnect when the gateway freezes behind `wss://`, as already happens over `ws://`.
+- Leave dependency and build directories out of workspace watches, and poll instead of failing when the system has no file watchers left.

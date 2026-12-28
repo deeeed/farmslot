@@ -1764,6 +1764,59 @@ const fixtureGit = (cwd, ...args) =>
     { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
 
+test('concurrent dependency resolutions use their own files and leave none behind', async (t) => {
+  const script = fs.readFileSync(path.join(repo, 'scripts/deploy-node.sh'), 'utf8');
+  const body = /^resolve_farmslot_deps\(\) \(\n[\s\S]*?^RESOLVER$[\s\S]*?^\)$/m.exec(script)?.[0];
+  assert.ok(body, 'deploy-node.sh defines resolve_farmslot_deps');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-node-resolve-test-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  // The real function and resolver; the wrapper only reports which file node was given, and
+  // holds until every invocation has one, so all of them overlap.
+  const count = 4;
+  const run = () => {
+    const child = spawn(
+      'bash',
+      [
+        '-euo',
+        'pipefail',
+        '-c',
+        `${body}
+node() {
+  echo "$1" > "$(mktemp "$TMPDIR/started-XXXXXX")"
+  for ((i = 0; i < 500; i++)); do
+    local started=("$TMPDIR"/started-*)
+    [[ \${#started[@]} -ge ${count} ]] && break
+    sleep 0.02
+  done
+  command node "$@"
+}
+SCRIPT_DIR="$REPO_ROOT/scripts"
+deps="$(resolve_farmslot_deps)"
+echo "$deps"`,
+      ],
+      { env: { ...process.env, REPO_ROOT: repo, TMPDIR: temp }, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    return once(child, 'close').then(([status]) => ({ status, stdout, stderr }));
+  };
+  const results = await Promise.all(Array.from({ length: count }, run));
+  for (const { status, stdout, stderr } of results) {
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^@farmslot\/protocol\tprotocol\t1$/m);
+  }
+  const started = fs.readdirSync(temp).filter((name) => name.startsWith('started-'));
+  const used = started.map((name) => fs.readFileSync(path.join(temp, name), 'utf8').trim());
+  assert.equal(new Set(used).size, count, used.join('\n'));
+  assert.deepEqual(
+    fs.readdirSync(temp).filter((name) => !name.startsWith('started-')),
+    [],
+    'every resolver directory is removed',
+  );
+});
+
 // The real function out of the script, so each version costs a shell call and not a deploy.
 test('yarn_has_age_gate accepts Yarn 4.10.0 and later, and no version it cannot read', () => {
   const script = fs.readFileSync(path.join(repo, 'scripts/deploy-node.sh'), 'utf8');

@@ -1,0 +1,2 @@
+- Leave dependency, build output and cache directories (`node_modules`, `dist`, `.next`, `Pods` and others, at any depth) and Git's object store out of workspace watches. On Linux they no longer use up the system's file watchers.
+- Poll a workspace every 30 seconds, with one warning, when the system has no watcher or file descriptor left, and watch it again once it can.

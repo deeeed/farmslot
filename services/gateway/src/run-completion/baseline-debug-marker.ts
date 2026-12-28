@@ -10,7 +10,7 @@ import { writeAtomicJSON } from '../core/atomic-json.js';
 import { loadSlotVars } from '../core/config.js';
 import { execArgvOnSlot } from '../core/exec.js';
 
-import type { PublicationManifestReadIO } from './publication-artifacts.js';
+import type { PublicationManifestReadIO } from './publication-manifest-file.js';
 
 interface MarkerBaselineReceipt {
   version: 1;

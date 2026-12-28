@@ -1,9 +1,21 @@
 import { execFile as execFileCallback } from 'node:child_process';
-import { type FSWatcher, watch } from 'node:fs';
+import { watch } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { expandTilde } from './fs-watch.js';
+import {
+  ignoredGitDirectory,
+  ignoredWorkspaceDirectory,
+  isWatchLimit,
+  watchTree,
+} from './workspace-tree-watch.js';
+
+/** How often a workspace counts as changed while the system has no watcher to give. */
+const POLL_MS = 30_000;
+/** One warning per process: the limit is the system's, not one workspace's. */
+let warnedOfLimit = false;
+
 interface GitDiscovery {
   code: number;
   stdout: string;
@@ -32,38 +44,41 @@ function discoverGit(cwd: string): Promise<GitDiscovery> {
   );
 }
 
-/** Arm all workspace bytes, names, index and refs. No periodic rereads or following symlinks. */
-export async function armLocalWorkspace(
-  root: string,
+/** Watchers on the workspace and its git metadata. Rejects, with none left, when one fails. */
+async function armWatchers(
+  actualRoot: string,
   changed: () => void,
   failed: (error: Error) => void,
 ): Promise<() => void> {
-  const watchers: FSWatcher[] = [];
+  const closers: Array<() => void> = [];
   let stopped = false;
+  let armed = false;
+  let failure: Error | undefined;
   const close = () => {
     stopped = true;
-    for (const watcher of watchers) watcher.close();
+    for (const closer of closers) closer();
   };
   const fail = (error: Error) => {
-    if (!stopped) {
-      close();
-      failed(error);
-    }
+    if (stopped) return;
+    close();
+    failure = error;
+    if (armed) failed(error);
   };
-  const actualRoot = await realpath(expandTilde(root));
   // Root watch is armed before discovering git metadata so a concurrent checkout is fenced.
   const add = async (target: string) => {
     const initial = await lstat(target);
-    const watcher = watch(target, { recursive: true, persistent: false }, (_, filename) => {
-      if (stopped) return;
-      if (target === actualRoot && filename?.toString() === '.git') {
-        fail(new Error('Workspace git binding changed; retry to rearm'));
-        return;
-      }
-      changed();
-    });
-    watcher.on('error', fail);
-    watchers.push(watcher);
+    closers.push(
+      watchTree(target, {
+        ignored: target === actualRoot ? ignoredWorkspaceDirectory : ignoredGitDirectory,
+        changed: (filename) => {
+          if (stopped) return;
+          if (target === actualRoot && filename === '.git')
+            fail(new Error('Workspace git binding changed; retry to rearm'));
+          else changed();
+        },
+        failed: fail,
+      }),
+    );
     // Roots and linked metadata can be atomically removed/replaced. Watching an old inode is insufficient.
     const parent = watch(path.dirname(target), { persistent: false }, async (_, filename) => {
       if (filename != null && filename.toString() !== path.basename(target)) return;
@@ -76,7 +91,7 @@ export async function armLocalWorkspace(
       }
     });
     parent.on('error', fail);
-    watchers.push(parent);
+    closers.push(() => parent.close());
   };
   try {
     await add(actualRoot);
@@ -91,10 +106,74 @@ export async function armLocalWorkspace(
       throw new Error(`Git metadata discovery failed (${discovery.code}): ${discovery.stderr}`);
     }
     // Exit 128 with Git's specific diagnostic admits a plain directory, never runner state.
-    if (stopped) throw new Error('Workspace source failed while arming');
+    if (failure) throw failure;
+    armed = true;
     return close;
   } catch (error) {
     close();
     throw error;
   }
+}
+
+/**
+ * Arm workspace files, names, index and refs, without heavy directories or following symlinks.
+ * At the system's watcher or descriptor limit the workspace counts as changed every `pollMs`
+ * instead, until a later attempt gets its watchers.
+ */
+export async function armLocalWorkspace(
+  root: string,
+  changed: () => void,
+  failed: (error: Error) => void,
+  { pollMs = POLL_MS }: { pollMs?: number } = {},
+): Promise<() => void> {
+  const actualRoot = await realpath(expandTilde(root));
+  let closeWatchers: (() => void) | undefined;
+  let poll: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    clearTimeout(poll);
+    closeWatchers?.();
+  };
+  const lost = (error: Error) => {
+    if (stopped) return;
+    if (isWatchLimit(error)) degrade(error);
+    else {
+      stop();
+      failed(error);
+    }
+  };
+  const arm = async () => {
+    const close = await armWatchers(actualRoot, changed, lost);
+    if (stopped) close();
+    else closeWatchers = close;
+  };
+  const degrade = (error: Error) => {
+    closeWatchers = undefined;
+    poll = setTimeout(() => {
+      // The rearm comes first: what changed before it is covered by the change it reports.
+      void arm()
+        .catch(lost)
+        .then(() => {
+          if (!stopped) changed();
+        });
+    }, pollMs).unref();
+    if (warnedOfLimit) return;
+    warnedOfLimit = true;
+    console.warn(
+      '[workspace-watch]',
+      JSON.stringify({
+        code: 'WORKSPACE_WATCH_LIMIT',
+        reason: (error as NodeJS.ErrnoException).code,
+        action: `Polling every ${pollMs / 1000}s. On Linux, raise fs.inotify.max_user_watches or max_user_instances; otherwise raise the open file limit.`,
+      }),
+    );
+  };
+  try {
+    await arm();
+  } catch (error) {
+    if (!isWatchLimit(error)) throw error;
+    degrade(error as Error);
+  }
+  return stop;
 }
