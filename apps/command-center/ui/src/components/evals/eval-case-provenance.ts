@@ -17,7 +17,6 @@ import {
 import { gateway } from '../../gateway-client.js';
 
 import { datasetStyles } from './eval-dataset-styles.js';
-import { evalStoredCaseFields } from './eval-import-model.js';
 
 const FIELDS = [
   ['jiraKey', 'Jira key', 'TEAM-123'],
@@ -54,7 +53,7 @@ export class EvalCaseProvenance extends LitElement {
       // Only what was typed: the page may show a saved copy, and someone else may edit the rest.
       const params: EvalDatasetCaseUpsertParams = {
         datasetId: this.datasetId,
-        case: evalStoredCaseFields(this.entry),
+        case: { caseId: this.entry.caseId },
         metadataPatch: draft,
       };
       await gateway.request<EvalDatasetCaseUpsertResult>(Methods.EVAL_DATASET_CASE_UPSERT, params);

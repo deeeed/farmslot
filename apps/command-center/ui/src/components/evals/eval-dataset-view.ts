@@ -139,7 +139,7 @@ export class EvalDatasetView extends LitElement {
     void this.benchQuery.retry();
   };
   private async reread() {
-    await Promise.all([this.list.retry(), this.detail.retry()]);
+    await Promise.all([this.list.retryAfterWrite(), this.detail.retryAfterWrite()]);
   }
   private showForm(form: DatasetForm, open: boolean) {
     this.forms = { ...this.forms, [form]: open };

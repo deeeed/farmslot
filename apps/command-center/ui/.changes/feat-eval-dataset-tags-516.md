@@ -1,2 +1,3 @@
 - Eval datasets and cases show their tags. Click one to filter the list by it, or edit them in place on a dataset or an open case.
 - The `Domain` field is gone from eval case provenance. Use a tag instead.
+- Saving the provenance or tags of an eval case no longer undoes a change someone else made to it meanwhile, and the page always shows what was saved.

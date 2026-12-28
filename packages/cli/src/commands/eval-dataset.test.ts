@@ -28,6 +28,12 @@ test('tags go beside the case, also with a case file, and only when given', (t) 
     tags: ['cart'],
   });
   assert.deepEqual(addCaseParams({ dataset: 'wave', file, tag: [] }), { ...plain, tags: [] });
+  // A stored case is named by its id alone.
+  assert.deepEqual(addCaseParams({ dataset: 'wave', caseId: 'price', tag: ['cart'] }), {
+    datasetId: 'wave',
+    case: { caseId: 'price' },
+    tags: ['cart'],
+  });
 });
 
 test('the list names the tags of a dataset', () => {

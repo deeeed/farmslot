@@ -296,7 +296,7 @@ test('a case comes from a PR and its problem text, or whole from a file', (t) =>
     problemStatement: 'Totals are wrong',
   });
   const fromPr = addCaseParams({ ...review, repo: undefined, pr: 'acme/shop#7' });
-  assert.equal(fromPr.case.source.kind, 'merged-pr');
+  assert.equal('source' in fromPr.case && fromPr.case.source.kind, 'merged-pr');
   for (const [fields, expected] of [
     [{ baseCommit: undefined }, /needs baseCommit.*--base-commit/],
     [{ headCommit: undefined }, /needs headCommit/],

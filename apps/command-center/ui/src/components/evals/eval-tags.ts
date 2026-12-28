@@ -20,8 +20,6 @@ import '../runs/run-tag-editor.js';
 
 import { gateway } from '../../gateway-client.js';
 
-import { evalStoredCaseFields } from './eval-import-model.js';
-
 interface EvalTagsOptions {
   /** The record they belong to: a draft never moves to the next one shown in the same place. */
   owner: string;
@@ -80,10 +78,10 @@ export class EvalDatasetTags {
     return renderEvalTags({ owner: caseId, tags, view: this.view });
   }
 
-  case(datasetId: string, entry: EvalDatasetCase) {
+  case(datasetId: string, { caseId, tags }: EvalDatasetCase) {
     return renderEvalTags({
-      owner: entry.caseId,
-      tags: entry.tags,
+      owner: caseId,
+      tags,
       view: this.view,
       // The detail lists nothing to filter, so a pill goes back to the cases that share it.
       pick: (tag) =>
@@ -94,7 +92,7 @@ export class EvalDatasetTags {
       save: async (next) => {
         const params: EvalDatasetCaseUpsertParams = {
           datasetId,
-          case: evalStoredCaseFields(entry),
+          case: { caseId },
           tags: next,
         };
         await gateway.request<EvalDatasetCaseUpsertResult>(

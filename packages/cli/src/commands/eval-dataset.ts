@@ -114,6 +114,9 @@ export function addCaseParams(options: AddCaseOptions): EvalDatasetCaseUpsertPar
   const { dataset, file, caseId, tag, ...flags } = options;
   const mixed = Object.keys(flags).filter((key) => flags[key as keyof typeof flags] !== undefined);
   if (file && mixed.length) throw usage('--file holds the whole case; drop the other case flags');
+  // Tagging a stored case, or listing it here, needs none of its fields.
+  if (caseId && !file && !mixed.length)
+    return { datasetId: dataset, case: { caseId }, ...(tag ? { tags: tag } : {}) };
   const fields = file ? caseFromFile(file) : caseFromFlags(options);
   if (isRecord(fields) && fields.taskProfile === 'review') {
     const problem = evalReviewRangeProblem(fields);
@@ -286,7 +289,10 @@ export function registerEvalDatasetCommand(evals: Command): void {
       'Replace the tags of the case; repeatable or comma-separated, --tag "" removes them',
       collectTags,
     )
-    .option('--case-id <id>', 'Id of the stored case (default: found or generated)')
+    .option(
+      '--case-id <id>',
+      'Id of the stored case (default: found or generated). Alone, it tags or adds that case',
+    )
     .action((options: AddCaseOptions, cmd: Command) =>
       report(
         cmd,

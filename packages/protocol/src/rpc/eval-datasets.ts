@@ -1,7 +1,8 @@
-import type {
-  EvalDatasetCase,
-  EvalDatasetCaseFields,
-  EvalDatasetSummary,
+import {
+  type EvalDatasetCase,
+  type EvalDatasetCaseFields,
+  type EvalDatasetSummary,
+  isEvalStoreId,
 } from '../contracts/eval-datasets.js';
 import type { EvalDatasetManifest, EvalMetadata } from '../contracts/evals.js';
 import type { RunStatus } from '../contracts/index.js';
@@ -68,14 +69,34 @@ export interface EvalDatasetListResult {
   datasets: EvalDatasetSummary[];
 }
 
+export type EvalDatasetCaseInput = EvalDatasetCaseFields & {
+  /** Omit it to reuse the stored case with the same project, profile, source and objective. */
+  caseId?: string;
+  /** SHA-256 of `problemStatement` when omitted. A stored case's objective never changes. */
+  objectiveHash?: string;
+};
+
+/**
+ * A stored case by its id alone, as it stands when the write runs. An edit of its tags or metadata
+ * names it this way, so an older copy of the other fields never goes back over newer ones.
+ */
+export interface EvalDatasetCaseRef {
+  caseId: string;
+}
+
+export function isEvalDatasetCaseRef(value: unknown): value is EvalDatasetCaseRef {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'caseId' in value &&
+    Object.keys(value).length === 1 &&
+    isEvalStoreId(value.caseId)
+  );
+}
+
 export interface EvalDatasetCaseUpsertParams {
   datasetId: string;
-  case: EvalDatasetCaseFields & {
-    /** Omit it to reuse the stored case with the same project, profile, source and objective. */
-    caseId?: string;
-    /** SHA-256 of `problemStatement` when omitted. A stored case's objective never changes. */
-    objectiveHash?: string;
-  };
+  case: EvalDatasetCaseInput | EvalDatasetCaseRef;
   /**
    * Metadata keys to change, leaving the others as stored; empty text removes a key. Unlike
    * `case.metadata`, which replaces the whole, two edits at once both last.

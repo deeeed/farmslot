@@ -47,7 +47,7 @@ async function shot({ drive }, name) {
 }
 
 /** Types a whole new list over the old one and saves it. */
-async function edit({ drive, page }, owner, typed, expected, name) {
+async function edit({ drive, page }, owner, typed, expected, name, meanwhile) {
   await drive.click(inside(owner, 'tag-manage'));
   await drive.reach((s) => s.editing, 'the tag form');
   await drive.click(inside(owner, 'tag-input'));
@@ -62,6 +62,7 @@ async function edit({ drive, page }, owner, typed, expected, name) {
         windowsVirtualKeyCode: 8,
       });
   if (name) await shot({ drive }, name);
+  await meanwhile?.();
   await drive.click(inside(owner, 'tag-save'));
   await drive.reach(
     (s) => !s.editing && JSON.stringify(s.tags[owner] ?? []) === JSON.stringify(expected),
@@ -111,16 +112,20 @@ async function proveCases(context, size) {
   const read = async () =>
     (await call('eval.dataset.get', { datasetId })).cases.find((c) => c.caseId === 'cart-total');
   const before = await read();
+  // Someone else corrects the case while the form is open here.
+  const source = { ...before.source, title: `Corrected on ${size}` };
   await edit(
     context,
     'cart-total',
     'Discount, flaky',
     ['#discount', '#flaky'],
     `${size}-case-edit`,
+    () => call('eval.dataset.case.upsert', { datasetId, case: { ...before, source } }),
   );
   const after = await read();
   assert.deepEqual(after.tags, ['discount', 'flaky']);
   assert.deepEqual(after.metadata, before.metadata, 'provenance is left alone');
+  assert.deepEqual(after.source, source, 'and so is the correction');
   await drive.click(test('eval-provenance-edit'));
   const form = await drive.reach((s) => s.form, 'the provenance form');
   assert.deepEqual([form.split, form.domain], [true, false], 'Split stays and Domain is gone');

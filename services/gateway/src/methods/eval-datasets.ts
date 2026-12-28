@@ -13,6 +13,7 @@ import {
   type EvalDatasetUpdateResult,
   evalReviewRangeProblem,
   isEvalDatasetCaseFields,
+  isEvalDatasetCaseRef,
   isEvalTags,
   isRecord,
   withEvalCaseProvenance,
@@ -68,30 +69,37 @@ export async function evalDatasetList(
   return { datasets: await evalDatasetStore().list(params?.project) };
 }
 
-export async function evalDatasetCaseUpsert(
-  params: EvalDatasetCaseUpsertParams,
-): Promise<EvalDatasetCaseUpsertResult> {
-  const input: unknown = params?.case;
+function checkCaseInput(input: unknown): void {
   if (isRecord(input) && input.taskProfile === 'review') {
     const problem = evalReviewRangeProblem(input);
     if (problem) invalid(problem);
   }
-  checkTags(params?.tags);
   if (isRecord(input)) checkTags(input.tags);
   if (!isEvalDatasetCaseFields(input))
-    invalid('eval.dataset.case.upsert needs a case with a valid source and taskProfile');
+    invalid(
+      'eval.dataset.case.upsert needs a case with a valid source and taskProfile, or only the caseId of a stored one',
+    );
+  const provenance = evalCaseProvenanceProblem(input.metadata);
+  if (provenance) invalid(provenance);
+  const objectiveHash = 'objectiveHash' in input ? input.objectiveHash : undefined;
+  if (objectiveHash !== undefined && !isText(objectiveHash))
+    invalid('objectiveHash must be text when it is given');
+}
+
+export async function evalDatasetCaseUpsert(
+  params: EvalDatasetCaseUpsertParams,
+): Promise<EvalDatasetCaseUpsertResult> {
+  if (!isEvalDatasetCaseRef(params?.case)) checkCaseInput(params?.case);
+  checkTags(params.tags);
   const patch: unknown = params.metadataPatch;
   if (
     patch !== undefined &&
     !(isRecord(patch) && Object.values(patch).every((value) => typeof value === 'string'))
   )
     invalid('metadataPatch must hold text by metadata key; empty text removes a key');
-  const provenance =
-    evalCaseProvenanceProblem(input.metadata) ??
-    evalCaseProvenanceProblem(withEvalCaseProvenance({}, params.metadataPatch ?? {}));
+  const provenance = evalCaseProvenanceProblem(
+    withEvalCaseProvenance({}, params.metadataPatch ?? {}),
+  );
   if (provenance) invalid(provenance);
-  const { objectiveHash } = params.case;
-  if (objectiveHash !== undefined && !isText(objectiveHash))
-    invalid('objectiveHash must be text when it is given');
   return evalDatasetStore().upsertCase(params);
 }

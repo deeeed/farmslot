@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 
 import {
-  type EvalDatasetCaseUpsertParams,
+  type EvalDatasetCaseInput,
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateResult,
   type EvalDatasetGetResult,
@@ -40,7 +40,7 @@ async function call<T>(method: string, params: unknown): Promise<T> {
 }
 const create = (params: Record<string, unknown>) =>
   call<EvalDatasetCreateResult>(Methods.EVAL_DATASET_CREATE, { project: 'farm', ...params });
-const upsert = (datasetId: string, fields: Partial<EvalDatasetCaseUpsertParams['case']>) =>
+const upsert = (datasetId: string, fields: Partial<EvalDatasetCaseInput>) =>
   call<EvalDatasetCaseUpsertResult>(Methods.EVAL_DATASET_CASE_UPSERT, {
     datasetId,
     case: {
@@ -208,6 +208,41 @@ test('case tags and provenance edited at once both last, and only a given list r
   await edit('two', { tags: [] });
   assert.equal((await read())?.tags, undefined);
   assert.deepEqual((await read())?.metadata, { jiraKey: 'SHOP-1', cohort: 'wave-3' });
+});
+
+test('an edit that names a case by its id alone keeps what others changed meanwhile', async () => {
+  await create({ datasetId: 'one', label: 'One' });
+  await create({ datasetId: 'two', label: 'Two' });
+  const pull = { kind: 'merged-pr' as const, repo: 'example/app', prNumber: 7 };
+  const { case: seen } = await upsert('one', { source: { ...pull, title: 'Old title' } });
+  const edit = (datasetId: string, change: Record<string, unknown>) =>
+    call<EvalDatasetCaseUpsertResult>(Methods.EVAL_DATASET_CASE_UPSERT, {
+      datasetId,
+      case: { caseId: seen.caseId },
+      ...change,
+    });
+  // Corrected after the editor was opened on `seen`.
+  const source = { ...pull, title: 'New title', baseSha: 'a'.repeat(40) };
+  await upsert('one', { source, label: 'Corrected' });
+  await edit('one', { tags: ['cart'] });
+  const { case: edited } = await edit('one', { metadataPatch: { jiraKey: 'SHOP-1' } });
+  assert.deepEqual(edited.source, source);
+  assert.deepEqual(
+    [edited.label, edited.tags, edited.metadata, edited.problemStatement],
+    ['Corrected', ['cart'], { jiraKey: 'SHOP-1' }, seen.problemStatement],
+  );
+  // It also lists a stored case in another dataset, as it stands.
+  const shared = await edit('two', {});
+  assert.equal(shared.outcome, 'reused');
+  assert.deepEqual(shared.case.tags, ['cart']);
+
+  await create({ datasetId: 'foreign', label: 'Foreign', project: 'other' });
+  await assert.rejects(edit('foreign', {}), { code: 'EVAL_CASE_PROJECT_MISMATCH' });
+  await assert.rejects(edit('one', { case: { caseId: 'missing' } }), {
+    code: 'EVAL_CASE_NOT_FOUND',
+  });
+  for (const refused of [{}, { caseId: '../x' }, { caseId: seen.caseId, label: 'No source' }])
+    await assert.rejects(edit('one', { case: refused }), { code: 'EVAL_DATASET_INVALID' });
 });
 
 test('a stored case never changes what it asks', async () => {

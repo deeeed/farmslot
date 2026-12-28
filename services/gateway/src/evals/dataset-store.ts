@@ -10,6 +10,7 @@ import path from 'node:path';
 import {
   type CandidateStrategy,
   type EvalDatasetCase,
+  type EvalDatasetCaseInput,
   type EvalDatasetCaseUpsertParams,
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateParams,
@@ -18,6 +19,7 @@ import {
   type EvalDatasetSummary,
   type EvalDatasetUpdateParams,
   isEvalDatasetCase,
+  isEvalDatasetCaseRef,
   isEvalDatasetManifest,
   isEvalStoreId,
   normalizeRunTags,
@@ -168,7 +170,7 @@ function assertMembership(entry: EvalDatasetCase, project: string): void {
     );
 }
 
-function objectiveHashOf(input: EvalDatasetCaseUpsertParams['case']): string {
+function objectiveHashOf(input: EvalDatasetCaseInput): string {
   if (input.objectiveHash?.trim()) return input.objectiveHash.trim();
   if (!input.problemStatement?.trim())
     throw new GatewayMethodError(
@@ -181,7 +183,7 @@ function objectiveHashOf(input: EvalDatasetCaseUpsertParams['case']): string {
 /** A stored case is shared, so changing what it asks would relabel other datasets' trials. */
 function assertSameWork(
   stored: EvalDatasetCase,
-  input: EvalDatasetCaseUpsertParams['case'],
+  input: EvalDatasetCaseInput,
   objectiveHash: string,
 ): void {
   const changed = [
@@ -371,7 +373,9 @@ export class EvalDatasetStore {
   upsertCase(params: EvalDatasetCaseUpsertParams): Promise<EvalDatasetCaseUpsertResult> {
     return this.mutate(async (store) => {
       const dataset = this.dataset(store, params.datasetId);
-      const input = params.case;
+      const input: EvalDatasetCaseInput = isEvalDatasetCaseRef(params.case)
+        ? this.storedCase(store, params.case.caseId)
+        : params.case;
       const { project } = dataset;
       const objectiveHash = objectiveHashOf(input);
       const identity = identityOf({ ...input, project, objectiveHash });
