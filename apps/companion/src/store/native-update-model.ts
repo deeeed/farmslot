@@ -19,7 +19,7 @@ export interface NativeUpdateStore {
 /** Shared by the banner and Settings, so both show one check and one dismissal. */
 export function createNativeUpdateStore(options: Omit<NativeUpdateCheckOptions, 'force'>) {
   const { storage } = options;
-  let inFlight: Promise<void> | null = null;
+  let inFlight: { force: boolean; done: Promise<void> } | null = null;
 
   return create<NativeUpdateStore>((set, get) => {
     const readDismissedVersion = async (): Promise<string | null> => {
@@ -50,10 +50,19 @@ export function createNativeUpdateStore(options: Omit<NativeUpdateCheckOptions, 
       latestVersion: null,
       dismissedVersion: null,
       refresh: ({ force = false } = {}) => {
-        inFlight ??= run(force).finally(() => {
-          inFlight = null;
-        });
-        return inFlight;
+        // A cached check cannot answer a forced one, so the forced one runs after it.
+        if (inFlight && (inFlight.force || !force)) return inFlight.done;
+        const previous = inFlight?.done ?? Promise.resolve();
+        const entry = {
+          force,
+          done: previous
+            .then(() => run(force))
+            .finally(() => {
+              if (inFlight === entry) inFlight = null;
+            }),
+        };
+        inFlight = entry;
+        return entry.done;
       },
       dismiss: async (version) => {
         set({ dismissedVersion: version });

@@ -38,6 +38,7 @@ let pressWorkspaceBack = () => {};
 for (const name of [
   'AppEnvironmentIndicator',
   'AppUpdateBanner',
+  'NativeUpdateBanner',
   'AppUpdatesMonitor',
   'ConnectionBanner',
   'CopilotNotificationMonitor',

@@ -176,10 +176,27 @@ test('a dismissal survives a restart for that version only', async (t) => {
   assert.notEqual(second.getState().latestVersion, second.getState().dismissedVersion);
 });
 
+test('a forced check started during a cached one still asks GitHub', async (t) => {
+  const server = await serveTags(t, json(tags('companion-v0.19.0')));
+  const storage = memoryStorage();
+  storage.values.set(
+    NATIVE_UPDATE_CACHE_KEY,
+    JSON.stringify({ version: '0.18.0', checkedAt: Date.now() }),
+  );
+  const store = createNativeUpdateStore({ storage, url: server.url });
+  await Promise.all([
+    store.getState().refresh(),
+    store.getState().refresh({ force: true }),
+    store.getState().refresh({ force: true }),
+  ]);
+  assert.equal(server.requests, 1);
+  assert.equal(store.getState().latestVersion, '0.19.0');
+});
+
 test('checks started together share one request, and a failure is reported as failed', async (t) => {
   const server = await serveTags(t, json({}, 403));
   const store = createNativeUpdateStore({ storage: memoryStorage(), url: server.url });
-  await Promise.all([store.getState().refresh(), store.getState().refresh({ force: true })]);
+  await Promise.all([store.getState().refresh(), store.getState().refresh()]);
   assert.equal(server.requests, 1);
   assert.equal(store.getState().status, 'failed');
   assert.equal(store.getState().latestVersion, null);

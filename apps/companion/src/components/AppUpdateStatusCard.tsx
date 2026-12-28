@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { type AppUpdateStatus, useAppUpdates } from '../hooks/useAppUpdates';
-import { type NativeUpdateState, useNativeUpdate } from '../hooks/useNativeUpdate';
+import type { AppUpdateStatus } from '../hooks/useAppUpdates';
+import { type NativeUpdateState, useCompanionUpdates } from '../hooks/useNativeUpdate';
 import { useManualWhatsNewPayload } from '../hooks/useWhatsNewRuntime';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
@@ -37,8 +37,7 @@ export interface AppUpdateStatusCardProps {
 }
 
 export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps) {
-  const updateState = useAppUpdates();
-  const nativeUpdate = useNativeUpdate();
+  const { ota: updateState, native: nativeUpdate, checkNow } = useCompanionUpdates();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const whatsNewPayload = useManualWhatsNewPayload();
   const busy =
@@ -79,10 +78,7 @@ export function AppUpdateStatusCard({ onOpenWhatsNew }: AppUpdateStatusCardProps
       <View style={styles.buttonRow}>
         <Pressable
           style={[styles.button, !canCheck && styles.disabledButton]}
-          onPress={() => {
-            void updateState.checkUpdates({ silent: false });
-            if (nativeUpdate.supported) void nativeUpdate.refresh({ force: true });
-          }}
+          onPress={checkNow}
           disabled={!canCheck}
         >
           {busy && updateState.status !== 'restarting' ? <ActivityIndicator color="#fff" /> : null}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking } from 'react-native';
 
-import { useAppUpdates } from '../../hooks/useAppUpdates';
+import { useCompanionUpdates } from '../../hooks/useNativeUpdate';
 import { useManualWhatsNewPayload } from '../../hooks/useWhatsNewRuntime';
 import { getCompanionEnvironment } from '../../lib/app-environment';
 import { toast } from '../../lib/feedback';
@@ -31,7 +31,7 @@ export function useSettingsController({
   onConsumeRequestedSheet,
 }: UseSettingsControllerInput) {
   const appEnvironment = useMemo(() => getCompanionEnvironment(), []);
-  const updateState = useAppUpdates();
+  const { ota: updateState, checkedUpToDate, checkNow } = useCompanionUpdates();
   const whatsNewPayload = useManualWhatsNewPayload();
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const [activeSheet, setActiveSheet] = useState<SettingsSheetKind>(null);
@@ -71,11 +71,9 @@ export function useSettingsController({
       formatDiagnosticsRowSummary({
         appVersion: appEnvironment.appVersion,
         updateStatus:
-          updateState.status === 'idle' && updateState.checkedUpToDate
-            ? 'up-to-date'
-            : updateState.status,
+          updateState.status === 'idle' && checkedUpToDate ? 'up-to-date' : updateState.status,
       }),
-    [appEnvironment.appVersion, updateState.checkedUpToDate, updateState.status],
+    [appEnvironment.appVersion, checkedUpToDate, updateState.status],
   );
 
   const updateSubtitle = useMemo(
@@ -131,8 +129,8 @@ export function useSettingsController({
     onOpenWhatsNew: () => setWhatsNewVisible(true),
     updateStatus: isStoreScreenshotMode ? 'disabled' : updateState.status,
     updateSubtitle,
-    updateCheckedUpToDate: updateState.checkedUpToDate,
-    onCheckUpdate: () => void updateState.checkUpdates({ silent: false }),
+    updateCheckedUpToDate: checkedUpToDate,
+    onCheckUpdate: checkNow,
     onRestartUpdate: () => void updateState.reloadDownloadedUpdate(),
     highlightConnectionSetup: gateway.highlightConnectionSetup,
     onPrimaryAction: openGatewaySheet,

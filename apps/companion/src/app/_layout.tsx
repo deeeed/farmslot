@@ -278,14 +278,22 @@ function CompanionRootLayout() {
               <Stack.Screen name="diff/slot/[slotId]" options={{ headerShown: false }} />
             </Stack.Protected>
           </Stack>
-          {!isStoreScreenshotMode ? <AppUpdateBanner /> : null}
-          {!isStoreScreenshotMode ? <NativeUpdateBanner /> : null}
+          {!isStoreScreenshotMode ? <UpdateBanners /> : null}
           {!isStoreScreenshotMode ? <ResourceStoreNotice /> : null}
           {!isStoreScreenshotMode ? <AppEnvironmentIndicator /> : null}
           {!isStoreScreenshotMode ? <QuickActionsRoot /> : null}
         </QuickActionsProvider>
       </WorkspaceProviders>
     </FeedbackRootView>
+  );
+}
+
+function UpdateBanners() {
+  return (
+    <>
+      <AppUpdateBanner />
+      <NativeUpdateBanner />
+    </>
   );
 }
 

@@ -11,6 +11,8 @@ import {
   type NativeUpdateCheckStatus,
 } from '../store/native-update-model';
 
+import { useAppUpdates } from './useAppUpdates';
+
 const useNativeUpdateStore = createNativeUpdateStore({ storage: AsyncStorage });
 
 export interface NativeUpdateState {
@@ -58,5 +60,21 @@ export function useNativeUpdate(): NativeUpdateState {
     refresh,
     dismiss,
     openStore,
+  };
+}
+
+/** OTA and store updates together, for the places in Settings that check and report both. */
+export function useCompanionUpdates() {
+  const ota = useAppUpdates();
+  const native = useNativeUpdate();
+  return {
+    ota,
+    native,
+    // An OTA check alone cannot call the app up to date while the store has a newer build.
+    checkedUpToDate: ota.checkedUpToDate && native.availableVersion === null,
+    checkNow: () => {
+      void ota.checkUpdates({ silent: false });
+      if (native.supported) void native.refresh({ force: true });
+    },
   };
 }
