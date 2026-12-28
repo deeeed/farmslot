@@ -187,6 +187,27 @@ export function resolveLocalGitHubAccountForOwner(
 }
 
 /**
+ * Refuse a GitHub write to `repo` when github-accounts.json exists but maps no account for its
+ * owner: the ambient `gh` account would publish under an identity nobody chose. Without the
+ * file, a single-account machine keeps using its ambient account.
+ */
+export function assertLocalGitHubAccountForWrite(
+  repo: string,
+  options: ReadGitHubAccountRoutingOptions = {},
+): void {
+  const routing = readLocalGitHubAccountRouting(options);
+  if (!routing.fileExists) return;
+  const owner = extractGitHubOwnerFromRepo(repo);
+  if (owner && (routing.byOwner.has(owner.toLowerCase()) || routing.byOwner.has('*'))) return;
+  throw new GitHubAccountRoutingError(
+    owner
+      ? `Refusing to publish to ${repo}: GitHub owner "${owner}" has no mapped account in ${routing.filePath}. ` +
+          `Add "${owner}": "<gh login>" (or a "*" default) to ${GITHUB_ACCOUNTS_ROUTING_FILENAME} on the gateway machine, then retry.`
+      : `Refusing to publish to "${repo}": its GitHub owner cannot be read, so no account in ${routing.filePath} applies.`,
+  );
+}
+
+/**
  * Extract the GitHub owner/org from a repo slug or git remote URL:
  * `owner/repo`, `host/owner/repo`, `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git`.
  */

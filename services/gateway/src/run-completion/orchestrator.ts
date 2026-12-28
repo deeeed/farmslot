@@ -23,6 +23,7 @@ import {
   type ReviewStatus,
   type Run,
 } from '@farmslot/protocol';
+import { assertLocalGitHubAccountForWrite } from '@farmslot/protocol/node/github-account-routing';
 
 import { getProjectField, loadProjectVars, loadSlotVars, SlotConfigError } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
@@ -1348,6 +1349,8 @@ export async function runCompletionPipeline(
   if (prNumber) {
     await persistRunPrNumber(runId, prNumber);
   }
+  // Before the push: the PR writes below would otherwise use the ambient account.
+  if (!isReviewPR && ciRepo && prNumber) assertLocalGitHubAccountForWrite(ciRepo);
 
   if (
     !suppressPrMutation &&
@@ -1665,6 +1668,8 @@ export async function publishCompletionPackage(
     const ciRepo: string | null = (pv?.projectJson as any)?.ci?.repo ?? null;
     flags.ciRepo = ciRepo;
     if (!ciRepo) throw new Error('no ci.repo configured');
+    // Before the evidence upload, push and PR creation, so a refusal publishes nothing.
+    assertLocalGitHubAccountForWrite(ciRepo);
     const baseBranch = await assertPreparedPublicationBaseCurrent(
       run,
       approvedPackage,

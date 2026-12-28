@@ -164,6 +164,7 @@ export interface RouteRunMethodContext {
   /** Whether the caller's connection is still open; a long wait for it stops once it is not. */
   callerConnected: () => boolean;
   authorizeEvidenceAttestation?: (action?: string) => EvidenceAttestationApprover;
+  authorizePublicationAdoption?: () => import('@farmslot/protocol').PublicationAdopter;
   authorizeVisualClaimReview?: import('../methods/run/claim-reviews.js').VisualClaimReviewDependencies['authorizeVisualClaimReview'];
   /** ADR-080 Part A: Verified native session origin from `withRunSessionAttribution`. */
   verifiedRunOrigin?: import('@farmslot/protocol').RunOrigin;
@@ -236,6 +237,7 @@ export async function routeRunMethod(
       return handled(
         runAdoptPublishedPr(p as import('@farmslot/protocol').RunAdoptPublishedPrParams, emit, {
           authorizeEvidenceAttestation: context.authorizeEvidenceAttestation,
+          authorizePublicationAdoption: context.authorizePublicationAdoption,
         }),
       );
     case Methods.RUN_REVIEW_VISUAL_CLAIM:

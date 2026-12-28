@@ -8,6 +8,7 @@ import {
   type RunRefreshPublishedEvidenceResult,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
+import { assertLocalGitHubAccountForWrite } from '@farmslot/protocol/node/github-account-routing';
 
 import { getProjectField, loadProjectVars } from '../core/config.js';
 import { github } from '../integrations/github-client.js';
@@ -135,6 +136,7 @@ async function refreshPublishedEvidenceLocked(
   if (!ciRepo || !getProjectField(vars.projectJson, 'artifacts_repo')) {
     throw new Error('Published evidence requires configured PR and artifacts repositories');
   }
+  assertLocalGitHubAccountForWrite(ciRepo);
   if (adoption && ciRepo.toLowerCase() !== adoption.repository.toLowerCase())
     throw new Error('Configured repository no longer matches the publication attestation');
   const readPr = async (): Promise<PublishedPrDescription> => {

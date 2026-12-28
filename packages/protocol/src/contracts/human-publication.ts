@@ -17,13 +17,19 @@ export interface PublicationAdoptionMatch {
   unavailable?: string;
 }
 
-/** A human adopts this revision, never a newer observed PR head or the prior package. */
+/** The recorded adopter: a person, or a global-admin service adopting by content match only. */
+export type PublicationAdopter = EvidenceAttestationApprover & {
+  /** Absent for a person. */
+  subjectKind?: 'service';
+};
+
+/** The adopter takes this revision, never a newer observed PR head or the prior package. */
 export interface HumanPublicationAdoptionReceipt {
   schemaVersion: 1;
   id: string;
   runId: string;
   generation: number;
-  approver: EvidenceAttestationApprover;
+  approver: PublicationAdopter;
   reason: string;
   adoptedAt: string;
   repository: string;

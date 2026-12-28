@@ -11,6 +11,7 @@ import {
   pendingResultDecision,
   PipelineSteps,
   pipelineStepsForRun,
+  type PublicationAdopter,
   PUBLICATION_ADOPTION_ACTION,
   type PublicationAdoptionMatch,
   type Run,
@@ -57,7 +58,10 @@ interface PublishedPrFacts {
 }
 
 export interface PublicationAdoptionDependencies {
+  /** A person on a device session; required to attest a head. */
   authorizeEvidenceAttestation?: () => EvidenceAttestationApprover;
+  /** That person, or a global-admin service; enough for a verified content match. */
+  authorizePublicationAdoption?: () => PublicationAdopter;
   repository?: (run: Run) => Promise<string | undefined>;
   github?: GitHubService;
   discover?: typeof findPRNumber;
@@ -162,6 +166,29 @@ function assertMatchingPublication(run: Run, repository: string, number: number)
   }
 }
 
+/**
+ * A recorded adoption answers a repeated request only for the same PR and head. A service adopts
+ * by content match alone, so it never continues a run on a person's attestation.
+ */
+function assertSameAdoption(
+  recorded: HumanPublicationAdoptionReceipt,
+  ref: { repo: string; number: number },
+  headSha: string | undefined,
+  adopter: PublicationAdopter,
+): void {
+  if (
+    recorded.repository.toLowerCase() !== ref.repo.toLowerCase() ||
+    recorded.prNumber !== ref.number ||
+    (headSha !== undefined && recorded.headSha !== headSha)
+  )
+    throw new Error('Conflicting human publication adoption');
+  if (adopter.subjectKind === 'service' && recorded.match?.type !== 'content-match')
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      'This publication was adopted on a person attestation; only a person may continue it.',
+    );
+}
+
 function unavailableReadiness(error: unknown): RunGatePrerequisiteReason[] {
   return [
     {
@@ -189,11 +216,15 @@ export async function runAdoptPublishedPr(
   emit: (event: string, payload: unknown) => void,
   dependencies: PublicationAdoptionDependencies = {},
 ): Promise<RunAdoptPublishedPrResult> {
-  const authorize = dependencies.authorizeEvidenceAttestation;
+  // Any attestation field asks for a person's word; a plain request rests on the content match.
+  const authorize: (() => PublicationAdopter) | undefined =
+    params.attestReviewedPublication !== undefined || params.headSha !== undefined
+      ? dependencies.authorizeEvidenceAttestation
+      : dependencies.authorizePublicationAdoption;
   if (!authorize)
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
-      'Publication adoption requires an authenticated person attestation',
+      'Publication adoption requires an authenticated person or global-admin service',
     );
   const approver = authorize();
   // Without an attestation the PR must carry the reviewed patch; with one, a person vouches for the head.
@@ -221,12 +252,7 @@ export async function runAdoptPublishedPr(
   const previous = initial.engineState?.publishGate?.humanPublicationAdoption;
   let receipt: HumanPublicationAdoptionReceipt | undefined = previous;
   if (previous) {
-    if (
-      previous.repository.toLowerCase() !== ref.repo.toLowerCase() ||
-      previous.prNumber !== ref.number ||
-      (headSha !== undefined && previous.headSha !== headSha)
-    )
-      throw new Error('Conflicting human publication adoption');
+    assertSameAdoption(previous, ref, headSha, approver);
   } else {
     const repository = await (
       dependencies.repository ??
@@ -361,12 +387,7 @@ export async function runAdoptPublishedPr(
     if (!current) throw new Error('Publication run became unavailable');
     const concurrent = current.engineState?.publishGate?.humanPublicationAdoption;
     if (concurrent) {
-      if (
-        concurrent.repository.toLowerCase() !== ref.repo.toLowerCase() ||
-        concurrent.prNumber !== ref.number ||
-        (headSha !== undefined && concurrent.headSha !== headSha)
-      )
-        throw new Error('Conflicting human publication adoption');
+      assertSameAdoption(concurrent, ref, headSha, approver);
       receipt = concurrent;
     } else if (adoptionIdentity(current) !== identity) {
       throw new Error('Publication run changed during verification');

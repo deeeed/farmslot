@@ -1,0 +1,2 @@
+- `HumanPublicationAdoptionReceipt.approver` is a `PublicationAdopter`: `subjectKind: 'service'` marks an adoption by a service principal.
+- Add `assertLocalGitHubAccountForWrite`, which refuses a GitHub write when `github-accounts.json` exists but maps no account for the repository owner.

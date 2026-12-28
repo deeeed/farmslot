@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 
 import { Events, type GitHubRateLimitPayload } from '@farmslot/protocol';
 import {
+  assertLocalGitHubAccountForWrite,
   extractGitHubOwnerFromRepo,
   extractGitHubOwnerFromRestPath,
   resolveLocalGitHubAccountForOwner,
@@ -285,6 +286,15 @@ function resolveLocalOwnerRouting(
   return owner ? (resolveLocalGitHubAccountForOwner(owner) ?? null) : null;
 }
 
+/** Routing for a PR write: an unmapped owner refuses instead of using the ambient account. */
+function resolvePrWriteRouting(
+  repo: string,
+  account?: GhRequestOpts['account'],
+): string | null | undefined {
+  if (!account) assertLocalGitHubAccountForWrite(repo);
+  return resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), account);
+}
+
 /**
  * Middleware for typed ops: semaphore, query-budget guard, in-flight dedup,
  * negative cache, quota observation, and GraphQL spend recording.
@@ -487,7 +497,7 @@ export const github: GitHubService = {
   },
 
   prCreate(repo, params, opts) {
-    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolvePrWriteRouting(repo, opts?.account);
     const key = typedOpKey(
       GH_OP_PR_CREATE,
       [repo, params.head, params.base, params.title],
@@ -505,7 +515,7 @@ export const github: GitHubService = {
   },
 
   prEdit(repo, prNumber, params, opts) {
-    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolvePrWriteRouting(repo, opts?.account);
     const key = typedOpKey(GH_OP_PR_EDIT, [repo, prNumber], opts?.account, routedLogin);
     return runTypedOp(
       key,
@@ -518,7 +528,7 @@ export const github: GitHubService = {
   },
 
   prComment(repo, prNumber, body, opts) {
-    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolvePrWriteRouting(repo, opts?.account);
     const key = typedOpKey(GH_OP_PR_COMMENT, [repo, prNumber], opts?.account, routedLogin);
     return runTypedOp(
       key,
@@ -531,7 +541,7 @@ export const github: GitHubService = {
   },
 
   prReady(repo, prNumber, opts) {
-    const routedLogin = resolveLocalOwnerRouting(extractGitHubOwnerFromRepo(repo), opts?.account);
+    const routedLogin = resolvePrWriteRouting(repo, opts?.account);
     const key = typedOpKey(GH_OP_PR_READY, [repo, prNumber], opts?.account, routedLogin);
     return runTypedOp(
       key,

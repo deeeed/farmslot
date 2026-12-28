@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  assertLocalGitHubAccountForWrite,
   extractGitHubOwnerFromRepo,
   extractGitHubOwnerFromRestPath,
   GITHUB_ACCOUNTS_BY_OWNER_ENV,
@@ -201,4 +202,26 @@ test('extractGitHubOwnerFromRepo and extractGitHubOwnerFromRestPath parse common
     'Org-1',
   );
   assert.equal(extractGitHubOwnerFromRestPath('user'), undefined);
+});
+
+test('a write needs a mapped owner only when github-accounts.json exists', (t) => {
+  const home = makeTempHome(t);
+  const env: Record<string, string> = { FARMSLOT_HOME: home };
+  assertLocalGitHubAccountForWrite('deeeed/app', { env });
+  writeFileSync(
+    path.join(home, GITHUB_ACCOUNTS_ROUTING_FILENAME),
+    JSON.stringify({ MetaMask: 'work-user' }),
+  );
+  assertLocalGitHubAccountForWrite('metamask/app', { env });
+  assert.throws(
+    () => assertLocalGitHubAccountForWrite('deeeed/app', { env }),
+    (error: unknown) =>
+      error instanceof GitHubAccountRoutingError &&
+      /"deeeed" has no mapped account in .*github-accounts\.json/.test(error.message),
+  );
+  assert.throws(() => assertLocalGitHubAccountForWrite('not-a-repo', { env }), /cannot be read/);
+  // The environment overlay maps owners too.
+  assertLocalGitHubAccountForWrite('deeeed/app', {
+    env: { ...env, FARMSLOT_GITHUB_ACCOUNTS_BY_OWNER: '{"deeeed":"me"}' },
+  });
 });

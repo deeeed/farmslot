@@ -1,0 +1,2 @@
+- `farmslot run adopt-published-pr` works for a global-admin service principal when the PR matches the reviewed patch. Attesting a head still needs a person's device session.
+- Publishing refuses a repository owner missing from `github-accounts.json` before it uploads, pushes or opens a PR, instead of using the active `gh` account. Without that file nothing changes.

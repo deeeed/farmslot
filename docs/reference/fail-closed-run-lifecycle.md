@@ -417,7 +417,7 @@ result counts as live acceptance.
 
 **Status:** Accepted under ADR-065 Amendment 2, 2026-10-14, following paired review in #1047.
 
-`run.adoptPublishedPr` records a human-reviewed revision already published outside
+`run.adoptPublishedPr` records a reviewed revision already published outside
 the run's normal gate. It MUST NOT create, push, promote, rewrite or comment on a
 PR. It MUST NOT force-complete the run, manufacture evidence/review results or
 reset review budgets. This operation serves `dev` and `fix-bug` publication runs;
@@ -432,9 +432,17 @@ adopts by content match (ADR-065 Amendment 12). `--head <full-sha> --reason <tex
 written `reason`, and `attestReviewedPublication: true`. No client actor identity
 confers authority.
 
-Reuse the credential-backed person/global-admin authorizer for existing human
-attestations. Missing credentials, synthetic loopback identities, services, nodes,
-background callers, blank reasons and absent explicit attestation MUST refuse.
+Every caller MUST be an authenticated global admin. Missing credentials, synthetic
+loopback identities, nodes and background callers MUST refuse. A content-match
+request, one without `attestReviewedPublication` or `headSha`, accepts a person's
+active device session or a service principal on its own credential: the verified
+patch decides, not the caller's word. The receipt's `approver` then names the
+service, its credential and `subjectKind: 'service'`.
+
+A request with any attestation field MUST come from a person's active device
+session, through the authorizer of existing human attestations, and refuses
+services, blank reasons and an absent explicit attestation. A service MUST NOT
+continue a run on a receipt recorded by a person's attestation.
 The person attests that this exact head was reviewed and its publication was
 approved, including any external review used after the pipeline's round cap.
 
@@ -480,7 +488,7 @@ The existing publication owner MUST durably record the receipt, publication
 status and PR linkage together, through the run store and serialized lifecycle
 route. Normal publication and adoption MUST share that recorder. Recheck the
 run's generation, archival location and publication identity after asynchronous
-verification, and reauthorize the person inside the serialized mutation.
+verification, and reauthorize the same caller inside the serialized mutation.
 Persistence failure MUST leave no published projection or started
 continuation. Retries of the same run/repository/PR/head MUST return the first
 receipt without recounting publication or changing its approver/time. A different
@@ -752,11 +760,11 @@ No hand-created PR or adoption may substitute for that publication receipt.
 ## Adopted publication evidence delivery
 
 **Status:** Accepted under ADR-065 Amendment 5, 2026-10-16. Delivery requires the
-implementation PR; the person-only adoption restrictions remain unchanged.
+implementation PR; the adoption caller rules remain unchanged.
 
 `run.refreshPublishedEvidence` MAY deliver retained media for an adopted
-publication under its existing scoped authorization for run mutations. Adoption itself
-remains person-only. This operation MUST NOT impersonate the adopter or treat
+publication under its existing scoped authorization for run mutations. An attested
+adoption remains person-only. This operation MUST NOT impersonate the adopter or treat
 their code-publication attestation as a new review or evidence verdict.
 
 ### Binding and selection
