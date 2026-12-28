@@ -122,7 +122,11 @@ test('the blind Claude guard refuses a sibling reference to a worker and a revie
   for (const trial of ['1', undefined]) {
     const { temporary, cwd, expectAll } = guard(t, false, { FARMSLOT_BLIND_TRIAL: trial });
     const ref = path.join(path.dirname(cwd), 'product-ref');
-    for (const file of [path.join(ref, 'ui/answer.ts'), path.join(cwd, 'docs/own-ref/a.md')]) {
+    for (const file of [
+      path.join(ref, 'ui/answer.ts'),
+      path.join(cwd, 'docs/own-ref/a.md'),
+      path.join(cwd, '../Some App-ref/a.md'),
+    ]) {
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, 'answer');
     }
@@ -131,6 +135,8 @@ test('the blind Claude guard refuses a sibling reference to a worker and a revie
       [
         ['Bash', { command: `ls ${ref}/ui | head -40; grep -n "a" -r ${ref}/ui | head` }],
         ['Bash', { command: 'cd .. && rg answer' }],
+        ['Bash', { command: 'ls link' }],
+        ['Bash', { command: 'rg answer "../Some App-ref"' }],
         ['Monitor', { command: 'tail -f ../product-ref/ui/answer.ts' }],
         ['Read', { file_path: `${ref}/ui/answer.ts` }],
         ['Read', { file_path: 'link/ui/answer.ts' }],
@@ -149,6 +155,7 @@ test('the blind Claude guard refuses a sibling reference to a worker and a revie
       [
         ['Bash', { command: 'cat docs/own-ref/a.md && grep -rn answer . && mm-harness status' }],
         ['Bash', { command: '/opt/homebrew/bin/mm-harness config get references.mobile' }],
+        ['Bash', { command: "rg -F '../' docs" }],
         ['Read', { file_path: `${cwd}/docs/own-ref/a.md` }],
         ['Read', { file_path: `${temporary}/x-ref/a` }],
         ['Glob', { pattern: '**/*-ref/*.md' }],

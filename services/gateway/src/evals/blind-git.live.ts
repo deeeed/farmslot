@@ -19,9 +19,11 @@ import path from 'node:path';
 import test from 'node:test';
 
 import type { execOnSlot } from '../core/exec.js';
+import { recipeCheckoutRoots } from '../host-services/recipe-harness-ops.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 import { type BlindGitSpec, buildBlindGitCommand, withBlindTrialBoundary } from './blind-git.js';
+import { prepareRecipeFiles } from './no-recipe-checkout.test-support.js';
 
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 function git(repo: string, ...args: string[]): string {
@@ -713,6 +715,31 @@ test('blind isolation moves earlier ignored leftovers aside and restores them by
     '{"run":"trial"}\n',
   );
   assert.equal(command('restore', spec).status, 'restored');
+});
+
+test('recipe paths a no-recipe trial deletes are parked whole and return', async (t) => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-park-whole-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { repo, spec } = ignoredFixture(root);
+  // Kept caches inside, and one root that is itself a kept name.
+  const originals = [
+    'temp/recipe/overlay/node_modules/pkg/index.js',
+    'temp/recipe/overlay/manifest.json',
+    'temp/recipe/harness/mobile/node_modules/a.js',
+    'temp/recipe/calls/1.json',
+  ].map((name) => path.join(repo, name));
+  for (const file of originals) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'original\n');
+  }
+  const keepIgnored = [...spec.keepIgnored!, 'temp/recipe/calls'];
+  const trial = { ...spec, keepIgnored, parkWhole: recipeCheckoutRoots() };
+  assert.equal(command('isolate', trial).status, 'isolated');
+  for (const file of originals) assert.equal(existsSync(file), false, file);
+  assert.equal(existsSync(path.join(repo, 'node_modules/pkg/index.js')), true);
+  await prepareRecipeFiles(repo, []);
+  assert.equal(command('restore', trial).status, 'restored');
+  for (const file of originals) assert.equal(readFileSync(file, 'utf8'), 'original\n', file);
 });
 
 test('restore after an isolate killed mid-move returns every moved ignored path', (t) => {

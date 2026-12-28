@@ -46,7 +46,11 @@ runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.
   mkdirSync(path.join(cwd, 'tmp'), { recursive: true });
   // Beside the checkout before the worker starts, as on a host.
   const ref = path.join(root, 'product-ref');
-  for (const file of [path.join(ref, 'ui/answer.ts'), path.join(cwd, 'docs/own-ref/a.md')]) {
+  for (const file of [
+    path.join(ref, 'ui/answer.ts'),
+    path.join(cwd, 'docs/own-ref/a.md'),
+    path.join(root, 'Some App-ref/ui/answer.ts'),
+  ]) {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, 'answer');
   }
@@ -140,6 +144,7 @@ const REF_REFUSED =
 test('the blind Pi guard refuses a sibling reference and allows the checkout', async (t) => {
   const { temporary, cwd, ref, call } = await guard(t);
   symlinkSync(ref, path.join(cwd, 'link'));
+  symlinkSync('docs', path.join(cwd, 'plain-link'));
   process.env.REFERENCE_FIXTURE = ref;
   t.after(() => delete process.env.REFERENCE_FIXTURE);
   for (const command of [
@@ -157,6 +162,15 @@ test('the blind Pi guard refuses a sibling reference and allows the checkout', a
     'cat ../prod*/ui/answer.ts',
     'cat ../{product,other}-ref/ui/answer.ts',
     'cat link/ui/answer.ts',
+    'ls link',
+    'rg answer link',
+    'cd link && cat README.md',
+    'ls "../Some App-ref/ui"',
+    'ls ../Some\\ App-ref/ui',
+    'A="../Some App-ref"; ls "$A"',
+    'grep -rE "foo|bar" ..',
+    'rg -e answer ..',
+    `bash -lc "cd .. && rg answer"`,
     'grep -rn answer ..',
     'rg answer ../',
     'cd .. && rg answer',
@@ -173,6 +187,11 @@ test('the blind Pi guard refuses a sibling reference and allows the checkout', a
     'curl https://example.invalid/product-ref-docs/x-ref/y',
     "sed '/some-ref/d' a.md",
     "rg 'a / b' docs",
+    "rg -F '../' src",
+    `grep -rnE "from '\\.\\./|/" --include=*.ts src`,
+    "rg -g '*.ts' '../' docs",
+    'find . -newer ../stamp',
+    'rg --files | head && ls plain-link',
     "cat > a.ts <<'EOF'\n/** Doc. */\nconst a = 1 / 2;\nEOF",
     'mm-harness status --json && mm-harness config get references.mobile',
     `mkdir ${temporary}/x-ref && ls ${temporary}/x-ref`,

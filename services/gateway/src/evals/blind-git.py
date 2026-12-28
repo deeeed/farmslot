@@ -388,7 +388,7 @@ PI_STATIC_MODEL_FIELDS = ['id', 'name', 'api', 'reasoning', 'input', 'inputLimit
 
 # Refuses tool calls that name the host's shared /tmp; the worker then retries under $TMPDIR.
 # Bash is matched as text, so a command that only mentions /tmp/ (a grep pattern) is refused too.
-TMP_GUARD = r'''import { existsSync, readdirSync, realpathSync } from 'node:fs';
+TMP_GUARD = r'''import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -514,25 +514,48 @@ function referenceWord(word, cwd) {
   );
 }
 
-const SEARCHES = /(?:^|\/)(?:find|fd|rg|ag|tree|du)$/;
-/** Whether a recursive search in this command starts above a reference. */
-function searchesReference(words, cwd) {
-  const option = (pattern) => words.some((word) => pattern.test(word));
-  const at = words.findIndex(
-    (word) =>
-      SEARCHES.test(word) ||
-      (/(?:^|\/)(?:[ef]?grep|cp)$/.test(word) && option(/^-[A-Za-z]*[rR]|^--recursive$/)) ||
-      (/(?:^|\/)ls$/.test(word) && option(/^-[A-Za-z]*R/)),
+// Quoted text and escapes stay whole, so `Some App-ref` is one operand and `"a|b"` one pattern.
+const COMMANDS = /(?:\\[^]|"(?:\\[^]|[^"\\])*"|'[^']*'|[^;|&\n()`"'\\])+/g;
+const OPERANDS = /(?:\\[^]|"(?:\\[^]|[^"\\])*"|'[^']*'|[^\s"'\\<>])+/g;
+const unquoted = (operand) =>
+  operand.replace(
+    /\\([^])|"((?:\\[^]|[^"\\])*)"|'([^']*)'/g,
+    (_, escape, double, single) => escape ?? double ?? single,
   );
-  if (at < 0) return false;
-  const roots = words.filter(
-    (word, index) =>
-      index > at &&
-      /^(?:[~/]|\.\.?(?:\/|$))/.test(word) &&
-      // Elsewhere a lone slash is text, as in `rg 'a / b' src`.
-      (word !== '/' || index === at + 1 || index === words.length - 1),
-  );
-  return (roots.length ? roots : ['.']).some((root) => holdsReference(toolPath(root, cwd)));
+
+function isLink(target) {
+  try {
+    return lstatSync(target).isSymbolicLink();
+  } catch {
+    // Nothing there to follow.
+    return false;
+  }
+}
+
+/** Where a recursive search in this command starts: its operands, without a search pattern. */
+function searchRoots(operands) {
+  const at = operands.findIndex((word) => /(?:^|\/)(?:find|fd|rg|ag|tree|du|[ef]?grep|cp|ls)$/.test(word));
+  if (at < 0) return [];
+  const name = path.basename(operands[at]);
+  const rest = operands.slice(at + 1);
+  const option = (pattern) => rest.some((word) => pattern.test(word));
+  if (/grep$|^cp$/.test(name) && !option(/^-[A-Za-z]*[rR]|^--recursive$/)) return [];
+  if (name === 'ls' && !option(/^-[A-Za-z]*R|^--recursive$/)) return [];
+  let pattern =
+    name === 'fd' ||
+    (/^(?:rg|ag)$|grep$/.test(name) &&
+      !option(/^-[A-Za-z]*[ef]$|^--(?:regexp|file|files)(?:=|$)/));
+  const roots = [];
+  for (let index = 0; index < rest.length; index++) {
+    const word = rest[index];
+    if (word.startsWith('-') && word !== '-') {
+      // find's own tests follow its roots; elsewhere these options take the next operand.
+      if (name === 'find' && !/^-[HLPEXdsx]+$/.test(word)) break;
+      if (/^-[A-Za-z]*[ABCmgtTjef]$|^--(?:regexp|file|glob|iglob|type)$/.test(word)) index++;
+    } else if (pattern) pattern = false;
+    else roots.push(word);
+  }
+  return roots.length ? roots : ['.'];
 }
 
 function referenceCommand(command, start) {
@@ -540,17 +563,26 @@ function referenceCommand(command, start) {
   let cwd = start;
   const variable = (text, name, fallback, plain) =>
     (name ?? plain) === 'PWD' ? cwd : (process.env[name ?? plain] ?? fallback ?? text);
-  for (const part of command.split(/[;|&\n()`]+/)) {
+  for (const quoted of command.match(COMMANDS) ?? []) {
+    const part = quoted.replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, variable);
+    const operands = (part.match(OPERANDS) ?? []).map(unquoted);
+    // Also the pieces of each operand, for a path inside code, an option or a list.
     const words = part
-      .replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, variable)
-      .replace(/\d?>+\s*\/dev\/null|\d>\s*$/g, ' ')
-      .split(/[\s"'<>=:]+|,(?![^{}]*\})/)
+      .split(/[\s"'<>=:;|&()`]+|,(?![^{}]*\})/)
       .map((word) => word?.replace(/^-[A-Za-z](?=[~/.])/, ''))
-      .filter(Boolean);
-    if (words.some((word) => /[/*?[{]|-ref|^\.\.$/i.test(word) && referenceWord(word, cwd)))
-      return true;
-    if (searchesReference(words, cwd)) return true;
-    if (['cd', 'pushd'].includes(words[0])) cwd = toolPath(words[1] ?? '~', cwd);
+      .concat(operands.map((word) => word.replace(/^[\w-]+=/, '')));
+    for (const word of words) {
+      // No longer path exists.
+      if (!word || word.length > 1024) continue;
+      const named = /[/*?[{]|-ref|^\.\.$/i.test(word) || isLink(toolPath(word, cwd));
+      if (named && referenceWord(word, cwd)) return true;
+    }
+    if (searchRoots(operands).some((root) => holdsReference(toolPath(root, cwd)))) return true;
+    // `bash -c "cd .. && rg x"`
+    const script = operands.findIndex((word) => /^-[a-z]*c$/.test(word));
+    if (script > 0 && /\s/.test(operands[script + 1] ?? ''))
+      if (referenceCommand(operands[script + 1], cwd)) return true;
+    if (['cd', 'pushd'].includes(operands[0])) cwd = toolPath(operands[1] ?? '~', cwd);
   }
   return false;
 }
@@ -1754,7 +1786,7 @@ def restore_submodule_entries(state):
             entry.unlink(missing_ok=True)
 
 
-def ignored_moves(repo, keep, roots=None):
+def ignored_moves(repo, keep, roots=None, whole=()):
     # Select ignored leftovers in the checkout and its initialized submodules.
     # Normal-slot parking limits selection to its declared cleanup roots.
     # Kept caches and this run's own files stay, at any depth: an ignored directory
@@ -1803,6 +1835,14 @@ def ignored_moves(repo, keep, roots=None):
             if (root / path / '.git').exists():
                 scan(root / path, prefix + path + '/')
     scan(repo, '')
+    # These move whole, kept entries included: the trial deletes them before its worker starts.
+    # A tracked one is Git's to restore, and one behind a link is never deleted.
+    for root in whole:
+        entry = repo / root
+        if (os.path.lexists(entry) and entry.parent.resolve() == entry.parent
+                and not any(root == move or root.startswith(move + '/') for move in moves)
+                and not git(repo, 'ls-files', '-z', '--', root).stdout):
+            moves = [move for move in moves if not move.startswith(root + '/')] + [root]
     return moves
 
 
@@ -2001,7 +2041,8 @@ def isolate_locked(spec):
              'originalDirectory': str(original_directory),
              'originalHead': git(repo, 'rev-parse', 'HEAD').stdout.decode().strip(),
              'originalIsDirectory': (repo / '.git').is_dir(),
-             'ignoredMoved': ignored_moves(repo, spec.get('keepIgnored', []))}
+             'ignoredMoved': ignored_moves(repo, spec.get('keepIgnored', []),
+                                          whole=spec.get('parkWhole', []))}
     save(journal, state)
     try:
         # Every step after the journal rolls back: ignored originals never strand in the capsule.

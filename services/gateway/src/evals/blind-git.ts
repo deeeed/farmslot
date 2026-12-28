@@ -40,6 +40,8 @@ export interface BlindGitSpec {
   referenceCommits: string[];
   /** Ignored paths eval preparation keeps in place, relative to the checkout. */
   keepIgnored?: string[];
+  /** Paths `isolate` parks even when they hold a kept one, because dispatch deletes them. */
+  parkWhole?: string[];
   /** Normal-slot parking is limited to declared task/runtime/artifact roots. */
   cleanupRoots?: string[];
   /** Protocol-owned directory name, resolved beside the real checkout on the node. */

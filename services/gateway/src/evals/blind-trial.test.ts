@@ -414,6 +414,29 @@ test('the worker boundary resolves the Pi home from the project domain command_e
   assert.ok(boundary.includes("export FARMSLOT_HOME='/synthetic/selected-profile'"), boundary);
 });
 
+test('only a no-recipe trial parks the recipe paths its dispatch deletes', async (t) => {
+  for (const requested of [undefined, ['core'], []]) {
+    await fixture(t);
+    if (requested)
+      run.engineState!.evalExperiment!.recipeLibraries = {
+        requested,
+        resolved: [],
+        harnessLibraries: requested.join(),
+      };
+    slotCommands.length = 0;
+    await prepareBlindTrialGit(run.id);
+    const isolate = slotCommands.find((command) => command.includes('"action":"isolate"'));
+    assert.ok(isolate);
+    assert.equal(
+      isolate.includes(
+        '"parkWhole":["temp/recipe/harness","temp/recipe/overlay","temp/recipe/runs","temp/recipe/calls"]',
+      ),
+      requested?.length === 0,
+    );
+    assert.equal(isolate.includes('parkWhole'), requested?.length === 0);
+  }
+});
+
 test('the worker boundary uses the pool-selected credential home', async (t) => {
   await fixture(t);
   vars.machineEnv = { FARMSLOT_HOME: '/synthetic/selected-profile' };
