@@ -4,7 +4,7 @@
 // The result comes back as SVG text and is shown as an image, which runs no script and loads
 // nothing either.
 
-import { putCapped } from '../../utils/markdown.js';
+import { putCapped } from '../../utils/capped-map.js';
 
 const NONCE = /^[0-9a-f]{32}$/;
 

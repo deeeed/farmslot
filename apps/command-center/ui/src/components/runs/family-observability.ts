@@ -30,7 +30,7 @@ import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { type AppState, getState, subscribe } from '../../state.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
-import { putCapped } from '../../utils/markdown.js';
+import { putCapped } from '../../utils/capped-map.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import type { LightboxPair } from '../shared/media-lightbox-types.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';

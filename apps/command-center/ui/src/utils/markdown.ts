@@ -19,6 +19,7 @@ import {
   parseMarkdownFileLink,
 } from './t3/markdownLinks.js';
 import { fileBasename } from './t3/path.js';
+import { putCapped } from './capped-map.js';
 import { highlightedCodeHtml, highlightGeneration } from './code-highlight.js';
 
 marked.setOptions({ breaks: true, gfm: true });
@@ -337,11 +338,3 @@ export type MdFetchEntry<T> =
   | { status: 'loading' }
   | { status: 'ok'; data: T }
   | { status: 'err'; error?: string };
-
-export function putCapped<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
-  if (!map.has(key) && map.size >= limit) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, value);
-}

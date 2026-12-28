@@ -118,6 +118,9 @@ jobs:
           name: full-ci-plan
           path: .cache/full-ci
       - run: node scripts/quality/full-ci-run.mjs desktop
+        env:
+          # The runner's 7 GB of memory gives Node a 2 GB heap; the UI build needs more.
+          NODE_OPTIONS: --max-old-space-size=4096
       - uses: actions/upload-artifact@v4
         if: always()
         with:
