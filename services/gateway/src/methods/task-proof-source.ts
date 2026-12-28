@@ -2,9 +2,9 @@ import path from 'node:path';
 
 import {
   type AcceptanceCriterionStatus,
-  acceptanceProofSourceIssue,
   acceptanceProofSummaryPaths,
   type AcceptanceProofTarget,
+  acceptanceRowSourceIssue,
   type AcceptanceStatusLedger,
   isTerminalRunStatus,
   qualifyAcceptanceProofSources,
@@ -12,25 +12,29 @@ import {
 } from '@farmslot/protocol';
 
 import { type SlotLocality, slotPrefetchFiles, slotReadFileIfExists } from '../core/slot-io.js';
+import type { AcceptanceStatusRead } from '../tasks/acceptance-status.js';
 
 /** The commit a run's proof must match, and whether its output stays uncommitted. */
 function runProofTarget(run: Run | undefined): AcceptanceProofTarget {
   if (!run) return {};
-  // A blind trial's worker must not commit; its reviews snapshot the working tree on purpose.
-  const uncommittedOutput = Boolean(run.engineState?.evalExperiment?.blind);
-  const gate = run.decisions
+  const decision = run.decisions
     .slice()
     .reverse()
     .find(({ payload }) => payload?.kind === 'ready');
-  // After a resolved or stale gate the worker may commit and prove again, so its head is no
-  // longer the target until the next gate selects one.
-  const headSha =
-    gate?.payload?.kind === 'ready' &&
-    !gate.payload.stale &&
-    (!gate.resolvedAt || isTerminalRunStatus(run.status))
-      ? (gate.payload.prPackage?.headSha ?? gate.payload.headSha)
-      : run.qaSource?.headSha;
-  return { headSha, uncommittedOutput };
+  const gate = decision?.payload?.kind === 'ready' ? decision.payload : undefined;
+  const approved = run.engineState?.publishGate?.approvedPackageHash;
+  // A gate resolved any other way (a fix turn, say) sends the worker on to a new head, so its
+  // own no longer names the target until the next gate opens.
+  const selected =
+    gate &&
+    (!decision?.resolvedAt ||
+      isTerminalRunStatus(run.status) ||
+      (approved !== undefined && approved === gate.prPackage?.packageHash));
+  return {
+    headSha: selected ? (gate.headSha ?? gate.prPackage?.headSha) : run.qaSource?.headSha,
+    // A blind trial's worker must not commit; its reviews snapshot the working tree on purpose.
+    uncommittedOutput: Boolean(run.engineState?.evalExperiment?.blind),
+  };
 }
 
 /** Read the summaries of the attempts behind these rows, in one node request when it batches. */
@@ -39,7 +43,7 @@ async function readProofSummaries(
   taskDir: string,
   rows: readonly AcceptanceCriterionStatus[],
 ): Promise<Map<string, unknown>> {
-  const files = [...new Set(rows.flatMap(acceptanceProofSummaryPaths))];
+  const files = acceptanceProofSummaryPaths(rows);
   const batch = await slotPrefetchFiles(
     io,
     files.map((file) => path.join(taskDir, file)),
@@ -61,28 +65,38 @@ async function readProofSummaries(
   return summaries;
 }
 
-/** The ledger as it stands for the run's reviewed commit; the recorded file is not changed. */
-export async function qualifyLedgerProofSource(
+/**
+ * Replace a display read's ledger with its verdicts as they stand for the run's reviewed commit.
+ * The recorded file is not changed. As for an unreadable ledger, a failed check is returned and
+ * never thrown: progress still describes the run, and the panel says why it shows no verdicts.
+ */
+export async function qualifyReadProofSource(
   io: SlotLocality,
   taskDir: string,
-  ledger: AcceptanceStatusLedger,
+  read: AcceptanceStatusRead,
   run: Run | undefined,
-): Promise<AcceptanceStatusLedger> {
-  const proven = ledger.criteria.filter(({ verdict }) => verdict === 'proven');
-  const summaries = await readProofSummaries(io, taskDir, proven);
-  return summaries.size
-    ? qualifyAcceptanceProofSources(ledger, summaries, runProofTarget(run))
-    : ledger;
+): Promise<void> {
+  if (!read.ledger) return;
+  const proven = read.ledger.criteria.filter(({ verdict }) => verdict === 'proven');
+  try {
+    const summaries = await readProofSummaries(io, taskDir, proven);
+    read.ledger = qualifyAcceptanceProofSources(read.ledger, summaries, runProofTarget(run));
+  } catch (error) {
+    read.error = `cannot check recipe proof source: ${(error as Error).message}`;
+    console.warn(`[acceptance] ${read.error}`);
+    read.ledger = null;
+    delete read.source;
+  }
 }
 
-/** Whether an attempt behind this row ran on source other than the run's reviewed commit. */
+/** Whether an execution behind this row ran on source other than the run's reviewed commit. */
 export async function proofRanOnOtherSource(
   io: SlotLocality,
   taskDir: string,
+  ledger: AcceptanceStatusLedger,
   row: AcceptanceCriterionStatus,
   run: Run | undefined,
 ): Promise<boolean> {
-  const target = runProofTarget(run);
   const summaries = await readProofSummaries(io, taskDir, [row]);
-  return [...summaries.values()].some((summary) => acceptanceProofSourceIssue(summary, target));
+  return acceptanceRowSourceIssue(ledger, row, summaries, runProofTarget(run)) !== undefined;
 }

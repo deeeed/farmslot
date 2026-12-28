@@ -408,5 +408,11 @@ test('status counts a criterion as proven only for a clean run on the checkout H
   );
   assert.equal(row().verdict, 'weak');
   assert.match(row().note!, /not the reviewed commit/);
+  // The comparison uses the full commit, however short the checkout abbreviates it.
+  git('config', 'core.abbrev', '5');
+  git('update-ref', 'HEAD', 'HEAD~1');
+  assert.equal(row().verdict, 'proven');
+  git('update-ref', 'HEAD', 'HEAD@{1}');
+  assert.equal(row().verdict, 'weak');
   assert.equal(fs.readFileSync(ledger, 'utf8'), recorded);
 });

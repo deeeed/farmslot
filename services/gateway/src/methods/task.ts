@@ -78,7 +78,7 @@ import {
 } from '../tasks/subtasks.js';
 import { generateTaskSchema } from '../tasks/writer.js';
 
-import { qualifyLedgerProofSource } from './task-proof-source.js';
+import { qualifyReadProofSource } from './task-proof-source.js';
 
 // The watcher imports this module, and the acceptance source pulls in the run-engine graph.
 const loadWatcher = lazyImport(() => import('../tasks/watcher.js'));
@@ -722,7 +722,7 @@ async function attachAcceptanceStatus(
   const taskDir = path.dirname(effectiveMdPath);
   const read = await readAcceptanceStatusForDisplay(vars, taskDir);
   // Before inheritance: a parent's rows are qualified against the parent's own head.
-  if (read.ledger) read.ledger = await qualifyLedgerProofSource(vars, taskDir, read.ledger, run);
+  await qualifyReadProofSource(vars, taskDir, read, run);
   if (run?.acceptanceRegistration) {
     read.criteria = ticketCriteriaAsRegistered(
       run.ticketData?.acceptanceCriteria ?? [],

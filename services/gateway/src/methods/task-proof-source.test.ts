@@ -2,12 +2,21 @@
 // summaries and engine ledger, read back through task.progress and the acceptance judge.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
 
 import {
+  type ReadyGatePayload,
   RECIPE_ACTION_MANIFEST_SCHEMA_URL,
   RECIPE_PROTOCOL_SCHEMA_URL,
   type Run,
@@ -65,6 +74,7 @@ mock.module('../runs/store.js', {
 });
 
 const { taskProgress } = await import('./task.js');
+const { makeReadyGatePackage } = await import('../run-engine/test-fixtures.js');
 const { acceptanceEvidenceGet } = await import('./acceptance-evidence.js');
 
 const CRITERION = 'The probe prints ready';
@@ -166,11 +176,29 @@ async function prove(taskDir: string): Promise<void> {
 const ledgerText = (taskDir: string) =>
   readFileSync(path.join(taskDir, 'artifacts/acceptance-status.json'), 'utf8');
 
-function openGate(headSha: string): void {
-  // Only the fields the projection reads; the gate payload is otherwise irrelevant here.
+function openGate(headSha: string, payload: Partial<ReadyGatePayload> = {}): void {
+  const prPackage = makeReadyGatePackage({ headSha });
   run.decisions = [
-    { id: 'gate', type: 'engine_human_gate', payload: { kind: 'ready', prPackage: { headSha } } },
-  ] as unknown as Run['decisions'];
+    {
+      id: 'gate',
+      type: 'engine_human_gate',
+      title: 'Publish',
+      description: 'Fixture gate',
+      actions: [],
+      createdAt: new Date().toISOString(),
+      payload: {
+        kind: 'ready',
+        prNumber: null,
+        repo: null,
+        branch: prPackage.branch,
+        workerReport: '',
+        diffStat: prPackage.diffStat,
+        headSha,
+        prPackage,
+        ...payload,
+      },
+    },
+  ];
 }
 
 async function projected(taskDir: string) {
@@ -225,8 +253,20 @@ test('a run on the baseline does not prove the reviewed commit', async (t) => {
   assert.equal(row.verdict, 'weak');
   assert.ok(row.note!.includes(baseline.slice(0, 12)) && row.note!.includes(head.slice(0, 12)));
   assert.equal(await judged(t), 'stale');
-  // A resolved gate on a live run no longer names the target: the worker may prove a new head.
+  // Stale reviews do not change which commit is under review.
+  openGate(head, { stale: true });
+  assert.equal((await projected(taskDir)).verdict, 'weak');
+  // Neither does approving the package while its publication is pending.
   run.decisions[0]!.resolvedAt = new Date().toISOString();
+  run.engineState = {
+    publishGate: {
+      approvedPackageHash: makeReadyGatePackage().packageHash,
+      publicationStatus: 'pending_publish',
+    },
+  };
+  assert.equal((await projected(taskDir)).verdict, 'weak');
+  // A gate resolved into more work no longer names the target: the worker will prove a new head.
+  run.engineState = undefined;
   assert.equal((await projected(taskDir)).verdict, 'proven');
 });
 
@@ -235,8 +275,23 @@ test('a blind trial keeps proof of its uncommitted output, but not of another co
   writeFileSync(path.join(repoRoot, 'app.txt'), 'uncommitted fix');
   await prove(taskDir);
   run.engineState = {
-    evalExperiment: { blind: { baseSha: baseline } },
-  } as unknown as Run['engineState'];
+    evalExperiment: {
+      experimentId: 'e',
+      experimentKey: 'k',
+      experimentManifestPath: '/eval/experiment.json',
+      packagePath: '/eval/candidate.json',
+      candidateStrategyFingerprint: 'f',
+      trialId: 't',
+      blind: {
+        version: 1,
+        baseSha: baseline,
+        problemDigest: 'problem',
+        forbiddenInputs: [],
+        referenceCommits: [],
+        referencePatchId: 'patch',
+      },
+    },
+  };
   openGate(baseline);
   assert.equal((await projected(taskDir)).verdict, 'proven');
   assert.notEqual(await judged(t), 'stale');
@@ -244,9 +299,50 @@ test('a blind trial keeps proof of its uncommitted output, but not of another co
   assert.equal((await projected(taskDir)).verdict, 'weak');
 });
 
-test('a summary that no longer parses proves nothing', async (t) => {
+test('a repair keeps a retained criterion only when its original ran on clean source', async (t) => {
+  const { taskDir } = fixture(t);
+  writeFileSync(path.join(repoRoot, 'app.txt'), 'uncommitted');
+  await prove(taskDir);
+  const runs = path.join(taskDir, 'artifacts/recipe-runs');
+  const ledger = JSON.parse(ledgerText(taskDir));
+  const originalId: string = ledger.recipeRunId;
+  const head = commit('fix');
+  // The package layout a repair writes: its own clean run, with the original beside it.
+  const original = path.join(runs, 'attempt-2/comparison-dependencies', originalId);
+  cpSync(path.join(runs, 'attempt-1'), original, { recursive: true });
+  cpSync(path.join(runs, 'attempt-1/trace.json'), path.join(runs, 'attempt-2/trace.json'));
+  const source = (dir: string, sourceCommit: string, sourceDirty: boolean) =>
+    writeFileSync(path.join(dir, 'summary.json'), JSON.stringify({ sourceCommit, sourceDirty }));
+  source(path.join(runs, 'attempt-2'), head, false);
+  ledger.recipeRunId = 'repair';
+  ledger.criteria[0].retainedFrom = originalId;
+  ledger.criteria[0].evidence = ['artifacts/recipe-runs/attempt-2/trace.json'];
+  writeFileSync(path.join(taskDir, 'artifacts/acceptance-status.json'), JSON.stringify(ledger));
+  openGate(head);
+  const row = await projected(taskDir);
+  assert.equal(row.verdict, 'weak');
+  assert.match(row.note!, /uncommitted changes/);
+  assert.equal(await judged(t), 'stale');
+  // A clean original proved the earlier package head; the repair's commit does not undo that.
+  source(original, git('rev-parse', 'HEAD~1'), false);
+  assert.equal((await projected(taskDir)).verdict, 'proven');
+  rmSync(path.join(original, 'summary.json'));
+  assert.equal((await projected(taskDir)).verdict, 'weak');
+});
+
+test('a lost or damaged summary proves nothing, and an unreadable one leaves progress intact', async (t) => {
   const { taskDir } = fixture(t);
   await prove(taskDir);
-  writeFileSync(path.join(taskDir, 'artifacts/recipe-runs/attempt-1/summary.json'), '{');
+  const summary = path.join(taskDir, 'artifacts/recipe-runs/attempt-1/summary.json');
+  writeFileSync(summary, '{');
   assert.equal((await projected(taskDir)).verdict, 'weak');
+  rmSync(summary);
+  const lost = await projected(taskDir);
+  assert.equal(lost.verdict, 'weak');
+  assert.match(lost.note!, /summary is missing/);
+  mkdirSync(summary);
+  const result = await taskProgress({ slotId: SLOT, runId: run.id });
+  assert.equal(result.structured?.completedSteps, 1);
+  assert.equal(result.acceptanceStatus, undefined);
+  assert.match(result.acceptanceStatusError!, /cannot check recipe proof source/);
 });

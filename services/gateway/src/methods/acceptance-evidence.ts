@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -40,10 +41,11 @@ import {
   readHandoffAcceptanceCriteria,
 } from '../tasks/acceptance-status.js';
 
-import { admitted, HASH, type Policy, policy, validPrice } from './acceptance-evidence-policy.js';
+import { type Policy, validPrice } from './acceptance-evidence-policy.js';
 import { proofRanOnOtherSource } from './task-proof-source.js';
 
 const VERSION = 'acceptance-evidence-v1';
+const HASH = /^[a-f0-9]{64}$/;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const providers = defaultAssessmentProviders(boundedAssessmentFetch(), fetch);
 
@@ -133,7 +135,7 @@ async function snapshot(
   ]);
   const criterion = criteria.find((item) => item.id === criterionId);
   const recorded = ledger?.criteria.find((item) => item.id === criterionId);
-  if (!criterion || !recorded || recorded.text !== criterion.text)
+  if (!criterion || !ledger || !recorded || recorded.text !== criterion.text)
     return { result: { eligible: false, reason: 'not-found' } };
   if (recorded.proofMode !== 'state') return { result: { eligible: false, reason: 'non-textual' } };
   if (
@@ -143,7 +145,7 @@ async function snapshot(
   )
     return { result: { eligible: false, reason: 'no-text-evidence' } };
   // A judge reads only the evidence text, so it cannot see that the proof ran on other source.
-  if (await proofRanOnOtherSource(io, dir, recorded, getRun(runId)))
+  if (await proofRanOnOtherSource(io, dir, ledger, recorded, getRun(runId)))
     return { result: { eligible: false, reason: 'stale' } };
   const evidence: Packet['evidence'] = [];
   const sources: Array<{ id: string; sourceId: string; digest: string }> = [];
@@ -188,6 +190,69 @@ async function snapshot(
     sources,
     project,
   };
+}
+async function policy(): Promise<Policy | undefined> {
+  let data: unknown;
+  try {
+    data = JSON.parse(
+      await readFile(path.join(farmslotHome(), 'acceptance-evidence-policy.json'), 'utf8'),
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Error('Acceptance evidence policy unavailable');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data))
+    throw new Error('Acceptance evidence policy unavailable');
+  const value = data as Policy;
+  if (
+    Object.keys(value).some((key) => !['version', 'price', 'limits', 'entries'].includes(key)) ||
+    value.version !== 1 ||
+    !Array.isArray(value.entries) ||
+    value.entries.length > 200 ||
+    !value.entries.every(
+      (entry) =>
+        entry &&
+        typeof entry === 'object' &&
+        Object.keys(entry).every((key) =>
+          ['runId', 'criterionId', 'snapshotHash', 'classification', 'sourceRef'].includes(key),
+        ) &&
+        typeof entry.runId === 'string' &&
+        entry.runId.length <= 200 &&
+        typeof entry.criterionId === 'string' &&
+        /^AC-[1-9][0-9]*$/.test(entry.criterionId) &&
+        typeof entry.sourceRef === 'string' &&
+        entry.sourceRef.length <= 300 &&
+        HASH.test(entry.snapshotHash) &&
+        (entry.classification === 'public'
+          ? /^https:\/\/[^\s]+$/.test(entry.sourceRef)
+          : entry.classification === 'synthetic' && /^synthetic:[\w./-]+$/.test(entry.sourceRef)),
+    ) ||
+    !value.limits ||
+    Object.keys(value.limits).some((key) => !['maxCalls', 'maxUsd'].includes(key)) ||
+    !Number.isSafeInteger(value.limits.maxCalls) ||
+    value.limits.maxCalls < 1 ||
+    value.limits.maxCalls > 24 ||
+    !Number.isFinite(value.limits.maxUsd) ||
+    value.limits.maxUsd <= 0 ||
+    value.limits.maxUsd > 0.1
+  )
+    throw new Error('Acceptance evidence policy unavailable');
+  return value;
+}
+function admitted(
+  value: Policy | undefined,
+  runId: string,
+  criterionId: string,
+  snapshotHash: string,
+): boolean {
+  return Boolean(
+    value?.entries.some(
+      (entry) =>
+        entry.runId === runId &&
+        entry.criterionId === criterionId &&
+        entry.snapshotHash === snapshotHash,
+    ),
+  );
 }
 function owner(): string {
   const origin = currentSessionOriginator();
