@@ -26,7 +26,6 @@ const FIELDS = [
   ['baseSha', 'Base commit', 'Full commit id'],
   ['mergeCommitSha', 'Merge commit', 'Full commit id'],
   ['mergedAt', 'Merged at', '2026-01-31'],
-  ['domain', 'Domain', 'checkout'],
   ['split', 'Split', 'dev, holdout…'],
   ['cohort', 'Cohort', 'wave-1'],
 ] as const;

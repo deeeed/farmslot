@@ -123,6 +123,7 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `eval.dataset.create`                   | admin                |                                                                                    |
 | `eval.dataset.get`                      | admin                |                                                                                    |
 | `eval.dataset.list`                     | admin                |                                                                                    |
+| `eval.dataset.update`                   | admin                |                                                                                    |
 | `eval.experiment.create`                | admin                |                                                                                    |
 | `eval.suite.cap.get`                    | admin                |                                                                                    |
 | `eval.suite.cap.update`                 | admin                |                                                                                    |

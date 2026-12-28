@@ -1,5 +1,6 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import {
   clearEvalListFilters,
@@ -50,6 +51,7 @@ import { evalLiveTrialLabel, renderEvalLiveTrialCards } from './eval-live-trial-
 import { EVAL_LIVE_SCOPE, evalLiveBaseline } from './eval-live-trials.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
+import { EvalDatasetTags } from './eval-tags.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
 type DatasetForm = 'dataset' | 'case';
@@ -73,6 +75,11 @@ export class EvalDatasetView extends LitElement {
   private readonly detail = new ResourceQueryController<EvalDatasetGetResult>(this);
   private readonly view = new ViewStateController(this).state;
   private readonly listFilters = new DatasetListFilters(() => this.requestUpdate());
+  private readonly tags = new EvalDatasetTags(
+    this.view,
+    () => (this.view.get(fields.dataset) || this.importing ? this.listFilters.view : this.view),
+    () => this.reread(),
+  );
   private readonly split = new EvalSplitController(this, {
     selected: () => (this.importing ? IMPORT_PANEL : this.view.get(fields.dataset)),
     close: () => this.choose('', 'replace'),
@@ -128,10 +135,12 @@ export class EvalDatasetView extends LitElement {
     else this.choose(datasetId);
   }
   private readonly refresh = () => {
-    void this.list.retry();
-    void this.detail.retry();
+    void this.reread();
     void this.benchQuery.retry();
   };
+  private async reread() {
+    await Promise.all([this.list.retry(), this.detail.retry()]);
+  }
   private showForm(form: DatasetForm, open: boolean) {
     this.forms = { ...this.forms, [form]: open };
   }
@@ -187,7 +196,9 @@ export class EvalDatasetView extends LitElement {
           })
         : nothing}
       <div class="cards">
-        ${shown.map(
+        ${repeat(
+          shown,
+          (d) => d.datasetId,
           (d) =>
             html`<article
               class="eval-panel eval-open-card ${d.datasetId === selected ? 'selected' : ''}"
@@ -203,6 +214,7 @@ export class EvalDatasetView extends LitElement {
               </button>
               <small>${d.project} · ${d.datasetId}</small>
               <p>${d.description}</p>
+              ${this.tags.dataset(d)}
               <div class="eval-panel-head">
                 <span>${d.caseCount} ${d.caseCount === 1 ? 'case' : 'cases'}</span>
                 ${this.live.render(d.datasetId)}${this.launchButton(d.datasetId, d.caseCount)}
@@ -289,6 +301,7 @@ export class EvalDatasetView extends LitElement {
               .filter(Boolean)
               .join(' · ')}
           </p>
+          ${this.tags.dataset(dataset)}
           <div class="bar">${this.splits(cases)}${this.live.render(dataset.datasetId)}</div>
         </div>
         <div class="bar">
@@ -335,6 +348,7 @@ export class EvalDatasetView extends LitElement {
                 reference: data.references?.[selected],
                 launch: () => this.launch(dataset.datasetId, selected),
                 saved: this.refresh,
+                tags: (entry) => this.tags.case(dataset.datasetId, entry),
                 arms,
                 base,
                 open: (caseId) => this.view.set(fields.caseId, caseId),
@@ -349,6 +363,7 @@ export class EvalDatasetView extends LitElement {
                   arms,
                   base,
                   coverage: this.coverage,
+                  tags: (entry) => this.tags.row(entry),
                   liveTrials: (entry) => this.live.render(dataset.datasetId, entry.caseId),
                   openEvidence: (trial, other) => this.openEvidence(trial, other),
                 })

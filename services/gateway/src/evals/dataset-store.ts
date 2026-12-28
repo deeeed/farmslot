@@ -16,9 +16,11 @@ import {
   type EvalDatasetGetResult,
   type EvalDatasetManifest,
   type EvalDatasetSummary,
+  type EvalDatasetUpdateParams,
   isEvalDatasetCase,
   isEvalDatasetManifest,
   isEvalStoreId,
+  normalizeRunTags,
   withEvalCaseProvenance,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -142,6 +144,12 @@ function mergeStrategies(
   for (const strategy of incoming)
     byFingerprint.set(strategy.candidateStrategyFingerprint, strategy);
   return [...byFingerprint.values()];
+}
+
+/** The same rules as run tags. A record nobody tagged holds no list, as before tags existed. */
+function storedTags(tags: readonly string[] | undefined): string[] | undefined {
+  const normalized = normalizeRunTags(tags);
+  return normalized.length ? normalized : undefined;
 }
 
 function requireId(value: unknown, label: string): string {
@@ -329,6 +337,7 @@ export class EvalDatasetStore {
         project: params.project,
         label: params.label,
         description: params.description,
+        tags: storedTags(params.tags),
         metadata: params.metadata,
         caseIds,
       };
@@ -339,6 +348,23 @@ export class EvalDatasetStore {
         );
       await this.saveDataset(store, dataset);
       return this.view(store, dataset).dataset;
+    });
+  }
+
+  update(params: EvalDatasetUpdateParams): Promise<EvalDatasetManifest> {
+    return this.mutate(async (store) => {
+      const dataset = this.dataset(store, params.datasetId);
+      const next: StoredDataset = {
+        ...dataset,
+        ...(params.label === undefined ? {} : { label: params.label }),
+        ...(params.description === undefined
+          ? {}
+          : { description: params.description.trim() || undefined }),
+        ...(params.tags === undefined ? {} : { tags: storedTags(params.tags) }),
+        updatedAt: new Date().toISOString(),
+      };
+      await this.saveDataset(store, next);
+      return this.view(store, next).dataset;
     });
   }
 
@@ -369,6 +395,7 @@ export class EvalDatasetStore {
       const entry: unknown = {
         ...existing,
         ...supplied,
+        tags: storedTags(params.tags ?? supplied.tags ?? existing?.tags),
         ...(params.metadataPatch
           ? {
               metadata: withEvalCaseProvenance(

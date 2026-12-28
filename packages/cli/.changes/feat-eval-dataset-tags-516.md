@@ -1,0 +1,1 @@
+- `farmslot eval dataset create` and `add-case` accept `--tag`, repeatable or comma-separated, and the new `farmslot eval dataset update` changes a dataset's label, description or tags.

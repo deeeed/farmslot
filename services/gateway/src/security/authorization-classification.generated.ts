@@ -124,6 +124,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'eval.dataset.create': { classification: 'admin' },
   'eval.dataset.get': { classification: 'admin' },
   'eval.dataset.list': { classification: 'admin' },
+  'eval.dataset.update': { classification: 'admin' },
   'eval.experiment.create': { classification: 'admin' },
   'eval.suite.cap.get': { classification: 'admin' },
   'eval.suite.cap.update': { classification: 'admin' },

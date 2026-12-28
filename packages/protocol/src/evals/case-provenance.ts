@@ -108,7 +108,7 @@ export interface EvalCaseProvenanceLink {
   url: string | null;
 }
 export interface EvalCaseProvenanceBadge {
-  id: 'domain' | 'split' | 'cohort' | 'merged' | 'branch' | 'diff';
+  id: 'split' | 'cohort' | 'merged' | 'branch' | 'diff';
   label: string;
   value: string;
 }
@@ -157,7 +157,6 @@ export function evalCaseProvenanceView(
   const headRef = (source.kind === 'merged-pr' && source.headRef) || reference.headRef;
   const { diff } = reference;
   const badges: EvalCaseProvenanceBadge[] = [
-    { id: 'domain', label: 'Domain', value: text('domain') },
     { id: 'split', label: 'Split', value: evalCaseSplit(entry) },
     { id: 'cohort', label: 'Cohort', value: text('cohort') },
     { id: 'merged', label: 'Merged', value: mergedAt?.slice(0, 10) ?? '' },

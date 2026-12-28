@@ -38,6 +38,13 @@ function matchesText(search: string, terms: readonly (string | number | null | u
 
 const allows = (selected: string, value: string | null) => !selected || selected === value;
 
+/** Rows an older gateway sent, or nobody tagged, have none. */
+type Tagged = { tags?: readonly string[] };
+const tagsOf = ({ tags = [] }: Tagged) => tags;
+const hasTag = (selected: string, row: Tagged) => !selected || tagsOf(row).includes(selected);
+/** As the pills show them, so both `cart` and `#cart` find one. */
+const tagTerms = (row: Tagged) => tagsOf(row).map((tag) => `#${tag}`);
+
 const runHarness = (run: EvalLiveRun) =>
   evalRunHarnessProfile(run) || resolveEvalHarnessIdentity(run.metrics).id;
 const trialHarness = ({ harnessProfile, runner, route }: EvalBenchTrial) =>
@@ -142,10 +149,18 @@ export function filterEvalDatasets(
 ): EvalDatasetSummary[] {
   const search = view.get(EVAL_FILTER_VIEW.search);
   const project = view.get(EVAL_FILTER_VIEW.project);
+  const tag = view.get(EVAL_FILTER_VIEW.tag);
   return datasets.filter(
     (dataset) =>
       allows(project, dataset.project) &&
-      matchesText(search, [dataset.label, dataset.datasetId, dataset.project, dataset.description]),
+      hasTag(tag, dataset) &&
+      matchesText(search, [
+        dataset.label,
+        dataset.datasetId,
+        dataset.project,
+        dataset.description,
+        ...tagTerms(dataset),
+      ]),
   );
 }
 
@@ -156,11 +171,13 @@ export function filterEvalCases(
   const search = view.get(EVAL_FILTER_VIEW.search);
   const profile = view.get(EVAL_FILTER_VIEW.profile);
   const split = view.get(EVAL_FILTER_VIEW.split);
+  const tag = view.get(EVAL_FILTER_VIEW.tag);
   return cases.filter((entry) => {
     const { label, title } = evalReferenceView(entry.source);
     return (
       allows(profile, entry.taskProfile) &&
       allows(split, evalCaseSplit(entry)) &&
+      hasTag(tag, entry) &&
       matchesText(search, [
         entry.label,
         entry.caseId,
@@ -169,6 +186,7 @@ export function filterEvalCases(
         label,
         title,
         entry.problemStatement,
+        ...tagTerms(entry),
       ])
     );
   });
@@ -214,6 +232,15 @@ function valueGroup(
     : [];
 }
 
+/** Every tag the rows hold. A single one still shows, because it names what a pill filters by. */
+function tagGroup(view: Values, rows: readonly Tagged[]): EvalFilterGroup[] {
+  const field = EVAL_FILTER_VIEW.tag;
+  const tags = [...new Set([...rows.flatMap(tagsOf), view.get(field)])].filter(Boolean).sort();
+  return tags.length
+    ? [{ field, label: 'Tag', options: tags.map((value) => ({ value, label: `#${value}` })) }]
+    : [];
+}
+
 export function evalLiveFilterGroups(runs: readonly EvalLiveRun[], view: Values) {
   return [
     STATUS_GROUP,
@@ -229,12 +256,15 @@ export function evalLiveFilterGroups(runs: readonly EvalLiveRun[], view: Values)
 }
 
 export function evalDatasetFilterGroups(datasets: readonly EvalDatasetSummary[], view: Values) {
-  return valueGroup(
-    view,
-    EVAL_FILTER_VIEW.project,
-    'Project',
-    datasets.map((dataset) => dataset.project),
-  );
+  return [
+    ...valueGroup(
+      view,
+      EVAL_FILTER_VIEW.project,
+      'Project',
+      datasets.map((dataset) => dataset.project),
+    ),
+    ...tagGroup(view, datasets),
+  ];
 }
 
 export function evalCaseFilterGroups(cases: readonly EvalDatasetCase[], view: Values) {
@@ -246,6 +276,7 @@ export function evalCaseFilterGroups(cases: readonly EvalDatasetCase[], view: Va
       cases.map((entry) => entry.taskProfile),
     ),
     ...valueGroup(view, EVAL_FILTER_VIEW.split, 'Split', cases.map(evalCaseSplit)),
+    ...tagGroup(view, cases),
   ];
 }
 

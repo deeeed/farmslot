@@ -57,6 +57,8 @@ export const evalsStyles = StyleSheet.create({
   pillActive: { ...pill, borderColor: colors.statusWarn, color: colors.statusWarn },
   pillDone: { ...pill, borderColor: colors.statusOk, color: colors.statusOk },
   pillFailed: { ...pill, borderColor: colors.statusFail, color: colors.statusFail },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.sm },
+  tag: { ...pill, borderColor: colors.accent, color: colors.accent },
   arm: {
     borderColor: colors.borderSubtle,
     borderTopWidth: 1,

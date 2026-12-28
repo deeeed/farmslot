@@ -245,7 +245,14 @@ export const evalSplitStyles = [
       position: absolute;
       inset: 0;
     }
-    .eval-open-card :is(a, .eval-button) {
+    run-tag-editor {
+      margin: 6px 0;
+    }
+    .eval-open-card run-tag-editor {
+      width: fit-content;
+      max-width: 100%;
+    }
+    .eval-open-card :is(a, .eval-button, run-tag-editor) {
       position: relative;
       z-index: 1;
     }

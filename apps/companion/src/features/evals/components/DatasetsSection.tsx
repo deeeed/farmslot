@@ -30,6 +30,20 @@ export function evalSourceRef(source: EvalPackageSource): string {
   }
 }
 
+/** Read-only: tags are edited in Command Center, and filtered with the chips above the list. */
+function Tags({ tags = [] }: { tags?: readonly string[] }) {
+  if (!tags.length) return null;
+  return (
+    <View testID="evals-tags" style={styles.tags}>
+      {tags.map((tag) => (
+        <Text key={tag} style={styles.tag}>
+          #{tag}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
 function DatasetCard({
   dataset,
   actions,
@@ -53,6 +67,7 @@ function DatasetCard({
             {dataset.description}
           </Text>
         ) : null}
+        <Tags tags={dataset.tags} />
       </Pressable>
       <EvalButton
         label="Launch dataset"
@@ -82,6 +97,7 @@ export function CaseCard({ entry }: { entry: EvalDatasetCase }) {
         <Text style={styles.body}>{evalSourceRef(entry.source)}</Text>
         {range ? <Text style={styles.body}>{range}</Text> : null}
       </View>
+      <Tags tags={entry.tags} />
       {entry.problemStatement ? (
         <Text style={styles.body} numberOfLines={3}>
           {entry.problemStatement}
@@ -110,6 +126,7 @@ function DatasetDetail({ state, filters, actions }: EvalsScreenModel) {
             <Text style={styles.body}>
               {data.dataset.project} · {caseCount(data.cases.length)}
             </Text>
+            <Tags tags={data.dataset.tags} />
           </View>
           <EvalButton
             primary

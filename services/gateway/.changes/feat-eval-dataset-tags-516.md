@@ -1,0 +1,1 @@
+- Eval datasets and cases store `tags`, and `eval.dataset.update` edits a dataset in place. An upsert that names no tags keeps the stored ones, and tags never reach a worker.

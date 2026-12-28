@@ -11,6 +11,7 @@ import { Methods } from './registry.js';
 
 export const EvalDatasetMethods = {
   create: Methods.EVAL_DATASET_CREATE,
+  update: Methods.EVAL_DATASET_UPDATE,
   get: Methods.EVAL_DATASET_GET,
   list: Methods.EVAL_DATASET_LIST,
   caseUpsert: Methods.EVAL_DATASET_CASE_UPSERT,
@@ -23,11 +24,26 @@ export interface EvalDatasetCreateParams {
   /** Generated when omitted. An id that exists is refused. */
   datasetId?: string;
   description?: string;
+  /** Operator-only; normalized like run tags. */
+  tags?: string[];
   metadata?: EvalMetadata;
   /** Stored cases of the same project to start the dataset with. */
   caseIds?: string[];
 }
 export interface EvalDatasetCreateResult {
+  dataset: EvalDatasetManifest;
+}
+
+/** Changes the named fields of a stored dataset and keeps the omitted ones. */
+export interface EvalDatasetUpdateParams {
+  datasetId: string;
+  label?: string;
+  /** Empty text removes it. */
+  description?: string;
+  /** Replaces every tag; `[]` removes them. */
+  tags?: string[];
+}
+export interface EvalDatasetUpdateResult {
   dataset: EvalDatasetManifest;
 }
 
@@ -65,6 +81,11 @@ export interface EvalDatasetCaseUpsertParams {
    * `case.metadata`, which replaces the whole, two edits at once both last.
    */
   metadataPatch?: Record<string, string>;
+  /**
+   * Replaces the tags of the case, before any in `case.tags`; `[]` removes them. Omitted in both
+   * places, the stored tags stay.
+   */
+  tags?: string[];
 }
 export interface EvalDatasetCaseUpsertResult {
   dataset: EvalDatasetManifest;

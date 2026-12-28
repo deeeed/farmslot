@@ -23,7 +23,6 @@ const metadata = {
   baseSha: A,
   mergeCommitSha: B,
   mergedAt: '2026-03-04T05:06:07Z',
-  domain: 'checkout',
   split: 'holdout',
   cohort: 'wave-3',
 };
@@ -92,7 +91,6 @@ test('metadata wins over the source, and the source over the reference package',
   assert.deepEqual(
     view.badges.map(({ id, value }) => [id, value]),
     [
-      ['domain', 'checkout'],
       ['split', 'holdout'],
       ['cohort', 'wave-3'],
       ['merged', '2026-03-04'],

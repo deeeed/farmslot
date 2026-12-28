@@ -169,6 +169,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `eval.dataset.create`                   | eval             | bounded-write | —                                  | —                                  | Eval Dataset Create gateway method.                   |
 | `eval.dataset.get`                      | eval             | read-only     | —                                  | —                                  | Eval Dataset Get gateway method.                      |
 | `eval.dataset.list`                     | eval             | read-only     | —                                  | —                                  | Eval Dataset List gateway method.                     |
+| `eval.dataset.update`                   | eval             | bounded-write | —                                  | —                                  | Eval Dataset Update gateway method.                   |
 | `eval.experiment.create`                | eval             | bounded-write | —                                  | —                                  | Eval Experiment Create gateway method.                |
 | `eval.suite.cap.get`                    | eval             | read-only     | —                                  | —                                  | Eval Suite Cap Get gateway method.                    |
 | `eval.suite.cap.update`                 | eval             | bounded-write | —                                  | —                                  | Eval Suite Cap Update gateway method.                 |

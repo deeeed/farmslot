@@ -14,6 +14,8 @@ import {
   type EvalDatasetGetResult,
   type EvalDatasetListParams,
   type EvalDatasetListResult,
+  type EvalDatasetUpdateParams,
+  type EvalDatasetUpdateResult,
   evalReferenceView,
   evalReviewRangeProblem,
   isEvalDatasetCaseFields,
@@ -36,10 +38,17 @@ export interface AddCaseOptions {
   problemFile?: string;
   label?: string;
   split?: string;
+  tag?: string[];
 }
 
 const usage = (message: string, userAction = 'See `farmslot eval dataset add-case --help`.') =>
   Object.assign(new Error(message), { code: 'EVAL_DATASET_USAGE', userAction });
+
+/** `--tag a --tag b,c`. The gateway normalizes them, so only separators are handled here. */
+export const collectTags = (value: string, previous: string[] = []) => [
+  ...previous,
+  ...value.split(',').filter((tag) => tag.trim()),
+];
 
 function readText(file: string, what: string): string {
   try {
@@ -102,7 +111,7 @@ function caseFromFlags(options: AddCaseOptions): unknown {
 
 /** The upsert a case file or the flags describe; the gateway checks it again. */
 export function addCaseParams(options: AddCaseOptions): EvalDatasetCaseUpsertParams {
-  const { dataset, file, caseId, ...flags } = options;
+  const { dataset, file, caseId, tag, ...flags } = options;
   const mixed = Object.keys(flags).filter((key) => flags[key as keyof typeof flags] !== undefined);
   if (file && mixed.length) throw usage('--file holds the whole case; drop the other case flags');
   const fields = file ? caseFromFile(file) : caseFromFlags(options);
@@ -115,8 +124,14 @@ export function addCaseParams(options: AddCaseOptions): EvalDatasetCaseUpsertPar
     throw usage(
       `A case needs a valid source and a taskProfile of ${EVAL_TASK_PROFILES.join(', ')}; a proof case also needs its proof input, and only a review case takes baseCommit and headCommit`,
     );
-  return { datasetId: dataset, case: { ...fields, ...(caseId ? { caseId } : {}) } };
+  return {
+    datasetId: dataset,
+    case: { ...fields, ...(caseId ? { caseId } : {}) },
+    ...(tag ? { tags: tag } : {}),
+  };
 }
+
+const tagText = (tags: readonly string[] = []) => tags.map((tag) => `#${tag}`).join(' ');
 
 const caseLine = (entry: EvalDatasetCase) =>
   [
@@ -127,12 +142,14 @@ const caseLine = (entry: EvalDatasetCase) =>
       ? [`${entry.baseCommit.slice(0, 7)}..${entry.headCommit.slice(0, 7)}`]
       : []),
     entry.label?.trim() ?? '',
+    ...(entry.tags?.length ? [tagText(entry.tags)] : []),
   ].join('  ');
 
 export function formatDataset({ dataset, cases }: EvalDatasetGetResult): string {
   return [
     `${dataset.datasetId}  ${dataset.project}  ${dataset.label}`,
     ...(dataset.description ? [dataset.description] : []),
+    ...(dataset.tags?.length ? [tagText(dataset.tags)] : []),
     ...(cases.length ? cases.map((entry) => `  ${caseLine(entry)}`) : ['  no cases yet']),
     '',
   ].join('\n');
@@ -142,8 +159,8 @@ export function formatDatasetList({ datasets }: EvalDatasetListResult): string {
   if (!datasets.length) return 'No eval datasets.\n';
   return datasets
     .map(
-      ({ datasetId, project, label, caseCount }) =>
-        `${datasetId}  ${project}  ${caseCount} case${caseCount === 1 ? '' : 's'}  ${label}\n`,
+      ({ datasetId, project, label, caseCount, tags }) =>
+        `${datasetId}  ${project}  ${caseCount} case${caseCount === 1 ? '' : 's'}  ${label}${tags?.length ? `  ${tagText(tags)}` : ''}\n`,
     )
     .join('');
 }
@@ -204,21 +221,49 @@ export function registerEvalDatasetCommand(evals: Command): void {
     .option('--dataset <id>', 'Dataset id (default: generated)')
     .option('--description <text>', 'What the suite is for')
     .option('--case <id...>', 'Stored case to start with; repeatable')
+    .option('--tag <tag>', 'Tag to file it under; repeatable or comma-separated', collectTags)
     .action(
       (
-        options: { dataset?: string; case?: string[] } & Pick<
+        options: { dataset?: string; case?: string[]; tag?: string[] } & Pick<
           EvalDatasetCreateParams,
           'project' | 'label' | 'description'
         >,
         cmd: Command,
       ) => {
-        const { dataset: datasetId, case: caseIds, ...fields } = options;
-        const params: EvalDatasetCreateParams = { ...fields, datasetId, caseIds };
+        const { dataset: datasetId, case: caseIds, tag: tags, ...fields } = options;
+        const params: EvalDatasetCreateParams = { ...fields, datasetId, caseIds, tags };
         return report(
           cmd,
           (client) => client.call<EvalDatasetCreateResult>(Methods.EVAL_DATASET_CREATE, params),
           ({ dataset: created }) =>
             `Created ${created.datasetId} with ${created.items.length} case(s)\n`,
+        );
+      },
+    );
+
+  dataset
+    .command('update <dataset>')
+    .description('Change the name, description or tags of a dataset; the rest stays')
+    .option('--label <text>', 'Name people see')
+    .option('--description <text>', 'What the suite is for; empty text removes it')
+    .option(
+      '--tag <tag>',
+      'Replace its tags; repeatable or comma-separated, --tag "" removes them',
+      collectTags,
+    )
+    .action(
+      (
+        datasetId: string,
+        options: { tag?: string[] } & Pick<EvalDatasetUpdateParams, 'label' | 'description'>,
+        cmd: Command,
+      ) => {
+        const { tag: tags, ...fields } = options;
+        const params: EvalDatasetUpdateParams = { datasetId, ...fields, tags };
+        return report(
+          cmd,
+          (client) => client.call<EvalDatasetUpdateResult>(Methods.EVAL_DATASET_UPDATE, params),
+          ({ dataset: updated }) =>
+            `Updated ${[updated.datasetId, updated.label, tagText(updated.tags)].filter(Boolean).join('  ')}\n`,
         );
       },
     );
@@ -236,6 +281,11 @@ export function registerEvalDatasetCommand(evals: Command): void {
     .option('--profile <profile>', 'fix-bug (default), dev or review; not with --file')
     .option('--label <text>', 'Name people see; not with --file')
     .option('--split <name>', 'Split to file it under, such as dev or holdout; not with --file')
+    .option(
+      '--tag <tag>',
+      'Replace the tags of the case; repeatable or comma-separated, --tag "" removes them',
+      collectTags,
+    )
     .option('--case-id <id>', 'Id of the stored case (default: found or generated)')
     .action((options: AddCaseOptions, cmd: Command) =>
       report(

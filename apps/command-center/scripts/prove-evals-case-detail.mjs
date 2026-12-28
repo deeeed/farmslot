@@ -76,12 +76,7 @@ async function proveCase(context, size) {
     base: ['Baseaaaaaaaa ↗', ...commit('a')],
     merge: ['Mergebbbbbbbb ↗', ...commit('b')],
   });
-  assert.deepEqual(seen.badges, [
-    'Domaincheckout',
-    'Splitholdout',
-    'Cohortwave-3',
-    'Merged2026-04-05',
-  ]);
+  assert.deepEqual(seen.badges, ['Splitholdout', 'Cohortwave-3', 'Merged2026-04-05']);
   await shot(context, `${size}-provenance`, test('eval-case-choice'));
 
   // Formatted, with every tag and script address of the text inert.
