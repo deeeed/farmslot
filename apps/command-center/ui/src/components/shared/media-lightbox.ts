@@ -22,8 +22,8 @@ import { isolatedArtifactHtml } from '../../utils/artifact-html.js';
 import { readArtifactErrorMessage } from '../../utils/artifact-http-error.js';
 import { type ArtifactKind, artifactKind } from '../../utils/artifact-kind.js';
 import { rewriteMarkdownArtifactUrls } from '../../utils/artifact-markdown.js';
-import { gatewayHttpFetch } from '../../utils/gateway-origin.js';
 import { putCapped } from '../../utils/capped-map.js';
+import { gatewayHttpFetch } from '../../utils/gateway-origin.js';
 import {
   clampSidebarWidth,
   SIDEBAR_PANEL_FIELD,
