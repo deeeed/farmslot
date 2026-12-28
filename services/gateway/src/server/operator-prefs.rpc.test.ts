@@ -209,6 +209,7 @@ test('a solo gateway keeps the local admin record and never loses a concurrent c
     preferences: {
       'chat.chapters.enabled': false,
       'chat.chapters.model': '',
+      'chat.quota.autoResume': false,
       'chat.composer.delivery': 'steer',
       'chat.composer.shortcut': 'Enter',
       'ui.showAccountProfiles': true,
