@@ -6,6 +6,18 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.99.0 - 2026-12-28
+
+- Add a `review` eval task profile that pins a change by its full `baseCommit` and `headCommit`, with shared checks, launch rules and a findings count (`reviewOutput`) on result packages.
+- Add `reviewOutput` to benchmark trials, the checklist and finding counts of review arms to their rollups, and `reviewRange` to the display of eval runs.
+- `classifyNativeUserMessage` tells the operator's own chat messages from `[from: <sender>]` relays and `[watch:<kind>]` wakes.
+- Eval suite launches can carry a no-recipe arm: `recipeLibraries: []` gets its own trial identity, runs in the blind capsule and is reported as a problem on proof cases.
+- Evals lists share one search and filter contract (`filterEvalRuns`, `filterEvalScorecardRuns`, `filterEvalDatasets`, `filterEvalCases`), and `evalLiveRollups` computes scorecards from the eval trials a gateway ran.
+- Find `capture-helper` inside an installed `Farmslot.app`, after overrides and workspace builds and before npm and `PATH` installs. Its source is reported as `app-bundle`.
+- Replying to a `[from: <sender>]` relay or a `[watch:<kind>]` wake tells the agent who wrote the quoted message instead of calling it "my earlier message".
+- Add `RecipeLibraryRevision`, the source revision a task receipt records for each pinned recipe library.
+- Add `recipeExecutionSourceIssue`, `acceptanceRowSourceIssue` and `qualifyAcceptanceProofSources`, the shared check that a recipe run proves the reviewed commit.
+
 ## 0.98.0 - 2026-12-27
 
 - `EvalTrialIsolation` records `providerRootEnv`, and omits `browserCdpPort` when the trial's worker uses the slot browser.

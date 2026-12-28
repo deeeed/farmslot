@@ -1,2 +1,0 @@
-- Blind eval workers on native Claude or Pi, and the native Claude reviewer, can no longer read, list or search a `*-ref` checkout outside the trial's own checkout.
-- A blind eval trial with `recipeLibraries: []` also loses prepared recipe overlays and earlier recipe run and call evidence before each worker dispatch. Trials with recipes are unchanged.

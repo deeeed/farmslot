@@ -6,6 +6,10 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.18.0 - 2026-12-28
+
+- `farmslot-session` tells native sessions to message other Farmslot sessions with `farmslot chat send`, not runner-local tools or a plain-text ending.
+
 ## 0.17.0 - 2026-12-27
 
 - `proof-before-pr` documents `--evidence off|stills|clips` and where an indexed still appears on the evidence page.

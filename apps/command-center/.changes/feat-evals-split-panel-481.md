@@ -1,1 +1,0 @@
-- The Evals browser proof covers the list beside its detail on every Evals view, at desktop and phone sizes. Run only that part with `EVALS_PROOF_ONLY=split`.

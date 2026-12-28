@@ -6,6 +6,10 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.53.1 - 2026-12-28
+
+- Align workspace dependency ranges with the @farmslot/protocol@0.99.0 release cohort.
+
 ## 0.53.0 - 2026-12-27
 
 - Export `publishEvidenceStill`, so evidence bundles encode stills the way runs do.

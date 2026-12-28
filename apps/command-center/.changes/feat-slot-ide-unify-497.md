@@ -1,1 +1,0 @@
-- Extend the Slot View browser proofs to the single view: the chat docked on each side, a wide app sidebar, files outside the checkout and no nested `Files` drawer. The close-key proof opens the current Evals case picker.

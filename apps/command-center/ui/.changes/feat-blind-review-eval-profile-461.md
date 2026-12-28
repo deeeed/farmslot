@@ -1,2 +1,0 @@
-- Add review cases to the Evals launch form and the dataset editor, with base and head commits, and show finding counts beside each result package.
-- Show the checklist and finding counts of review arms in Scorecards and trial comparison, and the reviewed commits on live eval runs.

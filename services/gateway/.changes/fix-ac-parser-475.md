@@ -1,1 +1,0 @@
-- Backlog specs that group acceptance criteria under subheadings or label them `AC-1:` now produce only the real criteria: subheadings, horizontal rules and fenced code are skipped, and the authored label is no longer doubled.

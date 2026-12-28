@@ -6,6 +6,19 @@ All notable changes to `@farmslot/command-center` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.25.0 - 2026-12-28
+
+- Extend the Evals page browser proof to review cases: refused commit ranges, refused recipe libraries and queued trials, compared finding counts, on desktop and phone.
+- Extend the Evals page browser proof to cover the no-recipe choice, its queued trials and its proof-case refusal.
+- The Evals browser proof covers the list beside its detail on every Evals view, at desktop and phone sizes. Run only that part with `EVALS_PROOF_ONLY=split`.
+- A browser proof covers the Evals page's sticky filters and headers, live trial counts, guide and import from past runs, at desktop and phone sizes: `scripts/prove-evals-ux.mjs`. Run one part with `EVALS_UX_ONLY`.
+- The Evals browser proof covers search, filters and Scorecards without a readable benchmark archive.
+- Add a browser proof for the `#plan` board and run split panels.
+- Add `prove-raw-viewer.mjs`: highlighted raw text and `Prettify` on the Drops page, beside Chat and in run recipe evidence, checked in a real browser.
+- Extend the Slot View browser proofs to the single view: the chat docked on each side, a wide app sidebar, files outside the checkout and no nested `Files` drawer. The close-key proof opens the current Evals case picker.
+- Add `scripts/prove-queue-edit.mjs`, a browser proof of editing an Upcoming Work item against a private gateway, on desktop and phone.
+- The sidebar and front-door browser proofs check the new Cmd+1 Home to Cmd+9 Evals order.
+
 ## 0.24.0 - 2026-12-27
 
 - Share the evidence layout check's sample run with the docs captures. Command Center itself does not change.

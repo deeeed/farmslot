@@ -1,2 +1,0 @@
-- A blind eval trial with `recipeLibraries: []` no longer installs the recipe harness, and any copy in its checkout is removed before each worker dispatch once the checkout is verified as that trial's.
-- Pi and Claude workers of such a trial can no longer run `mm-harness` or `recipe-runner` by relative or absolute path. Trials with recipes are unchanged.

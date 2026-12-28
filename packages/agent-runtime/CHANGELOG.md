@@ -4,6 +4,11 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.56.0 - 2026-12-28
+
+- A native session that starts or resumes while npm is replacing its runner waits up to 30 seconds for that to finish instead of failing. A retained reviewer keeps its conversation when the same runner version is reinstalled; a changed version still starts a fresh reviewer.
+- Task receipts record `librarySources`: the source revision and uncommitted state of every pinned recipe library that has one.
+
 ## 0.55.0 - 2026-12-27
 
 - Let a native chat take an attached checklist: its files live in the workspace under `.farmslot/session-task/<session>`, stay out of git, and the chat's next runner process can `mark` them.

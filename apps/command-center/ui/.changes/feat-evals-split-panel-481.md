@@ -1,2 +1,0 @@
-- Evals: datasets, live trials, scorecard trials and Launch case previews open beside their list, as on Runs. One press switches between them; Close details, Escape, or Back to list on a phone returns to the list where you left it.
-- Evals: an open dataset lists its cases for one-press switching, and a scorecard trial of the same change can be added to the open comparison from its row.

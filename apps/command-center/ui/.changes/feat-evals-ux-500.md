@@ -1,4 +1,0 @@
-- Evals search and filters stay in reach while a list scrolls, fold away with **Hide filters**, and keep the table headers in view below them.
-- Saved datasets and their cases show how many live trials ran on them, matched by dataset or by repository, pull request and profile. A count opens those trials in the live matrix, with a way back to the dataset. Archived benchmark trials are counted apart.
-- A short guide explains the three steps of the Evals page. Dismiss it once, and open it again with **? Guide**.
-- **Import from past runs** lists the targets of past live trials that no dataset holds yet and saves the ones you pick as cases of a new or existing dataset. A target that recorded no problem text says so instead of being saved.

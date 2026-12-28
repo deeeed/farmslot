@@ -1,12 +1,11 @@
 {
-  "version": "0.45.0",
-  "date": "2026-12-27",
+  "version": "0.46.0",
+  "date": "2026-12-28",
   "items": [
-    "Sign in with GitHub, tie access to organization membership, and let members add their own machines",
-    "Wake a chat when a pull request gets a review, feedback or a merge conflict",
-    "Switch exhausted agents to another account, using the quota left on each seat",
-    "Lend one shared device to slots in turn, with a cleanup check in between",
-    "Stop leftover agent-device daemons when a slot is released or prepared",
-    "**Breaking:** the `claude-acp` runner is removed, use `claude`. The `git.files` method is removed, use `fs.index`"
+    "Run blind `review` eval trials: a reviewer reads a frozen base to head change on neutral commits, leaves `review-report.md` and `line-comments.json`, and is scored on its findings. A trial that changes its checkout is invalid, also after its reviewer reports completion",
+    "Read the finding counts of review trials from benchmark records",
+    "Refuse a proof trial that selects no recipe libraries (`recipeLibraries: []`), because recipes are the only output of a proof trial. Dev and fix-bug no-recipe baselines are unchanged",
+    "Blind eval isolation of a partial clone fetches exactly the missing objects, including paths a sparse checkout leaves out, and refuses if any is still missing",
+    "Projects can declare a `pre_worker_unlock` hook that unlocks the app fixture before every blind eval worker, with or without recipe libraries"
   ]
 }

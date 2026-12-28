@@ -1,1 +1,0 @@
-- The sidebar and front-door browser proofs check the new Cmd+1 Home to Cmd+9 Evals order.

@@ -1,1 +1,0 @@
-- A browser proof covers the Evals page's sticky filters and headers, live trial counts, guide and import from past runs, at desktop and phone sizes: `scripts/prove-evals-ux.mjs`. Run one part with `EVALS_UX_ONLY`.

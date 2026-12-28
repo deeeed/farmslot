@@ -1,2 +1,0 @@
-- Blind eval isolation of a partial clone fetches exactly the missing objects, including paths a sparse checkout leaves out, and refuses if any is still missing.
-- Projects can declare a `pre_worker_unlock` hook that unlocks the app fixture before every blind eval worker, with or without recipe libraries.

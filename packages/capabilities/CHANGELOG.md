@@ -6,6 +6,10 @@ All notable changes to `@farmslot/capabilities` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.9.1 - 2026-12-28
+
+- Align workspace dependency ranges with the @farmslot/protocol@0.99.0 release cohort.
+
 ## 0.9.0 - 2026-12-27
 
 - Vendor the unmodified scrcpy-server v3.1 (Apache-2.0) with its upstream LICENSE and a NOTICE under `assets/`, and publish `assets/` with the package.
