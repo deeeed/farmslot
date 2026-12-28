@@ -542,14 +542,9 @@ if (phase('d08')) {
   // Review threads: the panel's Comments tab lists the fake PR's thread.
   for (const b of ['rail-panel', 'panel-comments'])
     await clickElement(A, `[data-testid=slot-${b}]`);
-  evidence.threads = (
-    await until(
-      (value) => value.slot?.commentsText?.includes(fixture.pr.threadBody),
-      'Review threads render',
-      A,
-      { timeout: 60000 },
-    )
-  ).slot.prThreads;
+  const listed = (value) => value.slot?.commentsText?.includes(fixture.pr.threadBody);
+  const threads = await until(listed, 'Review threads render', A, { timeout: 60000 });
+  evidence.threads = threads.slot.prThreads;
   await image('review-threads', A);
   claims.slotReviewThreads = true;
 
