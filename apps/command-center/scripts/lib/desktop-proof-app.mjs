@@ -34,6 +34,10 @@ async function signIn(port, token) {
     60_000,
   );
   const page = await CdpWebPage.connectToTarget(settings);
+  await until(
+    () => page.evaluate("document.readyState==='complete'&&typeof farmslotDesktop==='object'"),
+    'loaded settings',
+  );
   const connection = JSON.stringify({ url, token, rememberMe: false });
   await page.evaluate(`farmslotDesktop.saveConnection(${connection})`);
   // Not awaited: the page that asked is gone before it could answer.
