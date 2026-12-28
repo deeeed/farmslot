@@ -1,4 +1,5 @@
 import { type FSWatcher, watch } from 'node:fs';
+import { basename } from 'node:path';
 
 /** Directories that change without changing what a scan reads. */
 const IGNORED_DIRECTORIES = new Set([
@@ -37,6 +38,8 @@ export function relevantChange(filename: string | null | undefined): boolean {
 export class DirectoryWatchers {
   private watchers: FSWatcher[] = [];
   private identity = '';
+  /** A watched directory itself changed, so its watcher may follow a deleted one. */
+  private stale = false;
   private poll?: ReturnType<typeof setInterval>;
   private warned = false;
 
@@ -50,11 +53,16 @@ export class DirectoryWatchers {
     return this.poll !== undefined;
   }
 
-  /** `identity` names the directories' current inodes: the same one keeps the watchers. */
+  /**
+   * `identity` names the directories' current inodes: the same one keeps the watchers, unless a
+   * directory reported its own change. Linux can give a replacement its predecessor's inode.
+   */
   arm(paths: readonly string[], identity: string, force: boolean): void {
-    if (!force && !this.polling && this.watchers.length > 0 && identity === this.identity) return;
+    const kept = this.watchers.length > 0 && !this.stale && identity === this.identity;
+    if (!force && !this.polling && kept) return;
     this.closeWatchers();
     this.identity = identity;
+    this.stale = false;
     try {
       for (const path of paths) this.watch(path);
     } catch (error) {
@@ -74,7 +82,10 @@ export class DirectoryWatchers {
 
   private watch(path: string): void {
     const watcher = watch(path, { recursive: false }, (_event, filename) => {
-      if (relevantChange(filename?.toString())) this.onChange();
+      const name = filename?.toString();
+      // inotify reports the watched directory's own deletion under that directory's name.
+      if (process.platform === 'linux' && name === basename(path)) this.stale = true;
+      if (relevantChange(name)) this.onChange();
     });
     watcher.on('error', (error) => {
       if (!this.watchers.includes(watcher)) return; // Closed since; its successor reports.

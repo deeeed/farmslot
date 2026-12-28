@@ -422,7 +422,7 @@ export class NativeHostObservation {
   }
   /**
    * A failed source's events re-arm only when the source differs from the state arming failed
-   * on. Arming closes the recursive watchers and starts an account sample, so re-arming on every
+   * on. Arming replaces the watchers and starts an account sample, so re-arming on every
    * event of a source that stays broken (a dead host's files) spins the event loop.
    */
   private recoverWhenChanged(): void {

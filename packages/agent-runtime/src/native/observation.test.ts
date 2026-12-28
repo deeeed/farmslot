@@ -192,10 +192,8 @@ test('source events keep their watchers; a created or replaced directory re-arms
     }
     assert.ok(fixture.notices.length > primed, 'the new watcher delivers');
     for (let i = 0; i < 3; i++) await delivered(`commit ${i} is delivered by the watcher`);
-    // Linux re-arms on every event, since Node's recursive watch there is inode-bound.
-    if (process.platform !== 'linux')
-      assert.equal(armed, started, 'events under an unchanged root reuse its watchers');
-    // Count from the replacement itself: Linux has already re-armed on the commits above.
+    assert.equal(armed, started, 'events under an unchanged root reuse its watchers');
+    // Linux can give the new directories the old inode numbers; they must still be armed again.
     const replaced = armed;
     rmSync(fixture.root, { recursive: true, force: true });
     mkdirSync(join(fixture.root, 'sessions'), { recursive: true, mode: 0o700 });
@@ -217,7 +215,7 @@ test('source events keep their watchers; a created or replaced directory re-arms
     assert.ok(quiet >= 10 && ready(), 'arming settles after the replacement');
     const rearmed = armed;
     for (let i = 0; i < 2; i++) await delivered(`commit ${i} after replacement is delivered`);
-    if (process.platform !== 'linux') assert.equal(armed, rearmed, 'the new watchers are kept');
+    assert.equal(armed, rearmed, 'the new watchers are kept');
   } finally {
     fixture.close();
     t.mock.restoreAll();
