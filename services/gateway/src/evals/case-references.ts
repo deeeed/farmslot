@@ -73,12 +73,13 @@ async function readPackage(file: string): Promise<StoredPackage | undefined> {
   }
   const held = known.get(file);
   if (held?.stamp === stamp) return held;
-  let read: StoredPackage = { stamp };
+  let read: StoredPackage;
   try {
     const manifest = await readResultPackageManifest(file);
     read = { stamp, hash: manifest.packageHash, reference: referenceOf(manifest) };
   } catch {
     // Damaged, or no package at all: nothing to show until the file changes.
+    read = { stamp };
   }
   known.set(file, read);
   return read;
