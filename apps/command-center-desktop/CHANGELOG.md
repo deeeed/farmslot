@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.2.3 - 2026-12-29
+
+### New in this version
+
+- Farmslot updates itself. **Download and Install** gets the new release from GitHub, checks its SHA-256, code signature, Apple team and version, and installs it when you restart or quit. If the installation fails, the previous version stays in place. Version 0.2.2 and older cannot do this, so install 0.2.3 by hand.
+- When Farmslot cannot replace its own app, it explains why and offers the release page.
+- Evals compares up to three live trials of one case in the same workbench as archived trials. The scorecard covers outcome, efficiency, code footprint and configuration against a baseline you choose.
+- Compared diffs are colored, with a file filter and a unified or split layout. Diff-of-diffs and the exported HTML report color added and removed lines too.
+- The Evidence tab shows each trial's screenshots, videos, acceptance criteria and review findings side by side.
+- Evals lists sort by date, `Newest first` or `Oldest first`, and the link keeps your choice.
+
+### Already in 0.2.2, listed here for the first time
+
+- Views, chats, slots and workspace files show loading skeletons over a slow gateway link. Views that were still loading used to be blank.
+
 ## 0.2.2 - 2026-12-28
 
 ### New in this version
