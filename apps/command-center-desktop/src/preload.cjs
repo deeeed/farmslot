@@ -32,6 +32,13 @@ contextBridge.exposeInMainWorld('farmslotDesktop', {
   applyUiUpdate: () => ipcRenderer.invoke('desktop:apply-ui-update'),
   checkAppUpdate: () => ipcRenderer.invoke('desktop:check-app-update'),
   openReleaseUrl: () => ipcRenderer.invoke('desktop:open-release-url'),
+  // Downloads and verifies the update, or restarts into one that is ready.
+  installAppUpdate: () => ipcRenderer.invoke('desktop:install-app-update'),
+  onAppUpdateState: (listener) => {
+    const handler = (_event, state) => listener(state);
+    ipcRenderer.on('desktop:app-update-state', handler);
+    return () => ipcRenderer.removeListener('desktop:app-update-state', handler);
+  },
   onResume: (listener) => {
     const handler = () => listener();
     ipcRenderer.on('desktop:resume', handler);

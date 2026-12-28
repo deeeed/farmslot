@@ -21,7 +21,7 @@ import {
 } from 'electron';
 
 import { buildAppMenuItem, buildEditMenuItem, buildViewMenuItem } from './app-menus.mjs';
-import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
+import { createAppUpdates } from './app-updates.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
 import { registerConnectionIpc } from './connection-ipc.mjs';
 import { createConnectionStore } from './connection-profiles.mjs';
@@ -112,7 +112,6 @@ let uiSyncState = {
   lastStatus: 'baked',
   lastError: null,
 };
-let appUpdater = null;
 
 function publicUiSyncState() {
   return {
@@ -129,20 +128,6 @@ function publicUiSyncState() {
   };
 }
 
-function appUpdateState() {
-  return (
-    appUpdater?.getState() ?? {
-      status: 'idle',
-      currentVersion: buildInfo.version,
-      latestVersion: null,
-      releaseUrl: null,
-      releaseName: null,
-      checkedAt: null,
-      error: null,
-    }
-  );
-}
-
 function developmentUrl() {
   return profile.development && preferences.development.enabled
     ? preferences.development.url
@@ -155,6 +140,33 @@ const quitController = createQuitController({
   cleanup: cleanupForExit,
   exit: (code) => app.exit(code),
   reportError: reportQuitError,
+});
+
+const appUpdates = createAppUpdates({
+  profileName: profile.name,
+  currentVersion: buildInfo.version,
+  installer: {
+    executable: app.getPath('exe'),
+    isPackaged: app.isPackaged,
+    development: profile.development,
+    resultPath: join(app.getPath('userData'), 'app-update-result'),
+  },
+  showMessageBox,
+  openExternal: (url) => shell.openExternal(url),
+  setProgress: (value) => {
+    if (window && !window.isDestroyed()) window.setProgressBar(value);
+  },
+  isQuitting: quitController.isQuitting,
+  quit: () => void quitController.cleanupAndExit(0, { interactive: true }),
+  reportError,
+  onStateChange: () => {
+    if (quitController.isQuitting()) return;
+    updateTray();
+    updateApplicationMenu();
+    if (window && !window.isDestroyed()) {
+      window.webContents.send('desktop:app-update-state', appUpdates.getState());
+    }
+  },
 });
 
 function showDevelopmentUnavailable() {
@@ -296,13 +308,6 @@ function setShortcut(value, persist = true) {
   if (previous) globalShortcut.unregister(previous);
   registeredShortcut = next;
   shortcutError = '';
-}
-
-async function openVerifiedReleaseUrl() {
-  const state = appUpdateState();
-  if (state.status !== 'update-available' || !state.releaseUrl) return;
-  const safeUrl = validateReleaseUrl(state.releaseUrl);
-  await shell.openExternal(safeUrl);
 }
 
 async function resetUiToBaked({ reload = false } = {}) {
@@ -506,15 +511,11 @@ async function checkUiUpdate({ applyImmediately = false, notify = true } = {}) {
 }
 
 async function checkAllUpdatesManual() {
-  const [uiResult, appResult] = await Promise.all([
-    checkUiUpdate({ notify: false }),
-    appUpdater ? appUpdater.checkNow() : Promise.resolve(appUpdateState()),
-  ]);
+  const [uiResult] = await Promise.all([checkUiUpdate({ notify: false }), appUpdates.checkNow()]);
   updateTray();
   updateApplicationMenu();
   if (uiResult.updateReady) {
-    const parent = window && !window.isDestroyed() ? window : null;
-    const options = {
+    const { response } = await showMessageBox({
       type: 'info',
       title: `${profile.name} UI update ready`,
       message: 'A newer Command Center UI was synced from your gateway.',
@@ -522,30 +523,17 @@ async function checkAllUpdatesManual() {
       defaultId: 1,
       cancelId: 0,
       noLink: true,
-    };
-    const { response } = parent
-      ? await dialog.showMessageBox(parent, options)
-      : await dialog.showMessageBox(options);
+    });
     if (response === 1) await applyPendingUiUpdate();
     return;
   }
-  if (appResult.status === 'update-available' && appResult.releaseUrl) {
-    const parent = window && !window.isDestroyed() ? window : null;
-    const options = {
-      type: 'info',
-      title: `Update available: v${appResult.latestVersion}`,
-      message: `${profile.name} v${appResult.latestVersion} is available (current: v${appResult.currentVersion}).`,
-      detail: 'Open the GitHub release page to download the update.',
-      buttons: ['Later', 'Open Release Page'],
-      defaultId: 1,
-      cancelId: 0,
-      noLink: true,
-    };
-    const { response } = parent
-      ? await dialog.showMessageBox(parent, options)
-      : await dialog.showMessageBox(options);
-    if (response === 1) await openVerifiedReleaseUrl();
-  }
+  await appUpdates.offerUpdate();
+}
+
+function showMessageBox(options) {
+  return window && !window.isDestroyed()
+    ? dialog.showMessageBox(window, options)
+    : dialog.showMessageBox(options);
 }
 
 function updateTray() {
@@ -564,16 +552,7 @@ function updateTray() {
         applyPendingUiUpdate().catch((error) => reportError('Could not reload updated UI', error)),
     });
   }
-  const release = appUpdateState();
-  if (release.status === 'update-available' && release.latestVersion) {
-    updateItems.push({
-      label: `Update available: v${release.latestVersion}`,
-      click: () =>
-        openVerifiedReleaseUrl().catch((error) =>
-          reportError('Could not open release page', error),
-        ),
-    });
-  }
+  updateItems.push(...appUpdates.menuItems());
 
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -648,7 +627,6 @@ function menuTarget() {
 
 function updateApplicationMenu() {
   const accelerators = menuAccelerators(menuShortcuts);
-  const release = appUpdateState();
   const updateMenuItems = [];
   if (uiSyncState.pendingUiRoot) {
     updateMenuItems.push({
@@ -657,15 +635,7 @@ function updateApplicationMenu() {
         applyPendingUiUpdate().catch((error) => reportError('Could not reload updated UI', error)),
     });
   }
-  if (release.status === 'update-available' && release.latestVersion) {
-    updateMenuItems.push({
-      label: `Update available: v${release.latestVersion}`,
-      click: () =>
-        openVerifiedReleaseUrl().catch((error) =>
-          reportError('Could not open release page', error),
-        ),
-    });
-  }
+  updateMenuItems.push(...appUpdates.menuItems());
   updateMenuItems.push({
     label: 'Check for Updates…',
     click: () =>
@@ -739,9 +709,7 @@ async function confirmQuitDialog() {
     cancelId: 0,
     noLink: true,
   };
-  const { response } = parent
-    ? await dialog.showMessageBox(parent, options)
-    : await dialog.showMessageBox(options);
+  const { response } = await showMessageBox(options);
   return response === 1;
 }
 
@@ -779,7 +747,6 @@ async function cleanupForExit({ interactive = false } = {}) {
   uiSyncTimer = null;
   uiSyncAbortController?.abort();
   uiSyncAbortController = null;
-  appUpdater?.stop();
   try {
     saveWindowBounds();
   } catch (error) {
@@ -794,6 +761,7 @@ async function cleanupForExit({ interactive = false } = {}) {
   if (server) {
     await server.close();
   }
+  await appUpdates.finish();
 }
 
 async function createWindow() {
@@ -980,13 +948,6 @@ if (!app.requestSingleInstanceLock()) {
       } catch (error) {
         shortcutError = error instanceof Error ? error.message : String(error);
       }
-      appUpdater = createAppUpdater({
-        currentVersion: buildInfo.version,
-        onStateChange: () => {
-          updateTray();
-          updateApplicationMenu();
-        },
-      });
       store = createConnectionStore(app.getPath('userData'), safeStorage);
       try {
         connection = await store.load();
@@ -1059,7 +1020,7 @@ if (!app.requestSingleInstanceLock()) {
           uiUrl: uiUrl(server.origin, developmentUrl()),
           buildInfo,
           uiSync: publicUiSyncState(),
-          appUpdate: appUpdateState(),
+          appUpdate: appUpdates.getState(),
         };
       });
       ipcMain.handle('desktop:save-development', (event, value) => {
@@ -1095,14 +1056,9 @@ if (!app.requestSingleInstanceLock()) {
         assertTrustedSender(event, window, server.origin, developmentUrl());
         return applyPendingUiUpdate();
       });
-      ipcMain.handle('desktop:check-app-update', async (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        return appUpdater ? appUpdater.checkNow() : appUpdateState();
-      });
-      ipcMain.handle('desktop:open-release-url', async (event) => {
-        assertTrustedSender(event, window, server.origin, developmentUrl());
-        await openVerifiedReleaseUrl();
-      });
+      appUpdates.registerIpc(ipcMain, (event) =>
+        assertTrustedSender(event, window, server.origin, developmentUrl()),
+      );
       clientSession.webRequest.onHeadersReceived((details, callback) => {
         if (
           details.resourceType !== 'mainFrame' ||
@@ -1168,8 +1124,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       }, DEFAULT_SYNC_INTERVAL_MS);
       uiSyncTimer.unref?.();
-      appUpdater.start();
-      void appUpdater.checkNow();
+      void appUpdates.start();
       app.on('activate', () => {
         if (quitController.isQuitting()) return;
         if (!window) createWindow().catch((error) => reportError('Could not open Farmslot', error));
