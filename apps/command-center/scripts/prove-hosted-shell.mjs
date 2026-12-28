@@ -28,6 +28,7 @@ import {
   until,
   url,
 } from './lib/sessions-proof-stack.mjs';
+import { activity } from './lib/slot-workbench-page.mjs';
 
 const origin = url.replace('ws:', 'http:');
 const LIMIT_MS = 40_000;
@@ -141,7 +142,7 @@ async function skeletons({ page, drive }, size, session) {
   const file =
     "all.filter(e=>shown(e)&&!e.children.length&&e.textContent.trim()==='notes.txt').at(-1)";
   // A phone shows one part of the slot at a time.
-  if (size.startsWith('390')) await drive.click(FILES);
+  if (size.startsWith('390')) await drive.click(activity('files'));
   await until(() => page.evaluate(inPage(`return !!${file};`)), 'the slot files', 15_000);
   holdGateway(true);
   try {
