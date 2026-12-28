@@ -44,7 +44,7 @@ mock.module('./account-renderers.js', {
 
 mock.module('./lazy-panels.js', {
   namedExports: {
-    shellLazyPanels: {},
+    shellLazyPanels: { getState: () => ({ status: 'loaded' }) },
   },
 });
 
@@ -76,6 +76,7 @@ test('hosted onboarding screen shows neutral team setup and gateway connect step
   assert.match(rendered, /3\. Connect this browser/);
   assert.match(rendered, /gateway token or password/);
   assert.match(rendered, /https:\/\/farmslot\.io\/cc#connect=\.\.\./);
+  assert.match(rendered, /<gateway-switcher/);
 
   assert.doesNotMatch(rendered, /deeeed\/farmslot\/main\/install\.sh/);
   assert.doesNotMatch(rendered, /curl -fsSL/);
@@ -98,6 +99,7 @@ test('desktop onboarding screen renders connection settings shortcut without web
   const rendered = litText(renderOnboardingScreen(createHost()));
 
   assert.match(rendered, /Open connection settings/);
+  assert.match(rendered, /<gateway-switcher/);
   assert.doesNotMatch(rendered, /Install with your team setup/);
   assert.doesNotMatch(rendered, /deeeed\/farmslot\/main\/install\.sh/);
   desktopClient = false;
