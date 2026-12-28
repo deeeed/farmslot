@@ -1,7 +1,10 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
+import type { DropItem } from '@farmslot/protocol';
+
 import './drop-changes-view.js';
 import './drop-diagram-editor.js';
+import '../shared/raw-content-viewer.js';
 
 import type { DropAnnotationsController } from './drop-annotations-controller.js';
 import { renderAnnotatedBody, renderAnnotateToggle } from './drop-annotations-renderers.js';
@@ -11,6 +14,18 @@ const TOOLS: Record<DropTool, { label: string; does: string }> = {
   changes: { label: 'Changes', does: 'What changed since the previous revision' },
   diagram: { label: 'Edit diagram', does: 'Edit the Mermaid source and propose the change' },
 };
+
+/** A text or link drop's own text. A one-word label with an extension, `config.yaml`, names its format. */
+export function renderDropText(drop: Pick<DropItem, 'text' | 'label'>): TemplateResult {
+  const label = drop.label?.trim() ?? '';
+  return html`<div class="text-preview">
+    <raw-content-viewer
+      class="text-pre"
+      .content=${drop.text}
+      .fileName=${/\s/.test(label) ? undefined : label}
+    ></raw-content-viewer>
+  </div>`;
+}
 
 /**
  * A button for each tool the drop has, then Annotate. An open tool covers what notes go on, so

@@ -47,7 +47,7 @@ import { dropAnnotationsStyles } from './drop-annotations-styles.js';
 import { confirmDropDelete, deleteDrop } from './drop-delete.js';
 import { DropFrameLinks } from './drop-frame-links.js';
 import { DropToolsController } from './drop-tools-controller.js';
-import { renderDropActions, renderDropBody } from './drop-tools-renderers.js';
+import { renderDropActions, renderDropBody, renderDropText } from './drop-tools-renderers.js';
 
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
 
@@ -372,9 +372,7 @@ export class ClipboardPanel extends LitElement {
         : nothing}
       ${drop.artifact
         ? renderDropBody(this.tools, this.notes, this.renderArtifactBody(drop, title))
-        : html`<div class="text-preview">
-            <pre class="text-pre">${drop.text}</pre>
-          </div>`}
+        : renderDropText(drop)}
     `;
   }
 

@@ -4,6 +4,7 @@ import type { ArtifactRef, RecipeRunArtifactGroup } from '@farmslot/protocol';
 import { buildArtifactUrlResolver } from '@farmslot/review-dispatch';
 
 import '../shared/artifact-browser.js';
+import '../shared/raw-content-viewer.js';
 import '../workspace/recipe-runner-controls.js';
 
 import { colors } from '../../styles/theme-tokens.js';
@@ -253,7 +254,9 @@ function renderArtifactBody(view: RunRecipeEvidence, { host }: ShownRecipe, arti
     </div>`;
   }
   if (JSON_EXTS.test(path) || /\.(js|ts|txt|jsonl|log)$/.test(path))
-    return html`<pre class="body">${text}</pre>`;
+    return html`<div class="body">
+      <raw-content-viewer .content=${text} .fileName=${artifact.path}></raw-content-viewer>
+    </div>`;
   return html`<p class="body">
     No preview for this file type. <a href=${url} target="_blank" rel="noopener">Open the file</a>
   </p>`;
