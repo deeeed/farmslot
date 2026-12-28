@@ -513,13 +513,12 @@ try {
     Boolean,
     'native conversation fullscreen',
   );
-  const native = '';
   await page.setInput(
-    native + '[data-testid=native-message]',
+    '[data-testid=native-message]',
     'Use your structured question tool once to ask which validation color to choose, with exactly Amber and Violet. Wait for the structured answer, then reply with the chosen color only. Do not use shell or file tools.',
   );
   await shot('after-visible-typing');
-  await page.click(native + '[data-testid=native-send]');
+  await page.click('[data-testid=native-send]');
   const waiting = await until(
     read,
     (s) => s.pendingRequests.some((e) => e.type === 'question.requested'),
@@ -527,12 +526,12 @@ try {
     180000,
   );
   const request = waiting.pendingRequests.find((e) => e.type === 'question.requested');
-  await page.waitForSelector(native + 'label:has(input[type=radio][value=Violet])', {
+  await page.waitForSelector('label:has(input[type=radio][value=Violet])', {
     timeoutMs: 60000,
   });
   await shot('after-inline-question');
   const queuedText = 'After the preceding answer, reply QUEUED-ACK only. Do not use tools.';
-  await page.setInput(native + '[data-testid=native-message]', queuedText);
+  await page.setInput('[data-testid=native-message]', queuedText);
   await until(
     () =>
       page.evaluate(
@@ -541,7 +540,7 @@ try {
     (value) => value === 'Queue',
     'busy native queue button',
   );
-  await page.click(native + '[data-testid=native-send]');
+  await page.click('[data-testid=native-send]');
   const queuedPage = await until(
     read,
     (s) => s.commands.some((c) => c.queued && !c.accepted && !c.submitted),
@@ -551,8 +550,8 @@ try {
   save('queued-receipt.json', queuedReceipt);
   await shot('after-queued-message');
 
-  await page.click(native + 'label:has(input[type=radio][value=Violet])');
-  await page.click(native + '.request button[type=submit]');
+  await page.click('label:has(input[type=radio][value=Violet])');
+  await page.click('.request button[type=submit]');
   const answered = await until(
     read,
     (s) =>
