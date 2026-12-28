@@ -206,7 +206,9 @@ trial. Extension's generated `development/` build files,
 that regenerates them yet: Extension blind trials need one before they run. Each pattern also matches below any directory, so
 `temp/generated-app/node_modules` and `packages/a/.yarn/cache` stay; isolation
 enters an ignored directory that holds a kept path and moves only its other
-entries. Git lists a folder that ignores itself together with each entry in it;
+entries. For a `recipeLibraries: []` trial the recipe paths that dispatch deletes
+(`recipeCheckoutRoots`) move whole instead, kept entries included, so the slot's originals
+return on restore. Git lists a folder that ignores itself together with each entry in it;
 isolation moves the folder once. Prepare writes everything else this run uses (runtime
 context, `prepare.json`, fixtures, readiness) after isolation, in the fixtures
 phase and later. Before isolation it writes the node-support selection outside
@@ -508,6 +510,12 @@ its launch as `FARMSLOT_BLIND_CLAUDE_GUARD`. The hook exempts the reviewer's own
 reviewer with a read-only filesystem policy keeps `--setting-sources user` and its sandbox, with
 the guard merged into its one `--settings` value; `disableAllHooks` is then `false`, so hooks in
 the operator's user settings run in that review too.
+
+The Pi and Claude guards also refuse a call that reaches a `*-ref` directory outside the trial's
+checkout, with `Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout`. They resolve
+links, globs, exported variables and `cd` in a command, match the name of any `*-ref` directory
+beside the checkout, and refuse a recursive search that starts above one. A `*-ref` directory
+inside the checkout or `$TMPDIR` stays usable. The text-matching limits above apply.
 
 ## Pinned harness
 

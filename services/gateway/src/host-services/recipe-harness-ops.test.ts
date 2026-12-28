@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -32,6 +40,34 @@ test('the default and the configured harness roots are both removed, and nothing
   for (const root of roots) assert.equal(existsSync(root), false);
   assert.equal(existsSync(path.join(repo, 'temp/recipe/runtime')), true);
   await remove();
+});
+
+test('prepared overlay and smoke evidence are removed, and the app runtime stays', async (t) => {
+  const { root, repo, remove } = checkout(t);
+  const put = (relative: string) => {
+    const file = path.join(repo, relative);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, '{}');
+    return file;
+  };
+  const prepared = [
+    'temp/recipe/overlay/manifest.json',
+    'temp/recipe/harness/mobile/verify/1/runner-live-smoke/evidence-manifest.json',
+    'temp/recipe/runs/smoke/evidence-manifest.json',
+    'temp/recipe/calls/1/trace.json',
+  ].map(put);
+  const kept = ['temp/recipe/runtime/agentic-runtime.json', 'temp/tasks/a/TASK.md'].map(put);
+  await remove();
+  for (const file of prepared) assert.equal(existsSync(file), false, file);
+  for (const file of kept) assert.equal(existsSync(file), true, file);
+
+  // Only the link goes, never what it points at.
+  const shared = path.join(root, 'shared-overlay');
+  mkdirSync(shared);
+  symlinkSync(shared, path.join(repo, 'temp/recipe/overlay'));
+  await remove();
+  assert.equal(existsSync(shared), true);
+  assert.throws(() => lstatSync(path.join(repo, 'temp/recipe/overlay')), /ENOENT/);
 });
 
 test('a harness outside the checkout survives a symlinked parent or root', async (t) => {

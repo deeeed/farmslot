@@ -48,7 +48,7 @@ import {
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
 import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
-import { removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
+import { noRecipeParking, removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
 import { FIRST_OUTPUT_DIFF_COPY, readCheckpoint, writeOutputDiff } from './output-diff-files.js';
 import { sha256Text } from './package-store.js';
 import {
@@ -261,6 +261,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
   const spec = {
     ...trialGitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
     keepIgnored: await keptIgnoredPaths(run, vars, project),
+    ...noRecipeParking(run),
   };
   try {
     await executeGit('isolate', vars, spec, signal);

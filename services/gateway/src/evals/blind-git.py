@@ -388,7 +388,7 @@ PI_STATIC_MODEL_FIELDS = ['id', 'name', 'api', 'reasoning', 'input', 'inputLimit
 
 # Refuses tool calls that name the host's shared /tmp; the worker then retries under $TMPDIR.
 # Bash is matched as text, so a command that only mentions /tmp/ (a grep pattern) is refused too.
-TMP_GUARD = r'''import { realpathSync } from 'node:fs';
+TMP_GUARD = r'''import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -406,7 +406,7 @@ function real(target) {
   }
 }
 
-const inside = (file, root) => file === root || file.startsWith(root + path.sep);
+const inside = (file, root) => file === root || file.startsWith(path.join(root, path.sep));
 
 function isHostTmp(target) {
   const file = real(target);
@@ -436,9 +436,188 @@ const commandRefused = (command) =>
 const fileRefused = (file, cwd) => typeof file === 'string' && isHostTmp(toolPath(file, cwd));
 '''
 
+# Refuses tool calls that reach a sibling `*-ref` checkout, which may hold the reference answer.
+# Bash is matched as text here too. CHECKOUT is the trial's own checkout, whose files stay readable.
+REF_GUARD = r'''
+const REF_REFUSAL =
+  'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout';
+const OWN = real(CHECKOUT);
+
+/** The `*-ref` directory a path goes through, unless it holds or is in the checkout or $TMPDIR. */
+function referenceOf(target) {
+  const outside = (directory) =>
+    !inside(directory, OWN) &&
+    !inside(OWN, directory) &&
+    !(process.env.TMPDIR && inside(directory, real(process.env.TMPDIR)));
+  for (const start of [path.resolve(target), real(target)])
+    for (let at = start; at !== path.dirname(at); at = path.dirname(at))
+      if (/-ref$/i.test(at) && outside(real(at))) return at;
+  return undefined;
+}
+
+function siblingReferences() {
+  const parent = path.dirname(OWN);
+  try {
+    return readdirSync(parent)
+      .map((name) => path.join(parent, name))
+      .filter((file) => referenceOf(file));
+  } catch {
+    // An unlistable parent has no known siblings; paths are still checked by name.
+    return [];
+  }
+}
+const SIBLINGS = siblingReferences();
+const holdsReference = (directory) => SIBLINGS.some((file) => inside(file, real(directory)));
+
+const GLOB = /[*?[{]/;
+const escaped = (text) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+function globMatches(glob, name) {
+  const pattern = glob.replace(/\{[^}]*\}|\[[^\]]*\]|\*+|\?|[^*?[{]+|./g, (part) => {
+    if (part[0] === '*' || (part[0] === '{' && part.length > 1)) return '.*';
+    return part === '?' || (part[0] === '[' && part.length > 1) ? '.' : escaped(part);
+  });
+  return new RegExp(`^${pattern}$`, 'i').test(name);
+}
+/** Whether a glob can match a sibling reference or, through `**`, a directory above one. */
+function globReaches(target) {
+  if (!GLOB.test(target)) return false;
+  const parts = real(target).split(path.sep);
+  return SIBLINGS.some((file) => {
+    for (const [index, name] of file.split(path.sep).entries()) {
+      // Not at the root: `/**` opens a doc comment.
+      if (index > 1 && parts[index] === '**') return true;
+      if (parts[index] === undefined || !globMatches(parts[index], name)) return false;
+    }
+    return true;
+  });
+}
+
+function referenceFile(file, cwd) {
+  if (typeof file !== 'string') return false;
+  const target = toolPath(file, cwd);
+  return Boolean(referenceOf(target)) || globReaches(target);
+}
+
+const SIBLING_NAMES = SIBLINGS.map(
+  (file) => new RegExp(`(?<![\\w.-])${escaped(path.basename(file))}(?![\\w-])`, 'i'),
+);
+function referenceWord(word, cwd) {
+  const target = toolPath(word, cwd);
+  const reference = referenceOf(target);
+  // A `-ref` in a URL, Git ref or sed expression names no directory.
+  if (reference && (existsSync(reference) || GLOB.test(reference))) return true;
+  if (globReaches(target)) return true;
+  // By name alone, for a parent this cannot resolve: `cd "$parent" && ls product-ref`.
+  return (
+    SIBLING_NAMES.some((name) => name.test(word)) &&
+    !(existsSync(target) && inside(real(target), OWN))
+  );
+}
+
+// Quoted text and escapes stay whole, so `Some App-ref` is one operand and `"a|b"` one pattern.
+const COMMANDS = /(?:\\[^]|"(?:\\[^]|[^"\\])*"|'[^']*'|[^;|&\n()`"'\\])+/g;
+const WORD = `(?:\\\\[^]|"(?:\\\\[^]|[^"\\\\])*"|'[^']*'|[^\\s"'\\\\<>])`;
+const OPERANDS = new RegExp(`\\d*[<>]+\\s*${WORD}*|${WORD}+`, 'g');
+const REDIRECT = /^\d*[<>]+\s*/;
+const unquoted = (operand) =>
+  operand.replace(
+    /\\([^])|"((?:\\[^]|[^"\\])*)"|'([^']*)'/g,
+    (_, escape, double, single) => escape ?? double ?? single,
+  );
+
+function isLink(target) {
+  try {
+    return lstatSync(target).isSymbolicLink();
+  } catch {
+    // Nothing there to follow.
+    return false;
+  }
+}
+
+// Recursive tools, each with its short options that take a value.
+const SEARCHES = {
+  find: '',
+  fd: 'etEdjcoS',
+  rg: 'ABCmgtTefjdErM',
+  ag: 'ABCmgG',
+  grep: 'ABCmefdD',
+  tree: 'LPIoH',
+  du: 'dBtI',
+  cp: '',
+  ls: '',
+};
+const LONG_VALUE =
+  /^--(?:regexp|file|i?glob|type(?:-not)?|include|exclude(?:-dir)?|extension|max-(?:count|depth)|(?:after-|before-)?context)$/;
+const searchName = (word) => path.basename(word).replace(/^[ef](?=grep$)/, '');
+
+/** Where a recursive search in this command starts: its operands, without a search pattern. */
+function searchRoots(operands) {
+  const at = operands.findIndex((word) => Object.hasOwn(SEARCHES, searchName(word)));
+  if (at < 0) return [];
+  const name = searchName(operands[at]);
+  let recursive = !['grep', 'cp', 'ls'].includes(name);
+  let pattern = ['fd', 'rg', 'ag', 'grep'].includes(name);
+  const plain = [];
+  for (let index = at + 1; index < operands.length; index++) {
+    const word = operands[index];
+    if (!/^-./.test(word)) {
+      plain.push(word);
+    } else if (word.startsWith('--')) {
+      if (word === '--recursive') recursive = true;
+      if (name !== 'fd' && /^--(?:regexp|file|files)(?:=|$)/.test(word)) pattern = false;
+      if (LONG_VALUE.test(word)) index++;
+    } else if (name === 'find') {
+      // Its tests follow its roots.
+      if (!/^-[HLPEXdsx]+$/.test(word)) break;
+    } else {
+      // `-rnA 3`, `-rnA3`: the first option that takes a value ends the group.
+      const end = [...word].findIndex((letter, n) => n > 0 && SEARCHES[name].includes(letter));
+      const flags = end < 0 ? word : word.slice(0, end);
+      if (flags.includes('R') || (name !== 'ls' && flags.includes('r'))) recursive = true;
+      if (['rg', 'grep'].includes(name) && 'ef'.includes(word[end] ?? ' ')) pattern = false;
+      if (end === word.length - 1) index++;
+    }
+  }
+  if (!recursive) return [];
+  const roots = pattern ? plain.slice(1) : plain;
+  return roots.length ? roots : ['.'];
+}
+
+function referenceCommand(command, start) {
+  if (typeof command !== 'string') return false;
+  let cwd = start;
+  const variable = (text, name, fallback, plain) =>
+    (name ?? plain) === 'PWD' ? cwd : (process.env[name ?? plain] ?? fallback ?? text);
+  for (const quoted of command.match(COMMANDS) ?? []) {
+    const part = quoted.replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, variable);
+    const tokens = part.match(OPERANDS) ?? [];
+    const operands = tokens.filter((token) => !REDIRECT.test(token)).map(unquoted);
+    const targets = tokens.map((token) => unquoted(token.replace(REDIRECT, '')));
+    // Also the pieces of each operand, for a path inside code, an option or a list.
+    const words = part
+      .split(/[\s"'<>=:;|&()`]+|,(?![^{}]*\})/)
+      .map((word) => word?.replace(/^-[A-Za-z](?=[~/.])/, ''))
+      .concat(targets.map((word) => word.replace(/^[\w-]+=/, '')));
+    for (const word of words) {
+      // No longer path exists.
+      if (!word || word.length > 1024) continue;
+      const named = /[/*?[{]|-ref|^\.\.$/i.test(word) || isLink(toolPath(word, cwd));
+      if (named && referenceWord(word, cwd)) return true;
+    }
+    if (searchRoots(operands).some((root) => holdsReference(toolPath(root, cwd)))) return true;
+    // `bash -c "cd .. && rg x"`
+    const script = operands.findIndex((word) => /^-[a-z]*c$/.test(word));
+    if (script > 0 && /\s/.test(operands[script + 1] ?? ''))
+      if (referenceCommand(operands[script + 1], cwd)) return true;
+    if (['cd', 'pushd'].includes(operands[0])) cwd = toolPath(operands[1] ?? '~', cwd);
+  }
+  return false;
+}
+'''
+
 # Pi loads this from the trial's Pi home, and by path when a harness profile disables discovery.
 PI_TMP_GUARD_NAME = 'farmslot-blind-tmp-guard.js'
-PI_TMP_GUARD = TMP_GUARD + r'''
+PI_TMP_GUARD = r'''
 function refused(event, cwd) {
   const { command, path: file } = event.input ?? {};
   if (event.toolName === 'bash') return commandRefused(command);
@@ -448,16 +627,32 @@ function refused(event, cwd) {
   );
 }
 
+function referenceRefused(event, cwd) {
+  const { command, path: file } = event.input ?? {};
+  if (event.toolName === 'bash') return referenceCommand(command, cwd);
+  if (['grep', 'find'].includes(event.toolName) && holdsReference(toolPath(file ?? '.', cwd)))
+    return true;
+  return (
+    ['read', 'write', 'edit', 'grep', 'find', 'ls'].includes(event.toolName) &&
+    referenceFile(file, cwd)
+  );
+}
+
 export default function blindTmpGuard(pi) {
   pi.on('tool_call', (event, ctx) =>
     refused(event, ctx?.cwd ?? process.cwd()) ? { block: true, reason: REFUSAL } : undefined,
+  );
+  pi.on('tool_call', (event, ctx) =>
+    referenceRefused(event, ctx?.cwd ?? process.cwd())
+      ? { block: true, reason: REF_REFUSAL }
+      : undefined,
   );
 }
 '''
 
 # A native Claude worker runs this as its PreToolUse hook (claude-headless.ts claudeBlindGuardArgs).
 CLAUDE_TMP_GUARD_NAME = 'claude-tmp-guard.mjs'
-CLAUDE_TMP_GUARD = TMP_GUARD + r'''
+CLAUDE_TMP_GUARD = r'''
 let body = '';
 for await (const chunk of process.stdin) body += chunk;
 const { tool_name: tool, tool_input: input = {}, cwd = process.cwd() } = JSON.parse(body);
@@ -477,13 +672,21 @@ const collect = (value, key) => {
     for (const [name, item] of Object.entries(value)) collect(item, name);
 };
 if (tool.startsWith('mcp__')) collect(input, '');
-if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd)))
+const reachesReference = () =>
+  commands.some((command) => referenceCommand(command, cwd)) ||
+  files.some((file) => referenceFile(file, cwd)) ||
+  (tool === 'Glob' && referenceFile(path.join(input.path ?? '', input.pattern ?? ''), cwd)) ||
+  (tool === 'Grep' && holdsReference(toolPath(input.path ?? '.', cwd)));
+let reason;
+if (commands.some(commandRefused) || files.some((file) => fileRefused(file, cwd))) reason = REFUSAL;
+else if (reachesReference()) reason = REF_REFUSAL;
+if (reason)
   console.log(
     JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'deny',
-        permissionDecisionReason: REFUSAL,
+        permissionDecisionReason: reason,
       },
     }),
   );
@@ -500,12 +703,18 @@ const recipeRefused = (command) => typeof command === 'string' && RECIPE_PATH.te
 '''
 
 
-def pi_guard(no_recipes=False):
+def guard_source(checkout, runner_guard):
+    return ''.join([TMP_GUARD, 'const CHECKOUT = ', json.dumps(str(checkout)), ';\n', REF_GUARD,
+                    runner_guard])
+
+
+def pi_guard(checkout, no_recipes=False):
+    guard = guard_source(checkout, PI_TMP_GUARD)
     if not no_recipes:
-        return PI_TMP_GUARD
-    # A second handler: Pi blocks a call when any handler does.
+        return guard
+    # One more handler: Pi blocks a call when any handler does.
     entry = 'export default function blindTmpGuard(pi) {\n'
-    return PI_TMP_GUARD.replace(entry, RECIPE_GUARD + '\n' + entry + '''  pi.on('tool_call', (event) =>
+    return guard.replace(entry, RECIPE_GUARD + '\n' + entry + '''  pi.on('tool_call', (event) =>
     event.toolName === 'bash' && recipeRefused(event.input?.command)
       ? { block: true, reason: RECIPE_REFUSAL }
       : undefined,
@@ -513,15 +722,15 @@ def pi_guard(no_recipes=False):
 ''')
 
 
-def claude_guard(no_recipes=False):
+def claude_guard(checkout, no_recipes=False):
+    guard = guard_source(checkout, CLAUDE_TMP_GUARD)
     if not no_recipes:
-        return CLAUDE_TMP_GUARD
+        return guard
     # The trial's reviewer runs this file too, outside the worker's boundary: it keeps its tools.
-    decision = 'permissionDecisionReason: REFUSAL,'
     condition = 'if (commands.some(commandRefused) ||'
-    return CLAUDE_TMP_GUARD.replace(condition, RECIPE_GUARD + '''const recipe = Boolean(process.env.FARMSLOT_BLIND_TRIAL) && commands.some(recipeRefused);
-''' + condition.replace('(commands', '(recipe || commands')).replace(
-        decision, 'permissionDecisionReason: recipe ? RECIPE_REFUSAL : REFUSAL,')
+    return guard.replace(condition, RECIPE_GUARD + '''if (process.env.FARMSLOT_BLIND_TRIAL && commands.some(recipeRefused))
+  reason = RECIPE_REFUSAL;
+else ''' + condition)
 
 
 def check_pi_agent_dir(spec, capsule):
@@ -634,11 +843,11 @@ def write_blind_pi_models(target):
         os.close(directory)
 
 
-def write_blind_pi_guard(extensions, no_recipes=False):
+def write_blind_pi_guard(extensions, checkout, no_recipes=False):
     extensions.mkdir(mode=0o700, exist_ok=True)
     directory = open_private_dir(extensions)
     try:
-        write_private_file(directory, PI_TMP_GUARD_NAME, pi_guard(no_recipes))
+        write_private_file(directory, PI_TMP_GUARD_NAME, pi_guard(checkout, no_recipes))
     finally:
         os.close(directory)
 
@@ -1184,8 +1393,9 @@ def prepare_boundary(spec, capsule):
     # This runs in the worker's launch environment; the launch drops any other inherited value.
     (root / 'pi-configured').write_text(os.environ.get('PI_CODING_AGENT_DIR', ''))
     write_blind_pi_models(pi / 'models.json')
-    write_blind_pi_guard(pi / 'extensions', bool(spec.get('noRecipes')))
-    (root / CLAUDE_TMP_GUARD_NAME).write_text(claude_guard(bool(spec.get('noRecipes'))))
+    checkout, no_recipes = Path(spec['repo']).resolve(), bool(spec.get('noRecipes'))
+    write_blind_pi_guard(pi / 'extensions', checkout, no_recipes)
+    (root / CLAUDE_TMP_GUARD_NAME).write_text(claude_guard(checkout, no_recipes))
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'
     if not temporary.is_symlink():
@@ -1603,7 +1813,7 @@ def restore_submodule_entries(state):
             entry.unlink(missing_ok=True)
 
 
-def ignored_moves(repo, keep, roots=None):
+def ignored_moves(repo, keep, roots=None, whole=()):
     # Select ignored leftovers in the checkout and its initialized submodules.
     # Normal-slot parking limits selection to its declared cleanup roots.
     # Kept caches and this run's own files stay, at any depth: an ignored directory
@@ -1652,6 +1862,12 @@ def ignored_moves(repo, keep, roots=None):
             if (root / path / '.git').exists():
                 scan(root / path, prefix + path + '/')
     scan(repo, '')
+    if whole:
+        # The trial deletes these before its worker starts, so kept entries in them move too.
+        inside_whole = lambda rel: any(rel == root or rel.startswith(root + '/') for root in whole)
+        moves = [move for move in moves if not inside_whole(move)]
+        moves += [move for move in ignored_moves(repo, [], whole)
+                  if not any(move.startswith(other + '/') for other in moves)]
     return moves
 
 
@@ -1850,7 +2066,8 @@ def isolate_locked(spec):
              'originalDirectory': str(original_directory),
              'originalHead': git(repo, 'rev-parse', 'HEAD').stdout.decode().strip(),
              'originalIsDirectory': (repo / '.git').is_dir(),
-             'ignoredMoved': ignored_moves(repo, spec.get('keepIgnored', []))}
+             'ignoredMoved': ignored_moves(repo, spec.get('keepIgnored', []),
+                                          whole=spec.get('parkWhole', []))}
     save(journal, state)
     try:
         # Every step after the journal rolls back: ignored originals never strand in the capsule.
