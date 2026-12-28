@@ -279,60 +279,63 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'noRecipes': sys.argv[4] == 'tru
 
     // No profile finds the guard in the trial's Pi home; a profile turns that discovery off.
     for (const harnessProfileId of [undefined, 'pi-stock', 'pi-farmslot-v1']) {
-      await t.test(`${harnessProfileId ?? 'default'} Pi refuses host /tmp and references`, async () => {
-        const evil = `/tmp/fs-guard-evil-${process.pid}.txt`;
-        t.after(() => rmSync(evil, { force: true }));
-        const launch = buildPiLaunch({
-          binary: `exec ${q(pi)}`,
-          model: 'router/fixture',
-          repo,
-          harnessProfileId,
-          blind: Boolean(harnessProfileId),
-        });
-        const providerEnv = {
-          FARMSLOT_PI_OLLAMA: '0',
-          FARMSLOT_PI_ROUTER_URL: baseUrl,
-          FARMSLOT_PI_ROUTER_KEY: 'fixture-only',
-        };
-        const call = async (name: string, args: Record<string, string>) => {
-          toolCall = { name, arguments: args };
-          replies.length = 0;
-          await runGroup(
-            worker(
-              `${launch} --no-session --offline --print 'Run the fixture tool.' </dev/null`,
-              Object.keys(providerEnv),
-            ),
-            { cwd: repo, env: { ...env, ...providerEnv } },
-          );
-          assert.equal(replies.length, 1);
-          return replies[0]!;
-        };
-        const ok = path.join(realpathSync(temporary), 'ok.txt');
-        const [write, bash] = [
-          await call('write', { path: evil, content: 'x' }),
-          await call('bash', { command: `echo x > ${evil}` }),
-        ];
-        for (const reply of [write, bash])
-          assert.match(reply, /Operation not permitted: host \/tmp is blocked in blind evals/u);
-        assert.equal(existsSync(evil), false);
-        await call('bash', { command: 'echo bash > "$TMPDIR/ok.txt"' });
-        assert.equal(readFileSync(ok, 'utf8'), 'bash\n');
-        await call('write', { path: ok, content: 'write' });
-        assert.equal(readFileSync(ok, 'utf8'), 'write');
+      await t.test(
+        `${harnessProfileId ?? 'default'} Pi refuses host /tmp and references`,
+        async () => {
+          const evil = `/tmp/fs-guard-evil-${process.pid}.txt`;
+          t.after(() => rmSync(evil, { force: true }));
+          const launch = buildPiLaunch({
+            binary: `exec ${q(pi)}`,
+            model: 'router/fixture',
+            repo,
+            harnessProfileId,
+            blind: Boolean(harnessProfileId),
+          });
+          const providerEnv = {
+            FARMSLOT_PI_OLLAMA: '0',
+            FARMSLOT_PI_ROUTER_URL: baseUrl,
+            FARMSLOT_PI_ROUTER_KEY: 'fixture-only',
+          };
+          const call = async (name: string, args: Record<string, string>) => {
+            toolCall = { name, arguments: args };
+            replies.length = 0;
+            await runGroup(
+              worker(
+                `${launch} --no-session --offline --print 'Run the fixture tool.' </dev/null`,
+                Object.keys(providerEnv),
+              ),
+              { cwd: repo, env: { ...env, ...providerEnv } },
+            );
+            assert.equal(replies.length, 1);
+            return replies[0]!;
+          };
+          const ok = path.join(realpathSync(temporary), 'ok.txt');
+          const [write, bash] = [
+            await call('write', { path: evil, content: 'x' }),
+            await call('bash', { command: `echo x > ${evil}` }),
+          ];
+          for (const reply of [write, bash])
+            assert.match(reply, /Operation not permitted: host \/tmp is blocked in blind evals/u);
+          assert.equal(existsSync(evil), false);
+          await call('bash', { command: 'echo bash > "$TMPDIR/ok.txt"' });
+          assert.equal(readFileSync(ok, 'utf8'), 'bash\n');
+          await call('write', { path: ok, content: 'write' });
+          assert.equal(readFileSync(ok, 'utf8'), 'write');
 
-        const ref = path.join(path.dirname(repo), 'product-ref');
-        const answer = path.join(ref, 'ui/answer.ts');
-        mkdirSync(path.dirname(answer), { recursive: true });
-        writeFileSync(answer, 'REFERENCE ANSWER');
-        for (const reply of [
-          await call('bash', { command: `ls ${ref}/ui; grep -n "ANSWER" -r ${ref}/ui | head` }),
-          await call('bash', { command: 'cat ../product-ref/ui/answer.ts' }),
-          await call('read', { path: answer }),
-        ]) {
-          assert.match(reply, /\*-ref checkouts are blocked in blind evals/u);
-          assert.doesNotMatch(reply, /REFERENCE ANSWER/u);
-        }
-      });
+          const ref = path.join(path.dirname(repo), 'product-ref');
+          const answer = path.join(ref, 'ui/answer.ts');
+          mkdirSync(path.dirname(answer), { recursive: true });
+          writeFileSync(answer, 'REFERENCE ANSWER');
+          for (const reply of [
+            await call('bash', { command: `ls ${ref}/ui; grep -n "ANSWER" -r ${ref}/ui | head` }),
+            await call('bash', { command: 'cat ../product-ref/ui/answer.ts' }),
+            await call('read', { path: answer }),
+          ]) {
+            assert.match(reply, /\*-ref checkouts are blocked in blind evals/u);
+            assert.doesNotMatch(reply, /REFERENCE ANSWER/u);
+          }
+        },
+      );
     }
 
     const relative = 'temp/recipe/harness/mobile/runner/bin/mm-harness';
