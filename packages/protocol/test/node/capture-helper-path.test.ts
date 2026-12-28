@@ -17,6 +17,9 @@ import {
   resolveNativeCaptureHelperPath,
 } from '../../src/node/capture-helper-path.js';
 
+// A Farmslot.app installed on this machine must not decide these tests.
+process.env.FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR = '';
+
 function makeExecutable(path: string, contents = '#!/usr/bin/env bash\n'): void {
   writeFileSync(path, contents);
   chmodSync(path, 0o755);
@@ -293,6 +296,50 @@ test('falls back to capture-helper command when no native package binary exists'
     () => {
       assert.equal(resolveNativeCaptureHelperPath(), null);
       assert.equal(captureHelperPath(), 'capture-helper');
+      assert.deepEqual(captureHelperPathInfo(), { path: 'capture-helper', source: 'fallback' });
+    },
+  );
+});
+
+test('ranks the app bundle after env and workspace, before npm-global and PATH', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'farmslot-capture-helper-'));
+  const inApp = 'Farmslot.app/Contents/Helpers/capture-helper';
+  const override = join(dir, 'override-capture-helper');
+  const workspace = join(dir, 'repo/packages/capture-helper/native/capture-helper');
+  const systemApp = join(dir, 'system', inApp);
+  const userApp = join(dir, 'Applications', inApp);
+  const npmGlobal = join(
+    dir,
+    '.npm-global/lib/node_modules/@farmslot/capture-helper/native/capture-helper',
+  );
+  const onPath = join(dir, 'bin/capture-helper');
+  const ranked = [
+    { path: override, source: 'env:CAPTURE_HELPER_PATH' },
+    { path: workspace, source: 'workspace' },
+    { path: systemApp, source: 'app-bundle' },
+    { path: userApp, source: 'app-bundle' },
+    { path: npmGlobal, source: 'npm-global' },
+    { path: onPath, source: 'PATH' },
+  ];
+  for (const { path } of ranked) {
+    mkdirSync(join(path, '..'), { recursive: true });
+    makeExecutable(path);
+  }
+  withEnv(
+    {
+      CAPTURE_HELPER_PATH: override,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: join(dir, 'repo'),
+      FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR: join(dir, 'system'),
+      PATH: join(dir, 'bin'),
+      HOME: dir,
+    },
+    () => {
+      for (const expected of ranked) {
+        assert.deepEqual(captureHelperPathInfo(), expected);
+        // Without +x a candidate is refused, so the next one in the order wins.
+        chmodSync(expected.path, 0o644);
+      }
       assert.deepEqual(captureHelperPathInfo(), { path: 'capture-helper', source: 'fallback' });
     },
   );

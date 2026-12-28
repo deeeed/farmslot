@@ -8,6 +8,7 @@ export type CaptureHelperSource =
   | 'env:CAPTURE_HELPER_PATH'
   | 'env:SITEED_CAPTURE_HELPER_BIN'
   | 'workspace'
+  | 'app-bundle'
   | 'npm-global'
   | 'npm-root'
   | 'PATH'
@@ -39,6 +40,7 @@ function resolveNativeCaptureHelperPathInfo(): CaptureHelperPathInfo | null {
     { path: process.env.CAPTURE_HELPER_PATH, source: 'env:CAPTURE_HELPER_PATH' },
     { path: process.env.SITEED_CAPTURE_HELPER_BIN, source: 'env:SITEED_CAPTURE_HELPER_BIN' },
     ...workspaceNativeCandidates().map((path) => ({ path, source: 'workspace' as const })),
+    ...appBundleNativeCandidates().map((path) => ({ path, source: 'app-bundle' as const })),
     ...npmGlobalHomeNativeCandidates().map((path) => ({ path, source: 'npm-global' as const })),
   ];
 
@@ -103,6 +105,16 @@ function workspaceNativeCandidates(): string[] {
   }
 
   return [];
+}
+
+/** The signed helper inside an installed Farmslot.app, system-wide before per-user. */
+function appBundleNativeCandidates(): string[] {
+  // Set to another directory, or empty to skip it, so tests do not depend on installed apps.
+  const systemDir = process.env.FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR ?? '/Applications';
+  const userDir = process.env.HOME ? join(process.env.HOME, 'Applications') : '';
+  return [systemDir, userDir]
+    .filter(Boolean)
+    .map((dir) => join(dir, 'Farmslot.app/Contents/Helpers/capture-helper'));
 }
 
 function npmGlobalHomeNativeCandidates(): string[] {

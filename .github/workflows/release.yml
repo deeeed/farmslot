@@ -17,6 +17,7 @@ on:
           - companion-update
           - companion-build
           - store-metadata
+          - desktop-macos
       execute:
         description: Really do it. Leave unchecked for a dry run
         type: boolean
@@ -317,3 +318,102 @@ jobs:
           [[ "$ACTION" != companion-update || -z "$MESSAGE" ]] || args+=(--message "$MESSAGE")
           [[ "$EXECUTE" != true ]] || args+=(--execute)
           bash apps/companion/scripts/release/release.sh "${args[@]}"
+
+  desktop-macos:
+    name: Build the macOS app
+    needs: main-only
+    if: inputs.action == 'desktop-macos'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      DESKTOP: apps/command-center-desktop
+    steps:
+      - uses: actions/checkout@v6
+      - name: Require the signing secrets and an unreleased version
+        if: inputs.execute
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            [[ -n "${!name}" ]] || { echo "::error::Add the $name secret."; exit 1; }
+          done
+          tag="desktop-v$(jq -r .version "$DESKTOP/package.json")"
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -qxF "refs/tags/$tag" <<< "$tags"; then
+            echo "::error::$tag exists. Raise the version in $DESKTOP/package.json."
+            exit 1
+          fi
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.23.4'
+      - run: corepack enable
+      - run: yarn install --immutable
+      - name: Build unsigned
+        if: ${{ !inputs.execute }}
+        env:
+          # The runner's 7 GB of memory gives Node a 2 GB heap; the UI build needs more.
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: yarn workspace @farmslot/command-center-desktop package:mac
+      - name: Build, sign and notarize
+        if: inputs.execute
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_PEM: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          # notarytool reads the key from a file. The subshell keeps the umask off the app's files.
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$APPLE_API_KEY"' EXIT
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_PEM" > "$APPLE_API_KEY")
+          unset APPLE_API_KEY_PEM
+          yarn workspace @farmslot/command-center-desktop package:mac:signed
+      - name: Check the bundled helper and Info.plist
+        run: node "$DESKTOP/scripts/verify-bundle.mjs" "$DESKTOP/release/mac-arm64/Farmslot.app"
+      - name: Write checksums
+        working-directory: apps/command-center-desktop/release
+        run: shasum -a 256 ./*.dmg ./*.zip | sed 's# \./# #' | tee SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.execute && 'farmslot-macos-notarized' || 'farmslot-macos-unsigned' }}
+          path: |
+            apps/command-center-desktop/release/*.dmg
+            apps/command-center-desktop/release/*.zip
+            apps/command-center-desktop/release/SHA256SUMS
+          if-no-files-found: error
+
+  desktop-macos-release:
+    name: Publish the macOS app
+    needs: desktop-macos
+    if: inputs.execute
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Only this job can write, and it runs no code from the repository.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: farmslot-macos-notarized
+          path: release
+      - working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          dmg=(Farmslot-*-arm64.dmg)
+          version=${dmg[0]#Farmslot-}
+          version=${version%-arm64.dmg}
+          # Not "latest": that is the Companion APK, and the app finds its own releases by asset name.
+          gh release create "desktop-v$version" ./*.dmg ./*.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Farmslot $version for macOS" \
+            --notes "Signed and notarized for Apple silicon, macOS 13 or later. Includes capture-helper."
+          echo "- [desktop-v$version]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/desktop-v$version)" >> "$GITHUB_STEP_SUMMARY"

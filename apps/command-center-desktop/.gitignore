@@ -2,3 +2,4 @@ ui-dist/
 release/
 release-dev/
 staged-deps/
+staged-helpers/

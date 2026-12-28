@@ -28,13 +28,15 @@ yarn workspace @farmslot/command-center-desktop package:mac
 
 Artifacts are written to `release/`: a standalone `.app` under `mac-arm64/`, plus a DMG and ZIP. Open the DMG and drag Farmslot into Applications. These local builds are unsigned and unnotarized; macOS may require allowing the app in Privacy & Security. They are intended for local testing.
 
+Packaging also builds `packages/capture-helper` and bundles it as `Farmslot.app/Contents/Helpers/capture-helper`, so it needs Xcode. A gateway or node on the same Mac uses the helper of an app installed in `/Applications` or `~/Applications` when it has no override and no workspace build.
+
 For distribution, use an Apple **Developer ID Application** certificate and notarization credentials. Apple Development certificates do not satisfy this requirement. Configure electron-builder's signing variables, such as `CSC_LINK` and `CSC_KEY_PASSWORD`, and notarization credentials `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`, then run:
 
 ```sh
 yarn workspace @farmslot/command-center-desktop package:mac:signed
 ```
 
-The command rejects missing or incomplete notarization credentials before building. It also accepts electron-builder's `APPLE_API_KEY`/`APPLE_API_KEY_ID`/`APPLE_API_ISSUER` or `APPLE_KEYCHAIN_PROFILE` credentials. After packaging, it verifies the app signature, stapled notarization ticket, and Gatekeeper assessment. These checks cover the app inside the DMG/ZIP; the DMG itself is not signed. All checks must succeed before distributing the result. No automatic updater is included.
+The command rejects missing or incomplete notarization credentials before building. It also accepts electron-builder's `APPLE_API_KEY`/`APPLE_API_KEY_ID`/`APPLE_API_ISSUER` or `APPLE_KEYCHAIN_PROFILE` credentials. After packaging, it verifies the app signature, the signature of the bundled helper, the stapled notarization ticket, and the Gatekeeper assessment. These checks cover the app inside the DMG/ZIP; the DMG itself is not signed. All checks must succeed before distributing the result. No automatic updater is included.
 
 ## Development app
 

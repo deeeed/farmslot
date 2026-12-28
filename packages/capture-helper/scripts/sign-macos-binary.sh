@@ -13,11 +13,16 @@ if [ ! -f "$bin" ]; then
 fi
 
 identity="${CAPTURE_HELPER_CODESIGN_IDENTITY:--}"
-if [ -n "${CAPTURE_HELPER_CODESIGN_KEYCHAIN:-}" ]; then
-  codesign --force --options runtime --timestamp=none \
-    --keychain "$CAPTURE_HELPER_CODESIGN_KEYCHAIN" \
-    -s "$identity" "$bin"
+args=(--force --options runtime)
+if [ "$identity" = "-" ]; then
+  # An ad-hoc signature cannot carry a secure timestamp.
+  args+=(--timestamp=none)
 else
-  codesign --force --options runtime --timestamp=none -s "$identity" "$bin"
+  # Notarization needs a secure timestamp, and a fixed identifier keeps privacy grants across builds.
+  args+=(--timestamp --identifier "${CAPTURE_HELPER_CODESIGN_IDENTIFIER:-io.farmslot.capture-helper}")
 fi
+if [ -n "${CAPTURE_HELPER_CODESIGN_KEYCHAIN:-}" ]; then
+  args+=(--keychain "$CAPTURE_HELPER_CODESIGN_KEYCHAIN")
+fi
+codesign "${args[@]}" -s "$identity" "$bin"
 codesign -dv --verbose=2 "$bin" >&2
