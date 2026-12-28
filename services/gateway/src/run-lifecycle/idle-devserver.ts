@@ -22,6 +22,8 @@ export interface IdleDevServerDeps {
   progress(run: Run): Promise<string>;
   preparing(slotId: string): boolean;
   retained(slotId: string, resourceId: string): Promise<boolean>;
+  /** Why the slot is in use without a working agent (a held device, a running recipe), or null. */
+  activity(slotId: string): Promise<string | null>;
   resources(slotId: string): Promise<SlotResource[]>;
   pointer(
     slotId: string,
@@ -102,7 +104,7 @@ export class IdleDevServerReaper {
       if (progress !== 'idle' && progress !== 'awaiting-input')
         return `run ${run.id.slice(0, 8)} ${progress}`;
     }
-    return null;
+    return this.deps.activity(slotId);
   }
 
   private decide(slotId: string, resourceId: string | undefined, decision: string): void {

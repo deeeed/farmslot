@@ -71,6 +71,7 @@ function fixture(status: Run['status'] = 'blocked') {
     pointer: () => pointer,
     census: async () => [frame],
     retained: async () => false,
+    activity: async () => null,
     write: async (_slot, expected, fields, admit) => {
       if (row.slot_epoch !== expected.slot_epoch || row.current_run_id !== expected.current_run_id)
         return false;

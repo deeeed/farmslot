@@ -71,6 +71,13 @@ const stale: GatewayDoctorCheck = {
   warn: true,
   detail: 'b: native/host.js still runs runtime 0.53.0',
 };
+const staleGatewayHost: GatewayDoctorCheck = {
+  id: 'gateway-native-host:b',
+  label: 'Gateway native host refresh pending',
+  ok: true,
+  warn: true,
+  detail: "b: the gateway's native/host.js still runs runtime 0.55.0",
+};
 const denied: GatewayDoctorCheck = {
   id: 'capture-stream:b',
   label: 'Simulator input',
@@ -155,4 +162,19 @@ test('a failed parity probe does not hide what the node said about itself', () =
     parityView(section, 'b').checks.map(({ id }) => id),
     ['probe:b', 'capture-stream:b', 'worker-cli:b'],
   );
+});
+
+test('a stale native host of the gateway warns for its own machine only', async (t) => {
+  const slotless = { ...same, id: 'slotless:b', detail: 'b: connected; no pool slots' };
+  const unprobed = { ...different, id: 'probe:b', label: 'Parity probe', detail: 'b: timed out' };
+  for (const flags of [[], ['--machine', 'b']]) {
+    const { text, exitCode } = await doctor(t, [same, staleGatewayHost], ...flags);
+    assert.match(text, /\[WARN\].* Gateway native host refresh pending.*runtime 0\.55\.0/);
+    assert.ok(text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), text);
+    assert.equal(exitCode, undefined, 'a warning does not fail the command');
+  }
+  for (const own of [slotless, unprobed])
+    assert.match((await doctor(t, [own, staleGatewayHost], '--machine', 'b')).text, /0\.55\.0/);
+  const other = await doctor(t, [same, staleGatewayHost], '--machine', 'a');
+  assert.doesNotMatch(other.text, /0\.55\.0/);
 });

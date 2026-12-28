@@ -1,0 +1,2 @@
+- The idle dev-server cap no longer stops Metro while the slot holds a device lease (simulator, emulator or phone) or the gateway runs a recipe on it, even after the worker session ended. A full idle window starts once they are released.
+- `farmslot doctor --nodes` now warns when the gateway's own `native/host.js` still runs an older runtime after a deploy, not only when a node's does.

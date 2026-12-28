@@ -94,6 +94,43 @@ export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): Gate
 }
 
 /**
+ * The same for the host the gateway itself runs, which serves the slots on its machine: it goes
+ * stale on its own, whatever the node service there reports.
+ */
+export function gatewayNativeHostChecks(
+  machine: string,
+  readHost: () => { hostUpdatePending?: boolean; hostRuntimeVersion?: string },
+): GatewayDoctorCheck[] {
+  // The CLI reads the machine from the id, as for `probe:<machine>`.
+  const check = { id: `gateway-native-host:${machine}`, ok: true, warn: true };
+  let host: ReturnType<typeof readHost>;
+  try {
+    host = readHost();
+  } catch (error) {
+    // Its files cannot be read while it starts or stops; the rest of the report still stands.
+    if (!(error instanceof Error && 'code' in error && error.code === 'NATIVE_SOURCE_UNAVAILABLE'))
+      throw error;
+    return [
+      {
+        ...check,
+        label: 'Gateway native host',
+        detail: `${machine}: the gateway's native/host.js could not be checked: ${error.message}`,
+        hint: 'run the doctor again; if this persists, check host.log in the native sessions directory',
+      },
+    ];
+  }
+  if (!host.hostUpdatePending) return [];
+  return [
+    {
+      ...check,
+      label: 'Gateway native host refresh pending',
+      detail: `${machine}: the gateway's native/host.js still runs runtime ${host.hostRuntimeVersion ?? 'of an older build'}`,
+      hint: `let the gateway's native sessions on ${machine} go idle; its host then refreshes, and until then native eval trials on slots local to the gateway are refused`,
+    },
+  ];
+}
+
+/**
  * Whether slot workers can reach the gateway with the node's `farmslot` CLI and stored login, as the
  * last deploy verified it from a worker shell. A node that published no result only warns.
  */

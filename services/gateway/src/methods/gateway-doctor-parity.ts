@@ -29,10 +29,12 @@ import {
   type ProviderRootProbe,
   providerRootRequests,
 } from '../host-services/provider-roots.js';
+import { nativeSessionManager } from '../runners/native/manager.js';
 
 import {
   buildShaChecks,
   captureStreamChecks,
+  gatewayNativeHostChecks,
   nativeHostSkewChecks,
   providerRootChecks,
   slotlessNodeChecks,
@@ -457,20 +459,34 @@ export async function nodeParitySection(
   gateway: { buildSha?: string } = gatewayBuild,
 ): Promise<GatewayDoctorSection> {
   const reports = await probe();
+  const gatewayHost = gatewayNativeHostChecks(os.hostname().split('.')[0]!, () =>
+    nativeSessionManager.metadata(),
+  );
   return {
     id: 'node-parity',
     label: 'Node parity',
     machines: reports.map(({ machine }) => machine),
-    checks: reports.length
-      ? [
-          ...nodeParityChecks(reports),
-          ...slotlessNodeChecks(reports),
-          ...providerRootChecks(reports),
-          ...buildShaChecks(reports, gateway),
-          ...workerCliChecks(reports),
-          ...nativeHostSkewChecks(reports),
-          ...captureStreamChecks(reports),
-        ]
-      : [{ id: 'node-parity', label: 'Nodes', ok: true, warn: true, detail: 'no node connected' }],
+    checks: [
+      ...(reports.length
+        ? [
+            ...nodeParityChecks(reports),
+            ...slotlessNodeChecks(reports),
+            ...providerRootChecks(reports),
+            ...buildShaChecks(reports, gateway),
+            ...workerCliChecks(reports),
+            ...nativeHostSkewChecks(reports),
+            ...captureStreamChecks(reports),
+          ]
+        : [
+            {
+              id: 'node-parity',
+              label: 'Nodes',
+              ok: true,
+              warn: true,
+              detail: 'no node connected',
+            },
+          ]),
+      ...gatewayHost,
+    ],
   };
 }

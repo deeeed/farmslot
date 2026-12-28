@@ -30,6 +30,9 @@ process.env.HOME = path.join(root, 'gateway-home');
 await mkdir(process.env.HOME);
 process.env.LITELLM_API_KEY = 'gateway-only-key';
 process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
+// The gateway's own native host: never the one of the operator who runs this test.
+const nativeState = path.join(root, 'native');
+process.env.FARMSLOT_NATIVE_STATE_DIR = nativeState;
 const { noteNativeHostState, registerNode, unregisterByWs } =
   await import('../fleet/machine-registry.js');
 const { updateMachineMetrics } = await import('../fleet/node-health.js');
@@ -237,4 +240,41 @@ test('a connected node without slots passes, and still has its build and CLI log
   assert.equal(lost.get(`probe:${slotless}`)?.ok, false);
   assert.match(lost.get(`probe:${slotless}`)!.detail, /exec is broken/);
   assert.equal(lost.has(`slotless:${slotless}`), false);
+});
+
+test('a stale native host of the gateway itself warns, whatever the node there reports', async (t) => {
+  const { RUNTIME_VERSION } = await import('@farmslot/agent-runtime/version');
+  const { currentRuntimeBuild } = await import('@farmslot/agent-runtime/native/runtime-build');
+  const { nativeSessionManager } = await import('../runners/native/manager.js');
+  assert.equal(nativeSessionManager.root, nativeState, 'the test never reads the operator host');
+  const id = `gateway-native-host:${os.hostname().split('.')[0]}`;
+  const check = async () => (await nodeParitySection()).checks.find((entry) => entry.id === id);
+  assert.equal(await check(), undefined, 'no host runs');
+
+  // What a running host records about itself; a deploy leaves it on the runtime it started with.
+  t.after(() => rm(nativeState, { recursive: true, force: true }));
+  const socket = path.join(nativeState, 'socket');
+  const host = { executionNodeId: 'local', pid: process.pid, socket, token: 'unused' };
+  const record = (runtime: object) =>
+    writeFile(path.join(nativeState, 'host.json'), JSON.stringify({ ...host, ...runtime }), {
+      mode: 0o600,
+    });
+  await mkdir(nativeState, { recursive: true, mode: 0o700 });
+  await writeFile(socket, '');
+  await writeFile(path.join(nativeState, 'ready.json'), '{}');
+  await record({ runtimeVersion: '0.55.0', runtimeBuild: 'before-the-deploy' });
+  const stale = await check();
+  assert.equal(stale?.ok, true);
+  assert.equal(stale?.warn, true);
+  assert.match(stale!.detail, /: the gateway's native\/host\.js still runs runtime 0\.55\.0$/);
+  assert.match(stale!.hint!, /native sessions on .+ go idle/);
+
+  await record({ runtimeVersion: RUNTIME_VERSION, runtimeBuild: currentRuntimeBuild() });
+  assert.equal(await check(), undefined, 'a refreshed host clears the warning');
+
+  // A host file that cannot be read is reported, and hides no other check.
+  await writeFile(path.join(nativeState, 'host.json'), '{');
+  const unread = await check();
+  assert.equal(unread?.warn, true);
+  assert.match(unread!.detail, /could not be checked/);
 });
