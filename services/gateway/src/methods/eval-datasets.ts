@@ -1,5 +1,6 @@
 // eval-datasets.ts — eval.dataset.* RPC handlers
 import {
+  evalCaseProvenanceProblem,
   type EvalDatasetCaseUpsertParams,
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateParams,
@@ -11,9 +12,11 @@ import {
   evalReviewRangeProblem,
   isEvalDatasetCaseFields,
   isRecord,
+  withEvalCaseProvenance,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { evalCaseReferences } from '../evals/case-references.js';
 import { evalDatasetStore } from '../evals/dataset-store.js';
 
 function invalid(message: string): never {
@@ -33,7 +36,9 @@ export async function evalDatasetCreate(
 }
 
 export async function evalDatasetGet(params: EvalDatasetGetParams): Promise<EvalDatasetGetResult> {
-  return evalDatasetStore().get(params?.datasetId);
+  const result = await evalDatasetStore().get(params?.datasetId);
+  const references = await evalCaseReferences(result.cases);
+  return { ...result, ...(Object.keys(references).length ? { references } : {}) };
 }
 
 export async function evalDatasetList(
@@ -52,6 +57,16 @@ export async function evalDatasetCaseUpsert(
   }
   if (!isEvalDatasetCaseFields(input))
     invalid('eval.dataset.case.upsert needs a case with a valid source and taskProfile');
+  const patch: unknown = params.metadataPatch;
+  if (
+    patch !== undefined &&
+    !(isRecord(patch) && Object.values(patch).every((value) => typeof value === 'string'))
+  )
+    invalid('metadataPatch must hold text by metadata key; empty text removes a key');
+  const provenance =
+    evalCaseProvenanceProblem(input.metadata) ??
+    evalCaseProvenanceProblem(withEvalCaseProvenance({}, params.metadataPatch ?? {}));
+  if (provenance) invalid(provenance);
   const { objectiveHash } = params.case;
   if (objectiveHash !== undefined && !isText(objectiveHash))
     invalid('objectiveHash must be text when it is given');

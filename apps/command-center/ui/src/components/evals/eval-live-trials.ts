@@ -1,6 +1,7 @@
 // Which live trials of this gateway belong to a stored dataset and to each of its cases. The
 // imported benchmark archive is matched apart from this, in `eval-dataset-model.ts`.
 import {
+  type EvalBenchTrial,
   evalCaseBaseSha,
   type EvalDatasetCase,
   type EvalDatasetGetResult,
@@ -8,6 +9,7 @@ import {
   evalRunProfile,
   isEvalTrialRun,
   isFullCommit,
+  isTerminalRunStatus,
   type RunListRow,
   viewChoiceField,
 } from '@farmslot/protocol';
@@ -180,3 +182,88 @@ export function evalDatasetTrials<T extends EvalTrialRow>(
 }
 
 export const evalTrialCount = (count: number) => `${count} live trial${count === 1 ? '' : 's'}`;
+
+/** What a trial cost in time, turns and money; null for what it did not record. */
+export interface EvalTrialUsage {
+  minutes: number | null;
+  turns: number | null;
+  costUsd: number | null;
+}
+
+type TrialMetrics = Pick<RunListRow['metrics'], 'durationMs' | 'sessionTurns' | 'costEstimate'>;
+
+export function evalLiveUsage({ metrics }: { metrics: TrialMetrics }): EvalTrialUsage {
+  return {
+    minutes: metrics.durationMs == null ? null : metrics.durationMs / 60_000,
+    turns: metrics.sessionTurns ?? null,
+    costUsd: metrics.costEstimate ?? null,
+  };
+}
+
+export interface EvalLiveBaseline {
+  label: string;
+  /** Absent for an archived benchmark trial. */
+  runId?: string;
+  /** Absent while the baseline still runs: its totals would only be partial. */
+  usage?: EvalTrialUsage;
+}
+
+type LiveRun = Pick<RunListRow, 'id' | 'status' | 'createdAt'> & { metrics: TrialMetrics };
+
+/**
+ * What the live trials of one case are compared with: the live trial that is pinned, else the one
+ * archived trial of the baseline arm, else the first live trial that finished.
+ */
+export function evalLiveBaseline<T extends LiveRun>(
+  trials: readonly T[],
+  pinned: string,
+  archived: { label: string; trials: readonly Pick<EvalBenchTrial, 'usage'>[] } | undefined,
+  labelOf: (run: T) => string,
+): EvalLiveBaseline | null {
+  const live = (run: T): EvalLiveBaseline => ({
+    label: labelOf(run),
+    runId: run.id,
+    ...(isTerminalRunStatus(run.status) ? { usage: evalLiveUsage(run) } : {}),
+  });
+  const chosen = trials.find((run) => run.id === pinned);
+  if (chosen) return live(chosen);
+  if (archived?.trials.length === 1) {
+    const { wallMinutes, turns, costUsd } = archived.trials[0].usage;
+    return {
+      label: `${archived.label} (archived)`,
+      usage: { minutes: wallMinutes, turns, costUsd },
+    };
+  }
+  const [first] = trials
+    .filter((run) => run.status === 'done')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return first ? live(first) : null;
+}
+
+export interface EvalUsageLine {
+  text: string;
+  /** Signed difference from the baseline; empty when either side is not recorded. */
+  delta: string;
+  /** Less is better; null when nothing differs. */
+  better: boolean | null;
+}
+
+const USAGE_LINES: [keyof EvalTrialUsage, string, (value: number) => string][] = [
+  ['minutes', 'Duration not recorded', (value) => `${value.toFixed(1)} min`],
+  ['turns', 'Turns not recorded', (value) => `${value} turns`],
+  ['costUsd', 'Unmetered', (value) => `$${value.toFixed(4)}`],
+];
+
+export function evalUsageLines(usage: EvalTrialUsage, base?: EvalTrialUsage): EvalUsageLine[] {
+  return USAGE_LINES.map(([key, missing, format]) => {
+    const value = usage[key];
+    const other = base?.[key];
+    if (value == null) return { text: missing, delta: '', better: null };
+    const text = key === 'costUsd' ? `Est. ${format(value)}` : format(value);
+    if (other == null) return { text, delta: '', better: null };
+    const size = format(Math.abs(value - other));
+    // Differences smaller than what is shown are none.
+    if (size === format(0)) return { text, delta: 'same', better: null };
+    return { text, delta: `${value > other ? '+' : '−'}${size}`, better: value < other };
+  });
+}

@@ -206,7 +206,7 @@ async function proveCounts(context, size) {
   await drive.click(`all.find(e=>e.classList?.contains('case')&&e.closest('.matrix')&&shown(e))`);
   await drive.reach((s) => s.caseTrials.length === 3, 'the live trials of a case');
   await checked(context, `${size}-counts-case`);
-  await drive.click(test('eval-case-live-trial'));
+  await drive.click(test('eval-live-run-link'));
   await drive.reach((s) => s.detail, 'a trial from its case');
   // The tab itself never narrows the matrix.
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);

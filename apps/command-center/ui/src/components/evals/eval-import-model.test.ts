@@ -144,7 +144,43 @@ test('an import keeps the recorded problem and digest, and nothing of the refere
     label: 'Fix it',
     problemStatement: 'Keep the total right.',
     objectiveHash: 'digest',
+    metadata: { prUrl: 'https://github.com/demo/app/pull/1' },
   });
+});
+
+test('an import keeps the commits and ticket its run recorded, and metadata set by hand', () => {
+  const source = {
+    kind: 'merged-pr',
+    repo: 'demo/app',
+    prNumber: 1,
+    baseSha: A,
+    mergeCommitSha: B,
+    mergedAt: '2026-02-03T00:00:00Z',
+  } as const;
+  const run = {
+    ticketOrPr: 'EVAL-40A1B2C3D4E5',
+    linkedTicketRefs: ['SHOP-42'],
+    links: [{ label: 'Jira', url: 'https://jira.example.com/browse/SHOP-42' }],
+  };
+  const byHand = { ...evalCase, source, metadata: { split: 'dev', jiraKey: 'SHOP-7' } };
+  const metadata = (stored: EvalCase) => evalImportCase(stored, 'Fix it', 'demo', run).fields;
+  assert.deepEqual(metadata({ ...evalCase, source })?.metadata, {
+    prUrl: 'https://github.com/demo/app/pull/1',
+    jiraKey: 'SHOP-42',
+    jiraUrl: 'https://jira.example.com/browse/SHOP-42',
+    baseSha: A,
+    mergeCommitSha: B,
+    mergedAt: '2026-02-03T00:00:00Z',
+  });
+  assert.equal(metadata(byHand)?.metadata?.jiraKey, 'SHOP-7');
+  assert.equal(metadata(byHand)?.metadata?.jiraUrl, undefined, 'not the address of SHOP-42');
+  const sameTicket = { ...byHand, metadata: { jiraKey: 'SHOP-42' } };
+  assert.match(String(metadata(sameTicket)?.metadata?.jiraUrl), /SHOP-42$/);
+  const otherUrl = { ...byHand, metadata: { jiraUrl: 'https://jira.example.com/browse/SHOP-7' } };
+  assert.equal(metadata(otherUrl)?.metadata?.jiraKey, undefined, 'nor its key beside another URL');
+  assert.equal(metadata(byHand)?.metadata?.split, 'dev');
+  assert.equal(metadata(byHand)?.objectiveHash, evalCase.objectiveHash);
+  assert.equal(metadata(byHand)?.problemStatement, evalCase.problemStatement);
 });
 
 test('an import without a repository keeps the id its trials recorded', () => {
@@ -169,8 +205,6 @@ test('a stored case is reused only for the same project, target and problem', ()
     taskProfile: 'fix-bug',
     source: entry.source,
     objectiveHash: 'digest',
-    candidateStrategies: [],
-    label: 'By hand',
   });
 });
 

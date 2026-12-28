@@ -1,7 +1,7 @@
 import type { Run, RunTicketData } from '../contracts/runs.js';
 import { githubPullUrl, parseGitHubPullUrl, parseGitHubRef } from '../integrations/github-ref.js';
 
-const EXACT_JIRA_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
+export const EXACT_JIRA_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 
 export interface RunTicketSource {
   ticketOrPr: string;

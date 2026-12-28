@@ -7,11 +7,17 @@ import {
   type EvalDatasetGetResult,
   evalExperimentSource,
   evalLaunchCaseProblem,
+  type EvalMetadata,
+  type EvalPackageSource,
   type EvalReviewRange,
   evalRunDisplay,
+  type EvalRunDisplayCarrier,
+  evalSourceProvenance,
   isEvalDatasetCaseFields,
   isEvalTrialRun,
   runDisplayTitle,
+  runLinkedTicketsView,
+  type RunTicketSource,
 } from '@farmslot/protocol';
 
 import {
@@ -106,11 +112,35 @@ export type EvalImportCase =
   | { fields: ImportFields; problem?: undefined }
   | { problem: string; fields?: undefined };
 
+type ImportRun = RunTicketSource & EvalRunDisplayCarrier;
+
+/** The ticket a trial's run names, or the key its source title or branch holds. */
+function runTicket(run: ImportRun) {
+  const named = runLinkedTicketsView(run).tickets.find((ticket) => ticket.named);
+  return named
+    ? { jiraKey: named.ref, jiraUrl: named.url }
+    : { jiraKey: evalRunDisplay(run)?.jiraKey };
+}
+
+/** What the run recorded, without its ticket when the case already names another one. */
+function recordedProvenance(source: EvalPackageSource, own?: EvalMetadata, run?: ImportRun) {
+  const { jiraKey, jiraUrl, ...rest } = evalSourceProvenance(source, run && runTicket(run));
+  const ticket = {
+    ...(jiraKey ? { jiraKey } : {}),
+    ...(jiraUrl ? { jiraUrl } : {}),
+  };
+  const other = (['jiraKey', 'jiraUrl'] as const).some(
+    (key) => own?.[key] !== undefined && own[key] !== ticket[key],
+  );
+  return other ? rest : { ...rest, ...ticket };
+}
+
 /** The case to store for a trial, from the case its experiment recorded, or why it cannot be. */
 export function evalImportCase(
   stored: EvalCase | undefined,
   title: string,
   project: string,
+  run?: ImportRun,
 ): EvalImportCase {
   if (!stored) return { problem: 'Its experiment record is gone, so the case cannot be rebuilt.' };
   const { source, taskProfile, problemStatement, proof, reviewInput, metadata } = stored;
@@ -141,6 +171,8 @@ export function evalImportCase(
       : {}),
   });
   if (problem) return { problem };
+  // Operator-only: where the case comes from, which no launch sends to a worker.
+  const kept = { ...recordedProvenance(source, metadata, run), ...metadata };
   const fields: ImportFields = {
     source,
     taskProfile,
@@ -150,7 +182,7 @@ export function evalImportCase(
     objectiveHash: stored.objectiveHash,
     ...range,
     ...(proof ? { proof } : {}),
-    ...(metadata ? { metadata } : {}),
+    ...(Object.keys(kept).length ? { metadata: kept } : {}),
   };
   // Without a repository, only its id ties the stored case to the trials it came from.
   if (!evalCaseKeys({ ...fields, project }).length) fields.caseId = stored.caseId;
@@ -176,17 +208,18 @@ export function evalImportStoredCase(
   return undefined;
 }
 
-/** What adds a stored case to one more dataset and changes nothing the others show. */
+/** What names a stored case in an upsert. Every field left out keeps its stored value. */
 export function evalStoredCaseFields(entry: EvalDatasetCase): ImportFields {
-  const {
-    version: _version,
-    kind: _kind,
-    project: _project,
-    createdAt: _createdAt,
-    updatedAt: _updatedAt,
-    ...fields
-  } = entry;
-  return fields;
+  const { caseId, taskProfile, source, objectiveHash, proof, baseCommit, headCommit } = entry;
+  return {
+    caseId,
+    taskProfile,
+    source,
+    objectiveHash,
+    ...(proof ? { proof } : {}),
+    ...(baseCommit ? { baseCommit } : {}),
+    ...(headCommit ? { headCommit } : {}),
+  };
 }
 
 export interface EvalImportDestination {

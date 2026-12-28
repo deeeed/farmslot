@@ -34,6 +34,7 @@ import {
 } from './eval-cockpit-url-sync.js';
 import { EvalCoverageController } from './eval-coverage.js';
 import { evalLaunchProblems } from './eval-dataset-launch.js';
+import type { EvalDatasetLaunch } from './eval-dataset-view.js';
 import { evalGuideOpen, evalGuideStyles, renderEvalGuide, setEvalGuideOpen } from './eval-guide.js';
 import { EVAL_IMPORT_PANEL } from './eval-import-view.js';
 import { renderEvalLaunchPlan } from './eval-launch-plan-renderer.js';
@@ -174,11 +175,14 @@ export class EvalCockpit extends EvalCockpitSuite {
     if (firstProject && this._project === 'farmslot-farm') this._project = firstProject;
   }
 
-  private readonly _launchDataset = (event: CustomEvent<string>) => {
-    this._datasetPick = null;
+  private readonly _launchDataset = (event: CustomEvent<EvalDatasetLaunch>) => {
+    const { datasetId, caseId } = event.detail;
     this._selectedCases = [];
     this._newSuite();
-    this._benchView.state.update((values) => openEvalDatasetLaunch(values, event.detail), 'push');
+    this._benchView.state.update((values) => openEvalDatasetLaunch(values, datasetId), 'push');
+    // The dataset was read for this pick: a query of another one would otherwise drop it.
+    this._queriedDataset = datasetId;
+    this._datasetPick = caseId ? [caseId] : null;
     this._syncDatasetCases();
   };
 

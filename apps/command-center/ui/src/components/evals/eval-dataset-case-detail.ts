@@ -1,25 +1,77 @@
-// One case of the open dataset: its trials per arm, and every other case one press away.
+// One case of the open dataset: where it comes from, its prompt and its trials side by side.
 import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 
-import type { EvalBenchTrial, EvalDatasetCase } from '@farmslot/protocol';
+import {
+  type EvalBenchTrial,
+  type EvalCaseReference,
+  type EvalDatasetCase,
+  evalDatasetLaunchCase,
+} from '@farmslot/protocol';
 
+import './eval-case-provenance.js';
+import './eval-case-prompt.js';
 import './eval-intake-view.js';
 
 import { efficiency, integrity, outcome } from './eval-dataset-cells.js';
 import { caseSource, type EvalArm } from './eval-dataset-model.js';
 
 export interface EvalCaseDetailOptions {
+  datasetId: string;
   cases: readonly EvalDatasetCase[];
   caseId: string;
+  /** What the case's reference package records of the original change. */
+  reference?: EvalCaseReference;
   arms: readonly EvalArm[];
   base: EvalArm;
   /** Opens another case; empty goes back to the matrix. */
   open: (caseId: string) => void;
+  /** Opens Launch with only this case picked. */
+  launch: () => void;
+  saved: () => void;
   pin: (arm: EvalArm) => unknown;
   /** The case's live trials, apart from the archived ones of the arms. */
   live: unknown;
   openEvidence: (trial: EvalBenchTrial, base?: EvalBenchTrial[]) => void;
+}
+
+function renderCaseBar({ cases, open, launch }: EvalCaseDetailOptions, index: number) {
+  const step = (offset: number, label: string) =>
+    html`<button
+      class="eval-button"
+      data-testid=${`eval-case-${label.toLowerCase()}`}
+      ?disabled=${!cases[index + offset]}
+      @click=${() => open(cases[index + offset].caseId)}
+    >
+      ${label}
+    </button>`;
+  return html`<div class="bar case-switch">
+    ${step(-1, 'Previous')}
+    <label
+      >Case ${index + 1} of ${cases.length}
+      <select
+        data-testid="eval-case-choice"
+        aria-label="Case of this dataset"
+        @change=${(event: Event) => open((event.target as HTMLSelectElement).value)}
+      >
+        ${cases.map(
+          (entry, position) =>
+            html`<option value=${entry.caseId} .selected=${position === index}>
+              ${position + 1}. ${entry.label || entry.caseId}
+            </option>`,
+        )}
+      </select></label
+    >
+    ${step(1, 'Next')}
+    <button
+      class="eval-button primary"
+      data-testid="eval-launch-case"
+      ?disabled=${!evalDatasetLaunchCase(cases[index])}
+      @click=${launch}
+    >
+      Launch trial
+    </button>
+  </div>`;
 }
 
 export function renderEvalCaseDetail(options: EvalCaseDetailOptions) {
@@ -30,39 +82,22 @@ export function renderEvalCaseDetail(options: EvalCaseDetailOptions) {
   if (!entry)
     return html`${back}
       <p role="alert">Case not found in this dataset.</p>`;
-  return html`<div class="eval-panel-head">
-      ${back}
-      <div class="bar">
-        ${[-1, 1].map(
-          (offset) =>
-            html`<button
-              class="eval-button"
-              ?disabled=${!cases[index + offset]}
-              @click=${() => open(cases[index + offset].caseId)}
-            >
-              ${offset === 1 ? 'Next' : 'Previous'}
-            </button>`,
-        )}
-      </div>
-    </div>
-    <nav class="case-list" aria-label="Cases of this dataset">
-      ${cases.map(
-        (other) =>
-          html`<button
-            class="eval-button"
-            data-testid="eval-case-choice"
-            aria-current=${other === entry}
-            @click=${() => open(other.caseId)}
-          >
-            ${other.label || other.caseId}
-          </button>`,
-      )}
-    </nav>
+  return html`<div class="eval-panel-head">${back}${renderCaseBar(options, index)}</div>
     <div>
       <h2>${entry.label || entry.caseId}</h2>
+      ${keyed(
+        entry.caseId,
+        html`<eval-case-provenance
+          .datasetId=${options.datasetId}
+          .entry=${entry}
+          .reference=${options.reference}
+          @eval-case-saved=${options.saved}
+        ></eval-case-provenance>`,
+      )}
       <small>${caseId} · ${entry.taskProfile} · ${caseSource(entry)}</small>
       <code>Objective ${entry.objectiveHash}</code>
     </div>
+    <eval-case-prompt .entry=${entry}></eval-case-prompt>
     ${live} ${arms.length ? html`<h3>Archived benchmark trials</h3>` : nothing}
     <div class="cards">
       ${arms.map(

@@ -41,12 +41,13 @@ import {
   renderArmPin,
   renderEvalDatasetMatrix,
 } from './eval-dataset-matrix.js';
-import { datasetMatrix, hasMiss } from './eval-dataset-model.js';
-import { caseListStyles, datasetStyles } from './eval-dataset-styles.js';
+import { datasetMatrix, type EvalArm, hasMiss } from './eval-dataset-model.js';
+import { caseSwitchStyles, datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { EVAL_IMPORT_PANEL } from './eval-import-view.js';
 import { EvalLiveCounts, evalLiveCountStyles } from './eval-live-counts.js';
-import { EVAL_LIVE_SCOPE } from './eval-live-trials.js';
+import { evalLiveTrialLabel, renderEvalLiveTrialCards } from './eval-live-trial-cards.js';
+import { EVAL_LIVE_SCOPE, evalLiveBaseline } from './eval-live-trials.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
@@ -54,6 +55,12 @@ import { evalCaseBadgeStyles } from './eval-top-bar.js';
 type DatasetForm = 'dataset' | 'case';
 /** What the import button opens in place of a dataset. */
 const IMPORT_PANEL = '@import';
+
+/** What Launch opens with: every case of the dataset, or only the one named. */
+export interface EvalDatasetLaunch {
+  datasetId: string;
+  caseId?: string;
+}
 
 @customElement('eval-dataset-view')
 export class EvalDatasetView extends LitElement {
@@ -147,8 +154,10 @@ export class EvalDatasetView extends LitElement {
       @eval-dataset-cancel=${() => this.showForm(form, false)}
     ></eval-dataset-editor>`;
   }
-  private launch(datasetId: string) {
-    this.dispatchEvent(new CustomEvent('eval-launch-dataset', { detail: datasetId }));
+  private launch(datasetId: string, caseId?: string) {
+    this.dispatchEvent(
+      new CustomEvent<EvalDatasetLaunch>('eval-launch-dataset', { detail: { datasetId, caseId } }),
+    );
   }
   private launchButton(datasetId: string, caseCount: number) {
     return html`<button
@@ -320,13 +329,17 @@ export class EvalDatasetView extends LitElement {
             : nothing}
           ${selected
             ? renderEvalCaseDetail({
+                datasetId: dataset.datasetId,
                 cases,
                 caseId: selected,
+                reference: data.references?.[selected],
+                launch: () => this.launch(dataset.datasetId, selected),
+                saved: this.refresh,
                 arms,
                 base,
                 open: (caseId) => this.view.set(fields.caseId, caseId),
                 pin: (arm) => renderArmPin(this.view, arm, base),
-                live: this.live.renderCaseTrials(dataset.datasetId, selected),
+                live: this.liveCards(dataset.datasetId, selected, base),
                 openEvidence: (trial, other) => this.openEvidence(trial, other),
               })
             : rows.length
@@ -340,6 +353,18 @@ export class EvalDatasetView extends LitElement {
                   openEvidence: (trial, other) => this.openEvidence(trial, other),
                 })
               : nothing}`}`;
+  }
+  private liveCards(datasetId: string, caseId: string, base?: EvalArm) {
+    const found = this.live.trials(datasetId);
+    const trials = found && (found.byCase.get(caseId) ?? []);
+    const archived = base && { label: base.label, trials: base.byCase.get(caseId) ?? [] };
+    const pinned = this.view.get(fields.baseline);
+    return renderEvalLiveTrialCards({
+      trials,
+      baseline: evalLiveBaseline(trials ?? [], pinned, archived, evalLiveTrialLabel),
+      pin: (runId) => this.view.set(fields.baseline, runId),
+      count: this.live.render(datasetId, caseId),
+    });
   }
   private archiveNotice() {
     const { state } = this.benchQuery;
@@ -447,6 +472,6 @@ export class EvalDatasetView extends LitElement {
     evalStickyStyles,
     evalLiveCountStyles,
     evalSplitStyles,
-    caseListStyles,
+    caseSwitchStyles,
   ];
 }

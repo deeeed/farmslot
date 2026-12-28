@@ -1,0 +1,1 @@
+- A browser proof for the eval case detail: `prove-evals-case-detail.mjs`.

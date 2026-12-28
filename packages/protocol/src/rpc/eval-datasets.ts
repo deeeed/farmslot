@@ -5,6 +5,7 @@ import type {
 } from '../contracts/eval-datasets.js';
 import type { EvalDatasetManifest, EvalMetadata } from '../contracts/evals.js';
 import type { RunStatus } from '../contracts/index.js';
+import type { EvalCaseReference } from '../evals/case-provenance.js';
 
 import { Methods } from './registry.js';
 
@@ -37,6 +38,11 @@ export interface EvalDatasetGetResult {
   dataset: EvalDatasetManifest;
   /** The stored case behind each dataset item, in item order. */
   cases: EvalDatasetCase[];
+  /**
+   * Operator-only: what each case's reference package records of the original change, by case id.
+   * Kept beside the cases so that neither a launch nor an upsert of one can carry it along.
+   */
+  references?: Record<string, EvalCaseReference>;
 }
 
 export interface EvalDatasetListParams {
@@ -54,6 +60,11 @@ export interface EvalDatasetCaseUpsertParams {
     /** SHA-256 of `problemStatement` when omitted. A stored case's objective never changes. */
     objectiveHash?: string;
   };
+  /**
+   * Metadata keys to change, leaving the others as stored; empty text removes a key. Unlike
+   * `case.metadata`, which replaces the whole, two edits at once both last.
+   */
+  metadataPatch?: Record<string, string>;
 }
 export interface EvalDatasetCaseUpsertResult {
   dataset: EvalDatasetManifest;
