@@ -177,6 +177,21 @@ test('re-attaches a provider-bundled library from a git pool checkout and retain
   });
   await f.reopen(legacyDir, expectBundled(real));
 
+  // The receipt names the provider commit, unless the provider moved on before it was copied.
+  const source = (value: typeof receipt) =>
+    value.librarySources?.find(({ name }) => name === 'probe-mobile');
+  assert.deepEqual(source(receipt), { name: 'probe-mobile', revision: f.head, dirty: false });
+  writeFile(path.join(f.provider, 'library/rollout.md'), 'rolled out\n');
+  execFileSync('git', ['-C', f.provider, 'add', '.']);
+  execFileSync('git', ['-C', f.provider, 'commit', '-qm', 'rollout']);
+  const raced = f.retain('task-raced', false);
+  assert.deepEqual(source(raced.receipt), {
+    name: 'probe-mobile',
+    revision: f.head,
+    dirty: true,
+  });
+  assert.equal(raced.receipt.bindingIdentity?.libraries[0]?.path, lib.path);
+
   // Pruned-provider rollout: replacement in pool while original provider-root is deleted.
   const v2 = path.join(f.root, 'provider-v2');
   writeProvider(v2, true, false);

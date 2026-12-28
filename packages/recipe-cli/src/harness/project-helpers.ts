@@ -211,10 +211,7 @@ export async function projectTaskExecution(
       const identity: TaskRecipeBindingIdentity = {
         ...bindingIdentity,
         libraries: libraries.map((library) => {
-          const retained =
-            library.path && !isPathWithin(binding.provider.root, library.path)
-              ? copy(library.path)
-              : undefined;
+          const retained = library.path ? copy(library.path) : undefined;
           // A rerun reads the finished pin, whose sources were compared when it was copied.
           if (
             retained &&
@@ -222,7 +219,7 @@ export async function projectTaskExecution(
             librarySourceMoved(library, outputRoots)
           )
             moved.add(library.name);
-          return retained
+          return retained && library.path && !isPathWithin(binding.provider.root, library.path)
             ? libraryIdentity(library.name, retained.pinned, retained.staged)
             : library;
         }),
