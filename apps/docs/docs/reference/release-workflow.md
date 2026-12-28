@@ -6,7 +6,7 @@ description: Cut, publish and ship Farmslot from GitHub Actions, with a dry run 
 
 # Release workflow
 
-The **Release** workflow in GitHub Actions cuts and ships hosted Command Center, the npm packages and Companion. Each action is a dry run until you check **execute**, and it executes only from `main`.
+The **Release** workflow in GitHub Actions cuts and ships hosted Command Center, the npm packages, Companion and the macOS app. Each action is a dry run until you check **execute**, and it executes only from `main`.
 
 ```bash
 gh workflow run release.yml -f action=cut                  # dry run
@@ -21,6 +21,7 @@ gh workflow run release.yml -f action=cut -f execute=true  # push the release br
 | `companion-update` | The EAS Update command                                    | Updates iOS and Android over the air                                                  |
 | `companion-build`  | The EAS Build command for one platform                    | Builds it. Android also goes to the internal and alpha tracks                         |
 | `store-metadata`   | Whether the listing meets the store's limits              | Uploads text and screenshots. Google publishes them after review, Apple keeps a draft |
+| `desktop-macos`    | An unsigned build, with its artifacts                     | Signs and notarizes the app, then publishes a `desktop-v<version>` GitHub release     |
 
 ## Ship a release
 
@@ -43,15 +44,26 @@ iOS builds are not submitted. Submit the latest one from a checkout:
 bash apps/companion/scripts/release/release.sh --platform ios --skip-build --skip-update --submit --execute
 ```
 
+## Ship the macOS app
+
+1. Raise `version` in `apps/command-center-desktop/package.json` and merge it. The action refuses a version that already has a `desktop-v<version>` tag.
+2. Run `desktop-macos` without execute. It builds the app and checks that `Farmslot.app` bundles a working `capture-helper`.
+3. Run `desktop-macos` with execute. The release gets the DMG, the ZIP and `SHA256SUMS`.
+
 ## Secrets
 
 An action stops with the name of the missing secret before it changes anything.
 
-| Secret                      | Needed by                                         |
-| --------------------------- | ------------------------------------------------- |
-| `NPM_FARMSLOT_TOKEN`        | `npm`                                             |
-| `EXPO_TOKEN`                | `companion-update`, `companion-build`             |
-| `PLAY_SERVICE_ACCOUNT_KEY`  | `companion-build` and `store-metadata` on Android |
-| `APP_STORE_CONNECT_API_KEY` | `store-metadata` on iOS                           |
+| Secret                      | Needed by                                                                  |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `NPM_FARMSLOT_TOKEN`        | `npm`                                                                      |
+| `EXPO_TOKEN`                | `companion-update`, `companion-build`                                      |
+| `PLAY_SERVICE_ACCOUNT_KEY`  | `companion-build` and `store-metadata` on Android                          |
+| `APP_STORE_CONNECT_API_KEY` | `store-metadata` on iOS                                                    |
+| `CSC_LINK`                  | `desktop-macos`: the Developer ID Application certificate, a base64 `.p12` |
+| `CSC_KEY_PASSWORD`          | `desktop-macos`: the password of that certificate                          |
+| `APPLE_API_KEY`             | `desktop-macos`: the contents of the App Store Connect `.p8` key           |
+| `APPLE_API_KEY_ID`          | `desktop-macos`                                                            |
+| `APPLE_API_ISSUER`          | `desktop-macos`                                                            |
 
-The last two hold the full JSON key file.
+`PLAY_SERVICE_ACCOUNT_KEY` and `APP_STORE_CONNECT_API_KEY` hold the full JSON key file.

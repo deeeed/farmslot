@@ -48,6 +48,12 @@
         "to": "build-info.json"
       }
     ],
+    "extraFiles": [
+      {
+        "from": "staged-helpers/capture-helper",
+        "to": "Helpers/capture-helper"
+      }
+    ],
     "mac": {
       "category": "public.app-category.developer-tools",
       "target": [
@@ -55,6 +61,13 @@
         "zip"
       ],
       "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "sign": "./build/sign-mac.cjs",
+      "extendInfo": {
+        "NSScreenCaptureDescription": "Farmslot captures the windows, simulators and emulators you select to stream them and record evidence.",
+        "NSAccessibilityUsageDescription": "Farmslot reads window positions to crop simulator captures to the device screen."
+      },
       "minimumSystemVersion": "13.0.0",
       "icon": "build/icon.png"
     },

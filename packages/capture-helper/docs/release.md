@@ -62,20 +62,31 @@ capture-helper version
 
 ## Signing and notarization
 
-Release builds run `scripts/sign-macos-binary.sh`, which ad-hoc signs with hardened
-runtime (`codesign -s - --options runtime`). This is sufficient for npm installs (no
-quarantine) and for engineers who install via Homebrew.
+Release builds run `scripts/sign-macos-binary.sh`. Without an identity it signs ad-hoc with the
+hardened runtime and no timestamp. That is enough for npm and Homebrew installs, which are not
+quarantined.
 
-For curl-downloaded binaries, Gatekeeper may still prompt until the user removes
-quarantine (`xattr -d com.apple.quarantine`) or approves in System Settings. Full
-Gatekeeper silence requires Developer ID signing + notarization:
+Gatekeeper can still block a binary downloaded with a browser until the user removes the
+quarantine (`xattr -d com.apple.quarantine`) or approves it in System Settings. To avoid that,
+sign with a Developer ID and notarize:
 
 ```bash
 export CAPTURE_HELPER_CODESIGN_IDENTITY="Developer ID Application: …"
 npm run build:native
-xcrun notarytool submit native/capture-helper --apple-id … --team-id … --password …
-xcrun stapler staple native/capture-helper
+ditto -c -k --keepParent native/capture-helper capture-helper.zip
+xcrun notarytool submit capture-helper.zip --wait \
+  --key AuthKey.p8 --key-id … --issuer …
 ```
+
+With an identity, the script adds the secure timestamp that notarization needs and the identifier
+`io.farmslot.capture-helper`. Set `CAPTURE_HELPER_CODESIGN_IDENTIFIER` to change it.
+
+`notarytool` takes a zip, not a bare binary. The ticket covers the binary inside the zip. Do not
+run `xcrun stapler staple` on either: tickets can only be stapled to app bundles, disk images and
+installer packages. Gatekeeper looks the ticket up online on first launch instead.
+
+`Farmslot.app` ships this helper in `Contents/Helpers`, signed and notarized with the app, whose
+stapled ticket also covers the helper offline.
 
 ## Maintainer publish checklist (after merge, before tagging)
 
