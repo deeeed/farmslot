@@ -3,7 +3,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { buildEvalRunDisplay, type EvalCase, type Run } from '@farmslot/protocol';
+import {
+  buildEvalRunDisplay,
+  type EvalCase,
+  type EvalPackageSource,
+  type Run,
+} from '@farmslot/protocol';
 
 import { evalDatasetStore } from '../../../services/gateway/src/evals/dataset-store.js';
 import {
@@ -45,8 +50,19 @@ for (let prNumber = 100; prNumber < 124; prNumber++)
         prNumber: prNumber < 102 ? prNumber : prNumber + 900,
       },
       problemStatement: `Make checkout step ${prNumber} behave as the ticket asks.`,
+      ...(prNumber === 101 ? { caseId: 'Checkout-101' } : {}),
     },
   });
+// Asks something else of PR 101, whose only trial names the case above.
+await store.upsertCase({
+  datasetId: saved.datasetId,
+  case: {
+    taskProfile: 'fix-bug',
+    label: 'Checkout sibling',
+    source: { kind: 'merged-pr', repo: 'Example/Shop', prNumber: 101 },
+    problemStatement: 'Keep the receipt of checkout step 101.',
+  },
+});
 for (let index = 1; index <= 20; index++)
   await store.create({ project: index % 2 ? 'demo' : 'web', label: `Older dataset ${index}` });
 
@@ -58,6 +74,9 @@ interface Seed {
   label: string;
   status: Run['status'];
   problem?: string;
+  caseId?: string;
+  /** Started from an earlier run instead of a pull request. */
+  priorRun?: string;
 }
 async function trial(seed: Seed): Promise<string> {
   const { repo, project, prNumber, base, label, status, problem } = seed;
@@ -70,21 +89,25 @@ async function trial(seed: Seed): Promise<string> {
   const run = getRun(id)!;
   const directory = path.join(projects, project, 'evals', id);
   mkdirSync(directory, { recursive: true });
-  const source = {
-    kind: 'merged-pr',
-    repo,
-    prNumber,
-    title: `fix: ${repo.split('/')[1]} behavior ${prNumber}`,
-    baseSha: base.repeat(40),
-    headSha: 'e'.repeat(40),
-  } as const;
+  const baseSha = base.repeat(40);
+  const source: EvalPackageSource = seed.priorRun
+    ? { kind: 'prior-run', runId: seed.priorRun }
+    : {
+        kind: 'merged-pr',
+        repo,
+        prNumber,
+        title: `fix: ${repo.split('/')[1]} behavior ${prNumber}`,
+        baseSha,
+        headSha: 'e'.repeat(40),
+      };
   const packagePath = path.join(directory, 'package.json');
   const pkg = await writeResultPackageManifest(
     packagePath,
     makeEvalResultPackage({ project, source }),
   );
   const evalCase: EvalCase = {
-    caseId: `case-${prNumber}-${base}`,
+    caseId: seed.caseId ?? `case-${prNumber}-${base}`,
+    ...(seed.priorRun ? { label: `Earlier run ${prNumber}` } : {}),
     source,
     taskProfile: 'fix-bug',
     objectiveHash: computeObjectiveHash({
@@ -131,7 +154,7 @@ async function trial(seed: Seed): Promise<string> {
         display: buildEvalRunDisplay(evalCase, { label, blind: {} }),
         blind: {
           version: 1,
-          baseSha: source.baseSha,
+          baseSha,
           problemDigest: 'problem',
           referenceCommits: [],
           referencePatchId: 'patch',
@@ -157,10 +180,30 @@ const single = await trial({
   prNumber: 101,
   base: 'a',
   label: 'Only arm',
+  caseId: 'checkout-101',
   problem: text(101),
 });
 for (let prNumber = 200; prNumber < 218; prNumber++)
   await trial({ ...shop, prNumber, base: 'c', label: `Arm ${prNumber}`, problem: text(prNumber) });
+// The same merged PR and text from a second base: two targets, one case.
+await trial({ ...shop, prNumber: 201, base: 'd', label: 'Later base', problem: text(201) });
+await trial({
+  ...shop,
+  prNumber: 400,
+  base: 'd',
+  label: 'Rerun',
+  problem: text(400),
+  priorRun: 'run-400',
+});
+// PR 101 again, for a project whose trials are not those of the saved dataset.
+await trial({
+  ...shop,
+  project: 'web',
+  prNumber: 101,
+  base: 'a',
+  label: 'Other project',
+  problem: text(101),
+});
 await trial({ ...shop, prNumber: 300, base: 'd', label: 'No text', status: 'failed' });
 await trial({
   repo: 'example/web',

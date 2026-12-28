@@ -7,7 +7,9 @@ import {
   evalImportCase,
   evalImportDestinationProblem,
   evalImportSources,
+  evalImportStoredCase,
   evalImportTargets,
+  evalStoredCaseFields,
   filterEvalImportTargets,
 } from './eval-import-model.js';
 import type { EvalTrialRow } from './eval-live-trials.js';
@@ -136,7 +138,7 @@ const evalCase: EvalCase = {
 };
 
 test('an import keeps the recorded problem and digest, and nothing of the reference answer', () => {
-  assert.deepEqual(evalImportCase(evalCase, 'Fix it').fields, {
+  assert.deepEqual(evalImportCase(evalCase, 'Fix it', 'demo').fields, {
     source: evalCase.source,
     taskProfile: 'fix-bug',
     label: 'Fix it',
@@ -145,16 +147,48 @@ test('an import keeps the recorded problem and digest, and nothing of the refere
   });
 });
 
+test('an import without a repository keeps the id its trials recorded', () => {
+  const source = { kind: 'prior-run', runId: 'run-1' } as const;
+  const { fields } = evalImportCase({ ...evalCase, source }, 'Fix it', 'demo');
+  assert.equal(fields?.caseId, 'case');
+});
+
+test('a stored case is reused only for the same project, target and problem', () => {
+  const [entry] = stored.cases;
+  const { fields } = evalImportCase(evalCase, 'Fix it', 'demo');
+  assert.ok(fields);
+  const find = (extra: Partial<typeof fields>, project = 'demo') =>
+    evalImportStoredCase({ ...fields, ...extra }, project, [entry])?.caseId;
+  const source = { kind: 'merged-pr', repo: 'Demo/App', prNumber: 1, baseSha: B } as const;
+  assert.equal(find({}), 'one');
+  assert.equal(find({ source }), 'one', 'another base of a merged PR is the same case');
+  assert.equal(find({ objectiveHash: 'other' }), undefined);
+  assert.equal(find({}, 'web'), undefined);
+  assert.deepEqual(evalStoredCaseFields({ ...entry, label: 'By hand' }), {
+    caseId: 'one',
+    taskProfile: 'fix-bug',
+    source: entry.source,
+    objectiveHash: 'digest',
+    candidateStrategies: [],
+    label: 'By hand',
+  });
+});
+
+test('the same pull request in another project is not saved', () => {
+  const [row] = evalImportTargets([trial('a', 1, { project: 'web' })], [stored]);
+  assert.deepEqual(row.savedIn, []);
+});
+
 test('a target that lacks what a case needs says which field', () => {
   const problem = (extra: Partial<EvalCase>) =>
-    evalImportCase({ ...evalCase, ...extra }, 'Fix it').problem ?? '';
+    evalImportCase({ ...evalCase, ...extra }, 'Fix it', 'demo').problem ?? '';
   assert.match(problem({ problemStatement: undefined }), /problemStatement/);
   assert.match(problem({ problemStatement: '  ' }), /problemStatement/);
   assert.match(problem({ source: { kind: 'package', packageId: 'p' } }), /packagePath/);
   assert.match(problem({ source: { kind: 'git-ref', ref: 'main' } }), /base commit/);
   assert.match(problem({ taskProfile: 'review' }), /baseCommit/);
   assert.match(problem({ taskProfile: 'proof' }), /acceptance criterion/);
-  assert.match(evalImportCase(undefined, 'Fix it').problem ?? '', /record is gone/);
+  assert.match(evalImportCase(undefined, 'Fix it', 'demo').problem ?? '', /record is gone/);
 });
 
 test('a new dataset needs a name and targets of one project', () => {

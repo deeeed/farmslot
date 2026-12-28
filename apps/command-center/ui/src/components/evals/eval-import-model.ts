@@ -2,6 +2,7 @@
 // what its stored case still lacks. Nothing here invents text a trial did not record.
 import {
   type EvalCase,
+  type EvalDatasetCase,
   type EvalDatasetCaseUpsertParams,
   type EvalDatasetGetResult,
   evalExperimentSource,
@@ -99,12 +100,18 @@ export function evalImportSources<T extends EvalTrialRow>(target: EvalImportTarg
   );
 }
 
+type ImportFields = EvalDatasetCaseUpsertParams['case'];
+
 export type EvalImportCase =
-  | { fields: EvalDatasetCaseUpsertParams['case']; problem?: undefined }
+  | { fields: ImportFields; problem?: undefined }
   | { problem: string; fields?: undefined };
 
 /** The case to store for a trial, from the case its experiment recorded, or why it cannot be. */
-export function evalImportCase(stored: EvalCase | undefined, title: string): EvalImportCase {
+export function evalImportCase(
+  stored: EvalCase | undefined,
+  title: string,
+  project: string,
+): EvalImportCase {
   if (!stored) return { problem: 'Its experiment record is gone, so the case cannot be rebuilt.' };
   const { source, taskProfile, problemStatement, proof, reviewInput, metadata } = stored;
   if (!problemStatement?.trim())
@@ -134,7 +141,7 @@ export function evalImportCase(stored: EvalCase | undefined, title: string): Eva
       : {}),
   });
   if (problem) return { problem };
-  const fields: EvalDatasetCaseUpsertParams['case'] = {
+  const fields: ImportFields = {
     source,
     taskProfile,
     label,
@@ -145,9 +152,41 @@ export function evalImportCase(stored: EvalCase | undefined, title: string): Eva
     ...(proof ? { proof } : {}),
     ...(metadata ? { metadata } : {}),
   };
+  // Without a repository, only its id ties the stored case to the trials it came from.
+  if (!evalCaseKeys({ ...fields, project }).length) fields.caseId = stored.caseId;
   return isEvalDatasetCaseFields(fields)
     ? { fields }
     : { problem: 'Its recorded case has fields a dataset cannot store.' };
+}
+
+/** The stored case that already asks this of the same target, whichever dataset lists it. */
+export function evalImportStoredCase(
+  fields: ImportFields,
+  project: string,
+  stored: Iterable<EvalDatasetCase>,
+): EvalDatasetCase | undefined {
+  const keys = new Set(evalCaseKeys({ ...fields, project }));
+  const problem = fields.problemStatement?.trim();
+  for (const entry of stored)
+    if (
+      evalCaseKeys(entry).some((key) => keys.has(key)) &&
+      (entry.objectiveHash === fields.objectiveHash || entry.problemStatement?.trim() === problem)
+    )
+      return entry;
+  return undefined;
+}
+
+/** What adds a stored case to one more dataset and changes nothing the others show. */
+export function evalStoredCaseFields(entry: EvalDatasetCase): ImportFields {
+  const {
+    version: _version,
+    kind: _kind,
+    project: _project,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    ...fields
+  } = entry;
+  return fields;
 }
 
 export interface EvalImportDestination {

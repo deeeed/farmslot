@@ -92,10 +92,11 @@ export class EvalImportView extends LitElement {
       const outcome = await saveEvalImport(
         targets,
         this.destination,
+        this.stored,
         (text) => (this.progress = text),
       );
       this.outcome = outcome;
-      this.toggle(outcome.saved, false);
+      this.toggle([...outcome.saved, ...outcome.present], false);
       if (outcome.datasetId) {
         // What is left goes to the same dataset, not to a second one of the same name.
         this.datasetId = outcome.datasetId;
@@ -143,12 +144,16 @@ export class EvalImportView extends LitElement {
   private renderOutcome() {
     if (this.error) return html`<p role="alert">${this.error}</p>`;
     if (!this.outcome) return nothing;
-    const { datasetId, saved, problems } = this.outcome;
+    const { datasetId, saved, cases, present, problems } = this.outcome;
+    const merged =
+      cases.size < saved.length ? ` as ${cases.size} ${cases.size === 1 ? 'case' : 'cases'}` : '';
     return html`<div class="eval-panel" role="status" data-testid="eval-import-outcome">
       <p>
         ${saved.length
-          ? `Saved ${saved.length} ${saved.length === 1 ? 'target' : 'targets'} to ${this.destination.label}.`
+          ? `Saved ${saved.length} ${saved.length === 1 ? 'target' : 'targets'}${merged} to ${this.destination.label}.`
           : 'Nothing was saved.'}
+        ${merged ? 'Targets that ask the same of one pull request share a case.' : ''}
+        ${present.length ? `${present.length} already there, left as stored.` : ''}
         ${problems.size ? `${problems.size} not saved; each says why below.` : ''}
       </p>
       ${datasetId
@@ -167,7 +172,10 @@ export class EvalImportView extends LitElement {
     const all = shown.length > 0 && shown.every((target) => this.selected.has(target.key));
     const saved = this.targets.filter((target) => target.savedIn.length).length;
     const includeSaved = this.view.get(SHOW_SAVED);
-    const problem = evalImportDestinationProblem(this.destination, chosen);
+    // A case not read yet cannot be told from a new one.
+    const problem = this.unread
+      ? 'Saving waits until the cases of every dataset are read.'
+      : evalImportDestinationProblem(this.destination, chosen);
     return html`<label class="check"
         ><input
           type="checkbox"

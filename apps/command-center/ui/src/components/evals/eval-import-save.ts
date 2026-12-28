@@ -1,10 +1,12 @@
 // Saves past live trials as dataset cases. Each target ends with its own outcome, so one that
 // cannot be stored neither stops the others nor disappears.
 import {
+  type EvalDatasetCase,
   type EvalDatasetCaseUpsertParams,
   type EvalDatasetCaseUpsertResult,
   type EvalDatasetCreateParams,
   type EvalDatasetCreateResult,
+  type EvalDatasetGetResult,
   type EvalTrialResultGetResult,
   Methods,
 } from '@farmslot/protocol';
@@ -18,7 +20,9 @@ import {
   evalImportCase,
   type EvalImportDestination,
   evalImportSources,
+  evalImportStoredCase,
   type EvalImportTarget,
+  evalStoredCaseFields,
 } from './eval-import-model.js';
 
 /** Trial records read at once. Each names a whole package, so a long selection is not one burst. */
@@ -35,7 +39,7 @@ async function readCase(target: EvalImportTarget): Promise<EvalImportCase> {
       const { experimentManifest } = await readStored(
         resourceQuery<EvalTrialResultGetResult>(Methods.EVAL_TRIAL_RESULT_GET, { runId: id }),
       );
-      found = evalImportCase(experimentManifest?.case, target.title);
+      found = evalImportCase(experimentManifest?.case, target.title, target.project);
     } catch (error) {
       // Shown on the target's own row; the remaining targets are still worth reading.
       found = { problem: `Its trial record could not be read: ${reason(error)}` };
@@ -50,6 +54,10 @@ export interface EvalImportOutcome {
   /** Empty when no dataset was made, because nothing could be stored in it. */
   datasetId: string;
   saved: string[];
+  /** The cases those targets became. Two bases of one merged PR are one case. */
+  cases: Set<string>;
+  /** Targets the dataset already held, left as they were. */
+  present: string[];
   /** Why a target was not stored, by its key. */
   problems: Map<string, string>;
 }
@@ -57,14 +65,19 @@ export interface EvalImportOutcome {
 export async function saveEvalImport(
   targets: readonly EvalImportTarget[],
   destination: EvalImportDestination,
+  stored: readonly EvalDatasetGetResult[],
   progress: (text: string) => void,
 ): Promise<EvalImportOutcome> {
   const outcome: EvalImportOutcome = {
     datasetId: destination.datasetId,
     saved: [],
+    cases: new Set(),
+    present: [],
     problems: new Map(),
   };
-  const ready: { key: string; fields: EvalDatasetCaseUpsertParams['case'] }[] = [];
+  const ready: (Pick<EvalImportTarget, 'key' | 'project'> & {
+    fields: EvalDatasetCaseUpsertParams['case'];
+  })[] = [];
   const readable = targets.filter((target) => {
     if (!destination.datasetId || target.project === destination.project) return true;
     outcome.problems.set(
@@ -79,7 +92,7 @@ export async function saveEvalImport(
       const target = readable[next++];
       progress(`Reading target ${next} of ${readable.length}…`);
       const { fields, problem } = await readCase(target);
-      if (fields) ready.push({ key: target.key, fields });
+      if (fields) ready.push({ key: target.key, project: target.project, fields });
       else outcome.problems.set(target.key, problem);
     }
   };
@@ -98,11 +111,30 @@ export async function saveEvalImport(
     );
     outcome.datasetId = dataset.datasetId;
   }
-  for (const [index, { key, fields }] of ready.entries()) {
+  const held = stored.find(({ dataset }) => dataset.datasetId === outcome.datasetId)?.cases ?? [];
+  const listed = new Set(held.map(({ caseId }) => caseId));
+  const known = new Map<string, EvalDatasetCase>(
+    stored.flatMap(({ cases }) => cases.map((entry) => [entry.caseId, entry])),
+  );
+  for (const [index, { key, project, fields }] of ready.entries()) {
     progress(`Saving case ${index + 1} of ${ready.length}…`);
-    const params: EvalDatasetCaseUpsertParams = { datasetId: outcome.datasetId, case: fields };
+    // A stored case is shared: it is listed here as it stands, never rewritten from a past run.
+    const match = evalImportStoredCase(fields, project, known.values());
+    if (match && (listed.has(match.caseId) || outcome.cases.has(match.caseId))) {
+      (listed.has(match.caseId) ? outcome.present : outcome.saved).push(key);
+      continue;
+    }
+    const params: EvalDatasetCaseUpsertParams = {
+      datasetId: outcome.datasetId,
+      case: match ? evalStoredCaseFields(match) : fields,
+    };
     try {
-      await gateway.request<EvalDatasetCaseUpsertResult>(Methods.EVAL_DATASET_CASE_UPSERT, params);
+      const { case: entry } = await gateway.request<EvalDatasetCaseUpsertResult>(
+        Methods.EVAL_DATASET_CASE_UPSERT,
+        params,
+      );
+      known.set(entry.caseId, entry);
+      outcome.cases.add(entry.caseId);
       outcome.saved.push(key);
     } catch (error) {
       // Shown on the target's own row; the gateway stored nothing for it.

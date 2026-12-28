@@ -182,13 +182,14 @@ async function proveCounts(context, size) {
   await checked(context, `${size}-counts-live`);
   await drive.click(test('eval-split-close'));
   await drive.click(test('eval-scope-back'));
-  const back = await drive.reach((s) => s.caseRows.length === 24, 'back to the dataset');
+  const back = await drive.reach((s) => s.caseRows.length === 25, 'back to the dataset');
   assert.match(back.hash, new RegExp(`dataset=${runs.dataset}`));
   assert.deepEqual(back.caseRows.slice(0, 3), [
     '3 live trials →',
     '1 live trial →',
     'No live trials',
   ]);
+  assert.equal(back.caseRows.at(-1), 'No live trials', 'a sibling case on PR 101 has none');
 
   // One trial opens at once, in the panel; the case then lists each of its own.
   await drive.click(
@@ -199,9 +200,9 @@ async function proveCounts(context, size) {
   await drive.click(test('eval-split-close'));
   await drive.reach((s) => s.trials.length === 1 && /Checkout case 101/.test(s.scope), 'its case');
   await drive.click(test('eval-scope-clear'));
-  await drive.reach((s) => s.trials.length === 24 && !s.scope, 'every trial again');
+  await drive.reach((s) => s.trials.length === 27 && !s.scope, 'every trial again');
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
-  await drive.reach((s) => s.caseRows.length === 24, 'the matrix');
+  await drive.reach((s) => s.caseRows.length === 25, 'the matrix');
   await drive.click(`all.find(e=>e.classList?.contains('case')&&e.closest('.matrix')&&shown(e))`);
   await drive.reach((s) => s.caseTrials.length === 3, 'the live trials of a case');
   await checked(context, `${size}-counts-case`);
@@ -211,7 +212,7 @@ async function proveCounts(context, size) {
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   await drive.click(test('evals-tab-results'));
   await drive.click(test('evals-results-live'));
-  await drive.reach((s) => s.trials.length === 24 && !s.scope, 'the whole matrix');
+  await drive.reach((s) => s.trials.length === 27 && !s.scope, 'the whole matrix');
   log(`${size}-counts`);
 }
 
@@ -230,7 +231,7 @@ async function proveGuide(context, size) {
   await drive.reach((s) => s.guide === 1, 'open again');
   await drive.click(test('evals-guide-results'));
   await drive.reach(
-    (s) => s.tab === 'Live & Scorecards' && s.trials.length === 24,
+    (s) => s.tab === 'Live & Scorecards' && s.trials.length === 27,
     'step 3 opens it',
   );
   await drive.click(test('evals-guide-dismiss'));
@@ -245,32 +246,61 @@ async function pick({ page, drive }, testId, name) {
     await page.session.call('Input.dispatchKeyEvent', { type: 'char', text, key: text });
 }
 
-/** The desktop pass stores two targets, the phone pass one more and into the dataset it made. */
+/** Importing a target a dataset already stores lists that case again, exactly as it stands. */
+async function proveSharedCase(context, datasetId, cases) {
+  const { drive, call } = context;
+  const { caseId, taskProfile, source, objectiveHash } = cases.find(
+    (entry) => entry.source.prNumber === 200,
+  );
+  const label = 'Named by hand';
+  await call('eval.dataset.case.upsert', {
+    datasetId,
+    case: { caseId, taskProfile, source, objectiveHash, label },
+  });
+  await open(context, '#evals?view=datasets&panel=import');
+  await drive.reach((s) => s.targets.length, 'the import');
+  await drive.click(test('eval-import-show-saved'));
+  await drive.type(last('eval-search'), 'example/shop#200');
+  await drive.reach((s) => s.targets.length === 1, 'a target that is already saved');
+  await drive.click(test('eval-import-all'));
+  await drive.type(test('eval-import-name'), 'Second home');
+  await drive.click(test('eval-import-save'));
+  await drive.reach((s) => /^Saved 1 target to Second home/.test(s.outcome), 'listed again');
+  const { datasets } = await call('eval.dataset.list', {});
+  const second = datasets.find((dataset) => dataset.label === 'Second home');
+  const { cases: shared } = await call('eval.dataset.get', { datasetId: second.datasetId });
+  assert.deepEqual(
+    shared.map((entry) => [entry.caseId, entry.label]),
+    [[caseId, label]],
+  );
+}
+
+/** The desktop pass stores four targets, the phone pass one more and into the dataset it made. */
 async function proveImport(context, size) {
   const { drive, call } = context;
   const desktop = size === 'desktop';
   await open(context, '#evals?view=datasets');
   await drive.click(test('eval-import'));
-  const listed = await drive.reach((s) => s.targets.length === (desktop ? 20 : 18), 'past targets');
+  const listed = await drive.reach((s) => s.targets.length === (desktop ? 23 : 19), 'past targets');
   assert.ok(
-    listed.targets.every((row) => !/#10[01] /.test(row)),
+    listed.targets.every((row) => !/#10[01] .*demo/.test(row)),
     'saved targets are left out',
   );
   await drive.click(test('eval-import-show-saved'));
-  // PR 100 ran from two bases and 101 from one.
-  const badges = desktop ? 3 : 5;
+  // PR 100 ran from two bases and 101 from one; the desktop pass saves four more targets.
+  const badges = desktop ? 3 : 7;
   await drive.reach((s) => s.savedBadges.length === badges, 'saved targets say where');
   await checked(context, `${size}-import-saved`);
   await drive.click(test('eval-import-show-saved'));
 
   if (desktop) {
     await drive.click(test('eval-import-all'));
-    const mixed = await drive.reach((s) => /Save 20 selected/.test(s.save), 'every shown target');
+    const mixed = await drive.reach((s) => /Save 23 selected/.test(s.save), 'every shown target');
     assert.match(mixed.hint, /span demo, web/);
     assert.equal(mixed.saveOff, true);
     await drive.click(test('eval-import-all'));
     await pick(context, 'eval-filter-evalProject', 'demo');
-    await drive.reach((s) => s.targets.length === 19, 'one project');
+    await drive.reach((s) => s.targets.length === 21, 'one project');
     await drive.type(last('eval-search'), 'behavior 30');
     await drive.reach((s) => s.targets.length === 1, 'the target without text');
     await drive.click(test('eval-import-all'));
@@ -287,10 +317,14 @@ async function proveImport(context, size) {
     await drive.click(test('eval-import-all'));
     await drive.click(last('eval-clear-filters'));
     await drive.type(last('eval-search'), 'example/shop#201');
-    await drive.reach((s) => s.targets.length === 1, 'another');
+    await drive.reach((s) => s.targets.length === 2, 'two bases of one PR');
     await drive.click(test('eval-import-all'));
     await drive.click(last('eval-clear-filters'));
-    await drive.reach((s) => /Save 3 selected/.test(s.save), 'the selection outlives the search');
+    await drive.type(last('eval-search'), 'Earlier run 400');
+    await drive.reach((s) => s.targets.length === 1, 'one without a repository');
+    await drive.click(test('eval-import-all'));
+    await drive.click(last('eval-clear-filters'));
+    await drive.reach((s) => /Save 5 selected/.test(s.save), 'the selection outlives the search');
   } else {
     await pick(context, 'eval-import-dataset', 'From');
     await drive.type(last('eval-search'), 'behavior 202');
@@ -301,31 +335,36 @@ async function proveImport(context, size) {
   const done = await drive.reach((s) => /^Saved/.test(s.outcome), 'saved');
   assert.match(
     done.outcome,
-    desktop ? /Saved 2 targets to From past runs\. 1 not saved/ : /Saved 1 target to/,
+    desktop ? /Saved 4 targets as 3 cases to From past runs\..* 1 not saved/ : /Saved 1 target to/,
   );
   if (desktop) assert.match(done.problems[0], /Missing problemStatement/);
   await checked(context, `${size}-import-done`);
   if (!desktop) await drive.click(last('eval-clear-filters'));
   await reload(context);
   await drive.reach(
-    (s) => s.targets.length === (desktop ? 18 : 17),
+    (s) => s.targets.length === (desktop ? 19 : 18),
     'they stay saved after a reload',
   );
   const { datasets } = await call('eval.dataset.list', {});
   const made = datasets.filter((dataset) => dataset.label === 'From past runs');
   assert.deepEqual(
     made.map((dataset) => dataset.caseCount),
-    [desktop ? 2 : 3],
+    [desktop ? 3 : 4],
   );
   const { cases } = await call('eval.dataset.get', { datasetId: made[0].datasetId });
   assert.ok(
     cases.every((entry) =>
-      /^Correct behavior 20\d as the ticket asks\.$/.test(entry.problemStatement),
+      /^Correct behavior (20\d|400) as the ticket asks\.$/.test(entry.problemStatement),
     ),
   );
   await open(context, `#evals?view=datasets&dataset=${made[0].datasetId}`);
-  const seen = await drive.reach((s) => s.caseRows.length === (desktop ? 2 : 3), 'the new dataset');
-  assert.ok(seen.caseRows.every((count) => count === '1 live trial →'));
+  const seen = await drive.reach((s) => s.caseRows.length === (desktop ? 3 : 4), 'the new dataset');
+  // PR 201 ran from two bases; every other case, the one without a repository too, ran once.
+  assert.deepEqual([...seen.caseRows].sort(), [
+    ...Array(desktop ? 2 : 3).fill('1 live trial →'),
+    '2 live trials →',
+  ]);
+  if (!desktop) await proveSharedCase(context, made[0].datasetId, cases);
   log(`${size}-import`);
 }
 

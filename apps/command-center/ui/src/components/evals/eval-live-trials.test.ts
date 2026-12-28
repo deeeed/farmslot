@@ -123,6 +123,26 @@ test('a merged PR is one case whatever base its trials started from', () => {
   assert.deepEqual(count([trial({ id: 'x', repo: 'demo/app', pr: 1, base: B })], data).all, ['x']);
 });
 
+test('a trial of another project is never counted', () => {
+  const data = dataset('suite', [['one', pr(1)]]);
+  const run = { ...trial({ id: 'x', repo: 'demo/app', pr: 1 }), project: 'web' };
+  assert.deepEqual(count([run], data).all, []);
+});
+
+test('a trial that names one of two cases on a PR counts only for that one', () => {
+  const data = dataset('suite', [
+    ['Total', pr(1)],
+    ['Tax', pr(1), { objectiveHash: 'other' }],
+  ]);
+  const runs = [
+    trial({ id: 'named', repo: 'demo/app', pr: 1, caseId: 'total', suiteId: 'suite' }),
+    trial({ id: 'unnamed', repo: 'demo/app', pr: 1 }),
+  ];
+  const { byCase } = count(runs, data);
+  assert.deepEqual([...byCase.Total].sort(), ['named', 'unnamed']);
+  assert.deepEqual(byCase.Tax, ['unnamed']);
+});
+
 test('a pinned ref is told by its base commit, and never by one shared with a PR', () => {
   const data = dataset('suite', [
     ['pinned', { kind: 'git-ref', ref: 'main', repository: 'demo/app', baseSha: A }],

@@ -68,24 +68,31 @@ export function evalTrialTarget(run: EvalTrialRow): EvalTrialTarget {
   };
 }
 
-type TargetFields = Omit<EvalTrialTarget, 'project' | 'datasetId'>;
+type TargetFields = Omit<EvalTrialTarget, 'datasetId'>;
 
 /**
  * Two records with a key in common are the same work. A merged PR is one case whatever base its
  * trials started from, as in the gateway's own case identity; a pinned ref is told by its base.
  */
 export function evalTargetKeys(target: TargetFields): string[] {
-  const { taskProfile, repo, prNumber, baseSha, caseId, range } = target;
+  const { project, taskProfile, repo, prNumber, baseSha, caseId, range } = target;
   const key = (...parts: (string | number | null)[]) =>
-    JSON.stringify([taskProfile, range, ...parts]);
+    JSON.stringify([project, taskProfile, range, ...parts]);
   return [
-    ...(caseId ? [key('case', caseId)] : []),
+    // A launch records the stored id in lower case and cut to 80 characters.
+    ...(caseId ? [key('case', caseId.toLowerCase().slice(0, 80))] : []),
     ...(repo && prNumber ? [key('pr', repo, prNumber)] : []),
     ...(repo && !prNumber && baseSha ? [key('ref', repo, baseSha)] : []),
   ];
 }
 
-export function evalCaseKeys(entry: EvalDatasetCase): string[] {
+type CaseFields = Pick<
+  EvalDatasetCase,
+  'project' | 'taskProfile' | 'source' | 'baseCommit' | 'headCommit'
+> & { caseId?: string };
+
+/** The same keys for a stored case, or for one about to be stored. */
+export function evalCaseKeys(entry: CaseFields): string[] {
   const { source } = entry;
   const repo =
     source.kind === 'merged-pr'
@@ -94,11 +101,12 @@ export function evalCaseKeys(entry: EvalDatasetCase): string[] {
         ? source.repository
         : undefined;
   return evalTargetKeys({
+    project: entry.project,
     taskProfile: entry.taskProfile,
     repo: repo?.toLowerCase() ?? null,
     prNumber: source.kind === 'merged-pr' ? source.prNumber : null,
     baseSha: evalCaseBaseSha(source)?.toLowerCase() ?? null,
-    caseId: entry.caseId,
+    caseId: entry.caseId ?? null,
     range: entry.taskProfile === 'review' ? rangeOf(entry) : null,
   });
 }
@@ -154,12 +162,17 @@ export function evalDatasetTrials<T extends EvalTrialRow>(
   for (const run of named)
     for (const key of evalTargetKeys(evalTrialTarget(run))) append(namedByKey, key, run);
   const all = new Set(named);
+  const caseKeys = new Map(cases.map((entry) => [entry.caseId, evalCaseKeys(entry)]));
+  // Cases may share a PR and differ in what they ask. A trial that names one of them is only its.
+  const owners = new Map([...caseKeys].map(([caseId, [own]]) => [own, caseId]));
+  const ownerOf = (run: T) => owners.get(evalTargetKeys(evalTrialTarget(run))[0]);
   const byCase = new Map<string, readonly T[]>();
   for (const entry of cases) {
     const found = new Set<T>();
-    for (const key of evalCaseKeys(entry))
+    for (const key of caseKeys.get(entry.caseId) ?? [])
       for (const map of [namedByKey, index.byKey])
-        for (const run of map.get(key) ?? []) found.add(run);
+        for (const run of map.get(key) ?? [])
+          if ((ownerOf(run) ?? entry.caseId) === entry.caseId) found.add(run);
     for (const run of found) all.add(run);
     byCase.set(entry.caseId, newestFirst(found));
   }
