@@ -17,7 +17,7 @@ import {
 
 import { nodeModelCatalogs } from './model-catalog.js';
 import { dispatchProvider } from './provider-account-select.js';
-import { modelQuotaPool } from './quota-pools.js';
+import { declaredQuotaPools, modelQuotaPool } from './quota-pools.js';
 import {
   KNOWN_RUNNERS,
   runnerHasNativeTransport,
@@ -142,17 +142,23 @@ export function usableSeats(
 ): UsableSeatCandidate[] {
   if (row.status !== 'bound' && row.status !== 'ambient') return [];
   const model = options?.model ?? null;
-  // A pool the provider stopped reporting by that name is an unknown one.
-  const poolOf = (usage: ProviderRunnerUsageMirror | null | undefined) => {
-    const pool = modelQuotaPool(row.runner, model);
-    return pool && quotaPools(usage?.windows ?? []).includes(pool) ? pool : undefined;
-  };
+  const modelPool = modelQuotaPool(row.runner, model);
+  // A pool the provider reports no quota for by that name is an unknown one, as far as quota goes.
+  const poolOf = (usage: ProviderRunnerUsageMirror | null | undefined) =>
+    modelPool && quotaPools(usage?.windows ?? []).includes(modelPool) ? modelPool : undefined;
+  // What was fenced stays fenced, whether or not the latest sample still shows the pool.
+  const fenced = (keys: readonly string[], usage: ProviderRunnerUsageMirror | null | undefined) =>
+    [...new Set([modelPool, poolOf(usage)])].some((pool) =>
+      isFencedByIdentity(row.runner, keys, options?.ledger, nowMs, pool),
+    );
   const cools = (label: string | null, usage: ProviderRunnerUsageMirror | null | undefined) => {
     const entries = (row.cooling ?? []).filter((entry) => entry.label === label);
     if (entries.some((entry) => !entry.group)) return true;
     const spentPools = new Set(entries.map((entry) => entry.group));
-    const pool = poolOf(usage);
-    const pools = pool ? [pool] : quotaPools(usage?.windows ?? []);
+    if (modelPool && spentPools.has(modelPool)) return true;
+    if (poolOf(usage)) return false;
+    const reported = quotaPools(usage?.windows ?? []);
+    const pools = reported.length ? reported : declaredQuotaPools(row.runner);
     return pools.length > 0 && pools.every((group) => spentPools.has(group));
   };
   if (!row.seats?.length) {
@@ -160,7 +166,7 @@ export function usableSeats(
     if (authUnhealthy(row.usage)) return [];
     const keys = seatCanonicalKeys(row.runner, row.usage);
     const pool = poolOf(row.usage);
-    if (isFencedByIdentity(row.runner, keys, options?.ledger, nowMs, pool)) return [];
+    if (fenced(keys, row.usage)) return [];
     const quota = row.usage ? seatQuota(row.usage, pool) : null;
     if (quota && spent(quota, nowMs)) return [];
     return [
@@ -180,9 +186,7 @@ export function usableSeats(
         label: seat.seat?.profile ?? row.activeLabel,
         active: Boolean(seat.seat?.active),
         quota: seatQuota(seat, poolOf(seat)),
-        blocked:
-          cools(seat.seat?.profile ?? row.activeLabel, seat) ||
-          isFencedByIdentity(row.runner, keys, options?.ledger, nowMs, poolOf(seat)),
+        blocked: cools(seat.seat?.profile ?? row.activeLabel, seat) || fenced(keys, seat),
         keys,
         accountIdentity: keys[0],
         scope: seat.seat?.scope,

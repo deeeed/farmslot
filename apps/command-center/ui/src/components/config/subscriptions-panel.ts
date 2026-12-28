@@ -174,7 +174,11 @@ export class SubscriptionsPanel extends LitElement {
       <strong>Usage, last ${range}</strong>
       ${totals
         ? this.renderTotals(totals)
-        : html`<p class="muted">No usage recorded for this account in this range.</p>`}
+        : html`<p class="muted">
+            ${cost.byAccount
+              ? 'No usage recorded for this account in this range.'
+              : 'This gateway does not report usage per account yet.'}
+          </p>`}
       <p class="muted">${SCOPE_NOTE}</p>
     </div>`;
   }

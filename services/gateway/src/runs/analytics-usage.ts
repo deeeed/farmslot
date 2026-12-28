@@ -93,6 +93,12 @@ export function usageSlice(input: UsageSliceInput): AnalyticsUsageSlice {
   };
 }
 
+const sharedReceipt = (costUsd: number | null) => ({
+  receipts: 0,
+  unpricedReceipts: 0,
+  ...(costUsd === null ? { unpricedShare: true as const } : {}),
+});
+
 /**
  * The slice, or one slice per account when several paid for the session. Only subscription usage
  * belongs to an account. The first slice carries the receipt, so it still counts once.
@@ -106,7 +112,7 @@ export function accountSlices(input: UsageSliceInput): AnalyticsUsageSlice[] {
   return parts.map(({ accountRef, usage: { costUsd, ...tokens } }, index) => ({
     ...usageSlice({ ...input, tokens, recordedCostUsd: costUsd }),
     ...(accountRef ? { accountRef } : {}),
-    ...(index > 0 ? { receipts: 0, unpricedReceipts: 0 } : {}),
+    ...(index > 0 ? sharedReceipt(costUsd) : {}),
   }));
 }
 

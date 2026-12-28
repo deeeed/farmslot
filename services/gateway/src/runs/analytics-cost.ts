@@ -291,7 +291,8 @@ class CostAccumulator {
     // Older records do not say how they were paid; they may be subscription work.
     if (s.billing === 'subscription' || s.billing === 'unknown') {
       const accountRef = s.accountRef ?? null;
-      keyed(this.accounts, accountRef ?? '', () => ({ accountRef, ...emptyUsageTotals() }), s);
+      const priced = s.unpricedShare ? { ...s, unpricedReceipts: 1 } : s;
+      keyed(this.accounts, accountRef ?? '', () => ({ accountRef, ...emptyUsageTotals() }), priced);
     }
     keyed(this.roles, s.role, emptyUsageTotals, s);
     keyed(this.flows, flow, emptyUsageTotals, s);

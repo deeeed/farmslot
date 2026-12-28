@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   ACCOUNT_REF_PATTERN,
+  formatUsageValue,
   type AnalyticsRecord,
   type LiveSessionUsage,
   type ProviderRunnerAccountStatus,
@@ -14,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isolatedTestPath } from '../core/isolated-test-path.js';
+import { bindSlotCheckouts } from '../fleet/slot-storage.js';
 import { accountRefFor, withAccountRefs } from '../runners/account-refs.js';
 import { recordMachineSeatIdentities } from '../runners/seat-identity-cache.js';
 
@@ -22,6 +25,7 @@ import {
   type AttributedSession,
   flushAccountAttribution,
   noteNativeAccountUsage,
+  startAccountAttribution,
 } from './account-attribution.js';
 import { aggregateAnalytics } from './analytics-aggregate.js';
 import { buildAnalyticsRecord } from './analytics-record.js';
@@ -50,6 +54,32 @@ const claudeSeats: ProviderRunnerAccountStatus = {
   seats: [seat('ambient', 'ann@example.test'), seat('work', 'bob@example.test')],
 };
 recordMachineSeatIdentities(NODE, [claudeSeats]);
+bindSlotCheckouts([
+  {
+    project: 'alpha',
+    machine: NODE,
+    host: `${NODE}.invalid`,
+    platform: 'darwin',
+    os: 'macos',
+    sshUser: 'tester',
+    slots: [
+      {
+        id: `${NODE}-alpha-1`,
+        project: 'alpha',
+        repo: '/tmp/alpha-1',
+        session: 'alpha-1',
+        enabled: true,
+        mode: 'dispatch',
+      },
+    ],
+  },
+]);
+after(() => bindSlotCheckouts([]));
+const beforeTracking = new Date(Date.now() - 1_000).toISOString();
+await startAccountAttribution();
+const afterTracking = new Date().toISOString();
+// So that tracking started by the first reading instead would begin measurably later.
+await delay(5);
 
 function live(tokens: number, sessionId = 's1'): LiveSessionUsage {
   return {
@@ -75,7 +105,7 @@ const chat = (id: string, tokens: number, profileId?: string): AttributedSession
   runner: 'claude',
   ...(profileId ? { profileId } : {}),
   liveUsage: live(tokens, id),
-  startedAt: new Date(Date.now() + 1_000).toISOString(),
+  startedAt: new Date().toISOString(),
 });
 
 test('references are keyed, stable, opaque and private', () => {
@@ -129,7 +159,7 @@ test('a chat that switches profile midway charges both accounts, and the record 
   assert.ok(record);
   const { cost } = aggregateAnalytics([record], { include: ['cost'] }, NOW);
   assert.deepEqual(
-    cost?.byAccount.map(({ accountRef, totalTokens, valueUsd, receipts }) => [
+    cost?.byAccount?.map(({ accountRef, totalTokens, valueUsd, receipts }) => [
       accountRef,
       totalTokens,
       valueUsd,
@@ -142,6 +172,44 @@ test('a chat that switches profile midway charges both accounts, and the record 
   );
   assert.equal(cost?.totals.receipts, 1);
   assert.doesNotMatch(JSON.stringify([record, cost]), /example\.test/);
+});
+
+test('only a chat started since the gateway began watching is charged from its first turn', async () => {
+  const refs = async (session: AttributedSession) =>
+    (await noteNativeAccountUsage(NODE, session))?.map(({ accountRef }) => accountRef);
+  assert.deepEqual(await refs({ ...chat('first', 10), startedAt: afterTracking }), [
+    accountRefFor(ANN),
+  ]);
+  // What it used before it was first seen belongs to nobody; only later growth has an account.
+  const older = { ...chat('older', 10), startedAt: beforeTracking };
+  assert.deepEqual(await refs(older), [null, accountRefFor(ANN)]);
+});
+
+test('an account whose part of a receipt has no price shows as unpriced, not free', async () => {
+  const unpriced = (tokens: number, profileId?: string): AttributedSession => {
+    const session = chat('unpriced', tokens, profileId);
+    return {
+      ...session,
+      liveUsage: { ...live(tokens, 'unpriced'), model: 'claude-unlisted', costUsd: null },
+    };
+  };
+  await noteNativeAccountUsage(NODE, unpriced(100));
+  await noteNativeAccountUsage(NODE, unpriced(100, 'work'));
+  const last = unpriced(150, 'work');
+  const accounts = await noteNativeAccountUsage(NODE, last);
+  const record = buildSessionAnalyticsRecord({ ...last, executionNodeId: NODE } as never, 'chat', {
+    project: 'alpha',
+    host: NODE,
+    ts: '2026-12-18T11:00:00.000Z',
+    accounts,
+  });
+  assert.ok(record);
+  const { cost } = aggregateAnalytics([record], { include: ['cost'] }, NOW);
+  assert.deepEqual(cost?.byAccount?.map((row) => [row.totalTokens, formatUsageValue(row)]).sort(), [
+    [100, 'unpriced'],
+    [50, 'unpriced'],
+  ]);
+  assert.deepEqual([cost?.totals.receipts, cost?.totals.unpricedReceipts], [1, 1]);
 });
 
 test('unknown seats and custom environments stay unattributed', async () => {
@@ -224,7 +292,7 @@ test('a run records its account while it works, and older runs stay unattributed
   ];
   const { cost } = aggregateAnalytics(records, { include: ['cost'] }, NOW);
   assert.deepEqual(
-    cost?.byAccount.map(({ accountRef, totalTokens }) => [accountRef, totalTokens]),
+    cost?.byAccount?.map(({ accountRef, totalTokens }) => [accountRef, totalTokens]),
     [
       [ref, 120],
       [null, 120],

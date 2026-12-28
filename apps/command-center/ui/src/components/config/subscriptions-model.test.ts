@@ -121,3 +121,8 @@ test('the meter marks even pace and flags only a real gap', () => {
   assert.match(ahead, /20 pts ahead of pace/);
   assert.doesNotMatch(litText(renderQuotaMeter(window(53), NOW)), /quota-pace-gap/);
 });
+
+test('results from before accounts were recorded name no account usage', () => {
+  assert.equal(accountUsageTotals({}, ['acct_0123456789abcdef01234567']), undefined);
+  assert.equal(unattributedUsage({}), undefined);
+});

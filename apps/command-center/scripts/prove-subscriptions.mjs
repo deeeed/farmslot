@@ -93,8 +93,7 @@ for (const machine of Object.keys(remotes)) {
 }
 
 /** A node daemon for each other machine, registered with its own credential of this gateway. */
-async function startNodes(call) {
-  const started = [];
+async function startNodes(call, started) {
   for (const [machine, remote] of Object.entries(remotes)) {
     const { principal } = await call('principal.create', {
       subject: {
@@ -130,7 +129,6 @@ async function startNodes(call) {
     started.push(child);
   }
   await until(async () => (await call('nodes.list', {})).nodes.length === 3, 'three nodes');
-  return started;
 }
 
 async function stop(child) {
@@ -292,9 +290,11 @@ async function shortcut(ctx) {
 
 async function prove(ctx) {
   const { page, drive, call } = ctx;
-  const nodes = await startNodes(call);
+  // Filled as each one starts, so a startup that fails halfway stops them too.
+  const nodes = [];
   const checked = [];
   try {
+    await startNodes(call, nodes);
     const refs = async () => {
       const { machines } = await call('providerAccounts.snapshot', {
         machines: [LOCAL, 'studio', 'attic'],

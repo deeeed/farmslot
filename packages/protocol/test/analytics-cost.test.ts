@@ -59,6 +59,11 @@ test('CSV export round-trips every row, including quoted cells', () => {
   assert.throws(() => parseAnalyticsCostCsv('nope\n'), /Not an analytics cost export/);
 });
 
+test('CSV export of a result from before accounts were recorded has no account rows', () => {
+  const { byAccount: _byAccount, ...older } = cost;
+  assert.ok(!analyticsCostCsvRows(older).some(({ section }) => section === 'account'));
+});
+
 test('JSON export round-trips the cost result', () => {
   assert.deepEqual(JSON.parse(analyticsCostJson(cost)), cost);
 });

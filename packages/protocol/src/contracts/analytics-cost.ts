@@ -47,6 +47,11 @@ export interface AnalyticsUsageSlice extends AnalyticsUsageTotals {
    * arrived. Null or absent when it was not known then; never an email.
    */
   accountRef?: string | null;
+  /**
+   * An unpriced part of a receipt that another account's slice counts. Only the per-account rollup
+   * reads it, so that account shows as unpriced and the receipt still counts once elsewhere.
+   */
+  unpricedShare?: true;
   role: AnalyticsUsageRole;
   /** Runner conversation id when known, so a top run can list its sessions. */
   sessionId?: string | null;
@@ -168,8 +173,11 @@ export interface AnalyticsCostResult {
   byProject: AnalyticsProjectCost[];
   byModel: AnalyticsModelCost[];
   bySeat: AnalyticsSeatCost[];
-  /** Subscription usage per account; its null row is what no account could be named for. */
-  byAccount: AnalyticsAccountCost[];
+  /**
+   * Subscription usage per account; its null row is what no account could be named for.
+   * Absent in results of gateways, or stored results, from before accounts were recorded.
+   */
+  byAccount?: AnalyticsAccountCost[];
   byRole: Record<string, AnalyticsUsageTotals>;
   byFlow: Record<string, AnalyticsUsageTotals>;
   /** Most valuable runs and sessions, limit 20. */

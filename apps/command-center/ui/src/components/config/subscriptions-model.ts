@@ -57,7 +57,9 @@ export function accountUsageTotals(
   cost: Pick<AnalyticsCostResult, 'byAccount'>,
   refs: readonly string[],
 ): AnalyticsUsageTotals | undefined {
-  const rows = cost.byAccount.filter(({ accountRef }) => accountRef && refs.includes(accountRef));
+  const rows = (cost.byAccount ?? []).filter(
+    ({ accountRef }) => accountRef && refs.includes(accountRef),
+  );
   return rows.length ? rows.reduce(addUsageTotals, emptyUsageTotals()) : undefined;
 }
 
@@ -65,7 +67,7 @@ export function accountUsageTotals(
 export function unattributedUsage(
   cost: Pick<AnalyticsCostResult, 'byAccount'>,
 ): AnalyticsUsageTotals | undefined {
-  return cost.byAccount.find(({ accountRef }) => accountRef === null);
+  return cost.byAccount?.find(({ accountRef }) => accountRef === null);
 }
 
 /** Windows by quota pool; accounts without pools have a single unnamed one. */

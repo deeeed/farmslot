@@ -24,7 +24,7 @@ import { isLocal } from '../core/locality.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { slotMachine } from '../fleet/slot-storage.js';
 import { localCodexCliUsesLb } from '../llm/auth-preflight.js';
-import { accountRefFor } from '../runners/account-refs.js';
+import { accountRefOrNull } from '../runners/account-refs.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 import { getSeatIdentitiesByLabel } from '../runners/seat-identity-cache.js';
@@ -52,7 +52,7 @@ function seatAccountRef(
   )
     return null;
   const identity = getSeatIdentitiesByLabel(machine, id).get(label)?.[0];
-  return identity ? accountRefFor(identity) : null;
+  return identity ? accountRefOrNull(identity) : null;
 }
 
 export function liveUsageCounters(live: LiveSessionUsage): AccountUsageCounters {
@@ -196,13 +196,13 @@ let saving: Promise<void> = Promise.resolve();
 
 const trackerFile = () => path.join(analyticsDir(), 'account-attribution.json');
 
-async function loadTracker(): Promise<TrackerFile> {
+async function loadTracker(trackingSince: number): Promise<TrackerFile> {
   let text: string;
   try {
     text = await readFile(trackerFile(), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return { version: 1, trackingSince: Date.now(), sessions: {} };
+    return { version: 1, trackingSince, sessions: {} };
   }
   const data = JSON.parse(text) as TrackerFile;
   if (data.version !== 1 || !data.sessions) throw new Error('Unreadable account attribution file');
@@ -210,15 +210,21 @@ async function loadTracker(): Promise<TrackerFile> {
 }
 
 function loadedTracker(): Promise<TrackerFile> {
-  tracker ??= loadTracker().catch((error: unknown) => {
+  const trackingSince = Date.now();
+  tracker ??= loadTracker(trackingSince).catch((error: unknown) => {
     // Attribution is advisory: a damaged file costs names, never the usage itself. Tracking
     // starts over, so sessions already running stay unattributed.
     console.warn(
       `[analytics] account attribution restarted: ${error instanceof Error ? error.message : String(error)}`,
     );
-    return { version: 1, trackingSince: Date.now(), sessions: {} };
+    return { version: 1, trackingSince, sessions: {} };
   });
   return tracker;
+}
+
+/** Start watching: sessions started from now on are seen from their first turn. */
+export async function startAccountAttribution(): Promise<void> {
+  await loadedTracker();
 }
 
 /** Write pending attribution now. */

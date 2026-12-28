@@ -39,7 +39,11 @@ import {
   activeExhaustionByPool,
   loadExhaustionLedger,
 } from '../runners/usage-exhaustion-ledger.js';
-import { flushAccountAttribution, noteNativeAccountUsage } from '../runs/account-attribution.js';
+import {
+  flushAccountAttribution,
+  noteNativeAccountUsage,
+  startAccountAttribution,
+} from '../runs/account-attribution.js';
 
 import { startLiveQuotaWatcher } from './provider-accounts-live-quota.js';
 
@@ -461,6 +465,8 @@ export function startProviderAccountsObservation(options: {
   activeObservation = owner;
   hasVisibleInterest = options.hasInterest;
   notifyChanged = options.changed;
+  // Never rejects: a damaged file only restarts the attribution.
+  void startAccountAttribution();
   observation.start();
   const stopLiveQuota = startLiveQuotaWatcher(
     (input) => ingestLiveQuotaUpdate(input),

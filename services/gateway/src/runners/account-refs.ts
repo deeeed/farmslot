@@ -69,6 +69,23 @@ export function accountRefFor(identity: string): string {
   return `acct_${digest.digest('hex').slice(0, 24)}`;
 }
 
+let reported: string | undefined;
+
+/**
+ * The reference, or null while the key cannot be used. References only name usage: losing them must
+ * not fail the usage record, profile switch, quota snapshot or failover that asked for one.
+ */
+export function accountRefOrNull(identity: string): string | null {
+  try {
+    return accountRefFor(identity);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message !== reported) console.warn(`[accounts] usage stays unattributed: ${message}`);
+    reported = message;
+    return null;
+  }
+}
+
 function withRefs(
   usage: ProviderRunnerUsageMirror,
   runner: string,
@@ -82,9 +99,13 @@ function withRefs(
       ...canonicalAccountIdentities(runner, { email: usage.accountEmail }),
     ]),
   ];
-  const [ref, ...aliases] = identities.map(accountRefFor);
   // A login of unknown account is only itself: never merged with, or charged to, another one.
-  if (!ref) return { ...usage, accountRef: accountRefFor(`|${runner}|${machine}|${profile}`) };
+  if (!identities.length) {
+    const accountRef = accountRefOrNull(`|${runner}|${machine}|${profile}`);
+    return accountRef ? { ...usage, accountRef } : usage;
+  }
+  const [ref, ...aliases] = identities.flatMap((identity) => accountRefOrNull(identity) ?? []);
+  if (!ref) return usage;
   return { ...usage, accountRef: ref, ...(aliases.length ? { accountRefAliases: aliases } : {}) };
 }
 

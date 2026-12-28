@@ -334,6 +334,18 @@ export function providerQuotaRows(
     );
 }
 
+/** The organization identities seen with each email identity. */
+function organizationsByEmail(rows: readonly ProviderQuotaRowModel[]): Map<string, Set<string>> {
+  const organizations = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
+    const id = row.accountIdentity?.trim().toLowerCase();
+    if (!emailKey || !id || id === emailKey) continue;
+    organizations.set(emailKey, (organizations.get(emailKey) ?? new Set()).add(id));
+  }
+  return organizations;
+}
+
 function rowRefs(row: Pick<SeatQuotaRowModel, 'accountRef' | 'accountRefAliases'>): string[] {
   return row.accountRef ? [row.accountRef, ...row.accountRefAliases] : [];
 }
@@ -383,20 +395,14 @@ export function fleetDeduplicatedAccounts(
   snapshot: Pick<ProviderAccountsSnapshot, 'machines'>,
   nowMs: number,
 ): FleetAccountSummary[] {
-  const rows = providerQuotaRows(snapshot, nowMs);
-  const emailToOrgKeys = new Map<string, Set<string>>();
-  for (const row of rows) {
+  const observed = providerQuotaRows(snapshot, nowMs);
+  const emailToOrgKeys = organizationsByEmail(observed);
+  // Usage recorded under an email that several organizations share belongs to none of them.
+  const rows = observed.map((row) => {
     const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
-    const id = row.accountIdentity?.trim().toLowerCase();
-    if (emailKey && id && id !== emailKey) {
-      let orgs = emailToOrgKeys.get(emailKey);
-      if (!orgs) {
-        orgs = new Set();
-        emailToOrgKeys.set(emailKey, orgs);
-      }
-      orgs.add(id);
-    }
-  }
+    const shared = emailKey && (emailToOrgKeys.get(emailKey)?.size ?? 0) > 1;
+    return shared ? { ...row, accountRefAliases: [] } : row;
+  });
   const grouped = new Map<string, FleetAccountSummary>();
   for (const row of rows) {
     const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });

@@ -20,6 +20,7 @@ import {
   usableSeat,
   usableSeats,
 } from './provider-fallback-candidates.js';
+import type { ExhaustionLedgerFile } from './usage-exhaustion-ledger.js';
 
 function target(runner: string, model: string | null): ProviderFallbackTarget {
   const { provider, tier } = dispatchProvider(runner, model);
@@ -427,4 +428,30 @@ test('a spent Antigravity pool leaves the other pool eligible', () => {
   );
   assert.deepEqual([usable([OTHERS], gemini), usable([OTHERS], claude)], [true, false]);
   assert.equal(usable([GEMINI, OTHERS], null), false);
+
+  // Without a quota sample the model's pool is still known, and so is what was fenced.
+  const ledger: ExhaustionLedgerFile = {
+    version: 1,
+    entries: {
+      gemini: {
+        label: 'antigravity:ann@example.test',
+        provider: 'antigravity',
+        accountIdentity: 'antigravity:ann@example.test',
+        group: GEMINI,
+        pools: [GEMINI, OTHERS],
+        tier: 'session',
+        exhaustedAt: '2026-12-18T23:00:00Z',
+        expiresAt: '2026-12-19T02:00:00Z',
+        hadSuccessSinceExhaustion: false,
+      },
+    },
+  };
+  const unread = (cooled: string[], model: string | null, fences?: ExhaustionLedgerFile) => {
+    const sample = row(cooled);
+    const blind = { ...sample, usage: { ...sample.usage!, windows: [] } };
+    return usableSeats(blind, false, nowMs, { model, ledger: fences }).length === 1;
+  };
+  assert.deepEqual([unread([GEMINI], gemini), unread([GEMINI], claude)], [false, true]);
+  assert.deepEqual([unread([], gemini, ledger), unread([], claude, ledger)], [false, true]);
+  assert.deepEqual([unread([GEMINI], null), unread([GEMINI, OTHERS], null)], [true, false]);
 });

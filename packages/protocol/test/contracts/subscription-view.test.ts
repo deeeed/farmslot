@@ -175,3 +175,24 @@ test('a link names an account by reference only', () => {
   assert.equal(subscriptionsHash('mini'), '#config/subscriptions?machine=mini');
   assert.equal(subscriptionsHash(), '#config/subscriptions');
 });
+
+test('usage recorded under an email two organizations share is claimed by neither', () => {
+  const inOrganization = (machine: string, organization: string) => {
+    const seen = host(machine, EMAIL, [window(10, 60)], at(-1));
+    Object.assign(seen.runners[0]!.usage!, {
+      accountIdentity: `claude:${organization}`,
+      accountRef: `acct_${organization}`,
+      accountRefAliases: ['acct_email'],
+    });
+    return seen;
+  };
+  const refs = (machines: ProviderAccountsSnapshot['machines']) =>
+    fleetDeduplicatedAccounts({ machines }, NOW).map(({ accountRefs }) => accountRefs);
+  assert.deepEqual(refs([inOrganization('a', 'org-1'), inOrganization('b', 'org-1')]), [
+    ['acct_org-1', 'acct_email'],
+  ]);
+  assert.deepEqual(refs([inOrganization('a', 'org-1'), inOrganization('b', 'org-2')]), [
+    ['acct_org-1'],
+    ['acct_org-2'],
+  ]);
+});
