@@ -206,6 +206,29 @@ test('full-view navigation preserves filters and selected detail state', () => {
   );
 });
 
+for (const host of [
+  '#plan?tab=graph&projects=demo&graph=wg_1&node=n_1&view=dag&layout=full&run=run-1',
+  '#evals?view=plan&projects=demo&dataset=ds-1&state=abc&evalStep=arms&tab=patches&file=a.ts&run=run-1',
+]) {
+  test(`a run beside ${host.split('?')[0]} keeps that view while its steps and files open`, () => {
+    assert.equal(isRunDetailHashForRun('run-1', host), true);
+    assert.equal(isRunDetailHashForRun('run-2', host), false);
+    const step = runDetailStepHash('run-1', 'ci-pass', host);
+    assert.equal(step, `${host}&step=ci-pass`);
+    assert.equal(runDetailStepHash('run-1', null, step), host);
+    assert.equal(
+      runDetailEvidenceArtifactHash('run-1', { path: 'after.png' }, host),
+      `${host}&artifactRun=run-1&artifact=after.png`,
+    );
+    assert.equal(standaloneRunDetailHash('run-1', step), '#run/run-1?projects=demo&step=ci-pass');
+    assert.match(
+      runDetailStepHash('run-2', 'ci-pass', host),
+      /^#run\/run-2\?/,
+      'a run the screen does not show opens its own page',
+    );
+  });
+}
+
 test('back to inventory preserves its filters and removes detail-only state', () => {
   assert.equal(
     runInventoryHashFromDetail(

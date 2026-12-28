@@ -5,7 +5,7 @@ import {
 } from '@farmslot/protocol/surfaces/view-links';
 
 import { isRunInventoryHash, runInventoryHash } from '../../utils/run-inventory-hash.js';
-import { buildHash, parseHashRoute } from '../../utils/url-state.js';
+import { buildHash, type HashRouteState, parseHashRoute } from '../../utils/url-state.js';
 import {
   readRecipeEvidence,
   type RecipeEvidenceSelection,
@@ -158,9 +158,11 @@ export const STEP_ARTIFACT_VIEW = 'step';
 export const GALLERY_ARTIFACT_VIEW = 'gallery';
 
 export function isRunDetailHashForRun(runId: string, hash: string = location.hash): boolean {
-  const { route, params } = parseHashRoute(hash);
+  const current = parseHashRoute(hash);
   return (
-    route === runDetailRoute(runId) || (isRunInventoryHash(hash) && params.get('run') === runId)
+    current.route === runDetailRoute(runId) ||
+    hostsRun(runId, current) ||
+    (isRunInventoryHash(hash) && current.params.get('run') === runId)
   );
 }
 
@@ -251,8 +253,49 @@ export function runDetailRecipeEvidenceHash(
   return runDetailHash(runId, hash, writeRecipeEvidence(parseHashRoute(hash).params, selection));
 }
 
+/** What a person has open inside a run. `tab` and `file` are not here: other screens use them too. */
+export const RUN_DETAIL_SELECTION_PARAMS = [
+  'commentFile',
+  'commentLine',
+  'comment',
+  'commentHead',
+  'modal',
+  'diffArtifact',
+  'lightboxIndex',
+  'lightboxRecipeRunId',
+  'evidencePreview',
+  'step',
+  'subtasks',
+  'stepDetails',
+  'artifactRun',
+  'artifact',
+  ARTIFACT_AC_PARAM,
+  ARTIFACT_VIEW_PARAM,
+  'artifactTrace',
+  'artifactPhase',
+  'snapshotDecision',
+  'snapshotBundle',
+  ...ARTIFACT_BROWSER_PARAMS,
+  ...RECIPE_EVIDENCE_PARAMS,
+] as const;
+
+/** Shell choices and run panels, which mean the same on a run's own page. */
+const SHARED_VIEW_PARAMS = ['projects', 'machines', 'sidebarWidth', 'panels', 'round'];
+
+/** Screens that open a run beside their own content, under `run`. */
+const RUN_HOST_ROUTES = new Set(['plan', 'evals']);
+
+function hostsRun(runId: string, { route, params }: HashRouteState): boolean {
+  return RUN_HOST_ROUTES.has(route) && params.get('run') === runId;
+}
+
 export function standaloneRunDetailHash(runId: string, hash: string = location.hash): string {
-  const { params } = parseHashRoute(hash);
+  const current = parseHashRoute(hash);
+  const { params } = current;
+  if (hostsRun(runId, current)) {
+    const kept = new Set<string>([...SHARED_VIEW_PARAMS, ...RUN_DETAIL_SELECTION_PARAMS]);
+    for (const key of new Set(params.keys())) if (!kept.has(key)) params.delete(key);
+  }
   params.delete('run');
   params.delete('kind');
   return buildHash(runDetailRoute(runId), params);
@@ -260,41 +303,15 @@ export function standaloneRunDetailHash(runId: string, hash: string = location.h
 
 export function runInventoryHashFromDetail(hash: string = location.hash): string {
   const { params } = parseHashRoute(hash);
-  for (const key of [
-    'run',
-    'tab',
-    'file',
-    'commentFile',
-    'commentLine',
-    'comment',
-    'commentHead',
-    'modal',
-    'diffArtifact',
-    'lightboxIndex',
-    'lightboxRecipeRunId',
-    'evidencePreview',
-    'step',
-    'subtasks',
-    'stepDetails',
-    'artifactRun',
-    'artifact',
-    ARTIFACT_AC_PARAM,
-    ARTIFACT_VIEW_PARAM,
-    'artifactTrace',
-    'artifactPhase',
-    'snapshotDecision',
-    'snapshotBundle',
-    ...ARTIFACT_BROWSER_PARAMS,
-    ...RECIPE_EVIDENCE_PARAMS,
-  ]) {
-    params.delete(key);
-  }
+  for (const key of ['run', 'tab', 'file', ...RUN_DETAIL_SELECTION_PARAMS]) params.delete(key);
   return runInventoryHash(params);
 }
 
-/** A run opened from the inventory keeps that view; any other route lands on the run's own page. */
+/** A run opened beside another screen keeps that view; any other route lands on the run's page. */
 function runDetailHash(runId: string, hash: string, params: URLSearchParams): string {
   if (isRunInventoryHash(hash)) return runInventoryHash(params);
+  const current = parseHashRoute(hash);
+  if (hostsRun(runId, current)) return buildHash(current.route, params);
   params.delete('run');
   return buildHash(runDetailRoute(runId), params);
 }
