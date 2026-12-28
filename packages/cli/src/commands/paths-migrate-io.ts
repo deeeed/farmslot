@@ -9,6 +9,7 @@ import {
   open,
   readdir,
   readlink,
+  realpath,
   rename,
   rm,
   statfs,
@@ -192,7 +193,8 @@ export async function createExclusive(file: string, body: string, id: string): P
 export async function createDirectory(directory: string, mode?: number): Promise<void> {
   if (await info(directory)) return;
   await createDirectory(path.dirname(directory));
-  await mkdir(directory, { recursive: true });
+  // Never wider than requested, even before chmod undoes the umask.
+  await mkdir(directory, { recursive: true, mode });
   if (mode !== undefined) await chmod(directory, mode);
   await syncDirectory(path.dirname(directory));
 }
@@ -302,7 +304,14 @@ function originalLookup(index: MoveIndex, owner: string): LinkLookup {
       throw new Error(`Migration symlink traverses another migration source: ${source.source}`);
     if (source) return source.expected[path.relative(source.source, file)];
     if (index.holdsSource(file)) return { kind: 'directory', digest: '' };
-    return filesystemEntry(file);
+    const entry = await filesystemEntry(file);
+    if (entry && entry.kind !== 'link') {
+      // A case-insensitive volume also opens a migrated path under another spelling.
+      const actual = await realpath(file);
+      if (actual !== file && (index.fromSource(actual) || index.isRemoved(actual)))
+        throw new Error(`Migration symlink spells ${actual} differently: ${file}`);
+    }
+    return entry;
   };
 }
 

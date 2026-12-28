@@ -14,7 +14,7 @@ import {
   put,
   saveJournal,
 } from './paths-migrate.test-support.js';
-import { info, inventory } from './paths-migrate-io.js';
+import { createDirectory, info, inventory } from './paths-migrate-io.js';
 import { json } from './paths-migrate-rewrite.js';
 
 async function renameFixture(t: TestContext) {
@@ -176,6 +176,31 @@ test('a link to a directory the rename removes refuses before mutation', async (
   const before = await inventory(f.root);
   await assert.rejects(migratePaths(f.options, 'apply'), /symlink would dangle/);
   assert.deepEqual(await inventory(f.root), before);
+});
+
+for (const name of ['run-archive', 'task-pins'])
+  test(`a link that spells ${name} in another case refuses before mutation`, async (t) => {
+    const f = await renameFixture(t);
+    const respelled = path.join(f.root, 'HOME', name);
+    if (!(await info(respelled))) return t.skip('case-sensitive volume');
+    await put(path.join(f.home, 'runner-profiles/codex/auth.json'), 'opaque');
+    await symlink(respelled, path.join(f.home, 'runner-profiles/codex/link'));
+    const before = await inventory(f.root);
+    await assert.rejects(migratePaths(f.options, 'apply'), /symlink spells .* differently/);
+    assert.deepEqual(await inventory(f.root), before);
+  });
+
+test('a created directory is never wider than requested, whatever the umask', async (t) => {
+  const f = await fixture(t);
+  const prior = process.umask(0o077);
+  t.after(() => process.umask(prior));
+  const open = path.join(f.root, 'made/open');
+  await createDirectory(open, 0o755);
+  assert.equal((await lstat(open)).mode & 0o777, 0o755);
+  process.umask(0);
+  const closed = path.join(f.root, 'made/closed');
+  await createDirectory(closed, 0o700);
+  assert.equal((await lstat(closed)).mode & 0o777, 0o700);
 });
 
 test('a slot checkout inside the source home keeps only its own parents', async (t) => {

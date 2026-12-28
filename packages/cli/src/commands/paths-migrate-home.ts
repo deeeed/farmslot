@@ -12,6 +12,7 @@ import {
   hasCode,
   info,
   type MoveIndex,
+  syncDirectory,
   within,
 } from './paths-migrate-io.js';
 import type { MigrationOptions, MigrationPlan } from './paths-migrate-plan.js';
@@ -152,6 +153,8 @@ export async function restoreSourceDirectories(plan: MigrationPlan): Promise<voi
 }
 export async function releaseSource(plan: MigrationPlan): Promise<void> {
   await rm(claimFile(plan.sourceHome), { force: true });
+  // The journal may be on another volume: its final status must not outlive a lost removal.
+  await syncDirectory(plan.sourceHome);
 }
 /** A plan made before its claim may describe files another migration has since moved. */
 export async function assertPlanCurrent(plan: MigrationPlan): Promise<void> {
