@@ -1,6 +1,8 @@
 // Live eval trials, grouped by the experiment that owns them. Operator screens of both apps only.
 import { isTerminalRunStatus } from '../contracts/index.js';
 import type { RunEngineState } from '../contracts/runs.js';
+import { sortEvalRuns } from '../evals/list-sort.js';
+import type { EvalSort } from '../surfaces/eval-view-state.js';
 
 import { type EvalRunIdentityView, evalRunIdentityView } from './eval-run-display.js';
 import type { EvalFixRounds, RunListRow } from './list-row.js';
@@ -39,7 +41,8 @@ type EvalListRun = Pick<
   | 'status'
   | 'createdAt'
   | 'engineState'
->;
+> &
+  Partial<Pick<RunListRow, 'id' | 'completedAt'>>;
 
 /** Reads the count a list row was served with, or the trial record a full run holds. */
 export function evalRunFixRounds(run: Pick<EvalListRun, 'engineState'>): EvalFixRounds | null {
@@ -69,11 +72,15 @@ export interface EvalRunGroup<T> {
 
 /**
  * Eval trials by experiment, whose trials share a family, and held bake-offs by ticket. Groups with
- * a live run come first, then the newest.
+ * a live run come first. Then groups go by their first run, and runs by date.
  */
-export function evalRunGroups<T extends EvalListRun>(runs: readonly T[]): EvalRunGroup<T>[] {
+export function evalRunGroups<T extends EvalListRun>(
+  runs: readonly T[],
+  sort: EvalSort = 'newest',
+): EvalRunGroup<T>[] {
   const groups = new Map<string, EvalRunGroup<T>>();
-  for (const run of runs) {
+  // Groups are made in this order too, so each stands where its first run does.
+  for (const run of sortEvalRuns(runs, sort)) {
     if (run.archivedAt) continue;
     const trial = isEvalTrialRun(run);
     if (!trial && run.completionPolicy !== 'hold-for-promotion') continue;
@@ -89,11 +96,7 @@ export function evalRunGroups<T extends EvalListRun>(runs: readonly T[]): EvalRu
     if (!isTerminalRunStatus(run.status)) group.active++;
     groups.set(key, group);
   }
-  const newest = (group: EvalRunGroup<T>) =>
-    group.runs.reduce((latest, run) => (run.createdAt > latest ? run.createdAt : latest), '');
-  return [...groups.values()].sort(
-    (a, b) => Number(b.active > 0) - Number(a.active > 0) || newest(b).localeCompare(newest(a)),
-  );
+  return [...groups.values()].sort((a, b) => Number(b.active > 0) - Number(a.active > 0));
 }
 
 /** The source every trial of an experiment shares, without the arm that tells one from another. */

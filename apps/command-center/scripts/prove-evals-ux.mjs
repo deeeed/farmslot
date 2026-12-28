@@ -184,17 +184,14 @@ async function proveCounts(context, size) {
   await drive.click(test('eval-scope-back'));
   const back = await drive.reach((s) => s.caseRows.length === 25, 'back to the dataset');
   assert.match(back.hash, new RegExp(`dataset=${runs.dataset}`));
-  assert.deepEqual(back.caseRows.slice(0, 3), [
-    '3 live trials →',
-    '1 live trial →',
-    'No live trials',
-  ]);
-  assert.equal(back.caseRows.at(-1), 'No live trials', 'a sibling case on PR 101 has none');
+  assert.deepEqual(
+    back.caseRows.filter((count) => count !== 'No live trials').sort(),
+    ['1 live trial →', '3 live trials →'],
+    'every other case has none, a sibling case on PR 101 too',
+  );
 
   // One trial opens at once, in the panel; the case then lists each of its own.
-  await drive.click(
-    `all.filter(e=>e.dataset?.testid==='eval-live-count'&&e.closest('tr')&&shown(e))[1]`,
-  );
+  await drive.click(`ids('eval-live-count').find(e=>e.closest('tr')&&text(e)==='1 live trial →')`);
   const one = await drive.reach((s) => s.detail && /evalCase=/.test(s.hash), 'the only trial');
   assert.match(one.hash, new RegExp(`run=${runs.single}`));
   await drive.click(test('eval-split-close'));
@@ -203,7 +200,9 @@ async function proveCounts(context, size) {
   await drive.reach((s) => s.trials.length === 27 && !s.scope, 'every trial again');
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   await drive.reach((s) => s.caseRows.length === 25, 'the matrix');
-  await drive.click(`all.find(e=>e.classList?.contains('case')&&e.closest('.matrix')&&shown(e))`);
+  await drive.click(
+    `ids('eval-live-count').find(e=>e.closest('tr')&&text(e)==='3 live trials →').closest('tr').querySelector('.case')`,
+  );
   await drive.reach((s) => s.caseTrials.length === 3, 'the live trials of a case');
   await checked(context, `${size}-counts-case`);
   await drive.click(test('eval-live-run-link'));

@@ -58,8 +58,10 @@ async function proveDatasets(context, size) {
   await checked(context, `${size}-datasets`);
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   const seen = await drive.reach((s) => s.badges.length === 3, 'case rows');
-  assert.ok(seen.badges[0].includes('fix-bug') && seen.badges[0].includes('dev'));
-  assert.ok(seen.badges[2].includes('holdout') && seen.badges[2].includes('Checked at launch'));
+  assert.ok(seen.badges.some((row) => row.includes('fix-bug') && row.includes('dev')));
+  assert.ok(
+    seen.badges.some((row) => row.includes('holdout') && row.includes('Checked at launch')),
+  );
   await checked(context, `${size}-dataset`);
 }
 
@@ -237,7 +239,7 @@ async function proveResults(context, size) {
   ];
   await until(async () => {
     const cells = await drive.read(
-      "return all.filter(e=>/^T[HD]$/.test(e.tagName)&&e.closest('.comparison-shell')).map(e=>e.textContent).join(' ')",
+      "return all.filter(e=>/^T[HD]$/.test(e.tagName)&&e.closest('[data-testid=eval-compare-workbench]')).map(e=>e.textContent).join(' ')",
     );
     return compared.every((text) => text.test(cells));
   }, 'two reviews compared by their findings, each naming its checklist');

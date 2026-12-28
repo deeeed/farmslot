@@ -32,6 +32,8 @@ export interface EvalSplitOptions {
   selected: () => string;
   /** Clears the selection from the link. */
   close: () => void;
+  /** True while the detail compares several rows and needs most of the page. */
+  wide?: () => boolean;
   /** False while Escape would throw away unsaved input. */
   escapable?: () => boolean;
 }
@@ -81,6 +83,10 @@ export class EvalSplitController implements ReactiveController {
     this.media?.removeEventListener('change', this.onMedia);
     window.removeEventListener('keydown', this.beforeKey, true);
     window.removeEventListener('keydown', this.onKey);
+  }
+
+  hostUpdate(): void {
+    this.host.toggleAttribute('data-eval-wide', this.options.wide?.() ?? false);
   }
 
   hostUpdated(): void {
@@ -191,6 +197,9 @@ export const evalSplitStyles = [
     }
     :host > .work-inventory-layout.split {
       grid-template-columns: var(--eval-split-columns, minmax(320px, 0.9fr) minmax(0, 1.1fr));
+    }
+    :host([data-eval-wide]) {
+      --eval-split-columns: minmax(250px, 0.28fr) minmax(0, 1fr);
     }
     :host > .work-inventory-layout > .work-inventory-detail-slot {
       border-left: 1px solid ${unsafeCSS(colors.textMuted)}44;

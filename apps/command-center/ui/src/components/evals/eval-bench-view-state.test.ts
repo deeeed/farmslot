@@ -45,10 +45,10 @@ test('benchmark filter and planner choices survive the shared view-link contract
 test('comparison selections, tab and file preserve order and survive the shared link contract', () => {
   const params = new URLSearchParams();
   EVAL_BENCH_COMPARE.write(params, ['second-trial', 'first-trial']);
-  EVAL_BENCH_TAB.write(params, 'acceptance');
+  params.set('tab', 'acceptance');
   EVAL_BENCH_FILE.write(params, 'src/example.ts');
   assert.deepEqual(EVAL_BENCH_COMPARE.read(params), ['second-trial', 'first-trial']);
-  assert.equal(EVAL_BENCH_TAB.read(params), 'acceptance');
+  assert.equal(EVAL_BENCH_TAB.read(params), 'evidence');
   assert.equal(EVAL_BENCH_FILE.read(params), 'src/example.ts');
   assert.equal(validViewRoute('#evals?' + params.toString()), true);
 });

@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
+import { sortEvalCases } from '@farmslot/protocol';
+
 import {
   env,
   log,
@@ -130,24 +132,29 @@ async function proveTrials(context, size) {
 }
 
 async function proveSwitch(context, size, route) {
-  const { drive, page } = context;
-  await open(context, `${route}&evalCase=cart-total`);
+  const { drive, page, call, runs } = context;
+  // Newest first, so the edit of one pass moves that case for the next.
+  const { cases } = await call('eval.dataset.get', { datasetId: runs.datasetId });
+  const order = sortEvalCases(cases, 'newest').map(({ caseId }) => caseId);
+  await open(context, `${route}&evalCase=${order[0]}`);
   const first = await drive.reach((s) => s.position === 'Case 1 of 3', 'the first case');
   assert.equal(first.options, 3);
   await drive.click(test('eval-case-next'));
-  await drive.reach((s) => s.position === 'Case 2 of 3' && s.choice === 'receipt', 'Next');
+  await drive.reach((s) => s.position === 'Case 2 of 3' && s.choice === order[1], 'Next');
   await drive.click(test('eval-case-previous'));
   await drive.reach((s) => s.position === 'Case 1 of 3', 'Previous');
-  // By name, as a keyboard user picks from the focused list.
+  // By number, as a keyboard user picks from the focused list.
   await drive.read(`${test('eval-case-choice')}.focus()`);
   await page.session.call('Input.dispatchKeyEvent', { type: 'char', text: '3', key: '3' });
-  const unsafe = await drive.reach((s) => s.position === 'Case 3 of 3', 'picked by typing');
-  assert.match(unsafe.hash, /evalCase=unsafe/);
+  const typed = await drive.reach((s) => s.position === 'Case 3 of 3', 'picked by typing');
+  assert.match(typed.hash, new RegExp(`evalCase=${order[2]}`));
+
+  await open(context, `${route}&evalCase=unsafe`);
+  const unsafe = await drive.reach((s) => s.choice === 'unsafe' && s.intake, 'the unsafe case');
   assert.equal(unsafe.links.jira, null, 'a script address is no link');
   assert.match(unsafe.strip, /SHOP-103/);
   assert.equal(unsafe.links.pr[1], 'https://github.com/example/shop/pull/103');
   assert.equal(unsafe.xss, null);
-  assert.equal(unsafe.intake, true, 'a stored intake is open');
   assert.match(unsafe.intakeText, /as PR 103 did/);
   await shot(context, `${size}-unsafe-links`, test('eval-case-choice'));
 }
@@ -206,8 +213,11 @@ async function proveEdit(context, size, route) {
   await replace('jiraUrl', `https://jira.example.com/browse/${key}`);
   await shot(context, `${size}-provenance-edit`, test('eval-case-choice'));
   await drive.click(test('eval-provenance-save'));
-  const saved = await drive.reach((s) => !s.form && s.links.jira, 'saved');
-  assert.equal(saved.links.jira[1], `https://jira.example.com/browse/${key}`);
+  // The form closes before the case is read again, and the other size left its own link here.
+  await drive.reach(
+    (s) => !s.form && s.links.jira?.[1] === `https://jira.example.com/browse/${key}`,
+    'saved link',
+  );
   const after = await read();
   assert.deepEqual(after.metadata, {
     split: 'dev',

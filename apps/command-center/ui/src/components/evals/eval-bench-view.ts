@@ -2,10 +2,11 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
+  clearEvalComparison,
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
   EVAL_BENCH_GROUP_BY,
-  EVAL_BENCH_TAB,
+  EVAL_SORT,
   evalBenchArchiveNotice,
   evalBenchArmText,
   evalBenchCostSaving,
@@ -23,6 +24,7 @@ import {
   isEvalTrialRun,
   Methods,
   resolveEvalHarnessIdentity,
+  sortEvalBenchTrials,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -55,12 +57,8 @@ export class EvalBenchView extends LitElement {
   private readonly split = new EvalSplitController(this, {
     // Without the archive there is nothing to compare, and the list says why.
     selected: () => (this.data.state.data ? (this.compared()[0] ?? '') : ''),
-    close: () =>
-      this.view.state.update((values) => {
-        values.set(EVAL_BENCH_COMPARE, []);
-        values.set(EVAL_BENCH_TAB, 'patches');
-        values.set(EVAL_BENCH_FILE, '');
-      }, 'replace'),
+    close: () => this.view.state.update((values) => clearEvalComparison(values), 'replace'),
+    wide: () => this.compared().length > 0,
   });
 
   @state() private runs = getState().runsObservation;
@@ -195,6 +193,7 @@ export class EvalBenchView extends LitElement {
             shown: liveRows.length + trials.length,
             total,
             noun: 'trials',
+            dated: archived.length > 0,
           })
         : nothing}
       ${renderEvalLiveScorecards(evalLiveRollups(liveRows))} ${this.archive(trials)}
@@ -316,11 +315,22 @@ export class EvalBenchView extends LitElement {
       </p>
     </section>`;
   }
-  private trialTable(trials: EvalBenchTrial[]) {
+  private trialTable(filtered: EvalBenchTrial[]) {
+    const { trials, undated } = sortEvalBenchTrials(
+      filtered,
+      this.runs.data?.runs ?? [],
+      this.view.state.get(EVAL_SORT),
+    );
     const compared = this.compared();
     const open = this.data.state.data?.trials.find((t) => t.runId === compared[0]);
     return html`<section class="eval-panel">
       <h3>Trials and pinned originals</h3>
+      ${undated
+        ? html`<p data-testid="eval-bench-undated">
+            ${undated} of ${trials.length} have no date, because this gateway does not list their
+            run. They come last, in archive order.
+          </p>`
+        : nothing}
       <div class="table-scroll">
         <table data-testid="eval-bench-trials">
           <thead>

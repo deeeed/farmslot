@@ -108,7 +108,7 @@ async function proveCases(context, size) {
   const { datasetId } = runs;
   const route = `#evals?view=datasets&dataset=${datasetId}`;
   await open(context, `${route}&evalCase=cart-total`);
-  await drive.reach((s) => s.position === 'Case 1 of 3' && s.tags['cart-total'], 'the case');
+  await drive.reach((s) => /^Case \d of 3$/.test(s.position) && s.tags['cart-total'], 'the case');
   const read = async () =>
     (await call('eval.dataset.get', { datasetId })).cases.find((c) => c.caseId === 'cart-total');
   const before = await read();

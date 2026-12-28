@@ -18,12 +18,17 @@ import {
   evalTrialCount,
   evalUsageLines,
 } from './eval-live-trials.js';
+import { renderEvalSort } from './eval-sort.js';
 
 export interface EvalLiveTrialCards {
   /** Undefined while the runs or the dataset are still read. */
   trials: readonly RunListRow[] | undefined;
   baseline: EvalLiveBaseline | null;
   pin: (runId: string) => void;
+  /** The control that picks a trial for the compare workbench. */
+  pick: (run: RunListRow) => unknown;
+  /** What the picked trials open; empty while none is picked. */
+  picks: unknown;
   /** The count that opens the same trials in the live matrix. */
   count: unknown;
 }
@@ -33,7 +38,7 @@ export const evalLiveTrialLabel = (run: RunListRow): string => {
   return view?.trialLabel || view?.arm || run.variant || run.id.slice(0, 8);
 };
 
-function renderCard(run: RunListRow, { baseline, pin }: EvalLiveTrialCards) {
+function renderCard(run: RunListRow, { baseline, pin, pick }: EvalLiveTrialCards) {
   const view = evalRunIdentityView(run);
   const rounds = evalRunFixRounds(run);
   const isBase = baseline?.runId === run.id;
@@ -68,6 +73,7 @@ function renderCard(run: RunListRow, { baseline, pin }: EvalLiveTrialCards) {
     )}
     <small>Run ${run.id.slice(0, 8)}</small>
     <div class="bar">
+      ${pick(run)}
       <a
         class="eval-button"
         data-testid="eval-live-run-link"
@@ -85,11 +91,11 @@ function renderCard(run: RunListRow, { baseline, pin }: EvalLiveTrialCards) {
 }
 
 export function renderEvalLiveTrialCards(options: EvalLiveTrialCards) {
-  const { trials, baseline, count } = options;
+  const { trials, baseline, count, picks } = options;
   return html`<section data-testid="eval-case-live-trials">
     <div class="eval-panel-head">
       <h3>Live gateway trials</h3>
-      ${count}
+      <div class="bar">${trials?.length ? renderEvalSort() : nothing}${count}</div>
     </div>
     ${trials?.length
       ? html`<p>
@@ -98,7 +104,8 @@ export function renderEvalLiveTrialCards(options: EvalLiveTrialCards) {
               ? `Compared with ${baseline.label}. Trials still running are not compared.`
               : 'Pin a finished trial to compare the others with it.'}
           </p>
-          <div class="cards">${trials.map((run) => renderCard(run, options))}</div>`
+          <div class="cards">${trials.map((run) => renderCard(run, options))}</div>
+          ${picks}`
       : nothing}
   </section>`;
 }

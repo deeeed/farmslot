@@ -13,6 +13,8 @@ import {
 import { colors } from '../../styles/theme-tokens.js';
 import { browserViewState } from '../../utils/view-state.js';
 
+import { renderEvalSort } from './eval-sort.js';
+
 export interface EvalFilterBarInput {
   view: ViewStateContext;
   groups: readonly EvalFilterGroup[];
@@ -20,6 +22,8 @@ export interface EvalFilterBarInput {
   shown: number;
   total: number;
   noun: string;
+  /** Whether the list follows the date order in the link. */
+  dated?: boolean;
   /** What the list needs in reach besides its filters; it stays when they are folded. */
   extra?: TemplateResult | typeof nothing;
 }
@@ -46,7 +50,7 @@ function renderSelect(view: ViewStateContext, { field, label, options }: EvalFil
 }
 
 export function renderEvalFilterBar(input: EvalFilterBarInput) {
-  const { view, groups, placeholder, shown, total, noun, extra = nothing } = input;
+  const { view, groups, placeholder, shown, total, noun, dated, extra = nothing } = input;
   const search = view.get(EVAL_FILTER_VIEW.search);
   const active = evalActiveFilterCount(groups, view) + (search.trim() ? 1 : 0);
   // Two lists can stand side by side, and each folds alone. A list may keep its filters out of
@@ -74,7 +78,9 @@ export function renderEvalFilterBar(input: EvalFilterBarInput) {
             view.set(EVAL_FILTER_VIEW.search, event.target.value, 'replace');
         }}
     /></label>
-    ${groups.map((group) => renderSelect(view, group))}${toggle}
+    ${groups.map((group) => renderSelect(view, group))}${dated
+      ? renderEvalSort()
+      : nothing}${toggle}
   </div>`;
   const match = html`<div class="eval-match" role="status" data-testid="eval-match-count">
     <span
@@ -136,7 +142,7 @@ export const evalFilterBarStyles = css`
   }
   @media (max-width: 640px) {
     .eval-filters label {
-      flex: 1 1 calc(50% - 12px);
+      flex: 1 1 calc(33% - 12px);
     }
     .eval-filters .eval-search {
       flex-basis: 100%;

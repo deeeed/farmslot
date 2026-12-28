@@ -47,6 +47,22 @@ Compare selects one or two trials for the same case and pinned reference. The de
 
 Changed-line counts come from retained text patches, classified by test paths versus code and other files. Patch and ledger attribution requires an exact worker run ID. Diff-of-diffs additionally requires equal full 40-character base hashes. It yields between edit lengths, with a shared five-second request budget and a 1,024-edit limit per comparison; exceeding either limit leaves an explicit note and keeps the raw patches available. Selecting a file compares that file's patch on both sides. Ledger criteria remain separate from judge AC claims; findings retain cause, cited evidence and whether the original shared the issue. None of these reads creates a new grade or changes publication eligibility.
 
+The workbench has six tabs: Scorecard, Diffs, Evidence, Files, Findings and Scope. Scorecard differences are against the baseline chosen above it, and are coloured only between trials that are `done`. Metered cost is what a provider reported charging; API-equivalent value is the same usage at list prices. The two are never merged. Evidence shows the archive's acceptance ledger as cards and states what the archive did not capture.
+
+### Date order
+
+Evals lists show the newest first; `evalSort=oldest` in the link turns them around. A `bench-trial/1` record holds no date of its own, so an archived trial takes the start of its run when this gateway lists that run. The others come last, in archive order, and the table says how many they are. On the live matrix, groups with a running trial stay first either way.
+
+### Live trials
+
+Compare on a trial, in the live matrix or on its case, picks up to three trials of one case that this gateway ran. `#evals?view=results&evalMode=live&compare=<run>,<run>` is the shareable link. Live comparisons use the same reads as run detail (`run.get`, the result package, recipe runs, the retained diff and the authenticated media route), so they need no dataset import and give a blind worker nothing new.
+
+- The patch is the output after the fix rounds when there is one, else the frozen first output.
+- Before and after captures form a pair only when they show the trial's own base and output commits.
+- Diff-of-diffs needs the same full base hash on both sides, as in the archive.
+- Runners count cache reads inside or beside their input tokens. Only the total with cached tokens included is compared.
+- Tool errors are not recorded by live runs and stay `Not recorded`.
+
 Export HTML downloads the selected comparison with every section, inline styles and snapshot hashes. It needs no running gateway or application after download and includes no scripts or external resources. The original usage interval and price-estimate note stay attached to the exported values.
 
 The comparison recipe accepts `FARMSLOT_EVAL_COMPARE_EXPECT=verified|identity-unverified|base-unverified|budget|patch-missing`. Use a disposable, isolated dataset for negative cases. It checks missing-artifact file filtering and scope claims as well as the authenticated RPC and inert HTML export. Never alter the operator dataset for validation.
