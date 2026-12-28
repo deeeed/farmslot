@@ -73,7 +73,7 @@ const DROPS = {
 };
 const MARKDOWN = `# Release notes\n\nSome **bold** text and \`code\`.\n\n- one\n- [two](https://example.com)\n\n${ATTACK}\n\n\`\`\`ts\nconst a: number = 1;\n\`\`\`\n`;
 const LOG = Array.from(
-  { length: 3600 },
+  { length: 3800 },
   (_, line) =>
     `2026-12-28T10:00:00.${String(line).padStart(4, '0')}Z INFO worker <b>${line}</b> finished a step without trouble\n`,
 ).join('');
@@ -191,7 +191,7 @@ async function prove({ page, drive, call, create, runs }) {
   const directory = 'artifacts/recipe-runs/first';
   await open(
     { page },
-    `#run/${runs.run}?panel=evidence&tab=evidence&recipeRun=${encodeURIComponent(directory)}&recipeArtifact=${encodeURIComponent(`${directory}/summary.json`)}`,
+    `#run/${runs.run}?panel=evidence&tab=evidence&recipeRun=${encodeURIComponent(directory)}&recipeArtifact=${encodeURIComponent('artifacts/summary.json')}`,
   );
   const evidence = await drive.reach((s) => s.highlighted && s.colors > 1, 'run evidence');
   assert.equal(evidence.host, 'RUN-RECIPE-EVIDENCE');
