@@ -55,9 +55,10 @@ const { readMachine } = await import('./device-fleet-inventory.js');
 const { readDeviceInventory } = await import('./device-inventory.js');
 after(() => rmSync(root, { recursive: true, force: true }));
 
-function installXcrun(script: string): void {
-  writeFileSync(path.join(bin, 'xcrun'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+function install(binary: string, script: string): void {
+  writeFileSync(path.join(bin, binary), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
 }
+const installXcrun = (script: string) => install('xcrun', script);
 async function machineSources(...slotIds: Array<keyof typeof SLOTS>) {
   const { machine } = await readMachine('fixture', slotIds, true);
   assert.equal(machine.detail, undefined);
@@ -117,4 +118,32 @@ test('xcrun without simctl counts as simctl not being installed', async () => {
   );
   assert.deepEqual(await machineSources('ios'), [missing('simctl')]);
   assert.deepEqual(await machineSources('phone'), [missing('adb')]);
+});
+
+test('an installed tool that exits 127 over its own missing dependency is still reported', async (t) => {
+  installXcrun(`echo '{"devices":{}}'`);
+  install('adb', 'farmslot-missing-dependency');
+  t.after(() => rmSync(path.join(bin, 'adb')));
+  const [, adb, ...rest] = await machineSources('ios');
+  assert.deepEqual(rest, []);
+  assert.equal(adb?.tool, 'adb');
+  assert.equal(adb.notInstalled, undefined);
+  assert.match(adb.detail ?? '', /farmslot-missing-dependency.*not found/);
+});
+
+test('every shell and spawn wording for a missing binary counts, and a missing directory does not', async () => {
+  const missingAdb = async (stderr: string) => {
+    const exec = async () => ({ stdout: '', stderr, exitCode: 1 });
+    const { sources } = await readDeviceInventory('ios', { refresh: true, deps: { exec } });
+    return sources.find(({ tool }) => tool === 'adb')?.notInstalled === true;
+  };
+  for (const stderr of [
+    'zsh:1: command not found: adb',
+    'bash: line 1: adb: command not found',
+    'sh: 1: adb: not found',
+    'spawn error: spawn adb ENOENT',
+  ])
+    assert.equal(await missingAdb(stderr), true, stderr);
+  for (const stderr of ['spawn error: spawn bash ENOENT', 'zsh:1: command not found: adb-helper'])
+    assert.equal(await missingAdb(stderr), false, stderr);
 });

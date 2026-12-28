@@ -43,11 +43,7 @@ import {
 
 import { loadSlotVars } from '../core/config.js';
 
-import {
-  execResourceCommand,
-  type ResourceCommandExec,
-  type ResourceCommandResult,
-} from './resource-exec.js';
+import { execResourceCommand, type ResourceCommandExec } from './resource-exec.js';
 import { loadFleetStatus } from './state.js';
 
 /** How long one machine's inventory is reused. Short: devices come and go. */
@@ -313,25 +309,13 @@ const TOOL_RUNS: ToolRun[] = [
   { tool: 'emulator', cmd: 'emulator -list-avds', parse: parseEmulatorAvds },
 ];
 
-/**
- * Whether a failed run means the binary is missing, not that the tool broke.
- *
- * 127 is the shell's exit code for it. `xcrun` exits 72 when it cannot find `simctl`, and a
- * launcher can lose 127, so their fixed messages count too, but only about this run's own binary:
- * `spawn bash ENOENT` is a missing working directory and says nothing about the tool.
- */
-function isToolMissing(
-  { tool, cmd }: ToolRun,
-  { exitCode, stderr }: ResourceCommandResult,
-): boolean {
-  if (exitCode === 127) return true;
+/** True only when the error names the tool's own binary: a broken wrapper also exits 127. */
+function isToolMissing({ tool, cmd }: ToolRun, stderr: string): boolean {
   const binary = cmd.split(' ')[0];
-  return [
-    `${binary}: command not found`,
-    `command not found: ${binary}`,
-    `spawn ${binary} ENOENT`,
-    `xcrun: error: unable to find utility "${tool}"`,
-  ].some((message) => stderr?.includes(message));
+  const wording =
+    `(^|[\\s:])${binary}: (command )?not found$|command not found: ${binary}$|` +
+      `spawn ${binary} ENOENT|^xcrun: error: unable to find utility "${tool}"`;
+  return new RegExp(wording, 'm').test(stderr);
 }
 
 /**
@@ -438,17 +422,15 @@ export async function readDeviceInventory(
   // fails open on. An unavailable node/transport throws; its devices cannot be inferred locally.
   const answers = await Promise.all(
     TOOL_RUNS.map(async (run) => {
+      const unread = (detail: string, missing = false) => {
+        const source: DeviceInventorySource = { tool: run.tool, ok: false, detail };
+        if (missing) source.notInstalled = true;
+        return { source, devices: [] as DeviceInventoryEntry[] };
+      };
       const result = await deps.exec(slotId, slotVars.repo, run.cmd, TOOL_TIMEOUT_MS);
       if (result.exitCode !== 0) {
-        return {
-          source: {
-            tool: run.tool,
-            ok: false,
-            detail: result.stderr?.trim() || `exit ${result.exitCode}`,
-            ...(isToolMissing(run, result) ? { notInstalled: true } : {}),
-          } satisfies DeviceInventorySource,
-          devices: [] as DeviceInventoryEntry[],
-        };
+        const stderr = result.stderr?.trim() ?? '';
+        return unread(stderr || `exit ${result.exitCode}`, isToolMissing(run, stderr));
       }
       try {
         return {
@@ -459,16 +441,8 @@ export async function readDeviceInventory(
         // Handled, not swallowed: output we cannot parse is output we cannot
         // treat as evidence, so the source is marked unread and the rule above
         // fails open for the keys it covers.
-        return {
-          source: {
-            tool: run.tool,
-            ok: false,
-            detail: `unparseable ${run.tool} output: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          } satisfies DeviceInventorySource,
-          devices: [] as DeviceInventoryEntry[],
-        };
+        const reason = error instanceof Error ? error.message : String(error);
+        return unread(`unparseable ${run.tool} output: ${reason}`);
       }
     }),
   );
