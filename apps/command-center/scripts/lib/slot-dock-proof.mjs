@@ -95,8 +95,11 @@ export function dockParts(ctx, { visit, reloaded, log }) {
 
     await drive.click(dockButton('left'));
     await drive.click(testid('slot-rail-panel'));
-    const first = await ide((s) => s.panel === 'host-terminal' && s.chat, 'Terminal below');
+    const first = await ide((s) => s.panel === 'task' && s.chat, 'Task below');
+    assert.match((await drive.state()).hash, /tab=task/, 'which the address names');
     assert.equal(first.ide.panelTabs, 'host-terminal task problems', 'and no second Chat');
+    await drive.click(panelTab('host-terminal'));
+    await ide((s) => s.panel === 'host-terminal' && s.chat, 'Terminal beside the chat');
     await drive.click(panelTab('task'));
     const left = await ide(besides('left'), 'the chat left of the files, Task below the editor');
     await sameChat('docked left');
@@ -222,6 +225,7 @@ export function dockParts(ctx, { visit, reloaded, log }) {
     await ide((s) => /committed\.ts/.test(s.editors) && !s.sidebar && s.panel, 'the file');
     await drive.click(activity('files'));
     await ide((s) => s.sidebar === 'files' && !s.box.editor && s.panel, 'a list');
+    assert.equal(await drive.read(`return ids('slot-divider-right').length`), 0, 'nothing to size');
     await drive.click(testid('slot-rail-editor'));
     await ide((s) => s.box.editor && !s.sidebar && s.panel, 'the file again');
     await resize(page, 1600, 1000, false);

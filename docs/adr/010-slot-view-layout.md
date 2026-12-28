@@ -204,7 +204,7 @@ Amendment 3 moved the whole panel, so a chat beside the editor took Terminal, Ta
 | `right` (default) | Activity bar and sidebar, editor over the panel, chat, rail                                    |
 | `bottom`          | Activity bar and sidebar, editor over the panel, rail. The chat is the first tab of that panel |
 
-**Beside the editor, the chat and the panel are independent.** The chat has the full height. The panel holds Terminal, Task, Problems and the other tools, never a second Chat tab, and is closed until the operator or a link opens it. Each has its own button in the rail and its own size. A panel that opens without a chosen tool shows the first one, but never a gate.
+**Beside the editor, the chat and the panel are independent.** The chat has the full height. The panel holds Terminal, Task, Problems and the other tools, never a second Chat tab, and is closed until the operator or a link opens it. Each has its own button in the rail and its own size. It opens with Task until another tool is chosen, never with a gate, and the address names the tool it shows.
 
 **Changing the dock shows the chat and keeps the panel.** Docked below, the chat becomes the tab on screen. When it leaves, the panel has its last tool again if it was open. A slot without structured chat has its terminal in place of the chat.
 

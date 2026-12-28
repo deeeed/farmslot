@@ -9,7 +9,7 @@ import { hostname } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { pressHistory } from './lib/proof-keyboard.mjs';
+import { keyboard, pressHistory } from './lib/proof-keyboard.mjs';
 import {
   env,
   log,
@@ -156,6 +156,8 @@ async function historyKeys(ctx, size) {
   ])
     for (const expected of order) {
       const from = await at();
+      // Alt with an arrow belongs to a terminal that has the focus, so the operator leaves it first.
+      if (held === 'Alt') await keyboard(page).press('Escape', 8);
       await pressHistory(page, key, held);
       const deadline = Date.now() + 2_000;
       while ((await at()) === from && Date.now() < deadline) await delay(30);

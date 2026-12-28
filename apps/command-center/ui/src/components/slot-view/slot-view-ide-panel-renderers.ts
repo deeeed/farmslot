@@ -159,10 +159,7 @@ export function renderPanel(view: SlotView) {
   const layout = view._workbench;
   const shown = layout.sees('panel');
   const tabs = panelTabs(view);
-  const { panelTool } = layout.tools;
-  // Without the chat's tab another tool stands in until one is chosen, never a gate by itself.
-  const standIn = tabs.find(({ tool }) => tool !== 'gate')?.tool ?? 'task';
-  const active = tabs.some(({ tool }) => tool === panelTool) ? panelTool : standIn;
+  const { panelTool: active } = layout.tools;
   const above = layout.sees('editor') || layout.sees('streams');
   return html`${shown && above && !layout.narrow ? renderIdeDivider(layout, 'bottom', -1) : nothing}
     <section
@@ -224,7 +221,8 @@ export function renderChat(view: SlotView) {
   const layout = view._workbench;
   const { detached, panelDock: dock } = layout;
   const shown = layout.sees('chat');
-  const beside = layout.sees('sidebar') || layout.sees('editor') || layout.sees('streams');
+  // Beside a list alone the chat takes the rest of the room, so there is no size to choose.
+  const beside = layout.sees('editor') || layout.sees('streams');
   return html`${detached && shown && beside
       ? renderIdeDivider(layout, dock, dock === 'left' ? 1 : -1)
       : nothing}

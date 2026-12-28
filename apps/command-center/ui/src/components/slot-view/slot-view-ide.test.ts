@@ -129,9 +129,9 @@ test('the sidebar, the panel and their sizes are the same for every slot', () =>
   layout.resize('sidebar', 9_999, true);
   const other = arrive('b');
   assert.deepEqual([other.sees('chat'), other.sees('panel')], [false, true]);
-  assert.deepEqual([seen(other), other.size('sidebar')], ['', 600]);
+  assert.deepEqual([seen(other), other.size('sidebar')], ['task', 600]);
   other.toggleFiles();
-  assert.equal(seen(other), 'changes', 'it opens with the list it had');
+  assert.equal(seen(other), 'task changes', 'it opens with the list it had');
   other.setPanelDock('bottom');
   assert.deepEqual([other.panelDock, other.sees('panel')], ['bottom', true]);
 });
@@ -205,6 +205,27 @@ test('docked below the chat is a tab of the panel, which gets its tool back when
   assert.deepEqual(state(), [false, true, 'problems']);
   layout.setPanelDock('right');
   assert.deepEqual(state(), [true, true, 'problems'], 'the chat leaves the tool where it is');
+});
+
+test('the panel starts with Task, and the address names what it shows', () => {
+  const layout = arrive();
+  layout.togglePanel();
+  assert.equal(seen(layout), 'task files');
+  assert.equal(link(layout), '#slot/a?tab=task');
+  stored.clear();
+  assert.equal(seen(arrive('a', link(layout))), 'task files', 'for whoever opens it');
+});
+
+test('the tool the panel had is back after the chat was docked with it', () => {
+  const linked = arrive('a', '#slot/a?tab=problems');
+  linked.setPanelDock('bottom');
+  linked.setPanelDock('right');
+  assert.equal(seen(linked), 'problems files', 'also one a link opened');
+  linked.setPanelDock('bottom');
+  const reloaded = arrive();
+  assert.equal(reloaded.tools.panelTool, 'session');
+  reloaded.setPanelDock('left');
+  assert.equal(reloaded.tools.panelTool, 'problems', 'and after a reload');
 });
 
 test('a wide app sidebar never takes the chat away: the other parts take turns beside it', () => {

@@ -71,8 +71,8 @@ export class SlotLayout extends WorkbenchPanes {
   private width = 0;
   /** The part shown last: all a narrow screen shows, and what a tight one shows beside the chat. */
   area: IdeArea = 'panel';
-  /** What the panel showed before the chat took its place there. */
-  private lastTool: PanelTool = 'session';
+  /** What the panel shows without the chat. Every slot has a Task, so the panel starts with it. */
+  private lastTool: PanelTool = 'task';
   /** Tools shown since the slot arrived: those keep what was typed in them while hidden. */
   readonly opened = new Set<string>();
 
@@ -135,6 +135,8 @@ export class SlotLayout extends WorkbenchPanes {
 
   setPanelDock(dock: PanelDock): void {
     const { panelTool: tool } = this.tools;
+    // What a link opened is no choice of the operator yet, and the chat now takes its place.
+    if (tool !== 'session') this.lastTool = tool;
     const wasBelow = this.panelDock === 'bottom';
     const below = dock === 'bottom';
     this.saveChoices({ dock });
@@ -405,16 +407,18 @@ export class SlotLayout extends WorkbenchPanes {
 
   protected override savedParts(): object {
     const { panelTool: tool, streams, device } = this.own;
-    return { tools: { panel: tool, streams, device } };
+    return { tools: { panel: tool, last: this.lastTool, streams, device } };
   }
 
   protected override ownerChanged(saved: unknown): void {
     this.opened.clear();
-    this.lastTool = 'session';
+    this.lastTool = 'task';
     this.own = this.initialTools();
     if (!isRecord(saved) || !isRecord(saved.tools)) return;
-    const { panel, streams, device } = saved.tools;
-    this.own.panelTool = this.lastTool = panelTool(panel);
+    const { panel, last, streams, device } = saved.tools;
+    this.own.panelTool = panelTool(panel);
+    const tool = [panelTool(panel), panelTool(last)].find((name) => name !== 'session');
+    if (tool) this.lastTool = tool;
     this.own.streams = streams === true;
     this.own.device = typeof device === 'string' ? device : '';
   }
