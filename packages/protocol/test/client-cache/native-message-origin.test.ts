@@ -37,6 +37,8 @@ test('a relay names the session that sent it', () => {
   assert.equal(sender('[from: worker | waiting] worker is waiting on approval 1'), 'worker');
   assert.equal(sender('[from: api | web] both done'), 'api | web');
   assert.equal(sender('[from: fix [cli] paths] done'), 'fix [cli] paths');
+  assert.equal(sender('[from: fix [[wiki links]]] see [1]'), 'fix [[wiki links]]');
+  assert.equal(sender('[from: fix [cli] done'), 'fix [cli');
 });
 
 test('every wake the gateway formats is a watch', () => {

@@ -9,11 +9,24 @@ export interface NativeUserMessageOrigin {
 
 const OPERATOR: NativeUserMessageOrigin = { kind: 'operator', name: 'You', label: 'You' };
 
-/** Session names are free text, so a name may itself hold a bracketed part. */
-const RELAY_PREFIX = /^\s*\[from:((?:[^[\]\n]|\[[^[\]\n]*\])+)\]/iu;
+const RELAY_PREFIX = /^\s*\[from:([^\n]*)/iu;
 /** The gateway adds this to a sender that is waiting for an answer; it is not part of the name. */
 const WAITING_SUFFIX = /\s\|\s*waiting\s*$/iu;
 const WATCH_PREFIX = /^\s*\[watch:([a-z][a-z-]*)\]/u;
+
+/** Names are free text and may hold brackets, so the tag ends where its own bracket closes. */
+function relaySender(text: string): string | undefined {
+  const line = RELAY_PREFIX.exec(text)?.[1];
+  if (line === undefined) return undefined;
+  let depth = 1;
+  for (let index = 0; index < line.length; index++) {
+    if (line[index] === '[') depth++;
+    else if (line[index] === ']' && --depth === 0) return line.slice(0, index);
+  }
+  // A name with an unmatched bracket never balances: the first closing one is the best guess.
+  const end = line.indexOf(']');
+  return end < 0 ? undefined : line.slice(0, end);
+}
 
 /**
  * Tells the operator's own messages from relays another session sent and wakes a watch queued.
@@ -26,6 +39,6 @@ export function classifyNativeUserMessage(text: string): NativeUserMessageOrigin
     const label = `Watch · ${watch}`;
     return { kind: 'watch', name: label, label };
   }
-  const sender = RELAY_PREFIX.exec(text)?.[1]?.replace(WAITING_SUFFIX, '').trim();
+  const sender = relaySender(text)?.replace(WAITING_SUFFIX, '').trim();
   return sender ? { kind: 'worker', name: sender, label: `From ${sender}` } : OPERATOR;
 }

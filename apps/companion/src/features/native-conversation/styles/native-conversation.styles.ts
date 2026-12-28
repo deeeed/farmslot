@@ -232,9 +232,6 @@ export const nativeStyles = StyleSheet.create({
     borderRadius: radii.sm,
     backgroundColor: colors.accentDim,
     color: '#ffffff',
-    fontSize: fonts.sizeXs,
-    fontWeight: '700',
-    lineHeight: 14,
   },
   authorBadgeRelay: { backgroundColor: colors.bgCardHover, color: colors.textSecondary },
   code: {

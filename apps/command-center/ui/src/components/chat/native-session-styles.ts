@@ -354,6 +354,14 @@ export const nativeSessionStyles = css`
     border: 1px dashed ${unsafeCSS(colors.borderControl)};
     border-left: 4px solid ${unsafeCSS(colors.borderControl)};
   }
+  /* A session name can be long: shorten it before the preview and Cancel lose their room. */
+  .reply-banner .reply-banner-author {
+    flex-shrink: 1;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .author-badge {
     display: inline-block;
     max-width: 100%;

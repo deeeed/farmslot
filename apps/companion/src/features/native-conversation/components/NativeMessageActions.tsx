@@ -95,9 +95,11 @@ export function NativeCopyableCard({
           style={styles.cardHeaderLabel}
         >
           <Text
-            style={
-              origin ? [styles.authorBadge, relay && styles.authorBadgeRelay] : styles.cardRole
-            }
+            style={[
+              styles.cardRole,
+              origin && styles.authorBadge,
+              relay && styles.authorBadgeRelay,
+            ]}
           >
             {roleLabel}
           </Text>

@@ -64,28 +64,34 @@ mock.module('../../native-files/NativeTurnChanges', {
   namedExports: { NativeTurnChangesList: () => null },
 });
 mock.module('./NativeFileRestore', { namedExports: { NativeFileRestore: () => null } });
+/** The Reply action of each card rendered since a test last emptied this. */
+const replies: Array<() => void> = [];
 mock.module('./NativeMessageActions', {
   namedExports: {
     NativeCopyableCard: ({
       roleLabel,
       origin,
+      onReply,
       testID,
       footer,
       children,
     }: {
       roleLabel: string;
       origin?: string;
+      onReply?: () => void;
       testID?: string;
       footer?: ReactNode;
       children?: ReactNode;
-    }) =>
-      React.createElement(
+    }) => {
+      if (onReply) replies.push(onReply);
+      return React.createElement(
         'div',
         { 'data-testid': testID, 'data-origin': origin },
         React.createElement('span', {}, roleLabel),
         children,
         footer,
-      ),
+      );
+    },
     NativeCopyButton: ({
       action = 'Copy',
       testID = 'companion-native-copy',
@@ -274,16 +280,24 @@ test('NativeTimelineCard renders turn telemetry pill below assistant answers', a
 
 test('NativeTimelineCard tags relays and watch wakes with who sent them, not You', async () => {
   const NativeTimelineCard = await loadNativeTimelineCard();
-  for (const [text, origin, badge] of [
-    ['Ship it', 'operator', 'You'],
-    ['Why [from: worker]?', 'operator', 'You'],
-    ['[from: worker | waiting] approve?', 'worker', 'From worker'],
-    ['[watch:interval] tick 1/3', 'watch', 'Watch · interval'],
+  for (const [text, origin, badge, author] of [
+    ['Ship it', 'operator', 'You', 'You'],
+    ['Why [from: worker]?', 'operator', 'You', 'You'],
+    ['[from: worker | waiting] approve?', 'worker', 'From worker', 'worker'],
+    ['[watch:interval] tick 1/3', 'watch', 'Watch · interval', 'Watch · interval'],
   ] as const) {
     const [entry] = nativeTimeline([event(1, 'command.submitted', { text })]);
+    const targets: string[][] = [];
+    replies.length = 0;
     const markup = renderToStaticMarkup(
-      React.createElement(NativeTimelineCard, { entry, onDisclosure: () => {} }),
+      React.createElement(NativeTimelineCard, {
+        entry,
+        onDisclosure: () => {},
+        onReply: (...target) => void targets.push(target),
+      }),
     );
     assert.ok(markup.includes(`data-origin="${origin}"><span>${badge}</span>`), markup);
+    replies[0]?.();
+    assert.deepEqual(targets, [['user', author, text]]);
   }
 });
