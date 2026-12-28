@@ -516,7 +516,9 @@ function referenceWord(word, cwd) {
 
 // Quoted text and escapes stay whole, so `Some App-ref` is one operand and `"a|b"` one pattern.
 const COMMANDS = /(?:\\[^]|"(?:\\[^]|[^"\\])*"|'[^']*'|[^;|&\n()`"'\\])+/g;
-const OPERANDS = /(?:\\[^]|"(?:\\[^]|[^"\\])*"|'[^']*'|[^\s"'\\<>])+/g;
+const WORD = `(?:\\\\[^]|"(?:\\\\[^]|[^"\\\\])*"|'[^']*'|[^\\s"'\\\\<>])`;
+const OPERANDS = new RegExp(`\\d*[<>]+\\s*${WORD}*|${WORD}+`, 'g');
+const REDIRECT = /^\d*[<>]+\s*/;
 const unquoted = (operand) =>
   operand.replace(
     /\\([^])|"((?:\\[^]|[^"\\])*)"|'([^']*)'/g,
@@ -532,29 +534,52 @@ function isLink(target) {
   }
 }
 
+// Recursive tools, each with its short options that take a value.
+const SEARCHES = {
+  find: '',
+  fd: 'etEdjcoS',
+  rg: 'ABCmgtTefjdErM',
+  ag: 'ABCmgG',
+  grep: 'ABCmefdD',
+  tree: 'LPIoH',
+  du: 'dBtI',
+  cp: '',
+  ls: '',
+};
+const LONG_VALUE =
+  /^--(?:regexp|file|i?glob|type(?:-not)?|include|exclude(?:-dir)?|extension|max-(?:count|depth)|(?:after-|before-)?context)$/;
+const searchName = (word) => path.basename(word).replace(/^[ef](?=grep$)/, '');
+
 /** Where a recursive search in this command starts: its operands, without a search pattern. */
 function searchRoots(operands) {
-  const at = operands.findIndex((word) => /(?:^|\/)(?:find|fd|rg|ag|tree|du|[ef]?grep|cp|ls)$/.test(word));
+  const at = operands.findIndex((word) => Object.hasOwn(SEARCHES, searchName(word)));
   if (at < 0) return [];
-  const name = path.basename(operands[at]);
-  const rest = operands.slice(at + 1);
-  const option = (pattern) => rest.some((word) => pattern.test(word));
-  if (/grep$|^cp$/.test(name) && !option(/^-[A-Za-z]*[rR]|^--recursive$/)) return [];
-  if (name === 'ls' && !option(/^-[A-Za-z]*R|^--recursive$/)) return [];
-  let pattern =
-    name === 'fd' ||
-    (/^(?:rg|ag)$|grep$/.test(name) &&
-      !option(/^-[A-Za-z]*[ef]$|^--(?:regexp|file|files)(?:=|$)/));
-  const roots = [];
-  for (let index = 0; index < rest.length; index++) {
-    const word = rest[index];
-    if (word.startsWith('-') && word !== '-') {
-      // find's own tests follow its roots; elsewhere these options take the next operand.
-      if (name === 'find' && !/^-[HLPEXdsx]+$/.test(word)) break;
-      if (/^-[A-Za-z]*[ABCmgtTjef]$|^--(?:regexp|file|glob|iglob|type)$/.test(word)) index++;
-    } else if (pattern) pattern = false;
-    else roots.push(word);
+  const name = searchName(operands[at]);
+  let recursive = !['grep', 'cp', 'ls'].includes(name);
+  let pattern = ['fd', 'rg', 'ag', 'grep'].includes(name);
+  const plain = [];
+  for (let index = at + 1; index < operands.length; index++) {
+    const word = operands[index];
+    if (!/^-./.test(word)) {
+      plain.push(word);
+    } else if (word.startsWith('--')) {
+      if (word === '--recursive') recursive = true;
+      if (name !== 'fd' && /^--(?:regexp|file|files)(?:=|$)/.test(word)) pattern = false;
+      if (LONG_VALUE.test(word)) index++;
+    } else if (name === 'find') {
+      // Its tests follow its roots.
+      if (!/^-[HLPEXdsx]+$/.test(word)) break;
+    } else {
+      // `-rnA 3`, `-rnA3`: the first option that takes a value ends the group.
+      const end = [...word].findIndex((letter, n) => n > 0 && SEARCHES[name].includes(letter));
+      const flags = end < 0 ? word : word.slice(0, end);
+      if (flags.includes('R') || (name !== 'ls' && flags.includes('r'))) recursive = true;
+      if (['rg', 'grep'].includes(name) && 'ef'.includes(word[end] ?? ' ')) pattern = false;
+      if (end === word.length - 1) index++;
+    }
   }
+  if (!recursive) return [];
+  const roots = pattern ? plain.slice(1) : plain;
   return roots.length ? roots : ['.'];
 }
 
@@ -565,12 +590,14 @@ function referenceCommand(command, start) {
     (name ?? plain) === 'PWD' ? cwd : (process.env[name ?? plain] ?? fallback ?? text);
   for (const quoted of command.match(COMMANDS) ?? []) {
     const part = quoted.replace(/\$\{(\w+)(?::?-([^}]*))?\}|\$(\w+)/g, variable);
-    const operands = (part.match(OPERANDS) ?? []).map(unquoted);
+    const tokens = part.match(OPERANDS) ?? [];
+    const operands = tokens.filter((token) => !REDIRECT.test(token)).map(unquoted);
+    const targets = tokens.map((token) => unquoted(token.replace(REDIRECT, '')));
     // Also the pieces of each operand, for a path inside code, an option or a list.
     const words = part
       .split(/[\s"'<>=:;|&()`]+|,(?![^{}]*\})/)
       .map((word) => word?.replace(/^-[A-Za-z](?=[~/.])/, ''))
-      .concat(operands.map((word) => word.replace(/^[\w-]+=/, '')));
+      .concat(targets.map((word) => word.replace(/^[\w-]+=/, '')));
     for (const word of words) {
       // No longer path exists.
       if (!word || word.length > 1024) continue;
@@ -1835,14 +1862,12 @@ def ignored_moves(repo, keep, roots=None, whole=()):
             if (root / path / '.git').exists():
                 scan(root / path, prefix + path + '/')
     scan(repo, '')
-    # These move whole, kept entries included: the trial deletes them before its worker starts.
-    # A tracked one is Git's to restore, and one behind a link is never deleted.
-    for root in whole:
-        entry = repo / root
-        if (os.path.lexists(entry) and entry.parent.resolve() == entry.parent
-                and not any(root == move or root.startswith(move + '/') for move in moves)
-                and not git(repo, 'ls-files', '-z', '--', root).stdout):
-            moves = [move for move in moves if not move.startswith(root + '/')] + [root]
+    if whole:
+        # The trial deletes these before its worker starts, so kept entries in them move too.
+        inside_whole = lambda rel: any(rel == root or rel.startswith(root + '/') for root in whole)
+        moves = [move for move in moves if not inside_whole(move)]
+        moves += [move for move in ignored_moves(repo, [], whole)
+                  if not any(move.startswith(other + '/') for other in moves)]
     return moves
 
 

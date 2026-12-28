@@ -732,11 +732,19 @@ test('recipe paths a no-recipe trial deletes are parked whole and return', async
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, 'original\n');
   }
+  // A tracked file keeps its place; the ignored one beside it is parked.
+  const tracked = path.join(repo, 'temp/recipe/runs/.gitkeep');
+  originals.push(path.join(repo, 'temp/recipe/runs/node_modules/b.js'));
+  mkdirSync(path.dirname(originals.at(-1)!), { recursive: true });
+  for (const file of [originals.at(-1)!, tracked]) writeFileSync(file, 'original\n');
+  git(repo, 'add', '-f', tracked);
+  spec.baseSha = commit(repo, 'tracked recipe file');
   const keepIgnored = [...spec.keepIgnored!, 'temp/recipe/calls'];
   const trial = { ...spec, keepIgnored, parkWhole: recipeCheckoutRoots() };
   assert.equal(command('isolate', trial).status, 'isolated');
   for (const file of originals) assert.equal(existsSync(file), false, file);
   assert.equal(existsSync(path.join(repo, 'node_modules/pkg/index.js')), true);
+  assert.equal(existsSync(tracked), true);
   await prepareRecipeFiles(repo, []);
   assert.equal(command('restore', trial).status, 'restored');
   for (const file of originals) assert.equal(readFileSync(file, 'utf8'), 'original\n', file);
