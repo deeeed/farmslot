@@ -4,7 +4,13 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
-import { assertLegacy, fixture, put, saveJournal } from './paths-migrate.test-support.js';
+import {
+  assertLegacy,
+  copyMoves,
+  fixture,
+  put,
+  saveJournal,
+} from './paths-migrate.test-support.js';
 import { inventory } from './paths-migrate-io.js';
 
 for (const copy of [false, true])
@@ -29,7 +35,7 @@ for (const copy of [false, true])
     }
     const expected = await inventory(task);
     const plan = await planMigration(f.options);
-    if (copy) for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+    if (copy) await copyMoves(plan);
     await saveJournal(plan);
     await migratePaths(f.options, 'apply');
     const movedTask = path.join(plan.dataRoot, 'run-archive/run-a/old-generation/task');
@@ -90,7 +96,7 @@ for (const copy of [false, true])
     await symlink(`${externalAlias}/../proof.txt`, path.join(task, 'external-alias-link'));
     const before = await inventory(task);
     const plan = await planMigration(f.options);
-    if (copy) for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+    if (copy) await copyMoves(plan);
     await saveJournal(plan);
     await migratePaths(f.options, 'apply');
     const movedTask = path.join(plan.dataRoot, 'run-archive/run-a/old-generation/task');

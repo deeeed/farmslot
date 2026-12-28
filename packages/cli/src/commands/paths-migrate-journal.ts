@@ -122,7 +122,8 @@ function assertStep(step: unknown): asserts step is MigrationStep {
     if (
       !absolute(step.source) ||
       !['copy', 'rename'].includes(String(step.method)) ||
-      !record(step.expected)
+      !record(step.expected) ||
+      (step.linksOnly !== undefined && (step.linksOnly !== true || step.method !== 'rename'))
     )
       throw new Error('Invalid migration move');
   } else throw new Error('Invalid migration step kind');

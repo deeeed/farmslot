@@ -1,0 +1,3 @@
+- `farmslot paths migrate` plans same-volume moves without reading or hashing the files in them, so planning a home with millions of files no longer takes over an hour or gigabytes of memory. Cross-volume moves are still hashed and checked for space.
+- `paths migrate` renames a same-volume tree that contains absolute links to itself and updates those links, instead of copying the whole tree.
+- `paths migrate` lists symlinks that were already broken outside the old home as warnings and moves them unchanged. It reports every link the migration would break, not just the first.

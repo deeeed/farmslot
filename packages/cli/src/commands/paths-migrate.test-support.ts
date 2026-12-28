@@ -1,11 +1,12 @@
 /** Shared fixture and assertions for the paths-migrate test files. */
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext } from 'node:test';
+import { promisify } from 'node:util';
 
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { openRunBundleStore } from '@farmslot/run-bundle';
@@ -13,8 +14,11 @@ import { openRunBundleStore } from '@farmslot/run-bundle';
 import { type MigrationOptions, type MigrationPlan } from './paths-migrate.js';
 import { info, inventory } from './paths-migrate-io.js';
 import { writeJournal } from './paths-migrate-journal.js';
+import { hashForCopy } from './paths-migrate-links.js';
 import { type WriteStep } from './paths-migrate-plan.js';
 import { json, renderWrite } from './paths-migrate-rewrite.js';
+
+const run = promisify(execFile);
 
 export async function put(file: string, value: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
@@ -128,6 +132,34 @@ export async function saveJournal(plan: MigrationPlan): Promise<void> {
   await mkdir(path.dirname(plan.journal), { recursive: true });
   await writeJournal(plan);
 }
+/** Plan every move as a copy between volumes, as if source and target were on different ones. */
+export async function copyMoves(plan: MigrationPlan): Promise<void> {
+  for (const step of plan.steps) if (step.kind === 'move') await hashForCopy(step);
+}
+/** A writable directory on another volume than the fixture, or nothing where none can be made. */
+export async function secondVolume(t: TestContext): Promise<string | undefined> {
+  const base = await realpath(tmpdir());
+  if (process.platform === 'linux') {
+    const memory = await info('/dev/shm');
+    if (!memory || memory.dev === (await info(base))?.dev) return undefined;
+    const root = await mkdtemp('/dev/shm/farm-migrate-');
+    t.after(() => rm(root, { recursive: true, force: true }));
+    return root;
+  }
+  if (process.platform !== 'darwin') return undefined;
+  const root = await mkdtemp(path.join(base, 'farm-migrate-volume-'));
+  const image = path.join(root, 'volume.dmg');
+  const mount = path.join(root, 'mount');
+  await mkdir(mount);
+  t.after(async () => {
+    if ((await info(mount))?.dev !== (await info(root))?.dev)
+      await run('hdiutil', ['detach', '-force', mount]);
+    await rm(root, { recursive: true, force: true });
+  });
+  await run('hdiutil', ['create', '-size', '32m', '-fs', 'HFS+', '-volname', 'farm', image]);
+  await run('hdiutil', ['attach', '-nobrowse', '-mountpoint', mount, image]);
+  return mount;
+}
 /** Run a real process from `entry` until the test ends. Its default package is nobody's service. */
 export async function startService(
   t: TestContext,
@@ -212,6 +244,15 @@ export async function assertMigrated(f: MigrationFixture, plan: MigrationPlan) {
   );
   for (const step of plan.steps)
     if (step.kind === 'move') {
+      if (step.linksOnly) {
+        // The fixture snapshot covers file contents; a rename records only the tree's links.
+        for (const [relative, { kind }] of Object.entries(step.expected)) {
+          const moved = await info(path.join(step.target, relative));
+          assert.equal(moved?.isSymbolicLink(), kind === 'link', path.join(step.target, relative));
+          assert.equal(moved?.isDirectory(), kind === 'directory');
+        }
+        continue;
+      }
       const actual = await inventory(step.target);
       for (const [relative, expected] of Object.entries(step.expected))
         if (!rewritten.has(path.join(step.target, relative)))

@@ -18,7 +18,6 @@ import {
 } from './paths-migrate-home.js';
 import {
   assertIdentity,
-  assertMigratedLinks,
   assertUnredirected,
   atomicFile,
   type ContentIdentity,
@@ -27,13 +26,12 @@ import {
   fileIdentity,
   hasCode,
   info,
-  movedInventory,
-  MoveIndex,
   removeVerifiedSource,
   syncDirectory,
   verified,
 } from './paths-migrate-io.js';
 import { journalStamp, latestJournal, MigrationJournal } from './paths-migrate-journal.js';
+import { assertMigratedLinks, movedInventory, MoveIndex } from './paths-migrate-links.js';
 import { assertOffline } from './paths-migrate-offline.js';
 import {
   type MigrationOptions,
@@ -80,7 +78,7 @@ async function assertSafe(
 ): Promise<void> {
   if (plan.conflicts.length) throw new Error(`Migration conflicts:\n${plan.conflicts.join('\n')}`);
   await assertOffline(plan, env);
-  await assertMigratedLinks(new MoveIndex(plan.steps, plan.sourceDirs));
+  await assertMigratedLinks(new MoveIndex(plan.steps, plan.sourceDirs), plan.sourceHome);
   const unredirected = new Set<string>();
   for (const mapping of plan.mappings) {
     await assertUnredirected(mapping.source, unredirected);
@@ -148,9 +146,65 @@ async function ensureDirectory(migration: Migration, directory: string): Promise
     await migration.journal.record({ event: 'directory', path: directory });
   await createDirectory(directory);
 }
+/** A rename keeps the tree itself, so only its root and rewritten links are checked. */
+async function assertRoot(file: string, step: MoveStep): Promise<void> {
+  const value = await info(file);
+  const expected = step.expected[''];
+  const same =
+    expected?.kind === 'link'
+      ? value?.isSymbolicLink() && (await readlink(file)) === expected.digest
+      : expected?.kind === 'directory'
+        ? value?.isDirectory()
+        : value && !value.isDirectory() && !value.isSymbolicLink();
+  if (!same) throw new Error(`Migration root changed: ${file}`);
+}
+/** Point the moved tree's absolute links at its new location, or back at the original one. */
+async function relink(migration: Migration, step: MoveStep, rollback = false): Promise<void> {
+  const destination = await movedInventory(step, migration.index);
+  for (const [relative, { digest: before }] of Object.entries(step.expected)) {
+    const body = destination[relative].digest;
+    if (body === before) continue;
+    const target = path.join(step.target, relative);
+    if (rollback) {
+      // Changed or deleted since the migration: it goes back as it is, like the files around it.
+      const current = (await info(target))?.isSymbolicLink() ? await readlink(target) : undefined;
+      if (current !== before && current !== body) continue;
+    }
+    await symlinkStep(
+      migration.plan,
+      { kind: 'symlink', target, before, body, rewrites: [] },
+      rollback,
+    );
+  }
+}
+async function renameStep(migration: Migration, step: MoveStep): Promise<void> {
+  const source = await info(step.source);
+  const target = await info(step.target);
+  if (source && target) throw new Error(`Migration target exists with source: ${step.target}`);
+  if (!source && !target) throw new Error(`Migration source and target missing: ${step.source}`);
+  await assertRoot(source ? step.source : step.target, step);
+  if (source) {
+    await rename(step.source, step.target);
+    await syncDirectory(path.dirname(step.source));
+    await syncDirectory(path.dirname(step.target));
+  }
+  await relink(migration, step);
+}
+async function undoRename(migration: Migration, step: MoveStep): Promise<void> {
+  if (await info(step.target)) {
+    if (await info(step.source)) throw new Error(`Rollback source exists: ${step.source}`);
+    await assertRoot(step.target, step);
+    await relink(migration, step, true);
+    await createDirectory(path.dirname(step.source));
+    await rename(step.target, step.source);
+  }
+  await syncDirectory(path.dirname(step.source));
+  if (await info(path.dirname(step.target))) await syncDirectory(path.dirname(step.target));
+}
 async function moveStep(migration: Migration, step: MoveStep, index: number): Promise<void> {
   const { plan, journal } = migration;
   await ensureDirectory(migration, path.dirname(step.target));
+  if (step.linksOnly) return renameStep(migration, step);
   const source = await info(step.source);
   const target = await info(step.target);
   const destination = await movedInventory(step, migration.index);
@@ -275,10 +329,11 @@ async function undoWrite(
 }
 async function undoMove(migration: Migration, step: MoveStep, index: number): Promise<void> {
   const { plan, journal } = migration;
-  const destination = await movedInventory(step, migration.index);
   await assertUnredirected(
     step.expected['']?.kind === 'link' ? path.dirname(step.source) : step.source,
   );
+  if (step.linksOnly) return undoRename(migration, step);
+  const destination = await movedInventory(step, migration.index);
   if (await info(step.target)) {
     if (step.rollbackPhase !== 'copy-verified') await assertIdentity(step.target, destination);
     await createDirectory(path.dirname(step.source));

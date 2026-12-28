@@ -30,6 +30,7 @@ import {
   startService,
 } from './paths-migrate.test-support.js';
 import { info, inventory } from './paths-migrate-io.js';
+import { hashForCopy } from './paths-migrate-links.js';
 import { json } from './paths-migrate-rewrite.js';
 
 test('plan is read-only; apply rewrites all owners and rollback restores legacy bytes', async (t) => {
@@ -38,7 +39,7 @@ test('plan is read-only; apply rewrites all owners and rollback restores legacy 
   const plan = await migratePaths(f.options, 'plan');
   assert.deepEqual(plan.conflicts, []);
   assert.ok(
-    plan.steps.some((step) => step.kind === 'move' && step.bytes > 0 && step.method === 'rename'),
+    plan.steps.some((step) => step.kind === 'move' && step.linksOnly && step.method === 'rename'),
   );
   for (const name of [
     'bundle-store.json',
@@ -248,7 +249,7 @@ test('copy verification refuses mutated bytes and preserves the source', async (
   const plan = await planMigration(f.options);
   const move = plan.steps.find((step) => step.kind === 'move');
   assert.ok(move && move.kind === 'move');
-  move.method = 'copy';
+  await hashForCopy(move);
   await saveJournal(plan);
   const file = (await files(move.source))[0];
   await writeFile(file, 'changed after planning');

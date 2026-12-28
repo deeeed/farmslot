@@ -4,7 +4,13 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
-import { assertLegacy, fixture, put, saveJournal } from './paths-migrate.test-support.js';
+import {
+  assertLegacy,
+  copyMoves,
+  fixture,
+  put,
+  saveJournal,
+} from './paths-migrate.test-support.js';
 import { info, inventory } from './paths-migrate-io.js';
 
 test('sibling alias traversal refuses at plan without mutation', async (t) => {
@@ -50,7 +56,15 @@ for (const partial of [false, true])
     await saveJournal(plan);
     const before = await inventory(f.root);
     const refusal = {
-      message: `Migration symlink traverses another migration source: ${alias.source}`,
+      message: [
+        [alias.source, task],
+        [path.join(task, 'proof-link'), alias.source],
+        [path.join(task, 'through'), alias.source],
+      ]
+        .map(
+          ([link, at]) => `Migration symlink traverses another migration source: ${link} -> ${at}`,
+        )
+        .join('\n'),
     };
     for (const mode of ['apply', 'rollback'] as const) {
       await assert.rejects(migratePaths(f.options, mode), refusal);
@@ -72,7 +86,7 @@ for (const copy of [false, true])
     const expected = await inventory(task);
     const plan = await planMigration(f.options);
     assert.deepEqual(plan.conflicts, []);
-    if (copy) for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+    if (copy) await copyMoves(plan);
     await saveJournal(plan);
     await assert.rejects(
       migratePaths(f.options, 'apply', {
@@ -106,7 +120,6 @@ for (const copy of [false, true])
 for (const target of [
   'missing',
   'cycle',
-  'relative-escape',
   'moving-external',
   'missing-before-parent',
   'file-before-parent',
@@ -129,7 +142,6 @@ for (const target of [
       'file-trailing-slash': `${task}/proof.txt/`,
       'escaping-alias': `${task}/alias/../proof.txt`,
       cycle: link,
-      'relative-escape': '../../../../missing',
       'moving-external': path.join(f.home, 'task-pins/pin/provenance.json'),
     };
     await put(path.join(task, 'proof.txt'), 'proof');
