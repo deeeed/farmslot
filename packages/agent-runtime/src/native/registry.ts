@@ -3,17 +3,21 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { SafetyTier } from '@farmslot/protocol';
+import type { NativeAccountResetResult, SafetyTier } from '@farmslot/protocol';
 import { DEFAULT_CODEX_EFFORT, DEFAULT_PI_THINKING } from '@farmslot/protocol/contracts/runs';
 
 import { claudeProfileEnvironment, observeClaudeAccount } from './account-claude.js';
-import { codexProfileEnvironment, observeCodexAccount } from './account-codex.js';
+import { codexProfileEnvironment, observeCodexAccount, useCodexReset } from './account-codex.js';
 import { cursorProfileEnvironment, observeCursorAccount } from './account-cursor.js';
 import { observeGrokAccount } from './account-grok.js';
 import { observeOpenCodeAccount, opencodeProfileEnvironment } from './account-opencode.js';
 import { observePiAccount, piProfileEnvironment } from './account-pi.js';
 import { claudeSeatDirectory } from './account-quota.js';
-import type { NativeAccountObservation, NativeAccountProbeOptions } from './account-types.js';
+import type {
+  NativeAccountObservation,
+  NativeAccountProbeOptions,
+  NativeAccountResetOptions,
+} from './account-types.js';
 import {
   antigravityBinary,
   antigravityNativeAdapter,
@@ -124,6 +128,8 @@ export interface NativeRunnerDefinition {
     /** The observer returns per-account quota windows when asked for them. */
     reportsQuota?: boolean;
     observe(options: NativeAccountProbeOptions): Promise<NativeAccountObservation>;
+    /** Spends one banked limit reset. Absent when the runner has no supported way to. */
+    useReset?(options: NativeAccountResetOptions): Promise<NativeAccountResetResult>;
   };
 }
 
@@ -145,6 +151,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
       loginArgs: ['login'],
       reportsQuota: true,
       observe: observeCodexAccount,
+      useReset: useCodexReset,
     },
   },
   claude: {

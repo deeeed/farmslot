@@ -1,5 +1,7 @@
 /** Subscriptions screen model: masked emails, quota pace, and what each provider has left. */
-import type { FleetAccountSummary, SeatQuotaWindowModel } from './provider-quota-view.js';
+import type { FleetAccountSummary } from './provider-fleet-accounts.js';
+import type { SeatQuotaWindowModel } from './provider-quota-view.js';
+import type { AccountResetCredits } from './provider-usage-windows.js';
 import { formatResetCountdown } from './reset-countdown.js';
 
 /** Shown for a login whose host reports no account. Such rows are never merged by guesswork. */
@@ -19,6 +21,21 @@ export function maskEmail(email: string): string {
 export function accountDisplayName(email: string | null | undefined, revealed = false): string {
   if (!email) return UNIDENTIFIED_ACCOUNT_LABEL;
   return revealed ? email : maskEmail(email);
+}
+
+/** "2 banked resets, next expires in 3d"; null when the provider reports none. */
+export function resetCreditsLabel(
+  credits: AccountResetCredits | null | undefined,
+  nowMs: number,
+): string | null {
+  if (!credits?.availableCount) return null;
+  const count = credits.availableCount;
+  const expires = formatResetCountdown(credits.nextExpiresAt, nowMs);
+  return `${count} banked ${count === 1 ? 'reset' : 'resets'}${
+    expires
+      ? `, ${count === 1 ? '' : 'next '}expires ${expires === 'now' ? 'now' : `in ${expires}`}`
+      : ''
+  }`;
 }
 
 /** Points between use and even spending that are worth pointing out. */

@@ -1,0 +1,1 @@
+- Answer `native.account.useReset`, and refuse when the login is no longer the confirmed account.

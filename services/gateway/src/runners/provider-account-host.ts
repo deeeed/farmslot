@@ -28,7 +28,6 @@ import {
   type ConfiguredProviderSeat,
   configuredProviderSeats,
   loadActiveProviderProfiles,
-  loadProviderAccountsConfig,
   providerFailoverCandidates,
   type ResolvedProviderAccount,
   resolveProviderAccountForSlot,
@@ -38,7 +37,6 @@ import {
   earliestExhaustionExpiry,
   filterEligibleLabels,
   findActiveExhaustion,
-  isAccountExhausted,
   loadExhaustionLedger,
   markAccountExhausted,
   recordAccountSuccess,
@@ -461,12 +459,19 @@ export async function hostListProviderSeats(options: {
 export async function hostRecordAccountSuccess(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   label: string;
+  provider?: string;
 }): Promise<void> {
+  const { label, provider } = options;
   if (useInProcessLocal(options.vars)) {
-    recordAccountSuccess({ label: options.label });
+    recordAccountSuccess({ label, ...(provider ? { provider } : {}) });
     return;
   }
-  await runHostCli(options.vars, ['record-success', '--label', options.label]);
+  await runHostCli(options.vars, [
+    'record-success',
+    '--label',
+    label,
+    ...(provider ? ['--provider', provider] : []),
+  ]);
 }
 
 export async function hostGetActiveProfile(options: {
@@ -479,21 +484,4 @@ export async function hostGetActiveProfile(options: {
   }
   const parsed = await runHostCli(options.vars, ['get-active', '--provider', provider]);
   return typeof parsed.label === 'string' ? parsed.label : null;
-}
-
-/** Prefer label-only install args so the execution host expands credential paths. */
-export function buildProviderAccountInstallArgs(label: string | null | undefined): {
-  accountLabel?: string;
-  authSource?: null;
-} {
-  if (!label?.trim()) return {};
-  return { accountLabel: label.trim(), authSource: null };
-}
-
-export function hostHasProviderAccountsConfig(): boolean {
-  return loadProviderAccountsConfig() !== null;
-}
-
-export function hostIsAccountExhaustedLocal(label: string): boolean {
-  return isAccountExhausted(label, { ledger: loadExhaustionLedger() });
 }

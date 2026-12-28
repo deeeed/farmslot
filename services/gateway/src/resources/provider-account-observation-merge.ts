@@ -71,11 +71,21 @@ function mergeUsage(
     source: identity?.source ?? null,
     ...(quota?.windows?.length ? { windows: quota.windows } : {}),
     ...(quota?.observedAt ? { observedAt: quota.observedAt } : {}),
+    ...(quota?.resetCredits ? { resetCredits: quota.resetCredits } : {}),
     ...(error ? { error } : {}),
   };
   return Object.entries(merged).some(([key, value]) => key !== 'source' && value != null)
     ? merged
     : null;
+}
+
+/** A failed quota read leaves only the email: a vaguer name of the account, not another one. */
+function namedByEmail(
+  usage: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'>,
+): boolean {
+  const { accountEmail, accountIdentity } = usage;
+  const key = accountIdentity?.slice(accountIdentity.indexOf(':') + 1);
+  return !key || key === accountEmail?.trim().toLowerCase();
 }
 
 function sameIdentity(
@@ -84,7 +94,8 @@ function sameIdentity(
 ): boolean {
   return (
     (a?.accountEmail ?? null) === (b?.accountEmail ?? null) &&
-    (a?.accountIdentity ?? null) === (b?.accountIdentity ?? null)
+    ((a?.accountIdentity ?? null) === (b?.accountIdentity ?? null) ||
+      Boolean(a?.accountEmail && b && (namedByEmail(a) || namedByEmail(b))))
   );
 }
 
@@ -101,7 +112,11 @@ function isConfirmedAccountSwitch(
   prev: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
   next: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
 ): boolean {
-  if (prev?.accountIdentity && next?.accountIdentity) {
+  if (
+    prev?.accountIdentity &&
+    next?.accountIdentity &&
+    !(prev.accountEmail === next.accountEmail && (namedByEmail(prev) || namedByEmail(next)))
+  ) {
     return prev.accountIdentity !== next.accountIdentity;
   }
   if (prev?.accountEmail && next?.accountEmail) {
@@ -196,6 +211,7 @@ function mergeSeats(
       source: last.source,
       windows,
       ...(last.observedAt ? { observedAt: last.observedAt } : {}),
+      ...(last.resetCredits ? { resetCredits: last.resetCredits } : {}),
     };
   });
 }

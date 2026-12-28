@@ -17,10 +17,13 @@ import {
   type ProviderAccountsSnapshotResult,
   type ProviderQuotaRowModel,
   quotaSampleAge,
+  resetCreditsLabel,
   SUBSCRIPTIONS_VIEW as V,
   usageCacheHitRate,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
+
+import './subscription-resets.js';
 
 import { gateway } from '../../gateway-client.js';
 import { useViewState } from '../../utils/view-state.js';
@@ -221,6 +224,11 @@ export class SubscriptionsPanel extends LitElement {
     </div>`;
   }
 
+  private renderResets(account: FleetAccountSummary) {
+    const label = resetCreditsLabel(account.resetCredits, this.now);
+    return label ? html`<span data-testid="subscription-reset-count">${label}</span>` : nothing;
+  }
+
   private renderAccount(account: FleetAccountSummary, index: number) {
     const ref = account.accountRef ?? '';
     const selected = this.view.get(V.account);
@@ -252,6 +260,7 @@ export class SubscriptionsPanel extends LitElement {
                   ? 'read just now'
                   : 'sample age unknown'}</span
           >
+          ${this.renderResets(account)}
           <div>
             <button
               data-testid="subscription-expand"
@@ -269,7 +278,14 @@ export class SubscriptionsPanel extends LitElement {
       <div id=${detailId} class=${open ? 'detail' : ''} ?hidden=${!open}>
         ${open
           ? html`${this.renderUsage(account)}
-              <div>${account.seats.map((seat) => this.renderSeat(seat))}</div>`
+              <div>
+                <subscription-resets
+                  .account=${account}
+                  .revealed=${this.revealed}
+                  .now=${this.now}
+                ></subscription-resets>
+                ${account.seats.map((seat) => this.renderSeat(seat))}
+              </div>`
           : nothing}
       </div>
     </article>`;

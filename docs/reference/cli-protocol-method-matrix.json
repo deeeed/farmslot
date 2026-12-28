@@ -1142,9 +1142,17 @@
       "surface": "typed-command",
       "command": "farmslot project maturity"
     },
+    "providerAccounts.resetOptions": {
+      "surface": "na",
+      "note": "Settings → Subscriptions reads the banked resets of the account it opens."
+    },
     "providerAccounts.snapshot": {
       "surface": "typed-command",
       "command": "farmslot quota"
+    },
+    "providerAccounts.useReset": {
+      "surface": "na",
+      "note": "A person confirms this in Command Center. The gateway refuses CLI and service callers."
     },
     "recipe.cancel": {
       "surface": "rpc-only",

@@ -127,6 +127,12 @@
     "git.unstage": {
       "reason": "Slot Workspace git view (web UI)."
     },
+    "providerAccounts.resetOptions": {
+      "reason": "Settings → Subscriptions reads the banked resets of the account it opens."
+    },
+    "providerAccounts.useReset": {
+      "reason": "A person confirms this in Command Center. The gateway refuses CLI and service callers."
+    },
     "resource.observers.replace": {
       "reason": "Connection-bound collector interest replacement, sent by the shared client cache on its existing authenticated socket."
     },

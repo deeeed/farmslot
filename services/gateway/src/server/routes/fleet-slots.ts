@@ -49,6 +49,10 @@ import {
   fleetRefreshSlots,
   fleetRefreshSlotsCancel,
 } from '../../methods/fleet-refresh.js';
+import {
+  providerAccountsResetOptions,
+  providerAccountsUseReset,
+} from '../../methods/provider-account-resets.js';
 import { providerAccountsSnapshot } from '../../methods/provider-accounts.js';
 import {
   slotAutoRefresh,
@@ -111,6 +115,13 @@ export const fleetSlotsRoutes: DomainRouteTable = {
     providerAccountsSnapshot(p as ProviderAccountsSnapshotParams, {
       legacyClientId: state.id,
       legacyInterest: !upstreamObservers.manages(state, Methods.PROVIDER_ACCOUNTS_SNAPSHOT),
+    }),
+  [Methods.PROVIDER_ACCOUNTS_RESET_OPTIONS]: (p) => providerAccountsResetOptions(p),
+  [Methods.PROVIDER_ACCOUNTS_USE_RESET]: (p, { authRuntime, state }) =>
+    providerAccountsUseReset(p, {
+      principal: authorizeGatewayMethod(authRuntime, state, Methods.PROVIDER_ACCOUNTS_USE_RESET),
+      clientKind: state.clientKind,
+      clientName: state.clientName,
     }),
 
   // Slots

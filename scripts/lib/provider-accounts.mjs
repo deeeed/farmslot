@@ -448,9 +448,10 @@ export function markAccountExhausted({
   return entry;
 }
 
-export function recordAccountSuccess({ label, home = farmslotHomeFromEnv() } = {}) {
+export function recordAccountSuccess({ label, provider, home = farmslotHomeFromEnv() } = {}) {
   const ledger = loadExhaustionLedger(home);
-  if (!ledger.entries[label]) return;
+  const entry = ledger.entries[label];
+  if (!entry || (provider && entry.provider !== provider)) return;
   delete ledger.entries[label];
   saveExhaustionLedger(ledger, home);
 }

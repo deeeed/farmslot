@@ -280,7 +280,9 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `principal.reuseRetiredId`              | admin                |                                                                                    |
 | `principal.revokeRole`                  | admin                |                                                                                    |
 | `project.integrationStatus`             | admin                |                                                                                    |
+| `providerAccounts.resetOptions`         | admin                |                                                                                    |
 | `providerAccounts.snapshot`             | admin                |                                                                                    |
+| `providerAccounts.useReset`             | admin                |                                                                                    |
 | `prPush.acknowledge`                    | admin                |                                                                                    |
 | `prPush.list`                           | admin                |                                                                                    |
 | `prPush.register`                       | admin                |                                                                                    |
