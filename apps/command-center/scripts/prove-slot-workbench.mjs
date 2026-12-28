@@ -22,6 +22,7 @@ import {
   tmux,
   until,
 } from './lib/sessions-proof-stack.mjs';
+import { dockParts } from './lib/slot-dock-proof.mjs';
 import { ideParts } from './lib/slot-ide-proof.mjs';
 import {
   activity,
@@ -348,7 +349,8 @@ async function prove({ client, call, create, page, drive, runs }) {
   await resize(page, 1600, 1000, false);
   const drops = await pushDrops(client);
   ctx = { call, create, page, drive, runs, sent, drops, keys: keyboard(page) };
-  const parts = { ...ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }), ...PARTS };
+  const helpers = { visit, reloaded, askForLinks, goTo, log };
+  const parts = { ...dockParts(ctx, helpers), ...ideParts(ctx, helpers), ...PARTS };
   const only = process.env.WORKBENCH_PROOF_ONLY?.split(',') ?? Object.keys(parts);
   for (const part of only) await parts[part]();
   return { checked: only };

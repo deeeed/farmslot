@@ -230,7 +230,7 @@ async function breakSaving({ page, drive, runs }) {
   await page.evaluate(`(()=>{const set=Storage.prototype.setItem;
     Storage.prototype.setItem=function(k,v){if(!k.startsWith('farmslot:workbench'))set.call(this,k,v);};})()`);
   await drive.click(PANEL);
-  await drive.reach((s) => s.panels === 'task', 'Task opens');
+  await drive.reach((s) => s.panels === 'task,run', 'Task opens beside the chat');
   // The address of an open tab names it, so only the plain address shows what was saved.
   await open({ page }, '#slot/panel-busy');
   assert.equal((await settled(drive, 'panel-busy', runs.busy)).panels, 'run', 'nothing was saved');

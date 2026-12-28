@@ -466,8 +466,8 @@ try {
     'candidate conversation and host controls',
   );
   await shot('after-conversation');
-  await page.click('[data-testid=slot-rail-panel]');
-  await page.click('[data-testid=slot-panel-host-terminal]');
+  for (const b of ['rail-panel', 'panel-host-terminal'])
+    await page.click(`[data-testid=slot-${b}]`);
   await until(inspect, (v) => v.bare && v.native, 'candidate independent host target');
   assert.equal(new URLSearchParams((await inspect()).url.split('?')[1]).get('session'), 'host');
   await reload();
