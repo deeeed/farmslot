@@ -3,6 +3,7 @@ import { customElement, property } from 'lit/decorators.js';
 
 import {
   createSourceCommandClient,
+  isSourceCommitId,
   type PreparedSourceCommand,
   SOURCE_VIEW_ACTION_LABELS,
   sourceObservationAge,
@@ -162,6 +163,8 @@ export class SourceStatusPanel extends LitElement {
     const state = this.controller.getSnapshot();
     const view = state.view;
     if (state.hidden) return nothing;
+    // A dispatch can name an exact commit; a pin follows a branch.
+    const refLabel = view?.draft ? 'Pushed branch or full commit' : 'Pushed branch';
     return html`<section data-testid="sources-panel">
       <header>
         <h3>Sources</h3>
@@ -210,17 +213,19 @@ export class SourceStatusPanel extends LitElement {
                 <p class="facts">${row.declaration.id}</p>
                 ${view.editable
                   ? html`<input
-                      aria-label="Pushed branch for ${row.declaration.id}"
+                      aria-label="${refLabel} for ${row.declaration.id}"
                       data-testid="source-${row.declaration.id}-branch"
-                      placeholder="Pushed branch"
+                      placeholder=${refLabel}
                       .value=${row.selection?.ref ?? ''}
                       ?disabled=${!state.canEdit}
-                      @input=${(event: InputEvent) =>
+                      @input=${(event: InputEvent) => {
+                        const ref = (event.target as HTMLInputElement).value;
                         this.controller.select({
                           sourceId: row.declaration.id,
-                          selection: 'branch',
-                          ref: (event.target as HTMLInputElement).value,
-                        })}
+                          selection: view.draft && isSourceCommitId(ref) ? 'commit' : 'branch',
+                          ref,
+                        });
+                      }}
                     />`
                   : nothing}
                 ${row.selectionErrors.map((error) => html`<p class="error">${error}</p>`)}

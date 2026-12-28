@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { FlashListRef } from '@shopify/flash-list';
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -39,6 +39,7 @@ import {
 import { PlanAfkHint, PlanAfkStatus } from './PlanAfkStatus';
 import { PlanLeadCards } from './PlanLeadCards';
 import { PlanOnboarding } from './PlanOnboarding';
+import { QueueItemSheet } from './QueueItemSheet';
 import type { usePlanController } from './use-plan-controller';
 import { WorkGraphCard } from './WorkGraphCard';
 import { PlanClearSettledButton } from './WorkGraphDismissControls';
@@ -55,11 +56,13 @@ const RestoreQueueCard = React.memo(function RestoreQueueCard({
   item,
   busy,
   onOpenRun,
+  onEdit,
   onCancel,
 }: {
   item: QueueItem;
   busy: boolean;
   onOpenRun: (runId: string) => void;
+  onEdit: (item: QueueItem) => void;
   onCancel: (item: QueueItem) => void;
 }) {
   return (
@@ -79,6 +82,14 @@ const RestoreQueueCard = React.memo(function RestoreQueueCard({
             <Text style={styles.secondaryBtnText}>Open</Text>
           </Pressable>
         ) : null}
+        <Pressable
+          testID={`companion-plan-queue-edit-${item.id}`}
+          accessibilityRole="button"
+          style={styles.secondaryBtn}
+          onPress={() => onEdit(item)}
+        >
+          <Text style={styles.secondaryBtnText}>Edit</Text>
+        </Pressable>
         <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => onCancel(item)}>
           <Text style={styles.secondaryBtnText}>Cancel</Text>
         </Pressable>
@@ -91,15 +102,21 @@ const QueuedDispatchCard = React.memo(function QueuedDispatchCard({
   item,
   busy,
   onOpenGraph,
+  onEdit,
   onCancel,
 }: {
   item: QueueItem;
   busy: boolean;
   onOpenGraph: () => void;
+  onEdit: (item: QueueItem) => void;
   onCancel: (item: QueueItem) => void;
 }) {
   return (
-    <View style={styles.card}>
+    <Pressable
+      style={styles.card}
+      testID={`companion-plan-queue-${item.id}`}
+      onPress={() => onEdit(item)}
+    >
       <View style={styles.rowBetween}>
         <Text style={styles.cardHeading} numberOfLines={1}>
           {item.label || item.ticketOrPr}
@@ -115,11 +132,19 @@ const QueuedDispatchCard = React.memo(function QueuedDispatchCard({
             <Text style={styles.secondaryBtnText}>Board</Text>
           </Pressable>
         ) : null}
+        <Pressable
+          testID={`companion-plan-queue-edit-${item.id}`}
+          accessibilityRole="button"
+          style={styles.secondaryBtn}
+          onPress={() => onEdit(item)}
+        >
+          <Text style={styles.secondaryBtnText}>Edit</Text>
+        </Pressable>
         <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => onCancel(item)}>
           <Text style={styles.secondaryBtnText}>Cancel</Text>
         </Pressable>
       </View>
-    </View>
+    </Pressable>
   );
 });
 
@@ -285,6 +310,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
   useShownMarker('companion-screen-plan');
   const { state, actions } = screen;
   const { summary, digest } = state;
+  const [editing, setEditing] = useState<QueueItem | null>(null);
   const listRef = useRef<FlashListRef<PlanListItem>>(null);
   const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
     useCollapsibleHeaderScroll();
@@ -527,6 +553,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
               item={item.item}
               busy={state.busyKey === `queue:${item.item.id}`}
               onOpenRun={actions.openRun}
+              onEdit={setEditing}
               onCancel={handleCancelQueueItem}
             />
           );
@@ -536,6 +563,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
               item={item.item}
               busy={state.busyKey === `queue:${item.item.id}`}
               onOpenGraph={openGraphSegment}
+              onEdit={setEditing}
               onCancel={handleCancelQueueItem}
             />
           );
@@ -650,6 +678,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         onScrollToBottom={scrollToBottom}
         hasTabBar
       />
+      <QueueItemSheet item={editing} onClose={() => setEditing(null)} />
     </View>
   );
 }

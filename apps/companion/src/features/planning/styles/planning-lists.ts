@@ -21,6 +21,7 @@ export const planningListStyles = StyleSheet.create({
     borderColor: colors.bgCardHover,
     borderRadius: radii.lg,
   },
+  cardPressed: { backgroundColor: colors.bgCardHover },
   heading: { color: colors.textPrimary, fontSize: fonts.sizeMd, fontWeight: '800' },
   meta: { color: colors.textMuted, fontSize: fonts.sizeSm },
   ref: { color: colors.textSecondary, fontFamily: fonts.mono, fontSize: fonts.sizeXs },

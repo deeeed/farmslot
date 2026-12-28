@@ -105,9 +105,12 @@ async function stopChildren() {
 let gatewayProcess;
 /** For a proof of what a page does without its gateway. */
 export const stopGateway = () => stopChild(gatewayProcess);
+/** Holds the gateway's answers until released, as a slow connection would. */
+export const holdGateway = (held) => gatewayProcess.kill(held ? 'SIGSTOP' : 'SIGCONT');
 export const tmux = (...args) => execFileSync('tmux', args, { env: base, encoding: 'utf8' });
 
-async function startGateway() {
+/** Also starts it again after `stopGateway`, over the same state. */
+export async function startGateway() {
   const gateway = start('gateway', 'services/gateway/src/index.ts', env);
   gatewayProcess = gateway;
   const healthy = async () => {
@@ -332,7 +335,7 @@ async function withStack(seedScript, stateBody, prove, built, slots) {
   const seeded = path.join(temporary, 'seed.json');
   execFileSync(process.execPath, ['--import', 'tsx', seedScript, seeded], {
     cwd: source,
-    env: { ...env, NODE_TEST_CONTEXT: '' },
+    env: { ...env, NODE_TEST_CONTEXT: '', FARMSLOT_TEST_STATUS_FILE: '' },
     stdio: 'inherit',
   });
   const runs = JSON.parse(readFileSync(seeded, 'utf8'));
