@@ -114,6 +114,8 @@ export interface RunEngineState {
   reviewFixAttempt?: number;
   /** Full input listing immediately before this fix attempt, used only to detect empty fixes. */
   reviewFixInputsAtLaunch?: { attempt: number; fingerprint: string };
+  /** Automatic fix passes charged up to this fix attempt; a restart resumes the count from it. */
+  reviewFixRetry?: { attempt: number; retryCount: number };
   /** Persisted before branch mutations. A matching false value proves an early
    * prepare failure never reached branch setup; absent historical state is unknown. */
   prepareBranch?: { slotId: string; branch: string; started: boolean };

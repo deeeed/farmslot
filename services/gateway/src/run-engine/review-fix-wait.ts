@@ -1,6 +1,8 @@
 // review-fix-wait.ts: which waits of the REVIEW step a gateway restart resumes.
 import { PipelineSteps as S, type Run } from '@farmslot/protocol';
 
+import { getRun, persistRunNow, updateRun } from '../runs/store.js';
+
 import { suspendStepDrainDuringWait } from './drain-admission.js';
 
 /**
@@ -31,6 +33,23 @@ function fixTurnAcceptanceIsRecorded(run: Run, turnToken: string): boolean {
   );
 }
 
+function restartResumesFixTurn(run: Run, acceptedTurnToken: string | undefined): boolean {
+  return Boolean(
+    acceptedTurnToken &&
+    !run.engineState?.evalExperiment &&
+    restartReentersReviewFix(run) &&
+    fixTurnAcceptanceIsRecorded(run, acceptedTurnToken),
+  );
+}
+
+const fixAttempt = (run: Run): number => run.engineState?.reviewFixAttempt ?? 0;
+
+/** The charged passes a fix wait recorded for the attempt that recovery resumes. */
+export function recordedFixRetryCount(run: Run | undefined): number | undefined {
+  const recorded = run?.engineState?.reviewFixRetry;
+  return run && recorded?.attempt === fixAttempt(run) ? recorded.retryCount : undefined;
+}
+
 /**
  * Wait for a worker's fix signal, outside the drain census when a restart would resume the wait.
  *
@@ -44,19 +63,31 @@ function fixTurnAcceptanceIsRecorded(run: Run, turnToken: string): boolean {
  * - an eval trial: a restart ends its fix turn, and the trial keeps only the earlier rounds;
  * - a publication-gate fix (HUMAN_GATE), which recovers through its own watcher and can run
  *   beside an open operator card on the same step;
+ * - a run whose record could not be written: a restart would reload an older state;
  * - a running reviewer (`reviewing`). Recovery reattaches to a live native one, but its wait also
  *   refuses runner approvals, sends completion turns and stops the reviewer, so it is not idle.
  */
-export function awaitReviewFixSignal<T>(
-  run: Run | undefined,
+export async function awaitReviewFixSignal<T>(
+  runId: string,
   acceptedTurnToken: string | undefined,
+  /** Automatic fix passes charged so far, this one included. */
+  retryCount: number,
   wait: () => Promise<T>,
 ): Promise<T> {
-  const resumable =
-    run &&
-    acceptedTurnToken &&
-    !run.engineState?.evalExperiment &&
-    restartReentersReviewFix(run) &&
-    fixTurnAcceptanceIsRecorded(run, acceptedTurnToken);
-  return resumable ? suspendStepDrainDuringWait(wait) : wait();
+  const run = getRun(runId);
+  if (!run || !restartResumesFixTurn(run, acceptedTurnToken)) return wait();
+  const recorded = updateRun(runId, {
+    engineState: { ...run.engineState, reviewFixRetry: { attempt: fixAttempt(run), retryCount } },
+  });
+  try {
+    // The acceptance and status reached the store in memory; the gateway may exit once suspended.
+    await persistRunNow(recorded, 'review-fix wait', true);
+  } catch {
+    // persistRunNow reported it. The wait itself is unharmed: it only stays in the drain census.
+    return wait();
+  }
+  const current = getRun(runId);
+  return current && restartResumesFixTurn(current, acceptedTurnToken)
+    ? suspendStepDrainDuringWait(wait)
+    : wait();
 }

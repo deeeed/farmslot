@@ -4,7 +4,7 @@
 process.env.NODE_TEST_CONTEXT = '1';
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -27,12 +27,12 @@ const { rewriteStatusFile } = await import('../core/state.js');
 const { cancelGatewayDrain, cancelMachineDrain, gatewayDrainStatus } =
   await import('../core/gateway-drain.js');
 const { beginGatewayShutdown } = await import('../core/gateway-shutdown.js');
-const { createRun, getRun, updateRun } = await import('../runs/store.js');
+const { createRun, getRun, runsDirectory, updateRun } = await import('../runs/store.js');
 type ReviewResult = import('../review/orchestrator/types.js').ReviewResult;
 const { runReviewRetryLoop } = await import('../review/orchestrator.js');
 const { PRODUCTION_DEPS } = await import('../review/orchestrator/retry-deps.js');
 const { withNativeReviewOperation } = await import('../review/native-review-operation.js');
-const { StepDrainAbandonedError, withStepDrainAdmission } =
+const { StepDrainAbandonedError, suspendStepDrainDuringWait, withStepDrainAdmission } =
   await import('../run-engine/drain-admission.js');
 const { awaitReviewFixSignal } = await import('../run-engine/review-fix-wait.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
@@ -269,6 +269,13 @@ test(
     const begun = await round.gatewayDrain('begin');
     assert.equal(begun.drained, true, 'a worker applying fixes never blocks a drain');
     assert.deepEqual(begun.blocking, []);
+    // The gateway may exit now, so what recovery resumes from is already on disk.
+    const saved = JSON.parse(
+      readFileSync(join(runsDirectory(), `${round.run.id}.json`), 'utf8'),
+    ) as Run;
+    assert.equal(saved.status, 'fixing');
+    assert.equal(saved.agentContexts?.[0]?.promptAcceptance?.turnToken, TURN);
+    assert.deepEqual(saved.engineState?.reviewFixRetry, { attempt: 1, retryCount: 1 });
 
     round.finishFix();
     await round.held();
@@ -321,17 +328,46 @@ for (const status of ['cancelled', 'paused'] as const)
     },
   );
 
-for (const [name, change] of [
+const boundaries: Array<[string, Partial<Run>]> = [
   ['an unrecorded delivery', { agentContexts: [] }],
-  ['an eval trial', { engineState: { evalExperiment: {} } }],
-  ['an open operator card', { decisions: [{ id: 'card', type: 'engine_question' }] }],
+  [
+    'an eval trial',
+    {
+      engineState: {
+        evalExperiment: {
+          experimentId: 'experiment',
+          experimentKey: 'experiment',
+          experimentManifestPath: 'experiment.json',
+          packagePath: 'package',
+          candidateStrategyFingerprint: 'strategy',
+          trialId: 'trial',
+        },
+      },
+    },
+  ],
+  [
+    'an open operator card',
+    {
+      decisions: [
+        {
+          id: 'card',
+          type: 'engine_review_complete',
+          title: 'Review complete',
+          description: 'Waiting for the operator',
+          actions: [],
+          createdAt: SENT_AT,
+        },
+      ],
+    },
+  ],
   ['a running reviewer', { status: 'reviewing' }],
-] as const)
+];
+for (const [name, change] of boundaries)
   test(`${name} keeps the review in the census: a restart would not resume it`, async (t) => {
     const run = fixingRun();
     t.after(() => deleteTestRunIfPresent(run.id));
     recordAcceptedFix(run.id);
-    updateRun(run.id, change as unknown as Partial<Run>);
+    updateRun(run.id, change);
     await withStepDrainAdmission(
       run.id,
       S.REVIEW,
@@ -339,7 +375,7 @@ for (const [name, change] of [
       () => {},
       undefined,
       () =>
-        awaitReviewFixSignal(getRun(run.id), TURN, async () => {
+        awaitReviewFixSignal(run.id, TURN, 1, async () => {
           assert.deepEqual(
             gatewayDrainStatus().blocking.map((b) => b.runId),
             [run.id],
@@ -347,6 +383,27 @@ for (const [name, change] of [
         }),
     );
   });
+
+test('a wait that fails after its run was cancelled reports the abandoned step first', async (t) => {
+  const run = fixingRun();
+  t.after(() => deleteTestRunIfPresent(run.id));
+  const failure = new Error('poll failed');
+  await assert.rejects(
+    withStepDrainAdmission(
+      run.id,
+      S.REVIEW,
+      0,
+      () => {},
+      undefined,
+      () =>
+        suspendStepDrainDuringWait(async () => {
+          updateRun(run.id, { status: 'cancelled' });
+          throw failure;
+        }),
+    ),
+    (error: unknown) => error instanceof StepDrainAbandonedError && error.cause === failure,
+  );
+});
 
 // Last: a shutdown cannot be undone in this process.
 test('a fix that finishes during shutdown is left for recovery', { timeout: 5000 }, async (t) => {

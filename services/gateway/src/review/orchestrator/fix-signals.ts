@@ -157,11 +157,10 @@ export async function waitForWorkerSignal(
   const maxActiveMs = Math.max(timeoutMs, Math.min(FEEDBACK_MAX_ACTIVE_MS, timeoutMs * 4));
   const deferPoll = (error: unknown, polledAt: number) => {
     assertNativeReviewOperationCurrent();
-    if (
-      !isNodeTransportUnavailableError(error) ||
-      (!isNodeRequestNotAcceptedError(error) && Date.now() - answeredAt >= timeoutMs)
-    )
-      throw error;
+    if (!isNodeTransportUnavailableError(error)) throw error;
+    // A refusal is an answer: the node is there, and its drain or shutdown bounds it.
+    if (isNodeRequestNotAcceptedError(error)) answeredAt = Date.now();
+    else if (Date.now() - answeredAt >= timeoutMs) throw error;
     if (!deferred) console.warn(`[review] fix signal reads deferred: ${error.message}`);
     deferred = true;
     const unanswered = Date.now() - polledAt;

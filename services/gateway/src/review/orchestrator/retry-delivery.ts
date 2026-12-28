@@ -278,6 +278,7 @@ export async function waitForReviewFixSignal(opts: {
   fixSignalBaseline: string;
   fixTurnToken: string | undefined;
   fixDeliveryDeferred: boolean;
+  retryCount: number;
   deps: ReviewRetryDeps;
 }): Promise<{
   fixSignal: WorkerSignal | undefined;
@@ -300,8 +301,9 @@ export async function waitForReviewFixSignal(opts: {
   const timing = getRunnerDefinition(workerRunner, deps.getRun(runId)?.scripted).feedbackTiming;
   // Only a confirmed delivery leaves the drain census; see awaitReviewFixSignal.
   let fixSignal = await awaitReviewFixSignal(
-    deps.getRun(runId),
+    runId,
     fixDeliveryDeferred ? undefined : fixTurnToken,
+    opts.retryCount,
     () =>
       deps.waitForWorkerSignal(
         vars,

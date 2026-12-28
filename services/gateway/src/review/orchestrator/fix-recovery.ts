@@ -7,6 +7,7 @@ import {
 import { resolveReviewMode } from '@farmslot/review-dispatch';
 
 import { fixContextStatusForSignal } from '../../agents/contexts.js';
+import { recordedFixRetryCount } from '../../run-engine/review-fix-wait.js';
 import { getRun } from '../../runs/store.js';
 import {
   restoreWorkerChecklistTargetFromSlot,
@@ -210,9 +211,12 @@ export async function recoverReviewFixPass(
   assertNativeReviewOperationCurrent();
   const mode = opts.mode ?? resolveReviewMode();
   const setProgressDetail = opts.setProgressDetail ?? setReviewProgressDetail;
-  // A recovered pass keeps the loop's persisted count; it never rolls a reservation back.
-  const recoveredRetryCount = Math.max(1, opts.reservedFixPass?.retryCount ?? 1);
   const run = getRun(opts.runId);
+  // A recovered pass keeps the loop's persisted count; it never rolls a reservation back.
+  const recoveredRetryCount = Math.max(
+    1,
+    opts.reservedFixPass?.retryCount ?? recordedFixRetryCount(run) ?? 1,
+  );
   const recoveryGeneration = run?.engineState?.generation ?? 0;
   const fixContext = findRecoverableFixContext(
     run,

@@ -301,6 +301,7 @@ async function awaitRecoveredFixSignalWithWatcher(opts: {
   taskDir: string;
   runId: string;
   recoveryGeneration: number;
+  recoveredRetryCount: number;
   fixContext: AgentContext;
   rawSignal: string | null;
   workerRunner: string;
@@ -333,21 +334,25 @@ async function awaitRecoveredFixSignalWithWatcher(opts: {
   let fixSignal: WorkerSignal | undefined;
   try {
     const deliveredTurnToken = delivery.status === 'delivered' ? delivery.turnToken : undefined;
-    fixSignal = await awaitReviewFixSignal(getRun(runId), deliveredTurnToken, () =>
-      waitForWorkerSignal(
-        vars,
-        taskDir,
-        FEEDBACK_TIMEOUT_MS,
-        rawSignal ?? '',
-        () => reviewFixHasActivity(vars, runId, workerRunner, deliveredTurnToken),
-        () =>
-          getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id)
-            ?.signalAttemptId ?? undefined,
-        (attemptId) => {
-          expiredAttemptId = attemptId;
-        },
-        getRunnerDefinition(workerRunner, getRun(runId)?.scripted).feedbackTiming?.pollMs,
-      ),
+    fixSignal = await awaitReviewFixSignal(
+      runId,
+      deliveredTurnToken,
+      opts.recoveredRetryCount,
+      () =>
+        waitForWorkerSignal(
+          vars,
+          taskDir,
+          FEEDBACK_TIMEOUT_MS,
+          rawSignal ?? '',
+          () => reviewFixHasActivity(vars, runId, workerRunner, deliveredTurnToken),
+          () =>
+            getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id)
+              ?.signalAttemptId ?? undefined,
+          (attemptId) => {
+            expiredAttemptId = attemptId;
+          },
+          getRunnerDefinition(workerRunner, getRun(runId)?.scripted).feedbackTiming?.pollMs,
+        ),
     );
   } catch (error) {
     waitFailure = error;

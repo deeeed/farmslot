@@ -316,6 +316,7 @@ export function commitReplayState(input: CommitReplayStateInput): void {
       ...engineStateForReplay,
       reviewFullInputsAtLaunch: undefined,
       reviewFixInputsAtLaunch: undefined,
+      reviewFixRetry: undefined,
     };
   }
   // Explicit review retry consumes the operator hold; restart must observe its new reviewer.

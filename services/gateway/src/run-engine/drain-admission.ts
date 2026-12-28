@@ -80,8 +80,8 @@ export async function withStepDrainAdmission<T>(
 
 /** The run stopped wanting its step before the step returned to the census. */
 export class StepDrainAbandonedError extends Error {
-  constructor(runId: string, step: string) {
-    super(`run ${runId.slice(0, 8)} stopped before its ${step} step could continue`);
+  constructor(runId: string, step: string, options?: ErrorOptions) {
+    super(`run ${runId.slice(0, 8)} stopped before its ${step} step could continue`, options);
     this.name = 'StepDrainAbandonedError';
   }
 }
@@ -90,8 +90,8 @@ export class StepDrainAbandonedError extends Error {
  * Run `wait` outside the drain census, then admit the step again before it continues. Only for a
  * wait that changes nothing and that startup recovery resumes: a drain reports drained, and the
  * gateway may exit, at any point of it. A failed wait is admitted again too, as its cleanup writes
- * to the slot. Throws the wait's own error, else `StepDrainAbandonedError`, when the run was
- * cancelled, paused, replayed or shut down before it was admitted again.
+ * to the slot. Throws `StepDrainAbandonedError`, with any error of the wait as its cause, when the
+ * run was cancelled, paused, replayed or shut down before it was admitted again.
  */
 export async function suspendStepDrainDuringWait<T>(wait: () => Promise<T>): Promise<T> {
   const admission = stepAdmission.getStore();
@@ -107,8 +107,10 @@ export async function suspendStepDrainDuringWait<T>(wait: () => Promise<T>): Pro
       ? await admitOnMachine(runId, step, machine, generation, broadcast)
       : null;
     if (release) admission.release = release;
-    if (settled.status === 'rejected') throw settled.reason;
-    if (!release) throw new StepDrainAbandonedError(runId, step);
+    const cause: unknown = settled.status === 'rejected' ? settled.reason : undefined;
+    // First: a step that was not admitted again must not run its failure cleanup either.
+    if (!release) throw new StepDrainAbandonedError(runId, step, { cause });
+    if (settled.status === 'rejected') throw cause;
     return settled.value;
   } finally {
     admission.suspended = false;

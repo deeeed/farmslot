@@ -16,6 +16,7 @@ let signal: { at: number; raw: string } | null = null;
 let current: Run | undefined;
 let workerPresent = true;
 let omitTurnToken = false;
+let outage: (() => Error | undefined) | undefined;
 const baseline = JSON.stringify({
   attemptId: 'attempt-1',
   step: '2. Read full feedback',
@@ -26,6 +27,8 @@ mock.module('../core/exec.js', {
   namedExports: {
     ...core,
     execOnSlot: async (_vars: unknown, command: string) => {
+      const unanswered = outage?.();
+      if (unanswered) throw unanswered;
       // The grok process runs under the pane's shell (pid 4242).
       if (command.includes('display-message')) return { exitCode: 0, stdout: 'zsh\n', stderr: '' };
       if (command.includes('list-panes')) return { exitCode: 0, stdout: '4242\n', stderr: '' };
@@ -42,6 +45,8 @@ mock.module('../core/exec.js', {
 // Everything below loads after the exec mock, so its slot reads all go through it.
 const store = await import('../runs/store.js');
 mock.module('../runs/store.js', { namedExports: { ...store, getRun: () => current } });
+const { NodeRequestNotAcceptedError, NodeTransportUnavailableError } =
+  await import('../fleet/node-transport-errors.js');
 const { makeRun } = await import('../run-engine/test-fixtures.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 const { reviewFixHasActivity, reviewFixTurnIsActive, waitForWorkerSignal } =
@@ -148,6 +153,47 @@ test('a busy fix without delivery or observed turn tokens survives 95 minutes wi
   );
   assert.equal(value?.status, 'complete');
   assert.ok(at >= 95 * MINUTE && at < 96 * MINUTE);
+});
+
+test('a drain longer than the inactivity limit leaves the node its full time to reconnect', async (t) => {
+  current = { ...makeRun({ id: 'run-1' }), agentContexts: [fixContext()] };
+  turns = [{ from: 0, to: 80 * MINUTE, token: acceptedToken }];
+  signal = { at: 45 * MINUTE, raw: complete };
+  outage = () => {
+    const minute = Date.now() / MINUTE;
+    if (minute < 5 || minute >= 55) return undefined;
+    // The daemon refuses while it drains, then restarts.
+    return minute < 45
+      ? new NodeRequestNotAcceptedError('mini', 'draining')
+      : new NodeTransportUnavailableError('mini', 'not-connected', 'mini is restarting');
+  };
+  t.after(() => {
+    outage = undefined;
+  });
+  const { value, at } = await waitOnTimeline(t, 80);
+  assert.equal(value?.status, 'complete');
+  assert.ok(at >= 55 * MINUTE && at < 56 * MINUTE, `signal taken at ${at / MINUTE} min`);
+});
+
+test('a node that stays unreachable fails the fix wait after the inactivity limit', async (t) => {
+  current = { ...makeRun({ id: 'run-1' }), agentContexts: [fixContext()] };
+  outage = () => new NodeTransportUnavailableError('mini', 'not-connected', 'mini is gone');
+  t.after(() => {
+    outage = undefined;
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  let failure: unknown;
+  const pending = waitForWorkerSignal(vars, 'tasks/run-1', 30 * MINUTE, baseline).catch(
+    (error: unknown) => (failure = error),
+  );
+  for (let elapsed = 0; !failure && elapsed < 40 * MINUTE; elapsed += 10_000) {
+    t.mock.timers.tick(10_000);
+    for (let flush = 0; flush < 6; flush += 1)
+      await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.match(String(failure), /mini is gone/);
+  assert.ok(Date.now() >= 30 * MINUTE && Date.now() < 31 * MINUTE);
+  await pending;
 });
 
 test('a fix without a delivery token still times out after its worker becomes idle', async (t) => {
