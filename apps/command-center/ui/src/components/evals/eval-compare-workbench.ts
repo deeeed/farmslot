@@ -24,6 +24,7 @@ import './eval-trial-evidence.js';
 
 import { renderSanitizedHtml, type SafeHtml, sanitizeHtml } from '../../utils/safe-html.js';
 import { ViewStateController } from '../../utils/view-state.js';
+import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 
 import {
   EVAL_COMPARISON_CSS,
@@ -56,6 +57,7 @@ export class EvalCompareWorkbenchView extends LitElement {
   /** Runs this gateway can still show the captures of. */
   @property({ attribute: false }) readable: ReadonlySet<string> = new Set();
   private readonly view = new ViewStateController(this).state;
+  private readonly testFilter = new DiffTestFilterController(this);
   /** Sanitized HTML by what it was made from: a workbench renders on every run event. */
   private readonly rendered = new WeakMap<object, Map<string, SafeHtml>>();
 
@@ -208,17 +210,28 @@ export class EvalCompareWorkbenchView extends LitElement {
 
   private patchDiff(data: EvalCompareWorkbench, diff: EvalComparePatchDiff, file: string) {
     return html`<div data-testid="eval-diff-of-diffs" class="comparison-content">
-      ${this.safe(diff, file, () => renderPatchDiff(data, diff, file))}
+      ${this.safe(diff, `${file}|${this.testFilter.hideTests}`, () =>
+        renderPatchDiff(data, diff, file, (path) => this.testFilter.hides(path)),
+      )}
     </div>`;
   }
 
   private diffs(data: EvalCompareWorkbench) {
-    const files = [
-      ...new Set(data.subjects.flatMap(({ patch }) => patch.files.map(({ path }) => path))),
-    ].sort();
+    const lines = new Map<string, { path: string; additions: number; deletions: number }>();
+    for (const { path, additions, deletions } of data.subjects.flatMap(
+      ({ patch }) => patch.files,
+    )) {
+      const held = lines.get(path) ?? { path, additions: 0, deletions: 0 };
+      held.additions += additions;
+      held.deletions += deletions;
+      lines.set(path, held);
+    }
+    const files = [...lines.keys()].sort();
     const file = this.view.get(EVAL_BENCH_FILE);
-    const shown = files.includes(file) ? [file] : files;
-    return html`${this.diffControls(files, file)}
+    // A picked file stays visible, even a test.
+    const split = this.testFilter.split([...lines.values()], file);
+    const shown = files.includes(file) ? [file] : split.visible.map(({ path }) => path).sort();
+    return html`${this.diffControls(files, file)} ${this.testFilter.renderControls(split.summary)}
     ${data.subjects.map(({ label, patch, patchNote }) =>
       patch.missingReason || patchNote
         ? html`<p>${label}: ${patch.missingReason ?? patchNote}</p>`

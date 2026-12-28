@@ -6,7 +6,7 @@
 // WORKBENCH_PROOF_GATEWAY_PORT and WORKBENCH_PROOF_UI_PORT.
 // WORKBENCH_PROOF_OUTPUT keeps screenshots, the exported report and results.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -168,6 +168,13 @@ async function proveDiffs(context, size, name, outputs) {
   assert.deepEqual([...compared.kinds].sort(), ['d-add', 'd-del', 'd-file', 'd-hunk', 'd-text']);
   assert.notEqual(compared.paint[0], 'rgba(0, 0, 0, 0)');
   await shot(context, `${size}-${name}-diffs`);
+  await drive.click(test('diff-hide-tests'));
+  const code = await drive.reach((s) => s.files.length === 1, 'tests hidden');
+  assert.equal(code.files[0][0], 'src/cart.ts');
+  assert.match(code.dod[0].text, /Test files are hidden/);
+  assert.doesNotMatch(code.dod[0].text, /test\/cart\.test\.ts/);
+  await drive.click(test('diff-hide-tests'));
+  await drive.reach((s) => s.files.length === 2, 'tests shown again');
   await drive.click(test('eval-compare-diff-split'));
   const split = await drive.reach((s) => s.diffs.some((d) => d.split), 'split layout');
   assert.match(split.hash, /evalDiff=split/);
@@ -225,6 +232,8 @@ async function proveEvidence(context, size) {
 /** The exported report as a browser opens it from disk: no request, no script, colours kept. */
 async function proveExport({ drive, page }, size, name) {
   const folder = path.join(output, `${size}-${name}-export`);
+  // A report an earlier run left here must not stand in for this one.
+  rmSync(folder, { recursive: true, force: true });
   const { targetInfo } = await page.session.call('Target.getTargetInfo');
   await page.session.call('Browser.setDownloadBehavior', {
     behavior: 'allow',

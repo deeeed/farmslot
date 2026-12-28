@@ -96,11 +96,20 @@ export function renderPatchDiff(
   data: EvalCompareWorkbench,
   diff: EvalComparePatchDiff,
   file: string,
+  /** Files the operator hides while no single one is picked. */
+  hides: (path: string) => boolean = () => false,
 ): string {
   const name = (id: string) => data.subjects.find((subject) => subject.id === id)?.label ?? id;
   const selected = file ? diff.files.find(({ path }) => path === file) : undefined;
-  const text = file ? (selected?.diffOfDiffs ?? null) : diff.text;
-  const note = file && selected ? (selected.note ?? diff.note) : diff.note;
+  const visible = file ? [] : diff.files.filter(({ path }) => !hides(path));
+  const partial = !file && visible.length < diff.files.length;
+  const text = file
+    ? (selected?.diffOfDiffs ?? null)
+    : partial
+      ? visible.map(({ diffOfDiffs }) => diffOfDiffs ?? '').join('') || null
+      : diff.text;
+  const own = file ? selected?.note : partial ? visible.find(({ note }) => note)?.note : null;
+  const note = `${own ?? diff.note}${partial ? ' Test files are hidden.' : ''}`;
   return section(
     `${name(diff.afterId)}: diff-of-diffs vs ${name(diff.beforeId)}${file ? ` · ${file}` : ''}`,
     `<p>${escape(note)}</p>${text === null ? '' : renderColoredPatch(text)}`,
