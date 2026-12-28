@@ -70,6 +70,25 @@ test('a reply to a reply quotes only what it added; cards are not quoted as JSON
   assert.equal(composerReplyTarget('assistant', 'claude', card).quote, '[interactive card]');
 });
 
+test('a reply to a relay or a wake names who wrote it', () => {
+  const header = (text: string) =>
+    composeComposerMessage({ text: 'ok', reply: composerReplyTarget('user', 'You', text) }).split(
+      '\n',
+    )[0];
+  assert.equal(header('mine'), '> Replying to my earlier message:');
+  assert.equal(header('[from: worker-w2] done'), "> Replying to worker-w2's message:");
+  assert.equal(header('[from: qa [ios] | waiting]\n\nReady?'), "> Replying to qa [ios]'s message:");
+  assert.equal(header('[watch:pr] merged'), '> Replying to the watch message:');
+  assert.equal(header('see [from: worker-w2]'), '> Replying to my earlier message:');
+  assert.ok(header(`[from: ${'n'.repeat(500)}] hi`)!.length < 120);
+  for (const text of ['[from: worker-w2] done', '[watch:pr] merged']) {
+    const reply = composerReplyTarget('user', 'You', text);
+    assert.equal(reply.quote, text);
+    const sent = composeComposerMessage({ text: 'My answer', reply });
+    assert.equal(composerReplyTarget('user', 'You', sent).quote, 'My answer');
+  }
+});
+
 test('splitPastedDraft takes a large insertion out of the draft', () => {
   const paste = lines(6);
   assert.deepEqual(splitPastedDraft('', paste), { paste, draft: '' });

@@ -44,6 +44,6 @@ While stopped, roll back with:
 nice -n 15 yarn farmslot paths migrate --home /path/to/farm --rollback
 ```
 
-The free-space check does not count what a rollback copies back across volumes, so check the original volume has room first.
+Before changing anything, rollback checks that each original volume has room for what it copies back, and refuses if one does not. Free space there and run `--rollback` again.
 
 After a rename, pass the new home as `--home`; the journal names the original. Rollback restores original bytes and locations and removes `config/instance.json`. Repeating it is harmless. Keep the journal and its directory. Run history and learning files are never discarded.

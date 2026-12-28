@@ -17,6 +17,11 @@ const AC_STRUCTURE_LINE = /^ {0,3}(?:#{3,6}\s+.*|([-*_])\s*(?:\1\s*){2,})$/;
 const AC_ID_LABEL =
   /^((?:\d+[.)]\s+)?)(?:(\*\*|__)AC-\d+(?:(?::|\.|\s+[-–—])\s*\2|\2(?::|(?:\.|\s+[-–—])(?=\s|$)))|(\*\*|__)?AC-\d+(?::|(?:\.|\s+[-–—])(?=\s|$)))\s*/i;
 
+/** A criterion without its authored `AC-N` label. */
+export function stripCriterionLabel(criterion: string): string {
+  return criterion.replace(AC_ID_LABEL, '$1$3');
+}
+
 interface AcceptanceCriteriaSection {
   start: number;
   end: number;
@@ -73,15 +78,16 @@ export function extractBacklogAcceptanceCriteria(markdown: string): string[] {
     .flatMap(({ body }) => body)
     .filter((line) => !AC_STRUCTURE_LINE.test(line))
     .map((line) =>
-      line
-        .trimStart()
-        .replace(/^[-*]\s+/, '')
-        // Specs often author ACs as markdown checkboxes; the checkbox marker is
-        // syntax, not criterion text. Leaving it in re-introduces phantom
-        // `[ ]` boxes wherever the AC list is rendered into task markdown.
-        // `[x](url)` is a link, not a checkbox.
-        .replace(/^((?:\d+[.)]\s+)?)\[(?: |x|X)\](?![([])\s*/, '$1')
-        .replace(AC_ID_LABEL, '$1$3')
+      stripCriterionLabel(
+        line
+          .trimStart()
+          .replace(/^[-*]\s+/, '')
+          // Specs often author ACs as markdown checkboxes; the checkbox marker is
+          // syntax, not criterion text. Leaving it in re-introduces phantom
+          // `[ ]` boxes wherever the AC list is rendered into task markdown.
+          // `[x](url)` is a link, not a checkbox.
+          .replace(/^((?:\d+[.)]\s+)?)\[(?: |x|X)\](?![([])\s*/, '$1'),
+      )
         // A list number with nothing after it is an empty item.
         .replace(/^\d+[.)]\s*$/, '')
         .trim(),

@@ -21,7 +21,6 @@ import {
   assertMigratedLinks,
   assertUnredirected,
   atomicFile,
-  availableBytes,
   type ContentIdentity,
   copyTree,
   createDirectory,
@@ -34,12 +33,7 @@ import {
   syncDirectory,
   verified,
 } from './paths-migrate-io.js';
-import {
-  journalLines,
-  journalStamp,
-  latestJournal,
-  MigrationJournal,
-} from './paths-migrate-journal.js';
+import { journalStamp, latestJournal, MigrationJournal } from './paths-migrate-journal.js';
 import { assertOffline } from './paths-migrate-offline.js';
 import {
   type MigrationOptions,
@@ -49,6 +43,7 @@ import {
   planMigration,
 } from './paths-migrate-plan.js';
 import { json, record, renderWrite, translate } from './paths-migrate-rewrite.js';
+import { assertFreeSpace } from './paths-migrate-space.js';
 
 export type { MigrationOptions, MigrationPlan } from './paths-migrate-plan.js';
 export { planMigration } from './paths-migrate-plan.js';
@@ -79,6 +74,7 @@ async function assertNoRetention(root: string): Promise<void> {
 }
 async function assertSafe(
   plan: MigrationPlan,
+  mode: 'apply' | 'rollback',
   env: NodeJS.ProcessEnv,
   hooks: MigrationHooks,
 ): Promise<void> {
@@ -128,31 +124,7 @@ async function assertSafe(
           )
             throw new Error(`Staged storage-archive entry: ${file}`);
     }
-  const required = new Map<string, { directory: string; bytes: number }>();
-  const charge = async (file: string, bytes: number) => {
-    let directory = path.dirname(file);
-    while (!(await info(directory))) directory = path.dirname(directory);
-    const device = String((await info(directory))!.dev);
-    const prior = required.get(device);
-    required.set(device, { directory, bytes: (prior?.bytes ?? 0) + bytes });
-  };
-  // Atomic journal replacement briefly holds both generations on the home volume.
-  let journalSize = plan.steps.length * 1024;
-  for (const line of journalLines(plan)) journalSize += 2 * Buffer.byteLength(line);
-  await charge(plan.journal, journalSize);
-  for (const step of plan.steps) {
-    if (step.status === 'done') continue;
-    if (step.kind === 'move') {
-      if (step.method === 'copy' && !(await info(step.target)))
-        await charge(step.target, step.bytes);
-    } else if (step.kind === 'write') {
-      await charge(step.target, step.after.bytes);
-      if (!step.backup) await charge(plan.journal, step.before?.bytes ?? 0);
-    }
-  }
-  for (const { directory, bytes } of required.values())
-    if ((await (hooks.availableBytes ?? availableBytes)(directory)) < bytes)
-      throw new Error(`Insufficient free space for migration on ${directory}: need ${bytes} bytes`);
+  await assertFreeSpace(plan, mode, hooks.availableBytes);
 }
 /** The path of a step that must not be reached through a symlink; its own link is allowed. */
 function redirectable(step: MigrationStep): string {
@@ -415,7 +387,7 @@ export async function migratePaths(
     throw new Error(`No migration journal to roll back in ${homes.targetHome}`);
   if (!existing) await assertUnmigrated(homes);
   const plan = existing ?? (await planMigration(options));
-  await assertSafe(plan, options.env ?? process.env, hooks);
+  await assertSafe(plan, mode, options.env ?? process.env, hooks);
   await createTargetHome(plan);
   await createDirectory(path.dirname(plan.journal));
   const lock = path.join(plan.targetHome, 'backups', 'migrate.lock');

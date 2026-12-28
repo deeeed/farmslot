@@ -18,10 +18,8 @@ import {
   type RunTicketData,
 } from '@farmslot/protocol';
 
-import {
-  extractBacklogAcceptanceCriteria,
-  stripBacklogAcceptanceCriteriaSection,
-} from '../backlog/spec.js';
+import { mergeSpecCriteria } from '../backlog/merge-criteria.js';
+import { stripBacklogAcceptanceCriteriaSection } from '../backlog/spec.js';
 import { getOrchestratorTaskRoot, getProjectField } from '../core/config.js';
 import { updateSlotStatus } from '../core/state.js';
 import { companionResourceBlocker, slotHasCompanionResource } from '../dispatch/slot-scoring.js';
@@ -111,9 +109,7 @@ export function mergeInitialContextIntoTicketData(
       : [ticketData.description.trim(), `Additional Farmslot context:\n${contextForDescription}`]
           .filter(Boolean)
           .join('\n\n');
-  const acceptanceCriteria = [
-    ...new Set([...ticketData.acceptanceCriteria, ...extractBacklogAcceptanceCriteria(context)]),
-  ];
+  const acceptanceCriteria = mergeSpecCriteria(ticketData.acceptanceCriteria, context);
   if (
     description === ticketData.description &&
     acceptanceCriteria.length === ticketData.acceptanceCriteria.length

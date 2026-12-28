@@ -1,0 +1,1 @@
+- The chat composer no longer scrolls sideways on narrow screens: control tooltips stay inside it.
