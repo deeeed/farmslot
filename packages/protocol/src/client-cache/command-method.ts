@@ -170,6 +170,9 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.PR_WATCH_REFRESH,
   Methods.PR_WATCH_REPAIR,
   Methods.PR_WATCH_SUBSCRIBE,
+  // Asks the provider now, when someone opens the account; a saved answer could offer a spent reset.
+  Methods.PROVIDER_ACCOUNTS_RESET_OPTIONS,
+  Methods.PROVIDER_ACCOUNTS_USE_RESET,
   Methods.RECIPE_CANCEL,
   Methods.RECIPE_COMMAND,
   Methods.RECIPE_RERUN,
