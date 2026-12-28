@@ -45,6 +45,30 @@ test('writeBuildInfo and readBuildInfo round-trip metadata, only stamp arch when
   assert.equal(fallback.commitSha, 'unknown');
 });
 
+test('readBuildInfo finds the packaged build-info.json beside app.asar', async (t) => {
+  const resourcesPath = await mkdtemp(join(tmpdir(), 'farmslot-packaged-resources-'));
+  t.after(() => rm(resourcesPath, { recursive: true, force: true }));
+  const root = join(resourcesPath, 'app.asar');
+  await mkdir(join(root, 'ui-dist'), { recursive: true });
+  const stamp = (commitSha) => JSON.stringify({ version: '0.2.3', commitSha });
+  await writeFile(join(resourcesPath, 'build-info.json'), stamp('abcdef1234567890'));
+
+  assert.equal(formatBuildLabel(readBuildInfo(root, '0.2.3', resourcesPath)), 'v0.2.3 (abcdef1)');
+
+  // Without a resources path, or with one that has no stamp (dev Electron), the label stays dev.
+  assert.equal(formatBuildLabel(readBuildInfo(root, '0.2.3')), 'v0.2.3 (dev)');
+  assert.equal(
+    formatBuildLabel(readBuildInfo(root, '0.2.3', join(resourcesPath, 'missing'))),
+    'v0.2.3 (dev)',
+  );
+
+  // A checkout's own stamp wins over the resources path.
+  await writeFile(join(root, 'build-info.json'), stamp('2222222222222222'));
+  assert.equal(formatBuildLabel(readBuildInfo(root, '0.2.3', resourcesPath)), 'v0.2.3 (2222222)');
+  await writeFile(join(root, 'ui-dist', 'build-info.json'), stamp('1111111111111111'));
+  assert.equal(formatBuildLabel(readBuildInfo(root, '0.2.3', resourcesPath)), 'v0.2.3 (1111111)');
+});
+
 test('stageRuntimeDeps stages only desktop production dependencies and ignores unrelated broken symlinks', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'farmslot-stage-deps-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

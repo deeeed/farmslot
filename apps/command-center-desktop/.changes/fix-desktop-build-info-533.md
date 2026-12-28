@@ -1,0 +1,1 @@
+- Packaged Farmslot Desktop builds show their real short commit SHA in the version label instead of `(dev)`.
