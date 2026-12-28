@@ -52,6 +52,7 @@ export const HTTP_FILES = new Map([
   ['apps/companion/src/lib/held-content.ts', 'content store: verifies bytes, then stores them'],
   ['apps/companion/src/components/MediaViewer.tsx', 'large media fetched on open'],
   ['apps/companion/src/farmslot/recipe-bridge-relay.ts', 'local recipe runner, not the gateway'],
+  ['apps/companion/src/lib/native-update-check.ts', 'public GitHub release tags, not the gateway'],
   [
     'apps/command-center/ui/src/utils/gateway-origin.ts',
     'connection: the authenticated gateway fetch',
