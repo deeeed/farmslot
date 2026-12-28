@@ -17,11 +17,13 @@ export interface EvalCaseDetailOptions {
   /** Opens another case; empty goes back to the matrix. */
   open: (caseId: string) => void;
   pin: (arm: EvalArm) => unknown;
+  /** The case's live trials, apart from the archived ones of the arms. */
+  live: unknown;
   openEvidence: (trial: EvalBenchTrial, base?: EvalBenchTrial[]) => void;
 }
 
 export function renderEvalCaseDetail(options: EvalCaseDetailOptions) {
-  const { cases, caseId, arms, base, open, pin, openEvidence } = options;
+  const { cases, caseId, arms, base, open, pin, live, openEvidence } = options;
   const index = cases.findIndex((c) => c.caseId === caseId);
   const entry = cases[index];
   const back = html`<button class="eval-button" @click=${() => open('')}>Back to matrix</button>`;
@@ -61,6 +63,7 @@ export function renderEvalCaseDetail(options: EvalCaseDetailOptions) {
       <small>${caseId} · ${entry.taskProfile} · ${caseSource(entry)}</small>
       <code>Objective ${entry.objectiveHash}</code>
     </div>
+    ${live} ${arms.length ? html`<h3>Archived benchmark trials</h3>` : nothing}
     <div class="cards">
       ${arms.map(
         (arm) =>

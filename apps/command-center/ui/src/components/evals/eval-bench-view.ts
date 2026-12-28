@@ -36,6 +36,7 @@ import { evalCockpitStyles } from './eval-cockpit-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { renderEvalLiveScorecards } from './eval-live-scorecards.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
+import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 
 function display(value: number | null | undefined): string {
   return value == null
@@ -50,6 +51,7 @@ function cost(value: number | null | undefined): string {
 export class EvalBenchView extends LitElement {
   private readonly data = new ResourceQueryController<EvalBenchResult>(this);
   private readonly view = new ViewStateController(this);
+  private readonly sticky = new EvalStickyController(this);
   private readonly split = new EvalSplitController(this, {
     // Without the archive there is nothing to compare, and the list says why.
     selected: () => (this.data.state.data ? (this.compared()[0] ?? '') : ''),
@@ -180,22 +182,20 @@ export class EvalBenchView extends LitElement {
     const liveRows = filterEvalScorecardRuns(live, view);
     const trials = filterEvalBenchTrials(archived, view);
     const total = live.length + archived.length;
-    return html`<div class="eval-cockpit">
+    return html`<div class="eval-cockpit eval-scroll">
       <div class="eval-panel-head">
         <p>Live trials of this gateway first, then the imported benchmark archive.</p>
         ${this.refresh()}
       </div>
       ${total
-        ? html`<section class="eval-panel">
-            ${renderEvalFilterBar({
-              view,
-              groups: evalScorecardFilterGroups(live, archived, view),
-              placeholder: 'Case, PR, model, runner, harness or verdict',
-              shown: liveRows.length + trials.length,
-              total,
-              noun: 'trials',
-            })}
-          </section>`
+        ? renderEvalFilterBar({
+            view,
+            groups: evalScorecardFilterGroups(live, archived, view),
+            placeholder: 'Case, PR, model, runner, harness or verdict',
+            shown: liveRows.length + trials.length,
+            total,
+            noun: 'trials',
+          })
         : nothing}
       ${renderEvalLiveScorecards(evalLiveRollups(liveRows))} ${this.archive(trials)}
     </div>`;
@@ -404,6 +404,7 @@ export class EvalBenchView extends LitElement {
   static styles = [
     evalCockpitStyles,
     evalFilterBarStyles,
+    evalStickyStyles,
     evalSplitStyles,
     css`
       :host {

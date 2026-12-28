@@ -144,8 +144,12 @@ export class EvalSplitController implements ReactiveController {
     });
   }
 
+  /** What opened this detail: its row, or a button that opens a panel of its own. */
   private row(id: string): HTMLElement | null {
-    return this.host.renderRoot.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
+    const name = CSS.escape(id);
+    return this.host.renderRoot.querySelector<HTMLElement>(
+      `[data-row-id="${name}"], [data-opens-detail="${name}"]`,
+    );
   }
 
   private readonly onMedia = (): void => {

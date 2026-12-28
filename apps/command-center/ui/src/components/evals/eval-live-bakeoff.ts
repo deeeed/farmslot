@@ -33,6 +33,8 @@ import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-que
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
+import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
+import { EvalTrialScope, evalTrialScopeStyles } from './eval-trial-scope.js';
 
 function frozenHead({ run }: RunGetResult) {
   for (const step of run.steps) {
@@ -70,6 +72,8 @@ export class EvalLiveBakeoff extends LitElement {
     selected: () => this.inspecting,
     close: () => this.view.set(OPEN_RUN, '', 'replace'),
   });
+  private readonly scope = new EvalTrialScope(this, this.view);
+  private readonly sticky = new EvalStickyController(this);
   private get inspecting() {
     return this.view.get(OPEN_RUN);
   }
@@ -220,14 +224,15 @@ export class EvalLiveBakeoff extends LitElement {
     return this.split.render({
       testId: 'eval-live-layout',
       label: 'Trial',
-      list: html`<div class="eval-cockpit">${this.list()}</div>`,
+      list: html`<div class="eval-cockpit eval-scroll">${this.list()}</div>`,
       detail: () => this.runPanel(),
       runIds: [this.inspecting],
     });
   }
   private list() {
     const { error, data, status } = this.observation;
-    const listed = evalRunGroups(data?.runs ?? []).flatMap((group) => group.runs);
+    const runs = this.scope.narrow(data?.runs);
+    const listed = evalRunGroups(runs).flatMap((group) => group.runs);
     const matching = filterEvalRuns(listed, this.view);
     return html`<div class="eval-panel-head">
         <div>
@@ -252,7 +257,7 @@ export class EvalLiveBakeoff extends LitElement {
       ${(!data || heldDataIsSaved(this.observation)) && !error
         ? html`<p role="status">${data ? 'Showing saved runs' : 'Reading runs…'}</p>`
         : nothing}
-      ${listed.length
+      ${listed.length || this.scope.active
         ? renderEvalFilterBar({
             view: this.view,
             groups: evalLiveFilterGroups(listed, this.view),
@@ -260,9 +265,10 @@ export class EvalLiveBakeoff extends LitElement {
             shown: matching.length,
             total: listed.length,
             noun: 'trials',
+            extra: this.scope.render(listed.length),
           })
         : nothing}
-      ${!listed.length && status === 'ready'
+      ${!listed.length && status === 'ready' && !this.scope.active
         ? html`<section class="eval-panel">No active or recent eval trials.</section>`
         : nothing}
       ${evalRunGroups(matching).map((group) => this.group(group))}`;
@@ -271,6 +277,8 @@ export class EvalLiveBakeoff extends LitElement {
     datasetStyles,
     evalRunBadgeStyles,
     evalFilterBarStyles,
+    evalStickyStyles,
+    evalTrialScopeStyles,
     evalSplitStyles,
     css`
       .run-panel {

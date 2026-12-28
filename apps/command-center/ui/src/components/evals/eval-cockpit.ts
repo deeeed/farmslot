@@ -1,5 +1,5 @@
 import { html, nothing } from 'lit';
-import { customElement } from 'lit/decorators.js';
+import { customElement, state } from 'lit/decorators.js';
 
 import {
   EVAL_DATASET_VIEW,
@@ -34,8 +34,11 @@ import {
 } from './eval-cockpit-url-sync.js';
 import { EvalCoverageController } from './eval-coverage.js';
 import { evalLaunchProblems } from './eval-dataset-launch.js';
+import { evalGuideOpen, evalGuideStyles, renderEvalGuide, setEvalGuideOpen } from './eval-guide.js';
+import { EVAL_IMPORT_PANEL } from './eval-import-view.js';
 import { renderEvalLaunchPlan } from './eval-launch-plan-renderer.js';
 import { evalWizardStyles, renderEvalLaunchWizard } from './eval-launch-wizard-renderer.js';
+import { EVAL_LIVE_SCOPE } from './eval-live-trials.js';
 import { evalSplitStyles } from './eval-split-panel.js';
 import {
   evalCaseBadgeStyles,
@@ -46,6 +49,7 @@ import {
 
 @customElement('eval-cockpit')
 export class EvalCockpit extends EvalCockpitSuite {
+  @state() private _guideOpen = evalGuideOpen();
   private _unsubVisibleModels?: () => void;
   private readonly _coverage = new EvalCoverageController(this);
 
@@ -226,6 +230,9 @@ export class EvalCockpit extends EvalCockpitSuite {
   private _openTab(tab: EvalsTab, live = false): void {
     this._benchView.state.update((values) => {
       openEvalsTab(values, tab);
+      // Only a dataset's own trial count narrows the matrix to it, and only its button imports.
+      values.set(EVAL_LIVE_SCOPE, '');
+      values.set(EVAL_IMPORT_PANEL, '');
       if (live) openEvalsResults(values, 'live');
     }, 'push');
   }
@@ -270,16 +277,30 @@ export class EvalCockpit extends EvalCockpitSuite {
       : html`<eval-bench-view></eval-bench-view>`}`;
   }
 
+  private readonly _setGuide = (open: boolean) => {
+    this._guideOpen = open;
+    setEvalGuideOpen(open);
+  };
+
   override render() {
     const tab = this._tab();
     return html`<div class="evals-page" data-testid="evals-page">
-      ${renderEvalTopBar(tab, (next) => this._openTab(next))}${this._renderTab(tab)}
+      ${renderEvalTopBar(tab, (next) => this._openTab(next), {
+        open: this._guideOpen,
+        toggle: () => this._setGuide(!this._guideOpen),
+      })}${this._guideOpen
+        ? renderEvalGuide(
+            (next) => this._openTab(next, next === 'results'),
+            () => this._setGuide(false),
+          )
+        : nothing}${this._renderTab(tab)}
     </div>`;
   }
 
   static override styles = [
     evalCockpitStyles,
     evalPageStyles,
+    evalGuideStyles,
     evalWizardStyles,
     evalCaseBadgeStyles,
     evalSplitStyles,

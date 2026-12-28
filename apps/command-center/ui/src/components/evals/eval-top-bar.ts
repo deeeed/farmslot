@@ -13,7 +13,11 @@ const TABS: readonly { tab: EvalsTab; label: string; hint: string }[] = [
 ];
 
 /** The one header of the Evals page. */
-export function renderEvalTopBar(active: EvalsTab, open: (tab: EvalsTab) => void) {
+export function renderEvalTopBar(
+  active: EvalsTab,
+  open: (tab: EvalsTab) => void,
+  guide: { open: boolean; toggle: () => void },
+) {
   return html`<header class="evals-bar">
     <h1>Evals</h1>
     <nav aria-label="Evals sections">
@@ -30,6 +34,17 @@ export function renderEvalTopBar(active: EvalsTab, open: (tab: EvalsTab) => void
           </button>`,
       )}
     </nav>
+    <button
+      type="button"
+      class="guide-toggle"
+      data-testid="evals-guide-toggle"
+      aria-expanded=${guide.open}
+      aria-controls="evals-guide"
+      title="How to use Evals"
+      @click=${guide.toggle}
+    >
+      ? Guide
+    </button>
   </header>`;
 }
 
@@ -91,6 +106,12 @@ export const evalPageStyles = [
       border: 0;
       border-bottom: 2px solid transparent;
     }
+    .evals-bar .guide-toggle {
+      margin-left: auto;
+    }
+    .evals-bar .guide-toggle[aria-expanded='true'] {
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
     .evals-bar button:hover {
       color: ${unsafeCSS(colors.textPrimary)};
       background: ${unsafeCSS(colors.bgCardHover)};
@@ -123,12 +144,16 @@ export const evalPageStyles = [
         padding: 8px 8px 0;
       }
       .evals-bar nav {
+        order: 1;
         width: 100%;
       }
       .evals-bar button {
         flex: 1 1 auto;
         padding: 10px 6px;
         font-size: 12px;
+      }
+      .evals-bar .guide-toggle {
+        flex: none;
       }
       .evals-switch {
         padding: 8px 8px 0;
