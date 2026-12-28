@@ -1,2 +1,0 @@
-- Farmslot updates itself: **Download and Install** downloads a new release, verifies its checksum, signature, Apple team and version, and installs it when you restart or quit. The previous version is restored if the installation fails.
-- When Farmslot cannot replace its own app, it explains why and offers the release page.
