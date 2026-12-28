@@ -54,6 +54,8 @@ export interface StoredCommand extends NativeCommandReceipt {
   leaseId?: string;
   /** When the command entered the queue; absent on older journals. */
   queuedAt?: string;
+  /** The runner's own word on whether the failed turn met a usage limit; absent when it gave none. */
+  usageLimited?: boolean;
 }
 
 /**

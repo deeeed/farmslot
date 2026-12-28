@@ -7,7 +7,7 @@ import test from 'node:test';
 import { Methods, NATIVE_SESSION_COMMAND_SUPERSEDED } from '@farmslot/protocol';
 
 import { NativeSessionClient } from './client.js';
-import { setup, stopNativeStack, until } from './durability.test-support.js';
+import { sessionRecordOf, setup, stopNativeStack, until } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
 import { routeNativeSession } from './service.js';
 
@@ -41,6 +41,7 @@ test('a limited chat reports its account, and a guarded wake never lands after a
       commandId: 'first',
       state: 'failed',
       outcome: 'failed',
+      usageLimited: true,
     });
     assert.deepEqual(manager.quotaStates('someone-else', [id]), []);
     const limited = await manager.quotaRead('owner', id);
@@ -54,6 +55,13 @@ test('a limited chat reports its account, and a guarded wake never lands after a
     account({ allowed: true });
     assert.equal((await manager.quotaRead('owner', id)).ordinaryUsageAllowed, true);
     account({ blocked: true });
+
+    // A recovered host may hold the chat before its runner runs again: permission is then unknown.
+    const record = sessionRecordOf(manager, id) as { adapter?: unknown };
+    const { adapter } = record;
+    record.adapter = undefined;
+    assert.equal((await manager.quotaRead('owner', id)).ordinaryUsageAllowed, null);
+    record.adapter = adapter;
 
     const wake = async (commandId: string, expected: string) =>
       manager.send('owner', id, commandId, commandId, undefined, expected);

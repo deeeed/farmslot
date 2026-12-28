@@ -143,6 +143,7 @@ export class CodexSessionUsageTracker {
       data: {
         status,
         error: turn.error,
+        ...usageLimitCause(turn.error),
         structuredResultError,
         ...(model ? { model } : {}),
       },
@@ -174,6 +175,14 @@ export class CodexSessionUsageTracker {
       ...(delta.reasoning > 0 ? { reasoningTokens: delta.reasoning } : {}),
     };
   }
+}
+
+/** Codex's own code for why a turn failed; an older Codex sends none, which claims nothing. */
+function usageLimitCause(error: unknown): { usageLimited?: boolean } {
+  const cause = isRecord(error) ? error.codexErrorInfo : undefined;
+  return cause === undefined || cause === null
+    ? {}
+    : { usageLimited: cause === 'usageLimitExceeded' };
 }
 
 const QUOTA_READ_TIMEOUT_MS = 8_000;

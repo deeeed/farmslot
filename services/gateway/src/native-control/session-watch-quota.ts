@@ -27,6 +27,8 @@ export const QUOTA_WAKE_REASON =
   'the usage limit that stopped your last turn has reset; continue where you left off';
 /** Session changes arrive in bursts; one look per node and owner covers a burst. */
 const OBSERVE_DELAY_MS = 1_000;
+/** Looks at a chat whose quota cannot be read, one per sweep, before it is left to the person. */
+const MAX_UNREAD_LOOKS = 5;
 /** The window length assumed when the provider reports none. */
 const DEFAULT_WINDOW_MINUTES = 300;
 
@@ -108,6 +110,8 @@ export class QuotaWatches {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The last failure auto-resume looked at, by chat: one provider read per failure. */
   private readonly examined = new Map<string, string>();
+  /** Chats whose quota could not be read yet; the sweep looks again. */
+  private readonly unread = new Map<string, { node: string; owner: string; looks: number }>();
 
   constructor(private readonly ctx: QuotaWatchContext) {}
 
@@ -115,6 +119,7 @@ export class QuotaWatches {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.examined.clear();
+    this.unread.clear();
   }
 
   firstWakeAt(spec: NativeSessionQuotaWatchSpec): string {
@@ -181,6 +186,7 @@ export class QuotaWatches {
   /** The fallback for a missed change event. */
   sweep(): void {
     for (const watch of this.active()) this.observe(watch.executionNodeId, watch.ownerPrincipalId);
+    for (const { node, owner } of this.unread.values()) this.observe(node, owner);
   }
 
   /** A fresh account sample arrived for these nodes: an account that recovered early wakes now. */
@@ -259,6 +265,9 @@ export class QuotaWatches {
     const { state } = reading;
     const failedCommandId = stoppedCommand(state);
     if (!failedCommandId) return undefined;
+    // No windows and no permission is a failed read, never an account with quota left.
+    if (reading.ordinaryUsageAllowed === null && !reading.windows.length)
+      throw new GatewayMethodError('NATIVE_SOURCE_UNAVAILABLE', "This chat's quota is unreadable");
     const now = this.ctx.now();
     // Retries belong to the last completed turn, whatever was sent or reset since.
     const sinceCompleted = this.watchesOf(target).filter(
@@ -289,7 +298,8 @@ export class QuotaWatches {
     { state, windows }: NativeSessionQuotaReading,
     stop: NativeSessionQuotaStop,
   ): boolean {
-    if (!state.lastTurnStartedAt) return false;
+    // The account may have been spent by another chat since; the runner's own word settles it.
+    if (state.lastCommand?.usageLimited === false || !state.lastTurnStartedAt) return false;
     const spent = windows.find(({ resetsAt }) => resetsAt === stop.resetsAt);
     const minutes = spent?.windowMinutes ?? DEFAULT_WINDOW_MINUTES;
     return Date.parse(state.lastTurnStartedAt) >= Date.parse(stop.resetsAt) - minutes * 60_000;
@@ -317,14 +327,18 @@ export class QuotaWatches {
     );
     this.ctx.assertAlive(epoch);
     const bySession = new Map(states.map((state) => [state.sessionId, state]));
-    for (const { id, sessionId } of watches)
+    for (const seen of watches) {
+      const { id, sessionId } = seen;
       await this.ctx.lane(id, async () => {
         const watch = this.ctx.store.get(id);
         const state = bySession.get(sessionId);
+        // Changed since the states were read, by a delivery for one: they no longer compare.
+        if (watch && watch !== seen) return this.observe(node, owner);
         // A chat the host does not list is closing or not restored yet; its close prunes it.
         if (state && isQuotaWatch(watch) && watch.state === 'active')
           await this.settle(watch, state, epoch);
       });
+    }
     if (automatic) await this.armStopped(node, owner, states);
   }
 
@@ -340,9 +354,14 @@ export class QuotaWatches {
       this.examined.set(key, failed);
       try {
         await this.arm({ owner, node, sessionId: state.sessionId }, failed, true);
+        this.unread.delete(key);
       } catch (error) {
-        // One unreadable chat is looked at again on its next change; the others go on.
-        this.examined.delete(key);
+        // One unreadable chat is looked at again by the next sweeps; the others go on.
+        const looks = (this.unread.get(key)?.looks ?? 0) + 1;
+        if (looks < MAX_UNREAD_LOOKS) {
+          this.examined.delete(key);
+          this.unread.set(key, { node, owner, looks });
+        } else this.unread.delete(key);
         console.warn(`[session-watches] auto-resume check failed for ${state.sessionId}:`, error);
       }
     }

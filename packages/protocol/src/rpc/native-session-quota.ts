@@ -30,7 +30,10 @@ export interface NativeSessionQuotaState extends Pick<
   sessionId: string;
   /** An approval or question is open, or input is still queued. */
   pending: boolean;
-  lastCommand?: Pick<NativeCommandReceipt, 'commandId' | 'state' | 'outcome'>;
+  lastCommand?: Pick<NativeCommandReceipt, 'commandId' | 'state' | 'outcome'> & {
+    /** The runner's own error code: false when the turn failed on something else than a limit. */
+    usageLimited?: boolean;
+  };
   /** The newest command whose turn completed; it refills the retry budget. */
   lastCompletedCommandId?: string;
   lastTurnStartedAt?: string;

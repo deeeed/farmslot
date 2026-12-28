@@ -46,7 +46,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   if(text==='self-resolved') {send({id:8,method:'item/commandExecution/requestApproval',params:{threadId:thread,command:'fixture tool'}});send({method:'serverRequest/resolved',params:{threadId:thread,requestId:8}});send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'completed'}}});return;}
   const q=quota();
   if(q&&q.trap) fs.writeFileSync(quotaFile,JSON.stringify({...q,trap:false,blocked:true}));
-  if(limited(quota())) {send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'failed',error:{message:'fixture limit'}}}});return;}
+  if(limited(quota())) {send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'failed',error:{message:'fixture limit',codexErrorInfo:'usageLimitExceeded'}}}});return;}
   send({method:'item/started',params:{threadId:thread,item:{id:'tool',type:'commandExecution',command:'fixture tool'}}});
   if(text==='crash' && fs.existsSync('gate-crash-descendant')) while(!fs.existsSync('release-crash-descendant')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5);
   const child = require('node:child_process').spawn(process.execPath,['-e',"setInterval(()=>{},1000)",__filename],{stdio:'ignore',detached:true});

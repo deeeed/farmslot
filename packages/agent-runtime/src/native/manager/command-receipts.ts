@@ -19,6 +19,7 @@ export function toPassiveCommandReceipt(command: StoredCommand): NativeCommandRe
     attachmentCount: _attachmentCount,
     leaseId: _leaseId,
     queuedAt: _queuedAt,
+    usageLimited: _usageLimited,
     attachments: _attachments,
     inputDigest: _inputDigest,
     ...receipt

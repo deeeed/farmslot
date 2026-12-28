@@ -35,6 +35,7 @@ function quotaState(record: SessionRecord): NativeSessionQuotaState {
             commandId: last.commandId,
             state: last.state,
             ...(last.outcome ? { outcome: last.outcome } : {}),
+            ...(last.usageLimited === undefined ? {} : { usageLimited: last.usageLimited }),
           },
         }
       : {}),
@@ -84,7 +85,10 @@ export async function readSessionQuota(
   // Only a failed turn can be stopped on quota; any other chat asks nobody.
   const before = quotaState(record);
   if (before.lastCommand?.outcome !== 'failed') return { state: before, windows: [] };
-  const live = await record.adapter?.readQuota?.();
+  // Without a live runner nobody can say that use is allowed again, so a wake must not assume it.
+  if (!record.adapter)
+    return { state: before, windows: recordedWindows(record), ordinaryUsageAllowed: null };
+  const live = await record.adapter.readQuota?.();
   // The state is taken after the read, so a reply sent meanwhile is already in it.
   return { state: quotaState(record), ...(live ?? { windows: recordedWindows(record) }) };
 }

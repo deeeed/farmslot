@@ -41,6 +41,10 @@ function chat(t: TestContext, options: { jitterMs?: number; autoResume?: boolean
     sent: [] as string[],
     stopped: [] as StoredSessionWatch[],
     offline: false,
+    /** The provider read failed: no windows, no permission. */
+    unreadable: false,
+    /** Runs after the states were read, before they are used. */
+    afterStates: undefined as (() => Promise<void>) | undefined,
     /** Runs between the last quota read and the send. */
     beforeSend: undefined as (() => void) | undefined,
   };
@@ -80,10 +84,16 @@ function chat(t: TestContext, options: { jitterMs?: number; autoResume?: boolean
       },
       quota: {
         jitterMs: () => options.jitterMs ?? 0,
-        states: async () => [structuredClone(host.state)],
+        states: async () => {
+          const states = [structuredClone(host.state)];
+          await host.afterStates?.();
+          return states;
+        },
         read: async () => {
           host.reads += 1;
           if (host.offline) throw new Error('node offline');
+          if (host.unreadable)
+            return { state: reading().state, windows: [], ordinaryUsageAllowed: null };
           return reading();
         },
         autoResume: async () => options.autoResume ?? false,
@@ -304,4 +314,62 @@ test('the setting arms each failure once, leaves a cancelled one alone, and is o
   old.host.state.lastTurnStartedAt = new Date(RESET - 301 * MINUTE).toISOString();
   await old.look();
   assert.equal(old.all().length, 0);
+});
+
+test('a delivery during a look is not mistaken for a newer message', async (t) => {
+  const c = chat(t);
+  await c.arm();
+  c.host.allowed = true;
+  c.host.afterStates = async () => {
+    c.host.afterStates = undefined;
+    await c.to(RESET);
+  };
+  await c.look();
+  assert.equal(c.host.sent.length, 1);
+  assert.equal(c.only().state, 'active');
+  c.end(c.host.sent[0]!, 'failed');
+  c.host.allowed = false;
+  c.host.resetsAt = RESET + 60 * MINUTE;
+  await c.look();
+  const { spec } = c.only();
+  assert.equal(spec.kind === 'quota' && spec.attempt, 1);
+});
+
+test('the setting skips a turn the runner says failed on something else, and retries a failed read', async (t) => {
+  const other = chat(t, { autoResume: true });
+  other.host.state.lastCommand!.usageLimited = false;
+  await other.look();
+  assert.equal(other.all().length, 0);
+
+  const c = chat(t, { autoResume: true });
+  c.host.unreadable = true;
+  await c.look();
+  assert.equal(c.all().length, 0);
+  c.host.unreadable = false;
+  await c.look();
+  assert.equal(c.all().length, 1);
+
+  const never = chat(t, { autoResume: true });
+  never.host.unreadable = true;
+  for (let look = 0; look < 8; look += 1) await never.look();
+  assert.equal(never.host.reads, 5);
+});
+
+test('the retry count outlives the kept history of ended watches', async (t) => {
+  const c = chat(t);
+  await c.arm();
+  const { id } = c.only();
+  const { store } = c.engine();
+  const stopped = { ...c.only(), state: 'expired' as const, nextFireAt: undefined };
+  await store.commit(id, { ...stopped, quota: { ...stopped.quota!, stopped: true } });
+  for (let index = 0; index < 25; index += 1)
+    await store.commit(`w_${index}`, {
+      ...stopped,
+      id: `w_${index}`,
+      spec: { kind: 'timer', fireAt: stopped.createdAt },
+      quota: undefined,
+      updatedAt: new Date(RESET + index).toISOString(),
+    });
+  assert.equal(store.all().length, 21);
+  await assert.rejects(c.arm(), /used its 3 retries/);
 });

@@ -227,7 +227,10 @@ export class SessionWatchStore {
     }
     for (const list of ended.values()) {
       list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      for (const stale of list.slice(ENDED_WATCHES_KEPT_PER_SESSION)) this.watches.delete(stale.id);
+      // The newest quota watch holds the chat's retry count, which only a completed turn resets.
+      const retries = list.find((watch) => watch.quota);
+      for (const stale of list.slice(ENDED_WATCHES_KEPT_PER_SESSION))
+        if (stale !== retries) this.watches.delete(stale.id);
     }
   }
 }
