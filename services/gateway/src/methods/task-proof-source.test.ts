@@ -24,10 +24,9 @@ import {
 } from '@farmslot/protocol';
 import { createRecipeRunner, createStandardCoreAdapters } from '@farmslot/recipe-runner';
 
-import { retainFixtureTask } from '../../../../packages/run-bundle/src/retained.test-support.js';
-
 import '../runtime/mock-pty.test-support.js';
 
+import { retainFixtureTask } from '../../../../packages/run-bundle/src/retained.test-support.js';
 import * as realConfig from '../core/config.js';
 import * as realFleetState from '../fleet/state.js';
 import * as realRunStore from '../runs/store.js';
@@ -386,7 +385,7 @@ async function followUp(taskDir: string, headSha: string): Promise<void> {
     evidenceManifest: ['artifacts/acceptance-status.json', ...files].map((file) => ({
       path: file,
       purpose: 'evidence',
-      sha256: sha256Text(readFileSync(path.join(taskDir, file))),
+      sha256: sha256Text(readFileSync(path.join(taskDir, file), 'utf8')),
     })),
   });
   prPackage.artifactBundle = parent.artifactBundle;
