@@ -19,6 +19,7 @@ export interface SlotViewUrlState {
 const PANEL_PARAMS = [
   ...['panels', 'stepDetails', 'subtasks', 'treeOpen', 'changesView', 'changesClosed'],
   ...['branchFilesView', 'branchFilesClosed', 'problemSource', 'logFilter'],
+  ...['commentFilter', 'commentAuthor', 'commentThread', 'diffMode'],
 ];
 
 export function isSlotViewHashForSlot(slotId: string, hash: string = location.hash): boolean {
@@ -35,10 +36,9 @@ export function slotViewHash(state: SlotViewUrlState): string {
     params.set('history', '1');
     if (state.historyRun) params.set('historyRun', state.historyRun);
   }
-  for (const key of PANEL_PARAMS) {
-    const value = state.panels?.get(key);
-    if (value) params.set(key, value);
-  }
+  // Lists repeat their name, and an empty one is a choice of its own.
+  for (const key of PANEL_PARAMS)
+    for (const value of state.panels?.getAll(key) ?? []) params.append(key, value);
   return buildHash(`slot/${state.slotId}`, params);
 }
 

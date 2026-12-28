@@ -9,7 +9,7 @@ import 'diff2html/bundles/css/diff2html.min.css';
 
 import { renderSanitizedHtml, type SafeHtml, sanitizeHtml } from '../../utils/safe-html.js';
 import { adoptDocumentCss } from '../../utils/shadow-css.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 
 import {
   type DiffReviewNote,
@@ -45,7 +45,7 @@ export class DiffReview extends LitElement {
   @state() private _commentDraft: InlineCommentDraft | null = null;
 
   private _hoveredOrFocused = false;
-  private readonly displayChoices = new ViewStateBindings(this, [
+  private readonly displayChoices = new PanelViewBindings(this, [
     viewBinding(
       viewChoiceField<ViewMode>('diffMode', 'side-by-side', ['side-by-side', 'line-by-line']),
       () => this._viewMode,

@@ -32,8 +32,8 @@ async function seed(slot: string) {
   writeFileSync(path.join(repo, 'README.md'), '# Checklist proof\n');
   writeFileSync(path.join(repo, '.task/dev/proof/TASK.md'), '# Proof\n\n- [x] 1. Work\n');
   writeFileSync(path.join(repo, taskFile), checklist);
-  mkdirSync(path.join(repo, 'src'));
-  writeFileSync(path.join(repo, 'src/app.ts'), 'export const app = 1;\n');
+  mkdirSync(path.join(repo, 'src/ui'), { recursive: true });
+  writeFileSync(path.join(repo, 'src/ui/app.ts'), 'export const app = 1;\n');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   git('init', '-q', '-b', 'main');
   git('add', 'README.md', 'src');

@@ -73,7 +73,7 @@ test('hide-tests URL choice notifies subscribers once per change', (t) => {
   Object.defineProperty(globalThis, 'history', {
     configurable: true,
     value: {
-      pushState(_data: unknown, _title: string, url: string) {
+      replaceState(_data: unknown, _title: string, url: string) {
         location.hash = url;
       },
     },

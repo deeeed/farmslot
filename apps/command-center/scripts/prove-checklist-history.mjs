@@ -75,10 +75,11 @@ async function slotTask(ctx, size, slot) {
   const folder = !size.startsWith('390');
   if (folder) await drive.click(`id('slot-panel-dock-bottom')`);
   if (folder) await drive.click(leaf('src'));
-  if (folder) await drive.reach((s) => s.file, 'a folder opens');
+  if (folder) await drive.click(leaf('ui'));
+  if (folder) await drive.reach((s) => s.file, 'a folder in a folder opens');
   await drive.click(step(2));
   await staysOpen(ctx, [2], 'a step opens');
-  if (folder) assert.ok((await drive.state()).file, 'and the folder stays open');
+  if (folder) assert.ok((await drive.state()).file, 'and both folders stay open');
   await drive.click(step(4));
   await staysOpen(ctx, [2, 4], 'a second step opens');
   await drive.shot(`slot-task-${size}`);
