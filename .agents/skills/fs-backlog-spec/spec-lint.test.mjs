@@ -138,7 +138,15 @@ test('AC label and structure stripping agrees with the gateway', () => {
     ['AC-1-specific prose', 'AC-1-specific prose'],
     ['#### Group', null],
     ['***', null],
+    ['- - -', null],
+    ['_ _ _', null],
     ['AC-6:', null],
+    ['1. AC-6:', null],
+    ['  AC-7: A', 'A'],
+    ['  2. **AC-8:** A', '2. A'],
+    ['1. [ ] AC-9: A', '1. A'],
+    ['- ```sh\n  yarn build\n  ```', null],
+    ['1. [ ] ~~~\n- ~~~\n~~~', null],
   ]) {
     const text = `## Acceptance Criteria\n${line}\n- Last`;
     const ours = parseAcceptanceCriteria(text).criteria.map((c) => c.text);

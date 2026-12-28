@@ -186,11 +186,26 @@ test('horizontal rules and fenced code are not criteria', () => {
     '## Acceptance Criteria\n- One\n---\n***\n```sh\n- sample\n```\n- Two\n___\n## Notes\nKept';
   assert.deepEqual(extractBacklogAcceptanceCriteria(markdown), ['One', 'Two']);
   assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), '## Notes\nKept');
+  for (const rule of ['- - -', '* * *', '_ _ _'])
+    assert.deepEqual(extractBacklogAcceptanceCriteria(`## Acceptance Criteria\n${rule}`), [], rule);
   // Inline code at the start of a line does not open a fence.
   assert.deepEqual(
     extractBacklogAcceptanceCriteria('## Acceptance Criteria\n```yarn test``` passes\n- Two'),
     ['```yarn test``` passes', 'Two'],
   );
+});
+
+test('a fence opened on a list item closes before the next criterion and section', () => {
+  for (const opener of ['- ```sh', '1. ```sh', '- [ ] ```sh']) {
+    const markdown = `## Acceptance Criteria\n${opener}\n  yarn build\n  \`\`\`\n- [ ] AC-2: Built\n## Notes\nKept`;
+    assert.deepEqual(extractBacklogAcceptanceCriteria(markdown), ['Built'], opener);
+    assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), '## Notes\nKept', opener);
+  }
+});
+
+test('an authored label without text is not a criterion', () => {
+  for (const line of ['AC-1:', '**AC-1:**', '1. AC-1:', '- [ ] AC-1:'])
+    assert.deepEqual(extractBacklogAcceptanceCriteria(`## Acceptance Criteria\n${line}`), [], line);
 });
 
 test('only a leading AC label is stripped; prose and other markers are kept', () => {
@@ -207,6 +222,9 @@ test('only a leading AC label is stripped; prose and other markers are kept', ()
     ['**AC-1: Title** text', '**Title** text'],
     ['1. AC-1: Text', '1. Text'],
     ['1. Text', '1. Text'],
+    ['1. [ ] AC-1: Text', '1. Text'],
+    ['  AC-1: Text', 'Text'],
+    ['  2. **AC-2:** Text', '2. Text'],
     ['AC-1 and AC-2 agree', 'AC-1 and AC-2 agree'],
     ['AC-1-specific state survives', 'AC-1-specific state survives'],
     ['AC-1.5 is not an id', 'AC-1.5 is not an id'],
