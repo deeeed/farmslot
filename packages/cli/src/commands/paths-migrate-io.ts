@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, lstatSync, type Stats } from 'node:fs';
 import {
   chmod,
   copyFile,
   link,
-  lstat,
   mkdir,
   open,
   readdir,
@@ -35,12 +34,16 @@ import type { MoveStep } from './paths-migrate-plan.js';
 export function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
-export async function info(file: string) {
+/**
+ * Nothing exists below a plain file either, such as .DS_Store or .metadata_never_index. Synchronous
+ * because a large migration makes several lookups per step, mostly of paths that do not exist, and
+ * the promise API builds an error for each of those.
+ */
+export async function info(file: string): Promise<Stats | undefined> {
   try {
-    return await lstat(file);
+    return lstatSync(file, { throwIfNoEntry: false });
   } catch (error) {
-    // Nothing exists below a plain file either, such as .DS_Store or .metadata_never_index.
-    if (hasCode(error, 'ENOENT') || hasCode(error, 'ENOTDIR')) return undefined;
+    if (hasCode(error, 'ENOTDIR')) return undefined;
     throw error;
   }
 }
@@ -268,8 +271,8 @@ export class MoveIndex {
     for (const step of this.moves) {
       this.sources.set(step.source, step);
       this.targets.set(step.target, step);
-      for (const parent of ancestors(step.source)) this.sourceParents.add(parent);
-      for (const parent of ancestors(step.target)) this.targetParents.add(parent);
+      addAncestors(this.sourceParents, step.source);
+      addAncestors(this.targetParents, step.target);
     }
   }
   fromSource(file: string): MoveStep | undefined {
@@ -286,6 +289,12 @@ export class MoveIndex {
   }
   holdsTarget(directory: string): boolean {
     return this.targetParents.has(directory);
+  }
+}
+function addAncestors(known: Set<string>, file: string): void {
+  for (const parent of ancestors(file)) {
+    if (known.has(parent)) return;
+    known.add(parent);
   }
 }
 function nearest(steps: Map<string, MoveStep>, file: string): MoveStep | undefined {
