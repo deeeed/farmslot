@@ -1,5 +1,5 @@
 // Search and filters above an Evals list. The choices live in the link, through the shared fields.
-import { css, html, nothing, unsafeCSS } from 'lit';
+import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import {
   clearEvalFilterGroups,
@@ -7,9 +7,11 @@ import {
   evalActiveFilterCount,
   type EvalFilterGroup,
   type ViewStateContext,
+  viewToggleField,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
+import { browserViewState } from '../../utils/view-state.js';
 
 export interface EvalFilterBarInput {
   view: ViewStateContext;
@@ -18,6 +20,8 @@ export interface EvalFilterBarInput {
   shown: number;
   total: number;
   noun: string;
+  /** What the list needs in reach besides its filters; it stays when they are folded. */
+  extra?: TemplateResult | typeof nothing;
 }
 
 function renderSelect(view: ViewStateContext, { field, label, options }: EvalFilterGroup) {
@@ -42,46 +46,67 @@ function renderSelect(view: ViewStateContext, { field, label, options }: EvalFil
 }
 
 export function renderEvalFilterBar(input: EvalFilterBarInput) {
-  const { view, groups, placeholder, shown, total, noun } = input;
+  const { view, groups, placeholder, shown, total, noun, extra = nothing } = input;
   const search = view.get(EVAL_FILTER_VIEW.search);
-  const filtered = Boolean(search.trim()) || evalActiveFilterCount(groups, view) > 0;
+  const active = evalActiveFilterCount(groups, view) + (search.trim() ? 1 : 0);
+  // Two lists can stand side by side, and each folds alone. A list may keep its filters out of
+  // the link, but never whether they are folded.
+  const fold = viewToggleField('folds', `evalFilters:${noun}`, false);
+  const folded = browserViewState.get(fold);
   const clear = () => view.update((values) => clearEvalFilterGroups(groups, values), 'replace');
-  return html`<div class="eval-filters" role="search" data-testid="eval-filters">
-      <label class="eval-search"
-        >Search<input
-          type="search"
-          data-testid="eval-search"
-          placeholder=${placeholder}
-          .value=${search}
-          @input=${(event: Event) => {
-            if (event.target instanceof HTMLInputElement)
-              view.set(EVAL_FILTER_VIEW.search, event.target.value, 'replace');
-          }}
-      /></label>
-      ${groups.map((group) => renderSelect(view, group))}
-    </div>
-    ${filtered && total
-      ? html`<div class="eval-match" role="status" data-testid="eval-match-count">
-          <span
-            >${shown
-              ? `${shown} of ${total} ${noun}`
-              : `No ${noun} match. ${total} hidden by filters.`}</span
-          >
-          <button class="eval-button" data-testid="eval-clear-filters" @click=${clear}>
-            Clear filters
-          </button>
+  const toggle = html`<button
+    class="eval-button"
+    data-testid="eval-filters-toggle"
+    aria-expanded=${!folded}
+    @click=${() => browserViewState.set(fold, !folded, 'replace')}
+  >
+    ${folded ? 'Show filters' : 'Hide filters'}${folded && active ? ` (${active} on)` : ''}
+  </button>`;
+  const fields = html`<div class="eval-filters" role="search" data-testid="eval-filters">
+    <label class="eval-search"
+      >Search<input
+        type="search"
+        data-testid="eval-search"
+        placeholder=${placeholder}
+        .value=${search}
+        @input=${(event: Event) => {
+          if (event.target instanceof HTMLInputElement)
+            view.set(EVAL_FILTER_VIEW.search, event.target.value, 'replace');
+        }}
+    /></label>
+    ${groups.map((group) => renderSelect(view, group))}${toggle}
+  </div>`;
+  const match = html`<div class="eval-match" role="status" data-testid="eval-match-count">
+    <span
+      >${shown
+        ? `${shown} of ${total} ${noun}`
+        : `No ${noun} match. ${total} hidden by filters.`}</span
+    >
+    <button class="eval-button" data-testid="eval-clear-filters" @click=${clear}>
+      Clear filters
+    </button>
+  </div>`;
+  const counted = active > 0 && total > 0;
+  return html`<div class="eval-sticky" data-testid="eval-sticky">
+    ${folded ? nothing : fields}
+    ${folded || counted || extra !== nothing
+      ? html`<div class="eval-sticky-row">
+          ${folded ? toggle : nothing}${counted ? match : nothing}${extra}
         </div>`
-      : nothing}`;
+      : nothing}
+  </div>`;
 }
 
 export const evalFilterBarStyles = css`
   .eval-filters,
+  .eval-sticky-row,
   .eval-match {
     display: flex;
     flex-wrap: wrap;
     align-items: end;
     gap: 8px 12px;
   }
+  .eval-sticky-row,
   .eval-match {
     align-items: center;
     font-size: 12px;

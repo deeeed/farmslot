@@ -11,7 +11,6 @@ import {
   evalBenchArchiveNotice,
   type EvalBenchResult,
   type EvalBenchTrial,
-  evalCaseBaseSha,
   evalCaseFilterGroups,
   evalCaseSplit,
   type EvalDatasetCase,
@@ -27,32 +26,40 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './eval-dataset-editor.js';
 
-import { getState } from '../../state.js';
+import { getState, subscribe } from '../../state.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { renderProfileBadge, renderSplitBadge } from './eval-case-fields.js';
-import {
-  EvalCoverageController,
-  renderCoverageBadge,
-  renderCoverageCheck,
-} from './eval-coverage.js';
+import { renderSplitBadge } from './eval-case-fields.js';
+import { EvalCoverageController, renderCoverageCheck } from './eval-coverage.js';
 import { renderEvalCaseDetail } from './eval-dataset-case-detail.js';
-import { efficiency, integrity, notice, outcome } from './eval-dataset-cells.js';
+import { notice } from './eval-dataset-cells.js';
 import { DatasetListFilters } from './eval-dataset-list-filters.js';
-import { caseSource, datasetMatrix, type EvalArm, hasMiss } from './eval-dataset-model.js';
+import {
+  evalCoverageTarget,
+  renderArmPin,
+  renderEvalDatasetMatrix,
+} from './eval-dataset-matrix.js';
+import { datasetMatrix, hasMiss } from './eval-dataset-model.js';
 import { caseListStyles, datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
+import { EVAL_IMPORT_PANEL } from './eval-import-view.js';
+import { EvalLiveCounts, evalLiveCountStyles } from './eval-live-counts.js';
+import { EVAL_LIVE_SCOPE } from './eval-live-trials.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
+import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
 type DatasetForm = 'dataset' | 'case';
+/** What the import button opens in place of a dataset. */
+const IMPORT_PANEL = '@import';
 
 @customElement('eval-dataset-view')
 export class EvalDatasetView extends LitElement {
   /** The open forms: a new dataset in the list, a new case in the open dataset. Each keeps its draft. */
   @state() private forms = { dataset: false, case: false };
+  @state() private runs = getState().runsObservation;
   private readonly benchQuery = new ResourceQueryController<EvalBenchResult>(this);
   private readonly coverage = new EvalCoverageController(this);
   private readonly list = new ResourceQueryController<EvalDatasetListResult>(this);
@@ -60,10 +67,26 @@ export class EvalDatasetView extends LitElement {
   private readonly view = new ViewStateController(this).state;
   private readonly listFilters = new DatasetListFilters(() => this.requestUpdate());
   private readonly split = new EvalSplitController(this, {
-    selected: () => this.view.get(fields.dataset),
+    selected: () => (this.importing ? IMPORT_PANEL : this.view.get(fields.dataset)),
     close: () => this.choose('', 'replace'),
-    escapable: () => !this.forms.case,
+    escapable: () => !this.forms.case && !this.importing,
   });
+  private readonly live = new EvalLiveCounts(this, this.view);
+  private readonly sticky = new EvalStickyController(this);
+  private unsub?: () => void;
+
+  override connectedCallback() {
+    super.connectedCallback();
+    this.runs = getState().runsObservation;
+    this.unsub = subscribe(({ runsObservation }) => (this.runs = runsObservation));
+  }
+  override disconnectedCallback() {
+    this.unsub?.();
+    super.disconnectedCallback();
+  }
+  private get importing() {
+    return this.view.get(EVAL_IMPORT_PANEL) === 'import';
+  }
 
   protected override willUpdate() {
     const datasetId = this.view.get(fields.dataset);
@@ -72,20 +95,25 @@ export class EvalDatasetView extends LitElement {
       datasetId ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined,
     );
     this.benchQuery.setQuery(datasetId ? resourceQuery(Methods.EVAL_BENCH_GET, {}) : undefined);
+    this.live.sync(this.list.state.data?.datasets, this.runs.data?.runs);
   }
-  private choose(datasetId: string, history: ViewStateHistory = 'push') {
+  private choose(datasetId: string, history: ViewStateHistory = 'push', importing = false) {
     // A new dataset is typed into the list, which stays as it is.
     this.showForm('case', false);
-    if (datasetId && !this.view.get(fields.dataset)) this.listFilters.hold(this.view);
+    const alone = !this.importing && !this.view.get(fields.dataset);
+    const opens = Boolean(datasetId) || importing;
+    if (opens && alone) this.listFilters.hold(this.view);
     this.view.update((v) => {
       v.set(fields.dataset, datasetId);
+      v.set(EVAL_IMPORT_PANEL, importing ? 'import' : '');
+      v.set(EVAL_LIVE_SCOPE, '');
       v.set(fields.caseId, '');
       v.set(fields.baseline, '');
       v.set(fields.host, '');
       v.set(fields.rows, 'all');
       v.set(fields.strict, 'all');
       clearEvalListFilters(v);
-      if (!datasetId) this.listFilters.release(v);
+      if (!opens) this.listFilters.release(v);
     }, history);
   }
   private press(datasetId: string) {
@@ -136,7 +164,7 @@ export class EvalDatasetView extends LitElement {
     const list = this.list.state;
     const datasets = list.data?.datasets;
     const selected = this.view.get(fields.dataset);
-    const view = selected ? this.listFilters.view : this.view;
+    const view = selected || this.importing ? this.listFilters.view : this.view;
     const shown = filterEvalDatasets(datasets ?? [], view);
     return html`${notice(list, 'datasets')}
       ${datasets?.length
@@ -168,7 +196,7 @@ export class EvalDatasetView extends LitElement {
               <p>${d.description}</p>
               <div class="eval-panel-head">
                 <span>${d.caseCount} ${d.caseCount === 1 ? 'case' : 'cases'}</span>
-                ${this.launchButton(d.datasetId, d.caseCount)}
+                ${this.live.render(d.datasetId)}${this.launchButton(d.datasetId, d.caseCount)}
               </div>
             </article>`,
         )}
@@ -190,17 +218,23 @@ export class EvalDatasetView extends LitElement {
     return html`<button class="eval-button" @click=${this.refresh}>Refresh</button>`;
   }
   private datasets() {
-    return html`<div class="eval-cockpit">
+    return html`<div class="eval-cockpit eval-scroll">
       <div class="eval-panel-head">
         <h2>Saved datasets</h2>
-        <div class="bar">${this.refreshButton()}${this.editButton('dataset')}</div>
+        <div class="bar">
+          ${this.refreshButton()}<button
+            class="eval-button"
+            data-testid="eval-import"
+            data-opens-detail=${IMPORT_PANEL}
+            aria-expanded=${this.importing}
+            @click=${() => (this.importing ? this.split.close() : this.choose('', 'push', true))}
+          >
+            Import from past runs</button
+          >${this.editButton('dataset')}
+        </div>
       </div>
       ${this.forms.dataset ? this.editor('dataset', '') : nothing} ${this.datasetCards()}
     </div>`;
-  }
-  /** Commit each case starts from, for the native build check. */
-  private coverageTarget(entry: EvalDatasetCase) {
-    return { project: entry.project, baseSha: evalCaseBaseSha(entry.source) };
   }
   private splits(cases: EvalDatasetCase[]) {
     const counts = new Map<string, number>();
@@ -246,12 +280,12 @@ export class EvalDatasetView extends LitElement {
               .filter(Boolean)
               .join(' · ')}
           </p>
-          <div class="bar">${this.splits(cases)}</div>
+          <div class="bar">${this.splits(cases)}${this.live.render(dataset.datasetId)}</div>
         </div>
         <div class="bar">
           ${renderCoverageCheck(
             this.coverage,
-            cases.map((entry) => this.coverageTarget(entry)),
+            cases.map(evalCoverageTarget),
           )}${this.refreshButton()}${this.editButton('case')}${this.launchButton(
             dataset.datasetId,
             cases.length,
@@ -273,13 +307,15 @@ export class EvalDatasetView extends LitElement {
                 noun: 'cases',
               })}
           ${this.benchQuery.state.data && !arms.length
-            ? html`<p>No matching benchmark receipts. Showing the stored case roster.</p>`
+            ? html`<p>
+                No archived benchmark trials match. Showing the stored cases with their live trials.
+              </p>`
             : nothing}
           ${arms.length
             ? html`${this.controls(hosts, host, strict, Boolean(selected))}
                 <div class="eval-panel">
-                  ${counted} matching trials across ${arms.length} arms. ${base.label} is the
-                  baseline. Scores use pre-review verdicts only.
+                  ${counted} archived benchmark trials across ${arms.length} arms. ${base.label} is
+                  the baseline. Scores use pre-review verdicts only.
                 </div>`
             : nothing}
           ${selected
@@ -289,11 +325,20 @@ export class EvalDatasetView extends LitElement {
                 arms,
                 base,
                 open: (caseId) => this.view.set(fields.caseId, caseId),
-                pin: (arm) => this.pin(arm, base),
+                pin: (arm) => renderArmPin(this.view, arm, base),
+                live: this.live.renderCaseTrials(dataset.datasetId, selected),
                 openEvidence: (trial, other) => this.openEvidence(trial, other),
               })
             : rows.length
-              ? this.matrix(visible, arms, base)
+              ? renderEvalDatasetMatrix({
+                  view: this.view,
+                  rows: visible,
+                  arms,
+                  base,
+                  coverage: this.coverage,
+                  liveTrials: (entry) => this.live.render(dataset.datasetId, entry.caseId),
+                  openEvidence: (trial, other) => this.openEvidence(trial, other),
+                })
               : nothing}`}`;
   }
   private archiveNotice() {
@@ -362,83 +407,6 @@ export class EvalDatasetView extends LitElement {
       >
     </div>`;
   }
-  private pin(arm: EvalArm, base: EvalArm) {
-    return html`<button
-        class="pin"
-        aria-pressed=${arm === base}
-        @click=${() => this.view.set(fields.baseline, arm.id)}
-      >
-        ${arm.label}<span>${arm === base ? 'Baseline' : 'Pin as baseline'}</span></button
-      ><small>${arm.detail}</small>`;
-  }
-  private matrix(rows: EvalDatasetCase[], arms: EvalArm[], base: EvalArm) {
-    const lens = this.view.get(fields.lens);
-    if (!rows.length) return html`<p>No scored misses under these filters.</p>`;
-    return html`<div class="matrix" tabindex="0" role="region" aria-label="Case by arm matrix">
-      <table>
-        <thead>
-          <tr>
-            <th>Case<small>Open for intake and candidates</small></th>
-            ${arms.map(
-              (arm) =>
-                html`<th class=${arm === base ? 'base' : ''}>
-                  ${this.pin(arm, base)}${arm.scored
-                    ? `${arm.solved}/${arm.scored} solved`
-                    : 'No scored trials'}
-                </th>`,
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          ${rows.map(
-            (entry) =>
-              html`<tr>
-                <th scope="row">
-                  <button class="case" @click=${() => this.view.set(fields.caseId, entry.caseId)}>
-                    ${entry.label || entry.caseId}
-                  </button>
-                  <small>${caseSource(entry)}</small>
-                  <div class="bar" data-testid="eval-case-badges">
-                    ${renderProfileBadge(entry.taskProfile)}${renderSplitBadge(
-                      evalCaseSplit(entry),
-                    )}${renderCoverageBadge(this.coverage.view(this.coverageTarget(entry)))}
-                  </div>
-                  ${entry.candidateStrategies.map((strategy) => strategy.label).join(' · ')}
-                </th>
-                ${arms.map(
-                  (arm) =>
-                    html`<td class=${arm === base ? 'base' : ''}>
-                      ${arm.byCase
-                        .get(entry.caseId)
-                        ?.map(
-                          (t) =>
-                            html`<div>
-                              ${lens === 'media'
-                                ? html`<button
-                                      class="eval-button"
-                                      @click=${() =>
-                                        this.openEvidence(t, base.byCase.get(entry.caseId))}
-                                    >
-                                      Diff & evidence</button
-                                    ><small>${t.visualCount ?? 'Unknown'} visuals</small>`
-                                : lens === 'efficiency'
-                                  ? efficiency(t)
-                                  : lens === 'friction'
-                                    ? integrity(t)
-                                    : outcome(
-                                        t,
-                                        arm !== base ? base.byCase.get(entry.caseId) : undefined,
-                                      )}<small>${t.host ?? 'Host unknown'}</small>
-                            </div>`,
-                        ) ?? 'No matching run'}
-                    </td>`,
-                )}
-              </tr>`,
-          )}
-        </tbody>
-      </table>
-    </div>`;
-  }
   private openEvidence(trial: EvalBenchTrial, base: EvalBenchTrial[] = []) {
     const [other] = base;
     const pair =
@@ -452,18 +420,32 @@ export class EvalDatasetView extends LitElement {
       v.set(EVAL_BENCH_FILE, '');
     });
   }
+  private importer() {
+    return html`<eval-import-view
+      .datasets=${this.list.state.data?.datasets ?? []}
+      .stored=${this.live.stored.all}
+      .unread=${this.live.stored.unread}
+      @eval-import-saved=${this.refresh}
+      @eval-import-open=${(event: CustomEvent<string>) => this.choose(event.detail)}
+    ></eval-import-view>`;
+  }
   override render() {
     return this.split.render({
       testId: 'eval-dataset-layout',
-      label: 'Dataset',
+      label: this.importing ? 'Import from past runs' : 'Dataset',
       list: this.datasets(),
-      detail: () => html`<div class="eval-cockpit">${this.inspector()}</div>`,
+      detail: () =>
+        this.importing
+          ? this.importer()
+          : html`<div class="eval-cockpit eval-scroll">${this.inspector()}</div>`,
     });
   }
   static override styles = [
     datasetStyles,
     evalCaseBadgeStyles,
     evalFilterBarStyles,
+    evalStickyStyles,
+    evalLiveCountStyles,
     evalSplitStyles,
     caseListStyles,
   ];
