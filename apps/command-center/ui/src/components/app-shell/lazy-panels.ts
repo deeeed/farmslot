@@ -51,6 +51,7 @@ export type ShellLazyPanelKey =
   | 'version-details'
   | 'account-menu'
   | 'github-sign-in'
+  | 'gateway-switcher'
   | 'quick-actions-menu'
   | 'copilot-overlay-drawer'
   | 'update-banner'
@@ -240,6 +241,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'GitHub sign-in',
     tagName: 'github-sign-in',
     load: () => import('./github-sign-in.js'),
+  },
+  'gateway-switcher': {
+    label: 'Saved gateways',
+    tagName: 'gateway-switcher',
+    load: () => import('../shared/gateway-switcher.js'),
   },
   'quick-actions-menu': {
     label: 'Quick Actions',

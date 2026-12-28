@@ -33,6 +33,17 @@ export class FleetSummaryBar extends LitElement {
   @property() gatewayUrl = '';
   @property() authMode: 'token' | 'password' | 'none' = 'none';
   @state() private detailsOpen = false;
+  @state() private gatewaysError = '';
+
+  /** The switcher is fetched with the first opening of the popover, not on cold start. */
+  private toggleDetails() {
+    this.detailsOpen = !this.detailsOpen;
+    if (!this.detailsOpen) return;
+    this.gatewaysError = '';
+    import('./gateway-switcher.js').catch((error: unknown) => {
+      this.gatewaysError = `Saved gateways did not load: ${error instanceof Error ? error.message : String(error)}`;
+    });
+  }
 
   private readonly onDocumentPointerDown = (event: PointerEvent) => {
     if (this.detailsOpen && !event.composedPath().includes(this)) this.detailsOpen = false;
@@ -330,9 +341,7 @@ export class FleetSummaryBar extends LitElement {
           data-testid="connection-host-pill"
           aria-expanded=${this.detailsOpen ? 'true' : 'false'}
           title=${`Gateway ${this.connStateLabel()} · ${this.gatewayUrl || 'no URL'}`}
-          @click=${() => {
-            this.detailsOpen = !this.detailsOpen;
-          }}
+          @click=${() => this.toggleDetails()}
         >
           <span class="conn-dot ${this.connStateLabel()}"></span>
           <span class="conn-meta">${gatewayHostLabel(this.gatewayUrl)}</span>
@@ -381,6 +390,9 @@ export class FleetSummaryBar extends LitElement {
             >`
           : 'no quota observed yet'}
       </div>
+      ${this.gatewaysError
+        ? html`<div role="alert">${this.gatewaysError}</div>`
+        : html`<gateway-switcher></gateway-switcher>`}
       <button
         type="button"
         class="details-action"

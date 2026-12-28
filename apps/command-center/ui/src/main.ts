@@ -4,6 +4,7 @@ import { browserSharedViewReceipt } from './utils/shared-view-link.js';
 import { installStaleChunkReload } from './utils/stale-chunk-reload.js';
 import { navigateHash, parseHashRoute } from './utils/url-state.js';
 import { initializeDesktopConnection, isDesktopClient } from './desktop-connection.js';
+import { openGatewayState } from './gateway-profiles.js';
 
 installStaleChunkReload();
 
@@ -25,6 +26,7 @@ async function start(): Promise<void> {
       { capture: true },
     );
   }
+  openGatewayState();
   // Back from GitHub sign-in: take the one-use code out of the address before any route reads it.
   const gitHubReturn = location.hash.startsWith('#farmslot_github_') ? location.hash : '';
   if (gitHubReturn) navigateHash('#home', 'replace');

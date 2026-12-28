@@ -5,11 +5,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import {
-  createConnectionStore,
-  normalizeGatewayUrl,
-  validateConnection,
-} from '../src/connection.mjs';
+import { normalizeGatewayUrl, validateConnection } from '../src/connection.mjs';
+import { createConnectionStore } from '../src/connection-profiles.mjs';
 
 test('connection validation normalizes http(s) gateway URLs and preserves ws(s) and explicit paths', () => {
   const cases = [
@@ -80,7 +77,12 @@ test('storage requires encryption, round trips credentials, and restricts the sa
   const store = createConnectionStore(directory, {
     isEncryptionAvailable: () => true,
     encryptString: (value) => {
-      assert.deepEqual(JSON.parse(value), connection);
+      const saved = JSON.parse(value);
+      assert.equal(saved.profiles.length, 1);
+      assert.equal(saved.activeProfileId, saved.profiles[0].id);
+      const { id, name, ...credentials } = saved.profiles[0];
+      assert.deepEqual([typeof id, name], ['string', '127.0.0.1:7777']);
+      assert.deepEqual(credentials, connection);
       return encoded;
     },
     decryptString: (value) => {
@@ -199,6 +201,7 @@ test('desktop connection settings route password sign-in through Command Center 
     };
     const win = {
       farmslotDesktop: {
+        listProfiles: async () => ({ activeProfileId: null, profiles: [] }),
         loadConnection: async () => savedConnection,
         saveConnection: async (conn) => {
           saved.push(conn);

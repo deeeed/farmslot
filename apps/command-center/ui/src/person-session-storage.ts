@@ -34,6 +34,15 @@ export function retireLegacyMultiUrlPersonSession(
   return raw === 'null' ? 'cleared-marker' : 'cleared-session';
 }
 
+/** Drops this browser's device session with a gateway that was removed from the saved list. */
+export function forgetPersonSession(
+  urls: string[],
+  set: (key: string, value: string | null) => void,
+): void {
+  for (const candidate of [urls, ...urls.map((url) => [url])])
+    set(personSessionStorageKey(candidate), null);
+}
+
 /** One record per explicitly selected gateway set, including an ended-login marker. */
 export class CommandCenterPersonSessionStorage implements PersonSessionStorage {
   private readonly key: string;

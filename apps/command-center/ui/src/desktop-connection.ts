@@ -19,6 +19,15 @@ export interface DesktopConnection {
 export interface FarmslotDesktopBridge {
   loadConnection(): Promise<DesktopConnection | null>;
   saveConnection(connection: DesktopConnection): Promise<void>;
+  /** Saved gateways, without credentials. Absent in Desktop builds older than gateway profiles. */
+  listProfiles?(): Promise<{
+    activeProfileId: string | null;
+    profiles: Array<{ id: string; name: string; url: string }>;
+  }>;
+  saveProfile?(profile: { name: string; url: string; rememberMe?: boolean }): Promise<string>;
+  switchProfile?(id: string): Promise<void>;
+  renameProfile?(id: string, name: string): Promise<void>;
+  deleteProfile?(id: string): Promise<void>;
   copyCurrentLink?(): Promise<string>;
   updateAttention?(value: { connected: boolean; ready: boolean; decisions: number }): Promise<void>;
   onResume(callback: () => void): () => void;

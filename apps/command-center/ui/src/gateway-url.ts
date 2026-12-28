@@ -277,7 +277,7 @@ function pageHostname(host: string): string {
   return host;
 }
 
-function isLoopbackHostname(hostname: string): boolean {
+export function isLoopbackHostname(hostname: string): boolean {
   const name = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   return name === 'localhost' || name === '::1' || name.startsWith('127.');
 }

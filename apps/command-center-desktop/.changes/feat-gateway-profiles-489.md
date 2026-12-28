@@ -1,0 +1,1 @@
+- Farmslot saves several named gateways in the encrypted connection file and switches between them from Command Center or Connection Settings. An existing connection becomes the first saved gateway.

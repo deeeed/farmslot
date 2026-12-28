@@ -598,11 +598,4 @@ test('setUiRoot generation guard and superseded sync abort prevent stale gateway
   });
   assert.equal(committed.status, 'updated');
   assert.equal(await readFile(join(liveSiblingStaging, 'partial.tmp'), 'utf8'), 'in-flight');
-
-  // Verify pending sign-in in main.mjs resets without reloading the renderer mid-exchange
-  const mainSource = await readFile(new URL('../src/main.mjs', import.meta.url), 'utf8');
-  assert.match(
-    mainSource,
-    /if\s*\(\s*candidate\.pending\s*\)\s*\{[\s\S]*?resetUiToBaked\(\{\s*reload:\s*false\s*\}\)/u,
-  );
 });

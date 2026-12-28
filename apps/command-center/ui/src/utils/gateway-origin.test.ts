@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   GATEWAY_PASSWORD_STORAGE_KEY,
   GATEWAY_TOKEN_STORAGE_KEY,
+  GATEWAY_URL_STORAGE_KEY,
   parseHostedGatewayConnection,
   persistGatewayAuthForHttp,
 } from '../gateway-url.js';
@@ -14,6 +15,7 @@ import {
   gatewayHttpOrigin,
   gatewayProxiedFetchUrl,
   gatewayResourceUrl,
+  pageServesGateway,
 } from './gateway-origin.js';
 
 test('gatewayHttpOrigin falls back to the current host on local pages', () => {
@@ -242,3 +244,33 @@ function withMockLocalStorage(fn: () => void): void {
     }
   }
 }
+
+test('a page sends /api to its own origin only for the gateway behind that origin', () => {
+  const page = 'http://127.0.0.1:18101';
+  const built = { PROD: true };
+  assert.equal(pageServesGateway(page, page, built), true);
+  assert.equal(pageServesGateway(page, 'http://localhost:18101', built), true);
+  assert.equal(pageServesGateway(page, 'http://127.0.0.1:18102', built), false);
+  assert.equal(pageServesGateway('https://farm.example', 'http://farm.example', built), false);
+  assert.equal(pageServesGateway(page, 'https://farm.example', built), false);
+  const dev = { VITE_FARMSLOT_DEV_GATEWAY_PORT: '18101' };
+  assert.equal(pageServesGateway('http://localhost:5174', page, dev), true);
+  assert.equal(pageServesGateway('http://localhost:5174', 'http://localhost:18102', dev), false);
+  assert.equal(pageServesGateway('http://localhost:5174', 'http://localhost:7777', {}), true);
+});
+
+test('a page of one gateway sends another gateway its credential directly, never through itself', () => {
+  withMockLocalStorage(() => {
+    localStorage.setItem(GATEWAY_URL_STORAGE_KEY, 'ws://127.0.0.1:18102/ws');
+    localStorage.setItem(GATEWAY_TOKEN_STORAGE_KEY, 'token-b');
+    const page = 'http://127.0.0.1:18101';
+    assert.equal(
+      gatewayProxiedFetchUrl('/api/run-artifact?runId=1', {
+        href: `${page}/#home`,
+        origin: page,
+        pathname: '/',
+      }),
+      'http://127.0.0.1:18102/api/run-artifact?runId=1&token=token-b',
+    );
+  });
+});
