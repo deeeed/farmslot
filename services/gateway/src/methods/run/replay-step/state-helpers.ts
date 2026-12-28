@@ -128,6 +128,16 @@ export function activeReviewFixTaskFile(run: Pick<Run, 'agentContexts'>): string
   );
 }
 
+/** A fix the replay keeps stays charged. Its turn is not adopted: a replay ends an eval's. */
+export function reviewFixChargeForReplay(
+  { reviewFixRetry }: RunEngineState,
+  activeFixTaskFile: string | undefined,
+): RunEngineState['reviewFixRetry'] {
+  return activeFixTaskFile && reviewFixRetry
+    ? { attempt: reviewFixRetry.attempt, retryCount: reviewFixRetry.retryCount }
+    : undefined;
+}
+
 export function resetPublishGateApprovalForReplay(
   engineState: RunEngineState | undefined,
   preservePendingReviewPlan = false,
