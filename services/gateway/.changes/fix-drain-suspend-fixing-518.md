@@ -1,0 +1,2 @@
+- `farmslot gateway drain`, `farmslot node drain` and `--drain` deploys no longer wait for a run whose worker is applying review fixes. The re-review starts once the drain ends, or after the restart. Runs still launching a worker, delivering feedback or running a reviewer keep blocking a drain.
+- A review waiting on its worker's fix no longer fails when its node is draining or briefly unreachable.

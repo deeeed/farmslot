@@ -6,6 +6,7 @@ import {
 import { resolveReviewMode } from '@farmslot/review-dispatch';
 
 import { admitEvalFixRound } from '../../evals/fix-turn.js';
+import { StepDrainAbandonedError } from '../../run-engine/drain-admission.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { getRun } from '../../runs/store.js';
 import { REVIEW_FIX_CHECKLIST_TARGET, slotTaskRelPath } from '../../tasks/checklist-target.js';
@@ -167,7 +168,9 @@ async function runSingleFixAndReReviewPass(
     await finishReviewCleanup(fixFailure, [
       () => fixWatcher.stop(),
       async () => {
-        if (!nativeReviewOperationIsCurrent()) return;
+        // Given up before the step was admitted again: recovery restores the checklist instead.
+        if (!nativeReviewOperationIsCurrent() || fixFailure instanceof StepDrainAbandonedError)
+          return;
         await withNativeReviewMutation(() =>
           opts.deps.restoreWorkerChecklistTargetFromSlot(
             opts.vars,

@@ -243,6 +243,8 @@ const { createRun, getRun, updateRun } = await import('../runs/store.js');
 const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { recoverActiveRuns } = await import('../run-engine/recovery.js');
+const { withStepDrainAdmission } = await import('../run-engine/drain-admission.js');
+const { gatewayDrainStatus } = await import('../core/gateway-drain.js');
 const { runPause, runResumeTransitionLocked } = await import('../methods/run/lifecycle-control.js');
 const { runPauseRefusal } = await import('../run-lifecycle/step-status.js');
 // The native and capability readers can preload the facade before their mocks exist.
@@ -590,6 +592,52 @@ for (const runner of ['scripted', 'claude'] as const)
     assert.equal(result.fixDeliveryFailure, undefined);
     assert.equal(fixContext(run.id)?.status, 'complete');
   });
+
+test('a fix wait recovered after one restart leaves the next drain clear too', async (t) => {
+  const run = await reviewFixRunAtReload(t, 'tmux', 'claude');
+  const [context] = getRun(run.id)!.agentContexts!;
+  updateRun(run.id, {
+    agentContexts: [
+      {
+        ...context!,
+        promptAcceptance: {
+          runner: 'claude',
+          deliveryStartedAt: context!.promptDeliveryStartedAt!,
+          turnToken: 'accepted-turn',
+          observedAt: 0,
+          sessionId: 'session',
+          sessionPath: '/session',
+        },
+      },
+    ],
+  });
+  fixSignal = runningCurrentAttempt;
+  paneCommand = WORKER_PANE.claude;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T17:26:42Z') });
+  let waiting = false;
+  enteredWait = () => {
+    waiting = true;
+  };
+  let settledReview = false;
+  const reviewing = withStepDrainAdmission(
+    run.id,
+    'review',
+    0,
+    () => {},
+    undefined,
+    () => executeReview(run.id, vars.slotId, { validationDepth: 'static-code' }),
+  ).finally(() => {
+    settledReview = true;
+  });
+  await until(() => waiting || settledReview);
+  assert.equal(settledReview, false);
+  assert.deepEqual(gatewayDrainStatus().blocking, []);
+
+  fixSignal = finishedCurrentAttempt;
+  await until(() => settledReview, 2000, t);
+  assert.equal((await reviewing)?.verdict, 'pass');
+  assert.deepEqual(reReviewLoops, [2]);
+});
 
 for (const runner of ['scripted', 'claude'] as const)
   test(`a recorded ${runner} send nothing confirms fails REVIEW for the card, with the worker and its checklist kept`, async (t) => {

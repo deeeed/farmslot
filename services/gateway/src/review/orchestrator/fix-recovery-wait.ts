@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { upsertAgentContext } from '../../agents/contexts.js';
+import { awaitReviewFixSignal } from '../../run-engine/review-fix-wait.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { getRunnerDefinition, normalizeRunner } from '../../runners/registry.js';
 import { getRun, updateRun } from '../../runs/store.js';
@@ -332,19 +333,21 @@ async function awaitRecoveredFixSignalWithWatcher(opts: {
   let fixSignal: WorkerSignal | undefined;
   try {
     const deliveredTurnToken = delivery.status === 'delivered' ? delivery.turnToken : undefined;
-    fixSignal = await waitForWorkerSignal(
-      vars,
-      taskDir,
-      FEEDBACK_TIMEOUT_MS,
-      rawSignal ?? '',
-      () => reviewFixHasActivity(vars, runId, workerRunner, deliveredTurnToken),
-      () =>
-        getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id)
-          ?.signalAttemptId ?? undefined,
-      (attemptId) => {
-        expiredAttemptId = attemptId;
-      },
-      getRunnerDefinition(workerRunner, getRun(runId)?.scripted).feedbackTiming?.pollMs,
+    fixSignal = await awaitReviewFixSignal(getRun(runId), deliveredTurnToken, () =>
+      waitForWorkerSignal(
+        vars,
+        taskDir,
+        FEEDBACK_TIMEOUT_MS,
+        rawSignal ?? '',
+        () => reviewFixHasActivity(vars, runId, workerRunner, deliveredTurnToken),
+        () =>
+          getRun(runId)?.agentContexts?.find((context) => context.id === fixContext.id)
+            ?.signalAttemptId ?? undefined,
+        (attemptId) => {
+          expiredAttemptId = attemptId;
+        },
+        getRunnerDefinition(workerRunner, getRun(runId)?.scripted).feedbackTiming?.pollMs,
+      ),
     );
   } catch (error) {
     waitFailure = error;

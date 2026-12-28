@@ -205,6 +205,22 @@ for (const [step, reason, action] of [
     },
   );
 
+test('a run cancelled before its card settles is never held', { timeout: 5000 }, async (t) => {
+  const run = runFrom(t, S.REVIEW);
+  const drive = startRun(run.id);
+  const card = () => getRun(run.id)?.decisions.find((d) => d.type === 'engine_review_complete');
+  await until(() => card() !== undefined);
+  beginGatewayDrain({});
+  t.after(() => cancelGatewayDrain());
+  updateRun(run.id, { status: 'cancelled' });
+  assert.ok(resolveEngineDecision(card()!.id, 'send_feedback'));
+  // The card returns `abort` to its step at once, while the drain is still on.
+  await until(() => gates.has(`${run.id}:${S.REVIEW}-abort`));
+  assert.equal(gatewayDrainStatus().draining, true);
+  assert.doesNotMatch(detail(run, S.REVIEW), /Held until drain ends/);
+  await finish([run], [drive]);
+});
+
 test(
   'a slotless workspace review obeys its machine drain and joins its census',
   { timeout: 5000 },

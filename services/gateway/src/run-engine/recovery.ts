@@ -70,6 +70,7 @@ import {
   type PublicationReviewRecoveryResult,
   reviewerContextNeedsRecovery,
 } from './recover-inflight-reviews.js';
+import { restartReentersReviewFix } from './review-fix-wait.js';
 import { reviewPostingActions } from './review-gate.js';
 import { recoveryReviewPlanForActiveFix } from './review-plan.js';
 import { runSupersededSince } from './run-generation.js';
@@ -892,16 +893,8 @@ export async function recoverActiveRuns(deps: RunRecoveryCollaborators): Promise
     // The review step owns its worker-fix await. Re-enter that same step so it
     // can consume the retained fix signal or re-arm its wait after a restart.
     // Treating `fixing` as a blocked decision state loses that continuation.
-    // An open output review only acknowledges the worker's report and no step
-    // awaits it, so it must not hold the fix wait as a blocking decision.
-    if (
-      (run.status === 'fixing' || run.status === 'reconciling') &&
-      fleet.slots.some((slot) => slot.slot === run.slotId) &&
-      run.steps.some((step) => step.name === S.REVIEW && step.status === 'running') &&
-      !run.decisions.some(
-        (decision) => !decision.resolvedAt && decision.payload?.kind !== 'output-review',
-      )
-    ) {
+    // A drain lets the gateway exit during that wait on this same predicate.
+    if (restartReentersReviewFix(run) && fleet.slots.some((slot) => slot.slot === run.slotId)) {
       deps.startRun(run.id).catch((err) => {
         console.error(
           `[run-engine] review-fix recovery failed for ${run.id.slice(0, 8)}: ${(err as Error).message}`,

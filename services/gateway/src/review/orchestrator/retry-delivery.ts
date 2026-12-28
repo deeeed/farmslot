@@ -4,6 +4,7 @@ import {
   type WorkerSignal,
 } from '@farmslot/protocol';
 
+import { awaitReviewFixSignal } from '../../run-engine/review-fix-wait.js';
 import { RUNNER_LAUNCH_READY_TIMEOUT_MS } from '../../runners/launch-command.js';
 import { getRunnerDefinition } from '../../runners/registry.js';
 import {
@@ -297,17 +298,23 @@ export async function waitForReviewFixSignal(opts: {
   const fixHasActivity = () =>
     (deps.fixHasActivity ?? reviewFixHasActivity)(vars, runId, workerRunner, fixTurnToken);
   const timing = getRunnerDefinition(workerRunner, deps.getRun(runId)?.scripted).feedbackTiming;
-  let fixSignal = await deps.waitForWorkerSignal(
-    vars,
-    taskDir,
-    fixDeliveryDeferred
-      ? (timing?.launchMs ?? RUNNER_LAUNCH_READY_TIMEOUT_MS)
-      : (timing?.inactivityMs ?? FEEDBACK_TIMEOUT_MS),
-    fixSignalBaseline,
-    fixDeliveryDeferred ? undefined : fixHasActivity,
-    undefined,
-    undefined,
-    timing?.pollMs,
+  // Only a confirmed delivery leaves the drain census; see awaitReviewFixSignal.
+  let fixSignal = await awaitReviewFixSignal(
+    deps.getRun(runId),
+    fixDeliveryDeferred ? undefined : fixTurnToken,
+    () =>
+      deps.waitForWorkerSignal(
+        vars,
+        taskDir,
+        fixDeliveryDeferred
+          ? (timing?.launchMs ?? RUNNER_LAUNCH_READY_TIMEOUT_MS)
+          : (timing?.inactivityMs ?? FEEDBACK_TIMEOUT_MS),
+        fixSignalBaseline,
+        fixDeliveryDeferred ? undefined : fixHasActivity,
+        undefined,
+        undefined,
+        timing?.pollMs,
+      ),
   );
   assertNativeReviewOperationCurrent();
   if (!fixSignal && fixDeliveryDeferred && (await fixHasActivity())) {
