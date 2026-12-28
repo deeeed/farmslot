@@ -539,10 +539,18 @@ test('an update is refused until the bumped version has a tagged native build', 
   repo.git('clone', '-q', '--bare', '.', origin);
   execFileSync('git', ['-C', origin, 'tag', 'companion-v0.18.0'], { env: gitEnv });
   repo.git('remote', 'set-url', 'origin', origin);
-  assert.match(f.run(['--platform', 'ios']).stderr, /exists on origin but not here/);
+  const refusesBuild = (message) => {
+    const result = f.run(['--platform', 'ios', '--execute']);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, message);
+  };
+  refusesBuild(/exists on origin but not here/);
+  rmSync(origin, { recursive: true });
+  refusesBuild(/refusing this update\. git ls-remote/);
   // Without git there is no telling whether the version shipped.
   rmSync(path.join(f.root, '.git'), { recursive: true });
-  assert.match(f.run(['--platform', 'ios']).stderr, /refusing this update\. git tag/);
+  refusesBuild(/refusing this update\. git tag/);
+  assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing was built or published');
 });
 
 test('an update is refused when yarn.lock does not match the dependencies', (t) => {
