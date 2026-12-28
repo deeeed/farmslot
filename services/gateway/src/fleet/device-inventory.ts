@@ -43,7 +43,11 @@ import {
 
 import { loadSlotVars } from '../core/config.js';
 
-import { execResourceCommand, type ResourceCommandExec } from './resource-exec.js';
+import {
+  execResourceCommand,
+  type ResourceCommandExec,
+  type ResourceCommandResult,
+} from './resource-exec.js';
 import { loadFleetStatus } from './state.js';
 
 /** How long one machine's inventory is reused. Short: devices come and go. */
@@ -310,6 +314,27 @@ const TOOL_RUNS: ToolRun[] = [
 ];
 
 /**
+ * Whether a failed run means the binary is missing, not that the tool broke.
+ *
+ * 127 is the shell's exit code for it. `xcrun` exits 72 when it cannot find `simctl`, and a
+ * launcher can lose 127, so their fixed messages count too, but only about this run's own binary:
+ * `spawn bash ENOENT` is a missing working directory and says nothing about the tool.
+ */
+function isToolMissing(
+  { tool, cmd }: ToolRun,
+  { exitCode, stderr }: ResourceCommandResult,
+): boolean {
+  if (exitCode === 127) return true;
+  const binary = cmd.split(' ')[0];
+  return [
+    `${binary}: command not found`,
+    `command not found: ${binary}`,
+    `spawn ${binary} ENOENT`,
+    `xcrun: error: unable to find utility "${tool}"`,
+  ].some((message) => stderr?.includes(message));
+}
+
+/**
  * The slot on `machine` whose configured resources name each identity.
  *
  * Read from the same `loadSlotVars` the re-target guard reads, so the two can
@@ -420,6 +445,7 @@ export async function readDeviceInventory(
             tool: run.tool,
             ok: false,
             detail: result.stderr?.trim() || `exit ${result.exitCode}`,
+            ...(isToolMissing(run, result) ? { notInstalled: true } : {}),
           } satisfies DeviceInventorySource,
           devices: [] as DeviceInventoryEntry[],
         };

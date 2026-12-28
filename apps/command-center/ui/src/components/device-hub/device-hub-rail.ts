@@ -26,6 +26,11 @@ export interface DeviceHubRailProps {
 const failedSources = (sources: readonly DeviceInventorySource[]) =>
   sources.filter((source) => !source.ok);
 
+function sourceProblem({ tool, detail, notInstalled }: DeviceInventorySource): string {
+  if (notInstalled) return `${tool} is not installed on this host`;
+  return `${tool} did not answer${detail ? `: ${detail}` : ''}`;
+}
+
 function renderDevice(device: FleetDevice, props: DeviceHubRailProps) {
   const badge = deviceLeaseBadge(device);
   const waiters = device.lease?.waiters ?? 0;
@@ -71,8 +76,7 @@ function renderGroup({ machine, devices }: MachineGroup, props: DeviceHubRailPro
     ${failed.map(
       (source) =>
         html`<p class="degraded" data-testid="device-source-failed">
-          ${source.tool} did not answer${source.detail ? `: ${source.detail}` : ''}. Some devices
-          may be missing.
+          ${sourceProblem(source)}. Some devices may be missing.
         </p>`,
     )}
     ${devices.filter((device) => !isIdleExtra(device)).map((device) => renderDevice(device, props))}

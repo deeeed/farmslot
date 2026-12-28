@@ -1,0 +1,1 @@
+- `DeviceInventorySource` has an optional `notInstalled` flag, set when a device tool is missing from the host rather than failing.

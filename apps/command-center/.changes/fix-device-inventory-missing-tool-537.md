@@ -1,0 +1,1 @@
+- The Devices page says a missing device tool "is not installed on this host" instead of showing the raw shell error.

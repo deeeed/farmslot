@@ -49,7 +49,8 @@ function machineProblems(machine: FleetDeviceMachine): string[] {
   const problems = machine.online ? [] : ['Host offline'];
   if (machine.detail) problems.push(machine.detail);
   for (const source of machine.sources)
-    if (!source.ok)
+    if (source.notInstalled) problems.push(`${source.tool} is not installed on this host`);
+    else if (!source.ok)
       problems.push(`${source.tool} failed${source.detail ? `: ${source.detail}` : ''}`);
   return problems;
 }
