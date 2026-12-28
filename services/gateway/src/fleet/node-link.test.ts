@@ -94,9 +94,10 @@ test('typed node link streams real argv output and reuses the durable receipt wi
       maxOutputBytes: 1024,
     },
   };
+  // Without the setting, a machine with an SSH host stays off the link.
   await writeFile(
     path.join(suiteRoot, 'pool', `${machine}.json`),
-    JSON.stringify({ machine, env: {} }),
+    JSON.stringify({ machine, host: 'ssh.invalid', ssh_user: 'fixture', env: {} }),
   );
   await assert.rejects(invokeNodeLink(request, invocation), { code: 'NODE_LINK_DISABLED' });
   assert.equal(output, '');
