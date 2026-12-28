@@ -1,6 +1,6 @@
 {
   "name": "@farmslot/mobile",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "author": "Arthur Breton",
   "homepage": "https://siteed.net/projects/farmslot-farm",
   "private": true,
@@ -30,7 +30,7 @@
     "build:android:production-apk": "APP_VARIANT=production NODE_ENV=production npx --yes eas-cli@18.13.0 build --platform android --profile production_apk",
     "update:development": "bash -c 'source scripts/agentic/agentic.conf && exec env APP_VARIANT=development npx --yes eas-cli@18.13.0 update --channel development --environment development'",
     "update:preview": "APP_VARIANT=preview npx --yes eas-cli@18.13.0 update --channel preview --environment preview",
-    "update:production": "APP_VARIANT=production NODE_ENV=production npx --yes eas-cli@18.13.0 update --channel production --environment production",
+    "update:production": "bash scripts/release/release.sh --update-only --execute",
     "release:dry-run": "bash scripts/release/release.sh",
     "release:preview": "bash scripts/release/release.sh --variant preview",
     "release:production": "bash scripts/release/release.sh --variant production",

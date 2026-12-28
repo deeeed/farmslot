@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import {
   cpSync,
@@ -17,6 +17,11 @@ import { fileURLToPath } from 'node:url';
 
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 const realApp = path.resolve(scripts, '../..');
+const gitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+);
+Object.assign(gitEnv, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
+
 function fixture(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'companion-release-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -24,7 +29,11 @@ function fixture(t) {
   const bin = path.join(root, 'bin');
   mkdirSync(bin);
   cpSync(scripts, path.join(app, 'scripts/release'), { recursive: true });
-  cpSync(path.join(realApp, 'eas.json'), path.join(app, 'eas.json'));
+  for (const name of ['eas.json', 'package.json'])
+    cpSync(path.join(realApp, name), path.join(app, name));
+  // release.sh looks for the release tag of the current version.
+  execFileSync('git', ['init', '-q', '-b', 'main', root], { env: gitEnv });
+  execFileSync('git', ['-C', root, 'remote', 'add', 'origin', root], { env: gitEnv });
   cpSync(path.join(realApp, 'fastlane'), path.join(app, 'fastlane'), { recursive: true });
   const log = path.join(root, 'calls.jsonl');
   const store = path.join(root, 'store.json');
@@ -120,6 +129,48 @@ process.exit(1);
     store: () => JSON.parse(readFileSync(store, 'utf8')),
   };
 }
+
+/** Commits the real native inputs to the fixture and optionally tags them as a shipped build. */
+function nativeRepo(f, { tag } = {}) {
+  const repoFile = (name) => path.join(f.root, name);
+  for (const name of [
+    'app.config.ts',
+    'package.json',
+    'deps',
+    'modules',
+    'plugins',
+    'scripts/install-sherpa-prebuilts.mjs',
+  ])
+    cpSync(path.join(realApp, name), path.join(f.app, name), { recursive: true });
+  for (const name of ['yarn.lock', '.yarn/patches'])
+    cpSync(path.resolve(realApp, '../..', name), repoFile(name), { recursive: true });
+  // The guard reads the manifests of the shared packages Companion uses.
+  const lockfile = readFileSync(repoFile('yarn.lock'), 'utf8');
+  for (const [, dir] of lockfile.matchAll(
+    /^ {2}resolution: ".+@workspace:((?:packages|services)\/.+)"$/gm,
+  ))
+    cpSync(path.resolve(realApp, '../..', dir, 'package.json'), repoFile(`${dir}/package.json`));
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: f.root, env: gitEnv, encoding: 'utf8' });
+  const edit = (name, from, to) => {
+    const before = readFileSync(repoFile(name), 'utf8');
+    const after = before.replaceAll(from, to);
+    assert.notEqual(after, before, `${name} holds ${from}`);
+    writeFileSync(repoFile(name), after);
+  };
+  const setVersion = (version) =>
+    edit('apps/companion/package.json', /"version": "[^"]+"/g, `"version": "${version}"`);
+  setVersion('0.17.0');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  git('add', '-A', '--', '.', ':!apps/companion/fastlane');
+  git('commit', '-q', '-m', 'chore: native build');
+  if (tag) git('tag', tag);
+  return { git, edit, setVersion, repoFile };
+}
+
+const companionEntry = /^"@farmslot\/mobile@workspace:[\s\S]*?\n\n/gm;
+const updateOnly = ['--update-only', '--message', 'test', '--execute'];
 
 test('default dry run shows production Android and both test tracks without calling tools', (t) => {
   const f = fixture(t);
@@ -322,6 +373,7 @@ test('iOS --skip-build --submit keeps --latest without invoking build', (t) => {
 
 test('--update-only publishes one update to both platforms and never builds or submits', (t) => {
   const f = fixture(t);
+  nativeRepo(f, { tag: 'companion-v0.17.0' });
   const result = f.run(['--update-only', '--message', 'test', '--execute']);
   assert.equal(result.status, 0, result.stderr);
   const commands = f.calls().map((entry) => entry.args);
@@ -330,6 +382,198 @@ test('--update-only publishes one update to both platforms and never builds or s
   assert.ok(commands[0].includes('--non-interactive'));
   for (const extra of [['--submit'], ['--skip-update'], ['--platform', 'ios']])
     assert.notEqual(f.run(['--update-only', ...extra]).status, 0);
+});
+
+test('an update is allowed while native inputs match the tagged build', (t) => {
+  const f = fixture(t);
+  const repo = nativeRepo(f, { tag: 'companion-v0.17.0' });
+  mkdirSync(path.join(f.app, 'src'));
+  writeFileSync(path.join(f.app, 'src/screen.ts'), 'export const label = 1;\n');
+  repo.edit('apps/companion/package.json', '"lint": "eslint src/"', '"lint": "eslint src"');
+  // Not a Companion dependency, so its patch cannot reach the app.
+  repo.edit('.yarn/patches/chokidar-npm-4.0.3-f401.patch', /$/g, '\n');
+  // A build tool of a shared package, and formatting yarn.lock tolerates.
+  repo.edit('yarn.lock', /(resolution: "typescript@npm:)[^"]+/g, '$199.0.0');
+  repo.edit('yarn.lock', /^ {2}dependencies:$/gm, '  dependencies: ');
+  repo.git('add', '-A', '--', 'apps', '.yarn', 'yarn.lock');
+  repo.git('commit', '-q', '-m', 'feat: JavaScript only');
+  const result = f.run(updateOnly);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Native inputs match companion-v0\.17\.0/);
+  assert.equal(f.calls().length, 1);
+});
+
+function assertRefusesDrift(f, repo, cases) {
+  for (const [named, change] of cases) {
+    change();
+    const result = f.run(updateOnly);
+    assert.equal(result.status, 1, `${named} ${result.stdout}`);
+    assert.match(result.stderr, /Native inputs changed since companion-v0\.17\.0/);
+    assert.match(result.stderr, named);
+    repo.git('checkout', '-q', '--', '.');
+    repo.git('clean', '-qf', '--', 'apps/companion/deps');
+  }
+  assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing was published');
+}
+
+test('an update is refused when a native dependency changed without a version bump', (t) => {
+  const f = fixture(t);
+  const repo = nativeRepo(f, { tag: 'companion-v0.17.0' });
+  assertRefusesDrift(f, repo, [
+    // A direct dependency, then one that moves only in yarn.lock.
+    [
+      /expo-camera/,
+      () => repo.edit('yarn.lock', /(resolution: "expo-camera@npm:)[^"]+/g, '$199.0.0'),
+    ],
+    [
+      /expo-modules-core/,
+      () => repo.edit('yarn.lock', /(resolution: "expo-modules-core@npm:)[^"]+/g, '$199.0.0'),
+    ],
+    [
+      /expo-battery/,
+      () => {
+        repo.edit(
+          'apps/companion/package.json',
+          '"devDependencies": {',
+          '"devDependencies": {\n    "expo-battery": "1.0.0",',
+        );
+        repo.edit('yarn.lock', companionEntry, (entry) =>
+          entry.replace('  dependencies:\n', '  dependencies:\n    expo-battery: "npm:1.0.0"\n'),
+        );
+        repo.edit(
+          'yarn.lock',
+          /$/g,
+          '\n"expo-battery@npm:1.0.0":\n  resolution: "expo-battery@npm:1.0.0"\n',
+        );
+      },
+    ],
+    // Dropped from the tree without anything replacing it.
+    [/expo-modules-core/, () => repo.edit('yarn.lock', /^ {4}expo-modules-core: .+\n/gm, '')],
+  ]);
+});
+
+test('an update is refused when the app moves to a version another package already used', (t) => {
+  const f = fixture(t);
+  const repo = nativeRepo(f);
+  const { dependencies } = JSON.parse(readFileSync(path.join(f.app, 'package.json'), 'utf8'));
+  // Both versions stay in the tree before and after, only the app switches.
+  for (const [name, range] of [
+    ['expo-asset', dependencies['react-native-screens']],
+    ['expo-font', '99.0.0'],
+  ])
+    repo.edit('yarn.lock', new RegExp(`^"${name}@npm[\\s\\S]*?  dependencies:\\n`, 'gm'), (entry) =>
+      entry.concat(`    react-native-screens: "npm:${range}"\n`),
+    );
+  repo.edit(
+    'yarn.lock',
+    /$/g,
+    '\n"react-native-screens@npm:99.0.0":\n  resolution: "react-native-screens@npm:99.0.0"\n',
+  );
+  repo.git('commit', '-qam', 'chore: two versions');
+  repo.git('tag', 'companion-v0.17.0');
+  assert.equal(f.run(['--update-only']).status, 0);
+
+  repo.edit('apps/companion/package.json', /("react-native-screens": )"[^"]+"/g, '$1"99.0.0"');
+  repo.edit('yarn.lock', companionEntry, (entry) =>
+    entry.replace(/(react-native-screens: )"[^"]+"/, '$1"npm:99.0.0"'),
+  );
+  assert.match(f.run(['--update-only']).stderr, /react-native-screens/);
+});
+
+test('an update is refused when a native file changed without a version bump', (t) => {
+  const f = fixture(t);
+  const repo = nativeRepo(f, { tag: 'companion-v0.17.0' });
+  const { dependencies } = JSON.parse(readFileSync(path.join(f.app, 'package.json'), 'utf8'));
+  const routerPatch = dependencies['expo-router'].match(/\.yarn\/patches\/.+\.patch/)[0];
+  const append = (name) => () => repo.edit(name, /$/g, '\n');
+  const cases = [
+    [/app\.config\.ts/, append('apps/companion/app.config.ts')],
+    [/eas\.json/, append('apps/companion/eas.json')],
+    [/install-sherpa-prebuilts/, append('apps/companion/scripts/install-sherpa-prebuilts.mjs')],
+    [/withMetroPort\.cjs/, append('apps/companion/plugins/withMetroPort.cjs')],
+    [/T3SourceText\.podspec/, append('apps/companion/modules/t3-source-text/T3SourceText.podspec')],
+    [/deps\/new\.tgz/, () => writeFileSync(path.join(f.app, 'deps/new.tgz'), '')],
+    [/expo-router.+\.patch/, append(routerPatch)],
+    [
+      /enriched-markdown/,
+      () => repo.edit('apps/companion/package.json', '"enableMath": false', '"enableMath": true'),
+    ],
+    [
+      /expo\.autolinking/,
+      () =>
+        repo.edit(
+          'apps/companion/package.json',
+          '"expo": {\n',
+          '"expo": {\n    "autolinking": { "exclude": ["expo-video"] },\n',
+        ),
+    ],
+  ];
+  for (const [, change] of cases) change();
+  const { stderr } = f.run(updateOnly);
+  for (const [named] of cases) assert.match(stderr, named);
+  for (const args of [['--update-only'], ['--skip-build', '--execute'], ['--execute']]) {
+    const result = f.run(args);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /Native inputs changed/, `${args} is guarded too`);
+  }
+  assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing was published');
+});
+
+test('an update is refused until the bumped version has a tagged native build', (t) => {
+  const f = fixture(t);
+  const repo = nativeRepo(f, { tag: 'companion-v0.17.0' });
+  repo.setVersion('0.18.0');
+  const untagged = f.run(updateOnly);
+  assert.equal(untagged.status, 1);
+  assert.match(untagged.stderr, /There is no companion-v0\.18\.0 tag/);
+  repo.git('tag', 'companion-v0.18.0');
+  const misplaced = f.run(updateOnly);
+  assert.equal(misplaced.status, 1);
+  assert.match(misplaced.stderr, /companion-v0\.18\.0 points at Companion 0\.17\.0/);
+  assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing was published');
+  repo.git('tag', '-d', 'companion-v0.18.0');
+  const firstBuild = f.run(['--platform', 'ios']);
+  assert.equal(firstBuild.status, 0, firstBuild.stderr);
+  assert.match(firstBuild.stdout, /this build starts 0\.18\.0/);
+  const origin = path.join(f.root, 'origin.git');
+  repo.git('clone', '-q', '--bare', '.', origin);
+  execFileSync('git', ['-C', origin, 'tag', 'companion-v0.18.0'], { env: gitEnv });
+  repo.git('remote', 'set-url', 'origin', origin);
+  const refusesBuild = (message) => {
+    const result = f.run(['--platform', 'ios', '--execute']);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, message);
+  };
+  refusesBuild(/exists on origin but not here/);
+  rmSync(origin, { recursive: true });
+  refusesBuild(/refusing this update\. git ls-remote/);
+  // Without git there is no telling whether the version shipped.
+  rmSync(path.join(f.root, '.git'), { recursive: true });
+  refusesBuild(/refusing this update\. git tag/);
+  assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing was built or published');
+});
+
+test('an update is refused when yarn.lock does not match the dependencies', (t) => {
+  const f = fixture(t);
+  const repo = nativeRepo(f, { tag: 'companion-v0.17.0' });
+  for (const [message, change] of [
+    [
+      /package\.json has 99\.0\.0\. Run yarn install/,
+      () => repo.edit('apps/companion/package.json', /("zustand": )"[^"]+"/g, '$1"99.0.0"'),
+    ],
+    [
+      /does not resolve expo-modules-core/,
+      () => repo.edit('yarn.lock', /^"expo-modules-core@[\s\S]*?\n\n/gm, ''),
+    ],
+    [/has no entry for @farmslot\/mobile/, () => repo.edit('yarn.lock', companionEntry, '')],
+  ]) {
+    change();
+    const result = f.run(updateOnly);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, message);
+    repo.git('checkout', '-q', '--', '.');
+  }
+  assert.throws(() => f.calls(), { code: 'ENOENT' }, 'nothing was published');
 });
 
 test('--store-metadata plans the upload and runs fastlane only with --execute', (t) => {

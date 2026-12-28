@@ -34,8 +34,8 @@ Running `npm` twice is safe. It skips versions that are already published.
 
 ## Ship Companion
 
-- **JavaScript changes only:** run `companion-update`. It reaches installs of the current version.
-- **A new version, or native changes:** run `cut-companion`, merge its pull request, then run `companion-build` for each platform. Older installs do not get updates made for the new version.
+- **JavaScript changes only:** run `companion-update`. It reaches installs of the current version. It refuses to run, dry or not, until that version has a `companion-v<version>` tag, or when native inputs changed since the tag.
+- **A new version, or native changes:** run `cut-companion`, merge its pull request, then run `companion-build` for each platform. Then tag the commit you built from as `companion-v<version>`, or updates for it stay refused. `publish-apk-release.sh` creates that tag when you publish the APK. Older installs do not get updates made for the new version.
 
 iOS builds are not submitted. Submit the latest one from a checkout:
 
