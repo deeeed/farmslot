@@ -1,3 +1,0 @@
-- Refresh the App Store and Google Play listings with new screenshots of Home, approvals, chat, runs and proof.
-- `release.sh --store-metadata` checks both listings against store limits and prints the upload command. Uploading needs `--execute`.
-- `release.sh --update-only` publishes one over-the-air update to iOS and Android without a native build.

@@ -1,1 +1,0 @@
-- Tapping a stuck-session push opens that native session.

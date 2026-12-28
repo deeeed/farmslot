@@ -1,1 +1,0 @@
-- The native ACP proof script runs against `antigravity`; the `claude-acp` runner it used is gone.

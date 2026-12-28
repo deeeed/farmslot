@@ -1,1 +1,0 @@
-- The Instructions card labels launch text as appended by Farmslot, not as the runner's system prompt.

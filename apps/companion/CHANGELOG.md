@@ -6,6 +6,230 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.18.0 - 2026-12-28
+
+- Refresh What's New and the App Store release notes for 0.18.0.
+- Start version 0.18.0, which needs a new install from the store. Phones on 0.17.0 no longer receive updates made for the new native modules.
+- Update the app to the latest Expo SDK 58 and React Native 0.88.2 fixes, including navigation, notifications, updates and audio recording. This needs a new app build.
+- Drops now load through `drop.list`; artifact links and copied viewer URLs always use `/drops/<slug-or-id>`.
+- Sessions shows Chat sessions as a Tree, by Repo, by PR / Work, or Flat, with an inline search backed by `native.session.search`. Session cards show child-lane counts and linked PR and ticket chips.
+- Conversations get a `+ Link` sheet that shows links saved from any client, attaches PR, ticket (with an optional URL), run and drop links, removes manual ones and dismisses auto-attached ones. Runs and drops open in the app.
+- The Terminals tab now lists chats, runs, leads and the Co-Pilot's work from the same workbench as Command Center, with filters for All, Needs you, Runs, Chats, Tmux and Holding device. Large lists load more rows on request.
+- Shared links keep the filter, grouping, search, selected session and details tab between Command Center and the phone.
+- Each row has a details control that shows the session's checklist, acceptance criteria, pipeline, children, device leases, diff and pull requests without leaving the list.
+- Tmux panes moved out of All into their own Tmux filter; pinned panes still show in both.
+- Operators, who may list runs but not read the workbench, see their runs in Sessions too and search them with the same `state:`, `ticket:` and other terms; other people's runs stay redacted there.
+- Review's filters now include outcome and family, and a link's finished-only view and sort order apply, so a run link from Command Center shows the same runs in the same order.
+- Showing closed sessions is part of the link, and one filter choice is one step Back.
+- A link to a run's file opens that file, not just the list of files, and from the recipe run the link names.
+- Run list and Sessions links saved in Drops keep their filters and selection, and a selected run opens the run instead of a terminal.
+- A pinned run that belongs to someone else no longer shows its title or opens in Sessions, and one that is not among the loaded runs shows as its run id.
+- A file link saved in Drops opens that file, and a Command Center link to a report in a saved evidence snapshot keeps the snapshot.
+- The Runs search box shows and edits the search a link carries, and also finds runs by slot, linked ticket and outcome.
+- Searching under Tmux never shows rows left over from All.
+- A Sessions link to a selected run opens the Runs filter for an operator, who may not read its details, instead of an access message, and an operator who owns no chats sees their runs without a chats error.
+- Devices (Advanced → Devices) lists every host's simulators, emulators and phones with their state, lease, waiters and quarantine reason, and can retry cleaning a quarantined device.
+- Open a device to watch it live, take control, tap and drag on it, and use its tools. If the phone cannot play live video, it shows one snapshot a second and says why.
+- Device badges, refusals and tools follow the same rules as Command Center.
+- Open Chat for organization members, who have no farm access.
+- Settings shows a Subscriptions & Weekly Quota section with 5h and weekly windows for every host and provider seat.
+- Show the pinned commits of review eval cases, launch them from Evals, and say that proof and review cases run without fix rounds.
+- Show the checklist and finding counts of review arms in Scorecards and trial comparison, and the reviewed commits on live eval runs.
+- Internal: the app passes its bundled conversation runtime to the shared resource cache; behavior is unchanged.
+- Tap the chat header's liveness pill to open Live activity: running tools with their command, elapsed time and output tail, open approvals and questions, queued follow-ups and why they wait, and the session's active watches. The pill also shows a compact count such as `2 active · 1 watch`.
+- Interrupt the turn, steer a queued follow-up, or cancel a watch from the sheet. Watches refresh on the gateway's push event; gateways without watch support show none.
+- Display inline live session cost (`$0.42` exact or `~$0.42` estimated) in the Companion Chat header via `NativeSessionCostPill`, respecting streaming-delta screen-meta gating and hiding local-free or unavailable sessions.
+- Chat: an open card stays clickable when you reply in free text or a worker's queued message arrives; only a later card asking the same thing replaces it, and only that card.
+- Chat inline code naming exactly one other session (a distinctive name or its ID) now opens that session's chat when tapped.
+- Upgrade Companion `NativeSkillsButton` with a dedicated searchable `NativeSkillsSheet` displaying skill descriptions, source badges, per-row Run with optional arguments, and multi-select turn/session load actions.
+- Add a Usage & cost screen, opened from Advanced: billed spend, API-equivalent value, tokens, cache hit rate and failed spend against the previous window, the billing split, a timeline, and spend by project, model, run, seat, role and flow.
+- Switch between Cost and Ops, pick 24h, 7d, 30d or all time, and filter by project. Shared `#analytics` links open the same view on the phone.
+- Settings, attachments, screen capture, changed files, Skills, Live Plan, terminal keys, window picker, Sources and read-status details now open as the same bottom sheet: drag it down, tap outside or press Back to close.
+- Bottom sheets slide out when you close them instead of vanishing, and close at once with Reduce Motion on.
+- Fix "What's New" inside Updates, Diagnostics & About: the sheet closes first, then the notes open.
+- The floating Quick Actions button hides while any of these sheets is open.
+- Add a shared UI-thread `<BottomSheet>` primitive supporting `overlay` and `modal` presentations with 1:1 grabber/header drag, nested scroll pull-to-dismiss, drag-bound backdrop fade, 60% / 88% detent snapping, light haptics, Android back handling, and OS reduced-motion support.
+- Migrate Slot Inspector, Co-Pilot overlay, Compact Quick Actions, Cards, Context Meter, Linked Work, and Reason sheets onto `<BottomSheet>`.
+- Auto-hide the floating Quick Actions FAB whenever any `<BottomSheet>` is open and restore it once all sheets close.
+- Devices: the title collapses as you scroll, and search plus State, Kind, Platform and Host chips narrow the fleet, with one tap to clear them.
+- Devices: quarantined, in-use and running devices and phones come first on each host; hosts fold, and idle shut-down simulators sit behind "Show N shutdown simulators".
+- Devices: denser cards show physical or simulator, state and holder at a glance, and no longer repeat the host name.
+- Devices: at large text sizes slot and holder labels wrap in full, and a device panel scrolls, also while you control the device, so Retry clean and the controls stay reachable.
+- Large titles now sit above the search and filter bar on Sessions, Review, Fleet, Inbox and Devices, and fade into the compact header as you scroll.
+- The search and filter bar snaps fully open or hidden when a drag or fling ends, stays open while search is focused or has text, and a search icon in the compact header reopens it and focuses search.
+- Sessions search is a taller, higher-contrast field with an accent ring on focus.
+- Sessions search now also narrows the Watchlist and the pinned Co-Pilot card, and hides the Watchlist header when nothing watched matches.
+- Drops, Pull Requests, Usage & cost, Fleet health, Backlog, Roadmap, Dispatch queue, Plans and PR monitoring use the same collapsible header, and Roadmap search gets the collapsible search bar.
+- Add `scripts/release/publish-apk-release.sh` to publish an exact EAS APK build as a `companion-v*` GitHub Release asset (`farmslot-companion.apk`) tagged at the build's commit, dry-run by default.
+- Document Companion download options in the README: GitHub Releases APK, Google Play testing, and TestFlight access.
+- Render `.html` and `.htm` files opened from chat as a sandboxed page with a Rendered / Raw toggle: no scripts, no file access and the shared artifact CSP. Tapped web and `farmslot://` links open as in chat; relative (including `../`), `~/` and `file://` links open the file they name in the native viewer, resolved against the file the gateway returned. From a workspace or home page, links that leave that folder, including bare `/` paths, stay blocked.
+- Chats use the full width of the screen: the colored outline bar on the right edge is gone.
+- A small Jump button shows while you scroll a chat and fades away when you stop. It opens the same navigator as the outline button in the header.
+- The session outline is now a full-screen page. Drag its track to preview any event with its time and text, then let go to jump there, or tap the track and press Jump. Bookmarks, Words and Chapters are on the same page, and choosing an entry closes it.
+- Add the `pair-via-deeplink` recipe: pairs Companion from a deep link over Tailscale `wss://` and LAN `ws://` with no QR scan, and checks that reused and expired codes are refused.
+- Notices and errors now appear as themed toasts at the top of the screen that hide on their own, or on a tap or swipe.
+- Confirmations and multi-choice prompts now open as a themed bottom sheet, show one at a time, and draw above any open sheet or viewer.
+- Compress the Sessions sub-bar to two rows with a search bar, inline filter/group sheet trigger, and quick `Tree`, `Repo`, `PR / Work`, and `Flat` switching so more sessions fit on mobile screens.
+- Make `Repo` and `PR / Work` group headers and `Tree` parent rows with children collapsible with chevron indicators, active/total counts, and attention badges.
+- Add a tighter single-line compact row density for `Flat` mode and default `Hide idle shells` on in tmux pane views with a one-tap reveal pill showing the hidden idle count.
+- Refresh the App Store and Google Play listings with new screenshots of Home, approvals, chat, runs and proof.
+- `release.sh --store-metadata` checks both listings against store limits and prints the upload command. Uploading needs `--execute`.
+- `release.sh --update-only` publishes one over-the-air update to iOS and Android without a native build.
+- Companion opens on Progress Home: decisions that need your call, answered in place; active work that opens the Work Inspector; and the Ideas queue (Captured, Refining, Ready, Dispatched) with Refine in chat and Promote to dispatch. Opening it starts no session.
+- The Home command bar sends plain messages to your lead, turns Jira keys and GitHub pull request links into a Multi-Ticket Dispatch sheet, and saves `/idea` text to the Ideas queue.
+- Lead Mode on Home chooses who gets your messages (Built-in Co-Pilot, Pinned Session or Off) and is shared with Command Center.
+- A Fleet Health pill on Home opens a sheet with nodes, slots, host skew, model quotas and safe actions.
+- Settings: choose the Default Session Interface (Farmslot Chat or CLI Terminal) shared with Command Center and the CLI.
+- Fleet machine headers show a `DISK` badge with the free space when a node is under 100 GB (warning) or 50 GB (critical), and Ask Co-Pilot includes the disk alert.
+- Open shared drop links from chat and Markdown files in the authenticated Drops viewer.
+- Show Markdown drops as native formatted markdown with a Rendered/Raw toggle and Retry on load errors, instead of raw text in a WebView.
+- A Markdown drop republished with the same slug shows its newest revision; bytes that do not match the shown revision are never displayed under its title.
+- Show the plan guide and a "Draft with Co-Pilot" button on the Plan screen.
+- Keep the Live Plan title and Close button below the status bar.
+- Add a `No recipes` choice to each arm on the Evals launch sheet. It is unavailable with proof cases and says why.
+- Eval runs show their source PR title, case link, Jira key, recipe arm and a BLIND badge in the run list, run detail and family view, and search finds them by PR number, title, Jira key or arm.
+- Run Detail shows an operator-only Eval reference card on eval runs, with the same reference, commits, dataset, Skills source, harness and comparison eligibility as Command Center.
+- Eval family ids read `experiment-1a2b3c4d` instead of `experime…`.
+- New Evals screen, opened from Advanced or Runs: browse and launch saved datasets, follow live trials and compare scorecards.
+- A Command Center plan link opens in Evals with its picked cases and arms, or says what only Command Center can launch.
+- Evals: search and filter chips on the live matrix, datasets and Scorecards, in a bar that slides away while you scroll down.
+- Evals: Scorecards show the trials this gateway ran, and stay usable when the benchmark archive is unavailable.
+- Gate Review AC cards with a recorded clip but no Before/After capture now play that clip inline, confined to its window, instead of two empty "No qualified capture" slots; only one inline video player is active at a time.
+- Before/After videos are tappable to play inline instead of a static VIDEO box.
+- AC card headings no longer repeat the AC id (`AC-1: AC-1: ...`).
+- Open absolute file links at their referenced line and manage external preview folders in Settings.
+- Add a `Gateway + N/M Nodes` health pill to Fleet and a Fleet health screen with node cards, filters, recent incidents and pull-to-refresh.
+- Show host-level ephemeral repair worktrees on Fleet machine sections with PR jump and a guarded Prune action.
+- Session health no longer warns that a large session log risks a host crash: the log is shown as a plain size with what it costs, disk space and host startup time, and is flagged from 512 MB instead of 50 MB.
+- Session cards show one `N drops` chip instead of a chip per drop; Linked Work rows show each drop's label, kind badge and age, falling back to its slug or short id when the drop is gone or past the drop list.
+- Fold links to expired drops away below the live ones in Linked work, and show readable titles for unnamed drops.
+- The Linked work sheet now opens on its list with the newest links first, type filter chips with counts, and a search field above the scrolling rows.
+- Adding a link moved from the bottom of the list to a `+ Add` form under the header, and Remove shows only while `Edit` is on.
+- The Live Plan sheet matches Command Center: CI counts and review rounds, In Flight work grouped by repo, the PR that unblocks each follow-up, one-tap PR and chat jumps, open decision cards, and sessions closed today.
+- Run the live pulse dots as one loop on the native animated driver instead of a Reanimated loop, so a busy JS thread does not delay the next pulse. The Reanimated loop committed the whole shadow tree from the UI thread on every frame (371 ms of every second on an idle Sessions list on a Pixel 6a), and opening a long streaming conversation then aborted the app with a Fabric commit failure. The fixed build opened the same conversation without the abort, with no UI-thread commits while idle. With the system Reduce Motion setting on, the dots stay static.
+- Compact the queued follow-ups strip: one `Queued (N)` header with `Steer all (N)`, one-line tap-to-expand rows, and delivery status only when it is not the default.
+- Redesign Settings as a hub: a `Search settings` bar that jumps to individual controls, a compact connection row when connected, and five categories with live summaries. Settings links and setting cards still open the right category and highlight the exact control.
+- Jump in chat opens on about ten highlights spread over the session, with their type and time. Tap All to see every bookmark and filter by type.
+- The track beside the list marks only the highlights, or the chapter starts on the Chapters tab.
+- Long sessions without model-written titles show about ten chapters instead of one per message.
+- Bookmarks no longer list runs of tool calls.
+- Sessions cards show a chat's Observable Work progress, with badges for an open decision and a verified pass.
+- Tap the progress strip in an open chat to see its named steps and their live status.
+- New chat has an "Observable work" switch that asks the agent to report its steps.
+- The active step under a chat's header opens the Work Inspector: steps, proofs, Git and pull requests, and decisions with session health.
+- Folder and PDF links show a short "open it in Command Center" message instead of a blank file.
+- The chat header badge reads `Cards: N open` while decision cards wait for an answer, and the cards sheet splits **Open** decisions (Handle and inline Dismiss) from **Past** cards with what was chosen and its status.
+- A card answered on another device is locked in the transcript too.
+- Runners that steer only by interrupting show "Interrupt & send" as the secondary action, with Queue first.
+- The pair-via-deeplink recipe opens the dev client on Metro first and waits until the Companion app's own CDP target has loaded its bundle, reaches the gateway at its `localhost` profile, and checks the app connected over an exact invited URL. A full simulator launch proof still needs a simulator with the Companion dev build and a TLS gateway.
+- Interrupted iOS simulator recipe runs clean up only what their lease provably owns: the lease records the recipe and its agent-device state dir (the recipe runner's `FARMSLOT_AGENT_DEVICE_STATE_DIR` contract), and cleanup stops a daemon that appeared in that dir during the run plus the XCTest runners descended from it or the recipe. Runners of other daemons, orphans and anything under a lease without that record keep running. Dry, Android and Metro runs take no lease, and a lease whose recipe still runs is refused.
+- Make `Plan` the single planning entry on the Advanced screen while preserving `/backlog/[id]`, `/roadmap/[id]`, and `/backlog/create` entity routes.
+- Default `PlanScreen` to the `Graph` segment, remove the fleet-wide active slot pill wall from the header strip, and surface live node status pills on work graph cards.
+- Plan graphs now show session nodes with their role, live state and the dependencies they wait on or unblock, with one-tap jumps to the session, run or slot.
+- Plan graphs show AFK goal budget status (slots in flight, spend, duration) and let you set caps, activate a draft goal with its typed phrase and digest, or pause it.
+- Conversations get a Plan button that opens a Live Plan sheet for the session: Needs your call, In flight, Dependencies & up next, and Shipped today, all live and tappable.
+- A Skills chip in the conversation header lists the session's skills and adds them to this turn or keeps them loaded for the rest of the session.
+- The Co-Pilot badge in the chat picker and the Co-Pilot overlay title use the configured display name.
+- The Plan AFK switch is gone: AFK now reads ON only while a graph's gateway goal is active, and the banner names that graph and its failure policy.
+- Co-Pilot settings include a persona editor for the display name and pinned startup skills.
+- Plan graph cards add Dismiss and a confirmed Delete, with an explicit Force retry when the gateway refuses because runs are still executing, plus a "Clear stale/settled" action.
+- Plan graph nodes now use the same titles, session details and run/slot targets as Command Center, and a linked node stays highlighted when you open a plan from the Live Plan.
+- The AFK goal form keeps the PR-monitor hand-off setting, clears the typed approval phrase when the caps change, and notes when approved caps still apply to a pending draft.
+- The Live Plan sheet reopens from links and Back via the shared `livePlan` view state, and PR rows open the pull request.
+- "Keep for session" skills now send as a separate message without touching your unsent draft or attachments; when the session cannot take it, the skills are added to the draft instead.
+- Copied chat links keep `livePlan=open`, so the Live Plan sheet reopens from a shared link.
+- Render pinned Co-Pilot Lead custom cards in `PlanScreen` via `PlanLeadCards` reusing `NativeInteractiveCard` / `NativeVisualCard` with live refresh, persisted receipt states, and rollover-safe Co-Pilot replies.
+- Keep one row per session with exact unique counts in Companion Sessions `Repo` view, render an accessible `+N repos` badge for multi-repo sessions, and show a `+N PRs` stack indicator in `PR / Work` view.
+- Settings links from Co-Pilot cards scroll to the matching setting and highlight it. Settings that exist only in Command Center open the nearest section.
+- Show runs that wait for a busy slot as Queued, without an attention badge, and keep the slot picker and abort in run detail.
+- Leave failed prepares hidden behind a newer retry out of the Runs screen's active package count, so it matches the rows shown and Command Center.
+- Recipe runs no longer trigger Fast Refresh in a development build of the app.
+- Sessions whose log passes 50 MB show its size in the chat alert with a **Roll over** button, which starts a fresh session with a short handover, closes the old one without deleting its log, and opens the new one.
+- Open a run's Evidence tab with its screenshots, videos and before/after pairs; each opens in the viewer.
+- Move the eval reference, worker conversations, resource posture and cost below the evidence, and fold the cost to one line.
+- List a run's written reports as compact links instead of document tiles, and wrap workspace shortcuts so none is cut off at the screen edge.
+- Open a capture of the task folder itself rather than an attempt's file of the same name, and keep pinned links to the captures of their snapshot.
+- List captures first in the gate card of a slot workspace.
+- Separate Running, Failed and All runs and preview queued dispatches in Runs and Slot View.
+- Show usage, cost and copyable IDs in the Session details sheet.
+- Runs tab and family shortcuts list recent eval runs by date with product runs instead of below them, matching Command Center.
+- Grouped Runs rows keep the selected Oldest or Duration order across families.
+- The conversation header is now two rows: the nav bar shows the session name with provider icon, model and node, plus star and details icons (details hold the full session ID, runner, model, node and Connection). Below it, one scrollable row holds status, display mode, context, Cards, Links, Plan and Skills.
+- The session health strip starts as a quiet pill for mild warnings on compacting sessions, and Snooze keeps it collapsed for the session until it turns critical.
+- Hand over, the strip text and the pill open a sheet that explains the metrics, why the banner appeared and what handing over does, with Copy brief & start new session, Compact context and Snooze actions.
+- Read and copy a session's original prompt at any time from Jump in chat and from Session details.
+- Jump to the start of a long session in one short load, or load all of its history with live progress and Cancel.
+- Show why earlier messages did not load in Jump in chat, with Retry.
+- Native conversations show the same session growth banner with Compact now, Hand over to fresh session (brief copied to the clipboard) and dismiss-for-turn.
+- Shared links to a recipe artifact open it in the run's evidence, also when the run has no slot.
+- Render provisional live cost badges and explicit unavailable notices in `RunCostCard` from the shared `@farmslot/review-dispatch` run cost summary.
+- Sync the Watching list and Quick Asks with Command Center. Items already saved on the phone are carried over.
+- Show slots pinned in Command Center in the Watching list.
+- Keep personal preferences in sync after the app returns from the background, and for accounts without farm access.
+- Show preference proposals from Co-Pilot as a card with the current and proposed value, Apply, Undo and Show in Settings.
+- Change a chat's model or effort from its header between turns
+- Continue a chat in another runner from the Replace session sheet
+- Start a chat in a new worktree, with an optional base and branch
+- Restore a turn's files from the chat, and undo the restore
+- Queued items in Plan and the dispatch queue open for editing: change the label, priority, allowed or pinned slot, publication reviews and sources without removing the item.
+- Sources for a dispatch accept a full commit as well as a pushed branch.
+- Older messages load as you scroll up, and what you read stays in place. The Saved output screen is gone.
+- A rail beside the chat marks prompts, plans, requests and errors; tap or drag it to jump. The Outline sheet lists bookmarks, chapters and the most used words.
+- Surface standalone native sessions waiting for approval or input in Companion Workers (`Chat` waiting badge) and Inbox (`Waiting Chat Sessions` banner) separate from Co-Pilot.
+- The Work Inspector shows the project of a session without a slot, opens its files, diffs and a slot of that project from `Git & PRs`, and lists attached Drops apart from the checks of the node, also under the pull request they are about.
+- Add 0-slot PR monitoring status, lazy worktree footprint and Prune, Move to Long-Term Monitoring, and Escalate to Full Slot parity in Companion `#prs`, and project monitored PRs onto Companion `#plan`.
+- Align Companion interactive card counts, Cards sheet, and transcript receipts with shared `queuedCardReplyReceipts` and `applyQueuedCardReplies` projections for host-queued replies and same-id reissues.
+- A refused touch says why the picture cannot be trusted for input, with the macOS Accessibility steps when that grant is missing.
+- Long-press a chat message to reply to it; the next message quotes it. Copy moves to a button on the message, and both are VoiceOver actions.
+- Pastes of 6 or more lines, or 400 or more characters, become a "Pasted text" chip in the chat composer, with a preview, Paste inline and Remove.
+- Choice cards now say which question still needs an answer when submit is disabled.
+- Reformatted source and evidence notes to the repository Prettier style; no behavior change.
+- Tapping a stuck-session push opens that native session.
+- Redesign the native session health warning into a compact single-line dismissible strip (`Hand over`, optional `Compact`, `Dismiss`) that collapses on dismiss (including critical alerts) into a tappable red or amber pill showing the primary metric.
+- Reconnect to the gateway quietly: saved data, the open chat, its draft and the keyboard stay as they were, and one "Gateway offline · Reconnecting…" notice appears only after five seconds.
+- Keep Settings, Sessions and the empty states of the other tabs unchanged during a short drop.
+- Progress Home tests wait for the Work Inspector to load, so they no longer fail on a busy CI machine.
+- Back from a conversation returns to the screen that opened it. The slot and run workspaces no longer jump to Fleet or Runs, and a conversation opened from a link has Home behind it, including when the link starts the app.
+- What's New after an update lists only the changes that are new to you. Older changes no longer come back with every update.
+- What's New lists the most recent changes first, and opening it from Settings puts the latest update's changes at the top.
+- You can send more messages while the agent runs a command. A steered or queued message no longer locks the composer until the command or the turn ends.
+- Your own queued messages are listed above the composer with the others, each with its Edit, Steer and Cancel actions. Text the host gives back goes in front of what you are typing instead of replacing it.
+- Scrolling the Review list no longer slides run cards sideways: only a deliberate left swipe reveals Archive.
+- Close an open Archive action with a tap on the card, a right swipe or a scroll; only one card stays open at a time.
+- A running chat no longer jumps while you read it: scrolling up during a run is no longer pulled back to the end by the next streamed token, and the conversation stays at its end when the bars around it (live activity, read status, subagents) appear or resize.
+- The live activity pill keeps its line through a dropped connection, showing "Offline" with the last known elapsed time, instead of disappearing and shifting the chat.
+- Chat inline code links a relative path only when the session's workspace file list includes it, so paths from another repository stay plain code instead of opening "Not found in this workspace".
+- A file that cannot be found now says which folder the session works in.
+- Family evidence names eval candidate runs by carrier flow (`EVAL · QA`), matching Command Center.
+- Rename **Roll over** to **Replace session**, which starts a fresh session and closes this one, and **Hand over** to **Copy handover brief**, which leaves this one open.
+- Large chats on slow links get 45 seconds to open instead of 15.
+- Fleet no longer counts every slot of a machine that is unhealthy or low on disk as an issue; the alert stays on the machine header. Disabled slots are no longer issues unless they are missing from the pool, and a running blind trial no longer makes its busy slot one.
+- Fleet no longer counts ready slots whose simulator, emulator, or dev server is simply off as issues. Dispatch still takes them and boots what they need. A failed probe, including `sim:FAIL`, `emu:FAIL`, and dev server `FAIL`, still counts.
+- In the slot inspector, a probe that reads `OFF` is now grey, not red.
+- The Instructions card labels launch text as appended by Farmslot, not as the runner's system prompt.
+- The native ACP proof script runs against `antigravity`; the `claude-acp` runner it used is gone.
+- Home shows the dispatches still waiting for a slot and opens the dispatch queue.
+- Work Inspector tests wait for the sheet to load, so they no longer fail on a busy CI machine.
+- Connection and change-coalescing tests run on a test clock, so a busy machine no longer fails them.
+- Align Companion Runs tab list selection with Command Center by collapsing superseded failed `prepare` attempts under newer visible passing family siblings while keeping them visible for search queries.
+- Make backticked `farmslot://view/#drops?drop=...` URLs tappable in Companion markdown while keeping fenced code, existing markdown links, and non-drop inline code untouched.
+- Long-running or costly sessions with healthy context no longer show the `Replace session` banner. A growing session log shows a small pill, with `Replace session` in its details.
+- Work Inspector: the title of a selected past unit is readable in dark mode.
+- Acceptance criteria proven only by tests or a scripted probe no longer read "Proven in app". The bridge status smoke recipe no longer claims proof.
+- Opening an active run, or its slot from the Fleet tab, no longer pins the workspace to decision evidence when the run has none, so its recipe runs show.
+- Fix evidence screens falling back to the baseline recipe run instead of the latest valid attempt.
+- Compare by AC shows one proof card or one compact line instead of empty Before/After slots, and thumbnails for captures not linked to a criterion.
+- Start the output review's acceptance panel collapsed when Compare by AC already lists the criteria.
+- A finished work unit shrinks to a small `Work · Done` chip once the chat moves on. The Work Inspector lists the chat's past units and opens any of them.
+- Sessions search hides closed sessions unless Show closed is on or the query says `state:closed`, lists title matches first, and shows which field matched when the title does not.
+- Home cards open each decision instead of answering it, and Home and Inbox name what opens, such as "Open run to review".
+- Review promotion, Open roadmap and Revise with runner on a roadmap request now open the roadmap item and say where to promote it or choose a runner; before, they removed the request.
+- Decision cards answered, dispatched or dismissed in Command Center now close here right away, and yours close there. A Dismiss made offline is sent when the chat reconnects.
+- Display warm review incremental `+$delta` alongside cumulative chain totals in `RunCostCard` and `ReviewHistoryPanel`.
+- The Work Inspector opened from Home has an `Open chat` button that goes straight to that session's chat.
+- Lower mobile `ResourceCacheOwner` `maxInactiveEntries` to `25` and prune expired entries from notification deduplication maps once they exceed 200 entries.
+- Reduce Companion JS-thread work during active native streaming (fast turn-usage signatures, stable transcript header memoization, incremental screen metadata gating, and throttled streaming markdown rendering) and narrow coarse store subscriptions across Run Detail, GlobalFilterCoordinator, Fleet, and Inbox.
+
 ## 0.17.0 - 2026-12-09
 
 - Recognize `agy`, `cursor-agent`, `pi`, `grok`, and `opencode` tmux panes as active agent panes in live tmux worker listings.

@@ -1,1 +1,0 @@
-- The conversation header is now two rows: the nav bar shows the session name with provider icon, model and node, plus star and details icons (details hold the full session ID, runner, model, node and Connection). Below it, one scrollable row holds status, display mode, context, Cards, Links, Plan and Skills.

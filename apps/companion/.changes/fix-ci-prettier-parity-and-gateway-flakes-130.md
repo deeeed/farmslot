@@ -1,1 +1,0 @@
-- Reformatted source and evidence notes to the repository Prettier style; no behavior change.

@@ -1,1 +1,0 @@
-- Internal: the app passes its bundled conversation runtime to the shared resource cache; behavior is unchanged.

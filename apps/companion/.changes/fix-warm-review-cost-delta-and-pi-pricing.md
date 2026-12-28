@@ -1,1 +1,0 @@
-- Display warm review incremental `+$delta` alongside cumulative chain totals in `RunCostCard` and `ReviewHistoryPanel`.

@@ -1,2 +1,0 @@
-- Evals: search and filter chips on the live matrix, datasets and Scorecards, in a bar that slides away while you scroll down.
-- Evals: Scorecards show the trials this gateway ran, and stay usable when the benchmark archive is unavailable.

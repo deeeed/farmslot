@@ -1,1 +1,0 @@
-- Fold links to expired drops away below the live ones in Linked work, and show readable titles for unnamed drops.

@@ -1,1 +1,0 @@
-- Connection and change-coalescing tests run on a test clock, so a busy machine no longer fails them.

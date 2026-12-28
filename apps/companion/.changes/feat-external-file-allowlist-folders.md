@@ -1,1 +1,0 @@
-- Open absolute file links at their referenced line and manage external preview folders in Settings.

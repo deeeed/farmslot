@@ -1,1 +1,0 @@
-- The Work Inspector opened from Home has an `Open chat` button that goes straight to that session's chat.
