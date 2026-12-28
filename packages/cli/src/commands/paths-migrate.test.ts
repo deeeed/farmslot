@@ -19,9 +19,18 @@ import test, { mock } from 'node:test';
 import { currentFarmPaths, resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { migratePaths, type MigrationOptions, planMigration } from './paths-migrate.js';
-import { assertLegacy, assertMigrated, fixture, put } from './paths-migrate.test-support.js';
+import {
+  assertLegacy,
+  assertMigrated,
+  files,
+  fixture,
+  plannedBody,
+  put,
+  saveJournal,
+  startService,
+} from './paths-migrate.test-support.js';
 import { info, inventory } from './paths-migrate-io.js';
-import { files, json } from './paths-migrate-plan.js';
+import { json } from './paths-migrate-rewrite.js';
 
 test('plan is read-only; apply rewrites all owners and rollback restores legacy bytes', async (t) => {
   const f = await fixture(t);
@@ -135,8 +144,9 @@ test('owned configuration, source receipts and run history references still rewr
   for (const [file] of owners) {
     const step = plan.steps.find((step) => step.kind === 'write' && step.source === file);
     assert.ok(step?.kind === 'write', file);
-    assert.ok(step.body.includes(path.join(f.home, 'state/task-pins/pin')), file);
-    assert.ok(!step.body.includes(old), file);
+    const body = await plannedBody(plan, step);
+    assert.ok(body.includes(path.join(f.home, 'state/task-pins/pin')), file);
+    assert.ok(!body.includes(old), file);
   }
 });
 
@@ -152,9 +162,12 @@ for (const refusal of [
 ] as const)
   test(`apply refuses ${refusal} without moving legacy files`, async (t) => {
     const f = await fixture(t);
+    // Its environment selects another home, so only the recorded id can refuse.
+    const other = { name: '@farmslot/gateway', env: { FARMSLOT_HOME: path.join(f.root, 'other') } };
     if (refusal === 'gateway-pid')
-      await put(path.join(f.runs, 'gateway-65419.pid'), String(process.pid));
-    if (refusal === 'node-pid') await put(path.join(f.home, 'node.pid'), String(process.pid));
+      await put(path.join(f.runs, 'gateway-65419.pid'), String(await startService(t, f, other)));
+    if (refusal === 'node-pid')
+      await put(path.join(f.home, 'node.pid'), String(await startService(t, f, other)));
     if (refusal === 'non-terminal')
       await put(path.join(f.runs, 'run-b.json'), { id: 'run-b', status: 'blocked' });
     if (refusal === 'staged-archive')
@@ -236,7 +249,7 @@ test('copy verification refuses mutated bytes and preserves the source', async (
   const move = plan.steps.find((step) => step.kind === 'move');
   assert.ok(move && move.kind === 'move');
   move.method = 'copy';
-  await put(plan.journal, plan);
+  await saveJournal(plan);
   const file = (await files(move.source))[0];
   await writeFile(file, 'changed after planning');
   await assert.rejects(migratePaths(f.options, 'apply'), /bytes changed/);

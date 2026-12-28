@@ -9,7 +9,7 @@ import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { migratePaths, planMigration } from './paths-migrate.js';
 import { fixture, put } from './paths-migrate.test-support.js';
 import { inventory } from './paths-migrate-io.js';
-import { json } from './paths-migrate-plan.js';
+import { json } from './paths-migrate-rewrite.js';
 
 for (const location of ['slot', 'slot-under-home', 'other-lane'] as const)
   test(`historical task receipt outside farm roots is retained: ${location}`, async (t) => {

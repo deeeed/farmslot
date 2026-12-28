@@ -8,14 +8,19 @@ import test, { mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
-import { assertLegacy, assertMigrated, fixture, put } from './paths-migrate.test-support.js';
+import {
+  assertLegacy,
+  assertMigrated,
+  fixture,
+  saveJournal,
+} from './paths-migrate.test-support.js';
 import { info } from './paths-migrate-io.js';
 
 test('cross-volume journal verifies files and tree bytes before deleting; rollback copies back', async (t) => {
   const f = await fixture(t);
   const plan = await planMigration(f.options);
   for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
-  await put(plan.journal, plan);
+  await saveJournal(plan);
   await assertMigrated(f, await migratePaths(f.options, 'apply'));
   await migratePaths(f.options, 'rollback');
   await assertLegacy(f);
@@ -55,7 +60,7 @@ test('rollback resumes after interruption during cross-volume target removal', a
   const f = await fixture(t);
   const plan = await planMigration(f.options);
   for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
-  await put(plan.journal, plan);
+  await saveJournal(plan);
   await migratePaths(f.options, 'apply');
   const move = plan.steps.find(
     (step) => step.kind === 'move' && step.source.endsWith('/task-pins'),

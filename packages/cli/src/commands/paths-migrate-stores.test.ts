@@ -12,7 +12,7 @@ import { openRunBundleStore } from '@farmslot/run-bundle';
 import { migratePaths } from './paths-migrate.js';
 import { assertLegacy, assertMigrated, fixture, put } from './paths-migrate.test-support.js';
 import { inventory } from './paths-migrate-io.js';
-import { json } from './paths-migrate-plan.js';
+import { json } from './paths-migrate-rewrite.js';
 
 test('archived evidence keeps its bytes and manifest digest after apply', async (t) => {
   const f = await fixture(t);

@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
-import { assertLegacy, fixture, put } from './paths-migrate.test-support.js';
+import { assertLegacy, fixture, put, saveJournal } from './paths-migrate.test-support.js';
 import { info, inventory } from './paths-migrate-io.js';
 
 test('sibling alias traversal refuses at plan without mutation', async (t) => {
@@ -47,7 +47,7 @@ for (const partial of [false, true])
       alias.status = 'done';
       plan.status = 'applying';
     }
-    await put(plan.journal, plan);
+    await saveJournal(plan);
     const before = await inventory(f.root);
     const refusal = {
       message: `Migration symlink traverses another migration source: ${alias.source}`,
@@ -73,7 +73,7 @@ for (const copy of [false, true])
     const plan = await planMigration(f.options);
     assert.deepEqual(plan.conflicts, []);
     if (copy) for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
-    await put(plan.journal, plan);
+    await saveJournal(plan);
     await assert.rejects(
       migratePaths(f.options, 'apply', {
         async checkpoint(saved, index) {

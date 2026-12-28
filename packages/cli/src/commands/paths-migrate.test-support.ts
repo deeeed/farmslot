@@ -1,6 +1,8 @@
 /** Shared fixture and assertions for the paths-migrate test files. */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type TestContext } from 'node:test';
@@ -10,11 +12,28 @@ import { openRunBundleStore } from '@farmslot/run-bundle';
 
 import { type MigrationOptions, type MigrationPlan } from './paths-migrate.js';
 import { info, inventory } from './paths-migrate-io.js';
-import { files, json } from './paths-migrate-plan.js';
+import { writeJournal } from './paths-migrate-journal.js';
+import { type WriteStep } from './paths-migrate-plan.js';
+import { json, renderWrite } from './paths-migrate-rewrite.js';
 
 export async function put(file: string, value: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n');
+}
+/** Every regular file below `root`, without following links. */
+export async function files(root: string): Promise<string[]> {
+  if ((await info(root))?.isFile()) return [root];
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort();
+}
+/** The bytes a planned rewrite will produce, read before anything moves. */
+export async function plannedBody(plan: MigrationPlan, step: WriteStep): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of renderWrite(plan, step, step.source)) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
 }
 export async function fixture(t: TestContext) {
   const started = performance.now();
@@ -103,6 +122,42 @@ export async function fixture(t: TestContext) {
     manifest,
     payload,
   };
+}
+/** Persist a plan as an interrupted migration would, before its first step. */
+export async function saveJournal(plan: MigrationPlan): Promise<void> {
+  await mkdir(path.dirname(plan.journal), { recursive: true });
+  await writeJournal(plan);
+}
+/** Run a real process from `entry` until the test ends. Its default package is nobody's service. */
+export async function startService(
+  t: TestContext,
+  f: { root: string },
+  options: {
+    entry?: string;
+    name?: string;
+    args?: string[];
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+  } = {},
+): Promise<number> {
+  const entry = path.join(f.root, options.entry ?? 'other-install/dist/index.js');
+  await put(entry, 'process.send({ ready: true }); setInterval(() => {}, 1000);');
+  await put(path.join(path.dirname(entry), '../package.json'), {
+    name: options.name ?? 'unrelated-service',
+    type: 'commonjs',
+  });
+  const child = fork(entry, options.args ?? [], {
+    execArgv: [],
+    cwd: options.cwd,
+    env: { HOME: f.root, PATH: process.env.PATH, ...options.env },
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  });
+  await once(child, 'message');
+  assert.ok(child.pid);
+  return child.pid;
 }
 export type MigrationFixture = Awaited<ReturnType<typeof fixture>>;
 

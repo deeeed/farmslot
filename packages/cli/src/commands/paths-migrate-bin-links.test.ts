@@ -5,7 +5,7 @@ import path from 'node:path';
 import test, { mock } from 'node:test';
 
 import { migratePaths, planMigration } from './paths-migrate.js';
-import { assertLegacy, fixture, put } from './paths-migrate.test-support.js';
+import { assertLegacy, fixture, put, saveJournal } from './paths-migrate.test-support.js';
 import { inventory } from './paths-migrate-io.js';
 
 for (const originalKind of ['absolute', 'relative'] as const)
@@ -44,7 +44,7 @@ for (const originalKind of ['absolute', 'relative'] as const)
       (step) => step.target === path.join(f.home, 'config/instance.json'),
     );
     assert.ok(plan.steps.every((step, index) => step.kind !== 'symlink' || index < markerIndex));
-    await put(plan.journal, plan);
+    await saveJournal(plan);
     await migratePaths(f.options, 'apply');
     for (const { link, unrelated, otherTarget, dangling, missing } of links) {
       const moved = path.join(f.home, 'code/cli/revision/packages/cli/bin/farmslot.mjs');
@@ -121,7 +121,7 @@ test('changed legacy bin link refuses before migration mutation', async (t) => {
   await mkdir(path.dirname(link), { recursive: true });
   await symlink(cli, link);
   const plan = await planMigration(f.options);
-  await put(plan.journal, plan);
+  await saveJournal(plan);
   await rm(link);
   await symlink(f.payload, link);
   const before = await inventory(f.root);
