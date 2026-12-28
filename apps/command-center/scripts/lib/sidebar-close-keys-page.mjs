@@ -41,7 +41,18 @@ const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const MODIFIER_CODES = { Alt: 18, Control: 17, Meta: 91, Shift: 16 };
 const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 /** What Option types on a US Mac keyboard. */
-const OPTION_TEXT = { 1: '¡', 2: '™', 3: '£', 4: '¢', 5: '∞', 6: '§', 7: '¶', w: '∑' };
+const OPTION_TEXT = {
+  1: '¡',
+  2: '™',
+  3: '£',
+  4: '¢',
+  5: '∞',
+  6: '§',
+  7: '¶',
+  8: '•',
+  9: 'ª',
+  w: '∑',
+};
 
 export function keyboard(page) {
   const send = (type, event) => page.session.call('Input.dispatchKeyEvent', { type, ...event });
@@ -130,7 +141,7 @@ export async function proveRealAppWindow(token) {
         `[matchMedia('(display-mode: standalone)').matches,...[...document.querySelectorAll('.fa-nav-shortcut')].map(e=>e.textContent)].join(' ')`,
       );
     await until(
-      async () => (await read()) === 'true ⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7',
+      async () => (await read()) === 'true ⌘1 ⌘2 ⌘3 ⌘4 ⌘5 ⌘6 ⌘7 ⌘8 ⌘9',
       'Cmd hints in a real app window',
     );
     page.session.close();

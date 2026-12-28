@@ -287,8 +287,11 @@ test('tmux keeps Ctrl+B: a Mac terminal hands Cmd+B to the page, other terminals
   );
 });
 
-test('Cmd+1 to Cmd+7 open the top sidebar routes, from a text field too', () => {
-  assert.equal(NUMBERED_ROUTES.length, 7);
+test('Cmd+1 to Cmd+9 open the sidebar routes in order, from a text field too', () => {
+  assert.deepEqual(
+    NUMBERED_ROUTES.map(({ label }) => label),
+    ['Home', 'Fleet', 'Needs You', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops', 'Evals'],
+  );
   NUMBERED_ROUTES.forEach(({ route }, index) => {
     const digit = String(index + 1);
     for (const focus of [PAGE, FIELD])
@@ -317,13 +320,13 @@ test('Cmd+1 to Cmd+7 open the top sidebar routes, from a text field too', () => 
     );
   });
   assert.equal(
-    stepGlobalShortcut(null, press('8', { metaKey: true }), PAGE, 0, true).action.kind,
+    stepGlobalShortcut(null, press('0', { metaKey: true }), PAGE, 0, true).action.kind,
     'none',
   );
 });
 
-test('Option+1 to Option+7 open them from the page, whatever the layout types; a field keeps them', () => {
-  ['¡', '™', '£', '¢', '∞', '§', '¶'].forEach((typed, index) => {
+test('Option+1 to Option+9 open them from the page, whatever the layout types; a field keeps them', () => {
+  ['¡', '™', '£', '¢', '∞', '§', '¶', '•', 'ª'].forEach((typed, index) => {
     const event = press(typed, { altKey: true, code: `Digit${index + 1}` });
     for (const mac of [true, false])
       assert.deepEqual(stepGlobalShortcut(null, event, PAGE, 0, mac).action, {

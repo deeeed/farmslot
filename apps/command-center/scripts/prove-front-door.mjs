@@ -47,7 +47,7 @@ async function proveHome(ctx, before) {
   );
   assert.deepEqual(
     home.links.map((link) => link.route),
-    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'],
+    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops', 'evals'],
   );
   assert.ok(home.links.every((link) => link.icon));
   assert.equal(home.lead, 'copilot');
@@ -66,8 +66,8 @@ async function proveHome(ctx, before) {
   await reach((s) => s.home && s.units.length === 1, 'Home again');
 
   await proveInspector(ctx);
-  await keys.press('Alt+1');
-  await reach((s) => s.hash.startsWith('#fleet'), 'Option+1 stays Fleet');
+  await keys.press('Alt+2');
+  await reach((s) => s.hash.startsWith('#fleet'), 'Option+2 opens Fleet');
   await page.evaluate("document.querySelector('.fa-brand-link').click()");
   await reach((s) => s.home, 'the Farmslot mark opens Home');
   log('home');

@@ -89,7 +89,7 @@ function renderNavItemBadge(
   return '';
 }
 
-/** Action id of the shortcut that opens a route, for the seven numbered ones. */
+/** Action id of the shortcut that opens a route, for the numbered ones. */
 function jumpActionId(route: ShellNavItem['route']): string | undefined {
   const index = NUMBERED_ROUTES.findIndex((numbered) => numbered.route === route);
   return index < 0 ? undefined : numberedRouteActionId(index);

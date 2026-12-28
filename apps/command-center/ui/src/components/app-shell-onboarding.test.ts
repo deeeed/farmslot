@@ -265,16 +265,17 @@ test('connected sidebar renders the primary routes, full-height Pinned Workspace
     'evals',
     'config',
   ]);
-  // Every link draws an outline icon, and the seven numbered ones show the key a browser tab gets.
+  // Every link draws an outline icon, and the nine numbered ones show the key a browser tab gets.
   const icons = rendered
     .split('data-sidebar-section=')
     .slice(1)
     .map((link) => /<svg width="16" height="16"[^>]*>\s*<path d="?(M[^">]+)/.exec(link)?.[1]);
   assert.ok(icons.every(Boolean), `every link has an icon: ${icons.join(' | ')}`);
   assert.equal(new Set(icons).size, icons.length, 'and its own one');
-  assert.equal(rendered.match(/class="fa-nav-shortcut"/g)?.length, 7);
-  assert.match(rendered, /Fleet · Alt\+1/);
-  assert.doesNotMatch(rendered, /Home · Alt/);
+  assert.equal(rendered.match(/class="fa-nav-shortcut"/g)?.length, 9);
+  assert.match(rendered, /Home · Alt\+1/);
+  assert.match(rendered, /Fleet · Alt\+2/);
+  assert.match(rendered, /Evals · Alt\+9/);
   assert.match(
     rendered,
     /data-sidebar-section="?runs[\s\S]*?sidebar-running">3<[\s\S]*?sidebar-failed">2</,
