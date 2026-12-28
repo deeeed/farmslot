@@ -46,6 +46,8 @@ export interface ClientState extends TerminalSubscriptionState {
   /** Largest frame the client may send once authenticated. */
   maxPayload?: number;
   clientKind?: GatewayAuthClientKind;
+  /** What the client calls itself. Unverified: it may narrow what a caller gets, never widen it. */
+  clientName?: string;
   authMode?: GatewayAuthMode;
   authenticatedAt?: number;
   authentication?: AuthenticationRef;

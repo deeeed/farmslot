@@ -5,21 +5,19 @@
  */
 import type { NativeAccountAuthHealth } from '../rpc/native-profile.js';
 
-import {
-  accountCooling,
-  type CoolingPool,
-  mergeCoolingPools,
-  mergeWindowList,
-  organizationsByEmail,
-  worseAuthHealth,
-} from './provider-account-merge.js';
+import { accountCooling, type CoolingPool } from './provider-account-merge.js';
 import {
   canonicalAccountIdentity,
   type ProviderAccountsSnapshot,
   type ProviderRunnerAccountStatus,
   type ProviderRunnerUsageMirror,
+  type RunnerResetSupport,
 } from './provider-accounts.js';
-import { type ProviderUsageWindow, providerUsageWindow } from './provider-usage-windows.js';
+import {
+  type AccountResetCredits,
+  type ProviderUsageWindow,
+  providerUsageWindow,
+} from './provider-usage-windows.js';
 import { duration, formatResetCountdown } from './reset-countdown.js';
 
 export { quotaTone, utilizationTone } from './quota-tone.js';
@@ -64,6 +62,10 @@ export interface SeatQuotaRowModel {
   /** Spent pools while other pools of the seat still serve; empty when the whole seat cools. */
   coolingPools: CoolingPool[];
   windows: SeatQuotaWindowModel[];
+  /** Banked limit resets of the account; null when the provider reports none. */
+  resetCredits: AccountResetCredits | null;
+  /** Null when this runner has no reset operation. */
+  resetSupport: RunnerResetSupport | null;
   /** Age of the quota sample ("3h") once it is older than one refresh; null while current. */
   sampleAge: string | null;
   error: string | null;
@@ -73,29 +75,6 @@ export interface SeatQuotaRowModel {
 export interface ProviderQuotaRowModel extends SeatQuotaRowModel {
   machine: string;
   runner: string;
-}
-
-/** Fleet-deduplicated account status grouped by canonical identity per runner. */
-export interface FleetAccountSummary {
-  key: string;
-  runner: string;
-  email: string | null;
-  /** Opaque reference for links; null from an older gateway. */
-  accountRef: string | null;
-  /** Every reference usage of this account may carry. */
-  accountRefs: string[];
-  loginMethod: string | null;
-  machines: string[];
-  /** One row per machine and seat holding this login. */
-  seats: ProviderQuotaRowModel[];
-  windows: SeatQuotaWindowModel[];
-  authHealth: NativeAccountAuthHealth | null;
-  loginExpiresAt: string | null;
-  expiresIn: string | null;
-  /** The whole account cools; one spent pool of several is in `coolingPools`. */
-  cooling: boolean;
-  coolingFor: string | null;
-  coolingPools: CoolingPool[];
 }
 
 export interface AuthExpiryWarning {
@@ -193,7 +172,7 @@ function hostQuotaShown(runner: Pick<ProviderRunnerAccountStatus, 'seats' | 'usa
   );
 }
 
-type QuotaRunner = Pick<ProviderRunnerAccountStatus, 'seats' | 'cooling'> & {
+type QuotaRunner = Pick<ProviderRunnerAccountStatus, 'seats' | 'cooling' | 'resetSupport'> & {
   runner?: string;
   observations?: ProviderRunnerAccountStatus['observations'];
 };
@@ -254,6 +233,8 @@ export function seatQuotaRows(runner: QuotaRunner, nowMs: number): SeatQuotaRowM
         coolingFor: cooling.coolingFor,
         coolingPools: cooling.pools,
         windows,
+        resetCredits: seat.resetCredits ?? null,
+        resetSupport: runner.resetSupport ?? null,
         sampleAge: windows.length ? quotaSampleAge(observedAt, nowMs) : null,
         error: seat.error ?? null,
       },
@@ -306,6 +287,9 @@ export function runnerQuotaRows(
     coolingFor: cooling.coolingFor,
     coolingPools: cooling.pools,
     windows,
+    resetCredits: usage?.resetCredits ?? null,
+    // Only a configured seat can be asked to use a reset.
+    resetSupport: null,
     sampleAge: windows.length ? quotaSampleAge(observedAt, nowMs) : null,
     error: usage?.error ?? runner.error ?? null,
   });
@@ -332,121 +316,6 @@ export function providerQuotaRows(
           ...row,
         })),
       ),
-    );
-}
-
-function rowRefs(row: Pick<SeatQuotaRowModel, 'accountRef' | 'accountRefAliases'>): string[] {
-  return row.accountRef ? [row.accountRef, ...row.accountRefAliases] : [];
-}
-
-/** Add another machine's or seat's view of the same account. */
-function mergeFleetSeat(
-  existing: FleetAccountSummary,
-  row: ProviderQuotaRowModel,
-  canonical: string,
-  nowMs: number,
-): void {
-  if (!existing.machines.includes(row.machine)) existing.machines.push(row.machine);
-  existing.seats.push(row);
-  if (!existing.email && row.email) existing.email = row.email;
-  existing.accountRefs = [...new Set([...existing.accountRefs, ...rowRefs(row)])];
-  // The reference of the identity the group is keyed by outlives an email-only host's.
-  if (row.accountRef && row.accountIdentity?.trim().toLowerCase() === canonical)
-    existing.accountRef = row.accountRef;
-  existing.accountRef ??= row.accountRef;
-  existing.loginMethod ??= row.loginMethod;
-  existing.windows = mergeWindowList(existing.windows, row.windows);
-  existing.authHealth = worseAuthHealth(existing.authHealth, row.authHealth);
-  if (
-    row.loginExpiresAt &&
-    (!existing.loginExpiresAt ||
-      Date.parse(row.loginExpiresAt) < Date.parse(existing.loginExpiresAt))
-  ) {
-    existing.loginExpiresAt = row.loginExpiresAt;
-    existing.expiresIn =
-      existing.authHealth === 'expiring_soon'
-        ? formatResetCountdown(existing.loginExpiresAt, nowMs)
-        : null;
-  }
-  if (row.state === 'cooling') {
-    existing.cooling = true;
-    existing.coolingFor ??= row.coolingFor;
-  }
-  existing.coolingPools = mergeCoolingPools(existing.coolingPools, row.coolingPools);
-}
-
-/**
- * Deduplicate accounts across fleet machines by canonical identity (`claude:<orgId|email>`).
- * Reconciles email aliases onto org-keyed identities before grouping so an orgId-reported node
- * and an email-only node sharing one subscription collapse into a single summary row.
- */
-export function fleetDeduplicatedAccounts(
-  snapshot: Pick<ProviderAccountsSnapshot, 'machines'>,
-  nowMs: number,
-): FleetAccountSummary[] {
-  const observed = providerQuotaRows(snapshot, nowMs);
-  const emailToOrgKeys = organizationsByEmail(observed);
-  // Usage recorded under an email that several organizations share belongs to none of them.
-  const rows = observed.map((row) => {
-    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
-    const shared = emailKey && (emailToOrgKeys.get(emailKey)?.size ?? 0) > 1;
-    return shared ? { ...row, accountRefAliases: [] } : row;
-  });
-  const grouped = new Map<string, FleetAccountSummary>();
-  for (const row of rows) {
-    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
-    const rawKey =
-      row.accountIdentity?.trim().toLowerCase() ??
-      emailKey ??
-      `${row.runner}:${row.machine}:${row.profile}`;
-    // Always preserve explicit org IDs; only promote email-keyed rows (with or without email field)
-    // when one org matches unambiguously.
-    const lookupKey = emailKey && rawKey === emailKey ? emailKey : !emailKey ? rawKey : undefined;
-    const matchingOrgs = lookupKey ? emailToOrgKeys.get(lookupKey) : undefined;
-    const unambiguousOrg = matchingOrgs?.size === 1 ? [...matchingOrgs][0] : undefined;
-    const canonical = unambiguousOrg ?? rawKey;
-    const existing = grouped.get(canonical);
-    if (!existing) {
-      grouped.set(canonical, {
-        key: canonical,
-        runner: row.runner,
-        email: row.email,
-        accountRef: row.accountRef,
-        accountRefs: rowRefs(row),
-        loginMethod: row.loginMethod,
-        machines: [row.machine],
-        seats: [row],
-        windows: mergeWindowList([], row.windows),
-        authHealth: row.authHealth,
-        loginExpiresAt: row.loginExpiresAt,
-        expiresIn: row.expiresIn,
-        cooling: row.state === 'cooling',
-        coolingFor: row.coolingFor,
-        coolingPools: row.coolingPools,
-      });
-      continue;
-    }
-    mergeFleetSeat(existing, row, canonical, nowMs);
-  }
-  const rank = (entry: FleetAccountSummary) => {
-    if (entry.authHealth === 'expired' || entry.authHealth === 'signed_out') return 0;
-    if (
-      entry.cooling ||
-      entry.coolingPools.length ||
-      entry.windows.some((w) => w.used !== null && w.used >= 100)
-    )
-      return 1;
-    if (entry.authHealth === 'expiring_soon') return 2;
-    if (entry.windows.some((w) => w.used !== null && w.used >= 80)) return 3;
-    return 4;
-  };
-  return [...grouped.values()]
-    .map((entry) => ({ ...entry, machines: [...entry.machines].sort() }))
-    .sort(
-      (a, b) =>
-        rank(a) - rank(b) ||
-        a.runner.localeCompare(b.runner) ||
-        (a.email ?? a.key).localeCompare(b.email ?? b.key),
     );
 }
 

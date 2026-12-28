@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  ProviderAccountsSnapshot,
-  ProviderRunnerCoolingEntry,
+import {
+  canonicalAccountIdentity,
+  type ProviderAccountsSnapshot,
+  type ProviderRunnerCoolingEntry,
 } from '../../src/contracts/provider-accounts.js';
-import { fleetDeduplicatedAccounts } from '../../src/contracts/provider-quota-view.js';
+import { fleetDeduplicatedAccounts } from '../../src/contracts/provider-fleet-accounts.js';
 import type { ProviderUsageWindow } from '../../src/contracts/provider-usage-windows.js';
 import {
   accountDisplayName,
@@ -14,6 +15,7 @@ import {
   providerCapacity,
   providerCapacityLabel,
   quotaPace,
+  resetCreditsLabel,
 } from '../../src/contracts/subscription-view.js';
 import {
   SUBSCRIPTIONS_VIEW,
@@ -195,4 +197,35 @@ test('usage recorded under an email two organizations share is claimed by neithe
     ['acct_org-1'],
     ['acct_org-2'],
   ]);
+});
+
+test('banked resets read as a count with the next expiry', () => {
+  const label = (availableCount: number, minutes?: number) =>
+    resetCreditsLabel({ availableCount, ...(minutes ? { nextExpiresAt: at(minutes) } : {}) }, NOW);
+  assert.equal(label(0), null);
+  assert.equal(resetCreditsLabel(null, NOW), null);
+  assert.equal(label(2), '2 banked resets');
+  assert.equal(label(1, 90), '1 banked reset, expires in 1h 30m');
+  assert.equal(label(2, 90), '2 banked resets, next expires in 1h 30m');
+});
+
+test('members of one workspace stay apart; an email-only host joins its one workspace', () => {
+  const identity = (accountId: string | undefined, email: string) =>
+    canonicalAccountIdentity('codex', { accountId, email });
+  assert.equal(identity('Team', 'A@x.test'), 'codex:team/a@x.test');
+  assert.notEqual(identity('team', 'a@x.test'), identity('team', 'b@x.test'));
+  assert.equal(canonicalAccountIdentity('codex', { accountId: 'team' }), null);
+  const seat = (machine: string, accountIdentity: string | null) => {
+    const row = host(machine, 'a@x.test', [window(10, 60)], at(-1), { runner: 'codex' });
+    Object.assign(row.runners[0]!.usage!, { accountIdentity });
+    return row;
+  };
+  const merged = fleetDeduplicatedAccounts(
+    { machines: [seat('new', identity('team', 'a@x.test')), seat('old', null)] },
+    NOW,
+  );
+  assert.deepEqual(
+    merged.map(({ machines }) => machines),
+    [['new', 'old']],
+  );
 });

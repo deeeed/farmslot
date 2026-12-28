@@ -6,8 +6,8 @@ import {
   providerAccountsStoredData,
   type ProviderRunnerAccountStatus,
 } from '../../src/contracts/provider-accounts.js';
+import { fleetDeduplicatedAccounts } from '../../src/contracts/provider-fleet-accounts.js';
 import {
-  fleetDeduplicatedAccounts,
   formatAuthExpiryWarning,
   formatResetCountdown,
   machineAccountAttention,

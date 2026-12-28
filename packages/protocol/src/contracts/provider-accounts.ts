@@ -10,6 +10,8 @@ import { Methods } from '../rpc/registry.js';
 import type { UpstreamObservation } from '../rpc/resource-observers.js';
 
 import {
+  type AccountResetCredits,
+  accountResetCredits,
   type ProviderSeatIdentity,
   type ProviderUsageWindow,
   providerUsageWindows,
@@ -87,6 +89,8 @@ export interface ProviderRunnerUsageMirror {
   seat?: ProviderSeatIdentity;
   /** When this quota was sampled; event-sourced quota can be older than the row. */
   observedAt?: string;
+  /** Banked limit resets; absent when the provider reports none for this account. */
+  resetCredits?: AccountResetCredits;
   /** Fail-open probe error; row still returns without blocking UI. */
   error?: string;
 }
@@ -98,6 +102,9 @@ export interface ProviderRunnerObservations {
   /** Host cooling ledger, only for runners with account failover. */
   cooling?: UpstreamObservation;
 }
+
+export const RUNNER_RESET_SUPPORT = ['ready', 'node-outdated'] as const;
+export type RunnerResetSupport = (typeof RUNNER_RESET_SUPPORT)[number];
 
 /** One runner's connected subscription on a machine. */
 export interface ProviderRunnerAccountStatus {
@@ -115,6 +122,11 @@ export interface ProviderRunnerAccountStatus {
   usage?: ProviderRunnerUsageMirror | null;
   /** One usage row per configured profile seat (native per-seat quota). */
   seats?: ProviderRunnerUsageMirror[];
+  /**
+   * Whether this host can spend a banked reset for the runner: `node-outdated` needs a newer node.
+   * Absent when the runner has no such operation, so clients offer no control.
+   */
+  resetSupport?: RunnerResetSupport;
   error?: string;
   /** Older gateways omit it. */
   observations?: ProviderRunnerObservations;
@@ -147,13 +159,20 @@ const ACCOUNT_IDENTITY = /^[a-z0-9][a-z0-9._-]{0,31}:[^\s\p{Cc}]{1,255}$/u;
 export const ACCOUNT_REF_PATTERN = /^acct_[a-f0-9]{24}$/;
 const AUTH_HEALTH_VALUES = ['ok', 'expiring_soon', 'expired', 'signed_out'] as const;
 
-/** Canonical account key (`<provider>:<orgId|email>`) for fleet deduplication and exhaustion fencing. */
+/**
+ * Canonical account key for fleet deduplication and exhaustion fencing:
+ * `<provider>:<accountId>/<email>`, else `<provider>:<orgId|email>`. Members of one `accountId` have
+ * their own quota and resets, so it never names an account without the member.
+ */
 export function canonicalAccountIdentity(
   provider: string,
-  identity: { organizationId?: string | null; email?: string | null },
+  identity: { accountId?: string | null; organizationId?: string | null; email?: string | null },
 ): string | null {
   const normProvider = provider.trim().toLowerCase();
   if (!normProvider) return null;
+  const workspace = identity.accountId?.trim().toLowerCase();
+  const member = identity.email?.trim().toLowerCase();
+  if (workspace && member) return `${normProvider}:${workspace}/${member}`;
   const org = identity.organizationId?.trim().toLowerCase();
   if (org) return `${normProvider}:${org}`;
   const email = identity.email?.trim().toLowerCase();
@@ -329,6 +348,7 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
       ? seat.failoverPriority
       : undefined;
   const observedAt = timestamp(usage.observedAt);
+  const resetCredits = accountResetCredits(usage.resetCredits);
   const ref = accountRef(usage.accountRef);
   const aliases = list(usage.accountRefAliases, accountRef);
   return {
@@ -355,6 +375,7 @@ function storedUsage(value: unknown): ProviderRunnerUsageMirror | undefined {
         }
       : {}),
     ...(observedAt ? { observedAt } : {}),
+    ...(resetCredits ? { resetCredits } : {}),
   };
 }
 
@@ -373,6 +394,7 @@ function storedRunner(value: unknown): ProviderRunnerAccountStatus | undefined {
   const quota = storedObservation(observations?.quota);
   const cooling = storedObservation(observations?.cooling);
   const source = identifier(row.source);
+  const resetSupport = oneOf(row.resetSupport, RUNNER_RESET_SUPPORT);
   const seats = list(row.seats, (value) => {
     const seat = storedUsage(value);
     return seat?.seat ? seat : undefined;
@@ -411,6 +433,7 @@ function storedRunner(value: unknown): ProviderRunnerAccountStatus | undefined {
     ...(entries.length ? { cooling: entries } : {}),
     usage: storedUsage(row.usage) ?? null,
     ...(seats.length ? { seats } : {}),
+    ...(resetSupport ? { resetSupport } : {}),
     ...(identity && quota
       ? { observations: { identity, quota, ...(cooling ? { cooling } : {}) } }
       : {}),

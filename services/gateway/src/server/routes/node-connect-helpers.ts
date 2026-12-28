@@ -132,6 +132,7 @@ export function normalizeObservationCapabilities(
     ...(caps?.textReads === 1 ? { textReads: 1 as const } : {}),
     ...(caps?.batchReads === 1 ? { batchReads: 1 as const } : {}),
     ...(caps?.runnerAccounts === 1 ? { runnerAccounts: 1 as const } : {}),
+    ...(caps?.accountResets === 1 ? { accountResets: 1 as const } : {}),
     ...(caps?.storage === 1 ? { storage: 1 as const } : {}),
   };
 }

@@ -347,6 +347,8 @@ export function markAccountExhausted(options: {
 /** Successful run resets tier tracking for that label and any supplied canonical identities. */
 export function recordAccountSuccess(options: {
   label: string;
+  /** Leaves an entry another provider keeps under the same label. */
+  provider?: string;
   accountIdentity?: string | null;
   accountIdentities?: readonly string[];
   home?: string;
@@ -358,12 +360,32 @@ export function recordAccountSuccess(options: {
   const keys = [options.label, ...normalizedIdentityKeys(options)];
   let removed = false;
   for (const key of keys) {
-    if (ledger.entries[key]) {
+    const entry = ledger.entries[key];
+    if (entry && (!options.provider || entry.provider === options.provider)) {
       delete ledger.entries[key];
       removed = true;
     }
   }
   if (!removed) return;
+  saveExhaustionLedger(ledger, home);
+}
+
+/** Drop every fence recorded for one account, under any label, once its limits were reset. */
+export function clearAccountExhaustion(options: {
+  provider: string;
+  identities: readonly string[];
+  home?: string;
+}): void {
+  const home = options.home ?? currentFarmPaths('node').config;
+  // Strict: an unreadable ledger must not be replaced by an empty one.
+  const ledger = loadExhaustionLedger(home, { strict: true });
+  const fences = Object.entries(ledger.entries).filter(
+    ([, entry]) =>
+      entry.provider === options.provider &&
+      options.identities.includes((entry.accountIdentity ?? entry.label).toLowerCase()),
+  );
+  if (!fences.length) return;
+  for (const [key] of fences) delete ledger.entries[key];
   saveExhaustionLedger(ledger, home);
 }
 

@@ -7,6 +7,7 @@ import {
   nativeSeatQuota,
   providerUsageWindow,
   providerUsageWindows,
+  quotaAvailable,
 } from '../../src/contracts/provider-usage-windows.js';
 
 test('windows normalize epoch-second resets, derive remaining from used, and drop empty input', () => {
@@ -116,4 +117,64 @@ test('stored provider rows keep runner windows and per-profile seat rows with id
   );
   assert.equal(row?.seats?.[0]?.windows?.[0]?.resetsAt, '2026-12-21T22:28:31.000Z');
   assert.equal(Date.parse(row?.seats?.[0]?.observedAt ?? ''), Date.parse('2026-12-19T00:00:00Z'));
+});
+
+test('banked resets survive storage, bounded, and count without details', () => {
+  const { machines } = providerAccountsStoredData({
+    machines: [
+      {
+        machine: 'mini',
+        runners: [
+          {
+            runner: 'codex',
+            resetSupport: 'ready',
+            seats: [
+              {
+                accountEmail: 'a@example.com',
+                seat: { profile: 'ambient' },
+                resetCredits: {
+                  availableCount: 3,
+                  options: [
+                    { id: 'late', title: 'Full', expiresAt: 1_800_000_000, token: 'sk-PRIVATE' },
+                    { id: 'soon', expiresAt: '2026-12-31T00:00:00.000Z' },
+                    { id: 'kept', expiresAt: null },
+                    { id: 'has space' },
+                  ],
+                },
+              },
+              { accountEmail: null, seat: { profile: 'b' }, resetCredits: { availableCount: -1 } },
+            ],
+          },
+          { runner: 'grok', resetSupport: 'maybe' },
+        ],
+      },
+    ],
+  });
+  const [codex, grok] = machines[0]!.runners;
+  assert.equal(codex?.resetSupport, 'ready');
+  assert.equal(grok?.resetSupport, undefined);
+  assert.deepEqual(codex?.seats?.[0]?.resetCredits, {
+    availableCount: 3,
+    nextExpiresAt: '2026-12-31T00:00:00.000Z',
+    options: [
+      { id: 'late', title: 'Full', expiresAt: '2027-01-15T08:00:00.000Z' },
+      { id: 'soon', expiresAt: '2026-12-31T00:00:00.000Z' },
+      { id: 'kept', expiresAt: null },
+    ],
+  });
+  assert.equal(codex?.seats?.[1]?.resetCredits, undefined);
+});
+
+test('only known, positive remaining quota in every window counts as available', () => {
+  const window = (remainingPercent: number | null) => ({
+    kind: 'primary' as const,
+    usedPercent: null,
+    remainingPercent,
+    resetsAt: null,
+    windowMinutes: null,
+  });
+  assert.equal(quotaAvailable([window(100), window(3)]), true);
+  assert.equal(quotaAvailable([window(100), window(0)]), false);
+  assert.equal(quotaAvailable([window(100), window(null)]), false);
+  assert.equal(quotaAvailable([]), false);
 });
