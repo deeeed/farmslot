@@ -12,14 +12,15 @@ import { colors } from '../../styles/theme-tokens.js';
 
 type EvalRunBadgeInput = Partial<Pick<Run, 'lane'>> & { variant?: string | null };
 
-/** Outlined so it never reads as a flow badge; shared by run rows, run detail and family runs. */
+/** Outlined so it never reads as a flow badge, over a solid fill that keeps 4.5:1 on any row; shared by run rows, run detail and family runs. */
 export const evalRunBadgeStyles = css`
   .eval-run-badge {
     display: inline-block;
     padding: 1px 6px;
-    border: 1px solid ${unsafeCSS(colors.accent)};
+    border: 1px solid ${unsafeCSS(colors.textAccent)};
     border-radius: 4px;
-    color: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.bgSurface)};
+    color: ${unsafeCSS(colors.textAccent)};
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.05em;
@@ -27,7 +28,7 @@ export const evalRunBadgeStyles = css`
     vertical-align: middle;
   }
   .eval-run-badge.blind {
-    background: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.textAccent)};
     color: ${unsafeCSS(colors.bgBase)};
   }
   .eval-identity {

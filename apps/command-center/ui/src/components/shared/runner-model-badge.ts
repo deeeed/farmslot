@@ -23,10 +23,9 @@ export class RunnerModelBadge extends LitElement {
       max-width: 100%;
       vertical-align: middle;
     }
-    :host([idle]) {
-      opacity: 0.55;
-    }
+    /* Solid, so the text keeps 4.5:1 on any row, selection or theme behind the badge. */
     .badge {
+      --badge-fill: color-mix(in srgb, var(--runner-color) 12%, ${unsafeCSS(colors.bgSurface)});
       display: inline-flex;
       align-items: center;
       min-width: 0;
@@ -34,7 +33,7 @@ export class RunnerModelBadge extends LitElement {
       overflow: hidden;
       border: 1px solid color-mix(in srgb, var(--runner-color) 55%, transparent);
       border-radius: 4px;
-      background: color-mix(in srgb, var(--runner-color) 12%, transparent);
+      background: var(--badge-fill);
       font-family: ${unsafeCSS(fonts.mono)};
       font-size: 10px;
       line-height: 16px;
@@ -42,8 +41,8 @@ export class RunnerModelBadge extends LitElement {
     }
     .runner {
       padding: 0 5px;
-      background: color-mix(in srgb, var(--runner-color) 26%, transparent);
-      color: var(--runner-color);
+      background: color-mix(in srgb, var(--runner-color) 26%, var(--badge-fill));
+      color: color-mix(in srgb, var(--runner-color) 50%, ${unsafeCSS(colors.textPrimary)});
       font-weight: 700;
       text-transform: lowercase;
       flex-shrink: 0;
@@ -60,6 +59,14 @@ export class RunnerModelBadge extends LitElement {
       border-left: 1px solid color-mix(in srgb, var(--runner-color) 28%, transparent);
       color: ${unsafeCSS(colors.textSecondary)};
       flex-shrink: 0;
+    }
+    /* Not running now: recedes through its fill and a dashed border, so its text stays readable. */
+    :host([idle]) .badge {
+      border-style: dashed;
+      background: ${unsafeCSS(colors.bgSurface)};
+    }
+    :host([idle]) .runner {
+      background: transparent;
     }
   `;
 
