@@ -80,7 +80,12 @@ export class WorkspaceFilePane extends LitElement {
 
   private renderBody(file: OpenedFile) {
     if (isNonTextWorkspaceFile(file.path))
-      return html`<p class="message">This tab shows text files. Open it in the Workspace tab.</p>`;
+      return html`<p class="message">
+        This tab shows text
+        files.${this.target?.kind === 'native' && this.target.external
+          ? nothing
+          : ' Open it in the Workspace tab.'}
+      </p>`;
     const { data, error } = this.read;
     if (data?.content !== undefined)
       return html`<code-viewer

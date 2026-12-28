@@ -2559,6 +2559,11 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
   assert.match(workspaceMarkup, /data-testid="native-compact-workspace-close"/);
   assert.match(workspaceMarkup, /Close workspace/);
   assert.match(workspaceMarkup, /<native-workspace[\s\S]*disableUrlSync/);
+  // Inside an IDE that has the files, nothing brings the chat's own Workspace up.
+  compactView.externalWorkspace = true;
+  const embeddedMarkup = litText(compactView.render());
+  assert.doesNotMatch(embeddedMarkup, /<native-workspace\b|native-compact-workspace-close/);
+  compactView.externalWorkspace = false;
 
   // 3. Session-scoped draft & delivery lock keys stay stable across fixedTarget transitions (before & after copilot.status loads).
   const fullCopilot = new NativeSessionView();

@@ -51,6 +51,7 @@ class SessionHost extends FakeControllerHost implements WorkspaceOpenHost {
   navigationRoute: WorkspaceOpenHost['navigationRoute'] = 'native';
   selectedNodeId = 'local';
   workspaceAllowed = true;
+  externalWorkspace = false;
   readonly workbench = createSessionWorkbench(this, { render: () => undefined });
   constructor(public selectedId: string) {
     super();

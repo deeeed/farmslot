@@ -171,7 +171,8 @@ export async function toggleFullscreen(host: NativeSessionViewState): Promise<vo
   }
 }
 
-function resolveExternalClickPath(rawPath: string, cwd: string): string | null {
+/** Where a path in a message points outside the checkout, for the session's machine to read. */
+export function resolveExternalClickPath(rawPath: string, cwd: string): string | null {
   const trimmed = rawPath.trim();
   if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) return null;
   if (isAbsolutePath(trimmed) || trimmed.startsWith('~/')) return trimmed;
@@ -192,7 +193,8 @@ export function handleOpenFile(
   event: CustomEvent<ChatOpenFileDetail>,
 ): void {
   const cwd = host.session?.cwd;
-  if (!cwd || !host.workspaceAllowed) return;
+  // The view around this chat opens it, and has taken the event when it can.
+  if (!cwd || !host.workspaceAllowed || host.externalWorkspace) return;
   const { path, line } = event.detail;
   const relative = workspaceLinkPath(path, cwd);
   if (!relative) {
@@ -283,6 +285,10 @@ export function handleWindowKeyDown(host: NativeSessionViewState, event: Keyboar
   if (host.workspaceAllowed) {
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (host.externalWorkspace) {
+      host.dispatchEvent(new CustomEvent('chat-toggle-files', { bubbles: true, composed: true }));
+      return;
+    }
     setWorkspaceOpen(host, !host.workspace);
     return;
   }

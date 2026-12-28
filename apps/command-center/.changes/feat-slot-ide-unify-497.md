@@ -1,0 +1,5 @@
+- Slot View is one view with files, editor and chat side by side. The `IDE | Chat` switch is gone, and old `layout=chat` links open the one view.
+- Dock the slot's chat panel on the left, right or bottom. The side and its size survive a reload.
+- Keep the chat panel and its rail on screen beside a wide app sidebar, including on `tab=diff` links.
+- Open every file link of a slot's chat in the slot's editor. The chat no longer has a second `Files` drawer there; Session Detail, Runs and Sessions keep theirs.
+- Show the content of files opened by an absolute path, which stayed blank.

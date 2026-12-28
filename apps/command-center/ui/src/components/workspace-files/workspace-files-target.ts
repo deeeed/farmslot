@@ -23,6 +23,8 @@ export type WorkspaceFilesTarget =
       sessionId: string;
       executionNodeId: string;
       worker?: NativeWorkerControlTarget;
+      /** Files outside the session's folder, by absolute path. */
+      external?: boolean;
     };
 
 function targetParams(target: WorkspaceFilesTarget): Record<string, unknown> {
@@ -54,9 +56,10 @@ export function workspaceFileQuery(
 ): ResourceQuery<FsReadResult | NativeWorkspaceReadResult> {
   const slot = target.kind === 'slot';
   const run = slot && target.runId ? { runId: target.runId } : {};
+  const external = !slot && target.external ? { allowExternal: true } : {};
   return resourceQuery<FsReadResult | NativeWorkspaceReadResult>(
     slot ? Methods.FS_READ : Methods.NATIVE_SESSION_WORKSPACE_READ,
-    { ...targetParams(target), ...run, path },
+    { ...targetParams(target), ...run, ...external, path },
     getResourceNativeOwnerId(),
   );
 }

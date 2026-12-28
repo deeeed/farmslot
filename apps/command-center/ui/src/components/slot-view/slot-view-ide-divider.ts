@@ -5,6 +5,7 @@ import { clampIdeSize, IDE_SIZES, type IdeSize, ideSizeForKey } from './slot-vie
 
 const LABELS: Record<IdeSize, string> = {
   sidebar: 'Resize the sidebar',
+  left: 'Resize the chat panel',
   right: 'Resize the chat panel',
   bottom: 'Resize the chat panel',
   streams: 'Resize the streams',
@@ -21,7 +22,9 @@ interface DragStart {
 const starts = new WeakMap<Element, DragStart>();
 
 function startOf(name: IdeSize, divider: Element, grow: 1 | -1, event: PointerEvent): DragStart {
-  const sized = grow === 1 ? divider.previousElementSibling : divider.nextElementSibling;
+  // The panel follows its divider in the page wherever it is docked, so it never mounts again.
+  const after = grow === -1 || name === 'left';
+  const sized = after ? divider.nextElementSibling : divider.previousElementSibling;
   const box = sized?.getBoundingClientRect();
   const row = divider.parentElement?.getBoundingClientRect().width ?? 0;
   if (name === 'bottom') return { at: event.clientY, size: box?.height ?? 0, unit: 1 };
@@ -30,7 +33,7 @@ function startOf(name: IdeSize, divider: Element, grow: 1 | -1, event: PointerEv
   return { at: event.clientX, size: (width / row) * 100, unit: 100 / row };
 }
 
-/** A divider beside what it sizes: after it with `grow` 1, before it with -1. */
+/** A divider on the edge of what it sizes: the right edge with `grow` 1, left or top with -1. */
 export function renderIdeDivider(layout: SlotLayout, name: IdeSize, grow: 1 | -1) {
   const size = layout.size(name);
   const end = (event: PointerEvent) => {

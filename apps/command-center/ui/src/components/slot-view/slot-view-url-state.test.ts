@@ -51,11 +51,10 @@ test('slot view hash writer centralizes active view state', () => {
       slotId: 'demo',
       runId: 'run-1',
       shown: [slotItem('file', 'src/index.ts'), slotTool('info')],
-      workbench: 'split',
       historyOpen: true,
       historyRun: 'run-0',
     }),
-    '#slot/demo?runId=run-1&workbench=split&file=src%2Findex.ts&activity=info&history=1&historyRun=run-0',
+    '#slot/demo?runId=run-1&file=src%2Findex.ts&activity=info&history=1&historyRun=run-0',
   );
   assert.equal(isSlotViewHashForSlot('demo', '#slot/demo?file=a'), true);
   assert.equal(isSlotViewHashForSlot('other', '#slot/demo?file=a'), false);

@@ -85,7 +85,7 @@ function importChatWorkspaceSplit(scope: string): void {
 export function createSessionWorkbench(
   host: SessionHost &
     ReactiveControllerHost &
-    Pick<NativeSessionViewState, 'workspaceAllowed' | 'requestUpdate'>,
+    Pick<NativeSessionViewState, 'workspaceAllowed' | 'externalWorkspace' | 'requestUpdate'>,
   parts: Pick<ConstructorParameters<typeof WorkbenchPanes>[1], 'render' | 'cover'>,
 ): WorkbenchPanes {
   let open = false;
@@ -94,7 +94,7 @@ export function createSessionWorkbench(
     ...parts,
     route: ROUTE,
     owner: () => workbenchOwner(host),
-    suspended: () => !host.workspaceAllowed,
+    suspended: () => !host.workspaceAllowed || host.externalWorkspace,
     named: () => ({
       tabs: urlNamesWorkspaceItem() ? [WORKSPACE] : [],
       position: namedWorkbenchPosition(hashParams()),

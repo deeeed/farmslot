@@ -108,8 +108,8 @@ export async function proveStacks(ctx, [alpha, beta]) {
     "localStorage.setItem('farmslot.featureFlags.v1','{\"alphaFeatures\":true}');return true;",
   );
   await open({ page }, '#evals');
-  await drive.click("all.find(e=>e.tagName==='BUTTON'&&text(e)==='Plan trials')");
-  await drive.click("all.find(e=>e.tagName==='BUTTON'&&text(e)==='Choose Reference')");
+  await drive.click("all.find(e=>e.tagName==='BUTTON'&&text(e)==='Launch'&&shown(e))");
+  await drive.click("id('eval-add-cases')");
   await until(() => count('.reference-modal'), 'reference picker');
   await page.evaluate(BLUR);
   await closesOne('Alt+w', '.reference-modal', 'the reference picker', 0);

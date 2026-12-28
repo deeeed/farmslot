@@ -5,7 +5,6 @@ import type { Run, RunStep } from '@farmslot/protocol';
 import { gateway } from '../../gateway-client.js';
 import { tintedPill } from '../../styles/control-styles.js';
 import { colors } from '../../styles/theme-tokens.js';
-import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { renderContinueWorker } from '../chat/continue-worker.js';
 import { buildRerunAlongsideHref } from '../runs/run-detail-model.js';
 import { isTerminalRunStatus, routeForRun, runStatusColor } from '../runs/run-utils.js';
@@ -15,20 +14,9 @@ import { renderRunTitle } from '../shared/run-title.js';
 import type { SlotView } from './slot-view.js';
 import { setSlotViewRunPanelOpen } from './slot-view-panel-state.js';
 import { slotViewSession, terminalFailedKey } from './slot-view-session-model.js';
-import { SLOT_TOOLS, slotItem, type SlotTool, slotTool } from './slot-view-tabs.js';
+import { slotItem, type SlotTool, slotTool } from './slot-view-tabs.js';
 import { requestedRunFromHash } from './slot-view-url-state.js';
 import { slotViewGate } from './slot-view-workbench.js';
-
-/** Chat, or the terminal of a slot without one, with the workbench beside or above it. */
-export function renderSlotViewChat(view: SlotView) {
-  return html`${renderFileNotice(view)}${renderNewFilePrompt(view)}${renderToolbar(view)}
-    <div class="sv-body">
-      ${view._workbench.render(
-        html`${renderRunPanel(view)}${renderGateCard(view)}${renderSession(view)}`,
-      )}
-      ${renderRecoveryOverlay(view)}
-    </div>`;
-}
 
 export function renderFileNotice(view: SlotView) {
   const connected = gateway.connectionState === 'connected';
@@ -53,7 +41,6 @@ export function renderFileNotice(view: SlotView) {
 export interface ToolButton {
   tool: SlotTool;
   count: number;
-  hint?: string;
 }
 
 /** The tools of this slot, with what each one has waiting. */
@@ -62,7 +49,7 @@ export function toolButtons(view: SlotView): ToolButton[] {
   const drafts = view._slotDrafts.filter((draft) => draft.state !== 'hidden').length;
   const has = (tool: SlotTool) => view._workbench.has(slotTool(tool));
   return [
-    { tool: 'files', count: drafts, hint: shortcutHint('slot.fileSidebar') },
+    { tool: 'files', count: drafts },
     { tool: 'search', count: 0 },
     { tool: 'changes', count: view._git?.changes.length ?? 0 },
     ...(view._hasBranchChanges || has('branch')
@@ -78,45 +65,6 @@ export function toolButtons(view: SlotView): ToolButton[] {
     ...(view._workerHistoryEnabled && !chat ? [{ tool: 'history' as const, count: 0 }] : []),
     ...(chats.length || has('host-terminal') ? [{ tool: 'host-terminal' as const, count: 0 }] : []),
   ];
-}
-
-function renderToolbar(view: SlotView) {
-  if (!view.slotId) return nothing;
-  const workbench = view._workbench;
-  const gate = slotViewGate(view);
-  return html`<div class="sv-toolbar" role="toolbar" aria-label="Workbench tools">
-    ${toolButtons(view).map(({ tool, count, hint }) => {
-      const shown = workbench.isShown(slotTool(tool));
-      return html`<button
-        type="button"
-        class="sv-tool"
-        data-testid="slot-tool-${tool}"
-        aria-pressed=${shown}
-        title="${SLOT_TOOLS[tool]}${hint ? ` (${hint})` : ''}. Alt+click opens the other pane."
-        @click=${(event: MouseEvent) => workbench.toggleTab(slotTool(tool), event.altKey)}
-      >
-        ${SLOT_TOOLS[tool]}${count ? html`<span class="sv-tool-count">${count}</span>` : nothing}
-      </button>`;
-    })}
-    <button
-      type="button"
-      class="sv-tool sv-workbench-toggle"
-      data-testid="slot-workbench-toggle"
-      data-workbench-opener
-      aria-pressed=${workbench.isOpen}
-      title=${workbench.isOpen ? 'Close the workbench; its tabs stay' : 'Open the workbench'}
-      @click=${() => workbench.toggle()}
-    >
-      Workbench${gate
-        ? html`<span
-            class="sv-review-badge"
-            data-testid="slot-gate-badge"
-            aria-label="1 gate waiting for you"
-            >1</span
-          >`
-        : nothing}
-    </button>
-  </div>`;
 }
 
 /** A gate asks for a decision here and opens nothing by itself. */
@@ -138,7 +86,7 @@ export function renderGateCard(view: SlotView) {
       ?disabled=${shown}
       @click=${(event: MouseEvent) => view._workbench.open(slotTool('gate'), event.altKey)}
     >
-      ${shown ? 'Open in the workbench' : 'Decide'}
+      ${shown ? 'Open in the panel' : 'Decide'}
     </button>
   </div>`;
 }
@@ -253,7 +201,7 @@ export function renderNewFilePrompt(view: SlotView) {
     : nothing}`;
 }
 
-/** The run's steps. Choosing one opens its output in the workbench. */
+/** The run's steps. Choosing one opens its output in the editor. */
 export function renderRunPanel(view: SlotView) {
   const selected = view._selectedAgentContext();
   return html`${view._linkedRun

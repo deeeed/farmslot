@@ -3,13 +3,6 @@ import type { ReactiveControllerHost } from 'lit';
 import { panelStateScope } from '../../utils/panel-state-scope.js';
 import type { WorkbenchLayout } from '../../utils/panel-state-storage.js';
 import {
-  buildHash,
-  hashParams,
-  hashRoute,
-  navigateHash,
-  readHashField,
-} from '../../utils/url-state.js';
-import {
   readWorkbenchPrefs,
   saveWorkbenchPrefs,
   type WorkbenchDock,
@@ -38,6 +31,7 @@ import {
   type IdeTools,
   isSidebarTool,
   type PanelDock,
+  panelDock,
   type PanelTool,
   panelTool,
   shownTools,
@@ -45,27 +39,23 @@ import {
   toolHidden,
   toolShown,
 } from './slot-view-ide-model.js';
-import { SLOT_MODE_VIEW, type SlotMode } from './slot-view-mode.js';
-import { slotTool } from './slot-view-tabs.js';
 
 const IDE_ROUTE = 'slot-ide';
-/** At this width and below, one part of the layout is shown at a time. */
+/** In a window this wide or less, one part of the layout is shown at a time. */
 const NARROW = '(max-width: 1000px)';
-/** So it is where a wide app sidebar leaves less than every part needs at its smallest. */
+/** What every part needs side by side, each at its smallest. */
 const LEAST_WIDTH = 740;
+/** What the panel needs beside one other part. */
+const LEAST_PAIR_WIDTH = 490;
 const DESKTOP_WIDTH = 1024;
-
-/** What an address names for the layout it was written in. The other one keeps the files only. */
-const LAYOUT_PARAMS = ['tab', 'activity', 'session', 'resource', 'workbench', 'reviewDrawer'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
 /**
- * Where a slot shows its tabs. In Chat mode that is the shared workbench beside the chat. In IDE
- * mode the lists are in the sidebar, files in the editor's two panes, devices beside them, and the
- * chat with the other tools in a docked panel. Callers open and close tabs the same way in both.
+ * Where a slot shows its tabs: the lists in the sidebar, files in the editor's two panes, devices
+ * beside them, and the chat with the other tools in a panel docked left, right or below.
  */
 export class SlotLayout extends WorkbenchPanes {
   /** The operator's own choice; `visit` is what the address shows over it. */
@@ -77,7 +67,7 @@ export class SlotLayout extends WorkbenchPanes {
   private observer?: ResizeObserver;
   /** The room the slot has, once measured. */
   private width = 0;
-  /** The part a narrow screen shows. */
+  /** The part shown last: all a narrow screen shows, and what a tight one shows beside the panel. */
   area: IdeArea = 'panel';
   /** Tools shown since the slot arrived: those keep what was typed in them while hidden. */
   readonly opened = new Set<string>();
@@ -93,9 +83,9 @@ export class SlotLayout extends WorkbenchPanes {
     if (this.media instanceof EventTarget) this.media.addEventListener('change', this.resized);
     if (typeof ResizeObserver === 'undefined' || !(this.view instanceof Element)) return;
     this.observer = new ResizeObserver(([entry]) => {
-      const { narrow } = this;
+      const { narrow, tight } = this;
       this.width = entry?.contentRect.width ?? 0;
-      if (narrow !== this.narrow) this.resized();
+      if (narrow !== this.narrow || tight !== this.tight) this.resized();
     });
     this.observer.observe(this.view);
   }
@@ -107,46 +97,16 @@ export class SlotLayout extends WorkbenchPanes {
 
   private readonly resized = () => this.show(this.panes);
 
-  // --- Mode ---
-
-  get mode(): SlotMode {
-    return readHashField(SLOT_MODE_VIEW) || this.ownMode;
-  }
-
-  get ide(): boolean {
-    return this.mode === 'ide';
-  }
-
-  private get ownMode(): SlotMode {
-    return this.choices.mode === 'chat' ? 'chat' : 'ide';
-  }
-
-  /** The `layout` value that shows a reader the same mode, whatever they chose themselves. */
-  get addressMode(): SlotMode | '' {
-    return this.ide && this.ownMode === 'ide' ? '' : this.mode;
-  }
-
-  setMode(mode: SlotMode): void {
-    if (mode === this.mode) return;
-    this.saveChoices({ mode });
-    // The address decides the mode, so it changes first. The file on screen stays on screen.
-    const params = hashParams();
-    for (const name of LAYOUT_PARAMS) params.delete(name);
-    SLOT_MODE_VIEW.write(params, mode === 'ide' ? '' : mode);
-    navigateHash(buildHash(hashRoute(), params), 'replace');
-    this.view.requestUpdate();
-  }
-
   protected override get layout(): WorkbenchLayout {
-    return this.ide ? 'ide' : 'workbench';
+    return 'ide';
   }
 
   protected override get route(): string {
-    return this.ide ? IDE_ROUTE : super.route;
+    return IDE_ROUTE;
   }
 
-  protected override get fixedDock(): WorkbenchDock | undefined {
-    return this.ide ? 'split' : undefined;
+  protected override get fixedDock(): WorkbenchDock {
+    return 'split';
   }
 
   // --- What the operator chose for every slot ---
@@ -161,7 +121,7 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   get panelDock(): PanelDock {
-    return this.choices.dock === 'bottom' ? 'bottom' : 'right';
+    return panelDock(this.choices.dock);
   }
 
   setPanelDock(dock: PanelDock): void {
@@ -194,24 +154,42 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   get narrow(): boolean {
-    return this.media.matches || (this.width > 0 && this.width < LEAST_WIDTH);
+    return this.media.matches || (this.width > 0 && this.width < LEAST_PAIR_WIDTH);
+  }
+
+  /**
+   * A wide app sidebar can leave less than every part needs in a row. The panel then stays, and the
+   * sidebar, the editor and the streams take turns beside it. Above it they still have the room.
+   */
+  get tight(): boolean {
+    if (this.narrow || this.width === 0 || this.width >= LEAST_WIDTH) return false;
+    return this.tools.panel && this.panelDock !== 'bottom';
+  }
+
+  /** What a tight layout shows beside the panel. */
+  private get beside(): IdeArea {
+    if (this.area !== 'panel') return this.area;
+    return this.tools.sidebar && !allTabs(this.panes).length ? 'sidebar' : 'editor';
   }
 
   sees(area: IdeArea): boolean {
     if (this.narrow) return this.area === area;
+    if (this.tight && area !== 'panel') return this.beside === area;
     return area === 'editor' || this.tools[area];
   }
 
   /** The operator changed what is shown: it is their own from here on, with what a link opened. */
   private change(changes: Partial<IdeTools>, area?: IdeArea): void {
     const before = this.tools;
+    const { narrow, tight } = this;
     this.own = { ...before, ...changes };
-    if (this.narrow) {
+    if (narrow || tight) {
       // Showing one part is no choice about the others.
       const { sidebar, panel, streams } = before;
-      Object.assign(this.own, { sidebar, panel, streams });
-      this.area = area ?? this.area;
+      Object.assign(this.own, { sidebar, streams }, narrow && { panel });
     }
+    // The panel is no turn of its own in a tight layout, which shows it anyway.
+    if (area && !(tight && area === 'panel')) this.area = area;
     this.visiting = {};
     const { sidebar, activity, panel } = this.own;
     this.saveChoices({
@@ -224,13 +202,12 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   private get home(): IdeArea {
-    return allTabs(this.panes).length ? 'editor' : 'panel';
+    return allTabs(this.panes).length || this.tight ? 'editor' : 'panel';
   }
 
   /** The files shortcut: closes the sidebar, or opens it with the list it had. */
   toggleFiles(): void {
-    if (!this.ide) this.toggleTab(slotTool('files'));
-    else if (this.sees('sidebar')) this.change({ sidebar: false }, this.home);
+    if (this.sees('sidebar')) this.change({ sidebar: false }, this.home);
     else this.change({ sidebar: true }, 'sidebar');
   }
 
@@ -311,11 +288,10 @@ export class SlotLayout extends WorkbenchPanes {
   // --- The workbench's own calls, for every part ---
 
   override get isOpen(): boolean {
-    return this.ide && this.narrow ? this.area !== 'panel' : super.isOpen;
+    return this.narrow ? this.area !== 'panel' : super.isOpen;
   }
 
   override get shown(): readonly WorkbenchTab[] {
-    if (!this.ide) return super.shown;
     return [
       ...(this.sees('editor') ? super.shown.slice(0, this.narrow ? 1 : 2) : []),
       ...shownTools(this.tools, (area) => this.sees(area)),
@@ -324,47 +300,40 @@ export class SlotLayout extends WorkbenchPanes {
 
   /** The list everyone sees first needs no name, unless it is all that is on screen. */
   override get addressTabs(): readonly WorkbenchTab[] {
-    if (!this.ide || this.narrow) return this.shown;
+    const inPlaceOfFiles = this.tight && this.tabs.length > 0;
+    if (this.narrow || inPlaceOfFiles) return this.shown;
     return this.shown.filter(({ kind }) => kind !== 'files');
   }
 
-  override get addressPosition() {
-    return this.ide ? '' : super.addressPosition;
-  }
-
   override has(tab: Pick<WorkbenchTab, 'kind' | 'ref'>): boolean {
-    return this.ide && slotTabArea(tab) !== 'editor' ? this.isShown(tab) : super.has(tab);
+    return slotTabArea(tab) !== 'editor' ? this.isShown(tab) : super.has(tab);
   }
 
   override open(tab: WorkbenchTab, other = false): void {
     const area = slotTabArea(tab);
-    if (this.ide && area !== 'editor') {
+    if (area !== 'editor') {
       this.change(toolShown(tab), area);
       return;
     }
-    if (this.ide) this.area = area;
+    this.area = area;
     // Beside an empty editor there is nothing to split.
-    super.open(tab, other && (!this.ide || this.tabs.length > 0));
+    super.open(tab, other && this.tabs.length > 0);
   }
 
   override close(tab: Pick<WorkbenchTab, 'kind' | 'ref'>): void {
     const area = slotTabArea(tab);
-    if (this.ide && area !== 'editor') {
+    if (area !== 'editor') {
       this.change(toolHidden(tab), area === 'panel' ? area : this.home);
       return;
     }
-    if (this.ide && typeof HTMLElement !== 'undefined' && this.view instanceof HTMLElement)
+    if (typeof HTMLElement !== 'undefined' && this.view instanceof HTMLElement)
       keepEditorFocus(this.view);
     super.close(tab);
-    if (this.ide && this.area === 'editor') this.area = this.home;
+    if (this.area === 'editor') this.area = this.home;
   }
 
   /** The key that closes what is on top closes the file, as in an editor. */
   override closeTop(): void {
-    if (!this.ide) {
-      super.closeTop();
-      return;
-    }
     const tab = activeTab(this.panes);
     if (tab && this.sees('editor')) this.close(tab);
     else this.change({}, this.area === 'editor' ? 'panel' : this.home);
@@ -373,16 +342,11 @@ export class SlotLayout extends WorkbenchPanes {
   // --- Whose it is, and what the address names ---
 
   protected override named(): NamedWorkbench {
-    const named = super.named();
-    if (!this.ide) return named;
-    return { tabs: named.tabs.filter((tab) => slotTabArea(tab) === 'editor'), position: '' };
+    const { tabs } = super.named();
+    return { tabs: tabs.filter((tab) => slotTabArea(tab) === 'editor'), position: '' };
   }
 
   override applyAddress(): void {
-    if (!this.ide) {
-      super.applyAddress();
-      return;
-    }
     const { tabs } = super.named();
     const [first] = tabs;
     this.visiting = Object.assign({}, ...[...tabs].reverse().map(toolShown));
@@ -395,7 +359,6 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   protected override savedParts(): object {
-    if (!this.ide) return {};
     const { panelTool: tool, streams, device } = this.own;
     return { tools: { panel: tool, streams, device } };
   }

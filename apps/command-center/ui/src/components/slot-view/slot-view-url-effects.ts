@@ -136,8 +136,6 @@ export function syncSlotViewUrlState(
     runId: runForUrl,
     contextId: contextForUrl,
     shown: view._workbench?.addressTabs,
-    layout: view._workbench?.addressMode,
-    workbench: view._workbench?.addressPosition,
     historyOpen: view._historyOpen,
     historyRun: view._historyRunId,
   });

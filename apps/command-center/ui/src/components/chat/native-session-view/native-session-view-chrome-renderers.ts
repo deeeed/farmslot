@@ -363,6 +363,7 @@ export function buildHeaderContext(
     busy: host.busy,
     workspace: host.workspace,
     workspaceAllowed: host.workspaceAllowed,
+    externalWorkspace: host.externalWorkspace,
     taskHistory: host.taskHistory,
     fullscreen: host.fullscreen,
     toggleFullscreen: () => void toggleFullscreen(host),

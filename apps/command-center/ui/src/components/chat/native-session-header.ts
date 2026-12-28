@@ -117,6 +117,8 @@ interface NativeSessionHeaderContext {
   busy: boolean;
   workspace: boolean;
   workspaceAllowed: boolean;
+  /** The view around the chat has the files, so the chat offers none. */
+  externalWorkspace?: boolean;
   taskHistory: boolean;
   fullscreen: boolean;
   toggleFullscreen(): void;
@@ -317,7 +319,7 @@ function renderHeaderUtilityButtons(
   ]
     .filter(Boolean)
     .join(' / ');
-  return html`${session && ctx.workspaceAllowed && showWorkspaceToggle
+  return html`${session && ctx.workspaceAllowed && !ctx.externalWorkspace && showWorkspaceToggle
       ? html`<button
           aria-pressed=${ctx.workspace}
           data-testid="native-workspace-toggle"

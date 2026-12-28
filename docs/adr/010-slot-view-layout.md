@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-03-26
-**Amended:** 2026-12-24, see [Amendment 1](#amendment-1-2026-12-24-chat-first) and [Amendment 2](#amendment-2-2026-12-24-ide-mode-is-the-default)
+**Amended:** 2026-12-24, see [Amendment 1](#amendment-1-2026-12-24-chat-first) and [Amendment 2](#amendment-2-2026-12-24-ide-mode-is-the-default); 2026-12-28, see [Amendment 3](#amendment-3-2026-12-28-one-view-with-the-chat-docked)
 **Relates to:** [ADR-009](009-slot-workspace.md), [ADR-003](003-diff-viewer.md), [ADR-004](004-fleet-map.md), [PRD](../PRD-command-center-canonical.md) — Feature C7
 
 ## Context
@@ -175,6 +175,24 @@ Opening a file never closes the sidebar or the panel. A waiting gate still shows
 **The address** names the mode as `layout` when a reader would otherwise see the other one. Slot View alone writes `file` and `tab`, in both modes: a gate it shows reads them and writes nothing, so a reload never opens the gate's file in place of the gate.
 
 **Storage:** the mode, the sidebar, the dock and the sizes apply to every slot, under the `slot-ide` route of `farmslot:workbench-prefs:v1:<scope>`. The editor's tabs, the panel's tool and the streams are saved per slot or run, beside the tabs of Chat mode.
+
+## Amendment 3 (2026-12-28): one view, with the chat docked
+
+Two modes meant two places for the same chat, and a slot saved in Chat mode had no panel and no rail at all. Slot View now has one view: the IDE layout of Amendment 2. The `IDE | Chat` switch, Chat mode, its toolbar and the `layout` address field are gone. An old address that names them opens the one view.
+
+**The panel docks `left`, `right` (default) or `bottom`.** Docked left, it sits between the sidebar and the editor. The dock and a size for each side apply to every slot and survive a reload. Moving the panel never reloads the chat.
+
+**The panel and the rail keep their place when the room runs out.** Slot View goes by its own width, because the app sidebar can take 420px of the window:
+
+| Room                                             | Shown                                                                                     |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| 740px or more, or the panel docked bottom        | Every open place                                                                          |
+| Less than 740px, in a window wider than 1000px   | The panel and one other place: the sidebar, the editor or the streams, whichever was last |
+| Less than 490px, or a window of 1000px and below | One place at a time, as in Amendment 2                                                    |
+
+**The slot has one list of files.** Its chat has no `Files / Changes` drawer of its own. Every file the chat links to opens in the slot's editor. A file outside the checkout opens there read-only, and is never written into the address. Session Detail, Runs and Sessions keep the drawer.
+
+This replaces the modes of Amendment 2 and what Amendment 1 says about Slot View's main column and toolbar. The shared workbench stays, for Session Detail.
 
 ## References
 

@@ -8,7 +8,6 @@ import {
 } from '../runs/run-detail-url-state.js';
 import type { WorkbenchTab } from '../workbench/workbench-model.js';
 
-import { SLOT_MODE_VIEW } from './slot-view-mode.js';
 import { slotItem, slotTabsFromParams, writeSlotTabParams } from './slot-view-tabs.js';
 
 /**
@@ -30,8 +29,9 @@ export function slotLinkTabs(
   }
   if (route !== `slot/${slot.slotId}`) return [];
   if (params.get('runId') === slot.runId) params.delete('runId');
+  // Links from when Slot View had a second layout: what they open is the same.
   params.delete('workbench');
-  params.delete(SLOT_MODE_VIEW.key);
+  params.delete('layout');
   const tabs = slotTabsFromParams(params);
   const named = new URLSearchParams();
   writeSlotTabParams(named, tabs);

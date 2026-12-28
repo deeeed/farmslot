@@ -42,7 +42,7 @@ export abstract class TerminalViewState extends LitElement {
   @property({ attribute: false }) nativeWorkers: ReturnType<typeof nativeWorkerTabs> = [];
   @property({ attribute: false }) nativeWorker?: NativeWorkerViewTarget;
   @property({ type: Boolean }) bareSession = false;
-  /** File paths in the output open in the view around it (`chat-open-file`). */
+  /** The view around it has the files: paths open there (`chat-open-file`), also from a chat. */
   @property({ attribute: false }) fileLinks = false;
 
   @state() _lifecycle = '';

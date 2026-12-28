@@ -222,7 +222,7 @@ type EditorTab = Pick<OpenFile, 'path' | 'type'>;
 
 /** Opens the file itself where the operator edits: the header of the slot opens its checkout. */
 function renderOpenInEditor(view: SlotView, path: string, line: number) {
-  if (!view._repoPath || !view._slot || !view._workbench.ide) return nothing;
+  if (!view._repoPath || !view._slot) return nothing;
   const url = buildEditorUrl({
     editor: view._editor,
     cwd: view._repoPath,

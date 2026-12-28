@@ -106,6 +106,8 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
   }) => Promise<NativeSessionInfo>;
   @property({ type: Boolean }) fixedTarget = false;
   @property({ type: Boolean, reflect: true }) compact = false;
+  /** The view around this chat shows its workspace, so the chat has no Files of its own. */
+  @property({ type: Boolean }) externalWorkspace = false;
   @property({ attribute: false }) quickAskContext?: QuickAskContext;
   @property({ type: Boolean }) hideQuickAsks = false;
   @property({ attribute: false }) messageContextPrefix?: string;

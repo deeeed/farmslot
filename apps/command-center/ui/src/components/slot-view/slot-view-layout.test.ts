@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { readSavedContext } from '../../utils/panel-state-storage.js';
-import { readWorkbenchPrefs } from '../../utils/workbench-prefs-storage.js';
 
 import {
   importRetiredSlotViewLayout,
@@ -29,7 +28,6 @@ Object.defineProperty(globalThis, 'localStorage', {
   },
 });
 const [LAYOUT = ''] = RETIRED_LAYOUT_KEYS;
-const SCREEN = { width: 1600, height: 1000 };
 
 beforeEach(() => {
   stored.clear();
@@ -38,36 +36,32 @@ beforeEach(() => {
 
 test('the former sizes and contexts move once to the first operator, and their key goes', () => {
   const layout = {
-    reviewPanelWidth: 800,
-    pinnedHeight: 200,
-    terminalHeight: 400,
+    pinnedHeight: 260,
     selectedAgentContextIds: { a: 'reviewer', b: 7 },
   };
   stored.set(LAYOUT, JSON.stringify(layout));
-  importRetiredSlotViewLayout('me', SCREEN);
-  const prefs = readWorkbenchPrefs('slot', 'me');
-  assert.deepEqual([prefs.dock, prefs.side, prefs.top], ['side', 0.5, 0.6]);
-  assert.deepEqual(readSlotViewSizes('me'), { pinned: 200 });
+  importRetiredSlotViewLayout('me');
+  assert.deepEqual(readSlotViewSizes('me'), { pinned: 260 });
   assert.equal(readSavedContext({ kind: 'slot', slotId: 'a' }, 'me'), 'reviewer');
   assert.equal(stored.has(LAYOUT), false);
 
   // A second import, for example from a restored backup, changes no choice made since.
   saveSlotViewSizes({ pinned: 100 }, 'me');
   stored.set(LAYOUT, JSON.stringify(layout));
-  importRetiredSlotViewLayout('me', SCREEN);
+  importRetiredSlotViewLayout('me');
   assert.deepEqual(readSlotViewSizes('me'), { pinned: 100 });
   assert.equal(stored.has(LAYOUT), false);
 });
 
 test('a layout that cannot be moved stays for the next visit', () => {
-  stored.set(LAYOUT, JSON.stringify({ reviewPanelWidth: 700 }));
+  stored.set(LAYOUT, JSON.stringify({ pinnedHeight: 260 }));
   blocked = true;
-  importRetiredSlotViewLayout('blocked-me', SCREEN);
+  importRetiredSlotViewLayout('blocked-me');
   assert.equal(stored.has(LAYOUT), true);
 });
 
 test('an unreadable layout is removed', () => {
   stored.set(LAYOUT, '{');
-  importRetiredSlotViewLayout('other', SCREEN);
+  importRetiredSlotViewLayout('other');
   assert.equal(stored.size, 0);
 });

@@ -9,7 +9,14 @@ const SIDEBAR_TOOLS = ['files', 'search', 'changes', 'branch', 'info'] as const;
 export type SidebarTool = (typeof SIDEBAR_TOOLS)[number];
 /** What the docked panel shows: the slot's chat or terminal, or one of the other tools. */
 export type PanelTool = 'session' | Exclude<SlotTool, SidebarTool>;
-export type PanelDock = 'right' | 'bottom';
+/** Where the panel sits: beside the editor on either side, or below it. */
+export const PANEL_DOCKS = ['left', 'right', 'bottom'] as const;
+export type PanelDock = (typeof PANEL_DOCKS)[number];
+
+/** Names a dock, and the right one for anything else. */
+export function panelDock(name: unknown): PanelDock {
+  return PANEL_DOCKS.find((dock) => dock === name) ?? 'right';
+}
 
 export interface IdeTools {
   sidebar: boolean;
@@ -29,9 +36,7 @@ export function isSidebarTool(kind: string): kind is SidebarTool {
 export function slotTabArea({ kind }: Pick<WorkbenchTab, 'kind'>): IdeArea {
   if (isSidebarTool(kind)) return 'sidebar';
   if (kind === 'device') return 'streams';
-  return kind === 'file' || kind === 'diff' || kind === 'drop' || kind === 'run-step'
-    ? 'editor'
-    : 'panel';
+  return ['file', 'diff', 'external-file', 'drop', 'run-step'].includes(kind) ? 'editor' : 'panel';
 }
 
 /** What showing a tab changes. A tab of the editor changes nothing here. */
@@ -77,6 +82,7 @@ export function panelTool(kind: unknown): PanelTool {
 /** Sizes in pixels, and the first editor pane's share of the width in percent. */
 export const IDE_SIZES = {
   sidebar: { initial: 280, min: 180, max: 600 },
+  left: { initial: 440, min: 300, max: 1000 },
   right: { initial: 440, min: 300, max: 1000 },
   bottom: { initial: 420, min: 120, max: 800 },
   streams: { initial: 360, min: 240, max: 900 },

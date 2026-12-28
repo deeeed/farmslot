@@ -1011,6 +1011,7 @@ test('Interface & Toolbar choices hide optional header controls but keep an open
   const render = (
     toolbar: Parameters<typeof renderNativeSessionHeader>[0]['toolbar'],
     workspace = false,
+    externalWorkspace = false,
   ) =>
     renderNativeSessionHeader({
       selectedId: session.id,
@@ -1021,6 +1022,7 @@ test('Interface & Toolbar choices hide optional header controls but keep an open
       busy: false,
       workspace,
       workspaceAllowed: true,
+      externalWorkspace,
       taskHistory: false,
       fullscreen: false,
       requestCount: 0,
@@ -1060,4 +1062,9 @@ test('Interface & Toolbar choices hide optional header controls but keep an open
   assert.deepEqual(litBinding(minimalTemplate, '.toolbar='), none, 'chips get Live Plan / Skills');
 
   assert.match(litText(render(none, true)), /data-testid="native-workspace-toggle"/);
+  assert.doesNotMatch(
+    litText(render(all, false, true)),
+    /data-testid="native-workspace-toggle"/,
+    'a chat inside an IDE has no Files of its own',
+  );
 });
