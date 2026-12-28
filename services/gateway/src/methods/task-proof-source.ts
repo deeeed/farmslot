@@ -1,6 +1,8 @@
 import path from 'node:path';
 
 import {
+  type AcceptanceCriterionStatus,
+  acceptanceProofSourceIssue,
   acceptanceProofSummaryPaths,
   type AcceptanceProofTarget,
   type AcceptanceStatusLedger,
@@ -12,7 +14,7 @@ import {
 import { type SlotLocality, slotPrefetchFiles, slotReadFileIfExists } from '../core/slot-io.js';
 
 /** The commit a run's proof must match, and whether its output stays uncommitted. */
-export function runProofTarget(run: Run | undefined): AcceptanceProofTarget {
+function runProofTarget(run: Run | undefined): AcceptanceProofTarget {
   if (!run) return {};
   // A blind trial's worker must not commit; its reviews snapshot the working tree on purpose.
   const uncommittedOutput = Boolean(run.engineState?.evalExperiment?.blind);
@@ -32,10 +34,10 @@ export function runProofTarget(run: Run | undefined): AcceptanceProofTarget {
 }
 
 /** Read the summaries of the attempts behind these rows, in one node request when it batches. */
-export async function readProofSummaries(
+async function readProofSummaries(
   io: SlotLocality,
   taskDir: string,
-  rows: AcceptanceStatusLedger['criteria'],
+  rows: readonly AcceptanceCriterionStatus[],
 ): Promise<Map<string, unknown>> {
   const files = [...new Set(rows.flatMap(acceptanceProofSummaryPaths))];
   const batch = await slotPrefetchFiles(
@@ -71,4 +73,16 @@ export async function qualifyLedgerProofSource(
   return summaries.size
     ? qualifyAcceptanceProofSources(ledger, summaries, runProofTarget(run))
     : ledger;
+}
+
+/** Whether an attempt behind this row ran on source other than the run's reviewed commit. */
+export async function proofRanOnOtherSource(
+  io: SlotLocality,
+  taskDir: string,
+  row: AcceptanceCriterionStatus,
+  run: Run | undefined,
+): Promise<boolean> {
+  const target = runProofTarget(run);
+  const summaries = await readProofSummaries(io, taskDir, [row]);
+  return [...summaries.values()].some((summary) => acceptanceProofSourceIssue(summary, target));
 }

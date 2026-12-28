@@ -25,18 +25,8 @@ import {
   SUBTASKS_DIR,
   type TaskOperation,
   WORKER_SIGNAL_FILE,
-  WORKER_TERMINAL_CONTRACT_INPUT,
 } from '@farmslot/protocol';
-import {
-  ACCEPTANCE_STATUS_ARTIFACT,
-  acceptanceCriteriaView,
-  acceptanceCriterionId,
-  type AcceptanceCriterionView,
-  acceptanceProofSummaryPaths,
-  type AcceptanceStatusLedger,
-  qualifyAcceptanceProofSources,
-  validateAcceptanceStatusLedger,
-} from '@farmslot/protocol/contracts/acceptance';
+import type { AcceptanceCriterionView } from '@farmslot/protocol/contracts/acceptance';
 import { processStillRunning, readOperations } from '@farmslot/recipe-runner/runtime/operation';
 
 import { readCommandJournal } from './command-journal.js';
@@ -44,6 +34,17 @@ import { runtimeContextOwned } from './context.js';
 import { resolveRuntimeContextPath } from './overlay.js';
 import { PREPARE_PROGRESS_ARTIFACT, recipeRuntimeDir } from './paths.js';
 import type { TaskRunBinding, TaskRunLifecycle } from './task-run.js';
+import { readTaskAcceptance } from './task-view-acceptance.js';
+import {
+  asObject,
+  parseTime,
+  pickBoolean,
+  pickNumber,
+  pickString,
+  readJsonObject,
+  readTextFile,
+  section,
+} from './task-view-read.js';
 
 // RECIPE_LIBRARY_PATH as the task view lists it: name=path or a bare path, each
 // resolved; an entry without a name keeps none.
@@ -287,24 +288,6 @@ export function collectTaskView(
   const checklist = readChecklistRows(path.join(taskDir, INTERACTIVE_CHECKLIST_MARKDOWN));
   const template = asObject(handoff?.executionTemplate);
   const task = asObject(handoff?.task);
-  const rawCriteria = task?.acceptanceCriteria;
-  if (rawCriteria !== undefined && !Array.isArray(rawCriteria)) {
-    throw new Error(
-      `${path.join(taskDir, HANDOFF_INPUT)}: task.acceptanceCriteria must be an array.`,
-    );
-  }
-  const criteria =
-    (rawCriteria as unknown[] | undefined)
-      ?.map((text, index) => ({
-        id: acceptanceCriterionId(index),
-        text: String(text),
-      }))
-      .filter((criterion) => criterion.text.trim().length > 0) ?? [];
-  const rawLedger = readJsonObject(path.join(taskDir, ACCEPTANCE_STATUS_ARTIFACT));
-  if (rawLedger) {
-    const issues = validateAcceptanceStatusLedger(rawLedger);
-    if (issues.length > 0) throw new Error(`${ACCEPTANCE_STATUS_ARTIFACT}: ${issues.join('; ')}`);
-  }
   const startedAtIso = pickString(handoff, 'startedAt');
   const startedAt = parseTime(startedAtIso);
   const prepare = readPrepareProgress(
@@ -351,13 +334,11 @@ export function collectTaskView(
         ),
       }
     : undefined;
-  const ledger = rawLedger
-    ? qualifyLedgerProofSource(
-        taskDir,
-        rawLedger as unknown as AcceptanceStatusLedger,
-        binding?.matchesCheckout === false ? undefined : base.checkout.head,
-      )
-    : null;
+  const acceptance = readTaskAcceptance(
+    taskDir,
+    task,
+    binding?.matchesCheckout === false ? undefined : base.checkout.head,
+  );
   const runId = pickString(handoff, 'attemptId');
   const project = pickString(handoff, 'project');
   const run =
@@ -384,11 +365,7 @@ export function collectTaskView(
         title: pickString(task, 'title'),
         ticket,
       }),
-      ...(criteria.length > 0 || rawLedger
-        ? {
-            acceptance: acceptanceCriteriaView(criteria, ledger),
-          }
-        : {}),
+      ...(acceptance ? { acceptance } : {}),
       fixture: section({
         fixture: pickString(fixtures, 'fixture'),
         canonicalFixture: pickString(fixtures, 'canonicalFixture'),
@@ -412,26 +389,6 @@ export function collectTaskView(
     },
     lifecycle,
   );
-}
-
-/** The recorded verdicts as they stand for the checkout's HEAD; the ledger file is not changed. */
-function qualifyLedgerProofSource(
-  taskDir: string,
-  ledger: AcceptanceStatusLedger,
-  headSha: string | undefined,
-): AcceptanceStatusLedger {
-  const summaries = new Map<string, unknown>();
-  for (const row of ledger.criteria.filter(({ verdict }) => verdict === 'proven'))
-    for (const file of acceptanceProofSummaryPaths(row)) {
-      const summary = summaries.has(file) ? undefined : readJsonObject(path.join(taskDir, file));
-      if (summary) summaries.set(file, summary);
-    }
-  if (!summaries.size) return ledger;
-  const contract = readJsonObject(path.join(taskDir, WORKER_TERMINAL_CONTRACT_INPUT));
-  return qualifyAcceptanceProofSources(ledger, summaries, {
-    headSha,
-    uncommittedOutput: contract?.uncommittedOutput === true,
-  });
 }
 
 function sameCheckout(left: string, right: string): boolean {
@@ -784,63 +741,4 @@ function readIsolation(target: string): TaskViewIsolation | undefined {
     cdpPort: pickNumber(context, 'cdpPort'),
     extensionId: pickString(context, 'extensionId'),
   });
-}
-
-// A task writes these files as it advances, so one that has not been reached yet
-// is simply absent and its section is omitted. Any other read failure, and every
-// malformed document, is a broken task directory and must surface.
-function readTextFile(file: string): string | undefined {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
-function readJsonObject(file: string): Record<string, unknown> | undefined {
-  const raw = readTextFile(file);
-  if (raw === undefined) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`${file} is not valid JSON: ${(error as Error).message}`);
-  }
-  const object = asObject(parsed);
-  if (!object) throw new Error(`${file} must contain a JSON object.`);
-  return object;
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  return value as Record<string, unknown>;
-}
-
-function pickString(source: Record<string, unknown> | undefined, key: string): string | undefined {
-  const value = source?.[key];
-  return typeof value === 'string' && value !== '' ? value : undefined;
-}
-
-function pickNumber(source: Record<string, unknown> | undefined, key: string): number | undefined {
-  const value = source?.[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-function pickBoolean(
-  source: Record<string, unknown> | undefined,
-  key: string,
-): boolean | undefined {
-  const value = source?.[key];
-  return typeof value === 'boolean' ? value : undefined;
-}
-
-function parseTime(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function section<T extends object>(value: T): T | undefined {
-  return Object.values(value).some((entry) => entry !== undefined) ? value : undefined;
 }
