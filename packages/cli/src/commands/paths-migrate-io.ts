@@ -8,7 +8,6 @@ import {
   open,
   readdir,
   readlink,
-  realpath,
   rename,
   rm,
   statfs,
@@ -23,13 +22,7 @@ export {
   type Inventory,
   inventory,
 } from '@farmslot/protocol/node/tree-fingerprint';
-import {
-  type FileIdentity,
-  type Inventory,
-  inventory,
-} from '@farmslot/protocol/node/tree-fingerprint';
-
-import type { MoveStep } from './paths-migrate-plan.js';
+import { type Inventory, inventory } from '@farmslot/protocol/node/tree-fingerprint';
 
 export function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
@@ -209,167 +202,6 @@ export async function syncDirectory(directory: string): Promise<void> {
     await handle.close();
   }
 }
-type LinkEntry = Pick<FileIdentity, 'kind' | 'digest'>;
-type LinkLookup = (file: string) => Promise<LinkEntry | undefined>;
-
-async function filesystemEntry(file: string): Promise<LinkEntry | undefined> {
-  const value = await info(file);
-  if (!value) return undefined;
-  return {
-    kind: value.isSymbolicLink() ? 'link' : value.isDirectory() ? 'directory' : 'file',
-    digest: value.isSymbolicLink() ? await readlink(file) : '',
-  };
-}
-
-/** Walk before normalizing: a symlink followed by /.. traverses its real parent. */
-async function resolveLink(link: string, lookup: LinkLookup): Promise<string> {
-  const components = (target: string) =>
-    target
-      .split(path.sep)
-      .filter(Boolean)
-      .concat(target.endsWith(path.sep) ? ['.'] : []);
-  let pending = components(link);
-  let resolved = path.parse(link).root;
-  let hops = 0;
-  while (pending.length) {
-    const part = pending.shift()!;
-    if (part === '.') continue;
-    if (part === '..') {
-      resolved = path.dirname(resolved);
-      continue;
-    }
-    const file = path.join(resolved, part);
-    const value = await lookup(file);
-    if (!value) throw new Error(`Migration symlink would dangle: ${link} -> ${file}`);
-    if (value.kind === 'link') {
-      if (++hops > 40) throw new Error(`Migration symlink cycles: ${link}`);
-      if (path.isAbsolute(value.digest)) resolved = path.parse(value.digest).root;
-      pending = [...components(value.digest), ...pending];
-    } else {
-      if (pending.length && value.kind !== 'directory')
-        throw new Error(`Migration symlink traverses a file: ${link}`);
-      resolved = file;
-    }
-  }
-  return resolved;
-}
-
-/** Moves by path, so finding the owner of a path does not scan every step. */
-export class MoveIndex {
-  readonly moves: MoveStep[];
-  private readonly sources = new Map<string, MoveStep>();
-  private readonly targets = new Map<string, MoveStep>();
-  private readonly sourceParents = new Set<string>();
-  private readonly targetParents = new Set<string>();
-
-  private readonly removed: Set<string>;
-
-  /** `removed` lists source directories that no longer exist once the migration completes. */
-  constructor(steps: readonly { kind: string }[], removed: readonly { path: string }[]) {
-    this.removed = new Set(removed.map((directory) => directory.path));
-    this.moves = steps.filter((step): step is MoveStep => step.kind === 'move');
-    for (const step of this.moves) {
-      this.sources.set(step.source, step);
-      this.targets.set(step.target, step);
-      addAncestors(this.sourceParents, step.source);
-      addAncestors(this.targetParents, step.target);
-    }
-  }
-  fromSource(file: string): MoveStep | undefined {
-    return nearest(this.sources, file);
-  }
-  fromTarget(file: string): MoveStep | undefined {
-    return nearest(this.targets, file);
-  }
-  holdsSource(directory: string): boolean {
-    return this.sourceParents.has(directory);
-  }
-  isRemoved(directory: string): boolean {
-    return this.removed.has(directory);
-  }
-  holdsTarget(directory: string): boolean {
-    return this.targetParents.has(directory);
-  }
-}
-function addAncestors(known: Set<string>, file: string): void {
-  for (const parent of ancestors(file)) {
-    if (known.has(parent)) return;
-    known.add(parent);
-  }
-}
-function nearest(steps: Map<string, MoveStep>, file: string): MoveStep | undefined {
-  for (const current of ancestors(file)) {
-    const step = steps.get(current);
-    if (step) return step;
-  }
-  return undefined;
-}
-
-/** The journal's original inventory also resolves links during resume and rollback. */
-function originalLookup(index: MoveIndex, owner: string): LinkLookup {
-  return async (file) => {
-    const source = index.fromSource(file);
-    if (source && source.source !== owner)
-      throw new Error(`Migration symlink traverses another migration source: ${source.source}`);
-    if (source) return source.expected[path.relative(source.source, file)];
-    if (index.holdsSource(file)) return { kind: 'directory', digest: '' };
-    const entry = await filesystemEntry(file);
-    if (entry && entry.kind !== 'link') {
-      // A case-insensitive volume also opens a migrated path under another spelling.
-      const actual = await realpath(file);
-      if (actual !== file && (index.fromSource(actual) || index.isRemoved(actual)))
-        throw new Error(`Migration symlink spells ${actual} differently: ${file}`);
-    }
-    return entry;
-  };
-}
-
-/** The journal keeps original link text; only the destination inventory is translated. */
-export async function movedInventory(step: MoveStep, index: MoveIndex): Promise<Inventory> {
-  const lookup = originalLookup(index, step.source);
-  const translated: Inventory = {};
-  for (const [relative, entry] of Object.entries(step.expected)) {
-    if (entry.kind !== 'link' || !path.isAbsolute(entry.digest)) continue;
-    const target = await resolveLink(entry.digest, lookup);
-    if (within(step.source, target))
-      translated[relative] = {
-        ...entry,
-        digest: path.join(step.target, path.relative(step.source, target)),
-      };
-  }
-  return Object.keys(translated).length ? { ...step.expected, ...translated } : step.expected;
-}
-
-/** Resolve both trees and refuse any link whose real target changes during the move. */
-export async function assertMigratedLinks(index: MoveIndex): Promise<void> {
-  const destinations = new Map<MoveStep, Inventory>();
-  for (const step of index.moves) destinations.set(step, await movedInventory(step, index));
-  const after: LinkLookup = async (file) => {
-    const destination = index.fromTarget(file);
-    if (destination)
-      return destinations.get(destination)?.[path.relative(destination.target, file)];
-    if (index.fromSource(file) || index.isRemoved(file)) return undefined;
-    // The migration creates these parents before installing any tree.
-    if (index.holdsTarget(file)) return { kind: 'directory', digest: '' };
-    return filesystemEntry(file);
-  };
-  for (const [step, destination] of destinations)
-    for (const [relative, entry] of Object.entries(destination)) {
-      if (entry.kind !== 'link') continue;
-      const original = await resolveLink(
-        path.join(step.source, relative),
-        originalLookup(index, step.source),
-      );
-      const owner = index.fromSource(original);
-      const expected = owner
-        ? path.join(owner.target, path.relative(owner.source, original))
-        : original;
-      const link = path.join(step.target, relative);
-      if ((await resolveLink(link, after)) !== expected)
-        throw new Error(`Migration symlink target would change: ${link}`);
-    }
-}
-
 /** Copy files from source and install the supplied destination link text. */
 export async function copyTree(source: string, target: string, expected: Inventory): Promise<void> {
   for (const [relative, entry] of Object.entries(expected)) {

@@ -11,10 +11,12 @@ import { migratePaths, planMigration } from './paths-migrate.js';
 import {
   assertLegacy,
   assertMigrated,
+  copyMoves,
   fixture,
   saveJournal,
 } from './paths-migrate.test-support.js';
 import { info } from './paths-migrate-io.js';
+import { hashForCopy } from './paths-migrate-links.js';
 import { assertFreeSpace } from './paths-migrate-space.js';
 
 /** Room for the journal and rewrites, not for the 4 MiB the original volume needs back. */
@@ -25,7 +27,7 @@ async function crossVolume(t: TestContext) {
   const bulk = path.join(f.home, 'task-pins/pin/task/bulk.bin');
   await fs.writeFile(bulk, Buffer.alloc(4 << 20, 1));
   const plan = await planMigration(f.options);
-  for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+  await copyMoves(plan);
   await saveJournal(plan);
   const move = plan.steps.find(
     (step) => step.kind === 'move' && step.expected['pin/task/bulk.bin'],
@@ -37,7 +39,7 @@ async function crossVolume(t: TestContext) {
 test('cross-volume journal verifies files and tree bytes before deleting; rollback copies back', async (t) => {
   const f = await fixture(t);
   const plan = await planMigration(f.options);
-  for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+  await copyMoves(plan);
   await saveJournal(plan);
   await assertMigrated(f, await migratePaths(f.options, 'apply'));
   await migratePaths(f.options, 'rollback');
@@ -91,8 +93,8 @@ test('rollback counts whole blocks for small files and one rewrite copy at a tim
   const { bsize } = await fs.statfs(f.root);
   const plan = await planMigration(f.options);
   const move = plan.steps.find((step) => step.kind === 'move');
-  assert.ok(move);
-  move.method = 'copy';
+  assert.ok(move?.kind === 'move');
+  await hashForCopy(move);
   move.status = 'done';
   await fs.cp(move.source, move.target, { recursive: true });
   await fs.rm(move.source, { recursive: true });
@@ -151,7 +153,7 @@ test('rollback does not charge for originals an interrupted copy left in place',
 test('rollback resumes after interruption during cross-volume target removal', async (t) => {
   const f = await fixture(t);
   const plan = await planMigration(f.options);
-  for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+  await copyMoves(plan);
   await saveJournal(plan);
   await migratePaths(f.options, 'apply');
   const move = plan.steps.find(

@@ -9,6 +9,7 @@ import { migratePaths } from './paths-migrate.js';
 import {
   assertLegacy,
   assertMigrated,
+  copyMoves,
   files,
   fixture,
   put,
@@ -241,7 +242,7 @@ test('a cross-volume rename copies, then removes, the source home', async (t) =>
   const f = await renameFixture(t);
   const before = await inventory(f.home);
   const plan = await migratePaths(f.options, 'plan');
-  for (const step of plan.steps) if (step.kind === 'move') step.method = 'copy';
+  await copyMoves(plan);
   await saveJournal(plan);
   await migratePaths(f.options, 'apply');
   assert.equal(await info(f.home), undefined);

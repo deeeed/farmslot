@@ -11,10 +11,10 @@ import {
   createExclusive,
   hasCode,
   info,
-  type MoveIndex,
   syncDirectory,
   within,
 } from './paths-migrate-io.js';
+import type { MoveIndex } from './paths-migrate-links.js';
 import type { MigrationOptions, MigrationPlan } from './paths-migrate-plan.js';
 import { json, record } from './paths-migrate-rewrite.js';
 

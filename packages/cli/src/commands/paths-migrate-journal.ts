@@ -104,6 +104,13 @@ function isContent(value: unknown): boolean {
   if (value.kind === 'document') return absolute(value.source);
   return value.kind === 'manifest' && Array.isArray(value.inputs) && value.inputs.every(absolute);
 }
+function isRelinks(value: unknown, expected: unknown): boolean {
+  if (value === undefined) return true;
+  if (!record(value) || !record(expected)) return false;
+  return Object.entries(value).every(
+    ([name, text]) => typeof text === 'string' && record(expected[name]),
+  );
+}
 /** Reject unknown steps before performing any I/O from them. */
 function assertStep(step: unknown): asserts step is MigrationStep {
   if (!record(step) || !absolute(step.target)) throw new Error('Invalid migration step');
@@ -122,7 +129,9 @@ function assertStep(step: unknown): asserts step is MigrationStep {
     if (
       !absolute(step.source) ||
       !['copy', 'rename'].includes(String(step.method)) ||
-      !record(step.expected)
+      !record(step.expected) ||
+      (step.linksOnly !== undefined && (step.linksOnly !== true || step.method !== 'rename')) ||
+      !isRelinks(step.relinks, step.expected)
     )
       throw new Error('Invalid migration move');
   } else throw new Error('Invalid migration step kind');

@@ -10,7 +10,7 @@ nice -n 15 yarn farmslot paths migrate --home /path/to/farm --data /volume/farm 
 nice -n 15 yarn farmslot paths --home /path/to/farm --json
 ```
 
-`--data` defaults to `FARMSLOT_DATA`, then `<target home>/data`. Use a separate data subdirectory per instance. Planning writes nothing. `--json` lists moves, bytes, volume methods, rewrites, retained paths and conflicts.
+`--data` defaults to `FARMSLOT_DATA`, then `<target home>/data`. Use a separate data subdirectory per instance. Planning writes nothing. `--json` lists moves, bytes to copy, volume methods, rewrites, retained paths and conflicts. A same-volume rename copies nothing, so it shows 0 bytes.
 
 ## Options
 
@@ -30,9 +30,14 @@ Only values that are entirely a path are rewritten, including `~/` and `file://`
 
 Apply and rollback refuse while a native chat host or supervisor uses either home, or a gateway or node does, wherever it is installed. A gateway or node whose environment cannot be read also refuses. A recorded PID counts only if its command line still looks like the process that wrote it, so reused PIDs and dependency lockfiles do not block.
 
-They also refuse live PID/lock holders, a listening gateway port, non-terminal runs, staged archives, `.retention-*` bundles, redirected targets, collisions and insufficient space. Cross-volume trees with symlinks refuse. No symlinks are created.
+They also refuse live PID/lock holders, a listening gateway port, non-terminal runs, staged archives, `.retention-*` bundles, redirected targets, collisions and insufficient space. No new symlinks are created.
 
-The journal is `<target home>/backups/migrate-<timestamp>-<id>.json`. Moves rename on the same volume; cross-volume copies verify file lists, bytes, permissions and SHA-256 before removing sources. Atomic rewrites keep original bytes beside the journal. Repeat `--apply` after interruption.
+Every symlink in a moved tree is checked, and the plan lists all problems at once:
+
+- A link the migration would break or redirect is a conflict. So is a link that is already broken and points into the old home or a moved tree.
+- A link that is already broken and points anywhere else does not block. The plan lists it as a `Warning:` among the retained paths, and it moves with its text unchanged.
+
+The journal is `<target home>/backups/migrate-<timestamp>-<id>.json`. Moves rename on the same volume. Planning reads only names and symlinks there, not file contents, and neither apply nor rollback hashes the renamed files. Rolling back such a tree therefore also returns files that changed after the migration. Absolute links inside a renamed tree are pointed at its new location. A rename refuses if the tree's links changed since planning. Copies, including all cross-volume moves, verify file lists, bytes, permissions and SHA-256 before removing sources. Atomic rewrites keep original bytes beside the journal. Repeat `--apply` after interruption.
 
 Older archive roots are discovered through run-manifest links and media availability paths. Their run directories merge into `data/run-archive`, with every manifest entry preserved, including duplicates. Payload collisions refuse. Bundle ownership/settings, archive paths/links, media availability, pin provenance/receipts and moved JSON/JSONL references follow the new roots.
 

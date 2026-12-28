@@ -24,21 +24,17 @@ import {
 } from './paths-migrate-home.js';
 import {
   ancestors,
-  assertMigratedLinks,
   assertMovable,
   assertUnredirected,
   children,
   type ContentIdentity,
-  existingParent,
   fileLines,
   hasCode,
   info,
   type Inventory,
-  inventory,
-  movedInventory,
-  MoveIndex,
   within,
 } from './paths-migrate-io.js';
+import { inspectLinks, MoveIndex, planMove, planRelinks } from './paths-migrate-links.js';
 import {
   documentStep,
   inlineStep,
@@ -64,8 +60,13 @@ export interface PathMapping {
 export interface MoveStep extends PathMapping {
   kind: 'move';
   method: 'rename' | 'copy';
+  /** Data a copy writes to the target volume. A rename writes none. */
   bytes: number;
   expected: Inventory;
+  /** `expected` holds only the root and its symlinks: a rename does not read the files. */
+  linksOnly?: true;
+  /** New text, by relative path, of the links a rename rewrites. */
+  relinks?: Record<string, string>;
   phase?: 'copy-verified';
   rollbackPhase?: 'copy-verified';
 }
@@ -546,19 +547,7 @@ export async function planMigration(options: MigrationOptions): Promise<Migratio
       plan.conflicts.push(`Target exists: ${source} -> ${target}`);
       return;
     }
-    const expected = await inventory(source);
-    const method: MoveStep['method'] =
-      value.dev === (await info(await existingParent(path.dirname(target))))?.dev
-        ? 'rename'
-        : 'copy';
-    plan.steps.push({
-      kind: 'move',
-      source,
-      target,
-      method,
-      bytes: Object.values(expected).reduce((sum, entry) => sum + entry.bytes, 0),
-      expected,
-    });
+    plan.steps.push(await planMove({ source, target }));
     for (const parent of ancestors(target)) moveTargets.add(parent);
   };
   // Archive manifests are moved to the journal directory, then combined without deduplication.
@@ -657,19 +646,20 @@ export async function planMigration(options: MigrationOptions): Promise<Migratio
   for (const entry of plan.mappings)
     if (entry.source === entry.target || within(next.data.root, entry.source))
       plan.stays.push({ path: entry.source, reason: 'External data already under the data root' });
-  let moves = new MoveIndex(plan.steps, []);
+  let moves = new MoveIndex(plan);
   if (renamed && !plan.conflicts.length) {
     const remainder = await sourceRemainder(home, moves, [...slotRoots, legacy.code.checkout]);
     plan.sourceDirs = remainder.directories;
     plan.conflicts.push(...remainder.conflicts);
-    moves = new MoveIndex(plan.steps, plan.sourceDirs);
+    moves = new MoveIndex(plan);
   }
-  try {
-    await assertMigratedLinks(moves);
-    for (const step of moves.moves)
-      if ((await movedInventory(step, moves)) !== step.expected) step.method = 'copy';
-  } catch (error) {
-    plan.conflicts.push(String(error));
-  }
+  const { refused, broken } = await inspectLinks(moves, home);
+  plan.conflicts.push(...refused);
+  for (const link of broken)
+    plan.stays.push({
+      path: link.path,
+      reason: `Warning: symlink was already broken and keeps its text (missing ${link.missing})`,
+    });
+  if (!refused.length) await planRelinks(moves);
   return plan;
 }
