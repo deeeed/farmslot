@@ -4,7 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { type Diagnostic, viewTextField } from '@farmslot/protocol';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 
 @customElement('problems-panel')
 export class ProblemsPanel extends LitElement {
@@ -14,20 +14,15 @@ export class ProblemsPanel extends LitElement {
 
   @state() private _sourceFilter: string | null = null; // null = all
 
-  private readonly displayChoices = new ViewStateBindings(
-    this,
-    [
-      viewBinding(
-        viewTextField('problemSource'),
-        () => this._sourceFilter ?? '',
-        (value) => {
-          this._sourceFilter = value || null;
-        },
-      ),
-    ],
-    undefined,
-    'replace',
-  );
+  private readonly displayChoices = new PanelViewBindings(this, [
+    viewBinding(
+      viewTextField('problemSource'),
+      () => this._sourceFilter ?? '',
+      (value) => {
+        this._sourceFilter = value || null;
+      },
+    ),
+  ]);
 
   static styles = css`
     :host {

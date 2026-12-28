@@ -5,7 +5,7 @@ import { summarizeDiffKinds, viewChoiceField, viewListField } from '@farmslot/pr
 
 import { gitStateChips, gitStatusTextColor, stateChipStyles } from '../../styles/git-status.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
 
@@ -125,27 +125,22 @@ export class GitChanges extends LitElement {
   }
   private _wtByPathCache: { source: GitChange[]; map: Map<string, GitChange[]> } | null = null;
 
-  private readonly displayChoices = new ViewStateBindings(
-    this,
-    [
-      viewBinding(
-        viewChoiceField<FileListViewMode>('changesView', 'tree', ['tree', 'list']),
-        () => this._viewMode,
-        (value) => {
-          this._viewMode = value;
-        },
-      ),
-      viewBinding(
-        viewListField('changesClosed'),
-        () => [...this._collapsedTreePaths],
-        (value) => {
-          this._collapsedTreePaths = new Set(value);
-        },
-      ),
-    ],
-    undefined,
-    'replace',
-  );
+  private readonly displayChoices = new PanelViewBindings(this, [
+    viewBinding(
+      viewChoiceField<FileListViewMode>('changesView', 'tree', ['tree', 'list']),
+      () => this._viewMode,
+      (value) => {
+        this._viewMode = value;
+      },
+    ),
+    viewBinding(
+      viewListField('changesClosed'),
+      () => [...this._collapsedTreePaths],
+      (value) => {
+        this._collapsedTreePaths = new Set(value);
+      },
+    ),
+  ]);
 
   static styles = [
     stateChipStyles,

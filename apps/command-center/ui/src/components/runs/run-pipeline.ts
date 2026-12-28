@@ -29,12 +29,11 @@ import {
 } from '@farmslot/review-dispatch';
 
 import '../progress-tracker/progress-tracker.js';
-import './run-checklist-progress.js';
 import './run-ci-watch-status.js';
 
 import { gateway } from '../../gateway-client.js';
 import type { ProgressReadNotice } from '../../utils/progress-read-status.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 import {
   type AcceptanceEvidenceOpen,
   acceptancePanelInputs,
@@ -78,6 +77,7 @@ import {
 import {
   renderPipelineControls,
   renderReviewRecoveryStatus,
+  renderRunChecklistLine,
   renderRunPipelineSummary,
 } from './run-pipeline-panels.js';
 import {
@@ -150,20 +150,15 @@ export class RunPipeline extends LitElement {
   private _unsubTransfer: (() => void) | null = null;
   private _releaseTransfer: (() => void) | null = null;
 
-  private readonly displayChoices = new ViewStateBindings(
-    this,
-    [
-      viewBinding(
-        viewToggleField('panels', 'monitor-details', false),
-        () => this.monitorExpanded,
-        (value) => {
-          this.monitorExpanded = value;
-        },
-      ),
-    ],
-    undefined,
-    'replace',
-  );
+  private readonly displayChoices = new PanelViewBindings(this, [
+    viewBinding(
+      viewToggleField('panels', 'monitor-details', false),
+      () => this.monitorExpanded,
+      (value) => {
+        this.monitorExpanded = value;
+      },
+    ),
+  ]);
 
   static styles = [runPipelineStyles, acceptancePanelStyles, spentSoFarStyles];
 
@@ -297,18 +292,8 @@ export class RunPipeline extends LitElement {
     `;
   }
 
-  /** The one-line checklist. Above the full list only what that list does not say is left of it. */
   private renderChecklist(listed = false) {
-    const acknowledgedAt = checklistProgressExecution(this.taskProgress, this.run)?.acknowledgedAt;
-    if (listed && !this.taskProgressNotice && !acknowledgedAt) return nothing;
-    return html`<run-checklist-progress
-      .run=${listed && this.taskProgressNotice?.kind !== 'saved' ? undefined : this.run}
-      .progress=${this.taskProgress}
-      .showSubtasks=${true}
-      .stale=${this.taskProgressNotice?.kind === 'saved'}
-      .error=${this.taskProgressNotice?.kind === 'error' ? this.taskProgressNotice.text : undefined}
-      .acknowledgedAt=${acknowledgedAt}
-    ></run-checklist-progress>`;
+    return renderRunChecklistLine(this.run, this.taskProgress, this.taskProgressNotice, listed);
   }
 
   private renderProgressSection() {

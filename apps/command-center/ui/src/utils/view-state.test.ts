@@ -5,7 +5,12 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 import { viewTextField, viewToggleField } from '@farmslot/protocol';
 
-import { browserViewState, viewBinding, ViewStateBindings } from './view-state.js';
+import {
+  browserViewState,
+  PanelViewBindings,
+  viewBinding,
+  ViewStateBindings,
+} from './view-state.js';
 
 class Host implements ReactiveControllerHost {
   readonly controllers = new Set<ReactiveController>();
@@ -117,20 +122,15 @@ test('bindings for open panels replace the entry, so Back leaves the screen', (t
     value: { pushState: write('push'), replaceState: write('replace') },
   });
   let open = false;
-  const bindings = new ViewStateBindings(
-    new Host(),
-    [
-      viewBinding(
-        viewToggleField('panels', 'details', false),
-        () => open,
-        (value) => {
-          open = value;
-        },
-      ),
-    ],
-    undefined,
-    'replace',
-  );
+  const bindings = new PanelViewBindings(new Host(), [
+    viewBinding(
+      viewToggleField('panels', 'details', false),
+      () => open,
+      (value) => {
+        open = value;
+      },
+    ),
+  ]);
   t.after(() => {
     bindings.hostDisconnected();
     for (const [key, descriptor] of original) {

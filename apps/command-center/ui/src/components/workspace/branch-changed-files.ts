@@ -6,7 +6,7 @@ import { viewChoiceField, viewListField } from '@farmslot/protocol';
 import { gitStateChips, gitStatusTextColor, stateChipStyles } from '../../styles/git-status.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { formatDiffFileCount } from '../../utils/diff-test-filter.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { realPath } from '../slot-view/slot-view-model.js';
 
@@ -97,27 +97,22 @@ export class BranchChangedFiles extends LitElement {
     map: Map<string, WorktreeChangeEntry[]>;
   } | null = null;
 
-  private readonly displayChoices = new ViewStateBindings(
-    this,
-    [
-      viewBinding(
-        viewChoiceField<FileListViewMode>('branchFilesView', 'tree', ['tree', 'list']),
-        () => this._viewMode,
-        (value) => {
-          this._viewMode = value;
-        },
-      ),
-      viewBinding(
-        () => viewListField('branchFilesClosed', this._defaultCollapsedPaths()),
-        () => [...this._collapsed],
-        (value) => {
-          this._collapsed = new Set(value);
-        },
-      ),
-    ],
-    undefined,
-    'replace',
-  );
+  private readonly displayChoices = new PanelViewBindings(this, [
+    viewBinding(
+      viewChoiceField<FileListViewMode>('branchFilesView', 'tree', ['tree', 'list']),
+      () => this._viewMode,
+      (value) => {
+        this._viewMode = value;
+      },
+    ),
+    viewBinding(
+      () => viewListField('branchFilesClosed', this._defaultCollapsedPaths()),
+      () => [...this._collapsed],
+      (value) => {
+        this._collapsed = new Set(value);
+      },
+    ),
+  ]);
 
   static styles = [
     stateChipStyles,

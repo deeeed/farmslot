@@ -1,9 +1,13 @@
 import { html, nothing } from 'lit';
 
-import type { Run } from '@farmslot/protocol';
+import type { Run, TaskProgressStructured } from '@farmslot/protocol';
 import { isHeldForResultDecision, isTerminalRunStatus } from '@farmslot/protocol';
+import { checklistProgressExecution } from '@farmslot/review-dispatch';
+
+import './run-checklist-progress.js';
 
 import { colors } from '../../styles/theme-tokens.js';
+import type { ProgressReadNotice } from '../../utils/progress-read-status.js';
 
 import { isInteractiveCompletionAwaitingOperator } from './run-detail-model.js';
 import {
@@ -12,6 +16,25 @@ import {
   isReviewStepOnlyFailure,
   resolveReviewStepEngine,
 } from './run-utils.js';
+
+/** The one-line checklist. Beside the full list, only what that list does not say is left of it. */
+export function renderRunChecklistLine(
+  run: Run,
+  progress: TaskProgressStructured | undefined,
+  notice: ProgressReadNotice | undefined,
+  listed: boolean,
+) {
+  const acknowledgedAt = checklistProgressExecution(progress, run)?.acknowledgedAt;
+  if (listed && !notice && !acknowledgedAt) return nothing;
+  return html`<run-checklist-progress
+    .run=${listed && notice?.kind !== 'saved' ? undefined : run}
+    .progress=${progress}
+    .showSubtasks=${true}
+    .stale=${notice?.kind === 'saved'}
+    .error=${notice?.kind === 'error' ? notice.text : undefined}
+    .acknowledgedAt=${acknowledgedAt}
+  ></run-checklist-progress>`;
+}
 
 export interface PipelineControlHandlers {
   pause: () => void | Promise<void>;

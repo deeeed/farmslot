@@ -5,7 +5,7 @@ import { viewListField } from '@farmslot/protocol';
 
 import { gitStatusTextColor } from '../../styles/git-status.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
-import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { browserViewState, PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
 
 import { renderFileTreeEntryIcon } from './file-tree-icons.js';
@@ -38,21 +38,15 @@ export class FileTree extends LitElement {
   @state() private _ctxMenu: { x: number; y: number; entry: FileEntry } | null = null;
   private _requestedExpandPaths = new Set<string>();
 
-  private readonly displayChoices = new ViewStateBindings(
-    this,
-    [
-      viewBinding(
-        TREE_OPEN_FIELD,
-        () =>
-          this.disableUrlSync ? browserViewState.get(TREE_OPEN_FIELD) : [...this.expandedPaths],
-        (value) => {
-          if (!this.disableUrlSync) this.expandedPaths = new Set(value);
-        },
-      ),
-    ],
-    undefined,
-    'replace',
-  );
+  private readonly displayChoices = new PanelViewBindings(this, [
+    viewBinding(
+      TREE_OPEN_FIELD,
+      () => (this.disableUrlSync ? browserViewState.get(TREE_OPEN_FIELD) : [...this.expandedPaths]),
+      (value) => {
+        if (!this.disableUrlSync) this.expandedPaths = new Set(value);
+      },
+    ),
+  ]);
 
   static styles = fileTreeStyles;
 

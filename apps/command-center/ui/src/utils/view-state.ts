@@ -123,13 +123,12 @@ export function viewBinding<T>(
 
 /** Restores before first paint, then atomically records changes made by existing controls. */
 export class ViewStateBindings implements ReactiveController {
+  protected readonly history: ViewStateHistory = 'push';
   private unsubscribe?: () => void;
   constructor(
     private host: ReactiveControllerHost,
     private bindings: readonly ViewStateBinding[],
     private onRestore?: () => void,
-    /** `replace` for choices, such as an open panel, that Back should not step through. */
-    private history: ViewStateHistory = 'push',
   ) {
     host.addController(this);
   }
@@ -161,6 +160,11 @@ export class ViewStateBindings implements ReactiveController {
   hostDisconnected(): void {
     this.unsubscribe?.();
   }
+}
+
+/** For open panels, folders and filters: Back leaves the screen instead of stepping through them. */
+export class PanelViewBindings extends ViewStateBindings {
+  protected override readonly history = 'replace';
 }
 
 /** Native details elements use the same configured fields as shared panel renderers. */
