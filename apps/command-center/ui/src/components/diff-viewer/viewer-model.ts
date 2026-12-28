@@ -5,9 +5,7 @@ export function createViewerModel(
   m: typeof monaco,
   viewer: { filePath: string; filename: string; content: string; language: string },
 ): monaco.editor.ITextModel {
-  // An absolute path already starts with the slash, and Monaco refuses a second one.
-  const path = (viewer.filePath || viewer.filename || 'untitled').replace(/^\/+/, '');
-  let uri = m.Uri.parse(`file:///${path}`);
+  let uri = m.Uri.parse(`file:///${viewer.filePath || viewer.filename || 'untitled'}`);
   if (m.editor.getModel(uri)) uri = uri.with({ query: 'other-pane' });
   return m.editor.createModel(viewer.content, viewer.language, uri);
 }

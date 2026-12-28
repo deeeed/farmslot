@@ -172,6 +172,11 @@ export class SlotLayout extends WorkbenchPanes {
     return this.tools.sidebar && !allTabs(this.panes).length ? 'sidebar' : 'editor';
   }
 
+  /** Whether the editor shows what became of its files. Otherwise the notice goes above every part. */
+  get noticeInEditor(): boolean {
+    return !this.narrow && this.sees('editor');
+  }
+
   sees(area: IdeArea): boolean {
     if (this.narrow) return this.area === area;
     if (this.tight && area !== 'panel') return this.beside === area;

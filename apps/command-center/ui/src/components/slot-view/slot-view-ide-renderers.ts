@@ -34,7 +34,7 @@ import { renderSlotViewTab } from './slot-view-workbench-renderers.js';
 /** Lists on the left, files in the middle, and the chat docked on either side of them or below. */
 export function renderSlotViewBody(view: SlotView) {
   const layout = view._workbench;
-  return html`${layout.narrow ? renderFileNotice(view) : nothing}
+  return html`${layout.noticeInEditor ? nothing : renderFileNotice(view)}
     <div
       class="sv-body sv-ide ${layout.narrow ? 'narrow' : layout.tight ? 'tight' : ''}"
       data-testid="slot-ide"
@@ -185,7 +185,7 @@ function renderEditors(view: SlotView) {
     </div>
     ${
       // Below the files, so a short refresh moves nothing on the page.
-      layout.narrow ? nothing : renderFileNotice(view)
+      layout.noticeInEditor ? renderFileNotice(view) : nothing
     }
   </div>`;
 }

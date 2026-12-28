@@ -163,9 +163,33 @@ function diffStatFor(state: WorkspacePresenterState, path: string) {
   return cached ? parseDiffStats(cached) : undefined;
 }
 
-function renderSourceContent(
-  state: WorkspacePresenterState,
-  actions: WorkspacePresenterActions,
+/** What the content of one file needs, whoever shows it. */
+export type SourceContentState = Pick<
+  WorkspacePresenterState,
+  | 'mediaState'
+  | 'mediaTarget'
+  | 'line'
+  | 'markdownView'
+  | 'svgView'
+  | 'htmlView'
+  | 'csvView'
+  | 'mediaBg'
+  | 'mediaZoom'
+>;
+export type SourceContentActions = Pick<
+  WorkspacePresenterActions,
+  | 'onOpenExternalPath'
+  | 'onOpenPath'
+  | 'onSelectMediaBg'
+  | 'onSelectMediaZoom'
+  | 'onSelectHtmlView'
+  | 'onSelectCsvView'
+  | 'onRequestUpdate'
+>;
+
+export function renderSourceContent(
+  state: SourceContentState,
+  actions: SourceContentActions,
   source: NativeWorkspaceReadResult,
 ) {
   const media = state.mediaState;

@@ -10,6 +10,12 @@ import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cac
 import { getResourceNativeOwnerId } from '../../resource-cache.js';
 import type { PanelOwner } from '../../utils/panel-state-storage.js';
 
+export interface NativeFilesTarget {
+  sessionId: string;
+  executionNodeId: string;
+  worker?: NativeWorkerControlTarget;
+}
+
 /** The workspace whose files are listed: a slot's, or a native session's. */
 export type WorkspaceFilesTarget =
   | {
@@ -18,14 +24,7 @@ export type WorkspaceFilesTarget =
       /** The run the screen reads files for; the list does not depend on it. */
       runId?: string;
     }
-  | {
-      kind: 'native';
-      sessionId: string;
-      executionNodeId: string;
-      worker?: NativeWorkerControlTarget;
-      /** Files outside the session's folder, by absolute path. */
-      external?: boolean;
-    };
+  | ({ kind: 'native' } & NativeFilesTarget);
 
 function targetParams(target: WorkspaceFilesTarget): Record<string, unknown> {
   if (target.kind === 'slot') return { slotId: target.slotId };
@@ -56,10 +55,21 @@ export function workspaceFileQuery(
 ): ResourceQuery<FsReadResult | NativeWorkspaceReadResult> {
   const slot = target.kind === 'slot';
   const run = slot && target.runId ? { runId: target.runId } : {};
-  const external = !slot && target.external ? { allowExternal: true } : {};
   return resourceQuery<FsReadResult | NativeWorkspaceReadResult>(
     slot ? Methods.FS_READ : Methods.NATIVE_SESSION_WORKSPACE_READ,
-    { ...targetParams(target), ...run, ...external, path },
+    { ...targetParams(target), ...run, path },
+    getResourceNativeOwnerId(),
+  );
+}
+
+/** A file or folder outside the session's checkout, by its absolute path. */
+export function nativeExternalFileQuery(
+  { sessionId, executionNodeId, worker }: NativeFilesTarget,
+  path: string,
+): ResourceQuery<NativeWorkspaceReadResult> {
+  return resourceQuery<NativeWorkspaceReadResult>(
+    Methods.NATIVE_SESSION_WORKSPACE_READ,
+    { sessionId, executionNodeId, ...(worker ? { worker } : {}), allowExternal: true, path },
     getResourceNativeOwnerId(),
   );
 }

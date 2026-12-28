@@ -362,6 +362,18 @@ export function ideParts(ctx, { visit, reloaded, askForLinks, goTo, log }) {
       }
       assert.ok(seen.hash.includes('tab=diff'), seen.hash);
     }
+    // Streams above the chat need more than the editor alone; the list gives way, never the rail.
+    await drive.click(dockButton('bottom'));
+    await drive.click(testid('slot-rail-streams'));
+    const streaming = await ide((s) => s.box.streams, 'streams above the chat');
+    const { sidebar: list, editor, streams, rail } = streaming.ide.box;
+    const boxes = JSON.stringify(streaming.ide.box);
+    assert.ok(list.right <= editor.left && editor.right <= streams.left, boxes);
+    assert.ok(streams.width >= 120 && streams.right <= rail.left && rail.right === 1010, boxes);
+    await drive.shot('ide-7-1010-streams');
+    await drive.click(testid('slot-rail-streams'));
+    await drive.click(dockButton('right'));
+    await ide((s) => !s.box.streams && s.fit === 'pair', 'two again');
     // Two at a time: a file takes the place of the list, and the rail leads between them.
     await drive.click(inSidebar('committed.ts'));
     await ide((s) => /committed\.ts/.test(s.editors) && !s.sidebar && s.panel, 'the file');

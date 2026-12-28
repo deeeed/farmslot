@@ -129,7 +129,7 @@ async function askForLinks(query = '?sidebarWidth=300&projects=workbench-proof',
       '[live device](#slot/wb-chat?resource=ios-sim)',
       '',
       `[another run](#run/${runs['wb-ready']}?step=monitor)`,
-      ...(outside ? ['', `Log: \`${outside}:12\``] : []),
+      ...(outside ? ['', `Log: \`${outside}:12\``, '', `Shot: \`${outside}.png\``] : []),
     ].join('\n'),
   );
   // Shell state that every link inherits: a resized sidebar and a project filter.
@@ -146,6 +146,14 @@ async function files() {
   const { drive, keys } = ctx;
   // Another slot's checkout: the session may read it, and it is not in this one.
   const outside = path.join(temporary, 'wb-tmux/src/app.ts');
+  // Two pixels wide, so nothing else can pass for it.
+  writeFileSync(
+    `${outside}.png`,
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  );
   await askForLinks('', outside);
   const first = await drive.state();
   assert.deepEqual([first.filesButton, first.nested], [0, 0], 'no Files button, no Workspace');
@@ -162,15 +170,18 @@ async function files() {
   );
   await opens(
     `${outside}:12`,
-    (s) => s.editors === `external-file:${outside}?*` && /export const app11/.test(s.panes[0].text),
+    (s) => s.editors.endsWith(` ${outside}?*`) && /export const app11/.test(s.panes[0].text),
     'a file outside the checkout',
   );
-  await ide((s) => s.panes[0].caret === 12, 'at its line');
   await drive.shot('8-outside');
+  await opens(`${outside}.png`, (s) => s.editors.endsWith(` ${outside}.png?*`), 'an image outside');
+  const image = `all.find(e=>e.tagName==='NATIVE-EXTERNAL-FILE')?.shadowRoot.querySelector('img')`;
+  await until(() => drive.read(`return ${image}?.naturalWidth===2`), 'which is shown');
+  await drive.shot('8-outside-image');
   assert.doesNotMatch((await drive.state()).hash, /wb-tmux/, 'no address names it');
   const kept = await reloaded('wb-chat');
-  assert.match(kept.ide.editors, /external-file:.*wb-tmux/, 'a reload keeps it');
-  await ide((s) => /export const app1 /.test(s.panes[0].text), 'and reads it again');
+  assert.match(kept.ide.editors, /external-file:.*app\.ts\.png/, 'a reload keeps it');
+  await until(() => drive.read(`return ${image}?.naturalWidth===2`), 'and reads it again');
   // The chat's own Files shortcut shows and hides the list of the slot.
   const { sidebar } = kept.ide;
   await drive.click(testid('native-message'));

@@ -46,13 +46,13 @@ function openFile(view: SlotView, event: CustomEvent<ChatOpenFileDetail>): void 
 /** Outside the checkout only the session's machine has the file. A peeked session shows its own. */
 function openOutside(view: SlotView, event: CustomEvent<ChatOpenFileDetail>): void {
   const chat = sourceChat(event);
-  const cwd = chat?.session?.cwd;
-  if (!cwd || !chat.externalWorkspace) return;
-  const { path, line = 0, column = 0, otherPane = false } = event.detail;
-  const file = resolveExternalClickPath(path, cwd);
+  const session = chat?.session;
+  if (!session?.cwd || !chat?.externalWorkspace) return;
+  const { path, line = 0, otherPane = false } = event.detail;
+  const file = resolveExternalClickPath(path, session.cwd);
   if (!file) return;
   take(event);
-  openSlotViewExternalFile(view, { path: file, line, column }, otherPane);
+  openSlotViewExternalFile(view, session.id, { path: file, line }, otherPane);
 }
 
 function openDrop(view: SlotView, event: CustomEvent<ChatOpenDropDetail>): void {

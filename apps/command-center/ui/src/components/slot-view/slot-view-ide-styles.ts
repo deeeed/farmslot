@@ -130,6 +130,7 @@ function editors(): string {
       slot-view .sv-ide-center {
         min-width: 160px;
       }
+      slot-view .sv-ide-main:has(.sv-streams),
       slot-view .sv-ide-center:has(> .sv-streams) {
         min-width: 285px;
       }

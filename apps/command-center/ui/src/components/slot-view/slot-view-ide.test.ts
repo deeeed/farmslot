@@ -180,8 +180,10 @@ test('a wide app sidebar never takes the chat away: the other parts take turns b
   const layout = room(680, '#slot/a?tab=diff');
   assert.deepEqual([layout.narrow, layout.tight], [false, true]);
   assert.deepEqual([parts(layout), seen(layout)], ['sidebar,panel', 'branch']);
+  assert.equal(layout.noticeInEditor, false, 'the notice shows without the editor');
   layout.open(file('a.ts'));
   assert.equal(parts(layout), 'editor,panel', 'a file takes the place of the list');
+  assert.equal(layout.noticeInEditor, true);
   layout.open(slotItem('device', 'sim'));
   assert.equal(parts(layout), 'streams,panel');
   layout.choosePanelTool('task');
