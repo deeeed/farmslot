@@ -266,7 +266,7 @@ async function proveTerminal(ctx) {
 }
 
 async function proveSlotAndDrops(ctx) {
-  const { page, drive, keys, client } = ctx;
+  const { page, drive, client } = ctx;
   const { reach } = drive;
   // Option+W is not for terminals, and the slot's terminal takes the focus when it connects.
   for (const chord of ['Alt+w', 'Meta+w']) {

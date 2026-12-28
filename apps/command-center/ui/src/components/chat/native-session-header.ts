@@ -303,13 +303,17 @@ function renderLoadOmittedButton(ctx: NativeSessionHeaderContext) {
   </button>`;
 }
 
+function showsWorkspaceToggle(ctx: NativeSessionHeaderContext): boolean {
+  if (!ctx.workspaceAllowed || ctx.externalWorkspace) return false;
+  // An open Workspace keeps its toggle so a hidden control can still close it.
+  return ctx.toolbar?.workspace !== false || ctx.workspace;
+}
+
 function renderHeaderUtilityButtons(
   ctx: NativeSessionHeaderContext,
   session: NativeSessionInfo | undefined,
 ) {
   const filesLabel = ctx.workspace ? 'Conversation' : ctx.compact ? 'Files' : 'Files / Changes';
-  // An open Workspace keeps its toggle so a hidden control can still close it.
-  const showWorkspaceToggle = ctx.toolbar?.workspace !== false || ctx.workspace;
   // The Cmd+D alias exists on a Mac only; the chord itself follows the operator's binding.
   const workspaceKey =
     shortcutHint('sessions.workspaceBesideAlias') || shortcutHint('sessions.workspaceBeside');
@@ -319,7 +323,7 @@ function renderHeaderUtilityButtons(
   ]
     .filter(Boolean)
     .join(' / ');
-  return html`${session && ctx.workspaceAllowed && !ctx.externalWorkspace && showWorkspaceToggle
+  return html`${session && showsWorkspaceToggle(ctx)
       ? html`<button
           aria-pressed=${ctx.workspace}
           data-testid="native-workspace-toggle"
