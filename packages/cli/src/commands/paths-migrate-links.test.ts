@@ -50,6 +50,7 @@ test('a same-volume tree is renamed and rolled back without reading its files', 
     method: 'rename',
     bytes: 0,
     linksOnly: true,
+    relinks: {},
     expected: {
       '': { kind: 'directory', mode, bytes: 0, digest: '' },
       link: { kind: 'link', mode: linkMode, bytes: 0, digest: 'tree/0/0' },
@@ -208,20 +209,89 @@ test('rollback of a renamed tree keeps what changed after the migration', async 
   await assertLegacy(f);
 });
 
-test('links in a read-only directory are rewritten by a verified copy', async (t) => {
+test('links in a read-only directory are rewritten and its mode is kept', async (t) => {
   const f = await fixture(t);
   const task = path.join(f.home, 'runner-profiles');
   const sealed = path.join(task, 'sealed');
   await put(path.join(sealed, 'proof'), 'proof');
   await symlink(path.join(sealed, 'proof'), path.join(sealed, 'link'));
   await chmod(sealed, 0o555);
+  const before = await inventory(task);
+  let target = task;
   try {
     const plan = await migratePaths(f.options, 'plan');
-    assert.deepEqual(plan.conflicts, []);
-    const move = moveOf(plan, task);
-    assert.equal(move.method, 'copy');
-    assert.equal(move.bytes, 5);
+    assert.equal(moveOf(plan, task).method, 'rename');
+    // Killed with the directory still writable: the next run must seal it again.
+    const interrupted = migratePaths(f.options, 'apply', {
+      async checkpoint(running, index) {
+        const step = running.steps[index];
+        if (step.kind !== 'move' || step.source !== task || step.status !== 'running') return;
+        target = step.target;
+        await mkdir(path.dirname(target), { recursive: true });
+        await rename(task, target);
+        await chmod(path.join(target, 'sealed'), 0o755);
+        throw new Error('killed');
+      },
+    });
+    await assert.rejects(interrupted, /killed/);
+    await migratePaths(f.options, 'apply');
+    const moved = path.join(target, 'sealed');
+    assert.equal(await readlink(path.join(moved, 'link')), path.join(moved, 'proof'));
+    assert.equal((await info(moved))!.mode & 0o777, 0o555);
+    await migratePaths(f.options, 'rollback');
+    assert.deepEqual(await inventory(task), before);
   } finally {
-    await chmod(sealed, 0o755);
+    for (const root of [task, target])
+      if (await info(path.join(root, 'sealed'))) await chmod(path.join(root, 'sealed'), 0o755);
   }
+});
+
+for (const change of ['edited', 'added'] as const)
+  test(`a link ${change} between an interruption and its resume refuses the rename`, async (t) => {
+    const f = await fixture(t);
+    const task = path.join(f.home, 'runner-profiles');
+    await put(path.join(task, 'proof'), 'proof');
+    await put(path.join(f.home, 'outside'), 'outside');
+    await symlink('proof', path.join(task, 'link'));
+    const interrupted = migratePaths(f.options, 'apply', {
+      checkpoint: async () => {
+        throw new Error('interrupted');
+      },
+    });
+    await assert.rejects(interrupted, /interrupted/);
+    const link = path.join(task, change === 'edited' ? 'link' : 'new-link');
+    if (change === 'edited') await rm(link);
+    await symlink('../outside', link);
+    await assert.rejects(migratePaths(f.options, 'apply'), /Migration links changed: .*profiles/);
+    assert.equal(await readFile(link, 'utf8'), 'outside');
+    await migratePaths(f.options, 'rollback');
+    await assertLegacy(f);
+  });
+
+test('rollback restores a link whose target became a symlink after the migration', async (t) => {
+  const f = await fixture(t);
+  const task = path.join(f.home, 'runner-profiles');
+  const current = path.join(task, 'current');
+  await put(current, 'v1');
+  await symlink(current, path.join(task, 'link'));
+  const { target } = moveOf(await migratePaths(f.options, 'apply'), task);
+  await put(path.join(target, 'v2'), 'v2');
+  await rm(path.join(target, 'current'));
+  await symlink('v2', path.join(target, 'current'));
+  await migratePaths(f.options, 'rollback');
+  assert.equal(await readlink(path.join(task, 'link')), current);
+  assert.equal(await readFile(path.join(task, 'link'), 'utf8'), 'v2');
+});
+
+test('a broken link to something the migration creates is a conflict', async (t) => {
+  const f = await fixture(t);
+  const options = { ...f.options, targetHome: path.join(f.root, 'renamed') };
+  const task = path.join(f.archive, 'run-a/old-generation');
+  const names = ['config/instance.json', 'config', 'backups'];
+  for (const [index, name] of names.entries())
+    await symlink(path.join(options.targetHome, name), path.join(task, `link-${index}`));
+  const plan = await migratePaths(options, 'plan');
+  assert.deepEqual(warnings(plan), []);
+  assert.equal(plan.conflicts.length, names.length, plan.conflicts.join('\n'));
+  for (const conflict of plan.conflicts) assert.match(conflict, /target would change: .*link-/);
 });

@@ -34,7 +34,7 @@ import {
   type Inventory,
   within,
 } from './paths-migrate-io.js';
-import { copyUnwritable, inspectLinks, MoveIndex, planMove } from './paths-migrate-links.js';
+import { inspectLinks, MoveIndex, planMove, planRelinks } from './paths-migrate-links.js';
 import {
   documentStep,
   inlineStep,
@@ -65,6 +65,8 @@ export interface MoveStep extends PathMapping {
   expected: Inventory;
   /** `expected` holds only the root and its symlinks: a rename does not read the files. */
   linksOnly?: true;
+  /** New text, by relative path, of the links a rename rewrites. */
+  relinks?: Record<string, string>;
   phase?: 'copy-verified';
   rollbackPhase?: 'copy-verified';
 }
@@ -644,12 +646,12 @@ export async function planMigration(options: MigrationOptions): Promise<Migratio
   for (const entry of plan.mappings)
     if (entry.source === entry.target || within(next.data.root, entry.source))
       plan.stays.push({ path: entry.source, reason: 'External data already under the data root' });
-  let moves = new MoveIndex(plan.steps, []);
+  let moves = new MoveIndex(plan);
   if (renamed && !plan.conflicts.length) {
     const remainder = await sourceRemainder(home, moves, [...slotRoots, legacy.code.checkout]);
     plan.sourceDirs = remainder.directories;
     plan.conflicts.push(...remainder.conflicts);
-    moves = new MoveIndex(plan.steps, plan.sourceDirs);
+    moves = new MoveIndex(plan);
   }
   const { refused, broken } = await inspectLinks(moves, home);
   plan.conflicts.push(...refused);
@@ -658,6 +660,6 @@ export async function planMigration(options: MigrationOptions): Promise<Migratio
       path: link.path,
       reason: `Warning: symlink was already broken and keeps its text (missing ${link.missing})`,
     });
-  if (!refused.length) await copyUnwritable(moves);
+  if (!refused.length) await planRelinks(moves);
   return plan;
 }

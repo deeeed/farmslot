@@ -1,6 +1,17 @@
 import { createReadStream } from 'node:fs';
-import { open, readdir, readFile, readlink, rename, rm, rmdir, symlink } from 'node:fs/promises';
+import {
+  chmod,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  rmdir,
+  symlink,
+} from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { forgetFarmInstanceMarkers } from '@farmslot/protocol/node/farm-paths';
 import { expandHome } from '@farmslot/protocol/node/farmslot-home';
@@ -31,7 +42,12 @@ import {
   verified,
 } from './paths-migrate-io.js';
 import { journalStamp, latestJournal, MigrationJournal } from './paths-migrate-journal.js';
-import { assertMigratedLinks, movedInventory, MoveIndex } from './paths-migrate-links.js';
+import {
+  assertMigratedLinks,
+  movedInventory,
+  MoveIndex,
+  rootAndLinks,
+} from './paths-migrate-links.js';
 import { assertOffline } from './paths-migrate-offline.js';
 import {
   type MigrationOptions,
@@ -78,7 +94,7 @@ async function assertSafe(
 ): Promise<void> {
   if (plan.conflicts.length) throw new Error(`Migration conflicts:\n${plan.conflicts.join('\n')}`);
   await assertOffline(plan, env);
-  await assertMigratedLinks(new MoveIndex(plan.steps, plan.sourceDirs), plan.sourceHome);
+  await assertMigratedLinks(new MoveIndex(plan), plan.sourceHome);
   const unredirected = new Set<string>();
   for (const mapping of plan.mappings) {
     await assertUnredirected(mapping.source, unredirected);
@@ -160,21 +176,21 @@ async function assertRoot(file: string, step: MoveStep): Promise<void> {
 }
 /** Point the moved tree's absolute links at its new location, or back at the original one. */
 async function relink(migration: Migration, step: MoveStep, rollback = false): Promise<void> {
-  const destination = await movedInventory(step, migration.index);
-  for (const [relative, { digest: before }] of Object.entries(step.expected)) {
-    const body = destination[relative].digest;
-    if (body === before) continue;
+  for (const [relative, body] of Object.entries(step.relinks ?? {})) {
     const target = path.join(step.target, relative);
+    const before = step.expected[relative].digest;
     if (rollback) {
       // Changed or deleted since the migration: it goes back as it is, like the files around it.
       const current = (await info(target))?.isSymbolicLink() ? await readlink(target) : undefined;
       if (current !== before && current !== body) continue;
     }
-    await symlinkStep(
-      migration.plan,
-      { kind: 'symlink', target, before, body, rewrites: [] },
-      rollback,
-    );
+    // The recorded mode is set again even when a killed run left the directory writable.
+    const parent = path.dirname(target);
+    const sealed = step.expected[path.relative(step.target, parent)];
+    if (sealed) await chmod(parent, sealed.mode | 0o200);
+    const link = { kind: 'symlink' as const, target, before, body, rewrites: [] };
+    await symlinkStep(migration.plan, link, rollback);
+    if (sealed) await chmod(parent, sealed.mode);
   }
 }
 async function renameStep(migration: Migration, step: MoveStep): Promise<void> {
@@ -184,6 +200,9 @@ async function renameStep(migration: Migration, step: MoveStep): Promise<void> {
   if (!source && !target) throw new Error(`Migration source and target missing: ${step.source}`);
   await assertRoot(source ? step.source : step.target, step);
   if (source) {
+    // The plan checked these links; a resumed migration may find others.
+    if (!isDeepStrictEqual(await rootAndLinks(step.source), step.expected))
+      throw new Error(`Migration links changed: ${step.source}`);
     await rename(step.source, step.target);
     await syncDirectory(path.dirname(step.source));
     await syncDirectory(path.dirname(step.target));
@@ -456,7 +475,7 @@ export async function migratePaths(
     const journal = await MigrationJournal.open(plan);
     try {
       await takeSource(plan, homes);
-      const migration = { plan, journal, index: new MoveIndex(plan.steps, plan.sourceDirs) };
+      const migration = { plan, journal, index: new MoveIndex(plan) };
       if (mode === 'apply') await applySteps(migration, hooks);
       else await rollbackSteps(migration);
     } finally {

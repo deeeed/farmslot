@@ -12,9 +12,10 @@ import {
   inventory,
   within,
 } from './paths-migrate-io.js';
-import type { MoveStep, PathMapping } from './paths-migrate-plan.js';
+import type { MigrationPlan, MoveStep, PathMapping } from './paths-migrate-plan.js';
 
-async function rootAndLinks(root: string): Promise<Inventory> {
+/** The root, every symlink, and the read-only directories that hold one. */
+export async function rootAndLinks(root: string): Promise<Inventory> {
   const result: Inventory = {};
   const add = async (file: string) => {
     const value = (await info(file))!;
@@ -34,13 +35,17 @@ async function rootAndLinks(root: string): Promise<Inventory> {
     const entries: Dirent[] = readdirSync(directory, { withFileTypes: true });
     for (const entry of entries)
       if (entry.isDirectory()) pending.push(path.join(directory, entry.name));
-      else if (entry.isSymbolicLink()) await add(path.join(directory, entry.name));
+      else if (entry.isSymbolicLink()) {
+        await add(path.join(directory, entry.name));
+        if (!((await info(directory))!.mode & 0o200)) await add(directory);
+      }
   }
   return result;
 }
 /** Record every file's hash, so the copy can be verified before the original is removed. */
 export async function hashForCopy(step: MoveStep): Promise<void> {
   step.method = 'copy';
+  delete step.relinks;
   step.expected = await inventory(step.source);
   step.bytes = Object.values(step.expected).reduce((sum, entry) => sum + entry.bytes, 0);
   delete step.linksOnly;
@@ -122,6 +127,7 @@ async function follow(link: string, lookup: LinkLookup): Promise<string | Broken
   }
 }
 
+type MigrationLayout = Pick<MigrationPlan, 'steps' | 'sourceDirs' | 'journal'>;
 /** Moves by path, so finding the owner of a path does not scan every step. */
 export class MoveIndex {
   readonly moves: MoveStep[];
@@ -130,12 +136,19 @@ export class MoveIndex {
   private readonly sourceParents = new Set<string>();
   private readonly targetParents = new Set<string>();
 
+  private readonly written = new Set<string>();
+  private readonly writtenParents = new Set<string>();
+  /** Source directories that no longer exist once the migration completes. */
   private readonly removed: Set<string>;
 
-  /** `removed` lists source directories that no longer exist once the migration completes. */
-  constructor(steps: readonly { kind: string }[], removed: readonly { path: string }[]) {
-    this.removed = new Set(removed.map((directory) => directory.path));
-    this.moves = steps.filter((step): step is MoveStep => step.kind === 'move');
+  constructor({ steps, sourceDirs, journal }: MigrationLayout) {
+    this.removed = new Set(sourceDirs.map((directory) => directory.path));
+    this.moves = steps.filter((step) => step.kind === 'move');
+    const writes = steps.filter((step) => step.kind === 'write').map((step) => step.target);
+    for (const file of [journal, ...writes]) {
+      this.written.add(file);
+      addAncestors(this.writtenParents, path.dirname(file));
+    }
     for (const step of this.moves) {
       this.sources.set(step.source, step);
       this.targets.set(step.target, step);
@@ -156,7 +169,11 @@ export class MoveIndex {
     return this.removed.has(directory);
   }
   holdsTarget(directory: string): boolean {
-    return this.targetParents.has(directory);
+    return this.targetParents.has(directory) || this.writtenParents.has(directory);
+  }
+  /** A file the migration itself writes. */
+  isWritten(file: string): boolean {
+    return this.written.has(file);
   }
 }
 function addAncestors(known: Set<string>, file: string): void {
@@ -219,6 +236,11 @@ export async function movedInventory(
   },
 ): Promise<Inventory> {
   const translated: Inventory = {};
+  if (step.relinks) {
+    for (const [relative, digest] of Object.entries(step.relinks))
+      translated[relative] = { ...step.expected[relative], digest };
+    return { ...step.expected, ...translated };
+  }
   for (const [relative, entry] of Object.entries(step.expected)) {
     if (entry.kind !== 'link' || !path.isAbsolute(entry.digest)) continue;
     const link = path.join(step.source, relative);
@@ -253,6 +275,7 @@ export async function inspectLinks(index: MoveIndex, home: string): Promise<Link
   const destinations = new Map<MoveStep, Inventory>();
   for (const step of index.moves) destinations.set(step, await movedInventory(step, index, refuse));
   const after: LinkLookup = async (file) => {
+    if (index.isWritten(file)) return { kind: 'file', digest: '' };
     const step = index.fromTarget(file);
     if (step) return treeEntry(step, destinations.get(step)!, path.relative(step.target, file));
     if (index.fromSource(file) || index.isRemoved(file)) return undefined;
@@ -298,17 +321,15 @@ export async function assertMigratedLinks(index: MoveIndex, home: string): Promi
   const { refused } = await inspectLinks(index, home);
   if (refused.length) throw new Error(refused.join('\n'));
 }
-/** A renamed tree's links are replaced in place, which a read-only directory does not allow. */
-export async function copyUnwritable(index: MoveIndex): Promise<void> {
+/** Keep the exact new text of each link a rename rewrites: rollback must recognise it later. */
+export async function planRelinks(index: MoveIndex): Promise<void> {
   for (const step of index.moves) {
     if (!step.linksOnly) continue;
     const moved = await movedInventory(step, index);
-    for (const relative of Object.keys(moved)) {
-      if (moved[relative] === step.expected[relative]) continue;
-      const parent = await info(path.dirname(path.join(step.source, relative)));
-      if (parent && parent.mode & 0o200) continue;
-      await hashForCopy(step);
-      break;
-    }
+    step.relinks = Object.fromEntries(
+      Object.keys(moved)
+        .filter((relative) => moved[relative] !== step.expected[relative])
+        .map((relative) => [relative, moved[relative].digest]),
+    );
   }
 }
