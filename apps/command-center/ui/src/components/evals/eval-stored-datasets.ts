@@ -13,11 +13,29 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import type { EvalStoredCases } from './eval-live-trials.js';
+import type { EvalStoredDataset } from './eval-live-trials.js';
 
 /** The list to give `StoredDatasetsController`: every dataset with its cases, in one read. */
 export const storedDatasetsQuery = () =>
   resourceQuery<EvalDatasetListResult>(Methods.EVAL_DATASET_LIST, { includeCases: true });
+
+/**
+ * The newest of what the list brought and of the dataset's own read, which alone has references.
+ * Either can be behind the other: the list is not read again when a dataset opens, and a read
+ * that Launch still holds does not follow a case saved elsewhere since.
+ */
+export function newestStoredDataset(
+  listed: EvalDatasetListEntry | undefined,
+  own: EvalDatasetGetResult | undefined,
+): EvalStoredDataset | undefined {
+  if (!listed?.cases) return own;
+  const held = own?.dataset.datasetId === listed.datasetId ? own : undefined;
+  if (held && held.dataset.updatedAt >= listed.updatedAt) return held;
+  const { cases, ...dataset } = listed;
+  return { dataset, cases, references: held?.references };
+}
+
+const NONE: readonly EvalDatasetListEntry[] = [];
 
 interface Held {
   updatedAt: string;
@@ -25,8 +43,9 @@ interface Held {
 }
 
 export class StoredDatasetsController implements ReactiveController {
-  private listed: readonly EvalDatasetListEntry[] = [];
-  private readonly inline = new Map<string, EvalStoredCases>();
+  private listed = NONE;
+  private own?: EvalDatasetGetResult;
+  private readonly inline = new Map<string, EvalStoredDataset>();
   /** Datasets listed without cases: one cached read each, repeated only when the list shows a change. */
   private readonly held = new Map<string, Held>();
 
@@ -36,12 +55,16 @@ export class StoredDatasetsController implements ReactiveController {
 
   hostConnected(): void {}
 
-  sync(datasets: readonly EvalDatasetListEntry[]): void {
-    if (datasets === this.listed) return;
+  /** Without a list nothing is known: its owner may have lost the right to read it. */
+  sync(datasets = NONE, own?: EvalDatasetGetResult): void {
+    if (datasets === this.listed && own === this.own) return;
     this.listed = datasets;
+    this.own = own;
     this.inline.clear();
-    for (const { datasetId, label, cases } of datasets)
-      if (cases) this.inline.set(datasetId, { dataset: { datasetId, label }, cases });
+    for (const entry of datasets) {
+      const dataset = entry.cases && newestStoredDataset(entry, own);
+      if (dataset) this.inline.set(entry.datasetId, dataset);
+    }
     const unread = datasets.filter(({ cases }) => !cases);
     this.release(new Set(unread.map(({ datasetId }) => datasetId)));
     for (const dataset of unread) this.read(dataset);
@@ -68,7 +91,7 @@ export class StoredDatasetsController implements ReactiveController {
     }
   }
 
-  get(datasetId: string): EvalStoredCases | undefined {
+  get(datasetId: string): EvalStoredDataset | undefined {
     return this.inline.get(datasetId) ?? this.held.get(datasetId)?.read.state.data;
   }
 
@@ -77,7 +100,7 @@ export class StoredDatasetsController implements ReactiveController {
   }
 
   /** Every dataset read so far. */
-  get all(): EvalStoredCases[] {
+  get all(): EvalStoredDataset[] {
     return this.listed.flatMap(({ datasetId }) => this.get(datasetId) ?? []);
   }
 

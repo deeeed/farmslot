@@ -1,7 +1,7 @@
 // Sticky filters and headers, live trial counts, the guide and the import from past runs on
 // `#evals`, by real clicks, typing and wheel turns against a private gateway, desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-ux.mjs
-// EVALS_UX_ONLY=reads, guide, sticky, counts or import runs one part. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
+// EVALS_UX_ONLY=reads, guide, sticky, counts, import, snapshots or offline runs one part. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -13,6 +13,7 @@ import {
   reload,
   resize,
   runProof,
+  stopGateway,
   temporary,
   until,
 } from './lib/sessions-proof-stack.mjs';
@@ -183,6 +184,8 @@ async function proveReads(context, size) {
   sent.length = 0;
   await drive.click(CHECKOUT_CARD + ".querySelector('.case')");
   await drive.reach((s) => s.caseRows.length === 25, 'the open dataset');
+  await until(() => sent.length, 'its own read');
+  await delay(500);
   assert.deepEqual(
     sent.map(([method]) => method),
     ['eval.dataset.get'],
@@ -199,6 +202,98 @@ async function proveReads(context, size) {
   stop();
   await page.session.call('Network.disable');
   log(`${size}-reads`, `${cards} datasets, 1 eval.dataset.list, 0 eval.dataset.get`);
+}
+
+/** The live trials of these stored cases: one, three and none. */
+const SHARED_CASES = ['Checkout case 101', 'Checkout case 100', 'Checkout case 102'];
+
+/**
+ * The list and an open dataset's own read are two snapshots, and every view takes the newer one.
+ * Runs after the parts that count datasets, because it adds some.
+ */
+async function proveSnapshots(context, size) {
+  const { drive, call, runs } = context;
+  const { cases } = await call('eval.dataset.get', { datasetId: runs.dataset });
+  const [one, three, none] = SHARED_CASES.map(
+    (label) => cases.find((entry) => entry.label === label).caseId,
+  );
+  const make = async (label) =>
+    (await call('eval.dataset.create', { project: 'demo', label, caseIds: [one] })).dataset
+      .datasetId;
+  const add = (datasetId, caseId) =>
+    call('eval.dataset.case.upsert', { datasetId, case: { caseId } });
+  const shared = await make(`Shared ${size}`);
+  const card = (label) =>
+    `ids('eval-dataset-card').find(e=>text(e.querySelector('.case'))==='${label} ${size}')`;
+  const count = (label) => `${card(label)}?.querySelector('[data-testid=eval-live-count]')`;
+  const picked = async (amount, label) => {
+    await drive.reach((s) => s.tab === 'Launch', label);
+    await until(
+      async () =>
+        (await drive.read(
+          "return all.filter(e=>e.type==='checkbox'&&e.checked&&e.closest?.('.pick-list')).length",
+        )) === amount,
+      label,
+    );
+  };
+
+  await open(context, '#evals?view=datasets');
+  await until(
+    async () => (await drive.read(`return text(${count('Shared')})`)) === '1 live trial →',
+    'the listed count',
+  );
+  // Another client saves a case after the list was read.
+  await add(shared, three);
+  await drive.click(`${card('Shared')}.querySelector('.case')`);
+  await drive.reach(
+    (s) => [...s.caseRows].sort().join() === '1 live trial →,3 live trials →',
+    'an opened dataset counts the case its own read brought',
+  );
+  await drive.click("ids('eval-launch-dataset').at(-1)");
+  await picked(2, 'both cases in the plan');
+
+  // Launch keeps its read of the dataset while the Datasets tab reads the list again.
+  await drive.click(test('evals-tab-datasets'));
+  await drive.reach((s) => s.tab === 'Datasets' && s.caseRows.length === 2, 'back to it');
+  await add(shared, none);
+  await drive.click("all.filter(e=>e.tagName==='BUTTON'&&text(e)==='Refresh'&&shown(e)).at(-1)");
+  await drive.reach((s) => s.caseRows.length === 3, 'the case added since');
+  await drive.click("ids('eval-launch-dataset').at(-1)");
+  await picked(3, 'a second launch plans the case added since the first');
+
+  log(`${size}-snapshots`);
+}
+
+/** What the list brought is enough to open a dataset and its live trials without a connection. */
+async function proveOffline(context) {
+  const { drive, call, runs, page } = context;
+  const label = 'Never opened';
+  const { cases } = await call('eval.dataset.get', { datasetId: runs.dataset });
+  const { caseId } = cases.find((entry) => entry.label === SHARED_CASES[0]);
+  await call('eval.dataset.create', { project: 'demo', label, caseIds: [caseId] });
+  await open(context, '#evals?view=datasets');
+  const card = `ids('eval-dataset-card').find(e=>text(e.querySelector('.case'))==='${label}')`;
+  const counted = `return text(${card}?.querySelector('[data-testid=eval-live-count]'))`;
+  await until(async () => (await drive.read(counted)) === '1 live trial →', 'every count');
+  await stopGateway();
+  for (const [size, width, height] of SIZES) {
+    await resize(page, width, height, size === 'phone');
+    await drive.click(`${card}.querySelector('.case')`);
+    await drive.reach((s) => s.caseRows.join() === '1 live trial →', 'the dataset opens');
+    await checked(context, `${size}-offline-dataset`);
+    await drive.click(last('eval-live-count'));
+    // The only trial opens at once, on a phone over the list.
+    await drive.click(test('eval-split-close'));
+    await drive.reach(
+      (s) => s.trials.length === 1 && /1 live trial of Never opened/.test(s.scope),
+      'its live trials',
+    );
+    await checked(context, `${size}-offline-live`);
+    await drive.click(test('evals-tab-datasets'));
+    await drive.reach((s) => s.tab === 'Datasets', 'back to the datasets');
+    await drive.click("ids('eval-split-close')[0]??ids('eval-dataset-back')[0]");
+    await drive.reach((s) => s.cards > 21 && !/dataset=/.test(s.hash), 'the list');
+  }
 }
 
 async function proveCounts(context, size) {
@@ -426,7 +521,14 @@ async function prove(context) {
     for (const [name, part] of Object.entries(parts))
       if (!only || only === name) await part(context, size);
   }
-  return { checked: only ? [only] : Object.keys(parts) };
+  if (!only || only === 'snapshots')
+    for (const [size, width, height] of SIZES) {
+      await resize(context.page, width, height, size === 'phone');
+      await proveSnapshots(context, size);
+    }
+  // Stops the gateway for good.
+  if (!only || only === 'offline') await proveOffline(context);
+  return { checked: only ? [only] : [...Object.keys(parts), 'snapshots', 'offline'] };
 }
 
 env.FARMSLOT_PROJECTS_DIR = path.join(temporary, 'projects');

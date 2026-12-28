@@ -80,7 +80,9 @@ function matches(entry: EvalDatasetCase, trial: EvalBenchTrial) {
 }
 
 export function datasetMatrix(
-  data: EvalDatasetGetResult,
+  data: Pick<EvalDatasetGetResult, 'cases'> & {
+    dataset: Pick<EvalDatasetGetResult['dataset'], 'datasetId'>;
+  },
   trials: readonly EvalBenchTrial[],
   strict: boolean,
   host: string,

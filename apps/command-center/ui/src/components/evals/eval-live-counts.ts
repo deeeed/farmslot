@@ -4,6 +4,7 @@ import { css, html, nothing, type ReactiveControllerHost, unsafeCSS } from 'lit'
 import {
   clearEvalListFilters,
   EVAL_DATASET_VIEW,
+  type EvalDatasetGetResult,
   type EvalDatasetListEntry,
   openEvalsResults,
   type RunListRow,
@@ -64,8 +65,13 @@ export class EvalLiveCounts {
     this.stored = new StoredDatasetsController(host);
   }
 
-  sync(datasets: readonly EvalDatasetListEntry[] | undefined, runs?: readonly RunListRow[]): void {
-    if (datasets) this.stored.sync(datasets);
+  /** `own` is the read of the open dataset, which can be newer than the list. */
+  sync(
+    datasets: readonly EvalDatasetListEntry[] | undefined,
+    runs?: readonly RunListRow[],
+    own?: EvalDatasetGetResult,
+  ): void {
+    this.stored.sync(datasets, own);
     const ids = (datasets ?? []).map(({ datasetId }) => datasetId);
     if (runs === this.runs && ids.join() === this.ids) return;
     this.runs = runs;

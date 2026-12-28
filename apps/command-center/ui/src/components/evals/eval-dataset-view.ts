@@ -53,7 +53,7 @@ import { evalLiveTrialLabel, renderEvalLiveTrialCards } from './eval-live-trial-
 import { EVAL_LIVE_SCOPE, evalLiveBaseline } from './eval-live-trials.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
-import { storedDatasetsQuery } from './eval-stored-datasets.js';
+import { newestStoredDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
 import { EvalDatasetTags } from './eval-tags.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
@@ -113,7 +113,7 @@ export class EvalDatasetView extends LitElement {
       datasetId ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined,
     );
     this.benchQuery.setQuery(datasetId ? resourceQuery(Methods.EVAL_BENCH_GET, {}) : undefined);
-    this.live.sync(this.list.state.data?.datasets, this.runs.data?.runs);
+    this.live.sync(this.list.state.data?.datasets, this.runs.data?.runs, this.detail.state.data);
   }
   private choose(datasetId: string, history: ViewStateHistory = 'push', importing = false) {
     // A new dataset is typed into the list, which stays as it is.
@@ -266,8 +266,12 @@ export class EvalDatasetView extends LitElement {
     </div>`;
   }
   private inspector() {
-    const state = this.detail.state;
-    const data = state.data;
+    const own = this.detail.state;
+    const datasetId = this.view.get(fields.dataset);
+    const listed = this.list.state.data?.datasets.find((entry) => entry.datasetId === datasetId);
+    const data = newestStoredDataset(listed, own.data);
+    // Until its own read answers, as without a connection, the dataset shows as the list has it.
+    const state = own.data || own.error || !data ? own : this.list.state;
     if (!data)
       return html`${notice(state, 'dataset')}
         <div class="bar">${this.refreshButton()}</div>`;
@@ -467,6 +471,7 @@ export class EvalDatasetView extends LitElement {
     return html`<eval-import-view
       .datasets=${this.list.state.data?.datasets ?? []}
       .stored=${this.live.stored.all}
+      .listed=${Boolean(this.list.state.data)}
       .unread=${this.live.stored.unread}
       @eval-import-saved=${this.refresh}
       @eval-import-open=${(event: CustomEvent<string>) => this.choose(event.detail)}

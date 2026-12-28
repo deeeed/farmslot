@@ -32,9 +32,11 @@ const stored = (caseId: string): EvalDatasetCase => ({
 
 test('listed cases need no read, and a list without them reads each dataset', async (t) => {
   const fake = installFakeGateway(t);
+  const reads: string[] = [];
   fake.responseForRequest = ({ method, params }) => {
     if (method !== 'eval.dataset.get') return { payload: {} };
     const datasetId = String(Reflect.get(params as object, 'datasetId'));
+    reads.push(datasetId);
     return { payload: { dataset: { ...entry(datasetId), items: [] }, cases: [stored('read')] } };
   };
   const { gateway } = await import('../../gateway-client.js');
@@ -59,12 +61,6 @@ test('listed cases need no read, and a list without them reads each dataset', as
     requestUpdate() {},
     updateComplete: Promise.resolve(true),
   };
-  const reads = () =>
-    fake.sockets
-      .flatMap(({ sent }) => sent)
-      .flatMap(({ method, params }) =>
-        method === 'eval.dataset.get' ? [Reflect.get(params as object, 'datasetId')] : [],
-      );
   const datasets = new StoredDatasetsController(host);
 
   const listed = [
@@ -73,7 +69,7 @@ test('listed cases need no read, and a list without them reads each dataset', as
   ];
   datasets.sync(listed);
   await flush();
-  assert.deepEqual(reads(), []);
+  assert.deepEqual(reads, []);
   assert.equal(datasets.unread, 0);
   assert.deepEqual(
     datasets.all.map(({ dataset, cases }) => [dataset.label, cases.map(({ caseId }) => caseId)]),
@@ -90,17 +86,41 @@ test('listed cases need no read, and a list without them reads each dataset', as
   datasets.sync([entry('a'), entry('b')]);
   assert.equal(datasets.unread, 2);
   await flush();
-  assert.deepEqual(reads(), ['a', 'b']);
+  assert.deepEqual(reads, ['a', 'b']);
   assert.equal(datasets.unread, 0);
   assert.equal(datasets.get('b')?.cases[0]?.caseId, 'read');
   datasets.sync([entry('a'), entry('b', '2')]);
   await flush();
-  assert.deepEqual(reads(), ['a', 'b', 'b'], 'only the changed dataset is read again');
+  assert.deepEqual(reads, ['a', 'b', 'b'], 'only the changed dataset is read again');
 
   // Updated since: the list is enough again, and a dataset it no longer names is forgotten.
   datasets.sync([{ ...entry('a', '3'), cases: [stored('two')] }]);
   await flush();
-  assert.deepEqual(reads(), ['a', 'b', 'b']);
+  assert.deepEqual(reads, ['a', 'b', 'b']);
   assert.equal(datasets.get('a')?.cases[0]?.caseId, 'two');
   assert.equal(datasets.get('b'), undefined);
+
+  datasets.sync(undefined);
+  assert.deepEqual(datasets.all, [], 'a list that is gone takes its cases with it');
+});
+
+test('a dataset is taken from whichever of the list and its own read is newer', async () => {
+  const { newestStoredDataset } = await import('./eval-stored-datasets.js');
+  const listed = { ...entry('a', '2'), cases: [stored('listed')] };
+  const own = (updatedAt: string, datasetId = 'a') => ({
+    dataset: { ...entry(datasetId, updatedAt), items: [] },
+    cases: [stored('own')],
+    references: { own: { headRef: 'fix' } },
+  });
+  const caseOf = (...args: Parameters<typeof newestStoredDataset>) =>
+    newestStoredDataset(...args)?.cases[0]?.caseId;
+  assert.equal(caseOf(listed, undefined), 'listed');
+  assert.equal(caseOf(listed, own('1')), 'listed');
+  assert.deepEqual(newestStoredDataset(listed, own('1'))?.references, own('1').references);
+  assert.equal(caseOf(listed, own('2')), 'own');
+  assert.equal(caseOf(listed, own('3')), 'own');
+  assert.equal(caseOf(listed, own('3', 'b')), 'listed');
+  assert.equal(caseOf(entry('a', '9'), own('1')), 'own', 'an older gateway lists no cases');
+  assert.equal(caseOf(undefined, own('1')), 'own');
+  assert.equal(caseOf(entry('a'), undefined), undefined);
 });

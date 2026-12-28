@@ -23,7 +23,7 @@ import {
   evalImportStoredCase,
   type EvalImportTarget,
 } from './eval-import-model.js';
-import type { EvalStoredCases } from './eval-live-trials.js';
+import type { EvalStoredDataset } from './eval-live-trials.js';
 
 /** Trial records read at once. Each names a whole package, so a long selection is not one burst. */
 const READS = 4;
@@ -65,7 +65,7 @@ export interface EvalImportOutcome {
 export async function saveEvalImport(
   targets: readonly EvalImportTarget[],
   destination: EvalImportDestination,
-  stored: readonly EvalStoredCases[],
+  stored: readonly EvalStoredDataset[],
   progress: (text: string) => void,
 ): Promise<EvalImportOutcome> {
   const outcome: EvalImportOutcome = {

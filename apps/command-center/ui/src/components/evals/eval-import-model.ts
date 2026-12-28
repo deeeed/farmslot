@@ -21,7 +21,7 @@ import {
 
 import {
   evalCaseKeys,
-  type EvalStoredCases,
+  type EvalStoredDataset,
   evalTargetKeys,
   type EvalTrialRow,
   type EvalTrialTarget,
@@ -49,7 +49,7 @@ function targetKey(target: EvalTrialTarget, run: EvalTrialRow): string {
 /** Every live trial grouped by target, the most recently run first. */
 export function evalImportTargets<T extends EvalTrialRow>(
   runs: readonly T[],
-  datasets: readonly EvalStoredCases[],
+  datasets: readonly EvalStoredDataset[],
 ): EvalImportTarget<T>[] {
   const saved = new Map<string, Set<string>>();
   for (const { dataset, cases } of datasets)
