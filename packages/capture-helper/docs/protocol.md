@@ -16,7 +16,7 @@ Example shape:
 {
   "name": "@farmslot/capture-helper",
   "binary": "capture-helper",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "capabilities": [
     "record_session_snapshot",
     "record_session_timing_v1",
@@ -217,7 +217,8 @@ and transparently proxies all ScreenCaptureKit commands (`record`, `stream`,
 
 - Multiple `record`, `stream`/`capture`, `snapshot`, `list`, `resolve`, and
   `doctor` sessions run concurrently inside the single broker process without
-  `capture_busy`.
+  `capture_busy`. The one exception, since 2.2.0, is a second `record` of a window
+  that is already being recorded (see below).
 - Each session has isolated `stdout` (binary-safe, e.g. framed H.264 or JSON),
   `stderr` JSON events, `stdin` commands, `windowIndex` namespaces, relative-path
   resolution against the client's working directory, and signal/disconnect
@@ -292,7 +293,7 @@ stdin and stdout carry one JSON object per line. The first stdout line is `hello
   "type": "hello",
   "protocol": "serve_ndjson_v1",
   "ops": ["snapshot", "resolve", "list"],
-  "brokerVersion": "2.1.0",
+  "brokerVersion": "2.2.0",
   "brokerPid": 4242,
   "brokerStartedAtUnixSeconds": 1797904728,
   "maxRequestBytes": 65536,

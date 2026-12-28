@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.2.0 - 2026-12-28
+
+- `doctor` reports a missing Accessibility grant as `accessibility_not_trusted` with the steps to fix it. It is a warning: only the Simulator content crop needs it.
+- Stream protocol v2 `added`, `reconfigured` and `geometry` events carry `untrustedReason` while `geometryTrusted` is false.
+- `permissions` reports `accessibilityTrusted` next to the Screen Recording state.
+- Refuse a second `record` of a window that is already being recorded with `capture_busy`. Recordings of different windows, and a stream plus a recording of one window, still run together.
+- Join the broker that owns the host even when it listens on another socket, instead of reporting `capture_busy`.
+- Add `CAPTURE_HELPER_OUTPUT_ROOTS` (`output_roots_v1`): limit where a caller's recordings, sidecars and snapshots may be written.
+- Start automatic brokers outside the starting caller's working directory and process tree, and without its `PATH`, `TMPDIR` or credentials.
+- `cropMode:"content"` crops Device Hub (Xcode 27+) simulator windows to the device screen, like Simulator.app windows, and no longer trusts the window of a device whose name only contains the requested one.
+- An outdated-broker error asks the caller to wait for the shared broker to exit when idle, instead of suggesting to stop it.
+
 ## 2.1.0 - 2026-12-22
 
 - Add `capture-helper serve` (macOS, capability `serve_ndjson_v1`): `list`, `resolve` and `snapshot` requests as JSON lines over one persistent broker connection, without a process start per call. A lost broker fails the unanswered requests and ends the process; it is never respawned mid-session.
