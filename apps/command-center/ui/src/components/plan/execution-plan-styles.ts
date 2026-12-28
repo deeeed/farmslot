@@ -6,8 +6,8 @@ export const executionPlanStyles = css`
   /* The app shell's .fa-screen-body clips its children (overflow: hidden), so #plan owns its
      scrolling: a bounded vertical scroll container for every tab (Graph, Queue, Ideas). */
   :host {
-    /* What stays pinned below the summary strip starts here. */
-    --plan-sticky-top: 70px;
+    /* What stays pinned starts below the summary strip; the panel measures it. */
+    --plan-sticky-top: 8px;
     display: block;
     flex: 1 1 auto;
     height: 100%;
@@ -41,9 +41,6 @@ export const executionPlanStyles = css`
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
   }
   @media (max-width: 720px) {
-    :host {
-      --plan-sticky-top: 8px;
-    }
     .strip {
       position: static;
     }

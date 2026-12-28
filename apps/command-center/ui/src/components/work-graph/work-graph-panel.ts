@@ -402,14 +402,14 @@ export class WorkGraphPanel extends LitElement {
       const { selectedId } = resolveWorkGraphSelection(this.scopedGraphs(), '');
       this.selectedGraphId = selectedId;
     }
-    this.writeUrlState();
+    this.writeUrlState('replace-route');
   }
 
   private focusGraph(graphId: string, mode: 'dag' | 'swimlanes' = 'dag', nodeId = '') {
     this.selectedGraphId = graphId;
     this.viewMode = mode;
     this.selectedNodeKey = nodeId ? `${graphId}:${nodeId}` : '';
-    this.writeUrlState();
+    this.writeUrlState('replace-route');
     this.revealNarrowBoard();
   }
 
@@ -428,7 +428,7 @@ export class WorkGraphPanel extends LitElement {
     this.selectedGraphId = graphId;
     if (!isWorkGraphBoardView(this.viewMode)) this.viewMode = 'dag';
     if (!this.selectedNodeKey.startsWith(`${graphId}:`)) this.selectedNodeKey = '';
-    this.writeUrlState();
+    this.writeUrlState('replace-route');
     this.revealNarrowBoard();
   }
 
@@ -471,8 +471,9 @@ export class WorkGraphPanel extends LitElement {
 
   /** The run panel closes itself first; a full-width board returns to the split before closing. */
   private closeOnEscape(): boolean {
-    if (this.runPanelOpen || !isWorkGraphBoardView(this.viewMode) || !this.selectedGraphId)
-      return false;
+    if (this.runPanelOpen || !isWorkGraphBoardView(this.viewMode)) return false;
+    // A linked plan that is still loading has no board to close; keep its address.
+    if (!this.scopedGraphs().some((entry) => entry.graph.id === this.selectedGraphId)) return false;
     if (this.fullBoard && !this.split.narrow) this.setFullBoard(false);
     else this.backToInventory();
     return true;

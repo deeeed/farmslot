@@ -13,6 +13,23 @@ const PROJECT = 'demo-app-farm';
 const PLANS = 40;
 const planId = (index) => `wg_plan_${String(index).padStart(2, '0')}`;
 
+/** The seed writes runs, plans and a backlog: only ever into the proof's own temporary root. */
+function assertPrivate(resultFile, rest) {
+  const root = path.dirname(resultFile);
+  const own = [
+    'FARMSLOT_HOME',
+    'FARMSLOT_ROOT',
+    'FARMSLOT_RUNS_DIR',
+    'FARMSLOT_WORK_GRAPH_DIR',
+    'FARMSLOT_BACKLOG_FILE',
+    'FARMSLOT_PROJECTS_DIR',
+  ].every((name) => process.env[name]?.startsWith(`${root}${path.sep}`));
+  if (rest.length || !/[\\/]wbp-[^\\/]+$/.test(root) || !own) {
+    console.error('This proof takes no arguments. See the comment at the top of the script.');
+    process.exit(2);
+  }
+}
+
 /** Runs in its own process, in the gateway's environment, before the gateway boots. */
 async function seed(resultFile) {
   const { createRun, getRun, persistRunNow, updateRun } =
@@ -43,7 +60,14 @@ async function seed(resultFile) {
     },
     { kind: 'principal', principalId: 'test-automation' },
   );
+  const { item: liveItem } = await createBacklogItem(
+    { project: PROJECT, title: 'Document exports', sourceKind: 'manual', flowType: 'dev' },
+    { kind: 'principal', principalId: 'test-automation' },
+  );
   await flushBacklogForTests();
+  const { id: live } = createRun({ flowType: 'dev', project: PROJECT, ticketOrPr: 'APP-16' });
+  updateRun(live, { status: 'reviewing', backlogItemId: liveItem.id });
+  await persistRunNow(getRun(live), 'plan split proof seed');
   const runStep = {
     kind: 'backlog',
     backlogItemId: item.id,
@@ -90,10 +114,11 @@ async function seed(resultFile) {
     };
     writeFileSync(path.join(graphs, `${id}.json`), JSON.stringify(snapshot));
   }
-  writeFileSync(resultFile, JSON.stringify({ parked, other }));
+  writeFileSync(resultFile, JSON.stringify({ parked, other, live }));
 }
 
 const STATE = `
+  const deepest=()=>{let f=document.activeElement;while(f?.shadowRoot?.activeElement)f=f.shadowRoot.activeElement;return f;};
   const box=e=>{const b=e?.getBoundingClientRect();return b&&b.width>0?[b.left,b.right,b.top,b.bottom].map(Math.round):null;};
   const layout=n=>all.find(e=>e.dataset?.testid===n);
   const slots=n=>[...(layout(n)?.children??[])].map(box);
@@ -107,8 +132,10 @@ const STATE = `
     selected:all.filter(e=>e.getAttribute('aria-selected')==='true'&&e.dataset.rowId).map(e=>e.dataset.rowId),
     listScroll:list?.scrollTop??-1,pressedAt:window.__pressedAt??-1,listRoom:list?list.scrollHeight-list.clientHeight:0,
     pageScroll:plan?.scrollTop??-1,close:text(id('work-graph-close-board')??id('plan-run-close')),
-    full:text(id('work-graph-full-board')),
-    focus:(()=>{let f=document.activeElement;while(f?.shadowRoot?.activeElement)f=f.shadowRoot.activeElement;return f?.dataset?.rowId??'';})(),
+    full:text(id('work-graph-full-board')),popover:Boolean(id('connection-details-popover')),
+    afk:id('plan-afk-mode-status')?.getAttribute('href')??'',focusText:text(deepest()),
+    stripBottom:Math.round(all.find(e=>e.dataset?.testid==='plan-slot-multiplexer-strip')?.getBoundingClientRect().bottom??0),
+    focus:deepest()?.dataset?.rowId??'',
     inside:all.filter(e=>shown(e)&&['EXECUTION-PLAN-PANEL','WORK-GRAPH-PANEL','RUN-DETAIL'].includes(e.tagName)
       &&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName)};`;
 const PANEL_LIST = `(()=>{const walk=r=>{for(const e of r.querySelectorAll('*')){
@@ -214,6 +241,12 @@ async function main() {
     measured.switch = { scrolled, pressedAt: seen.pressedAt, after: seen.listScroll };
     assert.ok(seen.pressedAt > 0, 'the list was scrolled at the press');
     assert.equal(seen.listScroll, seen.pressedAt, 'switching plans never moves the list');
+    assert.match(seen.afk, new RegExp(planId(21)), 'the AFK link follows the open plan');
+    await drive.click("id('connection-host-pill')");
+    await drive.reach((s) => s.popover, 'connection details over the board');
+    await press('Escape');
+    seen = await drive.reach((s) => !s.popover, 'Escape closes them');
+    assert.equal(seen.board, 'split', 'and not the board under them');
     log('switching plans', JSON.stringify(measured.switch));
     await drive.shot('1440-plan-board-switched');
 
@@ -258,6 +291,7 @@ async function main() {
     seen = await drive.reach((s) => s.run === 'split' && s.runLoaded, "a step's run link");
     assert.equal(seen.runId, runs.parked);
     assert.match(seen.hash, /^#plan\?.*node=api/);
+    assert.ok(seen.runSlots[1][2] >= seen.stripBottom, 'the run starts below the pinned summary');
 
     await open({ page }, '#plan?tab=queue');
     const lane = (id) =>
@@ -276,8 +310,21 @@ async function main() {
     await drive.reach((s) => s.runId === runs.other && s.runLoaded, 'one press switches the run');
     await drive.click("id('plan-run-close')");
     await drive.reach((s) => s.run === 'list-only' && !s.hash.includes('run='), 'Close closes it');
+    await drive.reach((s) => s.focusText === 'Open', 'focus returns to the Open button');
     await drive.click(lane(runs.parked));
     await drive.reach((s) => s.run === 'split' && s.runLoaded, 'the run reopens');
+    await drive.click("id('plan-tab-graph')");
+    await drive.reach((s) => s.run === 'list-only' && !s.runId, 'another tab closes the run');
+    await drive.click("id('plan-tab-queue')");
+    await drive.click("id('backlog-active-run')");
+    seen = await drive.reach((s) => s.runId === runs.live && s.runLoaded, 'a live queue run');
+    sideBySide(seen.runSlots, 1440);
+    assert.match(seen.hash, /^#plan\?.*tab=queue/);
+    await drive.shot('1440-queue-live-run-split');
+    await press('Escape');
+    await drive.reach((s) => s.run === 'list-only', 'Escape closes the live run');
+    await drive.click(lane(runs.parked));
+    await drive.reach((s) => s.runId === runs.parked && s.runLoaded, 'the parked run again');
     await reload({ page });
     await drive.reach((s) => s.run === 'split' && s.runLoaded, 'a reload keeps the run open');
     await drive.click("id('plan-run-open-full')");
@@ -312,15 +359,17 @@ async function main() {
     assert.equal(seen.close, '← Back to list');
     await drive.shot('390-queue-run');
     await drive.click("id('plan-run-close')");
-    await drive.reach((s) => s.run === 'list-only', 'back on the queue');
+    await drive.reach((s) => s.focusText === 'Open', 'back on the row that opened it');
     return measured;
   }
 
   await runProof(fileURLToPath(import.meta.url), STATE, prove);
 }
 
-if (process.argv[2]) {
-  await seed(process.argv[2]);
+const [resultFile, ...rest] = process.argv.slice(2);
+if (resultFile === undefined) await main();
+else {
+  assertPrivate(resultFile, rest);
+  await seed(resultFile);
   process.exit(0);
 }
-await main();
