@@ -123,6 +123,36 @@ async function proveDatasetPanel(context, size) {
   assert.match((await drive.state()).hash, /q=checkout/, 'the search is back in the link');
 }
 
+/** An unsaved dataset is typed into the list, so closing the panel beside it keeps the form. */
+async function proveDraftKept(context) {
+  const { drive, runs } = context;
+  await open(context, `${DATASETS}&dataset=${runs.pinned}`);
+  await reach(context, (s) => s.mode === 'split', 'a linked dataset');
+  await drive.click("id('eval-create-dataset')");
+  await drive.type("id('eval-dataset-name')", 'Half typed');
+  await drive.read("id('eval-dataset-save').focus()");
+  await escape(context);
+  await reach(context, (s) => s.mode === 'list-only', 'Escape closes the panel');
+  assert.equal(await drive.read("return id('eval-dataset-name')?.value"), 'Half typed');
+}
+
+/** What run detail links to its own page opens that page, never Evals under the run's address. */
+async function proveRunLinks(context) {
+  const { drive, runs } = context;
+  await open(context, `#evals?view=results&evalMode=live&evalHold=${runs.passed}`);
+  await reach(context, (s) => s.mode === 'split' && /cart total/.test(s.detail), 'a linked run');
+  await drive.click("id('run-artifacts-toggle')");
+  await drive.type("all.find(e=>e.placeholder==='Filter files'&&shown(e))", 'a');
+  await until(
+    () =>
+      drive.read(
+        `return location.hash.startsWith('#run/${runs.passed}')&&!all.some(e=>e.tagName==='EVAL-COCKPIT'&&shown(e))
+          &&all.some(e=>e.tagName==='RUN-DETAIL'&&shown(e));`,
+      ),
+    'filtering its files opens the run page',
+  );
+}
+
 /** Two trials of one change side by side, picked from the list. */
 async function proveComparison(context) {
   await open(context, '#evals?view=results&compare=bench-review-1');
@@ -166,5 +196,13 @@ export async function proveSplit(context, size) {
     log(name, 'ok');
   }
   await proveDatasetPanel(context, size);
-  if (size === 'desktop') await proveComparison(context);
+  await open(context, `${DATASETS}&dataset=${runs.pinned}`);
+  await drive.click(
+    "all.find(e=>e.tagName==='BUTTON'&&text(e)==='Refresh'&&e.closest('.eval-split-body')&&shown(e))",
+  );
+  await reach(context, (s) => /Pinned dev/.test(s.detail), 'Refresh is in reach beside the detail');
+  if (size !== 'desktop') return;
+  await proveComparison(context);
+  await proveDraftKept(context);
+  await proveRunLinks(context);
 }

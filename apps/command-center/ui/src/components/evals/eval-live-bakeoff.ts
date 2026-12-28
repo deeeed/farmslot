@@ -22,6 +22,7 @@ import '../runs/run-detail.js';
 
 import { getResourceCache } from '../../resource-cache.js';
 import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../state.js';
+import { hashRoute } from '../../utils/url-state.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -172,8 +173,24 @@ export class EvalLiveBakeoff extends LitElement {
       <small>Run ${run.id.slice(0, 8)}</small>
     </article>`;
   }
+  /**
+   * Run detail writes its artifact and evidence choices as links to the run's own page, some without
+   * a navigation. The page then has to follow, or Evals would stay shown under another address.
+   */
+  private readonly followRunLink = () => {
+    const runId = this.inspecting;
+    requestAnimationFrame(() => {
+      if (this.isConnected && hashRoute() === `run/${runId}`)
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+  };
   private runPanel() {
-    return html`<div class="run-panel">
+    return html`<div
+      class="run-panel"
+      @click=${this.followRunLink}
+      @input=${this.followRunLink}
+      @keydown=${this.followRunLink}
+    >
       ${this.held ? html`<div class="eval-panel">${this.receipt()}</div>` : nothing}
       <run-detail .runId=${this.inspecting} embedded></run-detail>
     </div>`;

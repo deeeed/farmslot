@@ -72,7 +72,8 @@ export class EvalDatasetView extends LitElement {
     this.benchQuery.setQuery(datasetId ? resourceQuery(Methods.EVAL_BENCH_GET, {}) : undefined);
   }
   private choose(datasetId: string, history: ViewStateHistory = 'push') {
-    this.editing = '';
+    // A new dataset is typed into the list, which stays as it is.
+    if (this.editing === 'case') this.editing = '';
     if (datasetId && !this.view.get(fields.dataset)) this.listFilters.hold(this.view);
     this.view.update((v) => {
       v.set(fields.dataset, datasetId);
@@ -95,6 +96,7 @@ export class EvalDatasetView extends LitElement {
     void this.benchQuery.retry();
   };
   private saved(datasetId: string) {
+    this.editing = '';
     this.choose(datasetId);
     this.refresh();
   }
@@ -178,14 +180,14 @@ export class EvalDatasetView extends LitElement {
       ${form === 'case' ? 'Add case' : 'New dataset'}
     </button>`;
   }
+  private refreshButton() {
+    return html`<button class="eval-button" @click=${this.refresh}>Refresh</button>`;
+  }
   private datasets() {
     return html`<div class="eval-cockpit">
       <div class="eval-panel-head">
         <h2>Saved datasets</h2>
-        <div class="bar">
-          <button class="eval-button" @click=${this.refresh}>Refresh</button>
-          ${this.editButton('dataset')}
-        </div>
+        <div class="bar">${this.refreshButton()}${this.editButton('dataset')}</div>
       </div>
       ${this.editing === 'dataset' ? this.editor('') : nothing} ${this.datasetCards()}
     </div>`;
@@ -205,7 +207,9 @@ export class EvalDatasetView extends LitElement {
   private inspector() {
     const state = this.detail.state;
     const data = state.data;
-    if (!data) return notice(state, 'dataset');
+    if (!data)
+      return html`${notice(state, 'dataset')}
+        <div class="bar">${this.refreshButton()}</div>`;
     const { dataset, cases } = data;
     const selected = this.view.get(fields.caseId);
     const strict = this.view.get(fields.strict) === 'unnudged';
@@ -242,7 +246,10 @@ export class EvalDatasetView extends LitElement {
           ${renderCoverageCheck(
             this.coverage,
             cases.map((entry) => this.coverageTarget(entry)),
-          )}${this.editButton('case')}${this.launchButton(dataset.datasetId, cases.length)}
+          )}${this.refreshButton()}${this.editButton('case')}${this.launchButton(
+            dataset.datasetId,
+            cases.length,
+          )}
         </div>
       </div>
       ${this.editing === 'case' ? this.editor(dataset.datasetId) : nothing}
