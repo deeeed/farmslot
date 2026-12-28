@@ -2,6 +2,8 @@ import {
   DeviceControlRefusal,
   type DeviceInventoryFleetParams,
   type DeviceInventoryFleetResult,
+  type DeviceInventorySource,
+  type DeviceInventoryTool,
   type FleetDevice,
   type FleetDeviceMachine,
   type Principal,
@@ -25,7 +27,7 @@ import {
   type LeaseViewer,
   sharedLeaseView,
 } from './device-fleet-model.js';
-import { readDeviceInventory } from './device-inventory.js';
+import { isEmulatorTransport, readDeviceInventory } from './device-inventory.js';
 import { getNode } from './machine-registry.js';
 import { loadFleetStatus } from './state.js';
 
@@ -50,8 +52,27 @@ async function configuredDevices(slotIds: readonly string[]) {
   return { devices, problems };
 }
 
+const NEEDS_TOOL: Record<DeviceInventoryTool, (device: SlotDevice) => boolean> = {
+  simctl: ({ platform }) => platform === 'ios',
+  adb: ({ platform }) => platform === 'android',
+  emulator: ({ platform, avd, identity }) =>
+    platform === 'android' && Boolean(avd || (identity && isEmulatorTransport(identity.value))),
+};
+
+/** A tool nobody installed is a problem only on a machine whose slots configure a device for it. */
+function machineSources(
+  sources: readonly DeviceInventorySource[],
+  configured: readonly SlotDevice[],
+): DeviceInventorySource[] {
+  return sources.flatMap((source) => {
+    if (source.ok || !source.notInstalled) return [source];
+    if (!configured.some(NEEDS_TOOL[source.tool])) return [];
+    return [{ ...source, detail: `${source.tool} is not installed on this host` }];
+  });
+}
+
 /** The tools answer for the host, so one slot's checkout is enough to ask them. */
-async function readMachine(
+export async function readMachine(
   machine: string,
   slotIds: readonly string[],
   refresh: boolean,
@@ -65,7 +86,7 @@ async function readMachine(
         machine,
         online,
         collectedAt: inventory.collectedAt,
-        sources: inventory.sources,
+        sources: machineSources(inventory.sources, configured),
         ...(problems.length ? { detail: problems.join('; ') } : {}),
       },
       devices: buildFleetDevices(machine, inventory.devices, configured),

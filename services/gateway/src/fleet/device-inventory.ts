@@ -309,6 +309,15 @@ const TOOL_RUNS: ToolRun[] = [
   { tool: 'emulator', cmd: 'emulator -list-avds', parse: parseEmulatorAvds },
 ];
 
+/** True only when the error names the tool's own binary: a broken wrapper also exits 127. */
+function isToolMissing({ tool, cmd }: ToolRun, stderr: string): boolean {
+  const binary = cmd.split(' ')[0];
+  const wording =
+    `(^|[\\s:])${binary}: (command )?not found$|command not found: ${binary}$|` +
+    `spawn ${binary} ENOENT|^xcrun: error: unable to find utility "${tool}"`;
+  return new RegExp(wording, 'm').test(stderr);
+}
+
 /**
  * The slot on `machine` whose configured resources name each identity.
  *
@@ -413,16 +422,15 @@ export async function readDeviceInventory(
   // fails open on. An unavailable node/transport throws; its devices cannot be inferred locally.
   const answers = await Promise.all(
     TOOL_RUNS.map(async (run) => {
+      const unread = (detail: string, missing = false) => {
+        const source: DeviceInventorySource = { tool: run.tool, ok: false, detail };
+        if (missing) source.notInstalled = true;
+        return { source, devices: [] as DeviceInventoryEntry[] };
+      };
       const result = await deps.exec(slotId, slotVars.repo, run.cmd, TOOL_TIMEOUT_MS);
       if (result.exitCode !== 0) {
-        return {
-          source: {
-            tool: run.tool,
-            ok: false,
-            detail: result.stderr?.trim() || `exit ${result.exitCode}`,
-          } satisfies DeviceInventorySource,
-          devices: [] as DeviceInventoryEntry[],
-        };
+        const stderr = result.stderr?.trim() ?? '';
+        return unread(stderr || `exit ${result.exitCode}`, isToolMissing(run, stderr));
       }
       try {
         return {
@@ -433,16 +441,8 @@ export async function readDeviceInventory(
         // Handled, not swallowed: output we cannot parse is output we cannot
         // treat as evidence, so the source is marked unread and the rule above
         // fails open for the keys it covers.
-        return {
-          source: {
-            tool: run.tool,
-            ok: false,
-            detail: `unparseable ${run.tool} output: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          } satisfies DeviceInventorySource,
-          devices: [] as DeviceInventoryEntry[],
-        };
+        const reason = error instanceof Error ? error.message : String(error);
+        return unread(`unparseable ${run.tool} output: ${reason}`);
       }
     }),
   );

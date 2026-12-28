@@ -96,6 +96,8 @@ export interface DeviceInventorySource {
   ok: boolean;
   /** The tool's own failure text, when it failed. */
   detail?: string;
+  /** Set only with `ok: false`: the tool's binary is missing, rather than broken or slow. */
+  notInstalled?: boolean;
 }
 
 export interface DeviceInventoryResult {
