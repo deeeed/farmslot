@@ -76,7 +76,15 @@ test('hosts that are offline or lost a tool keep a section that says so', () => 
       {
         ...host,
         machine: 'work',
-        sources: [{ tool: 'adb', ok: false, detail: 'command not found' }],
+        sources: [
+          { tool: 'adb', ok: false, detail: 'device offline' },
+          {
+            tool: 'emulator',
+            ok: false,
+            notInstalled: true,
+            detail: 'zsh:1: command not found: emulator',
+          },
+        ],
       },
     ],
   };
@@ -89,7 +97,7 @@ test('hosts that are offline or lost a tool keep a section that says so', () => 
     [
       ['mini', [], 1],
       ['pro', ['Host offline', 'Node not seen'], 0],
-      ['work', ['adb failed: command not found'], 0],
+      ['work', ['adb failed: device offline', 'emulator is not installed on this host'], 0],
     ],
   );
   assert.deepEqual(
