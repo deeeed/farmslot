@@ -187,6 +187,7 @@ function dependencies(
   } = overrides;
   return {
     authorizeEvidenceAttestation: () => approver,
+    authorizePublicationAdoption: () => approver,
     repository: async () => 'owner/repo',
     discover: async () => null,
     github: {

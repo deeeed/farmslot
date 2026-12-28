@@ -160,6 +160,7 @@ function request(run: Run): RunAdoptPublishedPrAttestedParams {
 function dependencies(overrides: Partial<Dependencies> = {}): Dependencies {
   return {
     authorizeEvidenceAttestation: () => approver,
+    authorizePublicationAdoption: () => approver,
     repository: async () => 'owner/repo',
     discover: async () => 192,
     github: makeGitHubFake(),

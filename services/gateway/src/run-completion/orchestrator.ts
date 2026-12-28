@@ -104,7 +104,10 @@ import {
 import { timeCompletePhase } from './phase-timing.js';
 import { PR_PROSE_ARTIFACT } from './pr-body-render.js';
 import {
+  assertPublicationRepository,
   markPRReady,
+  pendingPublicationBody,
+  pendingPublicationTitle,
   postPRComment,
   shouldPostWorkerReportComment,
   updatePRTitle,
@@ -1355,6 +1358,7 @@ export async function runCompletionPipeline(
     ciRepo &&
     prNumber
   ) {
+    assertPublicationRepository(ciRepo);
     const headSha = await snapshotHeadSha(updatedRun);
     if (!headSha) throw new Error('Cannot publish completion without a captured HEAD');
     const baseBranch = await publicationBaseForRun(
@@ -1540,19 +1544,6 @@ export async function createPrFromApprovedPackage(
   });
 }
 
-function pendingPublicationTitle(prPackage: ReadyGatePrPackage): string {
-  return `chore: prepare farmslot publication ${prPackage.id}`;
-}
-
-function pendingPublicationBody(prPackage: ReadyGatePrPackage): string {
-  return [
-    '## Summary',
-    `Farmslot is preparing publication package ${prPackage.id}.`,
-    '',
-    'Validated evidence links have not been finalized yet. Farmslot will replace this placeholder before publication is marked ready.',
-  ].join('\n');
-}
-
 async function isPendingDraftOwnedByPackage(
   ciRepo: string,
   prNumber: number,
@@ -1664,7 +1655,7 @@ export async function publishCompletionPackage(
     const pv = await loadProjectVars(run.project).catch(() => null);
     const ciRepo: string | null = (pv?.projectJson as any)?.ci?.repo ?? null;
     flags.ciRepo = ciRepo;
-    if (!ciRepo) throw new Error('no ci.repo configured');
+    assertPublicationRepository(ciRepo);
     const baseBranch = await assertPreparedPublicationBaseCurrent(
       run,
       approvedPackage,

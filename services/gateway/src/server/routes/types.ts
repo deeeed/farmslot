@@ -10,6 +10,7 @@ import type { GatewayAuthRuntime } from '../../security/auth.js';
 import { authorizeGatewayMethod } from '../../security/authorization.js';
 import {
   authorizeEvidenceAttestation,
+  authorizePublicationAdoption,
   authorizeVisualClaimReview,
 } from '../../security/evidence-attestation.js';
 import { currentSessionOriginator } from '../../security/work-originator.js';
@@ -136,6 +137,8 @@ export function createRunRouteContext(
     callerConnected: () => isActiveClient(state),
     authorizeEvidenceAttestation: (action) =>
       authorizeEvidenceAttestation(authRuntime, attestationSession, action),
+    authorizePublicationAdoption: () =>
+      authorizePublicationAdoption(authRuntime, attestationSession),
     authorizeVisualClaimReview: (kind, policy) =>
       authorizeVisualClaimReview(authRuntime, attestationSession, kind, policy),
     authorizeSourceSelections: () =>

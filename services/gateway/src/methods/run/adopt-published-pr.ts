@@ -12,6 +12,7 @@ import {
   PipelineSteps,
   pipelineStepsForRun,
   PUBLICATION_ADOPTION_ACTION,
+  type PublicationAdopter,
   type PublicationAdoptionMatch,
   type Run,
   type RunAdoptPublishedPrParams,
@@ -42,6 +43,12 @@ import { withRunSources } from '../../sources/runtime.js';
 
 import type { releaseCompletedRunSlot } from './lifecycle-control.js';
 import {
+  adoptionIdentity,
+  assertMatchingPublication,
+  assertPublicationRun,
+  assertSameAdoption,
+} from './publication-adoption-checks.js';
+import {
   comparePublishedContent,
   type PublishedContentComparison,
 } from './publication-content-match.js';
@@ -57,7 +64,10 @@ interface PublishedPrFacts {
 }
 
 export interface PublicationAdoptionDependencies {
+  /** A person on a device session; required to attest a head. */
   authorizeEvidenceAttestation?: () => EvidenceAttestationApprover;
+  /** That person, or a global-admin service; enough for a verified content match. */
+  authorizePublicationAdoption?: () => PublicationAdopter;
   repository?: (run: Run) => Promise<string | undefined>;
   github?: GitHubService;
   discover?: typeof findPRNumber;
@@ -113,55 +123,6 @@ function contentMismatchMessage(
   );
 }
 
-function adoptionIdentity(run: Run): string {
-  return JSON.stringify({
-    generation: run.engineState?.generation ?? 0,
-    archivedAt: run.archivedAt ?? null,
-    project: run.project,
-    branch: run.branch,
-    status: run.status,
-    sourcePlan: run.sourcePlan,
-    sourceProvenance: run.sourceProvenance,
-    gate: run.engineState?.publishGate,
-    prNumber: run.prNumber,
-    publications: run.prPublications,
-    decisions: run.decisions,
-  });
-}
-
-function assertPublicationRun(run: Run): void {
-  if (
-    run.readOnly ||
-    !['dev', 'fix-bug'].includes(run.flowType) ||
-    run.completionPolicy === 'artifact-only'
-  )
-    throw new Error(
-      'Only writable dev or fix-bug publication runs accept human-published PR adoption',
-    );
-  if (!run.branch) throw new Error('Publication adoption requires the retained run branch');
-  if (run.engineState?.publishGate?.publicationStatus === 'pending_publish')
-    throw new Error('Reconcile the in-flight publication before adoption');
-}
-
-function assertMatchingPublication(run: Run, repository: string, number: number): void {
-  const numbers = [run.prNumber, run.engineState?.publishGate?.prNumber, run.prWork?.pr.number];
-  if (numbers.some((entry) => entry != null && entry > 0 && entry !== number))
-    throw new Error('The run already links a different PR');
-  for (const publication of run.prPublications ?? []) {
-    if (
-      publication.pr.repo.toLowerCase() !== repository.toLowerCase() ||
-      publication.pr.number !== number
-    )
-      throw new Error('The run already records a different publication');
-  }
-  for (const link of run.links ?? []) {
-    if (link.label.toLowerCase() !== 'pr') continue;
-    const ref = parseGitHubPullUrl(link.url);
-    if (!ref || ref.repo.toLowerCase() !== repository.toLowerCase() || ref.number !== number)
-      throw new Error('The run already links a different publication repository or PR');
-  }
-}
-
 function unavailableReadiness(error: unknown): RunGatePrerequisiteReason[] {
   return [
     {
@@ -189,11 +150,15 @@ export async function runAdoptPublishedPr(
   emit: (event: string, payload: unknown) => void,
   dependencies: PublicationAdoptionDependencies = {},
 ): Promise<RunAdoptPublishedPrResult> {
-  const authorize = dependencies.authorizeEvidenceAttestation;
+  // Any attestation field asks for a person's word; a plain request rests on the content match.
+  const authorize: (() => PublicationAdopter) | undefined =
+    params.attestReviewedPublication !== undefined || params.headSha !== undefined
+      ? dependencies.authorizeEvidenceAttestation
+      : dependencies.authorizePublicationAdoption;
   if (!authorize)
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
-      'Publication adoption requires an authenticated person attestation',
+      'Publication adoption requires an authenticated person or global-admin service',
     );
   const approver = authorize();
   // Without an attestation the PR must carry the reviewed patch; with one, a person vouches for the head.
@@ -221,12 +186,7 @@ export async function runAdoptPublishedPr(
   const previous = initial.engineState?.publishGate?.humanPublicationAdoption;
   let receipt: HumanPublicationAdoptionReceipt | undefined = previous;
   if (previous) {
-    if (
-      previous.repository.toLowerCase() !== ref.repo.toLowerCase() ||
-      previous.prNumber !== ref.number ||
-      (headSha !== undefined && previous.headSha !== headSha)
-    )
-      throw new Error('Conflicting human publication adoption');
+    assertSameAdoption(previous, ref, headSha, approver);
   } else {
     const repository = await (
       dependencies.repository ??
@@ -361,12 +321,7 @@ export async function runAdoptPublishedPr(
     if (!current) throw new Error('Publication run became unavailable');
     const concurrent = current.engineState?.publishGate?.humanPublicationAdoption;
     if (concurrent) {
-      if (
-        concurrent.repository.toLowerCase() !== ref.repo.toLowerCase() ||
-        concurrent.prNumber !== ref.number ||
-        (headSha !== undefined && concurrent.headSha !== headSha)
-      )
-        throw new Error('Conflicting human publication adoption');
+      assertSameAdoption(concurrent, ref, headSha, approver);
       receipt = concurrent;
     } else if (adoptionIdentity(current) !== identity) {
       throw new Error('Publication run changed during verification');

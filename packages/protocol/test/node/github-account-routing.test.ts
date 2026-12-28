@@ -13,6 +13,7 @@ import {
   githubAccountsRoutingPath,
   readLocalGitHubAccountRouting,
   resolveLocalGitHubAccountForOwner,
+  resolveLocalGitHubAccountForWrite,
 } from '../../src/node/github-account-routing.js';
 
 function makeTempHome(t: test.TestContext): string {
@@ -201,4 +202,25 @@ test('extractGitHubOwnerFromRepo and extractGitHubOwnerFromRestPath parse common
     'Org-1',
   );
   assert.equal(extractGitHubOwnerFromRestPath('user'), undefined);
+});
+
+test('a write needs a mapped owner only when github-accounts.json exists', (t) => {
+  const home = makeTempHome(t);
+  const env: Record<string, string> = { FARMSLOT_HOME: home };
+  assert.equal(resolveLocalGitHubAccountForWrite('deeeed/app', { env }), undefined);
+  writeFileSync(
+    path.join(home, GITHUB_ACCOUNTS_ROUTING_FILENAME),
+    JSON.stringify({ MetaMask: 'work-user' }),
+  );
+  assert.equal(resolveLocalGitHubAccountForWrite('metamask/app', { env }), 'work-user');
+  assert.throws(
+    () => resolveLocalGitHubAccountForWrite('deeeed/app', { env }),
+    (error: unknown) =>
+      error instanceof GitHubAccountRoutingError &&
+      /"deeeed" has no mapped account in .*github-accounts\.json/.test(error.message),
+  );
+  assert.throws(() => resolveLocalGitHubAccountForWrite('not-a-repo', { env }), /cannot be read/);
+  // The environment overlay maps owners too.
+  const overlaid = { ...env, FARMSLOT_GITHUB_ACCOUNTS_BY_OWNER: '{"deeeed":"me"}' };
+  assert.equal(resolveLocalGitHubAccountForWrite('deeeed/app', { env: overlaid }), 'me');
 });

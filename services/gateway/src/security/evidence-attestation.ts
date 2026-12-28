@@ -3,6 +3,7 @@ import {
   type EvidenceAttestationAuthority,
   Methods,
   type ProjectVisualClaimReviewPolicy,
+  type PublicationAdopter,
   type RecipeVisualJudgmentKind,
   type RecipeVisualReviewer,
 } from '@farmslot/protocol';
@@ -34,6 +35,29 @@ export function authorizeEvidenceAttestation(
     displayName: principal.subject.displayName,
     ...receiptAuthority(session.authentication),
   };
+}
+
+/**
+ * Who may adopt a published PR by verified content match: a person on a device session, or a
+ * global-admin service on its own credential. Attesting a head stays person-only.
+ */
+export function authorizePublicationAdoption(
+  runtime: GatewayAuthRuntime,
+  session: GatewayAuthSession,
+): PublicationAdopter {
+  const principal = authorizeGatewayMethod(runtime, session, Methods.RUN_ADOPT_PUBLISHED_PR);
+  if (
+    session.authentication?.kind === 'credential' &&
+    principal.subject.type === 'service' &&
+    principal.id !== 'legacy-env'
+  )
+    return {
+      principalId: principal.id,
+      displayName: principal.subject.displayName,
+      ...receiptAuthority(session.authentication),
+      subjectKind: 'service',
+    };
+  return authorizeEvidenceAttestation(runtime, session, 'Publication adoption');
 }
 
 /** Visual delegation uses its own principal; publication attestation remains person-only. */

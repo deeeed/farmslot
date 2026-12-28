@@ -187,6 +187,28 @@ export function resolveLocalGitHubAccountForOwner(
 }
 
 /**
+ * The login for a GitHub write to `repo`, checked and resolved from one read of the routing.
+ * Throws when github-accounts.json exists but maps no account for the owner: the ambient `gh`
+ * account would publish under an identity nobody chose. Without the file, `undefined` keeps a
+ * single-account machine on its ambient account.
+ */
+export function resolveLocalGitHubAccountForWrite(
+  repo: string,
+  options: ReadGitHubAccountRoutingOptions = {},
+): string | undefined {
+  const routing = readLocalGitHubAccountRouting(options);
+  const owner = extractGitHubOwnerFromRepo(repo);
+  const login = owner && (routing.byOwner.get(owner.toLowerCase()) ?? routing.byOwner.get('*'));
+  if (login || !routing.fileExists) return login || undefined;
+  throw new GitHubAccountRoutingError(
+    owner
+      ? `Refusing to write to ${repo}: GitHub owner "${owner}" has no mapped account in ${routing.filePath}. ` +
+          `Add "${owner}": "<gh login>" (or a "*" default) to ${GITHUB_ACCOUNTS_ROUTING_FILENAME} on the gateway machine, then retry.`
+      : `Refusing to write to "${repo}": its GitHub owner cannot be read, so no account in ${routing.filePath} applies.`,
+  );
+}
+
+/**
  * Extract the GitHub owner/org from a repo slug or git remote URL:
  * `owner/repo`, `host/owner/repo`, `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git`.
  */

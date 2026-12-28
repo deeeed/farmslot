@@ -18,6 +18,7 @@ import { getCachedRunWithArchived, getRunWithArchived } from '../runs/store.js';
 
 import { withPublicationProvenance } from './evidence-attestation.js';
 import { isPublishedStatus, publicationStatusForRun } from './orchestrator.js';
+import { assertPublicationRepository } from './pr-publication.js';
 import {
   expandPublicationEvidenceSelection,
   postProcessPRBody,
@@ -135,6 +136,7 @@ async function refreshPublishedEvidenceLocked(
   if (!ciRepo || !getProjectField(vars.projectJson, 'artifacts_repo')) {
     throw new Error('Published evidence requires configured PR and artifacts repositories');
   }
+  assertPublicationRepository(ciRepo);
   if (adoption && ciRepo.toLowerCase() !== adoption.repository.toLowerCase())
     throw new Error('Configured repository no longer matches the publication attestation');
   const readPr = async (): Promise<PublishedPrDescription> => {

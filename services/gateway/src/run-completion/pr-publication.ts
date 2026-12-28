@@ -8,9 +8,11 @@ import {
   type FlowType,
   type InheritedAcceptanceProvenance,
   modelsMatch,
+  type ReadyGatePrPackage,
   type Run,
 } from '@farmslot/protocol';
 import { formatDuration as formatDurationShared } from '@farmslot/protocol/format';
+import { resolveLocalGitHubAccountForWrite } from '@farmslot/protocol/node/github-account-routing';
 
 import { isConventionalCommitSubject } from '../../../../scripts/quality/conventional-subject.mjs';
 import { loadProjectVars } from '../core/config.js';
@@ -384,4 +386,27 @@ export async function markPRReady(ciRepo: string, prNumber: number): Promise<PrR
   await github.prReady(ciRepo, prNumber, { force: true });
   console.log(`[run-completion] marked PR #${prNumber} as ready for review`);
   return 'marked-ready';
+}
+
+/**
+ * The repository a run publishes to must be configured and have a mapped GitHub account. Checked
+ * before any evidence upload or push, so a refusal publishes nothing.
+ */
+export function assertPublicationRepository(repo: string | null): asserts repo is string {
+  if (!repo) throw new Error('no ci.repo configured');
+  resolveLocalGitHubAccountForWrite(repo);
+}
+
+/** Placeholder title and body of a draft whose final text is not published yet. */
+export function pendingPublicationTitle(prPackage: ReadyGatePrPackage): string {
+  return `chore: prepare farmslot publication ${prPackage.id}`;
+}
+
+export function pendingPublicationBody(prPackage: ReadyGatePrPackage): string {
+  return [
+    '## Summary',
+    `Farmslot is preparing publication package ${prPackage.id}.`,
+    '',
+    'Validated evidence links have not been finalized yet. Farmslot will replace this placeholder before publication is marked ready.',
+  ].join('\n');
 }
