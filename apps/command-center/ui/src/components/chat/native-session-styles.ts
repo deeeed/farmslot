@@ -373,6 +373,12 @@ export const nativeSessionStyles = css`
   article.assistant {
     margin-right: 3%;
   }
+  /* Replies read as text on the page; only messages sent to the agent sit in a box. */
+  article.assistant chat-message .cm-assistant {
+    padding: 0;
+    background: transparent;
+    border-color: transparent;
+  }
   pre,
   .text {
     overflow-wrap: anywhere;
