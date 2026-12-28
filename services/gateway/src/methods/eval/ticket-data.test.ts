@@ -34,10 +34,19 @@ test('blind ticket recovers labeled criteria without a section', () => {
   );
 });
 
-test('blind ticket retains the fallback when no criteria are authored', () => {
-  assert.deepEqual(buildBlindTicketData('Correct the ratio.').acceptanceCriteria, [
-    'Satisfy the supplied problem statement and retain local artifacts.',
+test('a problem that lists no criteria is its own criterion, never a generic sentence', () => {
+  const criteria = (problem: string) => buildBlindTicketData(problem).acceptanceCriteria;
+  assert.deepEqual(criteria('Correct the ratio.'), ['Correct the ratio.']);
+  assert.deepEqual(
+    criteria(
+      '# Task: Fix `Button` rendering\n\nThe label is clipped\nat 320px.\n\n## Notes\nOther.',
+    ),
+    ['Task: Fix `Button` rendering\nThe label is clipped\nat 320px.'],
+  );
+  assert.deepEqual(criteria('## Description\r\nThe list flickers.\r\n\r\nMore detail.'), [
+    'Description\nThe list flickers.',
   ]);
+  assert.deepEqual(criteria('# Keep rows in volume order'), ['Keep rows in volume order']);
 });
 
 test('frozen proof criteria take precedence and are copied', () => {

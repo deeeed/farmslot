@@ -6,7 +6,7 @@ import { resolveProjectTaskDirName } from '@farmslot/slot-config';
 
 import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { slotFileExists } from '../core/slot-io.js';
-import { BINDING_RECEIPT_FILE } from '../run-completion/run-episode.js';
+import { BINDING_RECEIPT_FILE } from '../run-completion/run-episode-provenance.js';
 import { getRunWithArchived } from '../runs/store.js';
 import { readTaskHandoff } from '../tasks/existing-runtime.js';
 

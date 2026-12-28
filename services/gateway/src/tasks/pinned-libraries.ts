@@ -54,7 +54,7 @@ export function boundTaskLibraries(taskDir: string): BoundTaskLibraries | undefi
   const binding: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
   if (!isRecord(binding) || !isRecord(binding.identity)) return undefined;
   const { libraries } = binding.identity;
-  // A pinned copy has no Git history, so a selection's binding records the source commits.
+  // A pinned copy has no Git history, so a selection's binding records the source revisions.
   const heads = isRecord(binding.libraryHeads) ? binding.libraryHeads : {};
   if (!Array.isArray(libraries)) throw new Error('The task binding records no recipe libraries.');
   return {
@@ -68,7 +68,7 @@ export function boundTaskLibraries(taskDir: string): BoundTaskLibraries | undefi
         typeof library.sourceFingerprint !== 'string'
       )
         throw new Error('The task binding records an invalid recipe library.');
-      const head = library.head ?? heads[library.name];
+      const head = heads[library.name] ?? library.head;
       return {
         name: library.name,
         path: library.path,

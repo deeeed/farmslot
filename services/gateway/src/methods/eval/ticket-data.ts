@@ -2,6 +2,23 @@ import { evalTitleText, type FlowType, type RunTicketData } from '@farmslot/prot
 
 import { acceptanceCriteriaFromMarkdown } from '../../external/ticket-markdown.js';
 
+/**
+ * The criterion of a problem that lists none: its opening headings and first paragraph as
+ * authored, so the ledger and the episode name this case instead of a generic sentence.
+ */
+function problemStatement(problem: string): string {
+  const statement: string[] = [];
+  let inParagraph = false;
+  for (const line of problem.split(/\r?\n/)) {
+    const heading = line.match(/^\s{0,3}#{1,6}(?:\s+(.*))?$/);
+    if (inParagraph && (heading || !line.trim())) break;
+    inParagraph ||= !heading && line.trim() !== '';
+    const text = (heading ? (heading[1] ?? '') : line).trim();
+    if (text) statement.push(text);
+  }
+  return statement.join('\n');
+}
+
 export function buildBlindTicketData(
   problem: string,
   acceptanceCriteria?: string[],
@@ -16,7 +33,7 @@ export function buildBlindTicketData(
     acceptanceCriteria:
       acceptanceCriteria !== undefined || criteria.length
         ? [...criteria]
-        : ['Satisfy the supplied problem statement and retain local artifacts.'],
+        : [problemStatement(problem)],
     affectedArea: 'eval',
     stepsToReproduce: [],
     screenshots: [],

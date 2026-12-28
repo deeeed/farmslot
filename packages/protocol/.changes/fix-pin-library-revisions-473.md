@@ -1,0 +1,1 @@
+- Add `RecipeLibraryRevision`, the source revision a task receipt records for each pinned recipe library.

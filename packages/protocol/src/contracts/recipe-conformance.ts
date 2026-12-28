@@ -7,6 +7,21 @@ import {
   type RuntimeCapabilityProofRequirement,
 } from './runtime-capabilities.js';
 
+/**
+ * Where a bound recipe library came from, resolved at its source when a task pins it: the pinned
+ * copy has neither Git history nor an install record.
+ */
+export interface RecipeLibraryRevision {
+  name: string;
+  /** The source's Git commit, or `<package>@<version>` for an installed package. */
+  revision: string;
+  /**
+   * The source had uncommitted changes, or changed while it was copied, so `revision` alone does
+   * not name the pinned bytes.
+   */
+  dirty: boolean;
+}
+
 export interface RecipeConformanceSource {
   head: string | null;
   status: string;

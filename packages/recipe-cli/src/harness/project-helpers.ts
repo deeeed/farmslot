@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   HANDOFF_INPUT,
+  isBindingIdentity,
   legacyTaskCheck,
   repinTask,
   resumeTaskRepin,
@@ -12,7 +13,7 @@ import {
   type TaskRecipeBindingIdentity,
   verifyTaskExecutionProvenance,
 } from '@farmslot/agent-runtime';
-import { isRecord, type RecipeConformanceSource } from '@farmslot/protocol';
+import { isRecord } from '@farmslot/protocol';
 
 import { optionValues } from './command-contract.js';
 import { libraryIdentity, recipeConformanceIdentity } from './conformance.js';
@@ -23,8 +24,9 @@ import {
   resolveHarnessContext,
 } from './context.js';
 import { ProjectBindingError } from './context-state.js';
+import { libraryRevisions, librarySourceMoved } from './library-provenance.js';
 import { boundLibraryOptions, parseBoundLibraries, recordedSelection } from './library-scope.js';
-import { isPathWithin } from './paths.js';
+import { isPathWithin, recipeOutputRoots } from './paths.js';
 import {
   type ProjectRecipeHost,
   type ProjectRecipeHostOptions,
@@ -58,51 +60,6 @@ interface TaskProviderFallback {
   configuredRoot: string;
 }
 
-function source(value: unknown): value is RecipeConformanceSource {
-  return (
-    isRecord(value) &&
-    (value.head === null || typeof value.head === 'string') &&
-    typeof value.status === 'string' &&
-    typeof value.sourceFingerprint === 'string' &&
-    (value.dirtyDigest === undefined ||
-      value.dirtyDigest === null ||
-      typeof value.dirtyDigest === 'string')
-  );
-}
-
-function identity(value: unknown): value is TaskRecipeBindingIdentity | null {
-  if (value === null) return true;
-  return (
-    isRecord(value) &&
-    typeof value.project === 'string' &&
-    (value.app === null || typeof value.app === 'string') &&
-    (value.domain === null || typeof value.domain === 'string') &&
-    typeof value.adapter === 'string' &&
-    typeof value.target === 'string' &&
-    source(value.provider) &&
-    (value.implementation === undefined ||
-      (Array.isArray(value.implementation) &&
-        value.implementation.every(
-          (entry) => source(entry) && isRecord(entry) && typeof entry.name === 'string',
-        ))) &&
-    Array.isArray(value.libraries) &&
-    value.libraries.every(
-      (entry) =>
-        source(entry) &&
-        isRecord(entry) &&
-        typeof entry.name === 'string' &&
-        (entry.path === undefined || typeof entry.path === 'string'),
-    ) &&
-    Array.isArray(value.configuration) &&
-    value.configuration.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.path === 'string' &&
-        typeof entry.sourceFingerprint === 'string',
-    )
-  );
-}
-
 function readSelection(taskDir: string): TaskProjectSelection {
   const file = path.join(taskDir, 'inputs/recipe-binding.json');
   if (!fs.existsSync(file)) verifyTaskExecutionProvenance(taskDir, null);
@@ -110,7 +67,7 @@ function readSelection(taskDir: string): TaskProjectSelection {
 }
 
 function parseSelection(value: unknown): TaskProjectSelection {
-  if (!isRecord(value) || !identity(value.identity))
+  if (!isRecord(value) || !isBindingIdentity(value.identity))
     throw new Error('Invalid retained task binding.');
   if (value.identity === null) return { identity: null };
   const provider = value.provider;
@@ -189,6 +146,7 @@ export async function projectTaskExecution(
   const binding = host.context.project;
   if (!binding) throw new Error('Task initialization requires a resolved project.');
   const workspace = providerWorkspace(host);
+  const artifactsDir = path.join(binding.checkoutRoot, binding.artifactDir);
   const conformance = await recipeConformanceIdentity(host.engine, {
     project: binding.name,
     app: binding.app,
@@ -197,7 +155,7 @@ export async function projectTaskExecution(
     providerRoot: binding.provider.root,
     configurationPaths: [binding.configPath, ...(binding.manifest ? [binding.manifest] : [])],
     librarySources: host.librarySources,
-    artifactsDir: path.join(binding.checkoutRoot, binding.artifactDir),
+    artifactsDir,
     implementationSources: [{ name: 'farmslot', root: install.packageRoot }],
     recipes: [],
   });
@@ -223,10 +181,12 @@ export async function projectTaskExecution(
     libraries,
     configuration,
   };
+  const outputRoots = [artifactsDir, ...recipeOutputRoots(host.context.target.value, binding)];
+  const librarySources = await libraryRevisions(libraries, host.context, workspace);
   const selection: TaskProjectSelection = {
     ...(binding.manifest ? { manifest: binding.manifest } : {}),
     bundledLibrary: host.engine.bundledLibrary.name,
-    ...recordedSelection(binding.recipeLibraries, libraries, readProject(binding.configPath)),
+    ...recordedSelection(binding.recipeLibraries, librarySources, readProject(binding.configPath)),
     libraryOwners: Object.fromEntries(
       binding.libraries.map((entry) => [
         entry.name,
@@ -247,20 +207,28 @@ export async function projectTaskExecution(
     // Libraries outside the provider bind to their retained copies, so a shared library
     // checkout moved during the run cannot reach it. Provider-bundled ones follow the provider.
     pinSelection: (copy) => {
+      const moved = new Set<string>();
       const identity: TaskRecipeBindingIdentity = {
         ...bindingIdentity,
         libraries: libraries.map((library) => {
-          const retained =
-            library.path && !isPathWithin(binding.provider.root, library.path)
-              ? copy(library.path)
-              : undefined;
-          return retained
+          const retained = library.path ? copy(library.path) : undefined;
+          // A rerun reads the finished pin, whose sources were compared when it was copied.
+          if (
+            retained &&
+            retained.staged !== retained.pinned &&
+            librarySourceMoved(library, outputRoots)
+          )
+            moved.add(library.name);
+          return retained && library.path && !isPathWithin(binding.provider.root, library.path)
             ? libraryIdentity(library.name, retained.pinned, retained.staged)
             : library;
         }),
       };
       return {
         bindingIdentity: identity,
+        librarySources: librarySources.map((source) =>
+          moved.has(source.name) ? { ...source, dirty: true } : source,
+        ),
         selectedConfiguration: JSON.stringify({ ...selection, identity }),
       };
     },

@@ -84,6 +84,7 @@ export {
   type TaskRetainedInput,
   verifyTaskExecutionProvenance,
 } from './execution-provenance.js';
+export { isBindingIdentity } from './receipt-validation.js';
 export * from './required-skills.js';
 export * from './review-rules.js';
 export * from './task-document.js';

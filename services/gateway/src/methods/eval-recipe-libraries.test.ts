@@ -202,6 +202,7 @@ const { finalizeEvalResultPackageForRun, writeEvalExperimentManifest, writeResul
 const { assertTrialLibrariesBound, trialLibraryBindings, relaunchShellPrefix } =
   await import('../evals/trial-recipe-libraries.js');
 const { loadProjectVars, loadSlotVars } = await import('../core/config.js');
+const { captureRunEpisode } = await import('../run-completion/run-episode.js');
 const { projectCommandEnvOptions, resolveProjectCommandEnv } =
   await import('../core/project-env.js');
 const { boundTaskLibraries, pinnedTaskLibraries } = await import('../tasks/pinned-libraries.js');
@@ -725,6 +726,41 @@ test('a relaunched worker keeps the selection, and one without a selection is un
       if (value === core) assert.ok(respawned.startsWith(value.relaunch), name);
       else assert.equal(respawned.includes('RECIPE_LIBRARY_PATH'), false, name);
     }
+  }
+});
+
+test("an episode names the source revision of every library a task pinned, and the case's own criteria", async (t) => {
+  // Without a selection the task binds its libraries as every non-eval run does.
+  const all = await arm('episode');
+  t.after(all.finish);
+  const both = await arm('episode', ['core', 'assets']);
+  t.after(both.finish);
+  // The shared checkout moves on after both tasks pinned it, and a third pins it uncommitted.
+  const recipe = path.join(libraryRoots.assets, 'recipes/send.md');
+  await writeFile(recipe, 'uncommitted recipe\n');
+  t.after(() => writeFile(recipe, 'assets recipe\n'));
+  const edited = await arm('episode-dirty', ['core', 'assets']);
+  t.after(edited.finish);
+  for (const [value, dirty] of [
+    [all, false],
+    [both, false],
+    [edited, true],
+  ] as const) {
+    const run = { ...store.getRun(value.run.id)!, status: 'done' as const };
+    const episode = await captureRunEpisode(run);
+    assert.equal(episode?.provenance?.source, 'artifacts/harness-provenance.json');
+    const assets = episode?.provenance?.libraries.find(({ name }) => name === 'assets');
+    assert.equal(assets?.revision, revisions.assets);
+    assert.equal(assets?.dirty, dirty);
+    // The provider of this pack is a private directory without a version or a repository.
+    assert.deepEqual(
+      episode?.provenance?.libraries.filter(({ revision }) => !revision).map(({ name }) => name),
+      [project],
+    );
+    const { task } = JSON.parse(
+      await readFile(path.join(path.dirname(value.taskFile), 'inputs/handoff.json'), 'utf8'),
+    );
+    assert.deepEqual(task.acceptanceCriteria, ['Show the latest payment in Activity.']);
   }
 });
 
