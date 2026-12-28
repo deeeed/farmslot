@@ -3,8 +3,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { RELEASE_NOTES_TARGETS } from './lib/cut-planner.mjs';
 import { resolveLockstepCohort } from './lib/lockstep-cohort.mjs';
-import { loadWorkspacePackages } from './lib/workspace-utils.mjs';
+import { preBumpedCutVersion } from './lib/pre-bumped.mjs';
+import { loadWorkspacePackages, readJson } from './lib/workspace-utils.mjs';
 import { readChangelogWithFragments } from './changelog-fragments.mjs';
 import { parseChangelog } from './parse-changelog.mjs';
 import { publishableWorkspaces, resolveReleaseGroup } from './release-groups.mjs';
@@ -72,6 +74,12 @@ export function buildProposal({ groupId, bump = 'patch', repoRoot: customRoot, c
     const { content } = readChangelogWithFragments(path.join(root, dir));
     const parsed = parseChangelog(changelogPath, content);
     workspaces[dir] = buildWorkspaceProposal(dir, parsed.unreleased);
+    const preBumped = preBumpedCutVersion(root, dir, pkg.version, content, bump);
+    if (preBumped) {
+      // Notes already written for this version stay, instead of the first few changelog bullets.
+      const notes = readJson(path.join(root, RELEASE_NOTES_TARGETS[dir]));
+      if (notes.version === preBumped) workspaces[dir].operatorSummary = notes.items;
+    }
   }
 
   dedupeSummaries(workspaces);

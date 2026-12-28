@@ -1,10 +1,12 @@
 {
-  "version": "0.17.0",
-  "date": "2026-12-09",
+  "version": "0.18.0",
+  "date": "2026-12-28",
   "items": [
-    "Live active-subagent header badge, focus-aware composer progress tray showing runner model, activity phase, and elapsed time, plus resolved/inherited model details in the Session Analytics sheet.",
-    "Major Hermes JS-thread and streaming performance upgrade: summary `run.list` payloads, coalesced `resource.changed` bursts, batched terminal output, virtualized diff lines, isolated PR freshness timers, lazy modals, and eliminated streaming chat re-render storms.",
-    "Deep-link support for Desktop `farmslot://view/#...` links directly to the matching Companion screen while preserving active global `projects` and `machines` filters across tab switches.",
-    "Updated session chrome to compact `Chat` labels with a monochrome chat-bubble icon across Sessions, Co-Pilot, and Conversation headers, and recognized `agy`, `cursor-agent`, `pi`, `grok`, and `opencode` tmux panes as active agents."
+    "New Home screen, with the decisions that need you, active work and your ideas. Send a message to your lead from the same screen.",
+    "Sessions lists chats, runs and leads together, with search, filters and grouping by repo or pull request. Terminals have their own filter.",
+    "New Devices screen: watch a simulator, emulator or Android phone live, take control and use its tools.",
+    "New Evals screen: launch saved datasets, follow live trials and compare scorecards.",
+    "Change a chat's model or effort between turns, start a chat in a new worktree, and restore the files a turn changed.",
+    "See spend, tokens and cache hit rate in Usage & cost, and your weekly quotas in Settings."
   ]
 }
