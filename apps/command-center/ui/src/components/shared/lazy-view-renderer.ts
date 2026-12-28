@@ -88,6 +88,7 @@ export function renderLazyView<K extends string>(
   }
   return html`<farm-hydrating
     data-skeleton="view"
+    style="padding:24px"
     message=${`Loading ${registry.getLabel(key)}`}
   ></farm-hydrating>`;
 }
