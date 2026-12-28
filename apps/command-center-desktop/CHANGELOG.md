@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-28
+
+### New in this version
+
+- Slot View gives a chat docked left or right its own full-height column. Terminal, Task and Problems stay in a separate panel below the editor.
+- `Cmd+[` and `Cmd+]` move one screen at a time, and also work on Dvorak and on keyboards without a bracket key.
+- Checklist steps in the Task tab stay open while the worker continues, and Run details lists every step of a run whenever step progress is open.
+- Runner names and the `EVAL` and `BLIND` markers are readable on every row, and long runner and model names wrap inside their card.
+- Settings → Subscriptions (`Cmd+U`) shows quota pace, resets, login health and usage for each account across machines. Emails are masked until you reveal them.
+- Eval cases link to their pull request, Jira ticket and commits, and show their live trials side by side against a baseline you can pin.
+- Eval datasets and cases have tags you can edit in place and click to filter by.
+
 ## 0.2.1 - 2026-12-28
 
 ### New in this version
