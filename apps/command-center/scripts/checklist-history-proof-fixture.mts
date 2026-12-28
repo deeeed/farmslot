@@ -55,8 +55,8 @@ async function seed(slot: string) {
     taskFile: '.task/dev/proof/TASK.md',
     activeTaskFile: taskFile,
     steps: [
-      { name: 'prepare', status: 'completed', startedAt: at },
-      { name: 'monitor', status: 'completed', startedAt: at },
+      { name: 'prepare', status: 'done', startedAt: at },
+      { name: 'monitor', status: 'done', startedAt: at },
       {
         name: 'review',
         status: 'running',

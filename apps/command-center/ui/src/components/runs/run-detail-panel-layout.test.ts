@@ -423,7 +423,7 @@ test('a selected canvas or hash-linked step stays visible while progress is coll
 
 test('open step progress lists every step whoever is at work, without repeating the current one', () => {
   const step = (name: string, status: Run['steps'][number]['status']) => ({ name, status });
-  const monitored = [step('monitor', 'completed')];
+  const monitored = [step('monitor', 'done')];
   const working: Partial<Run>[] = [
     { status: 'monitoring', steps: [step('monitor', 'running')] },
     { status: 'reviewing', steps: [...monitored, step('review', 'running')] },
