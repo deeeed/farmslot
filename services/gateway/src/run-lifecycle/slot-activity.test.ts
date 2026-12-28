@@ -1,6 +1,6 @@
 // A slot whose worker is gone keeps its dev server while a device lease or a recipe is live. The real
-// sweep, capability registry, recipe hook and process reap run on a disposable slot with a tmux
-// server of its own; only the clock is moved.
+// sweep, capability registry, recipe hook and process reap run on a disposable slot and the test
+// runner's private tmux server; only the clock is moved.
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -17,15 +17,15 @@ const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'slot-activi
 const repo = path.join(scratch, 'slot');
 const slotId = `slot-activity-${process.pid}`;
 const project = `slot-activity-project-${process.pid}`;
-// A tmux socket path must stay short.
-const tmuxDir = await mkdtemp('/tmp/sa-');
+const session = `elsewhere-${process.pid}`;
+// The sweep reads panes, so the tests need the runner's private tmux server.
+const tmuxSandbox = process.env.FARMSLOT_TMUX_SANDBOX;
+const skip = tmuxSandbox ? false : 'needs the test runner tmux sandbox';
 Object.assign(process.env, {
   NODE_TEST_CONTEXT: '1', // What FARMSLOT_TEST_STATUS_FILE requires.
   FARMSLOT_PROJECTS_DIR: path.join(scratch, 'projects'),
   FARMSLOT_CAPABILITY_STORE_FILE: path.join(scratch, 'capabilities.json'),
   FARMSLOT_TEST_STATUS_FILE: path.join(scratch, 'status.json'),
-  TMUX_TMPDIR: tmuxDir,
-  TMUX: '',
 });
 
 const { claimSlotStatusIf, readSlotRow, updateSlotStatusIf } = await import('../core/state.js');
@@ -57,17 +57,15 @@ async function startServer(): Promise<number> {
   return Number(String(chunk).trim());
 }
 
-/** Runs tmux on this test's own server. */
-const tmux = (...args: string[]) =>
-  spawnSync('tmux', args, { env: { ...process.env, TMUX_TMPDIR: tmuxDir, TMUX: '' } });
-
 const device = { type: 'device', label: 'Phone', hooks: { health: 'true', shutdown: 'true' } };
 const action = (name: string) => ({ kind: 'resource', resource_id: 'phone', action: name });
 
 before(async () => {
+  if (!tmuxSandbox) return;
   await mkdir(repo, { recursive: true });
   // A session outside the slot: the sweep reads panes, and none of them holds a worker of it.
-  const started = tmux('new-session', '-d', '-s', 'elsewhere', '-c', tmuxDir);
+  const args = ['new-session', '-d', '-s', session, '-c', os.tmpdir()];
+  const started = spawnSync('tmux', ['-S', tmuxSandbox, ...args]);
   assert.equal(started.status, 0, String(started.stderr));
   await mkdir(path.join(scratch, 'projects', project), { recursive: true });
   await writeFile(
@@ -115,6 +113,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  if (!tmuxSandbox) return;
   const port = await startServer();
   await writeFile(
     path.join(privatePool, 'slot-activity.json'),
@@ -153,8 +152,7 @@ function stopServer(): void {
 
 after(async () => {
   stopServer();
-  tmux('kill-server');
-  await rm(tmuxDir, { recursive: true, force: true });
+  if (tmuxSandbox) spawnSync('tmux', ['-S', tmuxSandbox, 'kill-session', '-t', session]);
   await rm(scratch, { recursive: true, force: true });
 });
 
@@ -172,81 +170,93 @@ async function assertReaped(t: TestContext): Promise<void> {
   assert.equal(serverAlive(), false, 'an idle slot still loses its dev server');
 }
 
-test('a held device lease keeps the dev server of a slot without a worker, until it is released', async (t) => {
-  t.after(stopServer);
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  const registry = getRuntimeCapabilityRegistry();
-  const owner = { slotId, ownerRunId: 'phone-recipe' };
-  const acquired = await registry.acquire({
-    ...owner,
-    capabilityId: 'phone.physical',
-    proofRequirement: { capabilityId: 'phone.physical', reason: 'recipe', mode: 'state' },
-  });
-  assert.equal(acquired.ok, true, JSON.stringify(acquired));
-
-  await idleWindow(t);
-  assert.equal(serverAlive(), true, 'the recipe on the phone still loads its bundle from Metro');
-
-  await registry.release({ ...owner, capabilityId: 'phone.physical' });
-  await reapIdleDevServers(slotId);
-  assert.equal(serverAlive(), true, 'the release starts a full idle window');
-  await assertReaped(t);
-});
-
-test('a running recipe keeps the dev server of a slot without a worker, until it finishes', async (t) => {
-  t.after(stopServer);
-  const recipe = recipeProjectHookRun({ slotId, project, hook: 'recipe_doctor' });
-  t.after(() => writeFile(recipeGate, ''));
-  const deadline = performance.now() + 2_000;
-  while (!existsSync(recipeStarted) && performance.now() < deadline) await delay(10);
-  assert.equal(existsSync(recipeStarted), true, 'the recipe hook runs');
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-
-  await idleWindow(t);
-  assert.equal(serverAlive(), true, 'the recipe still uses the dev server');
-
-  // Nor does the prepare scope it may run in age, once its dev server is down.
-  const identity = prepareIdentityPath(repo, await resolvePrepareRuntimeDir(project));
-  const scope = 'a'.repeat(32);
-  await mkdir(path.dirname(identity), { recursive: true });
-  await writeFile(identity, `1\t1\t${scope}\n`);
-  setCachedResourceStatus(slotId, 'metro', 'stopped', { broadcast: false });
-  await updateSlotStatusIf(slotId, () => true, {
-    idle_prepare_scope: {
-      scope,
-      epoch: (await readSlotRow(slotId))?.slot_epoch,
-      since: Date.now(),
-    },
-  });
-  await reapIdlePrepareScopes([
-    {
-      slot: slotId,
-      machine: os.hostname(),
-      health: { ssh: 'LOCAL', device: '-', devserver: 'OFF', cdp: '-', fixtures: '-' },
-    },
-  ]);
-  assert.equal((await readSlotRow(slotId))?.idle_prepare_scope ?? null, null);
-  await rm(identity);
-  setCachedResourceStatus(slotId, 'metro', 'running', { broadcast: false });
-
-  await writeFile(recipeGate, '');
-  await recipe;
-  await assertReaped(t);
-});
-
-test('a recipe whose closeout was never confirmed keeps the dev server after a gateway restart', async (t) => {
-  t.after(stopServer);
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  // What the recipe left on the slot row; this process, like a restarted gateway, tracks none.
-  const hold = (held_reason: string | null) =>
-    updateSlotStatusIf(slotId, () => true, {
-      lifecycle: held_reason ? 'held' : 'ready',
-      held_reason,
+test(
+  'a held device lease keeps the dev server of a slot without a worker, until it is released',
+  { skip },
+  async (t) => {
+    t.after(stopServer);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const registry = getRuntimeCapabilityRegistry();
+    const owner = { slotId, ownerRunId: 'phone-recipe' };
+    const acquired = await registry.acquire({
+      ...owner,
+      capabilityId: 'phone.physical',
+      proofRequirement: { capabilityId: 'phone.physical', reason: 'recipe', mode: 'state' },
     });
-  await hold('Recipe process closeout unconfirmed: lost reply');
-  await idleWindow(t);
-  assert.equal(serverAlive(), true, 'its process may still run');
+    assert.equal(acquired.ok, true, JSON.stringify(acquired));
 
-  await hold(null);
-  await assertReaped(t);
-});
+    await idleWindow(t);
+    assert.equal(serverAlive(), true, 'the recipe on the phone still loads its bundle from Metro');
+
+    await registry.release({ ...owner, capabilityId: 'phone.physical' });
+    await reapIdleDevServers(slotId);
+    assert.equal(serverAlive(), true, 'the release starts a full idle window');
+    await assertReaped(t);
+  },
+);
+
+test(
+  'a running recipe keeps the dev server of a slot without a worker, until it finishes',
+  { skip },
+  async (t) => {
+    t.after(stopServer);
+    const recipe = recipeProjectHookRun({ slotId, project, hook: 'recipe_doctor' });
+    t.after(() => writeFile(recipeGate, ''));
+    const deadline = performance.now() + 2_000;
+    while (!existsSync(recipeStarted) && performance.now() < deadline) await delay(10);
+    assert.equal(existsSync(recipeStarted), true, 'the recipe hook runs');
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+
+    await idleWindow(t);
+    assert.equal(serverAlive(), true, 'the recipe still uses the dev server');
+
+    // Nor does the prepare scope it may run in age, once its dev server is down.
+    const identity = prepareIdentityPath(repo, await resolvePrepareRuntimeDir(project));
+    const scope = 'a'.repeat(32);
+    await mkdir(path.dirname(identity), { recursive: true });
+    await writeFile(identity, `1\t1\t${scope}\n`);
+    setCachedResourceStatus(slotId, 'metro', 'stopped', { broadcast: false });
+    await updateSlotStatusIf(slotId, () => true, {
+      idle_prepare_scope: {
+        scope,
+        epoch: (await readSlotRow(slotId))?.slot_epoch,
+        since: Date.now(),
+      },
+    });
+    await reapIdlePrepareScopes([
+      {
+        slot: slotId,
+        machine: os.hostname(),
+        health: { ssh: 'LOCAL', device: '-', devserver: 'OFF', cdp: '-', fixtures: '-' },
+      },
+    ]);
+    assert.equal((await readSlotRow(slotId))?.idle_prepare_scope ?? null, null);
+    await rm(identity);
+    setCachedResourceStatus(slotId, 'metro', 'running', { broadcast: false });
+
+    await writeFile(recipeGate, '');
+    await recipe;
+    await assertReaped(t);
+  },
+);
+
+test(
+  'a recipe whose closeout was never confirmed keeps the dev server after a gateway restart',
+  { skip },
+  async (t) => {
+    t.after(stopServer);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    // What the recipe left on the slot row; this process, like a restarted gateway, tracks none.
+    const hold = (held_reason: string | null) =>
+      updateSlotStatusIf(slotId, () => true, {
+        lifecycle: held_reason ? 'held' : 'ready',
+        held_reason,
+      });
+    await hold('Recipe process closeout unconfirmed: lost reply');
+    await idleWindow(t);
+    assert.equal(serverAlive(), true, 'its process may still run');
+
+    await hold(null);
+    await assertReaped(t);
+  },
+);
