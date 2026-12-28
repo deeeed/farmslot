@@ -2,8 +2,8 @@ import { css, html, LitElement, nothing, type PropertyValues, unsafeCSS } from '
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  accountDisplayName,
   cancelledRunSlotHold,
-  fleetDeduplicatedAccounts,
   type FleetPRRepairWorktreeHost,
   type GatewayBuildFacts,
   isTerminalRunStatus,
@@ -12,7 +12,6 @@ import {
   type MachineProviderAccountsSnapshot,
   Methods,
   type NodeInfo,
-  type ProviderAccountsSnapshot,
   type ProviderRunnerAccountStatus,
   type RunGetResult,
   type RunListRow,
@@ -98,8 +97,6 @@ export class MachineGroup extends LitElement {
   @property({ attribute: false }) selectedSlotIds: ReadonlySet<string> = new Set();
   /** Per-machine provider subscription seats (bind + CodexBar mirror). */
   @property({ attribute: false }) providerAccounts?: MachineProviderAccountsSnapshot;
-  /** Fleet-wide provider accounts snapshot for deduplicated cross-machine status. */
-  @property({ attribute: false }) fleetProviderAccounts?: ProviderAccountsSnapshot;
   /** Last snapshot-fetch failure from the canvas; shown in the Setup modal's empty state. */
   @property({ attribute: false }) providerAccountsError?: string;
   /** True while the canvas has a seat-snapshot fetch in flight for this machine. */
@@ -485,18 +482,11 @@ export class MachineGroup extends LitElement {
     const runners = this.orderedRunners();
     if (!runners.length) {
       this.removeAttribute('data-provider-chips');
-      this.removeAttribute('data-provider-emails');
       this.removeAttribute('data-testid');
       return;
     }
     const chipSummary = runners.map((r) => this.providerRowPlainText(r)).join(' ');
     this.setAttribute('data-provider-chips', chipSummary);
-    const emails = runners
-      .map((r) => r.usage?.accountEmail)
-      .filter((e): e is string => Boolean(e))
-      .join(' ');
-    if (emails) this.setAttribute('data-provider-emails', emails);
-    else this.removeAttribute('data-provider-emails');
     this.setAttribute('data-testid', 'machine-provider-accounts');
   }
 
@@ -515,7 +505,7 @@ export class MachineGroup extends LitElement {
     } else {
       base = `${r.runner}:${r.activeLabel ?? '?'}`;
     }
-    if (r.usage?.accountEmail) base += ` ${r.usage.accountEmail}`;
+    if (r.usage?.accountEmail) base += ` ${accountDisplayName(r.usage.accountEmail)}`;
     if (r.usage?.remainingPercent != null) base += ` ${Math.round(r.usage.remainingPercent)}%`;
     if (r.cooling?.length) base += ' cool';
     return base;
@@ -594,9 +584,6 @@ export class MachineGroup extends LitElement {
     const runners = this.orderedRunners();
     const nowMs = Date.now();
     const attention = machineAccountAttention(runners, nowMs);
-    const fleetAccounts = this.fleetProviderAccounts
-      ? fleetDeduplicatedAccounts(this.fleetProviderAccounts, nowMs)
-      : [];
     // The button renders even with no snapshot. Hiding it when the fetch failed
     // (or hadn't run) made a merged feature invisible with no trace — the modal
     // is where an empty/failed snapshot gets explained and retried, and a modal
@@ -625,7 +612,6 @@ export class MachineGroup extends LitElement {
         ? renderLazyMachineSetupModal({
             machine: this.machine,
             runners,
-            fleetAccounts,
             checkedAt: this.providerAccounts?.checkedAt,
             fetching: this.providerAccountsFetching,
             error: this.providerAccountsError,

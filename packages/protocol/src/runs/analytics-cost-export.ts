@@ -76,6 +76,9 @@ export function analyticsCostCsvRows(cost: AnalyticsCostResult): AnalyticsCostCs
     ...cost.byProject.map((p) => row('project', p.project, '', p.runs + p.sessions, p)),
     ...cost.byModel.map((m) => row('model', m.model, m.billing, null, m)),
     ...cost.bySeat.map((s) => row('seat', s.seat, s.billing, null, s)),
+    ...cost.byAccount.map((a) =>
+      row('account', a.accountRef ?? 'unattributed', 'subscription', null, a),
+    ),
     ...Object.entries(cost.byRole).map(([role, t]) => row('role', role, '', null, t)),
     ...Object.entries(cost.byFlow).map(([flow, t]) => row('flow', flow, '', null, t)),
     ...cost.topRuns.map((r) => row('run', r.runId, '', null, r)),

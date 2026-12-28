@@ -260,3 +260,50 @@ describe('usage exhaustion ledger', () => {
     assert.throws(() => loadExhaustionLedger(corruptHome, { strict: true }));
   });
 });
+
+describe('quota pools of one account', () => {
+  const GEMINI = 'Gemini Models';
+  const CLAUDE = 'Claude and GPT models';
+  const pools = [GEMINI, CLAUDE];
+  const identity = 'antigravity:ann@example.test';
+  const now = () => Date.parse('2026-12-19T00:00:00Z');
+
+  it('a spent pool blocks its own models only, until every pool is spent', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-pools-'));
+    const spend = (group: string) =>
+      markAccountExhausted({
+        label: identity,
+        provider: 'antigravity',
+        accountIdentities: [identity],
+        group,
+        pools,
+        resetsAt: '2026-12-19T02:00:00Z',
+        home,
+        now,
+      });
+    const blocked = (group?: string) =>
+      findActiveExhaustion([identity], {
+        provider: 'antigravity',
+        ledger: loadExhaustionLedger(home),
+        now,
+        ...(group ? { group } : {}),
+      }) !== undefined;
+    spend(GEMINI);
+    assert.deepEqual([blocked(GEMINI), blocked(CLAUDE), blocked()], [true, false, false]);
+    spend(CLAUDE);
+    assert.deepEqual([blocked(GEMINI), blocked(CLAUDE), blocked()], [true, true, true]);
+  });
+
+  it('a fence on the whole account blocks every pool', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-whole-'));
+    markAccountExhausted({ label: identity, provider: 'antigravity', home, now });
+    assert.ok(
+      findActiveExhaustion([identity], {
+        provider: 'antigravity',
+        ledger: loadExhaustionLedger(home),
+        now,
+        group: CLAUDE,
+      }),
+    );
+  });
+});

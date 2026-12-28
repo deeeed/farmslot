@@ -10,11 +10,14 @@ import {
   type ProviderFallbackTarget,
   type ProviderRunnerAccountStatus,
   type ProviderRunnerUsageMirror,
+  type ProviderUsageWindow,
+  quotaPools,
   RUNNER_MODEL_PROVIDERS,
 } from '@farmslot/protocol';
 
 import { nodeModelCatalogs } from './model-catalog.js';
 import { dispatchProvider } from './provider-account-select.js';
+import { modelQuotaPool } from './quota-pools.js';
 import {
   KNOWN_RUNNERS,
   runnerHasNativeTransport,
@@ -44,10 +47,26 @@ function supportsTransport(runner: string, transport: Transport): boolean {
     : !runnerRequiresNativeTransport(runner);
 }
 
-/** The window that limits the seat: the one with the least left. */
-export function seatQuota(usage: ProviderRunnerUsageMirror): ProviderFallbackQuota {
-  const windows = (usage.windows ?? []).filter((window) => window.remainingPercent !== null);
-  const tightest = windows.sort((a, b) => a.remainingPercent! - b.remainingPercent!)[0] ?? usage;
+function tightestWindow(windows: readonly ProviderUsageWindow[]): ProviderUsageWindow | undefined {
+  return windows
+    .filter((window) => window.remainingPercent !== null)
+    .sort((a, b) => a.remainingPercent! - b.remainingPercent!)[0];
+}
+
+/**
+ * The window that limits the seat: the one with the least left in the model's pool. Without a
+ * known pool it is the limit of the pool with the most left, as any of them may serve.
+ */
+export function seatQuota(usage: ProviderRunnerUsageMirror, pool?: string): ProviderFallbackQuota {
+  const windows = usage.windows ?? [];
+  const pools = quotaPools(windows);
+  const limits = (pool && pools.includes(pool) ? [pool] : pools).flatMap(
+    (group) => tightestWindow(windows.filter((window) => window.group === group)) ?? [],
+  );
+  const tightest =
+    (pools.length
+      ? limits.sort((a, b) => b.remainingPercent! - a.remainingPercent!)[0]
+      : tightestWindow(windows)) ?? usage;
   return {
     remainingPercent: tightest.remainingPercent,
     resetsAt: tightest.resetsAt,
@@ -88,6 +107,7 @@ function isFencedByIdentity(
   keys: readonly string[],
   ledger: ExhaustionLedgerFile | undefined,
   nowMs: number,
+  group: string | undefined,
 ): boolean {
   if (!ledger || !keys.length) return false;
   return (
@@ -95,6 +115,7 @@ function isFencedByIdentity(
       provider: runner,
       ledger,
       now: () => nowMs,
+      ...(group ? { group } : {}),
     }) !== undefined
   );
 }
@@ -110,22 +131,37 @@ export interface UsableSeatCandidate {
 
 /**
  * All healthy, non-cooling, non-fenced seats a dispatch to this runner could use now.
- * Only a runner that binds accounts can move past its active seat.
+ * Only a runner that binds accounts can move past its active seat. On an account with several
+ * quota pools only the pool of `options.model` counts.
  */
 export function usableSeats(
   row: ProviderRunnerAccountStatus,
   canRebind: boolean,
   nowMs: number,
-  options?: { ledger?: ExhaustionLedgerFile },
+  options?: { ledger?: ExhaustionLedgerFile; model?: string | null },
 ): UsableSeatCandidate[] {
   if (row.status !== 'bound' && row.status !== 'ambient') return [];
-  const cooling = new Set(row.cooling?.map((entry) => entry.label));
+  const model = options?.model ?? null;
+  // A pool the provider stopped reporting by that name is an unknown one.
+  const poolOf = (usage: ProviderRunnerUsageMirror | null | undefined) => {
+    const pool = modelQuotaPool(row.runner, model);
+    return pool && quotaPools(usage?.windows ?? []).includes(pool) ? pool : undefined;
+  };
+  const cools = (label: string | null, usage: ProviderRunnerUsageMirror | null | undefined) => {
+    const entries = (row.cooling ?? []).filter((entry) => entry.label === label);
+    if (entries.some((entry) => !entry.group)) return true;
+    const spentPools = new Set(entries.map((entry) => entry.group));
+    const pool = poolOf(usage);
+    const pools = pool ? [pool] : quotaPools(usage?.windows ?? []);
+    return pools.length > 0 && pools.every((group) => spentPools.has(group));
+  };
   if (!row.seats?.length) {
-    if (row.activeLabel && cooling.has(row.activeLabel)) return [];
+    if (row.activeLabel && cools(row.activeLabel, row.usage)) return [];
     if (authUnhealthy(row.usage)) return [];
     const keys = seatCanonicalKeys(row.runner, row.usage);
-    if (isFencedByIdentity(row.runner, keys, options?.ledger, nowMs)) return [];
-    const quota = row.usage ? seatQuota(row.usage) : null;
+    const pool = poolOf(row.usage);
+    if (isFencedByIdentity(row.runner, keys, options?.ledger, nowMs, pool)) return [];
+    const quota = row.usage ? seatQuota(row.usage, pool) : null;
     if (quota && spent(quota, nowMs)) return [];
     return [
       {
@@ -143,7 +179,10 @@ export function usableSeats(
       return {
         label: seat.seat?.profile ?? row.activeLabel,
         active: Boolean(seat.seat?.active),
-        quota: seatQuota(seat),
+        quota: seatQuota(seat, poolOf(seat)),
+        blocked:
+          cools(seat.seat?.profile ?? row.activeLabel, seat) ||
+          isFencedByIdentity(row.runner, keys, options?.ledger, nowMs, poolOf(seat)),
         keys,
         accountIdentity: keys[0],
         scope: seat.seat?.scope,
@@ -151,13 +190,7 @@ export function usableSeats(
         unhealthy: authUnhealthy(seat),
       };
     })
-    .filter(
-      (seat) =>
-        !seat.unhealthy &&
-        !(seat.label && cooling.has(seat.label)) &&
-        !isFencedByIdentity(row.runner, seat.keys, options?.ledger, nowMs) &&
-        !spent(seat.quota, nowMs),
-    )
+    .filter((seat) => !seat.unhealthy && !seat.blocked && !spent(seat.quota, nowMs))
     .sort(
       (a, b) =>
         (a.failoverPriority ?? Number.MAX_SAFE_INTEGER) -
@@ -165,7 +198,7 @@ export function usableSeats(
         Number(b.active) - Number(a.active) ||
         (b.quota.remainingPercent ?? -1) - (a.quota.remainingPercent ?? -1),
     )
-    .map(({ keys: _keys, unhealthy: _unhealthy, ...rest }) => rest);
+    .map(({ keys: _keys, unhealthy: _unhealthy, blocked: _blocked, ...rest }) => rest);
 }
 
 /**
@@ -193,9 +226,9 @@ function personalTargets(
     const row = snapshot.runners.find((entry) => entry.runner === runner);
     if (!row || !supportsTransport(runner, transport)) return [];
     const canRebind = Boolean(getRunnerStatusProvider(runner)?.supportsAccountBinding);
-    const seats = usableSeats(row, canRebind, nowMs, { ledger });
-    if (!seats.length) return [];
     const model = describeVisibleModels(runner).defaultModel || null;
+    const seats = usableSeats(row, canRebind, nowMs, { ledger, model });
+    if (!seats.length) return [];
     if (!model && runnerRequiresAccountResolvedModel(runner)) return [];
     if (model && runnerModelNodeBlocker(runner, model, snapshot.machine, transport)) return [];
     const multiSeat = seats.length > 1;

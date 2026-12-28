@@ -1,0 +1,3 @@
+- Attribute subscription usage to an opaque account reference, including chats that switch profile midway.
+- Cool only the spent Antigravity model pool, so the other pool keeps serving.
+- Serve the `90d` analytics window.

@@ -44,6 +44,7 @@ export type ShellLazyPanelKey =
   | 'doctor'
   | 'settings-interface'
   | 'settings-shortcuts'
+  | 'settings-subscriptions'
   | 'command-palette'
   | 'keyboard-shortcuts'
   | 'whats-new'
@@ -187,6 +188,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'Shortcuts',
     tagName: 'keyboard-shortcuts-settings',
     load: () => import('../config/keyboard-shortcuts-settings.js'),
+  },
+  'settings-subscriptions': {
+    label: 'Subscriptions',
+    tagName: 'subscriptions-panel',
+    load: () => import('../config/subscriptions-panel.js'),
   },
   'command-palette': {
     label: 'Command Palette',

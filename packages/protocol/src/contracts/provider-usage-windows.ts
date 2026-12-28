@@ -130,6 +130,32 @@ export function exhaustedWindowResetsAt(
   return latest === null ? null : new Date(latest).toISOString();
 }
 
+/** One spent quota pool; `group` is absent for an account with a single pool. */
+export interface ExhaustedQuotaPool {
+  group?: string;
+  resetsAt: string;
+}
+
+/** Every named quota pool a sample reports, in report order. */
+export function quotaPools(windows: readonly Pick<ProviderUsageWindow, 'group'>[]): string[] {
+  return [...new Set(windows.flatMap((window) => (window.group ? [window.group] : [])))];
+}
+
+/** The spent pools of a sample with the reset that reopens each: its latest exhausted window. */
+export function exhaustedQuotaPools(
+  windows: readonly ProviderUsageWindow[],
+  nowMs: number,
+): ExhaustedQuotaPool[] {
+  const groups = new Set(windows.map((window) => window.group));
+  return [...groups].flatMap((group) => {
+    const resetsAt = exhaustedWindowResetsAt(
+      windows.filter((window) => window.group === group),
+      nowMs,
+    );
+    return resetsAt ? [{ ...(group ? { group } : {}), resetsAt }] : [];
+  });
+}
+
 /** Bounded projection of a native seat quota sample; undefined when empty. */
 export function nativeSeatQuota(value: unknown): NativeSeatQuota | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;

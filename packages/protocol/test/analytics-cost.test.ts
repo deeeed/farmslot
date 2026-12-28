@@ -38,6 +38,7 @@ const cost: AnalyticsCostResult = {
     { model: 'litellm/gpt-5.4', provider: 'litellm', billing: 'metered', ...totals(2, 10) },
   ],
   bySeat: [{ seat: 'seat-a', billing: 'subscription', ...totals(10.5, 8990) }],
+  byAccount: [{ accountRef: 'acct_0123456789abcdef01234567', ...totals(10.5, 8990) }],
   byRole: { worker: totals(12.5, 9000) },
   byFlow: { dev: totals(12.25, 8980), chat: totals(0.25, 20) },
   topRuns: [],
@@ -94,7 +95,7 @@ test('query selectors are validated, typed and normalized for one cache key', ()
     analyticsQueryParams({ projects: ['b', 'a', 'b'], billing: ['metered'], window: '24h' }),
     { projects: ['a', 'b'], billing: ['metered'], window: '24h' },
   );
-  assert.throws(() => analyticsQueryParams({ window: '90d' }), /Invalid analytics window/);
+  assert.throws(() => analyticsQueryParams({ window: '180d' }), /Invalid analytics window/);
   assert.throws(() => analyticsQueryParams({ include: ['secrets'] }), /Invalid analytics include/);
   assert.throws(() => analyticsQueryParams({ projects: ['../x'] }), /Invalid domain selector/);
 });

@@ -1,4 +1,6 @@
 // Page-wide keyboard shortcuts: input focus, find, `g` navigation and the shortcuts reference.
+import { SUBSCRIPTIONS_ROUTE } from '@farmslot/protocol';
+
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 import {
   deepActiveElement,
@@ -19,6 +21,7 @@ import {
   stepFindShortcut,
   stepGlobalShortcut,
 } from '../../utils/keyboard-shortcuts-model.js';
+import { hashRoute, hashWithoutPrefix } from '../../utils/url-state.js';
 import { isShellRouteEnabled } from '../app-shell-nav-model.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 
@@ -93,6 +96,18 @@ export function runFindShortcut(host: AppShellHost, find: FindShortcut): boolean
   return true;
 }
 
+/** Where the Subscriptions key was pressed, so pressing it again there goes back. */
+let subscriptionsReturn = '';
+
+function toggleSubscriptions(navigate: Navigate): void {
+  if (hashRoute() === SUBSCRIPTIONS_ROUTE) {
+    navigate(subscriptionsReturn || 'config');
+    return;
+  }
+  subscriptionsReturn = hashWithoutPrefix();
+  navigate(SUBSCRIPTIONS_ROUTE);
+}
+
 function runShortcut(
   host: AppShellHost,
   action: GlobalShortcutAction,
@@ -117,6 +132,9 @@ function runShortcut(
       return true;
     case 'new-session':
       navigate(NEW_SESSION_PATH);
+      return true;
+    case 'toggle-subscriptions':
+      toggleSubscriptions(navigate);
       return true;
     case 'front-door':
       openFrontDoor(action.surface);

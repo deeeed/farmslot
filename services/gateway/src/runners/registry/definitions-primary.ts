@@ -121,6 +121,7 @@ export const CODEX_RUNNER_DEFINITION: RunnerDefinition = {
   usesObservabilityBundle: true,
   id: 'codex',
   personalSeat: { vendor: 'codex', offered: true },
+  hostLoginMayRoute: true,
   harnessProfile: {
     id: 'codex-official',
     runner: 'codex',

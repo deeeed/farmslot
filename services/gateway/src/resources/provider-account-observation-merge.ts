@@ -137,16 +137,18 @@ function mergeCoolingEntries(
 ): ProviderRunnerCoolingEntry[] | undefined {
   if (!retained.length && !incoming?.length) return undefined;
   const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
-  for (const entry of retained) byLabel.set(entry.label, entry);
+  // Pools of one seat cool and refill apart.
+  const slot = (entry: ProviderRunnerCoolingEntry) => `${entry.label}|${entry.group ?? ''}`;
+  for (const entry of retained) byLabel.set(slot(entry), entry);
   for (const entry of incoming ?? []) {
-    const existing = byLabel.get(entry.label);
+    const existing = byLabel.get(slot(entry));
     const incomingMs = entry.expiresAt ? Date.parse(entry.expiresAt) : NaN;
     const existingMs = existing?.expiresAt ? Date.parse(existing.expiresAt) : NaN;
     if (
       !existing ||
       (Number.isFinite(incomingMs) && (!Number.isFinite(existingMs) || incomingMs > existingMs))
     ) {
-      byLabel.set(entry.label, entry);
+      byLabel.set(slot(entry), entry);
     }
   }
   return [...byLabel.values()];

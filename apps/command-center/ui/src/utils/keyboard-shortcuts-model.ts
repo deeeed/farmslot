@@ -40,6 +40,7 @@ export type GlobalShortcutAction =
   | { kind: 'navigate'; route: ShellRoute | ChordRoute }
   | { kind: 'toggle-sidebar' }
   | { kind: 'new-session' }
+  | { kind: 'toggle-subscriptions' }
   | { kind: 'front-door'; surface: FrontDoorSurface }
   | { kind: 'show-shortcuts' };
 
@@ -145,6 +146,7 @@ const FRONT_DOOR_IDS = Object.keys(FRONT_DOOR_ACTIONS) as (keyof typeof FRONT_DO
 const SHELL_ACTION_IDS = [
   'global.toggleSidebar',
   'global.newSession',
+  'global.subscriptions',
   ...NUMBERED_ROUTES.map((_, index) => numberedRouteActionId(index)),
 ];
 
@@ -161,6 +163,7 @@ function shellCommand(
   const id = matchShortcut(event, SHELL_ACTION_IDS, bindings, focus, mac);
   if (id === 'global.toggleSidebar') return { kind: 'toggle-sidebar' };
   if (id === 'global.newSession') return { kind: 'new-session' };
+  if (id === 'global.subscriptions') return { kind: 'toggle-subscriptions' };
   const route = NUMBERED_ROUTES.find((_, index) => numberedRouteActionId(index) === id)?.route;
   return route ? { kind: 'navigate', route } : NONE;
 }

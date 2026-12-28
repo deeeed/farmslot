@@ -15,7 +15,11 @@ import {
   resolvePrivacyTier,
   selectProviderFallbacks,
 } from './provider-account-select.js';
-import { collectProviderFallbackCandidates, usableSeat } from './provider-fallback-candidates.js';
+import {
+  collectProviderFallbackCandidates,
+  usableSeat,
+  usableSeats,
+} from './provider-fallback-candidates.js';
 
 function target(runner: string, model: string | null): ProviderFallbackTarget {
   const { provider, tier } = dispatchProvider(runner, model);
@@ -380,4 +384,47 @@ test('collectProviderFallbackCandidates excludes seats fenced by canonical ident
       },
     ],
   );
+});
+
+test('a spent Antigravity pool leaves the other pool eligible', () => {
+  const GEMINI = 'Gemini Models';
+  const OTHERS = 'Claude and GPT models';
+  const nowMs = Date.parse('2026-12-19T00:00:00Z');
+  const row = (spentPools: string[]): ProviderRunnerAccountStatus => ({
+    runner: 'antigravity',
+    status: 'ambient',
+    activeLabel: 'ambient',
+    cooling: spentPools.map((group) => ({
+      label: 'ambient',
+      group,
+      tier: 'session',
+      expiresAt: '2026-12-19T02:00:00Z',
+    })),
+    usage: {
+      accountEmail: 'ann@example.test',
+      remainingPercent: null,
+      usedPercent: null,
+      resetsAt: null,
+      loginMethod: null,
+      source: 'native-rpc',
+      windows: [GEMINI, OTHERS].map((group) => ({
+        kind: 'primary',
+        group,
+        usedPercent: spentPools.includes(group) ? 100 : 10,
+        remainingPercent: spentPools.includes(group) ? 0 : 90,
+        resetsAt: '2026-12-19T02:00:00Z',
+        windowMinutes: 300,
+      })),
+    },
+  });
+  const usable = (spentPools: string[], model: string | null) =>
+    usableSeats(row(spentPools), false, nowMs, { model }).length === 1;
+  const gemini = 'gemini-3-pro';
+  const claude = 'claude-sonnet-5';
+  assert.deepEqual(
+    [usable([GEMINI], gemini), usable([GEMINI], claude), usable([GEMINI], null)],
+    [false, true, true],
+  );
+  assert.deepEqual([usable([OTHERS], gemini), usable([OTHERS], claude)], [true, false]);
+  assert.equal(usable([GEMINI, OTHERS], null), false);
 });

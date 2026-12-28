@@ -1,5 +1,6 @@
 import {
   addUsageTotals,
+  type AnalyticsAccountCost,
   type AnalyticsBucket,
   type AnalyticsCostCoverage,
   type AnalyticsCostResult,
@@ -226,6 +227,7 @@ class CostAccumulator {
   readonly projects = new Map<string, AnalyticsProjectCost>();
   readonly models = new Map<string, AnalyticsModelCost>();
   readonly seats = new Map<string, AnalyticsSeatCost>();
+  readonly accounts = new Map<string, AnalyticsAccountCost>();
   readonly roles = new Map<string, AnalyticsUsageTotals>();
   readonly flows = new Map<string, AnalyticsUsageTotals>();
   readonly tops: AnalyticsTopRun[] = [];
@@ -285,6 +287,11 @@ class CostAccumulator {
         () => ({ seat, billing: s.billing, ...emptyUsageTotals() }),
         s,
       );
+    }
+    // Older records do not say how they were paid; they may be subscription work.
+    if (s.billing === 'subscription' || s.billing === 'unknown') {
+      const accountRef = s.accountRef ?? null;
+      keyed(this.accounts, accountRef ?? '', () => ({ accountRef, ...emptyUsageTotals() }), s);
     }
     keyed(this.roles, s.role, emptyUsageTotals, s);
     keyed(this.flows, flow, emptyUsageTotals, s);
@@ -351,6 +358,7 @@ export function aggregateCost(
     byProject: [...acc.projects.values()].sort(byValue),
     byModel: [...acc.models.values()].sort(byValue),
     bySeat: [...acc.seats.values()].sort(byValue),
+    byAccount: [...acc.accounts.values()].sort(byValue),
     byRole: totalsRecord(acc.roles),
     byFlow: totalsRecord(acc.flows),
     topRuns: acc.tops.sort(byValue).slice(0, TOP_RUNS),

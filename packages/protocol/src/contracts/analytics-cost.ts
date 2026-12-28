@@ -42,6 +42,11 @@ export interface AnalyticsUsageSlice extends AnalyticsUsageTotals {
   billing: UsageBillingMode;
   /** Operator-local seat/profile label; never an email or token. */
   seat: string | null;
+  /**
+   * Opaque gateway-keyed reference to the subscription account that paid, captured when the usage
+   * arrived. Null or absent when it was not known then; never an email.
+   */
+  accountRef?: string | null;
   role: AnalyticsUsageRole;
   /** Runner conversation id when known, so a top run can list its sessions. */
   sessionId?: string | null;
@@ -87,12 +92,13 @@ export interface SessionAnalyticsRecord {
   usage: AnalyticsRecordUsage;
 }
 
-export type AnalyticsWindow = '24h' | '7d' | '30d';
-export const ANALYTICS_WINDOWS: readonly AnalyticsWindow[] = ['24h', '7d', '30d'];
+export type AnalyticsWindow = '24h' | '7d' | '30d' | '90d';
+export const ANALYTICS_WINDOWS: readonly AnalyticsWindow[] = ['24h', '7d', '30d', '90d'];
 export const ANALYTICS_WINDOW_MS: Readonly<Record<AnalyticsWindow, number>> = {
   '24h': 86_400_000,
   '7d': 7 * 86_400_000,
   '30d': 30 * 86_400_000,
+  '90d': 90 * 86_400_000,
 };
 
 export type AnalyticsBucket = 'hour' | 'day';
@@ -122,6 +128,9 @@ export type AnalyticsModelCost = {
   billing: UsageBillingMode;
 } & AnalyticsUsageTotals;
 export type AnalyticsSeatCost = { seat: string; billing: UsageBillingMode } & AnalyticsUsageTotals;
+
+/** Farmslot work paid by one subscription account; a null `accountRef` is unattributed usage. */
+export type AnalyticsAccountCost = { accountRef: string | null } & AnalyticsUsageTotals;
 
 export type AnalyticsTopRun = {
   /** Run id, or `session:<id>` for a native session record. */
@@ -159,6 +168,8 @@ export interface AnalyticsCostResult {
   byProject: AnalyticsProjectCost[];
   byModel: AnalyticsModelCost[];
   bySeat: AnalyticsSeatCost[];
+  /** Subscription usage per account; its null row is what no account could be named for. */
+  byAccount: AnalyticsAccountCost[];
   byRole: Record<string, AnalyticsUsageTotals>;
   byFlow: Record<string, AnalyticsUsageTotals>;
   /** Most valuable runs and sessions, limit 20. */

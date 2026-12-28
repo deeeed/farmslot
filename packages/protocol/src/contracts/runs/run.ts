@@ -265,6 +265,8 @@ export interface Run {
   sessionUsage?: RunnerSessionUsage[];
   /** Provisional live usage for currently active sessions, keyed by sessionKey; removed on final receipt. */
   liveSessionUsage?: Record<string, LiveSessionUsage>;
+  /** Which account paid for each session, keyed by session, recorded as its usage arrives. */
+  accountUsage?: Record<string, import('../../runs/account-usage.js').AccountUsageSegment[]>;
   prNumber?: number;
   /**
    * Merge outcome for `prNumber`, recorded by ci-watch when it observes the PR

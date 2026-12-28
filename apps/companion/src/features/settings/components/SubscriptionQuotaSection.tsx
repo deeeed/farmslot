@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
+  accountDisplayName,
+  maskEmailText,
   Methods,
   type ProviderAccountsSnapshotResult,
   type ProviderQuotaRowModel,
@@ -68,13 +70,18 @@ function QuotaRow({ row, isLast }: { row: ProviderQuotaRowModel; isLast: boolean
         {row.machine} · {row.runner} · {row.profile}
         <Text style={styles.muted}> ({state})</Text>
       </Text>
-      {row.email ? <Text style={styles.muted}>{row.email}</Text> : null}
+      <Text style={styles.muted}>{accountDisplayName(row.email)}</Text>
+      {row.coolingPools.map((pool) => (
+        <Text key={pool.group} style={styles.muted}>
+          {pool.group} cooling {pool.coolingFor ?? ''}
+        </Text>
+      ))}
       {row.windows.length ? (
         row.windows.map((window) => (
           <QuotaWindow key={`${window.group ?? ''}:${window.kind}`} window={window} />
         ))
       ) : (
-        <Text style={styles.muted}>{row.error ?? 'Quota not reported'}</Text>
+        <Text style={styles.muted}>{maskEmailText(row.error ?? 'Quota not reported')}</Text>
       )}
       {row.sampleAge ? <Text style={styles.muted}>Read {row.sampleAge} ago</Text> : null}
     </View>

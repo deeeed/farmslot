@@ -192,27 +192,10 @@ export const machineSetupModalStyles = css`
     color: #ff9b9b;
     border-color: rgba(239, 68, 68, 0.45);
   }
-  .setup-fleet-section {
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid ${unsafeCSS(colors.bgCard)};
-  }
-  .setup-fleet-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 8px;
-    padding: 6px 8px;
-    border-radius: ${unsafeCSS(radii.sm)};
-    font-size: 10px;
-    color: ${unsafeCSS(colors.textPrimary)};
-    overflow-wrap: anywhere;
-  }
-  .setup-fleet-row:hover {
-    background: ${unsafeCSS(colors.bgCard)};
-  }
-  .setup-fleet-machines {
-    color: ${unsafeCSS(colors.textSecondary)};
+  .setup-subscriptions-link {
+    display: inline-block;
+    padding: 8px 0;
+    color: ${unsafeCSS(colors.accent)};
   }
   .setup-foot {
     padding: 0 16px 14px;
