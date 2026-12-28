@@ -46,7 +46,8 @@ Options:
   --message <text>       EAS Update message
   --skip-build           Do not run EAS Build
   --skip-update          Do not run EAS Update
-  --update-only          Publish one EAS Update to iOS and Android, no build or submission
+  --update-only          Publish one EAS Update to iOS and Android, no build or submission.
+                         Refused unless native inputs match the companion-v<version> tag
   --store-metadata       Check the store listing in fastlane/ and plan its upload, nothing else.
                          With --execute, Google reviews and publishes it; Apple keeps it as a draft
   --cut-release          Regenerate companion release proposal from farmslot root
@@ -141,6 +142,10 @@ if [[ "${UPDATE_ONLY}" -eq 1 ]]; then
   fi
   SKIP_BUILD=1
   PLATFORM="all"
+fi
+# An update without a new build reaches apps that are already installed.
+if [[ "${SKIP_BUILD}" -eq 1 && "${SKIP_UPDATE}" -eq 0 ]]; then
+  node "${SCRIPT_DIR}/check-native-base.mjs"
 fi
 
 platforms=("${PLATFORM}")

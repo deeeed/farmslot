@@ -346,6 +346,12 @@ yarn submit:production --execute  # submit latest production builds
 build so a single `yarn update:preview --message "..."` reaches both. Release
 wrappers are dry-run by default and require `--execute` before mutating EAS.
 
+`yarn update:production` publishes right away through `release.sh --update-only`. That option refuses
+to publish until the current version has a `companion-v<version>` tag, or when a native input changed
+since that tag. Native inputs are every package Companion's dependencies resolve to in `yarn.lock`,
+their patches, `app.config.ts`, `eas.json`, `deps/`, `modules/` and `plugins/`. Bump the version and
+ship a native build instead.
+
 ### Publish an APK GitHub Release
 
 ```bash

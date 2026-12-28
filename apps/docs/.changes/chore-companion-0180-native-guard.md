@@ -1,0 +1,1 @@
+- Document when the Release workflow refuses a Companion update.
