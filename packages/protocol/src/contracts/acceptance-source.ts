@@ -1,4 +1,5 @@
 import { isRecord, isRelativeArtifactPath } from '../recipe/common.js';
+import type { RECIPE_REPAIR_SCOPE_FILE } from '../recipe/repair.js';
 
 import type { AcceptanceCriterionStatus, AcceptanceStatusLedger } from './acceptance.js';
 
@@ -10,13 +11,16 @@ export interface AcceptanceProofTarget {
   uncommittedOutput?: boolean;
 }
 
+// By type alone: importing the value would load the recipe contracts, which read this module's.
+const REPAIR_SCOPE_FILE: typeof RECIPE_REPAIR_SCOPE_FILE = 'repair-scope.json';
+
 const COMMIT = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
 
 /** One recipe execution behind a criterion, by the task-relative summary its runner wrote. */
 interface ProofExecution {
   summary: string;
-  /** A repair's retained original: it proved the earlier package head, which its own gate checked. */
-  original: boolean;
+  /** Set on a repair's retained original: the repair scope naming the commit it was recorded at. */
+  retained?: { scope: string; recipeRunId: string };
 }
 
 function proofExecutions(row: AcceptanceCriterionStatus): ProofExecution[] {
@@ -24,17 +28,39 @@ function proofExecutions(row: AcceptanceCriterionStatus): ProofExecution[] {
     .filter((file) => file.endsWith('/trace.json') && isRelativeArtifactPath(file))
     .flatMap((file) => {
       const attempt = file.slice(0, -'/trace.json'.length);
-      const own = { summary: `${attempt}/summary.json`, original: false };
-      const original = `${attempt}/comparison-dependencies/${row.retainedFrom}/summary.json`;
-      return row.retainedFrom && isRelativeArtifactPath(original)
-        ? [own, { summary: original, original: true }]
+      const own = { summary: `${attempt}/summary.json` };
+      const recipeRunId = row.retainedFrom;
+      const summary = `${attempt}/comparison-dependencies/${recipeRunId}/summary.json`;
+      return recipeRunId && isRelativeArtifactPath(summary)
+        ? [
+            own,
+            {
+              summary,
+              retained: { scope: `${attempt}/${REPAIR_SCOPE_FILE}`, recipeRunId },
+            },
+          ]
         : [own];
     });
 }
 
-/** Task-relative `summary.json` of every recipe execution these rows' evidence names. */
-export function acceptanceProofSummaryPaths(rows: readonly AcceptanceCriterionStatus[]): string[] {
-  return [...new Set(rows.flatMap((row) => proofExecutions(row).map(({ summary }) => summary)))];
+/** Task-relative documents that name the source commit of every recipe execution behind these rows. */
+export function acceptanceProofSourceFiles(rows: readonly AcceptanceCriterionStatus[]): string[] {
+  return [
+    ...new Set(
+      rows.flatMap((row) =>
+        proofExecutions(row).flatMap(({ summary, retained }) =>
+          retained ? [summary, retained.scope] : [summary],
+        ),
+      ),
+    ),
+  ];
+}
+
+/** The commit a repair's scope recorded for one retained original. */
+function retainedSourceHead(scope: unknown, recipeRunId: string): string | undefined {
+  if (!isRecord(scope) || !Array.isArray(scope.sources)) return undefined;
+  const source = scope.sources.filter(isRecord).find((entry) => entry.recipeRunId === recipeRunId);
+  return typeof source?.headSha === 'string' ? source.headSha : undefined;
 }
 
 /**
@@ -58,31 +84,42 @@ function acceptanceProofSourceIssue(
   return undefined;
 }
 
+/** One execution's issue; a retained original answers for its own package head, not the target. */
+function executionIssue(
+  { summary, retained }: ProofExecution,
+  documents: ReadonlyMap<string, unknown>,
+  target: AcceptanceProofTarget,
+): string | undefined {
+  const document = documents.get(summary);
+  if (!retained) return acceptanceProofSourceIssue(document, target);
+  const headSha = retainedSourceHead(documents.get(retained.scope), retained.recipeRunId);
+  const issue = acceptanceProofSourceIssue(document, { ...target, headSha });
+  if (issue || headSha || !isRecord(document) || !('sourceCommit' in document)) return issue;
+  return 'Repair scope names no commit for the retained recipe run, so its source is unverified.';
+}
+
 /**
- * Why a row's proof does not count for the target commit, or undefined when it does. `summaries`
- * holds the parsed documents {@link acceptanceProofSummaryPaths} names; a missing one is absent.
+ * Why a row's proof does not count for the target commit, or undefined when it does. `documents`
+ * holds the parsed files {@link acceptanceProofSourceFiles} names; a missing one is absent.
  */
 export function acceptanceRowSourceIssue(
   ledger: Pick<AcceptanceStatusLedger, 'schemaVersion'>,
   row: AcceptanceCriterionStatus,
-  summaries: ReadonlyMap<string, unknown>,
+  documents: ReadonlyMap<string, unknown>,
   target: AcceptanceProofTarget,
 ): string | undefined {
   const executions = proofExecutions(row);
-  for (const { summary, original } of executions) {
-    if (!summaries.has(summary)) continue;
-    const issue = acceptanceProofSourceIssue(
-      summaries.get(summary),
-      original ? { ...target, headSha: undefined } : target,
-    );
+  for (const execution of executions) {
+    if (!documents.has(execution.summary)) continue;
+    const issue = executionIssue(execution, documents, target);
     if (issue) return issue;
   }
   // The engine writes a summary beside every trace; schema 1 rows are worker-authored history.
   if (ledger.schemaVersion !== 2) return undefined;
   const lost =
-    executions.some(({ summary, original }) => !original && !summaries.has(summary)) ||
-    (executions.some(({ original }) => original) &&
-      !executions.some(({ summary, original }) => original && summaries.has(summary)));
+    executions.some(({ summary, retained }) => !retained && !documents.has(summary)) ||
+    (executions.some(({ retained }) => retained) &&
+      !executions.some(({ summary, retained }) => retained && documents.has(summary)));
   return lost ? 'Recipe summary is missing, so the commit it ran on is unknown.' : undefined;
 }
 
@@ -92,14 +129,14 @@ export function acceptanceRowSourceIssue(
  */
 export function qualifyAcceptanceProofSources(
   ledger: AcceptanceStatusLedger,
-  summaries: ReadonlyMap<string, unknown>,
+  documents: ReadonlyMap<string, unknown>,
   target: AcceptanceProofTarget,
 ): AcceptanceStatusLedger {
   return {
     ...ledger,
     criteria: ledger.criteria.map((row) => {
       if (row.verdict !== 'proven') return row;
-      const issue = acceptanceRowSourceIssue(ledger, row, summaries, target);
+      const issue = acceptanceRowSourceIssue(ledger, row, documents, target);
       return issue
         ? { ...row, verdict: 'weak', note: [issue, row.note].filter(Boolean).join(' ') }
         : row;

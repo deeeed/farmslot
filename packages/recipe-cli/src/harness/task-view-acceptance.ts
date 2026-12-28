@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import { WORKER_TERMINAL_CONTRACT_INPUT } from '@farmslot/protocol';
 import {
-  acceptanceProofSummaryPaths,
+  acceptanceProofSourceFiles,
   type AcceptanceStatusLedger,
   qualifyAcceptanceProofSources,
 } from '@farmslot/protocol/contracts/acceptance';
@@ -17,14 +17,14 @@ export function qualifyTaskProofSource(
   ledger: AcceptanceStatusLedger,
   headSha: string | undefined,
 ): AcceptanceStatusLedger {
-  const summaries = new Map<string, unknown>();
+  const documents = new Map<string, unknown>();
   const proven = ledger.criteria.filter(({ verdict }) => verdict === 'proven');
-  for (const file of acceptanceProofSummaryPaths(proven)) {
-    const summary = readJson(path.join(taskDir, file));
-    if (summary) summaries.set(file, summary);
+  for (const file of acceptanceProofSourceFiles(proven)) {
+    const document = readJson(path.join(taskDir, file));
+    if (document) documents.set(file, document);
   }
   const contract = readJson(path.join(taskDir, WORKER_TERMINAL_CONTRACT_INPUT));
-  return qualifyAcceptanceProofSources(ledger, summaries, {
+  return qualifyAcceptanceProofSources(ledger, documents, {
     headSha,
     uncommittedOutput: contract?.uncommittedOutput === true,
   });

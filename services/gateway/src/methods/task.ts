@@ -78,7 +78,7 @@ import {
 } from '../tasks/subtasks.js';
 import { generateTaskSchema } from '../tasks/writer.js';
 
-import { qualifyReadProofSource } from './task-proof-source.js';
+import { qualifyInheritedProofSource, qualifyReadProofSource } from './task-proof-source.js';
 
 // The watcher imports this module, and the acceptance source pulls in the run-engine graph.
 const loadWatcher = lazyImport(() => import('../tasks/watcher.js'));
@@ -721,7 +721,6 @@ async function attachAcceptanceStatus(
   // can be read, so the panel says "unreadable" instead of quietly showing nothing.
   const taskDir = path.dirname(effectiveMdPath);
   const read = await readAcceptanceStatusForDisplay(vars, taskDir);
-  // Before inheritance: a parent's rows are qualified against the parent's own head.
   await qualifyReadProofSource(vars, taskDir, read, run);
   if (run?.acceptanceRegistration) {
     read.criteria = ticketCriteriaAsRegistered(
@@ -733,6 +732,7 @@ async function attachAcceptanceStatus(
     run && (run.parentRunId || run.flowType === 'pr-complete') && read.criteria.length > 0
       ? await (await loadPriorFamilyProof()).enrichAcceptanceDisplayWithFamilyProof(run, read)
       : undefined;
+  await qualifyInheritedProofSource(read);
   if (read.criteria.length > 0) result.acceptanceCriteria = read.criteria;
   if (read.ledger) result.acceptanceStatus = read.ledger;
   if (read.error) result.acceptanceStatusError = read.error;

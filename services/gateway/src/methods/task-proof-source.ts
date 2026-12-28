@@ -2,17 +2,22 @@ import path from 'node:path';
 
 import {
   type AcceptanceCriterionStatus,
-  acceptanceProofSummaryPaths,
+  acceptanceProofSourceFiles,
   type AcceptanceProofTarget,
   acceptanceRowSourceIssue,
   type AcceptanceStatusLedger,
+  type InheritedAcceptanceProvenance,
   isTerminalRunStatus,
   qualifyAcceptanceProofSources,
   type Run,
 } from '@farmslot/protocol';
 
+import { lazyImport } from '../core/lazy-import.js';
 import { type SlotLocality, slotPrefetchFiles, slotReadFileIfExists } from '../core/slot-io.js';
 import type { AcceptanceStatusRead } from '../tasks/acceptance-status.js';
+
+const loadRunStore = lazyImport(() => import('../runs/store.js'));
+const loadRetainedArtifacts = lazyImport(() => import('../run-completion/retained-artifacts.js'));
 
 /** The commit a run's proof must match, and whether its output stays uncommitted. */
 function runProofTarget(run: Run | undefined): AcceptanceProofTarget {
@@ -37,32 +42,39 @@ function runProofTarget(run: Run | undefined): AcceptanceProofTarget {
   };
 }
 
-/** Read the summaries of the attempts behind these rows, in one node request when it batches. */
-async function readProofSummaries(
+/** Parse the files that name the source commits behind these rows; absent ones stay absent. */
+async function readProofSources(
+  rows: readonly AcceptanceCriterionStatus[],
+  readText: (file: string) => Promise<string | null | undefined>,
+): Promise<Map<string, unknown>> {
+  const documents = new Map<string, unknown>();
+  await Promise.all(
+    acceptanceProofSourceFiles(rows).map(async (file) => {
+      const text = await readText(file);
+      if (text === null || text === undefined) return;
+      try {
+        documents.set(file, JSON.parse(text));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        // A document that does not parse names no commit; null is reported as such.
+        documents.set(file, null);
+      }
+    }),
+  );
+  return documents;
+}
+
+/** Read them from the task directory, in one node request when it batches. */
+async function readTaskProofSources(
   io: SlotLocality,
   taskDir: string,
   rows: readonly AcceptanceCriterionStatus[],
 ): Promise<Map<string, unknown>> {
-  const files = acceptanceProofSummaryPaths(rows);
   const batch = await slotPrefetchFiles(
     io,
-    files.map((file) => path.join(taskDir, file)),
+    acceptanceProofSourceFiles(rows).map((file) => path.join(taskDir, file)),
   );
-  const summaries = new Map<string, unknown>();
-  await Promise.all(
-    files.map(async (file) => {
-      const text = await slotReadFileIfExists(batch, path.join(taskDir, file));
-      if (text === null) return;
-      try {
-        summaries.set(file, JSON.parse(text));
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-        // A summary that does not parse names no commit; null is reported as such.
-        summaries.set(file, null);
-      }
-    }),
-  );
-  return summaries;
+  return readProofSources(rows, (file) => slotReadFileIfExists(batch, path.join(taskDir, file)));
 }
 
 /**
@@ -79,13 +91,62 @@ export async function qualifyReadProofSource(
   if (!read.ledger) return;
   const proven = read.ledger.criteria.filter(({ verdict }) => verdict === 'proven');
   try {
-    const summaries = await readProofSummaries(io, taskDir, proven);
-    read.ledger = qualifyAcceptanceProofSources(read.ledger, summaries, runProofTarget(run));
+    const documents = await readTaskProofSources(io, taskDir, proven);
+    read.ledger = qualifyAcceptanceProofSources(read.ledger, documents, runProofTarget(run));
   } catch (error) {
     read.error = `cannot check recipe proof source: ${(error as Error).message}`;
     console.warn(`[acceptance] ${read.error}`);
     read.ledger = null;
     delete read.source;
+  }
+}
+
+/** The parent's verdicts as they stand for its own approved head, from its retained package. */
+async function qualifyInheritedRows(
+  rows: readonly AcceptanceCriterionStatus[],
+  { parentRunId, headSha }: InheritedAcceptanceProvenance,
+): Promise<AcceptanceCriterionStatus[]> {
+  const [{ getRunWithArchived }, { readOptionalRetainedRunText }] = await Promise.all([
+    loadRunStore(),
+    loadRetainedArtifacts(),
+  ]);
+  const parent = await getRunWithArchived(parentRunId);
+  const approved = parent?.engineState?.publishGate?.approvedPackageHash;
+  const bundle = parent?.decisions
+    .map(({ payload }) => (payload?.kind === 'ready' ? payload.prPackage : undefined))
+    .find((prPackage) => prPackage && prPackage.packageHash === approved)?.artifactBundle;
+  if (!parent || !bundle) throw new Error(`parent run ${parentRunId} has no approved package`);
+  const documents = await readProofSources(rows, (file) =>
+    readOptionalRetainedRunText(parent, file, bundle),
+  );
+  // Only engine-written proof is inherited, whatever schema the child's own ledger has.
+  const ledger = { schemaVersion: 2 as const, criteria: [...rows] };
+  return qualifyAcceptanceProofSources(ledger, documents, {
+    headSha,
+    uncommittedOutput: Boolean(parent.engineState?.evalExperiment?.blind),
+  }).criteria;
+}
+
+/**
+ * The same check for verdicts a display read took from a parent run. When it fails, the inherited
+ * rows are withheld with the reason and the run's own rows stay.
+ */
+export async function qualifyInheritedProofSource(
+  read: Pick<AcceptanceStatusRead, 'ledger' | 'error'>,
+): Promise<void> {
+  const inherited = read.ledger?.criteria.filter(({ inheritedFrom }) => inheritedFrom) ?? [];
+  // One parent supplies every inherited row.
+  const provenance = inherited[0]?.inheritedFrom;
+  if (!read.ledger || !provenance) return;
+  const own = read.ledger.criteria.filter(({ inheritedFrom }) => !inheritedFrom);
+  try {
+    const rows = await qualifyInheritedRows(inherited, provenance);
+    read.ledger = { ...read.ledger, criteria: [...rows, ...own] };
+  } catch (error) {
+    const reason = `cannot check inherited proof source: ${(error as Error).message}`;
+    console.warn(`[acceptance] ${reason}`);
+    read.error = [read.error, reason].filter(Boolean).join('\n');
+    read.ledger = own.length ? { ...read.ledger, criteria: own } : null;
   }
 }
 
@@ -97,6 +158,6 @@ export async function proofRanOnOtherSource(
   row: AcceptanceCriterionStatus,
   run: Run | undefined,
 ): Promise<boolean> {
-  const summaries = await readProofSummaries(io, taskDir, [row]);
-  return acceptanceRowSourceIssue(ledger, row, summaries, runProofTarget(run)) !== undefined;
+  const documents = await readTaskProofSources(io, taskDir, [row]);
+  return acceptanceRowSourceIssue(ledger, row, documents, runProofTarget(run)) !== undefined;
 }

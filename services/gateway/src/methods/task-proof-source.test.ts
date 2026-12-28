@@ -6,6 +6,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -23,6 +24,8 @@ import {
 } from '@farmslot/protocol';
 import { createRecipeRunner, createStandardCoreAdapters } from '@farmslot/recipe-runner';
 
+import { retainFixtureTask } from '../../../../packages/run-bundle/src/retained.test-support.js';
+
 import '../runtime/mock-pty.test-support.js';
 
 import * as realConfig from '../core/config.js';
@@ -34,6 +37,7 @@ import { makeRun } from './run/test-fixtures.js';
 const SLOT = 'slot-proof-source';
 let repoRoot = '';
 let run: Run;
+let parent: Run | undefined;
 
 mock.module('../core/config.js', {
   namedExports: {
@@ -69,6 +73,8 @@ mock.module('../runs/store.js', {
   namedExports: {
     ...realRunStore,
     getRun: (id: string) => (id === run.id ? run : undefined),
+    getRunWithArchived: async (id: string) => (id === parent?.id ? parent : undefined),
+    getAllRunsWithArchived: async () => (parent ? [parent] : []),
     listRuns: () => ({ runs: [run] }),
   },
 });
@@ -76,6 +82,9 @@ mock.module('../runs/store.js', {
 const { taskProgress } = await import('./task.js');
 const { makeReadyGatePackage } = await import('../run-engine/test-fixtures.js');
 const { acceptanceEvidenceGet } = await import('./acceptance-evidence.js');
+const { runBundleStore } = await import('../run-completion/retained-artifacts.js');
+const { computeReadyGatePackageHash, sha256Text } =
+  await import('../run-completion/ready-gate-package.js');
 
 const CRITERION = 'The probe prints ready';
 
@@ -323,9 +332,23 @@ test('a repair keeps a retained criterion only when its original ran on clean so
   assert.equal(row.verdict, 'weak');
   assert.match(row.note!, /uncommitted changes/);
   assert.equal(await judged(t), 'stale');
-  // A clean original proved the earlier package head; the repair's commit does not undo that.
-  source(original, git('rev-parse', 'HEAD~1'), false);
+  // The repair's own commit does not undo a clean original, which answers for its package head.
+  const packageHead = git('rev-parse', 'HEAD~1');
+  const scope = path.join(runs, 'attempt-2/repair-scope.json');
+  const recordedAt = (headSha: string) =>
+    writeFileSync(scope, JSON.stringify({ sources: [{ recipeRunId: originalId, headSha }] }));
+  source(original, packageHead, false);
+  recordedAt(packageHead);
   assert.equal((await projected(taskDir)).verdict, 'proven');
+  // Proof the original package never selected, or whose package head is unknown, stays unproven.
+  recordedAt(head);
+  const other = await projected(taskDir);
+  assert.equal(other.verdict, 'weak');
+  assert.ok(other.note!.includes(packageHead.slice(0, 12)), other.note);
+  assert.equal(await judged(t), 'stale');
+  rmSync(scope);
+  assert.match((await projected(taskDir)).note!, /names no commit/);
+  recordedAt(packageHead);
   rmSync(path.join(original, 'summary.json'));
   assert.equal((await projected(taskDir)).verdict, 'weak');
 });
@@ -345,4 +368,115 @@ test('a lost or damaged summary proves nothing, and an unreadable one leaves pro
   assert.equal(result.structured?.completedSteps, 1);
   assert.equal(result.acceptanceStatus, undefined);
   assert.match(result.acceptanceStatusError!, /cannot check recipe proof source/);
+});
+
+/** A follow-up run of a published parent whose approved package holds this recorded proof. */
+async function followUp(taskDir: string, headSha: string): Promise<void> {
+  const attempt = 'artifacts/recipe-runs/attempt-1';
+  const files = readdirSync(path.join(taskDir, attempt), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(taskDir, path.join(entry.parentPath, entry.name)));
+  parent = run;
+  Object.assign(parent, { status: 'done', ticketOrPr: 'owner/repo#210', prNumber: 210 });
+  parent.taskFile = path.join(taskDir, 'TASK.md');
+  const store = await runBundleStore(true);
+  await retainFixtureTask(repoRoot, parent, store);
+  const prPackage = makeReadyGatePackage({
+    headSha,
+    evidenceManifest: ['artifacts/acceptance-status.json', ...files].map((file) => ({
+      path: file,
+      purpose: 'evidence',
+      sha256: sha256Text(readFileSync(path.join(taskDir, file))),
+    })),
+  });
+  prPackage.artifactBundle = parent.artifactBundle;
+  prPackage.packageHash = computeReadyGatePackageHash(prPackage);
+  openGate(headSha, { repo: 'owner/repo', prPackage });
+  parent.decisions[0]!.resolvedAt = new Date().toISOString();
+  const { packageHash } = prPackage;
+  parent.engineState = {
+    publishGate: {
+      approvedPackageHash: packageHash,
+      publicationStatus: 'published_ready',
+      prNumber: 210,
+    },
+  };
+
+  const taskFile = 'temp/tasks/pr-complete/demo/TASK.md';
+  const childDir = path.dirname(path.join(repoRoot, taskFile));
+  mkdirSync(path.join(childDir, 'inputs'), { recursive: true });
+  writeFileSync(path.join(childDir, 'CHECKLIST.md'), '- [x] **1. follow up**\n');
+  const task = { acceptanceCriteria: [CRITERION] };
+  writeFileSync(
+    path.join(childDir, 'inputs/handoff.json'),
+    JSON.stringify({ attemptId: 'child', flow: 'pr-complete', task }),
+  );
+  writeFileSync(
+    path.join(childDir, 'inputs/worker-terminal-contract.json'),
+    JSON.stringify({ schemaVersion: 1, flowType: 'pr-complete', acceptance: {} }),
+  );
+  run = makeRun({
+    id: 'follow-up',
+    project: 'demo',
+    flowType: 'pr-complete',
+    slotId: SLOT,
+    parentRunId: parent.id,
+    ticketOrPr: 'owner/repo#210',
+    prNumber: 210,
+    taskFile: path.join(repoRoot, taskFile),
+    ticketData: {
+      source: 'manual',
+      title: 'Follow-up',
+      description: '',
+      affectedArea: '',
+      stepsToReproduce: [],
+      screenshots: [],
+      labels: [],
+      comments: [],
+      acceptanceCriteria: [CRITERION],
+    },
+  });
+  await retainFixtureTask(repoRoot, run, store);
+  run.taskFile = taskFile;
+}
+
+async function inherited() {
+  const result = await taskProgress({ slotId: SLOT, runId: run.id });
+  assert.equal(result.acceptanceStatusError, undefined);
+  const row = result.acceptanceStatus!.criteria[0]!;
+  assert.equal(row.inheritedFrom?.parentRunId, parent!.id);
+  return row;
+}
+
+test('proof inherited from a parent counts only for the head that parent was approved at', async (t) => {
+  t.after(() => {
+    parent = undefined;
+  });
+  await t.test('clean and at the approved head', async (t) => {
+    const { taskDir } = fixture(t);
+    const head = commit('fix');
+    await prove(taskDir);
+    await followUp(taskDir, head);
+    // The follow-up's own later commit is not what the parent proved.
+    commit('follow-up');
+    assert.equal((await inherited()).verdict, 'proven');
+  });
+  await t.test('uncommitted changes', async (t) => {
+    const { taskDir } = fixture(t);
+    const head = commit('fix');
+    writeFileSync(path.join(repoRoot, 'app.txt'), 'uncommitted');
+    await prove(taskDir);
+    await followUp(taskDir, head);
+    const row = await inherited();
+    assert.equal(row.verdict, 'weak');
+    assert.match(row.note!, /uncommitted changes/);
+  });
+  await t.test('another commit', async (t) => {
+    const { taskDir, baseline } = fixture(t);
+    await prove(taskDir);
+    await followUp(taskDir, commit('fix'));
+    const row = await inherited();
+    assert.equal(row.verdict, 'weak');
+    assert.ok(row.note!.includes(baseline.slice(0, 12)));
+  });
 });
