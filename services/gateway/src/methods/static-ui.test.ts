@@ -223,6 +223,7 @@ test('static UI: gzip, 404 for missing assets, immutable only under assets, and 
   await writeFile(join(uiDist, 'assets', 'logo-abc123.png'), image);
 
   const server = await startTestServer((req, res) => {
+    res.setHeader('Vary', 'Origin'); // As the gateway does before any route.
     if (!serveStaticUi(req, res, { uiDistDir: uiDist })) {
       res.writeHead(404);
       res.end();
@@ -261,7 +262,7 @@ test('static UI: gzip, 404 for missing assets, immutable only under assets, and 
     const zipped = await send('GET', path, 'br, gzip');
     assert.equal(zipped.status, 200);
     assert.equal(zipped.headers['content-encoding'], 'gzip');
-    assert.equal(zipped.headers.vary, 'Accept-Encoding');
+    assert.equal(zipped.headers.vary, 'Origin, Accept-Encoding');
     assert.equal(zipped.headers['content-length'], String(zipped.body.byteLength));
     assert.ok(zipped.body.byteLength < source.length / 2);
     assert.equal(gunzipSync(zipped.body).toString(), source);
@@ -269,7 +270,7 @@ test('static UI: gzip, 404 for missing assets, immutable only under assets, and 
     for (const refused of [undefined, 'br', 'gzip;q=0, *']) {
       const plain = await send('GET', path, refused);
       assert.equal(plain.headers['content-encoding'], undefined);
-      assert.equal(plain.headers.vary, 'Accept-Encoding');
+      assert.equal(plain.headers.vary, 'Origin, Accept-Encoding');
       assert.equal(plain.headers['content-length'], String(source.length));
       assert.equal(plain.body.toString(), source);
     }
@@ -286,7 +287,7 @@ test('static UI: gzip, 404 for missing assets, immutable only under assets, and 
 
   const png = await send('GET', '/assets/logo-abc123.png', 'gzip');
   assert.equal(png.headers['content-encoding'], undefined);
-  assert.equal(png.headers.vary, undefined);
+  assert.equal(png.headers.vary, 'Origin');
   assert.deepEqual(png.body, image);
 
   const immutable = 'public, max-age=31536000, immutable';

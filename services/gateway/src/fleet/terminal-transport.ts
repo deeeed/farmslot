@@ -25,24 +25,26 @@ function linkReady(machine: string): boolean {
  * its node offers the link, one SSH connection decides whether the link becomes its default.
  */
 async function settleTerminalTransport(machine: string, sshTarget: string): Promise<void> {
-  if (sshFoundUnreachable(machine) || (reachableUntil.get(machine) ?? 0) > Date.now()) return;
+  const target = `${machine} ${sshTarget}`;
+  if (sshFoundUnreachable(machine, sshTarget) || (reachableUntil.get(target) ?? 0) > Date.now())
+    return;
   if (configuredNodeLinkMode(machine, currentFarmPaths('gateway').pool) !== 'unset') return;
   if (!linkReady(machine)) return;
-  let probe = probes.get(machine);
+  let probe = probes.get(target);
   if (!probe) {
     probe = sshConnects(sshTarget)
       .then((connects) => {
         if (connects) {
-          reachableUntil.set(machine, Date.now() + REACHABLE_FOR_MS);
+          reachableUntil.set(target, Date.now() + REACHABLE_FOR_MS);
           return;
         }
-        noteSshUnreachable(machine);
+        noteSshUnreachable(machine, sshTarget);
         console.log(
           `[node-link] ${machine}: SSH to ${sshTarget} failed, so its slots use the node connection. Set FARMSLOT_NODE_LINK_ENABLED in its pool file to choose.`,
         );
       })
-      .finally(() => probes.delete(machine));
-    probes.set(machine, probe);
+      .finally(() => probes.delete(target));
+    probes.set(target, probe);
   }
   await probe;
 }

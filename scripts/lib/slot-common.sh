@@ -149,7 +149,7 @@ RSYNC_SSH="ssh ${SSH_CONNECT_OPTS[*]}"
 # node connection.
 refuse_link_only() {
   [[ "$1" != *.link-only.invalid ]] || {
-    echo "$2 has no SSH target; the farm reaches it only through its node connection." >&2
+    echo "$2 has no SSH target; the farm never connects to it over SSH." >&2
     return 1
   }
 }

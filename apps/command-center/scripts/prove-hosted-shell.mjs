@@ -64,7 +64,11 @@ async function openPage(address) {
     if (entry.level === 'error') errors.push(`${entry.text} ${entry.url ?? ''}`);
   });
   page.session.on('Network.responseReceived', ({ response }) =>
-    responses.push({ path: new URL(response.url).pathname, worker: response.fromServiceWorker }),
+    responses.push({
+      path: new URL(response.url).pathname,
+      worker: response.fromServiceWorker,
+      source: response.serviceWorkerResponseSource,
+    }),
   );
   page.session.on('Network.webSocketCreated', (event) => sockets.push(event.url));
   await page.session.call('Page.navigate', { url: address });
@@ -161,6 +165,12 @@ async function workerCache({ page, responses, sockets, drive }, size) {
   await reload(page);
   await shell(page);
   await until(() => page.evaluate('!!navigator.serviceWorker.controller'), 'the shell worker');
+  // The first controlled visit fills the cache with the views it opens; the next one reads it.
+  await reload(page);
+  await shell(page);
+  await delay(1_000);
+  // Without the browser's own cache, a file the worker did not keep would come from the network.
+  await page.session.call('Network.clearBrowserCache');
   responses.length = sockets.length = 0;
   await reload(page);
   await shell(page);
@@ -174,6 +184,12 @@ async function workerCache({ page, responses, sockets, drive }, size) {
   assert.ok(
     assets.length > 5 && assets.every(({ worker }) => worker),
     'every asset from the worker',
+  );
+  // The worker also relays files it has not cached; these came from its cache.
+  assert.deepEqual(
+    assets.filter(({ source }) => source !== 'cache-storage'),
+    [],
+    'no asset from the network',
   );
   assert.equal(others.length, 2);
   assert.ok(
@@ -216,7 +232,24 @@ async function deploy() {
     );
     await until(() => page.evaluate('!!navigator.serviceWorker.controller'), 'control');
     const file = path.join(dist, 'sw.js');
-    writeFileSync(file, readFileSync(file, 'utf8').replace(/VERSION = '\w+'/, "VERSION = 'next'"));
+    const build = (name) =>
+      writeFileSync(
+        file,
+        readFileSync(file, 'utf8').replace(/VERSION = '\w+'/, `VERSION = '${name}'`),
+      );
+    // A deploy whose files cannot all be read leaves the working cache alone.
+    const index = path.join(dist, 'index.html');
+    const html = readFileSync(index, 'utf8');
+    writeFileSync(index, html.replace(/assets\/index-/, 'assets/missing-'));
+    build('broken');
+    await page.evaluate(
+      `navigator.serviceWorker.getRegistration().then(r=>r.update()).then(r=>new Promise(done=>{
+        const w=r.installing;if(!w||w.state==='redundant')done(true);
+        else w.addEventListener('statechange',()=>w.state==='redundant'&&done(true));}))`,
+    );
+    assert.deepEqual(await caches(), [before], 'a failed install keeps the previous build');
+    writeFileSync(index, html);
+    build('next');
     await page.evaluate(
       'navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>true)',
     );
@@ -224,7 +257,15 @@ async function deploy() {
       const names = await caches();
       return names.length === 1 && names[0] !== before ? names : null;
     }, 'the old cache to go');
-    return { before, after: after[0] };
+    // With the server gone, the page still opens from the cache.
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await reload(page);
+    await until(
+      () => page.evaluate("!!customElements.get('farm-app')"),
+      'the app without a server',
+    );
+    return { before, after: after[0], opensOffline: true };
   } finally {
     await close();
     server.closeAllConnections();

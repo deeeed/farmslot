@@ -28,29 +28,35 @@ async function store(key, response) {
   }
 }
 
-/** Caches the app's page and the files it names, so the second visit already starts from here. */
+/**
+ * Caches the app's page and the files it names, all or nothing. A failure fails the installation, so
+ * the worker and cache of the previous build stay in place until a later visit installs this one.
+ */
 async function precache() {
-  const response = await fetch(SHELL_URL, { cache: 'no-cache' });
-  if (!isDocument(response)) return;
-  const html = await response.clone().text();
-  await store(SHELL_URL, response);
-  const named = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)]
-    .map(([, value]) => new URL(value, SHELL_URL))
-    .filter((url) => url.origin === scope.origin && url.pathname.startsWith(ASSETS_PATH));
-  await Promise.all(
-    named.map(async (url) => {
-      const asset = await fetch(url.href);
-      if (isAsset(asset)) await store(url.href, asset);
-    }),
-  );
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await fetch(SHELL_URL, { cache: 'no-cache' });
+    if (!isDocument(response)) throw new Error(`the app's page answered ${response.status}`);
+    const html = await response.clone().text();
+    const named = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)]
+      .map(([, value]) => new URL(value, SHELL_URL))
+      .filter((url) => url.origin === scope.origin && url.pathname.startsWith(ASSETS_PATH));
+    await Promise.all(
+      named.map(async (url) => {
+        const asset = await fetch(url.href);
+        if (!isAsset(asset)) throw new Error(`${url.pathname} answered ${asset.status}`);
+        await cache.put(url.href, asset);
+      }),
+    );
+    await cache.put(SHELL_URL, response);
+  } catch (error) {
+    await caches.delete(CACHE);
+    throw error;
+  }
 }
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
-  event.waitUntil(
-    // The worker is useful without a warm cache; the next visit fills it.
-    precache().catch((error) => console.warn('[shell-worker] precache skipped', error)),
-  );
+  event.waitUntil(precache().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {

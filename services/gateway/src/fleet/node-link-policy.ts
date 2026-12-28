@@ -1,5 +1,5 @@
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
-import { configuredNodeLinkMode } from '@farmslot/protocol/node/slot-by-repo';
+import { configuredNodeLinkMode, configuredSshTarget } from '@farmslot/protocol/node/slot-by-repo';
 
 import { isLocal } from '../core/locality.js';
 
@@ -11,7 +11,9 @@ import { sshFoundUnreachable } from './ssh-reachability.js';
  * host, or whose SSH host this gateway could not reach.
  */
 export function usesNodeLink(machine: string): boolean {
-  const mode = configuredNodeLinkMode(machine, currentFarmPaths('gateway').pool);
+  const pools = currentFarmPaths('gateway').pool;
+  const mode = configuredNodeLinkMode(machine, pools);
   if (mode === 'no-ssh') return !isLocal(undefined, machine);
-  return mode === 'on' || (mode === 'unset' && sshFoundUnreachable(machine));
+  if (mode !== 'unset') return mode === 'on';
+  return sshFoundUnreachable(machine, configuredSshTarget(machine, pools));
 }

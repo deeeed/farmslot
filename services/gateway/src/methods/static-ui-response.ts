@@ -87,19 +87,19 @@ export async function sendUiFile(
   headers: Record<string, string>,
 ): Promise<void> {
   const compressible = COMPRESSIBLE.has(extname(file).toLowerCase());
-  const vary = compressible ? { Vary: 'Accept-Encoding' } : {};
+  // Added to what is there: the gateway already varies its answers by Origin.
+  if (compressible) res.appendHeader('Vary', 'Accept-Encoding');
   if (compressible && acceptsGzip(req.headers['accept-encoding'])) {
     const body = await gzipFile(file, stats);
     res.writeHead(200, {
       ...headers,
-      ...vary,
       'Content-Encoding': 'gzip',
       'Content-Length': String(body.byteLength),
     });
     res.end(req.method === 'HEAD' ? undefined : body);
     return;
   }
-  res.writeHead(200, { ...headers, ...vary, 'Content-Length': String(stats.size) });
+  res.writeHead(200, { ...headers, 'Content-Length': String(stats.size) });
   if (req.method === 'HEAD') {
     res.end();
     return;

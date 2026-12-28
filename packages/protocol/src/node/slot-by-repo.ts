@@ -11,6 +11,7 @@ import { hasNoSshTarget, linkOnlyPool, NODE_LINK_FLAG } from './link-only-pool.j
 
 export {
   assertNoLinkOnlySsh,
+  LINK_ONLY_USER,
   linkOnlyPool,
   linkOnlyTarget,
   NODE_LINK_FLAG,
@@ -321,4 +322,12 @@ export function configuredNodeLinkMode(machine: string, poolDirectory: string): 
     throw new Error(`${NODE_LINK_FLAG} must be 0 or 1`);
   if (setting !== undefined) return setting === '1' ? 'on' : 'off';
   return hasNoSshTarget(pool) ? 'no-ssh' : 'unset';
+}
+
+/** The `user@host` a machine's pool gives for SSH, or undefined when it gives none. */
+export function configuredSshTarget(machine: string, poolDirectory: string): string | undefined {
+  const pool = readCachedPoolFile(path.join(poolDirectory, `${machine}.json`))?.pool;
+  if (!pool || typeof pool !== 'object' || hasNoSshTarget(pool)) return undefined;
+  const { host, ssh_user: user } = pool as { host?: unknown; ssh_user?: unknown };
+  return `${String(user)}@${String(host)}`;
 }
