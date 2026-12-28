@@ -3,7 +3,6 @@ import {
   evalCaseBaseSha,
   evalCaseReviewRetries,
   type EvalDatasetCase,
-  type EvalDatasetGetResult,
   evalDatasetLaunchCase,
   evalLaunchCaseProblem,
   type EvalLaunchProof,
@@ -19,6 +18,7 @@ import {
   candidateRowForProfile,
 } from './eval-candidate-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
+import type { EvalStoredDataset } from './eval-live-trials.js';
 import { canonicalSourceIdentity, type EvalSelectedCase } from './eval-suite-helpers.js';
 
 export function selectedCaseFromDataset(
@@ -49,7 +49,7 @@ export function selectedCaseFromDataset(
   };
 }
 
-export function launchableDatasetCases(data: EvalDatasetGetResult): EvalSelectedCase[] {
+export function launchableDatasetCases(data: EvalStoredDataset): EvalSelectedCase[] {
   return data.cases.flatMap(
     (entry) => selectedCaseFromDataset(entry, data.dataset.datasetId) ?? [],
   );
@@ -57,7 +57,7 @@ export function launchableDatasetCases(data: EvalDatasetGetResult): EvalSelected
 
 /** The dataset's cases a plan takes; null takes all of them. */
 export function datasetSelectedCases(
-  data: EvalDatasetGetResult,
+  data: EvalStoredDataset,
   pick: readonly string[] | null,
 ): EvalSelectedCase[] {
   return launchableDatasetCases(data).filter((item) => !pick || pick.includes(item.datasetItemId));
@@ -65,7 +65,7 @@ export function datasetSelectedCases(
 
 /** The pick a selection stands for; null when it has every case. */
 export function pickedDatasetCases(
-  data: EvalDatasetGetResult,
+  data: EvalStoredDataset,
   selected: readonly EvalSelectedCase[],
 ): string[] | null {
   const { datasetId } = data.dataset;
@@ -76,7 +76,7 @@ export function pickedDatasetCases(
 }
 
 interface StoredQaInputs {
-  dataset: Pick<EvalDatasetGetResult['dataset'], 'datasetId'>;
+  dataset: Pick<EvalStoredDataset['dataset'], 'datasetId'>;
   cases: readonly {
     caseId: string;
     proof?: { qa: { inputs: NonNullable<EvalLaunchProof['qaInputs']> } };

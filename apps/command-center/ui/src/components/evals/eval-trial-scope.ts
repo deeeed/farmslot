@@ -5,6 +5,7 @@ import { css, html, type LitElement, nothing, type ReactiveController, unsafeCSS
 import {
   EVAL_DATASET_VIEW,
   type EvalDatasetGetResult,
+  type EvalDatasetListEntry,
   type EvalDatasetListResult,
   Methods,
   openEvalsTab,
@@ -20,9 +21,11 @@ import { ResourceQueryController } from '../shared/resource-query-controller.js'
 import {
   EVAL_LIVE_SCOPE,
   evalDatasetTrials,
+  type EvalStoredDataset,
   evalTrialCount,
   indexEvalTrials,
 } from './eval-live-trials.js';
+import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
 
 const RUN = viewTextField('run');
 
@@ -43,10 +46,18 @@ export class EvalTrialScope implements ReactiveController {
 
   hostUpdate(): void {
     const { active, datasetId } = this;
-    this.list.setQuery(active ? resourceQuery(Methods.EVAL_DATASET_LIST, {}) : undefined);
-    this.detail.setQuery(
-      active ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined,
-    );
+    this.list.setQuery(active ? storedDatasetsQuery() : undefined);
+    // Only for a list without cases, or for a dataset it does not name, whose refusal says why.
+    const own = active && this.list.state.data && !this.listed?.cases;
+    this.detail.setQuery(own ? resourceQuery(Methods.EVAL_DATASET_GET, { datasetId }) : undefined);
+  }
+
+  private get listed(): EvalDatasetListEntry | undefined {
+    return this.list.state.data?.datasets.find(({ datasetId }) => datasetId === this.datasetId);
+  }
+
+  private get source(): EvalStoredDataset | undefined {
+    return storedDataset(this.list.state.data, this.datasetId, this.detail.state.data);
   }
 
   private get datasetId(): string {
@@ -60,7 +71,7 @@ export class EvalTrialScope implements ReactiveController {
   /** The runs the matrix lists; none while the dataset that narrows them is not read. */
   narrow(runs: readonly RunListRow[] = []): readonly RunListRow[] {
     if (!this.active) return runs;
-    const source = this.detail.state.data;
+    const { source } = this;
     const datasets = this.list.state.data?.datasets;
     if (!source || !datasets) return [];
     const index = indexEvalTrials(
@@ -82,7 +93,7 @@ export class EvalTrialScope implements ReactiveController {
 
   render(count: number) {
     if (!this.active) return nothing;
-    const source = this.detail.state.data;
+    const { source } = this;
     const error = this.detail.state.error ?? this.list.state.error;
     const caseId = this.view.get(EVAL_DATASET_VIEW.caseId);
     const entry = source?.cases.find((item) => item.caseId === caseId);

@@ -166,6 +166,9 @@ async function openBrowser() {
   const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
   const page = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
   const errors = [];
+  // Chrome hides a window that others cover, and the app sends no reads while it is hidden, so a
+  // proof's second browser could wait forever for data. A page with emulated focus stays visible.
+  await page.session.call('Emulation.setFocusEmulationEnabled', { enabled: true });
   await page.session.call('Runtime.enable');
   page.session.on('Runtime.exceptionThrown', (event) =>
     errors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text),

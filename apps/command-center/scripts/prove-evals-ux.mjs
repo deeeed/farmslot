@@ -1,10 +1,21 @@
 // Sticky filters and headers, live trial counts, the guide and the import from past runs on
 // `#evals`, by real clicks, typing and wheel turns against a private gateway, desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-ux.mjs
-// EVALS_UX_ONLY=guide, sticky, counts or import runs one part. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
+// EVALS_UX_ONLY=reads, guide, sticky, counts, import, snapshots or offline runs one part. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
+import {
+  checked,
+  CHECKOUT_CARD,
+  COUNTED,
+  last,
+  proveOffline,
+  proveReads,
+  proveSnapshots,
+  SIZES,
+  test,
+} from './lib/evals-dataset-reads-proof.mjs';
 import {
   env,
   log,
@@ -33,21 +44,7 @@ const STATE = `const testText=n=>text(id(n));
       &&!e.closest('.matrix:not(.flat),.table-scroll')&&e.getBoundingClientRect().right>innerWidth+1)
       .map(e=>e.tagName+'.'+e.className),
     sideways:all.filter(e=>shown(e)&&e.matches?.('.eval-scroll')&&e.scrollWidth>e.clientWidth+1).length};`;
-const SIZES = [
-  ['desktop', 1440, 900],
-  ['phone', 390, 844],
-];
-const test = (name) => `id('${name}')`;
-/** The open panel comes after the list, which has the same filters. */
-const last = (name) => `ids('${name}').at(-1)`;
 const COUNTS = '4 live trials →';
-
-async function checked({ drive }, name) {
-  await drive.shot(name);
-  const { wide, sideways } = await drive.state();
-  assert.deepEqual([wide, sideways], [[], 0], `${name} stays inside the page`);
-  log(name);
-}
 
 /** Where the last list's bar and table header stand against that list. */
 const sticky = (drive) =>
@@ -162,13 +159,16 @@ async function proveSticky(context, size) {
 async function proveCounts(context, size) {
   const { drive, runs } = context;
   await open(context, '#evals?view=datasets');
+  // The dataset the desktop pass imports has four live trials too, so this one goes by its name.
   const cards = await drive.reach(
-    (s) => s.counts.includes(COUNTS),
-    'the dataset counts its trials',
+    (s) => s.counts.includes(COUNTS) && s.counts.every(COUNTED),
+    'the datasets count their trials',
   );
   assert.equal(cards.counts.filter((count) => count === 'No live trials').length, 20);
   await checked(context, `${size}-counts-cards`);
-  await drive.click(`ids('eval-live-count').find(e=>text(e)==='${COUNTS}')`);
+  const count = `${CHECKOUT_CARD}.querySelector('[data-testid=eval-live-count]')`;
+  assert.equal(await drive.read(`return text(${count})`), COUNTS);
+  await drive.click(count);
   const live = await drive.reach((s) => s.trials.length === 4, 'only its trials');
   assert.match(live.scope, /^4 live trials of Checkout regressions/);
   assert.match(live.hash, /from=dataset/);
@@ -370,6 +370,7 @@ async function proveImport(context, size) {
 async function prove(context) {
   const only = process.env.EVALS_UX_ONLY;
   const parts = {
+    reads: proveReads,
     guide: proveGuide,
     sticky: proveSticky,
     counts: proveCounts,
@@ -380,7 +381,14 @@ async function prove(context) {
     for (const [name, part] of Object.entries(parts))
       if (!only || only === name) await part(context, size);
   }
-  return { checked: only ? [only] : Object.keys(parts) };
+  if (!only || only === 'snapshots')
+    for (const [size, width, height] of SIZES) {
+      await resize(context.page, width, height, size === 'phone');
+      await proveSnapshots(context, size);
+    }
+  // Stops the gateway for good.
+  if (!only || only === 'offline') await proveOffline(context);
+  return { checked: only ? [only] : [...Object.keys(parts), 'snapshots', 'offline'] };
 }
 
 env.FARMSLOT_PROJECTS_DIR = path.join(temporary, 'projects');

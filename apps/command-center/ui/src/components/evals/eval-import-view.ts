@@ -5,7 +5,6 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   EVAL_FILTER_VIEW,
   EVAL_TASK_PROFILES,
-  type EvalDatasetGetResult,
   type EvalDatasetSummary,
   type RunListRow,
   viewChoiceField,
@@ -27,7 +26,7 @@ import {
   filterEvalImportTargets,
 } from './eval-import-model.js';
 import { type EvalImportOutcome, saveEvalImport } from './eval-import-save.js';
-import { evalTrialCount } from './eval-live-trials.js';
+import { type EvalStoredDataset, evalTrialCount } from './eval-live-trials.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 import { evalCaseBadgeStyles } from './eval-top-bar.js';
 
@@ -40,8 +39,10 @@ type Target = EvalImportTarget<RunListRow>;
 export class EvalImportView extends LitElement {
   @property({ attribute: false }) datasets: readonly EvalDatasetSummary[] = [];
   /** The cases of those datasets, as far as they are read. */
-  @property({ attribute: false }) stored: readonly EvalDatasetGetResult[] = [];
+  @property({ attribute: false }) stored: readonly EvalStoredDataset[] = [];
   /** How many of them are not read, so a target may be saved without saying so. */
+  /** Whether the stored datasets are known at all; `unread` counts those listed without cases. */
+  @property({ type: Boolean }) listed = false;
   @property({ type: Number }) unread = 0;
   @state() private observation = getState().runsObservation;
   @state() private selected: ReadonlySet<string> = new Set();
@@ -173,9 +174,10 @@ export class EvalImportView extends LitElement {
     const saved = this.targets.filter((target) => target.savedIn.length).length;
     const includeSaved = this.view.get(SHOW_SAVED);
     // A case not read yet cannot be told from a new one.
-    const problem = this.unread
-      ? 'Saving waits until the cases of every dataset are read.'
-      : evalImportDestinationProblem(this.destination, chosen);
+    const problem =
+      !this.listed || this.unread
+        ? 'Saving waits until the cases of every dataset are read.'
+        : evalImportDestinationProblem(this.destination, chosen);
     return html`<label class="check"
         ><input
           type="checkbox"

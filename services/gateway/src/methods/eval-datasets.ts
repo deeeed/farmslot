@@ -66,7 +66,10 @@ export async function evalDatasetGet(params: EvalDatasetGetParams): Promise<Eval
 export async function evalDatasetList(
   params: EvalDatasetListParams | undefined,
 ): Promise<EvalDatasetListResult> {
-  return { datasets: await evalDatasetStore().list(params?.project) };
+  const { project, includeCases } = params ?? {};
+  if (includeCases !== undefined && typeof includeCases !== 'boolean')
+    invalid('includeCases must be true or false when it is given');
+  return { datasets: await evalDatasetStore().list(project, includeCases) };
 }
 
 function checkCaseInput(input: unknown): void {

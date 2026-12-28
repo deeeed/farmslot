@@ -1,0 +1,1 @@
+- The Evals browser proofs pass with all their parts together, and a proof's second browser no longer waits forever when Chrome hides its window.

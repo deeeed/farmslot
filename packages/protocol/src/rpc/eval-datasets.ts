@@ -64,9 +64,19 @@ export interface EvalDatasetGetResult {
 
 export interface EvalDatasetListParams {
   project?: string;
+  /** Also returns the cases of every listed dataset, which saves one `eval.dataset.get` for each. */
+  includeCases?: boolean;
+}
+export interface EvalDatasetListEntry extends EvalDatasetSummary {
+  /**
+   * The same cases, in the same order, as `eval.dataset.get`. Present only when `includeCases` is
+   * set; a gateway from before that parameter ignores it, so a client then reads each dataset.
+   * The operator-only `references` stay with `eval.dataset.get`.
+   */
+  cases?: EvalDatasetCase[];
 }
 export interface EvalDatasetListResult {
-  datasets: EvalDatasetSummary[];
+  datasets: EvalDatasetListEntry[];
 }
 
 export type EvalDatasetCaseInput = EvalDatasetCaseFields & {

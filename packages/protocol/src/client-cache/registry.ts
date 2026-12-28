@@ -32,6 +32,7 @@ import {
   copilotRuntimeKey,
   domainId,
   domainParams,
+  evalDatasetListParams,
   idParams,
   observerEvidenceParams,
   prAutomationDependencies,
@@ -1534,13 +1535,11 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.EVAL_DATASET_LIST]: {
     timeoutMs: 30_000,
     persisted: true,
-    maxBytes: 4 * mb,
-    retention: keptUpTo(8 * mb),
+    // With `includeCases` one answer holds what a read of each dataset held before.
+    maxBytes: 20 * mb,
+    retention: keptUpTo(40 * mb),
     live: false,
-    normalizeParams: (params: unknown) => {
-      const { project } = domainParams(params, ['project']);
-      return project === undefined ? {} : idParams({ project }, ['project']);
-    },
+    normalizeParams: evalDatasetListParams,
     dependencies: () => [],
   },
   [Methods.EVAL_SUITE_CAP_GET]: {

@@ -103,6 +103,59 @@ test('two datasets share one stored case, and a fresh store reads the same data'
   assert.equal(seeded.dataset.items[0]?.datasetItemId, first.case.caseId);
 });
 
+test('a list with cases holds what a read of each dataset does, and none unless asked', async () => {
+  const list = async (params?: unknown) =>
+    (await call<EvalDatasetListResult>(Methods.EVAL_DATASET_LIST, params)).datasets;
+  await create({ datasetId: 'empty', label: 'Empty' });
+  await create({ datasetId: 'full', label: 'Full' });
+  await create({ datasetId: 'shares', label: 'Shares' });
+  await create({ datasetId: 'other', label: 'Other', project: 'shop' });
+  const third = await upsert('full', { problemStatement: 'Third by name.', caseId: 'z-first' });
+  await upsert('full', {
+    caseId: 'a-second',
+    tags: ['holdout'],
+    metadata: { split: 'holdout', jiraKey: 'SHOP-1' },
+    candidateStrategies: [strategy('a')],
+    referencePackagePath: path.join(store, 'no-package.json'),
+  });
+  await upsert('shares', { caseId: third.case.caseId, problemStatement: 'Third by name.' });
+
+  const plain = await list();
+  assert.equal(plain.length, 4);
+  assert.ok(plain.every((entry) => !('cases' in entry)));
+  assert.deepEqual(await list({ includeCases: false }), plain);
+
+  const full = await list({ includeCases: true });
+  assert.deepEqual(
+    full.map(({ cases: _cases, ...summary }) => summary),
+    plain,
+    'the same datasets in the same order',
+  );
+  for (const { datasetId, cases, ...rest } of full) {
+    assert.deepEqual(cases, (await get(datasetId)).cases, datasetId);
+    assert.equal(cases?.length, rest.caseCount);
+    assert.ok(!('references' in rest), 'operator-only references stay with eval.dataset.get');
+  }
+  assert.deepEqual(
+    full.find(({ datasetId }) => datasetId === 'full')?.cases?.map(({ caseId }) => caseId),
+    ['z-first', 'a-second'],
+    'the order they were added in, not by id',
+  );
+  assert.deepEqual(
+    (await list({ project: 'shop', includeCases: true })).map(({ datasetId, cases }) => [
+      datasetId,
+      cases,
+    ]),
+    [['other', []]],
+  );
+
+  // What a caller does to its answer never reaches the store.
+  full.find(({ datasetId }) => datasetId === 'full')!.cases![0]!.label = 'changed';
+  assert.notEqual((await get('full')).cases[0]?.label, 'changed');
+  for (const includeCases of ['true', 1, null])
+    await assert.rejects(list({ includeCases }), { code: 'EVAL_DATASET_INVALID' });
+});
+
 test('metadata edits made at once all last, through either dataset', async () => {
   await create({ datasetId: 'one', label: 'One' });
   await create({ datasetId: 'two', label: 'Two' });

@@ -30,12 +30,14 @@ import {
   pickedDatasetCases,
   withStoredQaInputs,
 } from './eval-dataset-launch.js';
+import type { EvalStoredDataset } from './eval-live-trials.js';
 import {
   addCasesToBasket,
   selectedCaseFromCatalog,
   updateSelectedCase,
 } from './eval-selected-case.js';
 import { EvalSplitController } from './eval-split-panel.js';
+import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
 import {
   buildCaseCatalog,
   catalogItemFromManual,
@@ -52,7 +54,9 @@ import {
 /** The cases of a planned suite: a stored dataset's, plus any the operator adds. */
 export abstract class EvalCockpitBasket extends EvalCockpitState {
   protected readonly _benchView = new ViewStateController(this);
-  protected readonly _datasetList = new ResourceQueryController<EvalDatasetListResult>(this);
+  protected readonly _datasetList = new ResourceQueryController<EvalDatasetListResult>(this, () =>
+    this._syncDatasetCases(),
+  );
   protected readonly _dataset = new ResourceQueryController<EvalDatasetGetResult>(this, () =>
     this._syncDatasetCases(),
   );
@@ -66,7 +70,7 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
   protected _syncDatasetQueries(planning: boolean): void {
     const reading = planning && !this.mock;
     const datasetId = this._benchView.state.get(EVAL_DATASET_VIEW.dataset);
-    this._datasetList.setQuery(reading ? resourceQuery(Methods.EVAL_DATASET_LIST, {}) : undefined);
+    this._datasetList.setQuery(reading ? storedDatasetsQuery() : undefined);
     if (!reading) return;
     if (this._queriedDataset !== datasetId) {
       if (this._queriedDataset) this._datasetPick = null;
@@ -82,10 +86,15 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
       );
   }
 
-  protected _syncDatasetCases(): void {
-    const data = this._dataset?.state.data;
+  /** The chosen dataset. The list is read on every visit, the dataset only when it is chosen. */
+  private get _storedDataset(): EvalStoredDataset | undefined {
     const datasetId = this._benchView.state.get(EVAL_DATASET_VIEW.dataset);
-    if (!data || data.dataset.datasetId !== datasetId) return;
+    return storedDataset(this._datasetList.state.data, datasetId, this._dataset?.state.data);
+  }
+
+  protected _syncDatasetCases(): void {
+    const data = this._storedDataset;
+    if (!data) return;
     const stored = datasetSelectedCases(data, this._datasetPick);
     const own = withStoredQaInputs(
       this._selectedCases.filter((item) => !item.datasetId),
@@ -99,7 +108,7 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
 
   /** Keeps which stored cases stay in the plan, so a link restores the same matrix. */
   private _rememberDatasetPick(): void {
-    const { data } = this._dataset.state;
+    const data = this._storedDataset;
     if (data) this._datasetPick = pickedDatasetCases(data, this._selectedCases);
   }
 
@@ -319,15 +328,16 @@ export abstract class EvalCockpitBasket extends EvalCockpitState {
   }
 
   protected _renderCases() {
-    const { state } = this._dataset;
+    const { error } = this._dataset.state;
+    const data = this._storedDataset;
     const datasetId = this._benchView.state.get(EVAL_DATASET_VIEW.dataset);
     return html`${renderEvalBasket({
       datasets: this._datasetList.state.data?.datasets,
       datasetsError: this._datasetList.state.error?.message ?? '',
       datasetId,
-      datasetError: state.error?.message ?? '',
-      datasetLoading: Boolean(datasetId) && !state.data && !state.error,
-      datasetCases: datasetId && state.data ? launchableDatasetCases(state.data) : [],
+      datasetError: error?.message ?? '',
+      datasetLoading: Boolean(datasetId) && !data && !error,
+      datasetCases: data ? launchableDatasetCases(data) : [],
       selectedCases: this._selectedCases,
       chooseDataset: (id) => this._chooseDataset(id),
       toggleDatasetCase: (caseId) => this._toggleDatasetCase(caseId),
