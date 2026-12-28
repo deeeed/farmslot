@@ -1,7 +1,7 @@
-import { type NativeStackNavigationProp, useFocusEffect, useNavigation } from 'expo-router';
+import { useFocusEffect, useNavigation } from 'expo-router';
 import { useCallback, useRef } from 'react';
 
-type RootStack = NativeStackNavigationProp<Record<string, object | undefined>>;
+import { type RootStack, useStoredStack } from './useStoredStack';
 
 /**
  * Keeps the tabs under a root-stack screen, so header Back, the swipe and Android Back all have
@@ -11,13 +11,14 @@ type RootStack = NativeStackNavigationProp<Record<string, object | undefined>>;
  */
 export function useTabsBeneath(enabled: boolean, fallbackTab: string) {
   const navigation = useNavigation<RootStack>();
+  const tabsStored = useStoredStack((state) => state.routeNames.includes('(tabs)'));
   const origin = useRef<{ tab: { name: string; params?: object }; screensAbove: number }>({
     tab: { name: fallbackTab },
     screensAbove: Infinity,
   });
   useFocusEffect(
     useCallback(() => {
-      if (!enabled) return;
+      if (!enabled || !tabsStored) return;
       const state = navigation.getState();
       const at = state.routes.slice(0, state.index).findIndex((route) => route.name === '(tabs)');
       if (at !== -1) {
@@ -40,6 +41,6 @@ export function useTabsBeneath(enabled: boolean, fallbackTab: string) {
           state: { routes: [origin.current.tab] },
         }),
       });
-    }, [enabled, navigation]),
+    }, [enabled, navigation, tabsStored]),
   );
 }

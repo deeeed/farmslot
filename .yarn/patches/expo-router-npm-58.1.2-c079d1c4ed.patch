@@ -1,5 +1,5 @@
 diff --git a/build/fork/extractPathFromURL.js b/build/fork/extractPathFromURL.js
-index 9513000808f69bb8e688038eb5bb4039c8994ec7..672d641e46b2430f063a3cd9f0416c0efc0ef764 100644
+index c98acb80779910e85ad1bb29f174b0e3bdc1a1eb..bd580db60976f4ef74408c8b66b84ef2cbb2f7fd 100644
 --- a/build/fork/extractPathFromURL.js
 +++ b/build/fork/extractPathFromURL.js
 @@ -107,9 +107,8 @@ function fromDeepLink(url) {
@@ -15,17 +15,17 @@ index 9513000808f69bb8e688038eb5bb4039c8994ec7..672d641e46b2430f063a3cd9f0416c0e
          results += '?' + qs;
      }
 diff --git a/build/global-state/getRouteInfoFromState.js b/build/global-state/getRouteInfoFromState.js
-index dae9c59a7a744d8f65b3979db899955b489752b2..ecbdff2282f96725bc24f620695d0eec68e486ca 100644
+index 9c10aaf029d35d844779b71eca5d19c61d5ee653..404bab3684a39085c1a590903923209798185478 100644
 --- a/build/global-state/getRouteInfoFromState.js
 +++ b/build/global-state/getRouteInfoFromState.js
-@@ -79,7 +79,8 @@ function getRouteInfoFromState(state) {
+@@ -89,7 +89,8 @@ function resolveRouteInfo(state, encodeCatchAll) {
          throw new Error(`Expected the first route to be ${_constants.INTERNAL_SLOT_NAME}, but got ${route.name}`);
      }
      const { segments, params: mergedParams } = collectRouteState(route.state);
 -    const params = decodeParams(mergedParams);
 +    // The route parser already decoded pathname and query parameters.
 +    const params = mergedParams;
-     const { pathname, pathParams } = resolvePathname(segments, params);
+     const { pathname, pathParams } = resolvePathname(segments, params, encodeCatchAll ? mergedParams : undefined);
      const { searchParams, pathnameWithParams } = serializeQueryAndHash(pathname, params, pathParams);
      return {
 diff --git a/build/hooks/useLocalSearchParams.js b/build/hooks/useLocalSearchParams.js

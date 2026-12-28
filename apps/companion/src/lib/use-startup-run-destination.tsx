@@ -40,8 +40,11 @@ export function StartupRunDestinationProvider({ children }: PropsWithChildren) {
   return <StartupDestination.Provider value={destination}>{children}</StartupDestination.Provider>;
 }
 
-/** The unprotected index resumes only after live authority, or gives up to the safe home. */
-export function useStartupRunRedirect(rememberedAccess: WorkspaceAccess): boolean {
+/**
+ * The unprotected index resumes only after live authority, or gives up to the safe home. `stored`
+ * says the router has stored the index: a redirect sent earlier is dropped and spends the link.
+ */
+export function useStartupRunRedirect(rememberedAccess: WorkspaceAccess, stored: boolean): boolean {
   const destination = useContext(StartupDestination);
   const router = useRouter();
   const focused = useIsFocused();
@@ -75,7 +78,7 @@ export function useStartupRunRedirect(rememberedAccess: WorkspaceAccess): boolea
         )
       : resolved;
   useEffect(() => {
-    if (!focused || !destination || !target) return;
+    if (!stored || !focused || !destination || !target) return;
     const live = useConnectionStore.getState();
     if (
       resolved !== null &&
@@ -87,6 +90,14 @@ export function useStartupRunRedirect(rememberedAccess: WorkspaceAccess): boolea
     )
       return;
     if (destination.claim()) router.replace(target as Href);
-  }, [authority.principalId, authority.startupWorkspace, destination, focused, router, target]);
+  }, [
+    stored,
+    authority.principalId,
+    authority.startupWorkspace,
+    destination,
+    focused,
+    router,
+    target,
+  ]);
   return destination !== null;
 }

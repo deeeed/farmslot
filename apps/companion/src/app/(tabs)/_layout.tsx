@@ -16,7 +16,6 @@ import { colors, tabularNums } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { opensOnlyOwnChat, workspaceHome } from '../../lib/workspace-access';
 import { resolveSettingsTabBadge } from '../../store/app-updates-model';
-import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
@@ -136,19 +135,12 @@ const tabIcon =
     />
   );
 
-const farmTab = (farmTabs: boolean) => ({ href: farmTabs ? undefined : null });
-
 // Screens opened from links (Advanced, PR links, notifications) and never from the tab bar.
-// Expo Router 58 turns `href: null` into a hidden tab and replaces a focused hidden tab with the
-// first visible one, so with farm access these only drop their tab-bar button. Without it they
-// stay hidden, and the redirect is what keeps them out of reach.
-const linkOnlyTab = (farmTabs: boolean) =>
-  farmTabs ? { tabBarItemStyle: { display: 'none' as const } } : { href: null };
+const linkOnlyTab = { tabBarItemStyle: { display: 'none' as const } };
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const access = useWorkspaceRenderAccess();
-  const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
   const updateStatus = useAppUpdateStatus();
   const settingsBadge = isStoreScreenshotMode ? null : resolveSettingsTabBadge(updateStatus);
   const farmTabs = isStoreScreenshotMode || access === 'farm';
@@ -191,154 +183,156 @@ export default function TabLayout() {
             sceneStyle: { backgroundColor: colors.bgBase },
           }}
         >
-          <Tabs.Screen
-            name="home"
-            options={{
-              title: 'Home',
-              ...farmTab(farmTabs),
-              tabBarButtonTestID: 'companion-tab-home',
-              tabBarIcon: tabIcon('home'),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="runs"
-            options={{
-              title: 'Runs',
-              ...farmTab(farmTabs),
-              tabBarButtonTestID: 'companion-tab-review',
-              tabBarBadge: reviewBadge,
-              tabBarBadgeStyle: {
-                ...tabularNums,
-                backgroundColor: colors.accent,
-                color: colors.bgBase,
-                fontSize: 10,
-                fontWeight: '800',
-              },
-              tabBarIcon: tabIcon('play-circle'),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="fleet"
-            options={{
-              title: 'Fleet',
-              ...linkOnlyTab(farmTabs),
-              tabBarIcon: ({ color, size, focused }) => (
-                <Ionicons
-                  name={focused ? 'grid' : 'grid-outline'}
-                  size={size}
-                  color={tabIconColor(color)}
-                />
-              ),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="workers"
-            options={{
-              title: 'Sessions',
-              href: farmTabs ? undefined : null,
-              tabBarButtonTestID: 'companion-tab-terminals',
-              tabBarIcon: tabIcon('terminal'),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="plan"
-            options={{
-              title: 'Plan',
-              href: farmTabs ? undefined : null,
-              tabBarButtonTestID: 'companion-tab-plan',
-              tabBarBadge: planBadge,
-              tabBarBadgeStyle: {
-                ...tabularNums,
-                backgroundColor: colors.statusWarn,
-                color: colors.bgBase,
-                fontSize: 10,
-                fontWeight: '800',
-              },
-              tabBarIcon: ({ color, size, focused }) => (
-                <Ionicons
-                  name={focused ? 'layers' : 'layers-outline'}
-                  size={size}
-                  color={tabIconColor(color)}
-                />
-              ),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="prs"
-            options={{
-              title: 'PRs',
-              ...linkOnlyTab(farmTabs),
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons name="git-pull-request-outline" size={size} color={tabIconColor(color)} />
-              ),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="copilot"
-            options={{
-              title: 'Co-Pilot',
-              ...linkOnlyTab(farmTabs && copilotEnabled),
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons
-                  name="chatbubble-ellipses-outline"
-                  size={size}
-                  color={tabIconColor(color)}
-                />
-              ),
-              header: () => connectedHeader,
-            }}
-          />
-          <Tabs.Screen
-            name="backlog"
-            options={{
-              title: 'Backlog',
-              ...linkOnlyTab(farmTabs),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="roadmap"
-            options={{
-              title: 'Roadmap',
-              ...linkOnlyTab(farmTabs),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="inbox"
-            options={{
-              title: 'Inbox',
-              ...linkOnlyTab(farmTabs),
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons name="mail-outline" size={size} color={tabIconColor(color)} />
-              ),
-              headerShown: false,
-            }}
-          />
-          <Tabs.Screen
-            name="advanced"
-            options={{
-              title: 'Advanced',
-              href: farmTabs ? undefined : null,
-              tabBarButtonTestID: 'companion-tab-advanced',
-              tabBarIcon: ({ color, size, focused }) => (
-                <Ionicons
-                  name={
-                    focused ? 'ellipsis-horizontal-circle' : 'ellipsis-horizontal-circle-outline'
-                  }
-                  size={size}
-                  color={tabIconColor(color)}
-                />
-              ),
-              header: () => connectedHeader,
-            }}
-          />
+          {/* `href: null` only hides a tab's button; the guard keeps links out without farm access. */}
+          <Tabs.Protected guard={farmTabs}>
+            <Tabs.Screen
+              name="home"
+              options={{
+                title: 'Home',
+                tabBarButtonTestID: 'companion-tab-home',
+                tabBarIcon: tabIcon('home'),
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="runs"
+              options={{
+                title: 'Runs',
+                tabBarButtonTestID: 'companion-tab-review',
+                tabBarBadge: reviewBadge,
+                tabBarBadgeStyle: {
+                  ...tabularNums,
+                  backgroundColor: colors.accent,
+                  color: colors.bgBase,
+                  fontSize: 10,
+                  fontWeight: '800',
+                },
+                tabBarIcon: tabIcon('play-circle'),
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="fleet"
+              options={{
+                title: 'Fleet',
+                ...linkOnlyTab,
+                tabBarIcon: ({ color, size, focused }) => (
+                  <Ionicons
+                    name={focused ? 'grid' : 'grid-outline'}
+                    size={size}
+                    color={tabIconColor(color)}
+                  />
+                ),
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="workers"
+              options={{
+                title: 'Sessions',
+                tabBarButtonTestID: 'companion-tab-terminals',
+                tabBarIcon: tabIcon('terminal'),
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="plan"
+              options={{
+                title: 'Plan',
+                tabBarButtonTestID: 'companion-tab-plan',
+                tabBarBadge: planBadge,
+                tabBarBadgeStyle: {
+                  ...tabularNums,
+                  backgroundColor: colors.statusWarn,
+                  color: colors.bgBase,
+                  fontSize: 10,
+                  fontWeight: '800',
+                },
+                tabBarIcon: ({ color, size, focused }) => (
+                  <Ionicons
+                    name={focused ? 'layers' : 'layers-outline'}
+                    size={size}
+                    color={tabIconColor(color)}
+                  />
+                ),
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="prs"
+              options={{
+                title: 'PRs',
+                ...linkOnlyTab,
+                tabBarIcon: ({ color, size }) => (
+                  <Ionicons
+                    name="git-pull-request-outline"
+                    size={size}
+                    color={tabIconColor(color)}
+                  />
+                ),
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="copilot"
+              options={{
+                title: 'Co-Pilot',
+                ...linkOnlyTab,
+                tabBarIcon: ({ color, size }) => (
+                  <Ionicons
+                    name="chatbubble-ellipses-outline"
+                    size={size}
+                    color={tabIconColor(color)}
+                  />
+                ),
+                header: () => connectedHeader,
+              }}
+            />
+            <Tabs.Screen
+              name="backlog"
+              options={{
+                title: 'Backlog',
+                ...linkOnlyTab,
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="roadmap"
+              options={{
+                title: 'Roadmap',
+                ...linkOnlyTab,
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="inbox"
+              options={{
+                title: 'Inbox',
+                ...linkOnlyTab,
+                tabBarIcon: ({ color, size }) => (
+                  <Ionicons name="mail-outline" size={size} color={tabIconColor(color)} />
+                ),
+                headerShown: false,
+              }}
+            />
+            <Tabs.Screen
+              name="advanced"
+              options={{
+                title: 'Advanced',
+                tabBarButtonTestID: 'companion-tab-advanced',
+                tabBarIcon: ({ color, size, focused }) => (
+                  <Ionicons
+                    name={
+                      focused ? 'ellipsis-horizontal-circle' : 'ellipsis-horizontal-circle-outline'
+                    }
+                    size={size}
+                    color={tabIconColor(color)}
+                  />
+                ),
+                header: () => connectedHeader,
+              }}
+            />
+          </Tabs.Protected>
           <Tabs.Screen
             name="settings"
             options={{

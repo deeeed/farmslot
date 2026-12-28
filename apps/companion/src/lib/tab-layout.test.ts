@@ -1,11 +1,10 @@
 /**
  * The tab layout keeps link-only screens reachable.
  *
- * Expo Router 58 turns a tab's `href: null` into a hidden tab, and its tabs navigator replaces a
- * focused hidden tab with the first visible one (`useVisibleTabsWithRedirect`). So a screen that
- * is opened only from links (Advanced > Fleet, PR links, the inbox notification) must stay
- * declared without `href: null`, or every link to it lands on Home. This renders the layout with
- * its hooks and children mocked and reads the options it gives each `Tabs.Screen`.
+ * A screen opened only from links (Advanced > Fleet, PR links, the inbox notification) stays
+ * declared without a tab-bar button. A screen behind a failing `Tabs.Protected` guard is not
+ * declared at all; `native-back-navigation.test.ts` covers where its links go. This renders the
+ * layout with its hooks and children mocked and reads the options it gives each `Tabs.Screen`.
  */
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
@@ -21,7 +20,6 @@ import type { WorkspaceAccess } from './workspace-access';
 type TabBarIconArgs = { color: string; size: number; focused: boolean };
 type ScreenOptions = {
   title?: string;
-  href?: string | null;
   tabBarButtonTestID?: string;
   tabBarBadge?: number | string;
   tabBarItemStyle?: { display?: string };
@@ -35,7 +33,6 @@ let mockBadgeCounts: TabBadgeCounts = { reviewBadgeCount: 0, planBadgeCount: 0 }
 let access: WorkspaceAccess = 'farm';
 let mockFilters = { projects: [] as string[], machines: [] as string[] };
 let mockUpdateStatus: AppUpdateStatus = 'idle';
-let mockCopilotEnabled = true;
 
 function Tabs({
   children,
@@ -52,6 +49,8 @@ function TabsScreen({ name, options }: { name: string; options: ScreenOptions })
   return null;
 }
 Tabs.Screen = TabsScreen;
+Tabs.Protected = ({ guard, children }: { guard: boolean; children?: ReactNode }) =>
+  guard ? React.createElement(React.Fragment, null, children) : null;
 function ViewStub({ children }: { children?: ReactNode }) {
   return React.createElement(React.Fragment, null, children);
 }
@@ -133,45 +132,18 @@ mock.module('../store/filters', {
     ),
   },
 });
-mock.module('../store/feature-flags', {
-  namedExports: {
-    useFeatureFlagsStore: <T>(
-      selector: (state: {
-        flags: {
-          copilot: boolean;
-          copilotOverlay: boolean;
-          devices: boolean;
-          drops: boolean;
-          alphaFeatures: boolean;
-        };
-      }) => T,
-    ) =>
-      selector({
-        flags: {
-          copilot: mockCopilotEnabled,
-          copilotOverlay: mockCopilotEnabled,
-          devices: true,
-          drops: true,
-          alphaFeatures: false,
-        },
-      }),
-  },
-});
-
 async function layoutScreens(
   nextAccess: WorkspaceAccess,
   options?: {
     counts?: TabBadgeCounts;
     filters?: { projects: string[]; machines: string[] };
     updateStatus?: AppUpdateStatus;
-    copilotEnabled?: boolean;
   },
 ) {
   access = nextAccess;
   mockBadgeCounts = options?.counts ?? { reviewBadgeCount: 0, planBadgeCount: 0 };
   mockFilters = options?.filters ?? { projects: [], machines: [] };
   mockUpdateStatus = options?.updateStatus ?? 'idle';
-  mockCopilotEnabled = options?.copilotEnabled ?? true;
   capturedScreens = new Map();
   lastBadgeInput = null;
   const { default: TabLayout } = await import('../app/(tabs)/_layout');
@@ -186,12 +158,10 @@ test('with farm access, link-only screens stay reachable and out of the tab bar'
   for (const name of linkOnly) {
     const options = declared.get(name);
     assert.ok(options, `${name} is declared`);
-    // `href: null` is what Expo Router hides and redirects away from.
-    assert.notEqual(options.href, null, `${name} must not be a hidden tab`);
     assert.equal(options.tabBarItemStyle?.display, 'none', `${name} has no tab-bar button`);
   }
   const tabBar = [...declared]
-    .filter(([, options]) => options.href !== null && options.tabBarItemStyle?.display !== 'none')
+    .filter(([, options]) => options.tabBarItemStyle?.display !== 'none')
     .map(([name]) => name);
   assert.deepEqual(tabBar, ['home', 'runs', 'workers', 'plan', 'advanced', 'settings']);
   assert.equal(declared.get('workers')?.title, 'Sessions');
@@ -242,11 +212,8 @@ test('Review and Plan tabs display filter-scoped live badges when farm tabs are 
   assert.equal(lastBadgeInput, null);
 });
 
-test('without farm access, every farm screen stays hidden so the redirect applies', async () => {
-  const declared = await layoutScreens('none');
-  for (const name of [...linkOnly, 'home', 'runs', 'workers', 'plan', 'advanced'])
-    assert.equal(declared.get(name)?.href, null, `${name} is hidden`);
-  assert.notEqual(declared.get('settings')?.href, null);
+test('without farm access, only Settings is declared', async () => {
+  assert.deepEqual([...(await layoutScreens('none')).keys()], ['settings']);
 });
 
 test('Settings tab displays OTA update badge when an update is ready or errored', async () => {
@@ -258,10 +225,4 @@ test('Settings tab displays OTA update badge when an update is ready or errored'
 
   const errored = await layoutScreens('farm', { updateStatus: 'error' });
   assert.equal(errored.get('settings')?.tabBarBadge, '!');
-});
-
-test('when Co-Pilot feature flag is disabled, the copilot tab is hidden with href: null', async () => {
-  const disabled = await layoutScreens('farm', { copilotEnabled: false });
-  assert.equal(disabled.get('copilot')?.href, null);
-  assert.notEqual(disabled.get('fleet')?.href, null);
 });
