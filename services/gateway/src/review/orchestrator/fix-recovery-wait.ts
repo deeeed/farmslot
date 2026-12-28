@@ -12,7 +12,11 @@ import { awaitReviewFixSignal } from '../../run-engine/review-fix-wait.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { getRunnerDefinition, normalizeRunner } from '../../runners/registry.js';
 import { getRun, updateRun } from '../../runs/store.js';
-import { REVIEW_FIX_CHECKLIST_TARGET, slotTaskRelPath } from '../../tasks/checklist-target.js';
+import {
+  REVIEW_FIX_CHECKLIST_TARGET,
+  slotTaskRelPath,
+  syncChecklistTargetForRole,
+} from '../../tasks/checklist-target.js';
 import { watchContext } from '../../tasks/watcher.js';
 import { recoveredFixSignalMatches } from '../../tasks/worker-signal-context.js';
 import { terminalWorkerSignalFromRaw } from '../../tasks/worker-signals.js';
@@ -45,6 +49,7 @@ import {
   reviewSessionForReplay,
 } from './policy.js';
 import {
+  type AdoptedFixTurn,
   FEEDBACK_TIMEOUT_MS,
   type FixPromptDeliveryResult,
   resolveWorkerModel,
@@ -385,6 +390,7 @@ export async function reconcileAndAwaitRecoveredFixSignal(opts: {
   start: number;
   fixSendMayBeExecuting: () => boolean;
   setProgressDetail: (runId: string, detail: string) => void;
+  adoptFixTurn?: AdoptedFixTurn;
 }): Promise<RecoveredFixWaitOutcome> {
   // The progress watcher below only observes checkboxes. Restore the signal
   // subscription too, so recovery can bind a new worker attempt before waiting.
@@ -392,6 +398,16 @@ export async function reconcileAndAwaitRecoveredFixSignal(opts: {
     await watchContext(opts.vars.slotId, opts.fixContext, {
       assertCurrent: async () => assertNativeReviewOperationCurrent(),
     });
+  }
+  if (opts.adoptFixTurn) {
+    // The interrupted step may have pointed the worker's mark helper back at TASK.md.
+    await withNativeReviewMutation(() =>
+      syncChecklistTargetForRole(opts.vars, opts.taskDir, 'review-fix', {
+        ciBaseRef: opts.fixContext.deliveryBaselineRef,
+      }),
+    );
+    const delivery = { status: 'delivered', turnToken: opts.adoptFixTurn.turnToken } as const;
+    return awaitRecoveredFixSignalWithWatcher({ ...opts, delivery });
   }
   const { delivery, fixSignal } = await resolveRecoveredFixDelivery(opts);
   if (fixSignal) return { outcome: 'signal', fixSignal };

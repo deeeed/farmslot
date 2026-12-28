@@ -324,7 +324,7 @@ for (const status of ['cancelled', 'paused'] as const)
 const boundaries: Array<[string, Partial<Run>]> = [
   ['an unrecorded delivery', { agentContexts: [] }],
   [
-    'an eval trial',
+    'an eval trial without an open fix turn',
     {
       engineState: {
         evalExperiment: {
@@ -395,7 +395,11 @@ test('what recovery resumes from is on disk before the review leaves the census'
         assert.deepEqual(gatewayDrainStatus().blocking, []);
         assert.equal(saved.status, 'fixing');
         assert.equal(saved.agentContexts?.[0]?.promptAcceptance?.turnToken, TURN);
-        assert.deepEqual(saved.engineState?.reviewFixRetry, { attempt: 0, retryCount: 2 });
+        assert.deepEqual(saved.engineState?.reviewFixRetry, {
+          attempt: 0,
+          retryCount: 2,
+          turnToken: TURN,
+        });
       }),
   );
 });

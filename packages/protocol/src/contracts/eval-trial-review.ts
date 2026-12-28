@@ -86,7 +86,7 @@ export interface EvalFixTurnRecord extends EvalFixTurn {
 
 /** The fix turn's part of a blind trial's record; the trial's `firstOutput` never changes. */
 export interface EvalFixTurnState {
-  /** Saved before anything is sent. Without a `fixTurn`, an interruption ended the turn. */
+  /** Saved before anything is sent. Without a `fixTurn`, the turn is open or was interrupted. */
   fixTurnStartedAt?: string;
   /** Rounds completed so far, saved before a later round is sent; dropped once `fixTurn` is recorded. */
   fixTurnRounds?: { attempts: ReviewAttempt[]; retryCount: number };

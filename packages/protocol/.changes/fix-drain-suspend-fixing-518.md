@@ -1,1 +1,1 @@
-- Runs record how many automatic review-fix passes were charged (`engineState.reviewFixRetry`), so a gateway restart keeps the count.
+- Runs record the accepted review-fix turn and how many automatic passes were charged (`engineState.reviewFixRetry`), so a gateway restart resumes that fix and keeps the count.

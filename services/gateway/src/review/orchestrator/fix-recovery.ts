@@ -34,6 +34,7 @@ import { readOptionalReviewFixSignal } from './fix-signals.js';
 import { blockedFixPassReopened } from './policy.js';
 import { runReviewRetryLoop } from './retry-loop.js';
 import {
+  type AdoptedFixTurn,
   type ReservedFixPass,
   type ReviewResult,
   setReviewProgressDetail,
@@ -60,6 +61,8 @@ export interface RecoverReviewFixPassOpts {
   findingsArtifactScope?: string | null;
   /** A Send back pass whose persisted charge this recovered fix spends. */
   reservedFixPass?: ReservedFixPass & { retryCount: number };
+  /** The only turn this recovery may continue; it is never delivered again. */
+  adoptFixTurn?: AdoptedFixTurn;
   setProgressDetail?: (runId: string, detail: string) => void;
 }
 
@@ -86,7 +89,7 @@ async function handleRecoveredFixTimeout(
     `[review] run ${opts.runId.slice(0, 8)} — timeout waiting for recovered worker fix`,
   );
   const settledFailed =
-    expiredAttemptId &&
+    (expiredAttemptId || opts.adoptFixTurn) &&
     (await settleRecoveredFixContext({
       runId: opts.runId,
       fixContext: opts.fixContext,
@@ -106,7 +109,7 @@ async function handleRecoveredFixTimeout(
       retryCount: opts.recoveredRetryCount,
       maxRetries: opts.maxRetries,
       feedbackSent: true,
-      attempts: [
+      attempts: state.recordedAttempts ?? [
         {
           mode: opts.mode,
           loopNumber: state.reviewedLoop,
@@ -131,6 +134,7 @@ async function handleRecoveredFixTimeout(
     maxRetries: opts.maxRetries,
     reviewTimeoutMs: opts.reviewTimeoutMs,
     reviewResult: state.priorResult,
+    priorAttempts: state.recordedAttempts,
     retryCount: opts.recoveredRetryCount,
     validationDepth: opts.validationDepth,
     artifactScope: opts.artifactScope,
@@ -215,7 +219,10 @@ export async function recoverReviewFixPass(
   // A recovered pass keeps the loop's persisted count; it never rolls a reservation back.
   const recoveredRetryCount = Math.max(
     1,
-    opts.reservedFixPass?.retryCount ?? recordedFixRetryCount(run) ?? 1,
+    opts.adoptFixTurn?.retryCount ??
+      opts.reservedFixPass?.retryCount ??
+      recordedFixRetryCount(run) ??
+      1,
   );
   const recoveryGeneration = run?.engineState?.generation ?? 0;
   const fixContext = findRecoverableFixContext(
@@ -229,6 +236,7 @@ export async function recoverReviewFixPass(
   // review loop in the task dir, so a completed prior loop can otherwise masquerade as the
   // fix pass for a new independent review and prevent feedback from reaching the worker.
   if (!fixContext) return null;
+  if (opts.adoptFixTurn && opts.adoptFixTurn.contextId !== fixContext.id) return null;
 
   // A recorded send on a pass still working may be executing: its worker is not undelivered.
   const fixSendMayBeExecuting = () => {

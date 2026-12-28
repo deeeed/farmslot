@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { after, test, type TestContext } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import type { AgentContext, ReviewIssue } from '@farmslot/protocol';
 
@@ -49,10 +50,20 @@ const { loadSlotVars } = await import('../core/config.js');
 const { getOrchestratorTaskRoot } = await import('../core/config.js');
 const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
+const { gatewayDrainStatus } = await import('../core/gateway-drain.js');
+const { withStepDrainAdmission } = await import('../run-engine/drain-admission.js');
+const { awaitReviewFixSignal } = await import('../run-engine/review-fix-wait.js');
+const { unwatchContext } = await import('../tasks/watcher.js');
 const { createRun, getRun, updateRun } = await import('../runs/store.js');
 const { firstOutputFixture } = await import('./first-output.test-support.js');
-const { EVAL_REVIEW_SCOPE, FIX_TURN_INTERRUPTED, FIX_TURN_LOST, FIX_TURN_SKIPPED, runEvalFixTurn } =
-  await import('./fix-turn.js');
+const {
+  admitEvalFixRound,
+  EVAL_REVIEW_SCOPE,
+  FIX_TURN_INTERRUPTED,
+  FIX_TURN_LOST,
+  FIX_TURN_SKIPPED,
+  runEvalFixTurn,
+} = await import('./fix-turn.js');
 const { mentionsReference } = await import('./worker-isolation.js');
 const { FINAL_OUTPUT_DIFF_COPY } = await import('./output-diff-files.js');
 const { readEvalJudgeReceipt, recordEvalJudgeResult } = await import('./judge.js');
@@ -65,6 +76,8 @@ const git = (...args: string[]) =>
     { encoding: 'utf8' },
   ).trim();
 git('init', '-q', '-b', 'main');
+// As in a project checkout: the task directory is not part of any diff.
+await writeFile(path.join(repo, '.git/info/exclude'), 'tasks/\n');
 await writeFile(path.join(repo, 'value.ts'), 'export const value = 0;\n');
 git('add', '.');
 git('-c', 'user.name=Fixture', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'test: seed');
@@ -75,6 +88,9 @@ const finding: ReviewIssue = {
   description: 'Incorrect value',
   severity: 'major',
 };
+
+const second: ReviewIssue = { ...finding, line: 2, description: 'Second finding' };
+const verdictsOf = (result: ReviewResult) => result.attempts?.map(({ verdict }) => verdict);
 
 /** A trial whose first output is frozen and judged `issues`. */
 async function judgedTrial(t: TestContext, reviewMaxRetries?: number) {
@@ -268,7 +284,7 @@ test('an acknowledged fix that never ends counts as the retry and says why', asy
 
 // Whatever the fix worker and the re-review had reached when the gateway stopped.
 for (const status of ['working', 'complete', 'failed', 'blocked'] as const)
-  test(`a restart ends the fix turn with the first findings; worker ${status}`, async (t) => {
+  test(`a restart ends an unaccepted fix turn with the first findings; worker ${status}`, async (t) => {
     const { runId, first, blindNow } = await judgedTrial(t, 1);
     const stopped = new Error('gateway stopped');
     await assert.rejects(
@@ -312,6 +328,175 @@ for (const status of ['working', 'complete', 'failed', 'blocked'] as const)
     await executeReview(runId, slotId, { validationDepth: 'static-code' });
     assert.deepEqual(blindNow().fixTurn, recorded);
   });
+
+const TURN = 'fix-session:1';
+
+/**
+ * Stops the gateway while the worker holds round `round`'s accepted fix: the turn's own code saves
+ * what a restart finds, then every later step runs through the real review entry on real files.
+ */
+async function stoppedWhileFixing(t: TestContext, round: 1 | 2) {
+  const trial = await judgedTrial(t, 2);
+  const { runId, first } = trial;
+  const taskDir = path.posix.join('tasks', path.basename(path.dirname(getRun(runId)!.taskFile!)));
+  const signalFile = path.join(repo, taskDir, 'REVIEW-FIX-SIGNAL.json');
+  await mkdir(path.dirname(signalFile), { recursive: true });
+  t.after(async () => {
+    await unwatchContext(slotId, 'review-fix');
+    await rm(path.join(repo, 'tasks'), { recursive: true, force: true });
+  });
+  // The worker can edit its copy of the findings; the recorded ones are what the trial keeps.
+  await writeFile(
+    path.join(repo, taskDir, 'REVIEW-FIX.md'),
+    '# Fix\n\n- [ ] **other.ts:9** Rewritten by the worker\n',
+  );
+  const sentAt = new Date().toISOString();
+  updateRun(runId, {
+    status: 'fixing',
+    scripted: { mode: 'scenario', scenario: 'late-ack' },
+    metrics: { ...getRun(runId)!.metrics, runner: 'scripted' },
+    steps: getRun(runId)!.steps.map((step) =>
+      step.name === 'review' ? { ...step, status: 'running' } : step,
+    ),
+  });
+  const attempts = [
+    ...first.attempts!,
+    ...(round === 2 ? [{ ...first.attempts![0]!, loopNumber: 2, issues: [second] }] : []),
+  ];
+  const stopped = new Error('gateway stopped');
+  await assert.rejects(
+    runEvalFixTurn(runId, first, async () => {
+      await admitEvalFixRound(runId, attempts.at(-1)!.issues!, { attempts, retryCount: round - 1 });
+      updateRun(runId, {
+        agentContexts: [
+          {
+            id: 'review-fix',
+            role: 'review-fix',
+            label: 'Fix',
+            status: 'working',
+            runId,
+            slotId,
+            runner: 'scripted',
+            artifactScope: EVAL_REVIEW_SCOPE,
+            taskFile: path.posix.join(taskDir, 'REVIEW-FIX.md'),
+            signalFile: path.posix.join(taskDir, 'REVIEW-FIX-SIGNAL.json'),
+            deliveryBaselineRef: baseSha,
+            attemptStartedAt: sentAt,
+            updatedAt: sentAt,
+            promptDeliveryStartedAt: sentAt,
+            promptAcceptance: {
+              runner: 'scripted',
+              deliveryStartedAt: sentAt,
+              turnToken: TURN,
+              observedAt: 0,
+              sessionId: 'fix-session',
+              sessionPath: '/fix-session',
+            },
+          },
+        ],
+      });
+      return awaitReviewFixSignal(runId, TURN, round, () => Promise.reject(stopped));
+    }),
+    stopped,
+  );
+  const fix = () => getRun(runId)!.agentContexts!.find(({ role }) => role === 'review-fix')!;
+  return {
+    ...trial,
+    sentAt,
+    fix,
+    // A block with nothing changed settles without a reviewer, which this fixture cannot launch.
+    endFix: () =>
+      writeFile(
+        signalFile,
+        JSON.stringify({
+          status: 'blocked',
+          reason: 'needs credentials',
+          timestamp: new Date(Date.now() + 1000).toISOString(),
+        }),
+      ),
+    restart: async () => {
+      const result = await withStepDrainAdmission(
+        runId,
+        'review',
+        0,
+        () => {},
+        undefined,
+        () => executeReview(runId, slotId, { validationDepth: 'static-code' }),
+      );
+      assert.ok(result);
+      return result;
+    },
+  };
+}
+
+for (const round of [1, 2] as const)
+  test(`a restart adopts the retained signal of accepted fix round ${round}`, async (t) => {
+    const trial = await stoppedWhileFixing(t, round);
+    await trial.endFix();
+    const result = await trial.restart();
+    assert.equal(result.verdict, 'issues');
+    assert.equal(result.reason, 'needs credentials');
+    assert.equal(result.retryCount, round, 'the resumed round is charged once');
+    const raised = [round === 1 ? finding : second];
+    assert.deepEqual(result.issues, raised);
+    assert.deepEqual(
+      result.attempts?.at(-1)?.issues,
+      raised,
+      'the recorded findings, not the copy the worker rewrote',
+    );
+    assert.deepEqual(verdictsOf(result), [...Array(round).fill('issues'), 'failed']);
+    assert.equal(trial.fix().status, 'blocked');
+    assert.equal(trial.fix().promptDeliveryStartedAt, trial.sentAt, 'nothing is sent again');
+    assert.ok(trial.blindNow().fixTurn?.finalOutput, 'what the worker left is captured');
+  });
+
+test('a resumed fix wait stays out of the drain census until its worker ends', async (t) => {
+  const trial = await stoppedWhileFixing(t, 1);
+  let ended = false;
+  const settled = trial.restart().finally(() => (ended = true));
+  const blocks = () => gatewayDrainStatus().blocking.length > 0;
+  while (!ended && !blocks()) await nextTurn();
+  // Recovering the turn is counted; waiting on it is not.
+  while (!ended && blocks()) await nextTurn();
+  assert.equal(ended, false);
+  assert.equal(trial.blindNow().fixTurn, undefined, 'the turn is still open');
+  await trial.endFix();
+  assert.equal((await settled).reason, 'needs credentials');
+  assert.equal(trial.fix().promptDeliveryStartedAt, trial.sentAt, 'nothing is sent again');
+});
+
+for (const [name, change] of [
+  ['whose acceptance no wait recorded', { reviewFixRetry: undefined }],
+  ['recorded for another turn', { reviewFixRetry: { attempt: 0, retryCount: 1, turnToken: 'x' } }],
+  [
+    'charged beyond the saved rounds',
+    { reviewFixRetry: { attempt: 0, retryCount: 2, turnToken: TURN } },
+  ],
+] as const)
+  test(`a restart ends a fix ${name}, even with its signal retained`, async (t) => {
+    const trial = await stoppedWhileFixing(t, 1);
+    await trial.endFix();
+    updateRun(trial.runId, {
+      engineState: { ...getRun(trial.runId)!.engineState, ...change },
+    });
+    const result = await trial.restart();
+    assert.equal(result.reason, FIX_TURN_INTERRUPTED);
+    assert.equal(result.retryCount, 0);
+    assert.equal(trial.fix().status, 'failed');
+    assert.equal(trial.blindNow().fixTurn?.finalOutput, undefined);
+  });
+
+test('an adopted fix that recovery declines ends the turn instead of sending it again', async (t) => {
+  const trial = await stoppedWhileFixing(t, 1);
+  // Not this review's checklist: recovery finds no pass of its own to continue.
+  updateRun(trial.runId, {
+    agentContexts: [{ ...trial.fix(), taskFile: 'tasks/other/REVIEW-FIX.md' }],
+  });
+  const result = await trial.restart();
+  assert.equal(result.reason, FIX_TURN_INTERRUPTED);
+  assert.equal(trial.fix().promptDeliveryStartedAt, trial.sentAt);
+  assert.equal(trial.fix().status, 'failed');
+});
 
 test('findings that mention a reference are never sent, inline or in a feedback file', async (t) => {
   const refuse = () => assert.fail('nothing may be sent');
@@ -495,9 +680,6 @@ async function multiRound(
   const finalDiff = () => readFile(path.join(trial.gatewayDir, 'final-output.diff'), 'utf8');
   return { ...trial, result, sent, modes, finalDiff, loopReason: () => looped!.reason };
 }
-const second: ReviewIssue = { ...finding, line: 2, description: 'Second finding' };
-const verdictsOf = (result: ReviewResult) => result.attempts?.map(({ verdict }) => verdict);
-
 test('two fix rounds end in a pass, with the output of the second round', async (t) => {
   const run = await multiRound(t, [{ verdict: 'issues', issues: [second] }, { verdict: 'pass' }]);
   assert.equal(run.result.verdict, 'pass');

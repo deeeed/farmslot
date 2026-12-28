@@ -9,8 +9,8 @@ import { writeResultPackageManifest } from '../../../services/gateway/src/evals/
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-/** Admits a trial with `reviewMaxRetries: 2` and starts its scripted run. */
-export async function startOptedTrial(c, scripted) {
+/** Admits a trial with `reviewMaxRetries: 2` and starts it on a worker that calls no model. */
+export async function startOptedTrial(c, worker = {}) {
   const project = `recovery-${c.name}`;
   const baseSha = c.git('rev-parse', 'HEAD');
   const reference = path.join(c.stack.fixture, 'node-home', 'eval-fix-reference');
@@ -75,7 +75,7 @@ export async function startOptedTrial(c, scripted) {
     trialId: 'one-fix',
   });
   assert.equal(trial.run.engineState.evalExperiment.reviewMaxRetries, 2);
-  // The trial API takes model runners only. Its admitted state moves to a scripted run unchanged.
+  // The trial API takes model runners only. Its admitted state moves to the stand-in run unchanged.
   await c.call('run.cancel', { runId: trial.run.id, reason: 'scripted stand-in' });
   await c.start({
     flowType: 'dev',
@@ -95,7 +95,7 @@ export async function startOptedTrial(c, scripted) {
     reviewMode: undefined,
     reviewValidationDepth: undefined,
     reviewSequence: undefined,
-    ...(scripted ? { scripted } : {}),
+    ...worker,
   });
 }
 

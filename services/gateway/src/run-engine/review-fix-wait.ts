@@ -1,5 +1,5 @@
 // review-fix-wait.ts: which waits of the REVIEW step a gateway restart resumes.
-import { PipelineSteps as S, type Run } from '@farmslot/protocol';
+import { type AgentContext, PipelineSteps as S, type Run } from '@farmslot/protocol';
 
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
@@ -20,25 +20,30 @@ export function restartReentersReviewFix(run: Run): boolean {
   );
 }
 
-/** The run durably records that its worker accepted exactly this fix turn. */
-function fixTurnAcceptanceIsRecorded(run: Run, turnToken: string): boolean {
+/** The open fix pass whose worker accepted exactly this turn. */
+function acceptedFixContext(run: Run, turnToken: string): AgentContext | undefined {
   const fix = run.agentContexts?.find(
     (context) => context.role === 'review-fix' && context.status === 'working',
   );
-  if (!fix) return false;
-  if (run.transport === 'native') return fix.nativeCommandId === turnToken;
-  return (
-    fix.promptAcceptance?.turnToken === turnToken &&
+  if (run.transport === 'native') return fix?.nativeCommandId === turnToken ? fix : undefined;
+  return fix?.promptAcceptance?.turnToken === turnToken &&
     fix.promptAcceptance.deliveryStartedAt === fix.promptDeliveryStartedAt
-  );
+    ? fix
+    : undefined;
+}
+
+/** An eval trial's fix turn is resumable only while it is open; other eval reviews have none. */
+function evalFixTurnIsOpen(run: Run): boolean {
+  const trial = run.engineState?.evalExperiment;
+  return !trial || Boolean(trial.blind?.fixTurnStartedAt && !trial.blind.fixTurn);
 }
 
 function restartResumesFixTurn(run: Run, acceptedTurnToken: string | undefined): boolean {
   return Boolean(
     acceptedTurnToken &&
-    !run.engineState?.evalExperiment &&
+    evalFixTurnIsOpen(run) &&
     restartReentersReviewFix(run) &&
-    fixTurnAcceptanceIsRecorded(run, acceptedTurnToken),
+    acceptedFixContext(run, acceptedTurnToken),
   );
 }
 
@@ -51,16 +56,30 @@ export function recordedFixRetryCount(run: Run | undefined): number | undefined 
 }
 
 /**
+ * The fix turn an interrupted wait left open. A wait records its turn only after the delivery was
+ * confirmed, so this turn reached the worker and can be adopted without sending it again.
+ */
+export function recordedFixTurn(
+  run: Run,
+): { contextId: string; turnToken: string; retryCount: number } | undefined {
+  const recorded = run.engineState?.reviewFixRetry;
+  if (!recorded?.turnToken || recorded.attempt !== fixAttempt(run)) return undefined;
+  const { turnToken, retryCount } = recorded;
+  const fix = acceptedFixContext(run, turnToken);
+  return fix && { contextId: fix.id, turnToken, retryCount };
+}
+
+/**
  * Wait for a worker's fix signal, outside the drain census when a restart would resume the wait.
  *
  * Suspended: only the poll for REVIEW-FIX-SIGNAL.json, once the worker accepted the fix. The
- * worker runs detached, the poll changes nothing, and recovery adopts the recorded turn.
+ * worker runs detached, the poll changes nothing, and recovery adopts the recorded turn. That
+ * includes a blind eval trial, whose fix turn `runEvalFixTurn` resumes.
  *
  * Never suspended, so a drain still waits for them:
  * - launching or relaunching the worker, delivering feedback, and everything after the signal
  *   (fix delta, checklist restore, re-review);
  * - an unconfirmed delivery: after a restart, recovery may fail it to an operator card;
- * - an eval trial: a restart ends its fix turn, and the trial keeps only the earlier rounds;
  * - a publication-gate fix (HUMAN_GATE), which recovers through its own watcher and can run
  *   beside an open operator card on the same step;
  * - a run whose record could not be written: a restart would reload an older state;
@@ -77,7 +96,10 @@ export async function awaitReviewFixSignal<T>(
   const run = getRun(runId);
   if (!run || !restartResumesFixTurn(run, acceptedTurnToken)) return wait();
   const recorded = updateRun(runId, {
-    engineState: { ...run.engineState, reviewFixRetry: { attempt: fixAttempt(run), retryCount } },
+    engineState: {
+      ...run.engineState,
+      reviewFixRetry: { attempt: fixAttempt(run), retryCount, turnToken: acceptedTurnToken },
+    },
   });
   try {
     // The acceptance and status reached the store in memory; the gateway may exit once suspended.

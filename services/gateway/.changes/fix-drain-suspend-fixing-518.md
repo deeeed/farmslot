@@ -1,3 +1,4 @@
-- `farmslot gateway drain`, `farmslot node drain` and `--drain` deploys no longer wait for a run whose worker is applying review fixes. The re-review starts once the drain ends, or after the restart. Runs still launching a worker, delivering feedback or running a reviewer keep blocking a drain.
+- `farmslot gateway drain`, `farmslot node drain` and `--drain` deploys no longer wait for a run whose worker is applying review fixes, blind eval trials included. The re-review starts once the drain ends, or after the restart. Runs still launching a worker, delivering feedback or running a reviewer keep blocking a drain.
+- A gateway restart while a blind eval trial's worker holds an accepted review fix resumes that fix instead of ending the trial's fix turn. The findings are not sent again, and the round counts once. A restart at any other point of the fix turn still ends it with the completed rounds.
 - A review waiting on its worker's fix no longer fails when its node is draining or briefly unreachable.
 - A gateway restart during a second or later automatic review fix no longer allows an extra fix pass.
