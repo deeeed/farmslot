@@ -509,6 +509,12 @@ reviewer with a read-only filesystem policy keeps `--setting-sources user` and i
 the guard merged into its one `--settings` value; `disableAllHooks` is then `false`, so hooks in
 the operator's user settings run in that review too.
 
+The Pi and Claude guards also refuse a call that reaches a `*-ref` directory outside the trial's
+checkout, with `*-ref checkouts are blocked in blind evals; use only this checkout`. They resolve
+links, globs, exported variables and `cd` in a command, match the name of any `*-ref` directory
+beside the checkout, and refuse a recursive search that starts above one. A `*-ref` directory
+inside the checkout or `$TMPDIR` stays usable. The text-matching limits above apply.
+
 ## Pinned harness
 
 While `MM_HARNESS_BIN` names an executable `mm-harness`, its directory comes right after

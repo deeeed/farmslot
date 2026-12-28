@@ -21,6 +21,7 @@ import { shSingleQuote as q } from '../../../../scripts/lib/shell-quote.mjs';
 import { buildPiLaunch } from '../runners/launch-command.js';
 
 import { withBlindTrialBoundary } from './blind-git.js';
+import { prepareRecipeFiles } from './no-recipe-checkout.test-support.js';
 
 // Pi replaces only the inner shell, so a timeout must reap the whole process group.
 const groups = new Set<number>();
@@ -278,7 +279,7 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'noRecipes': sys.argv[4] == 'tru
 
     // No profile finds the guard in the trial's Pi home; a profile turns that discovery off.
     for (const harnessProfileId of [undefined, 'pi-stock', 'pi-farmslot-v1']) {
-      await t.test(`${harnessProfileId ?? 'default'} Pi refuses host /tmp`, async () => {
+      await t.test(`${harnessProfileId ?? 'default'} Pi refuses host /tmp and references`, async () => {
         const evil = `/tmp/fs-guard-evil-${process.pid}.txt`;
         t.after(() => rmSync(evil, { force: true }));
         const launch = buildPiLaunch({
@@ -318,6 +319,19 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'noRecipes': sys.argv[4] == 'tru
         assert.equal(readFileSync(ok, 'utf8'), 'bash\n');
         await call('write', { path: ok, content: 'write' });
         assert.equal(readFileSync(ok, 'utf8'), 'write');
+
+        const ref = path.join(path.dirname(repo), 'product-ref');
+        const answer = path.join(ref, 'ui/answer.ts');
+        mkdirSync(path.dirname(answer), { recursive: true });
+        writeFileSync(answer, 'REFERENCE ANSWER');
+        for (const reply of [
+          await call('bash', { command: `ls ${ref}/ui; grep -n "ANSWER" -r ${ref}/ui | head` }),
+          await call('bash', { command: 'cat ../product-ref/ui/answer.ts' }),
+          await call('read', { path: answer }),
+        ]) {
+          assert.match(reply, /\*-ref checkouts are blocked in blind evals/u);
+          assert.doesNotMatch(reply, /REFERENCE ANSWER/u);
+        }
       });
     }
 
@@ -357,6 +371,19 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'noRecipes': sys.argv[4] == 'tru
             assert.equal(replies.length, 1);
             assert.equal(replies[0]!.includes('harness ran'), !noRecipes, replies[0]);
             assert.equal(replies[0]!.includes('disabled for this no-recipe'), noRecipes);
+          }
+          for (const file of await prepareRecipeFiles(repo, noRecipes ? [] : ['core'])) {
+            toolCall = { name: 'read', arguments: { path: file } };
+            replies.length = 0;
+            await runGroup(
+              worker(
+                `${launch} --no-session --offline --print 'Run the fixture tool.' </dev/null`,
+                Object.keys(providerEnv),
+              ),
+              { cwd: repo, env: { ...env, ...providerEnv } },
+            );
+            assert.equal(replies.length, 1);
+            assert.equal(replies[0]!.includes('PREPARED'), !noRecipes, replies[0]);
           }
         },
       );

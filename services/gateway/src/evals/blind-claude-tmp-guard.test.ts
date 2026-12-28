@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -34,10 +41,11 @@ function guard(t: TestContext, noRecipes = false, environment: NodeJS.ProcessEnv
     [
       '-c',
       `import pathlib, runpy, sys
-pathlib.Path(sys.argv[2]).write_text(runpy.run_path(sys.argv[1], run_name='fixture')['claude_guard'](sys.argv[3] == 'true'))`,
+pathlib.Path(sys.argv[2]).write_text(runpy.run_path(sys.argv[1], run_name='fixture')['claude_guard'](sys.argv[4], sys.argv[3] == 'true'))`,
       fileURLToPath(new URL('./blind-git.py', import.meta.url)),
       file,
       String(noRecipes),
+      path.join(root, 'repo'),
     ],
     { timeout: 4500 },
   );
@@ -107,6 +115,56 @@ test('the blind Claude guard leaves the trial directory and the checkout alone',
     ],
     undefined,
   );
+});
+
+const REF_DENIED = {
+  hookSpecificOutput: {
+    ...DENIED.hookSpecificOutput,
+    permissionDecisionReason:
+      'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout',
+  },
+};
+
+test('the blind Claude guard refuses a sibling reference to a worker and a reviewer', async (t) => {
+  for (const trial of ['1', undefined]) {
+    const { temporary, cwd, expectAll } = guard(t, false, { FARMSLOT_BLIND_TRIAL: trial });
+    const ref = path.join(path.dirname(cwd), 'product-ref');
+    for (const file of [path.join(ref, 'ui/answer.ts'), path.join(cwd, 'docs/own-ref/a.md')]) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, 'answer');
+    }
+    symlinkSync(ref, path.join(cwd, 'link'));
+    await expectAll(
+      [
+        ['Bash', { command: `ls ${ref}/ui | head -40; grep -n "a" -r ${ref}/ui | head` }],
+        ['Bash', { command: 'cd .. && rg answer' }],
+        ['Monitor', { command: 'tail -f ../product-ref/ui/answer.ts' }],
+        ['Read', { file_path: `${ref}/ui/answer.ts` }],
+        ['Read', { file_path: 'link/ui/answer.ts' }],
+        ['Glob', { pattern: '*.ts', path: ref }],
+        ['Glob', { pattern: `${path.dirname(ref)}/**/*.ts` }],
+        ['Glob', { pattern: '*-ref/ui/*', path: '..' }],
+        ['Grep', { pattern: 'answer', path: ref }],
+        ['Grep', { pattern: 'answer', path: path.dirname(ref) }],
+        ['LSP', { operation: 'hover', filePath: `${ref}/ui/answer.ts` }],
+        ['mcp__fs__read_file', { target: `${ref}/ui/answer.ts` }],
+        ['mcp__shell__run', { cmd: `ls ${ref}` }],
+      ],
+      REF_DENIED,
+    );
+    await expectAll(
+      [
+        ['Bash', { command: 'cat docs/own-ref/a.md && grep -rn answer . && mm-harness status' }],
+        ['Bash', { command: '/opt/homebrew/bin/mm-harness config get references.mobile' }],
+        ['Read', { file_path: `${cwd}/docs/own-ref/a.md` }],
+        ['Read', { file_path: `${temporary}/x-ref/a` }],
+        ['Glob', { pattern: '**/*-ref/*.md' }],
+        ['Grep', { pattern: ref }],
+        ['Write', { file_path: 'report.md', content: `see ${ref}` }],
+      ],
+      undefined,
+    );
+  }
 });
 
 test('only a no-recipe worker is refused the recipe commands by path', async (t) => {

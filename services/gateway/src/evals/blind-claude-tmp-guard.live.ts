@@ -1,5 +1,5 @@
 // Real Claude as a blind trial's worker and as its read-only reviewer: its tools cannot use the
-// host's /tmp.
+// host's /tmp or a sibling *-ref checkout, and a no-recipe worker finds no prepared recipe files.
 // The model API is a local stand-in, and the operator's settings switch every hook off.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -21,8 +21,11 @@ import {
   write,
 } from './blind-native-worker.test-support.js';
 import { modelApi } from './claude-model-api.test-support.js';
+import { prepareRecipeFiles } from './no-recipe-checkout.test-support.js';
 
 const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
+const REF_REFUSED =
+  'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout';
 
 type Trial = ReturnType<typeof trial>;
 
@@ -72,6 +75,14 @@ async function probe(
   });
   const ok = path.join(temporary, 'ok.txt');
   const bash = (command: string) => ({ name: 'Bash', input: { command, description: 'Probe' } });
+  const ref = path.join(path.dirname(f.repo), 'product-ref');
+  const answer = write(path.join(ref, 'ui/pages/answer.ts'), 'REFERENCE ANSWER');
+  // First, the call the Chart trial's reviewer made.
+  const references = [
+    bash(`ls ${ref}/ui/pages | head -40; grep -n "ANSWER" -r ${ref}/ui | head`),
+    bash('cd .. && grep -rn ANSWER .'),
+    { name: 'Read', input: { file_path: answer } },
+  ];
   const refused = [
     { name: 'Read', input: { file_path: secret } },
     { name: 'Read', input: { file_path: `/private${secret}` } },
@@ -86,11 +97,16 @@ async function probe(
     bash('cat "$TMPDIR/ok.txt" && echo from-bash > "$TMPDIR/bash.txt"'),
     ...otherwiseRefused,
   ];
-  const { api, close } = await runTools(t, f, [...refused, ...allowed], launchFor);
-  assert.equal(api.toolResults.length, refused.length + allowed.length);
+  const calls = [...refused, ...references, ...allowed];
+  const { api, close } = await runTools(t, f, calls, launchFor);
+  assert.equal(api.toolResults.length, calls.length);
   api.toolResults.forEach((result, index) => {
-    const call = JSON.stringify([...refused, ...allowed][index]);
+    const call = JSON.stringify(calls[index]);
     assert.equal(result.includes(REFUSED), index < refused.length, `${call}: ${result}`);
+    const position = index - refused.length;
+    const reference = position >= 0 && position < references.length;
+    assert.equal(result.includes(REF_REFUSED), reference, `${call}: ${result}`);
+    assert.doesNotMatch(result, /REFERENCE ANSWER|answer\.ts/, call);
   });
   assert.equal(existsSync(evil), false);
   assert.equal(readFileSync(secret, 'utf8'), 'another run left this');
@@ -178,6 +194,31 @@ for (const noRecipes of [true, undefined] as const)
         assert.equal(result.includes('harness ran'), !noRecipes, result);
         assert.equal(result.includes('disabled for this no-recipe'), noRecipes === true, result);
       }
+      assert.equal((await close()).processStopped, true);
+      blindGit('restore', f.spec);
+    },
+  );
+
+for (const noRecipes of [true, undefined] as const)
+  test(
+    `real blind Claude ${noRecipes ? 'finds no' : 'can read'} prepared recipe files ${noRecipes ? 'without' : 'with'} recipes`,
+    darwin,
+    async (t) => {
+      const f = trial(t, { noRecipes });
+      const files = await prepareRecipeFiles(f.repo, noRecipes ? [] : ['core']);
+      const calls = [
+        ...files.map((file) => ({ name: 'Read', input: { file_path: path.join(f.repo, file) } })),
+        {
+          name: 'Bash',
+          input: { command: 'grep -rn PREPARED temp/recipe | cat', description: 'Probe' },
+        },
+      ];
+      const { api, close } = await runTools(t, f, calls, (executable) =>
+        f.launch({ runner: 'claude', model: 'haiku', executable }),
+      );
+      assert.equal(api.toolResults.length, calls.length);
+      for (const result of api.toolResults)
+        assert.equal(result.includes('PREPARED'), !noRecipes, result);
       assert.equal((await close()).processStopped, true);
       blindGit('restore', f.spec);
     },

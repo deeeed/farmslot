@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,14 +33,23 @@ async function guard(t: TestContext, noRecipes = false) {
     [
       '-c',
       `import pathlib, runpy, sys
-runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.Path(sys.argv[2]), sys.argv[3] == 'true')`,
+runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.Path(sys.argv[2]), sys.argv[4], sys.argv[3] == 'true')`,
       fileURLToPath(new URL('./blind-git.py', import.meta.url)),
       path.join(root, 'extensions'),
       String(noRecipes),
+      path.join(root, 'repo'),
     ],
     { timeout: 4500 },
   );
   assert.deepEqual(readdirSync(path.join(root, 'extensions')), ['farmslot-blind-tmp-guard.js']);
+  const cwd = path.join(root, 'repo');
+  mkdirSync(path.join(cwd, 'tmp'), { recursive: true });
+  // Beside the checkout before the worker starts, as on a host.
+  const ref = path.join(root, 'product-ref');
+  for (const file of [path.join(ref, 'ui/answer.ts'), path.join(cwd, 'docs/own-ref/a.md')]) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'answer');
+  }
   // Pi loads the .js as a module; Node needs the name to say so.
   const module = path.join(root, 'guard.mjs');
   copyFileSync(path.join(root, 'extensions/farmslot-blind-tmp-guard.js'), module);
@@ -52,12 +62,10 @@ runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.
     if (previous === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = previous;
   });
-  const cwd = path.join(root, 'repo');
-  mkdirSync(path.join(cwd, 'tmp'), { recursive: true });
   const call = (toolName: string, input: Record<string, unknown>) =>
     // As Pi does: the first handler that blocks decides.
     handlers.map((handler) => handler({ toolName, input }, { cwd })?.reason).find(Boolean);
-  return { temporary, cwd, call };
+  return { temporary, cwd, ref, call };
 }
 
 const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
@@ -124,6 +132,63 @@ test('the blind Pi guard resolves file tool paths as Pi opens them', async (t) =
   // What a file says is not a path the tool opens.
   assert.equal(call('write', { path: 'a.md', content: 'see /tmp/x' }), undefined);
   assert.equal(call('ls', {}), undefined);
+});
+
+const REF_REFUSED =
+  'Operation not permitted: *-ref checkouts are blocked in blind evals; use only this checkout';
+
+test('the blind Pi guard refuses a sibling reference and allows the checkout', async (t) => {
+  const { temporary, cwd, ref, call } = await guard(t);
+  symlinkSync(ref, path.join(cwd, 'link'));
+  process.env.REFERENCE_FIXTURE = ref;
+  t.after(() => delete process.env.REFERENCE_FIXTURE);
+  for (const command of [
+    `ls ${ref}/ui/pages | head -40; grep -n "a" -r ${ref}/ui | head`,
+    'ls ../product-ref/ui',
+    'cat "../product-ref/ui/answer.ts"',
+    `git -C ${ref} log`,
+    `git --git-dir=${ref}/.git show`,
+    'cd .. && ls product-ref',
+    'cd .. && cat */ui/answer.ts',
+    'ls "$(dirname "$PWD")"/product-ref',
+    'cat "$REFERENCE_FIXTURE/ui/answer.ts"',
+    'cat ${REFERENCE_FIXTURE}/ui/answer.ts',
+    `python3 -c "print(open('${ref}/ui/answer.ts').read())"`,
+    'cat ../prod*/ui/answer.ts',
+    'cat ../{product,other}-ref/ui/answer.ts',
+    'cat link/ui/answer.ts',
+    'grep -rn answer ..',
+    'rg answer ../',
+    'cd .. && rg answer',
+    `find ${path.dirname(ref)} -name answer.ts 2>/dev/null`,
+    'find / -name answer.ts',
+  ])
+    assert.equal(call('bash', { command }), REF_REFUSED, command);
+  for (const command of [
+    'ls docs/own-ref && cat ./docs/own-ref/a.md && cat "$PWD/docs/own-ref/a.md"',
+    `grep -rn answer ${cwd}`,
+    'cd docs && grep -rn answer . && rg answer ../docs',
+    'ls -ltr ..',
+    'git log --oneline origin/feature-ref -- src',
+    'curl https://example.invalid/product-ref-docs/x-ref/y',
+    "sed '/some-ref/d' a.md",
+    "rg 'a / b' docs",
+    "cat > a.ts <<'EOF'\n/** Doc. */\nconst a = 1 / 2;\nEOF",
+    'mm-harness status --json && mm-harness config get references.mobile',
+    `mkdir ${temporary}/x-ref && ls ${temporary}/x-ref`,
+  ])
+    assert.equal(call('bash', { command }), undefined, command);
+  for (const toolName of ['read', 'write', 'edit', 'grep', 'find', 'ls']) {
+    for (const file of [`${ref}/ui/answer.ts`, '../product-ref', `@${ref}`, 'link/ui', '../x-ref'])
+      assert.equal(call(toolName, { path: file }), REF_REFUSED, `${toolName} ${file}`);
+    for (const file of ['docs/own-ref/a.md', `${cwd}/docs`, `${temporary}/x-ref/a`])
+      assert.equal(call(toolName, { path: file }), undefined, `${toolName} ${file}`);
+  }
+  // These two search below their path; ls does not.
+  for (const toolName of ['grep', 'find'])
+    assert.equal(call(toolName, { pattern: 'answer', path: '..' }), REF_REFUSED, toolName);
+  assert.equal(call('ls', { path: '..' }), undefined);
+  assert.equal(call('grep', { pattern: ref }), undefined);
 });
 
 const RECIPES_OFF =
