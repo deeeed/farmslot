@@ -82,6 +82,18 @@ test('a renamed home moves completely, rewrites its own path and rolls back', as
   assert.equal((await migratePaths(f.options, 'apply')).status, 'complete');
 });
 
+test('a plain file where a target directory belongs is a named conflict', async (t) => {
+  const f = await fixture(t);
+  await put(path.join(f.home, 'state/runs'), 'not a directory');
+  const plan = await migratePaths(f.options, 'plan');
+  assert.match(plan.conflicts.join('\n'), /Target exists|parent is not a directory/);
+  await put(path.join(f.home, 'config'), 'not a directory');
+  assert.match(
+    (await migratePaths(f.options, 'plan')).conflicts.join('\n'),
+    /parent is not a directory: .*\/home\/config/,
+  );
+});
+
 for (const occupied of ['file', 'directory', 'symlink'] as const)
   test(`an occupied target home refuses before mutation: ${occupied}`, async (t) => {
     const f = await renameFixture(t);

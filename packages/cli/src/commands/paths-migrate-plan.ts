@@ -25,6 +25,7 @@ import {
 import {
   ancestors,
   assertMigratedLinks,
+  assertMovable,
   assertUnredirected,
   children,
   type ContentIdentity,
@@ -501,8 +502,7 @@ export async function planMigration(options: MigrationOptions): Promise<Migratio
       return;
     }
     try {
-      await assertUnredirected(value.isSymbolicLink() ? path.dirname(source) : source);
-      await assertUnredirected(target);
+      await assertMovable(source, target);
     } catch (error) {
       plan.conflicts.push(String(error));
       return;

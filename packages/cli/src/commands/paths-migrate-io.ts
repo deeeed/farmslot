@@ -85,6 +85,15 @@ export async function existingParent(file: string): Promise<string> {
   while (!(await info(current))) current = path.dirname(current);
   return current;
 }
+/** Refuse a move through a symlink, or below a file, before anything has changed. */
+export async function assertMovable(source: string, target: string): Promise<void> {
+  const link = (await info(source))?.isSymbolicLink();
+  await assertUnredirected(link ? path.dirname(source) : source);
+  await assertUnredirected(target);
+  const parent = await existingParent(path.dirname(target));
+  if (!(await info(parent))?.isDirectory())
+    throw new Error(`Migration target parent is not a directory: ${parent}`);
+}
 export async function availableBytes(file: string): Promise<number> {
   const value = await statfs(await existingParent(file));
   return value.bavail * value.bsize;
