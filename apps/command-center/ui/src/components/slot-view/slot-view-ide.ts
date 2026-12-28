@@ -211,7 +211,8 @@ export class SlotLayout extends WorkbenchPanes {
 
   /** The operator changed what is shown: it is their own from here on, with what a link opened. */
   private change(changes: Partial<IdeTools>, area?: IdeArea): void {
-    const before = this.tools;
+    // Not `tools`, whose stand-in for the chat nobody chose.
+    const before = { ...this.own, ...this.visiting };
     const { narrow, tight, own: saved } = this;
     this.own = { ...before, ...changes };
     if (narrow || tight) {
@@ -255,7 +256,8 @@ export class SlotLayout extends WorkbenchPanes {
 
   /** Shows or hides the panel below the editor, beside a chat in its own column. */
   togglePanel(): void {
-    this.change({ panel: !this.sees('panel') }, 'panel');
+    if (this.sees('panel')) this.change({ panel: false, panelTool: 'session' });
+    else this.change({ panel: true }, 'panel');
   }
 
   toggleStreams(): void {

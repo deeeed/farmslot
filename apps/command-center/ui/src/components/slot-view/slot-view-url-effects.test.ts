@@ -71,6 +71,8 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   syncSlotViewUrlState(view);
   assert.equal(writtenParams().get('session'), 'host');
   assert.equal(writtenParams().get('contextId'), 'native-worker');
+  // An open panel is open for every slot.
+  workbench.togglePanel();
 
   // An old recipe link without a run stays until the slot's run is known, then opens in that run.
   location.hash = '#slot/runner-1?recipeRun=r&recipeArtifact=a.png';

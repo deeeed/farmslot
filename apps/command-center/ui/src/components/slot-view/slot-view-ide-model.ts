@@ -63,7 +63,7 @@ export function toolHidden(tab: Pick<WorkbenchTab, 'kind'>, dock: PanelDock): Pa
   const area = slotTabArea(tab);
   if (area === 'sidebar') return { sidebar: false };
   if (area === 'streams') return { streams: false };
-  return dock === 'bottom' ? { panelTool: 'session' } : { panel: false };
+  return { panelTool: 'session', ...(dock === 'bottom' ? {} : { panel: false }) };
 }
 
 /** The tabs of the tools on screen. The chat or terminal of the panel is no tab. */

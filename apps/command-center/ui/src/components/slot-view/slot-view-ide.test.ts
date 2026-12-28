@@ -295,6 +295,24 @@ test('a narrow screen shows one part, and changes nothing of the wide layout', (
   assert.equal(arrive().sees('panel'), false);
 });
 
+test('a narrow screen starts with the chat unless the panel beside it is open on a tool', () => {
+  const first = () => {
+    screen.narrow = true;
+    const { panelTool } = arrive().tools;
+    screen.narrow = false;
+    return panelTool;
+  };
+  const layout = arrive();
+  layout.toggleFiles();
+  assert.equal(first(), 'session', 'a tool nobody chose is not saved');
+  layout.open(slotTool('problems'));
+  assert.equal(first(), 'problems');
+  layout.togglePanel();
+  assert.equal(first(), 'session');
+  layout.togglePanel();
+  assert.equal(layout.tools.panelTool, 'problems', 'the wide layout remembers it');
+});
+
 test('the key that closes what is on top closes the file on screen', () => {
   const layout = arrive();
   layout.open(file('a.ts'));
