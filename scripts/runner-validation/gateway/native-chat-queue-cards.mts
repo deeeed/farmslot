@@ -410,7 +410,14 @@ const run = async () => {
   const page = await watchPageErrors(browser.uiUrl);
   await check('narrow', async () => {
     await release();
-    return proveNarrowComposer({ browser, page, route, sendTurn });
+    return proveNarrowComposer({
+      browser,
+      page,
+      output,
+      route,
+      session: { id: selection.sessionId, executionNodeId: selection.executionNodeId },
+      sendTurn,
+    });
   });
   page.close();
 };

@@ -42,6 +42,7 @@ export const nativeSessionCompactStyles = css`
       right: auto;
       box-sizing: border-box;
       max-width: min(260px, 100%);
+      overflow-wrap: anywhere;
       transform: none;
     }
   }

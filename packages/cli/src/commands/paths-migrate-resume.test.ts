@@ -15,6 +15,7 @@ import {
   saveJournal,
 } from './paths-migrate.test-support.js';
 import { info } from './paths-migrate-io.js';
+import { assertFreeSpace } from './paths-migrate-space.js';
 
 /** Room for the journal and rewrites, not for the 4 MiB the original volume needs back. */
 const SMALL = { availableBytes: async () => 3 << 20 };
@@ -83,6 +84,51 @@ test('rollback refuses when the original volume cannot hold what it copies back'
   await migratePaths(f.options, 'rollback');
   await assertLegacy(f);
   assert.equal((await info(bulk))?.size, 4 << 20);
+});
+
+test('rollback counts whole blocks for small files and one rewrite copy at a time', async (t) => {
+  const f = await fixture(t);
+  const { bsize } = await fs.statfs(f.root);
+  const plan = await planMigration(f.options);
+  const move = plan.steps.find((step) => step.kind === 'move');
+  assert.ok(move);
+  move.method = 'copy';
+  move.status = 'done';
+  await fs.cp(move.source, move.target, { recursive: true });
+  await fs.rm(move.source, { recursive: true });
+  move.expected = Object.fromEntries(
+    Array.from({ length: 1000 }, (_, i) => [
+      `${i}`,
+      { kind: 'file', mode: 0o600, bytes: 1, digest: '' },
+    ]),
+  );
+  const need = async (steps: typeof plan.steps) => {
+    const error: unknown = await assertFreeSpace(
+      { ...plan, steps },
+      'rollback',
+      async () => 0,
+    ).then(
+      () => assert.fail('no space must refuse'),
+      (reason: unknown) => reason,
+    );
+    return Number(/need (\d+) bytes/.exec(String(error))?.[1]);
+  };
+  const journal = await need([{ ...move, status: 'undone' }]);
+  assert.ok((await need([move])) - journal > 999 * bsize);
+
+  const rewrite: (typeof plan.steps)[number] = {
+    kind: 'write',
+    target: path.join(f.home, 'document.json'),
+    before: { bytes: 100 << 20, digest: 'a'.repeat(64) },
+    after: { bytes: 100 << 20, digest: 'b'.repeat(64) },
+    content: { kind: 'inline', body: '' },
+    mode: 0o600,
+    rewrites: [],
+    status: 'done',
+    backup: path.join(f.home, 'backup'),
+  };
+  const ten = await need(Array.from({ length: 10 }, () => rewrite));
+  assert.ok(ten >= 100 << 20 && ten < 101 << 20, `${ten}`);
 });
 
 test('rollback does not charge for originals an interrupted copy left in place', async (t) => {

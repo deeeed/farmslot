@@ -17,5 +17,5 @@ export function mergeSpecCriteria(ticketCriteria: string[], specMarkdown: string
   const added = extractBacklogAcceptanceCriteria(specMarkdown).filter(
     (criterion) => !stated.has(criterionKey(criterion)),
   );
-  return [...new Set([...ticketCriteria, ...added])];
+  return [...ticketCriteria, ...new Set(added)];
 }

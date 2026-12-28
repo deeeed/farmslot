@@ -378,6 +378,14 @@ test('a tracker ticket and its spec repeating a labelled criterion list it once'
       .acceptanceCriteria,
     [...authored.acceptanceCriteria, 'agree'],
   );
+
+  // A ticket that repeats its own line still gains what only the spec states.
+  const repeated = { ...trackerTicket, acceptanceCriteria: ['AC-1: Save', 'AC-1: Save'] };
+  assert.deepEqual(
+    mergeInitialContextIntoTicketData(repeated, '## Acceptance Criteria\nAC-1: Save\nAC-2: Sync')
+      .acceptanceCriteria,
+    ['AC-1: Save', 'AC-1: Save', 'Sync'],
+  );
 });
 
 test('manual ticket data already carrying the spec is not duplicated', () => {
