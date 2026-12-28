@@ -308,7 +308,12 @@ mock.module('../methods/runtime-capabilities.js', {
             ? [{ state: 'acquired', capabilityId: 'other' }]
             : [],
         catalog: [
-          { id: 'other', actions: {}, affectedResources: [{ resourceId: 'other-resource' }] },
+          {
+            id: 'other',
+            cost: { class: 'low', resources: [{ id: 'other-resource', kind: 'process' }] },
+            actions: {},
+            affectedResources: [{ resourceId: 'other-resource' }],
+          },
         ],
       }),
     }),
