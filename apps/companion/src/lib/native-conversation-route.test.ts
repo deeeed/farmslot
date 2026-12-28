@@ -112,7 +112,11 @@ mock.module('@react-native-async-storage/async-storage', {
 mock.module('react-native', { namedExports: { Platform: { OS: 'android' } } });
 mock.module('expo-router', {
   namedExports: {
-    useNavigation: () => ({ setParams() {} }),
+    useNavigation: () => ({
+      setParams() {},
+      addListener: () => () => {},
+      getState: () => ({ routeNames: ['(tabs)', 'native'], routes: [] }),
+    }),
     useFocusEffect() {},
     useLocalSearchParams: () => params,
     useSegments: () => ['native'],

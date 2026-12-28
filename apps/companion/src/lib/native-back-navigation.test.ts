@@ -83,6 +83,9 @@ mock.module('../features/quick-actions/QuickActionsProvider', {
 mock.module('../features/quick-actions/QuickActionsRoot', {
   namedExports: { QuickActionsRoot: Empty },
 });
+mock.module('../features/fleet-health/FleetHealthScreen', {
+  namedExports: { FleetHealthScreen: Empty },
+});
 mock.module('../features/native-conversation/NativeConversation', {
   namedExports: { NativeConversation: Empty },
 });
@@ -148,6 +151,9 @@ const ROUTE_FILES = readdirSync(new URL('../app', import.meta.url), { recursive:
   .map(String)
   .filter((file) => file.endsWith('.tsx') && !file.startsWith('+'));
 const TABS = ['home', 'runs', 'fleet', 'workers', 'plan', 'copilot', 'inbox', 'settings'];
+const FARM_TABS = readdirSync(new URL('../app/(tabs)', import.meta.url))
+  .map((file) => file.replace('.tsx', ''))
+  .filter((name) => name !== '_layout' && name !== 'settings');
 const chat = (sessionId: string) => `/native?sessionId=${sessionId}&executionNodeId=local` as const;
 
 async function open(t: TestContext, url: string, access: WorkspaceAccess = 'farm') {
@@ -161,6 +167,7 @@ async function open(t: TestContext, url: string, access: WorkspaceAccess = 'farm
       ...Object.fromEntries(ROUTE_FILES.map((file) => [`./${file}`, { default: Empty }])),
       './_layout.tsx': await import('../app/_layout'),
       './index.tsx': await import('../app/index'),
+      './fleet-health.tsx': await import('../app/fleet-health'),
       './native.tsx': await import('../app/native'),
       './(tabs)/_layout.tsx': await import('../app/(tabs)/_layout'),
       './workspace/slot/[slotId]/_layout.tsx':
@@ -283,6 +290,57 @@ for (const access of ['native', 'member'] as const)
     );
     assert.deepEqual(app.stack(), ['native']);
   });
+
+for (const access of ['native', 'member'] as const) {
+  test(`signing in from Settings with ${access} access opens the chat list`, async (t) => {
+    const app = await open(t, '/settings', 'none');
+    assert.deepEqual(app.stack(), ['tab:settings']);
+    await app.go(() =>
+      useConnectionStore.setState({ status: 'connected', workspaceAccess: access }),
+    );
+    assert.deepEqual(app.stack(), ['native']);
+  });
+
+  test(`Home moves to the chat list when farm access becomes ${access}`, async (t) => {
+    const app = await open(t, '/home');
+    await app.go(() => useConnectionStore.setState({ workspaceAccess: access }));
+    assert.deepEqual(app.stack(), ['native']);
+  });
+}
+
+for (const [access, home] of [
+  ['native', 'native'],
+  ['member', 'native'],
+  ['none', 'tab:settings'],
+] as const)
+  test(`a farm screen closes when access becomes ${access}`, async (t) => {
+    for (const url of ['/run/r1', '/drops', '/fleet-health', '/workspace/slot/s1/slot']) {
+      const app = await open(t, url);
+      await app.go(() => useConnectionStore.setState({ workspaceAccess: access }));
+      assert.deepEqual(app.stack(), [home], url);
+      await app.unmount();
+    }
+  });
+
+test('without farm access every farm tab gives way to Settings', async (t) => {
+  for (const tab of FARM_TABS) {
+    const app = await open(t, `/(tabs)/${tab}`, 'none');
+    assert.deepEqual(app.stack(), ['tab:settings'], `cold open of ${tab}`);
+    await app.go(() => app.router.navigate(`/(tabs)/${tab}`));
+    assert.deepEqual(app.stack(), ['tab:settings'], `link to ${tab}`);
+    await app.unmount();
+  }
+});
+
+test('losing farm access leaves every farm tab for Settings', async (t) => {
+  for (const tab of FARM_TABS) {
+    const app = await open(t, `/(tabs)/${tab}`);
+    assert.deepEqual(app.stack(), [`tab:${tab}`]);
+    await app.go(() => useConnectionStore.setState({ workspaceAccess: 'none' }));
+    assert.deepEqual(app.stack(), ['tab:settings'], tab);
+    await app.unmount();
+  }
+});
 
 test('chat-only access gets no tabs under its conversation', async (t) => {
   const app = await open(t, chat('a'), 'native');
