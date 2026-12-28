@@ -140,26 +140,18 @@ async function skeletons({ page, drive }, size, session) {
   await hash(page, '#slot/proof-1');
   const file =
     "all.filter(e=>shown(e)&&!e.children.length&&e.textContent.trim()==='notes.txt').at(-1)";
-  if (size.startsWith('390')) await delay(1_000);
-  const listed = await until(
-    () => page.evaluate(inPage(`return !!${file};`)),
-    'the slot files',
-    15_000,
-  ).catch(
-    // The phone keeps the file list behind a tab.
-    () => false,
-  );
-  if (listed) {
-    holdGateway(true);
-    try {
-      await drive.click(file);
-      seen.file = await skeleton(page, 'file');
-      await drive.shot(`${size}-3-file-skeleton`);
-    } finally {
-      holdGateway(false);
-    }
-    await gone(page);
+  // A phone shows one part of the slot at a time.
+  if (size.startsWith('390')) await drive.click(FILES);
+  await until(() => page.evaluate(inPage(`return !!${file};`)), 'the slot files', 15_000);
+  holdGateway(true);
+  try {
+    await drive.click(file);
+    seen.file = await skeleton(page, 'file');
+    await drive.shot(`${size}-3-file-skeleton`);
+  } finally {
+    holdGateway(false);
   }
+  await gone(page);
   return seen;
 }
 
