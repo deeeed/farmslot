@@ -22,6 +22,7 @@ import {
 import { writeAtomicJSON } from '../core/atomic-json.js';
 import { isLocal } from '../core/locality.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
+import { slotMachine } from '../fleet/slot-storage.js';
 import { localCodexCliUsesLb } from '../llm/auth-preflight.js';
 import { accountRefFor } from '../runners/account-refs.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
@@ -29,7 +30,6 @@ import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 import { getSeatIdentitiesByLabel } from '../runners/seat-identity-cache.js';
 import { resolveUsageBilling } from '../runners/usage-billing.js';
 
-import { hostFromSlotId } from './analytics-record.js';
 import { analyticsDir } from './analytics-sink.js';
 
 const count = (value: number | null | undefined): number =>
@@ -112,7 +112,9 @@ function runSessionAccountRef(run: Run, session: RunSession): string | null {
       : undefined;
   if (!label) return null;
   const node = binding?.executionNodeId;
-  const machine = node && node !== 'local' ? node : hostFromSlotId(run.slotId);
+  const machine =
+    node && node !== 'local' ? node : run.slotId ? slotMachine(run.slotId) : undefined;
+  if (!machine) return null;
   return seatAccountRef(machine, runner, label, session.model ?? run.metrics.model);
 }
 
@@ -227,7 +229,9 @@ export async function flushAccountAttribution(): Promise<void> {
   const oldest = Date.now() - RETENTION_MS;
   for (const [key, { updatedAt }] of Object.entries(data.sessions))
     if (updatedAt < oldest) delete data.sessions[key];
-  saving = saving.catch(() => {}).then(() => writeAtomicJSON(trackerFile(), data));
+  // Writes run one at a time; a failed one was reported to its own caller.
+  const write = () => writeAtomicJSON(trackerFile(), data);
+  saving = saving.then(write, write);
   await saving;
 }
 

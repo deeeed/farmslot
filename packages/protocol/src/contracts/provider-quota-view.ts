@@ -21,6 +21,7 @@ import {
 import { type ProviderUsageWindow, providerUsageWindow } from './provider-usage-windows.js';
 import { duration, formatResetCountdown } from './reset-countdown.js';
 
+export { quotaTone, utilizationTone } from './quota-tone.js';
 export { formatResetCountdown };
 
 export interface SeatQuotaWindowModel {
@@ -112,18 +113,6 @@ export function windowLabel(window: Pick<ProviderUsageWindow, 'kind' | 'windowMi
   if (!minutes) return window.kind;
   if (minutes < 60) return `${minutes}m`;
   return minutes % 1440 === 0 ? `${minutes / 1440}d` : `${Math.round(minutes / 60)}h`;
-}
-
-/** Bar/text tone shared by every surface: >50% ok, >15% warn, else fail; unknown without a %. */
-export function quotaTone(remaining: number | null): 'ok' | 'warn' | 'fail' | 'unknown' {
-  if (remaining === null) return 'unknown';
-  return remaining > 50 ? 'ok' : remaining > 15 ? 'warn' : 'fail';
-}
-
-/** Utilization tone for used-percentage bars: <80% ok, <95% warn, >=95% fail. */
-export function utilizationTone(used: number | null): 'ok' | 'warn' | 'fail' | 'unknown' {
-  if (used === null) return 'unknown';
-  return used < 80 ? 'ok' : used < 95 ? 'warn' : 'fail';
 }
 
 /** Human warning badge for expiring (<24h), expired, or signed-out logins; null when healthy. */
@@ -349,6 +338,42 @@ function rowRefs(row: Pick<SeatQuotaRowModel, 'accountRef' | 'accountRefAliases'
   return row.accountRef ? [row.accountRef, ...row.accountRefAliases] : [];
 }
 
+/** Add another machine's or seat's view of the same account. */
+function mergeFleetSeat(
+  existing: FleetAccountSummary,
+  row: ProviderQuotaRowModel,
+  canonical: string,
+  nowMs: number,
+): void {
+  if (!existing.machines.includes(row.machine)) existing.machines.push(row.machine);
+  existing.seats.push(row);
+  if (!existing.email && row.email) existing.email = row.email;
+  existing.accountRefs = [...new Set([...existing.accountRefs, ...rowRefs(row)])];
+  // The reference of the identity the group is keyed by outlives an email-only host's.
+  if (row.accountRef && row.accountIdentity?.trim().toLowerCase() === canonical)
+    existing.accountRef = row.accountRef;
+  existing.accountRef ??= row.accountRef;
+  existing.loginMethod ??= row.loginMethod;
+  existing.windows = mergeWindowList(existing.windows, row.windows);
+  existing.authHealth = worseAuthHealth(existing.authHealth, row.authHealth);
+  if (
+    row.loginExpiresAt &&
+    (!existing.loginExpiresAt ||
+      Date.parse(row.loginExpiresAt) < Date.parse(existing.loginExpiresAt))
+  ) {
+    existing.loginExpiresAt = row.loginExpiresAt;
+    existing.expiresIn =
+      existing.authHealth === 'expiring_soon'
+        ? formatResetCountdown(existing.loginExpiresAt, nowMs)
+        : null;
+  }
+  if (row.state === 'cooling') {
+    existing.cooling = true;
+    existing.coolingFor ??= row.coolingFor;
+  }
+  existing.coolingPools = mergeCoolingPools(existing.coolingPools, row.coolingPools);
+}
+
 /**
  * Deduplicate accounts across fleet machines by canonical identity (`claude:<orgId|email>`).
  * Reconciles email aliases onto org-keyed identities before grouping so an orgId-reported node
@@ -406,33 +431,7 @@ export function fleetDeduplicatedAccounts(
       });
       continue;
     }
-    if (!existing.machines.includes(row.machine)) existing.machines.push(row.machine);
-    existing.seats.push(row);
-    if (!existing.email && row.email) existing.email = row.email;
-    existing.accountRefs = [...new Set([...existing.accountRefs, ...rowRefs(row)])];
-    // The reference of the identity the group is keyed by outlives an email-only host's.
-    if (row.accountRef && row.accountIdentity?.trim().toLowerCase() === canonical)
-      existing.accountRef = row.accountRef;
-    existing.accountRef ??= row.accountRef;
-    existing.loginMethod ??= row.loginMethod;
-    existing.windows = mergeWindowList(existing.windows, row.windows);
-    existing.authHealth = worseAuthHealth(existing.authHealth, row.authHealth);
-    if (
-      row.loginExpiresAt &&
-      (!existing.loginExpiresAt ||
-        Date.parse(row.loginExpiresAt) < Date.parse(existing.loginExpiresAt))
-    ) {
-      existing.loginExpiresAt = row.loginExpiresAt;
-      existing.expiresIn =
-        existing.authHealth === 'expiring_soon'
-          ? formatResetCountdown(existing.loginExpiresAt, nowMs)
-          : null;
-    }
-    if (row.state === 'cooling') {
-      existing.cooling = true;
-      existing.coolingFor ??= row.coolingFor;
-    }
-    existing.coolingPools = mergeCoolingPools(existing.coolingPools, row.coolingPools);
+    mergeFleetSeat(existing, row, canonical, nowMs);
   }
   const rank = (entry: FleetAccountSummary) => {
     if (entry.authHealth === 'expired' || entry.authHealth === 'signed_out') return 0;

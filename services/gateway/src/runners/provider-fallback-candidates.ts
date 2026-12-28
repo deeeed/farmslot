@@ -55,7 +55,7 @@ function tightestWindow(windows: readonly ProviderUsageWindow[]): ProviderUsageW
 
 /**
  * The window that limits the seat: the one with the least left in the model's pool. Without a
- * known pool it is the limit of the pool with the most left, as any of them may serve.
+ * known pool it is the limit of the pool with the most left, since either may serve.
  */
 export function seatQuota(usage: ProviderRunnerUsageMirror, pool?: string): ProviderFallbackQuota {
   const windows = usage.windows ?? [];

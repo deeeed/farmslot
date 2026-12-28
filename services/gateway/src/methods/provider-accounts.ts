@@ -12,8 +12,6 @@ import {
   type ProviderRunnerAccountStatus,
   type ProviderRunnerCoolingEntry,
   type ProviderRunnerUsageMirror,
-  type ProviderUsageWindow,
-  quotaPools,
 } from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/config.js';
@@ -27,6 +25,7 @@ import {
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
 import { withAccountRefs } from '../runners/account-refs.js';
+import { fenceSpentPools } from '../runners/pool-fencing.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
@@ -39,7 +38,6 @@ import {
 import {
   activeExhaustionByPool,
   loadExhaustionLedger,
-  markAccountExhausted,
 } from '../runners/usage-exhaustion-ledger.js';
 import { flushAccountAttribution, noteNativeAccountUsage } from '../runs/account-attribution.js';
 
@@ -121,29 +119,6 @@ function canonicalKeysForUsage(
   const byEmail = canonicalAccountIdentity(runner, { email: usage.accountEmail });
   if (byEmail) keys.add(byEmail);
   return [...keys];
-}
-
-/** Fence each spent pool until its own reset, so the account keeps serving its other pools. */
-function fenceSpentPools(options: {
-  runner: string;
-  label: string;
-  identities: readonly string[];
-  windows: readonly ProviderUsageWindow[];
-  nowMs: number;
-  home?: string;
-}): void {
-  const { runner, label, identities, windows, nowMs, home } = options;
-  const pools = quotaPools(windows);
-  for (const { group, resetsAt } of exhaustedQuotaPools(windows, nowMs))
-    markAccountExhausted({
-      label: identities[0] ?? label,
-      provider: runner,
-      accountIdentities: identities,
-      ...(group ? { group, pools } : {}),
-      resetsAt,
-      ...(home ? { home } : {}),
-      now: () => nowMs,
-    });
 }
 
 function recordExhaustedMirror(
