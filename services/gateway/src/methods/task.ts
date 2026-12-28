@@ -78,6 +78,8 @@ import {
 } from '../tasks/subtasks.js';
 import { generateTaskSchema } from '../tasks/writer.js';
 
+import { qualifyReadProofSource } from './task-proof-source.js';
+
 // The watcher imports this module, and the acceptance source pulls in the run-engine graph.
 const loadWatcher = lazyImport(() => import('../tasks/watcher.js'));
 const loadPriorFamilyProof = lazyImport(() => import('../run-completion/prior-family-proof.js'));
@@ -717,7 +719,10 @@ async function attachAcceptanceStatus(
   // far. A client needs the first to show a criterion still awaiting a verdict —
   // the ledger transfers the selected engine claims, with the read error when neither
   // can be read, so the panel says "unreadable" instead of quietly showing nothing.
-  const read = await readAcceptanceStatusForDisplay(vars, path.dirname(effectiveMdPath));
+  const taskDir = path.dirname(effectiveMdPath);
+  const read = await readAcceptanceStatusForDisplay(vars, taskDir);
+  // Before inheritance, which admits only a parent whose proof ran on its own approved head.
+  await qualifyReadProofSource(vars, taskDir, read, run);
   if (run?.acceptanceRegistration) {
     read.criteria = ticketCriteriaAsRegistered(
       run.ticketData?.acceptanceCriteria ?? [],

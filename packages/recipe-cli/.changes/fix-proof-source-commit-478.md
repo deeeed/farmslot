@@ -1,0 +1,1 @@
+- `status` shows a criterion as `weak`, not `proven`, when its recipe ran with uncommitted changes or on a commit other than the checkout HEAD.

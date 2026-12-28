@@ -6,6 +6,8 @@ import type {
   AcceptanceRegistration,
 } from './acceptance-registration.js';
 
+export * from './acceptance-source.js';
+
 // ADR-062 engine claims are the normal verdict authority. Task init assigns
 // positional AC ids; selected recipe execution transfers a schema-2 projection
 // into the task namespace. Schema 1 survives only as retained display input.

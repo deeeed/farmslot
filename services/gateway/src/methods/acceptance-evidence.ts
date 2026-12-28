@@ -41,6 +41,9 @@ import {
   readHandoffAcceptanceCriteria,
 } from '../tasks/acceptance-status.js';
 
+import { type Policy, validPrice } from './acceptance-evidence-policy.js';
+import { proofRanOnOtherSource } from './task-proof-source.js';
+
 const VERSION = 'acceptance-evidence-v1';
 const HASH = /^[a-f0-9]{64}$/;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -51,28 +54,6 @@ type Packet = {
   criterion: { id: string; text: string };
   evidence: Array<{ id: string; text: string }>;
 };
-interface Policy {
-  version: 1;
-  price: {
-    version: 1;
-    provider: string;
-    model: string;
-    verifiedAt: string;
-    source: string;
-    inputUsdPerMillion: number;
-    outputUsdPerMillion: number;
-    maxInputTokens: number;
-    maxOutputTokens: number;
-  };
-  limits: { maxCalls: number; maxUsd: number };
-  entries: Array<{
-    runId: string;
-    criterionId: string;
-    snapshotHash: string;
-    classification: 'public' | 'synthetic';
-    sourceRef: string;
-  }>;
-}
 function assertParams(
   params: unknown,
   analyze = false,
@@ -154,7 +135,7 @@ async function snapshot(
   ]);
   const criterion = criteria.find((item) => item.id === criterionId);
   const recorded = ledger?.criteria.find((item) => item.id === criterionId);
-  if (!criterion || !recorded || recorded.text !== criterion.text)
+  if (!criterion || !ledger || !recorded || recorded.text !== criterion.text)
     return { result: { eligible: false, reason: 'not-found' } };
   if (recorded.proofMode !== 'state') return { result: { eligible: false, reason: 'non-textual' } };
   if (
@@ -163,6 +144,9 @@ async function snapshot(
     recorded.evidence.length > 4
   )
     return { result: { eligible: false, reason: 'no-text-evidence' } };
+  // A judge reads only the evidence text, so it cannot see that the proof ran on other source.
+  if (await proofRanOnOtherSource(io, dir, ledger, recorded, getRun(runId)))
+    return { result: { eligible: false, reason: 'stale' } };
   const evidence: Packet['evidence'] = [];
   const sources: Array<{ id: string; sourceId: string; digest: string }> = [];
   const root = await slotRealpath(io, dir);
@@ -254,48 +238,6 @@ async function policy(): Promise<Policy | undefined> {
   )
     throw new Error('Acceptance evidence policy unavailable');
   return value;
-}
-function validPrice(price: Policy['price'], provider: string, model: string): boolean {
-  if (
-    !price ||
-    typeof price !== 'object' ||
-    Array.isArray(price) ||
-    Object.keys(price).some(
-      (key) =>
-        ![
-          'version',
-          'provider',
-          'model',
-          'verifiedAt',
-          'source',
-          'inputUsdPerMillion',
-          'outputUsdPerMillion',
-          'maxInputTokens',
-          'maxOutputTokens',
-        ].includes(key),
-    )
-  )
-    return false;
-  const age = Date.now() - Date.parse(price.verifiedAt);
-  return (
-    price.version === 1 &&
-    price.provider === provider &&
-    price.model === model &&
-    /^https:\/\/[^\s]+$/.test(price.source) &&
-    Number.isFinite(age) &&
-    age >= -60_000 &&
-    age <= 7 * 86400_000 &&
-    Number.isFinite(price.inputUsdPerMillion) &&
-    price.inputUsdPerMillion > 0 &&
-    Number.isFinite(price.outputUsdPerMillion) &&
-    price.outputUsdPerMillion >= 0 &&
-    Number.isSafeInteger(price.maxInputTokens) &&
-    price.maxInputTokens >= 8192 &&
-    price.maxInputTokens <= 65536 &&
-    Number.isSafeInteger(price.maxOutputTokens) &&
-    price.maxOutputTokens > 0 &&
-    price.maxOutputTokens <= 65536
-  );
 }
 function admitted(
   value: Policy | undefined,

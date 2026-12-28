@@ -1,0 +1,1 @@
+- Add `recipeExecutionSourceIssue`, `acceptanceRowSourceIssue` and `qualifyAcceptanceProofSources`, the shared check that a recipe run proves the reviewed commit.

@@ -842,6 +842,7 @@ export async function collectRunGateAssessment(
         const visualPolicy = await readVisualReviewPolicy(evidenceRun);
         const assessed = assessRecordedAcceptance({
           run: evidenceRun,
+          evidencePackage,
           acceptance,
           inputs,
           visualPolicy,

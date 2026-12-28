@@ -5,7 +5,6 @@
 // Every value comes from a fixed allowlist. Anything else those files carry —
 // secrets included — can never reach the view model or the rendered output.
 
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,6 +40,10 @@ import { runtimeContextOwned } from './context.js';
 import { resolveRuntimeContextPath } from './overlay.js';
 import { PREPARE_PROGRESS_ARTIFACT, recipeRuntimeDir } from './paths.js';
 import type { TaskRunBinding, TaskRunLifecycle } from './task-run.js';
+import { qualifyTaskProofSource } from './task-view-acceptance.js';
+import { readCheckout, type TaskViewCheckout } from './task-view-checkout.js';
+
+export type { TaskViewCheckout };
 
 // RECIPE_LIBRARY_PATH as the task view lists it: name=path or a bare path, each
 // resolved; an entry without a name keeps none.
@@ -64,12 +67,6 @@ function parseLibraryPathEnv(value: string | undefined): Array<{ name?: string; 
 const PREPARE_STEP_ID = /^[a-z][a-z0-9-]*$/u;
 
 export const CHECKLIST_LABEL_LIMIT = 70;
-
-export interface TaskViewCheckout {
-  target: string;
-  branch?: string;
-  head?: string;
-}
 
 export interface TaskViewIsolation {
   slotId?: string;
@@ -255,9 +252,10 @@ export function collectTaskView(
         operation.status === 'running' &&
         processStillRunning(operation.pid, operation.processStartedAt),
     }));
+  const { view: checkout, commit } = readCheckout(target);
   const base = {
     operations,
-    checkout: readCheckout(target),
+    checkout,
     isolation: readIsolation(target),
     libraries: parseLibraryPathEnv(process.env.RECIPE_LIBRARY_PATH).map(
       ({ name, root }): TaskViewLibrary => ({ ...(name ? { name } : {}), path: root }),
@@ -284,24 +282,6 @@ export function collectTaskView(
   const checklist = readChecklistRows(path.join(taskDir, INTERACTIVE_CHECKLIST_MARKDOWN));
   const template = asObject(handoff?.executionTemplate);
   const task = asObject(handoff?.task);
-  const rawCriteria = task?.acceptanceCriteria;
-  if (rawCriteria !== undefined && !Array.isArray(rawCriteria)) {
-    throw new Error(
-      `${path.join(taskDir, HANDOFF_INPUT)}: task.acceptanceCriteria must be an array.`,
-    );
-  }
-  const criteria =
-    (rawCriteria as unknown[] | undefined)
-      ?.map((text, index) => ({
-        id: acceptanceCriterionId(index),
-        text: String(text),
-      }))
-      .filter((criterion) => criterion.text.trim().length > 0) ?? [];
-  const rawLedger = readJsonObject(path.join(taskDir, ACCEPTANCE_STATUS_ARTIFACT));
-  if (rawLedger) {
-    const issues = validateAcceptanceStatusLedger(rawLedger);
-    if (issues.length > 0) throw new Error(`${ACCEPTANCE_STATUS_ARTIFACT}: ${issues.join('; ')}`);
-  }
   const startedAtIso = pickString(handoff, 'startedAt');
   const startedAt = parseTime(startedAtIso);
   const prepare = readPrepareProgress(
@@ -348,6 +328,11 @@ export function collectTaskView(
         ),
       }
     : undefined;
+  const acceptance = readAcceptance(
+    taskDir,
+    task,
+    binding?.matchesCheckout === false ? undefined : commit,
+  );
   const runId = pickString(handoff, 'attemptId');
   const project = pickString(handoff, 'project');
   const run =
@@ -374,14 +359,7 @@ export function collectTaskView(
         title: pickString(task, 'title'),
         ticket,
       }),
-      ...(criteria.length > 0 || rawLedger
-        ? {
-            acceptance: acceptanceCriteriaView(
-              criteria,
-              rawLedger ? (rawLedger as unknown as AcceptanceStatusLedger) : null,
-            ),
-          }
-        : {}),
+      ...(acceptance ? { acceptance } : {}),
       fixture: section({
         fixture: pickString(fixtures, 'fixture'),
         canonicalFixture: pickString(fixtures, 'canonicalFixture'),
@@ -404,6 +382,36 @@ export function collectTaskView(
       activity,
     },
     lifecycle,
+  );
+}
+
+/** Registered criteria with their verdicts as they stand for `headSha`; undefined without either. */
+function readAcceptance(
+  taskDir: string,
+  task: Record<string, unknown> | undefined,
+  headSha: string | undefined,
+): AcceptanceCriterionView[] | undefined {
+  const rawCriteria = task?.acceptanceCriteria;
+  if (rawCriteria !== undefined && !Array.isArray(rawCriteria)) {
+    throw new Error(
+      `${path.join(taskDir, HANDOFF_INPUT)}: task.acceptanceCriteria must be an array.`,
+    );
+  }
+  const criteria =
+    (rawCriteria as unknown[] | undefined)
+      ?.map((text, index) => ({
+        id: acceptanceCriterionId(index),
+        text: String(text),
+      }))
+      .filter((criterion) => criterion.text.trim().length > 0) ?? [];
+  const rawLedger = readJsonObject(path.join(taskDir, ACCEPTANCE_STATUS_ARTIFACT));
+  if (!rawLedger) return criteria.length > 0 ? acceptanceCriteriaView(criteria, null) : undefined;
+  const issues = validateAcceptanceStatusLedger(rawLedger);
+  if (issues.length > 0) throw new Error(`${ACCEPTANCE_STATUS_ARTIFACT}: ${issues.join('; ')}`);
+  const ledger = rawLedger as unknown as AcceptanceStatusLedger;
+  return acceptanceCriteriaView(
+    criteria,
+    qualifyTaskProofSource(readJsonObject, taskDir, ledger, headSha),
   );
 }
 
@@ -686,59 +694,6 @@ function readPlan(taskDir: string): { plan?: TaskViewPlan } {
       ...(base ? { base } : {}),
     },
   };
-}
-
-function readCheckout(target: string): TaskViewCheckout {
-  // `status --watch` redraws every two seconds. Ask git again only when HEAD or the
-  // ref it names changes, so an idle watch spawns no processes.
-  const key = checkoutKey(target);
-  const cached = key ? checkoutCache.get(target) : undefined;
-  if (cached && cached.key === key) return cached.view;
-  const branch = gitRef(target, '--abbrev-ref');
-  const head = gitRef(target, '--short');
-  const view = { target, ...(branch ? { branch } : {}), ...(head ? { head } : {}) };
-  if (key && branch && head) checkoutCache.set(target, { key, view });
-  return view;
-}
-
-const checkoutCache = new Map<string, { key: string; view: TaskViewCheckout }>();
-
-/** HEAD's content plus the modification time of the ref it names; undefined when unreadable. */
-function checkoutKey(target: string): string | undefined {
-  try {
-    let gitDir = path.join(target, '.git');
-    if (fs.statSync(gitDir).isFile()) {
-      const pointer = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(gitDir, 'utf8'));
-      if (!pointer) return undefined;
-      gitDir = path.resolve(target, pointer[1].trim());
-    }
-    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
-    const ref = /^ref:\s*(.+)$/.exec(head)?.[1];
-    if (!ref) return head;
-    const commonDir = fs.existsSync(path.join(gitDir, 'commondir'))
-      ? path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim())
-      : gitDir;
-    // Reftable keeps a placeholder HEAD and no ref files to watch: do not reuse.
-    if (fs.existsSync(path.join(commonDir, 'reftable'))) return undefined;
-    const packed = path.join(commonDir, 'packed-refs');
-    const refFile =
-      [path.join(gitDir, ref), path.join(commonDir, ref)].find((file) => fs.existsSync(file)) ??
-      (fs.existsSync(packed) && fs.readFileSync(packed, 'utf8').includes(` ${ref}\n`)
-        ? packed
-        : undefined);
-    if (!refFile) return undefined;
-    return `${head}|${refFile}|${fs.statSync(refFile).mtimeMs}`;
-  } catch {
-    return undefined;
-  }
-}
-
-// `--abbrev-ref` and `--short` are sticky output modes, so one rev-parse cannot
-// answer both. A checkout that is not a repository yet reports neither.
-function gitRef(target: string, mode: string): string | undefined {
-  const result = spawnSync('git', ['-C', target, 'rev-parse', mode, 'HEAD'], { encoding: 'utf8' });
-  if (result.status !== 0) return undefined;
-  return result.stdout.trim() || undefined;
 }
 
 function readIsolation(target: string): TaskViewIsolation | undefined {
