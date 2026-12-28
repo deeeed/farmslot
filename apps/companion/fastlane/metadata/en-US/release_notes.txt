@@ -1,6 +1,6 @@
 • A new Home shows the decisions that need you, active work and your ideas
-• Chats, runs and terminals are in one list you can search, filter and group
-• Watch and control your simulators and phones from the Devices screen
+• Chats and runs are in one list you can search, filter and group
+• Watch and control the simulators on your machines from the Devices screen
 • Launch evals, follow their trials and compare scorecards
 • Change a chat's model between turns, or restore the files a turn changed
 • See spend, tokens and weekly quotas

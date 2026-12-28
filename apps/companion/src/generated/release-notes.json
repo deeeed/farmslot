@@ -2,9 +2,9 @@
   "version": "0.18.0",
   "date": "2026-12-28",
   "items": [
-    "Companion opens on Home, with the decisions that need you, active work and your ideas. Send a message to your lead from the same screen.",
-    "Sessions lists chats, runs, leads and terminals together, with search, filters and grouping by repo or pull request.",
-    "New Devices screen: watch a simulator, emulator or phone live, take control and use its tools.",
+    "New Home screen, with the decisions that need you, active work and your ideas. Send a message to your lead from the same screen.",
+    "Sessions lists chats, runs and leads together, with search, filters and grouping by repo or pull request. Terminals have their own filter.",
+    "New Devices screen: watch a simulator, emulator or Android phone live, take control and use its tools.",
     "New Evals screen: launch saved datasets, follow live trials and compare scorecards.",
     "Change a chat's model or effort between turns, start a chat in a new worktree, and restore the files a turn changed.",
     "See spend, tokens and cache hit rate in Usage & cost, and your weekly quotas in Settings."

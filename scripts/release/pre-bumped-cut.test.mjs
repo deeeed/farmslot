@@ -50,7 +50,7 @@ function repo(
       notes: JSON.parse(read(NOTES)),
     };
   };
-  return { cut, write };
+  return { root, cut, write };
 }
 
 test('a cut keeps a version that was bumped ahead of it, with its notes', (t) => {
@@ -69,7 +69,13 @@ test('a cut keeps a version that was bumped ahead of it, with its notes', (t) =>
 
 test('the bump counts from the last released version', (t) => {
   assert.equal(repo(t).cut('patch').version, '0.18.0');
-  assert.equal(repo(t).cut('major').version, '1.0.0');
+  const major = repo(t).cut('major');
+  assert.equal(major.version, '1.0.0');
+  assert.deepEqual(major.notes.items, ['a new screen'], 'notes written for 0.18.0 do not move');
+
+  const first = repo(t);
+  first.write(`${APP}/CHANGELOG.md`, '# Changelog\n\n## Unreleased\n');
+  assert.equal(first.cut('minor').version, '0.18.0', 'nothing was released yet');
 });
 
 test('a cut bumps as usual when the version was released', (t) => {
@@ -77,6 +83,12 @@ test('a cut bumps as usual when the version was released', (t) => {
   const tagged = repo(t, { tags: ['companion-v0.17.0', 'companion-v0.18.0'] }).cut('minor');
   assert.equal(tagged.version, '0.19.0');
   assert.deepEqual(tagged.notes.items, ['a new screen']);
+});
+
+test('a cut stops when it cannot look up the release tag', (t) => {
+  const { root, cut } = repo(t);
+  rmSync(path.join(root, '.git'), { recursive: true });
+  assert.throws(() => cut('minor'), /Cannot look up the companion-v0\.18\.0 tag/);
 });
 
 test('notes of an older version are not carried into the cut', (t) => {
