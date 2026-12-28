@@ -2,33 +2,47 @@
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-28
+
+### New in this version
+
+- Farmslot saves several named gateways in the encrypted connection file and switches between them from Command Center or Connection Settings. An existing connection becomes the first saved gateway.
+- Slot View is one view with files, editor and chat side by side. The chat docks left, right or bottom, and its side and size survive a reload.
+- Raw drops, documents and run evidence have syntax highlighting, and a `Prettify` button for JSON, JSON Lines, HTML and XML.
+- Evals keeps filters and column headers in reach while lists scroll, counts live trials for each dataset and case, and imports past runs into a dataset.
+- Chat shows your own messages apart from messages sent by other sessions and watches, and names the sender.
+
+### Already in the 0.2.0 download of 2026-12-28, listed here for the first time
+
 - Allow SQLite WebAssembly storage in the embedded Command Center.
-
 - Verify person and service sign-ins before saving, and keep person access tokens in memory.
-
 - Remove the retired checkout auth-file prerequisite from validation instructions.
-
 - Use explicit test gateway profiles in desktop validation instructions.
-
 - Docs refer to the recipe runner package as `@farmslot/recipe-runner` (renamed from `@farmslot/recipe-harness`).
-
 - Allow the isolated embedded HTML report viewer while retaining script and origin separation.
-
 - Use one shared navigation contract for the copy button, native menu, incoming links and saved views, covering run steps, reports, filters and family evidence.
-
 - Copy links to selected Backlog items and Work Graph nodes, preserving their filters and open panels.
-
 - Copy links to nested Config pages, including pool, project and flow selections.
-
 - Expose the current-view copy action to the Electron UI, with `farmslot://` or `farmslot-dev://` full-view links preserving URL navigation state.
-
 - Confirm before quitting, and fully exit after cleanup so a cancelled native quit cannot leave an invisible process blocking Dock relaunch.
-
 - Document the shared checkout update action, local-edit protection and desktop rebuild requirements.
-
 - Add Farmslot Dev with matching red Dock and menu-bar icons, purple production icons, separate settings and links, live frontend updates from local Vite, and bundled-UI recovery.
-
 - Show pending decisions in the Dock badge and open `farmslot://` links to runs, gates and slots, with a native menu action to copy the current view link.
+- A copied or saved run-list link uses the Sessions address, `#terminal?kind=run`. Links already saved as `#runs` still open the run list.
+- Route inbound Companion native deep links (`/workspace/run/...`, `/workspace/slot/...`, `/evidence/...`, `/plan`, `/drops`, `/copilot`, `/work-graphs`, `/pr-automation`, `/workers`, `/native-file`) into their matching Command Center hash routes via `@farmslot/protocol/surfaces/view-links`.
+- Add Find, Find Next and Find Previous (`CmdOrCtrl+F`, `CmdOrCtrl+G`, `CmdOrCtrl+Shift+G`) to the Edit menu, forwarded to the Command Center find bar.
+- Add View → Toggle Sidebar (`CmdOrCtrl+B`). The Find, Toggle Sidebar, Back and Forward menu keys follow the shortcuts chosen in Command Center Settings.
+- Stamp build metadata (`build-info.json`), sync SHA-256-verified Command Center UI bundles from the connected gateway while preserving the local `/cc/` origin, add GitHub Release update checks and `scripts/deploy-desktop.sh`, and stage only desktop runtime dependencies during macOS packaging to avoid monorepo traversal errors.
+- Add native Back (`CmdOrCtrl+[`) and Forward (`CmdOrCtrl+]`) navigation in a new `History` application menu, with live enabled-state syncing and macOS trackpad `swipe` support (when "Swipe with two or three fingers" is enabled in macOS Trackpad settings).
+- `Farmslot.app` includes `capture-helper` for window capture, and tells macOS why it asks for Screen Recording and Accessibility.
+- Signed builds request only the JIT entitlement, and release checks cover the bundled helper.
+- Remove the legacy password option from desktop Connection Settings and prevent saving raw passwords so desktop password sign-in routes through Command Center's protected device-session exchange.
+- Refresh macOS app icons (`icon.png`, `icon-dev.png`) and menu-bar tray glyphs (`tray-icon.png`, `tray-icon-dev.png`) with the unified Farmslot Monolith F brand identity.
+- Keep `Cmd+Q`, Application Menu Quit, and Tray Menu Quit protected by the confirmation dialog, while allowing programmatic, OS/update `before-quit`, and `SIGTERM`/`SIGINT` shutdowns to run clean non-blocking teardown and exit immediately.
+- Auto-normalize `https://` and `http://` Gateway URLs to `wss://.../ws` and `ws://.../ws` in Desktop Connection Settings, surface a top-of-page Development UI recovery callout with a one-click "Use bundled UI" switch, and show inline connecting status while keeping the submit button responsive.
+- Links to the connected gateway's own `/#...` and `/drops/<slug>` addresses open in the app, signed in, instead of in a browser that asks for a password or token
+- Scope Farmslot Desktop's `frame-src` CSP directive dynamically to `'self'` plus the exact configured gateway HTTP origin so sandboxed Drop artifact iframes render inline without widening frame sources to arbitrary origins.
+- Fix `desktop:copy-current-link` and persisted startup route restoration to strip private parameters, return a clear Command Center-only error on `/settings`, and tolerate OTA-newer UI routes/parameters without breaking Copy Link or resetting to `#fleet`.
 
 ## 0.2.0 - 2026-09-20
 

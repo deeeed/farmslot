@@ -1,2 +1,0 @@
-- `Farmslot.app` includes `capture-helper` for window capture, and tells macOS why it asks for Screen Recording and Accessibility.
-- Signed builds request only the JIT entitlement, and release checks cover the bundled helper.
