@@ -143,13 +143,6 @@ if [[ "${UPDATE_ONLY}" -eq 1 ]]; then
   SKIP_BUILD=1
   PLATFORM="all"
 fi
-# An update also reaches apps that are already installed, even when this run builds a new one.
-if [[ "${SKIP_UPDATE}" -eq 0 ]]; then
-  native_base_args=()
-  [[ "${SKIP_BUILD}" -eq 1 ]] || native_base_args=(--new-build)
-  node "${SCRIPT_DIR}/check-native-base.mjs" ${native_base_args[@]+"${native_base_args[@]}"}
-fi
-
 platforms=("${PLATFORM}")
 PLAY_RELEASE=0
 if [[ "${VARIANT}" == "production" && "${PLATFORM}" == "android" ]]; then
@@ -191,6 +184,13 @@ if [[ "${CUT_RELEASE}" -eq 1 ]]; then
   run_cmd node "${REPO_ROOT}/scripts/release/curate-changelog.mjs" --group companion --out .release-cut/proposal.json
   echo "[release] Review ${REPO_ROOT}/.release-cut/proposal.json, then run:"
   echo "[release]   yarn release:cut --group companion --from-proposal .release-cut/proposal.json --execute"
+fi
+
+# An update also reaches apps that are already installed, even when this run builds a new one.
+if [[ "${SKIP_UPDATE}" -eq 0 ]]; then
+  native_base_args=()
+  [[ "${SKIP_BUILD}" -eq 1 ]] || native_base_args=(--new-build)
+  node "${SCRIPT_DIR}/check-native-base.mjs" ${native_base_args[@]+"${native_base_args[@]}"}
 fi
 
 CAPTURE_BUILD=0

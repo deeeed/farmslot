@@ -33,6 +33,7 @@ function fixture(t) {
     cpSync(path.join(realApp, name), path.join(app, name));
   // release.sh looks for the release tag of the current version.
   execFileSync('git', ['init', '-q', '-b', 'main', root], { env: gitEnv });
+  execFileSync('git', ['-C', root, 'remote', 'add', 'origin', root], { env: gitEnv });
   cpSync(path.join(realApp, 'fastlane'), path.join(app, 'fastlane'), { recursive: true });
   const log = path.join(root, 'calls.jsonl');
   const store = path.join(root, 'store.json');
@@ -442,7 +443,7 @@ test('an update is refused when a native dependency changed without a version bu
         repo.edit(
           'yarn.lock',
           /$/g,
-          '\n"expo-battery@npm:1.0.0":\n  resolution: "expo-battery@npm:1.0.0"\n  peerDependencies:\n    expo: "*"\n',
+          '\n"expo-battery@npm:1.0.0":\n  resolution: "expo-battery@npm:1.0.0"\n',
         );
       },
     ],
@@ -534,6 +535,11 @@ test('an update is refused until the bumped version has a tagged native build', 
   const firstBuild = f.run(['--platform', 'ios']);
   assert.equal(firstBuild.status, 0, firstBuild.stderr);
   assert.match(firstBuild.stdout, /this build starts 0\.18\.0/);
+  const origin = path.join(f.root, 'origin.git');
+  repo.git('clone', '-q', '--bare', '.', origin);
+  execFileSync('git', ['-C', origin, 'tag', 'companion-v0.18.0'], { env: gitEnv });
+  repo.git('remote', 'set-url', 'origin', origin);
+  assert.match(f.run(['--platform', 'ios']).stderr, /exists on origin but not here/);
   // Without git there is no telling whether the version shipped.
   rmSync(path.join(f.root, '.git'), { recursive: true });
   assert.match(f.run(['--platform', 'ios']).stderr, /refusing this update\. git tag/);

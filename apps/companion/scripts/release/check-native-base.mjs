@@ -24,6 +24,9 @@ const NATIVE_PATHS = [
   'scripts/eas-build-pre-install.sh',
   'scripts/install-sherpa-prebuilts.mjs',
 ].map((name) => `${APP}/${name}`);
+// The devDependencies that never reach the app. Expo links native modules found in the others.
+const TOOLS =
+  /^(@babel\/core|@farmslot\/recipe-runner|@types\/.+|agent-device|dotenv-flow|joi|tsx|typescript)$/;
 // A run that also builds may start a version, so the tag may not exist yet.
 const newBuild = process.argv.includes('--new-build');
 
@@ -55,8 +58,6 @@ function parseLockfile(text) {
     const dependencies = /^ {2}dependencies:\n((?: {4}.+\n?)+)/m.exec(block)?.[1] ?? '';
     const entry = {
       resolution,
-      // React Native and Expo modules declare one of these as a peer.
-      isAppModule: /^ {4}"?(expo|react-native)"?: /m.test(block),
       dependencies: new Map(
         [...dependencies.matchAll(/^ {4}"?([^":]+)"?: "?(.+?)"?$/gm)].map((m) => [m[1], m[2]]),
       ),
@@ -90,18 +91,16 @@ function resolvedPackages(read) {
 
   const resolved = new Set();
   const queue = [];
-  const direct = { ...manifest.devDependencies, ...manifest.dependencies };
+  const linked = Object.entries(manifest.devDependencies).filter(([name]) => !TOOLS.test(name));
+  const direct = { ...Object.fromEntries(linked), ...manifest.dependencies };
   for (const [name, range] of Object.entries(direct)) {
     const locked = app.dependencies.get(name);
     if (locked !== range && locked !== `npm:${range}`) {
       refuse(`yarn.lock has ${name}@${locked}, package.json has ${range}. Run yarn install.`);
     }
-    const entries = find(name, locked);
-    // Expo also links native modules found in the app's own devDependencies.
-    if (!(name in manifest.dependencies) && !entries.some((entry) => entry.isAppModule)) continue;
     queue.push([name, locked]);
     // Which version the app itself uses matters when another package keeps the old one.
-    for (const entry of entries) resolved.add(`${name}@direct:${entry.resolution}`);
+    for (const entry of find(name, locked)) resolved.add(`${name}@direct:${entry.resolution}`);
   }
   while (queue.length > 0) {
     for (const entry of find(...queue.pop())) {
@@ -127,14 +126,16 @@ const manifest = JSON.parse(inCheckout(`${APP}/package.json`));
 const tag = `companion-v${manifest.version}`;
 const tagRef = `refs/tags/${tag}`;
 if (git('tag', '--list', tag).trim() !== tag) {
-  const hint = 'If it already shipped, run git fetch --tags.';
   if (newBuild) {
-    console.log(`[release] No ${tag} tag, so this build starts ${manifest.version}. ${hint}`);
+    if (git('ls-remote', '--tags', 'origin', tagRef).trim()) {
+      refuse(`${tag} exists on origin but not here. Run git fetch --tags.`);
+    }
+    console.log(`[release] No ${tag} tag, so this build starts ${manifest.version}.`);
     process.exit(0);
   }
   refuse(
     `There is no ${tag} tag, so no native build is known to run ${manifest.version} updates. ` +
-      `Ship and tag the native build first. ${hint}`,
+      'Ship and tag the native build first. If it already shipped, run git fetch --tags.',
   );
 }
 const atTag = (file) => git('show', `${tagRef}:${file}`);
