@@ -26,7 +26,22 @@ import { keyboard } from './lib/sidebar-close-keys-page.mjs';
 
 // Slot status otherwise lands in this checkout and carries one run's claims into the next.
 writeFileSync(at('status.json'), '{"slots":[]}\n');
-Object.assign(env, { NODE_TEST_CONTEXT: '1', FARMSLOT_TEST_STATUS_FILE: at('status.json') });
+// One declared source, on a closed local port: nothing leaves this machine, and it never resolves.
+writeFileSync(
+  at('sources.json'),
+  JSON.stringify({
+    schemaVersion: 1,
+    revision: 1,
+    pollIntervalMs: 300_000,
+    sources: [{ id: 'recipes', kind: 'recipe-library', repo: 'https://127.0.0.1:9/team/recipes' }],
+    packs: {},
+  }),
+);
+Object.assign(env, {
+  NODE_TEST_CONTEXT: '1',
+  FARMSLOT_TEST_STATUS_FILE: at('status.json'),
+  FARMSLOT_SOURCES_CONFIG: at('sources.json'),
+});
 
 // proof-1 is not a slot of this project, so an item waits there until an edit allows another.
 const queued = (id, priority, extra) => ({
@@ -254,6 +269,37 @@ async function prove(ctx) {
   await click("id('queue-edit-cancel')");
   await closed();
   log('late save');
+
+  // A source is saved as the exact commit or the branch that was typed. This one cannot be fetched,
+  // so the gateway refuses both; what the page sent is read off its connection.
+  const sent = [];
+  await page.session.call('Network.enable');
+  const stopReading = page.session.on('Network.webSocketFrameSent', ({ response }) => {
+    if (!response.payloadData.includes('"dispatch.queue.update"')) return;
+    sent.push(JSON.parse(response.payloadData).params.sourceSelections);
+  });
+  await click(editButton('edit-4'));
+  await opened('EDIT-4');
+  const commit = 'c'.repeat(40);
+  for (const ref of [commit, 'feature/unlock']) {
+    await fill('source-recipes-branch', ref);
+    await click("id('queue-edit-save')");
+    await until(() => sent.at(-1)?.[0].ref === ref, `${ref} sent`);
+    await reach((s) => s.editor?.error && s.editor.save, 'the source refusal');
+  }
+  assert.deepEqual(sent, [
+    [{ sourceId: 'recipes', selection: 'commit', ref: commit }],
+    [{ sourceId: 'recipes', selection: 'branch', ref: 'feature/unlock' }],
+  ]);
+  stopReading();
+  assert.equal(
+    (await stored('edit-4')).sourceSelections,
+    undefined,
+    'a refused source is kept out',
+  );
+  await click("id('queue-edit-cancel')");
+  await closed();
+  log('sources');
 
   // Another client changes, then removes, the row under an open edit.
   await click(editButton('edit-4'));

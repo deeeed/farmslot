@@ -161,11 +161,13 @@ test("the slot a failed dispatch tried is not shown as the operator's pin", () =
   assert.equal(queueItemRevision(tried), queueItemRevision(pinnedTo(null)));
 });
 
-test('a parked run keeps its priority of 0 and an edit still needs 1 or more', () => {
+test('a parked run may sit at priority 0 and other work needs 1 or more', () => {
   const parked = queued({ kind: 'restore', priority: 0 });
   const draft = { ...queueItemDraft(parked), label: 'Later' };
   assert.deepEqual(queueItemDraftErrors(parked, draft), []);
   assert.deepEqual(queueItemPatch(parked, draft), { label: 'Later' });
+  assert.deepEqual(queueItemDraftErrors({ ...parked, priority: 10 }, draft), []);
+  assert.equal(queueItemDraftErrors(parked, { ...draft, priority: '-1' }).length, 1);
   assert.equal(queueItemDraftErrors(queued(), { ...draft, priority: '0' }).length, 1);
 });
 
@@ -175,15 +177,37 @@ test('editing one review keeps the lineage of the others, COLD ones too', () => 
     reviewSequence: [review, { ...review, runner: 'claude' }],
     reviewSequenceContext: { reviewLineages: [lineage, null] },
   });
-  const { picker } = queueItemReviewPicker(item);
+  const { picker, cold } = queueItemReviewPicker(item);
   const draft = queueItemDraft(item);
-  assert.deepEqual(queueItemPatch(item, { ...draft, reviews: queueItemReviews(item, picker) }), {});
+  assert.deepEqual(queueItemPatch(item, { ...draft, reviews: queueItemReviews(picker, cold) }), {});
   picker.setEffort(picker.rows[1].id, 'high');
   picker.moveRow(picker.rows[0].id, 1);
-  assert.deepEqual(queueItemReviews(item, picker).context, { reviewLineages: [null, lineage] });
+  assert.deepEqual(queueItemReviews(picker, cold).context, { reviewLineages: [null, lineage] });
   // Another runner cannot continue that review.
   picker.setRunner(picker.rows[1].id, 'claude');
-  assert.equal(queueItemReviews(item, picker).context, undefined);
+  assert.equal(queueItemReviews(picker, cold).context, undefined);
+});
+
+test('a review added in place of a removed one starts without its lineage', () => {
+  const lineage = { reviewId: 'r1', familyId: 'f1' };
+  const claude = { ...review, runner: 'claude' };
+  const open = () =>
+    queueItemReviewPicker(
+      queued({
+        reviewSequence: [review, claude],
+        reviewSequenceContext: { reviewLineages: [null, lineage] },
+      }),
+    );
+  const beside = open();
+  beside.picker.removeRow(beside.picker.rows[0].id);
+  beside.picker.addRow({ ...claude });
+  assert.deepEqual(queueItemReviews(beside.picker, beside.cold).context, {
+    reviewLineages: [lineage, null],
+  });
+  const instead = open();
+  instead.picker.removeRow(instead.picker.rows[1].id);
+  instead.picker.addRow({ ...claude });
+  assert.equal(queueItemReviews(instead.picker, instead.cold).context, undefined);
 });
 
 test('settings the gateway decides by itself are not offered', () => {

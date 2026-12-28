@@ -122,16 +122,19 @@ export function queueItemSections(item: QueueItem) {
 }
 
 export function queueItemDraftProblem(item: QueueItem, draft: QueueItemDraft): string {
-  // Parked runs are queued at 0. The value the gateway holds is always fine to keep.
-  if (draft.priority !== `${item.priority}` && !/^\s*[1-9]\d{0,8}\s*$/.test(draft.priority))
-    return 'Priority must be a whole number of 1 or more.';
+  const least = isRestore(item) ? 0 : 1; // Parked runs may sit ahead of everything, at 0.
+  if (!/^\s*\d{1,9}\s*$/.test(draft.priority) || Number(draft.priority) < least)
+    return `Priority must be a whole number of ${least} or more.`;
   const outside = draft.allowedSlots.length > 0 && !draft.allowedSlots.includes(draft.slotId);
   return draft.slotId && outside && !queueItemPlacementLock(item)
     ? `${draft.slotId} is pinned but is not an allowed slot.`
     : '';
 }
 
-/** The plan's picker. `problem` says why a plan queued by an older version could not be read. */
+/**
+ * The plan's picker. `continued` names the runner of each row queued COLD on an earlier review;
+ * `problem` says why a plan queued by an older version could not be read.
+ */
 export function queueItemReviewPicker(item: QueueItem) {
   const context = {
     allowedActions: ['configure' as const],
@@ -144,34 +147,34 @@ export function queueItemReviewPicker(item: QueueItem) {
       context: { ...context, reviewContext: item.reviewSequenceContext },
       sequence: item.reviewSequence ?? [],
     });
-    return { picker, problem: '' };
+    const continued = new Map<number, string>();
+    for (const { id, context: lineage, selection } of picker.rows)
+      if (lineage && selection.mode === 'cold') continued.set(id, selection.runner);
+    return { picker, continued, problem: '' };
   } catch (error) {
     // Expected for a plan saved before static reviews: it is replaced from an empty one.
     const problem = error instanceof Error ? error.message : String(error);
-    return { picker: new ReviewDispatchViewModel({ context, sequence: [] }), problem };
+    const picker = new ReviewDispatchViewModel({ context, sequence: [] });
+    return { picker, continued: new Map<number, string>(), problem };
   }
 }
 
 /** The edited plan; an incomplete one stays empty while the picker's errors block the save. */
-export function reviewsOfPicker(
-  item: QueueItem,
-  picker: ReviewDispatchViewModel,
-): NonNullable<QueueItemDraft['reviews']> {
+export function reviewsOfPicker({
+  picker,
+  continued,
+}: Omit<ReturnType<typeof queueItemReviewPicker>, 'problem'>): NonNullable<
+  QueueItemDraft['reviews']
+> {
   if (!picker.valid) return { sequence: [] };
   const sequence = picker.toSequence();
   if (picker.freshChain) return { sequence, context: picker.toReviewContext() };
-  const before = item.reviewSequenceContext?.reviewLineages ?? [];
-  // `toReviewContext` forgets a COLD row's lineage, so one that was queued with it is kept here.
-  const wasCold = (runner: string, context: unknown) =>
-    (item.reviewSequence ?? []).some(
-      (review, index) =>
-        review.mode === 'cold' && review.runner === runner && !differs(before[index], context),
-    );
-  const reviewLineages = picker.rows.map((row) =>
-    row.selection.mode === 'warm' || wasCold(row.selection.runner, row.context)
-      ? row.context
-      : null,
-  );
+  // `toReviewContext` forgets the lineage of a COLD row; the very row queued with one keeps it.
+  const reviewLineages = picker.rows.map((row) => {
+    const { mode, runner } = row.selection;
+    const kept = mode === 'warm' || continued.get(row.id) === runner;
+    return kept ? row.context : null;
+  });
   return reviewLineages.some(Boolean) ? { sequence, context: { reviewLineages } } : { sequence };
 }
 

@@ -1,5 +1,5 @@
 // The queue screen, its sheet and the edit hook as a phone runs them, over a gateway held by the
-// test. Only native UI, the review and source pickers, and the network are stand-ins.
+// test. Only native UI, the review picker and the network are stand-ins.
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
@@ -7,7 +7,7 @@ import React, { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { create } from 'zustand';
 
-import { Methods, type QueueItem } from '@farmslot/protocol';
+import { Methods, type QueueItem, type SourcesStatusResult } from '@farmslot/protocol';
 import type { ResourceQuery, ResourceQueryState } from '@farmslot/protocol/client-cache';
 import type { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
@@ -41,6 +41,7 @@ function Box(props: Control) {
 }
 const Nothing = () => null;
 
+Object.assign(globalThis, { __DEV__: false });
 mock.module('react-native', {
   namedExports: {
     ActivityIndicator: Nothing,
@@ -77,7 +78,9 @@ mock.module('../../components/BottomSheet', { namedExports: bottomSheetStub(Box)
 mock.module('../../components/view-state', {
   namedExports: { useViewToggle: (_key: string, initial: boolean) => React.useState(initial) },
 });
-mock.module('../sources/SourceStatusSection', { namedExports: { SourceStatusSection: Nothing } });
+mock.module('../../farmslot/sources-cache-proof', {
+  namedExports: { observeSourcesController: () => () => {} },
+});
 mock.module('../review-dispatch/ReviewDispatchPicker', {
   namedExports: {
     // Presses drop the plan's last review, as the picker's own remove button does.
@@ -149,9 +152,12 @@ const states = new Map<string, ResourceQueryState>();
 const observers = new Set<() => void>();
 const LOADING: ResourceQueryState = { status: 'loading' };
 const cache = {
-  observe(_query: ResourceQuery<unknown>, listener: () => void) {
-    observers.add(listener);
-    return () => observers.delete(listener);
+  /** As the app's cache does, hands over what it holds at once and again on every change. */
+  observe(query: ResourceQuery<unknown>, listener: (state: ResourceQueryState) => void) {
+    const tell = () => listener(cache.read(query));
+    observers.add(tell);
+    tell();
+    return () => observers.delete(tell);
   },
   read: (query: ResourceQuery<unknown>) => states.get(query.method) ?? LOADING,
 };
@@ -163,6 +169,21 @@ mock.module('../../lib/resource-cache', {
     subscribeResourceCache: () => () => {},
   },
 });
+
+/** A farm with one source. Nothing is pinned or resolved. */
+const sources: SourcesStatusResult = {
+  configured: true,
+  declarationRevision: 1,
+  pinRevision: 1,
+  declarations: [{ id: 'pack', kind: 'pack', repo: 'https://example.test/team/pack' }],
+  effectiveSelections: [],
+  resolutions: [],
+  locks: [],
+  pins: [],
+  nodes: [],
+  errors: [],
+};
+states.set(Methods.SOURCES_STATUS, { status: 'ready', data: sources, observedAt: 1 });
 
 let render = () => {};
 async function publish(
@@ -375,6 +396,42 @@ test('the slot a failed dispatch tried is not a pin, so picking it is saved', as
   await press(id('pin-wal-1'));
   await press(id('save'));
   assert.deepEqual(updates, [{ itemId: 'q-1', slotId: 'wal-1' }]);
+});
+
+test('a source takes a full commit or a pushed branch, and says which it saves', async () => {
+  const commit = 'c'.repeat(40);
+  using screen = await open(item());
+  await press('sources-open');
+  const ref = 'source-pack-branch';
+  const enter = (text: string) => act(async () => control(ref).onChangeText?.(text));
+  await enter(commit.slice(0, 7) + '..');
+  assert.equal(canSave(), false, 'neither a branch nor a full commit');
+  await enter(commit);
+  await press(id('save'));
+  await press('companion-queue-q-1');
+  await press('sources-open');
+  assert.equal(control(ref).value, commit);
+  await enter('feature/unlock');
+  await press(id('save'));
+  assert.deepEqual(
+    updates.map((update) => update.sourceSelections),
+    [
+      [{ sourceId: 'pack', selection: 'commit', ref: commit }],
+      [{ sourceId: 'pack', selection: 'branch', ref: 'feature/unlock' }],
+    ],
+  );
+  assert.ok(!screen.text().includes('Select a full'));
+});
+
+test('a parked run can go back to priority 0 and other work cannot', async () => {
+  for (const [kind, saves] of [
+    ['restore', true],
+    ['dispatch', false],
+  ] as const) {
+    using _screen = await open(item({ kind }));
+    await type('priority', '0');
+    assert.equal(canSave(), saves);
+  }
 });
 
 test('dropping the last planned review clears the plan', async () => {

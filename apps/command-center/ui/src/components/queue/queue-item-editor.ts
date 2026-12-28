@@ -20,12 +20,14 @@ import type { SlotChoiceChangeDetail } from '../shared/slot-choice-list.js';
 import { queueItemLabel } from './dispatch-queue-panel-model.js';
 import {
   canStartFreshChain,
+  type QueuedColdLineages,
   type QueueItemDraft,
   queueItemDraft,
   queueItemDraftErrors,
   queueItemFacts,
   queueItemHasReviewPlan,
   queueItemLock,
+  queueItemMinPriority,
   type QueueItemPatch,
   queueItemPatch,
   queueItemPlacementLock,
@@ -60,6 +62,7 @@ export class QueueItemEditor extends LitElement {
   @state() private sourceRefusal = '';
   @state() private planProblem = '';
   private reviewPicker?: ReviewDispatchViewModel;
+  private coldLineages: QueuedColdLineages = new Map();
   @query('dialog') private dialog!: HTMLDialogElement;
 
   static styles = queueItemEditorStyles;
@@ -77,8 +80,9 @@ export class QueueItemEditor extends LitElement {
   private load(item: QueueItem): void {
     this.base = item;
     this.draft = queueItemDraft(item);
-    const { picker, problem } = queueItemReviewPicker(item);
+    const { picker, cold, problem } = queueItemReviewPicker(item);
     this.reviewPicker = picker;
+    this.coldLineages = cold;
     this.planProblem = problem;
     this.error = '';
   }
@@ -150,8 +154,8 @@ export class QueueItemEditor extends LitElement {
   }
 
   private reviewsChanged(): void {
-    if (this.base && this.reviewPicker)
-      this.change({ reviews: queueItemReviews(this.base, this.reviewPicker) });
+    if (this.reviewPicker)
+      this.change({ reviews: queueItemReviews(this.reviewPicker, this.coldLineages) });
   }
 
   private renderPlacement(item: QueueItem, draft: QueueItemDraft, disabled: boolean) {
@@ -343,7 +347,7 @@ export class QueueItemEditor extends LitElement {
             <label title="Lower runs first"
               >Priority<input
                 type="number"
-                min="1"
+                min=${queueItemMinPriority(item)}
                 step="1"
                 data-testid="queue-edit-priority"
                 .value=${draft.priority}

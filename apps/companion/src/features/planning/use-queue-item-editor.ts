@@ -149,7 +149,7 @@ export function useQueueItemEditor(opened: QueueItem, onSaved: () => void) {
             ? draft.allowedSlots.filter((id) => id !== slotId)
             : [...draft.allowedSlots, slotId],
         }),
-      reviewsChanged: () => change({ reviews: reviewsOfPicker(base, picker) }),
+      reviewsChanged: () => change({ reviews: reviewsOfPicker(form) }),
       setSourceRefusal,
     },
   };

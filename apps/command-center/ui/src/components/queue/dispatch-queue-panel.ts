@@ -37,7 +37,7 @@ import {
   slotsText,
 } from './dispatch-queue-panel-model.js';
 import { dispatchQueuePanelStyles } from './dispatch-queue-panel-styles.js';
-import type { QueueItemPatch } from './queue-item-edit-model.js';
+import { queueItemMinPriority, type QueueItemPatch } from './queue-item-edit-model.js';
 
 @customElement('dispatch-queue-panel')
 export class DispatchQueuePanel extends LitElement {
@@ -374,7 +374,7 @@ export class DispatchQueuePanel extends LitElement {
         <input
           class="priority"
           type="number"
-          min="1"
+          min=${queueItemMinPriority(item)}
           .value=${String(item.priority)}
           ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
           @change=${(event: Event) =>
