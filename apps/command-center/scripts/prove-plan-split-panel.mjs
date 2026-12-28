@@ -5,7 +5,7 @@
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-plan-split-panel.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,7 +15,7 @@ const planId = (index) => `wg_plan_${String(index).padStart(2, '0')}`;
 
 /** The seed writes runs, plans and a backlog: only ever into the proof's own temporary root. */
 function assertPrivate(resultFile, rest) {
-  const root = path.dirname(resultFile);
+  const root = path.dirname(path.resolve(resultFile));
   const own = [
     'FARMSLOT_HOME',
     'FARMSLOT_ROOT',
@@ -23,8 +23,15 @@ function assertPrivate(resultFile, rest) {
     'FARMSLOT_WORK_GRAPH_DIR',
     'FARMSLOT_BACKLOG_FILE',
     'FARMSLOT_PROJECTS_DIR',
-  ].every((name) => process.env[name]?.startsWith(`${root}${path.sep}`));
-  if (rest.length || !/[\\/]wbp-[^\\/]+$/.test(root) || !own) {
+  ].every(
+    (name) => process.env[name] && path.resolve(process.env[name]).startsWith(`${root}${path.sep}`),
+  );
+  if (
+    rest.length ||
+    path.dirname(root) !== realpathSync('/tmp') ||
+    !path.basename(root).startsWith('wbp-') ||
+    !own
+  ) {
     console.error('This proof takes no arguments. See the comment at the top of the script.');
     process.exit(2);
   }
@@ -133,7 +140,7 @@ const STATE = `
     listScroll:list?.scrollTop??-1,pressedAt:window.__pressedAt??-1,listRoom:list?list.scrollHeight-list.clientHeight:0,
     pageScroll:plan?.scrollTop??-1,close:text(id('work-graph-close-board')??id('plan-run-close')),
     full:text(id('work-graph-full-board')),popover:Boolean(id('connection-details-popover')),
-    afk:id('plan-afk-mode-status')?.getAttribute('href')??'',focusText:text(deepest()),
+    afk:id('plan-afk-mode-status')?.getAttribute('href')??'',focusRun:deepest()?.textContent.trim()==='Open'?(deepest().closest('[data-testid^="plan-parked-run-"]')?.dataset.testid.slice(16)??''):'',
     stripBottom:Math.round(all.find(e=>e.dataset?.testid==='plan-slot-multiplexer-strip')?.getBoundingClientRect().bottom??0),
     focus:deepest()?.dataset?.rowId??'',
     inside:all.filter(e=>shown(e)&&['EXECUTION-PLAN-PANEL','WORK-GRAPH-PANEL','RUN-DETAIL'].includes(e.tagName)
@@ -310,7 +317,7 @@ async function main() {
     await drive.reach((s) => s.runId === runs.other && s.runLoaded, 'one press switches the run');
     await drive.click("id('plan-run-close')");
     await drive.reach((s) => s.run === 'list-only' && !s.hash.includes('run='), 'Close closes it');
-    await drive.reach((s) => s.focusText === 'Open', 'focus returns to the Open button');
+    await drive.reach((s) => s.focusRun === runs.other, 'focus returns to the last run opened');
     await drive.click(lane(runs.parked));
     await drive.reach((s) => s.run === 'split' && s.runLoaded, 'the run reopens');
     await drive.click("id('plan-tab-graph')");
@@ -359,7 +366,7 @@ async function main() {
     assert.equal(seen.close, '← Back to list');
     await drive.shot('390-queue-run');
     await drive.click("id('plan-run-close')");
-    await drive.reach((s) => s.focusText === 'Open', 'back on the row that opened it');
+    await drive.reach((s) => s.focusRun === runs.parked, 'back on the row that opened it');
     return measured;
   }
 

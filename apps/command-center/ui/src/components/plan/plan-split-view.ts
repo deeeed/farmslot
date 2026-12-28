@@ -87,13 +87,6 @@ function openPlanRunLink(event: MouseEvent): void {
 /** Listens on the way down: a link inside a clickable row stops its own click from rising. */
 export const planRunLinkListener = { handleEvent: openPlanRunLink, capture: true };
 
-/** The focused element itself, through every shadow root. */
-export function focusedElement(): HTMLElement | undefined {
-  let focused = document.activeElement;
-  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
-  return focused instanceof HTMLElement ? focused : undefined;
-}
-
 function isEditing(event: Event): boolean {
   const [origin] = event.composedPath();
   return (

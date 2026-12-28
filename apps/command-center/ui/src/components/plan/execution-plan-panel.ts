@@ -39,6 +39,7 @@ import {
   subscribe,
   workGraphsQuery,
 } from '../../state.js';
+import { deepActiveElement } from '../../utils/keyboard-focus.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { useViewState } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -76,7 +77,6 @@ import { executionPlanStyles } from './execution-plan-styles.js';
 import type { PlanCreatedDetail } from './plan-prompt-bar.js';
 import { planRunLazyView, planRunPanelStyles, renderPlanRunSplit } from './plan-run-panel.js';
 import {
-  focusedElement,
   openPlanRun,
   PLAN_RUN_PARAM,
   planRunFromHash,
@@ -120,7 +120,7 @@ export class ExecutionPlanPanel extends LitElement {
   private _unsub?: () => void;
   private _unsubLazyTabs?: () => void;
   @state() private _runId = '';
-  private _runOpener?: { target?: HTMLElement; scrollTop: number };
+  private _runOpener?: { target: HTMLElement | null; scrollTop: number };
   /** Pinned panels start below the summary strip, whose height follows its wrapping. */
   private readonly _stripSize = new ResizeObserver(([entry]) => {
     const strip = entry?.target;
@@ -194,8 +194,8 @@ export class ExecutionPlanPanel extends LitElement {
   private _syncRunFromHash(): void {
     const runId = planRunFromHash();
     if (runId === this._runId) return;
-    if (!this._runId) this._runOpener = { target: focusedElement(), scrollTop: this.scrollTop };
     const opener = runId ? undefined : this._runOpener;
+    if (runId) this._runOpener = { target: deepActiveElement(), scrollTop: this.scrollTop };
     this._runId = runId;
     const { narrow } = this._split;
     void this.updateComplete.then(() => {
