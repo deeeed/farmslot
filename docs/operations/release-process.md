@@ -172,6 +172,11 @@ branch. Merge required installation fixes before installing the release.
 
 ## Companion EAS release
 
+The Companion version can move ahead of its cut, when `main` needs its own runtime version. While
+that version has no `CHANGELOG.md` section and no `companion-v<version>` tag, the cut counts the bump
+from the last released version, so a minor cut keeps it. It also keeps the `release-notes.json` items
+already written for that version.
+
 After a `companion` group cut:
 
 ```bash

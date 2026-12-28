@@ -9,6 +9,7 @@ import {
   planNpmCohortCut,
 } from './lib/cut-planner.mjs';
 import { resolveLockstepCohort } from './lib/lockstep-cohort.mjs';
+import { preBumpedCutVersion } from './lib/pre-bumped.mjs';
 import { GATEWAY_API_DOC } from './lib/release-only.mjs';
 import { loadWorkspacePackages } from './lib/workspace-utils.mjs';
 import { readChangelogWithFragments } from './changelog-fragments.mjs';
@@ -171,6 +172,9 @@ export function proposalCutDisposition(changelogContent, include, defer = []) {
 }
 
 function resolveNextVersion(root, dir, pkg, bump) {
+  const { content } = readChangelogWithFragments(path.join(root, dir));
+  const preBumped = preBumpedCutVersion(root, dir, pkg.version, content, bump);
+  if (preBumped) return preBumped;
   let nextVersion = bumpSemver(pkg.version, bump);
   if (dir === 'packages/protocol') {
     const versionSource = readFileSync(path.join(root, PROTOCOL_VERSION_SOURCE), 'utf8');
