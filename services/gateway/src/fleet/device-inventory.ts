@@ -314,7 +314,7 @@ function isToolMissing({ tool, cmd }: ToolRun, stderr: string): boolean {
   const binary = cmd.split(' ')[0];
   const wording =
     `(^|[\\s:])${binary}: (command )?not found$|command not found: ${binary}$|` +
-      `spawn ${binary} ENOENT|^xcrun: error: unable to find utility "${tool}"`;
+    `spawn ${binary} ENOENT|^xcrun: error: unable to find utility "${tool}"`;
   return new RegExp(wording, 'm').test(stderr);
 }
 
