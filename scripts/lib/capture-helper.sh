@@ -78,11 +78,11 @@ resolve_capture_helper_bin() {
     "${command_path}"; do
     [ -n "$candidate" ] || continue
     native="$(capture_helper_native_for_wrapper "$candidate" || true)"
-    if [ -n "$native" ] && [ -x "$native" ]; then
+    if [ -n "$native" ] && [ -f "$native" ] && [ -x "$native" ]; then
       printf '%s' "$native"
       return 0
     fi
-    if ! capture_helper_is_wrapper_shim "$candidate" && [ -x "$candidate" ]; then
+    if ! capture_helper_is_wrapper_shim "$candidate" && [ -f "$candidate" ] && [ -x "$candidate" ]; then
       printf '%s' "$candidate"
       return 0
     fi

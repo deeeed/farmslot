@@ -187,7 +187,7 @@ assert_eq "empty applications dir" "$(resolve_ranked "")" "${RANKED[5]}"
 # 12. Unset, the system directory is /Applications. Compared only, so no app needs installing.
 SYSTEM_HELPER="/Applications/$IN_APP"
 expected="${RANKED[5]}"
-[ ! -x "$SYSTEM_HELPER" ] || expected="$SYSTEM_HELPER"
+{ [ ! -f "$SYSTEM_HELPER" ] || [ ! -x "$SYSTEM_HELPER" ]; } || expected="$SYSTEM_HELPER"
 actual="$(
   env -i PATH="$STUB_BIN:/usr/bin:/bin" HOME="$APP_ROOT/home" \
     bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
@@ -195,5 +195,10 @@ actual="$(
 assert_eq "default applications dir" "$actual" "$expected"
 grep -qF 'FARMSLOT_CAPTURE_HELPER_APPLICATIONS_DIR-/Applications}' "$HELPER_LIB" ||
   fail "system applications directory must default to /Applications"
+
+# 13. An executable directory is not a helper: resolution falls through to the next candidate.
+rm "${RANKED[4]}"
+mkdir "${RANKED[4]}"
+assert_eq "directory in app bundle" "$(resolve_ranked "$APP_ROOT/system")" "${RANKED[5]}"
 
 echo "[capture-helper-resolve] PASS"

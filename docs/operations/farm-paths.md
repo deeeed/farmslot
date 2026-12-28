@@ -24,7 +24,7 @@ Check `farmRoot`, `sourceHome`, `targetHome`, `runArchiveRoot` and `gatewayPort`
 GATEWAY_PORT=7780 farmslot paths migrate --home ~/.farmslot-dev --target-home ~/.farmslot --root /path/to/checkout --plan
 ```
 
-Only values that are entirely a path are rewritten, including `~/` and `file://` forms. Old paths inside prose, such as chat text, keep their original bytes.
+Only values that are entirely a path are rewritten, including `~/` and `file://` forms. Old paths inside prose, such as chat text, keep their original bytes. The one exception is stored review prompts, where the quoted `TASK.md` and `mark` paths a resumed review needs are rewritten.
 
 ## Safety checks
 
@@ -43,5 +43,7 @@ While stopped, roll back with:
 ```sh
 nice -n 15 yarn farmslot paths migrate --home /path/to/farm --rollback
 ```
+
+The free-space check does not count what a rollback copies back across volumes, so check the original volume has room first.
 
 After a rename, pass the new home as `--home`; the journal names the original. Rollback restores original bytes and locations and removes `config/instance.json`. Repeating it is harmless. Keep the journal and its directory. Run history and learning files are never discarded.
