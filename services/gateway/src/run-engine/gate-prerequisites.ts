@@ -61,6 +61,7 @@ import {
 } from '../review/terminal-result.js';
 import { relocateReviewArtifactComments } from '../review-publication/validate-comments.js';
 import type { InheritedAcceptanceCandidate } from '../run-completion/inherited-acceptance.js';
+import { selectsRecipeEvidence } from '../run-completion/no-rerun-evidence.js';
 import { verifyRunOutputReview } from '../run-completion/output.js';
 import {
   assertPublicationTextSafe,
@@ -786,7 +787,7 @@ export async function collectRunGateAssessment(
     });
   }
 
-  const hasSelectedMedia = preparedPackage?.selectedEvidenceKeys?.length;
+  const hasSelectedMedia = selectsRecipeEvidence(preparedPackage);
   const qaOutput = run.flowType === 'qa' && completesWithoutPublication(run) && !preparedPackage;
   if (
     !publicationFulfilled &&

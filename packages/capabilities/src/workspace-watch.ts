@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { expandTilde } from './fs-watch.js';
 import {
+  HEAVY_DIRECTORIES,
   ignoredGitDirectory,
   ignoredWorkspaceDirectory,
   isWatchLimit,
@@ -16,20 +17,20 @@ const POLL_MS = 30_000;
 /** One warning per process: the limit is the system's, not one workspace's. */
 let warnedOfLimit = false;
 
-interface GitDiscovery {
+interface GitResult {
   code: number;
   stdout: string;
   stderr: string;
 }
-function discoverGit(cwd: string): Promise<GitDiscovery> {
+function runGit(cwd: string, args: string[], maxBuffer: number): Promise<GitResult> {
   return new Promise((resolve, reject) =>
     execFileCallback(
       'git',
-      ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'],
+      args,
       {
         cwd,
         timeout: 10_000,
-        maxBuffer: 64 * 1024,
+        maxBuffer,
         env: Object.fromEntries(
           Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
         ),
@@ -42,6 +43,19 @@ function discoverGit(cwd: string): Promise<GitDiscovery> {
       },
     ),
   );
+}
+const discoverGit = (cwd: string) =>
+  runGit(cwd, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], 64 * 1024);
+
+/** Tracked files in directories a watch would leave out, read once per arming. */
+async function trackedInHeavyDirectories(cwd: string): Promise<string[]> {
+  const { code, stdout } = await runGit(
+    cwd,
+    ['ls-files', '-z', '--', ...[...HEAVY_DIRECTORIES].map((name) => `:(glob)**/${name}/**`)],
+    64 * 1024 * 1024,
+  );
+  // Outside a repository nothing is tracked; the discovery below reports any other failure.
+  return code === 0 ? stdout.split('\0').filter(Boolean) : [];
 }
 
 /** Watchers on the workspace and its git metadata. Rejects, with none left, when one fails. */
@@ -64,12 +78,13 @@ async function armWatchers(
     failure = error;
     if (armed) failed(error);
   };
+  const ignored = ignoredWorkspaceDirectory(await trackedInHeavyDirectories(actualRoot));
   // Root watch is armed before discovering git metadata so a concurrent checkout is fenced.
   const add = async (target: string) => {
     const initial = await lstat(target);
     closers.push(
       watchTree(target, {
-        ignored: target === actualRoot ? ignoredWorkspaceDirectory : ignoredGitDirectory,
+        ignored: target === actualRoot ? ignored : ignoredGitDirectory,
         changed: (filename) => {
           if (stopped) return;
           if (target === actualRoot && filename === '.git')
@@ -116,7 +131,8 @@ async function armWatchers(
 }
 
 /**
- * Arm workspace files, names, index and refs, without heavy directories or following symlinks.
+ * Arm workspace files, names, index and refs, without following symlinks or
+ * watching heavy directories that hold no tracked file.
  * At the system's watcher or descriptor limit the workspace counts as changed every `pollMs`
  * instead, until a later attempt gets its watchers.
  */

@@ -8,7 +8,12 @@ import {
   RECIPE_DECISION_PATH,
   recordsNoRerunDecision,
 } from '@farmslot/agent-runtime/scripts/no-rerun-decision.cjs';
-import { isRecord, RecordedEvidenceReadError } from '@farmslot/protocol';
+import {
+  type ArtifactRef,
+  isRecord,
+  type ReadyGatePrPackage,
+  RecordedEvidenceReadError,
+} from '@farmslot/protocol';
 
 import {
   type EvidenceManifest,
@@ -23,9 +28,34 @@ import {
 
 const DECISION_PATHS = [...NO_RERUN_DECISION_PATHS, RECIPE_DECISION_PATH];
 
-/** Whether a frozen publication source is the decision that waived its recipe attempt. */
+/** Whether a selection was read from the decision that waived its recipe attempt. */
 export function isNoRerunDecisionPath(artifactPath: string): boolean {
   return DECISION_PATHS.includes(artifactPath);
+}
+
+/**
+ * Whether a frozen package left its stale recipe attempt out. Only the gateway freezes a decision
+ * as the selection's source, so an attempt that is merely missing never reads as waived.
+ */
+export function packageWaivesRecipeAttempt(
+  inventory: readonly ArtifactRef[] | null | undefined,
+): boolean {
+  return (
+    inventory?.some(
+      ({ path: file, purpose }) =>
+        purpose === 'evidence-manifest-source' && isNoRerunDecisionPath(file),
+    ) ?? false
+  );
+}
+
+/** Whether a package selects captures a recipe has to prove; plain ones need none once waived. */
+export function selectsRecipeEvidence(
+  prPackage: Pick<ReadyGatePrPackage, 'selectedEvidenceKeys' | 'evidenceManifest'> | null,
+): boolean {
+  return Boolean(
+    prPackage?.selectedEvidenceKeys?.length &&
+    !packageWaivesRecipeAttempt(prPackage.evidenceManifest),
+  );
 }
 
 async function readRecord(
@@ -47,7 +77,10 @@ async function readRecord(
   return isRecord(value) ? value : null;
 }
 
-/** Whether an attempt ran on other code, by the product's own record, else the recipe runner's. */
+/**
+ * Whether an attempt ran on other code. The harness and the recipe runner each record the checkout
+ * they saw, and as in the task artifact check, either one can say so.
+ */
 async function attemptIsStale(
   directory: string,
   headSha: string,
@@ -55,18 +88,17 @@ async function attemptIsStale(
 ): Promise<boolean> {
   const isSha = (value: unknown): value is string =>
     typeof value === 'string' && /^[a-f0-9]{7,64}$/iu.test(value);
-  const product = await readRecord(path.join(directory, 'product-provenance.json'), io);
-  let recorded = [product?.git_ref, product?.sourceSha].filter(isSha);
-  let dirty = product?.dirty;
-  if (!recorded.length) {
-    const summary = await readRecord(path.join(directory, 'summary.json'), io);
-    recorded = [summary?.sourceCommit].filter(isSha);
-    dirty = summary?.sourceDirty;
-  }
+  const [product, summary] = await Promise.all([
+    readRecord(path.join(directory, 'product-provenance.json'), io),
+    readRecord(path.join(directory, 'summary.json'), io),
+  ]);
   const head = headSha.toLowerCase();
   return (
-    recorded.length > 0 &&
-    (dirty === true || recorded.some((sha) => !head.startsWith(sha.toLowerCase())))
+    product?.dirty === true ||
+    (isSha(summary?.sourceCommit) && summary?.sourceDirty !== false) ||
+    [product?.git_ref, product?.sourceSha, summary?.sourceCommit]
+      .filter(isSha)
+      .some((sha) => !head.startsWith(sha.toLowerCase()))
   );
 }
 

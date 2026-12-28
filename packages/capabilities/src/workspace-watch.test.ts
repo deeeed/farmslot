@@ -67,7 +67,7 @@ for (const recursive of [true, false])
       await delay(200); // macOS can deliver the fixture's own writes late.
       const seen: Array<string | null> = [];
       const close = watchTree(root, {
-        ignored: ignoredWorkspaceDirectory,
+        ignored: ignoredWorkspaceDirectory(),
         changed: (file) => seen.push(file),
         failed: (error) => assert.fail(error),
         recursive,
@@ -105,7 +105,10 @@ test('a checkout reports its own staging and commits, and not its dependencies',
   const root = directory(t);
   git(root, 'init');
   writeFileSync(path.join(root, 'file'), 'base');
-  mkdirSync(path.join(root, 'node_modules/dep'), { recursive: true });
+  for (const name of ['node_modules/dep', 'app/build', 'app/dist'])
+    mkdirSync(path.join(root, name), { recursive: true });
+  writeFileSync(path.join(root, 'app/build/before-build.cjs'), 'tracked');
+  git(root, 'add', 'app/build');
   await delay(200);
   let changes = 0;
   const stop = await armLocalWorkspace(
@@ -117,8 +120,13 @@ test('a checkout reports its own staging and commits, and not its dependencies',
   await delay(200);
   changes = 0;
   writeFileSync(path.join(root, 'node_modules/dep/index.js'), 'dep');
+  writeFileSync(path.join(root, 'app/dist/out.js'), 'output');
   await delay(300);
   assert.equal(changes, 0);
+  writeFileSync(path.join(root, 'app/build/before-build.cjs'), 'edited');
+  await until(() => changes > 0, 'an edit of a tracked file in a build directory is seen');
+  await delay(100);
+  changes = 0;
   git(root, 'add', 'file');
   await until(() => changes > 0, 'staging is seen');
   await delay(100);

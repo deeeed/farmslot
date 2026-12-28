@@ -20,7 +20,7 @@ import {
 } from '@farmslot/recipe-runner/evidence';
 
 import { parseQaResult } from '../qa/completion.js';
-import { isNoRerunDecisionPath } from '../run-completion/no-rerun-evidence.js';
+import { packageWaivesRecipeAttempt } from '../run-completion/no-rerun-evidence.js';
 import {
   resolveSelectedEvidenceRef,
   verifyReadyGatePackageHash,
@@ -220,14 +220,7 @@ async function readUnpointedPublicationSources(
   bundleRef?: RunArtifactBundleRef,
 ): Promise<RecordedEvidenceSource[]> {
   // A no-rerun decision left the stale attempt out, so only non-recipe captures are frozen.
-  if (
-    !recordedEvidenceRoots(inventory).length &&
-    inventory.some(
-      ({ path: file, purpose }) =>
-        purpose === 'evidence-manifest-source' && isNoRerunDecisionPath(file),
-    )
-  )
-    return [];
+  if (packageWaivesRecipeAttempt(inventory) && !recordedEvidenceRoots(inventory).length) return [];
   const sources = inventory.filter(
     (artifact) =>
       artifact.purpose === 'evidence-manifest-source' &&

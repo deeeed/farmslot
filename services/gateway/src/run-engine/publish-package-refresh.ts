@@ -68,7 +68,10 @@ import { publicationReviewPolicyForRun } from './publication-policy.js';
 import { buildReadyGateInputs } from './ready-gate-inputs.js';
 import { readGateRecordedEvidenceSources } from './recorded-evidence-sources.js';
 import { refreshReviewDiffIdentities, refreshReviewDiffSnapshot } from './review-diff-refresh.js';
-import { projectClaimFindingSettlements } from './review-finding-settlements.js';
+import {
+  mayClaimReceiptsSettleFindings,
+  projectClaimFindingSettlements,
+} from './review-finding-settlements.js';
 import { runSupersededSince } from './run-generation.js';
 import { getDiffStat } from './task-artifacts.js';
 import { refreshRunTicket } from './ticket-refresh.js';
@@ -659,13 +662,7 @@ async function refreshPublishPackageTransitionLocked(
   });
   const validatedReviews = applyValidatedReviewResults(capturedReviews, valid);
   const projection =
-    prPackage.headSha &&
-    valid.some((review) => review.verdict === 'issues') &&
-    refreshedRun.visualJudgmentReceipts?.some(
-      (receipt) =>
-        (receipt.kind ?? 'person-reviewed') === 'person-reviewed' &&
-        receipt.verdict === 'confirmed',
-    )
+    prPackage.headSha && mayClaimReceiptsSettleFindings(refreshedRun, prPackage, valid)
       ? projectClaimFindingSettlements(
           refreshedRun,
           await readGateRecordedEvidenceSources(refreshedRun, prPackage),

@@ -2,7 +2,7 @@ import { type FSWatcher, lstatSync, readdirSync, watch } from 'node:fs';
 import path from 'node:path';
 
 /** Dependencies, build output and caches, at any depth: large, busy, and not what a panel shows. */
-const HEAVY_DIRECTORIES: ReadonlySet<string> = new Set([
+export const HEAVY_DIRECTORIES: ReadonlySet<string> = new Set([
   'node_modules',
   '.git',
   '.yarn',
@@ -27,11 +27,26 @@ type IgnoreDirectory = (segments: readonly string[]) => boolean;
 export const ignoredGitDirectory: IgnoreDirectory = (segments) =>
   segments.length > 0 && GIT_STORES.has(segments[0]);
 
-/** The checkout's own `.git` stays watched for its index, HEAD and refs. */
-export const ignoredWorkspaceDirectory: IgnoreDirectory = (segments) =>
-  segments[0] === '.git'
-    ? ignoredGitDirectory(segments.slice(1))
-    : segments.some((segment) => HEAVY_DIRECTORIES.has(segment));
+/**
+ * What a workspace watch leaves out. The checkout's own `.git` stays watched for its index, HEAD
+ * and refs, and so does a heavy directory that holds one of the `tracked` files: it is source.
+ */
+export function ignoredWorkspaceDirectory(tracked: readonly string[] = []): IgnoreDirectory {
+  const source = new Set<string>();
+  for (const file of tracked) {
+    const segments = file.split('/');
+    for (let depth = 1; depth < segments.length; depth++)
+      if (HEAVY_DIRECTORIES.has(segments[depth - 1]))
+        source.add(segments.slice(0, depth).join('/'));
+  }
+  return (segments) =>
+    segments[0] === '.git'
+      ? ignoredGitDirectory(segments.slice(1))
+      : segments.some(
+          (segment, index) =>
+            HEAVY_DIRECTORIES.has(segment) && !source.has(segments.slice(0, index + 1).join('/')),
+        );
+}
 
 /** The system's watcher or descriptor limit, as opposed to a problem with the directory. */
 export function isWatchLimit(error: unknown): boolean {

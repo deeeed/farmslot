@@ -24,10 +24,12 @@ import {
 
 import { type EvidenceManifest, validateEvidenceManifest } from './evidence-manifest.js';
 import { isUploadableMediaPath } from './evidence-paths.js';
+import { isNoRerunDecisionPath } from './no-rerun-evidence.js';
 import {
   type PublicationBaselineContext,
   resolvePublicationManifest,
 } from './publication-artifacts.js';
+import type { ResolvedPublicationManifest } from './publication-manifest-file.js';
 import { assertPublicationTextSafe } from './publication-secrets.js';
 import {
   resolveSelectedEvidenceRef,
@@ -72,6 +74,34 @@ export async function writePublicationSelectionSnapshot(
   return artifact;
 }
 
+/** The recipe attempts whose closure is frozen; null when the run selected nothing to freeze. */
+function publicationClosureRoots(
+  source: ResolvedPublicationManifest | null,
+  artifacts: readonly ArtifactRef[],
+  media: readonly ArtifactRef[],
+): string[] | null {
+  // A waived attempt has no closure, but its decision and what is left selected are still frozen.
+  if (source && isNoRerunDecisionPath(source.sourcePath)) return [];
+  const sourceRoot = source ? path.posix.dirname(source.sourcePath) : undefined;
+  const selectedRoot = source?.selectedArtifactRoot
+    ? `artifacts/${source.selectedArtifactRoot}`
+    : sourceRoot &&
+        artifacts.some((artifact) => artifact.path === `${sourceRoot}/recipe-invocation.json`)
+      ? sourceRoot
+      : undefined;
+  if (selectedRoot)
+    return [
+      selectedRoot,
+      ...(source?.additionalArtifactRoots ?? []).map((root) => `artifacts/${root}`),
+    ];
+  return media.length
+    ? recordedEvidenceRoots(
+        artifacts,
+        media.map((artifact) => artifact.path),
+      )
+    : null;
+}
+
 /** Freeze input bytes without making dependency files selectable publication media. */
 export async function recordedPublicationDependencies(
   taskDir: string,
@@ -89,23 +119,11 @@ export async function recordedPublicationDependencies(
     contractVersion,
     baseline,
   );
-  const sourceRoot = source ? path.posix.dirname(source.sourcePath) : undefined;
-  const selectedRoot = source?.selectedArtifactRoot
-    ? `artifacts/${source.selectedArtifactRoot}`
-    : sourceRoot &&
-        artifacts.some((artifact) => artifact.path === `${sourceRoot}/recipe-invocation.json`)
-      ? sourceRoot
-      : undefined;
-  if (!media.length && !selectedRoot) return [];
+  const roots = publicationClosureRoots(source, artifacts, media);
+  if (!roots) return [];
   const taskRoot = await realpath(taskDir);
   const entries = new Map<string, ArtifactRef>();
   const byPath = new Map(media.map((artifact) => [artifact.path, artifact]));
-  const roots = selectedRoot
-    ? [selectedRoot, ...(source?.additionalArtifactRoots ?? []).map((root) => `artifacts/${root}`)]
-    : recordedEvidenceRoots(
-        artifacts,
-        media.map((artifact) => artifact.path),
-      );
   for (const root of roots) {
     const directory = await realpath(path.resolve(taskRoot, root));
     const relative = path.relative(taskRoot, directory);

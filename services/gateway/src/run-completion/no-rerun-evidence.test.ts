@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
@@ -13,7 +13,10 @@ const { buildPackageEvidenceManifest, readCurrentPackageEvidence } =
   await import('./package-evidence-manifest.js');
 const { verifyFrozenPublicationEvidence } = await import('./recorded-publication-evidence.js');
 const { sameHeadFixture } = await import('./recorded-publication-evidence.test-support.js');
-const { retainRunFixture } = await import('../run-engine/test-fixtures.js');
+const { makeReadyGatePackage, retainRunFixture } = await import('../run-engine/test-fixtures.js');
+const { collectRunGateReadiness } = await import('../run-engine/gate-prerequisites.js');
+const { readFrozenPublicationRecipeSources } =
+  await import('../run-engine/recorded-evidence-sources.js');
 
 const RECORDED = 'c'.repeat(40);
 const MOVED = 'd'.repeat(40);
@@ -26,6 +29,8 @@ const comparison = (headSha: string): ReviewDiffSnapshot => ({
   headSha,
   capturedAt: '2026-12-28T10:00:00.000Z',
 });
+
+const VALID = JSON.stringify({ decision: 'no-rerun', reason: REASON });
 
 /** Two recipe attempts at RECORDED, a plain screenshot, and declarations that name all three. */
 async function fixture(t: TestContext) {
@@ -61,7 +66,7 @@ async function fixture(t: TestContext) {
 }
 
 for (const [name, text] of [
-  ['no-rerun.json', JSON.stringify({ decision: 'no-rerun', reason: REASON })],
+  ['no-rerun.json', VALID],
   ['no-rerun.md', `decision: no-rerun\nreason: ${REASON}\n`],
 ])
   test(`${name} leaves stale recipe captures out of the frozen package`, async (t) => {
@@ -96,10 +101,72 @@ for (const [name, text] of [
     );
   });
 
+test('the gate offers waived plain captures, and still wants proof of acceptance criteria', async (t) => {
+  const f = await fixture(t);
+  await f.decide('no-rerun.json', VALID);
+  const inventory = await buildPackageEvidenceManifest(
+    f.taskDir,
+    f.inventory,
+    (await f.resolve(MOVED))!.manifest,
+    1,
+    publicationBaselineContext(f.run, undefined, comparison(MOVED)),
+  );
+  await retainRunFixture(f.run);
+  // Only the readers of other prerequisites are replaced; evidence is read as in production.
+  const evidenceReasons = async (criteria: Array<{ id: string; text: string }>) =>
+    (
+      await collectRunGateReadiness(
+        f.run,
+        makeReadyGatePackage({
+          headSha: MOVED,
+          evidenceManifest: inventory,
+          selectedEvidenceKeys: ['artifacts/design.png'],
+          reviewPolicy: { minimumReviews: 0, requestedBy: 'dispatch' },
+        }),
+        {
+          deterministic: async () => {},
+          acceptance: async () => ({ criteria, ledger: null, issues: [] }),
+          progress: async () => ({ kind: 'idle' as const }),
+          reviewResult: async () => undefined,
+        },
+      )
+    ).reasons
+      .filter(({ prerequisite }) => prerequisite === 'evidence')
+      .map(({ code }) => code);
+  assert.deepEqual(await evidenceReasons([]), []);
+  assert.deepEqual(await evidenceReasons([{ id: 'AC-1', text: 'The value is observed.' }]), [
+    'evidence-validation-unavailable',
+  ]);
+});
+
+for (const [name, provenance, summary] of [
+  ['an older commit', RECORDED, { sourceCommit: RECORDED, sourceDirty: false }],
+  ['uncommitted changes', MOVED, { sourceCommit: MOVED, sourceDirty: true }],
+  [
+    'an older commit only in the runner record',
+    MOVED,
+    { sourceCommit: RECORDED, sourceDirty: false },
+  ],
+] as const)
+  test(`an attempt that ran on ${name} is stale`, async (t) => {
+    const f = await fixture(t);
+    const file = (name: string) => path.join(f.artifacts, f.headRoot, name);
+    await writeFile(
+      file('product-provenance.json'),
+      JSON.stringify({ ...f.provenance, git_ref: provenance }),
+    );
+    await writeFile(
+      file('summary.json'),
+      JSON.stringify({ ...JSON.parse(await readFile(file('summary.json'), 'utf8')), ...summary }),
+    );
+    await f.decide('no-rerun.json', VALID);
+    assert.equal((await f.resolve(MOVED))?.sourcePath, 'artifacts/no-rerun.json');
+  });
+
 test('a waived attempt with nothing else declared publishes no evidence', async (t) => {
   const f = await fixture(t);
   await rm(f.declarationPath);
-  await f.decide('no-rerun.json', JSON.stringify({ decision: 'no-rerun', reason: REASON }));
+  await f.decide('no-rerun.json', VALID);
   const { createRun, deleteRun, getRun, updateRun } = await import('../runs/store.js');
   const { captureRunOutput } = await import('./output.js');
   const run = createRun({ flowType: 'dev', project: 'no-rerun-proof', ticketOrPr: 'TEST-WAIVED' });
@@ -122,6 +189,19 @@ test('a waived attempt with nothing else declared publishes no evidence', async 
   assert.deepEqual(evidence.manifest?.standalone, []);
   assert.deepEqual(
     evidence.inventory.filter(({ path: file }) => /\.png$/u.test(file)),
+    [],
+  );
+  // The decision is frozen all the same, so readers can tell a waived attempt from a missing one.
+  assert.ok(evidence.inventory.some(({ path: file }) => file === 'artifacts/no-rerun.json'));
+  assert.deepEqual(
+    await readFrozenPublicationRecipeSources(
+      getRun(run.id)!,
+      evidence.inventory,
+      [],
+      undefined,
+      MOVED,
+      comparison(MOVED),
+    ),
     [],
   );
 });
@@ -153,7 +233,7 @@ test('stale captures without a decision stay refused', async (t) => {
 test('a decision left from an earlier round does not drop captures of the current head', async (t) => {
   const f = await fixture(t);
   const before = await f.resolve(RECORDED);
-  await f.decide('no-rerun.json', JSON.stringify({ decision: 'no-rerun', reason: REASON }));
+  await f.decide('no-rerun.json', VALID);
   assert.deepEqual(await f.resolve(RECORDED), before);
   assert.equal(before?.selectedArtifactRoot, f.headRoot);
 });
