@@ -166,7 +166,7 @@ async function workingDirectory(pid: number): Promise<string | undefined> {
     const { stdout } = await run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']);
     return /^n(\/.*)$/m.exec(stdout)?.[1];
   } catch (error) {
-    // The process exited, or belongs to another user. The caller treats both as unknown.
+    // The process exited, or belongs to another user. The caller refuses in both cases.
     if (error instanceof Error && 'code' in error) return undefined;
     throw error;
   }

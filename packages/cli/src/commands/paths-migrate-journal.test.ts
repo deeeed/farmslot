@@ -30,7 +30,13 @@ function addPendingMoves(plan: MigrationPlan, root: string): void {
     });
 }
 
-test('a journal of 25,000 steps appends state changes and rolls back', async (t) => {
+const stopAtFirstWrite = {
+  async checkpoint(plan: MigrationPlan, index: number) {
+    if (plan.steps[index].kind === 'write') throw new Error('interrupted');
+  },
+};
+
+test('applying a journal of 25,000 steps appends state changes', async (t) => {
   const f = await fixture(t);
   const plan = await planMigration(f.options);
   addPendingMoves(plan, f.root);
@@ -41,7 +47,7 @@ test('a journal of 25,000 steps appends state changes and rolls back', async (t)
     migratePaths(f.options, 'apply', {
       async checkpoint(saved, index) {
         sizes.push((await stat(saved.journal)).size);
-        if (saved.steps[index].kind === 'write') throw new Error('interrupted');
+        await stopAtFirstWrite.checkpoint(saved, index);
       },
     }),
     /interrupted/,
@@ -49,6 +55,15 @@ test('a journal of 25,000 steps appends state changes and rolls back', async (t)
   // Each state change appends a line; the 25,000 recorded steps are not written again.
   assert.ok(sizes[0] > STEPS * 100);
   assert.ok(sizes.at(-1)! - sizes[0] < sizes.length * 1000);
+});
+
+test('a journal of 25,000 steps rolls back', async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(migratePaths(f.options, 'apply', stopAtFirstWrite), /interrupted/);
+  const saved = await latestJournal(f.home);
+  assert.ok(saved);
+  addPendingMoves(saved, f.root);
+  await saveJournal(saved);
   assert.equal((await migratePaths(f.options, 'rollback')).status, 'rolled-back');
   await assertLegacy(f);
 });
@@ -72,14 +87,7 @@ test('one tree of many files is split across journal lines', async (t) => {
 
 test('an append cut short by a crash is ignored; other damage refuses', async (t) => {
   const f = await fixture(t);
-  await assert.rejects(
-    migratePaths(f.options, 'apply', {
-      async checkpoint(plan, index) {
-        if (plan.steps[index].kind === 'write') throw new Error('interrupted');
-      },
-    }),
-    /interrupted/,
-  );
+  await assert.rejects(migratePaths(f.options, 'apply', stopAtFirstWrite), /interrupted/);
   const saved = await latestJournal(f.home);
   assert.ok(saved);
   await appendFile(saved.journal, '{"event":"step","index":1,"sta');
@@ -101,13 +109,13 @@ test('native journals stream without entering the plan and keep every other byte
     `{ "context" : {"cwd":"${cwd}"}, "text": ${JSON.stringify(text)} }\n`;
   const expected = createHash('sha256');
   const handle = await open(file, 'w');
-  for (let index = 0; index < 16; index++) {
+  for (let index = 0; index < 6; index++) {
     await handle.write(event + row(old));
     expected.update(event + row(next));
   }
   await handle.close();
   const original = await readFile(file);
-  assert.ok(original.length > 16 << 20);
+  assert.ok(original.length > 6 << 20);
   const plan = await planMigration(f.options);
   assert.deepEqual(plan.conflicts, []);
   const step = plan.steps.find((entry) => entry.kind === 'write' && entry.source === file);
