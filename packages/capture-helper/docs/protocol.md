@@ -217,7 +217,8 @@ and transparently proxies all ScreenCaptureKit commands (`record`, `stream`,
 
 - Multiple `record`, `stream`/`capture`, `snapshot`, `list`, `resolve`, and
   `doctor` sessions run concurrently inside the single broker process without
-  `capture_busy`.
+  `capture_busy`. The one exception, since 2.2.0, is a second `record` of a window
+  that is already being recorded (see below).
 - Each session has isolated `stdout` (binary-safe, e.g. framed H.264 or JSON),
   `stderr` JSON events, `stdin` commands, `windowIndex` namespaces, relative-path
   resolution against the client's working directory, and signal/disconnect
