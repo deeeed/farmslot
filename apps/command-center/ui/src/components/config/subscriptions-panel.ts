@@ -141,14 +141,14 @@ export class SubscriptionsPanel extends LitElement {
 
   private renderHealth(account: FleetAccountSummary | ProviderQuotaRowModel, whole: boolean) {
     const warning = formatAuthExpiryWarning(account.authHealth, account.loginExpiresAt, this.now);
+    // A provider only reports quota to a login it accepts.
+    const signedIn = account.authHealth === 'ok' || account.windows.length > 0;
     return html`${warning
       ? html`<span class="badge ${warning.tone}" data-testid="subscription-health"
           >${warning.label}</span
         >`
-      : html`<span
-          class="badge ${account.authHealth === 'ok' ? 'ok' : ''}"
-          data-testid="subscription-health"
-          >${account.authHealth === 'ok' ? 'signed in' : 'login not checked'}</span
+      : html`<span class="badge ${signedIn ? 'ok' : ''}" data-testid="subscription-health"
+          >${signedIn ? 'signed in' : 'login not checked'}</span
         >`}
     ${whole
       ? html`<span class="badge warn" data-testid="subscription-cooling"
@@ -236,7 +236,9 @@ export class SubscriptionsPanel extends LitElement {
           ${account.loginMethod
             ? html`<span class="muted">${maskEmailText(account.loginMethod)}</span>`
             : nothing}
-          <span class="muted">on ${account.machines.join(', ')}</span>
+          <span class="muted" data-testid="subscription-machines"
+            >on ${account.machines.join(', ')}</span
+          >
           <span class="muted" data-testid="subscription-sample-age"
             >${!account.windows.length
               ? 'quota not reported'

@@ -72,6 +72,23 @@ test('filters narrow the rows but not the pool the capacity describes', () => {
   assert.deepEqual(view.machines, ['mini', 'studio']);
 });
 
+test('an installed runner nobody signed in to is not an account', () => {
+  const idle = login('codex', '', 0);
+  const machines = [
+    { machine: 'idle', checkedAt: at(-1), runners: [{ ...idle, usage: null }] },
+    {
+      machine: 'unread',
+      checkedAt: at(-1),
+      runners: [
+        { ...idle, usage: { ...idle.usage, accountEmail: 'ann@example.test', windows: [] } },
+      ],
+    },
+  ];
+  const view = subscriptionsView({ machines }, { provider: '', machine: '' }, NOW);
+  assert.deepEqual(view.machines, ['unread']);
+  assert.equal(view.groups[0]?.capacity, 'None of one Codex account available');
+});
+
 test('usage adds up over the references of one account', () => {
   const row = (accountRef: string | null, valueUsd: number): AnalyticsAccountCost => ({
     accountRef,

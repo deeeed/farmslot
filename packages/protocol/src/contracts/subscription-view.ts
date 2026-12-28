@@ -69,6 +69,13 @@ function accountReopensAt(account: FleetAccountSummary): number | null | undefin
   return known.length ? Math.min(...known) : null;
 }
 
+/** Whether anything was read about this login; an installed runner alone is not an account. */
+export function hasAccountEvidence(account: FleetAccountSummary): boolean {
+  return Boolean(
+    account.email || account.windows.length || account.authHealth || account.loginMethod,
+  );
+}
+
 export interface ProviderCapacity {
   total: number;
   available: number;
@@ -85,6 +92,8 @@ export function providerCapacity(accounts: readonly FleetAccountSummary[]): Prov
   const refills: number[] = [];
   for (const account of accounts) {
     if (account.authHealth === 'expired' || account.authHealth === 'signed_out') continue;
+    // Neither quota nor a checked login: it counts in the total, not as available.
+    if (!account.windows.length && !account.authHealth) continue;
     const reopensAt = accountReopensAt(account);
     if (reopensAt === undefined) available++;
     else if (reopensAt !== null) refills.push(reopensAt);

@@ -5,6 +5,7 @@ import {
   emptyUsageTotals,
   type FleetAccountSummary,
   fleetDeduplicatedAccounts,
+  hasAccountEvidence,
   type ProviderAccountsSnapshot,
   providerCapacity,
   providerCapacityLabel,
@@ -30,7 +31,7 @@ export function subscriptionsView(
   filter: { provider: string; machine: string },
   nowMs: number,
 ): SubscriptionsView {
-  const accounts = fleetDeduplicatedAccounts(snapshot, nowMs);
+  const accounts = fleetDeduplicatedAccounts(snapshot, nowMs).filter(hasAccountEvidence);
   // Capacity describes the provider's whole fleet pool, whatever machine is being looked at.
   const byProvider = new Map<string, FleetAccountSummary[]>();
   for (const account of accounts)
