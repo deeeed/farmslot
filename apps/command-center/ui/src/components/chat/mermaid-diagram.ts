@@ -6,8 +6,8 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
+import { putCapped } from '../../utils/capped-map.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
-import { putCapped } from '../../utils/markdown.js';
 
 import { type MermaidImage, openMermaidDialog } from './mermaid-dialog.js';
 import type { FrameReply } from './mermaid-renderer-frame.js';

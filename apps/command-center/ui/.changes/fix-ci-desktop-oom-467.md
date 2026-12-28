@@ -1,0 +1,1 @@
+- Mermaid diagrams: the separate renderer no longer bundles the code highlighter and protocol package, which makes the built UI about 11 MB smaller.

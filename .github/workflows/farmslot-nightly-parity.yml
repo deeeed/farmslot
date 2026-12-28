@@ -60,6 +60,9 @@ jobs:
       - run: yarn install --immutable
       - run: yarn workspace @farmslot/command-center-desktop test
       - run: yarn workspace @farmslot/command-center-desktop package:mac
+        env:
+          # The runner's 7 GB of memory gives Node a 2 GB heap; the UI build needs more.
+          NODE_OPTIONS: --max-old-space-size=4096
       - run: yarn workspace @farmslot/command-center-desktop exec electron-builder --config build/development.cjs --mac --arm64 --config.mac.identity=null
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

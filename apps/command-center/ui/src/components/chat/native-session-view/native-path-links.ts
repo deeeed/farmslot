@@ -10,7 +10,7 @@ import {
   chatRelativePathCandidates,
 } from '@farmslot/protocol/t3-links';
 
-import { putCapped } from '../../../utils/markdown.js';
+import { putCapped } from '../../../utils/capped-map.js';
 import type { WorkspaceTarget } from '../native-workspace/workspace-io.js';
 
 /** A message and the three before it name the directories its relative paths are tried under. */

@@ -7,7 +7,7 @@ import {
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
 
-import { putCapped } from '../../utils/markdown.js';
+import { putCapped } from '../../utils/capped-map.js';
 import type { MermaidOutcome } from '../chat/mermaid-diagram.js';
 import type { MermaidImage } from '../chat/mermaid-dialog.js';
 
