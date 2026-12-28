@@ -47,7 +47,7 @@ Compare selects one or two trials for the same case and pinned reference. The de
 
 Changed-line counts come from retained text patches, classified by test paths versus code and other files. Patch and ledger attribution requires an exact worker run ID. Diff-of-diffs additionally requires equal full 40-character base hashes. It yields between edit lengths, with a shared five-second request budget and a 1,024-edit limit per comparison; exceeding either limit leaves an explicit note and keeps the raw patches available. Selecting a file compares that file's patch on both sides. Ledger criteria remain separate from judge AC claims; findings retain cause, cited evidence and whether the original shared the issue. None of these reads creates a new grade or changes publication eligibility.
 
-The workbench has six tabs: Scorecard, Diffs, Evidence, Files, Findings and Drift. Scorecard differences are against the baseline chosen above it, and are coloured only between trials that are `done`. Metered cost is what a provider reported charging; API-equivalent value is the same usage at list prices. The two are never merged. Evidence shows the archive's acceptance ledger as cards and states what the archive did not capture.
+The workbench has six tabs: Scorecard, Diffs, Evidence, Files, Findings and Scope. Scorecard differences are against the baseline chosen above it, and are coloured only between trials that are `done`. Metered cost is what a provider reported charging; API-equivalent value is the same usage at list prices. The two are never merged. Evidence shows the archive's acceptance ledger as cards and states what the archive did not capture.
 
 ### Live trials
 
