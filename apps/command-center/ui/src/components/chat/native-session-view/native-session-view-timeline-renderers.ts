@@ -80,6 +80,7 @@ import {
   loadOmittedOutput,
   renderHistoryEdge,
 } from './native-session-view-paging.js';
+import { renderQuotaBanner } from './native-session-view-quota.js';
 import { scrollTimelineToEnd, scrollToArtifact } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
@@ -492,7 +493,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     ${renderHostSessionHealthBanner(host, session, contextFill, (evaluation) =>
       session ? renderSessionRolloverButton(host, session, evaluation) : nothing,
     )}
-    ${renderSessionRolloverPanel(host, session)}
+    ${renderQuotaBanner(host, session)} ${renderSessionRolloverPanel(host, session)}
     ${renderMainContent(host, session, rows, contextFill, sessionAnalytics, historyWindow)}
     ${renderPastePreview(host)}
   `;

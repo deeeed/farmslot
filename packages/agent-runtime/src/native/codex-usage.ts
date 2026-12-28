@@ -1,5 +1,7 @@
-import type { NativeTurnUsage } from '@farmslot/protocol';
+import type { NativeSessionQuotaReading, NativeTurnUsage } from '@farmslot/protocol';
 
+import { codexRateLimitWindows } from './account-quota.js';
+import type { JsonLineProcess } from './process.js';
 import type { NativeEventInput } from './types.js';
 
 type JsonRecord = Record<string, unknown>;
@@ -172,4 +174,37 @@ export class CodexSessionUsageTracker {
       ...(delta.reasoning > 0 ? { reasoningTokens: delta.reasoning } : {}),
     };
   }
+}
+
+const QUOTA_READ_TIMEOUT_MS = 8_000;
+
+/**
+ * Quota of a live chat, asked of its own app-server so it is always the chat's own account.
+ * `ordinaryUsageAllowed` is Codex's own permission for included use. It is null when an older
+ * Codex or a failed read gives none, and callers must then treat the account as still limited.
+ */
+export async function readCodexQuota(
+  process: Pick<JsonLineProcess, 'request'>,
+): Promise<Pick<NativeSessionQuotaReading, 'windows' | 'ordinaryUsageAllowed'>> {
+  let response: unknown;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    response = await Promise.race([
+      process.request('account/rateLimits/read', { excludeResetCreditDetails: true }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), QUOTA_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    // Unknown quota is an answer here: it never resumes a chat. The error may carry account data.
+    console.warn('[native-session] codex rate-limit read unavailable');
+    return { windows: [], ordinaryUsageAllowed: null };
+  } finally {
+    clearTimeout(timer);
+  }
+  const { rateLimits, ordinaryUsageAllowed } = (response ?? {}) as Record<string, unknown>;
+  return {
+    windows: codexRateLimitWindows(rateLimits),
+    ordinaryUsageAllowed: typeof ordinaryUsageAllowed === 'boolean' ? ordinaryUsageAllowed : null,
+  };
 }

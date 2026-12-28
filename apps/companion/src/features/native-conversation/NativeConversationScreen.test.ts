@@ -163,6 +163,7 @@ mock.module('@shopify/flash-list', {
       ),
   },
 });
+mock.module('./components/NativeQuotaBanner', { namedExports: { NativeQuotaBanner: () => null } });
 mock.module('../../components/ResourceReadStatus', {
   namedExports: { ResourceReadStatus: () => null },
 });
@@ -568,7 +569,13 @@ async function renderConversation(
     React.createElement(NativeConversationScreen, {
       viewModel,
       actions,
-      sessionWatches: { watches: [], error: '', cancellingId: null, cancel: noAction },
+      sessionWatches: {
+        watches: [],
+        error: '',
+        cancellingId: null,
+        cancel: noAction,
+        resumeAtReset: noAction,
+      },
       selected: extra?.selected ?? true,
       copilotNativeSession: extra?.copilotNativeSession,
       copilotIdentityPending: extra?.copilotIdentityPending,

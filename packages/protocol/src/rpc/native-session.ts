@@ -72,6 +72,7 @@ export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   normalizeNativeSessionName,
 } from './native-session-name.js';
+export * from './native-session-quota.js';
 export * from './native-session-summary.js';
 import type {
   NativeProcessExitEvidence,
@@ -249,6 +250,11 @@ export interface NativeSessionSendParams extends NativeSessionTargetParams {
   text: string;
   /** `steer`: join the running turn when supported; older hosts refuse rather than queue. */
   delivery?: 'steer';
+  /**
+   * Refuse the message with `NATIVE_SESSION_COMMAND_SUPERSEDED` unless this is still the chat's
+   * newest command. The session host decides it together with the send. Not with `steer`.
+   */
+  expectedLastCommandId?: string;
   /** Staged attachments uploaded via `native.session.attachment.upload` for this session. */
   attachments?: NativeChatAttachmentInput[];
   /** Advisory sender session claim (ADR-079) when sent from inside another native session. */

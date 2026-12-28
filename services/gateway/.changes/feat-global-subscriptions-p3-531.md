@@ -1,0 +1,1 @@
+- Resume a rate-limited chat once after its usage limit resets, when asked for or when the new setting is on. A limit that still applies is retried after 2, 5 and 15 minutes, then the chat's owner is told.

@@ -39,4 +39,6 @@ export interface NativeExecutionNodeDeclaration {
   supportsSessionTask?: boolean;
   /** Node `exec` writes the optional `stdin` field to the command, keeping payloads off argv. */
   supportsExecStdin?: boolean;
+  /** Node forwards `expectedLastCommandId` on `native.session.send` and reads a chat's quota. */
+  supportsSendGuard?: boolean;
 }

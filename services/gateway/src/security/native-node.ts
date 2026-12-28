@@ -30,6 +30,7 @@ const BOOLEAN_CAPABILITIES: Record<BooleanCapability, true> = {
   supportsFileRestore: true,
   supportsSessionTask: true,
   supportsExecStdin: true,
+  supportsSendGuard: true,
 };
 
 export function nativeNodeDeclaration(

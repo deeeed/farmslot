@@ -1,6 +1,7 @@
 // `native.session.watch.*` methods and the gateway runtime that owns the session watch engine.
 import {
   isNativeSessionId,
+  isRecord,
   Methods,
   NATIVE_SESSION_WATCHES_CHANGED,
   nativeSessionGitHubPrLink,
@@ -18,6 +19,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { authorizeNativeCaller } from '../methods/native-session.js';
 import { onPRRawObservation } from '../methods/pr/raw-cache.js';
 import { nativeConversations } from '../resources/native-conversations.js';
+import { onAnyNativeSessionChange } from '../resources/native-session-changes.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { getRun, getRunWithArchived } from '../runs/store.js';
 import { observeRun, runTransition } from '../runs/store/run-observers.js';
@@ -32,14 +34,24 @@ import {
   onSessionLinksSaved,
   sessionLinks,
 } from './session-links.js';
+import {
+  type OwnerEventSender,
+  quotaSampleCovers,
+  quotaWatchPorts,
+} from './session-quota-source.js';
+import type { SessionWatchPorts } from './session-watch-ports.js';
 import { createMonitoredWatch, readWatchedPr } from './session-watch-pr-source.js';
-import { SessionWatchEngine, type SessionWatchPorts } from './session-watches.js';
+import { SessionWatchEngine } from './session-watches.js';
 import { defaultSessionWatchesFile, SessionWatchStore } from './session-watches-store.js';
 
 let engine: SessionWatchEngine | undefined;
 let stopSessionPruning: (() => void) | undefined;
+let stopQuotaChecks: (() => void) | undefined;
 
-function gatewayPorts(runtime: GatewayAuthRuntime): SessionWatchPorts {
+function gatewayPorts(
+  runtime: GatewayAuthRuntime,
+  sendToOwner: OwnerEventSender,
+): SessionWatchPorts {
   const adminAuthority = ownerAdminAuthority(runtime);
   return {
     now: () => Date.now(),
@@ -66,6 +78,7 @@ function gatewayPorts(runtime: GatewayAuthRuntime): SessionWatchPorts {
       return runTransition(run, Boolean(run.archivedAt) || !getRun(runId));
     },
     readPr: readWatchedPr,
+    quota: quotaWatchPorts(runtime, sendToOwner),
   };
 }
 
@@ -73,26 +86,41 @@ function gatewayPorts(runtime: GatewayAuthRuntime): SessionWatchPorts {
 export function startNativeSessionWatches(
   runtime: GatewayAuthRuntime,
   file = defaultSessionWatchesFile(),
+  sendToOwner: OwnerEventSender = () => {},
 ): SessionWatchEngine {
   stopNativeSessionWatches();
   const store = new SessionWatchStore(file);
-  engine = new SessionWatchEngine(store, gatewayPorts(runtime), {
+  engine = new SessionWatchEngine(store, gatewayPorts(runtime, sendToOwner), {
     observeRun,
     observePrs: onPRRawObservation,
   });
   const started = engine;
   // A failed prune is retried with backoff; the session never receives a wake meanwhile.
+  stopQuotaChecks = onAnyNativeSessionChange((node, owner) => started.quota.observe(node, owner));
   stopSessionPruning = onSessionLinksSaved((record) => {
     if (record.state === 'closed')
       started.sessionClosed(record.executionNodeId, record.sessionId, record.ownerPrincipalId);
   });
   engine.start();
+  // Chats that stopped while the gateway was away are found once at start.
+  for (const { executionNodeId, ownerPrincipalId, state } of sessionLinks().store.all())
+    if (state !== 'closed') started.quota.observe(executionNodeId, ownerPrincipalId);
   return engine;
+}
+
+/** A machine's account sample changed; chats waiting on a limit there are looked at again. */
+export function noteAccountSample(machine: string): void {
+  void engine?.quota.accountSampled(quotaSampleCovers(machine)).catch((error: unknown) => {
+    // The scheduled wake still stands; only an earlier one is missed.
+    console.warn(`[session-watches] quota sample check failed for ${machine}:`, error);
+  });
 }
 
 export function stopNativeSessionWatches(): void {
   stopSessionPruning?.();
   stopSessionPruning = undefined;
+  stopQuotaChecks?.();
+  stopQuotaChecks = undefined;
   engine?.stop();
   engine = undefined;
 }
@@ -142,11 +170,44 @@ export interface WatchRouteAccess {
   canCall(method: string): boolean;
 }
 
+/** The person's own request to resume at the reset; the gateway reads every other fact itself. */
+async function createQuotaWatch(
+  params: Record<string, unknown>,
+  failedCommandId: unknown,
+  principal: Principal,
+): Promise<NativeSessionWatchCreateResult> {
+  const { sessionId, node } = sessionTarget(params);
+  if (typeof failedCommandId !== 'string' || !failedCommandId)
+    throw new GatewayMethodError('INVALID_PARAMS', 'failedCommandId is required');
+  const owner = nativeRouteOwner(principal, node);
+  await assertWatchableSession(owner, node, sessionId);
+  const armed = await requireEngine().quota.arm({ owner, node, sessionId }, failedCommandId);
+  if (!armed) throw new GatewayMethodError('INVALID_PARAMS', 'Auto-resume is not available');
+  return armed;
+}
+
+async function quotaStop(
+  owner: string,
+  node: string,
+  sessionId: string,
+): Promise<Pick<NativeSessionWatchListResult, 'quotaStop'>> {
+  try {
+    const stop = await requireEngine().quota.stopOf({ owner, node, sessionId });
+    return stop ? { quotaStop: stop } : {};
+  } catch (error) {
+    // The watches still list without it: an older or offline host cannot say whether a limit applies.
+    console.warn(`[session-watches] quota read failed for ${sessionId}: ${String(error)}`);
+    return {};
+  }
+}
+
 async function createWatch(
   value: unknown,
   principal: Principal,
   access: WatchRouteAccess,
 ): Promise<NativeSessionWatchCreateResult> {
+  if (isRecord(value) && isRecord(value.watch) && value.watch.kind === 'quota')
+    return createQuotaWatch(value, value.watch.failedCommandId, principal);
   const parsed = normalizeNativeSessionWatchCreate(value, Date.now());
   if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
   const input = parsed.value;
@@ -208,7 +269,8 @@ export async function nativeSessionWatchRoute(
     const { sessionId, node } = sessionTarget(params);
     const owner = nativeRouteOwner(principal, node);
     const watches = requireEngine().list(owner, node, sessionId, params.includeInactive === true);
-    return { watches } satisfies NativeSessionWatchListResult;
+    const stop = params.includeQuota === true ? await quotaStop(owner, node, sessionId) : {};
+    return { watches, ...stop } satisfies NativeSessionWatchListResult;
   }
   if (method === Methods.NATIVE_SESSION_WATCH_CANCEL) {
     if (typeof params.watchId !== 'string' || !params.watchId)

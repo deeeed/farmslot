@@ -1,3 +1,5 @@
+import type { NATIVE_SESSION_COMMAND_SUPERSEDED } from '@farmslot/protocol';
+
 import {
   type NATIVE_HOST_REPLY_UNKNOWN,
   type NATIVE_HOST_UNAVAILABLE,
@@ -11,6 +13,7 @@ export class NativeSessionMethodError extends Error {
       | 'INVALID_PARAMS'
       | 'NATIVE_SESSION_ERROR'
       | 'NATIVE_SESSION_BUSY'
+      | typeof NATIVE_SESSION_COMMAND_SUPERSEDED
       | 'NOT_FOUND'
       | 'ALREADY_CONSUMED'
       | typeof NATIVE_HOST_UNAVAILABLE

@@ -23,6 +23,7 @@ import { NativeConversationHeader } from './NativeConversationHeader';
 import { NativeConversationModals } from './NativeConversationModals';
 import { NativeConversationResumeFooter } from './NativeConversationResumeFooter';
 import { NativeConversationTranscript } from './NativeConversationTranscript';
+import { NativeQuotaBanner } from './NativeQuotaBanner';
 import { NativeRunProgressStrip } from './NativeRunProgressStrip';
 import { NativeSessionActivitySheet } from './NativeSessionActivitySheet';
 import { NativeSessionLauncher } from './NativeSessionLauncher';
@@ -62,18 +63,27 @@ function renderHealthBanner(
   const vm = screenProps.viewModel;
   if (!screenProps.selected) return null;
   return (
-    <NativeSessionRollover
-      panel={panel}
-      bannerHidden={vm.resume.available}
-      sessions={screenProps.sessionInventory ?? NO_SESSIONS}
-      messages={vm.entries}
-      ready={vm.writable}
-      onRolledOver={screenProps.onRolledOver}
-      session={vm.session}
-      contextFill={meta.contextFill}
-      onCompact={vm.writable ? meta.handleCompactContext : undefined}
-      onNewSessionHere={meta.handleNewSessionFromContext}
-    />
+    <>
+      {vm.session && screenProps.sessionWatches && !vm.workerLabel ? (
+        <NativeQuotaBanner
+          session={vm.session}
+          watches={screenProps.sessionWatches}
+          disabled={!vm.writable || vm.busy}
+        />
+      ) : null}
+      <NativeSessionRollover
+        panel={panel}
+        bannerHidden={vm.resume.available}
+        sessions={screenProps.sessionInventory ?? NO_SESSIONS}
+        messages={vm.entries}
+        ready={vm.writable}
+        onRolledOver={screenProps.onRolledOver}
+        session={vm.session}
+        contextFill={meta.contextFill}
+        onCompact={vm.writable ? meta.handleCompactContext : undefined}
+        onNewSessionHere={meta.handleNewSessionFromContext}
+      />
+    </>
   );
 }
 

@@ -16,6 +16,7 @@ import { MicrophoneSetupCard, type MicrophoneSetupCardProps } from './Microphone
 import { NotificationsSettingsSection } from './NotificationsSettingsSection';
 import { QuickAsksSettingsSection } from './QuickAsksSettingsSection';
 import { QuickConnectCard, type QuickConnectCardProps } from './QuickConnectCard';
+import { QuotaResumeSettingsSection } from './QuotaResumeSettingsSection';
 import { SessionTransportSettingsSection } from './SessionTransportSettingsSection';
 import {
   GatewayProfilesRow,
@@ -80,6 +81,7 @@ function CategorySections(props: SettingsCategoryContentProps) {
         <>
           <SessionTransportSettingsSection />
           <DailyPreferencesSection {...props.dailyPreferencesProps} />
+          <QuotaResumeSettingsSection />
           <SettingsSpotlightAnchor anchor="microphone">
             <MicrophoneSetupCard {...props.microphoneCardProps} />
           </SettingsSpotlightAnchor>

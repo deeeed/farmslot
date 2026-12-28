@@ -241,3 +241,81 @@ export function decodeQueuedOrLifecycleRequest(
   }
   return undefined;
 }
+
+export type QuotaRequest =
+  | { method: 'quotaStates'; owner: string; ids: string[] }
+  | { method: 'quotaRead'; owner: string; id: string };
+
+export function decodeQuotaRequest(
+  method: unknown,
+  owner: string,
+  p: Record<string, unknown>,
+): QuotaRequest | undefined {
+  if (method === 'quotaRead') return { method, owner, id: nonemptyString(p, 'id') };
+  if (method !== 'quotaStates') return undefined;
+  const { ids } = p;
+  if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === 'string'))
+    throw new Error('Invalid native session IDs');
+  return { method, owner, ids };
+}
+
+export interface SessionSendRequest {
+  method: 'send' | 'steer';
+  owner: string;
+  id: string;
+  commandId: string;
+  text: string;
+  attachments?: NativeChatAttachmentInput[];
+  /** `send` only: refuse unless this is still the session's newest command. */
+  expectedLastCommandId?: string;
+}
+
+export function sessionSendRequest(
+  method: SessionSendRequest['method'],
+  owner: string,
+  id: string,
+  commandId: string,
+  text: string,
+  attachments?: NativeChatAttachmentInput[],
+  expectedLastCommandId?: string,
+): SessionSendRequest {
+  return {
+    method,
+    owner,
+    id,
+    commandId,
+    text,
+    ...(attachments?.length ? { attachments } : {}),
+    ...(expectedLastCommandId !== undefined ? { expectedLastCommandId } : {}),
+  };
+}
+
+export function sendText(
+  p: Record<string, unknown>,
+  attachments?: NativeChatAttachmentInput[],
+): string {
+  if (typeof p.text !== 'string') throw new Error('Invalid IPC text');
+  if (!p.text.trim() && !attachments?.length) throw new Error('Invalid IPC text');
+  return p.text;
+}
+
+export function decodeSessionSend(
+  method: SessionSendRequest['method'],
+  owner: string,
+  id: string,
+  p: Record<string, unknown>,
+): SessionSendRequest {
+  const attachments = decodeAttachmentInputs(p.attachments);
+  const expected =
+    p.expectedLastCommandId === undefined ? undefined : nonemptyString(p, 'expectedLastCommandId');
+  const text = sendText(p, attachments);
+  return sessionSendRequest(
+    method,
+    owner,
+    id,
+    nonemptyString(p, 'commandId'),
+    text,
+    attachments,
+    expected,
+  );
+}

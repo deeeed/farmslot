@@ -95,6 +95,7 @@ export class NativeNodeSessions {
         supportsFileRestore: true,
         supportsSessionTask: true,
         supportsExecStdin: true,
+        supportsSendGuard: true,
         supportsObservations: true,
         supportsObservationConfiguration: true,
         supportsInitialObservationConfiguration: true,

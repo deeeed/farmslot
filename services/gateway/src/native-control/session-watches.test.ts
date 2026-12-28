@@ -9,12 +9,13 @@ import { NATIVE_SESSION_WATCH_LIMITS, normalizeNativeSessionWatchCreate } from '
 import { notifySessionViewers } from '../resources/native-session-viewer-notice.js';
 import { notifyRunRemoved, observeRun } from '../runs/store/run-observers.js';
 
+import type { SessionWatchPorts, WatchTarget } from './session-watch-ports.js';
 import {
   settlePrSnapshot,
   type WatchPrSnapshot,
   type WatchRunSnapshot,
 } from './session-watch-triggers.js';
-import { SessionWatchEngine, type SessionWatchPorts, type WatchTarget } from './session-watches.js';
+import { SessionWatchEngine } from './session-watches.js';
 import { sessionWatchesFileFor, SessionWatchStore } from './session-watches-store.js';
 
 const root = mkdtempSync(path.join(tmpdir(), 'session-watches-'));

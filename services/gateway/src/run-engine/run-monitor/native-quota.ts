@@ -19,6 +19,20 @@ const checkedFailures = new Map<
   { commandId: string; observedAt: number; resetsAt: string | null }
 >();
 
+/**
+ * The shared first half of quota detection: the last command failed and nothing is pending. The
+ * second half is the account reporting a spent window with a future reset. Neither reads text.
+ */
+export function stoppedOnFailedCommand(stop: {
+  outcome?: string;
+  pending: boolean;
+  state: NativeSessionReadResult['session']['state'];
+}): boolean {
+  return (
+    stop.outcome === 'failed' && !stop.pending && ['idle', 'closed', 'failed'].includes(stop.state)
+  );
+}
+
 /** The seat a worker's account is known by in quota readings and the exhaustion ledger. */
 export function workerSeatLabel(binding: NativeWorkerSessionBinding): string {
   return binding.profile?.profileId ?? binding.accountLabel ?? AMBIENT_ACCOUNT_LABEL;
@@ -62,9 +76,12 @@ export async function assertNativeWorkerQuota(
   const { session } = snapshot;
   const last = snapshot.commands.at(-1);
   if (
-    last?.outcome !== 'failed' ||
-    snapshot.pendingRequests.length ||
-    !['idle', 'closed', 'failed'].includes(session.state)
+    !last ||
+    !stoppedOnFailedCommand({
+      outcome: last.outcome,
+      pending: snapshot.pendingRequests.length > 0,
+      state: session.state,
+    })
   ) {
     checkedFailures.delete(runId);
     return;

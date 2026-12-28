@@ -279,6 +279,7 @@ const PERSONAL_EVENTS: ReadonlySet<string> = new Set([
   Events.OPERATOR_PINS_UPDATED,
   Events.OPERATOR_QUICK_ASKS_UPDATED,
   Events.MEMBER_WORKSPACE_UPDATED,
+  Events.NATIVE_SESSION_QUOTA_STOPPED,
 ]);
 
 export function canReceiveBroadcast(

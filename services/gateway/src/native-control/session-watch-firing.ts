@@ -1,9 +1,12 @@
 // Firing and wake delivery for one session watch, always run inside that watch's lane.
-import { formatNativeSessionWatchWake } from '@farmslot/protocol';
+import {
+  formatNativeSessionWatchWake,
+  NATIVE_SESSION_COMMAND_SUPERSEDED,
+} from '@farmslot/protocol';
 
 import type { WatchLanes } from './session-watch-lanes.js';
+import type { SessionWatchPorts } from './session-watch-ports.js';
 import type { WatchTriggerHit } from './session-watch-triggers.js';
-import type { SessionWatchPorts } from './session-watches.js';
 import {
   endedWatch,
   type SessionWatchStore,
@@ -29,6 +32,9 @@ export interface WatchFiringContext {
   dropRunSubscription(watchId: string): void;
   background(work: Promise<unknown>, what: string): void;
   isStopped(error: unknown): boolean;
+  /** Re-reads a rate-limited chat right before its wake; false when nothing may be sent now. */
+  admitQuotaWake(watch: StoredSessionWatch, epoch: number): Promise<boolean>;
+  quotaWakeSent(watch: StoredSessionWatch): void;
 }
 
 function refusedReceipt(receipt: unknown): boolean {
@@ -123,13 +129,19 @@ export class WatchFiring {
         await this.revoke(watch, epoch);
         return;
       }
+      const { spec } = watch;
       let receipt: unknown;
       try {
+        if (spec.kind === 'quota') {
+          if (!(await this.ctx.admitQuotaWake(watch, epoch)) || this.ctx.isClosing(watch)) return;
+          this.ctx.assertAlive(epoch);
+        }
         receipt = await this.ctx.ports.sendWake(watch.ownerPrincipalId, {
           executionNodeId: watch.executionNodeId,
           sessionId: watch.sessionId,
           commandId: wake.commandId,
           text: wake.text,
+          ...(spec.kind === 'quota' ? { expectedLastCommandId: spec.failedCommandId } : {}),
         });
       } catch (error) {
         await this.deliveryFailed(watchId, error, epoch);
@@ -150,7 +162,13 @@ export class WatchFiring {
     const refused = refusedReceipt(receipt);
     const next = refused
       ? endedWatch(current, 'cancelled', 'session refused the wake', this.ctx.ports.now())
-      : { ...current, pendingWakes: current.pendingWakes?.slice(1) };
+      : {
+          ...current,
+          pendingWakes: current.pendingWakes?.slice(1),
+          ...(current.quota
+            ? { quota: { ...current.quota, sentCommandId: current.pendingWakes?.[0]?.commandId } }
+            : {}),
+        };
     try {
       await this.ctx.commit(current.id, next, epoch);
     } catch (error) {
@@ -162,12 +180,21 @@ export class WatchFiring {
     }
     this.ctx.lanes.clearRetry(current.id);
     if (refused) this.ctx.retire(current.id);
+    else if (current.quota) this.ctx.quotaWakeSent(current);
     return !refused;
   }
 
   private async deliveryFailed(watchId: string, error: unknown, epoch: number): Promise<void> {
+    if (this.ctx.isStopped(error)) throw error;
     const code = (error as { code?: unknown }).code;
     const current = this.ctx.store.get(watchId);
+    if (current && code === NATIVE_SESSION_COMMAND_SUPERSEDED) {
+      const reason = 'a newer message was sent';
+      const ended = endedWatch(current, 'cancelled', reason, this.ctx.ports.now());
+      await this.ctx.commit(watchId, ended, epoch);
+      this.ctx.retire(watchId);
+      return;
+    }
     if (current && typeof code === 'string' && SESSION_GONE_CODES.has(code)) {
       const ended = endedWatch(current, 'cancelled', 'session is gone', this.ctx.ports.now());
       await this.ctx.commit(watchId, ended, epoch);

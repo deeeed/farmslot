@@ -1,5 +1,7 @@
 import { connect } from 'node:net';
 
+import { NATIVE_SESSION_COMMAND_SUPERSEDED } from '@farmslot/protocol';
+
 import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NATIVE_HOST_REPLY_UNKNOWN, NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import type { HostIdentity, HostRequest } from './ipc.js';
@@ -45,6 +47,7 @@ function buildHostError(result: Record<string, unknown>): Error {
     errorCode === 'ALREADY_CONSUMED' ||
     errorCode === 'INVALID_PARAMS' ||
     errorCode === 'NATIVE_SESSION_BUSY' ||
+    errorCode === NATIVE_SESSION_COMMAND_SUPERSEDED ||
     errorCode === NATIVE_HOST_VERSION_SKEW ||
     errorCode === RUNNER_AUTH_REQUIRED_CODE;
   return Object.assign(

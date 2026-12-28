@@ -2,6 +2,8 @@ import { chmodSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 
+import { NATIVE_SESSION_COMMAND_SUPERSEDED } from '@farmslot/protocol';
+
 import { flushDeltasOnStop } from './manager/delta-batch.js';
 import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NativeConversationSubscription } from './conversation.js';
@@ -49,6 +51,9 @@ const manager = new NativeSessionManager(
 flushDeltasOnStop();
 
 const STANDALONE_ACTION_METHODS = [
+  'send',
+  'steer',
+  'quotaRead',
   'rename',
   'switchProfile',
   'setModel',
@@ -74,6 +79,7 @@ const PRESERVED_HOST_ERROR_CODES = new Set<string>([
   'ALREADY_CONSUMED',
   'INVALID_PARAMS',
   'NATIVE_SESSION_BUSY',
+  NATIVE_SESSION_COMMAND_SUPERSEDED,
   NATIVE_HOST_VERSION_SKEW,
   RUNNER_AUTH_REQUIRED_CODE,
 ]);
@@ -101,6 +107,19 @@ function formatHostErrorPayload(error: unknown): string {
 async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unknown> {
   manager.assertUnmanagedSession(p.owner, p.id);
   switch (p.method) {
+    case 'send':
+      return manager.send(
+        p.owner,
+        p.id,
+        p.commandId,
+        p.text,
+        p.attachments,
+        p.expectedLastCommandId,
+      );
+    case 'steer':
+      return manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
+    case 'quotaRead':
+      return manager.quotaRead(p.owner, p.id);
     case 'rename':
       return manager.rename(p.owner, p.id, p.name);
     case 'switchProfile':
@@ -302,6 +321,9 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             case 'archiveSessions':
               value = manager.archiveSessions(p.owner, p.ids);
               break;
+            case 'quotaStates':
+              value = manager.quotaStates(p.owner, p.ids);
+              break;
             case 'listWaits':
               value = manager.listWaits(p.owner);
               break;
@@ -310,14 +332,6 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               break;
             case 'read':
               value = manager.read(p.owner, p.id, p.after, p.limit);
-              break;
-            case 'send':
-              manager.assertUnmanagedSession(p.owner, p.id);
-              value = await manager.send(p.owner, p.id, p.commandId, p.text, p.attachments);
-              break;
-            case 'steer':
-              manager.assertUnmanagedSession(p.owner, p.id);
-              value = await manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
               break;
             case 'uploadAttachment':
               manager.assertUnmanagedSession(p.owner, p.id);

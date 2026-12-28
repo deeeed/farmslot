@@ -23,8 +23,13 @@ import {
   decodeAttachmentInputs,
   decodeCloseGuard,
   decodeQueuedOrLifecycleRequest,
+  decodeQuotaRequest,
+  decodeSessionSend,
   decodeWorkerSource,
   decodeWorkerTarget,
+  type QuotaRequest,
+  sendText,
+  type SessionSendRequest,
   type WorkerContinuation,
 } from './ipc-decoders.js';
 import { parseNativeSessionRequester } from './requester.js';
@@ -92,6 +97,8 @@ export interface HostIdentity {
   supportsSetModel?: boolean;
   /** Host supports `restoreFiles`: a turn's files put back from its checkpoints. */
   supportsFileRestore?: boolean;
+  /** Host supports `expectedLastCommandId` on `send`, and the chat quota reads. */
+  supportsSendGuard?: boolean;
   pid: number;
   token: string;
   socket: string;
@@ -221,6 +228,7 @@ export type HostRequest =
       response: NativeSessionResponse;
     }
   | { method: 'listWaits'; owner: string }
+  | QuotaRequest
   | { method: 'list'; owner: string; id?: string } // `id`: only that row; older hosts send all
   | { method: 'archiveSessions'; owner: string; ids: string[] }
   | {
@@ -232,14 +240,7 @@ export type HostRequest =
     }
   | { method: 'inspect'; owner: string; id: string }
   | { method: 'read'; owner: string; id: string; after?: number; limit?: number }
-  | {
-      method: 'send' | 'steer';
-      owner: string;
-      id: string;
-      commandId: string;
-      text: string;
-      attachments?: NativeChatAttachmentInput[];
-    }
+  | SessionSendRequest
   | {
       method: 'uploadAttachment';
       owner: string;
@@ -280,11 +281,6 @@ function string(p: Record<string, unknown>, key: string): string {
   if (typeof p[key] !== 'string' || !p[key].trim()) throw new Error(`Invalid IPC ${key}`);
   return p[key];
 }
-function sendText(p: Record<string, unknown>, attachments?: NativeChatAttachmentInput[]): string {
-  if (typeof p.text !== 'string') throw new Error('Invalid IPC text');
-  if (!p.text.trim() && !attachments?.length) throw new Error('Invalid IPC text');
-  return p.text;
-}
 const ALLOWED_SESSION_ENV_KEYS = new Set(['FARMSLOT_HOME', 'FARMSLOT_URL']);
 
 function parseAllowedSessionEnvironment(value: unknown): Record<string, string> | undefined {
@@ -324,6 +320,8 @@ export function decodeRequest(value: unknown): HostRequest {
   const owner = string(p, 'owner');
   const method = p.method;
   if (method === 'listWaits') return { method, owner };
+  const quota = decodeQuotaRequest(method, owner, p);
+  if (quota) return quota;
   if (method === 'list') return { method, owner, id: p.id === undefined ? p.id : string(p, 'id') };
   if (method === 'archiveSessions') return { method, owner, ids: decodeArchiveIds(p.ids) };
   if (method === 'continueWorker') {
@@ -544,17 +542,7 @@ export function decodeRequest(value: unknown): HostRequest {
       };
     return { method, owner, id, after: p.after, limit: p.limit };
   }
-  if (method === 'send' || method === 'steer') {
-    const attachments = decodeAttachmentInputs(p.attachments);
-    return {
-      method,
-      owner,
-      id,
-      commandId: string(p, 'commandId'),
-      text: sendText(p, attachments),
-      ...(attachments ? { attachments } : {}),
-    };
-  }
+  if (method === 'send' || method === 'steer') return decodeSessionSend(method, owner, id, p);
   if (method === 'uploadAttachment')
     return { method, owner, id, attachment: decodeAttachmentChunk(p.attachment) };
   const queuedOrLifecycle = decodeQueuedOrLifecycleRequest(method, owner, id, p);

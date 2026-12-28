@@ -32,6 +32,7 @@ const ANCHOR_CATEGORY: Readonly<Record<SettingAnchorId, SettingsCategoryId>> = {
   'chat.composer.delivery': 'chat-voice',
   'chat.chapters.enabled': 'chat-voice',
   'chat.chapters.model': 'chat-voice',
+  'chat.quota.autoResume': 'chat-voice',
   'chat-composer': 'chat-voice',
   dispatch: 'chat-voice',
   'dispatch.sessionTransport': 'chat-voice',

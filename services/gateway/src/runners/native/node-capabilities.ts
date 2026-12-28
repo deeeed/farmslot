@@ -44,6 +44,12 @@ const REMOTE_NODE_CAPABILITY_CHECKS: readonly RemoteNodeCapabilityCheck[] = [
     message: 'Execution node upgrade required for per-session environment overrides',
   },
   {
+    // An older node drops the guard and would send over a newer message.
+    needed: (_method, params) => params.expectedLastCommandId !== undefined,
+    supported: (caps) => Boolean(caps.supportsSendGuard),
+    message: 'Execution node upgrade required to resume a rate-limited chat',
+  },
+  {
     needed: (method) => method === Methods.NATIVE_SESSION_SET_MODEL,
     supported: (caps) => Boolean(caps.supportsSetModel),
     message: 'Execution node upgrade required to change the model of a chat',

@@ -22,7 +22,7 @@ import { buildCodexTurnInput } from './attachment-delivery.js';
 import { bypassApprovalEvent, codexApprovalResult } from './bypass-approval.js';
 import { buildCodexAppServerArgs } from './codex-args.js';
 import { handleCodexChildThreadNotification } from './codex-subagents.js';
-import { CodexSessionUsageTracker } from './codex-usage.js';
+import { CodexSessionUsageTracker, readCodexQuota } from './codex-usage.js';
 import { handleCodexNonMessageItem } from './compaction-events.js';
 import { nativeChecklist } from './plan.js';
 import { JsonLineProcess, NativeRequestRefused } from './process.js';
@@ -559,6 +559,7 @@ export const codexNativeAdapter: NativeAdapter = {
         if (!turnId) throw new Error('No active native turn to interrupt');
         await process.request('turn/interrupt', { threadId: nativeSessionId, turnId });
       },
+      readQuota: () => readCodexQuota(process),
       close: () => process.close(),
       verifyStoppedProcessTree: () => process.verifyStoppedProcessTree(),
     };

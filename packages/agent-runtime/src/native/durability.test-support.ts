@@ -15,6 +15,12 @@ if (process.argv.includes('--version')) { console.log('fixture 1'); process.exit
 const fs = require('node:fs');
 const send = m => process.stdout.write(JSON.stringify(m)+'\\n');
 let thread, turn, timer;
+// quota.json scripts the account: the session's own, else the one beside this runner. The limit
+// applies until limitedUntil, or while blocked; allowed overrides what the account answers, and
+// a trap allows use until the next turn, which meets the limit again.
+const quotaFile=['quota.json',require('node:path').join(__dirname,'quota.json')].find(f=>fs.existsSync(f));
+const quota=()=>quotaFile&&JSON.parse(fs.readFileSync(quotaFile,'utf8'));
+const limited=q=>!!q&&(q.blocked===true||Date.now()<(q.limitedUntil??0));
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
  const m = JSON.parse(line);
  if(m.method==='initialize') send({id:m.id,result:{}});
@@ -22,6 +28,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   fs.writeFileSync('native-start.json',JSON.stringify({params:m.params,env:{probe:process.env.NATIVE_WORKER_PROBE,omc:process.env.DISABLE_OMC,omx:process.env.DISABLE_OMX}}),{mode:0o600});
   thread=m.params.threadId || 'thread-'+process.pid;
   send({id:m.id,result:{thread:{id:thread}}});
+ }
+ if(m.method==='account/read'&&quota()) send({id:m.id,result:{account:{type:'chatgpt',email:quota().email,planType:'pro'},requiresOpenaiAuth:true}});
+ if(m.method==='account/rateLimits/read'&&quota()) {
+  fs.appendFileSync(quotaFile+'.reads',JSON.stringify(m.params??{})+'\\n');
+  const q=quota(),used=limited(q)?100:20;
+  send({id:m.id,result:{rateLimits:{primary:{usedPercent:used,windowDurationMins:300,resetsAt:q.resetsAt},secondary:null},ordinaryUsageAllowed:q.allowed===undefined?!limited(q):q.allowed}});
  }
  if(m.method==='turn/start') {
   fs.writeFileSync('native-turn.json',JSON.stringify(m.params),{mode:0o600});
@@ -32,6 +44,9 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   send({method:'turn/started',params:{threadId:thread,turn:{id:turn}}});
   if(text==='approval') {send({id:7,method:'item/commandExecution/requestApproval',params:{threadId:thread,command:'fixture tool'}});return;}
   if(text==='self-resolved') {send({id:8,method:'item/commandExecution/requestApproval',params:{threadId:thread,command:'fixture tool'}});send({method:'serverRequest/resolved',params:{threadId:thread,requestId:8}});send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'completed'}}});return;}
+  const q=quota();
+  if(q&&q.trap) fs.writeFileSync(quotaFile,JSON.stringify({...q,trap:false,blocked:true}));
+  if(limited(quota())) {send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'failed',error:{message:'fixture limit'}}}});return;}
   send({method:'item/started',params:{threadId:thread,item:{id:'tool',type:'commandExecution',command:'fixture tool'}}});
   if(text==='crash' && fs.existsSync('gate-crash-descendant')) while(!fs.existsSync('release-crash-descendant')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5);
   const child = require('node:child_process').spawn(process.execPath,['-e',"setInterval(()=>{},1000)",__filename],{stdio:'ignore',detached:true});
