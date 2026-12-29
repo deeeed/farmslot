@@ -11,14 +11,14 @@ import {
   reduceNativeConversation,
 } from '../src/client-cache/native-conversation.js';
 import {
+  carryInlineHistoryState,
+  mergePrependedConversationEvents,
+} from '../src/client-cache/native-conversation-window.js';
+import {
   nativeHistoryCanAct,
   nativeHistoryQuery,
   nativeHistoryStorageId,
 } from '../src/client-cache/native-history.js';
-import {
-  carryInlineHistoryState,
-  mergePrependedConversationEvents,
-} from '../src/client-cache/native-conversation-window.js';
 import { createMemoryResourceStore } from '../src/client-cache/store.js';
 import type { ResourceCacheConnection } from '../src/client-cache/types.js';
 import { CopilotConversationAlertTracker } from '../src/copilot-notification-tracker.js';
