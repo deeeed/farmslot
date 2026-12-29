@@ -20,7 +20,7 @@ test('the engine badge names runner and model, and an effort only when it is not
     runner: 'pi',
     text: 'pi · m1',
     effort: 'high',
-    label: 'pi local/m1 high',
+    label: 'pi local/m1',
   });
   assert.equal(engineBadgeView({ runner: 'pi', model: 'm1', effort: '' })?.effort, '');
   assert.deepEqual(engineBadgeView({ runner: 'codex' }), {

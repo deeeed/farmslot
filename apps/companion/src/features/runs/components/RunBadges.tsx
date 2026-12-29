@@ -13,20 +13,18 @@ export function TintedBadge({
   text,
   color,
   label,
-  testID,
 }: {
   text: string;
   color: string;
   label?: string;
-  testID?: string;
 }) {
   return (
-    <View
-      testID={testID}
-      accessibilityLabel={label}
-      style={[runCardStyles.flowBadge, styles.badge, { backgroundColor: color + '30' }]}
-    >
-      <Text numberOfLines={1} style={[runCardStyles.badgeText, { color }]}>
+    <View style={[runCardStyles.flowBadge, styles.badge, { backgroundColor: color + '30' }]}>
+      <Text
+        numberOfLines={1}
+        accessibilityLabel={label}
+        style={[runCardStyles.badgeText, { color }]}
+      >
         {text}
       </Text>
     </View>

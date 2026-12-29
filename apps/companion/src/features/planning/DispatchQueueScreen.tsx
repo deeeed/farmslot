@@ -44,7 +44,7 @@ function QueueCardBody({ item }: { item: QueueItem }) {
         {item.label || item.ticketOrPr}
       </Text>
       <View style={styles.badges}>
-        <EngineBadge runner={item.runner} model={item.model} effort={item.effort ?? null} />
+        <EngineBadge runner={item.runner} model={item.model} effort={item.effort} />
         <QueueSlotBadge item={item} />
         <TintedBadge text={`Priority ${item.priority}`} color={colors.textMuted} />
       </View>

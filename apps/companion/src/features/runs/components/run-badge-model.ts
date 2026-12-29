@@ -1,9 +1,4 @@
-import {
-  type QueueItem,
-  reasoningEffortLabel,
-  type RunListRow,
-  runnerModelEffortParts,
-} from '@farmslot/protocol';
+import { type QueueItem, reasoningEffortLabel, type RunListRow } from '@farmslot/protocol';
 
 /** The model's own name: `accounts/acme/models/deepseek-v4p1-flash` reads `deepseek-v4p1-flash`. */
 export function modelDisplayName(model: string | null | undefined): string {
@@ -17,11 +12,11 @@ export interface EngineBadgeView {
   text: string;
   /** Empty when the effort is the default one. */
   effort: string;
-  /** Everything in full, for a screen reader. */
+  /** Runner and the full model id, for a screen reader. */
   label: string;
 }
 
-/** Null when neither a runner nor a model is known. `effort` undefined: the screen shows none. */
+/** Null when neither a runner nor a model is known. */
 export function engineBadgeView(engine: {
   runner?: string | null;
   model?: string | null;
@@ -35,10 +30,7 @@ export function engineBadgeView(engine: {
     runner,
     text: [runner, model].filter(Boolean).join(' · '),
     effort: effort === 'default' ? '' : effort,
-    label:
-      engine.effort === undefined
-        ? [runner, engine.model?.trim()].filter(Boolean).join(' ')
-        : runnerModelEffortParts(runner, engine.model, engine.effort).join(' '),
+    label: [runner, engine.model?.trim()].filter(Boolean).join(' '),
   };
 }
 

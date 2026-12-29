@@ -44,7 +44,7 @@ export const dispatchQueuePanelStyles = css`
   }
   .row {
     display: grid;
-    grid-template-columns: 32px minmax(170px, 1fr) minmax(120px, 200px) 58px 46px 42px;
+    grid-template-columns: 32px minmax(170px, 1fr) minmax(150px, 250px) 58px 46px 42px;
     align-items: center;
     gap: 8px;
     border: 1px solid ${unsafeCSS(colors.textMuted)}22;
