@@ -6,6 +6,10 @@ All notable changes to `@farmslot/handoff` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.4.23 - 2026-12-29
+
+- Align workspace dependency ranges with the @farmslot/protocol@0.100.0 release cohort.
+
 ## 0.4.22 - 2026-12-28
 
 - Align workspace dependency ranges with the @farmslot/protocol@0.99.0 release cohort.

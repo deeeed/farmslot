@@ -1,0 +1,1 @@
+- `scripts/qa-fresh-install.sh` ignores an installed Farmslot.app when it checks that the isolated npm install resolves.
