@@ -164,6 +164,34 @@ test('cancel clears an unpaired setup link without opening the camera', () => {
   assert.equal(cameraRequests, 0);
 });
 
+test('opening the screen without a saved gateway leaves the camera off', () => {
+  connection.status = 'disconnected';
+  connection.profiles = [];
+  refs.length = 0;
+  stateValues.length = 0;
+  cameraRequests = 0;
+  renderConnection();
+  assert.equal(cameraRequests, 0);
+});
+
+test('cancelling a pasted link stays on the screen, and the same link can be pasted again', () => {
+  connection.status = 'connected';
+  connection.profiles = [profile];
+  forgetLastPairing();
+  refs.length = 0;
+  stateValues.length = 0;
+  dismissed.length = 0;
+  params.length = 0;
+  const controller = renderConnection();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    controller.actions.pairFromPastedLink(pairingPayload);
+    assert.equal(feedback.confirms.getSnapshot()?.title, 'Pair with this gateway?');
+    feedback.press('Cancel');
+  }
+  assert.deepEqual(dismissed, []);
+  assert.deepEqual(params, []);
+});
+
 test('blank manual save verifies unauthenticated gateway access before saving or activating', async (t) => {
   const originalWs = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
   let authModeReply: 'require-auth' | 'allow-none' = 'require-auth';

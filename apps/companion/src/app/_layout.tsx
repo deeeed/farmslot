@@ -51,6 +51,13 @@ if (typeof enableFreeze === 'function') {
   enableFreeze(true);
 }
 
+const STACK_SCREEN_OPTIONS = {
+  freezeOnBlur: true,
+  headerStyle: { backgroundColor: colors.bgSurface },
+  headerTintColor: colors.textPrimary,
+  contentStyle: { backgroundColor: colors.bgBase },
+};
+
 export default function RootLayout() {
   return (
     <StartupRunDestinationProvider>
@@ -128,17 +135,16 @@ function CompanionRootLayout() {
               <ShareIntakeCoordinator />
             </>
           ) : null}
-          <Stack
-            screenOptions={{
-              freezeOnBlur: true,
-              headerStyle: { backgroundColor: colors.bgSurface },
-              headerTintColor: colors.textPrimary,
-              contentStyle: { backgroundColor: colors.bgBase },
-            }}
-          >
+          <Stack screenOptions={STACK_SCREEN_OPTIONS}>
             <Stack.Screen name="index" options={{ headerShown: false }} />
             <Stack.Screen name="connection" options={{ title: 'Gateway connection' }} />
             <Stack.Screen name="pair" options={{ title: 'Pair Companion' }} />
+            <Stack.Screen name="setup-guide" options={{ title: 'Guide', headerShown: false }} />
+            <Stack.Screen name="preview" options={{ title: 'Preview', headerShown: false }} />
+            {/* Leaves the back stack once a gateway grants access, so Back never returns to it. */}
+            <Stack.Protected guard={renderAccess === 'none'}>
+              <Stack.Screen name="onboarding" options={{ title: 'Welcome', headerShown: false }} />
+            </Stack.Protected>
             <Stack.Protected guard={farm || renderAccess === 'none'}>
               {/* One tab navigator: a link pushed into the tabs (a deep link to /fleet) reuses it. */}
               <Stack.Screen

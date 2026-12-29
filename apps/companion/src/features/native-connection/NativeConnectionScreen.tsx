@@ -1,199 +1,116 @@
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useRouter } from 'expo-router';
+import React, { useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
-import { SIGN_IN_FIELD_PLACEHOLDER } from '@farmslot/protocol';
-
-import { nativeStyles as styles } from '../native-conversation/styles/native-conversation.styles';
 import { GatewayPairingScanner } from '../settings/components/GatewayPairingScanner';
 
-import { connectionStyles } from './styles/native-connection.styles';
+import { ConnectionStatusCard } from './components/ConnectionStatusCard';
+import { ManualGatewayCard } from './components/ManualGatewayCard';
+import { NoGatewaySheet } from './components/NoGatewaySheet';
+import { PasteLinkCard } from './components/PasteLinkCard';
+import { SavedGateways } from './components/SavedGateways';
+import { ScanQrCard } from './components/ScanQrCard';
+import { connectionStyles as styles } from './styles/native-connection.styles';
 import type { useNativeConnectionController } from './use-native-connection-controller';
 
 type Screen = ReturnType<typeof useNativeConnectionController>;
+
 export function NativeConnectionScreen({
   viewModel: vm,
   actions,
   onOpenWorkspace,
 }: Screen & { onOpenWorkspace: () => void }) {
+  const router = useRouter();
+  const [helpOpen, setHelpOpen] = useState(false);
+  const previewAfterHelp = useRef(false);
+  const firstGateway = vm.profiles.length === 0;
+  const openPreview = () => router.push('/preview');
   return (
     // The manual gateway form sits at the bottom; keep its fields reachable above the keyboard.
     <KeyboardAvoidingView
-      style={connectionStyles.page}
+      style={styles.page}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={90}
     >
       <ScrollView
         testID="companion-native-connection-screen"
-        style={styles.container}
+        style={styles.page}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.heading}>Gateway connection</Text>
-        <Text style={connectionStyles.lead}>
-          Scan the Command Center pairing QR. Typing a URL or token is only a fallback.
-        </Text>
-        <Text testID="companion-native-access" style={styles.text}>
-          {vm.status} · {vm.access}
-        </Text>
-        {vm.principalId ? (
-          <Text testID="companion-native-principal" style={styles.muted}>
-            {vm.principalId}
-          </Text>
-        ) : null}
-        {vm.pairingImportMessage ? (
-          <Text style={styles.muted}>{vm.pairingImportMessage}</Text>
-        ) : null}
-        {vm.error || vm.connectionError ? (
-          <Text testID="companion-native-connection-error" style={styles.error}>
-            {vm.error || vm.connectionError}
-          </Text>
-        ) : null}
-        <Pressable
-          testID="companion-connection-scan-qr"
-          accessibilityRole="button"
-          style={[styles.button, connectionStyles.primaryButton]}
-          disabled={vm.busy || vm.pairingInProgress}
-          onPress={() => void actions.openPairingScanner()}
-        >
-          <Text style={connectionStyles.primaryButtonText}>
-            {vm.pairingInProgress ? 'Pairing…' : 'Scan pairing QR'}
-          </Text>
-        </Pressable>
-        <View style={styles.row}>
-          <Pressable
-            testID="companion-native-open-workspace"
-            accessibilityRole="button"
-            style={styles.button}
-            disabled={!vm.canOpen}
-            onPress={onOpenWorkspace}
-          >
-            <Text style={styles.buttonText}>Open workspace</Text>
-          </Pressable>
-          <Pressable
-            testID="companion-native-reconnect"
-            accessibilityRole="button"
-            style={styles.button}
-            disabled={vm.busy}
-            onPress={() => void actions.retry()}
-          >
-            <Text style={styles.buttonText}>Reconnect</Text>
-          </Pressable>
-        </View>
-        <Text style={styles.heading}>Saved gateways</Text>
-        {vm.profiles.length === 0 ? (
-          <Text style={styles.muted}>No saved gateways yet. Scan a pairing QR to add one.</Text>
-        ) : (
-          vm.profiles.map((profile, index) => (
-            <Pressable
-              key={profile.id}
-              testID={`companion-native-profile-${index}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected: profile.id === vm.activeProfileId }}
-              style={styles.card}
-              disabled={vm.busy}
-              onPress={() => void actions.selectProfile(profile.id)}
-            >
-              <Text style={styles.text}>
-                {profile.id === vm.activeProfileId ? '✓ ' : ''}
-                {profile.name}
-              </Text>
-              <Text style={styles.muted}>{profile.url}</Text>
-            </Pressable>
-          ))
-        )}
-        <Pressable
-          testID="companion-connection-manual-toggle"
-          accessibilityRole="button"
-          style={connectionStyles.toggle}
-          onPress={actions.toggleManual}
-        >
-          <Text style={connectionStyles.toggleText}>
-            {vm.manualOpen ? 'Hide manual setup' : 'Enter details manually'}
-          </Text>
-        </Pressable>
-        {vm.manualOpen ? (
-          <>
-            <Text style={styles.heading}>Add gateway</Text>
-            <TextInput
-              testID="companion-native-profile-name"
-              accessibilityLabel="Profile name"
-              value={vm.name}
-              onChangeText={actions.setName}
-              style={styles.input}
-              editable={!vm.busy}
-            />
-            <TextInput
-              testID="companion-native-profile-url"
-              accessibilityLabel="Gateway WebSocket URL"
-              value={vm.url}
-              onChangeText={actions.setUrl}
-              style={styles.input}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!vm.busy}
-            />
-            {vm.usernameShown ? (
-              <TextInput
-                testID="companion-native-profile-username"
-                accessibilityLabel="Username"
-                placeholder="Username"
-                value={vm.username}
-                onChangeText={actions.setUsername}
-                style={styles.input}
-                autoCapitalize="none"
-                autoCorrect={false}
-                textContentType="username"
-                editable={!vm.busy}
-              />
-            ) : null}
-            <TextInput
-              testID="companion-native-profile-secret"
-              accessibilityLabel={SIGN_IN_FIELD_PLACEHOLDER}
-              placeholder={SIGN_IN_FIELD_PLACEHOLDER}
-              value={vm.secret}
-              onChangeText={actions.setSecret}
-              style={styles.input}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              textContentType="password"
-              editable={!vm.busy}
-            />
-            {vm.usernameShown ? null : (
-              <Pressable
-                testID="companion-native-profile-switch-user"
-                accessibilityRole="button"
-                onPress={actions.showUsername}
-                disabled={vm.busy}
-              >
-                <Text style={styles.muted}>Sign in as another user</Text>
-              </Pressable>
-            )}
-            <Pressable
-              testID="companion-native-profile-save"
-              accessibilityRole="button"
-              style={styles.button}
-              disabled={vm.busy}
-              onPress={() => void actions.save()}
-            >
-              <Text style={styles.buttonText}>{vm.busy ? 'Connecting…' : 'Save and connect'}</Text>
-            </Pressable>
-          </>
-        ) : null}
-        <GatewayPairingScanner
-          visible={vm.pairingScannerOpen}
-          inProgress={vm.pairingInProgress}
-          onBarcodeScanned={(result) => void actions.handlePairingBarcodeScanned(result)}
-          onClose={actions.closePairingScanner}
+        <ConnectionStatusCard
+          vm={vm}
+          onOpenWorkspace={onOpenWorkspace}
+          onReconnect={() => void actions.retry()}
         />
+        <SavedGateways vm={vm} onSelect={(id) => void actions.selectProfile(id)} />
+
+        <View style={styles.sectionHeading}>
+          <Text accessibilityRole="header" style={styles.title}>
+            {firstGateway ? 'Connect your gateway' : 'Add another gateway'}
+          </Text>
+          <Text style={styles.lead}>Pick the way that suits you. Scanning is the quickest.</Text>
+        </View>
+        <ScanQrCard
+          disabled={vm.busy || vm.pairingInProgress}
+          pairing={vm.pairingInProgress}
+          onScan={() => void actions.openPairingScanner()}
+        />
+        <PasteLinkCard
+          disabled={vm.busy || vm.pairingInProgress}
+          onPair={actions.pairFromPastedLink}
+        />
+        <ManualGatewayCard vm={vm} actions={actions} />
+
+        <Pressable
+          testID="companion-connection-no-gateway"
+          accessibilityRole="button"
+          style={styles.helpRow}
+          onPress={() => setHelpOpen(true)}
+        >
+          <Text style={styles.helpText}>Don’t have a gateway running yet?</Text>
+          <Text style={styles.link}>See how to start one</Text>
+        </Pressable>
+        {firstGateway ? (
+          <View style={styles.footerLinks}>
+            <Pressable
+              testID="companion-connection-preview"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={openPreview}
+            >
+              <Text style={styles.link}>Try the preview</Text>
+            </Pressable>
+            <Pressable
+              testID="companion-connection-settings"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.dismissTo('/(tabs)/settings')}
+            >
+              <Text style={styles.link}>App settings</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </ScrollView>
+      <GatewayPairingScanner
+        visible={vm.pairingScannerOpen}
+        inProgress={vm.pairingInProgress}
+        onBarcodeScanned={(result) => void actions.handlePairingBarcodeScanned(result)}
+        onClose={actions.closePairingScanner}
+      />
+      <NoGatewaySheet
+        visible={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        onDismiss={() => {
+          if (!previewAfterHelp.current) return;
+          previewAfterHelp.current = false;
+          openPreview();
+        }}
+        onTryPreview={() => {
+          previewAfterHelp.current = true;
+          setHelpOpen(false);
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }

@@ -21,6 +21,7 @@ import { SessionTransportSettingsSection } from './SessionTransportSettingsSecti
 import {
   GatewayProfilesRow,
   type SettingsSheetRowsProps,
+  SetupGuideRow,
   SystemRow,
   VoiceModelsRow,
 } from './SettingsSheetRows';
@@ -66,6 +67,7 @@ function CategorySections(props: SettingsCategoryContentProps) {
             <SettingsHeroCard {...props.heroCardProps} />
           </SettingsSpotlightAnchor>
           <QuickConnectCard {...props.quickConnectProps} />
+          <SetupGuideRow />
           <SettingsSpotlightAnchor anchor="sources">
             <SourceStatusSection
               context={{
