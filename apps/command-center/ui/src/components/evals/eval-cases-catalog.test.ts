@@ -7,6 +7,7 @@ import {
   EVAL_FILTER_VIEW,
   type EvalDatasetCase,
   type EvalPackageSource,
+  type EvalTrialRow,
 } from '@farmslot/protocol';
 import { validViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
@@ -19,12 +20,7 @@ import {
   sortEvalCatalog,
   supersededEvalDatasets,
 } from './eval-cases-catalog.js';
-import {
-  evalDatasetTrials,
-  type EvalStoredDataset,
-  type EvalTrialRow,
-  indexEvalTrials,
-} from './eval-live-trials.js';
+import { evalDatasetTrials, type EvalStoredDataset, indexEvalTrials } from './eval-live-trials.js';
 
 const pr = (prNumber: number): EvalPackageSource => ({
   kind: 'merged-pr',

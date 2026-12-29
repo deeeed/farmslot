@@ -7,6 +7,7 @@ import {
   APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION,
   APPROVE_PUBLISH_UNRESOLVED_ACTION,
   buildRunResolveDecisionParams,
+  EVIDENCE_ATTESTATION_ACTION,
   evidenceAttestationAvailable,
   evidenceAttestationReason,
   gateActionsForReadiness,
@@ -271,4 +272,8 @@ test('one combined approval accepts findings and attests only the accompanying e
     evidenceAttestationReason(APPROVE_PUBLISH_UNRESOLVED_ACTION, fields.evidenceAttestationReason),
     'I accept and attest.',
   );
+});
+
+test('the attestation action says that it publishes the PR', () => {
+  assert.equal(EVIDENCE_ATTESTATION_ACTION.label, 'Attest and publish PR');
 });

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type {
-  EvalBenchTrial,
-  EvalDatasetCase,
-  EvalDatasetGetResult,
-  EvalPackageSource,
+import {
+  type EvalBenchTrial,
+  type EvalDatasetCase,
+  type EvalDatasetGetResult,
+  type EvalPackageSource,
+  type EvalTrialRow,
+  evalTrialTarget,
 } from '@farmslot/protocol';
 import { validViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
@@ -13,8 +15,6 @@ import {
   EVAL_LIVE_SCOPE,
   evalDatasetTrials,
   evalLiveBaseline,
-  type EvalTrialRow,
-  evalTrialTarget,
   evalUsageLines,
   indexEvalTrials,
 } from './eval-live-trials.js';

@@ -4,19 +4,15 @@ import { customElement, state } from 'lit/decorators.js';
 import {
   clearEvalComparison,
   EVAL_BENCH_COMPARE,
-  EVAL_SORT,
   evalFixRoundsLabel,
   evalGroupIdentityView,
-  evalLiveFilterGroups,
+  type EvalRelaunch,
   evalRunFixRounds,
-  type EvalRunGroup,
-  evalRunGroups,
   evalRunIdentityView,
-  filterEvalRuns,
   Methods,
-  runDisplayTitle,
   type RunGetResult,
   type RunListRow,
+  setEvalGroupOpen,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -27,11 +23,18 @@ import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../sta
 import { ViewStateController } from '../../utils/view-state.js';
 import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
+import { WindowedListController, windowedListStyles } from '../shared/windowed-list-controller.js';
 
 import { evalArmBadgeStyles, renderEvalRunEngine } from './eval-arm-badges.js';
 import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
+import {
+  evalLiveControlStyles,
+  renderEvalLiveControls,
+  renderEvalRelaunch,
+} from './eval-live-controls.js';
+import { EvalLiveListModel, type EvalLiveRow } from './eval-live-rows.js';
 import { EVAL_OPEN_RUN } from './eval-open-run.js';
 import { EvalRunPanel, evalRunPanelStyles } from './eval-run-panel.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
@@ -52,6 +55,13 @@ function frozenHead({ run }: RunGetResult) {
   return null;
 }
 
+const STARTED = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 /** The detail that shows several trials instead of one run. */
 const COMPARISON = 'comparison';
 
@@ -67,14 +77,22 @@ export class EvalLiveBakeoff extends LitElement {
         clearEvalComparison(values);
       }, 'replace'),
     wide: () => this.comparing,
+    reveal: (id) => this.windowed.reveal(id),
   });
   private readonly scope = new EvalTrialScope(this, this.view);
   private readonly sticky = new EvalStickyController(this);
   private readonly picks = new EvalComparePicks(this.view);
   private readonly panel = new EvalRunPanel(this);
-  private get inspecting() {
-    return this.view.get(EVAL_OPEN_RUN);
-  }
+  private readonly model = new EvalLiveListModel();
+  /** The run last opened: closing it gives its card the keyboard back, wherever the list is. */
+  private inspected = '';
+  private readonly windowed = new WindowedListController<EvalLiveRow>(this, {
+    scroller: '.eval-scroll',
+    cover: '.eval-sticky',
+    kept: () => [this.inspected],
+  });
+  /** The open run, read once for each render: every card asks. */
+  private inspecting = '';
   private get comparing() {
     return !this.inspecting && this.view.get(EVAL_BENCH_COMPARE).length > 0;
   }
@@ -103,6 +121,8 @@ export class EvalLiveBakeoff extends LitElement {
     );
   }
   protected override willUpdate() {
+    this.inspecting = this.view.get(EVAL_OPEN_RUN);
+    this.inspected = this.inspecting || this.inspected;
     this.detail.setQuery(
       this.held ? resourceQuery(Methods.RUN_GET, { runId: this.inspecting }) : undefined,
     );
@@ -138,7 +158,7 @@ export class EvalLiveBakeoff extends LitElement {
     </p>`;
   }
   /** One trial: which arm it is, how far it is and the fix round it is in. */
-  private trial(run: RunListRow) {
+  private trial(run: RunListRow, relaunch: EvalRelaunch | undefined) {
     const view = evalRunIdentityView(run);
     const rounds = evalRunFixRounds(run);
     return html`<article class=${this.cardClass(run)} data-testid="eval-live-trial">
@@ -153,30 +173,39 @@ export class EvalLiveBakeoff extends LitElement {
             >${evalFixRoundsLabel(rounds)}</span
           >`
         : nothing}
-      ${this.usage(run)}
-      <small>Run ${run.id.slice(0, 8)}</small>
+      ${renderEvalRelaunch(relaunch)} ${this.usage(run)}
+      <small
+        >Run ${run.id.slice(0, 8)} · ${STARTED.format(new Date(run.createdAt))} ·
+        <a href=${`#family/${encodeURIComponent(run.familyId)}`}>Open family</a></small
+      >
       <div class="bar">${this.picks.button(run, this.observation.data?.runs ?? [])}</div>
     </article>`;
   }
-  private group({ kind, runs, active }: EvalRunGroup<RunListRow>) {
-    const [first] = runs;
-    const identity = evalGroupIdentityView(first);
-    const count = `${runs.length} ${kind === 'trial' ? 'trial' : 'candidate'}${runs.length === 1 ? '' : 's'}`;
-    return html`<section data-testid="eval-live-group" data-kind=${kind}>
+  private heading({ group, open }: EvalLiveRow) {
+    const { id, kind, title, counts, runs } = group;
+    const identity = evalGroupIdentityView(runs[0]);
+    return html`<section class="live-group" data-testid="eval-live-group" data-kind=${kind}>
       <h3>
-        ${kind === 'trial'
-          ? runDisplayTitle(first).title
-          : `${first.ticketOrPr} · ${first.project} · ${first.flowType}`}
+        <button
+          class="fold"
+          data-testid="eval-live-fold"
+          data-group-id=${id}
+          aria-expanded=${open}
+          @click=${() =>
+            this.view.update((values) => setEvalGroupOpen(values, id, !open), 'replace')}
+        >
+          <span aria-hidden="true">${open ? '▾' : '▸'}</span><span>${title}</span>
+        </button>
       </h3>
       ${identity ? renderEvalIdentity(identity, true) : nothing}
-      <p>
-        ${count}, ${active} active ·
-        <a href=${`#family/${encodeURIComponent(first.familyId)}`}>Open family</a>
-      </p>
-      <div class="cards">
-        ${runs.map((run) => (kind === 'trial' ? this.trial(run) : this.card(run)))}
-      </div>
+      <p>${counts}</p>
     </section>`;
+  }
+  /** Goes to a group, which opens if it was folded. */
+  private async jump(id: string) {
+    this.view.update((values) => setEvalGroupOpen(values, id, true), 'replace');
+    await this.updateComplete;
+    this.windowed.scrollTo(id);
   }
   private card(run: RunListRow) {
     const { metrics } = run;
@@ -188,7 +217,10 @@ export class EvalLiveBakeoff extends LitElement {
       ${renderEvalRunEngine(run)}
       <strong>${run.status}</strong> ·
       ${run.prNumber ? `Published PR #${run.prNumber}` : 'No PR recorded'} ${this.usage(run)}
-      <small>Run ${run.id.slice(0, 8)}</small>
+      <small
+        >Run ${run.id.slice(0, 8)} ·
+        <a href=${`#family/${encodeURIComponent(run.familyId)}`}>Open family</a></small
+      >
     </article>`;
   }
   private runPanel() {
@@ -213,16 +245,17 @@ export class EvalLiveBakeoff extends LitElement {
   }
   private list() {
     const { error, data, status } = this.observation;
-    const runs = this.scope.narrow(data?.runs);
-    const listed = evalRunGroups(runs).flatMap((group) => group.runs);
-    const matching = filterEvalRuns(listed, this.view);
+    const { listed, matching, filters, groups, columns, rows, relaunches } = this.model.read(
+      this.scope.narrow(data?.runs),
+      this.view,
+      this.windowed.width,
+    );
+    const first = this.windowed.current;
+    const current = groups.find(
+      ({ id, runs }) => id === first || runs.some((run) => run.id === first),
+    );
     return html`<div class="eval-panel-head">
-        <div>
-          <p>
-            Eval trials by experiment, then ticket bake-offs held for promotion. Active groups come
-            first.
-          </p>
-        </div>
+        <p>Groups with an active trial come first.</p>
         <button
           class="eval-button"
           @click=${() => {
@@ -242,19 +275,37 @@ export class EvalLiveBakeoff extends LitElement {
       ${listed.length || this.scope.active
         ? renderEvalFilterBar({
             view: this.view,
-            groups: evalLiveFilterGroups(listed, this.view),
+            groups: filters,
             placeholder: 'Case, PR, ticket, repo, trial, model, runner or recipes',
             shown: matching.length,
             total: listed.length,
             noun: 'trials',
             dated: true,
-            extra: this.scope.render(listed.length),
+            extra: html`${renderEvalLiveControls({
+              view: this.view,
+              groups,
+              current: current?.id,
+              jump: (id) => void this.jump(id),
+            })}${this.scope.render(listed.length)}`,
           })
         : nothing}
       ${!listed.length && status === 'ready' && !this.scope.active
         ? html`<section class="eval-panel">No active or recent eval trials.</section>`
         : nothing}
-      ${evalRunGroups(matching, this.view.get(EVAL_SORT)).map((group) => this.group(group))}
+      ${this.windowed.render(
+        rows,
+        (row) =>
+          row.runs
+            ? html`<div class="cards" style=${`--eval-columns:${columns}`}>
+                ${row.runs.map((run) =>
+                  row.group.kind === 'trial'
+                    ? this.trial(run, relaunches.get(run.id))
+                    : this.card(run),
+                )}
+              </div>`
+            : this.heading(row),
+        'eval-live-list',
+      )}
       ${this.picks.bar(this.observation.data?.runs ?? [])}`;
   }
   static override styles = [
@@ -267,5 +318,7 @@ export class EvalLiveBakeoff extends LitElement {
     evalComparePickStyles,
     evalArmBadgeStyles,
     evalRunPanelStyles,
+    windowedListStyles,
+    evalLiveControlStyles,
   ];
 }

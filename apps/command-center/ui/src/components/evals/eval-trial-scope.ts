@@ -30,6 +30,8 @@ import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
 export class EvalTrialScope implements ReactiveController {
   private readonly list: ResourceQueryController<EvalDatasetListResult>;
   private readonly detail: ResourceQueryController<EvalDatasetGetResult>;
+  /** The rows last narrowed and what they came from: scrolling the list asks on every render. */
+  private last?: { from: readonly unknown[]; rows: readonly RunListRow[] };
 
   constructor(
     host: LitElement,
@@ -69,6 +71,14 @@ export class EvalTrialScope implements ReactiveController {
   /** The runs the matrix lists; none while the dataset that narrows them is not read. */
   narrow(runs: readonly RunListRow[] = []): readonly RunListRow[] {
     if (!this.active) return runs;
+    const caseId = this.view.get(EVAL_DATASET_VIEW.caseId);
+    const from = [runs, this.list.state.data, this.detail.state.data, this.datasetId, caseId];
+    if (!this.last || from.some((value, at) => value !== this.last?.from[at]))
+      this.last = { from, rows: this.trials(runs, caseId) };
+    return this.last.rows;
+  }
+
+  private trials(runs: readonly RunListRow[], caseId: string): readonly RunListRow[] {
     const { source } = this;
     const datasets = this.list.state.data?.datasets;
     if (!source || !datasets) return [];
@@ -77,7 +87,6 @@ export class EvalTrialScope implements ReactiveController {
       datasets.map(({ datasetId }) => datasetId),
     );
     const { all, byCase } = evalDatasetTrials(index, source);
-    const caseId = this.view.get(EVAL_DATASET_VIEW.caseId);
     return caseId ? (byCase.get(caseId) ?? []) : all;
   }
 

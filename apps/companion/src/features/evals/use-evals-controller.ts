@@ -9,6 +9,7 @@ import {
   EVAL_BENCH_VIEW,
   EVAL_DATASET_VIEW,
   EVAL_FILTER_VIEW,
+  EVAL_LIVE_VIEW,
   EVAL_PLAN_STATE,
   type EvalBenchComparison,
   type EvalBenchResult,
@@ -16,12 +17,16 @@ import {
   type EvalDatasetListResult,
   type EvalFilterGroup,
   evalLinkedPlan,
+  type EvalLiveGrouping,
   type EvalsTab,
   evalsTab,
   Methods,
   openEvalDatasetLaunch,
   openEvalsResults,
   openEvalsTab,
+  setAllEvalGroups,
+  setEvalGrouping,
+  setEvalGroupOpen,
   type ViewStateContext,
 } from '@farmslot/protocol';
 import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
@@ -142,6 +147,7 @@ export function useEvalsController() {
       bottomPadding: insets.bottom + spacing.xxxl,
       segment,
       mode,
+      grouping: view.get(EVAL_LIVE_VIEW.group),
       datasetId,
       launching: tab === 'plan' && Boolean(datasetId),
       plan,
@@ -167,6 +173,12 @@ export function useEvalsController() {
           values.set(EVAL_DATASET_VIEW.dataset, id);
           clearEvalListFilters(values);
         }),
+      setGrouping: (grouping: EvalLiveGrouping) =>
+        view.update((values) => setEvalGrouping(values, grouping), 'replace'),
+      setGroupOpen: (id: string, open: boolean) =>
+        view.update((values) => setEvalGroupOpen(values, id, open), 'replace'),
+      setAllGroups: (state: 'open' | 'closed') =>
+        view.update((values) => setAllEvalGroups(values, state), 'replace'),
       setSearch: (text: string) => view.set(EVAL_FILTER_VIEW.search, text, 'replace'),
       setFilter: ({ field }: EvalFilterGroup, value: string) => view.set(field, value, 'replace'),
       clearFilters: () =>

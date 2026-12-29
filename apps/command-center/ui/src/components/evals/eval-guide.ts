@@ -66,8 +66,8 @@ const STEPS: readonly { tab: EvalsTab; title: string; text: string; action: stri
   {
     tab: 'results',
     title: 'Inspect results',
-    text: 'Open live trials and scorecards in the right panel, beside their list.',
-    action: 'Live matrix',
+    text: 'Follow trials by case, or compare setups. A row opens in the right panel.',
+    action: 'Results',
   },
 ];
 

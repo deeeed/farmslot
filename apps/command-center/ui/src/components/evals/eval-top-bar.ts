@@ -9,7 +9,7 @@ import { planningChoiceStyles } from '../shared/planning-controls.js';
 const TABS: readonly { tab: EvalsTab; label: string; hint: string }[] = [
   { tab: 'datasets', label: 'Datasets', hint: 'Browse and edit saved cases' },
   { tab: 'plan', label: 'Launch', hint: 'Plan cases and arms' },
-  { tab: 'results', label: 'Live & Scorecards', hint: 'Follow trials and compare scores' },
+  { tab: 'results', label: 'Results', hint: 'Follow trials by case and compare setups' },
 ];
 
 /** The one header of the Evals page. */
@@ -50,17 +50,23 @@ export function renderEvalTopBar(
 
 type ResultsMode = ReturnType<typeof EVAL_DATASET_VIEW.mode.read>;
 
+const MODE_HINTS: Record<ResultsMode, string> = {
+  live: 'Every trial under the task it ran, with what changed on each relaunch.',
+  eval: 'How each runner, model and harness scores over its trials, with and without recipes.',
+};
+
 export function renderEvalResultsSwitch(mode: ResultsMode, select: (mode: ResultsMode) => void) {
   return html`<div class="evals-switch">
     ${renderChoiceButtons({
       options: ['live', 'eval'] as const,
       value: mode,
-      labels: { live: 'Live matrix', eval: 'Scorecards' },
+      labels: { live: 'Cases', eval: 'By setup' },
       ariaLabel: 'Results view',
       testId: 'evals-results',
       keys: true,
       onSelect: select,
     })}
+    <p data-testid="evals-results-hint">${MODE_HINTS[mode]}</p>
   </div>`;
 }
 
@@ -121,7 +127,16 @@ export const evalPageStyles = [
       border-bottom-color: ${unsafeCSS(colors.accent)};
     }
     .evals-switch {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 12px;
       padding: 10px 16px 0;
+    }
+    .evals-switch p {
+      margin: 0;
+      font-size: 12px;
+      color: ${unsafeCSS(colors.textSecondary)};
     }
     .choice-button {
       cursor: pointer;

@@ -70,21 +70,39 @@ function listModel(list: 'live' | 'scorecards', runs: readonly RunListRow[], que
   return evalsListModel({ list, runs, datasets: [], cases: [], trials: [] }, view);
 }
 
+/** The live list as its rows stand under each other. */
+async function renderLive(
+  { rows, filters }: ReturnType<typeof listModel>,
+  overrides: Partial<
+    React.ComponentProps<typeof import('./components/LiveSection').LiveRow>['actions']
+  >,
+) {
+  const { LiveRow, LiveSectionHeader } = await import('./components/LiveSection');
+  const actions = {
+    openRun: () => undefined,
+    openFamily: () => undefined,
+    clearFilters: () => undefined,
+    setGroupOpen: () => undefined,
+    ...overrides,
+  };
+  const header = { filters, state: { rows, runsLoading: false }, actions };
+  return renderToStaticMarkup(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(LiveSectionHeader, header),
+      ...rows.live.map((item) => React.createElement(LiveRow, { key: item.key, item, actions })),
+    ),
+  );
+}
+
 test('one experiment is one card: its source once, each arm with its own round and run', async () => {
-  const { LiveSection } = await import('./components/LiveSection');
   const runs = [trial('run-1', 'running', 'First arm', 0), trial('run-2', 'failed', 'Second', 1)];
   const opened: string[] = [];
-  const { rows, filters } = listModel('live', runs);
-  const model = {
-    filters,
-    state: { rows, runsLoading: false },
-    actions: {
-      openRun: (id: string) => opened.push(`run ${id}`),
-      openFamily: (id: string) => opened.push(`family ${id}`),
-      clearFilters: () => undefined,
-    },
-  };
-  const html = renderToStaticMarkup(React.createElement(LiveSection, model));
+  const html = await renderLive(listModel('live', runs), {
+    openRun: (id: string) => opened.push(`run ${id}`),
+    openFamily: (id: string) => opened.push(`family ${id}`),
+  });
   const count = (text: string) => html.split(text).length - 1;
   assert.equal(count('evals-live-group'), 1);
   assert.equal(count('BLIND'), 1);
@@ -98,24 +116,39 @@ test('one experiment is one card: its source once, each arm with its own round a
 });
 
 test('a live search with no match says how many trials it hides and offers the way back', async () => {
-  const { LiveSection } = await import('./components/LiveSection');
   const runs = [trial('run-1', 'running', 'First arm', 0), trial('run-2', 'failed', 'Second', 1)];
-  const { rows, filters } = listModel('live', runs, 'q=nothing');
   let cleared = 0;
-  const model = {
-    filters,
-    state: { rows, runsLoading: false },
-    actions: {
-      openRun: () => undefined,
-      openFamily: () => undefined,
-      clearFilters: () => cleared++,
-    },
-  };
-  const html = renderToStaticMarkup(React.createElement(LiveSection, model));
+  const html = await renderLive(listModel('live', runs, 'q=nothing'), {
+    clearFilters: () => cleared++,
+  });
   assert.match(html, /No trials match\. 2 hidden by filters\./);
   assert.doesNotMatch(html, /evals-live-group/);
   presses.get('evals-clear-filters')?.();
   assert.equal(cleared, 1);
+});
+
+test('a relaunch says what changed, and a folded case keeps only its heading', async () => {
+  const first = trial('run-1', 'done', 'First arm', 0);
+  const again = {
+    ...trial('run-2', 'done', 'Second', 1),
+    createdAt: '2026-01-02T00:00:00.000Z',
+    metrics: { runner: 'codex', model: 'gpt-6' },
+  } as RunListRow;
+  const open = listModel('live', [first, again]);
+  assert.deepEqual(
+    open.rows.live.map(({ kind }) => kind),
+    ['group', 'trial', 'trial'],
+  );
+  const toggled: unknown[] = [];
+  const html = await renderLive(open, {
+    setGroupOpen: (...args: [string, boolean]) => toggled.push(args),
+  });
+  assert.equal(html.split('evals-relaunch').length - 1, 1, 'only the second run follows another');
+  assert.match(html, /Model.*gpt-5\.5 →.*gpt-6/);
+  const [{ id }] = open.rows.groups;
+  presses.get(`evals-fold-${id}`)?.();
+  assert.deepEqual(toggled, [[id, false]]);
+  assert.equal(listModel('live', [first, again], `evalFlip=${id}`).rows.live.length, 1);
 });
 
 test('an unreadable benchmark archive leaves the live scorecards up', async () => {

@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 
 import {
+  evalTrialSetup,
   operatorRunView,
   type Run,
   type RunListRow,
@@ -46,9 +47,16 @@ interface ListedRun {
 /** A run's served row, its size and its version are derived once per change, not once per read. */
 const listed = new Map<string, ListedRun>();
 
-/** sha256 of the row's canonical JSON: the same digest as the protocol's `runListVersion`. */
-function rowVersion(row: Run): string {
-  return createHash('sha256').update(canonicalResourceJson(row)).digest('hex');
+/**
+ * sha256 of the row's canonical JSON: the same digest as the protocol's `runListVersion`, but for an
+ * eval trial. Its version covers the setup its row carries, so a row kept from before is read again.
+ */
+function rowVersion(run: Run): string {
+  const row = trimRunForList(run);
+  const setup = run.engineState?.evalExperiment && evalTrialSetup(run);
+  return createHash('sha256')
+    .update(canonicalResourceJson(setup ? { ...row, evalSetup: setup } : row))
+    .digest('hex');
 }
 
 /** A run's list row, size and version, derived only when the run changed since the last ones. */
@@ -63,7 +71,7 @@ function listedRun(run: Run): ListedRun {
     const row = runListRow(served);
     const derived: ListedRun = {
       stamp,
-      version: rowVersion(trimRunForList(served)),
+      version: rowVersion(served),
       row,
       bytes: Buffer.byteLength(JSON.stringify(row)),
       awaitedDisplay: awaitedEvalRunDisplay(run),

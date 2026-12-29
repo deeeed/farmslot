@@ -107,6 +107,16 @@ export type EvalSort = (typeof EVAL_SORTS)[number];
 /** Date order of every Evals list. It is no filter, so clearing those leaves it alone. */
 export const EVAL_SORT = viewChoiceField('evalSort', 'newest', EVAL_SORTS);
 
+export const EVAL_LIVE_GROUPINGS = ['case', 'batch'] as const;
+export type EvalLiveGrouping = (typeof EVAL_LIVE_GROUPINGS)[number];
+/** How the live trials are put together, and which of the groups are folded. */
+export const EVAL_LIVE_VIEW = {
+  group: viewChoiceField('evalGroup', 'case', EVAL_LIVE_GROUPINGS),
+  /** Whether a group is open unless `flipped` names it. */
+  groups: viewChoiceField('evalGroups', 'open', ['open', 'closed']),
+  flipped: viewListField('evalFlip', [], 'csv'),
+};
+
 /** Drops the search and filters of the list being left, so the next one opens whole. */
 export function clearEvalListFilters(values: Pick<ViewStateValues, 'set'>): void {
   for (const field of Object.values(EVAL_FILTER_VIEW)) values.set(field, '');

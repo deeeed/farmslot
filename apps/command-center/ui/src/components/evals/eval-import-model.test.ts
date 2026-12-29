@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { EvalCase, EvalDatasetGetResult } from '@farmslot/protocol';
+import type { EvalCase, EvalDatasetGetResult, EvalTrialRow } from '@farmslot/protocol';
 
 import {
   evalImportCase,
@@ -11,7 +11,6 @@ import {
   evalImportTargets,
   filterEvalImportTargets,
 } from './eval-import-model.js';
-import type { EvalTrialRow } from './eval-live-trials.js';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);

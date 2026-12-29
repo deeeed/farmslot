@@ -6,10 +6,11 @@ import {
   type EvalDatasetCase,
   type EvalDatasetGetResult,
   type EvalDatasetManifest,
-  evalRunDisplay,
-  evalRunProfile,
+  evalRangeKey,
+  evalTargetKeys,
+  type EvalTrialRow,
+  evalTrialTarget,
   isEvalTrialRun,
-  isFullCommit,
   isTerminalRunStatus,
   type RunListRow,
   viewChoiceField,
@@ -18,81 +19,10 @@ import {
 /** Set while the live matrix shows only the trials of the link's `dataset`, or of its `evalCase`. */
 export const EVAL_LIVE_SCOPE = viewChoiceField('from', '', ['', 'dataset']);
 
-export type EvalTrialRow = Pick<
-  RunListRow,
-  | 'id'
-  | 'project'
-  | 'familyId'
-  | 'ticketOrPr'
-  | 'flowType'
-  | 'completionPolicy'
-  | 'archivedAt'
-  | 'status'
-  | 'createdAt'
-  | 'engineState'
-  | 'startRef'
->;
-
-/** What a trial worked on, read from its list row. */
-export interface EvalTrialTarget {
-  project: string;
-  taskProfile: string;
-  repo: string | null;
-  prNumber: number | null;
-  baseSha: string | null;
-  caseId: string | null;
-  /** The dataset its launch named; null for most trials, which predate stored datasets. */
-  datasetId: string | null;
-  /** `base..head` of a review trial. */
-  range: string | null;
-}
-
-const commit = (value: string | undefined) => (isFullCommit(value) ? value.toLowerCase() : null);
-const rangeOf = (range?: { baseCommit?: string; headCommit?: string }) =>
-  range?.baseCommit && range.headCommit
-    ? `${range.baseCommit}..${range.headCommit}`.toLowerCase()
-    : null;
-
-export function evalTrialTarget(run: EvalTrialRow): EvalTrialTarget {
-  const display = evalRunDisplay(run);
-  const experiment = run.engineState?.evalExperiment;
-  return {
-    project: run.project,
-    taskProfile: evalRunProfile(run),
-    repo: display?.sourceRepo?.toLowerCase() ?? null,
-    prNumber: display?.sourcePrNumber ?? null,
-    baseSha:
-      commit(experiment?.blind?.baseSha) ??
-      commit(run.startRef?.resolvedSha) ??
-      commit(run.startRef?.requestedRef),
-    caseId: display?.caseId ?? null,
-    datasetId: experiment?.suiteId ?? null,
-    range: rangeOf(display?.reviewRange),
-  };
-}
-
 /** The dataset every compared trial was launched from; the link may still name another one. */
 export function evalComparedDataset(runs: readonly EvalTrialRow[]): string | null {
   const [first, ...others] = runs.map((run) => evalTrialTarget(run).datasetId);
   return first && others.every((id) => id === first) ? first : null;
-}
-
-type TargetFields = Omit<EvalTrialTarget, 'datasetId'>;
-
-/**
- * Two records with a key in common are the same work. A merged PR is one case whatever base its
- * trials started from, as in the gateway's own case identity; a pinned ref is told by its base.
- */
-export function evalTargetKeys(target: TargetFields): string[] {
-  const { project, taskProfile, repo, prNumber, baseSha, caseId, range } = target;
-  const key = (...parts: (string | number | null)[]) =>
-    JSON.stringify([project, taskProfile, range, ...parts]);
-  return [
-    // A launch records the stored id in lower case and cut to 80 characters.
-    ...(caseId ? [key('case', caseId.toLowerCase().slice(0, 80))] : []),
-    ...(repo && prNumber ? [key('pr', repo, prNumber)] : []),
-    ...(repo && !prNumber && baseSha ? [key('ref', repo, baseSha)] : []),
-  ];
 }
 
 type CaseFields = Pick<
@@ -116,7 +46,7 @@ export function evalCaseKeys(entry: CaseFields): string[] {
     prNumber: source.kind === 'merged-pr' ? source.prNumber : null,
     baseSha: evalCaseBaseSha(source)?.toLowerCase() ?? null,
     caseId: entry.caseId ?? null,
-    range: entry.taskProfile === 'review' ? rangeOf(entry) : null,
+    range: entry.taskProfile === 'review' ? evalRangeKey(entry) : null,
   });
 }
 

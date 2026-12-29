@@ -65,6 +65,8 @@ export const env = {
   FARMSLOT_DISABLE_ORCHESTRATION: '1',
   FARMSLOT_DISABLE_RUN_ENGINE_START: '1',
   FARMSLOT_GATEWAY_PROFILE: 'proof',
+  // It writes a few megabytes to a directory it removes, not a run archive.
+  FARMSLOT_HEAVY_WRITE_FLOOR_GB: '10',
   GATEWAY_HOST: '127.0.0.1',
   GATEWAY_PORT: String(port),
   TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json'),

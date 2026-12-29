@@ -4,7 +4,6 @@
  * what the run already knows and words the reply.
  */
 import {
-  githubPullUrl,
   HUMAN_GATE_DECISION_TYPE,
   parseGitHubPullUrl,
   type Run,
@@ -12,6 +11,8 @@ import {
   type RunAdoptPublishedPrResult,
   type RunDecision,
 } from '@farmslot/protocol';
+
+import { runPullRequest } from './run-pull-request';
 
 export const ADOPT_PUBLISHED_PR_ACTION = 'adopt-published-pr';
 
@@ -31,20 +32,6 @@ export interface PublishedPrAdoptionForm {
   prUrl: string;
   headSha: string;
   reason: string;
-}
-
-/** The PR the run or its gate already links, if any. */
-function linkedPrUrl(run: AdoptionRun, payload: { repo: string | null; prNumber: number | null }) {
-  const gate = run.engineState?.publishGate;
-  const link = run.links?.find(
-    ({ label, url }) => label.toLowerCase() === 'pr' && parseGitHubPullUrl(url),
-  );
-  if (gate?.humanPublicationAdoption) return gate.humanPublicationAdoption.prUrl;
-  if (link) return link.url;
-  const recorded = run.prPublications?.at(-1)?.pr;
-  if (recorded) return githubPullUrl(recorded);
-  const number = run.prNumber || gate?.prNumber || payload.prNumber;
-  return number && payload.repo ? githubPullUrl({ repo: payload.repo, number }) : undefined;
 }
 
 /**
@@ -70,7 +57,7 @@ export function publishedPrAdoption(
     run.engineState?.publishGate?.publicationStatus === 'pending_publish'
   )
     return null;
-  const linked = linkedPrUrl(run, payload);
+  const linked = runPullRequest(run, payload)?.url;
   if (!linked && !approvalWithheld) return null;
   return {
     prUrl: linked ?? (payload.repo ? `https://github.com/${payload.repo}/pull/` : ''),

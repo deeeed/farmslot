@@ -188,3 +188,22 @@ export function resolveRunPipelineSummaryDisplay(
 
   return { label: lifecycle.label, color: colors.textMuted };
 }
+
+/** The step a pipeline is about now: blocked, running or failed, else the next one, else the last. */
+export function pipelineFocusIndex(statuses: readonly RunStepDisplayStatus[]): number {
+  for (const status of ['blocked', 'running', 'failed', 'pending'] as const) {
+    const index = statuses.indexOf(status);
+    if (index >= 0) return index;
+  }
+  return statuses.length - 1;
+}
+
+/** How far a pipeline scrolls sideways to center a step, within what its content allows. */
+export function pipelineFocusOffset(
+  step: { x: number; width: number },
+  viewport: number,
+  content: number,
+): number {
+  const centered = step.x + step.width / 2 - viewport / 2;
+  return Math.max(0, Math.min(centered, content - viewport));
+}

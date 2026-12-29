@@ -9,12 +9,13 @@ import {
   type EvalDatasetSummary,
   type EvalFilterGroup,
   evalReferenceView,
+  type EvalTrialRow,
   filterEvalCases,
   sortEvalCases,
   type ViewStateValues,
 } from '@farmslot/protocol';
 
-import type { EvalDatasetTrials, EvalStoredDataset, EvalTrialRow } from './eval-live-trials.js';
+import type { EvalDatasetTrials, EvalStoredDataset } from './eval-live-trials.js';
 import { canonicalSourceIdentity } from './eval-suite-helpers.js';
 
 type Values = Pick<ViewStateValues, 'get'>;

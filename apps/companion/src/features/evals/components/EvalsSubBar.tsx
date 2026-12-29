@@ -1,7 +1,11 @@
 import React from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
-import type { EvalFilterGroup } from '@farmslot/protocol';
+import {
+  EVAL_LIVE_GROUPING_LABELS,
+  EVAL_LIVE_GROUPINGS,
+  type EvalFilterGroup,
+} from '@farmslot/protocol';
 
 import { InlineSearchInput } from '../../../components/InlineSearchInput';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
@@ -20,7 +24,7 @@ const SEGMENTS: readonly {
   {
     value: 'results',
     label: 'Results',
-    accessibilityLabel: 'Live and Scorecards',
+    accessibilityLabel: 'Results by case or by setup',
     testID: 'evals-segment-results',
   },
 ];
@@ -30,9 +34,14 @@ const MODES: readonly {
   accessibilityLabel?: string;
   testID: string;
 }[] = [
-  { value: 'live', label: 'Live', accessibilityLabel: 'Live matrix', testID: 'evals-mode-live' },
-  { value: 'eval', label: 'Scorecards', testID: 'evals-mode-scorecards' },
+  { value: 'live', label: 'Cases', testID: 'evals-mode-live' },
+  { value: 'eval', label: 'By setup', testID: 'evals-mode-scorecards' },
 ];
+/** One line under the large title, for the open half of the results. */
+export const MODE_HINTS: Record<EvalsResultsMode, string> = {
+  live: 'Every trial under the task it ran, with what changed on each relaunch.',
+  eval: 'How each runner, model and harness scores over its trials, with and without recipes.',
+};
 
 function Chip({
   label,
@@ -87,12 +96,54 @@ function FilterChips({ group, model }: { group: EvalFilterGroup; model: EvalsScr
   );
 }
 
+/** How the live trials are grouped, the way to one group, and folding all of them. */
+function LiveChips({ model, onJump }: { model: EvalsScreenModel; onJump: () => void }) {
+  const { state, actions } = model;
+  const { live, groups } = state.rows;
+  const anyOpen = live.some((item) => item.kind === 'group' && item.open);
+  const noun = state.grouping === 'case' ? 'case' : 'batch';
+  return (
+    <View style={styles.group}>
+      {EVAL_LIVE_GROUPINGS.map((grouping) => (
+        <Chip
+          key={grouping}
+          testID={`evals-group-${grouping}`}
+          accessibilityLabel={`Group trials ${EVAL_LIVE_GROUPING_LABELS[grouping].toLowerCase()}`}
+          label={EVAL_LIVE_GROUPING_LABELS[grouping]}
+          selected={state.grouping === grouping}
+          onPress={() => actions.setGrouping(grouping)}
+        />
+      ))}
+      {groups.length > 1 ? (
+        <Chip
+          testID="evals-jump"
+          accessibilityLabel={`Jump to a ${noun}`}
+          label={`Jump to ${noun}…`}
+          selected={false}
+          onPress={onJump}
+        />
+      ) : null}
+      {groups.length ? (
+        <Chip
+          testID="evals-fold-all"
+          accessibilityLabel={anyOpen ? 'Collapse all groups' : 'Expand all groups'}
+          label={anyOpen ? 'Collapse all' : 'Expand all'}
+          selected={false}
+          onPress={() => actions.setAllGroups(anyOpen ? 'closed' : 'open')}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 /** Where you are in Evals, and what the list below shows: two rows and one line of chips. */
 export function EvalsSubBar({
   model,
   search,
+  onJump,
 }: {
   model: EvalsScreenModel;
+  onJump: () => void;
   search: CollapsibleSearchBinding;
 }) {
   const { state, filters, actions } = model;
@@ -133,6 +184,7 @@ export function EvalsSubBar({
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.groups}
         >
+          {state.openList === 'live' ? <LiveChips model={model} onJump={onJump} /> : null}
           {filters.groups.map((group) => (
             <FilterChips key={group.field.key} group={group} model={model} />
           ))}

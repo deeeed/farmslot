@@ -34,6 +34,7 @@ const STATE = `const testText=n=>text(id(n));
     cards:ids('eval-dataset-card').length,counts:ids('eval-live-count').map(text),
     caseRows:ids('eval-case-row').map(e=>text(e.querySelector('[data-testid=eval-live-count]'))),
     caseTrials:ids('eval-case-live-trial').map(text),trials:ids('eval-live-trial').map(text),
+    total:Number(id('eval-live-controls')?.dataset.total??0),
     scope:testText('eval-trial-scope'),match:testText('eval-match-count'),
     detail:all.some(e=>e.tagName==='RUN-DETAIL'&&shown(e)),
     targets:ids('eval-import-target').map(text),problems:ids('eval-import-problem').map(text),
@@ -170,11 +171,14 @@ async function proveCounts(context, size) {
   const count = `${CHECKOUT_CARD}.querySelector('[data-testid=eval-live-count]')`;
   assert.equal(await drive.read(`return text(${count})`), COUNTS);
   await drive.click(count);
-  const live = await drive.reach((s) => s.trials.length === 4, 'only its trials');
+  const live = await drive.reach((s) => s.total === 4 && s.trials.length, 'only its trials');
   assert.match(live.scope, /^4 live trials of Checkout regressions/);
   assert.match(live.hash, /from=dataset/);
   await open(context, live.hash);
-  await drive.reach((s) => s.trials.length === 4, 'the narrowed matrix survives a reload');
+  await drive.reach(
+    (s) => s.total === 4 && s.trials.length,
+    'the narrowed matrix survives a reload',
+  );
   await drive.click("ids('eval-open-trial')[0]");
   await drive.reach(
     (s) => s.detail && /run=/.test(s.hash) && /from=dataset/.test(s.hash),
@@ -198,7 +202,7 @@ async function proveCounts(context, size) {
   await drive.click(test('eval-split-close'));
   await drive.reach((s) => s.trials.length === 1 && /Checkout case 101/.test(s.scope), 'its case');
   await drive.click(test('eval-scope-clear'));
-  await drive.reach((s) => s.trials.length === 27 && !s.scope, 'every trial again');
+  await drive.reach((s) => s.total === 27 && !s.scope, 'every trial again');
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   await drive.reach((s) => s.caseRows.length === 25, 'the matrix');
   await drive.click(
@@ -212,7 +216,7 @@ async function proveCounts(context, size) {
   await open(context, `#evals?view=datasets&dataset=${runs.dataset}`);
   await drive.click(test('evals-tab-results'));
   await drive.click(test('evals-results-live'));
-  await drive.reach((s) => s.trials.length === 27 && !s.scope, 'the whole matrix');
+  await drive.reach((s) => s.total === 27 && !s.scope, 'the whole matrix');
   log(`${size}-counts`);
 }
 
@@ -238,10 +242,7 @@ async function proveGuide(context, size) {
   await drive.click(test('evals-guide-toggle'));
   await drive.reach((s) => s.guide === 1, 'open again');
   await drive.click(test('evals-guide-results'));
-  await drive.reach(
-    (s) => s.tab === 'Live & Scorecards' && s.trials.length === 27,
-    'step 3 opens it',
-  );
+  await drive.reach((s) => s.tab === 'Results' && s.total === 27, 'step 3 opens it');
   await drive.click(test('evals-guide-dismiss'));
   await drive.reach((s) => !s.guide, 'dismissed again');
   log(`${size}-guide`);

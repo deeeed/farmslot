@@ -13,6 +13,7 @@ import type {
 } from '../contracts/runs.js';
 
 import { evalFixRounds } from './eval-run-groups.js';
+import { evalTrialSetup } from './eval-run-setup.js';
 import {
   firstRunEvidenceVisualPair,
   listStepArtifactPaths,
@@ -166,7 +167,8 @@ function summaryRunDecision(stored: RunDecision): RunListDecision {
   };
 }
 
-function summaryEngineState(engineState: Run['engineState']): RunListEngineState | undefined {
+function summaryEngineState(run: Run): RunListEngineState | undefined {
+  const { engineState } = run;
   if (!engineState) return undefined;
   /* eslint-disable @typescript-eslint/no-unused-vars */
   const {
@@ -179,13 +181,22 @@ function summaryEngineState(engineState: Run['engineState']): RunListEngineState
     ...rest
   } = engineState;
   /* eslint-enable @typescript-eslint/no-unused-vars */
-  // Only the operator's display metadata and round count: the link also holds blind inputs and
-  // host paths.
+  // Only the operator's display metadata, setup and round count: the link also holds blind inputs
+  // and host paths.
   const display = evalExperiment?.display;
   const fixRounds = evalFixRounds(evalExperiment);
+  const setup = display ? evalTrialSetup(run) : null;
   const kept = {
     ...rest,
-    ...(display ? { evalExperiment: { display, ...(fixRounds ? { fixRounds } : {}) } } : {}),
+    ...(display
+      ? {
+          evalExperiment: {
+            display,
+            ...(fixRounds ? { fixRounds } : {}),
+            ...(setup ? { setup } : {}),
+          },
+        }
+      : {}),
   };
   if (!publishGate) return kept;
   const {
@@ -344,7 +355,7 @@ export function runListSummaryRow(run: Run): RunListRow {
     };
   });
   const decisions = run.decisions.map(summaryRunDecision);
-  const engineState = summaryEngineState(run.engineState);
+  const engineState = summaryEngineState(run);
   const ticketData = summaryTicketData(run.ticketData);
   const agentContexts = summaryAgentContexts(run.agentContexts);
   const reviewResult = run.reviewResult
