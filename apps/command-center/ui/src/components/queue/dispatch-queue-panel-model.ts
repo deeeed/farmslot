@@ -60,6 +60,55 @@ export function queueSlotChip(item: QueueItem): { text: string; title: string } 
   return { text: slots.length === 1 ? slots[0] : `${slots.length} slots`, title: allowed };
 }
 
+/** Why no slot can take the item now, or an empty string. Items placed off slots are not judged. */
+export function queueBlocker(item: QueueItem, slots: readonly SlotStatus[]): string {
+  if (queueItemPlacementLock(item)) return '';
+  const candidates = slots.filter((slot) => {
+    if (slot.project !== item.project) return false;
+    if (item.slotId) return slot.slot === item.slotId;
+    if (item.allowedSlots?.length) return item.allowedSlots.includes(slot.slot);
+    return true;
+  });
+  if (candidates.length === 0) return 'waiting for visible allowed slot(s)';
+  return candidates.some((slot) => isSlotReady(slot)) ? '' : 'waiting for allowed slot(s)';
+}
+
+/** The longest compact queue that opens expanded, so it does not push the runs off screen. */
+const EXPANDED_ROWS_MAX = 3;
+
+/** Whether a compact queue shows its summary; `choice` is the operator's own toggle, if any. */
+export function queueMinimized(compact: boolean, rows: number, choice: boolean | null): boolean {
+  return compact && rows > 0 && (choice ?? rows > EXPANDED_ROWS_MAX);
+}
+
+function topCounts<T>(
+  items: readonly QueueItem[],
+  pick: (item: QueueItem) => T | null,
+): { value: T; count: number }[] {
+  const groups = new Map<string, { value: T; count: number }>();
+  for (const item of items) {
+    const value = pick(item);
+    if (value === null) continue;
+    const key = JSON.stringify(value);
+    const group = groups.get(key) ?? { value, count: 0 };
+    group.count++;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 2);
+}
+
+/** What a minimized queue says about its rows, which come in queue order. */
+export function queueSummary(rows: readonly QueueItem[], slots: readonly SlotStatus[]) {
+  return {
+    total: rows.length,
+    projects: topCounts(rows, (item) => item.project),
+    engines: topCounts(rows, ({ runner, model }) => (runner || model ? { runner, model } : null)),
+    waiting: rows.filter((item) => queueBlocker(item, slots)).length,
+    next: rows[0] ? queueItemLabel(rows[0]) : '',
+    more: Math.max(0, rows.length - 1),
+  };
+}
+
 export function isSlotReady(slot: SlotStatus): boolean {
   return (
     slot.enabled !== false &&

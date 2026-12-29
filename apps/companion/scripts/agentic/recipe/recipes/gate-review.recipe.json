@@ -903,12 +903,6 @@
         "intent": "Open package and evidence details on demand.",
         "next": "wait-bypass-summary"
       },
-      "open-gate-more-actions": {
-        "action": "ui.press",
-        "test_id": "companion-gate-review-more-actions",
-        "intent": "Open secondary gate actions on demand.",
-        "next": "press-extra-review"
-      },
       "open-bypass-more-actions": {
         "action": "ui.press",
         "test_id": "companion-gate-review-more-actions",
@@ -937,7 +931,7 @@
         },
         "intent": "Require the gateway state readback to pass.",
         "proves": ["approve-guard"],
-        "next": "open-gate-more-actions"
+        "next": "press-extra-review"
       },
       "verify-hold-checked": {
         "action": "assert_output",

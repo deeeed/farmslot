@@ -4,12 +4,18 @@ import { test } from 'node:test';
 import type { BacklogItem, QueueItem } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
+import { litButtonClick, litText } from '../../testing/lit-text.js';
+
 import {
   graphContext,
   isOrphanedBacklogQueueItemForUi,
+  queueBlocker,
+  queueMinimized,
   queueRemoveRequestForUi,
   queueSlotChip,
+  queueSummary,
 } from './dispatch-queue-panel-model.js';
+import { renderQueueSummary, renderQueueToggle } from './dispatch-queue-panel-summary.js';
 
 function queueItem(overrides: Partial<QueueItem> = {}): QueueItem {
   return {
@@ -112,4 +118,61 @@ test('an item that does not run on a slot says where it runs instead of any slot
 test('the context line leaves the runner and model to their badge', () => {
   const item = queueItem({ runner: 'pi', model: 'm1', effort: 'high', workNodeId: 'n1' });
   assert.equal(graphContext(item, [], []), 'node:n1');
+});
+
+test('a compact queue opens minimized only above three rows, and a toggle always wins', () => {
+  assert.equal(queueMinimized(true, 3, null), false);
+  assert.equal(queueMinimized(true, 4, null), true);
+  assert.equal(queueMinimized(true, 22, false), false, 'expanded by the operator');
+  assert.equal(queueMinimized(true, 1, true), true, 'minimized by the operator');
+  assert.equal(queueMinimized(true, 0, true), false, 'an empty queue has nothing to minimize');
+  assert.equal(queueMinimized(false, 22, null), false, 'the full panel never minimizes');
+});
+
+test('the minimized queue says how much is queued, for what, and what is next', () => {
+  const rows = Array.from({ length: 22 }, (_, index) =>
+    queueItem({
+      id: `q-${index}`,
+      label: `Item ${index}`,
+      project: index < 15 ? 'app' : index < 21 ? 'farm' : 'rare',
+      ...(index < 12 ? { runner: 'pi', model: 'm1' } : {}),
+    }),
+  );
+  const summary = queueSummary(rows, []);
+  assert.deepEqual(summary, {
+    total: 22,
+    projects: [
+      { value: 'app', count: 15 },
+      { value: 'farm', count: 6 },
+    ],
+    engines: [{ value: { runner: 'pi', model: 'm1' }, count: 12 }],
+    waiting: 22,
+    next: 'Item 0',
+    more: 21,
+  });
+  let expanded = 0;
+  const view = renderQueueSummary(summary, () => expanded++);
+  const text = litText(view).replace(/\s+/g, ' ');
+  for (const shown of ['22 queued', 'app ×15', '22 waiting', 'Next: Item 0', '+21 more'])
+    assert.ok(text.includes(shown), shown);
+  assert.match(text, /Show all 22/);
+  litButtonClick(view, 'queue-show-all')?.();
+  assert.equal(expanded, 1);
+});
+
+test('the toggle names its action and says whether the queue is expanded', () => {
+  let toggled = 0;
+  const minimized = renderQueueToggle(true, 'Upcoming Work', () => toggled++);
+  assert.match(litText(minimized), /aria-expanded=false[^>]*aria-label=Expand Upcoming Work/s);
+  assert.match(
+    litText(renderQueueToggle(false, 'Upcoming Work', () => {})),
+    /aria-expanded=true[^>]*aria-label=Minimize Upcoming Work/s,
+  );
+  litButtonClick(minimized, 'queue-toggle')?.();
+  assert.equal(toggled, 1);
+});
+
+test('only an item that runs on slots is said to wait for one', () => {
+  assert.match(queueBlocker(queueItem(), []), /waiting/);
+  assert.equal(queueBlocker(queueItem({ flowType: 'review-pr' }), []), '');
 });

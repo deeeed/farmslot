@@ -38,6 +38,33 @@ export const dispatchQueuePanelStyles = css`
   .error {
     color: ${unsafeCSS(colors.statusFail)};
   }
+  .queue-head .title {
+    margin-right: auto;
+  }
+  .summary {
+    display: grid;
+    gap: 6px;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+  }
+  .summary strong {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .engine-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .summary-next {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .summary-next > .meta,
+  .summary-next > button {
+    flex-shrink: 0;
+  }
   .rows {
     display: grid;
     gap: 6px;
