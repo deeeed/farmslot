@@ -123,6 +123,21 @@ function contentMismatchMessage(
   );
 }
 
+/** A person's attestation never settles a check for a service continuing the same receipt. */
+function runForAdopter(run: Run, adopter: PublicationAdopter): Run {
+  const publishGate = run.engineState?.publishGate;
+  const adoption = publishGate?.humanPublicationAdoption;
+  if (adopter.subjectKind !== 'service' || !adoption?.attested) return run;
+  const { attested: _attested, ...unattested } = adoption;
+  return {
+    ...run,
+    engineState: {
+      ...run.engineState,
+      publishGate: { ...publishGate, humanPublicationAdoption: unattested },
+    },
+  };
+}
+
 function unavailableReadiness(error: unknown): RunGatePrerequisiteReason[] {
   return [
     {
@@ -380,7 +395,7 @@ export async function runAdoptPublishedPr(
     try {
       result.refusals = await (
         dependencies.continuationRefusals ?? adoptedPublicationContinuationRefusals
-      )(run);
+      )(runForAdopter(run, approver));
     } catch (error) {
       result.refusals = unavailableReadiness(error);
     }

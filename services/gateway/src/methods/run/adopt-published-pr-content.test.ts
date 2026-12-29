@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  type DeterministicChecklistCheck,
   FLOW_STEPS,
   type HumanPublicationAdoptionReceipt,
   reviewDiffHash,
@@ -16,9 +17,8 @@ import {
   type RunAdoptPublishedPrParams,
 } from '@farmslot/protocol';
 
-import type { GitHubService, RestServiceOpts } from '../../integrations/github-client.js';
-
 import { privatePool } from '../../core/private-pool.test-support.js';
+import type { GitHubService, RestServiceOpts } from '../../integrations/github-client.js';
 
 // The owned-slot tests below read this file's own slot row and project, never the runner's shared ones.
 const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'adopt-slot-')));
@@ -35,7 +35,7 @@ const { createRun, getRun, updateRun } = await import('../../runs/store.js');
 const { makeReadyGatePackage, deleteTestRunIfPresent, retainRunFixture } =
   await import('../../run-engine/test-fixtures.js');
 const { buildCIWatchChainedRunParams } = await import('../../run-engine/ci-watch-chain.js');
-const { collectRunGateReadiness } = await import('../../run-engine/gate-prerequisites.js');
+const { collectRunGateReadiness, RunGateNotReadyError } = await import('../../run-engine/gate-prerequisites.js');
 const { executeFinalizeStep } = await import('../../run-engine/finalize-step.js');
 const { latestResolvedHumanGateDecision } = await import('../../run-engine/decision-replay.js');
 const { requiresPublicationApproval } = await import('../../run-engine/publication-policy.js');
@@ -45,6 +45,7 @@ const { beginRunArchive, endRunArchive } = await import('../../run-lifecycle/arc
 const { updateSlotStatus } = await import('../../core/state.js');
 const { DeterministicGateBlockedError, resolveWorkerTerminalContract } =
   await import('../../tasks/worker-terminal-contract.js');
+type FinalizeStepContext = import('../../run-engine/finalize-step.js').FinalizeStepContext;
 type Dependencies = import('./adopt-published-pr.js').PublicationAdoptionDependencies;
 
 const reviewedHead = 'a'.repeat(40);
@@ -783,21 +784,17 @@ test('an attested merged PR still answers to every other continuation guard', as
   assert.deepEqual(await codes(run), ['publication-continuation-not-owner']);
 });
 
-test('finalize judges an adopted interactive run by its continuation checks alone', async (t) => {
+test('finalize waives only the stale receipt of an interactive run whose merged PR was attested', async (t) => {
   const owned = await ownedSlotRun(t, {
     mode: 'interactive',
-    steps: FLOW_STEPS.dev.map((name) => ({
-      name,
-      status: name === 'finalize' ? 'pending' : 'done',
-    })),
+    engineState: { generation: 1 },
+    steps: FLOW_STEPS.dev.map((name) => ({ name, status: name === 'finalize' ? 'pending' : 'done' })),
   });
-  // No publication approval applies to this run, so finalize would re-read the ordinary gate.
+  // No publication approval applies to this run, so finalize reads the ordinary gate as well.
   assert.equal(requiresPublicationApproval(owned), false);
-  const finalize = () =>
+  const finalize = (assertGatePrerequisites?: FinalizeStepContext['assertGatePrerequisites']) =>
     executeFinalizeStep(owned.id, {
-      assertGatePrerequisites: async () => {
-        throw new Error('ordinary gate read');
-      },
+      assertGatePrerequisites,
       broadcastFn: () => {
         throw new Error('finalization started');
       },
@@ -807,7 +804,84 @@ test('finalize judges an adopted interactive run by its continuation checks alon
       refreshRunLinks: async () => {},
       stepPartialIO: new Map(),
     });
-  await assert.rejects(finalize(), /ordinary gate read/);
+  await assert.rejects(finalize(), /ci\.local_check\) is stale/);
   await runAdoptPublishedPr(attestedRequest(owned), noop, live());
   await assert.rejects(finalize(), /finalization started/);
+  // An unproven claim beside the stale receipt still refuses.
+  await assert.rejects(
+    finalize(async (run) => {
+      const readiness = await collectRunGateReadiness(run, null);
+      assert.deepEqual(
+        readiness.reasons.map((reason) => reason.code),
+        ['deterministic-stale'],
+      );
+      throw new RunGateNotReadyError(readiness, [
+        ...readiness.reasons,
+        { code: 'evidence-policy-unsatisfied', prerequisite: 'evidence', message: 'Unproven claim.' },
+      ]);
+    }),
+    /Unproven claim/,
+  );
+});
+
+test('a service retry never continues past stale receipts on a person attestation', async (t) => {
+  const run = await ownedSlotRun(t);
+  const refusing = live({
+    compareContent: async () => ({ differingFiles: [] }),
+    continuationRefusals: async () => [
+      { code: 'run-work-progressing', prerequisite: 'lifecycle', message: 'Held for the test' },
+    ],
+  });
+  // The person attests the current head, which also matches: a service may retry this receipt.
+  const { receipt } = await runAdoptPublishedPr(
+    { ...attestedRequest(run), headSha: prHead } as RunAdoptPublishedPrParams,
+    noop,
+    refusing,
+  );
+  assert.equal(receipt.attested, true);
+  assert.equal(receipt.match?.type, 'content-match');
+  const service = { ...approver, principalId: 'service', subjectKind: 'service' as const };
+  const retried = await runAdoptPublishedPr(
+    contentRequest(run),
+    noop,
+    live({ authorizePublicationAdoption: () => service }),
+  );
+  assert.equal(retried.continuation, 'refused');
+  assert.deepEqual(
+    retried.refusals.map((reason) => reason.code),
+    ['deterministic-stale'],
+  );
+  assert.deepEqual(retried.receipt, receipt);
+  const person = await runAdoptPublishedPr(contentRequest(run), noop, live());
+  assert.equal(person.run.status, 'done');
+});
+
+test('a no-change run keeps its missing acceptance ledger excused after an attested merge', async (t) => {
+  const { run } = await fixture(t);
+  await runAdoptPublishedPr(attestedRequest(run), noop, dependencies(resolvedDiff));
+  const adopted = getRun(run.id)!;
+  let excused: boolean | undefined;
+  await collectRunGateReadiness(
+    { ...adopted, metrics: { ...adopted.metrics, disposition: 'already_fixed' } },
+    null,
+    {
+      deterministic: async () => [
+        {
+          checklist: 'CHECKLIST.md',
+          stepNumber: 1,
+          reference: 'ci.local_check',
+          command: 'echo passed',
+          status: 'missing',
+        } as DeterministicChecklistCheck,
+      ],
+      heldCheckout: async () => null,
+      acceptance: async (_run, options) => {
+        excused = options?.allowMissingLedger;
+        return { criteria: [], ledger: null, issues: [] };
+      },
+      progress: async () => ({ kind: 'idle' }),
+    },
+    'post-publication',
+  );
+  assert.equal(excused, true);
 });
