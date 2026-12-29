@@ -9,10 +9,49 @@ import { HeaderBackButton } from '../../components/FallbackHeaderBack';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { colors } from '../../lib/theme';
+import { ProjectBadge } from '../runs/components/ProjectBadge';
+import { EngineBadge, FlowBadge, QueueSlotBadge, TintedBadge } from '../runs/components/RunBadges';
 
 import { planningListStyles as styles } from './styles/planning-lists';
 import { QueueItemSheet } from './QueueItemSheet';
 import type { useDispatchQueueController } from './use-dispatch-queue-controller';
+
+const STATUS_COLORS: Record<QueueItem['status'], string> = {
+  queued: colors.accent,
+  dispatching: colors.statusOk,
+  cancelled: colors.textMuted,
+};
+
+/** The ticket and queue ids stay out of the card; the sheet it opens has the item's details. */
+function QueueCardBody({ item }: { item: QueueItem }) {
+  return (
+    <>
+      <View style={styles.cardTop}>
+        <View style={[styles.badges, styles.badgesGrow]}>
+          <ProjectBadge project={item.project} />
+          <FlowBadge flow={item.flowType} />
+          {item.queueKind === 'eval-cell' ? (
+            <TintedBadge text="EVAL" color={colors.accent} label="Eval cell" />
+          ) : null}
+        </View>
+        <TintedBadge
+          text={item.status}
+          color={STATUS_COLORS[item.status]}
+          label={`Status ${item.status}`}
+        />
+      </View>
+      <Text style={styles.heading} numberOfLines={2}>
+        {item.label || item.ticketOrPr}
+      </Text>
+      <View style={styles.badges}>
+        <EngineBadge runner={item.runner} model={item.model} effort={item.effort ?? null} />
+        <QueueSlotBadge item={item} />
+        <TintedBadge text={`Priority ${item.priority}`} color={colors.textMuted} />
+      </View>
+      {item.waitingReason ? <Text style={styles.waiting}>{item.waitingReason}</Text> : null}
+    </>
+  );
+}
 
 export default function DispatchQueueScreen({
   screen,
@@ -71,15 +110,7 @@ export default function DispatchQueueScreen({
             accessibilityHint="Opens this item to view or edit it"
             onPress={() => setEditing(item)}
           >
-            <Text style={styles.heading}>{item.label || item.ticketOrPr}</Text>
-            <Text style={styles.status}>{item.status}</Text>
-            <Text style={styles.meta}>
-              {item.project} · {item.flowType} · Priority {item.priority}
-            </Text>
-            <Text style={styles.ref}>{item.ticketOrPr}</Text>
-            <Text style={styles.ref}>{item.id}</Text>
-            {item.waitingReason ? <Text style={styles.meta}>{item.waitingReason}</Text> : null}
-            <Text style={styles.buttonText}>Edit</Text>
+            <QueueCardBody item={item} />
           </Pressable>
         )}
       />

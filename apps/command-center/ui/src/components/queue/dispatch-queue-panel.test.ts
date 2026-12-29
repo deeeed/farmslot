@@ -5,8 +5,10 @@ import type { BacklogItem, QueueItem } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
 import {
+  graphContext,
   isOrphanedBacklogQueueItemForUi,
   queueRemoveRequestForUi,
+  queueSlotChip,
 } from './dispatch-queue-panel-model.js';
 
 function queueItem(overrides: Partial<QueueItem> = {}): QueueItem {
@@ -77,4 +79,25 @@ test('queue panel remove routing chooses backlog dequeue, orphan remove, or dire
     method: Methods.DISPATCH_QUEUE_REMOVE,
     params: { itemId: 'queue-direct' },
   });
+});
+
+test('the slot chip names the preferred slot, then the allowed ones, with all of them in its title', () => {
+  assert.deepEqual(queueSlotChip(queueItem()), { text: 'Any slot', title: 'Any eligible slot' });
+  assert.deepEqual(queueSlotChip(queueItem({ allowedSlots: ['a-1'] })), {
+    text: 'a-1',
+    title: 'Allowed slots: a-1',
+  });
+  assert.deepEqual(queueSlotChip(queueItem({ allowedSlots: ['a-1', 'a-2'] })), {
+    text: '2 slots',
+    title: 'Allowed slots: a-1, a-2',
+  });
+  assert.deepEqual(queueSlotChip(queueItem({ slotId: 'a-2', allowedSlots: ['a-1', 'a-2'] })), {
+    text: 'a-2',
+    title: 'Preferred slot: a-2. Allowed slots: a-1, a-2',
+  });
+});
+
+test('the context line leaves the runner and model to their badge', () => {
+  const item = queueItem({ runner: 'pi', model: 'm1', effort: 'high', workNodeId: 'n1' });
+  assert.equal(graphContext(item, [], []), 'node:n1');
 });

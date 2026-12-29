@@ -3,7 +3,6 @@ import {
   Methods,
   type QueueItem,
   reasoningEffortLabel,
-  runnerModelEffortParts,
   type SlotStatus,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
@@ -39,15 +38,17 @@ export function queueItemLabel(item: QueueItem): string {
   );
 }
 
-export function slotsText(item: QueueItem): string {
+/** Where the item may run, short enough for a chip, with every slot in the title. */
+export function queueSlotChip(item: Pick<QueueItem, 'slotId' | 'allowedSlots'>): {
+  text: string;
+  title: string;
+} {
   const slots = item.allowedSlots ?? [];
-  if (slots.length === 0) return 'Any eligible slot';
-  if (slots.length === 1) return `1 slot: ${slots[0]}`;
-  return `${slots.length} slots`;
-}
-
-export function kindLabel(item: QueueItem): string {
-  return item.queueKind === 'eval-cell' ? 'eval' : item.flowType;
+  const allowed = slots.length ? `Allowed slots: ${slots.join(', ')}` : 'Any eligible slot';
+  if (item.slotId)
+    return { text: item.slotId, title: `Preferred slot: ${item.slotId}. ${allowed}` };
+  if (slots.length === 0) return { text: 'Any slot', title: allowed };
+  return { text: slots.length === 1 ? slots[0] : `${slots.length} slots`, title: allowed };
 }
 
 export function isSlotReady(slot: SlotStatus): boolean {
@@ -74,9 +75,6 @@ export function graphContext(
     graph ? `graph:${graph.graph.title}` : item.workGraphId ? `graph:${item.workGraphId}` : '',
     item.workNodeId ? `node:${item.workNodeId}` : '',
     backlog?.title ? `spec:${backlog.title}` : '',
-    item.runner || item.model || item.effort
-      ? `exec:${runnerModelEffortParts(item.runner, item.model, item.effort).join('/')}`
-      : '',
     item.reviewSequence?.length
       ? `reviews:${item.reviewSequence
           .map((review) =>

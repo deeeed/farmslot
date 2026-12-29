@@ -2,3 +2,6 @@
 - When publish is withheld, the gate says why right above its buttons on every tab.
 - A lone extra gate action such as Hold shows directly instead of behind More actions.
 - Adopt a PR that is already published on GitHub from the publish gate, with its URL, head SHA and your reason.
+- Dispatch queue cards show the project, flow, runner, model, effort, slot, priority and status as badges, with a readable title and the reason an item waits.
+- The queue banner shows each waiting item's project color, flow, title and slot or model.
+- Run cards show the model beside the runner, and the Runs screen shows its counts once.

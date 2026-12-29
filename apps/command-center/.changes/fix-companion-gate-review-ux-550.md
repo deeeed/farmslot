@@ -1,0 +1,1 @@
+- Dispatch queue rows show the project, flow, runner, model, effort and slot as the same badges Runs and Evals use.
