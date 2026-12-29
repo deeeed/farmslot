@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 type ToolCall = { toolName: string; input: Record<string, unknown> };
 type Handler = (event: ToolCall, ctx: { cwd: string }) => { reason: string } | undefined;
+type PromptEvent = { systemPromptOptions: { contextFiles: { path: string; content: string }[] } };
 
 /** The extension boundary preparation writes, and the directories a trial's worker has. */
 async function guard(t: TestContext, noRecipes = false) {
@@ -58,8 +59,13 @@ runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.
   const module = path.join(root, 'guard.mjs');
   copyFileSync(path.join(root, 'extensions/farmslot-blind-tmp-guard.js'), module);
   const handlers: Handler[] = [];
+  const filters: ((event: PromptEvent) => void)[] = [];
   const { default: register } = await import(pathToFileURL(module).href);
-  register({ on: (_event: string, handler: Handler) => handlers.push(handler) });
+  const listeners: Record<string, { push(handler: unknown): void }> = {
+    tool_call: handlers,
+    before_agent_start: filters,
+  };
+  register({ on: (event: string, handler: unknown) => listeners[event]!.push(handler) });
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = temporary;
   t.after(() => {
@@ -69,7 +75,15 @@ runpy.run_path(sys.argv[1], run_name='fixture')['write_blind_pi_guard'](pathlib.
   const call = (toolName: string, input: Record<string, unknown>) =>
     // As Pi does: the first handler that blocks decides.
     handlers.map((handler) => handler({ toolName, input }, { cwd })?.reason).find(Boolean);
-  return { temporary, cwd, ref, call };
+  /** The instruction files left of the ones Pi found. */
+  const instructions = (...files: string[]) => {
+    const systemPromptOptions = {
+      contextFiles: files.map((file) => ({ path: file, content: '' })),
+    };
+    for (const filter of filters) filter({ systemPromptOptions });
+    return systemPromptOptions.contextFiles.map((file) => file.path);
+  };
+  return { temporary, cwd, ref, call, instructions };
 }
 
 const REFUSED = 'Operation not permitted: host /tmp is blocked in blind evals; use $TMPDIR instead';
@@ -222,6 +236,27 @@ test('the blind Pi guard refuses a sibling reference and allows the checkout', a
     assert.equal(call(toolName, { pattern: 'answer', path: '..' }), REF_REFUSED, toolName);
   assert.equal(call('ls', { path: '..' }), undefined);
   assert.equal(call('grep', { pattern: ref }), undefined);
+});
+
+test('the blind Pi guard keeps only instruction files of the checkout', async (t) => {
+  const { cwd, instructions } = await guard(t);
+  const parent = path.dirname(cwd);
+  const write = (file: string) => {
+    writeFileSync(file, 'rules');
+    return file;
+  };
+  const own = [write(path.join(cwd, 'AGENTS.md')), write(path.join(cwd, 'docs/CLAUDE.md'))];
+  const host = [write(path.join(parent, 'AGENTS.md')), write(path.join(parent, 'CLAUDE.md'))];
+  // A sibling that shares the checkout's name as a prefix, and a link out of the checkout.
+  mkdirSync(`${cwd}-other`);
+  host.push(write(path.join(`${cwd}-other`, 'AGENTS.md')));
+  const link = path.join(cwd, 'AGENTS.override.md');
+  symlinkSync(host[0]!, link);
+  assert.deepEqual(instructions(...host, ...own, link), own);
+  // Pi names files by the working directory it was given, which may be a link to the checkout.
+  symlinkSync(cwd, path.join(parent, 'alias'));
+  const aliased = path.join(parent, 'alias/AGENTS.md');
+  assert.deepEqual(instructions(host[0]!, aliased), [aliased]);
 });
 
 const RECIPES_OFF =

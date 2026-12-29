@@ -152,6 +152,12 @@ test('a merged-PR trial keeps the PR number of its gateway directory away from i
     checklist,
   );
   assert.ok(trial.blind.forbiddenInputs.includes(String(PR)));
+  // Workers see their trial's opaque family, whose digest may start with any digit.
+  for (const digit of '0123456789abcdef')
+    assert.equal(
+      blindMarkerIn(`eval-family-${digit}0123456789abcde`, trial.blind.forbiddenInputs),
+      undefined,
+    );
 
   const taskFile = await writeTaskFixture(run);
   const taskDir = path.dirname(taskFile);

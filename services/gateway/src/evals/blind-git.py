@@ -647,6 +647,11 @@ export default function blindTmpGuard(pi) {
       ? { block: true, reason: REF_REFUSAL }
       : undefined,
   );
+  // Pi reads AGENTS.md or CLAUDE.md from every parent directory up to `/`. Only the checkout's
+  // own instructions are the trial's.
+  pi.on('before_agent_start', ({ systemPromptOptions: options }) => {
+    options.contextFiles = options.contextFiles.filter((file) => inside(real(file.path), OWN));
+  });
 }
 '''
 

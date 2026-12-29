@@ -182,7 +182,8 @@ export function makeEvalResultPackage(
     createdAt: '2026-05-25T00:00:00.000Z',
     finalizedAt: '2026-05-25T00:00:01.000Z',
     project: 'example-mobile-farm',
-    familyId: 'eval-family-1',
+    // Not a hex suffix: a trial's own opaque `eval-family-<hex>` must never contain it.
+    familyId: 'eval-family-reference',
     objectiveHash: 'objective-1',
     taskProfile: 'fix-bug',
     source: {

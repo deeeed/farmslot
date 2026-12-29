@@ -50,13 +50,8 @@ import {
   evalJudgeCompleted,
   evalWorkerBlockedReason,
 } from '../evals/blocked-first-output.js';
-import {
-  finalizeEvalResultPackageForRun,
-  freezeEvalFirstOutputPackage,
-  readFrozenEvalFirstOutputPackage,
-} from '../evals/package-store.js';
+import { finalizeEvalResultPackageForRun } from '../evals/package-store.js';
 import { readProofOutput } from '../evals/proof-output.js';
-import { recheckReviewCheckout } from '../evals/review-checkout.js';
 import { isNodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { assertQaCompletion } from '../qa/completion.js';
@@ -81,11 +76,7 @@ import {
   reReviewOfStatus,
 } from '../review/session-mode.js';
 import { evidenceKeyVariants } from '../run-completion/evidence-paths.js';
-import {
-  extractAndPersistSessionCost,
-  prepareCompletionPackage,
-  runCompletionPipeline,
-} from '../run-completion/orchestrator.js';
+import { prepareCompletionPackage, runCompletionPipeline } from '../run-completion/orchestrator.js';
 import { captureRunOutput } from '../run-completion/output.js';
 import { measureCompleteStep, timeCompletePhase } from '../run-completion/phase-timing.js';
 import { withPublicationPackageStorageWait } from '../run-completion/publication-package-wait.js';
@@ -101,7 +92,6 @@ import {
 import { retainRunArtifacts } from '../run-completion/retained-artifacts.js';
 import { prepareDebriefForAcceptedResult } from '../run-completion/task-debrief.js';
 import { shouldDeferCompleteSlotRelease } from '../run-lifecycle/slot-release-policy.js';
-import { readRunProgress } from '../runners/run-progress.js';
 import { getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
 import { collectRunSubtaskMetrics, withSubtaskMetrics } from '../tasks/subtask-metrics.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
@@ -113,6 +103,7 @@ import {
 } from './decision-replay.js';
 import { captureReviewInputArtifactsForRun } from './diff-artifacts.js';
 import { executeEvalHarnessLifecycle } from './eval-harness-lifecycle.js';
+import { type EvalWorkerFactsContext, freezeEvalWorkerFacts } from './eval-worker-facts.js';
 import {
   CLOSE_AS_SHIPPED_ACTION,
   CONTINUE_REVIEW_FIX_ACTION,
@@ -205,7 +196,7 @@ type MonitorTerminalErrorArgs = {
   stepOutputs: Record<string, unknown>;
 };
 
-export interface PostDispatchStepContext {
+export interface PostDispatchStepContext extends EvalWorkerFactsContext {
   prCompletionHead?: typeof readPRCompletionHead;
   assertGatePrerequisites?: typeof assertRunGateReady;
   waitForCompletionProgress?: () => Promise<void>;
@@ -236,10 +227,6 @@ export interface PostDispatchStepContext {
   monitorTransportRetryDelaysMs?: readonly number[];
   prepareCompletionPackageForRun?: typeof prepareCompletionPackage;
   executeReviewForRun?: typeof executeReview;
-  readEvalWorkerProgress?: typeof readRunProgress;
-  extractEvalWorkerCost?: typeof extractAndPersistSessionCost;
-  captureEvalWorkerOutput?: typeof captureRunOutput;
-  waitForEvalWorkerProgress?: () => Promise<void>;
   resumeInterruptedPublicationReviewForRun?: typeof resumeInterruptedPublicationReview;
   resumeVisualRepairForRun?: typeof resumeVisualRepair;
   probeWorkerSignalForRun?: typeof probeWorkerSignalForRun;
@@ -424,48 +411,6 @@ async function prepareGatePackageAfterReviews(
     );
     return undefined;
   }
-}
-
-async function freezeEvalWorkerFacts(run: Run, context: PostDispatchStepContext): Promise<void> {
-  if (await readFrozenEvalFirstOutputPackage(run)) return;
-  const generation = run.engineState?.generation ?? 0;
-  for (;;) {
-    const current = getRun(run.id);
-    if (runSupersededSince(current, generation))
-      throw new Error('Eval worker capture was superseded');
-    const progress = await (context.readEvalWorkerProgress ?? readRunProgress)(current!);
-    if (progress.kind === 'idle') break;
-    if (progress.kind !== 'making-progress') throw new Error('Eval worker idle is unconfirmed');
-    updateRunStep(run.id, S.REVIEW, { detail: 'Waiting for the first worker turn to finish' });
-    await (context.waitForEvalWorkerProgress?.() ?? delay(250));
-  }
-  await recheckReviewCheckout(run.id);
-  await (context.captureEvalWorkerOutput ?? captureRunOutput)(run.id, true, true);
-  const cost = await (context.extractEvalWorkerCost ?? extractAndPersistSessionCost)(run.id);
-  const current = getRun(run.id);
-  if (runSupersededSince(current, generation))
-    throw new Error('Eval worker capture was superseded');
-  const first = current?.engineState?.evalExperiment?.blind?.firstOutput;
-  const started = Date.parse(
-    current?.steps.find(({ name }) => name === S.DISPATCH)?.startedAt ?? '',
-  );
-  const ended = Date.parse(first?.capturedAt ?? '');
-  const blockedReason = evalWorkerBlockedReason(current!);
-  await freezeEvalFirstOutputPackage(
-    current!,
-    {
-      durationMs:
-        Number.isFinite(started) && Number.isFinite(ended) && ended >= started
-          ? ended - started
-          : undefined,
-      costEstimate: cost.costUsd ?? undefined,
-      sessionTurns: cost.turns ?? undefined,
-      sessionInputTokens: cost.inputTokens ?? undefined,
-      sessionOutputTokens: cost.outputTokens ?? undefined,
-      sessionTotalTokens: cost.totalTokens ?? undefined,
-    },
-    blockedReason ? [`Worker blocked: ${blockedReason}`] : [],
-  );
 }
 
 export function readyGateReviewSubjectMatches(
