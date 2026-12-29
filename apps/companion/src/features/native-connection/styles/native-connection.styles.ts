@@ -1,33 +1,140 @@
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 
+const CODE_FONT = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+
 export const connectionStyles = StyleSheet.create({
-  page: {
-    flex: 1,
+  page: { backgroundColor: colors.bgBase, flex: 1 },
+  content: {
+    alignSelf: 'center',
+    gap: spacing.lg,
+    maxWidth: 640,
+    padding: spacing.xl,
+    paddingBottom: spacing.xxxl * 2,
+    width: '100%',
   },
-  lead: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeSm,
-    lineHeight: 20,
+  row: { flexDirection: 'row', gap: spacing.lg },
+  grow: { flex: 1, minWidth: 0 },
+  disabled: { opacity: 0.45 },
+
+  statusBlock: { gap: spacing.md },
+  pill: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.md,
+    maxWidth: '100%',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
   },
-  primaryButton: {
-    backgroundColor: colors.accent,
+  pillDot: { borderRadius: 4, height: 8, width: 8 },
+  pillText: {
+    color: colors.textPrimary,
+    flexShrink: 1,
+    fontSize: fonts.sizeMd,
+    fontWeight: '700',
+  },
+
+  sectionHeading: { gap: spacing.sm, paddingTop: spacing.md },
+  title: { color: colors.textPrimary, fontSize: 22, fontWeight: '800', letterSpacing: -0.4 },
+  lead: { color: colors.textSecondary, fontSize: fonts.sizeMd, lineHeight: 20 },
+  label: { color: colors.textSecondary, fontSize: fonts.sizeSm + 1, fontWeight: '600' },
+  muted: { color: colors.textMuted, fontSize: fonts.sizeSm + 1, lineHeight: 19 },
+  error: { color: colors.statusFail, fontSize: fonts.sizeSm + 1, lineHeight: 19 },
+  success: { color: colors.statusOk, fontSize: fonts.sizeSm + 1, lineHeight: 19 },
+  link: { color: colors.textAccent, fontSize: fonts.sizeMd, fontWeight: '600' },
+  code: { color: colors.textPrimary, fontFamily: CODE_FONT, fontSize: fonts.sizeSm },
+
+  card: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    gap: spacing.lg,
+    padding: spacing.xl,
+  },
+  cardPrimary: { borderColor: colors.accent + '80' },
+  cardTitle: { color: colors.textPrimary, fontSize: fonts.sizeMd + 1, fontWeight: '700' },
+  savedCard: { alignItems: 'center', flexDirection: 'row' },
+  savedCardActive: { borderColor: colors.accent + '80' },
+
+  optionHeader: { alignItems: 'center', flexDirection: 'row', gap: spacing.lg },
+  optionIcon: {
+    alignItems: 'center',
+    backgroundColor: colors.accent + '1F',
     borderRadius: radii.md,
+    height: 40,
+    justifyContent: 'center',
+    width: 40,
+  },
+  optionCopy: { flex: 1, gap: spacing.xs, minWidth: 0 },
+  hintBox: {
+    backgroundColor: colors.bgBase,
+    borderRadius: radii.md,
+    gap: spacing.sm,
     padding: spacing.lg,
   },
-  primaryButtonText: {
-    color: '#fff',
-    fontSize: fonts.sizeMd,
-    fontWeight: '800',
-    textAlign: 'center',
+  hint: { color: colors.textSecondary, fontSize: fonts.sizeSm + 1, lineHeight: 19 },
+  hintStrong: { color: colors.textPrimary, fontWeight: '700' },
+
+  form: { gap: spacing.lg },
+  input: {
+    backgroundColor: colors.bgInput,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    color: colors.textPrimary,
+    fontSize: fonts.sizeMd + 1,
+    minHeight: 48,
+    paddingHorizontal: spacing.lg,
   },
-  toggle: {
-    paddingVertical: spacing.sm,
+  primaryButton: {
+    alignItems: 'center',
+    backgroundColor: colors.accent,
+    borderRadius: radii.md,
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: spacing.lg,
   },
-  toggleText: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeSm,
+  primaryButtonText: { color: '#fff', fontSize: fonts.sizeMd + 1, fontWeight: '700' },
+  secondaryButton: {
+    alignItems: 'center',
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: spacing.lg,
+  },
+  secondaryButtonText: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeMd + 1,
     fontWeight: '600',
+  },
+
+  helpRow: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.lg },
+  helpText: { color: colors.textSecondary, fontSize: fonts.sizeMd },
+  footerLinks: { flexDirection: 'row', gap: spacing.xxxl, justifyContent: 'center' },
+
+  sheetBody: { gap: spacing.xl, padding: spacing.xl },
+  sheetStep: { gap: spacing.md },
+  command: {
+    alignItems: 'center',
+    backgroundColor: colors.bgBase,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.lg,
+    padding: spacing.lg,
+  },
+  commandText: {
+    color: colors.textPrimary,
+    fontFamily: CODE_FONT,
+    fontSize: fonts.sizeSm,
+    lineHeight: 18,
   },
 });

@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 import { buildGatewayPairingQrPayload } from '@farmslot/protocol';
 
 import { testFeedback } from '../../lib/feedback.fixtures';
-import { claimPairing, forgetLastPairing } from '../../lib/gateway-pairing-claim';
+import { claimPairing, forgetLastPairing, releasePairing } from '../../lib/gateway-pairing-claim';
 
 const effects: Array<() => void | (() => void)> = [];
 const refs: Array<{ current: unknown }> = [];
@@ -162,6 +162,51 @@ test('cancel clears an unpaired setup link without opening the camera', () => {
   renderConnection(params[0]?.payload || undefined);
   assert.deepEqual(dismissed, []);
   assert.equal(cameraRequests, 0);
+});
+
+test('opening the screen without a saved gateway leaves the camera off', () => {
+  connection.status = 'disconnected';
+  connection.profiles = [];
+  refs.length = 0;
+  stateValues.length = 0;
+  cameraRequests = 0;
+  renderConnection();
+  assert.equal(cameraRequests, 0);
+});
+
+test('cancelling a pasted link stays on the screen, and the same link can be pasted again', () => {
+  connection.status = 'connected';
+  connection.profiles = [profile];
+  forgetLastPairing();
+  refs.length = 0;
+  stateValues.length = 0;
+  dismissed.length = 0;
+  params.length = 0;
+  const controller = renderConnection();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    controller.actions.pairFromPastedLink(pairingPayload);
+    assert.equal(feedback.confirms.getSnapshot()?.title, 'Pair with this gateway?');
+    feedback.press('Cancel');
+  }
+  assert.deepEqual(dismissed, []);
+  assert.deepEqual(params, []);
+});
+
+test('a saved gateway cannot be selected while a pairing runs', async () => {
+  refs.length = 0;
+  stateValues.length = 0;
+  setActiveProfileCalls = 0;
+  setActiveProfileImpl = async () => {
+    setActiveProfileCalls += 1;
+  };
+  const controller = renderConnection();
+  forgetLastPairing();
+  assert.equal(claimPairing('another pairing'), 'claimed');
+  await controller.actions.selectProfile(profile.id);
+  assert.equal(setActiveProfileCalls, 0);
+  releasePairing();
+  await controller.actions.selectProfile(profile.id);
+  assert.equal(setActiveProfileCalls, 1);
 });
 
 test('blank manual save verifies unauthenticated gateway access before saving or activating', async (t) => {
@@ -404,6 +449,7 @@ test('the pairing prompt answers only by its buttons, and a dropped prompt frees
   await Promise.resolve();
   forgetLastPairing();
   assert.equal(claimPairing('another payload'), 'claimed', 'the dropped prompt released its claim');
+  releasePairing();
   assert.deepEqual(dismissed, [], 'and navigated nowhere');
 });
 

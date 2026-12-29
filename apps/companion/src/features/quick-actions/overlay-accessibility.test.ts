@@ -47,6 +47,11 @@ mock.module('./FloatingQuickActions', {
 mock.module('./quick-actions-context', {
   namedExports: { useQuickActions: () => ({ activeOutlet: null }) },
 });
+let pathname = '/home';
+mock.module('expo-router', { namedExports: { usePathname: () => pathname } });
+mock.module('../../lib/use-workspace-render-access', {
+  namedExports: { useWorkspaceRenderAccess: () => 'farm' },
+});
 
 // Loaded after the mocks; this package compiles to CJS, so no top-level await.
 const load = async () => ({
@@ -61,6 +66,13 @@ test('the quick actions overlay leaves the app visible to iOS accessibility', as
   assert.match(render(React.createElement(QuickActionsRoot)), /Quick/);
   assert.equal(overlays.length, 1);
   assert.equal(overlays[0]!.unstable_accessibilityContainerViewIsModal, false);
+});
+
+test('the quick actions stay off the intro', async () => {
+  const { render, QuickActionsRoot } = await load();
+  pathname = '/setup-guide';
+  assert.equal(render(React.createElement(QuickActionsRoot)), '');
+  pathname = '/home';
 });
 
 test('the recipe HUD overlay leaves the app visible to iOS accessibility', async () => {

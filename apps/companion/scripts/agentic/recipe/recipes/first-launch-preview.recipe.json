@@ -1,0 +1,121 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Companion first launch, preview and guided connection",
+  "description": "Start from a fresh install with no gateway profile. Walks the intro into the read-only preview and out to the guided connection screen, still unpaired.",
+  "workflow": {
+    "entry": "intro",
+    "nodes": {
+      "intro": {
+        "action": "ui.wait_for",
+        "test_id": "companion-onboarding-slide-welcome",
+        "timeout_ms": 20000,
+        "intent": "A fresh install opens on the intro.",
+        "next": "next-how"
+      },
+      "next-how": {
+        "action": "ui.press",
+        "test_id": "companion-onboarding-next",
+        "intent": "Move to how pairing works.",
+        "next": "how"
+      },
+      "how": {
+        "action": "ui.wait_for",
+        "test_id": "companion-onboarding-slide-how-it-works",
+        "timeout_ms": 20000,
+        "intent": "The second slide explains pairing.",
+        "next": "capture-how"
+      },
+      "capture-how": {
+        "action": "ui.screenshot",
+        "path": "screenshots/onboarding-how-it-works.png",
+        "label": "How it works slide",
+        "intent": "Record: How it works slide.",
+        "next": "open-preview"
+      },
+      "open-preview": {
+        "action": "ui.press",
+        "test_id": "companion-onboarding-preview",
+        "intent": "Try the app without a gateway.",
+        "next": "preview-banner"
+      },
+      "preview-banner": {
+        "action": "ui.wait_for",
+        "text_contains": ["Preview mode"],
+        "timeout_ms": 20000,
+        "intent": "The preview always says its data is sample data.",
+        "next": "preview-home"
+      },
+      "preview-home": {
+        "action": "ui.wait_for",
+        "test_id": "companion-preview-home",
+        "timeout_ms": 20000,
+        "intent": "The preview opens on the sample Home.",
+        "next": "capture-home"
+      },
+      "capture-home": {
+        "action": "ui.screenshot",
+        "path": "screenshots/preview-home.png",
+        "label": "Read-only preview Home",
+        "intent": "Record: Read-only preview Home.",
+        "next": "open-chat"
+      },
+      "open-chat": {
+        "action": "ui.press",
+        "test_id": "companion-preview-open-chat",
+        "intent": "Open the conversation behind the sample approval.",
+        "next": "preview-chat"
+      },
+      "preview-chat": {
+        "action": "ui.wait_for",
+        "test_id": "companion-preview-chat",
+        "timeout_ms": 20000,
+        "intent": "The sample conversation is shown.",
+        "next": "open-proof"
+      },
+      "open-proof": {
+        "action": "ui.press",
+        "test_id": "companion-preview-open-proof",
+        "intent": "Open the sample proof.",
+        "next": "preview-proof"
+      },
+      "preview-proof": {
+        "action": "ui.wait_for",
+        "test_id": "companion-preview-proof",
+        "timeout_ms": 20000,
+        "intent": "The sample proof is shown.",
+        "next": "connect"
+      },
+      "connect": {
+        "action": "ui.press",
+        "test_id": "companion-preview-connect",
+        "intent": "Leave the preview to connect a real gateway.",
+        "next": "connection"
+      },
+      "connection": {
+        "action": "ui.wait_for",
+        "test_id": "companion-connection-link-submit",
+        "timeout_ms": 20000,
+        "intent": "The guided connection screen offers a pairing link.",
+        "next": "still-unpaired"
+      },
+      "still-unpaired": {
+        "action": "ui.wait_for",
+        "text_contains": ["Not connected yet"],
+        "timeout_ms": 20000,
+        "intent": "The preview left no gateway profile or connection behind.",
+        "next": "capture-connection"
+      },
+      "capture-connection": {
+        "action": "ui.screenshot",
+        "path": "screenshots/guided-connection.png",
+        "label": "Guided connection after the preview",
+        "intent": "Record: Guided connection after the preview.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}
