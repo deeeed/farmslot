@@ -16,6 +16,10 @@ export function suppliedSource(
   return blind?.proof?.source ?? blind?.reviewInput?.source;
 }
 
+/** An eval trial whose worker reviews a supplied change and edits nothing. */
+export const isBlindReviewRun = (run: Pick<Run, 'engineState'>): boolean =>
+  Boolean(run.engineState?.evalExperiment?.blind?.reviewInput);
+
 /** A run whose slot Git is isolated by a trial capsule until its restore. */
 export function runUsesEvalTrialCapsule(run: Pick<Run, 'engineState'>): boolean {
   return usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind);

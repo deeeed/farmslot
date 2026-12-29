@@ -25,7 +25,6 @@ import { ownsRunSlotCleanup, readSlotRow } from '../core/state.js';
 import { nodeCaptureHelper } from '../host-services/node-capture-helper.js';
 import { atomicWriteTextFile } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
-import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 import { WORKER_MIRROR_SUFFIX } from '../tasks/sidecars.js';
 
@@ -47,8 +46,9 @@ import {
   refreshRepoVerdict,
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
+import { keptIgnoredPaths, reinstalledSkillParking, wholeParking } from './ignored-parking.js';
 import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
-import { noRecipeParking, removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
+import { removeUnselectedRecipeHarness } from './no-recipe-checkout.js';
 import { FIRST_OUTPUT_DIFF_COPY, readCheckpoint, writeOutputDiff } from './output-diff-files.js';
 import { sha256Text } from './package-store.js';
 import {
@@ -57,7 +57,7 @@ import {
   trialGitSpec,
   verifySuppliedOutput,
 } from './supplied-output.js';
-import { suppliedSource, usesEvalTrialCapsule } from './trial-policy.js';
+import { isBlindReviewRun, suppliedSource, usesEvalTrialCapsule } from './trial-policy.js';
 
 function blindFor(run: Run): EvalBlindTrial {
   const blind = run.engineState?.evalExperiment?.blind;
@@ -121,61 +121,6 @@ export function updateBlind(runId: string, blind: EvalBlindTrial): Run {
   return updateRun(runId, {
     engineState: { ...run.engineState, evalExperiment: { ...link, blind } },
   });
-}
-
-/** Ignored caches a blind trial keeps in place when isolation moves earlier runs' leftovers aside. */
-export const DEFAULT_BLIND_KEEP_IGNORED = [
-  // Dependency and build caches.
-  'node_modules',
-  '.yarn/*',
-  'ios/Pods',
-  'ios/build',
-  'android/.gradle',
-  'android/build',
-  'android/app/build',
-  'build',
-  'dist',
-  // Farm-installed agent tooling, the same for every run.
-  '.agents/skills',
-  '.claude/skills',
-  '.skills-cache',
-  '.cursor/rules',
-  '.skills.local',
-  '.tool-versions',
-  // Mobile: the deps-setup stamp and local toolchain config. Generated sources
-  // move; the stamp's readiness check then reruns yarn setup from the base.
-  'temp/farmslot/deps-setup.stamp',
-  'ios/.xcode.env.local',
-  '.yalc',
-  'yalc.lock',
-  '.metamask/cache',
-];
-
-/** The project's cache list, plus this run's own task folder when it already exists. */
-async function keptIgnoredPaths(
-  run: Run,
-  vars: SlotVars,
-  retainedProject?: ProjectVars,
-): Promise<string[]> {
-  const project = retainedProject ?? (await loadProjectVars(run.project));
-  const configured = usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind)
-    ? getProjectFieldRaw(project.projectJson, 'blind_keep_ignored')
-    : undefined;
-  return [
-    ...(Array.isArray(configured) ? configured.map(String) : DEFAULT_BLIND_KEEP_IGNORED),
-    ...(run.taskFile
-      ? [
-          path.posix.relative(
-            vars.remoteRepo,
-            workerTaskDirectory(
-              run.taskFile,
-              vars.remoteRepo,
-              resolveProjectTaskDirName(project.projectJson),
-            ),
-          ),
-        ]
-      : []),
-  ];
 }
 
 export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal): Promise<void> {
@@ -261,7 +206,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
   const spec = {
     ...trialGitSpec(run, vars, blind, isolation.slotEpoch, isolation.capsulePath),
     keepIgnored: await keptIgnoredPaths(run, vars, project),
-    ...noRecipeParking(run),
+    ...wholeParking(run),
   };
   try {
     await executeGit('isolate', vars, spec, signal);
@@ -342,6 +287,18 @@ export async function verifyBlindTrialGit(run: Run, vars?: SlotVars): Promise<st
   return typeof receipt.githubAttempt === 'string' ? receipt.githubAttempt : undefined;
 }
 
+/** Call it only once the checkout is verified to be this trial's. */
+async function parkReinstalledSkills(run: Run, launchVars?: SlotVars): Promise<void> {
+  if (!isBlindReviewRun(run)) return;
+  const blind = blindFor(run);
+  const { slotId, slotEpoch, capsulePath } = verifiedIsolation(blind);
+  const vars = launchVars ?? (await loadSlotVars(slotId));
+  await executeGit('park-ignored', vars, {
+    ...trialGitSpec(run, vars, blind, slotEpoch, capsulePath),
+    ...reinstalledSkillParking(capsulePath),
+  });
+}
+
 /** `launch` is the slot and project configuration dispatch captured and launches the worker with. */
 export async function verifyBlindTrialForDispatch(
   run: Run,
@@ -374,6 +331,7 @@ export async function verifyBlindTrialForDispatch(
   // Both use dispatch's captured checkout: only a verified one may lose files.
   if (usesEvalTrialCapsule(blind)) await verifyBlindTrialGit(run, launch?.vars);
   await removeUnselectedRecipeHarness(run, launch?.vars);
+  await parkReinstalledSkills(run, launch?.vars);
   // New normal-slot workers verify the base once; same-run retries keep their work.
   // Capsule workers still recheck isolation on every retained dispatch.
   if (usesEvalTrialCapsule(blind) ? retained : blind.workspace?.baseVerifiedAt) return;

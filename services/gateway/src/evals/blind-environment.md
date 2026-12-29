@@ -112,6 +112,7 @@ inherited Git configuration cannot cross the boundary.
 | `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
 | `FARMSLOT_BLIND_TRIAL`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
+| `FARMSLOT_BLIND_NO_SKILLS`                 | Assigned `1` in a code review trial only; an ambient value never enters.                         |
 | `FARMSLOT_BLIND_PI_GUARD`                  | Assigned the capsule's Pi `/tmp` guard while that file exists.                                   |
 | `FARMSLOT_BLIND_CLAUDE_GUARD`              | Assigned a native worker's Claude `/tmp` guard while that file exists.                           |
 | `CDP_PORT`                                 | Assigned by the boundary wrapper; prevents inherited transport or browser authority.             |
@@ -188,9 +189,9 @@ isolate, moves each path back; finished-trial cleanup with no Git marker still f
 to the capsule's `trial-ignored/` before the original returns, so nothing is
 deleted.
 
-Some paths stay in place: the project's `blind_keep_ignored` list, plus the
+Some paths stay in place (a [code review trial](#code-review-trials) keeps no skills): the project's `blind_keep_ignored` list, plus the
 run's own task folder. The default list (`DEFAULT_BLIND_KEEP_IGNORED` in
-`blind-trial.ts`) keeps dependency and build caches (`node_modules`, `.yarn/*`,
+`ignored-parking.ts`) keeps dependency and build caches (`node_modules`, `.yarn/*`,
 iOS Pods and build, Android build and Gradle, `build`, `dist`, `.yalc`,
 `.metamask/cache`), the farm-installed agent tooling (`.agents/skills`,
 `.claude/skills`, `.skills-cache`, `.cursor/rules`, `.skills.local`,
@@ -224,6 +225,29 @@ fixtures after isolation, and neither writes nor reads those two files. Gradle
 then takes the SDK from `ANDROID_HOME`, and Xcode uses the tracked
 `ios/.xcode.env`. A slot that relies on either file needs it in the project's
 `blind_keep_ignored`.
+
+## Code review trials
+
+A blind review trial's worker reads one change with no skill, from the operator's home or the
+checkout. `FARMSLOT_BLIND_NO_SKILLS=1` and the matching runner argument reach that worker only:
+
+| Runner | Argument                                     | Without it, the runner loads                           |
+| ------ | -------------------------------------------- | ------------------------------------------------------ |
+| Pi     | `--no-skills`                                | `~/.agents/skills`, `.agents/skills`, `.pi/skills`     |
+| Claude | `--disable-slash-commands`                   | `~/.claude/skills`, `.claude/skills`, plugins' skills  |
+| Codex  | `--config skills.include_instructions=false` | `~/.agents/skills`, even with an isolated `CODEX_HOME` |
+
+Claude keeps its login and the `--settings` guard hook. Its `/compact` command is off as well;
+automatic compaction still runs. Other runners have no such switch here.
+
+Isolation also parks the ignored `.agents/skills`, `.claude/skills`, `.skills-cache`,
+`.cursor/rules` and `.skills.local`, whatever `blind_keep_ignored` lists. A project's prepare hooks
+may install them again, so dispatch moves that copy to the capsule's `reinstalled-skills/` before
+the worker starts. Restore returns the slot's originals. Tracked files stay in place.
+
+Dispatch checks that the run still owns its slot, then starts no dev server, browser or device
+resource for the trial and skips `pre_worker_unlock`: a reviewer runs no app. A slot whose project
+uses the [trial browser](#trial-browser-routing) still gets that one.
 
 ## Base ref
 

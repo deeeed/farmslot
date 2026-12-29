@@ -124,6 +124,7 @@ test(
       'CAPTURE_HELPER_PATH',
       'CAPTURE_HELPER_SOCKET',
       'TMPPREFIX',
+      'FARMSLOT_BLIND_NO_SKILLS',
     ];
     const trial = { ...blind, capsule, environmentNames: names };
     await assert.rejects(prepareBlindBoundary(trial), /no private temp directory/);
@@ -144,6 +145,7 @@ test(
       GH_TOKEN: 'secret',
       LITELLM_API_KEY: 'model-key',
       FARMSLOT_BLIND_TRIAL: 'ambient',
+      FARMSLOT_BLIND_NO_SKILLS: '1',
       FARMSLOT_BLIND_SEATBELT: '1',
       CAPTURE_HELPER_PATH: '/stale/capture-helper',
       CAPTURE_HELPER_SOCKET: '/tmp/capture-helper-501.sock',
@@ -166,6 +168,12 @@ test(
       TMPPREFIX: `${name}/zsh`,
       FARMSLOT_BLIND_TRIAL: '1',
     });
+    // Only the launch itself turns skills off, never the host's own value above.
+    const review = await prepareBlindBoundary({
+      ...trial,
+      environment: { ...trial.environment, FARMSLOT_BLIND_NO_SKILLS: '1' },
+    });
+    assert.equal(review.environment({}).FARMSLOT_BLIND_NO_SKILLS, '1');
     // A capsule prepared with Pi's /tmp guard names it, without a change to the launch itself.
     const guard = join(boundary, 'pi-agent/extensions/farmslot-blind-tmp-guard.js');
     writeFileSync(join(pi, 'extensions/farmslot-blind-tmp-guard.js'), '');

@@ -1,5 +1,6 @@
 // Real Claude as a blind trial's worker and as its read-only reviewer: its tools cannot use the
-// host's /tmp or a sibling *-ref checkout, and a no-recipe worker finds no prepared recipe files.
+// host's /tmp or a sibling *-ref checkout, a no-recipe worker finds no prepared recipe files, and a
+// review trial's worker is told of no skill.
 // The model API is a local stand-in, and the operator's settings switch every hook off.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -220,6 +221,34 @@ for (const noRecipes of [true, undefined] as const)
       for (const result of api.toolResults)
         assert.equal(result.includes('PREPARED'), !noRecipes, result);
       assert.equal((await close()).processStopped, true);
+      blindGit('restore', f.spec);
+    },
+  );
+
+for (const noSkills of [true, undefined] as const)
+  test(
+    `real blind Claude is ${noSkills ? 'told of no skill and keeps its guard' : 'told of its skills'}`,
+    darwin,
+    async (t) => {
+      const f = trial(t, { noSkills });
+      const names = ['operator-probe', 'checkout-probe'];
+      [path.join(home, '.claude'), path.join(f.repo, '.claude')].forEach((root, index) => {
+        const description = `Skill ${names[index]} for reviews`;
+        const text = `---\nname: ${names[index]}\ndescription: ${description}\n---\nRead.\n`;
+        write(path.join(root, 'skills', names[index]!, 'SKILL.md'), text);
+      });
+      const call = { name: 'Bash', input: { command: 'ls /tmp', description: 'Probe' } };
+      const { api, close } = await runTools(t, f, [call], (executable) =>
+        f.launch({ runner: 'claude', model: 'haiku', executable }),
+      );
+      const prompts = api.prompts.join('\n');
+      for (const name of names)
+        assert.equal(prompts.includes(`Skill ${name} for reviews`), !noSkills, name);
+      assert.equal(prompts.includes('"name":"Skill"'), !noSkills, 'the Skill tool');
+      assert.ok(api.toolResults[0]?.includes(REFUSED), api.toolResults[0]);
+      assert.ok(![...api.logins].includes(''), 'every request is signed in');
+      assert.equal((await close()).processStopped, true);
+      rmSync(path.join(f.repo, '.claude'), { recursive: true });
       blindGit('restore', f.spec);
     },
   );

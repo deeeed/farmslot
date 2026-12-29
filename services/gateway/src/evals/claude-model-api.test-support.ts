@@ -23,6 +23,7 @@ export async function modelApi(t: TestContext, command: string | readonly ModelT
       : command;
   const toolResults: string[] = [];
   const logins = new Set<string>();
+  const prompts: string[] = [];
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
@@ -36,6 +37,7 @@ export async function modelApi(t: TestContext, command: string | readonly ModelT
       response.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":1}');
       return;
     }
+    prompts.push(body);
     const input = JSON.parse(body) as {
       stream?: boolean;
       model: string;
@@ -100,5 +102,5 @@ export async function modelApi(t: TestContext, command: string | readonly ModelT
   });
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  return { url: `http://127.0.0.1:${address.port}`, toolResults, logins };
+  return { url: `http://127.0.0.1:${address.port}`, toolResults, logins, prompts };
 }

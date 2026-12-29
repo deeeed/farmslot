@@ -76,3 +76,13 @@ test('buildCodexAppServerArgs includes shell_environment_policy only when filesy
   assert(!envPolicyArg.includes('"GH_TOKEN"'));
   assert(envPolicyArg.includes('set={ZDOTDIR="/var/empty"}'));
 });
+
+test('Codex lists no skills in a blind review trial only', () => {
+  const args = (env: NodeJS.ProcessEnv) => buildCodexAppServerArgs({ cwd: '/slot', env });
+  assert.deepEqual(args({}), ['app-server']);
+  assert.deepEqual(args({ FARMSLOT_BLIND_NO_SKILLS: '1' }), [
+    '--config',
+    'skills.include_instructions=false',
+    'app-server',
+  ]);
+});

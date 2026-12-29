@@ -190,7 +190,8 @@ export {
   resolvePrRef,
   validateTicketRef,
 } from './ticket-ref.js';
-import { blindLaunchScript, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { blindLaunchScript } from '../../evals/blind-launch-shell.js';
 import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';

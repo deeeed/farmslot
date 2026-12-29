@@ -11,6 +11,7 @@ const TEMPORARY = /^\/private\/tmp\/fs-blind-[a-z0-9_]+$/;
 /** Values this launch derives from the capsule; a host value under these names is never used. */
 const BOUNDARY_MARKERS = [
   'FARMSLOT_BLIND_TRIAL',
+  'FARMSLOT_BLIND_NO_SKILLS',
   'FARMSLOT_BLIND_CDP_PORT',
   'FARMSLOT_BLIND_BROKER_DIR',
   'CAPTURE_HELPER_PATH',

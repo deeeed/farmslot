@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import type { ExecResult } from '@farmslot/protocol';
 
-import { blindLaunchScript } from '../evals/blind-git.js';
+import { blindLaunchScript } from '../evals/blind-launch-shell.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 
 import { loadSlotVars } from './config.js';

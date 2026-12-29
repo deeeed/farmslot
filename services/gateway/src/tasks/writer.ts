@@ -80,10 +80,9 @@ import {
 import {
   applyEvalReviewContract,
   evalReviewTaskSection,
-  isBlindReviewRun,
   packTaskDocumentRules,
 } from '../evals/review-task.js';
-import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
+import { isBlindReviewRun, usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
 import {
   assertTrialLibrariesBound,
   noRecipeTerminalOptions,

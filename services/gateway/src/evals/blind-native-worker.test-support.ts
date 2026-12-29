@@ -15,7 +15,11 @@ import type { SafetyTier } from '@farmslot/protocol';
 
 import { makeVars } from '../runners/test-fixtures.js';
 
-import { type BlindGitSpec, buildBlindGitCommand } from './blind-git.js';
+import {
+  type BlindGitSpec,
+  type BlindTrialWorkerBoundary,
+  buildBlindGitCommand,
+} from './blind-git.js';
 import { blindNativeLaunch } from './blind-native-worker.js';
 
 export const darwin = { skip: process.platform !== 'darwin' };
@@ -92,7 +96,10 @@ export function blindGit(action: Parameters<typeof buildBlindGitCommand>[0], spe
 }
 
 /** A slot checkout whose origin holds the reference answer, isolated exactly as preparation does. */
-export function trial(t: TestContext, { noRecipes }: Pick<BlindGitSpec, 'noRecipes'> = {}) {
+export function trial(
+  t: TestContext,
+  { noRecipes, noSkills }: Pick<BlindTrialWorkerBoundary, 'noRecipes' | 'noSkills'> = {},
+) {
   const root = mkdtempSync(path.join(home, 'work-'));
   const repo = path.join(root, 'slot');
   const upstream = path.join(root, 'upstream.git');
@@ -164,6 +171,7 @@ export function trial(t: TestContext, { noRecipes }: Pick<BlindGitSpec, 'noRecip
               baseSha,
               browserCdpPort: Number(prepared.browserCdpPort) || undefined,
               ...(noRecipes ? { noRecipes } : {}),
+              ...(noSkills ? { noSkills } : {}),
             },
             vars: { ...makeVars(), remoteRepo: repo, machineEnv: {} },
             runner: overrides.runner ?? 'codex',

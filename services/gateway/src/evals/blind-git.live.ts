@@ -50,7 +50,7 @@ function commit(repo: string, text: string): string {
   return git(repo, 'rev-parse', 'HEAD');
 }
 function command(
-  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'restore',
+  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'restore' | 'park-ignored',
   spec: BlindGitSpec,
 ) {
   return JSON.parse(
@@ -1091,7 +1091,7 @@ module['restore'](json.loads(sys.argv[2]))
 });
 
 test('isolation keeps farm tooling and the deps stamp, moves generated sources, and handles self-ignoring folders', async (t) => {
-  const { DEFAULT_BLIND_KEEP_IGNORED } = await import('./blind-trial.js');
+  const { DEFAULT_BLIND_KEEP_IGNORED } = await import('./ignored-parking.js');
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-ignored-tooling-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
@@ -1145,3 +1145,77 @@ test('isolation keeps farm tooling and the deps stamp, moves generated sources, 
   for (const [name, text] of Object.entries({ ...kept, ...moved }))
     assert.equal(readFileSync(path.join(repo, name), 'utf8'), text, `${name} restored`);
 });
+
+for (const review of [true, false])
+  test(`agent skills ${review ? 'leave a review trial and return' : 'stay in any other trial'}`, async (t) => {
+    const { DEFAULT_BLIND_KEEP_IGNORED, reinstalledSkillParking, wholeParking } =
+      await import('./ignored-parking.js');
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-skills-')));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const { repo, spec } = ignoredFixture(root);
+    const write = (name: string, text: string) => {
+      mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+      writeFileSync(path.join(repo, name), text);
+    };
+    // Tracked beside an installed rule, as in Mobile; without a review, a mixed folder keeps nothing.
+    const tracked = review ? '.cursor/rules/team.mdc' : 'docs/team.mdc';
+    write(tracked, 'team rule\n');
+    write(
+      '.gitignore',
+      `${readFileSync(path.join(repo, '.gitignore'), 'utf8')}\nmms-*\n.skills*\n`,
+    );
+    spec.baseSha = commit(repo, 'team rule');
+    const skills = [
+      '.agents/skills/mms-perps-review-pr/SKILL.md',
+      '.claude/skills/mms-perps-review-pr/SKILL.md',
+      '.cursor/rules/mms-perps/RULE.md',
+      '.skills-cache/metamask-skills/SKILL.md',
+      '.skills.local',
+    ];
+    for (const name of skills) write(name, 'original\n');
+    const run = {
+      engineState: {
+        evalExperiment: {
+          experimentId: 'e',
+          experimentKey: 'k',
+          experimentManifestPath: '/experiment.json',
+          packagePath: '/package.json',
+          candidateStrategyFingerprint: 'f',
+          trialId: 't',
+          blind: {
+            version: 1 as const,
+            baseSha: spec.baseSha,
+            problemDigest: 'p',
+            referenceCommits: [],
+            referencePatchId: 'r',
+            forbiddenInputs: [],
+            ...(review
+              ? {
+                  reviewInput: {
+                    version: 1 as const,
+                    source: { baseSha: '1', headSha: '2', treeSha: '3', diffSha256: '4' },
+                  },
+                }
+              : {}),
+          },
+        },
+      },
+    };
+    const trial = { ...spec, keepIgnored: DEFAULT_BLIND_KEEP_IGNORED, ...wholeParking(run) };
+    const present = () => skills.filter((name) => existsSync(path.join(repo, name)));
+    assert.equal(command('isolate', trial).status, 'isolated');
+    assert.deepEqual(present(), review ? [] : skills);
+    if (review) {
+      // The project's prepare hook installs them again; dispatch parks that copy.
+      for (const name of skills) write(name, 'reinstalled\n');
+      const parking = { ...trial, ...reinstalledSkillParking(spec.capsule) };
+      assert.equal(command('park-ignored', parking).status, 'parked-ignored');
+      assert.deepEqual(present(), []);
+      assert.deepEqual(command('park-ignored', parking).moved, [], 'nothing left to park');
+    }
+    assert.equal(readFileSync(path.join(repo, tracked), 'utf8'), 'team rule\n');
+    assert.equal(git(repo, 'status', '--porcelain'), '');
+    assert.equal(command('restore', trial).status, 'restored');
+    for (const name of skills)
+      assert.equal(readFileSync(path.join(repo, name), 'utf8'), 'original\n', name);
+  });

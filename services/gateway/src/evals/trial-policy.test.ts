@@ -83,6 +83,30 @@ test('every capsule trial keeps the credential boundary, and a normal-slot trial
   }
 });
 
+test('only a review trial turns its worker skills off, whatever the ambient value', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'blind-no-skills-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'boundary'));
+  symlinkSync(os.tmpdir(), path.join(root, 'boundary', 'tmp'));
+  const trial = { ...capsule, isolation: { ...capsule.isolation!, capsulePath: root } };
+  for (const [blind, flowType, expected] of [
+    [{ ...trial, reviewInput: { version: 1, source: proof.source } }, 'qa', '1'],
+    [{ ...trial, proof }, 'qa', 'unset'],
+    [trial, 'fix-bug', 'unset'],
+  ] as const) {
+    const command = launch(blind, flowType).replace(
+      /'true'$/,
+      `'printf %s "\${FARMSLOT_BLIND_NO_SKILLS-unset}"'`,
+    );
+    const result = spawnSync('/bin/sh', ['-c', command], {
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', FARMSLOT_BLIND_NO_SKILLS: 'ambient' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected);
+  }
+});
+
 test('blind workers get background runner traffic off, whatever the ambient value', (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'blind-nonessential-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

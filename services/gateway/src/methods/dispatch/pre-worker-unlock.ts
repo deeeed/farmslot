@@ -5,6 +5,7 @@ import { expandHook, type ProjectVars, type SlotVars } from '../../core/config.j
 import { withProjectMachineEnv } from '../../core/project-env.js';
 import { shellQuote } from '../../core/tmux.js';
 import { ownedEpoch } from '../../evals/blind-trial.js';
+import { isBlindReviewRun } from '../../evals/trial-policy.js';
 import { describeTrackedChanges, readTrackedFiles } from '../../host-services/tracked-files-ops.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { activePrepareAborts, activePrepareSlots } from '../../prepare/shared.js';
@@ -34,7 +35,8 @@ interface UnlockInput {
  */
 export async function unlockForBlindWorker(input: UnlockInput): Promise<void> {
   const { run, vars, project } = input;
-  if (!project || !run.engineState?.evalExperiment?.blind) return;
+  // A blind reviewer only reads code, and dispatch started no app for it.
+  if (!project || !run.engineState?.evalExperiment?.blind || isBlindReviewRun(run)) return;
   const hook = expandHook(PRE_WORKER_UNLOCK_HOOK, project.projectJson, vars, project);
   if (!hook) return;
   await whileSlotIsHeld(vars.slotId, run, (signal) => runHook(input, project, hook, signal));

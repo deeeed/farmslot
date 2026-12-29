@@ -18,6 +18,7 @@ import { acpObject as piObject } from './acp-rpc.js';
 import { buildPiPromptPayload } from './attachment-delivery.js';
 import { appendSkillInstructions, startPiCommandDiscovery } from './commands.js';
 import { handlePiOutOfBandMessage } from './compaction-events.js';
+import { blindNoSkills, noSkillsArgsByRunner } from './model-questions.js';
 import {
   piDeclaredAttachments,
   type PiRecord,
@@ -96,6 +97,7 @@ export function buildPiNativeArgs(
     ...reviewArgs,
     ...appendSkillInstructions(options.skillInstructions),
     ...(isolateAmbientExtensions ? ['--no-extensions'] : []),
+    ...(blindNoSkills(options.env) ? noSkillsArgsByRunner.pi : []),
     '--extension',
     PI_BASH_TIMEOUT_EXTENSION,
     ...(blindGuard ? ['--extension', blindGuard] : []),

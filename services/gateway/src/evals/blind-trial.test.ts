@@ -70,7 +70,7 @@ mock.module('../core/config.js', {
     resolveSlot: async () => ({ slot: {} }),
     resolveProjectRuntimeDir: async () => '.runtime',
     resolveProjectTaskDirName: () => 'tasks',
-    getProjectFieldRaw: () => undefined,
+    getProjectFieldRaw: (json: Record<string, unknown>, field: string) => json[field],
     getOrchestratorTaskRoot: () => '/farm/tasks',
   },
 });
@@ -221,15 +221,26 @@ mock.module('./review-output.js', {
 });
 const {
   auditBlindTrialTask,
-  DEFAULT_BLIND_KEEP_IGNORED,
   freezeBlindTrialFirstOutput,
   prepareBlindTrialGit,
   restoreBlindTrialGit,
   restoreFinishedBlindTrialGit,
   verifyBlindTrialForDispatch,
 } = await import('./blind-trial.js');
+const { BLIND_AGENT_SKILL_IGNORED, DEFAULT_BLIND_KEEP_IGNORED } =
+  await import('./ignored-parking.js');
 const { recheckReviewCheckout } = await import('./review-checkout.js');
 const { FIRST_OUTPUT_DIFF_COPY } = await import('./output-diff-files.js');
+
+const capturedProject = {
+  projectName: 'fixture',
+  artifactDir: '.task',
+  projectConfig: '/farm/projects/fixture/project.json',
+  projectFixturesDir: '/farm/projects/fixture/fixtures',
+  projectTemplatesDir: '/farm/projects/fixture/templates',
+  runtimeDir: '.runtime',
+  projectJson: {},
+};
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'blind-first-output-'));
@@ -295,6 +306,12 @@ async function fixture(t: TestContext) {
   onRestore = () => {};
   onCapture = () => {};
   return root;
+}
+
+function reviewTrial(): void {
+  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
+  const source = { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) };
+  run.engineState!.evalExperiment!.blind!.reviewInput = { version: 1, source };
 }
 
 test('first output recovers exact bytes after persistence failure and is never recaptured', async (t) => {
@@ -437,6 +454,57 @@ test('only a no-recipe trial parks the recipe paths its dispatch deletes', async
   }
 });
 
+const sent = (action: string) =>
+  slotCommands
+    .filter((entry) => entry.includes(`"action":"${action}"`))
+    .map((entry) =>
+      JSON.parse(
+        entry.slice(entry.indexOf("python3 - '") + "python3 - '".length, entry.indexOf("' <<")),
+      ),
+    );
+
+test('only a review trial parks agent skills, even those its project keeps', async (t) => {
+  t.after(() => {
+    projectJson = {};
+  });
+  for (const review of [false, true])
+    for (const configured of [undefined, ['node_modules', '.agents', '.claude/skills']]) {
+      await fixture(t);
+      projectJson = configured ? { blind_keep_ignored: configured } : {};
+      if (review) reviewTrial();
+      slotCommands.length = 0;
+      await prepareBlindTrialGit(run.id);
+      const { keepIgnored, parkWhole } = sent('isolate')[0];
+      const kept = configured ?? DEFAULT_BLIND_KEEP_IGNORED;
+      assert.deepEqual(
+        keepIgnored,
+        review ? kept.filter((entry) => !BLIND_AGENT_SKILL_IGNORED.includes(entry)) : kept,
+      );
+      // Parked whole too, so the project's wider `.agents` keeps none.
+      assert.deepEqual(parkWhole, review ? BLIND_AGENT_SKILL_IGNORED : undefined);
+    }
+});
+
+test('dispatch parks skills a prepare hook reinstalled, for a review trial only', async (t) => {
+  for (const review of [false, true])
+    for (const retained of [false, true]) {
+      await fixture(t);
+      if (review) reviewTrial();
+      slotCommands.length = 0;
+      const captured = { ...vars, remoteRepo: '/captured/checkout' };
+      run.taskFile = '/farm/tasks/qa/current/TASK.md';
+      const launch = { vars: captured, project: capturedProject };
+      await verifyBlindTrialForDispatch(run, retained, launch);
+      const parked = sent('park-ignored');
+      assert.equal(parked.length, review ? 1 : 0);
+      if (!review) continue;
+      assert.equal(parked[0].repo, '/captured/checkout');
+      assert.equal(parked[0].priorWorkDirectory, '/owned/capsule/reinstalled-skills');
+      assert.deepEqual(parked[0].cleanupRoots, BLIND_AGENT_SKILL_IGNORED);
+      assert.deepEqual(parked[0].keepIgnored, []);
+    }
+});
+
 test('the worker boundary uses the pool-selected credential home', async (t) => {
   await fixture(t);
   vars.machineEnv = { FARMSLOT_HOME: '/synthetic/selected-profile' };
@@ -509,10 +577,7 @@ test('a review that cannot be scored freezes as invalid with its reason', async 
   await fixture(t);
   reviewProblem = 'The reviewer left no report.';
   t.after(() => (reviewProblem = undefined));
-  const blind = run.engineState!.evalExperiment!.blind!;
-  const [baseSha, headSha, treeSha] = ['1', '2', '3'].map((digit) => digit.repeat(40));
-  const source = { baseSha, headSha, treeSha, diffSha256: 'f'.repeat(64) };
-  blind.reviewInput = { version: 1, source };
+  reviewTrial();
   await freezeBlindTrialFirstOutput(run.id);
   assert.equal(
     run.engineState!.evalExperiment!.blind!.invalidReason,
@@ -747,15 +812,7 @@ test('proof dispatch protects the Pi home captured by dispatch, not a later pool
   run.taskFile = '/farm/tasks/qa/current/TASK.md';
   const launch = {
     vars: { ...vars, machineEnv: { PI_CODING_AGENT_DIR: '/synthetic/captured-pi' } },
-    project: {
-      projectName: 'fixture',
-      artifactDir: '.task',
-      projectConfig: '/farm/projects/fixture/project.json',
-      projectFixturesDir: '/farm/projects/fixture/fixtures',
-      projectTemplatesDir: '/farm/projects/fixture/templates',
-      runtimeDir: '.runtime',
-      projectJson: {},
-    },
+    project: capturedProject,
   };
   // The hot-reloaded pool changes after dispatch captured its configuration.
   vars.machineEnv = { PI_CODING_AGENT_DIR: '/synthetic/reloaded-pi' };
