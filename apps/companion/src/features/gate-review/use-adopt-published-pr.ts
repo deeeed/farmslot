@@ -8,7 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { currentFarmConnection } from '../../lib/connection-authority';
-import { pendingDecisionRead } from '../../lib/decision-resolve-freshness';
+import { requireCurrentGate } from '../../lib/decision-resolve-freshness';
 import { toast } from '../../lib/feedback';
 import {
   ADOPT_PUBLISHED_PR_ACTION,
@@ -18,7 +18,6 @@ import {
   type PublishedPrAdoptionForm,
 } from '../../lib/gate-review-adoption';
 import type { GatewayClient } from '../../lib/gateway-client';
-import { assertNativeDecisionReady, assertNativeRunReady } from '../../lib/run-collections';
 import { useConnectionStore } from '../../store/connection';
 
 /**
@@ -45,9 +44,7 @@ export function useAdoptPublishedPr({
       const currentConnection = currentFarmConnection(client, useConnectionStore.getState);
       setSendingActionId(ADOPT_PUBLISHED_PR_ACTION);
       try {
-        await pendingDecisionRead();
-        assertNativeDecisionReady(decision.id);
-        assertNativeRunReady(run.id, run);
+        await requireCurrentGate(run, decision.id);
         // No deadline: the gateway reads GitHub and may finish the run before it replies.
         const result = await client.request<RunAdoptPublishedPrResult>(
           Methods.RUN_ADOPT_PUBLISHED_PR,

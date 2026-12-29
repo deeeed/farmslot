@@ -134,6 +134,10 @@ function gateWorld({
     },
     drafts,
     decisionsCurrent: online,
+    /** False while run.get alone waits for its reread. */
+    runCurrent: true,
+    /** True once a reread brought another run than the one on screen. */
+    runChanged: false,
     /** Replaces the status of both held reads, as a live reread or a failed one does. */
     reads: null as Omit<ResourceQueryState<unknown>, 'data' | 'observedAt'> | null,
     reread: async (): Promise<void> => {},
@@ -176,7 +180,10 @@ function gateWorld({
     assertNativeDecisionReady: () => {
       if (!world.decisionsCurrent) throw new Error('Wait for current decisions before acting.');
     },
-    assertNativeRunReady: () => undefined,
+    assertNativeRunReady: () => {
+      if (!world.runCurrent) throw new Error('Wait for the current run before acting.');
+      if (world.runChanged) throw new Error('The run changed. Review it again before acting.');
+    },
   };
   const decisionsRead = () => ({
     status: world.decisionsCurrent ? 'ready' : 'stale',
@@ -185,22 +192,31 @@ function gateWorld({
     ...world.reads,
   });
   // The real freshness helper over a cache whose reread `world.reread` settles.
-  const freshness = <Name extends 'onCurrentDecisions' | 'pendingDecisionRead'>(name: Name) =>
+  const freshness = <Name extends 'onCurrentGate' | 'requireCurrentGate'>(name: Name) =>
     mountHook<unknown[]>(
       new URL('../../lib/decision-resolve-freshness.ts', import.meta.url),
       name,
       {
-        '@farmslot/protocol/client-cache': { canActOn },
+        '@farmslot/protocol/client-cache': { canActOn, resourceQuery },
         '../store/connection': { useConnectionStore: store },
         './gateway-run-sync': { nativeDecisionsQuery: {} },
         './resource-cache': {
-          getResourceCache: () => ({ read: decisionsRead, retry: () => world.reread() }),
+          getResourceCache: () => ({
+            read: ({ method }: { method?: string }) =>
+              method === 'run.get'
+                ? { ...decisionsRead(), status: world.runCurrent ? 'ready' : 'stale' }
+                : decisionsRead(),
+            retry: () => world.reread(),
+          }),
         },
+        './run-collections': runCollections,
       },
     );
   const currentDecisions = {
-    onCurrentDecisions: (submit: unknown) => freshness('onCurrentDecisions').render(submit),
-    pendingDecisionRead: () => freshness('pendingDecisionRead').render(),
+    onCurrentGate: (runId: unknown, submit: unknown) =>
+      freshness('onCurrentGate').render(runId, submit),
+    requireCurrentGate: (run: unknown, decisionId: unknown) =>
+      freshness('requireCurrentGate').render(run, decisionId),
   };
   const adoptHook = mountHook<[unknown]>(
     new URL('./use-adopt-published-pr.ts', import.meta.url),
@@ -211,7 +227,6 @@ function gateWorld({
       '../../lib/decision-resolve-freshness': currentDecisions,
       '../../lib/feedback': feedback.module,
       '../../lib/gate-review-adoption': adoption,
-      '../../lib/run-collections': runCollections,
       '../../store/connection': { useConnectionStore: store },
     },
   );
@@ -550,6 +565,40 @@ test('approving and adopting during a live reread wait for current decisions, th
       [Methods.RUN_RESOLVE_DECISION, Methods.RUN_ADOPT_PUBLISHED_PR],
     );
     assert.equal(rereads, 3);
+  } finally {
+    cleanup();
+  }
+});
+
+// Decisions can be current while run.get still waits: no gate action may send on the older run.
+test('gate actions wait for the run too, and refuse one that changed under them', async () => {
+  const { world, render, cleanup } = gateWorld({ heldRun: heldGateRun() });
+  const press = {
+    adopt: () => render().actions.adoptPublishedPr(ADOPTION),
+    refresh: () => render().actions.refreshPackage(),
+  };
+  try {
+    for (const [name, send] of Object.entries(press)) {
+      let rereads = 0;
+      world.sent.length = 0;
+      world.runChanged = false;
+      world.reread = async () => {
+        rereads++;
+        world.runCurrent = true;
+      };
+      world.runCurrent = false;
+      await send();
+      assert.equal(rereads, 1, `${name} waited for the run`);
+      assert.equal(world.sent.length, 1, name);
+
+      world.reread = async () => {
+        world.runCurrent = true;
+        world.runChanged = true;
+      };
+      world.runCurrent = false;
+      await send();
+      assert.equal(world.sent.length, 1, `${name} sent nothing for the changed run`);
+    }
   } finally {
     cleanup();
   }

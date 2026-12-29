@@ -97,6 +97,18 @@ test('the slot chip names the preferred slot, then the allowed ones, with all of
   });
 });
 
+test('an item that does not run on a slot says where it runs instead of any slot', () => {
+  const review = queueItem({ flowType: 'review-pr' });
+  assert.equal(queueSlotChip(review).text, 'Review machine');
+  assert.match(queueSlotChip(review).title, /not on a slot/);
+  assert.equal(
+    queueSlotChip({ ...review, reviewWorkspaceTarget: { machine: 'mini' } }).text,
+    'mini',
+  );
+  assert.equal(queueSlotChip({ ...review, reviewValidationDepth: 'full-live' }).text, 'Any slot');
+  assert.equal(queueSlotChip(queueItem({ kind: 'restore' })).text, 'Own machine');
+});
+
 test('the context line leaves the runner and model to their badge', () => {
   const item = queueItem({ runner: 'pi', model: 'm1', effort: 'high', workNodeId: 'n1' });
   assert.equal(graphContext(item, [], []), 'node:n1');

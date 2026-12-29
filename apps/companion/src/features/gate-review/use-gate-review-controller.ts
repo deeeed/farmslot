@@ -38,7 +38,7 @@ import {
 import { requestClaimUntestableOverride } from '../../lib/claim-overrides';
 import { currentFarmConnection } from '../../lib/connection-authority';
 import { decisionResolveRequest, gateActionReasons } from '../../lib/decision-resolve';
-import { onCurrentDecisions } from '../../lib/decision-resolve-freshness';
+import { onCurrentGate, requireCurrentGate } from '../../lib/decision-resolve-freshness';
 import {
   evidenceMediaItems,
   recordedEvidenceArtifactUrl,
@@ -289,7 +289,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
-          onPress: onCurrentDecisions(() => {
+          onPress: onCurrentGate(run.id, () => {
             try {
               assertNativeDecisionReady(decision.id);
               assertNativeRunReady(run.id, run);
@@ -433,7 +433,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         const model = viewModel?.acceptance.evidenceModel;
         if (!client || !run || !decision || !model) return;
         try {
-          assertNativeRunReady(run.id, run);
+          await requireCurrentGate(run, decision.id);
           await requestClaimUntestableOverride(client, run.id, decision, model, claimId, reason);
         } catch (error) {
           setLoadError(error instanceof Error ? error.message : String(error));
@@ -442,7 +442,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
       giveAnotherRound: async (brief: string) => {
         if (!client || !run || !decision) return;
         try {
-          assertNativeRunReady(run.id, run);
+          await requireCurrentGate(run, decision.id);
           await requestAnotherReviewRound(client, run.id, decision, brief);
         } catch (error) {
           setLoadError(error instanceof Error ? error.message : String(error));
@@ -459,7 +459,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
           return;
         setSendingActionId('refresh-package');
         try {
-          assertNativeRunReady(run.id, run);
+          await requireCurrentGate(run, decision.id);
           // The gateway may first wait for a worker still finishing its turn.
           await client.request(
             Methods.RUN_REFRESH_PUBLISH_PACKAGE,
@@ -476,7 +476,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
       refresh: () => void retry(),
       openEvidence,
       openLog,
-      resolve: onCurrentDecisions(resolve),
+      resolve: onCurrentGate(runId, resolve),
       setAttestationReason: draftState.setReason,
     },
   };

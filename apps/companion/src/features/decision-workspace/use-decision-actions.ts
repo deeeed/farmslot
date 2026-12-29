@@ -27,7 +27,7 @@ import {
   roadmapRequestTarget,
   sendDecisionResolveRequest,
 } from '../../lib/decision-resolve';
-import { onCurrentDecisions, pendingDecisionRead } from '../../lib/decision-resolve-freshness';
+import { onCurrentGate, requireCurrentGate } from '../../lib/decision-resolve-freshness';
 import { showConfirm, toast } from '../../lib/feedback';
 import { requestAnotherReviewRound } from '../../lib/review-budget';
 import { assertNativeDecisionReady, assertNativeRunReady } from '../../lib/run-collections';
@@ -151,7 +151,7 @@ export function useDecisionActions({
       );
       if (!client || !sourceRun || !gate || !outputEvidenceModel) return;
       try {
-        assertNativeRunReady(sourceRun.id, sourceRun);
+        await requireCurrentGate(sourceRun, gate.id);
         await requestClaimUntestableOverride(
           client,
           sourceRun.id,
@@ -173,9 +173,7 @@ export function useDecisionActions({
       if (!client || !sourceRun || !decision) return;
       const current = captureCurrent();
       try {
-        await pendingDecisionRead();
-        assertNativeRunReady(sourceRun.id, sourceRun);
-        assertNativeDecisionReady(decision.id);
+        await requireCurrentGate(sourceRun, decision.id);
         await send(decision, sourceRun.id);
       } catch (failure) {
         if (current()) setError(failure instanceof Error ? failure.message : String(failure));
@@ -291,7 +289,7 @@ export function useDecisionActions({
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
-          onPress: onCurrentDecisions(() => {
+          onPress: onCurrentGate(sourceRunId, () => {
             if (!decisionStillCurrent(decision, sourceRun)) return;
             if (reviewStillCurrent && !reviewStillCurrent()) {
               toast.warn('Review changed', 'Inspect the current review before posting.');
@@ -369,7 +367,10 @@ export function useDecisionActions({
     ],
   );
 
-  const resolveAction = useMemo(() => onCurrentDecisions(resolveHeld), [resolveHeld]);
+  const resolveAction = useMemo(
+    () => onCurrentGate(sourceRunId, resolveHeld),
+    [resolveHeld, sourceRunId],
+  );
 
   const evaluatedActions = useMemo(
     () =>

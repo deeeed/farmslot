@@ -15,6 +15,18 @@ import {
 
 export const ADOPT_PUBLISHED_PR_ACTION = 'adopt-published-pr';
 
+type AdoptionRun = Pick<
+  Run,
+  | 'branch'
+  | 'completionPolicy'
+  | 'engineState'
+  | 'flowType'
+  | 'links'
+  | 'prNumber'
+  | 'prPublications'
+  | 'readOnly'
+>;
+
 export interface PublishedPrAdoptionForm {
   prUrl: string;
   headSha: string;
@@ -22,7 +34,7 @@ export interface PublishedPrAdoptionForm {
 }
 
 /** The PR the run or its gate already links, if any. */
-function linkedPrUrl(run: Run, payload: { repo: string | null; prNumber: number | null }) {
+function linkedPrUrl(run: AdoptionRun, payload: { repo: string | null; prNumber: number | null }) {
   const gate = run.engineState?.publishGate;
   const link = run.links?.find(
     ({ label, url }) => label.toLowerCase() === 'pr' && parseGitHubPullUrl(url),
@@ -41,8 +53,8 @@ function linkedPrUrl(run: Run, payload: { repo: string | null; prNumber: number 
  * publish approval is withheld, since the usual way out is then closed.
  */
 export function publishedPrAdoption(
-  run: Run | null | undefined,
-  decision: RunDecision,
+  run: AdoptionRun | null | undefined,
+  decision: Pick<RunDecision, 'payload' | 'resolvedAt' | 'type'>,
   approvalWithheld: boolean,
 ): PublishedPrAdoptionForm | null {
   const payload = decision.payload;

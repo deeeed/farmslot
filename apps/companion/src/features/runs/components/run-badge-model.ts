@@ -1,5 +1,7 @@
 import { type QueueItem, reasoningEffortLabel, type RunListRow } from '@farmslot/protocol';
 
+import { queueItemPlacementLock } from '../../planning/queue-item-edit-model';
+
 /** The model's own name: `accounts/acme/models/deepseek-v4p1-flash` reads `deepseek-v4p1-flash`. */
 export function modelDisplayName(model: string | null | undefined): string {
   const name = model?.trim() ?? '';
@@ -49,11 +51,18 @@ export function runCardEngine(run: Pick<RunListRow, 'metrics' | 'steps'>): {
   return { runner: pick('runner'), model: pick('model') };
 }
 
-/** Where a queued item may run: its preferred slot, its allowed slots, or any slot. */
-export function queueSlotChip(item: Pick<QueueItem, 'slotId' | 'allowedSlots'>): {
-  text: string;
-  label: string;
-} {
+/** The short name of the place `queueItemPlacementLock` explains. */
+function offSlotPlace(item: QueueItem): string {
+  if (item.reviewWorkspaceTarget) return item.reviewWorkspaceTarget.machine;
+  if (item.kind === 'restore' || item.queueKind === 'restore') return 'Own machine';
+  const staticReview = item.flowType === 'review-pr' && item.reviewValidationDepth !== 'full-live';
+  return staticReview ? 'Review machine' : 'Set by PR automation';
+}
+
+/** Where a queued item runs: off slots, on its preferred or allowed slots, or on any slot. */
+export function queueSlotChip(item: QueueItem): { text: string; label: string } {
+  const lock = queueItemPlacementLock(item);
+  if (lock) return { text: offSlotPlace(item), label: lock };
   const allowed = item.allowedSlots ?? [];
   if (item.slotId) return { text: item.slotId, label: `Slot ${item.slotId}` };
   if (allowed.length === 0) return { text: 'Any slot', label: 'Any eligible slot' };

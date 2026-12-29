@@ -20,8 +20,8 @@ mock.module('../../lib/feedback', {
 });
 mock.module('../../lib/decision-resolve-freshness', {
   namedExports: {
-    onCurrentDecisions: (submit: unknown) => submit,
-    pendingDecisionRead: () => undefined,
+    onCurrentGate: (_runId: unknown, submit: unknown) => submit,
+    requireCurrentGate: async () => {},
   },
 });
 mock.module('../../lib/run-collections', {

@@ -65,7 +65,7 @@ export function EngineBadge(engine: {
   );
 }
 
-export function QueueSlotBadge({ item }: { item: Pick<QueueItem, 'slotId' | 'allowedSlots'> }) {
+export function QueueSlotBadge({ item }: { item: QueueItem }) {
   const chip = queueSlotChip(item);
   return <TintedBadge text={chip.text} color={colors.textSecondary} label={chip.label} />;
 }

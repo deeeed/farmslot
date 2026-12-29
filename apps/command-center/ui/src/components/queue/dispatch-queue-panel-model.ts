@@ -7,6 +7,8 @@ import {
   type WorkGraphProjection,
 } from '@farmslot/protocol';
 
+import { queueItemPlacementLock } from './queue-item-edit-model.js';
+
 // Keep this in sync with isOrphanedBacklogQueueItem in services/gateway/src/backlog/store.ts.
 export function isOrphanedBacklogQueueItemForUi(
   item: QueueItem,
@@ -38,11 +40,18 @@ export function queueItemLabel(item: QueueItem): string {
   );
 }
 
-/** Where the item may run, short enough for a chip, with every slot in the title. */
-export function queueSlotChip(item: Pick<QueueItem, 'slotId' | 'allowedSlots'>): {
-  text: string;
-  title: string;
-} {
+/** The short name of the place `queueItemPlacementLock` explains. */
+function offSlotPlace(item: QueueItem): string {
+  if (item.reviewWorkspaceTarget) return item.reviewWorkspaceTarget.machine;
+  if (item.kind === 'restore' || item.queueKind === 'restore') return 'Own machine';
+  const staticReview = item.flowType === 'review-pr' && item.reviewValidationDepth !== 'full-live';
+  return staticReview ? 'Review machine' : 'Set by PR automation';
+}
+
+/** Where the item runs, short enough for a chip, with every slot or the reason in the title. */
+export function queueSlotChip(item: QueueItem): { text: string; title: string } {
+  const lock = queueItemPlacementLock(item);
+  if (lock) return { text: offSlotPlace(item), title: lock };
   const slots = item.allowedSlots ?? [];
   const allowed = slots.length ? `Allowed slots: ${slots.join(', ')}` : 'Any eligible slot';
   if (item.slotId)
