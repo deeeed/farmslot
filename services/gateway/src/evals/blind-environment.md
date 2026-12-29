@@ -529,6 +529,10 @@ and sets `FARMSLOT_BLIND_BROKER_DIR` there. The shared broker package puts
 hashed socket paths there and ownership sidecars in general trial temp,
 outside `broker`. Non-blind broker paths remain independent of `TMPDIR`.
 
+A console forwarder that slot preparation started runs outside this boundary, so its broker
+socket is `/tmp/mmh-cdp-*.sock` and a trial's client does not find it. Network capture is then
+`unavailable`. A forwarder started from inside the trial binds in `broker` and is reachable.
+
 A command that names `/tmp` explicitly reads and writes the shared directory, where
 other runs leave bundles, help output and screenshots. Use `$TMPDIR`.
 
@@ -542,6 +546,11 @@ A `bash` command is matched as text: one that only mentions `/tmp/`, such as a `
 or a heredoc, is refused too, and a program that opens `/tmp` itself is not seen. The guard
 redirects a worker's own scratch files; it does not contain a hostile one. A capsule prepared
 before the guard existed runs without it.
+
+The same extension limits Pi's instruction files, in every trial. Pi reads `AGENTS.md` or
+`CLAUDE.md` from each parent directory up to `/`, so a slot below the operator's home would load
+`~/AGENTS.md`. The extension keeps only files that resolve inside the checkout. It does not use
+`--no-context-files`, which would drop the checkout's own `AGENTS.md` as well.
 
 For a native Claude worker, preparation writes the same checks as `boundary/claude-tmp-guard.mjs`,
 a `PreToolUse` hook for every command and file tool (`Bash`, `Read`, `Write`, `Edit`,

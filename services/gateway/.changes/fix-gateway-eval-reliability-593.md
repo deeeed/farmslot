@@ -1,0 +1,2 @@
+- Blind Pi trials read only the checkout's own `AGENTS.md` or `CLAUDE.md`, never one from a parent directory such as the operator's home.
+- An eval run that enters review while its node reconnects, as after a gateway restart, now waits up to a minute for the worker's state instead of failing at once. A failure names the state it saw.

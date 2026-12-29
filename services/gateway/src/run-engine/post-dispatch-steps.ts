@@ -240,6 +240,8 @@ export interface PostDispatchStepContext {
   extractEvalWorkerCost?: typeof extractAndPersistSessionCost;
   captureEvalWorkerOutput?: typeof captureRunOutput;
   waitForEvalWorkerProgress?: () => Promise<void>;
+  /** Waits before each new read of an eval worker whose state could not be read. */
+  evalWorkerReconnectDelaysMs?: readonly number[];
   resumeInterruptedPublicationReviewForRun?: typeof resumeInterruptedPublicationReview;
   resumeVisualRepairForRun?: typeof resumeVisualRepair;
   probeWorkerSignalForRun?: typeof probeWorkerSignalForRun;
@@ -426,16 +428,32 @@ async function prepareGatePackageAfterReviews(
   }
 }
 
+// A node reconnects within seconds of a gateway restart; until then its worker reads as unproven.
+const EVAL_WORKER_RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000];
+
 async function freezeEvalWorkerFacts(run: Run, context: PostDispatchStepContext): Promise<void> {
   if (await readFrozenEvalFirstOutputPackage(run)) return;
   const generation = run.engineState?.generation ?? 0;
+  const reconnectDelays = context.evalWorkerReconnectDelaysMs ?? EVAL_WORKER_RECONNECT_DELAYS_MS;
+  let unprovenReads = 0;
   for (;;) {
     const current = getRun(run.id);
     if (runSupersededSince(current, generation))
       throw new Error('Eval worker capture was superseded');
     const progress = await (context.readEvalWorkerProgress ?? readRunProgress)(current!);
     if (progress.kind === 'idle') break;
-    if (progress.kind !== 'making-progress') throw new Error('Eval worker idle is unconfirmed');
+    const reconnectDelay = reconnectDelays[unprovenReads];
+    if (progress.kind === 'unproven' && reconnectDelay !== undefined) {
+      unprovenReads += 1;
+      updateRunStep(run.id, S.REVIEW, { detail: 'Waiting for the worker node to reconnect' });
+      await delay(reconnectDelay);
+      continue;
+    }
+    if (progress.kind !== 'making-progress')
+      throw new Error(
+        `Eval worker idle is unconfirmed (${progress.kind})${progress.reason ? `: ${progress.reason}` : ''}`,
+      );
+    unprovenReads = 0;
     updateRunStep(run.id, S.REVIEW, { detail: 'Waiting for the first worker turn to finish' });
     await (context.waitForEvalWorkerProgress?.() ?? delay(250));
   }

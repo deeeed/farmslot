@@ -83,6 +83,7 @@ test(
 
     const replies: string[] = [];
     const requestTools: string[] = [];
+    const bodies: string[] = [];
     const sanitizeCall = {
       name: 'bash',
       arguments: {
@@ -98,6 +99,7 @@ test(
       }
       let body = '';
       for await (const chunk of request) body += chunk;
+      bodies.push(body);
       const { messages, tools } = JSON.parse(body);
       for (const tool of tools ?? []) requestTools.push(tool.function?.name);
       const toolMessage = messages.find((message: { role: string }) => message.role === 'tool');
@@ -337,6 +339,43 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'noRecipes': sys.argv[4] == 'tru
         },
       );
     }
+
+    // As on a host whose home directory holds the operator's AGENTS.md and the slot checkouts.
+    writeFileSync(path.join(home, 'AGENTS.md'), 'OPERATOR PARENT RULE\n');
+    writeFileSync(path.join(repo, 'AGENTS.md'), 'CHECKOUT RULE\n');
+    for (const harnessProfileId of [undefined, 'pi-stock', 'pi-farmslot-v1'])
+      await t.test(
+        `${harnessProfileId ?? 'default'} Pi reads the checkout AGENTS.md and no parent's`,
+        async () => {
+          toolCall = sanitizeCall;
+          bodies.length = 0;
+          const launch = buildPiLaunch({
+            binary: `exec ${q(pi)}`,
+            model: 'router/fixture',
+            repo,
+            harnessProfileId,
+            blind: true,
+          });
+          const providerEnv = {
+            FARMSLOT_PI_OLLAMA: '0',
+            FARMSLOT_PI_ROUTER_URL: baseUrl,
+            FARMSLOT_PI_ROUTER_KEY: 'fixture-only',
+          };
+          await runGroup(
+            worker(
+              `${launch} --no-session --offline --print 'Run the fixture tool.' </dev/null`,
+              Object.keys(providerEnv),
+            ),
+            { cwd: repo, env: { ...env, ...providerEnv } },
+          );
+          // The first request and the one after the tool result.
+          assert.equal(bodies.length, 2);
+          for (const body of bodies) {
+            assert.ok(body.includes('CHECKOUT RULE'), 'the checkout AGENTS.md');
+            assert.ok(!body.includes('OPERATOR PARENT RULE'), 'the parent AGENTS.md');
+          }
+        },
+      );
 
     const relative = 'temp/recipe/harness/mobile/runner/bin/mm-harness';
     const absolute = path.join(home, 'provider/bin/mm-harness');
