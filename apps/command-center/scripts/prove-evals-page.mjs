@@ -297,10 +297,13 @@ async function proveFilters(context, size) {
 async function proveArchiveUnavailable(context, size) {
   const { drive, call } = context;
   const root = env.FARMSLOT_EVAL_DATASET_ROOT;
+  // Read in full first, or a quick browser would have no records to keep.
+  await open(context, '#evals?view=results');
+  await drive.reach((s) => s.rollup && s.liveScores.length === 3, 'the archive read once');
   renameSync(root, `${root}-away`);
   try {
     await assert.rejects(call('eval.bench.get', {}), { code: 'BENCHMARK_SOURCE_UNREADABLE' });
-    // This browser read the archive before, so it keeps those records under the notice.
+    // This browser keeps the records it read under the notice.
     await open(context, '#evals?view=results');
     await drive.click("named('BUTTON','Refresh')");
     await drive.reach(
