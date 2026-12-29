@@ -1,0 +1,1 @@
+- `farmslot run adopt-published-pr --attest-reviewed-publication` on an already merged PR no longer refuses to continue the run because its local CI receipts are stale or missing. Acceptance, worker progress, slot ownership and pending decisions are still checked, and an unmerged PR, an unattested content match or a service adoption still needs current receipts.

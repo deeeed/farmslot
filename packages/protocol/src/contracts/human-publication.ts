@@ -41,6 +41,8 @@ export interface HumanPublicationAdoptionReceipt {
   observedDraft: boolean;
   observedState: 'open' | 'closed' | 'merged';
   publicationStatus: Extract<PublicationStatus, 'published_draft' | 'published_ready'>;
+  /** True when a person explicitly passed `--attest-reviewed-publication`; absent on older receipts. */
+  attested?: boolean;
   /** Absent on receipts recorded before content matching (same branch, attested head). */
   match?: PublicationAdoptionMatch;
   priorGate?: {

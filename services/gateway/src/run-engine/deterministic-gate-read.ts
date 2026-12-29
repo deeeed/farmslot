@@ -1,5 +1,6 @@
 import {
   type DeterministicChecklistCheck,
+  type HumanPublicationAdoptionReceipt,
   NodeLinkFailure,
   type Run,
   type RunGatePrerequisiteReason,
@@ -74,6 +75,37 @@ export async function readDeterministicGateChecks(
   } catch (error) {
     return { reasons: deterministicHoldReasons(error) };
   }
+}
+
+/**
+ * Whether a person's adoption of a merged PR settles the declared checks: the change already
+ * landed, so a stale or missing local receipt can no longer hold it back. An unmerged PR, an
+ * unattested content match and a service adoption still owe their receipts.
+ */
+export function skipsDeterministicChecksForAdoptedMergedPr(
+  adoption: HumanPublicationAdoptionReceipt | undefined,
+): boolean {
+  if (adoption?.observedState !== 'merged' || adoption.approver.subjectKind === 'service')
+    return false;
+  // Receipts without `attested` record it as the match type; those without a match were attested.
+  return adoption.attested === true || (adoption.match?.type ?? 'attested') === 'attested';
+}
+
+/** The gate's declared checks, unless its phase and recorded adoption leave none owed. */
+export async function readGateDeterministicChecks(
+  run: Run,
+  phase: 'publication' | 'post-publication',
+  read: () => Promise<DeterministicChecklistCheck[] | void>,
+  heldCheckout: () => Promise<string | null>,
+): ReturnType<typeof readDeterministicGateChecks> {
+  if (
+    phase === 'post-publication' &&
+    skipsDeterministicChecksForAdoptedMergedPr(
+      run.engineState?.publishGate?.humanPublicationAdoption,
+    )
+  )
+    return { checks: undefined, reasons: [] };
+  return readDeterministicGateChecks(read, heldCheckout);
 }
 
 async function readWithRetry(

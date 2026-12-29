@@ -197,8 +197,7 @@ export async function executeFinalizeStep(
     const { assertAdoptedPublicationContinuation } =
       await import('../run-completion/human-publication.js');
     await assertAdoptedPublicationContinuation(current);
-  }
-  if (!publicationApprovalGate)
+  } else if (!publicationApprovalGate)
     await (context.assertGatePrerequisites ?? assertRunGateReady)(current, null, 'finalize');
   if (runSupersededSince(getRun(runId), generation))
     throw new Error('Finalization was superseded during gate validation');

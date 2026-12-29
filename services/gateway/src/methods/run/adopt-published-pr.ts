@@ -293,6 +293,7 @@ export async function runAdoptPublishedPr(
       observedDraft: facts.draft,
       observedState: facts.merged_at ? 'merged' : facts.state,
       publicationStatus: facts.draft ? 'published_draft' : 'published_ready',
+      ...(attested ? { attested: true } : {}),
       match,
       ...(gate || decision
         ? {
