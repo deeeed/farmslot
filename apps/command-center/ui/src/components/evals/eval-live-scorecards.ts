@@ -112,6 +112,10 @@ export const evalLiveScorecardStyles = css`
   }
   /* Too narrow for five columns, as beside an open panel or on a phone: each arm is a card. */
   @container (max-width: 700px) {
+    .eval-scroll .live-scorecards {
+      max-height: none;
+      overflow: visible;
+    }
     .live-scorecards :is(table, tbody) {
       display: block;
     }

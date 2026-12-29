@@ -242,7 +242,7 @@ function trialTable(options: EvalBenchArchiveOptions) {
         </p>`
       : nothing}
     <div class="table-scroll">
-      <table data-testid="eval-bench-trials">
+      <table class="archive-trials" data-testid="eval-bench-trials">
         <thead>
           <tr>
             <th>Case / Harness × Model</th>
@@ -366,6 +366,8 @@ export const evalBenchTableStyles = css`
     border: 1px solid ${unsafeCSS(colors.borderControl)};
     border-radius: 4px;
     padding: 8px;
+    font: inherit;
+    font-size: 12px;
     cursor: pointer;
   }
   button:hover,
@@ -400,7 +402,9 @@ export const evalBenchTableStyles = css`
     text-align: left;
     vertical-align: top;
     border-bottom: 1px solid ${unsafeCSS(colors.textMuted)}55;
-    min-width: 110px;
+    box-sizing: border-box;
+    min-width: 100px;
+    overflow-wrap: anywhere;
   }
   th {
     color: ${unsafeCSS(colors.textAccent)};
@@ -408,7 +412,8 @@ export const evalBenchTableStyles = css`
   td:first-child {
     min-width: 230px;
   }
-  td:last-child {
+  /* The pinned original is the only last column with that much to say. */
+  .archive-trials td:last-child {
     min-width: 270px;
   }
   h3 {

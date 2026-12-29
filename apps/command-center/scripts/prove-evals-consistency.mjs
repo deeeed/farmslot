@@ -34,6 +34,8 @@ const STATE = `const row=e=>e.closest('tr')??e;
     archiveFilters:ids('eval-part-filters').flatMap(e=>[...e.querySelectorAll('select')].map(s=>s.dataset.testid)),
     wide:all.filter(e=>shown(e)&&e.closest?.('.evals-page')&&!e.closest('.matrix,.table-scroll:not(.live-scorecards),pre,.diff')
       &&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName+'.'+e.className),
+    cut:all.filter(e=>shown(e)&&e.matches?.('.table-scroll')&&getComputedStyle(e).overflowX==='visible'
+      &&e.firstElementChild.getBoundingClientRect().right>e.getBoundingClientRect().right+1).map(e=>text(e).slice(0,60)),
     sideways:all.filter(e=>shown(e)&&e.matches?.('.eval-scroll,.eval-split-body,.live-scorecards')&&e.scrollWidth>e.clientWidth+1).map(e=>e.className)};`;
 const SIZES = [
   ['desktop', 1440, 900],
@@ -44,8 +46,8 @@ const KNOWN = (engines) => engines.length > 0 && engines.every((engine) => /^\w+
 
 async function shot({ drive }, name) {
   await drive.shot(name);
-  const { wide, sideways } = await drive.state();
-  assert.deepEqual([wide, sideways], [[], []], `${name} stays inside the page`);
+  const { wide, sideways, cut } = await drive.state();
+  assert.deepEqual([wide, sideways, cut], [[], [], []], `${name} stays inside the page`);
   log(name);
 }
 const press = async ({ page }, key, code) => {
@@ -73,6 +75,14 @@ async function proveScorecard(context, name, phone) {
   assert.ok(list.scorecards.some((row) => /1\/1 passed \(100%\) · 1 fix round/.test(row)));
   assert.equal(list.guide, 0, 'the guide starts closed on a gateway in use');
   await shot(context, `${name}-scorecards`);
+  // Where the tables stop scrolling in their own pane, and have to fit instead.
+  if (!phone) {
+    for (const width of [1060, 1100, 1240]) {
+      await resize(context.page, width, 900, false);
+      await shot(context, `${name}-scorecards-${width}`);
+    }
+    await resize(context.page, 1440, 900, false);
+  }
 
   const row = "ids('eval-live-scorecard').find(e=>/1 done/.test(text(e)))";
   // By key first, then by a press on the row beside its button.
