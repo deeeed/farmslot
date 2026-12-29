@@ -165,7 +165,7 @@ async function proveCounts(context, size) {
     (s) => s.counts.includes(COUNTS) && s.counts.every(COUNTED),
     'the datasets count their trials',
   );
-  assert.equal(cards.counts.filter((count) => count === 'No live trials').length, 20);
+  assert.equal(cards.counts.filter((count) => count === '0 trials').length, 20);
   await checked(context, `${size}-counts-cards`);
   const count = `${CHECKOUT_CARD}.querySelector('[data-testid=eval-live-count]')`;
   assert.equal(await drive.read(`return text(${count})`), COUNTS);
@@ -186,7 +186,7 @@ async function proveCounts(context, size) {
   const back = await drive.reach((s) => s.caseRows.length === 25, 'back to the dataset');
   assert.match(back.hash, new RegExp(`dataset=${runs.dataset}`));
   assert.deepEqual(
-    back.caseRows.filter((count) => count !== 'No live trials').sort(),
+    back.caseRows.filter((count) => count !== '0 trials').sort(),
     ['1 live trial →', '3 live trials →'],
     'every other case has none, a sibling case on PR 101 too',
   );

@@ -1,0 +1,2 @@
+- Evals links now hold the Cases list (`evalList`), its order (`evalCaseSort`), the live trial coverage and dataset filters, and whether empty and superseded datasets are hidden.
+- `evalCellQueueParams`, `evalCellTrialId` and `evalReviewAxis` take `review: false` for a trial without an LLM judge, kept apart from judged arms. `evalLaunchReview` reads the choice from a link.

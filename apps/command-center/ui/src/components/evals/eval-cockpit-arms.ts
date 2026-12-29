@@ -1,9 +1,11 @@
 import {
   type ConfigTemplateOptionsResult,
   EVAL_LAUNCH_VIEW,
+  evalLaunchReview,
   evalNoRecipesProblem,
   type EvalTaskProfile,
   Methods,
+  setEvalJudge,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { defaultModelForRunner } from '@farmslot/review-dispatch';
@@ -31,6 +33,7 @@ import {
   generatedCandidateLabel,
   planCandidateLabel,
   unusedCandidateId,
+  withJudgeLabel,
 } from './eval-candidate-model.js';
 import { EvalCockpitBasket } from './eval-cockpit-basket.js';
 import { renderEvalCockpitCandidateMatrix } from './eval-cockpit-candidate-renderer.js';
@@ -41,8 +44,8 @@ import type { EvalSelectedCase } from './eval-suite-helpers.js';
 export abstract class EvalCockpitArms extends EvalCockpitBasket {
   protected _initialModelsPending = true;
 
-  protected _reviewMaxRetries(): number {
-    return Number(this._benchView.state.get(EVAL_LAUNCH_VIEW.retries));
+  protected _review() {
+    return evalLaunchReview(this._benchView.state);
   }
 
   protected _applyInitialModelDefaults(): void {
@@ -179,16 +182,18 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
   protected _candidateLabel(row: CandidateRow, selectedCase?: EvalSelectedCase): string {
     if (selectedCase) {
       const { taskProfile } = selectedCase;
-      return candidateLabel(
+      const label = candidateLabel(
         candidateRowForProfile(row, taskProfile),
         selectedCase,
         this._candidateTemplateChoices(taskProfile),
       );
+      return withJudgeLabel(label, this._review().review);
     }
     const choices = this._candidateTemplateChoices(
       this._selectedCases[0]?.taskProfile ?? 'fix-bug',
     );
-    return planCandidateLabel(row, this._selectedCases, choices);
+    const label = planCandidateLabel(row, this._selectedCases, choices);
+    return withJudgeLabel(label, this._review().review);
   }
 
   protected _candidateVariant(row: CandidateRow): string {
@@ -219,7 +224,9 @@ export abstract class EvalCockpitArms extends EvalCockpitBasket {
     return renderEvalCockpitCandidateMatrix({
       candidateRows: this._candidateRows,
       visibleModelsError: this._visibleModelsError,
-      reviewMaxRetries: this._reviewMaxRetries(),
+      ...this._review(),
+      setSkipJudge: (skip) =>
+        this._benchView.state.update((values) => setEvalJudge(values, skip ? 'off' : 'on')),
       setReviewMaxRetries: (value) => {
         this._benchView.state.set(EVAL_LAUNCH_VIEW.retries, value);
       },

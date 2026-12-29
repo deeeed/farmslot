@@ -54,6 +54,9 @@ export interface EvalCockpitCandidateMatrixRenderOptions extends ArmResourceOpti
   candidateRows: readonly CandidateRow[];
   reviewMaxRetries: number;
   setReviewMaxRetries: (value: EvalReviewRetryChoice) => void;
+  /** `false` while the suite launches without its LLM judge. */
+  review?: false;
+  setSkipJudge: (skip: boolean) => void;
   selectedTaskProfile: EvalTaskProfile;
   advancedStrategyOpen: boolean;
   candidateTemplateOptionsLoading: boolean;
@@ -74,10 +77,11 @@ export interface EvalCockpitCandidateMatrixRenderOptions extends ArmResourceOpti
 function renderReviewRounds(
   options: Pick<
     EvalCockpitCandidateMatrixRenderOptions,
-    'reviewMaxRetries' | 'setReviewMaxRetries' | 'selectedTaskProfile'
+    'reviewMaxRetries' | 'setReviewMaxRetries' | 'review' | 'setSkipJudge'
   >,
 ) {
   const { reviewMaxRetries } = options;
+  const skipped = options.review === false;
   return html`<section class="eval-panel" data-testid="eval-review-rounds">
     <div class="eval-panel-title">Review fix rounds</div>
     ${renderChoiceButtons({
@@ -85,12 +89,25 @@ function renderReviewRounds(
       value: EVAL_REVIEW_RETRY_CHOICES.find((choice) => Number(choice) === reviewMaxRetries) ?? '0',
       ariaLabel: 'Review fix rounds',
       testId: 'eval-review-retries',
+      disabled: skipped,
       onSelect: options.setReviewMaxRetries,
     })}
-    <p class="eval-help">
-      ${evalReviewRetriesHelp(reviewMaxRetries)} Applies to every arm; proof and review cases always
-      run without fix rounds.
+    <p class="eval-help" data-testid="eval-review-help">
+      ${skipped
+        ? 'Fix rounds need a judge, so they are off. Trials end unjudged after the first pass; score them against the rubric yourself.'
+        : `${evalReviewRetriesHelp(reviewMaxRetries)} Applies to every arm; proof and review cases always run without fix rounds.`}
     </p>
+    <label class="repeat-row"
+      ><input
+        type="checkbox"
+        data-testid="eval-skip-judge"
+        .checked=${skipped}
+        @change=${(event: Event) => {
+          if (event.target instanceof HTMLInputElement) options.setSkipJudge(event.target.checked);
+        }}
+      />
+      Skip LLM judge (unjudged, rubric-scored)</label
+    >
   </section>`;
 }
 

@@ -63,7 +63,16 @@ export const EVAL_SCORECARD_VIEW = {
   compare: viewListField('evalScorecardCompare', [], 'csv'),
 };
 
+export const EVAL_CASE_SORTS = ['trials', 'newest', 'name'] as const;
+export type EvalCaseSort = (typeof EVAL_CASE_SORTS)[number];
+
 export const EVAL_DATASET_VIEW = {
+  /** Lists the datasets, or every case of them once. */
+  list: viewChoiceField('evalList', 'datasets', ['datasets', 'cases']),
+  /** Order of the cases list, which can also go by trials or name. */
+  caseSort: viewChoiceField('evalCaseSort', 'trials', EVAL_CASE_SORTS),
+  /** Leaves datasets without live trials, and replaced versions, out of the list. */
+  hide: viewChoiceField('evalHide', 'none', ['none', 'stale']),
   dataset: viewTextField('dataset'),
   caseId: viewTextField('evalCase'),
   baseline: viewTextField('evalBase'),
@@ -87,6 +96,10 @@ export const EVAL_FILTER_VIEW = {
   split: viewTextField('evalSplit'),
   /** A tag of the open list's rows: datasets, or the cases of the open dataset. */
   tag: viewTextField('evalTag'),
+  /** Whether a dataset, or a case, has live trials. */
+  coverage: viewChoiceField('evalCoverage', '', ['', 'with', 'none']),
+  /** The dataset a case of the cases list has to be in. */
+  dataset: viewTextField('evalInDataset'),
 };
 
 export const EVAL_SORTS = ['newest', 'oldest'] as const;
@@ -107,6 +120,8 @@ export type EvalReviewRetryChoice = (typeof EVAL_REVIEW_RETRY_CHOICES)[number];
 export const EVAL_LAUNCH_VIEW = {
   step: viewChoiceField('evalStep', 'cases', EVAL_LAUNCH_STEPS),
   retries: viewChoiceField('evalRetries', '0', EVAL_REVIEW_RETRY_CHOICES),
+  /** `off` launches every trial without its LLM judge, and so without fix rounds. */
+  judge: viewChoiceField('evalJudge', 'on', ['on', 'off']),
 };
 
 export type EvalsTab = ReturnType<typeof EVAL_BENCH_VIEW.read>;
@@ -151,6 +166,22 @@ export function openEvalsResults(
 export function openEvalLiveComparison(values: ViewStateValues, runIds: readonly string[]): void {
   openEvalsResults(values, 'live');
   values.set(EVAL_BENCH_COMPARE, runIds.slice(0, EVAL_COMPARE_LIVE_MAX));
+}
+
+/** Fix rounds follow a judge's findings, so a suite without a judge has none. */
+export function setEvalJudge(values: Pick<ViewStateValues, 'set'>, judge: 'on' | 'off'): void {
+  values.set(EVAL_LAUNCH_VIEW.judge, judge);
+  if (judge === 'off') values.set(EVAL_LAUNCH_VIEW.retries, '0');
+}
+
+/** How a link's suite is judged; an edited link cannot ask for fix rounds without a judge. */
+export function evalLaunchReview(view: Pick<ViewStateValues, 'get'>): {
+  review?: false;
+  reviewMaxRetries: number;
+} {
+  return view.get(EVAL_LAUNCH_VIEW.judge) === 'off'
+    ? { review: false, reviewMaxRetries: 0 }
+    : { reviewMaxRetries: Number(view.get(EVAL_LAUNCH_VIEW.retries)) };
 }
 
 /** The plan Command Center keeps in its link: picked cases, own cases and arms. */

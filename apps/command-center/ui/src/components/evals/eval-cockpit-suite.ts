@@ -235,7 +235,7 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
       rows: this._enabledCandidates(),
       datasetId,
       capGroupId: this._capGroupId(datasetId),
-      reviewMaxRetries: this._reviewMaxRetries(),
+      ...this._review(),
       candidateLabel: (row, selectedCase) => this._candidateLabel(row, selectedCase),
       slotCapForLaunch: (groupId) => this._slotCapForLaunch(groupId),
       candidateTemplateChoices: (taskProfile) => this._candidateTemplateChoices(taskProfile),

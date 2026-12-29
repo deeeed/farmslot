@@ -290,6 +290,35 @@ test('buildEvalCellQueueRequest keeps trial params and queue metadata in sync', 
   });
 });
 
+test('a suite without a judge sends review:false, no reviewer and no fix rounds', () => {
+  const arm = { variant: 'fix-bug-codex' };
+  const id = (review?: false) =>
+    evalCellTrialId({ datasetId: 'd', cellId: 'c', arm, repeat: false, nonce: '', review });
+  assert.notEqual(id(false), id(), 'a retained judged trial is never reused');
+  for (const taskProfile of ['fix-bug', 'dev', 'proof', 'review'] as const) {
+    const request = buildEvalCellQueueRequest({
+      selectedCase: makeCase({ taskProfile }),
+      row: makeRow({ reviewMode: 'custom', reviewName: 'mine' }),
+      choices: [],
+      projectFallback: '',
+      evalResult: makeEvalResult(),
+      datasetId: 'd',
+      capGroupId: 'suite-d',
+      cellId: 'c',
+      trialId: id(false),
+      // Stale rounds are dropped, as the gateway refuses them without a judge.
+      reviewMaxRetries: 3,
+      review: false,
+    });
+    const params = request.evalCell.trialStartParams;
+    assert.equal(params.review, false);
+    assert.ok(!('reviewRunner' in params) && !('reviewModel' in params));
+    assert.equal(params.reviewMaxRetries ?? 0, 0);
+    assert.deepEqual(params.axes.review, { name: 'unjudged', version: 'no-llm-judge' });
+    assert.match(request.evalCell.candidateLabel, /Unjudged \(no LLM judge\)$/);
+  }
+});
+
 test('each case of a mixed plan is recorded under its own profile', () => {
   const plan = [makeCase(), makeCase({ selectionId: 'dev', taskProfile: 'dev' })];
   const request = (row: CandidateRow) =>

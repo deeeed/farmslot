@@ -57,6 +57,8 @@ export interface EvalCockpitLaunchLocalSuiteOptions extends EvalCockpitLaunchCal
   datasetId: string;
   capGroupId: string;
   reviewMaxRetries: number;
+  /** `false` launches every trial without its LLM judge. */
+  review?: false;
 }
 
 function mockExperimentForCase(
@@ -122,7 +124,8 @@ function mockPatchForCell(
 }
 
 function launchProblem(options: EvalCockpitLaunchLocalSuiteOptions): string | undefined {
-  return evalLaunchProblems(options.selectedCases, options.rows, options.reviewMaxRetries)[0];
+  const { selectedCases, rows, reviewMaxRetries, review } = options;
+  return evalLaunchProblems(selectedCases, rows, reviewMaxRetries, review)[0];
 }
 
 function plannedCells(options: EvalCockpitLaunchLocalSuiteOptions): EvalLaunchCell[] {
@@ -137,6 +140,11 @@ function plannedCells(options: EvalCockpitLaunchLocalSuiteOptions): EvalLaunchCe
     ),
   );
 }
+
+const reviewOf = ({ reviewMaxRetries, review }: EvalCockpitLaunchLocalSuiteOptions) => ({
+  reviewMaxRetries,
+  review,
+});
 
 function trialIdForCell(
   options: EvalCockpitLaunchLocalSuiteOptions,
@@ -156,6 +164,7 @@ function trialIdForCell(
     repeat: row.repeat,
     nonce: Date.now(),
     reviewMaxRetries: evalCaseReviewRetries(taskProfile, options.reviewMaxRetries),
+    review: options.review,
   });
 }
 
@@ -259,7 +268,7 @@ export async function launchEvalCockpitLocalSuite(
             capGroupId: options.capGroupId,
             cellId,
             trialId,
-            reviewMaxRetries: options.reviewMaxRetries,
+            ...reviewOf(options),
           });
           await gateway.request<DispatchQueueAddResult>(
             Methods.DISPATCH_QUEUE_ADD,

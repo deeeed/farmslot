@@ -1,6 +1,11 @@
 import { css, html, nothing, unsafeCSS } from 'lit';
 
-import { EVAL_LAUNCH_STEPS, type EvalLaunchStep, evalMatrixSummary } from '@farmslot/protocol';
+import {
+  EVAL_LAUNCH_STEPS,
+  EVAL_UNJUDGED_LABEL,
+  type EvalLaunchStep,
+  evalMatrixSummary,
+} from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 
@@ -15,6 +20,7 @@ export function renderEvalLaunchWizard(options: {
   caseCount: number;
   armCount: number;
   reviewMaxRetries: number;
+  review?: false;
   evalSlotCap: number;
   busy: string;
   error: string;
@@ -22,6 +28,10 @@ export function renderEvalLaunchWizard(options: {
   content: unknown;
 }) {
   const at = EVAL_LAUNCH_STEPS.indexOf(options.step);
+  const { reviewMaxRetries, review } = options;
+  const rounds = reviewMaxRetries
+    ? `up to ${reviewMaxRetries} fix round${reviewMaxRetries === 1 ? '' : 's'}`
+    : 'first pass only';
   const previous = EVAL_LAUNCH_STEPS[at - 1];
   const next = EVAL_LAUNCH_STEPS[at + 1];
   return html`<div class="eval-cockpit launch-wizard">
@@ -46,10 +56,8 @@ export function renderEvalLaunchWizard(options: {
         <div class="matrix-summary" data-testid="eval-matrix-summary" role="status">
           <strong>${evalMatrixSummary(options.caseCount, options.armCount)}</strong>
           <span
-            >${options.reviewMaxRetries
-              ? `up to ${options.reviewMaxRetries} fix round${options.reviewMaxRetries === 1 ? '' : 's'}`
-              : 'first pass only'}
-            · ${options.evalSlotCap} parallel slot${options.evalSlotCap === 1 ? '' : 's'}</span
+            >${review === false ? EVAL_UNJUDGED_LABEL : rounds} · ${options.evalSlotCap} parallel
+            slot${options.evalSlotCap === 1 ? '' : 's'}</span
           >
         </div>
         <div

@@ -230,8 +230,17 @@ export function evalCaseReviewRetries(
   return taskProfile === 'proof' || taskProfile === 'review' ? undefined : reviewMaxRetries;
 }
 
-/** The review axis an arm is recorded under, so a fix budget never reads as a first pass. */
-export function evalReviewAxis(reviewMaxRetries = 0): NonNullable<EvalPackageAxes['review']> {
+export const EVAL_UNJUDGED_LABEL = 'Unjudged (no LLM judge)';
+
+/**
+ * The review axis an arm is recorded under, so a fix budget never reads as a first pass, nor an
+ * arm without a judge as a judged one.
+ */
+export function evalReviewAxis(
+  reviewMaxRetries = 0,
+  review?: false,
+): NonNullable<EvalPackageAxes['review']> {
+  if (review === false) return { name: 'unjudged', version: 'no-llm-judge' };
   return reviewMaxRetries > 0
     ? { name: 'worker-fix-rounds', version: `max-${reviewMaxRetries}` }
     : { name: 'none', version: 'first-pass' };
@@ -304,7 +313,8 @@ export function evalCandidateVariant(input: {
 /**
  * The same cell launched again reuses its trial. A trial keeps the fix budget it started with, so
  * another budget is another trial, and so is another arm put in the same row. An arm without a
- * library selection keeps the id it had before `[]` meant a no-recipe baseline.
+ * library selection keeps the id it had before `[]` meant a no-recipe baseline. A trial also keeps
+ * its judge choice, so one without a judge is another trial.
  */
 export function evalCellTrialId(input: {
   datasetId: string;
@@ -313,6 +323,7 @@ export function evalCellTrialId(input: {
   repeat: boolean;
   nonce: string | number;
   reviewMaxRetries?: number;
+  review?: false;
 }): string {
   const { variant, recipeLibraries, skillsRef = '' } = input.arm;
   const libraries =
@@ -320,7 +331,8 @@ export function evalCellTrialId(input: {
   const arm = JSON.stringify([variant, libraries, skillsRef]);
   const attempt = input.repeat ? input.nonce : 'stable';
   const budget = input.reviewMaxRetries ? `|fix-rounds-${input.reviewMaxRetries}` : '';
-  return `cell-${evalStableHash(`${input.datasetId}|${input.cellId}|${arm}|${attempt}${budget}`).slice(0, 12)}`;
+  const judge = input.review === false ? '|unjudged' : '';
+  return `cell-${evalStableHash(`${input.datasetId}|${input.cellId}|${arm}|${attempt}${budget}${judge}`).slice(0, 12)}`;
 }
 
 /** One arm as it is sent; `label`, `axes` and `variant` say what is being compared. */
@@ -347,6 +359,7 @@ export type EvalCellTrialStartParams = Pick<
   | 'runner'
   | 'model'
   | 'repeat'
+  | 'review'
   | 'reviewMaxRetries'
   | 'recipeLibraries'
   | 'isolation'
@@ -372,10 +385,15 @@ export function evalCellQueueParams(input: {
   cellId: string;
   trialId: string;
   reviewMaxRetries: number;
+  /** `false` starts the trial without its LLM judge, which leaves nothing to fix. */
+  review?: false;
 }): EvalCellQueueParams {
   const { entry, arm, experiment, datasetId, capGroupId, trialId } = input;
   const ticket = `EVAL-${experiment.experimentKey.slice(0, 12).toUpperCase()}`;
-  const retries = evalCaseReviewRetries(entry.taskProfile, input.reviewMaxRetries);
+  const retries = evalCaseReviewRetries(
+    entry.taskProfile,
+    input.review === false ? 0 : input.reviewMaxRetries,
+  );
   const { proof } = experiment.referencePackage;
   const trialStartParams: EvalCellTrialStartParams = {
     project: entry.project,
@@ -386,6 +404,7 @@ export function evalCellQueueParams(input: {
     runner: arm.runner || undefined,
     model: arm.model || undefined,
     repeat: arm.repeat || undefined,
+    ...(input.review === false ? { review: false as const } : {}),
     ...(retries === undefined ? {} : { reviewMaxRetries: retries }),
     ...(arm.recipeLibraries ? { recipeLibraries: arm.recipeLibraries } : {}),
     // Only the capsule takes the recipe harness away, and a pinned ref would default to a slot.

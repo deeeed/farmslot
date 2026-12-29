@@ -1,5 +1,6 @@
 // One arm of a planned suite: its row, its name, and the axes and variant it is recorded under.
 import {
+  EVAL_UNJUDGED_LABEL,
   evalCandidateVariant,
   type EvalPackageAxes,
   evalReviewAxis,
@@ -172,13 +173,17 @@ export function axisRef(pathOrName: string, hashOrRef = '', nameHint = '') {
   };
 }
 
-export function axesForCandidateRow(row: CandidateRow, reviewMaxRetries = 0): EvalPackageAxes {
+export function axesForCandidateRow(
+  row: CandidateRow,
+  reviewMaxRetries = 0,
+  review?: false,
+): EvalPackageAxes {
   return {
     template: axisRef(row.templatePath, row.templateHash),
     prompt: axisRef(row.promptName, row.promptHash),
     harness: harnessAxisForCandidateRow(row),
     baseRecipe: axisRef(row.baseRecipePath, row.baseRecipeHash),
-    review: reviewAxisForCandidateRow(row, reviewMaxRetries),
+    review: reviewAxisForCandidateRow(row, reviewMaxRetries, review),
     runner: row.runner.trim() ? { name: row.runner.trim() } : undefined,
     model: row.model.trim() ? { name: row.model.trim() } : undefined,
   };
@@ -193,7 +198,9 @@ export function harnessAxisForCandidateRow(row: CandidateRow) {
   };
 }
 
-export function reviewAxisForCandidateRow(row: CandidateRow, reviewMaxRetries = 0) {
+export function reviewAxisForCandidateRow(row: CandidateRow, reviewMaxRetries = 0, review?: false) {
+  // Whatever label the row has, an unjudged arm is never recorded as a judged one.
+  if (review === false) return evalReviewAxis(0, false);
   if (row.reviewMode === 'default') return undefined;
   if (row.reviewMode === 'custom') {
     const name = row.reviewName.trim();
@@ -302,6 +309,10 @@ export function generatedCandidateLabel(
   const recipes = row.noRecipes ? 'No recipes' : libraries?.join(' + ');
   return [`${profile}${template}`, `${runner} / ${model}`, recipes].filter(Boolean).join(' · ');
 }
+
+/** An arm's name with the judge choice of its suite, so its trials never read as judged. */
+export const withJudgeLabel = (label: string, review?: false): string =>
+  review === false ? `${label} · ${EVAL_UNJUDGED_LABEL}` : label;
 
 export function candidateLabel(
   row: CandidateRow,

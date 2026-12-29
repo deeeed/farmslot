@@ -97,14 +97,15 @@ export function withStoredQaInputs(
 }
 
 /** What makes an arm its own candidate: what it runs, not its row, its name or its spelling. */
-function armIdentity(
+export function armIdentity(
   row: CandidateRow,
   taskProfile: EvalTaskProfile,
   reviewMaxRetries: number,
+  review?: false,
 ): string {
   const own = candidateRowForProfile(row, taskProfile);
   return JSON.stringify([
-    axesForCandidateRow(own, evalCaseReviewRetries(taskProfile, reviewMaxRetries)),
+    axesForCandidateRow(own, evalCaseReviewRetries(taskProfile, reviewMaxRetries), review),
     candidateRecipeLibraries(own)?.sort() ?? null,
     own.skillsRef.trim(),
   ]);
@@ -115,12 +116,14 @@ function hasIdenticalArms(
   cases: readonly EvalSelectedCase[],
   arms: readonly CandidateRow[],
   reviewMaxRetries: number,
+  review?: false,
 ): boolean {
   const once = arms.filter((row) => !row.repeat);
   const profiles = new Set(cases.map((item) => item.taskProfile));
   return [...profiles].some(
     (profile) =>
-      new Set(once.map((row) => armIdentity(row, profile, reviewMaxRetries))).size !== once.length,
+      new Set(once.map((row) => armIdentity(row, profile, reviewMaxRetries, review))).size !==
+      once.length,
   );
 }
 
@@ -148,6 +151,7 @@ export function evalLaunchProblems(
   cases: readonly EvalSelectedCase[],
   arms: readonly CandidateRow[],
   reviewMaxRetries: number,
+  review?: false,
 ): string[] {
   return [
     ...(cases.length ? [] : ['Choose a dataset or add at least one case.']),
@@ -158,7 +162,7 @@ export function evalLaunchProblems(
       return problem ? [problem] : [];
     }),
     ...(cases.some((item) => item.taskProfile === 'review') ? reviewArmProblems(arms) : []),
-    ...(hasIdenticalArms(cases, arms, reviewMaxRetries)
+    ...(hasIdenticalArms(cases, arms, reviewMaxRetries, review)
       ? ['Two arms are identical. Change a runner, model, library, skills ref or template.']
       : []),
     ...cases.flatMap((item) => [evalLaunchCaseProblem(item) ?? [], missingQaInputs(item)].flat()),

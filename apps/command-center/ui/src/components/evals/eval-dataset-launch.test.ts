@@ -12,6 +12,7 @@ import {
 import { launchCaseForSelected, sanitizeSelectedCases } from './eval-cockpit-model.js';
 import { linkedCases } from './eval-cockpit-url-sync.js';
 import {
+  armIdentity,
   datasetSelectedCases,
   evalLaunchProblems,
   pickedDatasetCases,
@@ -189,4 +190,19 @@ test('slot readiness counts only the free slots of the project', () => {
     evalSlotReadiness([slot('demo', true), slot('demo', false), slot('other', true)], 'demo'),
     { free: 1, total: 2 },
   );
+});
+
+test('an unjudged arm is never the judged one, whatever its review label', () => {
+  const cases = datasetSelectedCases(data, null);
+  const [arm] = defaultRows();
+  for (const profile of ['fix-bug', 'dev', 'proof', 'review'] as const)
+    for (const reviewMode of ['none', 'default', 'custom'] as const) {
+      const row = { ...arm, reviewMode, reviewName: 'mine' };
+      assert.notEqual(armIdentity(row, profile, 0), armIdentity(row, profile, 0, false));
+    }
+  assert.deepEqual(evalLaunchProblems(cases, [arm], 0, false), []);
+  // A label alone no longer sets two arms apart once neither has a judge.
+  const labelled = { ...arm, id: 'b', reviewMode: 'custom' as const, reviewName: 'mine' };
+  assert.deepEqual(evalLaunchProblems(cases, [arm, labelled], 0), []);
+  assert.match(evalLaunchProblems(cases, [arm, labelled], 0, false)[0], /identical/);
 });

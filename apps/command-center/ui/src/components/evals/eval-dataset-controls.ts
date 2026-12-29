@@ -5,6 +5,44 @@ import { EVAL_DATASET_VIEW as fields, type ViewStateContext } from '@farmslot/pr
 
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 
+type DatasetsList = ReturnType<typeof fields.list.read>;
+
+/** The two lists of the Datasets tab. */
+export function renderEvalListSwitch(list: DatasetsList, select: (list: DatasetsList) => void) {
+  return renderChoiceButtons({
+    options: ['datasets', 'cases'] as const,
+    value: list,
+    labels: { datasets: 'Datasets', cases: 'Cases' },
+    titles: { cases: 'Every stored case once, whatever datasets hold it' },
+    ariaLabel: 'Datasets or cases',
+    testId: 'eval-list',
+    keys: true,
+    onSelect: select,
+  });
+}
+
+/** Leaves datasets out of the list; the count brings them back. Nothing is deleted. */
+export function renderEvalDatasetHygiene(view: ViewStateContext, hiding: boolean, hidden: number) {
+  const set = (hide: boolean) => view.set(fields.hide, hide ? 'stale' : 'none', 'replace');
+  return html`<button
+      class="eval-button"
+      data-testid="eval-hide-stale"
+      aria-pressed=${hiding}
+      title="Datasets without live trials, and versions a newer one replaced"
+      @click=${() => set(!hiding)}
+    >
+      Hide empty & superseded</button
+    >${hiding && hidden
+      ? html`<button
+          class="eval-button dataset-chip"
+          data-testid="eval-hidden-count"
+          @click=${() => set(false)}
+        >
+          ${hidden} hidden · Show
+        </button>`
+      : nothing}`;
+}
+
 export interface EvalDatasetControls {
   view: ViewStateContext;
   hosts: readonly string[];
