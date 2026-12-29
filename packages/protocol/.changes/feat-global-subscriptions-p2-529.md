@@ -1,3 +1,0 @@
-- Add `resetCredits` to native seat quota and provider account rows, and `resetSupport` per runner row.
-- Add admin methods `providerAccounts.resetOptions` and `providerAccounts.useReset`, and the node capability `accountResets`.
-- Identify a Codex account by workspace and email, so one email in two workspaces is two accounts.

@@ -1,3 +1,0 @@
-- Add the Subscriptions view model: opaque account references, masked emails, quota pace, provider capacity and per-pool cooling.
-- Keep the freshest unexpired quota sample per pool and window when several machines hold one account.
-- Add a `90d` analytics window and per-account cost rows.

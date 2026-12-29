@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Active-development baseline; add user-facing changes here before release or package publication.
+
+## 2.2.1 - 2026-12-29
+
+- `scripts/qa-fresh-install.sh` ignores an installed Farmslot.app when it checks that the isolated npm install resolves.
+- `sign-macos-binary.sh` adds a secure timestamp and the `io.farmslot.capture-helper` identifier when it signs with a Developer ID, so the binary can be notarized. Ad-hoc signing is unchanged.
+
 ## 2.2.0 - 2026-12-28
 
 - `doctor` reports a missing Accessibility grant as `accessibility_not_trusted` with the steps to fix it. It is a warning: only the Simulator content crop needs it.

@@ -1,1 +1,0 @@
-- `sign-macos-binary.sh` adds a secure timestamp and the `io.farmslot.capture-helper` identifier when it signs with a Developer ID, so the binary can be notarized. Ad-hoc signing is unchanged.

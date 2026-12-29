@@ -6,6 +6,11 @@ All notable changes to `@farmslot/capabilities` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.9.2 - 2026-12-29
+
+- Leave dependency, build output and cache directories (`node_modules`, `dist`, `.next`, `Pods` and others, at any depth) out of workspace watches unless they hold a tracked file, along with Git's object store. On Linux they no longer use up the system's file watchers.
+- Poll a workspace every 30 seconds, with one warning, when the system has no watcher or file descriptor left, and watch it again once it can.
+
 ## 0.9.1 - 2026-12-28
 
 - Align workspace dependency ranges with the @farmslot/protocol@0.99.0 release cohort.

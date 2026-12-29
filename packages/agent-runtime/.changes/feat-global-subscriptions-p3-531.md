@@ -1,1 +1,0 @@
-- Report a native chat's quota under its own login, and refuse a guarded message once a newer one was sent.

@@ -1,1 +1,0 @@
-- `EvalTrialIsolation.noSkills` records that a blind review trial's worker runs without skills.

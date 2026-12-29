@@ -4,6 +4,20 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.57.0 - 2026-12-29
+
+- Name the Antigravity account from its token file when the login did not change during the probe.
+- Read the banked limit resets of a Codex account, with expiry on request.
+- Add an optional `account.useReset` runner operation, implemented for Codex: it checks the login, spends one reset under an idempotency key, then reads the limits again.
+- Report a native chat's quota under its own login, and refuse a guarded message once a newer one was sent.
+- Watch only the directories session observation reads, instead of everything under the native session root.
+- Poll every 5 seconds, with one warning, when Linux has no file watchers left. Co-Pilot no longer reports its source as unavailable.
+- Native conversations open with a small tail window that never cuts an answer still streaming, and replay missed events by byte budget instead of a 128-event cap.
+- Blind review trials run Claude without the operator's own `~/.claude/CLAUDE.md`, rules and settings. The login, the checkout's `CLAUDE.md` and the read guard stay.
+- Share the reading of a recorded no-rerun decision (`scripts/no-rerun-decision.cjs`), so the gateway accepts exactly the decisions the task artifact check accepts.
+- Task init can leave the shared diff-scope review rule out of `TASK.md`, for blind review trials that follow only their own checklist.
+- Pi, Claude and Codex workers of a blind review trial load no skills from the operator's home or the checkout.
+
 ## 0.56.0 - 2026-12-28
 
 - A native session that starts or resumes while npm is replacing its runner waits up to 30 seconds for that to finish instead of failing. A retained reviewer keeps its conversation when the same runner version is reinstalled; a changed version still starts a fresh reviewer.

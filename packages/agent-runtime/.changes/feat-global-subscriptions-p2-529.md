@@ -1,2 +1,0 @@
-- Read the banked limit resets of a Codex account, with expiry on request.
-- Add an optional `account.useReset` runner operation, implemented for Codex: it checks the login, spends one reset under an idempotency key, then reads the limits again.

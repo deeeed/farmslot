@@ -1,4 +1,0 @@
-- Eval datasets and stored eval cases take operator-only `tags`, normalized like run tags. `eval.dataset.create` and `eval.dataset.case.upsert` accept them, and the new `eval.dataset.update` changes a dataset's label, description or tags in place.
-- The `evalTag` link parameter filters the Evals dataset and case lists by tag, and their search reads tags.
-- The `domain` badge is gone from eval case provenance. Use a tag instead.
-- `eval.dataset.case.upsert` takes `case: { caseId }` for a stored case, so an edit of its tags or metadata never resends older copies of its other fields.

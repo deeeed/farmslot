@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-sdk` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.33.0 - 2026-12-29
+
+- A provider can set `recording.unsupportedReason` when its assigned target has no video recorder, such as a physical iOS device. The engine passes it to the runner: UI recipes run without video, and an explicit full-run request fails with that reason.
+
 ## 0.32.1 - 2026-12-28
 
 - Align workspace dependency ranges with the @farmslot/protocol@0.99.0, @farmslot/recipe-runner@0.53.1 release cohort.

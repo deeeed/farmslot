@@ -1,2 +1,0 @@
-- Live eval rollups name their trials in `runIds`, and `evalLiveRollupKey` and `evalLiveReviewView` give a trial's scorecard and a scorecard's review verdict. Benchmark rollups name their `runner` when every trial shares it.
-- `EVAL_SCORECARD_VIEW` keeps the open live scorecard and the trials compared from it in the link.
