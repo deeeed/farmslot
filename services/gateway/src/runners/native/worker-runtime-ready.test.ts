@@ -10,6 +10,7 @@ import {
   NATIVE_WORKER_STATE,
   NATIVE_WORKER_TRANSFER,
 } from '@farmslot/agent-runtime/native';
+import { nativeHostUnavailableError } from '@farmslot/agent-runtime/native/host-unavailable';
 import {
   type NativeWorkerLaunch,
   nativeWorkerLaunchDigest,
@@ -22,6 +23,11 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
+import { ResourceCommandUnavailableError } from '../../core/resource-command-error.js';
+import { NodeSupportPendingError } from '../../node-support/delivery-wait.js';
+
+import { NativeWorkerOperationUncertainError } from './worker-error.js';
+
 await import('../../runtime/mock-pty.test-support.js');
 const core = await import('../../core/index.js');
 const slotIO = await import('../../core/slot-io.js');
@@ -29,6 +35,7 @@ const node = await import('./node.js');
 const agents = await import('../../agents/contexts.js');
 const store = await import('../../runs/store.js');
 const owners = await import('../../security/native-worker-owner.js');
+const auth = await import('./auth-preflight.js');
 const { makeRun } = await import('../../run-engine/test-fixtures.js');
 const { makeVars } = await import('../test-fixtures.js');
 const launch: NativeWorkerLaunch = {
@@ -46,6 +53,7 @@ let source: Run | undefined;
 let host: NativeSessionInfo | undefined;
 let preparedOverride: NativeWorkerLaunch | undefined;
 let ensureSucceeds = false;
+let ensureFailure: Error | undefined;
 let runtimeError: string | undefined;
 let listUnavailable: boolean;
 let afterList: (() => void) | undefined;
@@ -92,6 +100,10 @@ mock.module('../../agents/contexts.js', {
       return existing;
     },
   },
+});
+// The real check starts the operator's own runner CLI.
+mock.module('./auth-preflight.js', {
+  namedExports: { ...auth, assertNativeRunnerAuthReady: async () => {} },
 });
 type LaunchInput = Pick<
   Parameters<typeof import('./worker-launch.js').prepareNativeWorkerLaunch>[0],
@@ -150,13 +162,15 @@ mock.module('./node.js', {
       if (method === NATIVE_WORKER_TRANSFER) throw new Error('Reached transfer boundary');
       if (method === NATIVE_WORKER_ENSURE) {
         if (ensureSucceeds) return { session: host };
-        throw stop;
+        throw ensureFailure ?? stop;
       }
       throw new Error('Unexpected native operation: ' + method);
     },
   },
 });
 const { dispatchNativeWorker } = await import('./worker.js');
+const { canRetryTransientStepFailure, executeStepWithTransientRetry } =
+  await import('../../run-engine/transient-step-retry.js');
 beforeEach(() => {
   run = makeRun({
     id: 'pending-runtime',
@@ -193,6 +207,7 @@ beforeEach(() => {
   host = undefined;
   preparedOverride = undefined;
   ensureSucceeds = false;
+  ensureFailure = undefined;
   runtimeError = undefined;
   listUnavailable = false;
   afterList = undefined;
@@ -552,4 +567,123 @@ test('legacy reviewer upgrade waits for the host receipt and reconciles a lost r
   assert.equal(reservation()!.sessionId, 'pending-session');
   assert.equal(reservation()!.generation, 'generation');
   assert.deepEqual(calls, [Methods.NATIVE_SESSION_READ, NATIVE_WORKER_ENSURE]);
+});
+
+const pendingBundle = () =>
+  new ResourceCommandUnavailableError('Runtime status is unavailable', {
+    cause: new NodeSupportPendingError('node support bundle still being delivered after 5000ms'),
+  });
+const isUncertainLaunch = (error: unknown) =>
+  error instanceof NativeWorkerOperationUncertainError && error.operation === 'launch';
+
+test('a bundle still delivering before ENSURE clears the reservation and retries on the 2s, 5s, 10s schedule', async () => {
+  run.agentContexts![0].nativeSession = undefined;
+  run.flowType = 'qa'; // its worker is the primary context, which the retry gate reads
+  const failures: Error[] = [];
+  const sessions: Array<string | undefined> = [];
+  const delays: number[] = [];
+  const step = (deliveredAfter: number) =>
+    executeStepWithTransientRetry({
+      execute: () =>
+        dispatch({
+          beforeFreshLaunch: async () => {
+            assert.ok(reservation()?.launchRequestedAt, 'the launch intent is recorded first');
+            sessions.push(reservation()?.sessionId);
+            if (failures.length < deliveredAfter) {
+              failures.push(pendingBundle());
+              throw failures.at(-1);
+            }
+          },
+        }),
+      getRun: () => run,
+      stepName: 'dispatch',
+      isStopped: () => false,
+      onRetry: (_attempt, _max, delayMs, error) => {
+        assert.equal(error, failures.at(-1), 'the original error, unwrapped');
+        assert.equal(reservation(), undefined, 'nothing stale is left for the retry');
+        delays.push(delayMs);
+      },
+      sleep: async () => {},
+    });
+  await assert.rejects(step(3), /Reached ENSURE boundary/);
+  assert.deepEqual(delays, [2_000, 5_000, 10_000]);
+  assert.equal(new Set(sessions).size, 4, 'each attempt reserves its own session');
+  assert.equal(calls.filter((call) => call === NATIVE_WORKER_ENSURE).length, 1);
+
+  // A bundle that never lands fails the step with its own error and holds no reservation.
+  run.agentContexts![0].nativeSession = undefined;
+  failures.length = 0;
+  calls.length = 0;
+  await assert.rejects(step(Infinity), (error) => error === failures.at(-1));
+  assert.equal(failures.length, 4);
+  assert.equal(reservation(), undefined);
+  assert.ok(!calls.includes(NATIVE_WORKER_ENSURE));
+});
+
+test('a reservation from an earlier attempt is kept when the bundle is still delivering', async () => {
+  run.flowType = 'qa';
+  reservation()!.launchRequestedAt = '2026-12-29T00:00:00.000Z';
+  const failure = pendingBundle();
+  await assert.rejects(
+    dispatch({
+      beforeFreshLaunch: async () => {
+        throw failure;
+      },
+    }),
+    (error) => error === failure,
+  );
+  assert.equal(reservation()?.sessionId, 'pending-session');
+  assert.equal(canRetryTransientStepFailure(run, 'dispatch', failure), false);
+});
+
+test('a pending bundle after ENSURE was sent stays uncertain and keeps the reservation', async () => {
+  run.agentContexts![0].nativeSession = undefined;
+  ensureFailure = pendingBundle();
+  await assert.rejects(dispatch(), isUncertainLaunch);
+  assert.ok(calls.includes(NATIVE_WORKER_ENSURE));
+  assert.ok(reservation()?.launchRequestedAt);
+});
+
+test('a pending bundle stays uncertain when the host may hold the reservation', async () => {
+  const cases: Array<[string, () => void]> = [
+    ['the host lists the session', () => (host = hostInfo({ id: reservation()!.sessionId }))],
+    ['the host list is incomplete', () => (listUnavailable = true)],
+  ];
+  for (const [label, arrange] of cases) {
+    run.agentContexts![0].nativeSession = undefined;
+    host = undefined;
+    listUnavailable = false;
+    calls.length = 0;
+    let listed = false;
+    afterList = () => {
+      arrange();
+      listed = true;
+    };
+    await assert.rejects(
+      dispatch({
+        beforeInput: async () => {
+          if (listed) throw pendingBundle();
+        },
+      }),
+      isUncertainLaunch,
+      label,
+    );
+    assert.ok(!calls.includes(NATIVE_WORKER_ENSURE), label);
+    assert.ok(reservation()?.launchRequestedAt, label);
+  }
+});
+
+test('an absence read before ENSURE does not vouch for the host after it', async () => {
+  run.agentContexts![0].nativeSession = undefined;
+  // ENSURE goes out, the host drops, and the list that would re-prove absence never runs.
+  ensureFailure = nativeHostUnavailableError('/root/host.log');
+  let lists = 0;
+  afterList = () => {
+    lists += 1;
+    // 1: the first preflight. 2: the host-ready probe. 3: the second preflight.
+    if (lists === 3) throw pendingBundle();
+  };
+  await assert.rejects(dispatch(), isUncertainLaunch);
+  assert.equal(lists, 3);
+  assert.ok(reservation()?.launchRequestedAt);
 });
