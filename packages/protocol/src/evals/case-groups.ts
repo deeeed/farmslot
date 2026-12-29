@@ -44,12 +44,14 @@ function shortId(key: string): string {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
-const LAUNCHED_AT = new Intl.DateTimeFormat(undefined, {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+/** One formatter for a whole list: making one costs far more than using it. */
+const launchedAt = () =>
+  new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
 function groupTitle(kind: EvalRunGroup<RunListRow>['kind'], run: RunListRow): string {
   return kind === 'trial'
@@ -63,12 +65,13 @@ export function evalLiveGroups(
   sort?: EvalSort,
 ): EvalLiveGroup[] {
   const groups = evalRunGroups(runs, sort, by === 'case' ? evalCaseKey : undefined);
+  const batchTime = by === 'batch' ? launchedAt() : undefined;
   const listed = groups.map((group) => {
     const { key, kind, active } = group;
     const [first] = group.runs;
     const title = groupTitle(kind, first);
     // Batches of one case read alike, so a list to pick from says when each ran.
-    const when = by === 'batch' ? ` · ${LAUNCHED_AT.format(new Date(first.createdAt))}` : '';
+    const when = batchTime ? ` · ${batchTime.format(new Date(first.createdAt))}` : '';
     const caseLabel = kind === 'trial' ? evalRunDisplay(first)?.caseLabel : undefined;
     const batches = new Set(group.runs.map(({ familyId }) => familyId)).size;
     const count = plural(group.runs.length, kind === 'trial' ? 'trial' : 'held candidate');

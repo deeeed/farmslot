@@ -81,11 +81,12 @@ const tab = async ({ drive }, name, label) => {
 
 /** Scrolls the live list, which renders only the rows near its viewport, until it shows a trial. */
 async function bring({ drive }, runId) {
-  await drive.read(`all.find(e=>e.matches?.('.eval-scroll')&&shown(e)).scrollTop=0`);
-  await drive.reach((s) => {
-    if (s.picks.some(([id]) => id === runId)) return true;
-    void drive.read(`all.find(e=>e.matches?.('.eval-scroll')&&shown(e)).scrollBy(0,150)`);
-    return false;
+  const list = `all.find(e=>e.matches?.('.eval-scroll')&&shown(e))`;
+  await drive.read(`${list}.scrollTop=0`);
+  return until(async () => {
+    const seen = (await drive.state()).picks.find(([id]) => id === runId);
+    if (!seen) await drive.read(`${list}.scrollBy(0,150)`);
+    return seen;
   }, `${runId} is rendered`);
 }
 
@@ -99,9 +100,7 @@ async function provePicking(context, size, from) {
   assert.equal(one.compare, false, 'one trial is not a comparison');
   assert.match(one.hash, new RegExp(`evalPick=${skills}`));
   if (from === 'matrix') {
-    await bring(context, otherCase);
-    const { picks } = await drive.state();
-    const other = picks.find(([id]) => id === otherCase);
+    const other = await bring(context, otherCase);
     assert.deepEqual(other.slice(2), [true, 'Only trials of the same case can be compared']);
   }
   if (from === 'matrix') await bring(context, recipes);
