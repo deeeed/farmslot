@@ -229,13 +229,16 @@ then takes the SDK from `ANDROID_HOME`, and Xcode uses the tracked
 ## Code review trials
 
 A blind review trial's worker reads one change with no skill, from the operator's home or the
-checkout. `FARMSLOT_BLIND_NO_SKILLS=1` and the matching runner argument reach that worker only:
+checkout, and Claude reads none of the
+operator's own instructions. `FARMSLOT_BLIND_NO_SKILLS=1` and the matching runner argument reach that
+worker only:
 
-| Runner | Argument                                     | Without it, the runner loads                           |
-| ------ | -------------------------------------------- | ------------------------------------------------------ |
-| Pi     | `--no-skills`                                | `~/.agents/skills`, `.agents/skills`, `.pi/skills`     |
-| Claude | `--disable-slash-commands`                   | `~/.claude/skills`, `.claude/skills`, plugins' skills  |
-| Codex  | `--config skills.include_instructions=false` | `~/.agents/skills`, even with an isolated `CODEX_HOME` |
+| Runner | Argument                                     | Without it, the runner loads                            |
+| ------ | -------------------------------------------- | ------------------------------------------------------- |
+| Pi     | `--no-skills`                                | `~/.agents/skills`, `.agents/skills`, `.pi/skills`      |
+| Claude | `--disable-slash-commands`                   | `~/.claude/skills`, `.claude/skills`, plugins' skills   |
+| Claude | `--setting-sources project`                  | `~/.claude/CLAUDE.md`, `~/.claude/rules`, user settings |
+| Codex  | `--config skills.include_instructions=false` | `~/.agents/skills`, even with an isolated `CODEX_HOME`  |
 
 Codex still loads a skill that a prompt names as `$skill`, and has no switch for that. The farm's
 prompt to the worker names none, and a mention in the task file is not one.
@@ -243,7 +246,13 @@ prompt to the worker names none, and a mention in the task file is not one.
 The trial's record keeps this choice from isolation on, so a trial that was already running when the
 farm was upgraded keeps the launch it started with.
 
-Claude keeps its login and the `--settings` guard hook. Its `/compact` command is off as well;
+Claude keeps its login, the checkout's own `CLAUDE.md` and the `--settings` guard hook. A login set
+only in the user's `settings.json` (`env` or `apiKeyHelper`) is not loaded. An operator's
+`skipDangerousModePermissionPrompt` reaches a terminal worker through the farm's `--settings` file,
+so Claude does not stop at that warning. Both launches also name the operator's `CLAUDE.md` and rules
+in the `claudeMdExcludes` setting: Claude reads every parent directory's `.claude/CLAUDE.md`, so a
+checkout below the home directory would find them again. The terminal launch also leaves out the
+operator's `UserPromptSubmit` hooks, and does not start if its settings cannot be installed. Its `/compact` command is off as well;
 automatic compaction still runs. Other runners have no such switch here.
 
 Isolation also parks the ignored `.agents/skills`, `.claude/skills`, `.skills-cache`,

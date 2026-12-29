@@ -5,6 +5,8 @@ import test, { type TestContext } from 'node:test';
 
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import './paths-migrate.test-home.js';
+
 import { migratePaths } from './paths-migrate.js';
 import {
   assertLegacy,

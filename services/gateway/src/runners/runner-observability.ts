@@ -260,6 +260,24 @@ export function withRunnerObservabilityInstall(
   return `(${installCommand} || { obs_install_status=$?; [ "$obs_install_status" -ne 78 ] || exit "$obs_install_status"; echo '[farmslot-observability] install failed; continuing without hooks' >&2; }) && (${fallbackCommand}) && ${launchCommand}`;
 }
 
+/**
+ * A Claude launch behind its settings install. A blind review trial does not start without it: the
+ * fallback settings would let the operator's instructions back in.
+ */
+export function withClaudeSettingsInstall(
+  launchCommand: string,
+  installCommand: string,
+  settingsPath: string,
+  trial?: { noSkills?: true },
+): string {
+  if (trial?.noSkills) return withRequiredRunnerInstall(launchCommand, installCommand);
+  return withRunnerObservabilityInstall(
+    launchCommand,
+    installCommand,
+    buildClaudeObservabilityFallbackCommand(settingsPath),
+  );
+}
+
 /** Auth discovery uses the provider catalog from the selected node support bundle. */
 export function buildPiAuthCheckCommand(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,

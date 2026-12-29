@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 
 import {
   Events,
@@ -47,7 +46,13 @@ import {
   assertMatchingPublication,
   assertPublicationRun,
   assertSameAdoption,
+  heldAtAdoption,
 } from './publication-adoption-checks.js';
+import {
+  continuationHold,
+  continuePastHold,
+  type SupersededHold,
+} from './publication-adoption-continuation.js';
 import {
   comparePublishedContent,
   type PublishedContentComparison,
@@ -76,27 +81,6 @@ export interface PublicationAdoptionDependencies {
   continueDecision?: (run: Run, decisionId: string) => Promise<boolean>;
   releaseSlot?: typeof releaseCompletedRunSlot;
   compareContent?: typeof comparePublishedContent;
-}
-
-/**
- * Whether this hold's result was pending when the publication was adopted: created by then and
- * not resolved before it. Restart and recapture re-present the same result as a new decision
- * and supersede the old one after the adoption, keeping its stop, delivered head and findings
- * digest. A hold a replay superseded before the adoption does not count.
- */
-function heldAtAdoption(run: Run, held: RunDecision, adoptedAt: string): boolean {
-  if (held.payload?.kind !== 'result-decision') return false;
-  const { stoppedAt, findingsDigest, delivered } = held.payload;
-  return run.decisions.some(
-    (decision) =>
-      (decision.id === held.id ||
-        (decision.resolvedAction === 'superseded' && decision.resolvedAt! >= adoptedAt)) &&
-      decision.payload?.kind === 'result-decision' &&
-      decision.payload.stoppedAt === stoppedAt &&
-      decision.payload.findingsDigest === findingsDigest &&
-      isDeepStrictEqual(decision.payload.delivered, delivered) &&
-      decision.createdAt <= adoptedAt,
-  );
 }
 
 /** In-flight adoption acceptances by run and result decision. */
@@ -158,6 +142,25 @@ function continuationEffectRefusals(
       prerequisite: 'lifecycle',
       message: `${effect.name}: ${effect.detail}`,
     }));
+}
+
+/** The live checks, read as if the hold this retry continues past were already gone. */
+async function continuationRefusals(
+  run: Run,
+  hold: RunDecision | undefined,
+  approver: PublicationAdopter,
+  { continuationRefusals: read }: PublicationAdoptionDependencies,
+): Promise<RunGatePrerequisiteReason[]> {
+  const continuing = hold
+    ? { ...run, decisions: run.decisions.filter((decision) => decision.id !== hold.id) }
+    : run;
+  try {
+    return await (read ?? adoptedPublicationContinuationRefusals)(
+      runForAdopter(continuing, approver),
+    );
+  } catch (error) {
+    return unavailableReadiness(error);
+  }
 }
 
 export async function runAdoptPublishedPr(
@@ -325,6 +328,7 @@ export async function runAdoptPublishedPr(
   }
   let completed = false;
   let acceptedResultDecisionId: string | null = null;
+  let supersededHold: SupersededHold | undefined;
   let teardownSlotId: string | null = null;
   return withRunTransition<RunAdoptPublishedPrResult>(initial.id, async () => {
     const currentApprover = authorize();
@@ -392,14 +396,14 @@ export async function runAdoptPublishedPr(
       return result;
     }
     const continuationIdentity = adoptionIdentity(run);
-    try {
-      result.refusals = await (
-        dependencies.continuationRefusals ?? adoptedPublicationContinuationRefusals
-      )(runForAdopter(run, approver));
-    } catch (error) {
-      result.refusals = unavailableReadiness(error);
-    }
+    // A hold this adoption's own continuation ran into waits on the checks read again here.
+    const refusedHold = continuationHold(run, receipt!, approver);
+    result.refusals = await continuationRefusals(run, refusedHold, approver, dependencies);
     if (result.refusals.length) return { ...result, continuation: 'refused' };
+    if (refusedHold) {
+      supersededHold = { hold: refusedHold, identity: continuationIdentity };
+      return result;
+    }
     const { publishCompletedRun } = await import('./lifecycle-control.js');
     const afterReadiness = getRun(run.id);
     if (!afterReadiness || adoptionIdentity(afterReadiness) !== continuationIdentity) return result;
@@ -508,6 +512,10 @@ export async function runAdoptPublishedPr(
         }
         const run = await settlement;
         return { ...result, run, continuation: 'resumed' as const };
+      }
+      if (supersededHold) {
+        const sameApprover = () => sameEvidenceAttestationApprover(authorize(), approver);
+        return continuePastHold(supersededHold, result, sameApprover, emit);
       }
       if (!completed) return result;
       // Release can join another machine/run transition; never hold those keys here.

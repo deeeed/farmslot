@@ -180,7 +180,7 @@ async function replayStepWithStorage(
 /** Internal proof continuation keeps validation, acknowledgement and replay serialized. */
 export async function continuePRCompletionStep(
   runId: string,
-  stepName: 'monitor' | 'review' | 'complete',
+  stepName: 'monitor' | 'review' | 'complete' | 'finalize',
   emit: Emit,
   acknowledge: () => Promise<boolean>,
 ): Promise<RunReplayStepResult & { continued: boolean }> {

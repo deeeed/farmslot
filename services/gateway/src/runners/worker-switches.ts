@@ -13,7 +13,7 @@ const modelQuestionSwitches: Readonly<Partial<Record<string, ModelQuestionsSwitc
 
 const noSkillsArgs: Readonly<Partial<Record<string, readonly string[]>>> = noSkillsArgsByRunner;
 
-/** A worker's switches: no question tool, no skills in a blind review trial. */
+/** A worker's switches: no question tool; no skills or operator instructions in a blind review trial. */
 export function workerSwitchArgs(
   runner: string,
   opts: { modelQuestions?: 'off'; blindTrialBoundary?: BlindTrialWorkerBoundary },

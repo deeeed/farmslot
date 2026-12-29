@@ -4,6 +4,8 @@ import { chmod, mkdir, readFile, readlink, rename, rm, symlink, truncate } from 
 import path from 'node:path';
 import test from 'node:test';
 
+import './paths-migrate.test-home.js';
+
 import { migratePaths } from './paths-migrate.js';
 import {
   assertLegacy,

@@ -15,6 +15,7 @@ import {
   type ReviewStatus,
   type Run,
   type RunAdoptPublishedPrParams,
+  type RunGatePrerequisiteReason,
 } from '@farmslot/protocol';
 
 import { privatePool } from '../../core/private-pool.test-support.js';
@@ -24,12 +25,14 @@ import type { GitHubService, RestServiceOpts } from '../../integrations/github-c
 const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'adopt-slot-')));
 Object.assign(process.env, {
   NODE_TEST_CONTEXT: '1', // What FARMSLOT_TEST_STATUS_FILE requires.
+  FARMSLOT_DISABLE_RUN_ENGINE_START: '1', // A replayed step waits for the test to run it.
   FARMSLOT_PROJECTS_DIR: path.join(scratch, 'projects'),
   FARMSLOT_TEST_STATUS_FILE: path.join(scratch, 'status.json'),
 });
 test.after(() => rm(scratch, { recursive: true, force: true }));
 await import('../../runtime/mock-pty.test-support.js');
 const { runAdoptPublishedPr } = await import('./adopt-published-pr.js');
+const { continuationHold } = await import('./publication-adoption-continuation.js');
 const { differingPatchFiles } = await import('./publication-content-match.js');
 const { createRun, getRun, updateRun } = await import('../../runs/store.js');
 const { makeReadyGatePackage, deleteTestRunIfPresent, retainRunFixture } =
@@ -42,6 +45,8 @@ const { latestResolvedHumanGateDecision } = await import('../../run-engine/decis
 const { requiresPublicationApproval } = await import('../../run-engine/publication-policy.js');
 const { adoptedPublicationContinuationRefusals } =
   await import('../../run-completion/human-publication.js');
+const { holdRunForResultDecision } = await import('../../run-completion/result-decision.js');
+const { representResultDecisions } = await import('../../run-engine/recovery.js');
 const { beginRunArchive, endRunArchive } = await import('../../run-lifecycle/archive-fence.js');
 const { updateSlotStatus } = await import('../../core/state.js');
 const { DeterministicGateBlockedError, resolveWorkerTerminalContract } =
@@ -785,6 +790,23 @@ test('an attested merged PR still answers to every other continuation guard', as
   assert.deepEqual(await codes(run), ['publication-continuation-not-owner']);
 });
 
+/** FINALIZE up to its first effect: it throws `finalization started` once its gate passes. */
+const startFinalize = (
+  runId: string,
+  assertGatePrerequisites?: FinalizeStepContext['assertGatePrerequisites'],
+) =>
+  executeFinalizeStep(runId, {
+    assertGatePrerequisites,
+    broadcastFn: () => {
+      throw new Error('finalization started');
+    },
+    latestResolvedHumanGateDecision,
+    loadProjectVarsOrNull: async () => null,
+    readPreparedPackage: async () => undefined,
+    refreshRunLinks: async () => {},
+    stepPartialIO: new Map(),
+  });
+
 test('finalize waives only the stale receipt of an interactive run whose merged PR was attested', async (t) => {
   const owned = await ownedSlotRun(t, {
     mode: 'interactive',
@@ -797,17 +819,7 @@ test('finalize waives only the stale receipt of an interactive run whose merged 
   // No publication approval applies to this run, so finalize reads the ordinary gate as well.
   assert.equal(requiresPublicationApproval(owned), false);
   const finalize = (assertGatePrerequisites?: FinalizeStepContext['assertGatePrerequisites']) =>
-    executeFinalizeStep(owned.id, {
-      assertGatePrerequisites,
-      broadcastFn: () => {
-        throw new Error('finalization started');
-      },
-      latestResolvedHumanGateDecision,
-      loadProjectVarsOrNull: async () => null,
-      readPreparedPackage: async () => undefined,
-      refreshRunLinks: async () => {},
-      stepPartialIO: new Map(),
-    });
+    startFinalize(owned.id, assertGatePrerequisites);
   await assert.rejects(finalize(), /ci\.local_check\) is stale/);
   await runAdoptPublishedPr(attestedRequest(owned), noop, live());
   await assert.rejects(finalize(), /finalization started/);
@@ -892,4 +904,238 @@ test('a no-change run keeps its missing acceptance ledger excused after an attes
     'post-publication',
   );
   assert.equal(excused, true);
+});
+
+const STALE_CHECK: RunGatePrerequisiteReason = {
+  code: 'deterministic-stale',
+  prerequisite: 'deterministic',
+  message: 'Step 1 is stale.',
+};
+
+/**
+ * Run 2a2127e0: the adoption was saved, the gateway restarted before the run continued, and the
+ * resumed FINALIZE was refused, which left the run held on a result decision.
+ */
+async function refusedAfterRestart(
+  t: test.TestContext,
+  options: {
+    pr?: GithubOverrides['pr'];
+    reasons?: RunGatePrerequisiteReason[];
+    heldFirst?: boolean;
+    stoppedAt?: 'complete' | 'finalize';
+  } = {},
+) {
+  const stoppedAt = options.stoppedAt ?? 'finalize';
+  const unreached: readonly string[] = FLOW_STEPS.dev.slice(FLOW_STEPS.dev.indexOf(stoppedAt));
+  const run = await ownedSlotRun(t, {
+    ticketOrPr: 'TEST-567',
+    status: 'human-gating',
+    engineState: { generation: 1 },
+    steps: FLOW_STEPS.dev.map((name) => ({
+      name,
+      status: unreached.includes(name) ? 'pending' : 'done',
+    })),
+    output: {
+      capturedAt: new Date().toISOString(),
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'digest',
+      reportPath: 'artifacts/pr-description.md',
+    },
+  });
+  const adopt = () =>
+    runAdoptPublishedPr(
+      attestedRequest(run),
+      noop,
+      live({
+        ...(options.pr ? { pr: options.pr } : {}),
+        // The restart: the receipt is durable and nothing continued the run.
+        continuationRefusals: async () => [
+          { code: 'run-progress-unconfirmed', prerequisite: 'lifecycle', message: 'Restarting' },
+        ],
+      }),
+    );
+  const refuse = async () => {
+    updateRun(run.id, {
+      status: 'completing',
+      steps: getRun(run.id)!.steps.map((step) =>
+        step.name === stoppedAt
+          ? {
+              ...step,
+              status: 'failed',
+              detail: 'Refused.',
+              outputs: { gatePrerequisiteRefusal: { reasons: options.reasons ?? [STALE_CHECK] } },
+            }
+          : unreached.includes(step.name)
+            ? { ...step, status: 'skipped' }
+            : step,
+      ),
+    });
+    assert.ok(await holdRunForResultDecision(run.id, stoppedAt, 'Refused.'));
+  };
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+  if (options.heldFirst) {
+    await refuse();
+    await tick();
+    await adopt();
+  } else {
+    await adopt();
+    await tick();
+    await refuse();
+  }
+  await tick();
+  // The output is captured again, then a second restart presents the hold again under another id.
+  updateRun(run.id, { output: { ...getRun(run.id)!.output!, manifestDigest: 'recaptured' } });
+  await representResultDecisions([getRun(run.id)!]);
+  // The gateway's frozen copy of the dispatch contract, which a replay restores to the slot.
+  const inputs = path.join(path.dirname(run.taskFile!), 'inputs');
+  await mkdir(inputs, { recursive: true });
+  await writeFile(
+    path.join(inputs, 'worker-terminal-contract.json'),
+    JSON.stringify({
+      ...resolveWorkerTerminalContract(null, 'dev'),
+      mode: run.mode ?? null,
+      recordedEvidenceContractVersion: run.recordedEvidenceContractVersion ?? 0,
+    }),
+  );
+  await writeFile(
+    path.join(inputs, 'handoff.json'),
+    JSON.stringify({ attemptId: run.id, project: run.project, flow: run.flowType }),
+  );
+  const held = getRun(run.id)!;
+  assert.equal(held.status, 'needs-decision');
+  return held;
+}
+
+const openDecisions = (run: Run) => run.decisions.filter((decision) => !decision.resolvedAt);
+
+/** The retry left the hold and its refused step as they were. */
+function assertStillHeld(before: Run, label: string) {
+  const after = getRun(before.id)!;
+  assert.equal(after.status, 'needs-decision', label);
+  assert.deepEqual(
+    openDecisions(after).map((decision) => decision.id),
+    openDecisions(before).map((decision) => decision.id),
+    label,
+  );
+  assert.equal(after.steps.find((step) => step.name === 'finalize')?.status, 'failed', label);
+}
+
+for (const stoppedAt of ['finalize', 'complete'] as const)
+  test(`an attested retry continues past the ${stoppedAt} hold a restart left after the adoption`, async (t) => {
+    const held = await refusedAfterRestart(t, { stoppedAt });
+    const [first, second] = await Promise.all([
+      runAdoptPublishedPr(attestedRequest(held), noop, live()),
+      runAdoptPublishedPr(attestedRequest(held), noop, live()),
+    ]);
+    for (const result of [first, second]) {
+      assert.deepEqual(result.refusals, []);
+      assert.equal(result.continuation, 'resumed');
+    }
+    const run = getRun(held.id)!;
+    assert.deepEqual(openDecisions(run), []);
+    assert.equal(run.steps.find((step) => step.name === stoppedAt)?.status, 'pending');
+    assert.equal(run.engineState?.generation, 2, 'two identical retries replay the step once');
+    assert.equal(run.slotId, held.slotId);
+    assert.deepEqual(
+      run.engineState?.publishGate?.humanPublicationAdoption,
+      held.engineState?.publishGate?.humanPublicationAdoption,
+    );
+    // The refused step passes its own gate now, stale receipt and all.
+    if (stoppedAt === 'finalize')
+      await assert.rejects(startFinalize(run.id), /finalization started/);
+  });
+
+type HoldOptions = Parameters<typeof refusedAfterRestart>[1];
+const refusedWith = (prerequisite: RunGatePrerequisiteReason['prerequisite'], code: string) => ({
+  reasons: [STALE_CHECK, { code, prerequisite, message: code } as RunGatePrerequisiteReason],
+});
+const foreignHolds: [string, HoldOptions, ((held: Run) => Partial<Run>)?][] = [
+  ['of an open PR', { pr: OPEN }],
+  ['of a draft PR', { pr: { ...OPEN, draft: true } }],
+  ['of a closed unmerged PR', { pr: { state: 'closed', merged_at: null } }],
+  ['from before the adoption', { heldFirst: true }],
+  ['on evidence', refusedWith('evidence', 'evidence-policy-unsatisfied')],
+  ['on acceptance', refusedWith('acceptance', 'acceptance-incomplete')],
+  ['on review', refusedWith('review', 'review-fix-required')],
+  ['with no recorded reason', { reasons: [] }],
+  [
+    'of a later generation',
+    {},
+    (held) => ({ engineState: { ...held.engineState, generation: 2 } }),
+  ],
+  [
+    'of a no-change run',
+    {},
+    (held) => ({ metrics: { ...held.metrics, disposition: 'already_fixed' } }),
+  ],
+];
+for (const [name, options, change] of foreignHolds)
+  test(`an attested retry leaves a hold ${name} with a person`, async (t) => {
+    const held = await refusedAfterRestart(t, options);
+    if (change) updateRun(held.id, change(held));
+    const overrides = options?.pr ? { pr: options.pr } : {};
+    const result = await runAdoptPublishedPr(attestedRequest(held), noop, live(overrides));
+    assert.equal(result.continuation, 'refused');
+    assertStillHeld(held, name);
+  });
+
+test('a retry past a restart hold still answers to the live guards', async (t) => {
+  const refusals = async (held: Run) => {
+    const result = await runAdoptPublishedPr(attestedRequest(held), noop, live());
+    assert.equal(result.continuation, 'refused');
+    assertStillHeld(held, 'live guard');
+    return result.refusals.map((reason) => reason.code);
+  };
+  const unowned = await refusedAfterRestart(t);
+  await updateSlotStatus(unowned.slotId!, { current_run_id: 'another-run' });
+  assert.deepEqual(await refusals(unowned), ['publication-continuation-not-owner']);
+
+  const unreadable = await refusedAfterRestart(t);
+  updateRun(unreadable.id, {
+    artifactBundle: undefined,
+    output: { ...unreadable.output!, artifactBundle: undefined },
+  });
+  assert.deepEqual(await refusals(unreadable), ['acceptance-unreadable']);
+
+  const working = await refusedAfterRestart(t);
+  const released = structuredClone(working.agentContexts!);
+  const contexts = structuredClone(released);
+  delete contexts[0].nativeSession!.releasedAt;
+  updateRun(working.id, { agentContexts: contexts });
+  assert.deepEqual(await refusals(working), ['run-progress-unconfirmed']);
+  updateRun(working.id, { agentContexts: released }); // Cleanup deletes only a released worker's run.
+
+  const waiting = await refusedAfterRestart(t);
+  const other = updateRun(waiting.id, {
+    decisions: [
+      {
+        id: 'other',
+        type: 'retrospective',
+        title: '',
+        description: '',
+        actions: [],
+        createdAt: waiting.createdAt,
+      },
+      ...waiting.decisions,
+    ],
+  });
+  assert.deepEqual(await refusals(other), ['publication-continuation-waiting']);
+});
+
+test('a service retry never supersedes a restart hold on a person attestation', async (t) => {
+  const held = await refusedAfterRestart(t);
+  const adoption = held.engineState!.publishGate!.humanPublicationAdoption!;
+  const service = { ...approver, principalId: 'service', subjectKind: 'service' as const };
+  assert.ok(continuationHold(held, adoption, approver));
+  assert.equal(continuationHold(held, adoption, service), undefined);
+  await assert.rejects(
+    runAdoptPublishedPr(
+      contentRequest(held),
+      noop,
+      live({ authorizePublicationAdoption: () => service }),
+    ),
+    /only a person may continue it/,
+  );
+  assertStillHeld(held, 'service');
 });
