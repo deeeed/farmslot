@@ -23,6 +23,7 @@ const useConnectionStore = store({
   status: 'connected',
   client: {},
   authorityEpoch: 0,
+  profiles: [{ id: 'profile' }],
   activeProfileId: 'profile',
   principalId: 'operator',
   gatewayUrl: 'ws://127.0.0.1:7917',
