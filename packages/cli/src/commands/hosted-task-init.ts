@@ -49,6 +49,7 @@ import { isLocalPool } from '../slot-context.js';
 import {
   artifactOnlyReplay,
   optional,
+  packDocumentFields,
   type SelectedTaskLibraries,
   selectedTaskLibraries,
   string,
@@ -134,14 +135,6 @@ function handoff(value: unknown): value is HandoffMetadata {
         isRecord(entry) &&
         selectionReasons.includes(String(entry.selectionReason)),
     )
-  );
-}
-
-/** Task-document parts a blind review leaves out: the pack addendum and the diff-scope rule. */
-function packDocumentFields(task: Record<string, unknown>): boolean {
-  return (
-    optional(task.addendum, (entry) => entry === null || string(entry)) &&
-    optional(task.diffScopeRule, (entry) => entry === false)
   );
 }
 
