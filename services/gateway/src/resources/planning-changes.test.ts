@@ -153,7 +153,10 @@ test('real backlog, roadmap and graph stores invalidate after their new facts ar
   assert.equal(resourceRevisions.revision(queueKey), beforeQueue + 1);
   const claim = queue.claimQueueItem(queued.id, 'planning-test');
   assert(claim);
-  assert.equal(queue.listItems().length, 0);
+  assert.deepEqual(
+    queue.listItems().map(({ status }) => status),
+    ['dispatching'],
+  );
   assert.equal(resourceRevisions.revision(queueKey), beforeQueue + 2);
   assert.equal(queue.releaseQueueClaim(claim), true);
   assert.equal(queue.listItems().length, 1);

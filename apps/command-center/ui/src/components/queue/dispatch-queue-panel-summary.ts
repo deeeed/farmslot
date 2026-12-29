@@ -38,9 +38,7 @@ export function renderQueueSummary(summary: ReturnType<typeof queueSummary>, onE
         ({ value, count }) =>
           html`<span class="engine-count">${renderRunnerModelBadge(value, '')} ×${count}</span>`,
       )}
-      ${summary.waiting
-        ? html`<span class="meta warn">${summary.waiting} waiting for a slot</span>`
-        : nothing}
+      ${summary.waiting ? html`<span class="meta warn">${summary.waiting} waiting</span>` : nothing}
     </div>
     <div class="summary-next">
       <span class="label" title=${summary.next}>Next: ${summary.next}</span>

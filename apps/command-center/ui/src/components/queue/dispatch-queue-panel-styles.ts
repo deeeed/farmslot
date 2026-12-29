@@ -121,7 +121,8 @@ export const dispatchQueuePanelStyles = css`
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .meta.graph {
+  .meta.graph,
+  .meta.starting {
     color: ${unsafeCSS(colors.accent)};
   }
   .meta.warn {

@@ -1,0 +1,1 @@
+- `prove-queue-stable.mjs` proves in a browser that Upcoming Work rows stay in place while queued items wait, start and are put back.

@@ -27,12 +27,13 @@ import {
 } from '../../state.js';
 import { evalArmBadgeStyles } from '../evals/eval-arm-badges.js';
 import { renderFlowBadge } from '../shared/flow-badge.js';
-import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import {
   graphContext,
   isOrphanedBacklogQueueItemForUi,
+  isQueueItemStarting,
   queueBlocker,
   queueItemLabel,
   queueMinimized,
@@ -80,6 +81,14 @@ export class DispatchQueuePanel extends LitElement {
   }
   private get _rows(): QueueItem[] {
     return this.items;
+  }
+  private _locked(item: QueueItem): boolean {
+    return (
+      this.readonly ||
+      !this._commandsReady ||
+      this._busyItem === item.id ||
+      isQueueItemStarting(item)
+    );
   }
   private _requireCurrentQueue(): void {
     this._queueQuery.requireReady();
@@ -263,7 +272,7 @@ export class DispatchQueuePanel extends LitElement {
         ${this._renderSlotChip(item)}
         <button
           title="Choose allowed slots"
-          ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
+          ?disabled=${this._locked(item)}
           @click=${() => {
             this._pickerItemId = open ? '' : item.id;
           }}
@@ -281,7 +290,7 @@ export class DispatchQueuePanel extends LitElement {
       <div class="picker">
         <div class="picker-actions">
           <button
-            ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
+            ?disabled=${this._locked(item)}
             @click=${() => this._update(item, { allowedSlots: null })}
           >
             Any eligible slot
@@ -289,7 +298,7 @@ export class DispatchQueuePanel extends LitElement {
           ${item.slotId
             ? html`
                 <button
-                  ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
+                  ?disabled=${this._locked(item)}
                   @click=${() => this._update(item, { allowedSlots: [item.slotId!] })}
                 >
                   Only ${item.slotId}
@@ -307,10 +316,7 @@ export class DispatchQueuePanel extends LitElement {
                     <input
                       type="checkbox"
                       .checked=${this._slotChecked(item, slot.slot)}
-                      ?disabled=${this.readonly ||
-                      !this._commandsReady ||
-                      this._busyItem === item.id ||
-                      disabled}
+                      ?disabled=${this._locked(item) || disabled}
                       @change=${(event: Event) =>
                         this._toggleSlot(
                           item,
@@ -351,6 +357,16 @@ export class DispatchQueuePanel extends LitElement {
     }
   }
 
+  /** One line in every state, an empty one too, so a row that starts keeps its height. */
+  private _renderState(item: QueueItem) {
+    if (isQueueItemStarting(item))
+      return html`<span class="meta starting" data-testid="queue-starting">Starting...</span>`;
+    const blocker = queueBlocker(item, this._slots);
+    return blocker
+      ? html`<span class="meta warn" data-testid="queue-waiting" title=${blocker}>${blocker}</span>`
+      : html`<span class="meta" aria-hidden="true">&nbsp;</span>`;
+  }
+
   private _renderRow(item: QueueItem) {
     return html`
       <div
@@ -358,7 +374,7 @@ export class DispatchQueuePanel extends LitElement {
         data-testid="queue-row"
         data-item-id=${item.id}
         @click=${(event: MouseEvent) => this._openFromRow(event, item)}
-        .draggable=${!this.readonly && this._commandsReady}
+        .draggable=${!this._locked(item)}
         @dragstart=${() => {
           this._dragId = item.id;
         }}
@@ -391,9 +407,7 @@ export class DispatchQueuePanel extends LitElement {
                 >orphaned backlog link — remove to discard stale queue row</span
               >`
             : nothing}
-          ${queueBlocker(item, this._slots)
-            ? html`<span class="meta warn">${queueBlocker(item, this._slots)}</span>`
-            : nothing}
+          ${this._renderState(item)}
         </div>
         ${this._renderSlotControl(item)}
         <input
@@ -401,7 +415,7 @@ export class DispatchQueuePanel extends LitElement {
           type="number"
           min=${queueItemMinPriority(item)}
           .value=${String(item.priority)}
-          ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
+          ?disabled=${this._locked(item)}
           @change=${(event: Event) =>
             this._update(item, {
               priority: Number((event.target as HTMLInputElement).value),
@@ -419,7 +433,7 @@ export class DispatchQueuePanel extends LitElement {
         </button>
         <button
           title="Remove from queue"
-          ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
+          ?disabled=${this._locked(item)}
           @click=${() => this._remove(item)}
         >
           x
@@ -446,7 +460,7 @@ export class DispatchQueuePanel extends LitElement {
             ? renderQueueToggle(minimized, this.panelTitle, toggle)
             : nothing}
         </div>
-        ${!this.readonly && this._queueQuery.state.status === 'stale'
+        ${!this.readonly && heldDataIsSaved(this._queueQuery.state)
           ? html`<p data-testid="queue-stale">
               Saved queue, ${sourceObservationAge(this._queueQuery.state.observedAt)}. Actions wait
               for a current read.
