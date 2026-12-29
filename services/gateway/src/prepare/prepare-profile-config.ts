@@ -43,6 +43,11 @@ export function expandPrepareProfileHook(
     : expandHook(hookName, projectJson, vars, projectVars);
 }
 
+/** Built in, for a blind review trial: its worker only reads the checkout the git phase isolates. */
+export function blindReviewPrepareProfile(): ResolvedPrepareProfile {
+  return { name: 'blind-review', phases: new Set<PreparePhase>(['git']), hooks: {}, requires: [] };
+}
+
 const IMPLICIT_FULL = 'full';
 export const CORE_PROFILE = 'core';
 

@@ -512,6 +512,47 @@ test('only the initial pr-complete dispatch defers the old branch Node pin', asy
   await assert.rejects(admitWorkerLaunch(input), /expected 24.16.0 from \.nvmrc/);
 });
 
+test('a blind review launches without installed dependencies; another blind trial does not', async () => {
+  // What `yarn node` reports in a checkout whose dependencies prepare did not install.
+  observedToolchain = {
+    packageManager: 'yarn',
+    requirements: [{ tool: 'node', range: '24.22.1', source: '.nvmrc' }],
+    tools: {
+      node: { version: '24.22.1' },
+      packageManager: { version: '4.14.1' },
+      packageManagerNode: { unavailable: 'probe exited 1', exitCode: 1 },
+      ruby: {},
+    },
+  };
+  const sha = 'a'.repeat(40);
+  const source = { baseSha: sha, headSha: sha, treeSha: sha, diffSha256: 'b'.repeat(64) };
+  const launch = async (review: boolean) => {
+    currentRun = runFixture();
+    currentRun.engineState = {
+      evalExperiment: {
+        experimentId: 'fixture',
+        experimentKey: 'fixture',
+        experimentManifestPath: '/fixture/experiment.json',
+        packagePath: '/fixture/package.json',
+        candidateStrategyFingerprint: 'fixture',
+        trialId: 'fixture',
+        blind: {
+          version: 1,
+          baseSha: sha,
+          problemDigest: 'digest',
+          referenceCommits: [],
+          referencePatchId: 'patch',
+          forbiddenInputs: [],
+          ...(review ? { reviewInput: { version: 1, source } } : {}),
+        },
+      },
+    };
+    await admitWorkerLaunch({ runId: currentRun.id, vars, projectVars: project });
+  };
+  await launch(true);
+  await assert.rejects(launch(false), /yarnNode exited 1/);
+});
+
 test('a pinned Node that cannot start refuses a gated launch and is only reported elsewhere', async () => {
   const launch = (flowType: Run['flowType'], status: Run['status'] = 'dispatching') => {
     nodeFailed = {

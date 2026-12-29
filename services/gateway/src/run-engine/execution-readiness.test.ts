@@ -122,13 +122,19 @@ function slotFixture(t: TestContext, lockWaitSeconds = 0.4) {
     projectJson: { command_env: { set: { ASDF_DATA_DIR: path.join(root, 'asdf') } } },
   };
   const steps: string[] = [];
-  const admit = (overrides: Partial<Run> = {}, remoteRef?: string, required?: true) =>
+  const admit = (
+    overrides: Partial<Run> = {},
+    remoteRef?: string,
+    required?: true,
+    readOnly?: boolean,
+  ) =>
     assertExecutionReadiness({
       run: makeRun({ flowType: 'dev', transport: 'native', status: 'preparing', ...overrides }),
       vars,
       projectVars,
       defaultBranch: 'main',
       lockWaitSeconds,
+      readOnly,
       ...(remoteRef ? { target: { remoteRef, ...(required ? { required } : {}) } } : {}),
       onStep: (detail) => steps.push(detail),
     });
@@ -435,6 +441,43 @@ test('a pool provider root the recipe provider does not resolve from is refused 
   slot.vars.machineEnv = { ACME_PACKAGE_ROOT: source };
   await slot.admit();
   assert.match(slot.steps.at(-1)!, /^Index lock, worker toolchain and programs are ready/);
+});
+
+test('a run that only reads its commit needs a Node that starts and a free index, no runtime', async (t) => {
+  const slot = slotFixture(t);
+  const target = slot.commit('frozen', INSTALLED);
+  // Setup's Node, the package manager, the recipe provider and the browser are all missing.
+  slot.commit('main', MISSING);
+  slot.shim('yarn', shimRefusal('yarn'));
+  slot.projectVars.projectJson = {
+    ...slot.projectVars.projectJson,
+    recipe: {
+      provider: {
+        module: '@acme/harness/provider',
+        package: '@acme/harness',
+        root: { env: 'ACME_PACKAGE_ROOT' },
+      },
+    },
+  };
+  catalog = [{ id: 'browser-cdp', availability: { state: 'unavailable', reason: 'none' } }];
+  const run: Partial<Run> = {
+    engineState: { slotCapabilityRequirements: { capabilityIds: ['browser-cdp'] } },
+  };
+  await assert.rejects(slot.admit(run, target, true), ExecutionReadinessRefusal);
+  await slot.admit(run, target, true, true);
+  assert.equal(slot.steps.length, 1);
+
+  await assert.rejects(
+    slot.admit(run, 'c'.repeat(40), true, true),
+    refusal(/is not in the checkout and could not be fetched/),
+  );
+  await assert.rejects(
+    slot.admit(run, slot.commit('frozen', MISSING), true, true),
+    refusal(/the run's target commit/, /cannot start Node v26\.15\.1/),
+  );
+  await liveGitProcess(t, slot.repo);
+  orphanLock(path.join(slot.repo, '.git/index.lock'));
+  await assert.rejects(slot.admit(run, target, true, true), refusal(/index\.lock is/));
 });
 
 test('a run outside the gate reads nothing from the slot', async (t) => {

@@ -275,6 +275,8 @@ export function inspectToolchain(
     branchUpdateFlow?: Run['flowType'];
     /** False where a checkout may still change its Node pin: the failure is reported, not refused. */
     nodeMustStart?: boolean;
+    /** The worker only reads the checkout: Node must start for its tools, and no version is held. */
+    readOnly?: boolean;
   } = {},
 ): LaunchProbeResult {
   let value: unknown;
@@ -300,6 +302,8 @@ export function inspectToolchain(
     };
   }
   const observation = parseToolchainObservation(raw);
+  if (observation && options.readOnly)
+    return { status: 'verified', detail: 'Node starts; this worker only reads the checkout.' };
   return observation
     ? checkToolchainObservation(
         observation,

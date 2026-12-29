@@ -1,7 +1,8 @@
-import { DEFAULT_BRANCH, type SlotPrepareParams } from '@farmslot/protocol';
+import { DEFAULT_BRANCH, isTerminalRunStatus, type SlotPrepareParams } from '@farmslot/protocol';
 import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { getProjectField, type ProjectVars, type SlotVars } from '../../core/index.js';
+import { isBlindReviewRun } from '../../evals/trial-policy.js';
 import {
   assertExecutionReadiness,
   needsExecutionReadiness,
@@ -33,6 +34,18 @@ export function readinessTarget(
   return opts?.preserveBranch ? { localRef } : { remoteRef: localRef, localRef };
 }
 
+/**
+ * Whether this prepare serves a live blind review run that names no profile of its own. Its worker
+ * only reads code, so the prepare is the built-in git-only one and needs no runtime of the slot.
+ */
+export function preparesBlindReview(
+  params: Pick<SlotPrepareParams, 'runId' | 'prepareProfile'>,
+): boolean {
+  if (!params.runId || params.prepareProfile) return false;
+  const run = getRun(params.runId);
+  return Boolean(run && !isTerminalRunStatus(run.status) && isBlindReviewRun(run));
+}
+
 interface SlotPrepareAdmission {
   params: SlotPrepareParams;
   opts?: SlotPrepareInternalOptions;
@@ -49,16 +62,19 @@ interface SlotPrepareAdmission {
  *
  * A browser slot first queues for its host's prepare permit, so the checks describe the slot as
  * prepare will find it. Returns the permit's release, which the caller runs when prepare ends.
+ * A git-only blind review prepare starts no browser, so it takes no permit.
  */
 export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<() => void> {
   const { params, vars, signal, stream } = input;
   if (!vars.slotEnabled) return () => {};
-  const release = await acquireBrowserPreparePermit({
-    vars,
-    params,
-    signal,
-    onStep: (detail) => stream.step('browser-permit', detail),
-  });
+  const release = preparesBlindReview(params)
+    ? () => {}
+    : await acquireBrowserPreparePermit({
+        vars,
+        params,
+        signal,
+        onStep: (detail) => stream.step('browser-permit', detail),
+      });
   try {
     if (signal.aborted) throw new Error('Prepare cancelled');
     await assertSlotAdmits(input);
@@ -72,6 +88,7 @@ export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<() 
 async function assertSlotAdmits(input: SlotPrepareAdmission): Promise<void> {
   const { params, opts, vars, projectVars, signal, stream } = input;
   const projectJson = projectVars?.projectJson ?? {};
+  const blindReview = preparesBlindReview(params);
   const run = params.runId && opts?.requireRunOwnership ? getRun(params.runId) : undefined;
   if (run && needsExecutionReadiness(run))
     await assertExecutionReadiness({
@@ -80,9 +97,12 @@ async function assertSlotAdmits(input: SlotPrepareAdmission): Promise<void> {
       projectVars,
       defaultBranch: getProjectField(projectJson, 'default_branch') || DEFAULT_BRANCH,
       target: readinessTarget(params, opts),
+      readOnly: blindReview,
       signal,
       onStep: (detail) => stream.step('readiness', detail),
     });
+  // The project's prerequisites are those of its toolchain and runtime.
+  if (blindReview) return;
   const prerequisites = await checkProjectPrerequisites(
     vars,
     projectJson,

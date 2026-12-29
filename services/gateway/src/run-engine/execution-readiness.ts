@@ -117,7 +117,8 @@ check_lock() {
 
 export interface ReadinessProbe {
   repo: string;
-  defaultBranch: string;
+  /** Left out for a run that never sets up or runs the default branch. */
+  defaultBranch?: string;
   targetCommit?: string;
   programs: readonly string[];
   packPins: string;
@@ -134,7 +135,7 @@ export interface ReadinessProbe {
  */
 export function readinessProbeCommand(probe: ReadinessProbe): string {
   const commits = [
-    ['main', `refs/remotes/origin/${probe.defaultBranch}`],
+    ...(probe.defaultBranch ? [['main', `refs/remotes/origin/${probe.defaultBranch}`]] : []),
     ...(probe.targetCommit ? [['target', probe.targetCommit]] : []),
   ];
   return [
@@ -164,6 +165,7 @@ export interface ReadinessReport {
 export function readReadinessReport(
   stdout: string,
   context: Pick<SlotVars, 'slotId' | 'machine'>,
+  readOnly = false,
 ): ReadinessReport {
   const blockers: string[] = [];
   const notes: string[] = [];
@@ -200,7 +202,7 @@ export function readReadinessReport(
         blockers.push(`The tool versions of ${commit} could not be checked.`);
         continue;
       }
-      const result = inspectToolchain(observed, context.slotId);
+      const result = inspectToolchain(observed, context.slotId, { readOnly });
       if (result.status === 'mismatch') {
         blockers.push(`On ${context.machine}, for ${commit}: ${result.detail}`);
         const pin = failedNodePin(observed);
@@ -217,6 +219,8 @@ export interface ExecutionReadinessInput {
   projectVars?: ProjectVars;
   defaultBranch: string;
   target?: ReadinessTarget;
+  /** The worker only reads the target commit: no provider, capability or tool version is needed. */
+  readOnly?: boolean;
   lockWaitSeconds?: number;
   signal?: AbortSignal;
   onStep: (detail: string) => void;
@@ -261,9 +265,10 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     ? await readLaunchPackPins({ fixturesDir: projectVars.projectFixturesDir, bound })
     : null;
   // A bound execution takes its provider from the source lock, never from the pool root.
-  const providers = bound
-    ? []
-    : providerRootRequests([projectVars?.projectJson.recipe?.provider], vars.machineEnv);
+  const providers =
+    bound || input.readOnly
+      ? []
+      : providerRootRequests([projectVars?.projectJson.recipe?.provider], vars.machineEnv);
   // A failed fetch is prepare's own to report; the commits already here are still checked.
   const targetCommit = await readReadinessTargetCommit(
     vars,
@@ -277,7 +282,7 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     ]);
   const probe = readinessProbeCommand({
     repo: vars.remoteRepo,
-    defaultBranch: input.defaultBranch,
+    ...(input.readOnly ? {} : { defaultBranch: input.defaultBranch }),
     ...(targetCommit ? { targetCommit } : {}),
     programs: ['git', 'python3', ...(run.transport === 'native' ? ['ps'] : ['tmux', 'lsof'])],
     packPins: packPins ?? '',
@@ -294,7 +299,7 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     const result = await runReadinessProbe(vars, inWorkerShell(probe), signal);
     if (signal?.aborted) throw new Error('Prepare cancelled');
     if ('failure' in result) throw new ExecutionReadinessRefusal(vars.slotId, [result.failure]);
-    return readReadinessReport(result.stdout, vars);
+    return readReadinessReport(result.stdout, vars, input.readOnly);
   };
   const [observed, providerRoots] = await Promise.all([
     readReport(),
@@ -303,7 +308,9 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
   const slotBlockers = providerRoots.flatMap(
     (probed) => providerRootBlocker(probed, vars.machine) ?? [],
   );
-  const capabilityIds = await declaredRunCapabilityIds(run, vars, projectVars);
+  const capabilityIds = input.readOnly
+    ? []
+    : await declaredRunCapabilityIds(run, vars, projectVars);
   if (capabilityIds.length) {
     const catalogs = await slotCapabilityCatalogs([vars.slotId], capabilityIds);
     const blocker = slotCapabilityBlocker(vars.slotId, capabilityIds, catalogs);
