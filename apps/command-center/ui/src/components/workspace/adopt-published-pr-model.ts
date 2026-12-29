@@ -1,5 +1,6 @@
 import {
   githubPullUrl,
+  isTerminalRunStatus,
   parseGitHubPullUrl,
   pendingResultDecision,
   type Run,
@@ -42,6 +43,19 @@ export function adoptionShownInGate(run: Run): boolean {
   return Boolean(pendingReadyGate(run));
 }
 
+/** An attested adoption accepts a held review result, which finishes the run. */
+export function adoptionAcceptsResult(run: Run): boolean {
+  return pendingResultDecision(run)?.payload.stoppedAt === 'review';
+}
+
+/** Whether `result` still describes the run: its receipt is kept, or the run has not moved on. */
+export function adoptionDescribesRun(result: RunAdoptPublishedPrResult, run: Run): boolean {
+  return (
+    run.engineState?.publishGate?.humanPublicationAdoption?.id === result.receipt.id ||
+    result.receipt.generation === (run.engineState?.generation ?? 0)
+  );
+}
+
 /** The head the pipeline reviewed, shown beside the field and never filled in by itself. */
 export function reviewedHeadSha(run: Run): string | undefined {
   const payload = pendingReadyGate(run)?.payload;
@@ -76,12 +90,15 @@ export function adoptionRequest(runId: string, draft: AdoptionDraft): AdoptionRe
 }
 
 /** What the adoption did, in one line; refusals are listed beside it. */
-export function adoptionOutcomeText(result: RunAdoptPublishedPrResult): string {
+export function adoptionOutcomeText(result: RunAdoptPublishedPrResult, run: Run): string {
   const { prNumber, headSha } = result.receipt;
   const next = {
     archived: 'The archived run now records it.',
     waiting: 'The run is waiting for its next step.',
-    resumed: 'The run continues.',
+    resumed:
+      isTerminalRunStatus(run.status) || isTerminalRunStatus(result.run.status)
+        ? 'The run is closed.'
+        : 'The run continues.',
     refused: 'The run did not continue:',
   }[result.continuation];
   return `Adopted PR #${prNumber} at ${headSha.slice(0, 10)}. ${next}`;

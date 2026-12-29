@@ -21,7 +21,7 @@ import {
 
 import {
   addItem,
-  getQueueSnapshot,
+  listEvalQueueItems,
   listItems,
   queueRecordOriginator,
   recheckRepairedReviewPlan,
@@ -250,7 +250,7 @@ export async function dispatchQueueAdd(
 }
 
 export function dispatchQueueList(): DispatchQueueListResult {
-  return { items: listItems(), evalCapGroups: listEvalCapGroups(getQueueSnapshot()) };
+  return { items: listItems(), evalCapGroups: listEvalCapGroups(listEvalQueueItems()) };
 }
 
 export function dispatchQueueRemove(params: DispatchQueueRemoveParams): DispatchQueueRemoveResult {

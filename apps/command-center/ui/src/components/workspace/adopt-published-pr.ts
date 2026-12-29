@@ -9,6 +9,8 @@ import { subscribe } from '../../state.js';
 import { fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 import {
+  adoptionAcceptsResult,
+  adoptionDescribesRun,
   type AdoptionDraft,
   adoptionOutcomeText,
   adoptionRequest,
@@ -184,6 +186,7 @@ export class AdoptPublishedPr extends LitElement {
   private renderForm(run: Run) {
     const request = adoptionRequest(run.id, this.draft);
     const reviewed = reviewedHeadSha(run);
+    const accepts = adoptionAcceptsResult(run);
     const value = (event: Event) => (event.target as HTMLInputElement | HTMLTextAreaElement).value;
     return html`<form
       data-testid="adopt-pr-form"
@@ -196,6 +199,12 @@ export class AdoptPublishedPr extends LitElement {
         Use this when the PR on GitHub is not the package this run reviewed. You vouch, under your
         name, that this exact commit was reviewed. Nothing is pushed to GitHub.
       </p>
+      ${accepts
+        ? html`<p data-testid="adopt-pr-accepts">
+            This also accepts the review result this run is holding, marks the run done and releases
+            its slot, even if Accept is unavailable above.
+          </p>`
+        : nothing}
       <label
         >Pull request URL
         <input
@@ -243,7 +252,11 @@ export class AdoptPublishedPr extends LitElement {
           data-testid="adopt-pr-confirm"
           ?disabled=${this.busy || this.blocked || !request.params}
         >
-          ${this.busy ? 'Checking the PR…' : 'Attest and adopt'}
+          ${this.busy
+            ? 'Checking the PR…'
+            : accepts
+              ? 'Attest, adopt and close run'
+              : 'Attest and adopt'}
         </button>
         <button
           type="button"
@@ -261,10 +274,9 @@ export class AdoptPublishedPr extends LitElement {
     const run = this.run;
     if (!run) return nothing;
     const outcome = outcomes.get(run.id);
-    // A replayed run starts over; its earlier adoption no longer describes it.
-    if (outcome && outcome.receipt.generation === (run.engineState?.generation ?? 0))
+    if (outcome && adoptionDescribesRun(outcome, run))
       return html`<section role="status" data-testid="adopt-pr-outcome">
-        <p>${adoptionOutcomeText(outcome)}</p>
+        <p>${adoptionOutcomeText(outcome, run)}</p>
         ${outcome.refusals.length
           ? html`<ul>
               ${outcome.refusals.map((refusal) => html`<li>${refusal.message}</li>`)}

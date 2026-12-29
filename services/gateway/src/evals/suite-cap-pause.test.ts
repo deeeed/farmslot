@@ -1,5 +1,6 @@
 // A paused eval group: durable, shown in the queue list, and never dispatched until resumed.
 import assert from 'node:assert/strict';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import test, { after, beforeEach } from 'node:test';
 
 import type { FleetStatus } from '@farmslot/protocol';
@@ -15,6 +16,7 @@ import {
   setQueueDispatchPressureCaptureForTests,
   tryDispatchNext,
 } from '../backlog/dispatch-queue.js';
+import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { setCachedFleetForTests } from '../fleet/state.js';
 import { dispatchQueueList } from '../methods/dispatch/queue.js';
 import { evalSuiteCapGet, evalSuiteCapUpdate } from '../methods/eval.js';
@@ -216,15 +218,19 @@ test('a trial started outside the queue holds its place in the cap', async (t) =
     updateRun(run.id, { status: 'cancelled' });
     await deleteRun(run.id);
   });
-  updateRun(run.id, { status: 'monitoring' });
+  await Promise.resolve();
   const before = broadcasts;
+  updateRun(run.id, { status: 'monitoring' });
+  await Promise.resolve();
+  assert.equal(broadcasts, before, 'a write that leaves the count alone says nothing');
   await tryDispatchNext();
   assert.deepEqual(started, [], 'the direct trial fills the cap of one');
-  assert.equal(broadcasts, before + 1, 'clients are told the running count moved');
   assert.equal(dispatchQueueList().evalCapGroups?.[0].active, 1);
   assert.equal(getQueueSnapshot().find((item) => item.id === cell.id)?.status, 'queued');
 
   updateRun(run.id, { status: 'done' });
+  await Promise.resolve();
+  assert.equal(broadcasts, before + 1, 'clients are told the running count moved');
   await tryDispatchNext();
   assert.deepEqual(started, [cell.id]);
 });
@@ -236,4 +242,82 @@ test('an update needs a cap or a pause, and the pause must be a boolean', async 
     evalSuiteCapUpdate({ capGroupId: 'g', paused: 'yes' }),
     /true or false/,
   );
+});
+
+test('a paused group without cells reports a trial that starts elsewhere', async (t) => {
+  let broadcasts = 0;
+  initDispatchQueue(
+    (event) => {
+      if (event === 'queue.updated') broadcasts += 1;
+    },
+    async () => {},
+  );
+  await evalSuiteCapUpdate({ capGroupId: 'empty-paused', paused: true });
+  const before = broadcasts;
+  const run = trialRun('empty-paused', 'direct');
+  t.after(() => deleteRun(run.id));
+  // A client that lists first must not use up the change for the others.
+  const active = () =>
+    dispatchQueueList().evalCapGroups?.find((group) => group.capGroupId === 'empty-paused')?.active;
+  assert.equal(active(), 1);
+  await Promise.resolve();
+  assert.equal(broadcasts, before + 1);
+  updateRun(run.id, { status: 'cancelled' });
+  await Promise.resolve();
+  assert.equal(broadcasts, before + 2);
+  assert.equal(active(), 0);
+});
+
+test('a cell being matched to a slot still counts as queued', () => {
+  const cell = enqueueCell('probed', 'cell-probed');
+  const claim = claimQueueItem(cell.id, 'probe', { quiet: true });
+  assert.ok(claim);
+  const group = dispatchQueueList().evalCapGroups?.find((entry) => entry.capGroupId === 'probed');
+  assert.deepEqual([group?.queued, group?.dispatching], [1, 0]);
+  releaseQueueClaim(claim, { quiet: true });
+});
+
+test('a resume that cannot be saved starts nothing', async (t) => {
+  const file = isolatedTestPath('farmslot-test-eval-suite-caps', '.json');
+  setCachedFleetForTests(readyFleetSlot(SLOT));
+  const started: string[] = [];
+  initDispatchQueue(
+    () => {},
+    async (item) => {
+      started.push(item.id);
+    },
+  );
+  enqueueCell('unsaved', 'cell-unsaved');
+  await evalSuiteCapUpdate({ capGroupId: 'unsaved', paused: true });
+  const saved = await readFile(file, 'utf8');
+  t.after(async () => {
+    await rm(file, { recursive: true, force: true });
+    await writeFile(file, saved);
+    await loadEvalSuiteCaps();
+  });
+  // A directory in the file's place makes the replacement fail.
+  await rm(file);
+  await mkdir(file);
+  await assert.rejects(evalSuiteCapUpdate({ capGroupId: 'unsaved', paused: false }));
+  await tryDispatchNext();
+  assert.deepEqual(started, []);
+  assert.equal(evalSuiteCapGet({ capGroupId: 'unsaved' }).paused, true);
+});
+
+test('an unreadable cap file holds every group and is never overwritten', async (t) => {
+  const file = isolatedTestPath('farmslot-test-eval-suite-caps', '.json');
+  await setEvalSuiteCap('readable', 1);
+  const saved = await readFile(file, 'utf8');
+  t.after(async () => {
+    await writeFile(file, saved);
+    await loadEvalSuiteCaps();
+  });
+  await writeFile(file, saved.slice(0, -4));
+  await loadEvalSuiteCaps();
+  assert.equal(evalSuiteCapGet({ capGroupId: 'any-group' }).paused, true);
+  await assert.rejects(
+    evalSuiteCapUpdate({ capGroupId: 'any-group', paused: false }),
+    /could not be read/,
+  );
+  assert.equal(await readFile(file, 'utf8'), saved.slice(0, -4));
 });

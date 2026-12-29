@@ -90,6 +90,7 @@ import {
 } from '../review-workspaces/storage-use.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
+import { onActiveEvalTrialsChanged } from '../runs/store/eval-trial-index.js';
 import {
   isWorkOriginator,
   runWithSystemOriginator,
@@ -338,6 +339,7 @@ export function initDispatchQueue(
   restoreParkedRun?: RestoreParkedRunFn,
 ): void {
   _broadcast = broadcast;
+  onActiveEvalTrialsChanged(broadcastQueue);
   _createAndStartRun = createAndStartRun;
   if (restoreParkedRun) _restoreParkedRun = restoreParkedRun;
 }
@@ -1410,6 +1412,10 @@ export function listItems(): QueueItem[] {
     )
     .map(publicQueueItem);
 }
+
+/** Eval cells in the queue; one that is only being matched to a slot still counts as queued. */
+export const listEvalQueueItems = (): QueueItem[] =>
+  queue.filter((r) => r.evalCell).map((r) => (probing.has(r) ? { ...r, status: 'queued' } : r));
 
 export function getQueueSnapshot(options: { forRetention?: boolean } = {}): QueueRecord[] {
   return queue

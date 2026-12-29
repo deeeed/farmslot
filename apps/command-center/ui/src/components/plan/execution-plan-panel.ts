@@ -629,41 +629,7 @@ export class ExecutionPlanPanel extends LitElement {
           ? html`
               <div class="lane-title">Queued Dispatches (${summary.queuedDispatches.length})</div>
               <div class="lane-rows">
-                ${summary.queuedDispatches.map(
-                  (item) => html`
-                    <div class="lane-row" data-testid=${`plan-queued-item-${item.id}`}>
-                      <div class="lane-main">
-                        <span class="lane-name">${item.label || item.ticketOrPr}</span>
-                        <span class="lane-meta"
-                          >${item.project} · ${item.flowType} · ${item.ticketOrPr} · priority
-                          ${item.priority}${item.waitingReason
-                            ? ` · ${item.waitingReason}`
-                            : ''}</span
-                        >
-                      </div>
-                      <div class="lane-actions">
-                        <span class="pill">${item.status}</span>
-                        ${item.workGraphId
-                          ? html`<button
-                              type="button"
-                              class="action-btn"
-                              @click=${() => this._selectTab('graph')}
-                            >
-                              Open board
-                            </button>`
-                          : nothing}
-                        <button
-                          type="button"
-                          class="action-btn"
-                          ?disabled=${this._busyKey === `queue:${item.id}`}
-                          @click=${() => void this._cancelQueueItem(item)}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  `,
-                )}
+                ${summary.queuedDispatches.map((item) => this._renderQueuedItemRow(item))}
               </div>
             `
           : nothing}
@@ -676,6 +642,40 @@ export class ExecutionPlanPanel extends LitElement {
             `
           : nothing}
       </section>
+    `;
+  }
+
+  private _renderQueuedItemRow(item: QueueItem) {
+    return html`
+      <div class="lane-row" data-testid=${`plan-queued-item-${item.id}`}>
+        <div class="lane-main">
+          <span class="lane-name">${item.label || item.ticketOrPr}</span>
+          <span class="lane-meta"
+            >${item.project} · ${item.flowType} · ${item.ticketOrPr} · priority
+            ${item.priority}${item.waitingReason ? ` · ${item.waitingReason}` : ''}</span
+          >
+        </div>
+        <div class="lane-actions">
+          <span class="pill">${item.status}</span>
+          ${item.workGraphId
+            ? html`<button
+                type="button"
+                class="action-btn"
+                @click=${() => this._selectTab('graph')}
+              >
+                Open board
+              </button>`
+            : nothing}
+          <button
+            type="button"
+            class="action-btn"
+            ?disabled=${this._busyKey === `queue:${item.id}`}
+            @click=${() => void this._cancelQueueItem(item)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
     `;
   }
 

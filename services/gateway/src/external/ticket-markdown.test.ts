@@ -4,11 +4,11 @@ import test from 'node:test';
 import { renderAcceptanceCriteria } from '../tasks/task-document.js';
 
 import { fetchJiraIssue } from './jira.js';
+import { sectionItems } from './section-items.js';
 import {
   acceptanceCriteriaFromMarkdown,
   adfToInlineText,
   extractSection,
-  sectionItems,
   ticketBodyToMarkdown,
   wikiToMarkdown,
 } from './ticket-markdown.js';

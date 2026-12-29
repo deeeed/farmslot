@@ -1,11 +1,7 @@
 import type { QueueItem } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import {
-  evalSuiteCapUsage,
-  isEvalSuitePaused,
-  listedCountChanged,
-} from '../evals/suite-cap-store.js';
+import { evalSuiteCapUsage, isEvalSuitePaused } from '../evals/suite-cap-store.js';
 import { workGraphGoalQueueHold } from '../work-graph/goal-policy.js';
 
 export interface QueueCapEffects {
@@ -43,8 +39,6 @@ export function isQueueCapHeld(
 ): boolean {
   if (item.queueKind === 'eval-cell' && item.evalCell) {
     const usage = evalSuiteCapUsage(item.evalCell.capGroupId, queue);
-    // A trial that started or ended elsewhere changes the count clients last read.
-    if (listedCountChanged(usage)) effects.broadcastQueue();
     if (usage.paused) return true;
     if (usage.active + usage.dispatching >= usage.cap) return true;
   }

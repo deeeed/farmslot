@@ -36,7 +36,7 @@ import {
   toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
-import { broadcastQueue, getQueueSnapshot, tryDispatchNext } from '../backlog/dispatch-queue.js';
+import { broadcastQueue, listEvalQueueItems, tryDispatchNext } from '../backlog/dispatch-queue.js';
 import { EVAL_TASK_FLOW, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { getOrchestratorTaskRoot } from '../core/index.js';
 import { GatewayMethodError } from '../core/method-error.js';
@@ -1149,7 +1149,7 @@ export async function evalTrialResultGet(
 }
 
 export function evalSuiteCapGet(params: EvalSuiteCapGetParams): EvalSuiteCapGetResult {
-  return evalSuiteCapUsage(params.capGroupId, getQueueSnapshot());
+  return evalSuiteCapUsage(params.capGroupId, listEvalQueueItems());
 }
 
 export async function evalSuiteCapUpdate(
@@ -1160,5 +1160,5 @@ export async function evalSuiteCapUpdate(
   tryDispatchNext().catch((error) => {
     console.error(`[eval-cap] dispatch after cap update failed: ${(error as Error).message}`);
   });
-  return evalSuiteCapUsage(params.capGroupId, getQueueSnapshot());
+  return evalSuiteCapUsage(params.capGroupId, listEvalQueueItems());
 }

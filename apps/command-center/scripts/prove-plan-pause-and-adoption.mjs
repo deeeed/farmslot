@@ -29,21 +29,24 @@ const at = (...parts) => path.join(temporary, ...parts);
 const PASSWORD = 'proof reviewer pass phrase';
 const REPO = 'acme/app';
 const PR_HEAD = 'c'.repeat(40);
-const PR_URL = `https://github.com/${REPO}/pull/12`;
+const pullUrl = (number) => `https://github.com/${REPO}/pull/${number}`;
+const PR_URL = pullUrl(12);
+const pull = (number) => ({
+  number,
+  html_url: pullUrl(number),
+  state: 'open',
+  merged_at: null,
+  draft: false,
+  base: { sha: 'e'.repeat(40), repo: { full_name: REPO } },
+  head: { sha: PR_HEAD, ref: `app-${number}-republished`, repo: { full_name: REPO } },
+});
 
 const unanswered = [];
 const github = createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://fixture');
   const body = {
-    [`/repos/${REPO}/pulls/12`]: {
-      number: 12,
-      html_url: PR_URL,
-      state: 'open',
-      merged_at: null,
-      draft: false,
-      base: { sha: 'e'.repeat(40), repo: { full_name: REPO } },
-      head: { sha: PR_HEAD, ref: 'app-12-republished', repo: { full_name: REPO } },
-    },
+    [`/repos/${REPO}/pulls/12`]: pull(12),
+    [`/repos/${REPO}/pulls/13`]: pull(13),
     [`/repos/${REPO}/pulls/12/commits`]: [{ sha: PR_HEAD }],
     [`/repos/${REPO}/pulls`]: [],
   }[pathname];
@@ -115,6 +118,7 @@ const STATE = `return {
   adopt:id('adopt-pr-open')?{disabled:id('adopt-pr-open').disabled}:null,
   signIn:text(id('adopt-pr-sign-in')),missing:text(id('adopt-pr-missing')),
   form:Boolean(id('adopt-pr-form')),confirm:id('adopt-pr-confirm')?!id('adopt-pr-confirm').disabled:null,
+  accepts:text(id('adopt-pr-accepts')),confirmText:text(id('adopt-pr-confirm')),
   error:text(id('adopt-pr-error')),outcome:text(id('adopt-pr-outcome')),
 };`;
 const toggle = (group) =>
@@ -207,10 +211,27 @@ async function proveAdoption(ctx) {
   assert.match(done.outcome, /Adopted PR #12 at cccccccccc/);
   await shots(person, '4-adopted', `id('adopt-pr-outcome')`);
 
+  // A held review result: adopting accepts it and closes the run, and the form says so first.
+  await open(person, `#run/${runs.review}`);
+  await drive.reach((s) => s.adopt?.disabled === false, 'the action on a held review');
+  await drive.click(`id('adopt-pr-open')`);
+  const held = await drive.reach((s) => s.form, 'the form on a held review');
+  assert.match(held.accepts, /accepts the review result .* marks the run done and releases/);
+  assert.equal(held.confirmText, 'Attest, adopt and close run');
+  await shots(person, '5-adopt-held-review', `id('adopt-pr-form')`);
+  await drive.type(`id('adopt-pr-url')`, pullUrl(13));
+  await drive.type(`id('adopt-pr-head')`, PR_HEAD);
+  await drive.type(`id('adopt-pr-reason')`, 'The remaining finding was fixed on GitHub.');
+  await drive.click(`id('adopt-pr-confirm')`);
+  await drive.reach((s) => /The run is closed/.test(s.outcome), 'the closed run', 60_000);
+  await shots(person, '6-held-review-closed', `id('adopt-pr-outcome')`);
+
   // The first client went with the gateway that was stopped.
   const client = await new GatewayClient({ url, credential: { token }, timeout: 60_000 }).connect();
   const { run } = await client.call('run.get', { runId: runs.gate });
+  const { run: closed } = await client.call('run.get', { runId: runs.review });
   client.close();
+  assert.deepEqual([closed.status, closed.prNumber], ['done', 13]);
   const receipt = run.engineState.publishGate.humanPublicationAdoption;
   assert.deepEqual(
     [receipt.approver.principalId, receipt.headSha, receipt.prNumber, receipt.match.type],
