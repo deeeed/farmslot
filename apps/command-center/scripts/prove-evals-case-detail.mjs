@@ -139,6 +139,14 @@ async function proveTrials(context, size) {
     assert.equal(back.liveBase[0], runs.first, 'the baseline stays pinned');
     assert.doesNotMatch(back.hash, /[?&](run|tab)=/);
   }
+  // A running trial has no captured diff yet, so its button leads to the live diff of its slot.
+  const active = "ids('eval-case-live-trial').find(e=>/Running arm/.test(text(e)))";
+  await drive.click(`${active}.querySelector('[data-testid=eval-live-diff-link]')`);
+  const slot = await drive.reach((s) => !/^#evals/.test(s.hash), 'the live diff of the slot');
+  assert.match(slot.hash, /demo-1/);
+  assert.match(slot.hash, new RegExp(runs.running));
+  await drive.read('history.back()');
+  await drive.reach((s) => s.live.length === 4 && !s.detail, 'back to the case from the slot');
   log(`${size}-trials`);
 }
 

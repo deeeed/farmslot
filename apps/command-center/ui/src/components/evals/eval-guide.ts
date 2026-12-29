@@ -2,6 +2,7 @@
 import { css, html, unsafeCSS } from 'lit';
 
 import type { EvalsTab } from '@farmslot/protocol';
+import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { safeLsGet, safeLsSet } from '../../utils/storage.js';
@@ -17,6 +18,24 @@ export function evalGuideChoice(): boolean | null {
 /** Where storage is blocked the choice lasts as long as the page. */
 export function setEvalGuideOpen(open: boolean): void {
   safeLsSet(DISMISSED_KEY, String(!open));
+}
+
+/**
+ * How many rows a list is known to hold. A saved or half-read list can say this gateway is in use,
+ * but only a complete read says it is empty.
+ */
+export function evalKnownCount<T>(
+  state: ResourceQueryState<T>,
+  count: (data: T) => number,
+  complete = state.status === 'ready',
+): number | undefined {
+  const held = state.data && count(state.data);
+  return held || complete ? held : undefined;
+}
+
+/** One list read in full. A gateway that sends no changes for it answers `unsupported` with the rows. */
+export function evalListIsRead({ status, error }: ResourceQueryState<unknown>): boolean {
+  return status === 'ready' || (status === 'unsupported' && !error);
 }
 
 /**

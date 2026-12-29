@@ -9,7 +9,8 @@ import {
 } from '@farmslot/protocol';
 
 import { evalHarnessChip, evalProfileBadge } from './eval-arm-badges.js';
-import { evalGuideStartsOpen } from './eval-guide.js';
+import { evalGuideStartsOpen, evalKnownCount, evalListIsRead } from './eval-guide.js';
+import { evalComparedDataset } from './eval-live-trials.js';
 import { evalScorecardRuns } from './eval-scorecard-arm.js';
 import { evalScorecardFilters } from './eval-scorecard-filters.js';
 
@@ -93,6 +94,35 @@ test('the guide starts open only on a gateway known to be empty', () => {
   assert.equal(evalGuideStartsOpen(undefined, 3), false);
   assert.equal(evalGuideStartsOpen(0, undefined), null);
   assert.equal(evalGuideStartsOpen(undefined, 0), null);
+});
+
+test('only a complete read says a list is empty, and any read can say it is not', () => {
+  const count = (data: string[]) => data.length;
+  assert.equal(evalKnownCount({ status: 'ready', data: [] }, count), 0);
+  // Active runs read before the run history arrive as a stale, empty list.
+  assert.equal(evalKnownCount({ status: 'stale', data: [] }, count), undefined);
+  assert.equal(evalKnownCount({ status: 'loading' }, count), undefined);
+  assert.equal(evalKnownCount({ status: 'stale', data: ['run'] }, count), 1);
+  // Merged runs without change notices may still lack their history.
+  assert.equal(evalKnownCount({ status: 'unsupported', data: [] }, count), undefined);
+  assert.equal(evalListIsRead({ status: 'unsupported', data: [] }), true);
+  assert.equal(
+    evalListIsRead({ status: 'unsupported', data: [], error: { code: 'x', message: 'x' } }),
+    false,
+  );
+  assert.equal(evalListIsRead({ status: 'stale', data: [] }), false);
+});
+
+test('a comparison names a dataset only when every trial was launched from it', () => {
+  const from = (id: string, suiteId?: string) => ({
+    ...run(id, 1),
+    engineState: { evalExperiment: { suiteId } },
+  });
+  assert.equal(evalComparedDataset([from('a', 'one'), from('b', 'one')]), 'one');
+  assert.equal(evalComparedDataset([from('a', 'one'), from('b', 'two')]), null);
+  assert.equal(evalComparedDataset([from('a', 'one'), from('b')]), null);
+  assert.equal(evalComparedDataset([from('a'), from('b')]), null);
+  assert.equal(evalComparedDataset([]), null);
 });
 
 test('a harness shows only when it says more than the runner, and each profile has a flow color', () => {

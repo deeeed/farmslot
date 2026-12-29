@@ -42,6 +42,7 @@ import {
   type EvalTrialPatchSource,
   evalTrialPatchSource,
 } from './eval-live-trial-model.js';
+import { evalComparedDataset } from './eval-live-trials.js';
 import { evalRunQuery, evalRunRecipesQuery } from './eval-trial-evidence.js';
 
 interface HeldPatch {
@@ -239,7 +240,11 @@ export class EvalLiveComparison extends LitElement {
         title: identity?.title ?? subjects[0].label,
         repo: identity?.caseLabel ?? null,
         capturedAt: new Date().toISOString(),
-        dataset: this.view.get(EVAL_DATASET_VIEW.dataset) || null,
+        dataset: evalComparedDataset(
+          this.reads.flatMap(({ run: { state } }, index) =>
+            index < ids.length && state.data ? [state.data.run] : [],
+          ),
+        ),
         baselineId,
         subjects,
         patchDiffs,

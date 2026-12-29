@@ -71,6 +71,12 @@ export function evalTrialTarget(run: EvalTrialRow): EvalTrialTarget {
   };
 }
 
+/** The dataset every compared trial was launched from; the link may still name another one. */
+export function evalComparedDataset(runs: readonly EvalTrialRow[]): string | null {
+  const [first, ...others] = runs.map((run) => evalTrialTarget(run).datasetId);
+  return first && others.every((id) => id === first) ? first : null;
+}
+
 type TargetFields = Omit<EvalTrialTarget, 'datasetId'>;
 
 /**

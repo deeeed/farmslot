@@ -90,8 +90,10 @@ function renderCard(run: RunListRow, { baseline, pin, pick, open }: EvalLiveTria
       <button
         class="eval-button"
         data-testid="eval-live-diff-link"
-        title=${finished ? 'Open on its diff' : 'A running trial has no captured diff yet'}
-        @click=${() => open(run.id, finished)}
+        title=${finished
+          ? 'Open on its diff'
+          : 'Open on its captured diff, or on the live diff of its slot before one is kept'}
+        @click=${() => open(run.id, true)}
       >
         Diff & evidence
       </button>

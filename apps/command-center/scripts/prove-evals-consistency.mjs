@@ -114,17 +114,24 @@ async function proveScorecard(context, name, phone) {
   // The same case in another arm: the first pick is kept while the second arm opens.
   await drive.click(test('eval-compare-pick'));
   await drive.reach((s) => /1 of 3 selected/.test(s.bar), 'one picked');
-  // Closing ends a pick, so a phone picks both from a link.
-  if (phone) await open(context, back.hash.replace(/$/, `&evalPick=${runs.passed},${runs.failed}`));
-  else {
-    await drive.click(
-      "ids('eval-live-scorecard').find(e=>/1 failed/.test(text(e))).querySelectorAll('td')[3]",
-    );
-    await drive.reach((s) => s.armTrials.join() === runs.failed, 'the other arm');
-    await drive.click(test('eval-compare-pick'));
+  // A phone shows the arm in place of the list, so it goes back there for the next arm.
+  if (phone) {
+    await drive.click(test('eval-split-close'));
+    await drive.reach((s) => !s.arm && /1 of 3 selected/.test(s.bar), 'the list keeps the pick');
+    await shot(context, `${name}-list-picked`);
   }
+  await drive.click(
+    "ids('eval-live-scorecard').find(e=>/1 failed/.test(text(e))).querySelectorAll('td')[3]",
+  );
+  await drive.reach((s) => s.armTrials.join() === runs.failed, 'the other arm');
+  await drive.click(test('eval-compare-pick'));
   await drive.reach((s) => /2 of 3 selected/.test(s.bar), 'two picked across arms');
   await shot(context, `${name}-arm-picked`);
+  // The list compares them as well, in the arm of the first pick.
+  if (phone) {
+    await drive.click(test('eval-split-close'));
+    await drive.reach((s) => !s.arm && /2 of 3 selected/.test(s.bar), 'both picks in the list');
+  }
   await drive.click(test('eval-compare-open'));
   const compared = await drive.reach((s) => s.shell && s.full.length === 2, 'the comparison');
   assert.ok(!/evalMode=live/.test(compared.hash) && /evalScorecardCompare=/.test(compared.hash));

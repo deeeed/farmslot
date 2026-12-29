@@ -9,11 +9,13 @@ import {
   EVAL_SCORECARD_VIEW,
   type EvalBenchResult,
   type EvalLiveRollup,
+  evalLiveRollupKey,
   evalLiveRollups,
   filterEvalBenchTrials,
   filterEvalScorecardRuns,
   isEvalTrialRun,
   Methods,
+  type RunListRow,
   type ViewStateValues,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -45,27 +47,23 @@ function showArm(values: ViewStateValues, arm: string): void {
   values.set(EVAL_SCORECARD_VIEW.compare, []);
 }
 
-/** Compares the picked trials here, where their arm stays one press away. */
-function openComparison(values: ViewStateValues, runIds: readonly string[]): void {
-  values.set(EVAL_OPEN_RUN, '');
-  clearEvalComparison(values);
-  values.set(EVAL_SCORECARD_VIEW.compare, runIds.slice(0, EVAL_COMPARE_LIVE_MAX));
-}
-
 @customElement('eval-bench-view')
 export class EvalBenchView extends LitElement {
   private readonly data = new ResourceQueryController<EvalBenchResult>(this);
   private readonly view = new ViewStateController(this).state;
   private readonly sticky = new EvalStickyController(this);
-  private readonly picks = new EvalComparePicks(this.view, openComparison);
+  private readonly picks = new EvalComparePicks(this.view, (values, runIds) =>
+    this.openComparison(values, runIds),
+  );
   private readonly panel = new EvalRunPanel(this);
   private readonly split = new EvalSplitController(this, {
     // Without the archive there is nothing to compare, and the list says why.
     selected: () => this.arm || (this.data.state.data ? (this.compared[0] ?? '') : ''),
     close: () =>
       this.view.update((values) => {
+        // A phone has to close one arm to pick a trial in the next, so its picks stay.
         if (this.arm) showArm(values, '');
-        clearEvalComparison(values);
+        else clearEvalComparison(values);
       }, 'replace'),
     wide: () => (this.arm ? this.comparing : this.compared.length > 0),
   });
@@ -100,6 +98,14 @@ export class EvalBenchView extends LitElement {
   /** Archived trials in the comparison. */
   private get compared(): readonly string[] {
     return this.arm ? [] : this.view.get(EVAL_BENCH_COMPARE);
+  }
+  /** Compares the picked trials here, where an arm stays one press away. */
+  private openComparison(values: ViewStateValues, runIds: readonly string[]): void {
+    const first = this.runs.data?.runs.find(({ id }) => id === runIds[0]);
+    const arm = this.arm || (first ? evalLiveRollupKey(first) : '');
+    clearEvalComparison(values);
+    showArm(values, arm);
+    values.set(EVAL_SCORECARD_VIEW.compare, runIds.slice(0, EVAL_COMPARE_LIVE_MAX));
   }
   private readonly compare = (...runIds: string[]): void => {
     if (runIds.join() === this.compared.join()) return this.split.close();
@@ -166,11 +172,7 @@ export class EvalBenchView extends LitElement {
       open: (runId) => this.view.update((values) => openEvalRun(values, runId), 'push'),
     });
   }
-  private list(
-    live: Parameters<typeof evalScorecardFilters>[0],
-    liveShown: number,
-    rollups: readonly EvalLiveRollup[],
-  ) {
+  private list(live: readonly RunListRow[], liveShown: number, rollups: readonly EvalLiveRollup[]) {
     const { view } = this;
     const archived = this.data.state.data?.trials ?? [];
     const trials = filterEvalBenchTrials(archived, view);
@@ -203,6 +205,7 @@ export class EvalBenchView extends LitElement {
         compared: this.compared,
         compare: this.compare,
       })}
+      ${this.arm || this.compared.length ? nothing : this.picks.bar(live)}
     </div>`;
   }
   static styles = [

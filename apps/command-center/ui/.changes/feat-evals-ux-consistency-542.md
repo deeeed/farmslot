@@ -1,5 +1,6 @@
 - Every Evals view shows the same runner, model and effort badge as Runs, with a chip for the slot or a harness that differs from its runner. Task profiles and recipe arms are badges too.
-- A live scorecard opens its trials in the right panel, where each trial opens as run details and trials of one case can be compared, across scorecards too.
+- A live scorecard opens its trials in the right panel, where each trial opens as run details and trials of one case can be compared, across scorecards too. Picked trials stay picked in the list, so a phone can compare across scorecards as well.
+- An exported comparison names a dataset only when every compared trial was launched from it.
 - A live trial of an eval case opens its run details and diff in the right panel, with a way back to the case.
 - Live scorecards show done, active and failed trials as pills, and count unreviewed trials apart from the pass rate. On narrow screens each scorecard is a card.
 - Area and size filters stand with the benchmark archive, which is all they narrow.

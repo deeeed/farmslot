@@ -15,7 +15,6 @@ import {
   openEvalsResults,
   openEvalsTab,
 } from '@farmslot/protocol';
-import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import './eval-bench-view.js';
 import './eval-dataset-view.js';
@@ -24,7 +23,7 @@ import '../queue/dispatch-queue-panel.js';
 
 import { type AppState, getState, subscribe } from '../../state.js';
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
-import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
+import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { evalArmBadgeStyles } from './eval-arm-badges.js';
 import { evalCasePickerStyles } from './eval-cockpit-case-renderer.js';
@@ -44,6 +43,8 @@ import {
   evalGuideChoice,
   evalGuideStartsOpen,
   evalGuideStyles,
+  evalKnownCount,
+  evalListIsRead,
   renderEvalGuide,
   setEvalGuideOpen,
 } from './eval-guide.js';
@@ -61,16 +62,12 @@ import {
   renderEvalTopBar,
 } from './eval-top-bar.js';
 
-/** A list saved earlier can say this gateway is in use, but not that it is still empty. */
-function knownCount<T>(state: ResourceQueryState<T>, count: (data: T) => number) {
-  const held = state.data && count(state.data);
-  return held || !heldDataIsSaved(state) ? held : undefined;
-}
-
 @customElement('eval-cockpit')
 export class EvalCockpit extends EvalCockpitSuite {
   /** Null while nothing says whether this gateway is new; the guide then stays closed. */
   @state() private _guideOpen = evalGuideChoice();
+  /** Held apart from the rows, which stay the same when only their read completes. */
+  @state() private _runsRead = getState().runsObservation;
   private readonly _guideDatasets = new ResourceQueryController<EvalDatasetListResult>(this);
   private _unsubVisibleModels?: () => void;
   private readonly _coverage = new EvalCoverageController(this);
@@ -184,6 +181,7 @@ export class EvalCockpit extends EvalCockpitSuite {
 
   private _syncState(state: AppState): void {
     this._runs = state.runs ?? [];
+    this._runsRead = state.runsObservation;
     this._prs = state.prs ?? [];
     this._queueItems = state.queueItems ?? [];
     this._slots = state.fleet?.slots ?? [];
@@ -307,11 +305,11 @@ export class EvalCockpit extends EvalCockpitSuite {
 
   /** Decided once, so the guide does not close under someone saving their first dataset. */
   private _decideGuide(): void {
-    const { runsObservation } = getState();
+    const datasets = this._guideDatasets.state;
     if (this._guideOpen === null)
       this._guideOpen = evalGuideStartsOpen(
-        knownCount(this._guideDatasets.state, ({ datasets }) => datasets.length),
-        knownCount(runsObservation, ({ runs }) => runs.filter(isEvalTrialRun).length),
+        evalKnownCount(datasets, (data) => data.datasets.length, evalListIsRead(datasets)),
+        evalKnownCount(this._runsRead, ({ runs }) => runs.filter(isEvalTrialRun).length),
       );
     const undecided = this._guideOpen === null && !this.mock;
     this._guideDatasets.setQuery(undecided ? storedDatasetsQuery() : undefined);
