@@ -8,10 +8,17 @@ import {
   deriveRunLifecycleView,
   HUMAN_GATE_DECISION_TYPE,
   reasonWithoutRemedy,
+  RECIPE_ACTION_MANIFEST_SCHEMA_URL,
   type RecipeClaimEvidence,
   type RecordedEvidencePackageInput,
   type RecordedEvidenceState,
 } from '@farmslot/protocol';
+import {
+  createRecipeRunner,
+  createStandardCoreAdapters,
+  createStandardUiAdapters,
+  readRecordedEvidencePackage,
+} from '@farmslot/recipe-runner';
 
 import { writeAcceptanceVisualPackage } from './acceptance-package.test-support.js';
 import {
@@ -370,4 +377,92 @@ test('assessRecordedAcceptance emits structured claim-verdict reason with specif
     lifecycle.activityLabel,
     'Needs your decision: 1 visual claim awaiting human or vision review (AC-2).',
   );
+});
+
+test('a UI package from a target that cannot record satisfies publication; explicit-off does not', async (t) => {
+  const unsupportedReason = 'Physical iOS video capture is not supported.';
+  const press = { action: 'ui.press', intent: 'Open the market', selector: '#open', next: 'shown' };
+  const shown = {
+    action: 'ui.wait_for',
+    intent: 'The market is shown',
+    selector: '#market',
+    proves: ['AC-1'],
+    next: 'done',
+  };
+  const end = { action: 'end', status: 'pass' };
+  const schema = {
+    type: 'object',
+    properties: { selector: { type: 'string' } },
+    additionalProperties: false,
+  };
+  const assess = async (recording: { unsupportedReason?: string }) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'acceptance-unsupported-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const runner = createRecipeRunner({
+      actionManifest: {
+        $schema: RECIPE_ACTION_MANIFEST_SCHEMA_URL,
+        actions: {
+          end: { description: 'Finish.', examples: [end] },
+          'ui.press': { description: 'Tap the app.', schema, examples: [press] },
+          'ui.wait_for': { description: 'Check the app.', schema, examples: [shown] },
+        },
+      },
+      hud: false,
+      defaultSource: { kind: 'operator', trust: 'trusted' },
+      adapters: [
+        ...createStandardCoreAdapters({ actions: ['end'] }),
+        ...createStandardUiAdapters({
+          actions: ['ui.press', 'ui.wait_for'],
+          transport: { execute: async () => ({ found: true }) },
+        }),
+      ],
+      recording,
+    });
+    const artifactsDir = path.join(root, 'artifacts');
+    await runner.run({
+      recipeDocument: {
+        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+        title: 'Open a market',
+        proofTargets: [{ id: 'AC-1', claim: 'The market opens.', proofMode: 'state' }],
+        workflow: { entry: 'open', nodes: { open: press, shown, done: end } },
+      },
+      projectRoot: root,
+      artifactsDir,
+      recordVideo: 'off',
+      ...(recording.unsupportedReason ? {} : { recordingReason: 'Operator turned it off.' }),
+    });
+    const { input } = await readRecordedEvidencePackage(artifactsDir);
+    assert.ok(input.claims);
+    const { reasons } = assessRecordedAcceptance({
+      run: makeRun({ status: 'blocked' }),
+      acceptance: {
+        criteria: input.claims.criteria.map(({ id, text, proofMode }) => ({ id, text, proofMode })),
+        ledger: input.claims,
+        issues: [],
+      },
+      inputs: [input],
+    });
+    return { recording: input.claims.recording, reasons };
+  };
+
+  const unsupported = await assess({ unsupportedReason });
+  assert.deepEqual(unsupported.recording, {
+    status: 'not-required',
+    reason: unsupportedReason,
+    segments: [],
+  });
+  assert.deepEqual(unsupported.reasons, []);
+
+  const off = await assess({});
+  assert.equal(off.recording.status, 'explicit-off');
+  assert.deepEqual(off.reasons, [
+    {
+      code: 'evidence-policy-unsatisfied',
+      prerequisite: 'evidence',
+      evidencePolicy: 'claim-verdict',
+      message:
+        'Video recording was turned off (explicit-off); recording is required for publication.',
+      actionId: 'hold',
+    },
+  ]);
 });

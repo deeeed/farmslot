@@ -26,6 +26,7 @@ import {
 import { createCdpWebUiTransport } from '@farmslot/recipe-runner/runtime/cdp';
 import { createReactNativeBridgeUiTransport } from '@farmslot/recipe-runner/runtime/react-native-bridge';
 
+import { runnerRecording } from './adapter-recording.js';
 import {
   type ConsoleAllowlist,
   type ConsoleClassifier,
@@ -164,7 +165,7 @@ export function createDefaultRecipeEngine(options: DefaultRecipeEngineOptions): 
   const entryDir = fromSource ? 'src' : 'dist';
   const extension = fromSource ? 'ts' : 'js';
   const runnerDigest = Promise.all(
-    ['engine', 'diagnostics', 'types'].map((file) =>
+    ['engine', 'adapter-recording', 'diagnostics', 'types'].map((file) =>
       digestFileWithinRoot(runnerRoot, `${entryDir}/${file}.${extension}`),
     ),
   ).then((digests) => digestRecipeDocument({ digests, runnerVersion: RECIPE_RUNNER_VERSION }));
@@ -279,7 +280,7 @@ export function createDefaultRecipeEngine(options: DefaultRecipeEngineOptions): 
           }) satisfies ActionHandler,
       );
       const logger = runnerOptions.quietStdout ? new console.Console(process.stderr) : console;
-      const videoRecorder = await runtime.recording?.videoRecorder?.();
+      const recording = await runnerRecording(runtime.recording, options.recordingAdmission);
       return createRecipeRunner({
         actionManifest: manifest,
         runner: options.runner ?? {
@@ -312,17 +313,7 @@ export function createDefaultRecipeEngine(options: DefaultRecipeEngineOptions): 
           !finalAdapters.some((entry) => entry.action === 'app.hud')
             ? false
             : { enabled: true },
-        ...(runtime.recording
-          ? {
-              recording: {
-                admission: options.recordingAdmission,
-                targetProvider: {
-                  resolveRecordingTarget: (context) => runtime.recording!.target(context),
-                },
-                ...(videoRecorder ? { videoRecorder } : {}),
-              },
-            }
-          : {}),
+        ...(recording ? { recording } : {}),
       });
     },
   };

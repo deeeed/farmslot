@@ -106,6 +106,7 @@ import {
   removePartialRunVideoOutput,
 } from './recording-cleanup.js';
 import { boundRecording } from './recording-limits.js';
+import { type ResolvedVideoOptions, resolveVideoRecording } from './recording-options.js';
 import { startSegmentedRecording } from './recording-segments.js';
 import { RecipeResolutionError } from './resolution-error.js';
 import {
@@ -168,7 +169,7 @@ interface ResolvedRecipeRun {
   evidencePlan: RecipeEvidencePlan;
   proofNodeIds: ReadonlySet<string>;
   recordingRequired: boolean;
-  videoOptions: RecipeVideoRecordingOptions & { mode: 'off' | 'full-run' };
+  videoOptions: ResolvedVideoOptions;
   resolvedClaims?: readonly RecipeClaimDeclaration[];
 }
 
@@ -396,10 +397,10 @@ class DefaultRecipeRunner implements RecipeRunner {
         .map(([nodeId]) => nodeId),
     );
     const needsUi = [...evidencePlan.nodes.values()].some((node) => node.action.startsWith('ui.'));
-    const videoOptions = normalizeVideoRecordingOptions(
-      request.recordVideo,
+    const { videoOptions, recordingRequired } = resolveVideoRecording(
+      request,
       needsUi,
-      request.recordingReason,
+      this.#recording,
     );
     const executionPlan = buildRecipeExecutionPlan({
       recipe,
@@ -432,7 +433,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       runLogPaths,
       evidencePlan,
       proofNodeIds,
-      recordingRequired: needsUi,
+      recordingRequired,
       videoOptions,
       resolvedClaims,
     };
@@ -1674,60 +1675,6 @@ function rootRecipeRef(
     return rootResolutionRef(digest);
   }
   return rootResolutionRef(digest);
-}
-
-function normalizeVideoRecordingOptions(
-  input: RecipeRunRequest['recordVideo'],
-  needsUi: boolean,
-  reason?: string,
-): RecipeVideoRecordingOptions & { mode: 'off' | 'full-run' } {
-  if (input === undefined && !needsUi) return { mode: 'off' };
-  if (input === false || input === 'off' || (typeof input === 'object' && input.mode === 'off')) {
-    const offReason = (typeof input === 'object' ? input.reason : undefined) ?? reason;
-    if (needsUi && !offReason?.trim())
-      throw new Error('Disabling UI recording requires recordingReason.');
-    return { mode: 'off', ...(offReason ? { reason: offReason } : {}) };
-  }
-  const mode =
-    typeof input === 'string'
-      ? input
-      : typeof input === 'object'
-        ? (input.mode ?? 'full-run')
-        : 'full-run';
-  const options = {
-    maxFps: DEFAULT_RECORDED_EVIDENCE_POLICY.maxFps,
-    maxSize: DEFAULT_RECORDED_EVIDENCE_POLICY.maxSize,
-    maxDurationMs: DEFAULT_RECORDED_EVIDENCE_POLICY.maxDurationMs,
-    maxBytes: DEFAULT_RECORDED_EVIDENCE_POLICY.maxBytes,
-    stillFormat: DEFAULT_RECORDED_EVIDENCE_POLICY.stillFormat,
-    ...(typeof input === 'object' ? input : {}),
-    mode: normalizeVideoRecordingMode(mode).mode,
-  };
-  if (options.stillFormat !== 'webp' && options.stillFormat !== 'png')
-    throw new Error(
-      `Recording stillFormat must be webp or png, got ${JSON.stringify(options.stillFormat)}.`,
-    );
-  for (const key of ['maxFps', 'maxSize', 'maxDurationMs', 'maxBytes'] as const) {
-    if (!Number.isFinite(options[key]) || options[key] <= 0)
-      throw new Error(`Recording ${key} must be finite and positive.`);
-  }
-  if (
-    options.maxDurationMs > DEFAULT_RECORDED_EVIDENCE_POLICY.maxDurationMs ||
-    options.maxBytes > DEFAULT_RECORDED_EVIDENCE_POLICY.maxBytes
-  )
-    throw new Error('Recording policy exceeds the execution duration/byte limits.');
-  return options;
-}
-
-function normalizeVideoRecordingMode(mode: unknown): { mode: 'off' | 'full-run' } {
-  if (mode === 'off') return { mode: 'off' };
-  if (mode === 'full-run') return { mode: 'full-run' };
-  if (mode === 'proof-window' || mode === 'proof_window') {
-    throw new Error(
-      'recordVideo proof-window mode is reserved for future focused clips; use full-run for phase 1.',
-    );
-  }
-  throw new Error(`recordVideo mode must be full-run or off, got ${JSON.stringify(mode)}.`);
 }
 
 async function assertVideoOutputReady(outputPath: string): Promise<void> {

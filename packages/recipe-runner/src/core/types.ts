@@ -241,6 +241,8 @@ export interface RecipeRecordingOptions {
   admission?: RecordingAdmission;
   targetProvider?: RecordingTargetProvider;
   videoRecorder?: VideoRecorder;
+  /** Why the assigned target has no video recorder; set by a trusted provider or host. */
+  unsupportedReason?: string;
 }
 
 export interface RecordingTargetProvider {

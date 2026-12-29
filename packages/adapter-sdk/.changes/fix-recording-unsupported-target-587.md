@@ -1,0 +1,1 @@
+- A provider can set `recording.unsupportedReason` when its assigned target has no video recorder, such as a physical iOS device. The engine passes it to the runner: UI recipes run without video, and an explicit full-run request fails with that reason.

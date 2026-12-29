@@ -1,3 +1,4 @@
+export type { AdapterRecording } from './adapter-recording.js';
 export { adapterDetectFromSpec, type AdapterDetectSpec } from './detect.js';
 export {
   type ClassifiedConsoleRecord,
@@ -56,7 +57,6 @@ export {
   type AdapterPinnedFlags,
   type AdapterPrepare,
   type AdapterReadiness,
-  type AdapterRecording,
   type AdapterRun,
   type AdapterRunPrepareContext,
   type AdapterRuntimeContextSpec,
