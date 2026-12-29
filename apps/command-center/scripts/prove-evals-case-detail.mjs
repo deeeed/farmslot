@@ -34,8 +34,8 @@ const STATE = `const link=n=>{const e=id('eval-provenance-link-'+n);
     live:ids('eval-case-live-trial').map(text),deltas:ids('eval-live-delta').map(text),
     liveBase:ids('eval-case-live-trial').filter(e=>e.classList.contains('base')).map(e=>e.dataset.rowId),
     liveNote:text(id('eval-case-live-trials')),
-    runLinks:ids('eval-live-run-link').map(e=>e.getAttribute('href')),
-    diffLinks:ids('eval-live-diff-link').map(e=>e.getAttribute('href')),
+    engines:ids('eval-case-live-trial').map(e=>text(e.querySelector('.case'))+': '+[...e.querySelectorAll('runner-model-badge')].map(b=>b.runner+' '+b.model)),
+    full:ids('eval-open-full').map(e=>e.getAttribute('href')),
     archived:all.filter(e=>e.tagName==='ARTICLE'&&shown(e)&&/bench-/.test(text(e))).map(text),
     detail:all.some(e=>e.tagName==='RUN-DETAIL'&&shown(e)),
     basket:ids('eval-dataset-cases').flatMap(e=>[...e.querySelectorAll('input')].map(i=>i.checked)),
@@ -105,28 +105,39 @@ async function proveTrials(context, size) {
   assert.match(seen.liveNote, /Compared with .+ \(archived\)/);
   assert.ok(seen.deltas.includes('+3.5 min') && seen.deltas.includes('+17 turns'));
   await drive.click(
-    `ids('eval-case-live-trial').find(e=>e.dataset.rowId==='${runs.first}').querySelector('.pin')`,
+    `ids('eval-case-live-trial').find(e=>e.dataset.rowId==='${runs.first}').querySelector('.pin-baseline')`,
   );
   const pinned = await drive.reach((s) => s.liveBase[0] === runs.first, 'a live baseline');
   assert.match(pinned.hash, new RegExp(`evalBase=${runs.first}`));
   assert.match(pinned.liveNote, /Compared with Codex arm/);
   // The failed trial recorded only its turns, and the running one is not compared yet.
   assert.deepEqual([...pinned.deltas].sort(), ['+$0.2500', '+6 turns', '−15 turns', '−2.5 min']);
-  assert.ok(pinned.live.some((card) => /Claude arm.*claude · claude-opus.*done/.test(card)));
+  assert.ok(pinned.live.some((card) => /Claude arm.*done/.test(card)));
+  assert.ok(
+    pinned.engines.some((engine) => /^Claude arm: claude claude-opus/.test(engine)),
+    pinned.engines.join(),
+  );
   assert.equal(pinned.archived.length, 2, 'the archived cards stay');
   await shot(context, `${size}-live-trials`, test('eval-case-live-trials'));
   await open(context, pinned.hash);
   await drive.reach((s) => s.liveBase[0] === runs.first, 'the pin survives a reload');
-  assert.ok(pinned.runLinks.includes(`#run/${runs.second}`));
-  assert.ok(pinned.diffLinks.includes(`#run/${runs.second}?tab=diff`));
-  for (const [link, hash] of [
-    ['eval-live-run-link', `#run/${runs.second}`],
-    ['eval-live-diff-link', `#run/${runs.second}?tab=diff`],
+  // The card, its detail and its diff all open beside the list, and Back returns to the same case.
+  const card = `ids('eval-case-live-trial').find(e=>e.dataset.rowId==='${runs.second}')`;
+  for (const [find, diff] of [
+    [`${card}.querySelector('.case')`, false],
+    [`${card}.querySelector('[data-testid=eval-live-run-link]')`, false],
+    [`${card}.querySelector('[data-testid=eval-live-diff-link]')`, true],
   ]) {
-    await drive.click(`ids('${link}').find(e=>e.getAttribute('href')==='${hash}')`);
-    await drive.reach((s) => s.detail && s.hash.startsWith(`#run/${runs.second}`), hash);
-    await open(context, pinned.hash);
-    await drive.reach((s) => s.live.length === 4, 'back to the case');
+    await drive.click(find);
+    const opened = await drive.reach((s) => s.detail && !s.live.length, `${find} opens`);
+    assert.match(opened.hash, new RegExp(`^#evals\\?.*[?&]run=${runs.second}`));
+    assert.equal(/[?&]tab=diff/.test(opened.hash), diff);
+    assert.deepEqual(opened.full, [`#run/${runs.second}`]);
+    await shot(context, `${size}-live-run${diff ? '-diff' : ''}`, test('eval-panel-back'));
+    await drive.click(test('eval-panel-back'));
+    const back = await drive.reach((s) => s.live.length === 4 && !s.detail, 'back to the case');
+    assert.equal(back.liveBase[0], runs.first, 'the baseline stays pinned');
+    assert.doesNotMatch(back.hash, /[?&](run|tab)=/);
   }
   log(`${size}-trials`);
 }

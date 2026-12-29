@@ -24,6 +24,7 @@ import {
   type RunGetResult,
   type RunListRow,
   type RunRecipeRunsForRunResult,
+  type ViewStateField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -178,6 +179,8 @@ class TrialReads {
 @customElement('eval-live-comparison')
 export class EvalLiveComparison extends LitElement {
   @property({ attribute: false }) runs: readonly RunListRow[] = [];
+  /** Where the link keeps the compared trials. */
+  @property({ attribute: false }) field: ViewStateField<readonly string[]> = EVAL_BENCH_COMPARE;
   /** Differences between patches, with the patches and baseline they were made from. */
   @state() private compared?: { key: string; diffs: readonly EvalComparePatchDiff[] };
   private readonly view = new ViewStateController(this).state;
@@ -190,7 +193,7 @@ export class EvalLiveComparison extends LitElement {
   private held?: { inputs: readonly unknown[]; data: EvalCompareWorkbench };
 
   private ids(): string[] {
-    return this.view.get(EVAL_BENCH_COMPARE).slice(0, EVAL_COMPARE_LIVE_MAX);
+    return this.view.get(this.field).slice(0, EVAL_COMPARE_LIVE_MAX);
   }
 
   protected override willUpdate(): void {
@@ -263,7 +266,7 @@ export class EvalLiveComparison extends LitElement {
     if (runId) ids[index] = runId;
     else ids.splice(index, 1);
     this.view.update((values) => {
-      values.set(EVAL_BENCH_COMPARE, [...new Set(ids)]);
+      values.set(this.field, [...new Set(ids)]);
       values.set(EVAL_BENCH_FILE, '');
     });
   }
@@ -303,7 +306,7 @@ export class EvalLiveComparison extends LitElement {
       .filter(Boolean);
     if (failures.length) return `Some of a trial could not be read: ${failures.join('; ')}`;
     if (!data) return 'Reading trials…';
-    if (this.view.get(EVAL_BENCH_COMPARE).length > EVAL_COMPARE_LIVE_MAX)
+    if (this.view.get(this.field).length > EVAL_COMPARE_LIVE_MAX)
       return `Only the first ${EVAL_COMPARE_LIVE_MAX} trials are compared.`;
     return ids.length < 2 ? 'Choose a second trial of this case to compare.' : '';
   }

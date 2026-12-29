@@ -30,14 +30,15 @@ import './eval-dataset-editor.js';
 
 import { getState, subscribe } from '../../state.js';
 import { ViewStateController } from '../../utils/view-state.js';
-import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { evalArmBadgeStyles } from './eval-arm-badges.js';
 import { renderSplitCounts } from './eval-case-fields.js';
 import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { EvalCoverageController, renderCoverageCheck } from './eval-coverage.js';
 import { renderEvalCaseDetail } from './eval-dataset-case-detail.js';
 import { notice } from './eval-dataset-cells.js';
+import { renderEvalDatasetControls } from './eval-dataset-controls.js';
 import { DatasetListFilters } from './eval-dataset-list-filters.js';
 import {
   evalCoverageTarget,
@@ -51,6 +52,8 @@ import { EVAL_IMPORT_PANEL } from './eval-import-view.js';
 import { EvalLiveCounts, evalLiveCountStyles } from './eval-live-counts.js';
 import { evalLiveTrialLabel, renderEvalLiveTrialCards } from './eval-live-trial-cards.js';
 import { EVAL_LIVE_SCOPE, evalLiveBaseline } from './eval-live-trials.js';
+import { EVAL_OPEN_RUN, openEvalRun } from './eval-open-run.js';
+import { EvalRunPanel, evalRunPanelStyles, renderEvalPanelBack } from './eval-run-panel.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
@@ -91,6 +94,7 @@ export class EvalDatasetView extends LitElement {
   private readonly live = new EvalLiveCounts(this, this.view);
   private readonly picks = new EvalComparePicks(this.view);
   private readonly sticky = new EvalStickyController(this);
+  private readonly panel = new EvalRunPanel(this);
   private unsub?: () => void;
 
   override connectedCallback() {
@@ -101,6 +105,11 @@ export class EvalDatasetView extends LitElement {
   override disconnectedCallback() {
     this.unsub?.();
     super.disconnectedCallback();
+  }
+  /** A live trial of the open case, shown in place of it. */
+  private get openRun() {
+    const { view } = this;
+    return view.get(fields.dataset) && view.get(fields.caseId) && view.get(EVAL_OPEN_RUN);
   }
   private get importing() {
     return this.view.get(EVAL_IMPORT_PANEL) === 'import';
@@ -122,6 +131,7 @@ export class EvalDatasetView extends LitElement {
     const opens = Boolean(datasetId) || importing;
     if (opens && alone) this.listFilters.hold(this.view);
     this.view.update((v) => {
+      v.set(EVAL_OPEN_RUN, '');
       v.set(fields.dataset, datasetId);
       v.set(EVAL_IMPORT_PANEL, importing ? 'import' : '');
       v.set(EVAL_LIVE_SCOPE, '');
@@ -339,7 +349,13 @@ export class EvalDatasetView extends LitElement {
               </p>`
             : nothing}
           ${arms.length
-            ? html`${this.controls(hosts, host, strict, Boolean(selected))}
+            ? html`${renderEvalDatasetControls({
+                  view: this.view,
+                  hosts,
+                  host,
+                  strict,
+                  detail: Boolean(selected),
+                })}
                 <div class="eval-panel">
                   ${counted} archived benchmark trials across ${arms.length} arms. ${base.label} is
                   the baseline. Scores use pre-review verdicts only.
@@ -383,6 +399,7 @@ export class EvalDatasetView extends LitElement {
       trials,
       baseline: evalLiveBaseline(trials ?? [], pinned, archived, evalLiveTrialLabel),
       pin: (runId) => this.view.set(fields.baseline, runId),
+      open: (runId, diff) => this.view.update((values) => openEvalRun(values, runId, diff), 'push'),
       count: this.live.render(datasetId, caseId),
       pick: (run) => this.picks.button(run, trials ?? []),
       picks: this.picks.bar(trials ?? []),
@@ -392,67 +409,6 @@ export class EvalDatasetView extends LitElement {
     const { state } = this.benchQuery;
     const text = evalBenchArchiveNotice(state);
     return text ? html`<p role="status">${text}</p>` : notice(state, 'benchmark trials');
-  }
-  private controls(hosts: string[], host: string, strict: boolean, detail: boolean) {
-    const misses = this.view.get(fields.rows) === 'misses';
-    const axes = ['wave', 'model', 'harness', 'host'] as const;
-    return html`<div class="bar">
-      <div>
-        <small>Compare by</small>${renderChoiceButtons({
-          options: axes,
-          value: this.view.get(fields.axis),
-          keys: true,
-          ariaLabel: 'Compare by',
-          labels: { wave: 'Wave', model: 'Model', harness: 'Harness', host: 'Host' },
-          onSelect: (axis) =>
-            this.view.update((v) => {
-              v.set(fields.axis, axis);
-              v.set(fields.baseline, '');
-            }),
-        })}
-      </div>
-      ${detail
-        ? nothing
-        : html`<button
-            class="eval-button"
-            aria-pressed=${misses}
-            @click=${() => this.view.set(fields.rows, misses ? 'all' : 'misses')}
-          >
-            Flips & misses only
-          </button>`}
-      ${detail
-        ? nothing
-        : renderChoiceButtons({
-            options: ['outcome', 'efficiency', 'friction', 'media'] as const,
-            value: this.view.get(fields.lens),
-            keys: true,
-            ariaLabel: 'Trial metrics',
-            labels: {
-              outcome: 'Outcome',
-              efficiency: 'Efficiency',
-              friction: 'Integrity & friction',
-              media: 'Diff & media',
-            },
-            onSelect: (lens) => this.view.set(fields.lens, lens),
-          })}
-      <button
-        class="eval-button"
-        aria-pressed=${strict}
-        @click=${() => this.view.set(fields.strict, strict ? 'all' : 'unnudged')}
-      >
-        Strict unnudged only
-      </button>
-      <label
-        >Host<select
-          @change=${(e: Event) => this.view.set(fields.host, (e.target as HTMLSelectElement).value)}
-        >
-          <option value="" .selected=${!host}>All hosts</option>
-          ${[...new Set([...hosts, ...(host ? [host] : [])])].map(
-            (h) => html`<option .selected=${host === h}>${h}</option>`,
-          )}
-        </select></label
-      >
-    </div>`;
   }
   private openEvidence(trial: EvalBenchTrial, base: EvalBenchTrial[] = []) {
     const [other] = base;
@@ -476,15 +432,30 @@ export class EvalDatasetView extends LitElement {
       @eval-import-open=${(event: CustomEvent<string>) => this.choose(event.detail)}
     ></eval-import-view>`;
   }
+  private readonly backToCase = () => {
+    const run = this.openRun;
+    this.view.set(EVAL_OPEN_RUN, '', 'push');
+    void this.updateComplete.then(() =>
+      this.renderRoot.querySelector<HTMLElement>(`[data-opens-run="${CSS.escape(run)}"]`)?.focus(),
+    );
+  };
+  private content() {
+    if (this.importing) return this.importer();
+    if (this.openRun)
+      return this.panel.render({
+        runId: this.openRun,
+        before: renderEvalPanelBack('Back to case', this.backToCase),
+      });
+    return html`<div class="eval-cockpit eval-scroll">${this.inspector()}</div>`;
+  }
   override render() {
+    const { importing, openRun } = this;
     return this.split.render({
       testId: 'eval-dataset-layout',
-      label: this.importing ? 'Import from past runs' : 'Dataset',
+      label: importing ? 'Import from past runs' : openRun ? 'Trial' : 'Dataset',
       list: this.datasets(),
-      detail: () =>
-        this.importing
-          ? this.importer()
-          : html`<div class="eval-cockpit eval-scroll">${this.inspector()}</div>`,
+      detail: () => this.content(),
+      ...(openRun && !importing ? { runIds: [openRun], detailKey: `run:${openRun}` } : {}),
     });
   }
   static override styles = [
@@ -495,6 +466,8 @@ export class EvalDatasetView extends LitElement {
     evalLiveCountStyles,
     evalSplitStyles,
     evalComparePickStyles,
+    evalArmBadgeStyles,
+    evalRunPanelStyles,
     caseSwitchStyles,
   ];
 }

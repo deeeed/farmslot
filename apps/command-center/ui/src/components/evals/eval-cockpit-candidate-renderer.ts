@@ -14,6 +14,7 @@ import { EVAL_CANDIDATE_RUNNERS } from '../../utils/runner-options.js';
 import { visibleReviewDispatchCatalog } from '../../utils/runner-visible-models.js';
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import type { ReviewDispatchChangeDetail } from '../shared/review-dispatch-picker.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import { type CandidateTemplateChoice, EVAL_REVIEW_MODE_LABELS } from './eval-candidate-model.js';
 import {
@@ -157,8 +158,8 @@ export function renderEvalCockpitCandidateMatrix(options: EvalCockpitCandidateMa
               <div class="candidate-card-head">
                 <div>
                   <div class="candidate-card-title">${options.candidateLabel(row)}</div>
-                  <div class="eval-muted">
-                    Arm ${index + 1} · ${row.runner || 'runner'} / ${row.model || 'model'}
+                  <div class="eval-muted arm-badges" data-testid="eval-arm-engine">
+                    Arm ${index + 1} ${renderRunnerModelBadge(row, 'No runner chosen')}
                   </div>
                 </div>
                 <div class="candidate-card-actions">

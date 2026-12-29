@@ -210,3 +210,14 @@ test('rollup separates same model across harnesses in harness-model mode and mer
   assert.equal(mergedVersions[0].harnessProfile, undefined);
   assert.match(mergedVersions[0].harnessLabel ?? '', /mixed versions/);
 });
+
+test('a rollup names its runner only while every trial shares it', () => {
+  const runners = (...names: (string | undefined)[]) =>
+    evalBenchRollups(
+      names.map((runner, index) => trial({ runId: `r${index}`, runner })),
+      { groupBy: 'model' },
+    ).map((row) => row.runner);
+  assert.deepEqual(runners('codex', 'codex'), ['codex']);
+  assert.deepEqual(runners('codex', 'pi', 'codex'), [undefined]);
+  assert.deepEqual(runners(undefined, 'pi'), [undefined]);
+});

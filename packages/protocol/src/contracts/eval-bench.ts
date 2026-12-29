@@ -69,6 +69,8 @@ export interface EvalBenchRollup {
   harnessLabel?: string;
   harnessInferred?: boolean;
   harnessProfile?: HarnessProfile;
+  /** The runner of every trial in the row; absent when they differ. */
+  runner?: string;
   trials: number;
   cases: number;
   scored: number;

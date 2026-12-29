@@ -2,7 +2,8 @@
 // launch and the live matrix, by real clicks and typing on desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-page.mjs
 // EVALS_PROOF_ONLY=filters runs only the search, filter and unavailable-archive part, and
-// EVALS_PROOF_ONLY=split only the list beside its detail.
+// EVALS_PROOF_ONLY=split only the list beside its detail. EVALS_PROOF_ONLY=main runs the rest, so the
+// three together are the whole proof and can run side by side.
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import { readFileSync, renameSync } from 'node:fs';
@@ -328,7 +329,7 @@ async function proveArchiveNeverRead(context) {
           (s) => /unavailable on this gateway/.test(s.archive) && s.liveScores.length === 3,
           'live scorecards beside the notice',
         );
-        assert.ok(seen.liveScores.some((row) => /1\/1 passed review \(100%\)/.test(row)));
+        assert.ok(seen.liveScores.some((row) => /1\/1 passed \(100%\)/.test(row)));
         assert.equal(seen.rollup, 0);
         await checked(fresh, `${size}-${theme}-scorecards-unavailable`);
         await drive.type(test('eval-search'), 'opus');
@@ -457,15 +458,16 @@ async function prove(context) {
     await proveNoRecipes(context, size);
     await proveReview(context, size);
     await proveResults(context, size);
-    await proveListControls(context, size);
+    if (only !== 'main') await proveListControls(context, size);
     await proveEntries(context, size);
   }
-  if (only !== 'filters') await proveSplits(context);
-  await proveArchiveNeverRead(context);
+  if (!only) await proveSplits(context);
+  if (only !== 'main') await proveArchiveNeverRead(context);
   if (only === 'filters') return { checked: ['filters', 'archive-unavailable'] };
   await resize(page, 1440, 900, false);
   await proveCreate(context);
   await proveSubmit(context);
+  if (only === 'main') return { checked: ['main'] };
   return {
     checked: [
       'menu',

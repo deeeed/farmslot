@@ -9,7 +9,6 @@ import {
   openEvalsResults,
   type RunListRow,
   type ViewStateContext,
-  viewTextField,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
@@ -22,10 +21,8 @@ import {
   type EvalTrialIndex,
   indexEvalTrials,
 } from './eval-live-trials.js';
+import { EVAL_OPEN_RUN } from './eval-open-run.js';
 import { StoredDatasetsController } from './eval-stored-datasets.js';
-
-/** The run whose detail is open, under the parameter run detail knows. */
-const RUN = viewTextField('run');
 
 /**
  * Shows the live trials of a dataset, or of one of its cases, in the live matrix. The dataset
@@ -43,7 +40,7 @@ export function openEvalLiveTrials(
     values.set(EVAL_LIVE_SCOPE, 'dataset');
     values.set(EVAL_DATASET_VIEW.dataset, datasetId);
     values.set(EVAL_DATASET_VIEW.caseId, caseId);
-    values.set(RUN, runId);
+    values.set(EVAL_OPEN_RUN, runId);
   }, 'push');
 }
 

@@ -14,6 +14,8 @@ import {
   evalDatasetFilterGroups,
   type EvalDatasetSummary,
   evalLiveFilterGroups,
+  evalLiveReviewView,
+  evalLiveRollupKey,
   evalLiveRollups,
   evalLiveRollupView,
   type EvalLiveRun,
@@ -213,6 +215,38 @@ test('live rollups group by profile, arm and model and never price an unmetered 
   assert.equal(recipes.arm, 'With recipes: core, perps');
   assert.equal(recipes.review, 'No review verdict yet');
   assert.equal(recipes.cost, 'Unmetered');
+});
+
+test('a scorecard names its own trials, by a key that outlives new ones', () => {
+  const runs = [
+    trial('a', { noRecipes: true }),
+    trial('b', { libraries: ['core'] }),
+    trial('c', { noRecipes: true, status: 'monitoring' }),
+  ];
+  const rows = evalLiveRollups([...runs, held]);
+  assert.deepEqual(
+    rows.map((row) => row.runIds),
+    [['a', 'c'], ['b']],
+  );
+  for (const row of rows)
+    for (const run of runs)
+      assert.equal(evalLiveRollupKey(run) === row.key, row.runIds.includes(run.id));
+  assert.equal(evalLiveRollups([runs[2]])[0].key, rows[0].key);
+});
+
+test('the review of a scorecard keeps trials without a verdict out of its pass rate', () => {
+  const row = { trials: 84, active: 0, reviewed: 8, passed: 8, fixRounds: 12 };
+  assert.deepEqual(evalLiveReviewView(row), {
+    verdict: '8/8 passed (100%) · 12 fix rounds',
+    unreviewed: '76 unreviewed',
+  });
+  assert.deepEqual(evalLiveReviewView({ ...row, trials: 8, passed: 6, fixRounds: 1 }), {
+    verdict: '6/8 passed (75%) · 1 fix round',
+    unreviewed: '',
+  });
+  const none = { ...row, reviewed: 0, passed: 0, fixRounds: 0 };
+  assert.equal(evalLiveReviewView(none).verdict, 'Unreviewed');
+  assert.equal(evalLiveReviewView({ ...none, active: 1 }).verdict, 'No review verdict yet');
 });
 
 const bench = (

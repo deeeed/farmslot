@@ -14,7 +14,7 @@ const layout = ({ drive }) =>
   drive.read(`${LAYOUT}return {mode:slot?.dataset.layout??'',rows:rows.map(e=>e.dataset.rowId),
     open:rows.filter(e=>e.getAttribute('aria-expanded')==='true').map(e=>e.dataset.rowId),
     close:text(id('eval-split-close')),full:ids('eval-open-full').map(e=>e.getAttribute('href')),
-    top:scroller(rows[0])?.scrollTop??0,scrolls:Boolean(scroller(rows[0])),
+    top:scroller(rows.at(-1))?.scrollTop??0,scrolls:Boolean(scroller(rows.at(-1))),
     focus:(()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;
       return a?.dataset?.rowId??'';})(),
     detail:detail.filter(e=>e.tagName!=='STYLE'&&!e.children.length).map(e=>e.textContent.trim()).join(' '),

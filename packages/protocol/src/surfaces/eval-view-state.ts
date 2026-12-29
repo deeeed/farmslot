@@ -54,6 +54,15 @@ export const EVAL_COMPARE_DIFF_STYLE = viewChoiceField('evalDiff', 'unified', ['
 export const EVAL_COMPARE_PICKS = viewListField('evalPick', [], 'csv');
 export const EVAL_COMPARE_LIVE_MAX = 3;
 
+/**
+ * The live scorecard open beside Scorecards, by its rollup key, and the live trials compared from
+ * it. `compare` stays the archive's there, so an app that only knows the archive reads it alike.
+ */
+export const EVAL_SCORECARD_VIEW = {
+  arm: viewTextField('evalScorecard'),
+  compare: viewListField('evalScorecardCompare', [], 'csv'),
+};
+
 export const EVAL_DATASET_VIEW = {
   dataset: viewTextField('dataset'),
   caseId: viewTextField('evalCase'),
@@ -111,6 +120,7 @@ export function evalsTab(view: Pick<ViewStateContext, 'get'>): EvalsTab {
 /** Ends a trial comparison and drops the trials picked for the next one. */
 export function clearEvalComparison(values: Pick<ViewStateValues, 'set'>): void {
   values.set(EVAL_BENCH_COMPARE, []);
+  values.set(EVAL_SCORECARD_VIEW.compare, []);
   values.set(EVAL_COMPARE_PICKS, []);
   values.set(EVAL_BENCH_TAB, 'scorecard');
   values.set(EVAL_BENCH_FILE, '');
@@ -119,6 +129,7 @@ export function clearEvalComparison(values: Pick<ViewStateValues, 'set'>): void 
 /** Opens a tab, ending a trial comparison and dropping the old live marker from Datasets. */
 export function openEvalsTab(values: ViewStateValues, tab: EvalsTab): void {
   values.set(EVAL_BENCH_VIEW, tab);
+  values.set(EVAL_SCORECARD_VIEW.arm, '');
   clearEvalComparison(values);
   clearEvalListFilters(values);
   if (tab === 'datasets') values.set(EVAL_DATASET_VIEW.mode, 'eval');
@@ -131,6 +142,7 @@ export function openEvalsResults(
 ): void {
   values.set(EVAL_BENCH_VIEW, 'results');
   values.set(EVAL_DATASET_VIEW.mode, mode);
+  values.set(EVAL_SCORECARD_VIEW.arm, '');
   // The archive and the live matrix name different trials.
   clearEvalComparison(values);
 }
