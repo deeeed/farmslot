@@ -17,7 +17,9 @@ import {
   Events,
   type GatewayAuthConnectResult,
   Methods,
+  NativeConversationLeanReader,
   type NativeConversationUpdate,
+  type NativeConversationWirePayload,
   type NativeSessionInfo,
   type NativeSessionSubscribeResult,
   type Run,
@@ -30,10 +32,10 @@ const SEEDED_RUNS = 40;
 
 /** About 15% above what was measured. Lower them when a change makes a scenario cheaper. */
 const BUDGET = {
-  S1: { wire: 7_500, json: 107_000, frames: 6 },
-  S2: { wire: 29_500, json: 133_000, frames: 1 },
-  S3: { wire: 42_000, json: 225_000, frames: 140 },
-  S4: { wire: 22_000, json: 180_000, frames: 1 },
+  S1: { wire: 7_000, json: 107_000, frames: 6 },
+  S2: { wire: 29_300, json: 133_000, frames: 1 },
+  S3: { wire: 31_000, json: 112_000, frames: 40 },
+  S4: { wire: 21_800, json: 180_000, frames: 1 },
 };
 
 const repo = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -133,9 +135,9 @@ const address = http.address();
 assert(address && typeof address === 'object');
 const url = `ws://127.0.0.1:${address.port}/ws`;
 
-async function signIn(): Promise<MeteredSocket> {
-  const socket = await openMeteredSocket(url);
-  assert.match(socket.negotiated, /permessage-deflate/);
+async function signIn(remote = true): Promise<MeteredSocket> {
+  const socket = await openMeteredSocket(url, remote);
+  assert.equal(socket.negotiated.includes('permessage-deflate'), remote);
   // The last frame of a sign-in. Counting from its reply would sometimes include this one.
   const hello = new Promise<void>((resolve) =>
     socket.events.add((event) => event === Events.HELLO && resolve()),
@@ -175,7 +177,8 @@ for (let index = 1; index <= SEEDED_RUNS; index++) {
   });
 }
 
-const operator = await signIn();
+// On this machine, so seeding 150 turns does not wait for 150 remote delivery windows.
+const operator = await signIn(false);
 const { session } = await operator.ok<{ session: NativeSessionInfo }>(
   Methods.NATIVE_SESSION_CREATE,
   {
@@ -193,8 +196,10 @@ const target = { sessionId: session.id, executionNodeId: 'local' };
 async function follow(socket: MeteredSocket, afterCursor?: unknown) {
   const view = { sequence: 0, completed: 0 };
   let id = '';
-  const early: NativeConversationUpdate[] = [];
-  const apply = (update: NativeConversationUpdate) => {
+  const early: NativeConversationWirePayload[] = [];
+  const reader = new NativeConversationLeanReader();
+  const apply = (frame: NativeConversationWirePayload) => {
+    const update: NativeConversationUpdate = reader.read(frame);
     assert(update.kind !== 'terminal', `The conversation ended: ${JSON.stringify(update)}`);
     view.sequence = update.cursor.sequence;
     const page = update.kind === 'reset' ? update.snapshot : update.page;
@@ -202,12 +207,13 @@ async function follow(socket: MeteredSocket, afterCursor?: unknown) {
   };
   socket.events.add((event, payload) => {
     if (event !== Events.NATIVE_SESSION_DELTA) return;
-    const update = payload as NativeConversationUpdate & { subscriptionId: string };
+    const update = payload as NativeConversationWirePayload;
     if (!id) early.push(update);
     else if (update.subscriptionId === id) apply(update);
   });
   const reply = await socket.ok<NativeSessionSubscribeResult>(Methods.NATIVE_SESSION_SUBSCRIBE, {
     ...target,
+    leanDeltas: true,
     ...(afterCursor ? { after: afterCursor } : {}),
   });
   id = reply.subscriptionId;

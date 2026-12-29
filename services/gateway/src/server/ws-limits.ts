@@ -36,9 +36,9 @@ const LOOPBACK = /^(?:::ffff:)?127\.|^::1$/;
 
 /**
  * A proxy on this machine (Tailscale Serve) makes remote clients look local, so its X-Forwarded-For
- * decides for them. Anyone can send that header: use this for compression only, never for trust.
+ * decides for them. Anyone can send that header: use this for compression and pacing, never for trust.
  */
-function isSameHost({ socket, headers }: IncomingMessage): boolean {
+export function isSameHost({ socket, headers }: IncomingMessage): boolean {
   const { remoteAddress, localAddress } = socket;
   if (remoteAddress && !LOOPBACK.test(remoteAddress) && remoteAddress !== localAddress)
     return false;

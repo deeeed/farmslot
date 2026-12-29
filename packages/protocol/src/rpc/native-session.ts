@@ -668,6 +668,8 @@ export interface NativeConversationCursor extends NativeSessionTargetParams {
 }
 export interface NativeSessionSubscribeParams extends NativeSessionTargetParams {
   after?: NativeConversationCursor;
+  /** Send `lean-delta` frames. Only for a gateway whose `leanConversationDeltas` is 1. */
+  leanDeltas?: true;
 }
 export interface NativeConversationOmission {
   /** Projection row retaining the prefix. All omitted bytes remain in the authorized journal. */
@@ -714,4 +716,5 @@ export interface NativeSessionUnsubscribeParams {
   subscriptionId: string;
 }
 
+export * from './native-conversation-lean.js';
 export { NATIVE_CONVERSATION_LIMITS } from './native-conversation-limits.js';
