@@ -1,6 +1,10 @@
 import type { NativeSessionTool } from '@farmslot/protocol';
 
-import { modelQuestionsOffByRunner } from './model-questions.js';
+import {
+  blindNoSkills,
+  modelQuestionsOffByRunner,
+  noSkillsArgsByRunner,
+} from './model-questions.js';
 import type { NativeAdapterOptions } from './types.js';
 
 /** Headless turns cannot leave work waiting for a notification after they return. */
@@ -45,9 +49,20 @@ export function claudeBlindGuardArgs(env: NodeJS.ProcessEnv = {}): string[] {
 
 /**
  * The launch's `--settings`, once: Claude applies only the last one it is given. A blind reviewer
- * keeps the read-only review arguments, except that hooks stay on for the guard.
+ * keeps the read-only review arguments, except that hooks stay on for the guard. A blind review
+ * trial's worker also loads no skill.
  */
 export function claudePolicyArgs(
+  options: Pick<NativeAdapterOptions, 'env' | 'filesystemPolicy'>,
+  reviewArgs: readonly string[],
+): string[] {
+  return [
+    ...(blindNoSkills(options.env) ? noSkillsArgsByRunner.claude : []),
+    ...claudeSettingsArgs(options, reviewArgs),
+  ];
+}
+
+function claudeSettingsArgs(
   options: Pick<NativeAdapterOptions, 'env' | 'filesystemPolicy'>,
   reviewArgs: readonly string[],
 ): string[] {

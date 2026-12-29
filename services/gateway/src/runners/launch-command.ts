@@ -1,10 +1,6 @@
 import path from 'node:path';
 
-import {
-  effectiveModelQuestions,
-  modelQuestionsOffByRunner,
-  type ModelQuestionsSwitch,
-} from '@farmslot/agent-runtime/native/model-questions';
+import { effectiveModelQuestions } from '@farmslot/agent-runtime/native/model-questions';
 import {
   codexWorkspaceTrustConfig,
   nativeRunnerDefinitions,
@@ -90,6 +86,11 @@ import {
   withRunnerObservabilityInstall,
 } from './runner-observability.js';
 import { resumableSessionContentProbeCommand } from './session-process.js';
+import {
+  modelQuestionsArgs,
+  modelQuestionsEnvironment,
+  workerSwitchArgs,
+} from './worker-switches.js';
 
 const CODEX_PLUGIN_HOOK_ARGS =
   ' "$FARMSLOT_CODEX_PLUGIN_HOOK_ARG_1" "$FARMSLOT_CODEX_PLUGIN_HOOK_ARG_2"';
@@ -130,23 +131,6 @@ export function effectiveModelQuestionsForRun(
   run: Pick<Run, 'mode'> | null | undefined,
 ): 'on' | 'off' {
   return effectiveModelQuestions(modelQuestionsForRun(run));
-}
-
-const modelQuestionSwitches: Readonly<Partial<Record<string, ModelQuestionsSwitch>>> =
-  modelQuestionsOffByRunner;
-
-/** Shell words that remove the model's own question tool, with a leading space, or ''. */
-function modelQuestionsArgs(runner: string, modelQuestions?: 'off'): string {
-  const args = modelQuestions === 'off' ? modelQuestionSwitches[runner]?.args : undefined;
-  return args?.length ? ` ${args.map(shellQuote).join(' ')}` : '';
-}
-
-/** The runner's environment that removes the model's own question tool. */
-export function modelQuestionsEnvironment(
-  runner: string,
-  modelQuestions?: 'off',
-): Readonly<Record<string, string>> {
-  return (modelQuestions === 'off' && modelQuestionSwitches[runner]?.environment) || {};
 }
 
 /** Exports each variable ahead of the command. */
@@ -352,7 +336,7 @@ export function buildPiLaunch(options: {
   harnessProfileId?: string | null;
   /** Explicit override for the `@farmslot/pi-extension` entry path (defaults to the verified bundle copy). */
   piExtensionPath?: string | null;
-  /** A blind trial's worker: load the capsule's host /tmp guard. */
+  /** A blind trial's worker: load the capsule's host /tmp guard, and no skills in a review. */
   blind?: boolean;
 }): string {
   const cliModel = resolvePiModel(options.model);
@@ -391,7 +375,7 @@ export function buildPiLaunch(options: {
   const noExtensionsFlag = harnessProfileId ? ' --no-extensions' : '';
   const piExtensionFlag = piExtension ? ` -e ${shellExpressionForRemotePath(piExtension)}` : '';
   const blindGuardFlag = options.blind
-    ? ' ${FARMSLOT_BLIND_PI_GUARD:+-e "$FARMSLOT_BLIND_PI_GUARD"}'
+    ? ' ${FARMSLOT_BLIND_PI_GUARD:+-e "$FARMSLOT_BLIND_PI_GUARD"} ${FARMSLOT_BLIND_NO_SKILLS:+--no-skills}'
     : '';
   return `${piObservabilityVerificationCommand(obsDir)} && cd ${shellQuote(options.repo)} && ${envPrefix} ${options.binary}${flagFragment}${thinkingFlag} --approve${noExtensionsFlag}${blindGuardFlag} -e ${shellExpressionForRemotePath(extension)}${piExtensionFlag} --model ${quoteRunnerArgValue(assertedModel(cliModel))}`;
 }
@@ -876,7 +860,7 @@ export function buildRunnerSessionReloadCommand(
     );
     return wrapReload(
       withRunnerObservabilityInstall(
-        `cd ${shellExpressionForRemotePath(repo)} && ${CLAUDE_WORKER_ENV_UNSET} && ${claudePath}${flags}${modelFlag}${effortFlag}${modelQuestionsArgs(runner, opts.modelQuestions)}${settingsFlag} ${resume}${initialPrompt}`,
+        `cd ${shellExpressionForRemotePath(repo)} && ${CLAUDE_WORKER_ENV_UNSET} && ${claudePath}${flags}${modelFlag}${effortFlag}${workerSwitchArgs(runner, opts)}${settingsFlag} ${resume}${initialPrompt}`,
         installCommand,
         settingsFallback,
       ),
@@ -893,7 +877,7 @@ export function buildRunnerSessionReloadCommand(
     );
     const modelFlag = runnerModelFlag(model);
     const effortFlag = codexReasoningEffortFlag(opts.effort, model);
-    const workerConfigFlags = `${codexWorkerConfigFlags()}${modelQuestionsArgs(runner, opts.modelQuestions)}`;
+    const workerConfigFlags = `${codexWorkerConfigFlags()}${workerSwitchArgs(runner, opts)}`;
     const flagList = runnerFlagsForTier(runner, tier);
     const flags = flagList.length ? ` ${flagList.join(' ')}` : '';
     const codexHomeSetup = buildCodexHomeSetup(repo, opts.runtimeDir ?? '.agent', {
@@ -1039,10 +1023,11 @@ export function buildCodexExecLaunch(options: {
   /** Safety tier (ADR-023). Omit to let `runnerFlagsForTier` apply the codex default (`sandboxed`). */
   safetyTier?: SafetyTier;
   modelQuestions?: 'off';
+  blindTrialBoundary?: BlindTrialWorkerBoundary;
 }): string {
   const modelFlag = runnerModelFlag(options.model);
   const effortFlag = codexReasoningEffortFlag(options.effort, options.model);
-  const workerConfigFlags = `${codexWorkerConfigFlags()}${modelQuestionsArgs('codex', options.modelQuestions)}`;
+  const workerConfigFlags = `${codexWorkerConfigFlags()}${workerSwitchArgs('codex', options)}`;
   const flagList = runnerFlagsForTier('codex', options.safetyTier);
   const flagFragment = flagList.length ? ` ${flagList.join(' ')}` : '';
   const prompt = options.prompt?.trim() ? ` ${shellQuote(options.prompt)}` : '';
@@ -1258,7 +1243,7 @@ export function buildLaunchCommand(
       blindMachineVars(vars, runner, model, opts.blindTrialBoundary),
     );
   };
-  const questionsArgs = modelQuestionsArgs(runner, opts.modelQuestions);
+  const questionsArgs = workerSwitchArgs(runner, opts);
 
   // none runner: no launch command (silent sentinel; callers decide what to do).
   if (runner === 'none') return '';
@@ -1434,6 +1419,7 @@ export function buildLaunchCommand(
           runtimeDir: opts.runtimeDir,
           safetyTier: tier,
           modelQuestions: opts.modelQuestions,
+          blindTrialBoundary: opts.blindTrialBoundary,
         }),
         installCommand,
       ),

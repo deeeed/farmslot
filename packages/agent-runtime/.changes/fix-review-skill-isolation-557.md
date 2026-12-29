@@ -1,0 +1,1 @@
+- Pi, Claude and Codex workers of a blind review trial load no skills from the operator's home or the checkout.

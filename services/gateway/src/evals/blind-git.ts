@@ -109,10 +109,17 @@ const packed = deflateSync(readFileSync(new URL('./blind-git.py', import.meta.ur
 const script = `import base64, zlib
 exec(compile(zlib.decompress(base64.b64decode('${packed}')), 'blind-git.py', 'exec'))`;
 
-export function buildBlindGitCommand(
-  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'probe' | 'restore' | 'park-ignored',
-  spec: BlindGitSpec,
-): string {
+export type BlindGitAction =
+  | 'plan'
+  | 'isolate'
+  | 'boundary'
+  | 'verify'
+  | 'probe'
+  | 'restore'
+  | 'park-ignored'
+  | 'park-reinstalled';
+
+export function buildBlindGitCommand(action: BlindGitAction, spec: BlindGitSpec): string {
   // As tmux-launch-script.ts writes it.
   const launchDirs = [runnerLaunchDir(spec.repo)];
   return withFarmGitConfig(
@@ -138,6 +145,8 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   recipeLibraries?: string;
   /** A no-recipe baseline: no recipe library, and no path to the pinned harness. */
   noRecipes?: true;
+  /** A code review trial: its worker's runner loads no skill, the operator's or the project's. */
+  noSkills?: true;
   /** The worker's task directory below the checkout's task root: `<flow>/<folder>`. */
   task?: string;
 };
@@ -285,67 +294,14 @@ export function blindEnvironmentNames(modelEnvironment: readonly string[] = []):
 
 /** Values only the trial binds. Their names are admitted with them, so a host value never enters. */
 export function blindBoundEnvironment(trial: BlindTrialWorkerBoundary): Record<string, string> {
-  const { providerRoot, recipeLibraries } = trial;
+  const { providerRoot, recipeLibraries, noSkills } = trial;
   return {
     ...(providerRoot ? { [providerRoot.name]: providerRoot.root } : {}),
     ...(recipeLibraries
       ? { MM_HARNESS_LIBRARIES: recipeLibraries, RECIPE_LIBRARY_SELECTION: recipeLibraries }
       : {}),
+    ...(noSkills ? { FARMSLOT_BLIND_NO_SKILLS: '1' } : {}),
   };
-}
-
-/** The blind launch shells' own environment. No credential, no startup file. */
-const BLIND_LAUNCH_SHELL_ENVIRONMENT = [
-  'HOME',
-  'USER',
-  'LOGNAME',
-  'PATH',
-  'SHELL',
-  'TMPDIR',
-  'LANG',
-  'LC_ALL',
-  'LC_CTYPE',
-  'LC_MESSAGES',
-  'TZ',
-  'TERM',
-  'COLORTERM',
-  'NO_COLOR',
-  'TMUX',
-  'TMUX_PANE',
-];
-
-/**
- * tmux pane command for a blind launch script. The pane's own shell exits into
- * `env -i` and a startup-file-free bash holding only the names above; the
- * worker's admitted names reach the script's subshell on fd 3, never through a
- * long-lived ancestor's environment or argv. See ./blind-environment.md.
- */
-export function blindLaunchShellCommand(script: string, names: readonly string[]): string {
-  const keep = BLIND_LAUNCH_SHELL_ENVIRONMENT.map((name) => `\${${name}+"${name}=$${name}"}`);
-  // Separate `exec`s: a redirect on the final exec would leak the substitution's fd.
-  const stage = [
-    'script=$1; shift',
-    `exec 3< <(for name in "$@"; do [ -z "\${!name+x}" ] || printf '%s=%s\\0' "$name" "\${!name}"; done)`,
-    `exec /usr/bin/env -i ${keep.join(' ')} "$BASH" --noprofile --norc "$script"`,
-  ].join('\n');
-  return `exec bash --noprofile --norc -c ${shSingleQuote(stage)} farmslot-blind-launch ${script} ${names.join(' ')}`;
-}
-
-/**
- * Blind launch script body. The admitted values are read into an unexported
- * array; only the worker subshell exports them before its own `env -i`.
- */
-export function blindLaunchScript(command: string, after: readonly string[] = []): string {
-  return [
-    '__farmslot_env=()',
-    `while IFS= read -r -d '' __farmslot_kv; do __farmslot_env+=("$__farmslot_kv"); done <&3`,
-    'exec 3<&-',
-    '(',
-    '[ ${#__farmslot_env[@]} -eq 0 ] || export "${__farmslot_env[@]}"',
-    command,
-    ')',
-    ...after,
-  ].join('\n');
 }
 
 /**
@@ -421,7 +377,7 @@ export function withBlindTrialBoundary(
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
     // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
-    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL`,
+    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_NO_SKILLS`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
         // Only single-digit flags and counts stay bare.
@@ -471,6 +427,7 @@ export function blindTrialWorkerBoundary(
         ...(name && root ? { providerRoot: { name, root } } : {}),
         ...(recipeLibraries ? { recipeLibraries } : {}),
         ...(selectsNoRecipes(run.engineState?.evalExperiment) ? { noRecipes: true } : {}),
+        ...(trial.isolation?.noSkills ? { noSkills: true } : {}),
         ...(run.taskFile ? { task: workerTaskDirectory(run.taskFile, '', '') } : {}),
       }
     : undefined;

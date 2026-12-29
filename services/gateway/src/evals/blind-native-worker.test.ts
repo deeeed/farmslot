@@ -62,6 +62,17 @@ test('a native blind launch drops unlisted values and clears what the host proce
     assert.ok(blind.environmentNames.includes(name), name);
 });
 
+test('only a review trial turns skills off, and a launch value cannot', () => {
+  const ambient = { FARMSLOT_BLIND_NO_SKILLS: '1' };
+  const other = launch('claude', 'opus', ambient);
+  assert.ok(!other.blind.environmentNames.includes('FARMSLOT_BLIND_NO_SKILLS'));
+  assert.ok(!Object.hasOwn(other.blind.environment, 'FARMSLOT_BLIND_NO_SKILLS'));
+  assert.ok(!Object.hasOwn(other.environment.set, 'FARMSLOT_BLIND_NO_SKILLS'));
+  const { blind } = launch('claude', 'opus', {}, { ...boundary, noSkills: true });
+  assert.equal(blind.environment.FARMSLOT_BLIND_NO_SKILLS, '1');
+  assert.ok(blind.environmentNames.includes('FARMSLOT_BLIND_NO_SKILLS'));
+});
+
 test('a blind worker keeps the operator runner login, and only its Pi home is the trial own', () => {
   const { environment } = launch('claude', 'opus', { CLAUDE_CONFIG_DIR: '/pool/claude' });
   assert.equal(environment.set.CLAUDE_CONFIG_DIR, '/pool/claude');

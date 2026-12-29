@@ -26,3 +26,17 @@ export const modelQuestionsOffByRunner = {
   // Merges with the project's own permission rules.
   opencode: { environment: { OPENCODE_PERMISSION: JSON.stringify(opencodeQuestionPermission) } },
 } as const satisfies Record<string, ModelQuestionsSwitch>;
+
+/**
+ * Launch arguments, by runner, that load no skill from the operator's home or the checkout, for a
+ * blind review trial (`FARMSLOT_BLIND_NO_SKILLS`). Codex reads `~/.agents/skills` whatever its
+ * `CODEX_HOME`, and still loads one that a prompt names as `$skill`. Claude's switch also turns off `/compact`; its automatic compaction stays.
+ */
+export const noSkillsArgsByRunner = {
+  claude: ['--disable-slash-commands'],
+  codex: ['--config', 'skills.include_instructions=false'],
+  pi: ['--no-skills'],
+} as const satisfies Record<string, readonly string[]>;
+
+export const blindNoSkills = (env: NodeJS.ProcessEnv | undefined): boolean =>
+  env?.FARMSLOT_BLIND_NO_SKILLS === '1';

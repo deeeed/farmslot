@@ -1091,7 +1091,7 @@ module['restore'](json.loads(sys.argv[2]))
 });
 
 test('isolation keeps farm tooling and the deps stamp, moves generated sources, and handles self-ignoring folders', async (t) => {
-  const { DEFAULT_BLIND_KEEP_IGNORED } = await import('./blind-trial.js');
+  const { DEFAULT_BLIND_KEEP_IGNORED } = await import('./ignored-parking.js');
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-ignored-tooling-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');

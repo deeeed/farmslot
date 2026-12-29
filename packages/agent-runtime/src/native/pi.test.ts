@@ -607,6 +607,16 @@ test('buildPiNativeArgs and buildPiNativeEnv load @farmslot/pi-extension only fo
     'rpc',
   ]);
 
+  for (const [value, skipped] of [
+    ['1', true],
+    ['0', false],
+    [undefined, false],
+  ] as const)
+    assert.equal(
+      buildPiNativeArgs({ env: { FARMSLOT_BLIND_NO_SKILLS: value } }).includes('--no-skills'),
+      skipped,
+    );
+
   const v1Args = buildPiNativeArgs({
     model: 'localsparks/DeepSeek-V4.1-Flash',
     harnessProfileId: 'pi-farmslot-v1',

@@ -270,7 +270,7 @@ export function nativeEnvironment(
   });
 }
 
-export function resolveBaseEnvironment(
+function inheritedEnvironment(
   workerLaunch?: NativeWorkerLaunch,
   sessionEnvironmentOverrides?: Readonly<Record<string, string>>,
 ): NodeJS.ProcessEnv {
@@ -281,4 +281,12 @@ export function resolveBaseEnvironment(
     return withoutSecrets(baseEnvironment);
   }
   return withoutSecrets(process.env);
+}
+
+/** Only a blind trial's boundary may turn skills off; it adds the marker back after this. */
+export function resolveBaseEnvironment(
+  ...launch: Parameters<typeof inheritedEnvironment>
+): NodeJS.ProcessEnv {
+  const { FARMSLOT_BLIND_NO_SKILLS: _ignored, ...environment } = inheritedEnvironment(...launch);
+  return environment;
 }

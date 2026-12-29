@@ -9,11 +9,9 @@ import {
 
 import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { readReviewOutput } from './review-output.js';
+import { isBlindReviewRun } from './trial-policy.js';
 
 type ReviewRun = Pick<Run, 'engineState'>;
-
-export const isBlindReviewRun = (run: ReviewRun): boolean =>
-  Boolean(run.engineState?.evalExperiment?.blind?.reviewInput);
 
 /** The pack's task-document rules; a blind review reads its own checklist and rules only. */
 export async function packTaskDocumentRules(

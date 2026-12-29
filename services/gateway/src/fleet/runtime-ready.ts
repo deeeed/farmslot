@@ -5,6 +5,7 @@ import { isTerminalRunStatus } from '@farmslot/protocol';
 import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { runtimeBootTimeoutMs } from '../core/project-timeouts.js';
 import { hasSupersededSlotCleanup, readSlotRow, updateSlotStatusIf } from '../core/state.js';
+import { isBlindReviewRun } from '../evals/trial-policy.js';
 import { getRuntimeCapabilityRegistry } from '../methods/runtime-capabilities.js';
 import { getRun, updateRunStep } from '../runs/store.js';
 import { withSlotSources } from '../sources/runtime.js';
@@ -66,6 +67,9 @@ export async function ensureRunRuntimeReady(
       assertCurrent?.();
     };
     await assertOwner();
+    // A blind reviewer only reads code, so its trial needs no server, browser or device.
+    const run = getRun(runId);
+    if (run && isBlindReviewRun(run)) return;
     const vars = await loadSlotVars(slotId);
     const project = await loadProjectVars(vars.projectName);
     const bootTimeoutMs = runtimeBootTimeoutMs(project.projectJson);

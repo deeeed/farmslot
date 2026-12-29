@@ -183,10 +183,17 @@ const pendingNative: NonNullable<AgentContext['nativeSession']> = {
   safetyTier: 'sandboxed',
 };
 
+const reviewed = { baseSha: '1', headSha: '2', treeSha: '3', diffSha256: '4' };
+
 /** Dispatch through the real `dispatchExecute`; resolves to its error, for the order it reached. */
 async function dispatch(
   t: TestContext,
-  options: { hook?: string; libraries?: string[]; native?: 'new' | 'reserved' } = {},
+  options: {
+    hook?: string;
+    libraries?: string[];
+    native?: 'new' | 'reserved';
+    review?: boolean;
+  } = {},
 ): Promise<Error> {
   order.length = 0;
   rmSync(record, { force: true });
@@ -256,6 +263,7 @@ async function dispatch(
             referenceCommits: [],
             referencePatchId: 'reference',
             forbiddenInputs: [],
+            ...(options.review ? { reviewInput: { version: 1, source: reviewed } } : {}),
           },
         },
       },
@@ -350,6 +358,12 @@ test('a slot another run took while the runtime started keeps its checkout', asy
     onBoot = async () => {};
   });
   assert.match((await dispatch(t, { libraries: [] })).message, /no longer owns its slot epoch/);
+  assert.equal(recorded(), '');
+});
+
+test('a blind review trial starts no app, so nothing is unlocked', async (t) => {
+  assert.equal(await dispatch(t, { libraries: [], review: true }), stop);
+  assert.deepEqual(order, ['runtime', 'recipe-gate']);
   assert.equal(recorded(), '');
 });
 

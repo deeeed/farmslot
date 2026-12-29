@@ -12,6 +12,8 @@ export interface EvalTrialIsolation {
   browserCdpPort?: number;
   /** The project's `recipe.provider.root.env`, which the worker gets with its task's bound root. */
   providerRootEnv?: string;
+  /** The worker runs without skills. Decided at isolation, so a running trial keeps its launch. */
+  noSkills?: true;
   verifiedAt?: string;
   /** Minute-zero leak probe, run before the first worker launch and kept as trial evidence. */
   probe?: { path: string; sha256: string; probedAt: string };

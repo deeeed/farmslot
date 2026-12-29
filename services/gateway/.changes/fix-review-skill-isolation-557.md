@@ -1,0 +1,2 @@
+- Blind review trials run without agent skills: the runner's skill discovery is off, and the checkout's installed skills are parked until the slot is restored.
+- Blind review trials no longer start the slot's dev server, browser or device, and skip the `pre_worker_unlock` hook.

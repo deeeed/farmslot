@@ -98,6 +98,15 @@ test('every standalone environment step drops Farmslot secrets and leaves its in
   assert.deepEqual(leaked(process.env), SECRET_KEYS, 'the host keeps its own credentials');
 });
 
+test('a skills switch in the host environment reaches no ordinary session', (t) => {
+  process.env.FARMSLOT_BLIND_NO_SKILLS = '1';
+  t.after(() => {
+    delete process.env.FARMSLOT_BLIND_NO_SKILLS;
+  });
+  assert.equal('FARMSLOT_BLIND_NO_SKILLS' in resolveBaseEnvironment(), false);
+  assert.equal('FARMSLOT_BLIND_NO_SKILLS' in resolveBaseEnvironment(undefined, { A: '1' }), false);
+});
+
 test('executionContext records only a deterministic SHA-256 digest and never raw env values', () => {
   const withoutEnv = executionContext(undefined, 'opencode', undefined, undefined);
   assert.equal('sessionEnvDigest' in withoutEnv, false);

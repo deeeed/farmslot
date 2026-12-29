@@ -1685,6 +1685,40 @@ describe('buildLaunchCommand', () => {
     }
   });
 
+  it('turns skills off for a blind review trial on fresh launch and reload, and nowhere else', () => {
+    const flags = {
+      claude: '--disable-slash-commands',
+      codex: 'skills.include_instructions=false',
+      pi: '${FARMSLOT_BLIND_NO_SKILLS:+--no-skills}',
+    };
+    const vars = makeVars({ dispatchCmd: '' });
+    const boundary = { capsule: '/synthetic/capsule', baseSha: 'a'.repeat(40) };
+    const commands = (runner: string, blindTrialBoundary?: typeof boundary) => [
+      buildLaunchCommand(vars, runner, null, PROMPT, { blindTrialBoundary }),
+      buildLaunchCommand(
+        makeVars({ dispatchCmd: 'cd {repo} && {runner_path} {safety_flags}' }),
+        runner,
+        null,
+        PROMPT,
+        { blindTrialBoundary, claudeUsesDispatchCmd: true },
+      ),
+      buildRunnerSessionReloadCommand(vars, runner, null, 'sess-1', { blindTrialBoundary }),
+    ];
+    for (const [runner, flag] of Object.entries(flags)) {
+      for (const command of commands(runner, { ...boundary, ...{ noSkills: true } }))
+        assert.ok(command.includes(flag), `${runner}: ${command}`);
+      for (const command of commands(runner)) assert.ok(!command.includes(flag), runner);
+      // Pi decides at run time, from a name only a review trial's boundary sets.
+      for (const command of commands(runner, boundary))
+        assert.ok(
+          runner === 'pi'
+            ? !command.includes('export FARMSLOT_BLIND_NO_SKILLS')
+            : !command.includes(flag),
+          runner,
+        );
+    }
+  });
+
   it('admits only the selected model provider on blind fresh launch and reload', () => {
     const vars = makeVars({ dispatchCmd: '' });
     const options = {

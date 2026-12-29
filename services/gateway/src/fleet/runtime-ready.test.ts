@@ -4,7 +4,7 @@ import { beforeEach, mock, test } from 'node:test';
 import type { ActiveResourcePointer, ResourceStatus, Run, SlotResource } from '@farmslot/protocol';
 
 let row: Record<string, unknown>;
-let run: Pick<Run, 'id' | 'status' | 'slotId' | 'steps'>;
+let run: Pick<Run, 'id' | 'status' | 'slotId' | 'steps' | 'engineState'>;
 let resources: SlotResource[];
 let states: Record<string, ResourceStatus[]>;
 let active: ActiveResourcePointer | undefined;
@@ -183,6 +183,60 @@ test('cold runtime boots server then browser and rechecks each with explicit run
     'boot:browser',
     'probe:browser',
   ]);
+});
+function blindTrial(review: boolean): Run['engineState'] {
+  const source = { baseSha: '1', headSha: '2', treeSha: '3', diffSha256: '4' };
+  return {
+    evalExperiment: {
+      experimentId: 'e',
+      experimentKey: 'k',
+      experimentManifestPath: '/experiment.json',
+      packagePath: '/package.json',
+      candidateStrategyFingerprint: 'f',
+      trialId: 'run',
+      blind: {
+        version: 1,
+        baseSha: '2',
+        problemDigest: 'p',
+        referenceCommits: [],
+        referencePatchId: 'r',
+        forbiddenInputs: [],
+        ...(review ? { reviewInput: { version: 1, source } } : {}),
+      },
+    },
+  };
+}
+test('a blind review trial keeps the ownership fence and starts no runtime', async () => {
+  run.engineState = blindTrial(true);
+  resources.push(resource('phone', 'device'));
+  row.cleanup_run_id = 'cancelled-predecessor';
+  await ready();
+  assert.deepEqual(calls, []);
+  assert.equal(cleanupWrites, 1, 'a stale cleanup pointer is still cleared');
+  for (const refuse of [
+    () => (row.current_run_id = 'successor'),
+    () => (run.slotId = 'other'),
+    () => (run.status = 'cancelled'),
+    () => (row.workspace_recovery = 'foreign'),
+  ]) {
+    row = { current_run_id: 'run', slot_epoch: 1 };
+    Object.assign(run, { slotId: 'slot', status: 'dispatching' });
+    refuse();
+    await assert.rejects(ready(), /ownership changed/);
+  }
+  assert.deepEqual(calls, []);
+});
+test('a blind review trial refuses when its slot epoch moves during the ownership check', async () => {
+  run.engineState = blindTrial(true);
+  row.cleanup_run_id = 'cancelled-predecessor';
+  beforeCleanupWrite = () => (row.slot_epoch = 2);
+  await assert.rejects(ready(), /ownership changed/);
+  assert.deepEqual(calls, []);
+});
+test('a blind trial that writes code still boots its runtime', async () => {
+  run.engineState = blindTrial(false);
+  await ready();
+  assert.ok(calls.includes('boot:server') && calls.includes('boot:browser'));
 });
 test('healthy runtime and foreign healthy processes are reused without a boot', async () => {
   states = { browser: ['running'], server: ['running'] };
