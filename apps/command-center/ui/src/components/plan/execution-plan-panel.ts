@@ -4,6 +4,8 @@ import { customElement, property, state } from 'lit/decorators.js';
 import type {
   AfkDigest,
   DispatchQueueListResult,
+  EvalSuiteCapSummary,
+  EvalSuiteCapUpdateResult,
   FleetStatusResult,
   MachinePauseRestoreResult,
   ParkedRunSummary,
@@ -74,6 +76,7 @@ import {
   restoreTriggerLabel,
 } from './execution-plan-model.js';
 import { executionPlanStyles } from './execution-plan-styles.js';
+import { renderPlanCapGroups, visibleCapGroups } from './plan-cap-groups.js';
 import type { PlanCreatedDetail } from './plan-prompt-bar.js';
 import { planRunLazyView, planRunPanelStyles, renderPlanRunSplit } from './plan-run-panel.js';
 import {
@@ -96,6 +99,7 @@ export class ExecutionPlanPanel extends LitElement {
   @state() private _slots: SlotStatus[] = [];
   @state() private _runs: RunListRow[] = [];
   @state() private _queueItems: QueueItem[] = [];
+  @state() private _capGroups: EvalSuiteCapSummary[] = [];
   @state() private _graphs: WorkGraphProjection[] = [];
   @state() private _globalFilters: GlobalFilters = { projects: [], machines: [] };
   @state() private _localGraphProject = '';
@@ -222,6 +226,7 @@ export class ExecutionPlanPanel extends LitElement {
   private _syncState(state: AppState): void {
     this._slots = this._fleetQuery.state.data?.fleet.slots ?? state.fleet?.slots ?? [];
     this._queueItems = this._queueQuery.state.data?.items ?? state.queueItems ?? [];
+    this._capGroups = this._queueQuery.state.data?.evalCapGroups ?? [];
     const queryRuns = this._runsQuery.state.data?.runs;
     this._runs = queryRuns && queryRuns.length > 0 ? queryRuns : state.runs;
     this._graphs = this._graphsQuery.state.data?.graphs ?? [];
@@ -281,6 +286,23 @@ export class ExecutionPlanPanel extends LitElement {
       this._queueQuery.requireReady();
       await gateway.request(Methods.DISPATCH_QUEUE_REMOVE, { itemId: item.id });
       this._actionMessage = `Removed ${item.label || item.ticketOrPr} from queue.`;
+    } catch (err) {
+      this._actionError = err instanceof Error ? err.message : String(err);
+    } finally {
+      this._busyKey = '';
+    }
+  }
+
+  private async _setGroupPaused(group: EvalSuiteCapSummary, paused: boolean): Promise<void> {
+    this._busyKey = `cap:${group.capGroupId}`;
+    this._actionError = '';
+    this._actionMessage = '';
+    try {
+      this._queueQuery.requireReady();
+      await gateway.request<EvalSuiteCapUpdateResult>(Methods.EVAL_SUITE_CAP_UPDATE, {
+        capGroupId: group.capGroupId,
+        paused,
+      });
     } catch (err) {
       this._actionError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -534,8 +556,12 @@ export class ExecutionPlanPanel extends LitElement {
     `;
   }
 
-  private _renderQueueMultiplexer(summary: SlotMultiplexerSummary) {
+  private _renderQueueMultiplexer(
+    summary: SlotMultiplexerSummary,
+    capGroups: EvalSuiteCapSummary[],
+  ) {
     const hasAny =
+      capGroups.length > 0 ||
       summary.restorePending.length > 0 ||
       summary.queuedDispatches.length > 0 ||
       summary.parkedRuns.total > 0;
@@ -593,6 +619,12 @@ export class ExecutionPlanPanel extends LitElement {
               </div>
             `
           : nothing}
+        ${renderPlanCapGroups({
+          groups: capGroups,
+          busyKey: this._busyKey,
+          ready: this._queueQuery.ready,
+          setPaused: (group, paused) => void this._setGroupPaused(group, paused),
+        })}
         ${summary.queuedDispatches.length > 0
           ? html`
               <div class="lane-title">Queued Dispatches (${summary.queuedDispatches.length})</div>
@@ -784,7 +816,14 @@ export class ExecutionPlanPanel extends LitElement {
           content: renderExecutionPlanTabContent(
             this._activeTab,
             Boolean(afkGraph),
-            this._renderQueueMultiplexer(summary),
+            this._renderQueueMultiplexer(
+              summary,
+              visibleCapGroups(
+                this._capGroups,
+                filtered.queueItems,
+                this._globalFilters.projects.length > 0,
+              ),
+            ),
           ),
           runId: this._runId,
           narrow: this._split.narrow,

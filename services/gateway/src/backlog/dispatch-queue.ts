@@ -100,7 +100,7 @@ import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
 import { assertAllowedSlots, normalizeAllowedSlots } from './allowed-slots.js';
 import { holdCoverage, withoutHeldCoverage } from './coverage-holds.js';
-import { isQueueCapHeld } from './dispatch-caps.js';
+import { assertEvalGroupNotPaused, isQueueCapHeld, withLiveEvalPause } from './dispatch-caps.js';
 import {
   isNonRetryableAuthDispatchError,
   isNonRetryableEvalQueueError,
@@ -386,7 +386,9 @@ export function assertQueueClaimHeld(claim: QueueClaim, phase = 'pre-createRun')
     throw new QueueClaimLostError(claim, phase);
   }
   const item = queue.find(({ id }) => id === claim.itemId);
-  if (item) assertQueuedSlotFree(item);
+  if (!item) return;
+  assertQueuedSlotFree(item);
+  assertEvalGroupNotPaused(item);
 }
 
 /**
@@ -1391,7 +1393,7 @@ export function reorderItems(itemIds: string[], originator: WorkOriginator): Que
   return listItems();
 }
 
-function broadcastQueue(): void {
+export function broadcastQueue(): void {
   publishPlanningResources('dispatch-queue');
   _broadcast?.('queue.updated', { items: listItems() });
 }
@@ -1449,7 +1451,7 @@ function publicQueueItem(record: QueueRecord): QueueItem {
     transportDefaulted: _transportDefaulted,
     ...item
   } = record;
-  return structuredClone(item);
+  return withLiveEvalPause(structuredClone(item));
 }
 
 function cloneQueueRecord(record: QueueRecord): QueueRecord {

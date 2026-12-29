@@ -1,0 +1,2 @@
+- `eval.suite.cap.update` takes `paused`, and `cap` is now optional; a field left out keeps its value. Cap summaries carry `paused`.
+- `dispatch.queue.list` also returns `evalCapGroups`: the usage and pause of each eval group with queued cells, and of every paused group.

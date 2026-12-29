@@ -1,0 +1,2 @@
+- Pause an eval group: its queued cells stay in the queue and none starts until it is resumed. The pause survives a gateway restart.
+- An eval trial started outside the queue counts toward its group's cap even when its tag has stray spaces, and the queue shows the new running count.

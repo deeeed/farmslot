@@ -1,5 +1,4 @@
-// <ready-workspace> — Rich human-gate workspace for fix-bug/dev flows (D8)
-// Shows worker report, diff, recipe, artifacts, and review verdict.
+// <ready-workspace> — Human-gate workspace for fix-bug/dev flows (D8): report, diff, recipe, reviews.
 import { html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
@@ -7,7 +6,6 @@ import {
   createEvidenceReviewModel,
   type EvidenceReviewModel,
 } from '@farmslot/adapter-sdk/evidence';
-import type { RunRecipeRunsForRunResult } from '@farmslot/protocol';
 import {
   type ArtifactRef,
   buildRunDecisionActionRequest,
@@ -16,6 +14,7 @@ import {
   MARK_CLAIM_UNTESTABLE_ACTION,
   Methods,
   type ReadyGatePayload,
+  type RunRecipeRunsForRunResult,
   sourceObservationAge,
   validVisualJudgmentReason,
 } from '@farmslot/protocol';
@@ -36,6 +35,7 @@ import '../shared/evidence-reviewer.js';
 import '../shared/media-lightbox.js';
 import '../shared/diff-viewer-modal.js';
 import '../runs/review-history-panel.js';
+import './adopt-published-pr.js';
 import './recipe-runner-controls.js';
 
 import { gateway } from '../../gateway-client.js';

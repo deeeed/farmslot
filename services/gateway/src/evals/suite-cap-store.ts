@@ -1,7 +1,12 @@
 // eval-suite-cap-store.ts — Durable eval matrix concurrency caps
 import { readFile, writeFile } from 'node:fs/promises';
 
-import { isTerminalRunStatus, type QueueItem } from '@farmslot/protocol';
+import {
+  type EvalSuiteCapSummary,
+  type EvalSuiteCapUpdateParams,
+  isTerminalRunStatus,
+  type QueueItem,
+} from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { isolatedTestPath } from '../core/isolated-test-path.js';
@@ -13,6 +18,7 @@ interface EvalSuiteCapRecord {
   capGroupId: string;
   suiteId?: string;
   cap: number;
+  paused?: boolean;
   updatedAt: string;
 }
 
@@ -49,8 +55,13 @@ function normalizeCap(cap: number): number {
   return Math.max(1, Math.floor(cap));
 }
 
-async function persistEvalSuiteCaps(): Promise<void> {
-  await writeFile(CAP_FILE(), JSON.stringify([...caps.values()], null, 2), 'utf-8');
+let capWrites: Promise<void> = Promise.resolve();
+
+/** One write at a time, so a cap change and a pause never interleave in the file. */
+function persistEvalSuiteCaps(): Promise<void> {
+  const write = () => writeFile(CAP_FILE(), JSON.stringify([...caps.values()], null, 2), 'utf-8');
+  capWrites = capWrites.then(write, write);
+  return capWrites;
 }
 
 export async function loadEvalSuiteCaps(): Promise<void> {
@@ -64,6 +75,7 @@ export async function loadEvalSuiteCaps(): Promise<void> {
         capGroupId: record.capGroupId,
         suiteId: record.suiteId,
         cap: normalizeCap(record.cap),
+        ...(record.paused === true ? { paused: true } : {}),
         updatedAt: record.updatedAt ?? new Date().toISOString(),
       });
     }
@@ -80,48 +92,105 @@ export function getEvalSuiteCap(capGroupId: string): number {
   return caps.get(normalizeCapGroupId(capGroupId))?.cap ?? DEFAULT_EVAL_SUITE_CAP;
 }
 
-export async function setEvalSuiteCap(
+export function isEvalSuitePaused(capGroupId: string): boolean {
+  return caps.get(normalizeCapGroupId(capGroupId))?.paused === true;
+}
+
+async function patchEvalSuiteCap(
   capGroupId: string,
-  cap: number,
-  suiteId?: string,
+  patch: Pick<Partial<EvalSuiteCapRecord>, 'cap' | 'paused' | 'suiteId'>,
 ): Promise<void> {
-  const normalizedCapGroupId = normalizeCapGroupId(capGroupId);
-  caps.set(normalizedCapGroupId, {
-    capGroupId: normalizedCapGroupId,
-    suiteId: suiteId?.trim() || caps.get(normalizedCapGroupId)?.suiteId,
-    cap: normalizeCap(cap),
+  const id = normalizeCapGroupId(capGroupId);
+  const stored = caps.get(id);
+  const paused = patch.paused ?? stored?.paused;
+  caps.set(id, {
+    capGroupId: id,
+    suiteId: patch.suiteId?.trim() || stored?.suiteId,
+    cap: patch.cap === undefined ? getEvalSuiteCap(id) : normalizeCap(patch.cap),
+    ...(paused ? { paused } : {}),
     updatedAt: new Date().toISOString(),
   });
   await persistEvalSuiteCaps();
 }
 
-export function evalSuiteCapUsage(capGroupId: string, queuedItems: readonly QueueItem[]) {
-  const normalizedCapGroupId = normalizeCapGroupId(capGroupId);
-  const active = getAllRuns().filter(
-    (run) =>
-      run.engineState?.evalExperiment?.capGroupId === normalizedCapGroupId &&
-      !isTerminalRunStatus(run.status),
-  ).length;
-  const dispatching = queuedItems.filter(
-    (item) => item.status === 'dispatching' && item.evalCell?.capGroupId === normalizedCapGroupId,
-  ).length;
-  const queued = queuedItems.filter(
-    (item) => item.status === 'queued' && item.evalCell?.capGroupId === normalizedCapGroupId,
-  ).length;
-  const cap = getEvalSuiteCap(normalizedCapGroupId);
-  // Older queue files may predate suiteId persistence; usage remains valid
-  // with an undefined suiteId because capGroupId is the scheduling key.
-  const suiteId =
-    caps.get(normalizedCapGroupId)?.suiteId ??
-    queuedItems.find((item) => item.evalCell?.capGroupId === normalizedCapGroupId)?.evalCell
-      ?.suiteId;
-  return {
-    capGroupId: normalizedCapGroupId,
-    suiteId,
-    cap,
-    active,
-    dispatching,
-    queued,
-    total: active + dispatching + queued,
-  };
+export function setEvalSuiteCap(capGroupId: string, cap: number, suiteId?: string): Promise<void> {
+  return patchEvalSuiteCap(capGroupId, { cap, suiteId });
+}
+
+/** Changes only the fields the request carries. */
+export async function updateEvalSuiteCap(params: EvalSuiteCapUpdateParams): Promise<void> {
+  const { capGroupId, cap, paused, suiteId } = params;
+  if (cap === undefined && paused === undefined) throw new Error('cap or paused is required');
+  if (paused !== undefined && typeof paused !== 'boolean')
+    throw new Error('paused must be true or false');
+  await patchEvalSuiteCap(capGroupId, { cap, paused, suiteId });
+}
+
+/** Usage of every group in `groupIds`, from one pass over the runs and one over the queue. */
+function summarizeCapGroups(
+  groupIds: Iterable<string>,
+  queuedItems: readonly QueueItem[],
+): EvalSuiteCapSummary[] {
+  const groups = new Map<string, EvalSuiteCapSummary>();
+  for (const capGroupId of groupIds) {
+    groups.set(capGroupId, {
+      capGroupId,
+      suiteId: caps.get(capGroupId)?.suiteId,
+      cap: getEvalSuiteCap(capGroupId),
+      active: 0,
+      dispatching: 0,
+      queued: 0,
+      total: 0,
+      paused: isEvalSuitePaused(capGroupId),
+    });
+  }
+  if (!groups.size) return [];
+  // The run's tag decides, so a trial started outside the queue holds its place in the cap too.
+  for (const run of getAllRuns()) {
+    const group = groups.get(run.engineState?.evalExperiment?.capGroupId?.trim() ?? '');
+    if (group && !isTerminalRunStatus(run.status)) group.active += 1;
+  }
+  for (const item of queuedItems) {
+    const group = groups.get(item.evalCell?.capGroupId.trim() ?? '');
+    if (!group) continue;
+    // Older queue files may predate suiteId persistence; usage remains valid
+    // with an undefined suiteId because capGroupId is the scheduling key.
+    group.suiteId ??= item.evalCell?.suiteId;
+    if (item.status === 'dispatching') group.dispatching += 1;
+    else if (item.status === 'queued') group.queued += 1;
+  }
+  for (const group of groups.values())
+    group.total = group.active + group.dispatching + group.queued;
+  return [...groups.values()];
+}
+
+export function evalSuiteCapUsage(
+  capGroupId: string,
+  queuedItems: readonly QueueItem[],
+): EvalSuiteCapSummary {
+  return summarizeCapGroups([normalizeCapGroupId(capGroupId)], queuedItems)[0];
+}
+
+/** The groups an operator can pause or resume: those with cells in the queue, and paused ones. */
+export function listEvalCapGroups(queuedItems: readonly QueueItem[]): EvalSuiteCapSummary[] {
+  const ids = new Set<string>();
+  for (const item of queuedItems)
+    if (item.evalCell && (item.status === 'queued' || item.status === 'dispatching'))
+      ids.add(item.evalCell.capGroupId.trim());
+  for (const record of caps.values()) if (record.paused) ids.add(record.capGroupId);
+  const groups = summarizeCapGroups([...ids].sort(), queuedItems);
+  listedActive.clear();
+  for (const group of groups) listedActive.set(group.capGroupId, group.active);
+  return groups;
+}
+
+/** Running trials per group as `listEvalCapGroups` last reported them. */
+const listedActive = new Map<string, number>();
+
+/** Whether a listed group's running count moved since; true once per change. */
+export function listedCountChanged(usage: EvalSuiteCapSummary): boolean {
+  const listed = listedActive.get(usage.capGroupId);
+  if (listed === undefined || listed === usage.active) return false;
+  listedActive.set(usage.capGroupId, usage.active);
+  return true;
 }
