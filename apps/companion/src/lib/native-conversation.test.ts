@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  NativeCommandReceipt,
-  NativeSessionEvent,
-  NativeSessionReadResult,
-} from '@farmslot/protocol';
+import type { NativeSessionEvent, NativeSessionReadResult } from '@farmslot/protocol';
 import { nativeTimeline, nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
 import {
@@ -13,12 +9,12 @@ import {
   nativeAwayFromEnd,
   nativeConversationWritable,
   nativeFollowAction,
-  nativeRetryAvailable,
   nativeTranscriptItemKey,
   nativeTranscriptItemType,
   nativeTranscriptList,
   planIncomingDraftRequest,
   resolveRestoredConversationControls,
+  type SavedConversationControls,
 } from './native-conversation';
 
 function event(
@@ -142,26 +138,6 @@ test("the message field stays open while a streaming worker's history only waits
   );
 });
 
-test('a queued message waits for its turn instead of offering a retry', () => {
-  const receipt = (
-    state: NativeCommandReceipt['state'],
-    queued?: boolean,
-  ): NativeCommandReceipt => ({
-    generation: 'generation',
-    commandId: 'command',
-    state,
-    submitted: !queued,
-    accepted: false,
-    ...(queued ? { queued } : {}),
-  });
-  assert.equal(nativeRetryAvailable(undefined), true);
-  assert.equal(nativeRetryAvailable(receipt('pending')), true);
-  assert.equal(nativeRetryAvailable(receipt('unknown')), true);
-  assert.equal(nativeRetryAvailable(receipt('pending', true)), false);
-  assert.equal(nativeRetryAvailable(receipt('accepted')), false);
-  assert.equal(nativeRetryAvailable(receipt('completed')), false);
-});
-
 test("the conversation list drops a closed fold's tools and keeps its keys", () => {
   const tool = (sequence: number, type: NativeSessionEvent['type']): NativeSessionEvent => ({
     ...event(sequence, type),
@@ -256,7 +232,7 @@ test('an Ask draft arriving before AsyncStorage restore completes never wipes sa
   });
   assert.deepEqual(resolved, {
     draft: 'Inspect blocked run-42',
-    pending: savedPending,
+    pending: [savedPending],
     queued: [savedQueued],
     responses: ['req-1', 'req-2'],
     appliedSeq: 1,
@@ -289,7 +265,7 @@ test('a queued one-shot Ask draft overrides an existing empty saved draft while 
   });
   assert.deepEqual(resolved, {
     draft: 'Diagnose failed run-501',
-    pending: savedPending,
+    pending: [savedPending],
     queued: [],
     responses: ['req-a'],
     appliedSeq: undefined,
@@ -302,12 +278,24 @@ test('a queued one-shot Ask draft overrides an existing empty saved draft while 
   });
   assert.deepEqual(normal, {
     draft: 'Existing unsent note',
-    pending: savedPending,
+    pending: [savedPending],
     queued: [],
     responses: ['req-a'],
     appliedSeq: undefined,
     shouldPersist: false,
   });
+});
+
+test('restoring reads the outbox after the one message an older version saved', () => {
+  const command = (commandId: string) => ({ commandId, generation: 'gen-1', text: commandId });
+  const restore = (saved: SavedConversationControls<ReturnType<typeof command>>) =>
+    resolveRestoredConversationControls({ saved }).pending.map((item) => item.commandId);
+  assert.deepEqual(restore({ draft: '', responses: [], pending: command('old') }), ['old']);
+  assert.deepEqual(
+    restore({ draft: '', responses: [], outbox: [command('first'), command('second')] }),
+    ['first', 'second'],
+  );
+  assert.deepEqual(restore({ draft: '', responses: [] }), []);
 });
 
 test('preserveExisting Ask Co-Pilot handoffs keep non-empty unsent user text while overriding empty saved drafts', () => {

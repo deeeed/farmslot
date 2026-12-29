@@ -1,5 +1,4 @@
 import type {
-  NativeCommandReceipt,
   NativeSessionEvent,
   NativeSessionInfo,
   NativeSessionReadResult,
@@ -56,11 +55,6 @@ export function nativeConversationWritable(input: {
     !['closed', 'failed', 'closing', 'starting'].includes(session.state) &&
     (session.workerManaged ? input.workerControl : !input.run)
   );
-}
-
-/** A message whose delivery is unconfirmed can be sent again; a queued one waits for its turn. */
-export function nativeRetryAvailable(receipt: NativeCommandReceipt | undefined): boolean {
-  return !receipt || (['pending', 'unknown'].includes(receipt.state) && !receipt.queued);
 }
 
 /**
@@ -202,7 +196,10 @@ export function nativeFollowAction(input: {
 
 export interface SavedConversationControls<TPending = unknown> {
   draft?: string;
+  /** The one message an older version kept; read into `outbox`, never written. */
   pending?: TPending;
+  /** Sent messages the host has not queued or shown yet, oldest first. */
+  outbox?: TPending[];
   queued?: TPending[];
   responses?: string[];
   /** Large pasted texts held beside the draft. */
@@ -238,7 +235,7 @@ export function mergeIncomingConversationDraft(
 
 export interface RestoredConversationControls<TPending = unknown> {
   draft: string;
-  pending: TPending | undefined;
+  pending: TPending[];
   queued: TPending[];
   responses: string[];
   appliedSeq?: number;
@@ -275,7 +272,8 @@ export function resolveRestoredConversationControls<TPending>(input: {
   pendingRequest?: ConversationDraftRequest;
   lastAppliedSeq?: number;
 }): RestoredConversationControls<TPending> {
-  const pending = input.saved?.pending;
+  const legacy = input.saved?.pending;
+  const pending = [...(legacy ? [legacy] : []), ...(input.saved?.outbox ?? [])];
   const queued = input.saved?.queued ?? [];
   const responses = input.saved?.responses ?? [];
   const request = input.pendingRequest;

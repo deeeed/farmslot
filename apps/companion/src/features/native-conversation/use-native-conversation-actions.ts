@@ -1,18 +1,7 @@
 import { useRef } from 'react';
 
-import {
-  Methods,
-  type NativeSessionResponse,
-  type NativeSessionTargetParams,
-} from '@farmslot/protocol';
-import { nativeMessageCancelable, nativeSendLabel } from '@farmslot/protocol/client-cache';
-import {
-  composeComposerMessage,
-  type ComposerReplyTarget,
-} from '@farmslot/protocol/native-session-models/composer-extras';
-
-import type { CompanionDraftAttachment } from '../../lib/native-attachments';
-import type { SavedConversationControls } from '../../lib/native-conversation';
+import { Methods, type NativeSessionResponse } from '@farmslot/protocol';
+import { nativeMessageCancelable } from '@farmslot/protocol/client-cache';
 
 import {
   type AssertControlsFn,
@@ -21,203 +10,20 @@ import {
   conversationStorage,
   errorMessage,
   type MutateFn,
-  type NativeCardSendOutcome,
-  type PendingCommand,
 } from './native-conversation-controller.types';
-import { createPendingCommand } from './native-conversation-controller-helpers';
 import {
-  uploadAttachmentsForSend,
-  type useNativeConversationAttachments,
-} from './use-native-conversation-attachments';
+  type ActionExecutionContext,
+  dismissCommand,
+  retryCommand,
+  runCardSend,
+  runComposerSend,
+} from './native-conversation-outbox';
+import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
-import {
-  deliverCommand,
-  useNativeConversationLifecycle,
-} from './use-native-conversation-lifecycle';
+import { useNativeConversationLifecycle } from './use-native-conversation-lifecycle';
 import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
 import type { useNativeSessionResume } from './use-native-session-resume';
 import type { useNativeSessionSetup } from './use-native-session-setup';
-
-interface ActionExecutionContext {
-  conn: ConversationConnectionContext;
-  storageKey: string;
-  target: NativeSessionTargetParams;
-  writable: boolean;
-  streaming: ReturnType<typeof useNativeConversationStreaming>;
-  drafts: ReturnType<typeof useNativeConversationDrafts>;
-  attachments: ReturnType<typeof useNativeConversationAttachments>;
-  refs: ConversationSharedRefs;
-  assertCurrentControls: AssertControlsFn;
-  mutate: MutateFn;
-  setBusy: (value: boolean) => void;
-  setError: (value: string) => void;
-}
-
-/** Puts a message that never left back where it was written, which may no longer be on screen. */
-async function restoreUnsentMessage(
-  { storageKey, drafts, attachments, refs }: ActionExecutionContext,
-  unsent: Required<Pick<SavedConversationControls<PendingCommand>, 'draft' | 'pastes'>> & {
-    queued: PendingCommand[];
-    responses: string[];
-    reply: ComposerReplyTarget | undefined;
-    files: CompanionDraftAttachment[];
-  },
-): Promise<void> {
-  const { reply, files, ...saved } = unsent;
-  if (refs.currentStorageKey.current !== storageKey) {
-    return conversationStorage.write(storageKey, JSON.stringify(saved));
-  }
-  drafts.pendingRef.current = undefined;
-  drafts.draftRef.current = saved.draft;
-  drafts.setPastes(saved.pastes);
-  attachments.attachmentsRef.current = files;
-  if (refs.alive.current) {
-    drafts.setPending(undefined);
-    drafts.setDraft(saved.draft);
-    drafts.setReply(reply);
-    attachments.setAttachments(files);
-  }
-  return drafts.persist(saved.draft, undefined, saved.responses);
-}
-
-async function runComposerSend(
-  ctx: ActionExecutionContext,
-  delivery?: 'steer',
-  overrideText?: string,
-  format?: (t: string) => string,
-): Promise<void> {
-  const { conn, storageKey, target, writable, streaming, drafts, attachments, refs, setError } =
-    ctx;
-  const hasOverride = overrideText !== undefined && overrideText.trim().length > 0;
-  if (!conn.client || !writable || refs.mutation.current) {
-    if (hasOverride) {
-      await drafts.restoreOverrideDraft(overrideText);
-    } else {
-      await conversationStorage.flush(storageKey).catch((cause) => {
-        if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-          setError(`Cannot save draft: ${errorMessage(cause)}`);
-        }
-      });
-    }
-    return;
-  }
-  let overrideResolved = false;
-  await ctx.mutate(async () => {
-    const trimmed = (overrideText !== undefined ? overrideText : drafts.draftRef.current).trim();
-    const currentAttachments = attachments.attachmentsRef.current;
-    const pastes = drafts.pastesRef.current;
-    const reply = drafts.replyRef.current;
-    const session = streaming.session;
-    if (
-      !session ||
-      !nativeSendLabel(session.state) ||
-      drafts.pendingRef.current ||
-      (!trimmed && !currentAttachments.length && !pastes.length)
-    ) {
-      if (hasOverride) {
-        overrideResolved = true;
-        drafts.draftRef.current = overrideText;
-        if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-          drafts.setDraft(overrideText);
-        }
-        await drafts.persist(overrideText, drafts.pendingRef.current, drafts.responsesRef.current);
-      }
-      return;
-    }
-    const unsent = {
-      draft: trimmed,
-      pastes,
-      queued: drafts.queuedRef.current,
-      responses: drafts.responsesRef.current,
-      reply,
-      files: currentAttachments,
-    };
-    const uploadedRefs = await uploadAttachmentsForSend(
-      currentAttachments,
-      attachments.uploadOneAttachment,
-    );
-    // The uploads may have outlasted this conversation's screen: the composer is another's now.
-    if (refs.currentStorageKey.current !== storageKey) {
-      overrideResolved = true;
-      return restoreUnsentMessage(ctx, unsent);
-    }
-    const composed = composeComposerMessage({ text: trimmed, pastes, reply });
-    const outbound = composed && format ? format(composed) : composed;
-    const command = createPendingCommand(target, session.generation, outbound, uploadedRefs);
-    drafts.pendingRef.current = command;
-    drafts.setPending(command);
-    drafts.draftRef.current = '';
-    drafts.setDraft('');
-    drafts.setPastes([]);
-    drafts.setReply(undefined);
-    attachments.recordSentAttachmentPreviews(currentAttachments);
-    attachments.attachmentsRef.current = [];
-    attachments.setAttachments([]);
-    let issued = false;
-    try {
-      await drafts.persist('', command, drafts.responsesRef.current);
-      ctx.assertCurrentControls('current');
-      issued = true;
-      overrideResolved = true;
-      await deliverCommand(conn.client!, command, delivery);
-    } catch (cause) {
-      // Never sent: the message goes back to the composer instead of waiting on a delivery.
-      if (!issued) {
-        overrideResolved = true;
-        try {
-          await restoreUnsentMessage(ctx, unsent);
-        } catch (storageFailure) {
-          throw new AggregateError([cause, storageFailure], 'Cannot restore the unsent message.');
-        }
-      }
-      throw cause;
-    }
-  }, 'current');
-  if (hasOverride && !overrideResolved) {
-    await drafts.restoreOverrideDraft(overrideText);
-  }
-}
-
-async function runCardSend(
-  ctx: ActionExecutionContext,
-  text: string,
-): Promise<NativeCardSendOutcome> {
-  const { conn, target, streaming, drafts, refs } = ctx;
-  let outcome: NativeCardSendOutcome = { status: 'failed' };
-  await ctx.mutate(async () => {
-    const trimmed = text.trim();
-    const session = streaming.session;
-    if (!session || !nativeSendLabel(session.state) || drafts.pendingRef.current || !trimmed) {
-      return;
-    }
-    const command = createPendingCommand(target, session.generation, trimmed, undefined, 'card');
-    drafts.pendingRef.current = command;
-    drafts.setPending(command);
-    let issued = false;
-    try {
-      await drafts.persist(drafts.draftRef.current, command, drafts.responsesRef.current);
-      ctx.assertCurrentControls('current');
-      issued = true;
-      const result = await deliverCommand(conn.client!, command);
-      outcome =
-        result?.queued && !result.submitted
-          ? { status: 'queued', commandId: result.commandId || command.commandId }
-          : { status: 'submitted' };
-    } catch (cause) {
-      if (!issued) {
-        drafts.pendingRef.current = undefined;
-        if (refs.alive.current) drafts.setPending(undefined);
-        try {
-          await drafts.persist(drafts.draftRef.current, undefined, drafts.responsesRef.current);
-        } catch (storageFailure) {
-          throw new AggregateError([cause, storageFailure], 'Cannot restore pending state.');
-        }
-      }
-      throw cause;
-    }
-  }, 'current');
-  return outcome;
-}
 
 function runSessionRespond(
   ctx: ActionExecutionContext,
@@ -246,7 +52,7 @@ function runSessionRespond(
     drafts.setResponses(answered);
     let issued = false;
     try {
-      await drafts.persist(drafts.draftRef.current, drafts.pendingRef.current, answered);
+      await drafts.persist(drafts.draftRef.current, answered);
       ctx.assertCurrentControls();
       issued = true;
       await conn.client!.request(
@@ -260,7 +66,7 @@ function runSessionRespond(
         drafts.responsesRef.current = unsent;
         if (refs.alive.current) drafts.setResponses(unsent);
         try {
-          await drafts.persist(drafts.draftRef.current, drafts.pendingRef.current, unsent);
+          await drafts.persist(drafts.draftRef.current, unsent);
         } catch (storageFailure) {
           throw new AggregateError([cause, storageFailure], 'Cannot restore the unsent answer.');
         }
@@ -289,8 +95,8 @@ function runCancelQueued(ctx: ActionExecutionContext, commandId: string) {
   return ctx.mutate(async () => {
     const queued = ctx.streaming.snapshot?.commands.find((item) => item.commandId === commandId);
     const { pendingRef, queuedRef } = ctx.drafts;
-    const isLocal = [...queuedRef.current, pendingRef.current].some(
-      (item) => item?.commandId === commandId,
+    const isLocal = [...queuedRef.current, ...pendingRef.current].some(
+      (item) => item.commandId === commandId,
     );
     if (
       (!ctx.streaming.session?.workerManaged || isLocal) &&
@@ -333,11 +139,7 @@ async function runEditQueued(
         );
         drafts.queuedRef.current = updated;
         if (refs.alive.current) drafts.setQueued(updated);
-        await drafts.persist(
-          drafts.draftRef.current,
-          drafts.pendingRef.current,
-          drafts.responsesRef.current,
-        );
+        await drafts.persist(drafts.draftRef.current, drafts.responsesRef.current);
       }
     });
     return { ok: true };
@@ -433,15 +235,8 @@ export function useNativeConversationActions(input: UseNativeConversationActions
   const sendTextRef = useRef(sendText);
   sendTextRef.current = sendText;
 
-  const retry = () =>
-    mutate(async () => {
-      const command = drafts.pendingRef.current;
-      const session = streaming.session;
-      if (!command || !session || command.generation !== session.generation) return;
-      await drafts.persist(drafts.draftRef.current, command, drafts.responsesRef.current);
-      assertCurrentControls('current');
-      await deliverCommand(conn.client!, command);
-    }, 'current');
+  const retry = (commandId: string) => retryCommand(ctx, commandId);
+  const dismiss = (commandId: string) => dismissCommand(ctx, commandId);
 
   const respond = (requestId: string, response: NativeSessionResponse) =>
     runSessionRespond(ctx, requestId, response);
@@ -477,6 +272,7 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     sendText,
     sendTextRef,
     retry,
+    dismiss,
     cancelQueued,
     editQueued,
     steerAllQueued,

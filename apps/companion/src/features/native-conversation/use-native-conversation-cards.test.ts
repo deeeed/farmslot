@@ -87,6 +87,7 @@ async function openConversation(remote: SessionCardReceipts, worker = false) {
   const input: UseNativeConversationCardsInput = {
     client: gateway,
     worker,
+    reopenCardsRef: { current: () => undefined },
     streaming: {
       session,
       snapshot: undefined,

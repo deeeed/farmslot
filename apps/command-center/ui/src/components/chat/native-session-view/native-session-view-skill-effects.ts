@@ -1,6 +1,5 @@
 import { draftWithSkillTokens, skillRunPrompt, skillsForSessionMessage } from '@farmslot/protocol';
 
-import { safeLsSet } from '../../../utils/storage.js';
 import { isNativeSkillsApplyDetail } from '../native-skills-picker-model.js';
 
 import {
@@ -10,6 +9,7 @@ import {
 } from './native-session-view-composer-effects.js';
 import { composerField } from './native-session-view-composer-field.js';
 import { computeCanResumeSend } from './native-session-view-model.js';
+import { trackPendingCommand } from './native-session-view-outbox.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
@@ -67,7 +67,7 @@ function dispatchSkillDirectOrPrefill(
     void host.create(session, { text: message }).then(() => {
       if (host.selectedId !== originSessionId || host.selectedNodeId !== originNodeId) return;
       // Never prefill while a command is tracked for receipt reconciliation (uncertain delivery).
-      if (host.error && !host.localCommand && !host.draft.trim()) {
+      if (host.error && !host.pendingCommands.length && !host.draft.trim()) {
         prefillDraftForCurrentSession(host, prefillWhenUnavailable());
       }
     }, onSendError);
@@ -80,13 +80,10 @@ function dispatchSkillDirectOrPrefill(
     commandId: crypto.randomUUID(),
     text: message,
   };
-  if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
-    host.error =
-      'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
+  if (!trackPendingCommand(host, command)) {
     prefillDraftForCurrentSession(host, prefillWhenUnavailable());
     return;
   }
-  host.localCommand = command;
   void host.deliver(command).catch(onSendError);
 }
 

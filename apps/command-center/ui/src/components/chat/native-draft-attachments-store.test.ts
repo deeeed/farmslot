@@ -40,7 +40,8 @@ Object.assign(globalThis, { document: new EventTarget() });
 
 const { addDraftFiles, removeDraftAttachment } =
   await import('./native-session-view/native-session-view-card-attachment-effects.js');
-const { deliverLocalCommand, sendNativeMessage } =
+const { deliverLocalCommand } = await import('./native-session-view/native-session-view-outbox.js');
+const { sendNativeMessage } =
   await import('./native-session-view/native-session-view-composer-effects.js');
 const { draftToken, markFiles } = await import('./inline-token-draft.js');
 const { loadPastes, pastedDraftItem } = await import('./native-pasted-text.js');
@@ -82,6 +83,7 @@ function view(sessionId: string) {
     } as NativeSessionInfo,
     draft: '',
     draftAttachments: [],
+    pendingCommands: [],
     newSessionAttachments: [],
     sentAttachmentPreviews: new Map<string, string>(),
     isConnected: true,
@@ -225,7 +227,7 @@ test('leaving a session while its send uploads keeps the draft and sends nothing
   open(target.host, 'elsewhere');
   target.uploads.at(-1)!.finish();
   await sending;
-  assert.equal(target.host.localCommand, undefined);
+  assert.deepEqual(target.host.pendingCommands, []);
   assert.equal(readDraftAttachments(key)[0]?.status, 'uploaded');
   assert.ok(live(failed));
 });
@@ -271,7 +273,10 @@ test('an upload from before a resume, or too old for the host, is sent again', a
   assert.equal(target.uploads.length, 2, 'the new generation has no copy of the file');
   target.uploads[1]!.finish();
   await sending;
-  assert.equal(target.host.localCommand?.attachments?.[0]?.attachmentId, attached.attachmentId);
+  assert.equal(
+    target.host.pendingCommands[0]?.attachments?.[0]?.attachmentId,
+    attached.attachmentId,
+  );
 
   assert.ok(currentUploadRef(attached, 'gen-1', attached.staged!.at + 60_000));
   assert.equal(currentUploadRef(attached, 'gen-1', attached.staged!.at + 6 * 3_600_000), undefined);
@@ -354,7 +359,10 @@ test('a first message that fails to send after leaving reports nothing in the op
   await create;
   assert.ok(target.calls.includes(Methods.NATIVE_SESSION_SEND));
   assert.equal(host.error, 'its own error');
-  assert.ok(stored.get('farm:command:send-late'), 'the send is still tracked for its own chat');
+  assert.ok(
+    stored.get('farmslot-native:farm:outbox:send-late'),
+    'the send is still tracked for its own chat',
+  );
 });
 
 test('a late first-upload failure returns its text to a view opened meanwhile', async () => {
@@ -382,7 +390,7 @@ test('editing the draft while send uploads a pending file preserves edits and do
   target.host.draft = `initial ${draftToken(failed.attachmentId)} plus more`;
   target.uploads.at(-1)!.finish();
   await sending;
-  assert.equal(target.host.localCommand, undefined);
+  assert.deepEqual(target.host.pendingCommands, []);
   assert.equal(target.host.draft, `initial ${draftToken(failed.attachmentId)} plus more`);
   assert.equal(readDraftAttachments(key)[0]?.status, 'uploaded');
 });
@@ -478,7 +486,7 @@ test('a resume keeps its whole message stored until the pending command holds it
   target.uploads[1]!.finish();
   await send;
   assert.equal(stored.has('farm:draft:resumed'), false);
-  assert.equal(JSON.parse(stored.get('farm:command:resumed')!).text, `${message}[Image #1]`);
+  assert.equal(JSON.parse(stored.get('farm:outbox:resumed')!)[0].text, `${message}[Image #1]`);
 });
 
 test('a first message storage cannot take waits as a chip in the chat it started', async (t) => {

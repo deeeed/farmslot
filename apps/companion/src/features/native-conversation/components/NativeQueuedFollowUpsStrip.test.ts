@@ -348,3 +348,40 @@ test('queued image messages show their files, in an area that cannot push the in
   assert.equal(markup.match(/companion-native-queued-attachments/g)?.length, 1, 'others: a count');
   assert.deepEqual(stylesById.get('companion-native-queued-rows'), { maxHeight: 220 });
 });
+
+test('messages on their way follow the queued ones, and each unconfirmed one has Retry and Dismiss', async () => {
+  const { NativeQueuedFollowUpsStrip } = await import('./NativeQueuedFollowUpsStrip');
+  pressHandlers.clear();
+  const calls: string[] = [];
+  const item = (commandId: string, state: 'sending' | 'unconfirmed') => ({
+    commandId,
+    text: commandId,
+    attachmentCount: 0,
+    state,
+    deliveryLabel: state === 'sending' ? 'Sending…' : 'Delivery unconfirmed',
+    ...(state === 'unconfirmed' ? { error: 'Request timed out' } : {}),
+  });
+  const render = (outbox: ReturnType<typeof item>[], items: NativeQueuedFollowUp[] = []) =>
+    renderToStaticMarkup(
+      React.createElement(NativeQueuedFollowUpsStrip, {
+        items,
+        outbox,
+        disabled: false,
+        onCancel: () => undefined,
+        onRetry: (id) => void calls.push(`retry ${id}`),
+        onDismiss: (id) => void calls.push(`dismiss ${id}`),
+      }),
+    );
+
+  const sending = render([item('first', 'sending')]);
+  assert.match(sending, /Sending…/);
+  assert.doesNotMatch(sending, /outbox-retry|outbox-dismiss/);
+
+  const mixed = render([item('lost', 'unconfirmed'), item('next', 'sending')], [makeItem()]);
+  assert.match(mixed, /Queued \(3\)/);
+  assert.match(mixed, /Run mobile smoke tests[\s\S]*lost[\s\S]*Request timed out[\s\S]*next/);
+  assert.equal(mixed.match(/companion-native-outbox-retry/g)?.length, 1);
+  pressHandlers.get('companion-native-outbox-retry')?.();
+  pressHandlers.get('companion-native-outbox-dismiss')?.();
+  assert.deepEqual(calls, ['retry lost', 'dismiss lost']);
+});

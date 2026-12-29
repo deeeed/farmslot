@@ -94,7 +94,7 @@ function makeHost(overrides: Partial<NativeSessionViewState> = {}): NativeSessio
     draftAttachments: [],
     receipts: [],
     requests: [],
-    localCommand: null,
+    pendingCommands: [],
     dragOver: false,
     slashActiveIndex: 0,
     slashDismissedDraft: '',
@@ -136,6 +136,7 @@ function renderComposerHtml(
       session,
       composerState,
       queuedFollowUps: [],
+      outbox: [],
       canStop: true,
       slashMatches: [],
       contextFill: null,
@@ -377,6 +378,7 @@ test('Escape in the composer cancels the reply; Shift+Escape and a slash menu ke
         steerAvailable: true,
       }),
       queuedFollowUps: [],
+      outbox: [],
       canStop: true,
       slashMatches,
       contextFill: null,
@@ -401,4 +403,38 @@ test('Escape in the composer cancels the reply; Shift+Escape and a slash menu ke
   assert.equal(press(false, []), undefined);
   assert.equal(press(true, []), replyTarget);
   assert.equal(press(false, [compact]), replyTarget);
+});
+
+test('the composer lists messages on their way and reports the newest one in its footer', () => {
+  const session = makeSession({ state: 'running' });
+  const host = makeHost({ session, draft: 'next' });
+  const composer = renderSessionComposer(host, {
+    session,
+    composerState: resolveCommandCenterComposerState({
+      session,
+      draft: 'next',
+      canSend: true,
+      canStop: true,
+      steerAvailable: true,
+    }),
+    queuedFollowUps: [],
+    outbox: [
+      {
+        commandId: 'cmd-1',
+        text: 'first',
+        attachmentCount: 0,
+        state: 'sending',
+        deliveryLabel: 'Sending…',
+      },
+    ],
+    canStop: true,
+    slashMatches: [],
+    contextFill: null,
+    lastReceipt: undefined,
+    canResume: false,
+  });
+  const html = litText(composer);
+  assert.match(html, /native-queued-strip[\s\S]*native-outbox-item[\s\S]*first[\s\S]*Sending…/);
+  assert.match(html, /data-testid="native-delivery"[^>]*>Sending…</);
+  assert.deepEqual(litBindings(composer, /data-testid="native-send"\s*\?disabled=$/), [false]);
 });

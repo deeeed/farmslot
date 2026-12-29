@@ -31,6 +31,8 @@ export type LocalCommand = {
   editedText?: string;
   attachments?: NativeChatAttachmentRef[];
   origin?: 'composer' | 'card';
+  /** Kept with the message, so a retry reaches the running turn as the first send would. */
+  delivery?: 'steer';
 };
 
 /** Replaced cards: card indexes by timeline entry key. */

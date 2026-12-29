@@ -4,6 +4,7 @@ import test from 'node:test';
 import { Methods, type NativeCommandReceipt, type NativeSessionInfo } from '@farmslot/protocol';
 import {
   canSteerAllQueuedFollowUps,
+  resolveNativeOutbox,
   resolveNativeQueuedFollowUps,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
@@ -326,4 +327,56 @@ test('a steered message waiting on a running tool call renders the waiting note'
   assert.match(note, /Stop interrupts the turn/);
   assert.doesNotMatch(litText(renderSteerWaitingNote(host('Bash'), session, false)), /Stop/);
   assert.equal(litText(renderSteerWaitingNote(host(), session, true)), '');
+});
+
+test('messages on their way show Sending… and only an unconfirmed one offers Retry and Dismiss', () => {
+  const session = makeSession();
+  const outbox = resolveNativeOutbox({
+    session,
+    commands: ['lost', 'moving', 'received', 'earlier'].map((commandId) => ({
+      commandId,
+      generation: commandId === 'earlier' ? 'gen-0' : 'gen-1',
+      text: `${commandId} text`,
+    })),
+    receipts: [
+      {
+        generation: 'gen-1',
+        commandId: 'received',
+        state: 'unknown',
+        submitted: true,
+        accepted: false,
+      },
+    ],
+    events: [],
+    sends: {
+      state: (commandId) =>
+        commandId === 'moving' ? { phase: 'waiting' } : { phase: 'failed', error: 'socket closed' },
+    },
+  });
+  assert.deepEqual(
+    outbox.map((item) => [item.commandId, item.state]),
+    [
+      ['lost', 'unconfirmed'],
+      ['moving', 'sending'],
+    ],
+  );
+  const render = (items: typeof outbox) =>
+    litText(
+      renderQueuedFollowUpsStrip({
+        items: [],
+        outbox: items,
+        disabled: false,
+        onCancel: () => {},
+        onSteerAll: () => {},
+      }),
+    );
+  const both = render(outbox);
+  assert.match(both, /Queued \(2\)/);
+  assert.equal(both.match(/native-outbox-retry/g)?.length, 1);
+  assert.equal(both.match(/native-outbox-dismiss/g)?.length, 1);
+  assert.match(both, /socket closed/);
+  assert.doesNotMatch(both, /native-queued-steer-all/, 'the host has nothing to steer yet');
+  const moving = render(outbox.slice(1));
+  assert.match(moving, /Sending…/);
+  assert.doesNotMatch(moving, /native-outbox-retry/);
 });

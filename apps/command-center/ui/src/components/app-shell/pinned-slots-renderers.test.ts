@@ -22,6 +22,8 @@ import { renderAppShellStyles } from '../app-shell-styles.js';
 import { runListStyles } from '../runs/run-list-styles.js';
 import { workInventoryTableStyles } from '../shared/work-inventory-table-styles.js';
 
+import type { AppShellHost } from './types.js';
+
 // Like Lit's guard: one cached render per pin, re-rendered only when a dependency changes.
 const guardCache = new Map<unknown, { deps: unknown[]; result: unknown }>();
 mock.module('lit/directives/guard.js', {
@@ -568,4 +570,36 @@ test('child lanes list attention, running, then idle, with old closed lanes behi
   assert.match(litText(render()), /Hide archived/);
   click('archived');
   assert.deepEqual(lanes(), open);
+});
+
+test('stale workers show one pill in the section head; errors and unsupported reads a small note', async () => {
+  const { renderWorkerFreshness, renderWorkerReadStatus } =
+    await import('./pinned-slots-status.js');
+  const shell = (status: string, text?: string, error?: { code: string; message: string }) => {
+    const value: AppShellHost = Object.create(null);
+    return Object.assign(value, {
+      pinnedSlots: [{ slotId: 'slot-a', createdAt: now, updatedAt: now }],
+      workerQuery: { belongsToWorkspace: true, retry: () => undefined },
+      workerObservation: { status, error },
+      workerReadDelay: { visible: text ? { kind: 'saved', text } : undefined },
+    });
+  };
+  assert.equal(renderWorkerFreshness(shell('stale')), nothing);
+  const stale = shell('stale', 'Saved workers, 4s old.');
+  const pill = litText(renderWorkerFreshness(stale));
+  assert.match(pill, /data-pinned-workers-freshness="stale"/);
+  assert.match(pill, /title=Saved workers, 4s old\.\s+aria-label=Saved workers, 4s old\./);
+  assert.match(pill, />stale</);
+  // Nothing of it lands between the head and the first card.
+  assert.doesNotMatch(litText(renderWorkerReadStatus(stale)), /<p|stale/);
+
+  const failed = litText(
+    renderWorkerReadStatus(shell('stale', undefined, { code: 'X', message: 'mini: timed out' })),
+  );
+  assert.match(failed, /class="fa-active-runs-note"[^>]*data-pinned-workers-error/);
+  assert.match(failed, /mini: timed out/);
+  assert.match(
+    litText(renderWorkerReadStatus(shell('unsupported'))),
+    /class="fa-active-runs-note">Worker updates are unavailable/,
+  );
 });

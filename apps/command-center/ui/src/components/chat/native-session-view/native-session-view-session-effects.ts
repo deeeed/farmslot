@@ -28,6 +28,7 @@ import { pastedDraftItem, splitDraftItems } from '../native-pasted-text.js';
 import { resolveCreateDraft } from './native-session-view-composer-field.js';
 import { rememberCreatedChat } from './native-session-view-launch-memory.js';
 import { isLaunchReady } from './native-session-view-model.js';
+import { storePendingCommand } from './native-session-view-outbox.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
@@ -244,7 +245,6 @@ async function deliverCreatedFirstPrompt(
     draft: draftAttachmentsKey(host, false),
     text: host.sessionKey(`draft:${session.id}`),
   };
-  const commandKey = host.sessionKey(`command:${session.id}`);
   const stillOpen = openConversation(host);
   const pendingFiles = filesOf(items);
   // A Co-Pilot status update may have opened this session first and recovered them into its draft.
@@ -276,7 +276,7 @@ async function deliverCreatedFirstPrompt(
     text: markFiles(firstPrompt, items),
     ...(uploaded.uploadedRefs.length ? { attachments: uploaded.uploadedRefs } : {}),
   };
-  if (!safeLsSet(commandKey, JSON.stringify(command))) {
+  if (!storePendingCommand(host, command)) {
     const committed = await commitDraftFiles(keys.draft, uploaded.migratedDrafts);
     putDraftAttachments(keys.draft, uploaded.migratedDrafts);
     keepUnsentFirstPrompt(host, firstPrompt, keys, stillOpen());
@@ -291,7 +291,6 @@ async function deliverCreatedFirstPrompt(
     saveDraftFiles(keys.draft, pendingFiles, readDraftAttachments(keys.draft));
   }
   keepSentPreviews(host, uploaded.migratedDrafts);
-  if (stillOpen()) host.localCommand = command;
   const recovered = host.recoveredFirstPrompt;
   if (
     recovered?.sessionId === command.sessionId &&
@@ -445,7 +444,7 @@ export async function implementPlan(host: NativeSessionViewState, plan: string):
     !host.connected ||
     !host.historyCurrent ||
     !host.inputAllowed ||
-    host.localCommand
+    host.pendingCommands.length
   ) {
     return;
   }
@@ -473,7 +472,7 @@ export async function implementPlan(host: NativeSessionViewState, plan: string):
     commandId: crypto.randomUUID(),
     text: nativeImplementPrompt(plan),
   };
-  const stored = safeLsSet(host.sessionKey(`command:${created.id}`), JSON.stringify(command));
+  const stored = storePendingCommand(host, command);
   host.selectRouted(created.id, created.executionNodeId);
   host.session = created;
   void host.refreshSessions();

@@ -303,7 +303,7 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
     session: baseSession,
     snapshot: undefined,
     events: [],
-    pending: undefined,
+    pending: [],
     attachments: [uploadingAttachment],
     pastes: [],
     draft: 'Hi',
@@ -317,7 +317,7 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
     session: baseSession,
     snapshot: undefined,
     events: [],
-    pending: undefined,
+    pending: [],
     attachments: [{ ...uploadingAttachment, status: 'uploaded', progress: 1 }],
     pastes: [],
     draft: '   ',
@@ -330,7 +330,7 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
     session: baseSession,
     snapshot: undefined,
     events: [],
-    pending: undefined,
+    pending: [],
     attachments: [],
     pastes: [{ id: 'p1', text: 'a wall of logs' }],
     draft: '',
@@ -353,7 +353,7 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
         text: 'Queued prompt',
       },
     ],
-    pending,
+    pending: [pending],
     attachments: [],
     pastes: [],
     draft: '',
@@ -361,7 +361,7 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
     busy: false,
   });
   assert.equal(pendingHidden.pendingText, undefined);
-  assert.equal(pendingHidden.canSendInput, false);
+  assert.equal(pendingHidden.canSendInput, true, 'a message on its way does not hold the next');
 });
 
 const sent = (text: string, origin?: 'card') =>
@@ -407,12 +407,16 @@ test('a message steered into a running command frees the composer before the com
     text: pending.text,
   };
   assert.equal(
-    reconcileSentCommands({ pending, queued: [], snapshot: snapshotWith([receipt]) }),
+    reconcileSentCommands({ pending: [pending], queued: [], snapshot: snapshotWith([receipt]) }),
     undefined,
   );
   assert.deepEqual(
-    reconcileSentCommands({ pending, queued: [], snapshot: snapshotWith([receipt], [shown]) }),
-    { pending: undefined, queued: [], returned: [] },
+    reconcileSentCommands({
+      pending: [pending],
+      queued: [],
+      snapshot: snapshotWith([receipt], [shown]),
+    }),
+    { pending: [], queued: [], returned: [] },
   );
 });
 
@@ -421,28 +425,28 @@ test('queued messages free the composer and keep their text until the host settl
   const second = sent('Second follow-up');
   const queued = (commandId: string) => receiptFor(commandId, { queued: true });
   const afterFirst = reconcileSentCommands({
-    pending: first,
+    pending: [first],
     queued: [],
     snapshot: snapshotWith([queued(first.commandId)]),
   });
-  assert.deepEqual(afterFirst, { pending: undefined, queued: [first], returned: [] });
-  // The next message is unconfirmed: it alone locks the composer.
+  assert.deepEqual(afterFirst, { pending: [], queued: [first], returned: [] });
+  // The next message is unconfirmed: it stays in the outbox.
   assert.equal(
     reconcileSentCommands({
-      pending: second,
+      pending: [second],
       queued: [first],
       snapshot: snapshotWith([queued(first.commandId)]),
     }),
     undefined,
   );
   const both = snapshotWith([queued(first.commandId), queued(second.commandId)]);
-  assert.deepEqual(reconcileSentCommands({ pending: second, queued: [first], snapshot: both }), {
-    pending: undefined,
+  assert.deepEqual(reconcileSentCommands({ pending: [second], queued: [first], snapshot: both }), {
+    pending: [],
     queued: [first, second],
     returned: [],
   });
   assert.equal(
-    reconcileSentCommands({ pending: undefined, queued: [first, second], snapshot: both }),
+    reconcileSentCommands({ pending: [], queued: [first, second], snapshot: both }),
     undefined,
   );
 });
@@ -453,20 +457,20 @@ test('a queued message the host drops unseen returns its text, except a card rep
   const dropped = (commandId: string) => receiptFor(commandId, { state: 'failed' });
   assert.deepEqual(
     reconcileSentCommands({
-      pending: undefined,
+      pending: [],
       queued: [typed, card],
       snapshot: snapshotWith([dropped(typed.commandId), dropped(card.commandId)]),
     }),
-    { pending: undefined, queued: [], returned: ['Typed follow-up'] },
+    { pending: [], queued: [], returned: ['Typed follow-up'] },
   );
   // Submitted before it failed: the conversation shows it, so nothing goes back.
   assert.deepEqual(
     reconcileSentCommands({
-      pending: undefined,
+      pending: [],
       queued: [typed],
       snapshot: snapshotWith([receiptFor(typed.commandId, { state: 'failed', submitted: true })]),
     }),
-    { pending: undefined, queued: [], returned: [] },
+    { pending: [], queued: [], returned: [] },
   );
 });
 
@@ -478,7 +482,7 @@ test('an edit made by another client is what comes back when the message is canc
     receiptFor(original.commandId, { state: 'failed', outcome: 'cancelled' }),
   ]);
   const step = (tracked: PendingCommand[], snapshot: typeof cancelled) =>
-    reconcileSentCommands({ pending: undefined, queued: tracked, snapshot });
+    reconcileSentCommands({ pending: [], queued: tracked, snapshot });
 
   const edited = step([original], queued('Check the iOS build'));
   assert.ok(edited);
@@ -497,7 +501,7 @@ test('an edit made by another client is what comes back when the message is canc
 test('text returned during another send waits until that send has replaced the draft', () => {
   const first = sent('First follow-up');
   const input = {
-    pending: undefined,
+    pending: [],
     queued: [first],
     snapshot: snapshotWith([receiptFor(first.commandId, { state: 'failed' })]),
   };
@@ -507,11 +511,60 @@ test('text returned during another send waits until that send has replaced the d
   const second = sent('Second follow-up');
   assert.deepEqual(
     reconcileSentCommands({
-      pending: second,
+      pending: [second],
       queued: [],
       snapshot: snapshotWith([receiptFor(second.commandId, { queued: true })]),
       sending: true,
     })?.queued,
     [second],
   );
+});
+
+test('each message of the outbox is reconciled on its own, in the order it was sent', () => {
+  const [first, second, third] = [sent('one'), sent('two'), sent('three')];
+  const queuedSecond = snapshotWith([receiptFor(second.commandId, { queued: true })]);
+  assert.deepEqual(
+    reconcileSentCommands({ pending: [first, second, third], queued: [], snapshot: queuedSecond }),
+    { pending: [first, third], queued: [second], returned: [] },
+    'an unanswered first message does not hold back the ones after it',
+  );
+  const dropped = snapshotWith([receiptFor(first.commandId, { state: 'failed' })]);
+  assert.deepEqual(
+    reconcileSentCommands({ pending: [first, second], queued: [], snapshot: dropped }),
+    { pending: [second], queued: [], returned: ['one'] },
+  );
+});
+
+test('a message that never left comes back when the session moves to a new generation', () => {
+  const [issued, waiting] = [sent('issued'), sent('waiting')];
+  const snapshot = {
+    ...snapshotWith([]),
+    session: { ...baseSession, generation: 'gen-2', state: 'running' as const },
+  };
+  assert.deepEqual(
+    reconcileSentCommands({
+      pending: [issued, waiting],
+      queued: [],
+      snapshot,
+      unsent: (commandId) => commandId === waiting.commandId,
+    }),
+    { pending: [], queued: [], returned: ['waiting'] },
+  );
+});
+
+test('the transcript shows the first message the host has and the conversation does not', () => {
+  const [unreported, submitted] = [sent('unreported'), sent('submitted')];
+  const status = deriveComposerStatus({
+    session: baseSession,
+    snapshot: snapshotWith([receiptFor(submitted.commandId, { submitted: true })]),
+    events: [],
+    pending: [unreported, submitted],
+    attachments: [],
+    pastes: [],
+    draft: 'next',
+    writable: true,
+    busy: false,
+  });
+  assert.equal(status.pendingText, 'submitted');
+  assert.equal(status.canSend, true);
 });

@@ -2,7 +2,6 @@ import { html, nothing } from 'lit';
 
 import {
   dropTextLinkParts,
-  type NativeCommandReceipt,
   type NativeSessionInfo,
   type NativeTurnUsage,
   type RunCreateParams,
@@ -13,7 +12,6 @@ import {
   nativeDeliveryLabel,
   nativeEntryPreview,
   nativeImplementableKey,
-  nativeMessageCancelable,
   type NativeMessagePreview,
   nativeMessagePreview,
   nativeMessageShown,
@@ -22,6 +20,7 @@ import {
   nativePlanStepMark,
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
+import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { gateway } from '../../../gateway-client.js';
 import { getState } from '../../../state.js';
@@ -125,8 +124,12 @@ export function renderPlanEntry(
   const compactImplementable =
     host.compact &&
     host.session &&
-    nativeImplementableKey(host.session, host.rows, host.requests, Boolean(host.localCommand)) ===
-      entry.key;
+    nativeImplementableKey(
+      host.session,
+      host.rows,
+      host.requests,
+      host.pendingCommands.length > 0,
+    ) === entry.key;
   return html`<span class="meta">Proposed plan</span>
     <div class="text">
       ${renderMessageBody(
@@ -355,35 +358,29 @@ export function renderTimelineEntry(
   </article>`;
 }
 
-export function renderPendingLocalCommand(
-  host: NativeSessionViewState,
-  session: NativeSessionInfo,
-  lastReceipt: NativeCommandReceipt | undefined,
-) {
-  if (!host.localCommand || nativeMessageShown(host.transcript.events, host.localCommand.commandId))
-    return nothing;
-  return html`<article class="user">
-    <span class="author-badge">You · ${nativeDeliveryLabel(lastReceipt)}</span>
-    <div class="text">
-      ${renderMessageAttachments(host.localCommand.attachments, host.sentAttachmentPreviews)}
-      ${host.localCommand.text
-        ? renderMessageBody(
-            host,
-            host.localCommand.text,
-            nativeMessagePreview(host.localCommand.text),
-            host.localCommand.commandId,
-          )
-        : nothing}
-    </div>
-    ${nativeMessageCancelable(session, lastReceipt)
-      ? html`<button
-          class="message-toggle"
-          data-testid="native-edit"
-          ?disabled=${!host.connected || !host.inputAllowed || host.busy}
-          @click=${() => host.editQueued()}
-        >
-          Edit
-        </button>`
-      : nothing}
-  </article>`;
+/** The messages the host has and the conversation does not show yet. Queued ones are in the strip. */
+export function renderPendingCommands(host: NativeSessionViewState) {
+  return host.pendingCommands.map((command) => {
+    const receipt = host.receipts.find((item) => item.commandId === command.commandId);
+    if (
+      !receipt ||
+      isNativeReceiptActivelyQueued(receipt) ||
+      nativeMessageShown(host.transcript.events, command.commandId)
+    )
+      return nothing;
+    return html`<article class="user">
+      <span class="author-badge">You · ${nativeDeliveryLabel(receipt)}</span>
+      <div class="text">
+        ${renderMessageAttachments(command.attachments, host.sentAttachmentPreviews)}
+        ${command.text
+          ? renderMessageBody(
+              host,
+              command.text,
+              nativeMessagePreview(command.text),
+              command.commandId,
+            )
+          : nothing}
+      </div>
+    </article>`;
+  });
 }

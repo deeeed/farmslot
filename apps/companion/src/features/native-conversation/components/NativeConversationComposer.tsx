@@ -1,7 +1,6 @@
 import { memo, useCallback } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 
-import { nativeDeliveryLabel } from '@farmslot/protocol/client-cache';
 import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../../lib/native-attachments';
@@ -84,31 +83,16 @@ function ComposerStatusBanners({
           Read-only: no live input owner
         </Text>
       ) : null}
-      {vm.pending ? (
-        <View style={styles.pendingRow}>
-          <Text testID="companion-native-delivery" style={[styles.muted, { flex: 1 }]}>
-            {nativeDeliveryLabel(vm.receipt)}
-          </Text>
-          {vm.canRetry ? (
-            <Pressable
-              testID="companion-native-retry"
-              accessibilityRole="button"
-              disabled={!vm.writable || vm.busy}
-              style={styles.compactAction}
-              onPress={composerState.handleRetryPending}
-            >
-              <Text style={styles.compactActionText}>Retry</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
       <NativeQueuedFollowUpsStrip
         items={vm.queuedFollowUps ?? []}
+        outbox={vm.outbox}
         attachments={vm.queuedAttachments}
         attachmentPreviewUris={vm.sentAttachmentPreviews}
         disabled={!vm.writable || vm.busy}
         onSteer={vm.canStop ? composerState.handleStop : undefined}
         onCancel={composerState.handleCancelQueued}
+        onRetry={composerState.handleRetryOutbox}
+        onDismiss={composerState.handleDismissOutbox}
         onEdit={composerState.handleEditQueued}
         onSteerAll={
           canSteerAllQueuedFollowUps(vm.session, vm.queuedFollowUps ?? [], vm.requests)

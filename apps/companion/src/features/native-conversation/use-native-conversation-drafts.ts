@@ -1,5 +1,6 @@
 import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 'react';
 
+import { nativeMessageShown } from '@farmslot/protocol/client-cache';
 import type {
   ComposerPaste,
   ComposerReplyTarget,
@@ -24,10 +25,11 @@ import {
   type PersistControlsFn,
 } from './native-conversation-controller.types';
 import { reconcileSentCommands } from './native-conversation-controller-helpers';
+import { nativeSends } from './native-conversation-sends';
 
 interface DraftRefs {
   draftRef: MutableRefObject<string>;
-  pendingRef: MutableRefObject<PendingCommand | undefined>;
+  pendingRef: MutableRefObject<PendingCommand[]>;
   queuedRef: MutableRefObject<PendingCommand[]>;
   responsesRef: MutableRefObject<string[]>;
   pastesRef: MutableRefObject<ComposerPaste[]>;
@@ -39,7 +41,7 @@ interface DraftRefs {
 
 interface DraftSetters {
   setDraft: (value: string) => void;
-  setPending: (value: PendingCommand | undefined) => void;
+  setPending: (value: PendingCommand[]) => void;
   setQueued: (value: PendingCommand[]) => void;
   setResponses: (value: string[]) => void;
   setPastes: (value: ComposerPaste[]) => void;
@@ -65,8 +67,7 @@ function useDraftRestorationEffect(input: {
     let restoring = true;
     draftRefs.restoredStorageKeyRef.current = undefined;
     setters.setReady(false);
-    setters.setPending(undefined);
-    draftRefs.pendingRef.current = undefined;
+    setters.setPending([]);
     setters.setQueued([]);
     draftRefs.queuedRef.current = [];
     setters.setResponses([]);
@@ -97,7 +98,6 @@ function useDraftRestorationEffect(input: {
         draftRefs.appliedDraftSeqRef.current = resolved.appliedSeq;
         draftRefs.draftRef.current = resolved.draft;
         setters.setDraft(resolved.draft);
-        draftRefs.pendingRef.current = resolved.pending;
         setters.setPending(resolved.pending);
         draftRefs.queuedRef.current = resolved.queued;
         setters.setQueued(resolved.queued);
@@ -106,7 +106,7 @@ function useDraftRestorationEffect(input: {
         setters.setPastes(parsed?.pastes ?? []);
         draftRefs.restoredStorageKeyRef.current = storageKey;
         if (resolved.shouldPersist) {
-          await persist(resolved.draft, resolved.pending, resolved.responses);
+          await persist(resolved.draft, resolved.responses);
           if (!refs.alive.current || !restoring) return;
         }
         setters.setReady(true);
@@ -160,13 +160,11 @@ function useIncomingDraftRequestEffect(input: {
     draftRefs.appliedDraftSeqRef.current = plan.request.seq;
     draftRefs.draftRef.current = mergedDraft;
     setDraft(mergedDraft);
-    void persist(mergedDraft, draftRefs.pendingRef.current, draftRefs.responsesRef.current).catch(
-      (cause) => {
-        if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-          setError(`Cannot save draft: ${errorMessage(cause)}`);
-        }
-      },
-    );
+    void persist(mergedDraft, draftRefs.responsesRef.current).catch((cause) => {
+      if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+        setError(`Cannot save draft: ${errorMessage(cause)}`);
+      }
+    });
   }, [draftRequest, persist, storageKey, refs, draftRefs, setDraft, setError]);
 }
 
@@ -180,7 +178,7 @@ function usePendingReconciliationEffect(input: {
   refs: ConversationSharedRefs;
   draftRefs: DraftRefs;
   setDraft: (value: string) => void;
-  setPending: (value: PendingCommand | undefined) => void;
+  setPending: (value: PendingCommand[]) => void;
   setQueued: (value: PendingCommand[]) => void;
   setError: (value: string) => void;
 }) {
@@ -205,11 +203,21 @@ function usePendingReconciliationEffect(input: {
       pending: draftRefs.pendingRef.current,
       queued: draftRefs.queuedRef.current,
       snapshot,
+      unsent: (commandId) => nativeSends.unsent(commandId),
       // `busy` runs this again once the send is over.
       sending: refs.mutation.current,
     });
     if (!next) return;
-    draftRefs.pendingRef.current = next.pending;
+    const left = draftRefs.pendingRef.current.filter((item) => !next.pending.includes(item));
+    for (const { commandId } of left) nativeSends.forget(commandId);
+    // Settled without a receipt, as when the session moved to a new generation.
+    refs.reopenCardsRef.current(
+      left.filter(
+        ({ commandId }) =>
+          !snapshot.commands.some((receipt) => receipt.commandId === commandId) &&
+          !nativeMessageShown(snapshot.events, commandId),
+      ),
+    );
     setPending(next.pending);
     draftRefs.queuedRef.current = next.queued;
     setQueued(next.queued);
@@ -220,13 +228,11 @@ function usePendingReconciliationEffect(input: {
       draftRefs.draftRef.current = draft;
       setDraft(draft);
     }
-    void persist(draftRefs.draftRef.current, next.pending, draftRefs.responsesRef.current).catch(
-      (cause) => {
-        if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-          setError(errorMessage(cause));
-        }
-      },
-    );
+    void persist(draftRefs.draftRef.current, draftRefs.responsesRef.current).catch((cause) => {
+      if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+        setError(errorMessage(cause));
+      }
+    });
   }, [
     caughtUp,
     snapshot,
@@ -246,7 +252,7 @@ function usePendingReconciliationEffect(input: {
 /** The conversation's draft, sent messages and answers, with refs that read their latest value. */
 function useDraftState(initialDraft: string, setError: (value: string) => void) {
   const [draft, setDraft] = useState(initialDraft);
-  const [pending, setPending] = useState<PendingCommand>();
+  const [pending, setPendingState] = useState<PendingCommand[]>([]);
   const [queued, setQueued] = useState<PendingCommand[]>([]);
   const [responses, setResponses] = useState<string[]>([]);
   const [pastes, setPastesState] = useState<ComposerPaste[]>([]);
@@ -275,7 +281,10 @@ function useDraftState(initialDraft: string, setError: (value: string) => void) 
   }).current;
   const setters = useRef<DraftSetters>({
     setDraft,
-    setPending,
+    setPending: (value) => {
+      pendingRef.current = value;
+      setPendingState(value);
+    },
     setQueued,
     setResponses,
     setPastes: (value) => {
@@ -341,10 +350,10 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
   const { setDraft, setPending, setQueued, setResponses, setPastes, setReply } = setters;
 
   const persist = useCallback<PersistControlsFn>(
-    async (text, command, answered, debounced = false) => {
+    async (text, answered, debounced = false) => {
       const content = JSON.stringify({
         draft: text,
-        pending: command,
+        ...(pendingRef.current.length ? { outbox: pendingRef.current } : {}),
         queued: queuedRef.current,
         responses: answered,
         ...(pastesRef.current.length ? { pastes: pastesRef.current } : {}),
@@ -353,7 +362,7 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
         ? conversationStorage.writeDebounced(storageKey, content)
         : conversationStorage.write(storageKey, content));
     },
-    [storageKey, queuedRef, pastesRef],
+    [storageKey, pendingRef, queuedRef, pastesRef],
   );
 
   useDraftRestorationEffect({
@@ -397,7 +406,7 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
     try {
       await conversationStorage.transition(storageKey, async () => {
         if (refs.currentStorageKey.current !== storageKey) return;
-        await persist(text, pendingRef.current, responsesRef.current);
+        await persist(text, responsesRef.current);
       });
     } catch (storageFailure) {
       if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
@@ -409,15 +418,13 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
   const setDraftAction = (value: string) => {
     draftRef.current = value;
     setDraft(value);
-    void persist(value, pendingRef.current, responsesRef.current, true).catch((cause) => {
+    void persist(value, responsesRef.current, true).catch((cause) => {
       if (refs.alive.current) setError(`Cannot save draft: ${errorMessage(cause)}`);
     });
   };
 
   const saveDraftAction = () =>
-    persist(draftRef.current, pendingRef.current, responsesRef.current).catch((cause) =>
-      setError(errorMessage(cause)),
-    );
+    persist(draftRef.current, responsesRef.current).catch((cause) => setError(errorMessage(cause)));
 
   return {
     draft,

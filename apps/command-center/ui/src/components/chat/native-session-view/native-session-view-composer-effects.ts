@@ -1,11 +1,5 @@
-import {
-  Methods,
-  type NativeChatAttachmentRef,
-  type NativeCommandReceipt,
-  type NativeSessionInfo,
-  type NativeSessionSendResult,
-} from '@farmslot/protocol';
-import { nativeMessageCancelable, nativeMessageDropped } from '@farmslot/protocol/client-cache';
+import { Methods, type NativeChatAttachmentRef, type NativeSessionInfo } from '@farmslot/protocol';
+import { nativeMessageCancelable } from '@farmslot/protocol/client-cache';
 
 import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { navigateHash } from '../../../utils/url-state.js';
@@ -15,7 +9,7 @@ import {
   orderDraftItems,
   placeDraftTokens,
 } from '../inline-token-draft.js';
-import type { DraftNativeAttachment } from '../native-attachments.js';
+import { currentUploadRef, type DraftNativeAttachment } from '../native-attachments.js';
 import type { NativeQueuedFollowUp } from '../native-composer-actions.js';
 import {
   type NativeDisplayMode,
@@ -49,6 +43,7 @@ import {
   currentVoiceComposerScope,
   isLaunchReady,
 } from './native-session-view-model.js';
+import { trackPendingCommand } from './native-session-view-outbox.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
@@ -144,22 +139,6 @@ export function applyQuickSteerChip(
     field?.focus();
     field?.setSelectionRange(field.value.length, field.value.length);
   });
-}
-
-/** Releases the sent message; one the host failed without submitting goes back to the composer. */
-export function releaseLocalCommand(
-  host: NativeSessionViewState,
-  receipt?: NativeCommandReceipt,
-): void {
-  const command = host.localCommand;
-  const text = command?.text;
-  safeLsRemove(host.sessionKey(`command:${host.selectedId}`));
-  safeLsRemove(host.legacyCopilotSessionKey(`command:${host.selectedId}`));
-  host.localCommand = undefined;
-  host.reconcileQueuedCardReceipts(receipt ? [receipt] : undefined);
-  if (!text || !nativeMessageDropped(receipt) || command?.origin === 'card') return;
-  host.draft = [text, host.draft.trim()].filter(Boolean).join('\n\n');
-  safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
 }
 
 /** Move only unsent composer text, pasted or typed, when the operator changes launch targets. */
@@ -277,6 +256,12 @@ export async function sendNativeMessage(
   const revision = host.revision;
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   for (const item of currentAttachments) {
+    // No wait for a file already on the host: the draft clears before a second Send can read it.
+    const staged = currentUploadRef(item, host.session.generation);
+    if (staged) {
+      uploadedRefs.push(staged);
+      continue;
+    }
     const ref = await uploadDraftAttachment(host, item.attachmentId);
     // The view moved to another conversation, or the draft changed while uploading: keep edits.
     if (revision !== host.revision || host.draft !== sentDraft || host.replyTarget !== reply) {
@@ -300,64 +285,18 @@ export async function sendNativeMessage(
     generation: host.session.generation,
     commandId: crypto.randomUUID(),
     text: markFiles(text, items),
+    ...(delivery ? { delivery } : {}),
     ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
   };
-  if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
-    host.error =
-      'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
-    return;
-  }
+  if (!trackPendingCommand(host, command)) return;
   if (items.length) {
     keepSentPreviews(host, currentAttachments);
     releaseDraftAttachments(draftAttachmentsKey(host, false), items);
   }
   if (host.replyTarget === reply) host.replyTarget = undefined;
-  host.localCommand = command;
   host.draft = '';
   safeLsRemove(host.sessionKey(`draft:${command.sessionId}`));
-  await host.deliver(command, delivery);
-}
-
-/** Sends a command already kept as this session's pending message. */
-export async function deliverLocalCommand(
-  host: NativeSessionViewState,
-  command: LocalCommand,
-  delivery?: 'steer',
-): Promise<NativeSessionSendResult | undefined> {
-  const revision = host.revision;
-  // A first message can finish uploading after the reader opened another conversation.
-  const shown =
-    host.selectedId === command.sessionId && host.selectedNodeId === command.executionNodeId;
-  if (shown) host.error = '';
-  try {
-    return await host.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
-      sessionId: command.sessionId,
-      executionNodeId: command.executionNodeId,
-      commandId: command.commandId,
-      text: command.text,
-      ...(command.attachments?.length
-        ? { attachments: command.attachments.map((att) => ({ attachmentId: att.attachmentId })) }
-        : {}),
-      ...(delivery ? { delivery } : {}),
-      ...(host.worker ? { worker: host.workerControl } : {}),
-    });
-  } catch (error) {
-    if (shown && revision === host.revision) {
-      host.error = `${(error as Error).message}. Delivery is unconfirmed; this message will not be resent.`;
-    }
-    return undefined;
-  } finally {
-    host.schedule(0);
-  }
-}
-
-/** Edit: the host removes the queued message, and its release puts the text back here. */
-export async function editQueuedCommand(host: NativeSessionViewState): Promise<void> {
-  const commandId = host.localCommand?.commandId;
-  const receipt = host.receipts.find((item) => item.commandId === commandId);
-  if (commandId && nativeMessageCancelable(host.session, receipt)) {
-    await runSessionAction(host, Methods.NATIVE_SESSION_CANCEL, { commandId });
-  }
+  await host.deliver(command);
 }
 
 export async function cancelQueuedFollowUp(

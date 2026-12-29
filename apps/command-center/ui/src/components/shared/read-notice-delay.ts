@@ -8,7 +8,10 @@ export class ReadNoticeDelay {
   private latest?: ProgressReadNotice;
   private timer?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly changed: () => void) {}
+  constructor(
+    private readonly changed: () => void,
+    private readonly delayMs = 1000,
+  ) {}
 
   update(notice?: ProgressReadNotice): void {
     this.latest = notice;
@@ -28,7 +31,7 @@ export class ReadNoticeDelay {
         this.timer = undefined;
         this.visible = this.latest;
         this.changed();
-      }, 1000);
+      }, this.delayMs);
     }
   }
 

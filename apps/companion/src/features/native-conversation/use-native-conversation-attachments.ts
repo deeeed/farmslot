@@ -42,7 +42,6 @@ import {
   errorMessage,
   type GatewayClient,
   type NativeConversationParams,
-  type PendingCommand,
   type PersistControlsFn,
 } from './native-conversation-controller.types';
 import { collectSentAttachmentPreviewPatch } from './native-conversation-controller-helpers';
@@ -54,13 +53,11 @@ interface SharedIntakeEffectInput {
   ready: boolean;
   session: NativeSessionInfo | undefined;
   writable: boolean;
-  pending: PendingCommand | undefined;
   busy: boolean;
   multimodal: NativeMultimodalCapabilities;
   refs: ConversationSharedRefs;
   attachmentsRef: MutableRefObject<CompanionDraftAttachment[]>;
   draftRef: MutableRefObject<string>;
-  pendingRef: MutableRefObject<PendingCommand | undefined>;
   responsesRef: MutableRefObject<string[]>;
   setDraft: (value: string) => void;
   persist: PersistControlsFn;
@@ -79,13 +76,11 @@ function useSharedIntakeEffect(input: SharedIntakeEffectInput) {
     ready,
     session,
     writable,
-    pending,
     busy,
     multimodal,
     refs,
     attachmentsRef,
     draftRef,
-    pendingRef,
     responsesRef,
     setDraft,
     persist,
@@ -108,7 +103,6 @@ function useSharedIntakeEffect(input: SharedIntakeEffectInput) {
       session &&
       writable &&
       nativeSendLabel(session.state) &&
-      !pending &&
       !busy;
     if (!canStage) return;
     const queued = peekCopilotShares(authorityEpoch).filter(
@@ -118,10 +112,7 @@ function useSharedIntakeEffect(input: SharedIntakeEffectInput) {
     for (const entry of queued) stagingShareIdsRef.current.add(entry.id);
     const keyAtStart = refs.currentStorageKey.current;
     const stillTargeted = () =>
-      refs.alive.current &&
-      refs.currentStorageKey.current === keyAtStart &&
-      !refs.mutation.current &&
-      !pendingRef.current;
+      refs.alive.current && refs.currentStorageKey.current === keyAtStart && !refs.mutation.current;
     void stageSharedEntriesForComposer({
       entries: queued,
       capabilities: multimodal,
@@ -138,7 +129,7 @@ function useSharedIntakeEffect(input: SharedIntakeEffectInput) {
         const merged = mergeIncomingConversationDraft(draftRef.current, text, true);
         draftRef.current = merged;
         setDraft(merged);
-        void persist(merged, pendingRef.current, responsesRef.current).catch((cause) => {
+        void persist(merged, responsesRef.current).catch((cause) => {
           if (stillTargeted()) setError(`Cannot save draft: ${errorMessage(cause)}`);
         });
       },
@@ -155,8 +146,6 @@ function useSharedIntakeEffect(input: SharedIntakeEffectInput) {
     consumeSharedIntake,
     draftRef,
     multimodal,
-    pending,
-    pendingRef,
     persist,
     ready,
     refs,
@@ -338,9 +327,7 @@ export interface UseNativeConversationAttachmentsInput {
   refs: ConversationSharedRefs;
   drafts: {
     ready: boolean;
-    pending: PendingCommand | undefined;
     draftRef: MutableRefObject<string>;
-    pendingRef: MutableRefObject<PendingCommand | undefined>;
     responsesRef: MutableRefObject<string[]>;
     setDraft: (value: string) => void;
     persist: PersistControlsFn;
@@ -387,13 +374,11 @@ export function useNativeConversationAttachments(input: UseNativeConversationAtt
     ready: drafts.ready,
     session: input.session,
     writable: input.writable,
-    pending: drafts.pending,
     busy: input.busy,
     multimodal: input.multimodal,
     refs: input.refs,
     attachmentsRef,
     draftRef: drafts.draftRef,
-    pendingRef: drafts.pendingRef,
     responsesRef: drafts.responsesRef,
     setDraft: drafts.setDraft,
     persist: drafts.persist,

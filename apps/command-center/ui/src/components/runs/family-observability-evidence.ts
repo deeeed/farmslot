@@ -1,4 +1,6 @@
 import {
+  type EvalRunDisplay,
+  evalTrialKind,
   type FamilyObservabilityArtifact,
   type FamilyObservabilityRunSummary,
   type FlowType,
@@ -38,7 +40,7 @@ export interface EvidenceGroup {
 
 type FamilyRunEvidenceSummary = Pick<
   FamilyObservabilityRunSummary,
-  'runId' | 'flowType' | 'lane' | 'ticketOrPr' | 'slotId' | 'createdAt'
+  'runId' | 'flowType' | 'lane' | 'ticketOrPr' | 'slotId' | 'createdAt' | 'evalDisplay'
 >;
 
 interface FamilyEvidenceSnapshot {
@@ -49,6 +51,7 @@ interface RunBadgeSummary {
   flowType: FlowType;
   lane: RunLane;
   ticketOrPr: string;
+  evalDisplay?: EvalRunDisplay;
 }
 
 export function isEvalCandidateSummary(run: Pick<RunBadgeSummary, 'lane' | 'ticketOrPr'>): boolean {
@@ -56,7 +59,7 @@ export function isEvalCandidateSummary(run: Pick<RunBadgeSummary, 'lane' | 'tick
 }
 
 export function familyRunBadgeLabel(run: RunBadgeSummary): string {
-  if (isEvalCandidateSummary(run)) return evalCandidateLabel(run.flowType);
+  if (isEvalCandidateSummary(run)) return evalCandidateLabel(run.flowType, evalTrialKind(run));
   return run.lane === 'comparison' ? 'COMPARE' : flowLabel(run.flowType);
 }
 

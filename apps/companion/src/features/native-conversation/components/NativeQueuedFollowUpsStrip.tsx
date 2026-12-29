@@ -4,9 +4,9 @@ import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } fro
 import type { NativeChatAttachmentRef } from '@farmslot/protocol';
 import {
   formatNativeQueuedAttachmentCount,
-  formatNativeQueuedHeader,
   formatNativeQueuedTruncatedNotice,
   NATIVE_QUEUED_LEGACY_HINT,
+  type NativeOutboxItem,
   type NativeQueuedFollowUp,
   nativeQueuedRowStatus,
   summarizeNativeQueuedFollowUp,
@@ -15,7 +15,9 @@ import {
 import { colors } from '../../../lib/theme';
 
 import { NativeMessageAttachments } from './NativeMessageAttachments';
+import { NativeOutboxRows } from './NativeOutboxRows';
 import { queuedStripStyles as styles } from './NativeQueuedFollowUpsStrip.styles';
+import { NativeQueuedStripHeader } from './NativeQueuedStripHeader';
 
 export type QueuedEditResult = { ok: true } | { ok: false; error: string };
 
@@ -31,6 +33,8 @@ const QUEUE_HEIGHT_SHARE = 0.22;
 
 export interface NativeQueuedFollowUpsStripProps {
   items: readonly NativeQueuedFollowUp[];
+  /** Messages still on their way to the host, listed after the ones it holds. */
+  outbox?: readonly NativeOutboxItem[];
   /** Files of the messages this client sent, by command. The host only reports a count. */
   attachments?: Readonly<Record<string, readonly NativeChatAttachmentRef[]>>;
   attachmentPreviewUris?: Readonly<Record<string, string>>;
@@ -39,6 +43,8 @@ export interface NativeQueuedFollowUpsStripProps {
   onCancel: (item: NativeQueuedFollowUp) => void;
   onEdit?: (item: NativeQueuedFollowUp, text: string) => Promise<QueuedEditResult>;
   onSteerAll?: (items: readonly NativeQueuedFollowUp[]) => void;
+  onRetry?: (commandId: string) => void;
+  onDismiss?: (commandId: string) => void;
 }
 
 export function toggleQueuedFollowUpExpanded(
@@ -370,6 +376,7 @@ function QueuedRows({ children }: { children: ReactNode }) {
  */
 export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStrip({
   items,
+  outbox = [],
   attachments,
   attachmentPreviewUris,
   disabled,
@@ -377,6 +384,8 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
   onCancel,
   onEdit,
   onSteerAll,
+  onRetry,
+  onDismiss,
 }: NativeQueuedFollowUpsStripProps) {
   const [expandedById, setExpandedById] = useState<Readonly<Record<string, boolean>>>({});
   const [editState, setEditState] = useState<QueuedEditState | undefined>();
@@ -429,7 +438,8 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
     }
   }, [editState, items, onEdit]);
 
-  if (!items.length) return null;
+  const total = items.length + outbox.length;
+  if (!total) return null;
 
   const activeEdit =
     editState && items.some((item) => item.commandId === editState.commandId)
@@ -438,29 +448,15 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
 
   return (
     <View testID="companion-native-queued-strip" style={styles.strip}>
-      <View testID="companion-native-queued-header" style={styles.queueHeader}>
-        <Text style={styles.queueHeaderCount}>{formatNativeQueuedHeader(items.length)}</Text>
-        {items.length >= 2 && onSteerAll ? (
-          <Pressable
-            testID="companion-native-queued-steer-all"
-            accessibilityRole="button"
-            accessibilityLabel={`Steer all (${items.length})`}
-            accessibilityHint="Interrupt current turn and send all queued messages together"
-            accessibilityState={{ disabled: disabled || Boolean(activeEdit?.saving) }}
-            disabled={disabled || Boolean(activeEdit?.saving)}
-            style={[
-              styles.steerButton,
-              (disabled || Boolean(activeEdit?.saving)) && styles.disabled,
-            ]}
-            onPress={() => {
-              setEditState(undefined);
-              onSteerAll(items);
-            }}
-          >
-            <Text style={styles.steerButtonText}>Steer all ({items.length})</Text>
-          </Pressable>
-        ) : null}
-      </View>
+      <NativeQueuedStripHeader
+        total={total}
+        steerable={onSteerAll ? items.length : 0}
+        disabled={disabled || Boolean(activeEdit?.saving)}
+        onSteerAll={() => {
+          setEditState(undefined);
+          onSteerAll?.(items);
+        }}
+      />
       <QueuedRows>
         {items.map((item) => (
           <QueuedFollowUpRow
@@ -482,6 +478,14 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
             onEditCancel={handleEditCancel}
           />
         ))}
+        <NativeOutboxRows
+          items={outbox}
+          attachments={attachments}
+          attachmentPreviewUris={attachmentPreviewUris}
+          disabled={disabled}
+          onRetry={onRetry}
+          onDismiss={onDismiss}
+        />
       </QueuedRows>
     </View>
   );

@@ -82,7 +82,10 @@ export function storageKeyForView(host: NativeSessionViewState, suffix: string):
 }
 
 /** Session-scoped storage key (drafts, delivery locks, response locks), invariant across Co-Pilot/native view modes. */
-export function sessionStorageKeyForView(host: NativeSessionViewState, suffix: string): string {
+export function sessionStorageKeyForView(
+  host: Pick<NativeSessionViewState, 'worker' | 'storageScope' | 'selectedNodeId'>,
+  suffix: string,
+): string {
   if (host.worker)
     return `farmslot-native:${host.storageScope}:worker:${nativeWorkerViewKey(host.worker)}:${suffix}`;
   const scopedSuffix =
@@ -331,13 +334,15 @@ export function storedLocalCommand(
   const commandId = 'commandId' in value ? Reflect.get(value, 'commandId') : undefined;
   const text = 'text' in value ? Reflect.get(value, 'text') : undefined;
   const editedText = 'editedText' in value ? Reflect.get(value, 'editedText') : undefined;
+  const delivery = 'delivery' in value ? Reflect.get(value, 'delivery') : undefined;
   if (
     sessionId === selectedId &&
     executionNodeId === selectedNodeId &&
     typeof generation === 'string' &&
     typeof commandId === 'string' &&
     typeof text === 'string' &&
-    (editedText === undefined || typeof editedText === 'string')
+    (editedText === undefined || typeof editedText === 'string') &&
+    (delivery === undefined || delivery === 'steer')
   ) {
     return value as LocalCommand;
   }
@@ -401,8 +406,7 @@ export function computeCanResumeSend(
     host.connected &&
     host.historyCurrent &&
     !host.invalidDelivery &&
-    !host.busy &&
-    !host.localCommand,
+    !host.busy,
   );
 }
 

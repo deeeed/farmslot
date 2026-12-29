@@ -22,7 +22,6 @@ import {
   savePersistedCardReceipt,
   syncedCardReceipt,
 } from '../../../utils/native-session-card-receipts.js';
-import { safeLsSet } from '../../../utils/storage.js';
 import {
   currentUploadRef,
   extractFilesFromDataTransfer,
@@ -46,6 +45,8 @@ import {
   currentAttachmentTarget,
   currentMultimodalCapabilities,
 } from './native-session-view-model.js';
+import { trackPendingCommand } from './native-session-view-outbox.js';
+import { nativeSends } from './native-session-view-sent-commands.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
@@ -119,17 +120,15 @@ export async function sendInteractiveReply(
     text: trimmed,
     origin: 'card',
   };
-  if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
-    host.error =
-      'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
-    return { status: 'failed' };
-  }
-  host.localCommand = command;
+  if (!trackPendingCommand(host, command)) return { status: 'failed' };
   const result = await host.deliver(command);
+  // Unconfirmed: the reply may have arrived, and its Retry sends the same one. The card waits on it.
+  if (!result && nativeSends.state(command.commandId)?.phase === 'failed')
+    return { status: 'queued', commandId: command.commandId };
   if (host.revision !== originRevision || host.session?.id !== originSession.id) {
     return { status: 'failed' };
   }
-  if (!result || host.error) return { status: 'failed' };
+  if (!result) return { status: 'failed' };
   if (result.queued && !result.submitted) {
     return { status: 'queued', commandId: result.commandId || command.commandId };
   }
@@ -145,6 +144,13 @@ export async function handleInteractiveCardSubmit(
   const originSessionId = host.session?.id;
   const outcome = await sendInteractiveReply(host, detail.replyText);
   if (host.revision !== originRevision || host.session?.id !== originSessionId) {
+    // Read back when the conversation reopens.
+    if (typeof outcome === 'object' && outcome.status === 'queued')
+      savePersistedCardReceipt(cardKey, {
+        phase: 'queued',
+        commandId: outcome.commandId,
+        summary: detail.summary,
+      });
     return { status: 'failed' };
   }
   if (typeof outcome === 'object' && outcome.status === 'queued') {

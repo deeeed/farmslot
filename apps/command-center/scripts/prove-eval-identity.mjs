@@ -1,6 +1,6 @@
 // Eval runs name their source for operators, end to end: a private gateway, real typing and clicks.
 // A trial recorded before the display existed is named from its manifest; one whose manifest is gone
-// and an ordinary run read as before.
+// and an ordinary run read as before. Review and proof trials are badged by their kind.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-eval-identity.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
@@ -12,8 +12,13 @@ const TICKETS = {
   earlier: 'EVAL-40A1B2C3D4E5',
   recorded: 'EVAL-41F6E5D4C3B2',
   lost: 'EVAL-49999999AAAA',
+  review: 'EVAL-42B3C4D5E6F7',
+  proof: 'EVAL-43C4D5E6F7A8',
   plain: 'APP-7',
 };
+
+/** A review runs as `dev` and a proof as `qa`; their badges name the trial, not that flow. */
+const BADGES = ['EVAL · DEV', 'EVAL · DEV', 'EVAL · DEV', 'EVAL · PROOF', 'EVAL · REVIEW'];
 
 const STATE = `const label=n=>text(id('eval-run-'+n));
   const list=all.find(e=>e.tagName==='RUN-LIST'&&shown(e));
@@ -22,6 +27,8 @@ const STATE = `const label=n=>text(id('eval-run-'+n));
   return {list:Boolean(list),
     tickets:${JSON.stringify(Object.values(TICKETS))}.filter(t=>body.includes(t)),
     rows:summaries.map(text),heading:text(all.find(e=>e.tagName==='H2'&&shown(e))),identities:ids('eval-run-identity').length,blind:ids('eval-run-blind').length,
+    badges:all.filter(e=>e.children.length===0&&shown(e)&&/^EVAL · \\w+$/.test(text(e))).map(text),
+    wrapped:all.filter(e=>shown(e)&&e.classList?.contains('flow-badge')&&e.getBoundingClientRect().height>20).map(text),
     arms:ids('eval-run-arm').map(text),
     title:text(id('run-detail-eval-title')),source:label('source'),href:id('eval-run-source')?.href??'',
     arm:label('arm'),jira:label('jira'),opaque:label('opaque-id'),task:label('task')};`;
@@ -42,13 +49,15 @@ async function openList({ page, drive }) {
 async function proveList({ page, drive }, name) {
   const { reach, shot } = drive;
   await openList({ page, drive });
-  const seen = await reach((s) => only(...Object.keys(TICKETS))(s) && s.identities === 2, 'runs');
+  const seen = await reach((s) => only(...Object.keys(TICKETS))(s) && s.identities === 4, 'runs');
   assert.ok(
     seen.rows.some((row) => row.includes(TITLE)),
     JSON.stringify(seen.rows),
   );
-  assert.equal(seen.blind, 2);
-  assert.deepEqual([...seen.arms].sort(), ['core + assets', 'core + social-ai']);
+  assert.equal(seen.blind, 4);
+  assert.deepEqual([...seen.arms].sort(), ['core', 'core', 'core + assets', 'core + social-ai']);
+  assert.deepEqual([...seen.badges].sort(), BADGES);
+  assert.deepEqual(seen.wrapped, [], 'each badge fits its column on one line');
   await shot(name);
   log(name);
 }

@@ -1,0 +1,2 @@
+- `prove-queue-outbox.mjs` proves back-to-back message queueing and the pinned freshness pill against a held and a stopped gateway.
+- `prove-eval-identity.mjs` covers the review and proof trial badges.

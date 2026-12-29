@@ -171,7 +171,7 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
   @state() replyTarget?: ComposerReplyTarget;
   @state() dragOver = false;
   sentAttachmentPreviews = new Map<string, string>();
-  @state() localCommand?: LocalCommand;
+  @state() pendingCommands: LocalCommand[] = [];
   @state() queuedCommands: LocalCommand[] = [];
   @state() connected = false;
   @state() caughtUp = false;
@@ -417,7 +417,6 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
       this.inputAllowed &&
       !this.invalidDelivery &&
       !this.busy &&
-      !this.localCommand &&
       !!nativeSendLabel(this.session?.state)
     );
   }
@@ -441,14 +440,9 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
     resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
   ): Promise<void>;
   abstract send(delivery?: 'steer'): Promise<void>;
-  abstract deliver(
-    command: LocalCommand,
-    delivery?: 'steer',
-  ): Promise<NativeSessionSendResult | undefined>;
-  abstract releaseLocalCommand(receipt?: NativeCommandReceipt): void;
+  abstract deliver(command: LocalCommand): Promise<NativeSessionSendResult | undefined>;
   abstract setApprovalMode(approvalMode: NativeApprovalMode): Promise<void>;
   abstract implement(plan: string): Promise<void>;
-  abstract editQueued(): Promise<void>;
   abstract respond(event: NativeSessionEvent, response: NativeSessionResponse): Promise<void>;
   abstract responseDisabled(event: NativeSessionEvent): boolean;
   abstract followTimeline(before: number): void;

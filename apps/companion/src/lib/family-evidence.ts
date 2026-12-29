@@ -1,4 +1,5 @@
 import {
+  evalTrialKind,
   type FamilyObservabilityArtifact,
   type FamilyObservabilityRunSummary,
   isRunEvidenceVideoArtifact,
@@ -51,7 +52,7 @@ export interface FamilyEvidenceGroup {
 
 export type FamilyRunEvidenceSummary = Pick<
   FamilyObservabilityRunSummary,
-  'runId' | 'flowType' | 'lane' | 'ticketOrPr' | 'slotId' | 'createdAt' | 'diffStat'
+  'runId' | 'flowType' | 'lane' | 'ticketOrPr' | 'slotId' | 'createdAt' | 'diffStat' | 'evalDisplay'
 >;
 
 interface CaptureBatch {
@@ -91,7 +92,7 @@ export function familyEvidenceKindLabel(kind: FamilyEvidenceKind): string {
 
 export function familyRunBadgeLabel(run: FamilyRunEvidenceSummary): string {
   if (run.lane === 'comparison' && /^EVAL-/i.test(run.ticketOrPr)) {
-    return evalCandidateLabel(run.flowType);
+    return evalCandidateLabel(run.flowType, evalTrialKind(run));
   }
   if (run.lane === 'comparison') return 'COMPARE';
   if (run.flowType === 'fix-bug') return 'FIX';

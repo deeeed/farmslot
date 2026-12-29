@@ -321,27 +321,17 @@ export function NativeConversation({
   useEffect(() => {
     if (!quickSendRequest || quickSendRequest.seq <= handledQuickSendSeqRef.current) return;
     if (!screen.viewModel.session || !screen.viewModel.connected) return;
-    if (screen.viewModel.canSendInput && !screen.viewModel.busy && !screen.viewModel.pending) {
+    const { draft, pastes, attachments, reply } = screen.viewModel;
+    // A send takes all the composer holds, so what is written there gets the text added instead.
+    const composing = draft.trim() || pastes.length || attachments.length || reply;
+    if (screen.viewModel.canSendInput && !screen.viewModel.busy && !composing) {
       handledQuickSendSeqRef.current = quickSendRequest.seq;
       void effectiveActions.send(undefined, quickSendRequest.text);
     } else if (screen.viewModel.writable) {
       handledQuickSendSeqRef.current = quickSendRequest.seq;
-      screen.actions.setDraft(
-        mergeIncomingConversationDraft(screen.viewModel.draft, quickSendRequest.text, true),
-      );
+      screen.actions.setDraft(mergeIncomingConversationDraft(draft, quickSendRequest.text, true));
     }
-  }, [
-    effectiveActions,
-    quickSendRequest,
-    screen.actions,
-    screen.viewModel.busy,
-    screen.viewModel.canSendInput,
-    screen.viewModel.connected,
-    screen.viewModel.draft,
-    screen.viewModel.pending,
-    screen.viewModel.session,
-    screen.viewModel.writable,
-  ]);
+  }, [effectiveActions, quickSendRequest, screen.actions, screen.viewModel]);
   const linkInventory = useLinkInventory(Boolean(screen.viewModel.session) && focused);
   const effectiveViewModel = useMemo(() => {
     const session = withInventoryWorkLinks(screen.viewModel.session, linkInventory);

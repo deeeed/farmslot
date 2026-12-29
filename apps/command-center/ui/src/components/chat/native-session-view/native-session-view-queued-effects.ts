@@ -7,7 +7,6 @@ import {
 } from '@farmslot/protocol';
 import type { NativeQueuedFollowUp } from '@farmslot/protocol/native-session-models/queued-followups';
 
-import { safeLsSet } from '../../../utils/storage.js';
 import type { QueuedFollowUpEditState } from '../native-queued-controls-ui.js';
 import type { NativeSessionApi } from '../native-workspace.js';
 
@@ -24,7 +23,6 @@ export interface QueuedEffectsHost {
   error: string;
   revision: number;
   receipts: NativeCommandReceipt[];
-  localCommand?: LocalCommand;
   queuedCommands: LocalCommand[];
   worker?: NativeSessionViewState['worker'];
   workerControl?: NativeSessionViewState['workerControl'];
@@ -99,12 +97,6 @@ export async function saveQueuedEdit(host: QueuedEffectsHost): Promise<void> {
       },
     );
     if (revision !== host.revision) return;
-    if (host.localCommand?.commandId === current.commandId) {
-      const { editedText: _previous, ...original } = host.localCommand;
-      const updatedLocal = { ...original, text };
-      host.localCommand = updatedLocal;
-      safeLsSet(host.sessionKey(`command:${updatedLocal.sessionId}`), JSON.stringify(updatedLocal));
-    }
     updateQueuedCommandText(host, current.commandId, text);
     if (result?.receipt) {
       host.receipts = host.receipts.map((entry) =>

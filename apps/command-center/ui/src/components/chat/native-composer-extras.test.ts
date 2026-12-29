@@ -80,7 +80,7 @@ const { renderSessionPeek } =
 const WALL = Array.from({ length: 6 }, (_, index) => `log ${index + 1}`).join('\n');
 
 function view(sessionId: string, overrides: Partial<NativeSessionViewState> = {}) {
-  const delivered: { command: LocalCommand; delivery?: 'steer' }[] = [];
+  const delivered: { command: LocalCommand }[] = [];
   const textarea = new FakeField();
   const host: NativeSessionViewState = Object.create(null);
   Object.assign(host, {
@@ -98,6 +98,7 @@ function view(sessionId: string, overrides: Partial<NativeSessionViewState> = {}
     draft: '',
     prompt: '',
     draftAttachments: [],
+    pendingCommands: [],
     newSessionAttachments: [],
     pastePreviewId: '',
     isConnected: true,
@@ -112,8 +113,8 @@ function view(sessionId: string, overrides: Partial<NativeSessionViewState> = {}
     schedule: () => undefined,
     updateComplete: Promise.resolve(true),
     renderRoot: { querySelector: () => textarea },
-    deliver: async (command: LocalCommand, delivery?: 'steer') => {
-      delivered.push({ command, delivery });
+    deliver: async (command: LocalCommand) => {
+      delivered.push({ command });
       return undefined;
     },
     ...overrides,
@@ -192,7 +193,7 @@ for (const delivery of [undefined, 'steer'] as const) {
     assert.match(litText(renderReplyBanner(host)), /Replying to claude[\s\S]*Which log\?/);
     host.draft = 'this one';
     await sendNativeMessage(host, delivery);
-    assert.equal(delivered[0]?.delivery, delivery);
+    assert.equal(delivered[0]?.command.delivery, delivery);
     assert.equal(
       delivered[0]?.command.text,
       `> Replying to your earlier message:\n> Which log?\n\n${WALL}\n\n${'y'.repeat(400)}\n\nthis one`,

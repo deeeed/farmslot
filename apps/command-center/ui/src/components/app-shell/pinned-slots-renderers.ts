@@ -327,7 +327,11 @@ export function renderPinnedSlotsNav(host: AppShellHost) {
     >
       <div class="fa-active-runs-head">
         <span>Pinned workspaces</span>
-        <span>${nav.countLabel}</span>
+        <span class="fa-active-runs-count"
+          >${extras?.status.renderWorkerFreshness(host) ?? nothing}<span
+            >${nav.countLabel}</span
+          ></span
+        >
       </div>
       ${extras?.status.renderWorkerReadStatus(host) ?? nothing}
       ${nav.emptyLabel
