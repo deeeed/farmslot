@@ -22,40 +22,45 @@ export interface EvalWorkerFactsContext {
   extractEvalWorkerCost?: typeof extractAndPersistSessionCost;
   captureEvalWorkerOutput?: typeof captureRunOutput;
   waitForEvalWorkerProgress?: () => Promise<void>;
-  /** Waits before each new read of an eval worker whose state could not be read. */
-  evalWorkerReconnectDelaysMs?: readonly number[];
+  /** How long, and how often, to read again an eval worker whose state could not be read. */
+  evalWorkerReconnect?: { timeoutMs: number; pollMs: number };
 }
 
 // A node reconnects within seconds of a gateway restart; until then its worker reads as unproven.
-const EVAL_WORKER_RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000];
+const EVAL_WORKER_RECONNECT = { timeoutMs: 60_000, pollMs: 2_000 };
 
 async function waitForEvalWorkerIdle(
   run: Run,
   generation: number,
   context: EvalWorkerFactsContext,
 ): Promise<void> {
-  const reconnectDelays = context.evalWorkerReconnectDelaysMs ?? EVAL_WORKER_RECONNECT_DELAYS_MS;
-  let unprovenReads = 0;
-  for (;;) {
+  const { timeoutMs, pollMs } = context.evalWorkerReconnect ?? EVAL_WORKER_RECONNECT;
+  // From the first unproven answer: that read alone may have spent its whole RPC timeout.
+  let deadline: number | undefined;
+  const owned = () => {
     const current = getRun(run.id);
     if (runSupersededSince(current, generation))
       throw new Error('Eval worker capture was superseded');
-    const progress = await (context.readEvalWorkerProgress ?? readRunProgress)(current!);
+    return current!;
+  };
+  for (;;) {
+    const current = owned();
+    const progress = await (context.readEvalWorkerProgress ?? readRunProgress)(current);
+    // An operator may have replayed or cancelled the run during that remote read.
+    owned();
     if (progress.kind === 'idle') return;
-    const reconnectDelay = reconnectDelays[unprovenReads];
-    if (progress.kind === 'unproven' && reconnectDelay !== undefined) {
-      unprovenReads += 1;
+    if (progress.kind === 'unproven' && Date.now() < (deadline ??= Date.now() + timeoutMs)) {
       updateRunStep(run.id, PipelineSteps.REVIEW, {
         detail: 'Waiting for the worker node to reconnect',
       });
-      await delay(reconnectDelay);
+      await delay(Math.min(pollMs, Math.max(0, deadline - Date.now())));
       continue;
     }
     if (progress.kind !== 'making-progress')
       throw new Error(
         `Eval worker idle is unconfirmed (${progress.kind})${progress.reason ? `: ${progress.reason}` : ''}`,
       );
-    unprovenReads = 0;
+    deadline = undefined;
     updateRunStep(run.id, PipelineSteps.REVIEW, {
       detail: 'Waiting for the first worker turn to finish',
     });

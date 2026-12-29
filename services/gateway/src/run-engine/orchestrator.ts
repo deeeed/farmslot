@@ -45,12 +45,7 @@ import {
 import { isSlotClaimRefusedError } from '../dispatch/slot-scoring.js';
 import { completedRunOutcome } from '../evals/blocked-first-output.js';
 import { reopenPreWorkerTrial, settlePreWorkerTrial } from '../evals/pre-worker-trial.js';
-import {
-  isNodeConnected,
-  waitForNode,
-  withNodeReconnectWait,
-  withoutNodeReconnectWait,
-} from '../fleet/node-rpc.js';
+import { isNodeConnected, waitForNode } from '../fleet/node-rpc.js';
 import { loadFleetStatus, setPrHealthOverlay } from '../fleet/state.js';
 import { executeRepairWorkspaceStep } from '../pr-monitoring/repair-pipeline.js';
 import { prepareIdentityPath } from '../prepare/prepare-identity.js';
@@ -188,6 +183,7 @@ import {
   startSlotStorageReactions,
   type StorageLossEngine,
 } from './slot-storage-loss.js';
+import { withStepReconnectWait } from './step-reconnect.js';
 import { getDiffStat, readTaskArtifactText, readWorkerReport } from './task-artifacts.js';
 import { executeGradeStep, executeWriteTaskStep } from './task-steps.js';
 import {
@@ -1916,36 +1912,23 @@ async function executeStepWithUsage(
       'Run ownership changed before source selection could restart',
     );
     try {
-      const operation = () =>
-        withRunSources(
-          run,
-          () =>
-            step === S.MONITOR
-              ? withoutNodeReconnectWait(() => executeSourcedStep(runId, step, generation))
-              : executeSourcedStep(runId, step, generation),
-          {
+      return await withStepReconnectWait(
+        run,
+        step,
+        (execute) =>
+          withRunSources(run, execute, {
             planning: step === S.FIND_SLOT && !run.reviewWorkspaceTarget,
-          },
-        );
-      if (
-        step === S.WRITE_TASK ||
-        step === S.PREPARE ||
-        step === S.DISPATCH ||
-        step === S.MONITOR ||
-        step === S.COMPLETE ||
-        step === S.FINALIZE ||
-        step === S.HUMAN_GATE
-      ) {
-        return await withNodeReconnectWait(operation, () => {
+          }),
+        () => executeSourcedStep(runId, step, generation),
+        () => {
           const live = current();
           if (
             isGatewayShuttingDown() ||
             ['blocked', 'done', 'failed', 'cancelled', 'paused'].includes(live.status)
           )
             throw new Error('Run stopped while awaiting its execution node');
-        });
-      }
-      return await operation();
+        },
+      );
     } catch (error) {
       if (!(error instanceof SourcePlanRestart)) throw error;
       if (step === S.FIND_SLOT) {

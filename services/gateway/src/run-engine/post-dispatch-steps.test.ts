@@ -2417,7 +2417,7 @@ for (const [name, reads, message] of [
   ],
   [
     'fails when its worker node stays unreachable',
-    ['unproven', 'unproven', 'unproven'],
+    ['unproven'],
     'Eval worker idle is unconfirmed (unproven): No node connected for machine far',
   ],
   [
@@ -2449,10 +2449,9 @@ for (const [name, reads, message] of [
     let captures = 0;
     const review = executeReviewStep(run.id, {
       ...restartReplayContext(),
-      evalWorkerReconnectDelaysMs: [0, 0],
+      evalWorkerReconnect: { timeoutMs: message ? 40 : 2_000, pollMs: 5 },
       readEvalWorkerProgress: async () => {
-        const kind = reads[read++];
-        assert.ok(kind, 'no read after the worker state is settled');
+        const kind = reads[Math.min(read++, reads.length - 1)]!;
         return kind === 'unproven'
           ? { kind, reason: 'No node connected for machine far' }
           : { kind };
@@ -2478,9 +2477,44 @@ for (const [name, reads, message] of [
     });
     if (message) await assert.rejects(review, { message });
     else assert.equal((await review).outputs?.verdict, 'pass');
-    assert.equal(read, reads.length);
+    // An unreachable node is read until the wait ends; any settled state is read once.
+    if (reads.at(-1) === 'unproven') assert.ok(read > 1);
+    else assert.equal(read, reads.length);
     assert.equal(captures, message ? 0 : 1);
   });
+
+test('an eval review replayed during a worker read leaves the new attempt alone', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'eval-superseded-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = createRun({
+    flowType: 'fix-bug',
+    mode: 'autonomous',
+    project: 'generic-project',
+    ticketOrPr: 'EVAL-SUPERSEDED',
+    slotId: 'eval-slot',
+    completionPolicy: 'artifact-only',
+  });
+  t.after(() => deleteTestRunIfPresent(run.id));
+  const { taskFile, engineState } = await firstOutputFixture(root, getRun(run.id)!);
+  updateRun(run.id, { taskFile, engineState });
+  const reviewDetail = () => getRun(run.id)?.steps.find(({ name }) => name === 'review')?.detail;
+  await assert.rejects(
+    executeReviewStep(run.id, {
+      ...restartReplayContext(),
+      evalWorkerReconnect: { timeoutMs: 2_000, pollMs: 5 },
+      readEvalWorkerProgress: async () => {
+        const state = getRun(run.id)!.engineState!;
+        updateRun(run.id, {
+          engineState: { ...state, generation: (state.generation ?? 0) + 1 },
+        });
+        updateRunStep(run.id, 'review', { detail: 'New attempt' });
+        return { kind: 'unproven' };
+      },
+    }),
+    /superseded/,
+  );
+  assert.equal(reviewDetail(), 'New attempt');
+});
 
 test('an eval that spent every review round finalizes with its findings, without an operator hold', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'eval-spent-rounds-'));
