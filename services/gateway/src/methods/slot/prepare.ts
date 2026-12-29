@@ -144,6 +144,7 @@ import {
 } from './prepare-lockfile-drift.js';
 import { nestedCheckoutRetention } from './prepare-nested-checkouts.js';
 import {
+  buildDepsSentinelRemoveCommand,
   buildDepsSentinelWriteCommand,
   checkPrepareRequirement,
   expandPrepareProfileHook,
@@ -597,6 +598,12 @@ async function slotPrepareInner(
   // Subshell form keeps the wrapper safe inside `a && b` chains.
   const withProfileEnv = (cmd: string): string =>
     `( ${prepareHookEnvExports(profileName(), params.flowType).join('; ')}; ${cmd} )`;
+
+  const clearDepsSentinel = async (): Promise<void> => {
+    const r = await execOnSlot(vars, buildDepsSentinelRemoveCommand(vars.remoteRepo, runtimeDir));
+    if (r.exitCode !== 0)
+      throw new Error(`could not clear the deps sentinel on ${vars.slotId}: ${r.stderr.trim()}`);
+  };
 
   const expandPrepareHook = (hookName: string): string => {
     const cmd = expandPrepareProfileHook(hookName, prepareProfile, projectJson, vars, projectVars);
@@ -1194,6 +1201,8 @@ async function slotPrepareInner(
       `${branch || 'HEAD'} reset to requested start ref ${resolvedStartRef.resolvedSha}`,
     );
   };
+  // Before isolation too: it parks this ignored file and restore would return the stale one.
+  if (blindReview) await clearDepsSentinel();
   if (branch) await opts?.beforeBranchSetup?.();
   if (branch && opts?.preserveBranch) {
     if (current !== branch) await waitForSlotGitIndex(vars, execOnSlot);
@@ -1843,7 +1852,9 @@ async function slotPrepareInner(
             ).exitCode === 0
         : undefined,
     );
-    await execOnSlot(vars, buildDepsSentinelWriteCommand(vars.remoteRepo, runtimeDir));
+    // A blind review's install skips the project's other setup, so it never counts as current.
+    if (blindReview) await clearDepsSentinel();
+    else await execOnSlot(vars, buildDepsSentinelWriteCommand(vars.remoteRepo, runtimeDir));
     step('deps', `Dependencies installed (log: ${depsLogPath})`);
   }
 

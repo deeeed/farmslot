@@ -255,6 +255,13 @@ checkout below the home directory would find them again. The terminal launch als
 operator's `UserPromptSubmit` hooks, and does not start if its settings cannot be installed. Its `/compact` command is off as well;
 automatic compaction still runs. Other runners have no such switch here.
 
+Prepare uses the built-in `blind-review` profile, unless the run names one: the `git` and `deps`
+phases only, so the reviewer reads the dependency versions its checkout locks. The project's
+`post_merge_install` hook sees `FARMSLOT_PREPARE_PROFILE=blind-review`, `FARMSLOT_BLIND_NO_SKILLS=1`
+and `SKILLS_SKIP_POSTINSTALL=1`, and should install JS dependencies without native ones (CocoaPods)
+or skills. Such an install never counts as `deps_current`: prepare removes `deps.lock-hash` before
+isolation, so restore cannot return it, and again after the install.
+
 Isolation also parks the ignored `.agents/skills`, `.claude/skills`, `.skills-cache`,
 `.cursor/rules` and `.skills.local`, whatever `blind_keep_ignored` lists. A project's prepare hooks
 may install them again, so dispatch moves that copy to the capsule's `reinstalled-skills/` before

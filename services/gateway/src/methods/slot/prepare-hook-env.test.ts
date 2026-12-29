@@ -23,6 +23,15 @@ test('prepare hooks see the profile and the flow type; a flowless prepare unsets
   ]);
 });
 
+test('only a blind review tells its hooks to install no skills', () => {
+  assert.deepEqual(prepareHookEnvExports('blind-review', 'dev'), [
+    "export FARMSLOT_PREPARE_PROFILE='blind-review'",
+    "export FARMSLOT_FLOW_TYPE='dev'",
+    'export FARMSLOT_BLIND_NO_SKILLS=1',
+    'export SKILLS_SKIP_POSTINSTALL=1',
+  ]);
+});
+
 // The lines run in the hook's shell: a flowless prepare drops a value the gateway's own
 // environment carries, and a flow replaces it.
 test('in a shell, the exports replace or drop an inherited FARMSLOT_FLOW_TYPE', () => {

@@ -36,7 +36,7 @@ export function readinessTarget(
 
 /**
  * Whether this prepare serves a live blind review run that names no profile of its own. Its worker
- * only reads code, so the prepare is the built-in git-only one and needs no runtime of the slot.
+ * only reads code, so the prepare is the built-in Git and JS dependencies one and needs no runtime.
  */
 export function preparesBlindReview(
   params: Pick<SlotPrepareParams, 'runId' | 'prepareProfile'>,
@@ -62,7 +62,7 @@ interface SlotPrepareAdmission {
  *
  * A browser slot first queues for its host's prepare permit, so the checks describe the slot as
  * prepare will find it. Returns the permit's release, which the caller runs when prepare ends.
- * A git-only blind review prepare starts no browser, so it takes no permit.
+ * A blind review prepare starts no browser, so it takes no permit.
  */
 export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<() => void> {
   const { params, vars, signal, stream } = input;

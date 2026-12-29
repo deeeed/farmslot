@@ -156,6 +156,11 @@ export function buildDepsSentinelWriteCommand(repo: string, runtimeDir: string):
   ].join(' && ');
 }
 
+/** Makes deps_current fail until a full deps phase records its install again. */
+export function buildDepsSentinelRemoveCommand(repo: string, runtimeDir: string): string {
+  return `cd ${shellQuote(repo)} && rm -f ${shellQuote(depsSentinelPath(runtimeDir))}`;
+}
+
 /**
  * Last meaningful line a failing probe printed, preferring stdout and falling
  * back to stderr, so requirement failure details carry the probe's own reason
@@ -375,7 +380,7 @@ export async function selectPrepareProfile(
     strict?: boolean;
     /** Requirements the caller proves another way; a pinned run's preflight proves its build. */
     skip?: readonly PrepareRequirement[];
-    /** Take the built-in git-only profile instead of one of the project's. */
+    /** Take the built-in blind review profile instead of one of the project's. */
     blindReview?: boolean;
   },
 ): Promise<PrepareProfileSelection> {
