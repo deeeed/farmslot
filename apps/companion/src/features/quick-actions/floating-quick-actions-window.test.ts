@@ -14,21 +14,24 @@ import { installMinimalDom } from '../../components/minimal-dom.fixtures';
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
+  pointerEvents?: string;
   onPress?: () => void;
   onClose?: () => void;
 }
 const InWindowOverlay = React.createContext(false);
-/** Mounted elements by testID, and whether each is inside the window overlay. */
-const shown = new Map<string, PrimitiveProps & { inOverlay: boolean }>();
+const Touchable = React.createContext(true);
+/** Mounted elements by testID: whether each is inside the window overlay, and takes touches. */
+const shown = new Map<string, PrimitiveProps & { inOverlay: boolean; touchable: boolean }>();
 function Primitive({ children, ...rest }: PrimitiveProps) {
   const inOverlay = useContext(InWindowOverlay);
+  const touchable = useContext(Touchable) && rest.pointerEvents !== 'none';
   const { testID } = rest;
   useLayoutEffect(() => {
     if (!testID) return;
-    shown.set(testID, { ...rest, inOverlay });
+    shown.set(testID, { ...rest, inOverlay, touchable });
     return () => void shown.delete(testID);
   });
-  return React.createElement('div', {}, children);
+  return React.createElement(Touchable.Provider, { value: touchable }, children);
 }
 const overlayModality: unknown[] = [];
 function FullWindowOverlay(props: {
@@ -68,7 +71,12 @@ mock.module('react-native-reanimated', {
 });
 mock.module('@expo/vector-icons', { namedExports: { Ionicons: Primitive } });
 mock.module('expo-clipboard', { namedExports: { setStringAsync: async () => undefined } });
-mock.module('expo-router', { namedExports: { useRouter: () => ({ push() {} }) } });
+mock.module('expo-router', {
+  namedExports: {
+    useRouter: () => ({ push() {} }),
+    usePathname: () => actions.currentRoute.pathname,
+  },
+});
 mock.module('../../components/BottomSheet', {
   namedExports: { useActiveSheetCount: () => 0, useReduceMotionPreference: () => true },
 });
@@ -111,42 +119,65 @@ const actions = {
   voiceTarget: null,
   composerInset: null,
   viewSelection: null,
+  activeOutlet: null,
   handoffPending: false,
 };
 mock.module('./QuickActionsProvider', { namedExports: { useQuickActions: () => actions } });
+mock.module('./quick-actions-context', { namedExports: { useQuickActions: () => actions } });
+mock.module('../../lib/use-workspace-render-access', {
+  namedExports: { useWorkspaceRenderAccess: () => 'farm' },
+});
 mock.module('./use-floating-action-position', {
   namedExports: { useFloatingActionPosition: () => ({ animatedStyle: {}, panGesture: {} }) },
 });
+
+async function mountRoot(run: () => Promise<void>) {
+  const { QuickActionsRoot } = await import('./QuickActionsRoot');
+  const { container, restore } = installMinimalDom();
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(React.createElement(QuickActionsRoot)));
+    await run();
+  } finally {
+    await act(async () => root.unmount());
+    restore();
+  }
+}
 
 for (const [name, copilotOverlay, sheetId] of [
   ['Co-Pilot', true, 'copilot-sheet'],
   ['compact', false, 'compact-sheet'],
 ] as const) {
   test(`the ${name} sheet opens outside the iOS window overlay that holds the button`, async () => {
-    const { FloatingQuickActions } = await import('./FloatingQuickActions');
     flags.copilotOverlay = copilotOverlay;
     overlayModality.length = 0;
-    const { container, restore } = installMinimalDom();
-    const root = createRoot(container);
-    try {
-      await act(async () => root.render(React.createElement(FloatingQuickActions)));
+    await mountRoot(async () => {
       const button = shown.get('companion-quick-actions');
       assert.equal(button?.inOverlay, true, 'the button floats above every screen');
+      assert.equal(button.touchable, true);
       assert.ok(overlayModality.length > 0);
       assert.ok(
         overlayModality.every((modal) => modal === false),
         'the app behind stays accessible',
       );
 
-      await act(async () => button?.onPress?.());
+      await act(async () => button.onPress?.());
       const opened = shown.get(sheetId);
       assert.equal(opened?.inOverlay, false, 'the sheet needs the app view controller');
 
-      await act(async () => opened?.onClose?.());
+      await act(async () => opened.onClose?.());
       assert.equal(shown.has(sheetId), false);
-    } finally {
-      await act(async () => root.unmount());
-      restore();
-    }
+    });
   });
 }
+
+test('the button takes no touches over a native form sheet', async () => {
+  actions.currentRoute.pathname = '/filters';
+  try {
+    await mountRoot(async () => {
+      assert.equal(shown.get('companion-quick-actions')?.touchable, false);
+    });
+  } finally {
+    actions.currentRoute.pathname = '/home';
+  }
+});
