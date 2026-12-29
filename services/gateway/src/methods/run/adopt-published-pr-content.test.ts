@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import {
+  type DeterministicChecklistCheck,
+  FLOW_STEPS,
+  type HumanPublicationAdoptionReceipt,
   reviewDiffHash,
   type ReviewDiffSnapshot,
   reviewSnapshotIdentityText,
@@ -13,15 +17,36 @@ import {
   type RunAdoptPublishedPrParams,
 } from '@farmslot/protocol';
 
+import { privatePool } from '../../core/private-pool.test-support.js';
 import type { GitHubService, RestServiceOpts } from '../../integrations/github-client.js';
 
+// The owned-slot tests below read this file's own slot row and project, never the runner's shared ones.
+const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'adopt-slot-')));
+Object.assign(process.env, {
+  NODE_TEST_CONTEXT: '1', // What FARMSLOT_TEST_STATUS_FILE requires.
+  FARMSLOT_PROJECTS_DIR: path.join(scratch, 'projects'),
+  FARMSLOT_TEST_STATUS_FILE: path.join(scratch, 'status.json'),
+});
+test.after(() => rm(scratch, { recursive: true, force: true }));
 await import('../../runtime/mock-pty.test-support.js');
 const { runAdoptPublishedPr } = await import('./adopt-published-pr.js');
 const { differingPatchFiles } = await import('./publication-content-match.js');
 const { createRun, getRun, updateRun } = await import('../../runs/store.js');
-const { makeReadyGatePackage, deleteTestRunIfPresent } =
+const { makeReadyGatePackage, deleteTestRunIfPresent, retainRunFixture } =
   await import('../../run-engine/test-fixtures.js');
 const { buildCIWatchChainedRunParams } = await import('../../run-engine/ci-watch-chain.js');
+const { collectRunGateReadiness, RunGateNotReadyError } =
+  await import('../../run-engine/gate-prerequisites.js');
+const { executeFinalizeStep } = await import('../../run-engine/finalize-step.js');
+const { latestResolvedHumanGateDecision } = await import('../../run-engine/decision-replay.js');
+const { requiresPublicationApproval } = await import('../../run-engine/publication-policy.js');
+const { adoptedPublicationContinuationRefusals } =
+  await import('../../run-completion/human-publication.js');
+const { beginRunArchive, endRunArchive } = await import('../../run-lifecycle/archive-fence.js');
+const { updateSlotStatus } = await import('../../core/state.js');
+const { DeterministicGateBlockedError, resolveWorkerTerminalContract } =
+  await import('../../tasks/worker-terminal-contract.js');
+type FinalizeStepContext = import('../../run-engine/finalize-step.js').FinalizeStepContext;
 type Dependencies = import('./adopt-published-pr.js').PublicationAdoptionDependencies;
 
 const reviewedHead = 'a'.repeat(40);
@@ -173,6 +198,8 @@ interface GithubOverrides {
   prBranch?: string;
   /** Records every compare path read, to prove the comparison is pinned. */
   compares?: string[];
+  /** The PR's GitHub state (default: merged). */
+  pr?: { state?: 'open' | 'closed'; merged_at?: string | null; draft?: boolean };
 }
 
 function dependencies(
@@ -183,6 +210,7 @@ function dependencies(
     headRepo = 'owner/repo',
     prBranch = 'fix/mobile-perps-configure-order-sheet',
     compares,
+    pr,
     ...rest
   } = overrides;
   return {
@@ -215,6 +243,7 @@ function dependencies(
           state: 'closed',
           merged_at: '2026-11-09T00:10:00Z',
           draft: false,
+          ...pr,
           base: { sha: prBase, repo: { full_name: 'owner/repo' } },
           head: { sha: prHead, ref: prBranch, repo: { full_name: headRepo } },
         } as T;
@@ -310,6 +339,7 @@ test('an attested head whose content also matches is recorded as a content match
     dependencies(republishedDiff),
   );
   assert.equal(result.receipt.match?.type, 'content-match');
+  assert.equal(result.receipt.attested, true);
   assert.match(result.receipt.reason, /CHANGELOG conflict resolved by hand/);
 });
 
@@ -475,4 +505,391 @@ test('per-file comparison ignores line offsets and blob ids, and reports renames
   ].join('\n');
   assert.deepEqual(differingPatchFiles(rename, rename), []);
   assert.deepEqual(differingPatchFiles(rename, ''), ['old.ts -> new.ts']);
+});
+
+const OPEN = { state: 'open', merged_at: null } as const;
+
+/** Post-publication readiness with a stale receipt, missing acceptance and a working worker. */
+async function heldGate(run: Run) {
+  let reads = 0;
+  const readiness = await collectRunGateReadiness(
+    run,
+    null,
+    {
+      deterministic: async () => {
+        reads += 1;
+        throw new DeterministicGateBlockedError('stale', [
+          {
+            code: 'deterministic-stale',
+            prerequisite: 'deterministic',
+            message: 'Step 1 is stale.',
+          },
+        ]);
+      },
+      heldCheckout: async () => {
+        reads += 1;
+        return null;
+      },
+      acceptance: async () => ({ criteria: [], ledger: null, issues: ['Missing acceptance'] }),
+      progress: async () => ({ kind: 'making-progress' }),
+    },
+    'post-publication',
+  );
+  return { codes: readiness.reasons.map((reason) => reason.code), reads };
+}
+
+const OTHER_GUARDS = ['acceptance-incomplete', 'run-work-progressing'];
+
+function withReceipt(run: Run, receipt: HumanPublicationAdoptionReceipt): Run {
+  return {
+    ...run,
+    engineState: {
+      ...run.engineState,
+      publishGate: { ...run.engineState?.publishGate, humanPublicationAdoption: receipt },
+    },
+  };
+}
+
+test('a person attesting a merged PR owes no deterministic receipts, matching content or not', async (t) => {
+  for (const [published, match] of [
+    [resolvedDiff, 'attested'],
+    [republishedDiff, 'content-match'],
+  ] as const) {
+    const { run } = await fixture(t);
+    const { receipt } = await runAdoptPublishedPr(
+      attestedRequest(run),
+      noop,
+      dependencies(published),
+    );
+    assert.equal(receipt.observedState, 'merged');
+    assert.equal(receipt.match?.type, match);
+    assert.equal(receipt.attested, true);
+    assert.deepEqual(await heldGate(getRun(run.id)!), { codes: OTHER_GUARDS, reads: 0 }, match);
+  }
+});
+
+test('stored attested merged receipts without the attested field owe no deterministic receipts', async (t) => {
+  const { run } = await fixture(t);
+  const { receipt } = await runAdoptPublishedPr(
+    attestedRequest(run),
+    noop,
+    dependencies(resolvedDiff),
+  );
+  const { attested: _attested, ...stored } = receipt;
+  assert.deepEqual((await heldGate(withReceipt(run, stored))).codes, OTHER_GUARDS);
+  const { match: _match, ...legacy } = stored;
+  assert.deepEqual((await heldGate(withReceipt(run, legacy))).codes, OTHER_GUARDS);
+});
+
+test('an unattested content match and a service adoption of a merged PR still owe their receipts', async (t) => {
+  const service = { ...approver, subjectKind: 'service' as const };
+  for (const adopter of [approver, service]) {
+    const { run } = await fixture(t);
+    const { receipt } = await runAdoptPublishedPr(
+      contentRequest(run),
+      noop,
+      dependencies(republishedDiff, { authorizePublicationAdoption: () => adopter }),
+    );
+    assert.equal(receipt.observedState, 'merged');
+    assert.equal(receipt.match?.type, 'content-match');
+    assert.equal('attested' in receipt, false);
+    assert.equal(receipt.approver.subjectKind, adopter === service ? 'service' : undefined);
+    const held = await heldGate(getRun(run.id)!);
+    assert.deepEqual(held.codes, ['deterministic-stale', ...OTHER_GUARDS]);
+    // Only a person's word settles them, whatever else the receipt records.
+    const claimed = await heldGate(withReceipt(run, { ...receipt, attested: true }));
+    assert.equal(claimed.codes.includes('deterministic-stale'), adopter === service);
+  }
+});
+
+test('an attested open, draft or closed unmerged PR still owes its receipts', async (t) => {
+  for (const pr of [
+    OPEN,
+    { ...OPEN, draft: true },
+    { state: 'closed', merged_at: null } as const,
+  ]) {
+    const { run } = await fixture(t);
+    const { receipt } = await runAdoptPublishedPr(
+      attestedRequest(run),
+      noop,
+      dependencies(resolvedDiff, { pr }),
+    );
+    assert.equal(receipt.attested, true);
+    assert.equal(receipt.observedState, pr.state);
+    const held = await heldGate(getRun(run.id)!);
+    assert.deepEqual(held.codes, ['deterministic-stale', ...OTHER_GUARDS]);
+  }
+});
+
+function sh(cwd: string, command: string, ...args: string[]) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+let slots = 0;
+/**
+ * A settled run that owns a real slot: its checkout holds a recorded passing receipt that a later
+ * source edit made stale, its retained task has no criteria and its worker's session was released.
+ */
+async function ownedSlotRun(t: test.TestContext, overrides: Partial<Run> = {}): Promise<Run> {
+  const { run } = await fixture(t);
+  const slotId = `adopt-slot-${process.pid}-${(slots += 1)}`;
+  const repo = path.join(scratch, slotId);
+  // The slot's task folder mirrors the gateway's one, which the run's task file names.
+  const taskDir = path.join(repo, '.task', slotId);
+  const ownTaskDir = path.join(scratch, 'projects', run.project, 'tasks', slotId);
+  await mkdir(ownTaskDir, { recursive: true });
+  await mkdir(path.join(taskDir, 'inputs'), { recursive: true });
+  sh(repo, 'git', 'init', '-q', '-b', 'main');
+  await writeFile(path.join(repo, 'app.js'), 'export const value = 1;\n');
+  await writeFile(path.join(ownTaskDir, 'TASK.md'), '# task\n');
+  await writeFile(
+    path.join(taskDir, 'CHECKLIST.md'),
+    '## Checklist\n- [ ] CI [DETERMINISTIC: ci.local_check]\n',
+  );
+  await writeFile(
+    path.join(taskDir, 'inputs', 'worker-terminal-contract.json'),
+    JSON.stringify({
+      ...resolveWorkerTerminalContract(null, 'dev'),
+      deterministicChecks: [
+        {
+          checklist: 'CHECKLIST.md',
+          stepNumber: 1,
+          reference: 'ci.local_check',
+          command: 'echo passed',
+        },
+      ],
+    }),
+  );
+  const mark = path.resolve(
+    import.meta.dirname,
+    '../../../../../packages/agent-runtime/scripts/mark-checklist-step.cjs',
+  );
+  sh(repo, process.execPath, mark, taskDir, '1');
+  await writeFile(path.join(repo, 'app.js'), 'export const value = 2;\n');
+  await writeFile(
+    path.join(scratch, 'projects', run.project, 'project.json'),
+    JSON.stringify({ name: run.project, default_branch: 'main' }),
+  );
+  await writeFile(
+    path.join(privatePool, `${slotId}.json`),
+    JSON.stringify({
+      machine: slotId,
+      project: run.project,
+      platform: 'cli',
+      host: 'localhost',
+      ssh_user: os.userInfo().username,
+      slots: [{ id: slotId, enabled: true, repo, session: slotId, resources: {} }],
+    }),
+  );
+  await writeFile(
+    path.join(scratch, 'status.json'),
+    JSON.stringify({ slots: [{ slot: slotId, status: 'busy', current_run_id: run.id }] }),
+  );
+  updateRun(run.id, {
+    status: 'reconciling',
+    slotId,
+    taskFile: path.join(ownTaskDir, 'TASK.md'),
+    decisions: [],
+    steps: FLOW_STEPS.dev.map((name) => ({ name, status: 'done' })),
+    agentContexts: [
+      {
+        id: 'primary',
+        role: 'primary',
+        label: 'Worker',
+        status: 'complete',
+        runId: run.id,
+        slotId,
+        nativeSession: {
+          sessionId: 'session',
+          executionNodeId: slotId,
+          ownerPrincipalId: 'owner',
+          leaseId: 'lease',
+          commandId: 'command',
+          releasedAt: '2026-11-08T23:00:00Z',
+        },
+      },
+    ],
+    ...overrides,
+  });
+  await retainRunFixture(getRun(run.id)!);
+  return getRun(run.id)!;
+}
+
+/** The production continuation checks, with only the slot release replaced. */
+const live = (overrides: Parameters<typeof dependencies>[1] = {}) =>
+  dependencies(resolvedDiff, {
+    continuationRefusals: undefined,
+    releaseSlot: async () => ({ released: true }),
+    ...overrides,
+  });
+
+test('a stale receipt refuses an attested open PR and lets the merged one complete the run', async (t) => {
+  const open = await ownedSlotRun(t);
+  const refused = await runAdoptPublishedPr(attestedRequest(open), noop, live({ pr: OPEN }));
+  assert.equal(refused.continuation, 'refused');
+  assert.deepEqual(
+    refused.refusals.map((reason) => reason.code),
+    ['deterministic-stale'],
+  );
+  assert.equal(refused.run.status, 'reconciling');
+
+  const merged = await ownedSlotRun(t);
+  const result = await runAdoptPublishedPr(attestedRequest(merged), noop, live());
+  assert.deepEqual(result.refusals, []);
+  assert.equal(result.continuation, 'resumed');
+  assert.equal(result.run.status, 'done');
+});
+
+test('an attested merged PR still answers to every other continuation guard', async (t) => {
+  // Steps that are not settled leave the adopted run waiting, so its guards can be read.
+  const owned = await ownedSlotRun(t, {
+    steps: FLOW_STEPS.dev.map((name) => ({
+      name,
+      status: name === 'ci-watch' ? 'pending' : 'done',
+    })),
+  });
+  const adopted = await runAdoptPublishedPr(attestedRequest(owned), noop, live());
+  assert.equal(adopted.continuation, 'waiting');
+  const run = getRun(owned.id)!;
+  const codes = async (current: Run) =>
+    (await adoptedPublicationContinuationRefusals(current)).map((reason) => reason.code);
+  assert.deepEqual(await codes(run), []);
+
+  const held = structuredClone(run.agentContexts!);
+  delete held[0].nativeSession!.releasedAt;
+  assert.deepEqual(await codes({ ...run, agentContexts: held }), ['run-progress-unconfirmed']);
+  assert.deepEqual(await codes({ ...run, artifactBundle: undefined }), ['acceptance-unreadable']);
+  const decision = {
+    id: 'other',
+    type: 'retrospective' as const,
+    title: '',
+    description: '',
+    actions: [],
+  };
+  assert.deepEqual(
+    await codes({ ...run, decisions: [{ ...decision, createdAt: run.createdAt }] }),
+    ['publication-continuation-waiting'],
+  );
+  assert.deepEqual(
+    await codes({ ...run, sourceProvenance: {} as NonNullable<Run['sourceProvenance']> }),
+    ['publication-continuation-sources-unavailable'],
+  );
+  beginRunArchive(run.id);
+  try {
+    assert.deepEqual(await codes(run), ['publication-continuation-parked']);
+  } finally {
+    endRunArchive(run.id);
+  }
+  await updateSlotStatus(run.slotId!, { current_run_id: 'another-run' });
+  assert.deepEqual(await codes(run), ['publication-continuation-not-owner']);
+});
+
+test('finalize waives only the stale receipt of an interactive run whose merged PR was attested', async (t) => {
+  const owned = await ownedSlotRun(t, {
+    mode: 'interactive',
+    engineState: { generation: 1 },
+    steps: FLOW_STEPS.dev.map((name) => ({
+      name,
+      status: name === 'finalize' ? 'pending' : 'done',
+    })),
+  });
+  // No publication approval applies to this run, so finalize reads the ordinary gate as well.
+  assert.equal(requiresPublicationApproval(owned), false);
+  const finalize = (assertGatePrerequisites?: FinalizeStepContext['assertGatePrerequisites']) =>
+    executeFinalizeStep(owned.id, {
+      assertGatePrerequisites,
+      broadcastFn: () => {
+        throw new Error('finalization started');
+      },
+      latestResolvedHumanGateDecision,
+      loadProjectVarsOrNull: async () => null,
+      readPreparedPackage: async () => undefined,
+      refreshRunLinks: async () => {},
+      stepPartialIO: new Map(),
+    });
+  await assert.rejects(finalize(), /ci\.local_check\) is stale/);
+  await runAdoptPublishedPr(attestedRequest(owned), noop, live());
+  await assert.rejects(finalize(), /finalization started/);
+  // An unproven claim beside the stale receipt still refuses.
+  await assert.rejects(
+    finalize(async (run) => {
+      const readiness = await collectRunGateReadiness(run, null);
+      assert.deepEqual(
+        readiness.reasons.map((reason) => reason.code),
+        ['deterministic-stale'],
+      );
+      throw new RunGateNotReadyError(readiness, [
+        ...readiness.reasons,
+        {
+          code: 'evidence-policy-unsatisfied',
+          prerequisite: 'evidence',
+          message: 'Unproven claim.',
+        },
+      ]);
+    }),
+    /Unproven claim/,
+  );
+});
+
+test('a service retry never continues past stale receipts on a person attestation', async (t) => {
+  const run = await ownedSlotRun(t);
+  const refusing = live({
+    compareContent: async () => ({ differingFiles: [] }),
+    continuationRefusals: async () => [
+      { code: 'run-work-progressing', prerequisite: 'lifecycle', message: 'Held for the test' },
+    ],
+  });
+  // The person attests the current head, which also matches: a service may retry this receipt.
+  const { receipt } = await runAdoptPublishedPr(
+    { ...attestedRequest(run), headSha: prHead } as RunAdoptPublishedPrParams,
+    noop,
+    refusing,
+  );
+  assert.equal(receipt.attested, true);
+  assert.equal(receipt.match?.type, 'content-match');
+  const service = { ...approver, principalId: 'service', subjectKind: 'service' as const };
+  const retried = await runAdoptPublishedPr(
+    contentRequest(run),
+    noop,
+    live({ authorizePublicationAdoption: () => service }),
+  );
+  assert.equal(retried.continuation, 'refused');
+  assert.deepEqual(
+    retried.refusals.map((reason) => reason.code),
+    ['deterministic-stale'],
+  );
+  assert.deepEqual(retried.receipt, receipt);
+  const person = await runAdoptPublishedPr(contentRequest(run), noop, live());
+  assert.equal(person.run.status, 'done');
+});
+
+test('a no-change run keeps its missing acceptance ledger excused after an attested merge', async (t) => {
+  const { run } = await fixture(t);
+  await runAdoptPublishedPr(attestedRequest(run), noop, dependencies(resolvedDiff));
+  const adopted = getRun(run.id)!;
+  let excused: boolean | undefined;
+  await collectRunGateReadiness(
+    { ...adopted, metrics: { ...adopted.metrics, disposition: 'already_fixed' } },
+    null,
+    {
+      deterministic: async () => [
+        {
+          checklist: 'CHECKLIST.md',
+          stepNumber: 1,
+          reference: 'ci.local_check',
+          command: 'echo passed',
+          status: 'missing',
+        } as DeterministicChecklistCheck,
+      ],
+      heldCheckout: async () => null,
+      acceptance: async (_run, options) => {
+        excused = options?.allowMissingLedger;
+        return { criteria: [], ledger: null, issues: [] };
+      },
+      progress: async () => ({ kind: 'idle' }),
+    },
+    'post-publication',
+  );
+  assert.equal(excused, true);
 });

@@ -98,7 +98,7 @@ import { assessRecordedAcceptance } from './acceptance-proof.js';
 import { reasonsBlockedWorkerOwes } from './blocked-output-reasons.js';
 import { baseMergeConflictMessage } from './branch-freshness.js';
 import { readVisualReviewPolicy } from './claim-reviews.js';
-import { heldGateCheckout, readDeterministicGateChecks } from './deterministic-gate-read.js';
+import { heldGateCheckout, readGateDeterministicChecks } from './deterministic-gate-read.js';
 import { readReviewInputSnapshot } from './diff-artifacts.js';
 import {
   APPROVE_PUBLISH_EVIDENCE_REFRESH_ACTION,
@@ -750,7 +750,9 @@ export async function collectRunGateAssessment(
       });
   }
   const { checks: deterministicChecks, reasons: deterministicReasons } =
-    await readDeterministicGateChecks(
+    await readGateDeterministicChecks(
+      run,
+      phase,
       () => source.deterministic(artifactRun),
       () => source.heldCheckout(artifactRun, generation),
     );

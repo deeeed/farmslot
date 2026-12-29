@@ -58,6 +58,7 @@ import {
 } from '../runs/store.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
 
+import { assertFinalizeGateReady } from './deterministic-gate-read.js';
 import {
   APPROVE_PUBLISH_UNRESOLVED_ACTION,
   assertPublicationReviewPolicySatisfied,
@@ -189,8 +190,7 @@ export async function executeFinalizeStep(
   const noCodeDisposition = isNoCodeTerminalDisposition(current.metrics.disposition);
   const artifactOnly = completesWithoutPublication(current);
   const publicationApprovalGate = requiresPublicationApproval(current);
-  // A continuation is not publication approval. Refuse before metrics, slot
-  // lifecycle or any other finalization effect, retaining the active worker.
+  // A continuation is not approval: refuse before any finalization effect, keeping the worker.
   assertPublicationFinalization(current, 'finalize');
   const adoption = current.engineState?.publishGate?.humanPublicationAdoption;
   if (adoption) {
@@ -199,7 +199,7 @@ export async function executeFinalizeStep(
     await assertAdoptedPublicationContinuation(current);
   }
   if (!publicationApprovalGate)
-    await (context.assertGatePrerequisites ?? assertRunGateReady)(current, null, 'finalize');
+    await assertFinalizeGateReady(current, context.assertGatePrerequisites ?? assertRunGateReady);
   if (runSupersededSince(getRun(runId), generation))
     throw new Error('Finalization was superseded during gate validation');
   const inputs: Record<string, unknown> = {

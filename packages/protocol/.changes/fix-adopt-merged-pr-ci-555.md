@@ -1,0 +1,1 @@
+- `HumanPublicationAdoptionReceipt.attested` is `true` when a person adopted the PR with `--attest-reviewed-publication`, including when its content also matched the reviewed patch.

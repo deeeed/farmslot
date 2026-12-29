@@ -1,13 +1,16 @@
 import {
   type DeterministicChecklistCheck,
+  type HumanPublicationAdoptionReceipt,
   NodeLinkFailure,
   type Run,
   type RunGatePrerequisiteReason,
 } from '@farmslot/protocol';
 
 import { loadSlotVars, SlotConfigError } from '../core/config.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { readSlotRow, SLOT_PHASE_RELEASING } from '../core/state.js';
 import { getRun } from '../runs/store.js';
+import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
 import { DeterministicGateBlockedError } from '../tasks/worker-terminal-contract.js';
 
 import { runSupersededSince } from './run-generation.js';
@@ -73,6 +76,65 @@ export async function readDeterministicGateChecks(
     return { checks: (await readWithRetry(...params)) ?? undefined, reasons: [] };
   } catch (error) {
     return { reasons: deterministicHoldReasons(error) };
+  }
+}
+
+/**
+ * Whether a person's adoption of a merged PR settles the declared checks: the change already
+ * landed, so a stale or missing local receipt can no longer hold it back. An unmerged PR, an
+ * unattested content match and a service adoption still owe their receipts.
+ */
+export function skipsDeterministicChecksForAdoptedMergedPr(
+  adoption: HumanPublicationAdoptionReceipt | undefined,
+): boolean {
+  if (adoption?.observedState !== 'merged' || adoption.approver.subjectKind === 'service')
+    return false;
+  // Receipts without `attested` record it as the match type; those without a match were attested.
+  return adoption.attested === true || (adoption.match?.type ?? 'attested') === 'attested';
+}
+
+/**
+ * The gate's declared checks, unless its phase and recorded adoption leave none owed. A no-change
+ * run is still read: its missing `ci.local_check` row is what excuses its acceptance ledger.
+ */
+export async function readGateDeterministicChecks(
+  run: Run,
+  phase: 'publication' | 'post-publication',
+  read: () => Promise<DeterministicChecklistCheck[] | void>,
+  heldCheckout: () => Promise<string | null>,
+): ReturnType<typeof readDeterministicGateChecks> {
+  if (
+    phase === 'post-publication' &&
+    !isNoCodeTerminalDisposition(run.metrics.disposition) &&
+    skipsDeterministicChecksForAdoptedMergedPr(
+      run.engineState?.publishGate?.humanPublicationAdoption,
+    )
+  )
+    return { checks: undefined, reasons: [] };
+  return readDeterministicGateChecks(read, heldCheckout);
+}
+
+/** The ordinary gate at finalize, less the declared checks the run's adoption settles. */
+export async function assertFinalizeGateReady(
+  run: Run,
+  assertReady: (run: Run, prepared: null, action: 'finalize') => Promise<unknown>,
+): Promise<void> {
+  try {
+    await assertReady(run, null, 'finalize');
+  } catch (error) {
+    // Safe to pass only when settled checks are all it refused on; anything else still refuses.
+    const reasons =
+      error instanceof GatewayMethodError && error.code === 'RUN_GATE_NOT_READY'
+        ? (error.details as { reasons?: RunGatePrerequisiteReason[] } | undefined)?.reasons
+        : undefined;
+    if (
+      !reasons?.length ||
+      reasons.some((reason) => reason.prerequisite !== 'deterministic') ||
+      !skipsDeterministicChecksForAdoptedMergedPr(
+        run.engineState?.publishGate?.humanPublicationAdoption,
+      )
+    )
+      throw error;
   }
 }
 
