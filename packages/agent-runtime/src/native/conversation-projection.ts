@@ -100,6 +100,38 @@ export function evictProjectionFront(
   return { projectionBytes: bytes, historyBefore: before };
 }
 
+export interface InitialWindowBudget {
+  initialRows: number;
+  initialBytes: number;
+}
+
+/**
+ * The newest entries a first open sends, within the initial row and byte budget (always at least
+ * the last one). The window grows back over any older entry that absorbed text past its start, such
+ * as a parent answer streaming around subagent rows: cutting there would lose that text.
+ */
+export function initialProjectionWindow(
+  projection: readonly ProjectionEntry[],
+  historyBefore: number,
+  { initialRows, initialBytes }: InitialWindowBudget,
+): { entries: readonly ProjectionEntry[]; historyBefore: number } {
+  let start = projection.length;
+  let bytes = 0;
+  while (start > 0 && projection.length - start < initialRows) {
+    bytes += projection[start - 1]!.bytes;
+    if (bytes > initialBytes && start < projection.length) break;
+    start -= 1;
+  }
+  for (let index = start - 1; index >= 0; index -= 1) {
+    const entry = projection[index]!;
+    const through = Math.max(entry.lastSequence, entry.omission?.through ?? 0);
+    if (through >= projection[start]!.event.sequence) start = index;
+  }
+  return start > 0
+    ? { entries: projection.slice(start), historyBefore: projection[start]!.event.sequence - 1 }
+    : { entries: projection, historyBefore };
+}
+
 /** Build the sparse `coalescedThrough` wire map for non-contiguous absorbed ranges. */
 export function buildProjectionCoalescedThrough(
   projection: readonly ProjectionEntry[],

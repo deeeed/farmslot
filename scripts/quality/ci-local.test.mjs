@@ -127,6 +127,13 @@ test('review and receipt guards run only for their changed scope', () => {
     ),
   );
   assert.ok(!names(['docs/readme.md']).includes('deterministic receipt guard'));
+  for (const file of [
+    'services/gateway/src/server/ws-limits.ts',
+    'packages/agent-runtime/src/native/conversation.ts',
+    'packages/protocol/src/rpc/native-session.ts',
+  ])
+    assert.ok(names([file]).includes('wire budget'), file);
+  assert.ok(!names(['docs/readme.md']).includes('wire budget'));
 });
 
 test('the receipt guard retains the whole declared regression family after behavior splits', () => {

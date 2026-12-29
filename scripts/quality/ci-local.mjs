@@ -114,6 +114,30 @@ export function ciParitySteps(files, cwd) {
         ],
       ]
     : [];
+  // The native host runs as a separate process, so no import ties its files to this test.
+  const wireBudget = affected([
+    'packages/agent-runtime/src/native/',
+    'packages/protocol/src/',
+    'scripts/runner-validation/fixtures/wire-budget-claude.cjs',
+    'services/gateway/src/server',
+    'services/gateway/src/resources/',
+    'services/gateway/src/runners/native/',
+  ])
+    ? [
+        [
+          'wire budget',
+          [
+            'node',
+            'scripts/quality/run-tsx-tests.mjs',
+            '--cwd',
+            'services/gateway',
+            '--tsconfig',
+            'tsconfig.json',
+            'src/server/wire-budget.test.ts',
+          ],
+        ],
+      ]
+    : [];
   const formatSteps = format ? [['format', format]] : [];
   const offlineReadsChanged = affected([
     'apps/command-center/',
@@ -140,7 +164,7 @@ export function ciParitySteps(files, cwd) {
       (viewLinksChanged ||
         (name !== 'view-link contract' && name !== 'view-link contract guard tests')),
   );
-  return [...formatSteps, ...reviewPolicy, ...deterministic, ...guards];
+  return [...formatSteps, ...reviewPolicy, ...deterministic, ...wireBudget, ...guards];
 }
 
 /**

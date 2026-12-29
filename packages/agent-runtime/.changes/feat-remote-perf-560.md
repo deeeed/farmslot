@@ -1,0 +1,1 @@
+- Native conversations open with a small tail window that never cuts an answer still streaming, and replay missed events by byte budget instead of a 128-event cap.

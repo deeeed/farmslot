@@ -1225,6 +1225,7 @@
     "services/gateway/src/server/slot-publication-inspections.test.ts": 2942,
     "services/gateway/src/server/terminal-redraw.test.ts": 1053,
     "services/gateway/src/server/terminal-subscriptions.test.ts": 2961,
+    "services/gateway/src/server/wire-budget.test.ts": 18000,
     "services/gateway/src/sources/authority.test.ts": 2966,
     "services/gateway/src/sources/change-signal.test.ts": 3994,
     "services/gateway/src/sources/creation-request.test.ts": 1958,

@@ -68,6 +68,7 @@
     "@farmslot/adapter-sdk": "workspace:*",
     "@farmslot/local-store": "workspace:*",
     "@farmslot/mobile-share-intake": "link:./modules/farmslot-share-intake",
+    "@farmslot/mobile-websocket": "link:./modules/farmslot-websocket",
     "@farmslot/protocol": "workspace:*",
     "@farmslot/review-dispatch": "workspace:*",
     "@farmslot/theme": "workspace:*",
@@ -144,6 +145,7 @@
           "expo-modules-jsi",
           "react-native-enriched-markdown",
           "@farmslot/mobile-share-intake",
+          "@farmslot/mobile-websocket",
           "@t3tools/mobile-highlights-native",
           "@t3tools/mobile-review-diff-native",
           "@t3tools/mobile-source-text"

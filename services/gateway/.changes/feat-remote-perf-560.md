@@ -1,0 +1,2 @@
+- Remote clients keep one compression window per connection, so a streamed turn costs a fraction of the bytes it did. Frames that carry a credential, and every request to a node, stay outside it.
+- CI fails a change that makes a remote client pay more bytes or frames for sign-in, opening a chat, streaming a turn or resuming after a drop.

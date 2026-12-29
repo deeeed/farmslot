@@ -14,6 +14,7 @@ import { TASK_RUNTIME_CLOSEOUT_MS } from '@farmslot/slot-config/task-runtime';
 
 import { isLocal, loadSlotVars, type SlotVars } from '../core/index.js';
 import { executionKind, measureManagedOperation } from '../observability/performance.js';
+import { UNCOMPRESSED } from '../server/wire-secrets.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
 import { assertNodeTakesStdin, type NodeExecOpts } from './node-exec-options.js';
@@ -226,7 +227,7 @@ function sendNodeRequestUnmeasured(
     const frame = JSON.stringify({ type: 'req', id, method, params });
     const onSent = opts?.onSent;
     if (!onSent) {
-      node.ws.send(frame);
+      node.ws.send(frame, UNCOMPRESSED);
       return;
     }
     const failWrite = (error: unknown) => {
@@ -241,7 +242,7 @@ function sendNodeRequestUnmeasured(
       );
     };
     try {
-      node.ws.send(frame, (error) => {
+      node.ws.send(frame, UNCOMPRESSED, (error) => {
         if (error) failWrite(error);
         else if (pending.has(id)) onSent();
       });
@@ -340,6 +341,7 @@ function sendNodeRequestStreamingUnmeasured(
             method: 'exec.cancel',
             params: { requestId: id },
           }),
+          UNCOMPRESSED,
           (error) => {
             if (error) fail('disconnected');
           },
@@ -393,7 +395,7 @@ function sendNodeRequestStreamingUnmeasured(
         );
     };
     try {
-      node.ws.send(JSON.stringify({ type: 'req', id, method, params }), (error) => {
+      node.ws.send(JSON.stringify({ type: 'req', id, method, params }), UNCOMPRESSED, (error) => {
         if (error) sendFailed(error);
         else if (pending.has(id)) opts?.onDispatch?.(node);
       });

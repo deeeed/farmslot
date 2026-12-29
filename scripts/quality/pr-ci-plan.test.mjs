@@ -239,6 +239,16 @@ test('full workspace inventory has one test owner and splits the critical app su
   assert.ok(
     templatePlan.selected.includes('services/gateway/src/review/static-review-execution.test.ts'),
   );
+  // The native host is a separate process, so the source graph alone would not select this test.
+  const wireBudget = 'services/gateway/src/server/wire-budget.test.ts';
+  const wirePlan = createPrPlan({
+    ...base,
+    changed: ['packages/agent-runtime/src/native/conversation.ts'],
+  });
+  const wireTasks = wirePlan.jobs
+    .flatMap((job) => job.tasks)
+    .filter((task) => task.tests?.includes(wireBudget));
+  assert.equal(wireTasks.length, 1, 'one gateway shard runs the wire budget');
   const uiTask = tasks.find(({ id }) => id.startsWith('command-center-ui-'));
   assert.equal(uiTask.args[uiTask.args.indexOf('--cwd') + 1], 'apps/command-center');
   assert.equal(uiTask.args[uiTask.args.indexOf('--tsconfig') + 1], 'ui/tsconfig.json');

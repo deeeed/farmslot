@@ -18,12 +18,18 @@ export const DEFAULT_WS_MAX_PAYLOAD_BYTES = 100 * 1024 * 1024;
 /** Until `auth.connect` succeeds a client has nothing larger to say. */
 export const PRE_AUTH_WS_MAX_PAYLOAD_BYTES = 64 * 1024;
 
-/** Compression for clients on the network; each message stands alone, so sockets keep no window. */
+/**
+ * Compression for clients on the network. The gateway keeps its deflate window from frame to frame:
+ * a streamed update repeats most of the one before it, and most are far under 1 KB. A 16 KB window
+ * and memLevel 7 bound what each socket holds (about 128 KB of zlib state) at nearly the full ratio.
+ * A shared window can leak a secret through frame lengths, so `wire-secrets.ts` keeps credentials out
+ * of it. Clients keep none: their frames carry sign-in tokens, and shipped clients cannot exempt one.
+ */
 const NETWORK_COMPRESSION = {
-  serverNoContextTakeover: true,
   clientNoContextTakeover: true,
-  threshold: 1024,
-  zlibDeflateOptions: { level: 1 },
+  serverMaxWindowBits: 14,
+  threshold: 0,
+  zlibDeflateOptions: { level: 6, memLevel: 7 },
 } satisfies ServerOptions['perMessageDeflate'];
 
 const LOOPBACK = /^(?:::ffff:)?127\.|^::1$/;

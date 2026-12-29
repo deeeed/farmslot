@@ -294,6 +294,7 @@ export function carryInlineHistoryState(
   shown: HeldHistory,
   data: NativeConversationReset,
   sameSource: boolean,
+  reset = false,
 ): NativeInlineHistory {
   const missed = sameSource && shown.data && data.historyBefore > shown.data.cursor;
   const previous = missed ? heldPastMissedEvents(shown, data) : shown;
@@ -302,7 +303,8 @@ export function carryInlineHistoryState(
         previous.prependedEvents,
         previous.data?.events,
         data.events,
-        previous.loadingEarlier,
+        // A reset sends only the newest rows; the older ones this client already holds stay loaded.
+        previous.loadingEarlier || (reset && !missed && !previous.data?.omissions?.length),
       )
     : undefined;
   const earliest = computeEarliestLoadedSequence(data, prependedEvents);

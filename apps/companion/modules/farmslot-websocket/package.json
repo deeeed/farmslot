@@ -1,0 +1,19 @@
+{
+  "name": "@farmslot/mobile-websocket",
+  "version": "0.0.0",
+  "private": true,
+  "main": "index.ts",
+  "types": "index.ts",
+  "expo-module": {
+    "ios": {
+      "modules": [
+        "FarmslotWebSocketModule"
+      ]
+    },
+    "android": {
+      "modules": [
+        "expo.modules.farmslotwebsocket.FarmslotWebSocketModule"
+      ]
+    }
+  }
+}

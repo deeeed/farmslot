@@ -5278,6 +5278,12 @@ __metadata:
   languageName: node
   linkType: soft
 
+"@farmslot/mobile-websocket@link:./modules/farmslot-websocket::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion":
+  version: 0.0.0-use.local
+  resolution: "@farmslot/mobile-websocket@link:./modules/farmslot-websocket::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion"
+  languageName: node
+  linkType: soft
+
 "@farmslot/mobile@workspace:apps/companion":
   version: 0.0.0-use.local
   resolution: "@farmslot/mobile@workspace:apps/companion"
@@ -5290,6 +5296,7 @@ __metadata:
     "@farmslot/adapter-sdk": "workspace:*"
     "@farmslot/local-store": "workspace:*"
     "@farmslot/mobile-share-intake": "link:./modules/farmslot-share-intake"
+    "@farmslot/mobile-websocket": "link:./modules/farmslot-websocket"
     "@farmslot/protocol": "workspace:*"
     "@farmslot/recipe-runner": "workspace:*"
     "@farmslot/review-dispatch": "workspace:*"

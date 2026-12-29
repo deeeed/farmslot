@@ -29,6 +29,8 @@ import {
   buildProjectionCoalescedThrough,
   coalesceProjectionSegment,
   evictProjectionFront,
+  initialProjectionWindow,
+  type InitialWindowBudget,
   type ProjectionEntry,
   viewerEvents,
 } from './conversation-projection.js';
@@ -319,7 +321,10 @@ export class NativeConversationJournal {
     this.projectionBytes = this.projection.reduce((bytes, entry) => bytes + entry.bytes, 0);
   }
 
-  resume(after?: NativeConversationCursor): Exclude<NativeConversationUpdate, { kind: 'delta' }> {
+  resume(
+    after?: NativeConversationCursor,
+    budget: InitialWindowBudget = NATIVE_CONVERSATION_LIMITS,
+  ): Exclude<NativeConversationUpdate, { kind: 'delta' }> {
     const page = this.page;
     if (!page) throw new Error('Native conversation has no committed identity');
     const cursor: NativeConversationCursor = {
@@ -350,23 +355,26 @@ export class NativeConversationJournal {
       };
       if (encodedBytes(update) <= MAX_FRAME - 1024) return update;
     }
-    const omissions = this.projection.flatMap((entry) =>
-      entry.omission ? [{ ...entry.omission }] : [],
-    );
-    const coalescedThrough = buildProjectionCoalescedThrough(this.projection);
-    const activePrefixAfter = findActivePrefixAfter(
+    const { entries, historyBefore } = initialProjectionWindow(
       this.projection,
+      this.historyBefore,
+      budget,
+    );
+    const omissions = entries.flatMap((entry) => (entry.omission ? [{ ...entry.omission }] : []));
+    const coalescedThrough = buildProjectionCoalescedThrough(entries);
+    const activePrefixAfter = findActivePrefixAfter(
+      entries,
       (entry) => entry.event,
       (entry) => entry.omission,
       page.session.nativeSessionId || undefined,
     );
     const snapshot: NativeConversationReset = {
       ...page,
-      events: viewerEvents(this.projection),
-      historyBefore: this.historyBefore,
-      truncated: this.historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
+      events: viewerEvents(entries),
+      historyBefore,
+      truncated: historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
       ...(omissions.length ? { omissions } : {}),
-      ...(this.historyBefore > (page.scope?.startAfter ?? 0) && this.openingPrompt
+      ...(historyBefore > (page.scope?.startAfter ?? 0) && this.openingPrompt
         ? { openingPrompt: this.openingPrompt }
         : {}),
       ...(this.analytics ? { analytics: this.analytics } : {}),

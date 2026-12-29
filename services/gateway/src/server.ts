@@ -176,6 +176,7 @@ import {
 import { watchNodeSocket } from './server/node-heartbeat.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { activateStreamSubscription } from './server/routes/stream.js';
+import { eventSendOptions, resultSendOptions } from './server/wire-secrets.js';
 import {
   DEFAULT_WS_MAX_PAYLOAD_BYTES,
   liftPreAuthPayloadLimit,
@@ -733,7 +734,7 @@ async function dispatchMessage(
         resolveRequestIp(req, authRuntime.store.env),
         requestProtectsPassword(req, authRuntime.store.env),
       );
-      sendResponse(state.ws, frame.id, true, result);
+      sendResponse(state.ws, frame.id, true, result, undefined, undefined, frame.method);
     } catch (error) {
       if (!(error instanceof GatewayMethodError)) {
         console.error('[auth] person-session request failed');
@@ -754,7 +755,7 @@ async function dispatchMessage(
   if (frame.method === Methods.PAIRING_EXCHANGE) {
     try {
       const result = pairingExchange((frame.params ?? {}) as PairingExchangeParams, authRuntime);
-      sendResponse(state.ws, frame.id, true, result);
+      sendResponse(state.ws, frame.id, true, result, undefined, undefined, frame.method);
     } catch (err) {
       if (!(err instanceof GatewayMethodError)) {
         console.error(`[server] pairing exchange failed on ${state.id}: ${(err as Error).message}`);
@@ -1085,6 +1086,7 @@ async function dispatchMessage(
       refusal ? undefined : sessionListReply(frame, reader, result.payload),
       refusal,
       result.resourceState,
+      frame.method,
     );
     if (
       frame.method === Methods.NATIVE_SESSION_SUBSCRIBE &&
@@ -1158,6 +1160,7 @@ function sendResponse(
   payload?: unknown,
   error?: NonNullable<ResponseFrame['error']>,
   resourceState?: ResourceReadStamp,
+  method = '',
 ): void {
   if (ws.readyState !== WebSocket.OPEN) return;
   const frame: ResponseFrame = { type: 'res', id, ok };
@@ -1167,12 +1170,13 @@ function sendResponse(
   } else frame.error = error;
   const serialized = JSON.stringify(frame);
   recordGatewayResponse(Buffer.byteLength(serialized), ok);
-  ws.send(serialized);
+  ws.send(serialized, resultSendOptions(method));
 }
 
 function sendEvent(ws: WebSocket, event: string, payload: unknown, sent?: () => void): void {
   if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(eventFrameText(event, wirePayload(event, payload), ++eventSeq), sent && (() => sent()));
+  const text = eventFrameText(event, wirePayload(event, payload), ++eventSeq);
+  ws.send(text, eventSendOptions(event), sent && (() => sent()));
 }
 
 let resourcePublicationTail: Promise<void> = Promise.resolve();
