@@ -11,7 +11,6 @@ import {
   openEvalsTab,
   type RunListRow,
   type ViewStateContext,
-  viewTextField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -25,9 +24,8 @@ import {
   evalTrialCount,
   indexEvalTrials,
 } from './eval-live-trials.js';
+import { EVAL_OPEN_RUN } from './eval-open-run.js';
 import { storedDataset, storedDatasetsQuery } from './eval-stored-datasets.js';
-
-const RUN = viewTextField('run');
 
 export class EvalTrialScope implements ReactiveController {
   private readonly list: ResourceQueryController<EvalDatasetListResult>;
@@ -87,7 +85,7 @@ export class EvalTrialScope implements ReactiveController {
     this.view.update((values) => {
       openEvalsTab(values, 'datasets');
       values.set(EVAL_LIVE_SCOPE, '');
-      values.set(RUN, '');
+      values.set(EVAL_OPEN_RUN, '');
     }, 'push');
   }
 

@@ -6,9 +6,11 @@ import {
   EVAL_LAUNCH_VIEW,
   EVAL_PACKAGE_GROUP,
   EVAL_PACKAGE_HARNESS,
+  type EvalDatasetListResult,
   type EvalLaunchStep,
   type EvalsTab,
   evalsTab,
+  isEvalTrialRun,
   openEvalDatasetLaunch,
   openEvalsResults,
   openEvalsTab,
@@ -21,7 +23,9 @@ import '../queue/dispatch-queue-panel.js';
 
 import { type AppState, getState, subscribe } from '../../state.js';
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
+import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { evalArmBadgeStyles } from './eval-arm-badges.js';
 import { evalCasePickerStyles } from './eval-cockpit-case-renderer.js';
 import { renderEvalCockpitOperationalSummary } from './eval-cockpit-operational-renderer.js';
 import { renderEvalCockpitPackageMatrix } from './eval-cockpit-package-renderer.js';
@@ -35,12 +39,22 @@ import {
 import { EvalCoverageController } from './eval-coverage.js';
 import { evalLaunchProblems } from './eval-dataset-launch.js';
 import type { EvalDatasetLaunch } from './eval-dataset-view.js';
-import { evalGuideOpen, evalGuideStyles, renderEvalGuide, setEvalGuideOpen } from './eval-guide.js';
+import {
+  evalGuideChoice,
+  evalGuideStartsOpen,
+  evalGuideStyles,
+  evalKnownCount,
+  evalListIsRead,
+  renderEvalGuide,
+  setEvalGuideOpen,
+} from './eval-guide.js';
 import { EVAL_IMPORT_PANEL } from './eval-import-view.js';
 import { renderEvalLaunchPlan } from './eval-launch-plan-renderer.js';
 import { evalWizardStyles, renderEvalLaunchWizard } from './eval-launch-wizard-renderer.js';
 import { EVAL_LIVE_SCOPE } from './eval-live-trials.js';
+import { EVAL_OPEN_RUN } from './eval-open-run.js';
 import { evalSplitStyles } from './eval-split-panel.js';
+import { storedDatasetsQuery } from './eval-stored-datasets.js';
 import {
   evalCaseBadgeStyles,
   evalPageStyles,
@@ -50,7 +64,11 @@ import {
 
 @customElement('eval-cockpit')
 export class EvalCockpit extends EvalCockpitSuite {
-  @state() private _guideOpen = evalGuideOpen();
+  /** Null while nothing says whether this gateway is new; the guide then stays closed. */
+  @state() private _guideOpen = evalGuideChoice();
+  /** Held apart from the rows, which stay the same when only their read completes. */
+  @state() private _runsRead = getState().runsObservation;
+  private readonly _guideDatasets = new ResourceQueryController<EvalDatasetListResult>(this);
   private _unsubVisibleModels?: () => void;
   private readonly _coverage = new EvalCoverageController(this);
 
@@ -85,6 +103,7 @@ export class EvalCockpit extends EvalCockpitSuite {
 
   protected override willUpdate(): void {
     this._syncDatasetQueries(this._tab() === 'plan');
+    this._decideGuide();
   }
 
   updated(changed: Map<string, unknown>): void {
@@ -162,6 +181,7 @@ export class EvalCockpit extends EvalCockpitSuite {
 
   private _syncState(state: AppState): void {
     this._runs = state.runs ?? [];
+    this._runsRead = state.runsObservation;
     this._prs = state.prs ?? [];
     this._queueItems = state.queueItems ?? [];
     this._slots = state.fleet?.slots ?? [];
@@ -237,6 +257,8 @@ export class EvalCockpit extends EvalCockpitSuite {
       // Only a dataset's own trial count narrows the matrix to it, and only its button imports.
       values.set(EVAL_LIVE_SCOPE, '');
       values.set(EVAL_IMPORT_PANEL, '');
+      // Datasets shows a run of the open case, which the one left behind need not be.
+      values.set(EVAL_OPEN_RUN, '');
       if (live) openEvalsResults(values, 'live');
     }, 'push');
   }
@@ -281,6 +303,18 @@ export class EvalCockpit extends EvalCockpitSuite {
       : html`<eval-bench-view></eval-bench-view>`}`;
   }
 
+  /** Decided once, so the guide does not close under someone saving their first dataset. */
+  private _decideGuide(): void {
+    const datasets = this._guideDatasets.state;
+    if (this._guideOpen === null)
+      this._guideOpen = evalGuideStartsOpen(
+        evalKnownCount(datasets, (data) => data.datasets.length, evalListIsRead(datasets)),
+        evalKnownCount(this._runsRead, ({ runs }) => runs.filter(isEvalTrialRun).length),
+      );
+    const undecided = this._guideOpen === null && !this.mock;
+    this._guideDatasets.setQuery(undecided ? storedDatasetsQuery() : undefined);
+  }
+
   private readonly _setGuide = (open: boolean) => {
     this._guideOpen = open;
     setEvalGuideOpen(open);
@@ -290,7 +324,7 @@ export class EvalCockpit extends EvalCockpitSuite {
     const tab = this._tab();
     return html`<div class="evals-page" data-testid="evals-page">
       ${renderEvalTopBar(tab, (next) => this._openTab(next), {
-        open: this._guideOpen,
+        open: Boolean(this._guideOpen),
         toggle: () => this._setGuide(!this._guideOpen),
       })}${this._guideOpen
         ? renderEvalGuide(
@@ -303,6 +337,7 @@ export class EvalCockpit extends EvalCockpitSuite {
 
   static override styles = [
     evalCockpitStyles,
+    evalArmBadgeStyles,
     evalPageStyles,
     evalGuideStyles,
     evalWizardStyles,

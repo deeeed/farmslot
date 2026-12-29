@@ -1,5 +1,5 @@
 // Choosing the live trials to compare: a Compare toggle on each card, and the bar that opens them.
-import { css, html, nothing } from 'lit';
+import { css, html, nothing, unsafeCSS } from 'lit';
 
 import {
   EVAL_COMPARE_LIVE_MAX,
@@ -8,7 +8,10 @@ import {
   openEvalLiveComparison,
   type RunListRow,
   type ViewStateContext,
+  type ViewStateValues,
 } from '@farmslot/protocol';
+
+import { colors } from '../../styles/theme-tokens.js';
 
 import { evalLiveTrialLabel } from './eval-live-trial-cards.js';
 import { evalTargetKeys, type EvalTrialRow, evalTrialTarget } from './eval-live-trials.js';
@@ -26,8 +29,18 @@ export function sameEvalCase(a: EvalTrialRow, b: EvalTrialRow): boolean {
   return otherKeys.some((key) => keys.includes(key));
 }
 
+/** Opens the picked trials in the live matrix. */
+function openInMatrix(values: ViewStateValues, runIds: readonly string[]): void {
+  // A run open beside the list would otherwise stay in front of the comparison.
+  values.set(EVAL_OPEN_RUN, '');
+  openEvalLiveComparison(values, runIds);
+}
+
 export class EvalComparePicks {
-  constructor(private readonly view: ViewStateContext) {}
+  constructor(
+    private readonly view: ViewStateContext,
+    private readonly open = openInMatrix,
+  ) {}
 
   /** The picked trials that are still listed, in the order they were picked. */
   picked(runs: readonly RunListRow[]): RunListRow[] {
@@ -86,14 +99,14 @@ export class EvalComparePicks {
         ?disabled=${picked.length < 2}
         title=${picked.length < 2 ? 'Pick another trial of this case' : 'Open the comparison'}
         @click=${() =>
-          this.view.update((values) => {
-            // A run open beside the list would otherwise stay in front of the comparison.
-            values.set(EVAL_OPEN_RUN, '');
-            openEvalLiveComparison(
-              values,
-              picked.map(({ id }) => id),
-            );
-          }, 'push')}
+          this.view.update(
+            (values) =>
+              this.open(
+                values,
+                picked.map(({ id }) => id),
+              ),
+            'push',
+          )}
       >
         Compare ${picked.length < 2 ? 'trials' : picked.length}
       </button>
@@ -119,10 +132,10 @@ export const evalComparePickStyles = css`
     gap: 8px;
     margin: 8px 0;
     padding: 10px 12px;
-    border: 1px solid #a5a8ff;
+    border: 1px solid ${unsafeCSS(colors.textAccent)};
     border-radius: 6px;
-    background: #1a1a2c;
-    color: #e0e0e8;
+    background: ${unsafeCSS(colors.bgCard)};
+    color: ${unsafeCSS(colors.textPrimary)};
     font-size: 12px;
   }
   .compare-bar > span {
@@ -140,7 +153,7 @@ export const evalComparePickStyles = css`
     }
   }
   .compare-pick[aria-pressed='true'] {
-    border-color: #a5a8ff;
-    color: #fff;
+    border-color: ${unsafeCSS(colors.textAccent)};
+    color: ${unsafeCSS(colors.textPrimary)};
   }
 `;

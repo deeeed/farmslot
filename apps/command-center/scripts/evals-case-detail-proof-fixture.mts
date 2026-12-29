@@ -110,6 +110,7 @@ async function trial(
   label: string,
   status: Run['status'],
   metrics: Partial<Run['metrics']>,
+  slotId: string | null = null,
 ): Promise<string> {
   const { id } = createRun({
     flowType: 'fix-bug',
@@ -120,6 +121,7 @@ async function trial(
   const run = getRun(id)!;
   updateRun(id, {
     status,
+    slotId,
     lane: 'comparison',
     completionPolicy: 'artifact-only',
     metrics: { ...run.metrics, ...metrics },
@@ -160,7 +162,12 @@ const [first, second] = [
   }),
 ];
 await trial('Unmetered arm', 'failed', { runner: 'pi', model: 'local', sessionTurns: 5 });
-await trial('Running arm', 'monitoring', { runner: 'codex', model: 'gpt-5.5', sessionTurns: 3 });
+const running = await trial(
+  'Running arm',
+  'monitoring',
+  { runner: 'codex', model: 'gpt-5.5', sessionTurns: 3 },
+  'demo-1',
+);
 
 const bench = path.join(process.env.FARMSLOT_EVAL_DATASET_ROOT!, 'trial-records');
 mkdirSync(bench, { recursive: true });
@@ -196,5 +203,5 @@ writeFileSync(
     trials: archived.map(({ runId }) => ({ runId, file: `trial-records/${runId}.json` })),
   }),
 );
-writeFileSync(output, JSON.stringify({ datasetId, first, second, prompt }));
+writeFileSync(output, JSON.stringify({ datasetId, first, second, running, prompt }));
 process.exit(0);

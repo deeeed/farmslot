@@ -9,6 +9,7 @@ import {
   EVAL_COMPARE_NO_METRICS,
   EVAL_COMPARE_PICKS,
   EVAL_DATASET_VIEW,
+  EVAL_SCORECARD_VIEW,
   evalComparePatches,
   evalCompareScope,
   evalCompareScorecard,
@@ -251,4 +252,12 @@ test('compare links: old tabs open, live picks are shareable, and a mode change 
   assert.equal(EVAL_BENCH_TAB.read(params), 'scorecard');
   openEvalsResults(values, 'eval');
   assert.deepEqual(EVAL_BENCH_COMPARE.read(params), []);
+  // The open scorecard has parameters of its own, and is left with its tab.
+  EVAL_SCORECARD_VIEW.arm.write(params, '["fix-bug","with","pi","","local/m1"]');
+  EVAL_SCORECARD_VIEW.compare.write(params, ['r1', 'r2']);
+  assert.equal(validViewRoute(`#evals?${params}`), true);
+  assert.deepEqual(EVAL_BENCH_COMPARE.read(params), []);
+  openEvalsResults(values, 'live');
+  assert.equal(EVAL_SCORECARD_VIEW.arm.read(params), '');
+  assert.deepEqual(EVAL_SCORECARD_VIEW.compare.read(params), []);
 });

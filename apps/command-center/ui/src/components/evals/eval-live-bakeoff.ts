@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
@@ -20,20 +20,20 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import '../runs/run-detail.js';
 import './eval-live-comparison.js';
 
 import { getResourceCache } from '../../resource-cache.js';
 import { activeRunsQuery, getState, runHistoryQuery, subscribe } from '../../state.js';
-import { hashRoute } from '../../utils/url-state.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { evalRunBadgeStyles, renderEvalIdentity } from '../shared/eval-run-badge.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { evalArmBadgeStyles, renderEvalRunEngine } from './eval-arm-badges.js';
 import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { datasetStyles } from './eval-dataset-styles.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
 import { EVAL_OPEN_RUN } from './eval-open-run.js';
+import { EvalRunPanel, evalRunPanelStyles } from './eval-run-panel.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 import { EvalTrialScope, evalTrialScopeStyles } from './eval-trial-scope.js';
@@ -71,6 +71,7 @@ export class EvalLiveBakeoff extends LitElement {
   private readonly scope = new EvalTrialScope(this, this.view);
   private readonly sticky = new EvalStickyController(this);
   private readonly picks = new EvalComparePicks(this.view);
+  private readonly panel = new EvalRunPanel(this);
   private get inspecting() {
     return this.view.get(EVAL_OPEN_RUN);
   }
@@ -138,7 +139,6 @@ export class EvalLiveBakeoff extends LitElement {
   }
   /** One trial: which arm it is, how far it is and the fix round it is in. */
   private trial(run: RunListRow) {
-    const { metrics } = run;
     const view = evalRunIdentityView(run);
     const rounds = evalRunFixRounds(run);
     return html`<article class=${this.cardClass(run)} data-testid="eval-live-trial">
@@ -146,11 +146,7 @@ export class EvalLiveBakeoff extends LitElement {
         ${this.openButton(run, view?.trialLabel || view?.arm || run.variant || run.id.slice(0, 8))}
         <span class="status-pill ${run.status}">${run.status}</span>
       </div>
-      <p>
-        ${[metrics.runner, metrics.actualModel ?? metrics.model, run.slotId]
-          .filter(Boolean)
-          .join(' · ')}
-      </p>
+      ${renderEvalRunEngine(run)}
       ${view?.trialLabel && view.arm ? html`<span class="badge">${view.arm}</span>` : nothing}
       ${rounds
         ? html`<span class="badge" data-testid="eval-fix-rounds"
@@ -189,41 +185,17 @@ export class EvalLiveBakeoff extends LitElement {
         ${this.openButton(run, run.variant || metrics.actualModel || metrics.model || run.id)}
         <span class="badge">${run.completionPolicy}</span>
       </div>
-      <p>
-        ${[metrics.runner, metrics.actualModel ?? metrics.model, run.slotId]
-          .filter(Boolean)
-          .join(' · ')}
-      </p>
+      ${renderEvalRunEngine(run)}
       <strong>${run.status}</strong> ·
       ${run.prNumber ? `Published PR #${run.prNumber}` : 'No PR recorded'} ${this.usage(run)}
       <small>Run ${run.id.slice(0, 8)}</small>
     </article>`;
   }
-  /**
-   * Run detail writes its artifact and evidence choices as links to the run's own page, some without
-   * a navigation. The page then has to follow, or Evals would stay shown under another address.
-   */
-  private readonly followRunLink = {
-    // Some of its viewers stop their clicks, so these are seen on the way in.
-    capture: true,
-    handleEvent: () => {
-      const runId = this.inspecting;
-      requestAnimationFrame(() => {
-        if (this.isConnected && hashRoute() === `run/${runId}`)
-          window.dispatchEvent(new HashChangeEvent('hashchange'));
-      });
-    },
-  };
   private runPanel() {
-    return html`<div
-      class="run-panel"
-      @click=${this.followRunLink}
-      @input=${this.followRunLink}
-      @keydown=${this.followRunLink}
-    >
-      ${this.held ? html`<div class="eval-panel">${this.receipt()}</div>` : nothing}
-      <run-detail .runId=${this.inspecting} embedded></run-detail>
-    </div>`;
+    return this.panel.render({
+      runId: this.inspecting,
+      before: this.held ? html`<div class="eval-panel">${this.receipt()}</div>` : nothing,
+    });
   }
   override render() {
     return this.split.render({
@@ -293,16 +265,7 @@ export class EvalLiveBakeoff extends LitElement {
     evalTrialScopeStyles,
     evalSplitStyles,
     evalComparePickStyles,
-    css`
-      .run-panel {
-        display: flex;
-        flex-direction: column;
-        height: 100%;
-      }
-      run-detail {
-        flex: 1;
-        min-height: 0;
-      }
-    `,
+    evalArmBadgeStyles,
+    evalRunPanelStyles,
   ];
 }

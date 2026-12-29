@@ -1,7 +1,8 @@
 // Sticky filters and headers, live trial counts, the guide and the import from past runs on
 // `#evals`, by real clicks, typing and wheel turns against a private gateway, desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-ux.mjs
-// EVALS_UX_ONLY=reads, guide, sticky, counts, import, snapshots or offline runs one part. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
+// EVALS_UX_ONLY=reads, guide, sticky, counts, import, snapshots or offline runs one part, and a list
+// joined by commas those parts. WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
@@ -218,9 +219,17 @@ async function proveCounts(context, size) {
 async function proveGuide(context, size) {
   const { drive } = context;
   await open(context, '#evals?view=datasets');
-  const first = await drive.reach((s) => s.cards >= 21 && s.guideToggle, 'the page');
-  if (!first.guide) await drive.click(test('evals-guide-toggle'));
+  // This gateway has datasets and trials, so nobody is walked through it unasked.
+  await drive.read("localStorage.removeItem('farmslot:evals-guide-dismissed')");
+  await reload(context);
+  await drive.reach(
+    (s) => s.cards >= 21 && s.counts.every(COUNTED) && !s.guide && s.guideToggle === 'false',
+    'closed on a gateway in use',
+  );
+  await drive.click(test('evals-guide-toggle'));
   await drive.reach((s) => s.guide === 1 && s.guideToggle === 'true', 'the guide');
+  await reload(context);
+  await drive.reach((s) => s.cards >= 21 && s.guide === 1, 'opened on purpose, it stays open');
   await checked(context, `${size}-guide`);
   await drive.click(test('evals-guide-dismiss'));
   await drive.reach((s) => !s.guide && s.guideToggle === 'false', 'dismissed');
@@ -368,7 +377,7 @@ async function proveImport(context, size) {
 }
 
 async function prove(context) {
-  const only = process.env.EVALS_UX_ONLY;
+  const only = process.env.EVALS_UX_ONLY?.split(',');
   const parts = {
     reads: proveReads,
     guide: proveGuide,
@@ -379,16 +388,16 @@ async function prove(context) {
   for (const [size, width, height] of SIZES) {
     await resize(context.page, width, height, size === 'phone');
     for (const [name, part] of Object.entries(parts))
-      if (!only || only === name) await part(context, size);
+      if (!only || only.includes(name)) await part(context, size);
   }
-  if (!only || only === 'snapshots')
+  if (!only || only.includes('snapshots'))
     for (const [size, width, height] of SIZES) {
       await resize(context.page, width, height, size === 'phone');
       await proveSnapshots(context, size);
     }
   // Stops the gateway for good.
-  if (!only || only === 'offline') await proveOffline(context);
-  return { checked: only ? [only] : [...Object.keys(parts), 'snapshots', 'offline'] };
+  if (!only || only.includes('offline')) await proveOffline(context);
+  return { checked: only ?? [...Object.keys(parts), 'snapshots', 'offline'] };
 }
 
 env.FARMSLOT_PROJECTS_DIR = path.join(temporary, 'projects');

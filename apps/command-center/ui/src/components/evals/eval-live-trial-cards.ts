@@ -5,13 +5,11 @@ import {
   evalFixRoundsLabel,
   evalRunFixRounds,
   evalRunIdentityView,
-  evalRunModel,
   isTerminalRunStatus,
   type RunListRow,
 } from '@farmslot/protocol';
 
-import { buildHash } from '../../utils/url-state.js';
-
+import { renderEvalRunEngine } from './eval-arm-badges.js';
 import {
   type EvalLiveBaseline,
   evalLiveUsage,
@@ -25,6 +23,8 @@ export interface EvalLiveTrialCards {
   trials: readonly RunListRow[] | undefined;
   baseline: EvalLiveBaseline | null;
   pin: (runId: string) => void;
+  /** Opens the trial in place of its case, on its diff if asked. */
+  open: (runId: string, diff: boolean) => void;
   /** The control that picks a trial for the compare workbench. */
   pick: (run: RunListRow) => unknown;
   /** What the picked trials open; empty while none is picked. */
@@ -38,27 +38,30 @@ export const evalLiveTrialLabel = (run: RunListRow): string => {
   return view?.trialLabel || view?.arm || run.variant || run.id.slice(0, 8);
 };
 
-function renderCard(run: RunListRow, { baseline, pin, pick }: EvalLiveTrialCards) {
+function renderCard(run: RunListRow, { baseline, pin, pick, open }: EvalLiveTrialCards) {
   const view = evalRunIdentityView(run);
   const rounds = evalRunFixRounds(run);
   const isBase = baseline?.runId === run.id;
-  const route = `run/${encodeURIComponent(run.id)}`;
+  // The diff of a running trial is its slot's, which would leave this page.
+  const finished = isTerminalRunStatus(run.status);
   return html`<article
-    class="eval-panel ${isBase ? 'base' : ''}"
+    class="eval-panel eval-open-card ${isBase ? 'base' : ''}"
     data-testid="eval-case-live-trial"
     data-row-id=${run.id}
   >
-    <button class="pin" aria-pressed=${isBase} @click=${() => pin(run.id)}>
-      ${evalLiveTrialLabel(run)}<span>${isBase ? 'Baseline' : 'Pin as baseline'}</span>
+    <button
+      class="case"
+      data-testid="eval-live-open"
+      data-opens-run=${run.id}
+      @click=${() => open(run.id, false)}
+    >
+      ${evalLiveTrialLabel(run)}
     </button>
-    <p>${[run.metrics.runner, evalRunModel(run), run.slotId].filter(Boolean).join(' · ')}</p>
+    ${renderEvalRunEngine(run)}
     ${view?.trialLabel && view.arm ? html`<span class="badge">${view.arm}</span>` : nothing}
     <strong class="status-pill ${run.status}">${run.status}</strong>
     ${rounds ? html`<div>${evalFixRoundsLabel(rounds)}</div>` : nothing}
-    ${evalUsageLines(
-      evalLiveUsage(run),
-      isBase || !isTerminalRunStatus(run.status) ? undefined : baseline?.usage,
-    ).map(
+    ${evalUsageLines(evalLiveUsage(run), isBase || !finished ? undefined : baseline?.usage).map(
       ({ text, delta, better }) =>
         // Less is only better in a trial that finished, so no other one is coloured.
         html`<div>
@@ -74,18 +77,26 @@ function renderCard(run: RunListRow, { baseline, pin, pick }: EvalLiveTrialCards
     <small>Run ${run.id.slice(0, 8)}</small>
     <div class="bar">
       ${pick(run)}
-      <a
+      <button class="eval-button pin-baseline" aria-pressed=${isBase} @click=${() => pin(run.id)}>
+        ${isBase ? 'Baseline' : 'Pin as baseline'}
+      </button>
+      <button
         class="eval-button"
         data-testid="eval-live-run-link"
-        href=${buildHash(route, new URLSearchParams())}
-        >Run detail</a
+        @click=${() => open(run.id, false)}
       >
-      <a
+        Run detail
+      </button>
+      <button
         class="eval-button"
         data-testid="eval-live-diff-link"
-        href=${buildHash(route, new URLSearchParams({ tab: 'diff' }))}
-        >Diff & evidence</a
+        title=${finished
+          ? 'Open on its diff'
+          : 'Open on its captured diff, or on the live diff of its slot before one is kept'}
+        @click=${() => open(run.id, true)}
       >
+        Diff & evidence
+      </button>
     </div>
   </article>`;
 }
