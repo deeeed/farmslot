@@ -47,11 +47,11 @@ interface CachedManifest {
 const manifestCache = new Map<string, CachedManifest>();
 const manifestInFlight = new Map<string, Promise<CachedManifest | null>>();
 
-function errorCode(error: unknown): string | undefined {
+function errorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
     return error.code;
   }
-  return undefined;
+  return '';
 }
 
 async function readGitCommitSha(repoRoot: string): Promise<string | null> {
@@ -397,7 +397,7 @@ export async function serveUiBundleRoute(
     });
     return true;
   } catch (error) {
-    if (RETRYABLE_FS_CODES.has(errorCode(error) ?? '')) {
+    if (RETRYABLE_FS_CODES.has(errorCode(error))) {
       const failedSignature =
         error && typeof error === 'object' && 'failedSignature' in error
           ? (error as { failedSignature?: string }).failedSignature
@@ -434,7 +434,7 @@ function regularFile(path: string): Stats | undefined {
     return stats?.isFile() ? stats : undefined;
   } catch (error) {
     // Still a missing file to the client. Only a fault that no request path can cause is logged.
-    if (!['ENAMETOOLONG', 'ELOOP'].includes(errorCode(error) ?? '')) {
+    if (!['ENAMETOOLONG', 'ELOOP'].includes(errorCode(error))) {
       console.error(`[static-ui] could not stat ${path}: ${(error as Error).message}`);
     }
     return undefined;
