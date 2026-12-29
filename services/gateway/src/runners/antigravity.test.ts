@@ -41,11 +41,12 @@ import {
 
 import { readSlotPools } from '../core/config.js';
 import { computeCandidateStrategyFingerprint } from '../evals/package-store.js';
+import { trialRunTransport } from '../evals/trial-transport.js';
 import { getNode, registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { handleNodeResponse, sendNodeRequest } from '../fleet/node-rpc.js';
 import { createPoolWatcherHandlers, NATIVE_POOL_CHANGE_COALESCE_MS } from '../fleet/state.js';
 import { resolvePreviewExecution, resolvePreviewModel } from '../methods/dispatch/preview.js';
-import { axesForTrialTransport, trialRunTransport } from '../methods/eval/candidate-setup.js';
+import { axesForTrialTransport } from '../methods/eval/candidate-setup.js';
 import {
   GatewayNativeObservations,
   nativeReadInterests,

@@ -97,6 +97,7 @@ import {
   assertProofKeepsRecipes,
   resolveTrialRecipeLibraries,
 } from '../evals/trial-recipe-libraries.js';
+import { trialRunTransport } from '../evals/trial-transport.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
@@ -111,7 +112,6 @@ import {
   axesWithExecutionDefaults,
   harnessLifecycleForAxes,
   resolveCandidateTemplateProvenance,
-  trialRunTransport,
 } from './eval/candidate-setup.js';
 import { DEFAULT_RUBRIC_ID, DEFAULT_RUBRIC_VERSION, defaultRubric } from './eval/rubric.js';
 import {

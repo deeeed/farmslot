@@ -14,7 +14,6 @@ import { loadSlotVars, readSlotPools } from '../core/config.js';
 import { isLocal } from '../core/locality.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { getNode } from '../fleet/machine-registry.js';
-import { trialRunTransport } from '../methods/eval/candidate-setup.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 
@@ -22,6 +21,7 @@ import { readEvalExperimentManifest } from './experiment-manifest.js';
 import { dispatchableProjectSlots } from './native-coverage.js';
 import { boundSlotId } from './native-coverage-guard.js';
 import { runMatchesEvalQueueCell } from './queue-cell-trial.js';
+import { trialRunTransport } from './trial-transport.js';
 
 type SlotHost = { host: string; machine: string };
 
