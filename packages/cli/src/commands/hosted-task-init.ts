@@ -478,18 +478,19 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
     },
   );
   // Blind review trials run as no-recipe `dev` tasks that leave only these two review files.
+  // Match the whole command: a project may give its own dev report the same name.
+  const reviewOutput = {
+    report: EVAL_REVIEW_REPORT,
+    artifacts: [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS],
+  };
   if (
     !request.scriptedCommand &&
     flow === 'dev' &&
     noRecipes &&
-    terminalContract?.commands.complete.report === EVAL_REVIEW_REPORT
+    isDeepStrictEqual(terminalContract?.commands.complete, reviewOutput)
   ) {
-    for (const command of ['complete', 'no-change'] as const) {
-      configured.commands[command] = {
-        report: EVAL_REVIEW_REPORT,
-        artifacts: [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS],
-      };
-    }
+    for (const command of ['complete', 'no-change'] as const)
+      configured.commands[command] = reviewOutput;
   }
   return hostedTerminalPolicy(request.task, configured);
 }

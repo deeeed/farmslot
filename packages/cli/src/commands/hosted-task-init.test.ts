@@ -675,7 +675,10 @@ test('hosted trial selects transported candidate bytes without changing the node
  * A static-binding pack, pool and checkout on this machine, so the real
  * `runHostedTaskInit` resolves the node's terminal policy from them.
  */
-function hostedNode(t: TestContext) {
+function hostedNode(
+  t: TestContext,
+  workerTerminal: Record<string, unknown> = { acceptance: { require: true } },
+) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-proof-node-')));
   const checkout = path.join(root, 'checkout');
   const pack = path.join(root, 'projects/fixture');
@@ -688,7 +691,7 @@ function hostedNode(t: TestContext) {
       name: 'fixture',
       task_dir: 'tasks',
       execution_templates: { sources: [] },
-      worker_terminal: { acceptance: { require: true } },
+      worker_terminal: workerTerminal,
       qa: { profiles: [{ id: 'proof', title: 'Proof QA', template_id: 'qa/default' }] },
     }),
   );
@@ -911,4 +914,12 @@ test('the node accepts the blind review contract only from a no-recipe dev trial
       node.init('dev', withCommands(review, commands), false, []).result,
       policyRefused,
     );
+});
+
+test('a project dev report named like the review report keeps its own policy', async (t) => {
+  const complete = { report: EVAL_REVIEW_REPORT, artifacts: [EVAL_REVIEW_REPORT] };
+  const node = hostedNode(t, { acceptance: { require: true }, flows: { dev: { complete } } });
+  const dev = nodeContract('dev', { noRecipes: true });
+  const own = { ...dev, commands: { ...dev.commands, complete } };
+  await assert.rejects(node.init('dev', own, false, []).result, policyAccepted);
 });
