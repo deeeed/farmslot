@@ -531,6 +531,10 @@ export const evalCockpitStyles = css`
     text-transform: none;
     letter-spacing: 0;
   }
+  .repeat-row input[type='checkbox'] {
+    flex: none;
+    width: auto;
+  }
   .repeat-row {
     display: flex;
     align-items: center;
