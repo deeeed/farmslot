@@ -18,7 +18,7 @@ import {
 
 type EvidenceRunFixture = Pick<
   FamilyObservabilityRunSummary,
-  'runId' | 'flowType' | 'lane' | 'ticketOrPr' | 'slotId' | 'createdAt'
+  'runId' | 'flowType' | 'lane' | 'ticketOrPr' | 'slotId' | 'createdAt' | 'evalDisplay'
 >;
 
 type EvidenceArtifactFixture = Pick<
@@ -164,6 +164,41 @@ test('family run badge labels identify eval and comparison runs', () => {
     'EVAL · BUG',
   );
   assert.equal(familyRunBadgeLabel(run({ lane: 'comparison', ticketOrPr: 'DEMO-2' })), 'COMPARE');
+
+  const evalDisplay = {
+    caseId: 'case-1',
+    caseLabel: 'acme/app#1',
+    sourceKind: 'merged-pr' as const,
+    armLibraries: [],
+    blind: true,
+    taskSummary: 'Task',
+  };
+  assert.equal(
+    familyRunBadgeLabel(
+      run({
+        lane: 'comparison',
+        ticketOrPr: 'EVAL-demo',
+        flowType: 'dev',
+        evalDisplay: {
+          ...evalDisplay,
+          reviewRange: { baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40) },
+        },
+      }),
+    ),
+    'EVAL · REVIEW',
+  );
+  assert.equal(
+    familyRunBadgeLabel(
+      run({ lane: 'comparison', ticketOrPr: 'EVAL-demo', flowType: 'qa', evalDisplay }),
+    ),
+    'EVAL · PROOF',
+  );
+  assert.equal(
+    familyRunBadgeLabel(
+      run({ lane: 'comparison', ticketOrPr: 'EVAL-demo', flowType: 'dev', evalDisplay }),
+    ),
+    'EVAL · DEV',
+  );
 });
 
 test('family evidence grouping retains overflow while default visibility caps render output', () => {

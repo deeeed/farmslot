@@ -119,4 +119,26 @@ test('family run badge names the eval carrier flow like Command Center', () => {
   assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'qa' }), 'EVAL · QA');
   assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'fix-bug' }), 'EVAL · BUG');
   assert.equal(familyRunBadgeLabel({ ...evalRun, ticketOrPr: 'DEMO-2' }), 'COMPARE');
+
+  const evalDisplay = {
+    caseId: 'case-1',
+    caseLabel: 'acme/app#1',
+    sourceKind: 'merged-pr' as const,
+    armLibraries: [],
+    blind: true,
+    taskSummary: 'Task',
+  };
+  assert.equal(
+    familyRunBadgeLabel({
+      ...evalRun,
+      flowType: 'dev',
+      evalDisplay: {
+        ...evalDisplay,
+        reviewRange: { baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40) },
+      },
+    }),
+    'EVAL · REVIEW',
+  );
+  assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'qa', evalDisplay }), 'EVAL · PROOF');
+  assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'dev', evalDisplay }), 'EVAL · DEV');
 });

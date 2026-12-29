@@ -26,7 +26,10 @@ export function flowLabel(flow: string): string {
   return FLOW_LABELS[flow] ?? '???';
 }
 
-/** Badge label for an eval candidate run: the carrier flow it replays, e.g. `EVAL · QA`. */
-export function evalCandidateLabel(flow: string): string {
-  return `EVAL · ${flowLabel(flow)}`;
+/**
+ * Badge label for an eval candidate run: the kind of trial its flow only carries, such as
+ * `EVAL · REVIEW`, else the flow it replays, such as `EVAL · QA`.
+ */
+export function evalCandidateLabel(flow: string, trialKind?: 'review' | 'proof'): string {
+  return `EVAL · ${trialKind?.toUpperCase() ?? flowLabel(flow)}`;
 }

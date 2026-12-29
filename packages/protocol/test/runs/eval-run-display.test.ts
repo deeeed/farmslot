@@ -8,6 +8,7 @@ import {
   evalRunIdentityView,
   evalRunSearchTerms,
   evalTaskSummary,
+  evalTrialKind,
   isEvalRecipeLibrarySelection,
   matchesRunList,
   type Run,
@@ -277,4 +278,15 @@ test('a family of trials reads as its newest named trial, and its own words stay
   assert.equal(evalFamilyIdentityView([root, ...runs]), null, 'a production family keeps its own');
   assert.equal(runDisplayTitle(named).title, 'fix: render <Button> in toolbar');
   assert.equal(runOwnTitle(named).title, 'Opaque task');
+});
+
+test('a full run names its review or proof trial by its blind input, without display metadata', () => {
+  const kind = (flowType: Run['flowType'], blind: object) => {
+    const evalExperiment = { blind };
+    return evalTrialKind({ flowType, engineState: { evalExperiment } });
+  };
+  assert.equal(kind('dev', { reviewInput: {} }), 'review');
+  assert.equal(kind('qa', { proof: {} }), 'proof');
+  assert.equal(kind('dev', {}), undefined);
+  assert.equal(kind('qa', {}), undefined);
 });

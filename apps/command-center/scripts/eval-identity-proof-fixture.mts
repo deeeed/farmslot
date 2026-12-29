@@ -1,6 +1,6 @@
 // Seeds the private gateway of prove-eval-identity.mjs before it boots: a blind trial from before the
 // display was recorded, which only its manifest can name, a trial that recorded one, a trial whose
-// manifest is gone, and an ordinary run. Run in the gateway's environment.
+// manifest is gone, a review and a proof trial, and an ordinary run. Run in the gateway's environment.
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -141,6 +141,33 @@ const lost = await seed(
   BOILERPLATE,
   trial('lost', ['core'], { experimentManifestPath: path.join(root, 'gone.json') }),
 );
+// The kinds of trial their flow only carries, named by the display alone, as on every list row.
+const review = await seed(
+  'EVAL-42B3C4D5E6F7',
+  BOILERPLATE,
+  trial('review', ['core'], {
+    display: {
+      ...buildEvalRunDisplay(
+        evalCase(41500, 'fix: round the balance', 'fix/balance', 'Review the balance change.'),
+        { blind },
+      ),
+      armLibraries: ['core'],
+      reviewRange: { baseCommit: 'b'.repeat(40), headCommit: 'c'.repeat(40) },
+    },
+  }),
+);
+const proof = await seed('EVAL-43C4D5E6F7A8', BOILERPLATE, {
+  flowType: 'qa',
+  ...trial('proof', ['core'], {
+    display: {
+      ...buildEvalRunDisplay(
+        evalCase(41600, 'fix: sort the markets', 'fix/markets', 'Prove the markets order.'),
+        { blind },
+      ),
+      armLibraries: ['core'],
+    },
+  }),
+});
 const plain = await seed('APP-7', 'Keep totals after a reload', {});
-writeFileSync(output, JSON.stringify({ earlier, recorded, lost, plain }));
+writeFileSync(output, JSON.stringify({ earlier, recorded, lost, review, proof, plain }));
 process.exit(0);

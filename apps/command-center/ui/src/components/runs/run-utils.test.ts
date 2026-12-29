@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type {
+  EvalRunDisplay,
   FamilyChangeLedgerEntry,
   Run,
   RunFamilyReadinessSummary,
@@ -467,6 +468,33 @@ test('eval candidate runs display as eval with their carrier flow', () => {
   const qaEvalRun = { ...evalRun, flowType: 'qa' as const };
   assert.equal(runDisplayLabel(qaEvalRun), 'EVAL · QA');
   assert.equal(runDisplayTitle(qaEvalRun), 'Eval Candidate · qa carrier · artifact-only');
+
+  // List rows carry only the display metadata; a full run also names its blind inputs.
+  const display = {
+    caseId: 'case-1',
+    caseLabel: 'acme/app#1',
+    sourceKind: 'merged-pr' as const,
+    armLibraries: [],
+    blind: true,
+    taskSummary: 'Task',
+  };
+  const shown = (flowType: 'dev' | 'qa', evalDisplay: EvalRunDisplay) => {
+    const row = { ...evalRun, flowType, engineState: { evalExperiment: { display: evalDisplay } } };
+    return [runDisplayLabel(row), runDisplayTitle(row)];
+  };
+  assert.deepEqual(
+    shown('dev', {
+      ...display,
+      reviewRange: { baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40) },
+    }),
+    ['EVAL · REVIEW', 'Eval Candidate · review trial · artifact-only'],
+  );
+  assert.deepEqual(shown('qa', display), [
+    'EVAL · PROOF',
+    'Eval Candidate · proof trial · artifact-only',
+  ]);
+  assert.equal(shown('dev', display)[0], 'EVAL · DEV');
+  assert.equal(shown('qa', { ...display, blind: false })[0], 'EVAL · QA');
   assert.equal(
     runDisplayLabel(makeRun({ flowType: 'dev', lane: 'production', ticketOrPr: 'PROJ-1' })),
     'DEV',

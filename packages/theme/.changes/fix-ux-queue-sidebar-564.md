@@ -1,0 +1,1 @@
+- `evalCandidateLabel` takes the kind of trial, for `EVAL · REVIEW` and `EVAL · PROOF`.
