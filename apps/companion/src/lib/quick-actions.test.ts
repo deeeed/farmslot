@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import {
+  isFormSheetRoute,
   quickVoiceInstruction,
   quickVoiceLocation,
   quickVoiceMayStart,
@@ -88,4 +90,19 @@ test('observed selections update Voice context without dropping route metadata',
     ).params.repo,
     'owner/repo',
   );
+});
+
+test('isFormSheetRoute covers every formSheet screen of the root layout', () => {
+  const layout = readFileSync(new URL('../app/_layout.tsx', import.meta.url), 'utf8');
+  const sheets = layout
+    .split('<Stack.Screen')
+    .filter((screen) => screen.includes("presentation: 'formSheet'"))
+    .map((screen) => /name="([^"]+)"/.exec(screen)?.[1]);
+  assert.ok(sheets.length > 0);
+  for (const name of sheets) {
+    assert.ok(isFormSheetRoute(`/${name?.replace(/\[\w+\]/, 'item-1')}`), name);
+  }
+  assert.equal(isFormSheetRoute('/backlog'), false);
+  assert.equal(isFormSheetRoute('/backlog/item-1'), false);
+  assert.equal(isFormSheetRoute('/home'), false);
 });

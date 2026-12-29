@@ -48,3 +48,10 @@ export function quickVoiceLocation(
 ): CompanionViewLocation {
   return { ...displayed, params: { ...route.params, ...displayed.params } };
 }
+
+/** The root layout's `formSheet` screens; quick-actions.test.ts keeps this in step with it. */
+const FORM_SHEET_ROUTE = /^\/(filters|run-filters|backlog\/create|backlog\/edit\/[^/]+)$/;
+
+export function isFormSheetRoute(pathname: string): boolean {
+  return FORM_SHEET_ROUTE.test(pathname);
+}
