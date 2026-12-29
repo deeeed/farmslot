@@ -1,4 +1,5 @@
 // What a review trial's worker is told and must leave, and what its judge scores.
+import { readTaskDocumentAddendum, type TaskInitSpec } from '@farmslot/agent-runtime';
 import {
   EVAL_REVIEW_COMMENTS,
   EVAL_REVIEW_REPORT,
@@ -10,6 +11,19 @@ import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { readReviewOutput } from './review-output.js';
 
 type ReviewRun = Pick<Run, 'engineState'>;
+
+export const isBlindReviewRun = (run: ReviewRun): boolean =>
+  Boolean(run.engineState?.evalExperiment?.blind?.reviewInput);
+
+/** The pack's task-document rules; a blind review reads its own checklist and rules only. */
+export async function packTaskDocumentRules(
+  run: ReviewRun,
+  projectTemplatesDir: string,
+): Promise<Pick<TaskInitSpec, 'addendum' | 'diffScopeRule'>> {
+  if (isBlindReviewRun(run)) return { addendum: null, diffScopeRule: false };
+  const addendum = await readTaskDocumentAddendum(projectTemplatesDir);
+  return { addendum: addendum?.content ?? null };
+}
 
 /** The worker's brief for the supplied change; empty for every other run. */
 export function evalReviewTaskSection(run: ReviewRun, taskDir: string): string {
@@ -34,7 +48,7 @@ export function applyEvalReviewContract(
   contract: WorkerTerminalContractDocument,
   run: ReviewRun,
 ): void {
-  if (!run.engineState?.evalExperiment?.blind?.reviewInput) return;
+  if (!isBlindReviewRun(run)) return;
   for (const command of ['complete', 'no-change'] as const)
     contract.commands[command] = {
       report: EVAL_REVIEW_REPORT,

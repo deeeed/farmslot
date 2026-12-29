@@ -175,6 +175,8 @@ export interface TaskInitSpec {
   modePreamble?: string;
   /** Addendum template inserted before the checklist pointer; rendered with the same vars as the checklist. */
   addendum?: string | null;
+  /** `false` leaves the shared diff-scope review rule out: a blind review follows its checklist only. */
+  diffScopeRule?: false;
   markCommand?: string;
   /** Root CLI invocations retain tooling before the task marker is emitted. */
   execution?: TaskExecutionInput;
@@ -307,11 +309,10 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
           addendum: spec.addendum
             ? renderTemplatePlaceholders(spec.addendum, vars, 'Task document addendum')
             : null,
+          diffScopeRule: spec.diffScopeRule,
           hasTicketData: spec.bugInput !== undefined,
           ...(spec.operatorNote ? { operatorNote: spec.operatorNote } : {}),
-          ...(spec.referenceCheckouts?.length
-            ? { referenceCheckouts: spec.referenceCheckouts }
-            : {}),
+          referenceCheckouts: spec.referenceCheckouts,
         }));
   if (operatorPlan !== undefined && spec.referenceCheckouts?.length && !spec.authored)
     taskMarkdown = `${taskMarkdown.trimEnd()}\n\n## Inputs\n\n${renderReferenceCheckoutInputs(

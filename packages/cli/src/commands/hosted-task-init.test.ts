@@ -678,6 +678,7 @@ test('hosted trial selects transported candidate bytes without changing the node
 function hostedNode(
   t: TestContext,
   workerTerminal: Record<string, unknown> = { acceptance: { require: true } },
+  requiredSkills?: Record<string, unknown>,
 ) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-proof-node-')));
   const checkout = path.join(root, 'checkout');
@@ -692,6 +693,7 @@ function hostedNode(
       task_dir: 'tasks',
       execution_templates: { sources: [] },
       worker_terminal: workerTerminal,
+      ...(requiredSkills ? { required_skills: requiredSkills } : {}),
       qa: { profiles: [{ id: 'proof', title: 'Proof QA', template_id: 'qa/default' }] },
     }),
   );
@@ -922,4 +924,23 @@ test('a project dev report named like the review report keeps its own policy', a
   const dev = nodeContract('dev', { noRecipes: true });
   const own = { ...dev, commands: { ...dev.commands, complete } };
   await assert.rejects(node.init('dev', own, false, []).result, policyAccepted);
+});
+
+// Live on trial aa2241f7: a blind review read the pack's review skill beside its own checklist.
+test('a blind review trial reads no required skill of the pack, a normal dev run does', async (t) => {
+  const node = hostedNode(t, undefined, {
+    root: '.agents/skills',
+    rules: [{ id: 'review', when: {}, skills: [{ name: 'pack-review', files: ['SKILL.md'] }] }],
+  });
+  const dev = nodeContract('dev', { noRecipes: true });
+  const output = {
+    report: EVAL_REVIEW_REPORT,
+    artifacts: [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS],
+  };
+  const review = { ...dev, commands: { ...dev.commands, complete: output, 'no-change': output } };
+  // The skill is not installed, so freezing it refuses the task before tooling is pinned.
+  const freezes = { code: 'REQUIRED_SKILL_MISSING' };
+  await assert.rejects(node.init('dev', nodeContract('dev')).result, freezes);
+  await assert.rejects(node.init('dev', dev, false, []).result, freezes);
+  await assert.rejects(node.init('dev', review, false, []).result, policyAccepted);
 });
