@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { claudeNativeAdapter } from './claude.js';
-import { claudeBlindGuardArgs } from './claude-headless.js';
+import { claudeBlindGuardArgs, claudePolicyArgs } from './claude-headless.js';
 import type { NativeAdapterOptions, NativeAdapterSession } from './types.js';
 
 const fixture = `#!${process.execPath}
@@ -60,6 +60,22 @@ function checkGuard(settings: {
 
 test('Claude outside a guarded blind trial gets no settings of ours', () => {
   assert.deepEqual(claudeBlindGuardArgs({ PATH: '/usr/bin' }), []);
+});
+
+test('a blind review trial loads no skills and keeps its one guarded settings value', () => {
+  const env = { FARMSLOT_BLIND_CLAUDE_GUARD: GUARD };
+  const reviewArgs = ['--setting-sources', 'user', '--settings', '{"disableAllHooks":true}'];
+  for (const filesystemPolicy of [undefined, { readOnlyRoots: ['/s'], writableRoots: ['/t'] }]) {
+    const other = claudePolicyArgs({ env, filesystemPolicy }, reviewArgs);
+    assert.ok(!other.includes('--disable-slash-commands'));
+    const review = claudePolicyArgs(
+      { env: { ...env, FARMSLOT_BLIND_NO_SKILLS: '1' }, filesystemPolicy },
+      reviewArgs,
+    );
+    assert.deepEqual(review, ['--disable-slash-commands', ...other]);
+    assert.equal(review.filter((arg) => arg === '--settings').length, 1);
+    checkGuard(JSON.parse(review[review.indexOf('--settings') + 1]!));
+  }
 });
 
 const paths: [string, Partial<NativeAdapterOptions>][] = [

@@ -1,6 +1,10 @@
 import { createRequire } from 'node:module';
 
-import { modelQuestionsOffByRunner } from './model-questions.js';
+import {
+  blindNoSkills,
+  modelQuestionsOffByRunner,
+  noSkillsArgsByRunner,
+} from './model-questions.js';
 import type { NativeAdapterOptions } from './types.js';
 
 const { codexWorkspaceTrustConfig } = createRequire(import.meta.url)(
@@ -51,7 +55,7 @@ export function codexShellEnvironmentPolicy(names: readonly string[]): string {
 export function buildCodexAppServerArgs(
   options: Pick<
     NativeAdapterOptions,
-    'cwd' | 'filesystemPolicy' | 'shellEnvironmentNames' | 'modelQuestions'
+    'cwd' | 'filesystemPolicy' | 'shellEnvironmentNames' | 'modelQuestions' | 'env'
   >,
 ): string[] {
   return [
@@ -69,6 +73,7 @@ export function buildCodexAppServerArgs(
         ]
       : []),
     ...(options.modelQuestions === 'off' ? modelQuestionsOffByRunner.codex.args : []),
+    ...(blindNoSkills(options.env) ? noSkillsArgsByRunner.codex : []),
     'app-server',
   ];
 }

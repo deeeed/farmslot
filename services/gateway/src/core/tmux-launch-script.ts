@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
-import { blindLaunchShellCommand } from '../evals/blind-git.js';
+import { blindLaunchShellCommand } from '../evals/blind-launch-shell.js';
 import { commandIncludesFarmPath } from '../fleet/farm-paths.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 

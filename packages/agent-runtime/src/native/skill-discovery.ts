@@ -12,6 +12,7 @@ import {
   normalizeSkillDescription,
 } from '@farmslot/protocol';
 
+import { blindNoSkills } from './model-questions.js';
 import type { NativeAdapterSkillDiscovery } from './types.js';
 
 const COMMAND_TOKEN_RE = /^[a-zA-Z0-9_.:-]+$/;
@@ -429,7 +430,7 @@ export function resolveBundledSkill(text: string, skills?: readonly DiscoveredSk
   return file ? `Read and apply ${file} for this request:\n${text}` : text;
 }
 
-/** Workers retain runner-specific roots. Read-only launches skip all discovery. */
+/** Workers retain runner-specific roots. Read-only and no-skill launches skip all discovery. */
 export function discoverAdapterSkills(
   skillDiscovery: NativeAdapterSkillDiscovery | undefined,
   {
@@ -439,6 +440,6 @@ export function discoverAdapterSkills(
     standalone,
   }: { cwd: string; env?: NodeJS.ProcessEnv; readOnly: boolean; standalone: boolean },
 ): DiscoveredSkill[] {
-  if (readOnly || (!standalone && !skillDiscovery)) return [];
+  if (readOnly || blindNoSkills(env) || (!standalone && !skillDiscovery)) return [];
   return discoverWorkspaceSkillCommands(cwd, env, skillDiscovery ?? { roots: [] }, standalone);
 }

@@ -35,7 +35,6 @@ import {
   explicitPiHarnessProfileForRun,
   guardedSessionReloadCommand,
   interactiveRunnerExecutable,
-  modelQuestionsEnvironment,
   modelQuestionsForRun,
   resolveRunnerEffort,
   workspaceTerminalSessionCreateArgv,
@@ -52,6 +51,7 @@ import {
   resumableSessionContentProbeCommand,
   resumableSessionProbeOutcome,
 } from './session-process.js';
+import { modelQuestionsEnvironment } from './worker-switches.js';
 
 export {
   REVIEW_STARTUP_TIMEOUT_MS,

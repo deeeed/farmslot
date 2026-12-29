@@ -25,7 +25,7 @@ import {
 } from '../runners/launch-command.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
-import { blindLaunchScript, blindLaunchShellCommand } from './blind-git.js';
+import { blindLaunchScript, blindLaunchShellCommand } from './blind-launch-shell.js';
 
 const POOL_SECRETS = ['JIRA_API_TOKEN', 'NPM_TOKEN', 'CODEX_LB_API_KEY', 'OPENAI_API_KEY'];
 const MODEL_KEY = 'FAKE_SECRET-model-key';
