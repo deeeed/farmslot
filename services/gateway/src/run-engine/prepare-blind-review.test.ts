@@ -17,6 +17,7 @@ import { poolDirectory } from '../core/config.js';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'prepare-blind-review-'));
 after(() => rmSync(root, { recursive: true, force: true }));
+const runtimeTool = path.join(root, 'runtime-tool');
 const project = 'blind-review-fixture';
 mkdirSync(path.join(root, 'projects', project), { recursive: true });
 writeFileSync(
@@ -25,7 +26,7 @@ writeFileSync(
     name: project,
     default_branch: 'main',
     hooks: {
-      prerequisites: 'echo runtime-tool-missing >&2; exit 1',
+      prerequisites: `[ -f '${runtimeTool}' ] || { echo runtime-tool-missing >&2; exit 1; }; echo runtime-tool-found`,
       post_merge_install: 'install-hook',
       preflight: 'preflight-hook',
       health_check: 'exit 1',
@@ -162,7 +163,7 @@ test(
     const log = slot.steps.join('\n');
     assert.match(log, /Prepare profile 'blind-review' — phases: git"/);
     assert.match(log, /Index lock/, 'the slot is still checked for a Git command in progress');
-    assert.doesNotMatch(log, /farmslot-absent-simulator|runtime-tool-missing/);
+    assert.doesNotMatch(log, /farmslot-absent-simulator|runtime-tool/);
     assert.equal(existsSync(path.join(slot.slotRepo, '.env.ports')), false);
     assert.equal(await git(slot.slotRepo, 'branch', '--show-current'), 'eval/fixture');
     assert.equal(await git(slot.slotRepo, 'rev-parse', 'HEAD'), slot.mainHead);
@@ -202,15 +203,12 @@ test(
       review: true,
       params: { prepareProfile: 'install' },
     });
-    // The project's own prerequisites apply again.
-    await assert.rejects(explicit.prepare(), /runtime-tool-missing/);
-    const file = path.join(root, 'projects', project, 'project.json');
-    const config = readFileSync(file, 'utf8');
-    t.after(() => writeFileSync(file, config));
-    const { prerequisites: _omitted, ...hooks } = JSON.parse(config).hooks;
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(config), hooks }));
+    // The project's own prerequisites apply again; these runs have them.
+    writeFileSync(runtimeTool, '');
+    t.after(() => rmSync(runtimeTool));
     await assert.rejects(explicit.prepare(), /install-hook failed \(exit 1\)/);
     assert.match(explicit.steps.join('\n'), /Prepare profile 'install' — phases: git, deps"/);
+    assert.match(explicit.steps.join('\n'), /runtime-tool-found/);
     assert.deepEqual(explicit.ran, ['deps']);
 
     const dev = await trialFixture(t, 'dev', { review: false });

@@ -122,6 +122,8 @@ export interface ReadinessProbe {
   targetCommit?: string;
   programs: readonly string[];
   packPins: string;
+  /** Check only that Node starts, for a run that sets up and runs nothing. */
+  nodeOnly?: boolean;
   lockWaitSeconds?: number;
 }
 
@@ -141,7 +143,7 @@ export function readinessProbeCommand(probe: ReadinessProbe): string {
   return [
     `cd ${shellQuote(probe.repo)} || exit 1`,
     `lock_tries=${Math.round((probe.lockWaitSeconds ?? LOCK_WAIT_SECONDS) * 5)}; checked=; pack_pins=${shellQuote(probe.packPins.trim())}`,
-    `probe_toolchain() { ${toolchainProbeCommand(probe.packPins, { beforeSetup: true })}; }`,
+    `probe_toolchain() { ${toolchainProbeCommand(probe.packPins, { beforeSetup: true, nodeOnly: probe.nodeOnly })}; }`,
     PROBE_FUNCTIONS.trim(),
     'check_lock',
     `for program in ${probe.programs.map(shellQuote).join(' ')}; do command -v "$program" >/dev/null 2>&1 || printf 'missing\\t%s\\n' "$program"; done`,
@@ -165,7 +167,6 @@ export interface ReadinessReport {
 export function readReadinessReport(
   stdout: string,
   context: Pick<SlotVars, 'slotId' | 'machine'>,
-  readOnly = false,
 ): ReadinessReport {
   const blockers: string[] = [];
   const notes: string[] = [];
@@ -202,7 +203,7 @@ export function readReadinessReport(
         blockers.push(`The tool versions of ${commit} could not be checked.`);
         continue;
       }
-      const result = inspectToolchain(observed, context.slotId, { readOnly });
+      const result = inspectToolchain(observed, context.slotId);
       if (result.status === 'mismatch') {
         blockers.push(`On ${context.machine}, for ${commit}: ${result.detail}`);
         const pin = failedNodePin(observed);
@@ -282,10 +283,11 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     ]);
   const probe = readinessProbeCommand({
     repo: vars.remoteRepo,
-    ...(input.readOnly ? {} : { defaultBranch: input.defaultBranch }),
+    ...(input.readOnly ? { nodeOnly: true } : { defaultBranch: input.defaultBranch }),
     ...(targetCommit ? { targetCommit } : {}),
     programs: ['git', 'python3', ...(run.transport === 'native' ? ['ps'] : ['tmux', 'lsof'])],
-    packPins: packPins ?? '',
+    // The fixtures that would bring the pack's pins into the checkout are not synced for a reader.
+    packPins: (!input.readOnly && packPins) || '',
     lockWaitSeconds: input.lockWaitSeconds,
   });
   const inWorkerShell = (script: string) =>
@@ -299,7 +301,7 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     const result = await runReadinessProbe(vars, inWorkerShell(probe), signal);
     if (signal?.aborted) throw new Error('Prepare cancelled');
     if ('failure' in result) throw new ExecutionReadinessRefusal(vars.slotId, [result.failure]);
-    return readReadinessReport(result.stdout, vars, input.readOnly);
+    return readReadinessReport(result.stdout, vars);
   };
   const [observed, providerRoots] = await Promise.all([
     readReport(),

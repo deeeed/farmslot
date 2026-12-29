@@ -202,7 +202,8 @@ mock.module('../core/exec.js', {
         stdout: JSON.stringify(
           command.includes('nodeMissing')
             ? ((nodeFailed && { nodeFailed }) ??
-                observedToolchain ?? {
+                // Only the full probe asks the package manager and reads version declarations.
+                (command.includes('corepackEnv') ? observedToolchain : undefined) ?? {
                   packageManager: null,
                   requirements: [],
                   tools: {

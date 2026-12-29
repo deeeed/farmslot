@@ -333,12 +333,13 @@ export async function admitWorkerLaunch(
             fixturesDir: project.projectFixturesDir,
             bound: Boolean(currentProjectSources() ?? project.sourceContext),
           });
-          const result = await execute(toolchainProbeCommand(pins ?? ''), signal, timeout);
+          const nodeOnly = Boolean(initial && isBlindReviewRun(initial));
+          const probe = toolchainProbeCommand(pins ?? '', { nodeOnly });
+          const result = await execute(probe, signal, timeout);
           if (typeof result !== 'string') return result;
           return inspectToolchain(result, input.vars.slotId, {
             packDeclarationVerified: pins !== null,
             branchUpdateFlow: initial?.status === 'dispatching' ? initial.flowType : undefined,
-            readOnly: Boolean(initial && isBlindReviewRun(initial)),
             nodeMustStart:
               initial?.status === 'dispatching' &&
               initial.flowType !== 'pr-complete' &&

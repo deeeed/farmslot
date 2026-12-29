@@ -448,7 +448,8 @@ test('a run that only reads its commit needs a Node that starts and a free index
   const target = slot.commit('frozen', INSTALLED);
   // Setup's Node, the package manager, the recipe provider and the browser are all missing.
   slot.commit('main', MISSING);
-  slot.shim('yarn', shimRefusal('yarn'));
+  const yarnRan = path.join(slot.root, 'yarn-ran');
+  slot.shim('yarn', `: > '${yarnRan}'\n${shimRefusal('yarn')}`);
   slot.projectVars.projectJson = {
     ...slot.projectVars.projectJson,
     recipe: {
@@ -464,8 +465,11 @@ test('a run that only reads its commit needs a Node that starts and a free index
     engineState: { slotCapabilityRequirements: { capabilityIds: ['browser-cdp'] } },
   };
   await assert.rejects(slot.admit(run, target, true), ExecutionReadinessRefusal);
+  assert.ok(existsSync(yarnRan));
+  rmSync(yarnRan);
   await slot.admit(run, target, true, true);
   assert.equal(slot.steps.length, 1);
+  assert.equal(existsSync(yarnRan), false, 'no package manager is run');
 
   await assert.rejects(
     slot.admit(run, 'c'.repeat(40), true, true),
