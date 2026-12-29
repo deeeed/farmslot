@@ -51,13 +51,15 @@ final class FarmslotSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Se
     }
   }
 
-  func send(_ text: String) {
-    queue.async { [self] in
-      guard self.opened, self.handler != nil else { return }
-      self.task?.send(.string(text)) { [weak self] error in
+  /// False when the socket has already ended, before its close event reached the client.
+  func send(_ text: String) -> Bool {
+    queue.sync {
+      guard opened, handler != nil, let task else { return false }
+      task.send(.string(text)) { [weak self] error in
         guard let self, let error else { return }
         self.queue.async { self.finishAfterFailure(error) }
       }
+      return true
     }
   }
 

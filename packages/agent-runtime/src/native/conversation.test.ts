@@ -202,6 +202,25 @@ test('a first open sends a small tail whose boundary meets the older history exa
   assert.equal(streaming.events[0]!.sequence, 51);
   assert.equal(streaming.events[0]!.text, 'answer continues');
   assert.equal(streaming.historyBefore, 50);
+
+  // The same rows before the answer goes on: its next delta still belongs to the first one.
+  const quiet = new NativeConversationJournal('host');
+  for (let i = 1; i <= 50; i++) quiet.commit(page([tool(i)]));
+  quiet.commit(page([event(51, 'answer ')]));
+  for (let i = 52; i <= 251; i++) quiet.commit(page([tool(i, `${subagent}:call_${i}`)]));
+  assert.equal(open(quiet).events[0]!.sequence, 51);
+
+  // A tool still running far above the tail: its first output needs the row it started.
+  const running = new NativeConversationJournal('host');
+  const started = (i: number, id: string) =>
+    ({ ...event(i), type: 'tool.started', text: undefined, nativeId: id }) as const;
+  running.commit(page([started(1, 'abandoned'), { ...event(2), type: 'turn.started' }]));
+  for (let i = 3; i <= 40; i++) running.commit(page([tool(i)]));
+  running.commit(page([started(41, 'slow')]));
+  for (let i = 42; i <= 241; i++) running.commit(page([tool(i)]));
+  assert.equal(open(running).events[0]!.sequence, 41);
+  running.commit(page([{ ...started(242, 'slow'), type: 'tool.completed' }]));
+  assert.equal(open(running).events[0]!.sequence, 242 - initialRows + 1, 'a finished tool can go');
 });
 
 test('text splitting preserves utf8 bytes and bounds encoded events, including escaped characters', () => {

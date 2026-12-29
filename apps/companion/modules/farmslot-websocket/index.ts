@@ -8,7 +8,8 @@ interface NativeEvents {
 
 interface FarmslotWebSocketNativeModule {
   connect(id: number, url: string): void;
-  send(id: number, text: string): void;
+  /** False when the socket can no longer send it. */
+  send(id: number, text: string): boolean;
   close(id: number, code: number, reason: string): void;
   addListener<Name extends keyof NativeEvents>(
     name: Name,
@@ -16,20 +17,26 @@ interface FarmslotWebSocketNativeModule {
   ): EventSubscription;
 }
 
-/** The part of the standard WebSocket the gateway client uses. */
-export type GatewaySocket = Pick<
-  WebSocket,
-  'readyState' | 'onopen' | 'onclose' | 'onerror' | 'onmessage' | 'send' | 'close'
-> & {
+/** Declared as a method, so a standard `WebSocket`, whose events carry more, fits `GatewaySocket`. */
+type Handler<Event> = { handle(event: Event): void }['handle'] | null;
+
+/** The part of a WebSocket, and of its events, the gateway client uses. */
+export interface GatewaySocket {
+  readonly readyState: number;
+  onopen: Handler<unknown>;
+  onmessage: Handler<{ data: string }>;
+  onerror: Handler<unknown>;
+  onclose: Handler<{ code: number; reason: string }>;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
   /** The negotiated `Sec-WebSocket-Extensions`; React Native's own socket does not report it. */
   readonly extensions?: string;
-};
+}
 
-type ReadyState = WebSocket['readyState'];
-const CONNECTING: ReadyState = 0;
-const OPEN: ReadyState = 1;
-const CLOSING: ReadyState = 2;
-const CLOSED: ReadyState = 3;
+const CONNECTING = 0;
+const OPEN = 1;
+const CLOSING = 2;
+const CLOSED = 3;
 
 const sockets = new Map<number, CompressedWebSocket>();
 let nextId = 0;
@@ -50,14 +57,14 @@ function nativeModule(): FarmslotWebSocketNativeModule | null {
 }
 
 class CompressedWebSocket implements GatewaySocket {
-  onopen: WebSocket['onopen'] = null;
-  onclose: WebSocket['onclose'] = null;
-  onerror: WebSocket['onerror'] = null;
-  onmessage: WebSocket['onmessage'] = null;
+  onopen: GatewaySocket['onopen'] = null;
+  onclose: GatewaySocket['onclose'] = null;
+  onerror: GatewaySocket['onerror'] = null;
+  onmessage: GatewaySocket['onmessage'] = null;
   extensions = '';
   private readonly id = ++nextId;
-  private state: ReadyState = CONNECTING;
-  private fallback?: WebSocket;
+  private state: number = CONNECTING;
+  private fallback?: GatewaySocket;
 
   constructor(
     private readonly module: FarmslotWebSocketNativeModule,
@@ -72,14 +79,16 @@ class CompressedWebSocket implements GatewaySocket {
     }
   }
 
-  get readyState(): ReadyState {
+  get readyState(): number {
     return this.fallback?.readyState ?? this.state;
   }
 
   send(data: string): void {
     if (this.fallback) return this.fallback.send(data);
     if (this.state === CONNECTING) throw new Error('WebSocket is still connecting');
-    if (this.state === OPEN) this.module.send(this.id, data);
+    // A refused frame must fail its request: the caller clears a draft once this returns.
+    if (this.state === OPEN && !this.module.send(this.id, data))
+      throw new Error('WebSocket closed before the message was sent');
   }
 
   close(code = 1000, reason = ''): void {
@@ -93,12 +102,12 @@ class CompressedWebSocket implements GatewaySocket {
     if (this.state !== CONNECTING) return;
     this.state = OPEN;
     this.extensions = extensions;
-    this.onopen?.call(this as unknown as WebSocket, { type: 'open' } as Event);
+    this.onopen?.({ type: 'open' });
   }
 
   received(data: string): void {
     if (this.state !== OPEN) return;
-    this.onmessage?.call(this as unknown as WebSocket, { type: 'message', data } as MessageEvent);
+    this.onmessage?.({ data });
   }
 
   closed({ code, reason, error, blocked }: NativeEvents['onClose']): void {
@@ -107,19 +116,17 @@ class CompressedWebSocket implements GatewaySocket {
     // reaches such a gateway (cleartext ws:// to a named host).
     if (blocked && this.state === CONNECTING) return this.useStandardSocket();
     this.state = CLOSED;
-    const target = this as unknown as WebSocket;
-    if (error) this.onerror?.call(target, { type: 'error', message: error } as unknown as Event);
-    this.onclose?.call(target, { type: 'close', code, reason, wasClean: !error } as CloseEvent);
+    if (error) this.onerror?.({ message: error });
+    this.onclose?.({ code, reason });
   }
 
   private useStandardSocket(): void {
-    const socket = new WebSocket(this.url);
-    const target = this as unknown as WebSocket;
+    const socket: GatewaySocket = new WebSocket(this.url);
     this.fallback = socket;
-    socket.onopen = (event) => this.onopen?.call(target, event);
-    socket.onmessage = (event) => this.onmessage?.call(target, event);
-    socket.onerror = (event) => this.onerror?.call(target, event);
-    socket.onclose = (event) => this.onclose?.call(target, event);
+    socket.onopen = (event) => this.onopen?.(event);
+    socket.onmessage = (event) => this.onmessage?.(event);
+    socket.onerror = (event) => this.onerror?.(event);
+    socket.onclose = (event) => this.onclose?.(event);
   }
 }
 

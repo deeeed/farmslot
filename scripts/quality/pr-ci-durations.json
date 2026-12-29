@@ -281,7 +281,6 @@
     "services/gateway/src/assessment/typesafe.test.ts": 1318,
     "services/gateway/src/auto-recovery/audit-fields.test.ts": 917,
     "services/gateway/src/auto-recovery/audit-writer.test.ts": 5029,
-    "services/gateway/src/auto-recovery/authority-channels.test.ts": 946,
     "services/gateway/src/auto-recovery/llm-budget.test.ts": 4303,
     "services/gateway/src/auto-recovery/llm-classify.test.ts": 2532,
     "services/gateway/src/auto-recovery/llm-output-schema.test.ts": 1571,

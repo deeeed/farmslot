@@ -521,7 +521,7 @@ async function prove() {
         assert.equal(row.data.streamCursor?.sequence, fixture.cursor);
         assert.equal(row.data.historyBefore, fixture.historyBefore);
         assert.equal(row.data.truncated, true);
-        assert.equal(row.data.events.length, NATIVE_CONVERSATION_LIMITS.projectionRows);
+        assert.equal(row.data.events.length, NATIVE_CONVERSATION_LIMITS.initialRows);
         assert.deepEqual(messages(row.data.events), fixture.tail);
         assert(row.observedAt > 0);
       }

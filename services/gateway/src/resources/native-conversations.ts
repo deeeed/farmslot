@@ -29,6 +29,7 @@ import { observeNativeWorkerConversationLiveUsage } from '../runtime/live-sessio
 import type { ClientState } from '../server/client-state.js';
 import { type EventEmitter, SerializedPayload } from '../server/event-frame.js';
 
+import { readCursor, sameWorker } from './native-conversation-cursor.js';
 import {
   serializedUpdate as serialized,
   serializedUpdateBytes as serializedBytes,
@@ -41,6 +42,7 @@ import {
   type NativeInterest,
 } from './native-observations.js';
 import { notifySessionViewers } from './native-session-viewer-notice.js';
+import { SourceHolds } from './native-source-holds.js';
 import { resourceRevisions } from './revisions.js';
 
 /** Updates one viewer of a conversation may have waiting, and again as many on its socket. */
@@ -87,43 +89,12 @@ interface Remote {
   deliver(update: NativeConversationUpdate): void;
 }
 
-function readCursor(value: unknown): NativeConversationCursor | undefined {
-  if (value === undefined) return;
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new GatewayMethodError('INVALID_PARAMS', 'Invalid native conversation cursor');
-  const cursor = value as Record<string, unknown>;
-  for (const key of ['hostGeneration', 'generation', 'sessionId', 'executionNodeId'])
-    if (typeof cursor[key] !== 'string' || !cursor[key])
-      throw new GatewayMethodError('INVALID_PARAMS', 'Invalid native conversation cursor');
-  if (
-    typeof cursor.sequence !== 'number' ||
-    !Number.isSafeInteger(cursor.sequence) ||
-    cursor.sequence < 0
-  )
-    throw new GatewayMethodError('INVALID_PARAMS', 'Invalid native conversation cursor');
-  return {
-    hostGeneration: String(cursor.hostGeneration),
-    generation: String(cursor.generation),
-    sessionId: String(cursor.sessionId),
-    executionNodeId: String(cursor.executionNodeId),
-    sequence: cursor.sequence,
-    ...(cursor.worker !== undefined ? { worker: readNativeWorkerTarget(cursor.worker) } : {}),
-  };
-}
-function sameWorker(a?: NativeWorkerControlTarget, b?: NativeWorkerControlTarget): boolean {
-  return (
-    a?.runId === b?.runId &&
-    a?.contextId === b?.contextId &&
-    a?.leaseId === b?.leaseId &&
-    a?.generation === b?.generation
-  );
-}
-
 /** Shared owner-scoped source taps, with current authorization on every recipient. */
 export class NativeConversations {
   private sources = new Map<string, SourceEntry>();
   private clients = new Map<ClientState, Map<string, Viewer>>();
   private remotes = new Map<string, Remote>();
+  private holds = new SourceHolds<Source>((source) => this.releaseIfUnused(source));
   private stopResources?: () => void;
 
   constructor(private readonly requestNode = sendNodeRequest) {}
@@ -239,6 +210,7 @@ export class NativeConversations {
       subscriptions.set(id, viewer);
       this.clients.set(client, subscriptions);
       source.viewers.add(viewer);
+      this.holds.drop(source);
       registered = viewer;
       this.stopResources ??= this.recheckWorkerViewers();
       source.connection.activate();
@@ -253,6 +225,8 @@ export class NativeConversations {
     } finally {
       if (registered && !returned) this.unsubscribe(client, registered.id);
       entry.waiters--;
+      // A held source that refuses its next reader must not refuse every later one.
+      if (source && !returned) this.holds.drop(source);
       if (source) this.releaseIfUnused(source);
       else if (!entry.waiters && this.sources.get(key) === entry) this.sources.delete(key);
     }
@@ -279,7 +253,10 @@ export class NativeConversations {
     this.releaseIfUnused(viewer.source);
   }
   disconnect(client: ClientState): void {
-    for (const id of [...(this.clients.get(client)?.keys() ?? [])]) this.unsubscribe(client, id);
+    for (const { id, source } of [...(this.clients.get(client)?.values() ?? [])]) {
+      if (source.viewers.size === 1) this.holds.hold(source);
+      this.unsubscribe(client, id);
+    }
   }
   reconcile(): void {
     for (const subscriptions of this.clients.values())
@@ -681,6 +658,8 @@ export class NativeConversations {
   }
   private releaseIfUnused(source: Source): void {
     if (source.viewers.size || source.entry.waiters) return;
+    if (this.holds.has(source) && !source.failed) return;
+    this.holds.drop(source);
     source.connection.stop();
     if (this.sources.get(source.entry.key) === source.entry) this.sources.delete(source.entry.key);
   }

@@ -196,9 +196,9 @@ test('remote events arriving with the initial response wait for client activatio
     broker.activate(a, first.subscriptionId);
     await settle();
     assert.equal(received.length, 1);
-    broker.disconnect(a);
+    broker.unsubscribe(a, first.subscriptionId);
     assert.equal(stops, 0);
-    broker.disconnect(b);
+    broker.unsubscribe(b, second.subscriptionId);
     await settle();
     assert.equal(stops, 1);
   } finally {
@@ -337,6 +337,50 @@ test('failed initial identity validation releases the remote tap', async () => {
   }
 });
 
+test('the only viewer resumes from its cursor after a dropped connection; an unused hold ends', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture();
+  let upstream = '';
+  const calls: string[] = [];
+  const broker = new NativeConversations(async (_node, method, value) => {
+    calls.push(method.split('.').at(-1)!);
+    if (method.endsWith('unsubscribe')) return { ok: true };
+    upstream = (value as { subscriptionId: string }).subscriptionId;
+    return initial;
+  });
+  const open = (viewer: ClientState, after?: typeof cursor) =>
+    broker.subscribe(
+      viewer,
+      { ...target, ...(after ? { after } : {}) },
+      () => f.reader,
+      () => undefined,
+    );
+  try {
+    const [phone, back] = [client(), client()];
+    await open(phone);
+    broker.disconnect(phone);
+    broker.accept(f.ws, { ...delta, subscriptionId: upstream });
+    const resumed = await open(back, cursor);
+    assert(resumed.kind === 'replay');
+    assert.deepEqual(
+      resumed.page.events.map(({ sequence }) => sequence),
+      [1],
+    );
+    t.mock.timers.tick(10 * 60_000);
+    assert.deepEqual(calls, ['subscribe'], 'a returned viewer ends the hold, not the source');
+
+    broker.disconnect(back);
+    t.mock.timers.tick(4 * 60_000);
+    assert.deepEqual(calls, ['subscribe']);
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(calls, ['subscribe', 'unsubscribe']);
+    await open(client(), cursor);
+    assert.deepEqual(calls, ['subscribe', 'unsubscribe', 'subscribe']);
+  } finally {
+    f.close();
+  }
+});
+
 // The node's one connection carries every chat and command on that machine.
 test('a late unsubscribe reply keeps the node connection; a refused one closes it', async (t) => {
   for (const [failure, closes] of [
@@ -352,13 +396,13 @@ test('a late unsubscribe reply keeps the node connection; a refused one closes i
     });
     const viewer = client();
     try {
-      await broker.subscribe(
+      const { subscriptionId } = await broker.subscribe(
         viewer,
         target,
         () => f.reader,
         () => undefined,
       );
-      broker.disconnect(viewer);
+      broker.unsubscribe(viewer, subscriptionId);
       await settle();
       assert.deepEqual(closed, closes, failure.message);
     } finally {

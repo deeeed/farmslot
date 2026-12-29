@@ -23,7 +23,6 @@ import {
   NODE_FRAME_V2_MAGIC,
   type PairingExchangeParams,
   type RequestFrame,
-  type ResponseFrame,
   ReviewQaConfigurationError,
 } from '@farmslot/protocol';
 import {
@@ -32,7 +31,6 @@ import {
   resourceDependenciesForRead,
   resourceQuery,
   type ResourceReadMethod,
-  type ResourceReadStamp,
 } from '@farmslot/protocol/client-cache';
 import { SlotConfigError } from '@farmslot/slot-config';
 
@@ -91,7 +89,6 @@ import { sessionListReply } from './native-control/session-list-delta.js';
 import {
   measureGatewayRequest,
   recordGatewayBroadcast,
-  recordGatewayResponse,
   startPerformanceSampling,
 } from './observability/performance.js';
 import { initThumbnailCache, unsubscribeThumbnails } from './observability/thumbnail-cache.js';
@@ -176,7 +173,8 @@ import {
 import { watchNodeSocket } from './server/node-heartbeat.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { activateStreamSubscription } from './server/routes/stream.js';
-import { eventSendOptions, resultSendOptions } from './server/wire-secrets.js';
+import { sendResponse } from './server/send-response.js';
+import { eventSendOptions } from './server/wire-secrets.js';
 import {
   DEFAULT_WS_MAX_PAYLOAD_BYTES,
   liftPreAuthPayloadLimit,
@@ -1151,26 +1149,6 @@ function activateAfterResponse(state: ClientState, frame: RequestFrame): void {
     frame.params as import('@farmslot/protocol').WorkerSessionHistorySubscribeParams,
   );
   state.workerSessionHistoryHandlers.get(key)?.activate?.();
-}
-
-function sendResponse(
-  ws: WebSocket,
-  id: string,
-  ok: boolean,
-  payload?: unknown,
-  error?: NonNullable<ResponseFrame['error']>,
-  resourceState?: ResourceReadStamp,
-  method = '',
-): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  const frame: ResponseFrame = { type: 'res', id, ok };
-  if (ok) {
-    frame.payload = payload;
-    if (resourceState) frame.resourceState = resourceState;
-  } else frame.error = error;
-  const serialized = JSON.stringify(frame);
-  recordGatewayResponse(Buffer.byteLength(serialized), ok);
-  ws.send(serialized, resultSendOptions(method));
 }
 
 function sendEvent(ws: WebSocket, event: string, payload: unknown, sent?: () => void): void {

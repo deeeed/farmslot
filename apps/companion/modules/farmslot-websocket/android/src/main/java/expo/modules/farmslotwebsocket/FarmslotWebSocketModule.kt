@@ -42,7 +42,7 @@ class FarmslotWebSocketModule : Module() {
     }
 
     Function("send") { id: Int, text: String ->
-      sockets[id]?.send(text)
+      sockets[id]?.send(text) ?: false
     }
 
     Function("close") { id: Int, code: Int, reason: String ->
@@ -59,11 +59,12 @@ class FarmslotWebSocketModule : Module() {
     lateinit var socket: WebSocket
     private var closed = false
 
-    fun send(text: String) {
-      // OkHttp refuses a frame only once its queue is full or the socket is closing.
-      if (socket.send(text)) return
+    /** False when the frame will never leave: OkHttp's queue is full, or the socket is closing. */
+    fun send(text: String): Boolean {
+      if (socket.send(text)) return true
       finish(ABNORMAL_CLOSURE, "", "WebSocket send queue is closed")
       socket.cancel()
+      return false
     }
 
     fun close(code: Int, reason: String) {

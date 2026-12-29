@@ -386,19 +386,19 @@ export class GatewayClient {
       // onclose fires after onerror
     };
 
-    socket.onmessage = (ev: MessageEvent) => {
+    socket.onmessage = (ev) => {
       if (this.ws !== socket) return;
       this.recovery.heard();
       try {
-        const frame: Frame = JSON.parse(ev.data as string);
+        const frame: Frame = JSON.parse(ev.data);
         if (frame.type === 'res' || frame.type === 'event')
-          this.offlineBaseline?.received(ev.data as string, frame);
+          this.offlineBaseline?.received(ev.data, frame);
         if (frame.type === 'res') {
           this.resourceCoalescer.flush();
-          this.handleResponse(frame as ResponseFrame, utf8ByteLength(ev.data as string));
+          this.handleResponse(frame as ResponseFrame, utf8ByteLength(ev.data));
         } else if (frame.type === 'event') {
           if (typeof __DEV__ !== 'undefined' && __DEV__) {
-            recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data as string));
+            recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data));
             recordDevTerminalDataChunk(frame.event, frame.payload);
           }
           this.handleEvent(frame as EventFrame);

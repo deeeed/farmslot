@@ -213,9 +213,9 @@ async function follow(socket: MeteredSocket, afterCursor?: unknown) {
   id = reply.subscriptionId;
   apply(reply);
   for (const update of early) apply(update);
-  return { view, reply };
+  return { view, reply, id };
 }
-const { view: progress } = await follow(operator);
+const { view: progress, id: operatorView } = await follow(operator);
 const send = (text: string) =>
   operator.ok(Methods.NATIVE_SESSION_SEND, { ...target, commandId: randomUUID(), text });
 
@@ -274,9 +274,13 @@ test('remote clients stay within the committed wire budget', { timeout: 60_000 }
     const phone = await signIn();
     const { view, reply: opened } = await follow(phone);
     assert(opened.kind !== 'terminal');
-    const turns = progress.completed;
+    // The phone is the only viewer, as it usually is: nobody else keeps the gateway's copy alive.
+    await operator.ok(Methods.NATIVE_SESSION_UNSUBSCRIBE, { subscriptionId: operatorView });
+    const journalEnd = async (after: number) => {
+      const params = { ...target, after, limit: 500 };
+      return (await operator.ok<{ cursor: number }>(Methods.NATIVE_SESSION_READ, params)).cursor;
+    };
     const from = view.sequence;
-    let quietChecks = 0;
     await send('[drop]');
     await until(() => view.sequence >= from + 10, 'the turn to stream');
     await phone.drop();
@@ -284,13 +288,15 @@ test('remote clients stay within the committed wire budget', { timeout: 60_000 }
     fs.writeFileSync(path.join(root, 'dropped'), '');
     await until(() => fs.existsSync(path.join(root, 'missed')), 'the turn to go on without it');
     // The turn now waits for the phone, so what it missed stops growing.
-    let last = 0;
-    await until(() => {
-      const quiet = progress.sequence === last ? quietChecks + 1 : 0;
-      [quietChecks, last] = [quiet, progress.sequence];
-      return quiet >= 20;
-    }, 'the last missed event');
-    assert.ok(progress.sequence - held > 200, 'more events than the old 128-event replay held');
+    // The turn now waits for the phone, so what it missed stops growing.
+    let end = held;
+    for (let quietChecks = 0; quietChecks < 5; ) {
+      const next = await journalEnd(end);
+      quietChecks = next === end ? quietChecks + 1 : 0;
+      end = next;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(end - held > 200, 'more events than the old 128-event replay held');
 
     const back = await signIn();
     back.take();
@@ -311,8 +317,7 @@ test('remote clients stay within the committed wire budget', { timeout: 60_000 }
     );
     withinBudget('S4', used);
     fs.writeFileSync(path.join(root, 'resumed'), '');
-    await until(() => progress.completed > turns, 'the resumed turn');
-    await until(() => resumed.sequence >= progress.sequence, 'the phone to follow it live');
+    await until(() => resumed.completed > 0, 'the phone to follow the resumed turn live');
     await back.drop();
   });
 });

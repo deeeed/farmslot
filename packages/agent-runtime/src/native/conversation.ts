@@ -17,7 +17,6 @@ import {
 } from '@farmslot/protocol';
 import {
   applyToolOutputDelta,
-  findActivePrefixAfter,
   findCoalesceSegmentIndex,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
   resolveProjectionLastSequences,
@@ -26,10 +25,9 @@ import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 import {
-  buildProjectionCoalescedThrough,
   coalesceProjectionSegment,
   evictProjectionFront,
-  initialProjectionWindow,
+  initialSnapshot,
   type InitialWindowBudget,
   type ProjectionEntry,
   viewerEvents,
@@ -355,32 +353,16 @@ export class NativeConversationJournal {
       };
       if (encodedBytes(update) <= MAX_FRAME - 1024) return update;
     }
-    const { entries, historyBefore } = initialProjectionWindow(
+    const snapshot = initialSnapshot(
+      page,
       this.projection,
-      this.historyBefore,
+      {
+        historyBefore: this.historyBefore,
+        openingPrompt: this.openingPrompt,
+        analytics: this.analytics,
+      },
       budget,
     );
-    const omissions = entries.flatMap((entry) => (entry.omission ? [{ ...entry.omission }] : []));
-    const coalescedThrough = buildProjectionCoalescedThrough(entries);
-    const activePrefixAfter = findActivePrefixAfter(
-      entries,
-      (entry) => entry.event,
-      (entry) => entry.omission,
-      page.session.nativeSessionId || undefined,
-    );
-    const snapshot: NativeConversationReset = {
-      ...page,
-      events: viewerEvents(entries),
-      historyBefore,
-      truncated: historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
-      ...(omissions.length ? { omissions } : {}),
-      ...(historyBefore > (page.scope?.startAfter ?? 0) && this.openingPrompt
-        ? { openingPrompt: this.openingPrompt }
-        : {}),
-      ...(this.analytics ? { analytics: this.analytics } : {}),
-      ...(coalescedThrough ? { coalescedThrough } : {}),
-      ...(activePrefixAfter !== undefined ? { activePrefixAfter } : {}),
-    };
     // Omitted metadata is explicit; the original authorized read keeps the full detail.
     const update: NativeConversationUpdate = { kind: 'reset', cursor, snapshot };
     if (encodedBytes(update) > MAX_FRAME - 1024)

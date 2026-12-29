@@ -5,9 +5,13 @@ type Listener = (event: Record<string, unknown>) => void;
 const listeners = new Map<string, Listener>();
 const calls: unknown[][] = [];
 let installed = true;
+let accepts = true;
 const nativeModule = {
   connect: (...args: unknown[]) => calls.push(['connect', ...args]),
-  send: (...args: unknown[]) => calls.push(['send', ...args]),
+  send: (...args: unknown[]) => {
+    calls.push(['send', ...args]);
+    return accepts;
+  },
   close: (...args: unknown[]) => calls.push(['close', ...args]),
   addListener: (name: string, listener: Listener) => {
     listeners.set(name, listener);
@@ -78,7 +82,7 @@ test('the native socket delivers in order, forwards a close code exactly and the
   socket.onopen = () => seen.push(['open', socket.extensions]);
   socket.onmessage = (event) => seen.push(['message', event.data]);
   socket.onerror = () => seen.push('error');
-  socket.onclose = (event) => seen.push(['close', event.code, event.reason, event.wasClean]);
+  socket.onclose = (event) => seen.push(['close', event.code, event.reason]);
   const id = calls[0]![1] as number;
   assert.deepEqual(calls[0], ['connect', id, 'wss://gateway/ws']);
   assert.throws(() => socket.send('early'), /connecting/);
@@ -86,6 +90,9 @@ test('the native socket delivers in order, forwards a close code exactly and the
   assert.equal(socket.readyState, 1);
   socket.send('hello');
   assert.deepEqual(calls.at(-1), ['send', id, 'hello']);
+  accepts = false;
+  assert.throws(() => socket.send('refused'), /before the message was sent/);
+  accepts = true;
   emit('onMessage', { id, data: 'one' });
   emit('onClose', { id, code: 1008, reason: 'access ended', error: '', blocked: false });
   emit('onMessage', { id, data: 'late' });
@@ -94,7 +101,7 @@ test('the native socket delivers in order, forwards a close code exactly and the
   assert.deepEqual(seen, [
     ['open', 'permessage-deflate'],
     ['message', 'one'],
-    ['close', 1008, 'access ended', true],
+    ['close', 1008, 'access ended'],
   ]);
 });
 
@@ -114,10 +121,10 @@ test('a local close waits for its event; a failure reports an error first', asyn
 
   const failing = openGatewaySocket('ws://127.0.0.1/ws');
   failing.onerror = () => seen.push('error');
-  failing.onclose = (event) => seen.push([event.code, event.wasClean]);
+  failing.onclose = (event) => seen.push(event.code);
   const id = calls.at(-1)![1];
   emit('onClose', { id, code: 1006, reason: '', error: 'refused', blocked: false });
-  assert.deepEqual(seen, [1000, 'error', [1006, false]]);
+  assert.deepEqual(seen, [1000, 'error', 1006]);
 });
 
 test('a URL App Transport Security blocks falls back to the standard socket', async (t) => {

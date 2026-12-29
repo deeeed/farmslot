@@ -20,8 +20,8 @@ public final class FarmslotWebSocketModule: Module {
       socket.connect()
     }
 
-    Function("send") { (id: Int, text: String) in
-      self.socket(id)?.send(text)
+    Function("send") { (id: Int, text: String) -> Bool in
+      self.socket(id)?.send(text) ?? false
     }
 
     Function("close") { (id: Int, code: Int, reason: String) in

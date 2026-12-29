@@ -969,8 +969,20 @@ test(
       await assert.rejects(answered, /No access/);
       assert.equal(written.length, 1);
 
-      socket.close(1006);
       const refused: string[] = [];
+      const { send } = socket;
+      socket.send = () => {
+        throw new Error('WebSocket closed before the message was sent');
+      };
+      await assert.rejects(
+        client.request(Methods.TERMINAL_INPUT, params, 50, {
+          onSent: () => refused.push('by the socket'),
+        }),
+        /before the message was sent/,
+      );
+      socket.send = send;
+
+      socket.close(1006);
       await assert.rejects(
         client.request(Methods.TERMINAL_INPUT, params, 50, {
           onSent: () => refused.push(Methods.TERMINAL_INPUT),
