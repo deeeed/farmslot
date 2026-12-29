@@ -20,9 +20,9 @@ test('blind ticket keeps the authored acceptance section in order', () => {
   assert.equal(ticket.title, 'Correct the position ratio.');
   assert.equal(ticket.description, problem);
   assert.deepEqual(ticket.acceptanceCriteria, [
-    'AC-1: The position ratio uses the documented fraction.',
-    'AC-2: The account-state ratio retains its current unit.',
-    'AC-3: Tests pin both position and account-state units.',
+    'The position ratio uses the documented fraction.',
+    'The account-state ratio retains its current unit.',
+    'Tests pin both position and account-state units.',
   ]);
 });
 
