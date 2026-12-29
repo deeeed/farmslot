@@ -219,14 +219,14 @@ export class NativeConversations {
       returned = true;
       return { ...this.pin(initial, viewer), subscriptionId: id };
     } catch (error) {
+      // A held source that refuses its next reader must not refuse every later one.
+      this.holds.drop(source);
       if (error && typeof error === 'object' && 'code' in error && error.code === 'NOT_FOUND')
         throw new GatewayMethodError('NOT_FOUND', 'Native conversation is unavailable');
       throw error;
     } finally {
       if (registered && !returned) this.unsubscribe(client, registered.id);
       entry.waiters--;
-      // A held source that refuses its next reader must not refuse every later one.
-      if (source && !returned) this.holds.drop(source);
       if (source) this.releaseIfUnused(source);
       else if (!entry.waiters && this.sources.get(key) === entry) this.sources.delete(key);
     }
@@ -253,10 +253,13 @@ export class NativeConversations {
     this.releaseIfUnused(viewer.source);
   }
   disconnect(client: ClientState): void {
-    for (const { id, source } of [...(this.clients.get(client)?.values() ?? [])]) {
-      if (source.viewers.size === 1) this.holds.hold(source);
-      this.unsubscribe(client, id);
-    }
+    for (const id of [...(this.clients.get(client)?.keys() ?? [])]) this.leave(client, id);
+  }
+  /** A viewer went away and may come back: a phone unsubscribes before it closes its socket. */
+  leave(client: ClientState, id: string): void {
+    const source = this.clients.get(client)?.get(id)?.source;
+    if (source?.viewers.size === 1) this.holds.hold(source);
+    this.unsubscribe(client, id);
   }
   reconcile(): void {
     for (const subscriptions of this.clients.values())

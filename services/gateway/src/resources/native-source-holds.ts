@@ -4,8 +4,8 @@ const HOLD_MS = 5 * 60_000;
 const MAX_HELD = 16;
 
 /**
- * Conversation sources whose last viewer lost its connection. The gateway's journal goes with its
- * source, so without a hold a phone that is the only viewer could never resume from its cursor.
+ * Conversation sources whose last viewer left or lost its connection. The gateway's journal goes with
+ * its source, so without a hold a phone that is the only viewer could never resume from its cursor.
  */
 export class SourceHolds<S> {
   private readonly held = new Map<S, ReturnType<typeof setTimeout>>();
@@ -25,7 +25,8 @@ export class SourceHolds<S> {
     if (this.held.size > MAX_HELD && oldest) this.expire(oldest);
   }
 
-  drop(source: S): void {
+  drop(source: S | undefined): void {
+    if (!source) return;
     clearTimeout(this.held.get(source));
     this.held.delete(source);
   }

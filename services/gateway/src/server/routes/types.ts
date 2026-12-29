@@ -155,6 +155,6 @@ export function unsubscribeNativeConversation(state: ClientState, p: unknown): {
     Object.keys(p).some((key) => key !== 'subscriptionId')
   )
     throw new GatewayMethodError('INVALID_PARAMS', 'Conversation subscription id required');
-  nativeConversations.unsubscribe(state, p.subscriptionId);
+  nativeConversations.leave(state, p.subscriptionId);
   return { ok: true };
 }

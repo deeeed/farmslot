@@ -337,7 +337,7 @@ test('failed initial identity validation releases the remote tap', async () => {
   }
 });
 
-test('the only viewer resumes from its cursor after a dropped connection; an unused hold ends', async (t) => {
+test('the only viewer resumes from its cursor after it left or dropped; an unused hold ends', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const f = fixture();
   let upstream = '';
@@ -369,7 +369,7 @@ test('the only viewer resumes from its cursor after a dropped connection; an unu
     t.mock.timers.tick(10 * 60_000);
     assert.deepEqual(calls, ['subscribe'], 'a returned viewer ends the hold, not the source');
 
-    broker.disconnect(back);
+    broker.leave(back, resumed.subscriptionId);
     t.mock.timers.tick(4 * 60_000);
     assert.deepEqual(calls, ['subscribe']);
     t.mock.timers.tick(60_000);
