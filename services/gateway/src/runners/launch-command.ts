@@ -77,11 +77,11 @@ import {
   WORKER_RUN_ENV,
 } from './registry.js';
 import {
-  buildClaudeObservabilityFallbackCommand,
   buildRunnerObservabilityInstallCommand,
   claudeObservabilitySettingsPath,
   gatewayRunnerObservabilityInstallCommand,
   piObservabilityVerificationCommand,
+  withClaudeSettingsInstall,
   withRequiredRunnerInstall,
   withRunnerObservabilityInstall,
 } from './runner-observability.js';
@@ -852,17 +852,14 @@ export function buildRunnerSessionReloadCommand(
     const flagList = runnerFlagsForTier(runner, tier);
     const flags = flagList.length ? ` ${flagList.join(' ')}` : '';
     const claudePath = resolveClaudeBinary(vars.claudePath);
-    const settingsFlag = ` --settings ${shellExpressionForRemotePath(
-      claudeObservabilitySettingsPath(repo, opts.runtimeDir ?? '.agent'),
-    )}`;
-    const settingsFallback = buildClaudeObservabilityFallbackCommand(
-      claudeObservabilitySettingsPath(repo, opts.runtimeDir ?? '.agent'),
-    );
+    const settingsPath = claudeObservabilitySettingsPath(repo, opts.runtimeDir ?? '.agent');
+    const settingsFlag = ` --settings ${shellExpressionForRemotePath(settingsPath)}`;
     return wrapReload(
-      withRunnerObservabilityInstall(
+      withClaudeSettingsInstall(
         `cd ${shellExpressionForRemotePath(repo)} && ${CLAUDE_WORKER_ENV_UNSET} && ${claudePath}${flags}${modelFlag}${effortFlag}${workerSwitchArgs(runner, opts)}${settingsFlag} ${resume}${initialPrompt}`,
         installCommand,
-        settingsFallback,
+        settingsPath,
+        opts.blindTrialBoundary,
       ),
     );
   }
@@ -1327,12 +1324,8 @@ export function buildLaunchCommand(
       opts.runtimeDir,
       { supportDir: opts.supportDir },
     );
-    const settingsFlag = ` --settings ${shellExpressionForRemotePath(
-      claudeObservabilitySettingsPath(repo, opts.runtimeDir ?? '.agent'),
-    )}`;
-    const settingsFallback = buildClaudeObservabilityFallbackCommand(
-      claudeObservabilitySettingsPath(repo, opts.runtimeDir ?? '.agent'),
-    );
+    const settingsPath = claudeObservabilitySettingsPath(repo, opts.runtimeDir ?? '.agent');
+    const settingsFlag = ` --settings ${shellExpressionForRemotePath(settingsPath)}`;
     if (opts.claudeUsesDispatchCmd) {
       if (!hasDispatchCmd) {
         throw new Error(`No dispatch_cmd in pool config for ${vars.machine}`);
@@ -1363,10 +1356,11 @@ export function buildLaunchCommand(
         runnerArgs,
       });
       return withRecipeTrust(
-        withRunnerObservabilityInstall(
+        withClaudeSettingsInstall(
           `${CLAUDE_WORKER_ENV_UNSET} && ${claudeDispatchCommand}`,
           installCommand,
-          settingsFallback,
+          settingsPath,
+          opts.blindTrialBoundary,
         ),
       );
     }
@@ -1374,10 +1368,11 @@ export function buildLaunchCommand(
     const flagList = runnerFlagsForTier(runner, tier);
     const flags = flagList.join(' ');
     return withRecipeTrust(
-      withRunnerObservabilityInstall(
+      withClaudeSettingsInstall(
         `cd ${shellExpressionForRemotePath(repo)} && ${CLAUDE_WORKER_ENV_UNSET} && ${claudePath}${flags ? ` ${flags}` : ''}${modelFlag}${effortFlag}${questionsArgs}${settingsFlag}${launchPrompt ? ` ${shellQuote(launchPrompt)}` : ''}`,
         installCommand,
-        settingsFallback,
+        settingsPath,
+        opts.blindTrialBoundary,
       ),
     );
   }

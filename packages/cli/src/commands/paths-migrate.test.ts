@@ -18,6 +18,8 @@ import test, { mock } from 'node:test';
 
 import { currentFarmPaths, resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import './paths-migrate.test-home.js';
+
 import { migratePaths, type MigrationOptions, planMigration } from './paths-migrate.js';
 import {
   assertLegacy,

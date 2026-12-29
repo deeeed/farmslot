@@ -62,8 +62,8 @@ test('Claude outside a guarded blind trial gets no settings of ours', () => {
   assert.deepEqual(claudeBlindGuardArgs({ PATH: '/usr/bin' }), []);
 });
 
-test('a blind review trial loads no skills and keeps its one guarded settings value', () => {
-  const env = { FARMSLOT_BLIND_CLAUDE_GUARD: GUARD };
+test('a blind review trial loads no skills or operator instructions and keeps its one guarded settings value', () => {
+  const env = { FARMSLOT_BLIND_CLAUDE_GUARD: GUARD, HOME: '/op', CLAUDE_CONFIG_DIR: '/op/account' };
   const reviewArgs = ['--setting-sources', 'user', '--settings', '{"disableAllHooks":true}'];
   for (const filesystemPolicy of [undefined, { readOnlyRoots: ['/s'], writableRoots: ['/t'] }]) {
     const other = claudePolicyArgs({ env, filesystemPolicy }, reviewArgs);
@@ -72,9 +72,22 @@ test('a blind review trial loads no skills and keeps its one guarded settings va
       { env: { ...env, FARMSLOT_BLIND_NO_SKILLS: '1' }, filesystemPolicy },
       reviewArgs,
     );
-    assert.deepEqual(review, ['--disable-slash-commands', ...other]);
+    // The last `--setting-sources` applies, and it never names the operator's own.
+    assert.equal(
+      review[review.lastIndexOf('--setting-sources') + 1],
+      filesystemPolicy ? '' : 'project',
+    );
     assert.equal(review.filter((arg) => arg === '--settings').length, 1);
-    checkGuard(JSON.parse(review[review.indexOf('--settings') + 1]!));
+    const { claudeMdExcludes, ...settings } = JSON.parse(review[review.indexOf('--settings') + 1]!);
+    // A checkout below the home directory finds the operator's file as a parent directory's.
+    assert.deepEqual(claudeMdExcludes, [
+      '/op/.claude/CLAUDE.md',
+      '/op/.claude/rules/**',
+      '/op/account/CLAUDE.md',
+      '/op/account/rules/**',
+    ]);
+    checkGuard(settings);
+    assert.deepEqual(settings, JSON.parse(other[other.indexOf('--settings') + 1]!));
   }
 });
 

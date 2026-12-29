@@ -4,6 +4,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test, { mock } from 'node:test';
 
+import './paths-migrate.test-home.js';
+
 import { migratePaths, planMigration } from './paths-migrate.js';
 import { assertLegacy, fixture, put, saveJournal } from './paths-migrate.test-support.js';
 import { inventory } from './paths-migrate-io.js';

@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { openRunBundleStore } from '@farmslot/run-bundle';
 
+import './paths-migrate.test-home.js';
+
 import { migratePaths } from './paths-migrate.js';
 import { assertLegacy, assertMigrated, fixture, put } from './paths-migrate.test-support.js';
 import { inventory } from './paths-migrate-io.js';

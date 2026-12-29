@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';
+
 import type { NativeSessionTool } from '@farmslot/protocol';
 
 import {
@@ -6,6 +8,12 @@ import {
   noSkillsArgsByRunner,
 } from './model-questions.js';
 import type { NativeAdapterOptions } from './types.js';
+
+const { claudeOperatorInstructionSettings } = createRequire(import.meta.url)(
+  '../../scripts/workspace-trust.cjs',
+) as {
+  claudeOperatorInstructionSettings: (env: NodeJS.ProcessEnv) => { claudeMdExcludes?: string[] };
+};
 
 /** Headless turns cannot leave work waiting for a notification after they return. */
 export function claudeHeadlessEnvironment(
@@ -50,15 +58,20 @@ export function claudeBlindGuardArgs(env: NodeJS.ProcessEnv = {}): string[] {
 /**
  * The launch's `--settings`, once: Claude applies only the last one it is given. A blind reviewer
  * keeps the read-only review arguments, except that hooks stay on for the guard. A blind review
- * trial's worker also loads no skill.
+ * trial's worker also loads no skill and none of the operator's instructions. Claude applies the last
+ * `--setting-sources`, so read-only arguments that name the operator's name none there instead: the
+ * review sandbox denies the project's.
  */
 export function claudePolicyArgs(
   options: Pick<NativeAdapterOptions, 'env' | 'filesystemPolicy'>,
   reviewArgs: readonly string[],
 ): string[] {
+  const settingsArgs = claudeSettingsArgs(options, reviewArgs);
+  if (!blindNoSkills(options.env)) return settingsArgs;
+  const sources = settingsArgs.indexOf('--setting-sources') + 1;
   return [
-    ...(blindNoSkills(options.env) ? noSkillsArgsByRunner.claude : []),
-    ...claudeSettingsArgs(options, reviewArgs),
+    ...noSkillsArgsByRunner.claude,
+    ...settingsArgs.map((arg, index) => (sources && index === sources ? '' : arg)),
   ];
 }
 
@@ -67,12 +80,16 @@ function claudeSettingsArgs(
   reviewArgs: readonly string[],
 ): string[] {
   const guardArgs = claudeBlindGuardArgs(options.env);
-  if (!options.filesystemPolicy) return guardArgs;
-  if (!guardArgs.length) return [...reviewArgs];
-  const settings = reviewArgs.indexOf('--settings') + 1;
-  if (!settings) return [...reviewArgs, ...guardArgs];
-  const merged = { ...JSON.parse(reviewArgs[settings]!), ...JSON.parse(guardArgs[1]!) };
-  return reviewArgs.map((arg, index) => (index === settings ? JSON.stringify(merged) : arg));
+  const added = {
+    ...(guardArgs.length ? JSON.parse(guardArgs[1]!) : {}),
+    ...claudeOperatorInstructionSettings(options.env ?? {}),
+  };
+  const base = options.filesystemPolicy ? reviewArgs : [];
+  if (!Object.keys(added).length) return [...base];
+  const settings = base.indexOf('--settings') + 1;
+  if (!settings) return [...base, '--settings', JSON.stringify(added)];
+  const merged = { ...JSON.parse(base[settings]!), ...added };
+  return base.map((arg, index) => (index === settings ? JSON.stringify(merged) : arg));
 }
 
 /** Extract structured error text and metadata from a failed Claude stream-json `result` frame. */

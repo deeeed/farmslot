@@ -292,7 +292,25 @@ const claudeReadOnlyReviewArgs = [
   '{"disableAllHooks":true}',
 ];
 
+/**
+ * Claude settings that leave out the operator's own instructions in a blind review trial, or {}.
+ * `--setting-sources project` is not enough: Claude also reads each parent directory's
+ * `.claude/CLAUDE.md`, so a checkout below the home directory finds the operator's that way.
+ * Claude expands no `~` in these patterns.
+ */
+function claudeOperatorInstructionSettings(env) {
+  if (env.FARMSLOT_BLIND_NO_SKILLS !== '1') return {};
+  const roots = new Set([path.join(home(env), '.claude'), env.CLAUDE_CONFIG_DIR].filter(Boolean));
+  return {
+    claudeMdExcludes: [...roots].flatMap((root) => [
+      path.join(root, 'CLAUDE.md'),
+      path.join(root, 'rules/**'),
+    ]),
+  };
+}
+
 module.exports = {
+  claudeOperatorInstructionSettings,
   reviewRuntimeRootsByRunner,
   reviewTemporaryDirectoryVariablesByRunner,
   piReadOnlyReviewArgs,

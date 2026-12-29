@@ -6,6 +6,8 @@ import test from 'node:test';
 
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import './paths-migrate.test-home.js';
+
 import { migratePaths, planMigration } from './paths-migrate.js';
 import { fixture, plannedBody, put } from './paths-migrate.test-support.js';
 import { json } from './paths-migrate-rewrite.js';

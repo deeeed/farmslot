@@ -1,0 +1,1 @@
+- The `paths migrate` tests run in a temporary home, so they can no longer move the real node support folder or browser cache.
