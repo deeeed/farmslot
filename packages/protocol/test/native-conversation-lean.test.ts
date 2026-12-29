@@ -12,6 +12,7 @@ import {
   type NativeConversationUpdate,
   type NativeConversationWirePayload,
   type NativeSessionEvent,
+  type NativeSessionReadResult,
   type NativeSessionSubscribeParams,
   type NativeSessionSubscribeResult,
 } from '../src/rpc/native-session.js';
@@ -52,6 +53,38 @@ const delta = (
   cursor: { ...cursor, sequence },
   page: { cursor: sequence, events: [event(sequence)], ...page },
 });
+const page = {
+  session: {
+    id: 'session',
+    generation: 'process',
+    hostPid: 1,
+    runner: 'pi',
+    nativeSessionId: 'conversation',
+    ownerPrincipalId: 'farm',
+    executionNodeId: 'mini',
+    accountContextId: 'ambient',
+    cwd: '/work',
+    executable: '/bin/pi',
+    version: '1',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'running',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  },
+  events: [],
+  commands: [],
+  pendingRequests: [],
+  cursor: 0,
+  hasMore: false,
+} satisfies NativeSessionReadResult;
 /** One subscription over a real JSON wire, opened by a replay that holds `commands`. */
 function link(commands: NativeCommandReceipt[] = []) {
   const [writer, reader] = [new NativeConversationLeanWriter(), new NativeConversationLeanReader()];
@@ -63,10 +96,7 @@ function link(commands: NativeCommandReceipt[] = []) {
   send({
     kind: 'replay',
     cursor,
-    page: { cursor: 0, events: [], commands } as unknown as Extract<
-      NativeConversationUpdate,
-      { kind: 'replay' }
-    >['page'],
+    page: { ...page, commands },
   });
   return send;
 }
@@ -105,7 +135,7 @@ test('only the receipts that changed are sent', () => {
   const { page } = send(delta(3, { commands: settled }));
   assert.deepEqual(page.receipts, { changed: [settled[2]], removed: ['a'] });
   assert.equal(page.commands, undefined);
-  assert.deepEqual(send(delta(4, { commands: [] })).page.commands, undefined);
+  assert.deepEqual(send(delta(4, { commands: [] })).page.commands, [], 'smaller than removals');
 });
 
 test('receipts that changes cannot rebuild are sent whole', () => {
@@ -128,16 +158,12 @@ test('the shared cache asks a capable gateway for lean deltas, and only that one
     cursor: { ...cursor },
     subscriptionId: 'live',
     snapshot: {
-      session: { id: 'session', generation: 'process', executionNodeId: 'mini', state: 'running' },
-      events: [],
-      commands: [receipt('command', 'accepted')],
-      pendingRequests: [],
-      cursor: 0,
-      hasMore: false,
+      ...page,
+      commands: [receipt('command', 'accepted'), receipt('earlier')],
       historyBefore: 0,
       truncated: false,
     },
-  } as unknown as NativeSessionSubscribeResult;
+  } satisfies NativeSessionSubscribeResult;
   for (const leanConversationDeltas of [1, undefined] as const) {
     const asked: NativeSessionSubscribeParams[] = [];
     let deliver: (frame: NativeConversationWirePayload) => void = () => undefined;
@@ -177,7 +203,7 @@ test('the shared cache asks a capable gateway for lean deltas, and only that one
     if (leanConversationDeltas) {
       const writer = new NativeConversationLeanWriter();
       writer.write(reply);
-      const settled = [receipt('command')];
+      const settled = [receipt('command'), receipt('earlier')];
       deliver({ ...writer.write(delta(1, { commands: settled })), subscriptionId: 'live' });
       const { data } = cache.api.read(target);
       assert.deepEqual([data?.events, data?.commands], [[event(1)], settled]);

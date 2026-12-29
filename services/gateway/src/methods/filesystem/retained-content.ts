@@ -36,10 +36,9 @@ type RetainedContent = {
 /** Whether `If-None-Match` names this content, in whichever encoding the client was sent it. */
 export function holdsContent(header: string | undefined, sha256: string): boolean {
   if (!header) return false;
-  return header
-    .split(',')
-    .map((tag) => tag.trim().replace(/^W\//, ''))
-    .some((tag) => tag === '*' || tag === `"${sha256}"`);
+  if (header.trim() === '*') return true;
+  // Read as quoted tags: a tag may itself hold a comma or a star.
+  return [...header.matchAll(/"([^"]*)"/g)].some(([, tag]) => tag === sha256);
 }
 
 /** Call once the reader is authorized: a 304 confirms that the content exists. */

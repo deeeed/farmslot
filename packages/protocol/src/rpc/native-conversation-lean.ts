@@ -66,7 +66,7 @@ function applyReceipts(
   return [...kept, ...updates.values()];
 }
 
-/** Undefined when the changes would not rebuild `next` in its order, or would save nothing. */
+/** Undefined when the changes would not rebuild `next` in its order, or would not be smaller. */
 function receiptChanges(
   held: readonly NativeCommandReceipt[],
   next: readonly NativeCommandReceipt[],
@@ -78,9 +78,9 @@ function receiptChanges(
     const previous = before.get(receipt.commandId);
     return previous !== receipt && JSON.stringify(previous) !== JSON.stringify(receipt);
   });
-  if (next.length && changed.length === next.length) return undefined;
   const removed = [...before.keys()].filter((commandId) => !after.has(commandId));
   const changes = { changed, ...(removed.length ? { removed } : {}) };
+  if (JSON.stringify(changes).length >= JSON.stringify(next).length) return undefined;
   const rebuilt = applyReceipts(held, changes);
   const same =
     rebuilt.length === next.length &&

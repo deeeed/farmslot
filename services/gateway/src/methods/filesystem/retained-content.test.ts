@@ -91,6 +91,7 @@ test('a client that holds the content gets 304 and the file is not opened', asyn
   assert.equal(opened, before);
   const changed = await read('/file/report.json', { 'if-none-match': '"other"' });
   assert.deepEqual([changed.status, changed.body.length], [200, body.length]);
+  assert.equal(holdsContent('"other,*,value"', sha256), false, 'a star inside a tag');
   assert.equal(holdsContent(undefined, sha256), false);
   assert.equal(holdsContent(sha256, sha256), false, 'an unquoted value is not a tag');
 });
