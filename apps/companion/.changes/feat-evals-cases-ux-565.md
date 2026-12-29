@@ -1,1 +1,0 @@
-- An Evals link that skips the LLM judge now launches unjudged trials from Companion too, and the launch sheet says so.

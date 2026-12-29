@@ -1,1 +1,0 @@
-- Run cards and run detail show eval trials as `EVAL · DEV`, `EVAL · BUG`, `EVAL · QA` or `EVAL · REVIEW`, in the same colors as Command Center.
