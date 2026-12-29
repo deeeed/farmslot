@@ -10,7 +10,7 @@ import {
 } from '@farmslot/protocol';
 
 import { selectAgentContext } from '../agents/contexts.js';
-import { loadSlotVars } from '../core/config.js';
+import { loadSlotVars, readSlotPools } from '../core/config.js';
 import { isLocal } from '../core/locality.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { getNode } from '../fleet/machine-registry.js';
@@ -18,8 +18,10 @@ import { trialRunTransport } from '../methods/eval/candidate-setup.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 
+import { readEvalExperimentManifest } from './experiment-manifest.js';
 import { dispatchableProjectSlots } from './native-coverage.js';
 import { boundSlotId } from './native-coverage-guard.js';
+import { runMatchesEvalQueueCell } from './queue-cell-trial.js';
 
 type SlotHost = { host: string; machine: string };
 
@@ -106,7 +108,9 @@ export async function assertTrialNativeHosts(trial: {
   const slots = (await dispatchableProjectSlots(trial.project)).filter(
     ({ slot }) => !allowed?.length || allowed.includes(slot),
   );
-  assertNativeHostsCurrent(await Promise.all(slots.map(({ slot }) => loadSlotVars(slot))));
+  // One read of the pool serves every slot.
+  const pools = readSlotPools();
+  assertNativeHostsCurrent(await Promise.all(slots.map(({ slot }) => loadSlotVars(slot, pools))));
 }
 
 export const isStaleHostRefusal = (error: unknown): boolean =>
@@ -132,10 +136,18 @@ export async function assertQueuedTrialHosts(
 ): Promise<void> {
   if (item.queueKind !== 'eval-cell' || !item.evalCell) return;
   if (!isNativeQueuedTrial(item.evalCell.trialStartParams)) return;
+  const { experimentManifestPath, trialId } = item.evalCell;
   const allowedSlots = item.allowedSlots ?? undefined;
-  await assertTrialNativeHosts({
-    project: item.project,
-    slotId: boundSlotId(allowedSlots, item.requestedSlotId),
-    allowedSlots,
-  });
+  try {
+    await assertTrialNativeHosts({
+      project: item.project,
+      slotId: boundSlotId(allowedSlots, item.requestedSlotId),
+      allowedSlots,
+    });
+  } catch (error) {
+    if (!isStaleHostRefusal(error)) throw error;
+    // A trial that is already recorded is returned as it is, so it needs no host.
+    const { trials } = await readEvalExperimentManifest(experimentManifestPath);
+    if (!trials.some((trial) => runMatchesEvalQueueCell(trial.trialId, trialId))) throw error;
+  }
 }

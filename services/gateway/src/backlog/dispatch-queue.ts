@@ -44,6 +44,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import type { InternalDispatchQueueAddParams } from '../core/queue-types.js';
 import { isPermanentCoverageRefusal } from '../evals/native-coverage-guard.js';
 import { assertQueuedTrialHosts, isStaleHostRefusal } from '../evals/native-host-guard.js';
+import { runMatchesEvalQueueCell } from '../evals/queue-cell-trial.js';
 import {
   isNodeTransportUnavailableError,
   type NodeTransportUnavailableError,
@@ -425,26 +426,6 @@ export function reclaimExpiredClaims(nowMs = Date.now()): number {
     broadcastQueue();
   }
   return reclaimed + dropped;
-}
-
-function normalizedTrialSuffix(trialId: string): string {
-  return trialId
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_.-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^[_.-]+|[_.-]+$/g, '')
-    .slice(0, 40);
-}
-
-function runMatchesEvalQueueCell(runTrialId: string | undefined, cellTrialId: string): boolean {
-  // evalTrialStart normalizes an explicit UI cell trial id into a stable
-  // trialIdFor(...) suffix. Reconcile the persisted queue through that suffix
-  // so a gateway restart does not relaunch an already-created eval run.
-  if (!runTrialId) return false;
-  if (runTrialId === cellTrialId) return true;
-  const suffix = normalizedTrialSuffix(cellTrialId);
-  return Boolean(suffix) && runTrialId.endsWith(`-${suffix}`);
 }
 
 // ─── Persistence ───
@@ -1407,7 +1388,7 @@ const probedAsQueued = (row: QueueRecord): QueueRecord =>
 /** Queued rows, and rows being started until their Run takes their place. */
 export function listItems(): QueueItem[] {
   return queue
-    .filter((q) => q.status === 'queued' || (q.status === 'dispatching' && !getRun(q.runId ?? '')))
+    .filter((q) => q.status === 'queued' || (q.status === 'dispatching' && !q.runId))
     .map(probedAsQueued)
     .sort(
       (a, b) =>

@@ -1,12 +1,12 @@
 // What viewers of the queue are sent while rows wait, are matched to a slot, start and are put back.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test, { after, beforeEach } from 'node:test';
 
 import { WebSocket } from 'ws';
 
-import type { QueueItem } from '@farmslot/protocol';
+import type { EvalExperimentManifest, QueueItem } from '@farmslot/protocol';
 
 import { COVERAGE_PROJECT, createCoverageFarm } from '../evals/native-coverage.test-support.js';
 
@@ -28,6 +28,41 @@ socket.on('error', () => {}); // Nothing listens there: the node is registered, 
 registerNode('beta', process.pid, socket);
 const staleBeta = (nativeHostSkew: boolean) =>
   noteNativeHostState('beta', { nativeHostSkew, nativeHostRuntimeVersion: '0.53.0' });
+
+const AT = '2026-12-29T00:00:00.000Z';
+const manifest = path.join(farm.root, 'experiment.json');
+const experiment: EvalExperimentManifest = {
+  version: 1,
+  kind: 'eval-experiment',
+  experimentId: 'experiment',
+  experimentKey: '1',
+  createdAt: AT,
+  updatedAt: AT,
+  project: COVERAGE_PROJECT,
+  familyId: 'experiment',
+  case: {
+    caseId: 'case',
+    source: { kind: 'merged-pr', repo: 'acme/app', prNumber: 1, title: 'fix: totals' },
+    taskProfile: 'fix-bug',
+    objectiveHash: 'objective',
+    referencePackageId: 'package',
+    referencePackageHash: 'hash',
+    referencePackagePath: '/reference.json',
+  },
+  rubric: { taskProfile: 'fix-bug', rubricId: 'rubric', rubricVersion: '1', requiredEvidence: [] },
+  candidateStrategies: [{ strategyId: 's', label: 'arm', candidateStrategyFingerprint: 'f' }],
+  trials: [
+    {
+      trialId: 'trial-f-retained',
+      strategyId: 's',
+      caseId: 'case',
+      status: 'running',
+      missingData: [],
+    },
+  ],
+  missingData: [],
+};
+writeFileSync(manifest, JSON.stringify(experiment));
 
 const admitAll = async () => new Map();
 let sent: QueueItem[][] = [];
@@ -64,7 +99,7 @@ const add = (ticketOrPr: string, allowedSlots: string[], trial?: Record<string, 
               capGroupId: ticketOrPr,
               experimentId: 'experiment',
               cellId: ticketOrPr,
-              experimentManifestPath: '/experiment.json',
+              experimentManifestPath: manifest,
               trialId: ticketOrPr,
               trialStartParams: trial,
             },
@@ -112,6 +147,30 @@ test('cells waiting on a stale native host stay queued, and repeated ticks send 
   await queue.tryDispatchNext();
   await queue.tryDispatchNext();
   assert.deepEqual(started.slice(2), ['DEFAULT', 'POOL'], 'the refreshed host takes both');
+});
+
+test('a trial that is already recorded needs no current host; an unreadable record says so once', async () => {
+  const started: string[] = [];
+  listen(async (item) => void started.push(item.ticketOrPr));
+  staleBeta(true);
+  add('RETAINED', ['beta-1'], { runner: 'claude' });
+  add('FRESH', ['beta-1'], { runner: 'claude' });
+  await queue.tryDispatchNext();
+  await queue.tryDispatchNext();
+  assert.deepEqual(started, ['RETAINED']);
+
+  rmSync(manifest);
+  try {
+    await queue.tryDispatchNext();
+    sent = [];
+    await queue.tryDispatchNext();
+    const [fresh] = queue.listItems();
+    assert.equal(fresh?.status, 'queued');
+    assert.match(fresh.waitingReason ?? '', /ENOENT/u);
+    assert.deepEqual(sent, []);
+  } finally {
+    writeFileSync(manifest, JSON.stringify(experiment));
+  }
 });
 
 test('a selection error puts the row back before viewers are sent its reason', async () => {

@@ -57,6 +57,41 @@ rmSync(at('home/node.secret'));
 const manifest = at('manifest.json');
 execFileSync('mkfifo', [manifest]);
 
+// The stale cell's own experiment, with no trial of it recorded yet.
+const AT = new Date().toISOString();
+const experiment = at('experiment.json');
+writeFileSync(
+  experiment,
+  JSON.stringify({
+    version: 1,
+    kind: 'eval-experiment',
+    experimentId: 'experiment',
+    experimentKey: '1',
+    createdAt: AT,
+    updatedAt: AT,
+    project: 'proof-app',
+    familyId: 'experiment',
+    case: {
+      caseId: 'case',
+      source: { kind: 'merged-pr', repo: 'acme/app', prNumber: 1, title: 'fix: totals' },
+      taskProfile: 'fix-bug',
+      objectiveHash: 'objective',
+      referencePackageId: 'package',
+      referencePackageHash: 'hash',
+      referencePackagePath: '/reference.json',
+    },
+    rubric: {
+      taskProfile: 'fix-bug',
+      rubricId: 'rubric',
+      rubricVersion: '1',
+      requiredEvidence: [],
+    },
+    candidateStrategies: [],
+    trials: [],
+    missingData: [],
+  }),
+);
+
 const STATE = `const rows=ids('queue-row');const panel=all.find(e=>e.tagName==='DISPATCH-QUEUE-PANEL'&&shown(e));
   return {pill:text(id('fleet-pulse-pill')),tray:all.some(e=>e.tagName==='FARM-NOTIFICATION-TRAY'&&shown(e)),count:text(panel?.shadowRoot.querySelector('.count')),
     rows:rows.map(e=>({name:text(e.querySelector('.label')),
@@ -81,7 +116,7 @@ const WATCH = `
   let on=true;const frame=()=>{if(on){read();requestAnimationFrame(frame);}};frame();
   window.__queueStop=()=>{on=false;changes.disconnect();shifts.disconnect();};`;
 
-const cell = (ticketOrPr, label, slot, trialStartParams, priority) => ({
+const cell = (ticketOrPr, label, slot, manifestPath, trialStartParams, priority) => ({
   queueKind: 'eval-cell',
   flowType: 'fix-bug',
   project: 'proof-app',
@@ -93,11 +128,11 @@ const cell = (ticketOrPr, label, slot, trialStartParams, priority) => ({
     capGroupId: 'proof-suite',
     experimentId: 'proof',
     cellId: ticketOrPr,
-    experimentManifestPath: manifest,
+    experimentManifestPath: manifestPath,
     trialId: ticketOrPr,
     trialStartParams: {
       project: 'proof-app',
-      experimentManifestPath: manifest,
+      experimentManifestPath: manifestPath,
       axes: {},
       ...trialStartParams,
     },
@@ -152,13 +187,21 @@ async function prove(ctx) {
       'STALE-1',
       'Waits for the stale host',
       'stale-1',
+      experiment,
       { runner: 'codex', transport: 'native' },
       10,
     ),
   );
   await client.call(
     'dispatch.queue.add',
-    cell('RETRY-1', 'Starts and is put back', 'door-1', { runner: 'codex', transport: 'tmux' }, 20),
+    cell(
+      'RETRY-1',
+      'Starts and is put back',
+      'door-1',
+      manifest,
+      { runner: 'codex', transport: 'tmux' },
+      20,
+    ),
   );
   await visit(ctx, '#runs');
   await reach((s) => s.count === '2 upcoming', 'both rows');
@@ -172,10 +215,14 @@ async function prove(ctx) {
     await reach((s) => !starting(s), `${label} let go`);
     return settle(label);
   };
-  // The first pass gives both rows their reason; from there on nothing may move.
+  await reach((s) => s.tray, 'the strip');
+  await drive.read(WATCH);
   await client.call('eval.suite.cap.update', { capGroupId: 'proof-suite', cap: 4, paused: false });
   await reach(starting, 'the first start');
   await settle('the first refusal');
+  const first = await page.evaluate('(window.__queueStop(),window.__queueSeen)');
+  assert.equal(first.shapes.length, 1, `the first start never moved: ${first.shapes.join('\n')}`);
+  assert.equal(first.shift, 0, 'the first start: layout shift');
 
   const results = {};
   for (const [size, width, height] of [
@@ -197,7 +244,7 @@ async function prove(ctx) {
         before.rows[0].waiting,
         /stale-node still runs native\/host\.js runtime 0\.53\.0/,
       );
-      assert.deepEqual([before.rows[1].priority, before.rows[1].remove], [false, false]);
+      await reach((s) => !s.rows[1].priority && !s.rows[1].remove, `${name} controls`);
       await shot(`${name}-waiting`);
       await drive.read(WATCH);
       frames.length = 0;
@@ -205,7 +252,8 @@ async function prove(ctx) {
         await tick();
         const held = await reach(starting, `${name} start ${pass}`);
         assert.deepEqual([held.rows[1].priority, held.rows[1].remove], [true, true]);
-        assert.deepEqual([held.rows[0].priority, held.rows[0].remove], [false, false]);
+        // Every row's controls wait out the reread that follows an update; the other row's return.
+        await reach((s) => starting(s) && !s.rows[0].priority && !s.rows[0].remove, 'row 1 free');
         if (pass === 0) await shot(`${name}-starting`);
         await settle(`${name} put back ${pass}`);
       }

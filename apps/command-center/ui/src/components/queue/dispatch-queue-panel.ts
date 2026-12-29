@@ -357,14 +357,14 @@ export class DispatchQueuePanel extends LitElement {
     }
   }
 
-  /** One line in every state, so a row that starts and is put back keeps its height. */
+  /** One line in every state, an empty one too, so a row that starts keeps its height. */
   private _renderState(item: QueueItem) {
     if (isQueueItemStarting(item))
       return html`<span class="meta starting" data-testid="queue-starting">Starting...</span>`;
     const blocker = queueBlocker(item, this._slots);
     return blocker
       ? html`<span class="meta warn" data-testid="queue-waiting" title=${blocker}>${blocker}</span>`
-      : nothing;
+      : html`<span class="meta" aria-hidden="true">&nbsp;</span>`;
   }
 
   private _renderRow(item: QueueItem) {
