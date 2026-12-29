@@ -11,9 +11,12 @@ import { sortEvalRuns } from './list-sort.js';
 import { evalRunHarnessProfile, evalRunModel } from './live-rollup.js';
 import { evalTargetKeys, evalTrialTarget } from './trial-target.js';
 
-/** The case a trial ran; its own experiment when the record names no case, pull request or ref. */
+/**
+ * The case a trial ran; its own experiment when the record names no case, pull request or ref.
+ * What it worked on comes before the case id, which changes once the trial is saved to a dataset.
+ */
 export const evalCaseKey = (run: RunListRow): string =>
-  evalTargetKeys(evalTrialTarget(run))[0] ?? run.familyId;
+  evalTargetKeys(evalTrialTarget(run)).at(-1) ?? run.familyId;
 
 export interface EvalLiveGroup extends EvalRunGroup<RunListRow> {
   /** Short form of `key` for a link. */

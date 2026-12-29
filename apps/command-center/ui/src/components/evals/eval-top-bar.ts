@@ -52,7 +52,7 @@ type ResultsMode = ReturnType<typeof EVAL_DATASET_VIEW.mode.read>;
 
 const MODE_HINTS: Record<ResultsMode, string> = {
   live: 'Every trial under the task it ran, with what changed on each relaunch.',
-  eval: 'How each runner, model and recipe setup scores over all of its trials.',
+  eval: 'How each runner, model and harness scores over its trials, with and without recipes.',
 };
 
 export function renderEvalResultsSwitch(mode: ResultsMode, select: (mode: ResultsMode) => void) {

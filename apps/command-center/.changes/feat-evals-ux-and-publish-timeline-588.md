@@ -1,4 +1,1 @@
-- Evals Results shows live trials by case, with every rerun of a task in order and what changed on each relaunch. Switch to "By batch" for the previous grouping; the choice and the folded groups stay in the link.
-- Long live lists render only the rows near the viewport. Fold a case, fold them all, or jump straight to one.
-- "Live matrix" and "Scorecards" are now "Cases" and "By setup", each with a line that says what it shows.
-- The publication gate button reads "Attest and publish PR" when publishing also records your attestation.
+- The Evals browser proofs cover the case list, and a new one scrolls, folds and jumps through 600 live trials.

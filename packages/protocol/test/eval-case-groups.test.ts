@@ -22,6 +22,7 @@ interface Seed {
   day: number;
   family?: string;
   caseId?: string;
+  pr?: number;
   status?: Run['status'];
   metrics?: Partial<Run['metrics']>;
   libraries?: string[];
@@ -68,7 +69,7 @@ function trial(seed: Seed): RunListRow {
           caseLabel: 'example/shop#1',
           sourceKind: 'merged-pr',
           sourceRepo: 'example/shop',
-          sourcePrNumber: 1,
+          sourcePrNumber: seed.pr ?? 1,
           sourceTitle: 'fix: cart total',
           armLibraries: libraries,
           blind: true,
@@ -84,7 +85,7 @@ function trial(seed: Seed): RunListRow {
 
 const runs = [
   trial({ id: 'a1', family: 'wave-1', day: 1 }),
-  trial({ id: 'b1', family: 'wave-1b', day: 2, caseId: 'refund' }),
+  trial({ id: 'b1', family: 'wave-1b', day: 2, caseId: 'refund', pr: 2 }),
   trial({ id: 'a2', family: 'wave-2', day: 3, metrics: { model: 'gpt-6.3' } }),
   trial({ id: 'a3', family: 'wave-3', day: 4, status: 'running', metrics: { model: 'gpt-6.3' } }),
 ];
@@ -112,6 +113,15 @@ test('a relaunch is compared with the run before it on the same case', () => {
   assert.deepEqual(relaunches.get('a3'), { priorRunId: 'a2', changes: [] });
 });
 
+test('a trial saved to a dataset stays with its reruns, whatever id the case got there', () => {
+  const saved = [
+    trial({ id: 'first', day: 1 }),
+    trial({ id: 'again', day: 2, caseId: 'case-from-dataset', metrics: { model: 'gpt-6.3' } }),
+  ];
+  assert.equal(evalLiveGroups(saved, 'case').length, 1);
+  assert.equal(evalRelaunches(saved).get('again')?.priorRunId, 'first');
+});
+
 const sha = (digit: string) => digit.repeat(40);
 const skills = (digit: string): Run['skillsSourceOverride'] => ({
   mode: 'ref',
@@ -121,6 +131,30 @@ const skills = (digit: string): Run['skillsSourceOverride'] => ({
   digest: digit.repeat(64),
   resolvedPath: '/private/host/skills',
 });
+test('two edits of one Skills checkout are two setups', () => {
+  const edited = (id: string, day: number, digit: string) =>
+    trial({
+      id,
+      day,
+      run: {
+        skillsSourceOverride: {
+          mode: 'local',
+          resolvedSha: sha('1'),
+          dirty: true,
+          digest: digit.repeat(64),
+          resolvedPath: '/private/host/skills',
+        },
+      },
+    });
+  assert.deepEqual(evalSetupChanges(edited('one', 1, 'a'), edited('two', 2, 'b')), [
+    {
+      field: 'skills',
+      from: 'local@1111111 (edited aaaaaaa)',
+      to: 'local@1111111 (edited bbbbbbb)',
+    },
+  ]);
+});
+
 const pin = (name: string, head: string) => ({ name, head, sourceFingerprint: 'x' });
 
 test('every setup field a row can record shows as a change, and an equal one does not', () => {

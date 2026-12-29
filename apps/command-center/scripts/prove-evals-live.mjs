@@ -16,7 +16,7 @@ const STATE = `const list=all.find(e=>e.matches?.('.eval-scroll')&&shown(e));
   return {total:Number(id('eval-live-controls')?.dataset.total??0),rows:Number(id('eval-live-list')?.dataset.rows??0),
     cards:ids('eval-live-trial').length,groups:ids('eval-live-group').map(text),
     strips:ids('eval-relaunch').map(text),jump:jump?.selectedOptions[0]?.textContent.replace(/\\s+/g,' ').trim(),
-    options:jump?.options.length??0,scroll:list?.scrollTop??0,room:(list?.scrollHeight??0)-(list?.clientHeight??0),
+    options:[...jump?.options??[]].filter(e=>e.value).length,scroll:list?.scrollTop??0,room:(list?.scrollHeight??0)-(list?.clientHeight??0),
     headings:ids('eval-live-group').map(e=>({title:text(e.querySelector('.fold')),
       below:e.getBoundingClientRect().top-top-(bar?.offsetHeight??0)})),
     hint:text(id('evals-results-hint')),fold:text(id('eval-live-fold-all')),
@@ -143,7 +143,16 @@ async function proveFolds(context, size) {
   assert.match(one.hash, /evalGroups=closed&evalFlip=/);
   await reload(context);
   await drive.reach((s) => s.rows === one.rows && s.cards > 0, 'folds survive a reload');
+  // The folded case at the top can be picked too.
+  await drive.click(test('eval-live-fold-all'));
+  const none = await drive.reach((s) => !s.cards || s.fold === 'Expand all', 'all folded again');
+  assert.match(none.jump, /^Jump to a case/);
+  const [, type] = /order type (\d+)$/.exec(none.headings[0].title);
+  await jumpTo(context, `example/shop#1${type}`);
+  await drive.reach((s) => s.cards > 0 && s.headings[0].title.endsWith(type), 'the top case opens');
   // Going to a folded case opens it.
+  // A list keeps what was typed for a second, and these keys start another search.
+  await new Promise((resolve) => setTimeout(resolve, 1200));
   await jumpTo(context, 'example/shop#120');
   await drive.reach(
     (s) =>

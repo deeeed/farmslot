@@ -315,14 +315,18 @@ test('a resolved gate without a PR yet says its resolution, never an artifact pa
   );
 });
 
-test('a run that started from a PR links it without calling it published', () => {
-  const run = makeRun({
-    flowType: 'pr-complete',
-    prNumber: 77,
-    links: [{ label: 'PR', url: 'https://github.com/org/repo/pull/77' }],
+for (const flowType of ['pr-complete', 'qa'] as const)
+  test(`a ${flowType} run that started from a PR links it without calling it published`, () => {
+    const run = makeRun({
+      flowType,
+      prNumber: 77,
+      links: [{ label: 'PR', url: 'https://github.com/org/repo/pull/77' }],
+    });
+    const actions = deriveOrchestratorStageActions(model, run);
+    assert.equal(actions[0].id, 'review-evidence');
+    assert.equal(actions.find(({ id }) => id === 'open-pr')?.emphasis, 'secondary');
+    assert.ok(
+      summarizeTimelineEvidencePreview(model, null, run),
+      'its evidence is still to review',
+    );
   });
-  const actions = deriveOrchestratorStageActions(model, run);
-  assert.equal(actions[0].id, 'review-evidence');
-  assert.equal(actions.find(({ id }) => id === 'open-pr')?.emphasis, 'secondary');
-  assert.ok(summarizeTimelineEvidencePreview(model, null, run), 'its evidence is still to review');
-});

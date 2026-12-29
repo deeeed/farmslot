@@ -4,7 +4,7 @@ import type { Run } from '../contracts/runs.js';
 
 /** The part of a trial's setup only its full record holds, kept short for a list row. */
 export interface EvalTrialSetup {
-  /** The Skills override, as `ref@1a2b3c4`; absent when the project's own Skills were used. */
+  /** The Skills override, as `ref@1a2b3c4`, with the snapshot of an edited checkout; absent when the project's own Skills were used. */
   skills?: string;
   /** The harness profile it resolved to, with its extension version. */
   harness?: string;
@@ -33,7 +33,7 @@ export function evalTrialSetup(run: SetupSource): EvalTrialSetup | null {
   const setup: EvalTrialSetup = {
     ...(skills
       ? {
-          skills: `${skills.requestedRef ?? 'local'}@${shortHead(skills.resolvedSha)}${skills.dirty ? ' (edited)' : ''}`,
+          skills: `${skills.requestedRef ?? 'local'}@${shortHead(skills.resolvedSha)}${skills.dirty ? ` (edited ${skills.digest.slice(0, 7)})` : ''}`,
         }
       : {}),
     ...(harness

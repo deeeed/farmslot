@@ -43,5 +43,7 @@ export function runHasPublishedPr(run: PullRequestRun & Pick<Run, 'flowType'>): 
   const publish = run.engineState?.publishGate;
   if (run.prPublications?.length || publish?.humanPublicationAdoption) return true;
   if (publish?.publicationStatus) return publish.publicationStatus.startsWith('published_');
-  return !PR_BOUND_FLOW_TYPES.has(run.flowType) && Boolean(run.prNumber || runPullRequest(run));
+  // These start from a PR, so the one they name says nothing about publishing.
+  if (PR_BOUND_FLOW_TYPES.has(run.flowType) || run.flowType === 'qa') return false;
+  return Boolean(run.prNumber || runPullRequest(run));
 }

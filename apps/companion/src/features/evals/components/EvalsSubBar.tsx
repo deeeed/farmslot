@@ -40,7 +40,7 @@ const MODES: readonly {
 /** One line under the large title, for the open half of the results. */
 export const MODE_HINTS: Record<EvalsResultsMode, string> = {
   live: 'Every trial under the task it ran, with what changed on each relaunch.',
-  eval: 'How each runner, model and recipe setup scores over all of its trials.',
+  eval: 'How each runner, model and harness scores over its trials, with and without recipes.',
 };
 
 function Chip({

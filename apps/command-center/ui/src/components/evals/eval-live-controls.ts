@@ -30,6 +30,9 @@ export function renderEvalLiveControls(input: {
   const { view, groups, current, jump } = input;
   const by = view.get(EVAL_LIVE_VIEW.group);
   const noun: Record<EvalLiveGrouping, string> = { case: 'case', batch: 'batch' };
+  const top = current ?? groups[0]?.id ?? '';
+  // A folded group is not picked yet, so that choosing it is a change that opens it.
+  const picked = top && evalGroupIsOpen(view, top) ? top : '';
   const anyOpen = groups.some(({ id }) => evalGroupIsOpen(view, id));
   return html`<div
     class="live-controls"
@@ -54,14 +57,15 @@ export function renderEvalLiveControls(input: {
             if (event.target instanceof HTMLSelectElement) jump(event.target.value);
           }}
         >
-          ${guard([groups, current], () =>
-            groups.map(
+          ${guard([groups, picked, by], () => [
+            html`<option value="" disabled .selected=${!picked}>Jump to a ${noun[by]}…</option>`,
+            ...groups.map(
               ({ id, label, runs }) =>
-                html`<option value=${id} .selected=${id === (current ?? groups[0].id)}>
+                html`<option value=${id} .selected=${id === picked}>
                   ${label} (${runs.length})
                 </option>`,
             ),
-          )}
+          ])}
         </select>`
       : nothing}
     ${groups.length

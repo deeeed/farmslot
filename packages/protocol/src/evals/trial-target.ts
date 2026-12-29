@@ -70,6 +70,7 @@ export function evalTargetKeys(target: EvalTrialTargetFields): string[] {
   const key = (...parts: (string | number | null)[]) =>
     JSON.stringify([project, taskProfile, range, ...parts]);
   return [
+    // The work itself comes last: `evalCaseKey` groups by it.
     // A launch records the stored id in lower case and cut to 80 characters.
     ...(caseId ? [key('case', caseId.toLowerCase().slice(0, 80))] : []),
     ...(repo && prNumber ? [key('pr', repo, prNumber)] : []),
