@@ -65,19 +65,22 @@ export function PreviewHome({
             {outcome}
           </Text>
         ) : null}
+        <Pressable
+          testID="companion-preview-open-chat"
+          accessibilityRole="button"
+          style={styles.linkButton}
+          onPress={onOpenChat}
+        >
+          <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.accentHover} />
+          <Text style={styles.linkButtonText}>Read the conversation</Text>
+        </Pressable>
         <Text style={styles.note}>Preview only, connect a gateway to act on live runs.</Text>
       </View>
 
       <Text accessibilityRole="header" style={styles.section}>
         Running now
       </Text>
-      <Pressable
-        testID="companion-preview-run"
-        accessibilityRole="button"
-        accessibilityHint="Opens a sample conversation"
-        style={styles.card}
-        onPress={onOpenChat}
-      >
+      <View testID="companion-preview-run" style={styles.card}>
         <View style={styles.spread}>
           <Text style={styles.eyebrow}>{PREVIEW_RUN.project}</Text>
           <Text style={styles.muted}>
@@ -86,7 +89,7 @@ export function PreviewHome({
         </View>
         <Text style={styles.cardTitle}>{PREVIEW_RUN.title}</Text>
         <PreviewSteps steps={PREVIEW_RUN.steps} />
-      </Pressable>
+      </View>
 
       <Text accessibilityRole="header" style={styles.section}>
         Ideas

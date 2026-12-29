@@ -61,8 +61,8 @@
       },
       "open-chat": {
         "action": "ui.press",
-        "test_id": "companion-preview-run",
-        "intent": "Open the sample run.",
+        "test_id": "companion-preview-open-chat",
+        "intent": "Open the conversation behind the sample approval.",
         "next": "preview-chat"
       },
       "preview-chat": {

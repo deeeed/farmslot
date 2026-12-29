@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 import { buildGatewayPairingQrPayload } from '@farmslot/protocol';
 
 import { testFeedback } from '../../lib/feedback.fixtures';
-import { claimPairing, forgetLastPairing } from '../../lib/gateway-pairing-claim';
+import { claimPairing, forgetLastPairing, releasePairing } from '../../lib/gateway-pairing-claim';
 
 const effects: Array<() => void | (() => void)> = [];
 const refs: Array<{ current: unknown }> = [];
@@ -190,6 +190,23 @@ test('cancelling a pasted link stays on the screen, and the same link can be pas
   }
   assert.deepEqual(dismissed, []);
   assert.deepEqual(params, []);
+});
+
+test('a saved gateway cannot be selected while a pairing runs', async () => {
+  refs.length = 0;
+  stateValues.length = 0;
+  setActiveProfileCalls = 0;
+  setActiveProfileImpl = async () => {
+    setActiveProfileCalls += 1;
+  };
+  const controller = renderConnection();
+  forgetLastPairing();
+  assert.equal(claimPairing('another pairing'), 'claimed');
+  await controller.actions.selectProfile(profile.id);
+  assert.equal(setActiveProfileCalls, 0);
+  releasePairing();
+  await controller.actions.selectProfile(profile.id);
+  assert.equal(setActiveProfileCalls, 1);
 });
 
 test('blank manual save verifies unauthenticated gateway access before saving or activating', async (t) => {
@@ -432,6 +449,7 @@ test('the pairing prompt answers only by its buttons, and a dropped prompt frees
   await Promise.resolve();
   forgetLastPairing();
   assert.equal(claimPairing('another payload'), 'claimed', 'the dropped prompt released its claim');
+  releasePairing();
   assert.deepEqual(dismissed, [], 'and navigated nowhere');
 });
 

@@ -28,7 +28,7 @@ export function ConnectionStatusCard({
   const summary = connectionSummary({
     status: vm.status,
     access: vm.access,
-    busy: vm.busy || vm.pairingInProgress,
+    busy: vm.busy,
     profileName: active?.name ?? null,
   });
   const color = TONE_COLOR[summary.tone];

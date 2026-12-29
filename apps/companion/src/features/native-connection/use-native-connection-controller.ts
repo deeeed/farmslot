@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { hasAuthErrorCode } from '@farmslot/protocol';
 
-import { forgetLastPairing } from '../../lib/gateway-pairing-claim';
+import { forgetLastPairing, isPairingRunning } from '../../lib/gateway-pairing-claim';
 import { inferGatewayProfileKindFromUrl } from '../../lib/gateway-profile-kind';
 import { type GatewayProfile, mobileGatewayProfileUrlError } from '../../lib/gateway-profiles';
 import { keepCompanionSignIn, resolveCompanionSignIn } from '../../lib/gateway-sign-in';
@@ -12,6 +12,8 @@ import { workspaceHome } from '../../lib/workspace-access';
 import { useConnectionStore } from '../../store/connection';
 import { useGatewayPairingController } from '../settings/use-gateway-pairing-controller';
 import type { ProfileConnectionTestState } from '../settings/use-gateway-profile-controller';
+
+import { canOpenWorkspace, pairedGatewayStep } from './connection-guide-model';
 
 type ConnectionState = ReturnType<typeof useConnectionStore.getState>;
 
@@ -31,14 +33,30 @@ const selectNativeConnection = (s: ConnectionState) => ({
 });
 
 // Outside React: the first access a pairing grants remounts the whole tree, this screen included.
-let openAfterPairing = false;
+let pairedProfileId: string | null = null;
 
 /** Leaves for the workspace once the gateway just paired grants access, whichever comes last. */
 function openPairedWorkspace(router: Pick<ReturnType<typeof useRouter>, 'dismissTo'>) {
-  const { status, workspaceAccess } = useConnectionStore.getState();
-  if (!openAfterPairing || status !== 'connected' || workspaceAccess === 'none') return;
-  openAfterPairing = false;
-  router.dismissTo(workspaceHome(workspaceAccess));
+  if (pairedProfileId === null) return;
+  const { activeProfileId, status, workspaceAccess: access } = useConnectionStore.getState();
+  const step = pairedGatewayStep(pairedProfileId, { activeProfileId, status, access });
+  if (step === 'wait') return;
+  pairedProfileId = null;
+  if (step === 'open') router.dismissTo(workspaceHome(access));
+}
+
+/** False once the screen is gone, when late results must not touch its state. */
+function useScreenAlive() {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      // Leaving before the gateway grants access gives the plan up; the remount comes with access.
+      if (useConnectionStore.getState().workspaceAccess === 'none') pairedProfileId = null;
+    };
+  }, []);
+  return alive;
 }
 
 /** `pairingLink` is a pairing QR payload from a pair link; once the connection store is ready it asks, then pairs. */
@@ -58,7 +76,7 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
   const [, setProfileConnectionTests] = useState<Record<string, ProfileConnectionTestState>>({});
   const [, setRecentImportedProfiles] = useState<GatewayProfile[]>([]);
   const [draftTargetUrl, setDraftTargetUrl] = useState(connection.gatewayUrl.trim());
-  const alive = useRef(true);
+  const alive = useScreenAlive();
   const mutation = useRef(false);
   const pastedLink = useRef(false);
   const lastDraftUrl = useRef(url.trim());
@@ -95,14 +113,14 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
     setAdvancedGatewaySetupOpen: setManualOpen,
     onPaired: () => {
       clearSignInDraft(trimmedUrl);
-      openAfterPairing = true;
+      pairedProfileId = useConnectionStore.getState().activeProfileId;
       openPairedWorkspace(router);
     },
     onPairingLinkCancelled: () => {
       // A pasted link was started here, so cancelling it stays here.
       if (!alive.current || pastedLink.current) return;
       const { status, workspaceAccess } = useConnectionStore.getState();
-      if (status === 'connected' && workspaceAccess !== 'none') {
+      if (canOpenWorkspace(status, workspaceAccess)) {
         router.dismissTo(workspaceHome(workspaceAccess));
       } else {
         // Consume the rejected route so a remount does not ask again.
@@ -114,25 +132,19 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
   pairFromLinkRef.current = pairing.pairFromLink;
   const storeReady = Boolean(connection.client) && !connection.initializing;
   useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  useEffect(() => {
     if (lastDraftUrl.current !== trimmedUrl) {
       lastDraftUrl.current = trimmedUrl;
       clearSignInDraft(trimmedUrl);
     }
   }, [trimmedUrl]);
   useEffect(() => {
-    // The prompt names the saved profiles a pairing replaces, so it waits for the store to load them.
-    if (!pairingLink || !storeReady) return;
+    // The prompt names the profiles it replaces, so it waits for the store and any running change.
+    if (!pairingLink || !storeReady || busy) return;
     pastedLink.current = false;
     pairFromLinkRef.current(pairingLink);
-  }, [pairingLink, storeReady]);
+  }, [pairingLink, storeReady, busy]);
   const act = async (work: () => Promise<unknown>) => {
-    if (mutation.current) return;
+    if (mutation.current || isPairingRunning()) return;
     mutation.current = true;
     setBusy(true);
     setError('');
@@ -146,14 +158,13 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
       if (alive.current) setBusy(false);
     }
   };
-  const canOpen = connection.status === 'connected' && connection.workspaceAccess !== 'none';
-  const home = workspaceHome(connection.workspaceAccess);
+  const canOpen = canOpenWorkspace(connection.status, connection.workspaceAccess);
   // Back to the workspace already under this screen, not a second copy of it on the stack: a
   // pushed connection or pair screen replaced by the tabs left the old tabs behind it.
-  const openWorkspace = () => router.dismissTo(home);
+  const openWorkspace = () => router.dismissTo(workspaceHome(connection.workspaceAccess));
   useEffect(() => {
-    if (canOpen) openPairedWorkspace(router);
-  }, [canOpen, router]);
+    openPairedWorkspace(router);
+  }, [canOpen, connection.activeProfileId, router]);
   return {
     viewModel: {
       name,
@@ -162,7 +173,7 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
       username,
       usernameShown,
       error,
-      busy,
+      busy: busy || pairing.pairingInProgress,
       manualOpen,
       pairingImportMessage,
       pairingScannerOpen: pairing.pairingScannerOpen,
@@ -185,6 +196,7 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
       toggleManual: () => setManualOpen((open) => !open),
       openPairingScanner: pairing.openPairingScanner,
       pairFromPastedLink: (payload: string) => {
+        if (mutation.current) return;
         pastedLink.current = true;
         forgetLastPairing(); // Pasting again is a new request, also for a link that failed before.
         pairing.pairFromLink(payload);

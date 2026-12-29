@@ -52,14 +52,11 @@ export function NativeConnectionScreen({
           <Text style={styles.lead}>Pick the way that suits you. Scanning is the quickest.</Text>
         </View>
         <ScanQrCard
-          disabled={vm.busy || vm.pairingInProgress}
+          disabled={vm.busy}
           pairing={vm.pairingInProgress}
           onScan={() => void actions.openPairingScanner()}
         />
-        <PasteLinkCard
-          disabled={vm.busy || vm.pairingInProgress}
-          onPair={actions.pairFromPastedLink}
-        />
+        <PasteLinkCard disabled={vm.busy} onPair={actions.pairFromPastedLink} />
         <ManualGatewayCard vm={vm} actions={actions} />
 
         <Pressable

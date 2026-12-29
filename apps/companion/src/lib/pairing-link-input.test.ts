@@ -36,7 +36,16 @@ test('a pairing link of any build yields the exact QR payload', () => {
 
 test('links survive surrounding text, quotes and line wrapping', () => {
   const wrapped = `${link.slice(0, 40)}\n  ${link.slice(40, 90)}\r\n${link.slice(90)}`;
-  for (const text of [`  ${link}\n`, `"${link}"`, `<${link}>`, `Pair with ${link} today`, wrapped])
+  for (const text of [
+    `  ${link}\n`,
+    `"${link}"`,
+    `<${link}>`,
+    `Pair with ${link} today`,
+    `Open ${link}.`,
+    `(${link}), then tap Pair.`,
+    `Here is the link:\n${wrapped}\nIt expires soon.`,
+    wrapped,
+  ])
     assert.deepEqual(readPairingLinkInput(text), { ok: true, payload }, text);
 });
 
