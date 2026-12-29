@@ -142,6 +142,11 @@ class MockResponse extends PassThrough {
     return this;
   }
 
+  appendHeader(name: string, value: string) {
+    this.headers[name] = this.headers[name] ? `${this.headers[name]}, ${value}` : value;
+    return this;
+  }
+
   setHeader(name: string, value: string | number | string[]) {
     this.headers[name] = value;
     return this;
@@ -551,6 +556,11 @@ test('a pinned current-artifacts link serves root media beside a promoted record
     assert.equal(res.statusCode, 200, res.body);
     assert.equal(res.body, rootMedia);
     assert.equal(res.headers.ETag, JSON.stringify(digest));
+
+    const held = { ...req.headers, 'if-none-match': JSON.stringify(digest) };
+    const again = new MockResponse();
+    await serveRunArtifact({ ...req, headers: held }, again as any);
+    assert.deepEqual([again.statusCode, again.body], [304, '']);
   });
 });
 

@@ -177,6 +177,7 @@ import { sendResponse } from './server/send-response.js';
 import { eventSendOptions } from './server/wire-secrets.js';
 import {
   DEFAULT_WS_MAX_PAYLOAD_BYTES,
+  isSameHost,
   liftPreAuthPayloadLimit,
   webSocketLimits,
 } from './server/ws-limits.js';
@@ -283,6 +284,7 @@ export function createWebSocketServer(
     const state: ClientState = {
       id: clientId,
       ws,
+      remote: !isSameHost(_req),
       terminalHandlers: new Map(),
       workerTerminalHandlers: new Map(),
       ptyHandlers: new Map(),
@@ -849,6 +851,7 @@ async function dispatchMessage(
         gatewayPing,
         performanceDiagnostics: 1,
         conversationStreaming: 1,
+        leanConversationDeltas: 1,
         resourceChanges: {
           version: 1,
           epoch: resourceRevisions.epoch,

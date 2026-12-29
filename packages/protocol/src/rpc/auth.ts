@@ -67,6 +67,8 @@ export interface GatewayAuthConnectResult {
     gatewayPing?: boolean;
     performanceDiagnostics?: 1;
     conversationStreaming?: 1;
+    /** `leanDeltas` in `native.session.subscribe`; older gateways refuse the parameter. */
+    leanConversationDeltas?: 1;
     personSessions?: boolean;
     /** Present when the gateway serves a GitHub organization, whose login it names. */
     githubSignIn?: { organization: string };

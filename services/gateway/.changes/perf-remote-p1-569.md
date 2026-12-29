@@ -1,0 +1,3 @@
+- A remote viewer of a streaming chat gets about 8 frames a second instead of about 30: updates gather for 100 ms. A client on the gateway's own machine still gets each update at once.
+- Retained run artifacts answer `If-None-Match` with 304, and JSON, logs, reports and other text are sent gzipped to clients that accept it.
+- The CI wire budget holds a streamed turn to 40 frames and 31,000 bytes, from 140 and 42,000.

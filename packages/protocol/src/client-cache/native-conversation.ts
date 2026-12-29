@@ -3,8 +3,10 @@ import type { PerformanceRecorder } from '../performance/recorder.js';
 import type { ChatHistoryResult } from '../rpc/chat.js';
 import {
   type NativeConversationCursor,
+  NativeConversationLeanReader,
   type NativeConversationReset,
   type NativeConversationUpdate,
+  type NativeConversationWirePayload,
   type NativeSessionDeltaPayload,
   type NativeSessionInfo,
   type NativeSessionOpeningPrompt,
@@ -69,7 +71,7 @@ export interface NativeConversationTransport {
   readPage?(params: NativeSessionReadParams): Promise<NativeSessionReadResult>;
   subscribe(params: NativeSessionSubscribeParams): Promise<NativeSessionSubscribeResult>;
   unsubscribe(subscriptionId: string): Promise<unknown>;
-  onDelta(listener: (payload: NativeSessionDeltaPayload) => void): () => void;
+  onDelta(listener: (payload: NativeConversationWirePayload) => void): () => void;
 }
 export interface NativeConversationCache {
   loadEarlier?(target: NativeSessionTargetParams, limit?: number): Promise<void>;
@@ -134,6 +136,8 @@ interface Entry {
   ticket: number;
   opening: boolean;
   subscriptionId?: string;
+  /** Reads this subscription's frames; a new subscription starts a new one. */
+  reader: NativeConversationLeanReader;
   hydrated: boolean;
   hydrating?: Promise<void>;
   resets: number;
@@ -266,6 +270,18 @@ function entryHistoryContext(options: {
   };
 }
 
+function subscribeParams(
+  { target, state }: Entry,
+  { capabilities }: ResourceCacheConnection,
+  reset: boolean,
+): NativeSessionSubscribeParams {
+  return {
+    ...target,
+    ...(!reset && state.data ? { after: state.data.streamCursor } : {}),
+    ...(capabilities?.leanConversationDeltas === 1 ? { leanDeltas: true } : {}),
+  };
+}
+
 /** Scoped-store owner calls connectionChanged synchronously with its own authority fence. */
 export function createNativeConversationCache(
   transport: NativeConversationTransport | undefined,
@@ -280,7 +296,7 @@ export function createNativeConversationCache(
   let admitted = true;
   let epoch = 0;
   let pending = 0;
-  let early: NativeSessionDeltaPayload[] = [];
+  let early: NativeConversationWirePayload[] = [];
   let earlyBytes = 0;
   let overflowVersion = 0;
   const coalescer = createDeltaCoalescer<Entry, NativeConversationState>({
@@ -301,6 +317,7 @@ export function createNativeConversationCache(
         listeners: new Set(),
         ticket: 0,
         opening: false,
+        reader: new NativeConversationLeanReader(),
         hydrated: false,
         resets: 0,
         denialVersion: 0,
@@ -463,10 +480,14 @@ export function createNativeConversationCache(
     void open(entry, reset);
   }
   let stopDelta: (() => void) | undefined;
-  function receiveDelta(payload: NativeSessionDeltaPayload): void {
+  function applyFrame(entry: Entry, frame: NativeConversationWirePayload): void {
+    const payload = { ...entry.reader.read(frame), subscriptionId: frame.subscriptionId };
+    apply(entry, payload, payload);
+  }
+  function receiveDelta(payload: NativeConversationWirePayload): void {
     const entry = byId.get(payload.subscriptionId);
     if (entry) {
-      apply(entry, payload, payload);
+      applyFrame(entry, payload);
       return;
     }
     if (!pending) return;
@@ -512,10 +533,7 @@ export function createNativeConversationCache(
     pending++;
     try {
       metrics?.reread(Methods.NATIVE_SESSION_SUBSCRIBE, entry);
-      const result = await transport.subscribe({
-        ...entry.target,
-        ...(!reset && entry.state.data ? { after: entry.state.data.streamCursor } : {}),
-      });
+      const result = await transport.subscribe(subscribeParams(entry, current, reset));
       if (
         disposed ||
         epoch !== openedEpoch ||
@@ -529,15 +547,16 @@ export function createNativeConversationCache(
       }
       entry.subscriptionId = result.subscriptionId;
       byId.set(result.subscriptionId, entry);
+      entry.reader = new NativeConversationLeanReader();
       const wasOverflow = overflowVersion !== openedOverflow;
       const frames = early.filter((item) => item.subscriptionId === result.subscriptionId);
       early = early.filter((item) => item.subscriptionId !== result.subscriptionId);
       earlyBytes = early.reduce((total, item) => total + bytes(item), 0);
-      apply(entry, result, result);
+      applyFrame(entry, result);
       if (wasOverflow) apply(entry, { kind: 'terminal', reason: 'resync-required' });
       else {
         for (const payload of frames)
-          if (entry.subscriptionId === result.subscriptionId) apply(entry, payload, payload);
+          if (entry.subscriptionId === result.subscriptionId) applyFrame(entry, payload);
         coalescer.flush(entry);
       }
     } catch (error) {

@@ -50,6 +50,7 @@ import {
   serveBufferWithRange,
   serveLocalFileWithRange,
 } from './filesystem/range-serving.js';
+import { serveRetainedContent } from './filesystem/retained-content.js';
 import {
   assertArtifactPathSafe,
   assertResolvedPathWithinBase,
@@ -1081,12 +1082,13 @@ export async function serveRunArtifact(
           !sidecar.artifact.sha256?.startsWith(expected.replace(/^sha256:/u, ''))
         )
           throw new Error('This artifact link refers to a different retained snapshot.');
-        res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'X-Farmslot-Bundle-Digest': ref.bundleDigest,
-          ETag: `"${sidecar.artifact.sha256}"`,
+        res.setHeader('X-Farmslot-Bundle-Digest', ref.bundleDigest);
+        await serveRetainedContent(req, res, {
+          body: Buffer.from(sidecar.bytes),
+          name: requested,
+          mime: 'application/json',
+          sha256: sidecar.artifact.sha256,
         });
-        res.end(sidecar.bytes);
         return;
       }
     }
@@ -1127,27 +1129,14 @@ export async function serveRunArtifact(
       }
     }
     res.setHeader('X-Farmslot-Bundle-Digest', ref.bundleDigest);
-    res.setHeader('ETag', `"${entry.sha256}"`);
-    const handle = await openLocalReadHandle(entry.path, artifactPath);
-    try {
-      // The client can disconnect while the retained entry and open are awaited.
-      if (res.destroyed) {
-        await handle.close();
-        return;
-      }
-      // The shared range helper owns the handle after a successful stream handoff.
-      serveLocalFileWithRange(
-        req,
-        res,
-        handle,
-        mime,
-        entry.bytes,
-        media ? 'private, no-store' : undefined,
-      );
-    } catch (error) {
-      await handle.close();
-      throw error;
-    }
+    await serveRetainedContent(req, res, {
+      open: () => openLocalReadHandle(entry.path, artifactPath),
+      name: artifactPath,
+      mime,
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      cacheControl: media ? 'private, no-store' : undefined,
+    });
   } catch (error) {
     if (res.headersSent) {
       res.destroy(error instanceof Error ? error : new Error(String(error)));

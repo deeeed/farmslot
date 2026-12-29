@@ -6,7 +6,12 @@ import test from 'node:test';
 
 import { WebSocket } from 'ws';
 
-import type { NativeConversationUpdate, NativeSessionReadResult } from '@farmslot/protocol';
+import {
+  NativeConversationLeanReader,
+  type NativeConversationUpdate,
+  type NativeConversationWirePayload,
+  type NativeSessionReadResult,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
@@ -15,6 +20,7 @@ import { createGatewayAuthRuntime } from '../security/auth.js';
 import type { ClientState } from '../server/client-state.js';
 import { eventFrameText, SerializedPayload } from '../server/event-frame.js';
 
+import { gatherUpdates, REMOTE_DELIVERY_WINDOW_MS } from './native-conversation-delivery.js';
 import { NativeConversations } from './native-conversations.js';
 
 const page: NativeSessionReadResult = {
@@ -261,6 +267,96 @@ test('each relayed update is serialized once for every viewer of its source', as
     f.close();
   }
 });
+test('a remote viewer gets one frame per window, a local one each update at once', async (t) => {
+  const f = fixture();
+  const viewers = {
+    local: client(),
+    remote: { ...client(), remote: true },
+    lean: { ...client(), remote: true },
+  };
+  const got = { local: [], remote: [], lean: [] } as Record<
+    keyof typeof viewers,
+    NativeConversationWirePayload[]
+  >;
+  let tap = '';
+  const broker = new NativeConversations(async (_node, method, value) => {
+    if (method.endsWith('unsubscribe')) return { ok: true };
+    tap = (value as { subscriptionId: string }).subscriptionId;
+    return initial;
+  });
+  const update = (sequence: number, text = `t${sequence}`): NativeConversationUpdate => ({
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: { cursor: sequence, events: [{ ...delta.page.events[0]!, sequence, text }] },
+  });
+  const sizes = () => Object.values(got).map(({ length }) => length);
+  const names = Object.keys(viewers) as Array<keyof typeof viewers>;
+  try {
+    for (const name of names) {
+      const { subscriptionId } = await broker.subscribe(
+        viewers[name],
+        { ...target, ...(name === 'lean' ? { leanDeltas: true } : {}) },
+        () => f.reader,
+        (_event, payload) => got[name].push(decoded(payload) as (typeof got)[typeof name][number]),
+      );
+      broker.activate(viewers[name], subscriptionId);
+    }
+    await settle();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const sequence of [1, 2, 3]) {
+      broker.accept(f.ws, { ...update(sequence), subscriptionId: tap });
+      await settle();
+    }
+    t.mock.timers.tick(REMOTE_DELIVERY_WINDOW_MS - 1);
+    await settle();
+    assert.deepEqual(sizes(), [3, 0, 0]);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.deepEqual(sizes(), [3, 1, 1]);
+    const [frame, lean] = [got.remote[0]!, got.lean[0]!];
+    assert(frame.kind === 'delta' && lean.kind === 'lean-delta');
+    assert.deepEqual([frame.cursor.sequence, frame.page.cursor], [3, 3]);
+    assert.deepEqual(
+      frame.page.events.map(({ text }) => text),
+      ['t1', 't2', 't3'],
+    );
+    const { subscriptionId: _viewer, ...plain } = frame;
+    assert.deepEqual(new NativeConversationLeanReader().read(lean), plain);
+
+    broker.accept(f.ws, { ...update(4, 'x'.repeat(70_000)), subscriptionId: tap });
+    await settle();
+    assert.deepEqual(sizes(), [4, 2, 2], 'a large update does not wait');
+
+    broker.accept(f.ws, { ...update(5), subscriptionId: tap });
+    broker.disconnect(viewers.remote);
+    t.mock.timers.tick(REMOTE_DELIVERY_WINDOW_MS);
+    await settle();
+    assert.deepEqual(sizes(), [5, 2, 3], 'nothing is sent to a viewer that left');
+  } finally {
+    t.mock.timers.reset();
+    for (const viewer of Object.values(viewers)) broker.disconnect(viewer);
+    f.close();
+  }
+});
+
+test('gathering keeps the newest metadata and never crosses a reset', () => {
+  const step = (sequence: number, page: object = {}): NativeConversationUpdate => ({
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: { cursor: sequence, events: [], ...page },
+  });
+  const omitted = { commands: 1, pendingRequests: 0 };
+  assert.deepEqual(
+    gatherUpdates([
+      step(1, { commands: [], metadataOmitted: omitted }),
+      step(2, { metadataOmitted: null }),
+      initial,
+      step(3),
+    ]),
+    [step(2, { commands: [], metadataOmitted: null }), initial, step(3)],
+  );
+});
+
 test('invalid cursor opens no tap; current node revocation terminates an idle subscription', async () => {
   const f = fixture();
   const c = client();

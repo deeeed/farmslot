@@ -6,6 +6,7 @@ import {
   Events,
   Methods,
   type NativeConversationCursor,
+  NativeConversationLeanWriter,
   type NativeConversationPage,
   type NativeConversationUpdate,
   type NativeSessionDeltaPayload,
@@ -20,16 +21,18 @@ import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { releaseNodeStream } from '../fleet/node-stream-release.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { resolveNativeExecutionNode } from '../runners/native/node.js';
-import {
-  nativeWorkerEffectiveSession,
-  readNativeWorkerTarget,
-} from '../runners/native/worker-history.js';
+import { nativeWorkerEffectiveSession } from '../runners/native/worker-history.js';
 import { getRun } from '../runs/store.js';
 import { observeNativeWorkerConversationLiveUsage } from '../runtime/live-session-usage.js';
 import type { ClientState } from '../server/client-state.js';
 import { type EventEmitter, SerializedPayload } from '../server/event-frame.js';
 
-import { readCursor, sameWorker } from './native-conversation-cursor.js';
+import { readSubscribeParams, sameWorker } from './native-conversation-cursor.js';
+import {
+  gatherUpdates,
+  REMOTE_DELIVERY_WINDOW_MS,
+  REMOTE_FLUSH_BYTES,
+} from './native-conversation-delivery.js';
 import {
   serializedUpdate as serialized,
   serializedUpdateBytes as serializedBytes,
@@ -80,6 +83,10 @@ interface Viewer {
   draining: boolean;
   queue: NativeConversationUpdate[];
   bytes: number;
+  /** Running while a remote viewer's updates gather. */
+  gathering?: ReturnType<typeof setTimeout>;
+  /** Set for a remote viewer that reads lean deltas. */
+  lean?: NativeConversationLeanWriter;
   /** Bytes of this conversation still on the client's socket. Its other replies do not count. */
   unsent: number;
   emit: EventEmitter;
@@ -108,24 +115,10 @@ export class NativeConversations {
     principal: () => Principal,
     emit: Viewer['emit'],
   ): Promise<NativeSessionSubscribeResult> {
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-      throw new GatewayMethodError('INVALID_PARAMS', 'Native conversation target required');
-    const params = value as Record<string, unknown>;
-    if (
-      typeof params.sessionId !== 'string' ||
-      !params.sessionId.trim() ||
-      (params.executionNodeId !== undefined &&
-        (typeof params.executionNodeId !== 'string' || !params.executionNodeId.trim()))
-    )
-      throw new GatewayMethodError('INVALID_PARAMS', 'Invalid native conversation target');
-    const allowed = ['sessionId', 'executionNodeId', 'worker', 'after'];
-    if (Object.keys(params).some((key) => !allowed.includes(key)))
-      throw new GatewayMethodError('INVALID_PARAMS', 'Unexpected native conversation parameters');
     // Validate before acquiring a source. Invalid cursors/pins cannot leak a source tap.
-    const after = readCursor(params.after);
-    const worker = params.worker === undefined ? undefined : readNativeWorkerTarget(params.worker);
+    const params = readSubscribeParams(value);
+    const { after, worker, nodeId } = params;
     const reader = principal();
-    const nodeId = typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';
     const interest: NativeInterest = {
       key: {
         family: 'native-session',
@@ -157,7 +150,7 @@ export class NativeConversations {
         key,
         waiters: 0,
         pending: Promise.resolve().then(() =>
-          this.open(created, owner, nodeId, params.sessionId as string, worker),
+          this.open(created, owner, nodeId, params.sessionId, worker),
         ),
       };
       entry = created;
@@ -204,6 +197,8 @@ export class NativeConversations {
         queue: [],
         bytes: 0,
         unsent: 0,
+        // On this machine every viewer shares one serialized update, which is cheaper than bytes.
+        ...(client.remote && params.lean ? { lean: new NativeConversationLeanWriter() } : {}),
         emit,
       };
       const subscriptions = this.clients.get(client) ?? new Map<string, Viewer>();
@@ -217,7 +212,9 @@ export class NativeConversations {
       viewer.check = await this.authorize(viewer);
       viewer.check();
       returned = true;
-      return { ...this.pin(initial, viewer), subscriptionId: id };
+      const reply = this.pin(initial, viewer);
+      viewer.lean?.write(reply);
+      return { ...reply, subscriptionId: id };
     } catch (error) {
       // A held source that refuses its next reader must not refuse every later one.
       this.holds.drop(source);
@@ -242,6 +239,7 @@ export class NativeConversations {
     const viewer = this.clients.get(client)?.get(id);
     if (!viewer) return;
     viewer.closed = true;
+    clearTimeout(viewer.gathering);
     viewer.queue = [];
     viewer.source.viewers.delete(viewer);
     this.clients.get(client)?.delete(id);
@@ -581,7 +579,10 @@ export class NativeConversations {
       return;
     }
     viewer.queue.push(update);
-    if (viewer.active) void this.drain(viewer);
+    if (!viewer.active) return;
+    if (viewer.client.remote && update.kind === 'delta' && viewer.bytes < REMOTE_FLUSH_BYTES)
+      viewer.gathering ??= setTimeout(() => void this.drain(viewer), REMOTE_DELIVERY_WINDOW_MS);
+    else void this.drain(viewer);
   }
   private async drain(viewer: Viewer): Promise<void> {
     if (viewer.draining || !viewer.active || viewer.closed) return;
@@ -592,16 +593,14 @@ export class NativeConversations {
         if (viewer.closed) return;
         // Nothing below awaits, so this authorization covers every update queued by now, and
         // `check` still re-validates the reader and source before each emit.
-        const overhead = frameOverhead(viewer.id);
-        while (viewer.queue.length && !viewer.closed) {
-          const update = viewer.queue.shift()!;
-          const { json, bytes } = serialized(update);
-          viewer.bytes -= bytes;
-          // Only a worker view rewrites the session; every other viewer shares the update's JSON.
-          const payload = viewer.worker
-            ? JSON.stringify({ ...this.pin(update, viewer), subscriptionId: viewer.id })
-            : viewerPayload(json, viewer.id);
-          const frameBytes = (viewer.worker ? Buffer.byteLength(payload) : bytes) + overhead;
+        const queued = viewer.queue;
+        viewer.queue = [];
+        viewer.bytes = 0;
+        clearTimeout(viewer.gathering);
+        viewer.gathering = undefined;
+        for (const update of viewer.client.remote ? gatherUpdates(queued) : queued) {
+          if (viewer.closed) return;
+          const { payload, frameBytes } = this.frame(viewer, update);
           if (viewer.unsent + frameBytes > MAX_BYTES) {
             this.terminate(viewer, 'resync-required');
             return;
@@ -619,6 +618,20 @@ export class NativeConversations {
     } finally {
       viewer.draining = false;
     }
+  }
+  private frame(viewer: Viewer, update: NativeConversationUpdate) {
+    const overhead = frameOverhead(viewer.id);
+    // A worker view rewrites the session and a lean one the delta; others share the update's JSON.
+    if (viewer.worker || viewer.lean) {
+      const pinned = this.pin(update, viewer);
+      const payload = JSON.stringify({
+        ...(viewer.lean?.write(pinned) ?? pinned),
+        subscriptionId: viewer.id,
+      });
+      return { payload, frameBytes: Buffer.byteLength(payload) + overhead };
+    }
+    const { json, bytes } = serialized(update);
+    return { payload: viewerPayload(json, viewer.id), frameBytes: bytes + overhead };
   }
   private pin<T extends NativeConversationUpdate>(update: T, viewer: Viewer): T {
     if (update.kind === 'terminal') return update;

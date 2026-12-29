@@ -1,0 +1,1 @@
+- Remote clients ask for lean chat updates: ids that every event repeats are sent once per frame, and only the command receipts that changed are sent. Older clients and gateways keep the full form.

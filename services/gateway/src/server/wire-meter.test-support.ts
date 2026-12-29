@@ -40,9 +40,10 @@ function frameReader(onFrame: (frame: WireFrame) => void): (chunk: Buffer) => vo
 
 /**
  * A client the gateway treats as remote, as one behind Tailscale Serve is, so the socket negotiates
- * the real permessage-deflate. `frames` holds what the gateway sent, `json` what it decodes to.
+ * the real permessage-deflate and gathers its updates. With `remote` false it is a client on this
+ * machine, which gets neither. `frames` holds what the gateway sent, `json` what it decodes to.
  */
-export async function openMeteredSocket(url: string) {
+export async function openMeteredSocket(url: string, remote = true) {
   const frames: WireFrame[] = [];
   let json = 0;
   const events = new Set<(event: string, payload: unknown) => void>();
@@ -51,7 +52,7 @@ export async function openMeteredSocket(url: string) {
     { resolve(frame: ResponseFrame): void; reject(e: Error): void }
   >();
   const ws = new WebSocket(url, {
-    headers: { 'x-forwarded-for': '203.0.113.9' },
+    headers: remote ? { 'x-forwarded-for': '203.0.113.9' } : {},
     maxPayload: 100 * 1024 * 1024,
   });
   let negotiated = '';

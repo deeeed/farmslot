@@ -118,7 +118,9 @@ Session, receipt and timeline data MUST describe the same journal boundary.
 
 Live batches MUST preserve order and contain only new events, never the cumulative
 conversation or cumulative assistant text. Flush pending text within 50 ms or
-64 KiB, whichever occurs first. The batch cap is 1 MiB, including its envelope.
+64 KiB, whichever occurs first. For a viewer on another machine the gateway MAY
+then gather updates for up to 100 ms more, or 64 KiB, to send fewer frames; a
+viewer on its own machine MUST NOT wait for that. The batch cap is 1 MiB, including its envelope.
 Adapters MUST split oversized text deltas before journaling, preserving every text
 byte and assigning normal event sequences. Tool diagnostics keep the native host's
 bounded diagnostic policy; do not add an unbounded content-transfer API here.

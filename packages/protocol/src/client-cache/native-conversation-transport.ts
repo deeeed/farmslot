@@ -1,5 +1,5 @@
 import type {
-  NativeSessionDeltaPayload,
+  NativeConversationWirePayload,
   NativeSessionReadResult,
   NativeSessionSubscribeResult,
 } from '../rpc/native-session.js';
@@ -38,7 +38,7 @@ export function createNativeConversationTransport(
       client.request(Methods.NATIVE_SESSION_UNSUBSCRIBE, { subscriptionId }),
     onDelta: (listener) =>
       client.subscribe(Events.NATIVE_SESSION_DELTA, (payload) =>
-        listener(payload as NativeSessionDeltaPayload),
+        listener(payload as NativeConversationWirePayload),
       ),
   };
 }

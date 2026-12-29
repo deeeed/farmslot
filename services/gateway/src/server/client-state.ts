@@ -40,6 +40,8 @@ export interface TerminalSubscriptionState {
 export interface ClientState extends TerminalSubscriptionState {
   id: string;
   ws: WebSocket;
+  /** The client is on another machine: pace and shape its frames for a network, never trust it. */
+  remote?: boolean;
   screenHandlers: Map<string, ScreenFrameHandler>;
   thumbnailSubscribed: boolean;
   authenticated: boolean;
