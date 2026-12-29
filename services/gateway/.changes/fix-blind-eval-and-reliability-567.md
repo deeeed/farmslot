@@ -1,0 +1,2 @@
+- Blind review trials launch Claude in a terminal without the operator's own `~/.claude/CLAUDE.md`, rules and settings.
+- Retrying `run adopt-published-pr` on an attested merged PR now continues a run whose finalize or complete step was refused right after the adoption, for example by a gateway restart. Holds from before the adoption, other refusal reasons and service retries still wait for a person.
