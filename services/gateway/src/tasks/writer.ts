@@ -15,7 +15,6 @@ import {
   parseNeutralizingConfigArgs,
   parseProjectWorkerTemplateFileName,
   portableProjectRepo,
-  readTaskDocumentAddendum,
   refreshTaskAcceptanceInputs,
   type TaskAcceptanceState,
   type TaskInitSpec,
@@ -78,7 +77,12 @@ import {
   slotReadFile,
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
-import { applyEvalReviewContract, evalReviewTaskSection } from '../evals/review-task.js';
+import {
+  applyEvalReviewContract,
+  evalReviewTaskSection,
+  isBlindReviewRun,
+  packTaskDocumentRules,
+} from '../evals/review-task.js';
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
 import {
   assertTrialLibrariesBound,
@@ -1477,11 +1481,6 @@ export async function writeTaskFile(
           : isPrFlow
             ? 'github-pr'
             : 'text';
-  // A blind review reads its own checklist and rules only, never the pack's.
-  const blindReview = Boolean(run.engineState?.evalExperiment?.blind?.reviewInput);
-  const addendum = blindReview
-    ? null
-    : await readTaskDocumentAddendum(projectVars.projectTemplatesDir);
   // A node older than OPERATOR_NOTE_RUNTIME_VERSION ignores `operatorNote` and would
   // drop the note entirely, so it keeps the old end-of-document section until it is
   // redeployed. An unreported runtime counts as old.
@@ -1490,7 +1489,7 @@ export async function writeTaskFile(
     OPERATOR_NOTE_RUNTIME_VERSION,
   );
   const additions =
-    (blindReview ? '\n' : await appendTaskContext('')) +
+    (isBlindReviewRun(run) ? '\n' : await appendTaskContext('')) +
     (nodeRendersOperatorNote ? '' : taskNoteSection(run.taskNote)) +
     (run.engineState?.evalExperiment?.blind?.executionPolicy === 'normal-slot'
       ? '\nDo not look up the original answer: do not fetch or read newer Git history, reference PRs or patches, earlier task artifacts, or other checkouts to find the fix.\n'
@@ -1574,8 +1573,7 @@ export async function writeTaskFile(
     },
     vars,
     modePreamble,
-    addendum: addendum?.content ?? null,
-    ...(blindReview ? { diffScopeRule: false as const } : {}),
+    ...(await packTaskDocumentRules(run, projectVars.projectTemplatesDir)),
     taskDocumentAdditions,
     terminalContract,
     bugInput: run.ticketData ?? undefined,

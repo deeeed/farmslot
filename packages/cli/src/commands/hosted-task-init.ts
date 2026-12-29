@@ -137,6 +137,14 @@ function handoff(value: unknown): value is HandoffMetadata {
   );
 }
 
+/** Task-document parts a blind review leaves out: the pack addendum and the diff-scope rule. */
+function packDocumentFields(task: Record<string, unknown>): boolean {
+  return (
+    optional(task.addendum, (entry) => entry === null || string(entry)) &&
+    optional(task.diffScopeRule, (entry) => entry === false)
+  );
+}
+
 /** The private transport accepts task data, never installation or provider authority. */
 function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
   if (
@@ -198,8 +206,7 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
       'operatorPlan',
       'taskDocumentAdditions',
     ]) ||
-    !optional(task.addendum, (entry) => entry === null || string(entry)) ||
-    !optional(task.diffScopeRule, (entry) => entry === false) ||
+    !packDocumentFields(task) ||
     !optional(task.runMode, (entry) =>
       ['interactive', 'autonomous', 'validation'].includes(String(entry)),
     ) ||

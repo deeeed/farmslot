@@ -309,12 +309,10 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
           addendum: spec.addendum
             ? renderTemplatePlaceholders(spec.addendum, vars, 'Task document addendum')
             : null,
-          ...(spec.diffScopeRule === false ? { diffScopeRule: false } : {}),
+          diffScopeRule: spec.diffScopeRule,
           hasTicketData: spec.bugInput !== undefined,
           ...(spec.operatorNote ? { operatorNote: spec.operatorNote } : {}),
-          ...(spec.referenceCheckouts?.length
-            ? { referenceCheckouts: spec.referenceCheckouts }
-            : {}),
+          referenceCheckouts: spec.referenceCheckouts,
         }));
   if (operatorPlan !== undefined && spec.referenceCheckouts?.length && !spec.authored)
     taskMarkdown = `${taskMarkdown.trimEnd()}\n\n## Inputs\n\n${renderReferenceCheckoutInputs(

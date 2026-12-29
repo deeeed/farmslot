@@ -62,9 +62,10 @@ put(`projects/${project}/templates/task-document.md`, '## Pack rules\n\nRead the
 
 const { makeEvalResultPackage } = await import('../run-engine/test-fixtures.js');
 const { writeResultPackageManifest } = await import('../evals/package-store.js');
-const { referenceInputMarkers } = await import('../evals/blind-inputs.js');
+const { blindMarkerIn, referenceInputMarkers } = await import('../evals/blind-inputs.js');
 const { auditBlindTrialTask } = await import('../evals/blind-trial.js');
 const { evalExperimentCreate, evalTrialStart } = await import('../methods/eval.js');
+const { candidateTemplateName } = await import('./eval-candidate-template.js');
 const { readFrozenTaskInit, TASK_INIT_INPUT } = await import('./writer.js');
 const { writeTaskFixture } = await import('./writer.test-support.js');
 const store = await import('../runs/store.js');
@@ -163,12 +164,14 @@ test('a merged-PR trial keeps the PR number of its gateway directory away from i
   assert.equal(provenance?.templateName, 'fix-bug/candidate-template.md');
   assert.equal(provenance?.projectRepoPath, undefined);
   assert.equal(provenance?.contentHash, trial.candidateTemplate.reference.sha256);
-  assert.doesNotMatch(JSON.stringify(run.templateProvenance), new RegExp(String(PR)));
+  // The guard's own token match: a task timestamp or digest may hold the same digits.
+  const named = (text: string) => blindMarkerIn(text, [String(PR)]);
+  assert.equal(named(JSON.stringify(run.templateProvenance)), undefined);
   for (const file of readdirSync(taskDir, { recursive: true, withFileTypes: true }))
     if (file.isFile())
-      assert.doesNotMatch(
-        readFileSync(path.join(file.parentPath, file.name), 'utf8'),
-        new RegExp(String(PR)),
+      assert.equal(
+        named(readFileSync(path.join(file.parentPath, file.name), 'utf8')),
+        undefined,
         file.name,
       );
   await auditBlindTrialTask({ ...run, taskFile }, taskDir);
@@ -206,4 +209,11 @@ test('a blind review task holds its own checklist and rules, and none of the pac
     readFileSync(path.join(path.dirname(taskFile), 'CHECKLIST.md'), 'utf8'),
     /Only this step/,
   );
+});
+
+test('a neutral template name keeps the platform its file name selects', () => {
+  const name = (file: string) => candidateTemplateName('dev', file);
+  assert.equal(name(`dev/${PR}-arm.md`), 'dev/candidate-template.md');
+  assert.equal(name(`dev/${PR}-arm.core.md`), 'dev/candidate-template.core.md');
+  assert.equal(name(`dev/${PR}-arm.Mobile`), 'dev/candidate-template.mobile.md');
 });

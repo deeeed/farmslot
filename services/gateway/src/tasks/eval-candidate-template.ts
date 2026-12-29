@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 
 import {
   candidateExecutionTemplate,
+  inferPlatformsFromBasename,
   type SelectedExecutionTemplate,
 } from '@farmslot/agent-runtime';
 import type { Run, RunEngineState, TemplateProvenance } from '@farmslot/protocol';
@@ -37,8 +39,8 @@ export async function readEvalCandidateTemplate(
  * PR number; only its platform suffix stays, because template selection reads it.
  */
 export function candidateTemplateName(flow: string, fileName: string): string {
-  const platform = /\.(?:mobile|extension|core)(?=\.md$)/iu.exec(fileName)?.[0] ?? '';
-  return `${flow}/candidate-template${platform.toLowerCase()}.md`;
+  const platform = inferPlatformsFromBasename(path.basename(fileName))?.[0];
+  return `${flow}/candidate-template${platform ? `.${platform}` : ''}.md`;
 }
 
 type TrialRun = Pick<Run, 'engineState'>;
