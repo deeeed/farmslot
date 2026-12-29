@@ -35,7 +35,8 @@ const { createRun, getRun, updateRun } = await import('../../runs/store.js');
 const { makeReadyGatePackage, deleteTestRunIfPresent, retainRunFixture } =
   await import('../../run-engine/test-fixtures.js');
 const { buildCIWatchChainedRunParams } = await import('../../run-engine/ci-watch-chain.js');
-const { collectRunGateReadiness, RunGateNotReadyError } = await import('../../run-engine/gate-prerequisites.js');
+const { collectRunGateReadiness, RunGateNotReadyError } =
+  await import('../../run-engine/gate-prerequisites.js');
 const { executeFinalizeStep } = await import('../../run-engine/finalize-step.js');
 const { latestResolvedHumanGateDecision } = await import('../../run-engine/decision-replay.js');
 const { requiresPublicationApproval } = await import('../../run-engine/publication-policy.js');
@@ -788,7 +789,10 @@ test('finalize waives only the stale receipt of an interactive run whose merged 
   const owned = await ownedSlotRun(t, {
     mode: 'interactive',
     engineState: { generation: 1 },
-    steps: FLOW_STEPS.dev.map((name) => ({ name, status: name === 'finalize' ? 'pending' : 'done' })),
+    steps: FLOW_STEPS.dev.map((name) => ({
+      name,
+      status: name === 'finalize' ? 'pending' : 'done',
+    })),
   });
   // No publication approval applies to this run, so finalize reads the ordinary gate as well.
   assert.equal(requiresPublicationApproval(owned), false);
@@ -817,7 +821,11 @@ test('finalize waives only the stale receipt of an interactive run whose merged 
       );
       throw new RunGateNotReadyError(readiness, [
         ...readiness.reasons,
-        { code: 'evidence-policy-unsatisfied', prerequisite: 'evidence', message: 'Unproven claim.' },
+        {
+          code: 'evidence-policy-unsatisfied',
+          prerequisite: 'evidence',
+          message: 'Unproven claim.',
+        },
       ]);
     }),
     /Unproven claim/,
