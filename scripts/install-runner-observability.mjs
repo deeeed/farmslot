@@ -12,7 +12,10 @@ import {
   tomlDottedParts,
   tomlSectionHeaderIndexes,
 } from '../packages/agent-runtime/scripts/toml-scan.cjs';
-import { trustGrokFolders } from '../packages/agent-runtime/scripts/workspace-trust.cjs';
+import {
+  claudeOperatorInstructionSettings,
+  trustGrokFolders,
+} from '../packages/agent-runtime/scripts/workspace-trust.cjs';
 
 import { expandTilde, resolveProviderAccountForSlot } from './lib/provider-accounts.mjs';
 import {
@@ -953,6 +956,13 @@ function mergeClaudeSettings(settingsPath, markerPath, hookCommand, statusComman
       'settings.json',
     ),
   );
+  // A blind review trial leaves the user's settings out, and Claude would then stop at its
+  // bypass-permissions warning. Carry over an answer the operator already gave, never a new one.
+  if (userSettings.skipDangerousModePermissionPrompt === true)
+    settings.skipDangerousModePermissionPrompt = true;
+  else delete settings.skipDangerousModePermissionPrompt;
+  delete settings.claudeMdExcludes;
+  Object.assign(settings, claudeOperatorInstructionSettings(process.env));
   const inheritedEntries = userSettings.hooks?.UserPromptSubmit;
   const inheritedHooks = (Array.isArray(inheritedEntries) ? inheritedEntries : []).flatMap(
     (entry) => {

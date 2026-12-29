@@ -1838,6 +1838,34 @@ test('worker prompt hooks cap inherited commands without changing global setting
   assert.equal(fs.statSync(claudeSettingsPath).mode & 0o777, 0o600);
 });
 
+test('worker settings carry only a bypass-permissions answer the operator gave', () => {
+  const userRoot = temporaryDirectory(path.join(os.tmpdir(), 'obs-user-bypass-'));
+  const globalSettings = path.join(userRoot, 'settings.json');
+  const env = { CLAUDE_CONFIG_DIR: userRoot };
+  fs.writeFileSync(globalSettings, '{"skipDangerousModePermissionPrompt":true}');
+  const { repo, claudeSettingsPath } = installToTempDir('claude', undefined, env);
+  const answer = () =>
+    JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8')).skipDangerousModePermissionPrompt;
+  assert.equal(answer(), true);
+  fs.writeFileSync(globalSettings, '{"skipDangerousModePermissionPrompt":false}');
+  installToTempDir('claude', repo, env);
+  assert.equal(answer(), undefined);
+});
+
+test('only a blind review trial leaves the operator instructions out of worker settings', () => {
+  const home = temporaryDirectory(path.join(os.tmpdir(), 'obs-user-instructions-'));
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
+  const blind = { ...env, FARMSLOT_BLIND_NO_SKILLS: '1' };
+  const { repo, claudeSettingsPath } = installToTempDir('claude', undefined, blind);
+  const excludes = () => JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8')).claudeMdExcludes;
+  assert.deepEqual(excludes(), [
+    path.join(home, '.claude/CLAUDE.md'),
+    path.join(home, '.claude/rules/**'),
+  ]);
+  installToTempDir('claude', repo, { ...env, FARMSLOT_BLIND_NO_SKILLS: '' });
+  assert.equal(excludes(), undefined);
+});
+
 test('worker prompt hooks replace owned copies on reinstall', () => {
   const userRoot = temporaryDirectory(path.join(os.tmpdir(), 'obs-user-prompt-reinstall-'));
   const globalSettings = path.join(userRoot, 'settings.json');

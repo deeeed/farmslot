@@ -1,6 +1,6 @@
 // Real Claude as a blind trial's worker and as its read-only reviewer: its tools cannot use the
 // host's /tmp or a sibling *-ref checkout, a no-recipe worker finds no prepared recipe files, and a
-// review trial's worker is told of no skill.
+// review trial's worker is told of no skill and none of the operator's instructions.
 // The model API is a local stand-in, and the operator's settings switch every hook off.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -227,7 +227,7 @@ for (const noRecipes of [true, undefined] as const)
 
 for (const noSkills of [true, undefined] as const)
   test(
-    `real blind Claude is ${noSkills ? 'told of no skill and keeps its guard' : 'told of its skills'}`,
+    `real blind Claude is ${noSkills ? 'told of no skill or operator rule and keeps its guard' : 'told of its skills and operator rules'}`,
     darwin,
     async (t) => {
       const f = trial(t, { noSkills });
@@ -237,6 +237,9 @@ for (const noSkills of [true, undefined] as const)
         const text = `---\nname: ${names[index]}\ndescription: ${description}\n---\nRead.\n`;
         write(path.join(root, 'skills', names[index]!, 'SKILL.md'), text);
       });
+      const operatorRules = write(path.join(home, '.claude/CLAUDE.md'), 'OPERATOR HOUSE RULE\n');
+      t.after(() => rmSync(operatorRules, { force: true }));
+      const projectRules = write(path.join(f.repo, 'CLAUDE.md'), 'PROJECT RULE\n');
       const call = { name: 'Bash', input: { command: 'ls /tmp', description: 'Probe' } };
       const { api, close } = await runTools(t, f, [call], (executable) =>
         f.launch({ runner: 'claude', model: 'haiku', executable }),
@@ -245,10 +248,13 @@ for (const noSkills of [true, undefined] as const)
       for (const name of names)
         assert.equal(prompts.includes(`Skill ${name} for reviews`), !noSkills, name);
       assert.equal(prompts.includes('"name":"Skill"'), !noSkills, 'the Skill tool');
+      assert.equal(prompts.includes('OPERATOR HOUSE RULE'), !noSkills, 'the operator CLAUDE.md');
+      assert.ok(prompts.includes('PROJECT RULE'), 'the checkout CLAUDE.md');
       assert.ok(api.toolResults[0]?.includes(REFUSED), api.toolResults[0]);
       assert.ok(![...api.logins].includes(''), 'every request is signed in');
       assert.equal((await close()).processStopped, true);
       rmSync(path.join(f.repo, '.claude'), { recursive: true });
+      rmSync(projectRules);
       blindGit('restore', f.spec);
     },
   );

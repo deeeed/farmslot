@@ -1687,7 +1687,7 @@ describe('buildLaunchCommand', () => {
 
   it('turns skills off for a blind review trial on fresh launch and reload, and nowhere else', () => {
     const flags = {
-      claude: '--disable-slash-commands',
+      claude: "'--disable-slash-commands' '--setting-sources' 'project'",
       codex: 'skills.include_instructions=false',
       pi: '${FARMSLOT_BLIND_NO_SKILLS:+--no-skills}',
     };
