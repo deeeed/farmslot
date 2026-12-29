@@ -25,7 +25,6 @@ import { CopilotConversationAlertTracker } from '../src/copilot-notification-tra
 import { type InteractiveCardReceipt, parseInteractiveCards } from '../src/interactive-cards.js';
 import {
   NATIVE_CONVERSATION_LIMITS,
-  type NativeConversationReset,
   type NativeConversationUpdate,
   type NativeSessionDeltaPayload,
   type NativeSessionEvent,
@@ -2262,10 +2261,16 @@ test('Co-Pilot observe and needsAttention read no retained row for streamed chun
 });
 
 test('a reset with a shorter tail keeps the older rows this client already loaded', () => {
-  const events = Array.from({ length: 300 }, (_, index) => ({
-    sequence: index + 1,
-    type: 'tool.completed',
-  })) as unknown as NativeConversationReset['events'];
+  const events = Array.from(
+    { length: 300 },
+    (_, index): NativeSessionEvent => ({
+      sessionId: page.session.id,
+      generation: page.session.generation,
+      sequence: index + 1,
+      at: page.session.createdAt,
+      type: 'tool.completed',
+    }),
+  );
   const shown = { ...page, events, cursor: 300, historyBefore: 0, truncated: false };
   const tail = { ...page, events: events.slice(220), cursor: 300, historyBefore: 220 };
   const reset = { ...tail, truncated: true };
