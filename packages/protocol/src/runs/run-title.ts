@@ -1,6 +1,6 @@
 import type { EvalRunDisplay, EvalRunDisplayCarrier } from '../contracts/eval-run-display.js';
 import type { EvalBlindTrial } from '../contracts/evals.js';
-import type { FlowType, PendingDecision } from '../contracts/runs.js';
+import type { PendingDecision } from '../contracts/runs.js';
 
 export interface DisplayRun extends EvalRunDisplayCarrier {
   ticketOrPr?: string | null;
@@ -28,25 +28,22 @@ export function evalRunDisplay(run: EvalRunDisplayCarrier): EvalRunDisplay | und
 
 /** The parts of a run that tell which kind of eval trial it is. */
 export interface EvalTrialRun extends Pick<EvalRunDisplayCarrier, 'evalDisplay'> {
-  flowType: FlowType;
   engineState?: {
     evalExperiment?: {
       display?: EvalRunDisplay;
-      blind?: Pick<EvalBlindTrial, 'proof' | 'reviewInput'>;
+      blind?: Pick<EvalBlindTrial, 'reviewInput'>;
     };
   } | null;
 }
 
 /**
- * The trials whose flow only carries them: a review runs as `dev`, a proof as `qa`. Undefined for a
- * trial of its flow's own task. List and family rows leave the blind inputs out, so the display
- * metadata decides there; a blind trial runs as `qa` only when it is a proof.
+ * The trial whose flow only carries it: a review runs as `dev`. Undefined for every other trial,
+ * which its flow names. List and family rows leave the blind inputs out, so the display metadata
+ * decides there.
  */
-export function evalTrialKind(run: EvalTrialRun): 'review' | 'proof' | undefined {
-  const blind = run.engineState?.evalExperiment?.blind;
-  const display = evalRunDisplay(run);
-  if (display?.reviewRange || blind?.reviewInput) return 'review';
-  return blind?.proof || (display?.blind && run.flowType === 'qa') ? 'proof' : undefined;
+export function evalTrialKind(run: EvalTrialRun): 'review' | undefined {
+  const reviewInput = run.engineState?.evalExperiment?.blind?.reviewInput;
+  return evalRunDisplay(run)?.reviewRange || reviewInput ? 'review' : undefined;
 }
 
 /** The source's own title, else the task's first line, else the case. */

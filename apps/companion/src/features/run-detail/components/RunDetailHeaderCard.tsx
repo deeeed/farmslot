@@ -165,11 +165,17 @@ function RunDetailHeaderLines({
   linkedTickets: ReactNode;
 }) {
   const statusColor = headerStatusColor(header);
+  const flowColor = header.evalBadge?.color ?? colors.accent;
   return (
     <>
       <View style={styles.row}>
-        <View style={[styles.flowBadge, { backgroundColor: colors.accent + '30' }]}>
-          <Text style={[styles.flowText, { color: colors.accent }]}>{header.flowType}</Text>
+        <View style={[styles.flowBadge, { backgroundColor: flowColor + '30' }]}>
+          <Text
+            style={[styles.flowText, { color: flowColor }]}
+            accessibilityLabel={header.evalBadge?.label}
+          >
+            {header.evalBadge?.text ?? header.flowType}
+          </Text>
         </View>
         <View style={[styles.statusBadge, { backgroundColor: statusColor + '30' }]}>
           <Text style={[styles.statusText, { color: statusColor }]} numberOfLines={1}>

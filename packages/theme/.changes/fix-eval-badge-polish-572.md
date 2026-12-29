@@ -1,0 +1,1 @@
+- Add `evalCandidateColor(flow, trialKind)`, the badge color of an eval candidate run; `evalCandidateLabel` now takes only the `review` kind.

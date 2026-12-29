@@ -11,6 +11,20 @@ export function isEvalRun(run: EvalRunInput): boolean {
 }
 
 /**
+ * Eval candidates, whose flow badge reads `EVAL · <kind>`: a run linked to an experiment, or a
+ * comparison run under an eval ticket when its row carries no link.
+ */
+export function isEvalCandidateRun(
+  run: Pick<Run, 'lane' | 'ticketOrPr'> & {
+    engineState?: { evalExperiment?: object } | null;
+  },
+): boolean {
+  return (
+    Boolean(run.engineState?.evalExperiment) || (isEvalRun(run) && /^EVAL-/i.test(run.ticketOrPr))
+  );
+}
+
+/**
  * The eval marker for a run row or run header, with the compared variant. When the flow label
  * already reads EVAL (eval candidates), the marker names only the variant.
  */

@@ -1,11 +1,20 @@
 // Eval runs name their source for operators, end to end: a private gateway, real typing and clicks.
 // A trial recorded before the display existed is named from its manifest; one whose manifest is gone
-// and an ordinary run read as before. Review and proof trials are badged by their kind.
+// and an ordinary run read as before. A review trial is badged as one, a proof as QA.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-eval-identity.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 
+import { flowColor } from '@farmslot/theme';
+
 import { log, open, resize, runProof } from './lib/sessions-proof-stack.mjs';
+
+/** A `#rrggbb` color as the browser computes it. */
+const rgb = (hex) =>
+  `rgb(${hex
+    .match(/\w\w/g)
+    .map((part) => Number.parseInt(part, 16))
+    .join(', ')})`;
 
 const TITLE = 'feat: add Tron and Stellar to Explore Sites Ecosystems carousel';
 const TICKETS = {
@@ -17,8 +26,9 @@ const TICKETS = {
   plain: 'APP-7',
 };
 
-/** A review runs as `dev` and a proof as `qa`; their badges name the trial, not that flow. */
-const BADGES = ['EVAL · DEV', 'EVAL · DEV', 'EVAL · DEV', 'EVAL · PROOF', 'EVAL · REVIEW'];
+/** Each badge with its fill. A review runs as `dev`, but reads as a review. */
+const DEV = `EVAL · DEV ${rgb(flowColor('dev'))}`;
+const BADGES = [DEV, DEV, DEV, `EVAL · QA ${rgb('#14b8a6')}`, `EVAL · REVIEW ${rgb('#06b6d4')}`];
 
 const STATE = `const label=n=>text(id('eval-run-'+n));
   const list=all.find(e=>e.tagName==='RUN-LIST'&&shown(e));
@@ -27,7 +37,7 @@ const STATE = `const label=n=>text(id('eval-run-'+n));
   return {list:Boolean(list),
     tickets:${JSON.stringify(Object.values(TICKETS))}.filter(t=>body.includes(t)),
     rows:summaries.map(text),heading:text(all.find(e=>e.tagName==='H2'&&shown(e))),identities:ids('eval-run-identity').length,blind:ids('eval-run-blind').length,
-    badges:all.filter(e=>e.children.length===0&&shown(e)&&/^EVAL · \\w+$/.test(text(e))).map(text),
+    badges:all.filter(e=>e.children.length===0&&shown(e)&&/^EVAL · \\w+$/.test(text(e))).map(e=>text(e)+' '+getComputedStyle(e).backgroundColor),
     wrapped:all.filter(e=>shown(e)&&e.classList?.contains('flow-badge')&&e.getBoundingClientRect().height>20).map(text),
     arms:ids('eval-run-arm').map(text),
     title:text(id('run-detail-eval-title')),source:label('source'),href:id('eval-run-source')?.href??'',

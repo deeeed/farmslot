@@ -9,9 +9,13 @@ import {
 } from '@farmslot/protocol';
 import { runActivityView, runTerminalView } from '@farmslot/review-dispatch';
 
+import { evalCandidateBadge } from '../runs/components/run-badge-model';
+
 /** What Run Detail's header shows: values a run.list row carries, so a held row paints it. */
 export interface RunDetailHeaderModel {
   flowType: RunListRow['flowType'];
+  /** An eval candidate's flow badge, as its run card shows it; null for any other run. */
+  evalBadge: ReturnType<typeof evalCandidateBadge>;
   status: RunListRow['status'];
   tone: RunLifecycleView['tone'];
   statusLabel: string;
@@ -37,6 +41,7 @@ export function runDetailHeaderModel(run: RunListRow): RunDetailHeaderModel {
   const terminal = runTerminalView(run);
   return {
     flowType: run.flowType,
+    evalBadge: evalCandidateBadge(run),
     status: run.status,
     tone: lifecycle.tone,
     statusLabel: runActivityView(run)?.label ?? lifecycle.activityLabel ?? lifecycle.label,

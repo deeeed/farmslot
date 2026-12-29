@@ -5,6 +5,7 @@ import {
   buildEvalRunDisplay,
   evalFamilyIdentityView,
   type EvalPackageSource,
+  type EvalReviewInput,
   evalRunIdentityView,
   evalRunSearchTerms,
   evalTaskSummary,
@@ -280,13 +281,13 @@ test('a family of trials reads as its newest named trial, and its own words stay
   assert.equal(runOwnTitle(named).title, 'Opaque task');
 });
 
-test('a full run names its review or proof trial by its blind input, without display metadata', () => {
-  const kind = (flowType: Run['flowType'], blind: object) => {
-    const evalExperiment = { blind };
-    return evalTrialKind({ flowType, engineState: { evalExperiment } });
-  };
-  assert.equal(kind('dev', { reviewInput: {} }), 'review');
-  assert.equal(kind('qa', { proof: {} }), 'proof');
-  assert.equal(kind('dev', {}), undefined);
-  assert.equal(kind('qa', {}), undefined);
+test('only a review trial is named apart from the flow that carries it', () => {
+  const full = (blind: { reviewInput?: EvalReviewInput }) =>
+    evalTrialKind({ engineState: { evalExperiment: { blind } } });
+  const change = { baseSha: 'a', headSha: 'b', treeSha: 'c', diffSha256: 'd' };
+  assert.equal(full({ reviewInput: { version: 1, source: change } }), 'review');
+  assert.equal(full({}), undefined);
+  const reviewRange = { baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40) };
+  assert.equal(evalTrialKind({ evalDisplay: { ...display, reviewRange } }), 'review');
+  assert.equal(evalTrialKind({ evalDisplay: display }), undefined, 'a blind QA row stays QA');
 });

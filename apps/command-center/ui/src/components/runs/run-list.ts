@@ -16,6 +16,7 @@ import type {
 } from '@farmslot/protocol';
 import {
   countRunTabs,
+  isEvalCandidateRun,
   isEvalRun,
   Methods,
   normalizeRunTags,
@@ -134,7 +135,6 @@ import {
   eligibilityLabel,
   familyCompletionColor,
   familyCompletionLabel,
-  isEvalCandidateRun,
   pickFamilyComparePair,
   resolveRunEngine,
   runDisplayColor,

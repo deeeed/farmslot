@@ -139,6 +139,6 @@ test('family run badge names the eval carrier flow like Command Center', () => {
     }),
     'EVAL · REVIEW',
   );
-  assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'qa', evalDisplay }), 'EVAL · PROOF');
+  assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'qa', evalDisplay }), 'EVAL · QA');
   assert.equal(familyRunBadgeLabel({ ...evalRun, flowType: 'dev', evalDisplay }), 'EVAL · DEV');
 });

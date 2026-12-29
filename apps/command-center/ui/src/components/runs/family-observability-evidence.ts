@@ -4,6 +4,7 @@ import {
   type FamilyObservabilityArtifact,
   type FamilyObservabilityRunSummary,
   type FlowType,
+  isEvalCandidateRun,
   isRunEvidenceVideoArtifact,
   type RunLane,
 } from '@farmslot/protocol';
@@ -54,12 +55,8 @@ interface RunBadgeSummary {
   evalDisplay?: EvalRunDisplay;
 }
 
-export function isEvalCandidateSummary(run: Pick<RunBadgeSummary, 'lane' | 'ticketOrPr'>): boolean {
-  return run.lane === 'comparison' && /^EVAL-/i.test(run.ticketOrPr);
-}
-
 export function familyRunBadgeLabel(run: RunBadgeSummary): string {
-  if (isEvalCandidateSummary(run)) return evalCandidateLabel(run.flowType, evalTrialKind(run));
+  if (isEvalCandidateRun(run)) return evalCandidateLabel(run.flowType, evalTrialKind(run));
   return run.lane === 'comparison' ? 'COMPARE' : flowLabel(run.flowType);
 }
 
@@ -102,7 +99,7 @@ function evidenceGroupTitle(
 ): string {
   if (capturedBeforeRunValue) return 'Earlier carried-over evidence';
   if (!run) return 'Evidence';
-  if (isEvalCandidateSummary(run)) return 'Eval Candidate evidence';
+  if (isEvalCandidateRun(run)) return 'Eval Candidate evidence';
   if (run.lane === 'comparison') return 'Comparison evidence';
   if (run.flowType === 'review-pr') return 'Review-triggered evidence';
   if (run.flowType === 'fix-bug') return 'Original bugfix evidence';
