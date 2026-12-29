@@ -113,9 +113,10 @@ async function proveCase(context, size) {
   assert.match(first.hint, /what changed on each relaunch/);
   for (const change of [
     /Skills main@1{7} → main@2{7}/,
-    /Recipes default → core/,
-    /Effort high → xhigh/,
+    /Recipes core → assets \+ core/,
     /^Same setup as run [0-9a-f]{8}$/,
+    // A phone renders only the first few trials.
+    ...(size.startsWith('desktop') ? [/Recipes default → core/, /Effort high → xhigh/] : []),
   ])
     assert.ok(
       first.strips.some((strip) => change.test(strip)),

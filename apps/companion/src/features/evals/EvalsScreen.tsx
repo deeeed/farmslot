@@ -83,6 +83,36 @@ function useEvalsScroll({ state, filters }: EvalsScreenModel) {
   return { scroll, scrollRef, subBarHeight, setSubBarHeight, scrollToTop, scrollToBottom };
 }
 
+/** The large title that scrolls away, the room its sub-bar covers, and the section's own body. */
+function EvalsListTop({
+  model,
+  scroll,
+  subBarHeight,
+}: Pick<ReturnType<typeof useEvalsScroll>, 'scroll' | 'subBarHeight'> & {
+  model: EvalsScreenModel;
+}) {
+  const { segment, mode } = model.state;
+  return (
+    <View style={styles.section}>
+      <View>
+        <CollapsibleLargeTitle
+          title="Evals"
+          scrollY={scroll.scrollY}
+          style={styles.largeTitle}
+          onLayout={scroll.onTitleLayout}
+        />
+        <View style={{ height: subBarHeight }} />
+        {segment === 'results' ? (
+          <Text testID="evals-mode-hint" style={styles.hint}>
+            {MODE_HINTS[mode]}
+          </Text>
+        ) : null}
+      </View>
+      <EvalsBody {...model} />
+    </View>
+  );
+}
+
 /** Picking a case from the sheet opens it and brings its heading right below the sub-bar. */
 function useCaseJump(
   { state, actions }: EvalsScreenModel,
@@ -181,23 +211,7 @@ export function EvalsScreen(model: EvalsScreenModel) {
             />
           }
           ListHeaderComponent={
-            <View style={styles.section}>
-              <View>
-                <CollapsibleLargeTitle
-                  title="Evals"
-                  scrollY={scroll.scrollY}
-                  style={styles.largeTitle}
-                  onLayout={scroll.onTitleLayout}
-                />
-                <View style={{ height: subBarHeight }} />
-                {state.segment === 'results' ? (
-                  <Text testID="evals-mode-hint" style={styles.hint}>
-                    {MODE_HINTS[state.mode]}
-                  </Text>
-                ) : null}
-              </View>
-              <EvalsBody {...model} />
-            </View>
+            <EvalsListTop model={model} scroll={scroll} subBarHeight={subBarHeight} />
           }
           ListFooterComponent={<GestureProofSurface />}
         />

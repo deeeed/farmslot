@@ -63,6 +63,21 @@ function actionColors(action: OrchestratorStageAction): {
   };
 }
 
+const GATE_TONE_COLORS = {
+  ok: colors.statusOk,
+  warn: colors.statusWarn,
+  fail: colors.statusFail,
+};
+
+function openPullRequest(url: string) {
+  Linking.openURL(url).catch((cause: unknown) =>
+    toast.error(
+      'Could not open the pull request',
+      cause instanceof Error ? cause.message : String(cause),
+    ),
+  );
+}
+
 export const SlotTimelineOverview = memo(function SlotTimelineOverview({
   model,
   run,
@@ -90,13 +105,7 @@ export const SlotTimelineOverview = memo(function SlotTimelineOverview({
     triggerSelectionHaptic();
     switch (action.id) {
       case 'open-pr':
-        if (action.url)
-          Linking.openURL(action.url).catch((cause: unknown) =>
-            toast.error(
-              'Could not open the pull request',
-              cause instanceof Error ? cause.message : String(cause),
-            ),
-          );
+        if (action.url) openPullRequest(action.url);
         return;
       case 'review-gate':
         if (model.blockedAlert && onPressBlockedAlert) {
@@ -117,12 +126,7 @@ export const SlotTimelineOverview = memo(function SlotTimelineOverview({
     }
   };
 
-  const gateToneColor =
-    gateBanner?.tone === 'fail'
-      ? colors.statusFail
-      : gateBanner?.tone === 'ok'
-        ? colors.statusOk
-        : colors.statusWarn;
+  const gateToneColor = GATE_TONE_COLORS[gateBanner?.tone ?? 'warn'];
 
   return (
     <ScrollView

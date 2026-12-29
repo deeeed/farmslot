@@ -44,13 +44,12 @@ function shortId(key: string): string {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
-const launchedAt = (at: string) =>
-  new Date(at).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+const LAUNCHED_AT = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
 
 function groupTitle(kind: EvalRunGroup<RunListRow>['kind'], run: RunListRow): string {
   return kind === 'trial'
@@ -64,12 +63,12 @@ export function evalLiveGroups(
   sort?: EvalSort,
 ): EvalLiveGroup[] {
   const groups = evalRunGroups(runs, sort, by === 'case' ? evalCaseKey : undefined);
-  return groups.map((group) => {
+  const listed = groups.map((group) => {
     const { key, kind, active } = group;
     const [first] = group.runs;
     const title = groupTitle(kind, first);
     // Batches of one case read alike, so a list to pick from says when each ran.
-    const when = by === 'batch' ? ` · ${launchedAt(first.createdAt)}` : '';
+    const when = by === 'batch' ? ` · ${LAUNCHED_AT.format(new Date(first.createdAt))}` : '';
     const caseLabel = kind === 'trial' ? evalRunDisplay(first)?.caseLabel : undefined;
     const batches = new Set(group.runs.map(({ familyId }) => familyId)).size;
     const count = plural(group.runs.length, kind === 'trial' ? 'trial' : 'held candidate');
@@ -80,6 +79,15 @@ export function evalLiveGroups(
       label: `${caseLabel && caseLabel !== title ? `${caseLabel} · ` : ''}${title}${when}`,
       counts: `${count}${batches > 1 ? ` in ${batches} batches` : ''}, ${active} active`,
     };
+  });
+  // Two tasks on one pull request are told apart by what each asks.
+  const seen = new Map<string, number>();
+  for (const { label } of listed) seen.set(label, (seen.get(label) ?? 0) + 1);
+  return listed.map((group) => {
+    const asked = evalRunDisplay(group.runs[0])?.taskSummary;
+    return asked && (seen.get(group.label) ?? 0) > 1
+      ? { ...group, label: `${group.label} · ${asked}` }
+      : group;
   });
 }
 

@@ -121,7 +121,10 @@ test('a trial saved to a dataset stays with its reruns, whatever id the case got
     trial({ id: 'again', day: 2, caseId: 'case-from-dataset', asked: 'Fix the total' }),
   ];
   const other = trial({ id: 'other', day: 3, caseId: 'case-two', asked: 'Fix the tax' });
-  assert.equal(evalLiveGroups([...saved, other], 'case').length, 2, 'one PR, two tasks');
+  const labels = evalLiveGroups([...saved, other], 'case').map(({ label }) => label);
+  assert.equal(labels.length, 2, 'one PR, two tasks');
+  assert.match(labels[0], /Fix the tax$/);
+  assert.match(labels[1], /Fix the total$/);
   assert.equal(evalLiveGroups(saved, 'case').length, 1);
   assert.equal(evalRelaunches(saved).get('again')?.priorRunId, 'first');
 });
