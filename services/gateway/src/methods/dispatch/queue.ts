@@ -21,6 +21,7 @@ import {
 
 import {
   addItem,
+  isQueueItemStarting,
   listEvalQueueItems,
   listItems,
   queueRecordOriginator,
@@ -33,6 +34,7 @@ import { admitQueueTransport } from '../../backlog/queue-transport.js';
 import { removeOrphanBacklogQueueItem } from '../../backlog/store.js';
 import { normalizeRawStaticReview } from '../../core/config.js';
 import { loadProjectVars, loadSlotVars } from '../../core/index.js';
+import { GatewayMethodError } from '../../core/method-error.js';
 import { listEvalCapGroups } from '../../evals/suite-cap-store.js';
 import { loadProjectConfig } from '../../fleet/state.js';
 import { captureDirectReviewPublication } from '../../review-publication/direct.js';
@@ -254,6 +256,12 @@ export function dispatchQueueList(): DispatchQueueListResult {
 }
 
 export function dispatchQueueRemove(params: DispatchQueueRemoveParams): DispatchQueueRemoveResult {
+  // As backlog.dequeue: the run may already be on its way, so removing the row would not stop it.
+  if (isQueueItemStarting(params.itemId))
+    throw new GatewayMethodError(
+      'INVALID_STATE',
+      'Cannot remove a queue item while it is starting',
+    );
   removeItem(params.itemId);
   return { ok: true };
 }

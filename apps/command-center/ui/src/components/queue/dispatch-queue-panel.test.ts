@@ -9,6 +9,7 @@ import { litButtonClick, litText } from '../../testing/lit-text.js';
 import {
   graphContext,
   isOrphanedBacklogQueueItemForUi,
+  isQueueItemStarting,
   queueBlocker,
   queueMinimized,
   queueRemoveRequestForUi,
@@ -175,4 +176,21 @@ test('the toggle names its action and says whether the queue is expanded', () =>
 test('only an item that runs on slots is said to wait for one', () => {
   assert.match(queueBlocker(queueItem(), []), /waiting/);
   assert.equal(queueBlocker(queueItem({ flowType: 'review-pr' }), []), '');
+});
+
+test('a waiting item shows the reason the gateway gives, on slots or off them', () => {
+  const waitingReason = 'Native eval trial refused: mini still runs native/host.js runtime 0.53.0';
+  assert.equal(queueBlocker(queueItem({ waitingReason }), []), waitingReason);
+  assert.equal(
+    queueBlocker(queueItem({ waitingReason, flowType: 'review-pr' }), []),
+    waitingReason,
+  );
+});
+
+test('a starting item is locked and no longer counted as waiting', () => {
+  const starting = queueItem({ id: 'q-2', status: 'dispatching', waitingReason: 'old reason' });
+  assert.equal(isQueueItemStarting(starting), true);
+  assert.equal(isQueueItemStarting(queueItem()), false);
+  assert.equal(queueBlocker(starting, []), '');
+  assert.equal(queueSummary([queueItem(), starting], []).waiting, 1);
 });

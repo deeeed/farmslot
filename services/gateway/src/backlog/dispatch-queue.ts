@@ -43,6 +43,8 @@ import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import type { InternalDispatchQueueAddParams } from '../core/queue-types.js';
 import { isPermanentCoverageRefusal } from '../evals/native-coverage-guard.js';
+import { assertQueuedTrialHosts, isStaleHostRefusal } from '../evals/native-host-guard.js';
+import { runMatchesEvalQueueCell } from '../evals/queue-cell-trial.js';
 import {
   isNodeTransportUnavailableError,
   type NodeTransportUnavailableError,
@@ -424,26 +426,6 @@ export function reclaimExpiredClaims(nowMs = Date.now()): number {
     broadcastQueue();
   }
   return reclaimed + dropped;
-}
-
-function normalizedTrialSuffix(trialId: string): string {
-  return trialId
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_.-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^[_.-]+|[_.-]+$/g, '')
-    .slice(0, 40);
-}
-
-function runMatchesEvalQueueCell(runTrialId: string | undefined, cellTrialId: string): boolean {
-  // evalTrialStart normalizes an explicit UI cell trial id into a stable
-  // trialIdFor(...) suffix. Reconcile the persisted queue through that suffix
-  // so a gateway restart does not relaunch an already-created eval run.
-  if (!runTrialId) return false;
-  if (runTrialId === cellTrialId) return true;
-  const suffix = normalizedTrialSuffix(cellTrialId);
-  return Boolean(suffix) && runTrialId.endsWith(`-${suffix}`);
 }
 
 // ─── Persistence ───
@@ -1385,10 +1367,10 @@ export function reorderItems(itemIds: string[], originator: WorkOriginator): Que
   // Manual numeric priority edits remain valid until the next explicit reorder.
   normalizedIds.forEach((id, index) => {
     const item = queue.find((candidate) => candidate.id === id);
-    if (item?.status === 'queued') {
-      item.priority = (index + 1) * 10;
-      reauthorQueueItem(item, originator);
-    }
+    if (!item) return;
+    item.priority = (index + 1) * 10;
+    // A claimed row keeps the author its dispatch is already running for.
+    if (item.status === 'queued') reauthorQueueItem(item, originator);
   });
   schedulePersist('reorder');
   broadcastQueue();
@@ -1400,9 +1382,14 @@ export function broadcastQueue(): void {
   _broadcast?.('queue.updated', { items: listItems() });
 }
 
+const probedAsQueued = (row: QueueRecord): QueueRecord =>
+  probing.has(row) ? { ...row, status: 'queued' } : row;
+
+/** Queued rows, and rows being started until their Run takes their place. */
 export function listItems(): QueueItem[] {
-  return [...queue]
-    .filter((q) => q.status === 'queued')
+  return queue
+    .filter((q) => q.status === 'queued' || (q.status === 'dispatching' && !q.runId))
+    .map(probedAsQueued)
     .sort(
       (a, b) =>
         (a.kind === 'restore' || a.queueKind === 'restore' ? 0 : 1) -
@@ -1413,9 +1400,8 @@ export function listItems(): QueueItem[] {
     .map(publicQueueItem);
 }
 
-/** Eval cells in the queue; one that is only being matched to a slot still counts as queued. */
 export const listEvalQueueItems = (): QueueItem[] =>
-  queue.filter((r) => r.evalCell).map((r) => (probing.has(r) ? { ...r, status: 'queued' } : r));
+  queue.filter((row) => row.evalCell).map(probedAsQueued);
 
 export function getQueueSnapshot(options: { forRetention?: boolean } = {}): QueueRecord[] {
   return queue
@@ -2090,22 +2076,14 @@ async function tryProcessRestoreQueueItem(
     );
   if (!compatibleFreeSlot) {
     const reason = `Waiting for a compatible free slot${targetMachine ? ` on ${targetMachine}` : ''} to restore run ${run.id.slice(0, 8)}`;
-    if (item.waitingReason !== reason) {
-      item.waitingReason = reason;
-      schedulePersist('restore-slot-wait');
-      broadcastQueue();
-    }
+    noteWaiting(item, reason, 'restore-slot-wait');
     return 'continue';
   }
   const machineToCheck = targetMachine ?? compatibleFreeSlot.machine;
   const pressureDecisions = await queuePressureCaptureImpl([machineToCheck]);
   if (pressureDecisions.get(machineToCheck)?.outcome === 'rejected') {
     const reason = `Holding restore for ${run.id.slice(0, 8)}: machine '${machineToCheck}' is under sustained pressure`;
-    if (item.waitingReason !== reason) {
-      item.waitingReason = reason;
-      schedulePersist('restore-pressure-wait');
-      broadcastQueue();
-    }
+    noteWaiting(item, reason, 'restore-pressure-wait');
     return 'continue';
   }
   const holderId = `restore-${randomUUID()}`;
@@ -2155,6 +2133,14 @@ function noteWaiting(item: QueueItem, reason: string | undefined, persistReason:
   broadcastQueue();
 }
 
+/** Releases a probed row before viewers hear why it waits, so it never leaves their list. */
+function holdUnselected(item: QueueRecord, claim: QueueClaim, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  const kind = isStaleHostRefusal(error) ? 'native-host-wait' : 'execution-selection-wait';
+  if (releaseQueueClaim(claim, { quiet: true })) noteWaiting(item, reason, kind);
+  console.debug(`[dispatch-queue] skipping queued item ${item.id.slice(0, 8)}: ${reason}`);
+}
+
 async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader()): Promise<void> {
   if (!_broadcast || (!_createAndStartRun && !_restoreParkedRun)) return;
 
@@ -2162,7 +2148,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
   // listItems can see them again without waiting for a gateway restart.
   reclaimExpiredClaims();
 
-  const pending = withoutHeldCoverage(listItems());
+  const pending = withoutHeldCoverage(listItems().filter(({ status }) => status === 'queued'));
   if (pending.length === 0) return;
   beginGoalAdmissionPass();
 
@@ -2269,16 +2255,11 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
           : await selectQueueDispatchSlot(selectionSlots, item);
         // Selection awaits; judge the slot by its row now, not by the one selection scored.
         slot = (await loadFleetStatus()).slots.find((s) => s.slot === slotId);
+        if (slot) await assertQueuedTrialHosts(item);
       }
       if (stopIfClaimLost(claim, 'slot-selection')) return;
     } catch (error) {
-      item.waitingReason = error instanceof Error ? error.message : String(error);
-      schedulePersist('execution-selection-wait');
-      broadcastQueue();
-      releaseQueueClaim(claim, { quiet: true });
-      console.debug(
-        `[dispatch-queue] skipping queued item ${item.id.slice(0, 8)}: ${(error as Error).message}`,
-      );
+      holdUnselected(item, claim, error);
       continue;
     }
 

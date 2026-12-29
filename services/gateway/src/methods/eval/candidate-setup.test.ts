@@ -13,6 +13,7 @@ import {
   writeResultPackageManifest,
 } from '../../evals/package-store.js';
 import { admitProofQa } from '../../evals/proof-profile.js';
+import { trialRunTransport } from '../../evals/trial-transport.js';
 import { makeEvalResultPackage } from '../../run-engine/test-fixtures.js';
 import {
   configuredExecutionTemplateOptions,
@@ -20,11 +21,7 @@ import {
   resolveConfiguredExecutionTemplateForSlot,
 } from '../../tasks/execution-template-catalog.js';
 
-import {
-  axesForTrialTransport,
-  resolveCandidateTemplateProvenance,
-  trialRunTransport,
-} from './candidate-setup.js';
+import { axesForTrialTransport, resolveCandidateTemplateProvenance } from './candidate-setup.js';
 
 test('an omitted trial transport is native for every runner that supports it', () => {
   for (const runner of [

@@ -60,8 +60,13 @@ export function queueSlotChip(item: QueueItem): { text: string; title: string } 
   return { text: slots.length === 1 ? slots[0] : `${slots.length} slots`, title: allowed };
 }
 
-/** Why no slot can take the item now, or an empty string. Items placed off slots are not judged. */
+/** The gateway is creating the item's run, so the item can no longer be changed or removed. */
+export const isQueueItemStarting = (item: QueueItem): boolean => item.status === 'dispatching';
+
+/** Why the item waits, or an empty string. Without the gateway's reason, only slots are judged. */
 export function queueBlocker(item: QueueItem, slots: readonly SlotStatus[]): string {
+  if (isQueueItemStarting(item)) return '';
+  if (item.waitingReason) return item.waitingReason;
   if (queueItemPlacementLock(item)) return '';
   const candidates = slots.filter((slot) => {
     if (slot.project !== item.project) return false;
