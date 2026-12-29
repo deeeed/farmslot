@@ -126,7 +126,7 @@ async function held(
   const register = (pid: number) => {
     const socket = {
       readyState: 1,
-      send(raw: string, callback?: () => void) {
+      send(raw: string, _options: unknown, callback?: () => void) {
         const {
           id: requestId,
           method,

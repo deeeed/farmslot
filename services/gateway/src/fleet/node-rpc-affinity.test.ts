@@ -75,7 +75,7 @@ interface SentRequest {
 class ExecSocket extends EventEmitter {
   readyState = WebSocket.OPEN;
   sent: SentRequest[] = [];
-  send(raw: string, callback?: (error?: Error) => void): void {
+  send(raw: string, _options: unknown, callback?: (error?: Error) => void): void {
     this.sent.push(JSON.parse(raw));
     callback?.();
   }
@@ -121,10 +121,14 @@ async function startScopedExec(
 test('remote exec waits for send acceptance and never reports a failed send', async (t) => {
   const socket = new ExecSocket();
   let acknowledge: ((error?: Error) => void) | undefined;
-  t.mock.method(socket, 'send', (raw: string, callback?: (error?: Error) => void) => {
-    socket.sent.push(JSON.parse(raw));
-    acknowledge = callback;
-  });
+  t.mock.method(
+    socket,
+    'send',
+    (raw: string, _options: unknown, callback?: (error?: Error) => void) => {
+      socket.sent.push(JSON.parse(raw));
+      acknowledge = callback;
+    },
+  );
   const dispatches: ConnectedNode[] = [];
   const { result } = await startScopedExec(t, socket, (node) => dispatches.push(node));
   assert.equal(socket.sent[0]?.method, 'exec');
@@ -140,9 +144,13 @@ test('remote exec waits for send acceptance and never reports a failed send', as
 test('an RPC reports no send acceptance when the socket write fails', async (t) => {
   const socket = new ExecSocket();
   const error = new Error('fixture write failure');
-  t.mock.method(socket, 'send', (_raw: string, callback?: (failure?: Error) => void) => {
-    queueMicrotask(() => callback?.(error));
-  });
+  t.mock.method(
+    socket,
+    'send',
+    (_raw: string, _options: unknown, callback?: (failure?: Error) => void) => {
+      queueMicrotask(() => callback?.(error));
+    },
+  );
   let accepted = 0;
   await assert.rejects(
     sendNodeRequest(

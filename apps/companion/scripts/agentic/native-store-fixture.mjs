@@ -291,7 +291,7 @@ export async function resolveNativeStoreInputs(env, root) {
   const sessions = [];
   const ids = new Set();
   // Each fixture turn has six journal events and five projected rows after its two deltas merge.
-  const tailTurns = NATIVE_CONVERSATION_LIMITS.projectionRows / 5;
+  const tailTurns = NATIVE_CONVERSATION_LIMITS.initialRows / 5;
   for (const [index, entry] of (Array.isArray(fixture?.sessionsA)
     ? fixture.sessionsA
     : []

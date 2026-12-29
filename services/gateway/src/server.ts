@@ -23,7 +23,6 @@ import {
   NODE_FRAME_V2_MAGIC,
   type PairingExchangeParams,
   type RequestFrame,
-  type ResponseFrame,
   ReviewQaConfigurationError,
 } from '@farmslot/protocol';
 import {
@@ -32,7 +31,6 @@ import {
   resourceDependenciesForRead,
   resourceQuery,
   type ResourceReadMethod,
-  type ResourceReadStamp,
 } from '@farmslot/protocol/client-cache';
 import { SlotConfigError } from '@farmslot/slot-config';
 
@@ -91,7 +89,6 @@ import { sessionListReply } from './native-control/session-list-delta.js';
 import {
   measureGatewayRequest,
   recordGatewayBroadcast,
-  recordGatewayResponse,
   startPerformanceSampling,
 } from './observability/performance.js';
 import { initThumbnailCache, unsubscribeThumbnails } from './observability/thumbnail-cache.js';
@@ -176,6 +173,8 @@ import {
 import { watchNodeSocket } from './server/node-heartbeat.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { activateStreamSubscription } from './server/routes/stream.js';
+import { sendResponse } from './server/send-response.js';
+import { eventSendOptions } from './server/wire-secrets.js';
 import {
   DEFAULT_WS_MAX_PAYLOAD_BYTES,
   liftPreAuthPayloadLimit,
@@ -733,7 +732,7 @@ async function dispatchMessage(
         resolveRequestIp(req, authRuntime.store.env),
         requestProtectsPassword(req, authRuntime.store.env),
       );
-      sendResponse(state.ws, frame.id, true, result);
+      sendResponse(state.ws, frame.id, true, result, undefined, undefined, frame.method);
     } catch (error) {
       if (!(error instanceof GatewayMethodError)) {
         console.error('[auth] person-session request failed');
@@ -754,7 +753,7 @@ async function dispatchMessage(
   if (frame.method === Methods.PAIRING_EXCHANGE) {
     try {
       const result = pairingExchange((frame.params ?? {}) as PairingExchangeParams, authRuntime);
-      sendResponse(state.ws, frame.id, true, result);
+      sendResponse(state.ws, frame.id, true, result, undefined, undefined, frame.method);
     } catch (err) {
       if (!(err instanceof GatewayMethodError)) {
         console.error(`[server] pairing exchange failed on ${state.id}: ${(err as Error).message}`);
@@ -1085,6 +1084,7 @@ async function dispatchMessage(
       refusal ? undefined : sessionListReply(frame, reader, result.payload),
       refusal,
       result.resourceState,
+      frame.method,
     );
     if (
       frame.method === Methods.NATIVE_SESSION_SUBSCRIBE &&
@@ -1151,28 +1151,10 @@ function activateAfterResponse(state: ClientState, frame: RequestFrame): void {
   state.workerSessionHistoryHandlers.get(key)?.activate?.();
 }
 
-function sendResponse(
-  ws: WebSocket,
-  id: string,
-  ok: boolean,
-  payload?: unknown,
-  error?: NonNullable<ResponseFrame['error']>,
-  resourceState?: ResourceReadStamp,
-): void {
-  if (ws.readyState !== WebSocket.OPEN) return;
-  const frame: ResponseFrame = { type: 'res', id, ok };
-  if (ok) {
-    frame.payload = payload;
-    if (resourceState) frame.resourceState = resourceState;
-  } else frame.error = error;
-  const serialized = JSON.stringify(frame);
-  recordGatewayResponse(Buffer.byteLength(serialized), ok);
-  ws.send(serialized);
-}
-
 function sendEvent(ws: WebSocket, event: string, payload: unknown, sent?: () => void): void {
   if (ws.readyState !== WebSocket.OPEN) return;
-  ws.send(eventFrameText(event, wirePayload(event, payload), ++eventSeq), sent && (() => sent()));
+  const text = eventFrameText(event, wirePayload(event, payload), ++eventSeq);
+  ws.send(text, eventSendOptions(event), sent && (() => sent()));
 }
 
 let resourcePublicationTail: Promise<void> = Promise.resolve();

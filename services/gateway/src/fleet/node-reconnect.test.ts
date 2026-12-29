@@ -29,7 +29,7 @@ test('pipeline execution and file writes wait past 15s and send once with the or
   const sends: Array<{ method: string; params: Record<string, unknown> }> = [];
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const { id, method, params } = JSON.parse(raw);
       sends.push({ method, params });
       callback?.();
@@ -127,7 +127,7 @@ test('run cancellation after the ready-node read prevents the deferred send', as
   let sent = 0;
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(_raw: string, callback?: () => void) {
+    send(_raw: string, _options: unknown, callback?: () => void) {
       sent++;
       callback?.();
     },
@@ -153,7 +153,7 @@ test('cancelled preparation still releases its owned remote sentinel', async (t)
   const commands: string[] = [];
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const { id, params } = JSON.parse(raw);
       commands.push(params.cmd);
       callback?.();
@@ -245,7 +245,7 @@ test('a retained gate receives a fresh bounded wait for each distinct node outag
   const machine = 'gate-sequential-outage';
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(_raw: string, callback?: () => void) {
+    send(_raw: string, _options: unknown, callback?: () => void) {
       callback?.();
     },
   }) as WebSocket;

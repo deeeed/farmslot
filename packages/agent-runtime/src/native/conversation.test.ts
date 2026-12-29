@@ -71,6 +71,9 @@ const page = (events: NativeSessionEvent[]): NativeSessionReadResult => ({
   hasMore: false,
 });
 
+/** A budget that sends everything a journal keeps, to compare it with a client's own projection. */
+const WHOLE_PROJECTION = { initialRows: Infinity, initialBytes: Infinity };
+
 test('a listener armed at high water sees each later committed event once', () => {
   const journal = new NativeConversationJournal('host');
   journal.commit(page([event(1, 'before')]));
@@ -103,8 +106,11 @@ test('bounded replay resets an obsolete/ahead/foreign cursor and retains the act
       replay.page.events.map((e) => e.sequence),
       [140],
     );
+  // Every event this journal still holds can be replayed, however many the client missed.
+  const all = journal.resume({ ...current, sequence: 0 });
+  assert.equal(all.kind, 'replay');
+  if (all.kind === 'replay') assert.equal(all.page.events.length, 140);
   for (const after of [
-    { ...current, sequence: 0 },
     { ...current, sequence: 141 },
     { ...current, hostGeneration: 'old-host' },
     { ...current, generation: 'old' },
@@ -123,6 +129,98 @@ test('bounded replay resets an obsolete/ahead/foreign cursor and retains the act
       assert.equal(reset.cursor.sequence, 140);
     }
   }
+});
+
+test('a long drop replays only the missed events until the bytes no longer fit', () => {
+  const journal = new NativeConversationJournal('host');
+  for (let i = 1; i <= 3000; i++) journal.commit(page([event(i)]));
+  const cursor = {
+    hostGeneration: 'host',
+    executionNodeId: 'mini',
+    sessionId: 'session',
+    generation: 'generation',
+  };
+  const replay = journal.resume({ ...cursor, sequence: 2700 });
+  assert.equal(replay.kind, 'replay');
+  if (replay.kind === 'replay')
+    assert.deepEqual(
+      replay.page.events.map((e) => e.sequence),
+      Array.from({ length: 300 }, (_, i) => 2701 + i),
+    );
+
+  // The byte budget, not the event count, ends what a journal of large events can replay.
+  for (let i = 3001; i <= 3030; i++) journal.commit(page([event(i, 'y'.repeat(50_000))]));
+  assert.equal(journal.resume({ ...cursor, sequence: 3000 }).kind, 'reset');
+  const recent = journal.resume({ ...cursor, sequence: 3025 });
+  assert.equal(recent.kind, 'replay');
+  assert.ok(Buffer.byteLength(JSON.stringify(recent)) <= 1024 * 1024 - 1024);
+});
+
+test('a first open sends a small tail whose boundary meets the older history exactly', () => {
+  const { initialRows, initialBytes } = NATIVE_CONVERSATION_LIMITS;
+  const tool = (seq: number, nativeId = `call_${seq}`, output = 'ok'): NativeSessionEvent => ({
+    ...event(seq),
+    type: 'tool.completed',
+    text: undefined,
+    nativeId,
+    tool: { name: 'ls', kind: 'command', status: 'completed', output },
+  });
+  const open = (journal: NativeConversationJournal) => {
+    const reset = journal.resume();
+    assert(reset.kind === 'reset');
+    return reset.snapshot;
+  };
+
+  const rows = new NativeConversationJournal('host');
+  rows.commit(page([{ ...event(1), type: 'command.submitted', text: 'Start here' }]));
+  for (let i = 2; i <= 200; i++) rows.commit(page([tool(i)]));
+  const tail = open(rows);
+  assert.equal(tail.events.length, initialRows);
+  assert.equal(tail.historyBefore, tail.events[0]!.sequence - 1);
+  assert.equal(tail.truncated, true);
+  assert.equal(tail.openingPrompt?.text, 'Start here');
+  assert.equal(rows.resume(undefined, WHOLE_PROJECTION).kind, 'reset');
+
+  const large = new NativeConversationJournal('host');
+  for (let i = 1; i <= 20; i++) large.commit(page([tool(i, undefined, 'z'.repeat(20_000))]));
+  assert.ok(Buffer.byteLength(JSON.stringify(open(large).events)) <= initialBytes + 1024);
+  large.commit(page([tool(21, undefined, 'z'.repeat(200_000))]));
+  assert.deepEqual(
+    open(large).events.map((e) => e.sequence),
+    [21],
+    'the newest row always goes, whatever its size',
+  );
+
+  // An answer still streaming around subagent rows is absorbed by its first row, far above the tail.
+  const subagent = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const active = new NativeConversationJournal('host');
+  for (let i = 1; i <= 50; i++) active.commit(page([tool(i)]));
+  active.commit(page([event(51, 'answer ')]));
+  for (let i = 52; i <= 251; i++) active.commit(page([tool(i, `${subagent}:call_${i}`)]));
+  active.commit(page([event(252, 'continues')]));
+  const streaming = open(active);
+  assert.equal(streaming.events[0]!.sequence, 51);
+  assert.equal(streaming.events[0]!.text, 'answer continues');
+  assert.equal(streaming.historyBefore, 50);
+
+  // The same rows before the answer goes on: its next delta still belongs to the first one.
+  const quiet = new NativeConversationJournal('host');
+  for (let i = 1; i <= 50; i++) quiet.commit(page([tool(i)]));
+  quiet.commit(page([event(51, 'answer ')]));
+  for (let i = 52; i <= 251; i++) quiet.commit(page([tool(i, `${subagent}:call_${i}`)]));
+  assert.equal(open(quiet).events[0]!.sequence, 51);
+
+  // A tool still running far above the tail: its first output needs the row it started.
+  const running = new NativeConversationJournal('host');
+  const started = (i: number, id: string) =>
+    ({ ...event(i), type: 'tool.started', text: undefined, nativeId: id }) as const;
+  running.commit(page([started(1, 'abandoned'), { ...event(2), type: 'turn.started' }]));
+  for (let i = 3; i <= 40; i++) running.commit(page([tool(i)]));
+  running.commit(page([started(41, 'slow')]));
+  for (let i = 42; i <= 241; i++) running.commit(page([tool(i)]));
+  assert.equal(open(running).events[0]!.sequence, 41);
+  running.commit(page([{ ...started(242, 'slow'), type: 'tool.completed' }]));
+  assert.equal(open(running).events[0]!.sequence, 242 - initialRows + 1, 'a finished tool can go');
 });
 
 test('text splitting preserves utf8 bytes and bounds encoded events, including escaped characters', () => {
@@ -244,7 +342,7 @@ test('an oversized active segment keeps its beginning with a continuation into t
   const journal = new NativeConversationJournal('host');
   journal.commit(page([event(1, 'ORIGINAL_PREFIX:' + 'a'.repeat(60_000))]));
   for (let i = 2; i <= 40; i++) journal.commit(page([event(i, 'b'.repeat(60_000))]));
-  const reset = journal.resume();
+  const reset = journal.resume(undefined, WHOLE_PROJECTION);
   assert.equal(reset.kind, 'reset');
   if (reset.kind === 'reset') {
     const text = reset.snapshot.events
@@ -269,7 +367,7 @@ test('a completed oversized segment keeps its explicit omission window', () => {
   journal.commit(
     page([{ ...event(41), type: 'turn.completed', text: undefined, status: 'completed' }]),
   );
-  const reset = journal.resume();
+  const reset = journal.resume(undefined, WHOLE_PROJECTION);
   assert.equal(reset.kind, 'reset');
   if (reset.kind === 'reset') {
     assert.equal(reset.snapshot.activePrefixAfter, undefined);
@@ -859,7 +957,7 @@ test('journal coalesces text.delta across interleaved subagent tool events and p
   );
   journal.commit(page([event(8, 'After parent tool')]));
 
-  const reset = journal.resume();
+  const reset = journal.resume(undefined, WHOLE_PROJECTION);
   assert.equal(reset.kind, 'reset');
   if (reset.kind === 'reset') {
     const texts = reset.snapshot.events.filter((e) => e.type === 'text.delta');
@@ -875,7 +973,7 @@ test('journal coalesces text.delta across interleaved subagent tool events and p
     // Re-seeding a mirror journal preserves historyBefore/sequence bounds cleanly.
     const mirror = new NativeConversationJournal('host');
     mirror.reset(reset.snapshot);
-    const mirrorReset = mirror.resume();
+    const mirrorReset = mirror.resume(undefined, WHOLE_PROJECTION);
     assert.equal(mirrorReset.kind, 'reset');
     if (mirrorReset.kind === 'reset') {
       assert.deepEqual(mirrorReset.snapshot.events, reset.snapshot.events);
@@ -898,7 +996,7 @@ test('journal coalesces text.delta across interleaved subagent tool events and p
       },
     ]),
   );
-  const hugeReset = huge.resume();
+  const hugeReset = huge.resume(undefined, WHOLE_PROJECTION);
   assert.equal(hugeReset.kind, 'reset');
   if (hugeReset.kind === 'reset') {
     assert.ok(
@@ -968,7 +1066,7 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
     });
   }
 
-  const hostRowReset = rowJournal.resume();
+  const hostRowReset = rowJournal.resume(undefined, WHOLE_PROJECTION);
   assert.equal(hostRowReset.kind, 'reset');
   if (hostRowReset.kind === 'reset') {
     assert.equal(hostRowReset.snapshot.events[0]!.sequence, 6);
@@ -1010,7 +1108,7 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
   // This text delta pushes aggregate projection bytes over 832 KB while target.bytes alone is ~464 KB.
   feedBytes(event(16, 'b'.repeat(50_000)));
 
-  const hostByteReset = byteJournal.resume();
+  const hostByteReset = byteJournal.resume(undefined, WHOLE_PROJECTION);
   assert.equal(hostByteReset.kind, 'reset');
   if (hostByteReset.kind === 'reset') {
     assert.equal(hostByteReset.snapshot.events[0]!.sequence, 1);
@@ -1040,7 +1138,7 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
         },
       ]),
     );
-    const crossCmdReset = mirror.resume();
+    const crossCmdReset = mirror.resume(undefined, WHOLE_PROJECTION);
     assert.equal(crossCmdReset.kind, 'reset');
     if (crossCmdReset.kind === 'reset') {
       assert.equal(crossCmdReset.snapshot.activePrefixAfter, undefined);
@@ -1068,7 +1166,7 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
         ]),
       );
     }
-    const postEvict = mirror.resume();
+    const postEvict = mirror.resume(undefined, WHOLE_PROJECTION);
     assert.equal(postEvict.kind, 'reset');
     if (postEvict.kind === 'reset') {
       assert.equal(postEvict.snapshot.omissions, undefined);
@@ -1118,7 +1216,7 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
   });
   feedPreTarget(event(18, ' ' + 'x'.repeat(20_000) + '</div>"}\n```'));
 
-  const preTargetReset = preTargetJournal.resume();
+  const preTargetReset = preTargetJournal.resume(undefined, WHOLE_PROJECTION);
   assert.equal(preTargetReset.kind, 'reset');
   if (preTargetReset.kind === 'reset') {
     assert.equal(preTargetReset.snapshot.omissions, undefined);
@@ -1156,7 +1254,7 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
       },
     ]),
   );
-  const initialReset = outputDeltaHost.resume();
+  const initialReset = outputDeltaHost.resume(undefined, WHOLE_PROJECTION);
   assert.equal(initialReset.kind, 'reset');
   if (initialReset.kind === 'reset') {
     assert.equal(initialReset.snapshot.coalescedThrough, undefined);
@@ -1181,8 +1279,8 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
         page: { cursor: seq, events: [ev] },
       });
     }
-    const hostAfter = outputDeltaHost.resume();
-    const mirrorAfter = outputMirror.resume();
+    const hostAfter = outputDeltaHost.resume(undefined, WHOLE_PROJECTION);
+    const mirrorAfter = outputMirror.resume(undefined, WHOLE_PROJECTION);
     assert.equal(hostAfter.kind, 'reset');
     assert.equal(mirrorAfter.kind, 'reset');
     if (hostAfter.kind === 'reset' && mirrorAfter.kind === 'reset') {

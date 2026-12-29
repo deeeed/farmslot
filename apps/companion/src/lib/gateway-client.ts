@@ -1,5 +1,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
 
+import { type GatewaySocket, openGatewaySocket } from '@farmslot/mobile-websocket';
 import {
   type EventFrame,
   Events,
@@ -126,7 +127,7 @@ export class GatewayClient {
     typeof __DEV__ !== 'undefined' && __DEV__
       ? createOfflineClientStoreBaseline(() => this.ws?.close(1000, 'Reconnect measurement'))
       : undefined;
-  private ws: WebSocket | null = null;
+  private ws: GatewaySocket | null = null;
   private state: ConnectionState = 'disconnected';
   private reqId = 0;
   private pending = new Map<string, PendingRequest>();
@@ -345,7 +346,7 @@ export class GatewayClient {
 
     this.lastConnectionError = null;
     this.setState('connecting');
-    const socket = new WebSocket(this.url);
+    const socket = openGatewaySocket(this.url);
     this.ws = socket;
 
     socket.onopen = () => {
@@ -385,19 +386,19 @@ export class GatewayClient {
       // onclose fires after onerror
     };
 
-    socket.onmessage = (ev: MessageEvent) => {
+    socket.onmessage = (ev) => {
       if (this.ws !== socket) return;
       this.recovery.heard();
       try {
-        const frame: Frame = JSON.parse(ev.data as string);
+        const frame: Frame = JSON.parse(ev.data);
         if (frame.type === 'res' || frame.type === 'event')
-          this.offlineBaseline?.received(ev.data as string, frame);
+          this.offlineBaseline?.received(ev.data, frame);
         if (frame.type === 'res') {
           this.resourceCoalescer.flush();
-          this.handleResponse(frame as ResponseFrame, utf8ByteLength(ev.data as string));
+          this.handleResponse(frame as ResponseFrame, utf8ByteLength(ev.data));
         } else if (frame.type === 'event') {
           if (typeof __DEV__ !== 'undefined' && __DEV__) {
-            recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data as string));
+            recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data));
             recordDevTerminalDataChunk(frame.event, frame.payload);
           }
           this.handleEvent(frame as EventFrame);
@@ -419,7 +420,7 @@ export class GatewayClient {
     this.connect();
   }
 
-  private async authenticate(socket: WebSocket, generation: number): Promise<void> {
+  private async authenticate(socket: GatewaySocket, generation: number): Promise<void> {
     const session = this.personSession;
     if (session) await session.restore();
     if (this.ws !== socket || this.generation !== generation) return;
@@ -811,13 +812,14 @@ export class GatewayClient {
   }
 
   private setupAppStateListener(): void {
-    this.pausedForBackground =
-      AppState.currentState === 'background' || AppState.currentState === 'inactive';
+    this.pausedForBackground = AppState.currentState === 'background';
     this.appStateSubscription = AppState.addEventListener('change', this.handleAppStateChange);
   }
 
   private handleAppStateChange = (nextState: AppStateStatus): void => {
-    if (nextState === 'background' || nextState === 'inactive') {
+    // 'inactive' (Control Center, Face ID, a banner, the app switcher) keeps the socket: it is
+    // brief, and 'active' probes the connection.
+    if (nextState === 'background') {
       // Pause the socket while backgrounded without marking the client as
       // permanently disposed. Pending view requests should resume on foreground
       // instead of leaving workspace screens stuck with a stale client.

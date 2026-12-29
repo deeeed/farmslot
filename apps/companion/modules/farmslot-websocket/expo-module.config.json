@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["FarmslotWebSocketModule"],
+    "podspecPath": "FarmslotWebSocket.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.farmslotwebsocket.FarmslotWebSocketModule"]
+  }
+}

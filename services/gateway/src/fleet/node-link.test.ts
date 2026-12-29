@@ -65,16 +65,20 @@ test('typed node link streams real argv output and reuses the durable receipt wi
   const dispatchCountsAtSend: number[] = [];
   const send = gatewaySocket.send.bind(gatewaySocket);
   let commandWriteFailure: Error | undefined;
-  t.mock.method(gatewaySocket, 'send', (raw: string, callback?: (error?: Error) => void) => {
-    if (JSON.parse(raw).method === 'node.link.command') {
-      dispatchCountsAtSend.push(dispatches.length);
-      if (commandWriteFailure) {
-        callback?.(commandWriteFailure);
-        return;
+  t.mock.method(
+    gatewaySocket,
+    'send',
+    (raw: string, options: { compress: boolean }, callback?: (error?: Error) => void) => {
+      if (JSON.parse(raw).method === 'node.link.command') {
+        dispatchCountsAtSend.push(dispatches.length);
+        if (commandWriteFailure) {
+          callback?.(commandWriteFailure);
+          return;
+        }
       }
-    }
-    send(raw, callback);
-  });
+      send(raw, options, callback);
+    },
+  );
   const invocation = {
     commandId: 'retained-process-command',
     target: { nodeId: machine, resourceId: 'fixture-process' },

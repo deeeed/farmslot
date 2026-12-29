@@ -11,6 +11,10 @@ import {
   reduceNativeConversation,
 } from '../src/client-cache/native-conversation.js';
 import {
+  carryInlineHistoryState,
+  mergePrependedConversationEvents,
+} from '../src/client-cache/native-conversation-window.js';
+import {
   nativeHistoryCanAct,
   nativeHistoryQuery,
   nativeHistoryStorageId,
@@ -2254,4 +2258,37 @@ test('Co-Pilot observe and needsAttention read no retained row for streamed chun
     ['mini:session:2:0', { phase: 'dismissed' }],
   ]);
   assert.equal(tracker.needsAttention(snapshot, dismissed), false, 'a local receipt closes it');
+});
+
+test('a reset with a shorter tail keeps the older rows this client already loaded', () => {
+  const events = Array.from(
+    { length: 300 },
+    (_, index): NativeSessionEvent => ({
+      sessionId: page.session.id,
+      generation: page.session.generation,
+      sequence: index + 1,
+      at: page.session.createdAt,
+      type: 'tool.completed',
+    }),
+  );
+  const shown = { ...page, events, cursor: 300, historyBefore: 0, truncated: false };
+  const tail = { ...page, events: events.slice(220), cursor: 300, historyBefore: 220 };
+  const reset = { ...tail, truncated: true };
+
+  const kept = carryInlineHistoryState({ data: shown }, reset, true, true);
+  assert.equal(kept.earliestLoadedSequence, 1);
+  assert.deepEqual(
+    mergePrependedConversationEvents(kept.prependedEvents, reset.events).map((e) => e.sequence),
+    events.map((e) => e.sequence),
+  );
+  // A live update that evicts rows, another source, and a tail past what this client saw keep none.
+  assert.equal(carryInlineHistoryState({ data: shown }, reset, true).prependedEvents, undefined);
+  assert.equal(
+    carryInlineHistoryState({ data: shown }, reset, false, true).prependedEvents,
+    undefined,
+  );
+  const old = { ...shown, events: events.slice(0, 100), cursor: 100 };
+  const missed = carryInlineHistoryState({ data: old }, reset, true, true);
+  assert.equal(missed.prependedEvents, undefined);
+  assert.equal(missed.earliestLoadedSequence, 221);
 });

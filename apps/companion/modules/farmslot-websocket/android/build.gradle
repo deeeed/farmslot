@@ -1,0 +1,21 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'net.siteed.farmslot.websocket'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.farmslotwebsocket'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  // React Native's version: this module adds no library to the app.
+  implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+}

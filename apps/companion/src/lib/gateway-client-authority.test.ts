@@ -869,6 +869,79 @@ test(
   },
 );
 
+// iOS reports 'inactive' for Control Center, a Face ID sheet, a banner and the app switcher.
+test(
+  "'inactive' keeps the open socket and its requests; returning probes it without a reconnect",
+  { timeout: 4000 },
+  async () => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const client = new GatewayClient('ws://localhost:19782', { token: 'admin' });
+    const states: string[] = [];
+    try {
+      client.connect();
+      const socket = Socket.sockets.at(-1)!;
+      socket.open();
+      socket.response(socket.sent[0].id, auth('admin', 'farm'));
+      await settle();
+      const opened = Socket.sockets.length;
+      client.onConnectionChange((state) => states.push(state));
+      const read = client.request('test.read', {}, 60_000);
+      appStateListeners.forEach((listener) => listener('inactive'));
+      assert.equal(client.backgroundPaused, false);
+      assert.equal(socket.readyState, Socket.OPEN);
+      appStateListeners.forEach((listener) => listener('active'));
+      await settle();
+      assert.equal(Socket.sockets.length, opened, 'no new socket');
+      assert.deepEqual(states, [], 'the connection state never moved');
+      assert.equal(socket.sent.at(-1)!.method, Methods.GATEWAY_PING, 'the return probes the link');
+      const pending = socket.sent.find(({ method }) => method === 'test.read')!;
+      socket.response(pending.id, { kept: true });
+      assert.deepEqual(await read, { kept: true });
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
+test(
+  "'background' closes the socket, even after 'inactive', and 'active' opens exactly one",
+  { timeout: 4000 },
+  async () => {
+    const original = globalThis.WebSocket;
+    Object.assign(globalThis, { WebSocket: Socket });
+    const { GatewayClient } = await import('./gateway-client');
+    const client = new GatewayClient('ws://localhost:19783', { token: 'admin' });
+    try {
+      client.connect();
+      const first = Socket.sockets.at(-1)!;
+      first.open();
+      first.response(first.sent[0].id, auth('admin', 'farm'));
+      await settle();
+      const opened = Socket.sockets.length;
+      for (const state of ['inactive', 'background'] as const)
+        appStateListeners.forEach((listener) => listener(state));
+      assert.equal(first.readyState, 3);
+      assert.equal(client.backgroundPaused, true);
+      assert.equal(client.connectionState, 'disconnected');
+      for (const state of ['inactive', 'active'] as const)
+        appStateListeners.forEach((listener) => listener(state));
+      assert.equal(client.backgroundPaused, false);
+      assert.equal(Socket.sockets.length, opened + 1);
+      const second = Socket.sockets.at(-1)!;
+      second.open();
+      second.response(second.sent[0].id, auth('admin', 'farm'));
+      await settle();
+      assert.equal(client.connectionState, 'connected');
+    } finally {
+      client.disconnect();
+      Object.assign(globalThis, { WebSocket: original });
+    }
+  },
+);
+
 // A slot voice draft resets the input line from onSent: a send refused before its frame is
 // written keeps the typed text; a written one clears it even if the gateway then refuses it.
 test(
@@ -896,8 +969,20 @@ test(
       await assert.rejects(answered, /No access/);
       assert.equal(written.length, 1);
 
-      socket.close(1006);
       const refused: string[] = [];
+      const { send } = socket;
+      socket.send = () => {
+        throw new Error('WebSocket closed before the message was sent');
+      };
+      await assert.rejects(
+        client.request(Methods.TERMINAL_INPUT, params, 50, {
+          onSent: () => refused.push('by the socket'),
+        }),
+        /before the message was sent/,
+      );
+      socket.send = send;
+
+      socket.close(1006);
       await assert.rejects(
         client.request(Methods.TERMINAL_INPUT, params, 50, {
           onSent: () => refused.push(Methods.TERMINAL_INPUT),

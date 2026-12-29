@@ -714,11 +714,4 @@ export interface NativeSessionUnsubscribeParams {
   subscriptionId: string;
 }
 
-export const NATIVE_CONVERSATION_LIMITS = {
-  projectionRows: 400,
-  projectionBytes: 832 * 1024,
-  replayEvents: 128,
-  frameBytes: 1024 * 1024,
-  textBytes: 64 * 1024,
-  flushMs: 50,
-} as const;
+export { NATIVE_CONVERSATION_LIMITS } from './native-conversation-limits.js';

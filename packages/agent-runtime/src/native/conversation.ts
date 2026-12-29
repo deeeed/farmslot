@@ -17,7 +17,6 @@ import {
 } from '@farmslot/protocol';
 import {
   applyToolOutputDelta,
-  findActivePrefixAfter,
   findCoalesceSegmentIndex,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
   resolveProjectionLastSequences,
@@ -26,9 +25,10 @@ import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 import {
-  buildProjectionCoalescedThrough,
   coalesceProjectionSegment,
   evictProjectionFront,
+  initialSnapshot,
+  type InitialWindowBudget,
   type ProjectionEntry,
   viewerEvents,
 } from './conversation-projection.js';
@@ -319,7 +319,10 @@ export class NativeConversationJournal {
     this.projectionBytes = this.projection.reduce((bytes, entry) => bytes + entry.bytes, 0);
   }
 
-  resume(after?: NativeConversationCursor): Exclude<NativeConversationUpdate, { kind: 'delta' }> {
+  resume(
+    after?: NativeConversationCursor,
+    budget: InitialWindowBudget = NATIVE_CONVERSATION_LIMITS,
+  ): Exclude<NativeConversationUpdate, { kind: 'delta' }> {
     const page = this.page;
     if (!page) throw new Error('Native conversation has no committed identity');
     const cursor: NativeConversationCursor = {
@@ -350,29 +353,16 @@ export class NativeConversationJournal {
       };
       if (encodedBytes(update) <= MAX_FRAME - 1024) return update;
     }
-    const omissions = this.projection.flatMap((entry) =>
-      entry.omission ? [{ ...entry.omission }] : [],
-    );
-    const coalescedThrough = buildProjectionCoalescedThrough(this.projection);
-    const activePrefixAfter = findActivePrefixAfter(
+    const snapshot = initialSnapshot(
+      page,
       this.projection,
-      (entry) => entry.event,
-      (entry) => entry.omission,
-      page.session.nativeSessionId || undefined,
+      {
+        historyBefore: this.historyBefore,
+        openingPrompt: this.openingPrompt,
+        analytics: this.analytics,
+      },
+      budget,
     );
-    const snapshot: NativeConversationReset = {
-      ...page,
-      events: viewerEvents(this.projection),
-      historyBefore: this.historyBefore,
-      truncated: this.historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
-      ...(omissions.length ? { omissions } : {}),
-      ...(this.historyBefore > (page.scope?.startAfter ?? 0) && this.openingPrompt
-        ? { openingPrompt: this.openingPrompt }
-        : {}),
-      ...(this.analytics ? { analytics: this.analytics } : {}),
-      ...(coalescedThrough ? { coalescedThrough } : {}),
-      ...(activePrefixAfter !== undefined ? { activePrefixAfter } : {}),
-    };
     // Omitted metadata is explicit; the original authorized read keeps the full detail.
     const update: NativeConversationUpdate = { kind: 'reset', cursor, snapshot };
     if (encodedBytes(update) > MAX_FRAME - 1024)

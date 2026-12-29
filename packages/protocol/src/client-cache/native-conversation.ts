@@ -431,7 +431,7 @@ export function createNativeConversationCache(
     entry.state = {
       status: 'ready',
       data,
-      ...carryInlineHistoryState(entry.state, data, sameSource),
+      ...carryInlineHistoryState(entry.state, data, sameSource, update.kind === 'reset'),
       observedAt: Date.now(),
       conversation: data.streamCursor,
       subscriptionId: entry.subscriptionId,

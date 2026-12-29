@@ -131,7 +131,7 @@ test('a dormant conversation matches a replayed one and reads only the journal t
     ...rest,
     events: events.filter((event) => event.sequence > shared),
   });
-  assert.ok(fromShared(dormant.snapshot).events.length > 50);
+  assert.ok(fromShared(dormant.snapshot).events.length >= 8, 'at least one whole turn');
   assert.deepEqual(fromShared(dormant.snapshot), fromShared(replayed.snapshot));
 });
 

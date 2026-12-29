@@ -330,31 +330,36 @@ test('orphan reset refuses competing claims after an admitted restore loses clos
   );
   t.after(() => unregisterByWs(socket));
   const sent: string[] = [];
-  t.mock.method(socket, 'send', (raw: string, callback?: (error?: Error) => void) => {
-    const { id, method, params }: { id: string; method: string; params: unknown } = JSON.parse(raw);
-    sent.push(method);
-    callback?.();
-    if (method === 'exec') {
-      assert.ok(
-        params && typeof params === 'object' && 'requestScoped' in params && params.requestScoped,
-      );
-      socket.emit('close');
-      return;
-    }
-    let payload: unknown = { ready: true };
-    if (method === 'node.link.command') {
-      assert.ok(isNodeLinkCommand(params));
-      payload = {
-        ...params,
-        digest: 'b'.repeat(64),
-        admittedAt: Date.now(),
-        state: 'failed',
-        closeoutConfirmed: false,
-        error: { code: 'OUTCOME_UNKNOWN', message: 'daemon restarted with an admitted restore' },
-      };
-    }
-    handleNodeResponse(id, true, payload, undefined, undefined, socket);
-  });
+  t.mock.method(
+    socket,
+    'send',
+    (raw: string, _options: unknown, callback?: (error?: Error) => void) => {
+      const { id, method, params }: { id: string; method: string; params: unknown } =
+        JSON.parse(raw);
+      sent.push(method);
+      callback?.();
+      if (method === 'exec') {
+        assert.ok(
+          params && typeof params === 'object' && 'requestScoped' in params && params.requestScoped,
+        );
+        socket.emit('close');
+        return;
+      }
+      let payload: unknown = { ready: true };
+      if (method === 'node.link.command') {
+        assert.ok(isNodeLinkCommand(params));
+        payload = {
+          ...params,
+          digest: 'b'.repeat(64),
+          admittedAt: Date.now(),
+          state: 'failed',
+          closeoutConfirmed: false,
+          error: { code: 'OUTCOME_UNKNOWN', message: 'daemon restarted with an admitted restore' },
+        };
+      }
+      handleNodeResponse(id, true, payload, undefined, undefined, socket);
+    },
+  );
   const row = {
     ...fx.slotRow,
     current_run_id: 'trial-orphan',

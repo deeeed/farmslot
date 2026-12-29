@@ -1,0 +1,2 @@
+- The gateway connection is compressed on iPhone, and small messages are compressed on Android too (next store build).
+- Control Center, Face ID, banners and the app switcher no longer drop the gateway connection.

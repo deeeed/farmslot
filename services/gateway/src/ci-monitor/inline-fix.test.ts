@@ -52,7 +52,7 @@ test('CI follow-up commands use the connected node root through nested pack vari
   const requests: RequestFrame[] = [];
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const frame: RequestFrame = JSON.parse(raw);
       requests.push(frame);
       callback?.();
@@ -107,7 +107,7 @@ test('CI-fix NODE_SUPPORT_DIR reads the remote slot selection without reselectin
   const requests: RequestFrame[] = [];
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const frame: RequestFrame = JSON.parse(raw);
       requests.push(frame);
       callback?.();
