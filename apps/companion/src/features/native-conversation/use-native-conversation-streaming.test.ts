@@ -129,6 +129,7 @@ test('useNativeConversationStreaming keeps worker historyTarget stable across fr
     mutation: { current: false },
     currentStorageKey: { current: 'k1' },
     refreshRef: { current: async () => undefined },
+    reopenCardsRef: { current: () => undefined },
   };
   const setError = () => undefined;
 

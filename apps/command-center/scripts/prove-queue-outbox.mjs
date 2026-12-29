@@ -117,7 +117,12 @@ async function prove({ create, page, drive }) {
 
   // Pinned cards, measured in every view just after the gateway goes and again once its saved
   // worker data counts as stale. The navigation above gains its offline Setup link before both.
-  await page.evaluate("import('/src/utils/pinned-slots-edit.ts').then(m=>m.pinSlot('proof-1'))");
+  await show(page, VIEWS[0]);
+  await open({ page }, '#slot/proof-1');
+  await click(
+    "all.find(e=>e.tagName==='WORKSPACE-PIN'&&e.slotId==='proof-1'&&shown(e))?.shadowRoot.querySelector('button[aria-pressed=false]')",
+  );
+  await visit(last);
   const measure = async (check, label, picture) => {
     const seen = {};
     for (const view of VIEWS) {

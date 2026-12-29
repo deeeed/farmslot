@@ -29,7 +29,7 @@ import {
 } from './native-conversation-controller.types';
 import { canStopSession, formatWorkerLabel } from './native-conversation-controller-helpers';
 import { nativeConversationError } from './native-conversation-error';
-import { nativeSends } from './native-conversation-outbox';
+import { nativeSends } from './native-conversation-sends';
 import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
 import type { useNativeConversationCards } from './use-native-conversation-cards';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';

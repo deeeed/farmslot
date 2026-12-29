@@ -4,30 +4,56 @@ import {
   type NativeSessionReadResult,
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
-import { nativeCommandLockSettled, nativeMessageDropped } from '@farmslot/protocol/client-cache';
 import {
-  NativeSendQueue,
+  nativeCommandLockSettled,
+  nativeMessageDropped,
+  nativeMessageShown,
+} from '@farmslot/protocol/client-cache';
+import {
   resolveNativeOutbox,
+  undeliveredReceipt,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 
-import { parseStoredLocalCommand, storedLocalCommand } from './native-session-view-model.js';
-import { readStoredCommands, storeCommands } from './native-session-view-sent-commands.js';
+import {
+  parseStoredLocalCommand,
+  sessionStorageKeyForView,
+  storedLocalCommand,
+} from './native-session-view-model.js';
+import {
+  nativeSends,
+  readStoredCommands,
+  storeCommands,
+} from './native-session-view-sent-commands.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
 const STORAGE_UNAVAILABLE =
   'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
 
-const sends = new NativeSendQueue();
-
 const showsSession = (host: NativeSessionViewState, command: LocalCommand) =>
   host.selectedId === command.sessionId && host.selectedNodeId === command.executionNodeId;
 
+/** The command's own storage keys: the view may have moved to a session on another node meanwhile. */
+const commandKeys = (host: NativeSessionViewState, command: LocalCommand) => ({
+  sessionKey: (suffix: string) =>
+    showsSession(host, command)
+      ? host.sessionKey(suffix)
+      : sessionStorageKeyForView(
+          {
+            worker: host.worker,
+            storageScope: host.storageScope,
+            selectedNodeId: command.executionNodeId ?? 'local',
+          },
+          suffix,
+        ),
+});
+
 /** Keeps a message before it is sent. False when the browser cannot store it. */
 export function storePendingCommand(host: NativeSessionViewState, command: LocalCommand): boolean {
-  if (!storeCommands(host, 'outbox', command.sessionId, [command])) return false;
+  if (!storeCommands(commandKeys(host, command), 'outbox', command.sessionId, [command]))
+    return false;
   if (showsSession(host, command)) host.pendingCommands = [...host.pendingCommands, command];
   return true;
 }
@@ -83,7 +109,8 @@ export async function deliverLocalCommand(
   // A first message can finish uploading after the reader opened another conversation.
   if (showsSession(host, command)) host.error = '';
   try {
-    return await sends.run(host.sessionKey(`outbox:${command.sessionId}`), command.commandId, () =>
+    const lane = commandKeys(host, command).sessionKey(`outbox:${command.sessionId}`);
+    return await nativeSends.run(lane, command.commandId, () =>
       api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, params),
     );
   } catch {
@@ -97,7 +124,7 @@ export async function deliverLocalCommand(
 }
 
 function unconfirmedCommand(host: NativeSessionViewState, commandId: string) {
-  const send = sends.state(commandId);
+  const send = nativeSends.state(commandId);
   if (send && send.phase !== 'failed') return undefined;
   return host.pendingCommands.find((command) => command.commandId === commandId);
 }
@@ -116,12 +143,15 @@ export async function retryPendingCommand(
 
 /** Drops an unconfirmed message from this client. The host keeps it if it did arrive. */
 export function dismissPendingCommand(host: NativeSessionViewState, commandId: string): void {
-  if (unconfirmedCommand(host, commandId)) removePendingCommands(host, new Set([commandId]));
+  const command = unconfirmedCommand(host, commandId);
+  if (!command) return;
+  removePendingCommands(host, new Set([commandId]));
+  host.reconcileQueuedCardReceipts([undeliveredReceipt(command)]);
 }
 
 function removePendingCommands(host: NativeSessionViewState, removed: ReadonlySet<string>): void {
   storeCommands(host, 'outbox', host.selectedId, [], removed);
-  for (const commandId of removed) sends.forget(commandId);
+  for (const commandId of removed) nativeSends.forget(commandId);
   host.pendingCommands = host.pendingCommands.filter((item) => !removed.has(item.commandId));
 }
 
@@ -149,7 +179,9 @@ export function settlePendingCommands(
       continue;
     removed.add(command.commandId);
     if (receipt) settled.push(receipt);
-    const unsent = sends.state(command.commandId)?.phase === 'waiting';
+    else if (!nativeMessageShown(events, command.commandId))
+      settled.push(undeliveredReceipt(command));
+    const unsent = nativeSends.unsent(command.commandId);
     if (command.text && command.origin !== 'card' && (unsent || nativeMessageDropped(receipt)))
       returned.push(command.text);
   }
@@ -168,7 +200,7 @@ export function sessionOutbox(host: NativeSessionViewState) {
     commands: host.pendingCommands,
     receipts: host.receipts,
     events: host.transcript.events,
-    sends,
+    sends: nativeSends,
   });
 }
 

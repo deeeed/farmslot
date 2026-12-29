@@ -590,12 +590,11 @@ test('an unconfirmed delivery offers Retry and Dismiss on that message alone', a
   });
 });
 
-test('a message still waiting when the connection changes goes back to the composer', async () => {
+test('messages still waiting when the connection changes return to the composer in order', async () => {
   await withMountedController('reconnected', async (current, send) => {
     let answerFirst!: () => void;
     deliveries.set('one', new Promise((resolve) => (answerFirst = resolve)));
-    await send('one');
-    await send('two');
+    for (const text of ['one', 'two', 'three']) await send(text);
     await act(async () => current().actions.setDraft('typed since'));
     try {
       mockClient.connectionGeneration = 2;
@@ -604,7 +603,42 @@ test('a message still waiting when the connection changes goes back to the compo
       mockClient.connectionGeneration = 1;
     }
     assert.deepEqual(sentTexts(), ['one']);
-    assert.equal(current().viewModel.draft, 'two\n\ntyped since');
+    assert.equal(current().viewModel.draft, 'two\n\nthree\n\ntyped since');
     assert.deepEqual(savedOutbox('reconnected'), ['one']);
+  });
+});
+
+test('a message waiting for its turn does not reach a session that restarted meanwhile', async () => {
+  await withMountedController('restarted', async (current, send) => {
+    let answerFirst!: () => void;
+    deliveries.set('one', new Promise((resolve) => (answerFirst = resolve)));
+    await send('one');
+    await send('two');
+    try {
+      conversationData.session = { ...session, generation: 'gen-2' };
+      await act(async () => answerFirst());
+    } finally {
+      conversationData.session = session;
+    }
+    assert.deepEqual(sentTexts(), ['one']);
+    assert.equal(current().viewModel.draft, 'two');
+  });
+});
+
+test('an unconfirmed card reply holds its card until it is dismissed', async () => {
+  await withMountedController('card', async (current) => {
+    const card = 'local:copilot-session:card-1';
+    deliveries.set('Option A', Promise.reject(new Error('Request timed out')));
+    await act(async () => {
+      await current().actions.submitCard(card, 'Option A', 'A');
+    });
+    const { commandId } = current().viewModel.outbox[0]!;
+    assert.deepEqual(current().viewModel.cardReceipts[card], {
+      phase: 'queued',
+      commandId,
+      summary: 'A',
+    });
+    await act(async () => current().actions.dismiss(commandId));
+    assert.equal(current().viewModel.cardReceipts[card], undefined);
   });
 });

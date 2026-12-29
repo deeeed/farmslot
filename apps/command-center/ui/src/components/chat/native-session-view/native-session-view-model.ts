@@ -82,7 +82,10 @@ export function storageKeyForView(host: NativeSessionViewState, suffix: string):
 }
 
 /** Session-scoped storage key (drafts, delivery locks, response locks), invariant across Co-Pilot/native view modes. */
-export function sessionStorageKeyForView(host: NativeSessionViewState, suffix: string): string {
+export function sessionStorageKeyForView(
+  host: Pick<NativeSessionViewState, 'worker' | 'storageScope' | 'selectedNodeId'>,
+  suffix: string,
+): string {
   if (host.worker)
     return `farmslot-native:${host.storageScope}:worker:${nativeWorkerViewKey(host.worker)}:${suffix}`;
   const scopedSuffix =

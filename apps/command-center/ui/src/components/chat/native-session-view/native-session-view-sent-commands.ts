@@ -3,12 +3,16 @@ import { nativeCommandLockSettled, nativeMessageDropped } from '@farmslot/protoc
 import {
   formatNativeQueuedTruncatedNotice,
   isNativeReceiptActivelyQueued,
+  NativeSendQueue,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
+
+/** Every session's sends from this page, whichever view queued them. */
+export const nativeSends = new NativeSendQueue();
 
 type QueuedCommandsHost = Pick<NativeSessionViewState, 'queuedCommands' | 'sessionKey'>;
 
@@ -129,12 +133,17 @@ export function reconcileQueuedCommands(
   });
   if (!changed.length && !removed.size) return;
   host.queuedCommands = [...kept, ...moved];
-  storeCommands(host, 'queued', host.selectedId, changed, removed);
+  // A refused write keeps the outbox copy: a reload reads the message from there and moves it again.
+  const saved = storeCommands(host, 'queued', host.selectedId, changed, removed);
+  const retired = new Set(removed);
   if (moved.length) {
     host.pendingCommands = host.pendingCommands.filter((command) => !moved.includes(command));
-    const movedIds = new Set(moved.map((command) => command.commandId));
-    storeCommands(host, 'outbox', host.selectedId, [], movedIds);
+    for (const { commandId } of moved) {
+      nativeSends.forget(commandId);
+      if (saved) retired.add(commandId);
+    }
   }
+  if (retired.size) storeCommands(host, 'outbox', host.selectedId, [], retired);
   if (settled.length) host.reconcileQueuedCardReceipts(settled);
   if (!returned.length) return;
   host.draft = [...returned, host.draft.trim()].filter(Boolean).join('\n\n');

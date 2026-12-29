@@ -91,6 +91,8 @@ export interface ConversationSharedRefs {
   mutation: MutableRefObject<boolean>;
   currentStorageKey: MutableRefObject<string>;
   refreshRef: MutableRefObject<() => Promise<void>>;
+  /** Reopens the cards whose replies these messages were: the host will not have them. */
+  reopenCardsRef: MutableRefObject<(undelivered: readonly PendingCommand[]) => void>;
 }
 
 export const NO_EVENTS: NativeSessionEvent[] = [];

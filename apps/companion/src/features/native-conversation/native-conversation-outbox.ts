@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from 'react';
-
 import {
   Methods,
   type NativeSessionSendResult,
@@ -11,9 +9,9 @@ import {
   type ComposerPaste,
   type ComposerReplyTarget,
 } from '@farmslot/protocol/native-session-models/composer-extras';
-import { NativeSendQueue } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
+import { getResourceCache } from '../../lib/resource-cache';
 
 import {
   type AssertControlsFn,
@@ -27,24 +25,13 @@ import {
   type PendingCommand,
 } from './native-conversation-controller.types';
 import { createPendingCommand } from './native-conversation-controller-helpers';
+import { nativeSends } from './native-conversation-sends';
 import {
   uploadAttachmentsForSend,
   type useNativeConversationAttachments,
 } from './use-native-conversation-attachments';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
 import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
-
-/** Every conversation's sends: one that is left keeps sending what was queued there. */
-export const nativeSends = new NativeSendQueue();
-
-/** A send's answer changes no React state; the outbox rows read it from the queue. */
-export function useNativeSendUpdates(): void {
-  useSyncExternalStore(
-    nativeSends.subscribe,
-    () => nativeSends.revision,
-    () => 0,
-  );
-}
 
 export interface ActionExecutionContext {
   conn: ConversationConnectionContext;
@@ -83,34 +70,68 @@ export function deliverCommand(
     editedText: _edited,
     ...request
   } = command;
-  return nativeSends.run(storageKey, command.commandId, async () => {
-    await ready?.();
-    return client.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, request, 30_000);
-  });
+  return nativeSends.run(
+    storageKey,
+    command.commandId,
+    () => client.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, request, 30_000),
+    ready,
+  );
 }
 
 const isShown = ({ refs, storageKey }: ActionExecutionContext) =>
   refs.alive.current && refs.currentStorageKey.current === storageKey;
 
-/** Puts a message that never left back in the composer, before what was typed since. */
-async function restoreUnsentMessage(
-  { drafts, attachments }: ActionExecutionContext,
+/** Queued here with no request out yet, by command, and the connection each was meant for. */
+const waiting = new Map<string, { connection: number | undefined; unsent?: UnsentMessage }>();
+
+/** Why a message queued earlier must not go out now. */
+function staleReason({ conn, streaming }: ActionExecutionContext, command: PendingCommand) {
+  if (conn.client?.connectionGeneration !== conn.generation)
+    return 'The connection changed before this message was sent.';
+  const current =
+    streaming.historyTarget &&
+    getResourceCache()?.conversations?.read(streaming.historyTarget)?.data?.session;
+  return current && current.generation !== command.generation
+    ? 'The session restarted before this message was sent.'
+    : undefined;
+}
+
+/**
+ * Puts a message that never left back in the composer, before what was typed since. What made it
+ * stale also holds for the ones waiting behind it: they return together, in the order written.
+ */
+async function restoreUnsentMessages(
+  ctx: ActionExecutionContext,
   command: PendingCommand,
-  unsent: UnsentMessage | undefined,
 ): Promise<void> {
-  drafts.setPending(
-    drafts.pendingRef.current.filter((item) => item.commandId !== command.commandId),
+  const { conn, drafts, attachments } = ctx;
+  const stale = Boolean(staleReason(ctx, command));
+  const returned = drafts.pendingRef.current.filter(
+    (item) =>
+      item.commandId === command.commandId ||
+      (stale &&
+        item.generation === command.generation &&
+        nativeSends.unsent(item.commandId) &&
+        waiting.get(item.commandId)?.connection === conn.generation),
   );
-  nativeSends.forget(command.commandId);
-  if (unsent) {
-    const draft = [unsent.draft, drafts.draftRef.current]
+  drafts.setPending(drafts.pendingRef.current.filter((item) => !returned.includes(item)));
+  const messages = returned.flatMap((item) => waiting.get(item.commandId)?.unsent ?? []);
+  for (const { commandId } of returned) nativeSends.forget(commandId);
+  if (messages.length) {
+    const draft = [...messages.map((message) => message.draft), drafts.draftRef.current]
       .filter((text) => text.trim())
       .join('\n\n');
     drafts.draftRef.current = draft;
     drafts.setDraft(draft);
-    drafts.setPastes([...unsent.pastes, ...drafts.pastesRef.current]);
-    drafts.setReply(drafts.replyRef.current ?? unsent.reply);
-    attachments.attachmentsRef.current = [...unsent.files, ...attachments.attachmentsRef.current];
+    drafts.setPastes([
+      ...messages.flatMap((message) => message.pastes),
+      ...drafts.pastesRef.current,
+    ]);
+    drafts.setReply(drafts.replyRef.current ?? messages.find((message) => message.reply)?.reply);
+    attachments.attachmentsRef.current = [
+      ...messages.flatMap((message) => message.files),
+      ...attachments.attachmentsRef.current,
+    ];
     attachments.setAttachments(attachments.attachmentsRef.current);
   }
   await drafts.persist(drafts.draftRef.current, drafts.responsesRef.current);
@@ -127,9 +148,8 @@ async function sendCommand(
   unsent?: UnsentMessage,
 ): Promise<NativeSessionSendResult | undefined> {
   const { conn, storageKey, drafts, refs, setError } = ctx;
-  const client = conn.client!;
-  let issued = false;
   setError('');
+  waiting.set(command.commandId, { connection: conn.generation, unsent });
   drafts.setPending([...drafts.pendingRef.current, command]);
   // Kept as a value: nothing awaits it until the message's turn comes.
   const saveFailure = drafts.persist(drafts.draftRef.current, drafts.responsesRef.current).then(
@@ -137,22 +157,22 @@ async function sendCommand(
     (cause: unknown) => ({ cause }),
   );
   try {
-    return await deliverCommand(client, storageKey, command, async () => {
+    return await deliverCommand(conn.client!, storageKey, command, async () => {
       const failed = await saveFailure;
       if (failed) throw failed.cause;
-      if (client.connectionGeneration !== conn.generation)
-        throw new Error('The connection changed before this message was sent.');
-      issued = true;
+      const stale = staleReason(ctx, command);
+      if (stale) throw new Error(stale);
     });
   } catch (cause) {
     // Left meanwhile: the saved outbox still lists it, to retry when the conversation reopens.
-    if (issued || !isShown(ctx)) return undefined;
+    if (!nativeSends.unsent(command.commandId) || !isShown(ctx)) return undefined;
     setError(errorMessage(cause));
-    await restoreUnsentMessage(ctx, command, unsent).catch((failure) =>
+    await restoreUnsentMessages(ctx, command).catch((failure) =>
       setError(`Cannot save draft: ${errorMessage(failure)}`),
     );
     return undefined;
   } finally {
+    waiting.delete(command.commandId);
     if (isShown(ctx)) await refs.refreshRef.current();
   }
 }
@@ -255,7 +275,11 @@ export async function runCardSend(
     return { status: 'failed' };
   const command = createPendingCommand(target, session.generation, trimmed, undefined, 'card');
   const result = await sendCommand(ctx, command);
-  if (!result) return { status: 'failed' };
+  // Unconfirmed: the reply may have arrived, and its Retry sends the same one. The card waits on it.
+  if (!result)
+    return nativeSends.state(command.commandId)?.phase === 'failed'
+      ? { status: 'queued', commandId: command.commandId }
+      : { status: 'failed' };
   return result.queued && !result.submitted
     ? { status: 'queued', commandId: result.commandId || command.commandId }
     : { status: 'submitted' };
@@ -282,9 +306,11 @@ export async function dismissCommand(
   commandId: string,
 ): Promise<void> {
   const { drafts, setError } = ctx;
-  if (!unconfirmedCommand(ctx, commandId)) return;
+  const command = unconfirmedCommand(ctx, commandId);
+  if (!command) return;
   drafts.setPending(drafts.pendingRef.current.filter((item) => item.commandId !== commandId));
   nativeSends.forget(commandId);
+  ctx.refs.reopenCardsRef.current([command]);
   await drafts
     .persist(drafts.draftRef.current, drafts.responsesRef.current)
     .catch((cause) => setError(errorMessage(cause)));

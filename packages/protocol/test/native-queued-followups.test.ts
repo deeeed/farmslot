@@ -426,3 +426,26 @@ test('the outbox lists messages the host has not reported, each with its own sta
     ],
   );
 });
+
+test('a retry shows as waiting at once, and a message counts as unsent until its request goes out', async () => {
+  const queue = new NativeSendQueue();
+  const failed = () => Promise.reject(new Error('timed out'));
+  await queue.run('a', 'one', failed).catch(() => undefined);
+  let answer!: () => void;
+  const two = queue.run('a', 'two', () => new Promise<void>((resolve) => (answer = resolve)));
+  const { revision } = queue;
+  const retry = queue.run('a', 'one', async () => undefined);
+  assert.ok(queue.revision > revision, 'listeners hear of it before its turn');
+  assert.deepEqual(queue.state('one'), { phase: 'waiting' });
+  assert.equal(queue.unsent('one'), false, 'its first request may have arrived');
+
+  const notReady = queue.run('a', 'three', failed, async () => {
+    throw new Error('the connection changed');
+  });
+  answer();
+  await Promise.all([two, retry]);
+  await assert.rejects(notReady, /the connection changed/);
+  assert.equal(queue.unsent('three'), true, 'refused before its request');
+  queue.forget('three');
+  assert.equal(queue.unsent('three'), false);
+});

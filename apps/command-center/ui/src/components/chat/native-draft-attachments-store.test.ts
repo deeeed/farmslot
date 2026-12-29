@@ -359,7 +359,10 @@ test('a first message that fails to send after leaving reports nothing in the op
   await create;
   assert.ok(target.calls.includes(Methods.NATIVE_SESSION_SEND));
   assert.equal(host.error, 'its own error');
-  assert.ok(stored.get('farm:outbox:send-late'), 'the send is still tracked for its own chat');
+  assert.ok(
+    stored.get('farmslot-native:farm:outbox:send-late'),
+    'the send is still tracked for its own chat',
+  );
 });
 
 test('a late first-upload failure returns its text to a view opened meanwhile', async () => {

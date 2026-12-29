@@ -19,7 +19,7 @@ import {
   RECONNECTING_NOTICE,
   resolveConversationNode,
 } from './native-conversation-controller-helpers';
-import { useNativeSendUpdates } from './native-conversation-outbox';
+import { useNativeSendUpdates } from './native-conversation-sends';
 import { buildConversationViewModel, deriveComposerStatus } from './native-conversation-view-model';
 import { useNativeConversationActions } from './use-native-conversation-actions';
 import { useNativeConversationAttachments } from './use-native-conversation-attachments';
@@ -84,11 +84,15 @@ function useConversationScope(
   const currentStorageKey = useRef(storageKey);
   currentStorageKey.current = storageKey;
   const refreshRef = useRef<() => Promise<void>>(async () => undefined);
+  const reopenCardsRef = useRef<ConversationSharedRefs['reopenCardsRef']['current']>(
+    () => undefined,
+  );
   const refs = useRef<ConversationSharedRefs>({
     alive,
     mutation,
     currentStorageKey,
     refreshRef,
+    reopenCardsRef,
   }).current;
   return { creation, node, storageKey, refs };
 }
@@ -297,6 +301,7 @@ export function useNativeConversationController(params: NativeConversationParams
     streaming,
     sendTextRef: actions.sendTextRef,
     alive: refs.alive,
+    reopenCardsRef: refs.reopenCardsRef,
   });
   useNativeSendUpdates();
   const composerStatus = deriveComposerStatus({

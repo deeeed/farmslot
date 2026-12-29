@@ -283,6 +283,7 @@ export class NativeSendQueue {
   revision = 0;
   private readonly lanes = new Map<string, Promise<unknown>>();
   private readonly sends = new Map<string, NativeSendState>();
+  private readonly issued = new Set<string>();
   private readonly listeners = new Set<() => void>();
 
   state(commandId: string): NativeSendState | undefined {
@@ -296,16 +297,33 @@ export class NativeSendQueue {
 
   /** Settled or dismissed. One still waiting for its turn is then never sent. */
   forget(commandId: string): void {
+    this.issued.delete(commandId);
     if (this.sends.delete(commandId)) this.notify();
   }
 
-  /** Rejects with the request's error; undefined when the message was forgotten before its turn. */
-  run<T>(session: string, commandId: string, request: () => Promise<T>): Promise<T | undefined> {
+  /** The host cannot have it: no request for it has gone out since this client queued it. */
+  unsent(commandId: string): boolean {
+    return this.sends.has(commandId) && !this.issued.has(commandId);
+  }
+
+  /**
+   * Rejects with the request's error; undefined when the message was forgotten before its request.
+   * `ready` runs on the message's turn, just before the request; rejecting there leaves it unsent.
+   */
+  run<T>(
+    session: string,
+    commandId: string,
+    request: () => Promise<T>,
+    ready?: () => Promise<void>,
+  ): Promise<T | undefined> {
     this.sends.set(commandId, { phase: 'waiting' });
+    this.notify();
     const send = async () => {
-      if (!this.sends.has(commandId)) return undefined;
-      this.update(commandId, { phase: 'sending' });
       try {
+        if (ready && this.sends.has(commandId)) await ready();
+        if (!this.sends.has(commandId)) return undefined;
+        this.issued.add(commandId);
+        this.update(commandId, { phase: 'sending' });
         const result = await request();
         this.update(commandId, { phase: 'answered' });
         return result;
@@ -337,6 +355,17 @@ export class NativeSendQueue {
     this.revision += 1;
     for (const listener of this.listeners) listener();
   }
+}
+
+/**
+ * Stands in for the receipt of a message the host never took, or whose sender gave up on it, so a
+ * card waiting on that reply can be answered again.
+ */
+export function undeliveredReceipt(
+  command: Pick<NativeLocalCommand, 'commandId' | 'generation'>,
+): NativeCommandReceipt {
+  const { commandId, generation } = command;
+  return { commandId, generation, state: 'failed', submitted: false, accepted: false };
 }
 
 /** One message still on its way to the host, listed after the host's own queue. */

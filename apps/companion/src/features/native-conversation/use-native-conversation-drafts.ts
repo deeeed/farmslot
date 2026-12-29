@@ -1,5 +1,6 @@
 import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 'react';
 
+import { nativeMessageShown } from '@farmslot/protocol/client-cache';
 import type {
   ComposerPaste,
   ComposerReplyTarget,
@@ -24,7 +25,7 @@ import {
   type PersistControlsFn,
 } from './native-conversation-controller.types';
 import { reconcileSentCommands } from './native-conversation-controller-helpers';
-import { nativeSends } from './native-conversation-outbox';
+import { nativeSends } from './native-conversation-sends';
 
 interface DraftRefs {
   draftRef: MutableRefObject<string>;
@@ -202,13 +203,21 @@ function usePendingReconciliationEffect(input: {
       pending: draftRefs.pendingRef.current,
       queued: draftRefs.queuedRef.current,
       snapshot,
-      unsent: (commandId) => nativeSends.state(commandId)?.phase === 'waiting',
+      unsent: (commandId) => nativeSends.unsent(commandId),
       // `busy` runs this again once the send is over.
       sending: refs.mutation.current,
     });
     if (!next) return;
-    for (const { commandId } of draftRefs.pendingRef.current)
-      if (!next.pending.some((item) => item.commandId === commandId)) nativeSends.forget(commandId);
+    const left = draftRefs.pendingRef.current.filter((item) => !next.pending.includes(item));
+    for (const { commandId } of left) nativeSends.forget(commandId);
+    // Settled without a receipt, as when the session moved to a new generation.
+    refs.reopenCardsRef.current(
+      left.filter(
+        ({ commandId }) =>
+          !snapshot.commands.some((receipt) => receipt.commandId === commandId) &&
+          !nativeMessageShown(snapshot.events, commandId),
+      ),
+    );
     setPending(next.pending);
     draftRefs.queuedRef.current = next.queued;
     setQueued(next.queued);

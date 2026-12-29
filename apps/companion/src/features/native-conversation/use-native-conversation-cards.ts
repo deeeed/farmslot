@@ -11,16 +11,20 @@ import {
 import {
   Events,
   type InteractiveCardReceipt,
+  type NativeCommandReceipt,
   type NativeSessionCardReceiptsChangedPayload,
   type NativeSessionCardReceiptsResult,
+  type NativeSessionEvent,
   reconcileQueuedCardReceipt,
 } from '@farmslot/protocol';
 import { CardReceiptSync } from '@farmslot/protocol/client-cache';
+import { undeliveredReceipt } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { getResourceCache } from '../../lib/resource-cache';
 
 import {
   cardReceiptStore,
+  type ConversationSharedRefs,
   type NativeCardSendOutcome,
 } from './native-conversation-controller.types';
 import {
@@ -115,13 +119,14 @@ export interface UseNativeConversationCardsInput {
   };
   sendTextRef: MutableRefObject<(text: string) => Promise<NativeCardSendOutcome>>;
   alive: MutableRefObject<boolean>;
+  reopenCardsRef: ConversationSharedRefs['reopenCardsRef'];
 }
 
-export function useNativeConversationCards(input: UseNativeConversationCardsInput) {
-  const { streaming, sendTextRef, alive } = input;
-  const { session, snapshot, historyTargetRef, latestCommandsRef, latestEventsRef } = streaming;
+/** The receipts this device holds. Queued ones of the open session settle as the host reports them. */
+function useOwnCardReceipts(input: UseNativeConversationCardsInput, keep: KeepReceipt) {
+  const { streaming, alive } = input;
+  const { session, snapshot, latestCommandsRef, latestEventsRef } = streaming;
   const { events } = streaming.transcript;
-  const { synced, keep } = useSyncedCardReceipts(input);
   const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
   const cardReceiptsRef = useRef(cardReceipts);
   cardReceiptsRef.current = cardReceipts;
@@ -145,40 +150,59 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
   const cardSessionScopeRef = useRef(cardSessionScope);
   cardSessionScopeRef.current = cardSessionScope;
 
+  /** Settles queued receipts of the open session, and keeps `source` as what this screen shows. */
+  const settleQueued = useCallback(
+    (
+      source: Record<string, InteractiveCardReceipt>,
+      commands: readonly NativeCommandReceipt[],
+      events: readonly NativeSessionEvent[],
+    ) => {
+      const result = reconcileScopedQueuedReceipts(
+        source,
+        cardSessionScopeRef.current,
+        commands,
+        events,
+      );
+      if (result.next === cardReceiptsRef.current) return;
+      cardReceiptsRef.current = result.next;
+      setCardReceipts(result.next);
+      persistReconciliation(result, keep);
+    },
+    [keep],
+  );
+
   useEffect(() => {
     let active = true;
     void cardReceiptStore.load().then((persisted) => {
       if (!active || !alive.current) return;
       if (Object.entries(persisted).length === 0) return;
       const merged = { ...persisted, ...cardReceiptsRef.current };
-      const result = reconcileScopedQueuedReceipts(
-        merged,
-        cardSessionScopeRef.current,
-        latestCommandsRef.current,
-        latestEventsRef.current,
-      );
-      cardReceiptsRef.current = result.next;
-      setCardReceipts(result.next);
-      persistReconciliation(result, keep);
+      settleQueued(merged, latestCommandsRef.current, latestEventsRef.current);
     });
     return () => {
       active = false;
     };
-  }, [alive, cardSessionScope, latestCommandsRef, latestEventsRef, keep]);
+  }, [alive, cardSessionScope, latestCommandsRef, latestEventsRef, settleQueued]);
 
   useEffect(() => {
-    if (!snapshot) return;
-    const result = reconcileScopedQueuedReceipts(
+    if (snapshot) settleQueued(cardReceiptsRef.current, snapshot.commands, events);
+  }, [snapshot, events, cardSessionScope, settleQueued]);
+
+  input.reopenCardsRef.current = (undelivered) =>
+    settleQueued(
       cardReceiptsRef.current,
-      cardSessionScope,
-      snapshot.commands,
-      events,
+      undelivered.map(undeliveredReceipt),
+      latestEventsRef.current,
     );
-    if (!result.changed) return;
-    cardReceiptsRef.current = result.next;
-    setCardReceipts(result.next);
-    persistReconciliation(result, keep);
-  }, [snapshot, events, cardSessionScope, keep]);
+
+  return { cardReceipts, updateCardReceipts, cardSessionScopeRef };
+}
+
+export function useNativeConversationCards(input: UseNativeConversationCardsInput) {
+  const { streaming, sendTextRef, alive } = input;
+  const { historyTargetRef, latestCommandsRef, latestEventsRef } = streaming;
+  const { synced, keep } = useSyncedCardReceipts(input);
+  const { cardReceipts, updateCardReceipts, cardSessionScopeRef } = useOwnCardReceipts(input, keep);
 
   const submitCard = useCallback(
     async (cardKey: string, replyText: string, summary: string): Promise<NativeCardSendOutcome> => {
@@ -215,6 +239,7 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
     },
     [
       alive,
+      cardSessionScopeRef,
       historyTargetRef,
       latestCommandsRef,
       latestEventsRef,

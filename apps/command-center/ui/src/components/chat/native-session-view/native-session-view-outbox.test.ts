@@ -25,7 +25,10 @@ mock.module('../../../gateway-client.js', {
 
 const { sendNativeMessage } = await import('./native-session-view-composer-effects.js');
 const outbox = await import('./native-session-view-outbox.js');
-const { reconcileQueuedCommands } = await import('./native-session-view-sent-commands.js');
+const { handleInteractiveCardSubmit, reconcileQueuedCardReceipts, recordCardReceipt } =
+  await import('./native-session-view-card-attachment-effects.js');
+const { nativeSends, reconcileQueuedCommands } =
+  await import('./native-session-view-sent-commands.js');
 const { NativeSessionViewState } = await import('./native-session-view-state.js');
 type View = InstanceType<typeof NativeSessionViewState>;
 
@@ -87,7 +90,13 @@ function open(scope: string) {
     sentAttachmentPreviews: new Map(),
     sessionKey: (suffix: string) => `${scope}:${suffix}`,
     schedule: () => undefined,
-    reconcileQueuedCardReceipts: () => undefined,
+    cardReceipts: new Map(),
+    storageScope: scope,
+    worker: null,
+    reconcileQueuedCardReceipts: (extra?: readonly NativeCommandReceipt[]) =>
+      reconcileQueuedCardReceipts(host, extra),
+    recordCardReceipt: (...args: Parameters<View['recordCardReceipt']>) =>
+      recordCardReceipt(host, ...args),
     deliver: (command: Parameters<View['deliver']>[0]) => outbox.deliverLocalCommand(host, command),
     api: {
       request: (method: string, params: NativeSessionSendParams) => {
@@ -267,4 +276,82 @@ test('a reload keeps the outbox, takes over an older saved command and sends not
   assert.equal(host.canSend, true);
   assert.equal(sends.length, 0);
   before.sends[0]!.answer();
+});
+
+test('an unconfirmed card reply keeps its card closed until its Retry or Dismiss settles it', async () => {
+  const { host, sends } = open('card');
+  const card = 'local:session:card-1';
+  const reply = async () => {
+    const submitted = handleInteractiveCardSubmit(host, card, {
+      card: {
+        kind: 'choice',
+        title: 'Pick',
+        questions: [{ id: 'q', prompt: 'Q', options: [{ label: 'Option A' }] }],
+      },
+      replyText: 'Option A',
+      summary: 'A',
+    });
+    sends.at(-1)!.fail('timed out');
+    await submitted;
+    return sends.at(-1)!.params.commandId;
+  };
+  const first = await reply();
+  assert.deepEqual(host.cardReceipts.get(card), {
+    phase: 'queued',
+    commandId: first,
+    summary: 'A',
+  });
+  outbox.dismissPendingCommand(host, first);
+  assert.equal(host.cardReceipts.has(card), false, 'the card can be answered again');
+
+  const second = await reply();
+  const retried = outbox.retryPendingCommand(host, second);
+  sends.at(-1)!.answer();
+  await retried;
+  host.receipts = [receipt(second, { state: 'completed', submitted: true, accepted: true })];
+  outbox.settlePendingCommands(host, page(host.receipts), true);
+  assert.deepEqual(host.cardReceipts.get(card), { phase: 'submitted', summary: 'A' });
+});
+
+test('a first prompt is kept under its own session when the reader has moved to another node', () => {
+  const { host } = open('moved');
+  host.selectedId = 'other';
+  host.selectedNodeId = 'mini';
+  const command = {
+    sessionId: 'session',
+    executionNodeId: 'macpro',
+    generation: 'gen-1',
+    commandId: 'first',
+    text: 'first prompt',
+  };
+  assert.equal(outbox.storePendingCommand(host, command), true);
+  assert.deepEqual(host.pendingCommands, [], 'not shown in the other conversation');
+  assert.ok(stored.has('farmslot-native:moved:node:macpro:outbox:session'));
+});
+
+test('a message the host queued keeps its saved copy when the browser refuses the move', async () => {
+  const { host, sends, submit, saved } = open('quota');
+  const sent = submit('one');
+  sends[0]!.answer();
+  await sent;
+  const { commandId } = sends[0]!.params;
+  host.receipts = [receipt(commandId, { queued: true })];
+  const { setItem } = localStorage;
+  localStorage.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
+  try {
+    reconcileQueuedCommands(host, host.receipts, []);
+  } finally {
+    localStorage.setItem = setItem;
+  }
+  assert.equal(host.queuedCommands.length, 1);
+  assert.deepEqual(
+    saved().map((item) => item.text),
+    ['one'],
+  );
+  assert.equal(nativeSends.state(commandId), undefined, 'its send state is released');
+  host.receipts = [receipt(commandId, { state: 'completed', submitted: true, accepted: true })];
+  reconcileQueuedCommands(host, host.receipts, []);
+  assert.deepEqual(saved(), [], 'and leaves once settled');
 });
