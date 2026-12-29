@@ -64,6 +64,7 @@ import {
   resolveSandboxPorts,
   siblingPortsFromDevServer,
 } from '../../prepare/farmslot-port-provisioning.js';
+import { BLIND_REVIEW_PROFILE } from '../../prepare/prepare-profile-config.js';
 import { createMissingReplayBranch } from '../../prepare/replay-missing-branch.js';
 import { projectPinsPrepare } from '../../projects/pinned-prepare-policy.js';
 import { farmslotRuntimeLogDir } from '../../projects/repo-root.js';
@@ -599,6 +600,9 @@ async function slotPrepareInner(
   const withProfileEnv = (cmd: string): string =>
     `( ${prepareHookEnvExports(profileName(), params.flowType).join('; ')}; ${cmd} )`;
 
+  // Hooks skip the project's other setup by this name, a project's own profile of that name
+  // included, so its install never counts as current, whether it succeeds or not.
+  const partialInstall = (): boolean => profileName() === BLIND_REVIEW_PROFILE;
   const clearDepsSentinel = async (): Promise<void> => {
     const r = await execOnSlot(vars, buildDepsSentinelRemoveCommand(vars.remoteRepo, runtimeDir));
     if (r.exitCode !== 0)
@@ -1202,7 +1206,7 @@ async function slotPrepareInner(
     );
   };
   // Before isolation too: it parks this ignored file and restore would return the stale one.
-  if (blindReview) await clearDepsSentinel();
+  if (partialInstall()) await clearDepsSentinel();
   if (branch) await opts?.beforeBranchSetup?.();
   if (branch && opts?.preserveBranch) {
     if (current !== branch) await waitForSlotGitIndex(vars, execOnSlot);
@@ -1811,6 +1815,7 @@ async function slotPrepareInner(
       );
     } finally {
       clearInterval(depsHeartbeat);
+      if (partialInstall()) await clearDepsSentinel(); // the hook may have written one
     }
     // A hook prints LOCKFILE_DRIFT_FALLBACK_MARKER once it updated the lockfile: a failure after
     // that is not drift. A lockfile change is accepted only when drift is in the log.
@@ -1852,9 +1857,8 @@ async function slotPrepareInner(
             ).exitCode === 0
         : undefined,
     );
-    // A blind review's install skips the project's other setup, so it never counts as current.
-    if (blindReview) await clearDepsSentinel();
-    else await execOnSlot(vars, buildDepsSentinelWriteCommand(vars.remoteRepo, runtimeDir));
+    if (!partialInstall())
+      await execOnSlot(vars, buildDepsSentinelWriteCommand(vars.remoteRepo, runtimeDir));
     step('deps', `Dependencies installed (log: ${depsLogPath})`);
   }
 

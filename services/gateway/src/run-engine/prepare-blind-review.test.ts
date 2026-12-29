@@ -38,6 +38,7 @@ writeFileSync(
       profiles: {
         runtime: { phases: ['git', 'fixtures', 'deps', 'preflight', 'health'] },
         install: { phases: ['git', 'deps'] },
+        'blind-review': { phases: ['git', 'deps'] },
       },
     },
   }),
@@ -208,15 +209,35 @@ test(
   'a blind review fails when its install fails or changes a tracked file',
   needsTmuxSandbox,
   async (t) => {
-    const failing = await trialFixture(t, 'deps-fail', { review: true, install: 'return 7' });
+    const failing = await trialFixture(t, 'deps-fail', {
+      review: true,
+      install: 'echo fresh > "$SENTINEL"; return 7',
+    });
     await assert.rejects(failing.prepare(), /install-hook failed \(exit 7\)/);
     assert.equal(existsSync(failing.sentinel), false);
 
     const dirty = await trialFixture(t, 'deps-dirty', {
       review: true,
-      install: 'echo changed > README.md',
+      install: 'echo fresh > "$SENTINEL"; echo changed > README.md',
     });
     await assert.rejects(dirty.prepare(), /README\.md/);
+    assert.equal(existsSync(dirty.sentinel), false);
+  },
+);
+
+test(
+  "a project's own blind-review profile does not count as deps_current either",
+  needsTmuxSandbox,
+  async (t) => {
+    writeFileSync(runtimeTool, '');
+    t.after(() => rmSync(runtimeTool));
+    const slot = await trialFixture(t, 'own-profile', {
+      review: false,
+      params: { prepareProfile: 'blind-review' },
+      install: 'echo fresh > "$SENTINEL"',
+    });
+    assert.equal((await slot.prepare()).prepared, true);
+    assert.equal(existsSync(slot.sentinel), false);
   },
 );
 
