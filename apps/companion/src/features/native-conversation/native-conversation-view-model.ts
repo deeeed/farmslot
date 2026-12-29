@@ -15,11 +15,11 @@ import {
 import type { ComposerPaste } from '@farmslot/protocol/native-session-models/composer-extras';
 import {
   isNativeReceiptActivelyQueued,
+  resolveNativeOutbox,
   resolveNativeQueuedFollowUps,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
-import { nativeRetryAvailable } from '../../lib/native-conversation';
 
 import {
   type NativeConversationParams,
@@ -29,6 +29,7 @@ import {
 } from './native-conversation-controller.types';
 import { canStopSession, formatWorkerLabel } from './native-conversation-controller-helpers';
 import { nativeConversationError } from './native-conversation-error';
+import { nativeSends } from './native-conversation-outbox';
 import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
 import type { useNativeConversationCards } from './use-native-conversation-cards';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
@@ -58,6 +59,8 @@ export interface BuildViewModelInput {
   writable: boolean;
   composerStatus: {
     sendLabel: string | undefined;
+    /** The sent message the host has and the conversation does not show yet. */
+    pendingMessage: PendingCommand | undefined;
     receipt: NativeCommandReceipt | undefined;
     pendingText: string | undefined;
     canSendInput: boolean;
@@ -83,18 +86,26 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     composerStatus,
   } = input;
   const { draft, pending, queued, responses, pastes, reply, ready } = drafts;
-  const { sendLabel, receipt, pendingText, canSendInput, canSend } = composerStatus;
+  const { sendLabel, pendingMessage, receipt, pendingText, canSendInput, canSend } = composerStatus;
   const { session, snapshot, entries, rows, transcript, work } = streaming;
   const implementReady = session && (implementing || (resume.viewModel.implementReady && writable));
   const commands = snapshot?.commands ?? NO_COMMANDS;
-  const localCommands = (pending ? [...queued, pending] : queued).map(
-    ({ attachmentRefs, ...command }) => ({ ...command, attachments: attachmentRefs }),
-  );
+  const localCommands = [...queued, ...pending].map(({ attachmentRefs, ...command }) => ({
+    ...command,
+    attachments: attachmentRefs,
+  }));
   const queuedFollowUps = resolveNativeQueuedFollowUps({
     session,
     localCommand: localCommands,
     receipts: commands,
     events: transcript.events,
+  });
+  const outbox = resolveNativeOutbox({
+    session,
+    commands: localCommands.slice(queued.length),
+    receipts: commands,
+    events: transcript.events,
+    sends: nativeSends,
   });
   return {
     sessions: streaming.sessions,
@@ -109,11 +120,10 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     /** Messages this device sent or queued that the host has not confirmed yet. */
     localCommands,
     queuedFollowUps,
+    /** Messages still on their way to the host; each unconfirmed one has its own Retry. */
+    outbox,
     queuedAttachments: Object.fromEntries(
-      [...queued, ...(pending ? [pending] : [])].map((command) => [
-        command.commandId,
-        command.attachmentRefs ?? [],
-      ]),
+      [...queued, ...pending].map((command) => [command.commandId, command.attachmentRefs ?? []]),
     ),
     work,
     workspace: streaming.workspace,
@@ -128,11 +138,10 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     attachments: attachments.attachments,
     multimodal: streaming.multimodal,
     sentAttachmentPreviews: attachments.sentAttachmentPreviews,
-    pending,
+    pending: pendingMessage,
     pendingText,
-    pendingAttachments: pending?.attachmentRefs,
+    pendingAttachments: pendingMessage?.attachmentRefs,
     receipt,
-    canRetry: nativeRetryAvailable(receipt),
     error: nativeConversationError(
       {
         action: error,
@@ -153,12 +162,7 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     canSteer: canSend && nativeSteerAvailable(session, snapshot?.pendingRequests),
     /** The proposal Implement is offered on, while a new session can start. */
     implementKey: implementReady
-      ? nativeImplementableKey(
-          session,
-          rows,
-          snapshot?.pendingRequests,
-          Boolean(pending) || queued.length > 0,
-        )
+      ? nativeImplementableKey(session, rows, snapshot?.pendingRequests, localCommands.length > 0)
       : undefined,
     implementing,
     steerable: nativeSessionSupportsSteer(session),
@@ -181,9 +185,9 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
 
 export function deriveComposerStatus(input: {
   session: NativeSessionInfo | undefined;
-  snapshot: ReturnType<typeof useNativeConversationStreaming>['snapshot'];
+  snapshot: { commands: readonly NativeCommandReceipt[] } | undefined;
   events: NativeSessionEvent[];
-  pending: PendingCommand | undefined;
+  pending: readonly PendingCommand[];
   attachments: readonly CompanionDraftAttachment[];
   pastes: readonly ComposerPaste[];
   draft: string;
@@ -191,21 +195,29 @@ export function deriveComposerStatus(input: {
   busy: boolean;
 }) {
   const sendLabel = nativeSendLabel(input.session?.state);
-  const receipt = input.snapshot?.commands.find(
-    (item) => item.commandId === input.pending?.commandId,
-  );
-  /** The pending message, until the conversation or the queued follow-ups show it. */
-  const pendingText =
-    input.pending &&
-    !isNativeReceiptActivelyQueued(receipt) &&
-    !nativeMessageShown(input.events, input.pending.commandId)
-      ? input.pending.text
-      : undefined;
+  const receiptOf = (command: PendingCommand | undefined) =>
+    input.snapshot?.commands.find((item) => item.commandId === command?.commandId);
+  // Until the host reports a message, the queued strip lists it as sending.
+  const pendingMessage = input.pending.find((command) => {
+    const received = receiptOf(command);
+    return (
+      received &&
+      !isNativeReceiptActivelyQueued(received) &&
+      !nativeMessageShown(input.events, command.commandId)
+    );
+  });
   const uploadingAttachments = input.attachments.some((item) => item.status === 'uploading');
-  const canSendInput = input.writable && !!sendLabel && !input.pending && !input.busy;
+  const canSendInput = input.writable && !!sendLabel && !input.busy;
   const canSend =
     canSendInput &&
     !uploadingAttachments &&
     (!!input.draft.trim() || input.attachments.length > 0 || input.pastes.length > 0);
-  return { sendLabel, receipt, pendingText, canSendInput, canSend };
+  return {
+    sendLabel,
+    pendingMessage,
+    receipt: receiptOf(pendingMessage),
+    pendingText: pendingMessage?.text,
+    canSendInput,
+    canSend,
+  };
 }

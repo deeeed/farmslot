@@ -8,7 +8,6 @@ import {
 import {
   appendNativePage,
   inlineConversationEvents,
-  nativeCommandLockSettled,
   type NativeConversationCache,
   type NativeConversationState,
   nativeHistoryQuery,
@@ -25,6 +24,7 @@ import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { observeNativeConversationResource } from '../native-session-observation.js';
 import { assertNativeWorkerViewPage, nativeWorkerViewPin } from '../native-worker-target.js';
 
+import { settlePendingCommands } from './native-session-view-outbox.js';
 import { jumpToSequence } from './native-session-view-outline.js';
 import {
   captureTimelineAnchors,
@@ -82,24 +82,6 @@ function clearResolvedApprovalResponses(
       );
     }
   }
-}
-
-function settleObservedLocalCommand(
-  host: NativeSessionViewState,
-  page: NativeSessionReadResult,
-  allowQueuedOrAccepted: boolean,
-): void {
-  if (!host.localCommand) return;
-  const receipt = page.commands.find(
-    (item) =>
-      item.commandId === host.localCommand?.commandId &&
-      item.generation === host.localCommand?.generation,
-  );
-  const events = allowQueuedOrAccepted ? host.transcript.events : page.events;
-  const settled =
-    (allowQueuedOrAccepted && (receipt?.queued || receipt?.accepted)) ||
-    nativeCommandLockSettled(host.localCommand, page.session.generation, receipt, events);
-  if (settled) host.releaseLocalCommand(receipt);
 }
 
 const rowsBefore = (entries: readonly NativeTimelineEntry[], sequence: number) =>
@@ -197,7 +179,7 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     host.pollError = isSupersededRead(state.error) ? '' : (state.error?.message ?? '');
     if (page && host.caughtUp) {
       clearResolvedApprovalResponses(host, page);
-      settleObservedLocalCommand(host, page, false);
+      settlePendingCommands(host, page, false);
       if (page.historyBefore > (page.scope?.startAfter ?? 0) && !page.openingPrompt) {
         const cache = conversations ?? getResourceCache()?.conversations;
         void cache?.resolveOpeningPrompt?.(target);
@@ -365,7 +347,7 @@ export async function pollFixtureHistory(host: NativeSessionViewState): Promise<
       host.reconcileQueuedCardReceipts();
       reconcileQueuedCommands(host, host.receipts, host.transcript.events);
       host.caughtUp = !page.hasMore;
-      settleObservedLocalCommand(host, page, true);
+      settlePendingCommands(host, page, true);
       host.followTimeline(before);
       await host.updateComplete;
       if (!page.hasMore) break;

@@ -24,6 +24,42 @@ farm-app .fa-active-runs-head {
   text-transform: uppercase;
   padding: 0 2px;
 }
+farm-app .fa-active-runs-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+farm-app [data-pinned-workers-freshness] {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: ${colors.bgCardHover};
+  color: ${colors.textMuted};
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: none;
+}
+farm-app .fa-active-runs-note {
+  margin: 0;
+  padding: 0 2px;
+  color: ${colors.textMuted};
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+farm-app .fa-active-runs-note button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: ${colors.accent};
+  font: inherit;
+  cursor: pointer;
+}
+farm-app .fa-active-runs-note button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 farm-app .fa-active-runs-empty {
   color: ${colors.textMuted};
   font-size: 11px;

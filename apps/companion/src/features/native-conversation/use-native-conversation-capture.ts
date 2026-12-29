@@ -232,7 +232,6 @@ export function useNativeConversationCapture(
         writable: vm.writable,
         canSendInput: vm.canSendInput,
         busy: vm.busy,
-        pending: Boolean(vm.pending),
       }),
     [
       selection.activeLiveCapture,
@@ -241,7 +240,6 @@ export function useNativeConversationCapture(
       options.hasUploadingAttachments,
       vm.busy,
       vm.canSendInput,
-      vm.pending,
       vm.writable,
     ],
   );

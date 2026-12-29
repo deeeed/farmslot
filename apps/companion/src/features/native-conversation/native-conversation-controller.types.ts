@@ -75,7 +75,6 @@ export interface ConversationConnectionContext {
 
 export type PersistControlsFn = (
   text: string,
-  command: PendingCommand | undefined,
   answered: string[],
   debounced?: boolean,
 ) => Promise<void>;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { Methods, type NativeSessionInfo, type NativeSessionSendResult } from '@farmslot/protocol';
+import type { NativeSessionInfo } from '@farmslot/protocol';
 import { nativeImplementPrompt } from '@farmslot/protocol/client-cache';
 
 import {
@@ -16,29 +16,24 @@ import {
   type ConversationSharedRefs,
   conversationStorage,
   errorMessage,
-  type GatewayClient,
   type NativeConversationParams,
   type PendingCommand,
 } from './native-conversation-controller.types';
 import { createPendingCommand } from './native-conversation-controller-helpers';
+import { deliverCommand } from './native-conversation-outbox';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
 import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
 import type { useNativeSessionResume } from './use-native-session-resume';
 import type { useNativeSessionSetup } from './use-native-session-setup';
 
-/** Sends a message already kept as its conversation's pending one. */
-export function deliverCommand(
-  client: NonNullable<GatewayClient>,
-  command: PendingCommand,
-  delivery?: 'steer',
-): Promise<NativeSessionSendResult> {
-  const { generation: _, attachmentRefs: _refs, origin: _origin, ...request } = command;
-  return client.request<NativeSessionSendResult>(
-    Methods.NATIVE_SESSION_SEND,
-    { ...request, ...(delivery ? { delivery } : {}) },
-    30_000,
-  );
-}
+const storageKeyOf = (conn: ConversationConnectionContext, next: NativeSessionInfo) =>
+  nativeConversationStorageKey({
+    profile: conn.profile,
+    gatewayUrl: conn.gatewayUrl,
+    principalId: conn.principalId,
+    node: next.executionNodeId,
+    sessionId: next.id,
+  });
 
 /** What another conversation opens with: a draft carried over, or its first pending message. */
 function saveConversationForSession(
@@ -46,16 +41,7 @@ function saveConversationForSession(
   next: NativeSessionInfo,
   content: SavedConversationControls<PendingCommand>,
 ): Promise<void> {
-  return conversationStorage.write(
-    nativeConversationStorageKey({
-      profile: conn.profile,
-      gatewayUrl: conn.gatewayUrl,
-      principalId: conn.principalId,
-      node: next.executionNodeId,
-      sessionId: next.id,
-    }),
-    JSON.stringify(content),
-  );
+  return conversationStorage.write(storageKeyOf(conn, next), JSON.stringify(content));
 }
 
 export function useNativeConversationLifecycle(input: {
@@ -79,7 +65,7 @@ export function useNativeConversationLifecycle(input: {
       text,
     );
     try {
-      await saveConversationForSession(conn, next, { draft: '', pending: command, responses: [] });
+      await saveConversationForSession(conn, next, { draft: '', outbox: [command], responses: [] });
     } catch (cause) {
       setError(
         `The session started, but its first message could not be saved: ${errorMessage(cause)}. Open it from the session list.`,
@@ -87,7 +73,7 @@ export function useNativeConversationLifecycle(input: {
       return false;
     }
     try {
-      await deliverCommand(conn.client!, command);
+      await deliverCommand(conn.client!, storageKeyOf(conn, next), command);
     } catch (cause) {
       // The pending command keeps its id when the conversation reconciles uncertain delivery.
       setError(`First-message delivery is unconfirmed: ${errorMessage(cause)}`);
@@ -195,7 +181,7 @@ export function useDevProofObserver(input: {
     historyQuery: streaming.historyQuery,
     commands: streaming.snapshot?.commands ?? [],
     draft: drafts.draft,
-    pendingCommandId: drafts.pending?.commandId,
+    pendingCommandId: drafts.pending.at(-1)?.commandId,
     pendingText,
     responses: drafts.responses,
     ready: drafts.ready,

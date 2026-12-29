@@ -12,41 +12,47 @@ import type { LocalCommand } from './native-session-view-types.js';
 
 type QueuedCommandsHost = Pick<NativeSessionViewState, 'queuedCommands' | 'sessionKey'>;
 
+/** `outbox`: sent by this browser, not yet in the host's queue or conversation. */
+type StoredCommandList = 'queued' | 'outbox';
+
 const storedCommandId = (item: unknown) =>
   item && typeof item === 'object' && 'commandId' in item
     ? Reflect.get(item, 'commandId')
     : undefined;
 
 /**
- * The session's saved queue records, shared by every tab on this browser profile. Unvalidated:
- * the reader checks each record against the session it opens.
+ * One of the session's saved command lists, shared by every tab on this browser profile.
+ * Unvalidated: the reader checks each record against the session it opens.
  */
-export function readStoredQueuedCommands(
+export function readStoredCommands(
   host: Pick<NativeSessionViewState, 'sessionKey'>,
+  list: StoredCommandList,
   sessionId: string,
 ): unknown[] {
-  const raw = safeLsGet(host.sessionKey(`queued:${sessionId}`));
+  const raw = safeLsGet(host.sessionKey(`${list}:${sessionId}`));
   try {
     const stored: unknown = raw ? JSON.parse(raw) : [];
     return Array.isArray(stored) ? stored : [];
   } catch {
-    // A corrupt entry only loses local text: the host receipts still list every queued message.
+    // A corrupt entry only loses local text: the host receipts still list every message it has.
     return [];
   }
 }
 
 /**
- * Writes this tab's changes into the saved queue by command id, keeping records another tab of
- * the same session saved meanwhile.
+ * Writes this tab's changes into a saved list by command id, keeping records another tab of the
+ * same session saved meanwhile. False when the browser refused the write.
  */
-function storeQueuedCommands(
-  host: QueuedCommandsHost,
+export function storeCommands(
+  host: Pick<NativeSessionViewState, 'sessionKey'>,
+  list: StoredCommandList,
   sessionId: string,
   changed: readonly LocalCommand[],
   removed: ReadonlySet<string> = new Set(),
-): void {
+  first = false,
+): boolean {
   const byId = new Map(changed.map((command) => [command.commandId, command]));
-  const stored = readStoredQueuedCommands(host, sessionId).flatMap((item) => {
+  const stored = readStoredCommands(host, list, sessionId).flatMap((item) => {
     const id = storedCommandId(item);
     if (typeof id !== 'string') return [item];
     if (removed.has(id)) return [];
@@ -54,10 +60,11 @@ function storeQueuedCommands(
     byId.delete(id);
     return [replacement ?? item];
   });
-  const next = [...stored, ...byId.values()];
-  const key = host.sessionKey(`queued:${sessionId}`);
-  if (next.length) safeLsSet(key, JSON.stringify(next));
-  else safeLsRemove(key);
+  const next = first ? [...byId.values(), ...stored] : [...stored, ...byId.values()];
+  const key = host.sessionKey(`${list}:${sessionId}`);
+  if (next.length) return safeLsSet(key, JSON.stringify(next));
+  safeLsRemove(key);
+  return true;
 }
 
 /**
@@ -82,8 +89,8 @@ function withReceiptText(command: LocalCommand, receipt: NativeCommandReceipt): 
 }
 
 /**
- * Moves the pending message into the queue once the host holds it there, so the composer can queue
- * the next one and the queued strip is its only bubble. A queued message keeps the host's latest
+ * Moves each pending message into the queue once the host holds it there, so the queued strip is
+ * its only bubble. A queued message keeps the host's latest
  * text and leaves when it settles; one the host dropped unsent returns that text to the composer
  * (a card's reply does not).
  */
@@ -98,12 +105,13 @@ export function reconcileQueuedCommands(
     receipts.find(
       (item) => item.commandId === command.commandId && item.generation === command.generation,
     );
-  const local = host.localCommand;
-  const moved =
-    local && local.generation === generation && isNativeReceiptActivelyQueued(receiptOf(local));
+  const moved = host.pendingCommands.filter(
+    (command) =>
+      command.generation === generation && isNativeReceiptActivelyQueued(receiptOf(command)),
+  );
   const settled: NativeCommandReceipt[] = [];
   const removed = new Set<string>();
-  const changed: LocalCommand[] = moved ? [local] : [];
+  const changed: LocalCommand[] = [...moved];
   const returned: string[] = [];
   const kept = host.queuedCommands.flatMap((command) => {
     const receipt = receiptOf(command);
@@ -120,12 +128,12 @@ export function reconcileQueuedCommands(
     return [];
   });
   if (!changed.length && !removed.size) return;
-  host.queuedCommands = moved ? [...kept, local] : kept;
-  storeQueuedCommands(host, host.selectedId, changed, removed);
-  if (moved) {
-    host.localCommand = undefined;
-    safeLsRemove(host.sessionKey(`command:${host.selectedId}`));
-    safeLsRemove(host.legacyCopilotSessionKey(`command:${host.selectedId}`));
+  host.queuedCommands = [...kept, ...moved];
+  storeCommands(host, 'queued', host.selectedId, changed, removed);
+  if (moved.length) {
+    host.pendingCommands = host.pendingCommands.filter((command) => !moved.includes(command));
+    const movedIds = new Set(moved.map((command) => command.commandId));
+    storeCommands(host, 'outbox', host.selectedId, [], movedIds);
   }
   if (settled.length) host.reconcileQueuedCardReceipts(settled);
   if (!returned.length) return;
@@ -146,5 +154,5 @@ export function updateQueuedCommandText(
   host.queuedCommands = host.queuedCommands.map((command) =>
     command === edited ? current : command,
   );
-  storeQueuedCommands(host, edited.sessionId, [current]);
+  storeCommands(host, 'queued', edited.sessionId, [current]);
 }

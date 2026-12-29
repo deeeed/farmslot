@@ -269,6 +269,125 @@ export function resolveNativeQueuedFollowUps(
   return items;
 }
 
+/** `waiting`: an earlier message of the session is still unanswered, so this one was not sent. */
+export type NativeSendState =
+  | { phase: 'waiting' | 'sending' | 'answered' }
+  | { phase: 'failed'; error: string };
+
+/**
+ * A client's `native.session.send` requests. Each session's go out one at a time, in the order they
+ * were queued; a failed one does not hold up the next. Nothing here survives a reload.
+ */
+export class NativeSendQueue {
+  /** Changes with every state, for a view that reads this as an external store. */
+  revision = 0;
+  private readonly lanes = new Map<string, Promise<unknown>>();
+  private readonly sends = new Map<string, NativeSendState>();
+  private readonly listeners = new Set<() => void>();
+
+  state(commandId: string): NativeSendState | undefined {
+    return this.sends.get(commandId);
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  /** Settled or dismissed. One still waiting for its turn is then never sent. */
+  forget(commandId: string): void {
+    if (this.sends.delete(commandId)) this.notify();
+  }
+
+  /** Rejects with the request's error; undefined when the message was forgotten before its turn. */
+  run<T>(session: string, commandId: string, request: () => Promise<T>): Promise<T | undefined> {
+    this.sends.set(commandId, { phase: 'waiting' });
+    const send = async () => {
+      if (!this.sends.has(commandId)) return undefined;
+      this.update(commandId, { phase: 'sending' });
+      try {
+        const result = await request();
+        this.update(commandId, { phase: 'answered' });
+        return result;
+      } catch (error) {
+        this.update(commandId, {
+          phase: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    };
+    const previous = this.lanes.get(session);
+    const turn = previous ? previous.then(send, send) : send();
+    this.lanes.set(session, turn);
+    const done = () => {
+      if (this.lanes.get(session) === turn) this.lanes.delete(session);
+    };
+    void turn.then(done, done);
+    return turn;
+  }
+
+  private update(commandId: string, state: NativeSendState): void {
+    if (!this.sends.has(commandId)) return;
+    this.sends.set(commandId, state);
+    this.notify();
+  }
+
+  private notify(): void {
+    this.revision += 1;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+/** One message still on its way to the host, listed after the host's own queue. */
+export interface NativeOutboxItem {
+  commandId: string;
+  text: string;
+  attachmentCount: number;
+  /** `unconfirmed`: the host may or may not have it. Sending the same command again is safe. */
+  state: 'sending' | 'unconfirmed';
+  deliveryLabel: string;
+  error?: string;
+}
+
+/**
+ * The messages this client sent that the host has not reported yet, in send order. A message leaves
+ * once a receipt or the conversation shows it. One the queue does not know, as after a reload, got
+ * no answer here, so its delivery is unconfirmed.
+ */
+export function resolveNativeOutbox(input: {
+  session?: Pick<NativeSessionInfo, 'generation'>;
+  commands: readonly NativeLocalCommand[];
+  receipts: readonly NativeCommandReceipt[];
+  events: NativeSessionEvent[];
+  sends: Pick<NativeSendQueue, 'state'>;
+}): NativeOutboxItem[] {
+  const { session, commands, receipts, events, sends } = input;
+  return commands
+    .filter(
+      (command) =>
+        command.generation === session?.generation &&
+        !receipts.some((receipt) => receipt.commandId === command.commandId) &&
+        !nativeMessageShown(events, command.commandId),
+    )
+    .map((command) => {
+      const send = sends.state(command.commandId);
+      const item = {
+        commandId: command.commandId,
+        text: command.text,
+        attachmentCount: command.attachments?.length ?? 0,
+      };
+      if (send && send.phase !== 'failed')
+        return { ...item, state: 'sending', deliveryLabel: 'Sending…' };
+      return {
+        ...item,
+        state: 'unconfirmed',
+        deliveryLabel: 'Delivery unconfirmed',
+        ...(send ? { error: send.error } : {}),
+      };
+    });
+}
+
 /**
  * The tool call a steered message waits on. The host records a mid-turn steer as submitted (and
  * writes its `command.submitted`) before the runner takes it; the runner reads it only once the

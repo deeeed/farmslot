@@ -14,10 +14,9 @@ type Controller = ReturnType<typeof useNativeConversationController>;
 export function skillSessionDelivery(vm: {
   writable: boolean;
   connected: boolean;
-  pending: object | undefined;
   session: object | undefined;
 }): 'message' | 'draft-tokens' {
-  return vm.writable && vm.connected && !vm.pending && vm.session ? 'message' : 'draft-tokens';
+  return vm.writable && vm.connected && vm.session ? 'message' : 'draft-tokens';
 }
 
 /**

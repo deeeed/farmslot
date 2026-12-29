@@ -25,6 +25,8 @@ const sentRequests: Array<{ method: string; params: Record<string, unknown> }> =
 let failAttachmentUpload = false;
 const createRequests: unknown[] = [];
 let uploadGate: Promise<void> | undefined;
+/** Holds or fails one message's delivery, by its text. */
+const deliveries = new Map<unknown, Promise<void>>();
 let resumedSession: NativeSessionReadResult['session'] | undefined;
 
 const mockClient = {
@@ -42,6 +44,7 @@ const mockClient = {
       await uploadGate;
       return { ...params, kind: 'document', receivedBytes: params.byteLength, complete: true };
     }
+    if (method === Methods.NATIVE_SESSION_SEND) await deliveries.get(params.text);
     return { commandId: String(params.commandId ?? 'cmd-1'), submitted: true, queued: false };
   },
 };
@@ -218,11 +221,10 @@ mock.module('../../lib/native-conversation', {
       allowed: boolean;
       connected: boolean;
     }) => allowed && connected && readyOverride,
-    nativeRetryAvailable: () => false,
     planIncomingDraftRequest: () => ({ action: 'ignore' as const }),
     resolveRestoredConversationControls: () => ({
       draft: '',
-      pending: undefined,
+      pending: [],
       queued: [],
       responses: [],
       appliedSeq: undefined,
@@ -468,4 +470,141 @@ test('a send whose upload outlasts its conversation leaves the next one alone an
     await act(async () => root.unmount());
     dom.restore();
   }
+});
+
+async function withMountedController(
+  sessionId: string,
+  run: (
+    current: () => Awaited<ReturnType<typeof renderController>>,
+    send: (text: string) => Promise<void>,
+  ) => Promise<void>,
+) {
+  storageMap.clear();
+  sentRequests.length = 0;
+  connectionStatus = 'connected';
+  hasClient = true;
+  readyOverride = true;
+  const { useNativeConversationController } = await import('./use-native-conversation-controller');
+  let controller!: ReturnType<typeof useNativeConversationController>;
+  const Host = () => {
+    controller = useNativeConversationController({ sessionId, executionNodeId: 'local' });
+    return null;
+  };
+  Object.assign(globalThis, { __DEV__: false });
+  const dom = installMinimalDom();
+  const root = createRoot(dom.container);
+  try {
+    await act(async () => root.render(React.createElement(Host)));
+    await run(
+      () => controller,
+      async (text) => {
+        await act(async () => controller.actions.setDraft(text));
+        assert.equal(controller.viewModel.canSend, true, `"${text}" can be sent`);
+        await act(async () => {
+          void controller.actions.send();
+        });
+        assert.equal(controller.viewModel.draft, '', 'the composer is free at once');
+      },
+    );
+  } finally {
+    deliveries.clear();
+    await act(async () => root.unmount());
+    dom.restore();
+  }
+}
+const sentTexts = () =>
+  sentRequests
+    .filter((req) => req.method === Methods.NATIVE_SESSION_SEND)
+    .map((req) => req.params.text);
+const savedOutbox = (sessionId: string) => {
+  const saved = JSON.parse(
+    storageMap.get(STORAGE_KEY.replace('copilot-session', sessionId)) ?? '{}',
+  ) as { outbox?: { text: string }[] };
+  return (saved.outbox ?? []).map((item) => item.text);
+};
+
+test('messages queue while the first is still being delivered, and go out in order', async () => {
+  await withMountedController('fifo', async (current, send) => {
+    let answerFirst!: () => void;
+    deliveries.set('one', new Promise((resolve) => (answerFirst = resolve)));
+    for (const text of ['one', 'two', 'three']) await send(text);
+    assert.deepEqual(sentTexts(), ['one'], 'the next waits for the first answer');
+    assert.deepEqual(
+      current().viewModel.outbox.map((item) => [item.text, item.deliveryLabel]),
+      [
+        ['one', 'Sending…'],
+        ['two', 'Sending…'],
+        ['three', 'Sending…'],
+      ],
+    );
+    assert.deepEqual(savedOutbox('fifo'), ['one', 'two', 'three']);
+    await act(async () => answerFirst());
+    assert.deepEqual(sentTexts(), ['one', 'two', 'three']);
+  });
+});
+
+test('a message the host answered but does not show yet leaves the composer free', async () => {
+  await withMountedController('unaccepted', async (current, send) => {
+    await send('one');
+    assert.deepEqual(sentTexts(), ['one']);
+    assert.equal(current().viewModel.outbox.length, 1, 'answered, no receipt yet');
+    await send('two');
+    assert.deepEqual(sentTexts(), ['one', 'two']);
+  });
+});
+
+test('an unconfirmed delivery offers Retry and Dismiss on that message alone', async () => {
+  await withMountedController('unconfirmed', async (current, send) => {
+    const states = () =>
+      current().viewModel.outbox.map((item) => [item.text, item.state, item.error]);
+    let failFirst!: (cause: Error) => void;
+    deliveries.set('one', new Promise((_, reject) => (failFirst = reject)));
+    await send('one');
+    await send('two');
+    await act(async () => failFirst(new Error('Request timed out')));
+    assert.deepEqual(sentTexts(), ['one', 'two'], 'the follow-up still goes out');
+    assert.deepEqual(states(), [
+      ['one', 'unconfirmed', 'Request timed out'],
+      ['two', 'sending', undefined],
+    ]);
+    assert.equal(current().viewModel.error, '');
+    await send('three');
+
+    const id = current().viewModel.outbox[0]!.commandId;
+    deliveries.set('one', Promise.reject(new Error('Still unreachable')));
+    await act(async () => current().actions.retry(id));
+    const attempts = sentRequests.filter((req) => req.params.text === 'one');
+    assert.deepEqual(
+      attempts.map((req) => req.params.commandId),
+      [id, id],
+      'a retry repeats the same command',
+    );
+    assert.deepEqual(states()[0], ['one', 'unconfirmed', 'Still unreachable']);
+
+    await act(async () => current().actions.dismiss(id));
+    assert.deepEqual(
+      states().map(([text]) => text),
+      ['two', 'three'],
+    );
+    assert.deepEqual(savedOutbox('unconfirmed'), ['two', 'three']);
+  });
+});
+
+test('a message still waiting when the connection changes goes back to the composer', async () => {
+  await withMountedController('reconnected', async (current, send) => {
+    let answerFirst!: () => void;
+    deliveries.set('one', new Promise((resolve) => (answerFirst = resolve)));
+    await send('one');
+    await send('two');
+    await act(async () => current().actions.setDraft('typed since'));
+    try {
+      mockClient.connectionGeneration = 2;
+      await act(async () => answerFirst());
+    } finally {
+      mockClient.connectionGeneration = 1;
+    }
+    assert.deepEqual(sentTexts(), ['one']);
+    assert.equal(current().viewModel.draft, 'two\n\ntyped since');
+    assert.deepEqual(savedOutbox('reconnected'), ['one']);
+  });
 });

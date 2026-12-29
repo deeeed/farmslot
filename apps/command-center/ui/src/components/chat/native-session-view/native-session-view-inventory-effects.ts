@@ -26,12 +26,9 @@ import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
 import { chooseLaunch } from './native-session-view-launch-effects.js';
 import { dropFilledLaunch, settleLaunch } from './native-session-view-launch-memory.js';
-import {
-  parseStoredLocalCommand,
-  resolveDefaultLaunchChoice,
-  storedLocalCommand,
-} from './native-session-view-model.js';
-import { readStoredQueuedCommands } from './native-session-view-sent-commands.js';
+import { resolveDefaultLaunchChoice, storedLocalCommand } from './native-session-view-model.js';
+import { loadPendingCommands } from './native-session-view-outbox.js';
+import { readStoredCommands } from './native-session-view-sent-commands.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { disclosureFields, restoredFolds } from './native-session-view-types.js';
 import { subagentSelectionField } from './native-session-view-url-bindings.js';
@@ -133,7 +130,7 @@ export async function connectSessionState(host: NativeSessionViewState): Promise
 }
 
 function recoverFixedTargetFirstPrompt(host: NativeSessionViewState): void {
-  if (!host.fixedTarget || host.compact || !host.selectedId || host.localCommand) return;
+  if (!host.fixedTarget || host.compact || !host.selectedId || host.pendingCommands.length) return;
   const launchKey = draftAttachmentsKey(host, true);
   const attached = readDraftAttachments(launchKey);
   if (attached.length) {
@@ -177,29 +174,14 @@ export function loadLocalSessionState(host: NativeSessionViewState): void {
     host.draft = draftWithContext(host.draft, context);
     safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
   }
-  const raw =
-    safeLsGet(host.sessionKey(`command:${host.selectedId}`)) ??
-    (host.fixedTarget
-      ? safeLsGet(host.legacyCopilotSessionKey(`command:${host.selectedId}`))
-      : null);
-  host.localCommand = undefined;
   loadQueuedCommands(host);
-  host.invalidDelivery = false;
-  if (raw) {
-    const parsed = parseStoredLocalCommand(raw, host.selectedId, host.selectedNodeId);
-    if (parsed.command) {
-      host.localCommand = parsed.command;
-    } else if (parsed.error) {
-      host.invalidDelivery = true;
-      host.error = parsed.error;
-    }
-  }
+  loadPendingCommands(host);
   recoverFixedTargetFirstPrompt(host);
 }
 
 /** Restores the messages this client left in the selected session's host queue. */
 function loadQueuedCommands(host: NativeSessionViewState): void {
-  host.queuedCommands = readStoredQueuedCommands(host, host.selectedId).flatMap(
+  host.queuedCommands = readStoredCommands(host, 'queued', host.selectedId).flatMap(
     (item) => storedLocalCommand(item, host.selectedId, host.selectedNodeId) ?? [],
   );
 }

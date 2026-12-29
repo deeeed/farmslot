@@ -62,7 +62,7 @@ import {
 import { resolveDraftSlashState, toggleQuietTurn } from './native-session-view-composer-effects.js';
 import { renderPastePreview } from './native-session-view-composer-extras.js';
 import { renderSessionComposer } from './native-session-view-composer-renderers.js';
-import { renderPendingLocalCommand } from './native-session-view-entry-renderers.js';
+import { renderPendingCommands } from './native-session-view-entry-renderers.js';
 import { renderNewSessionView } from './native-session-view-launch-renderers.js';
 import {
   computeCanResume,
@@ -70,6 +70,7 @@ import {
   computeCanStop,
   getCachedArtifacts,
 } from './native-session-view-model.js';
+import { lastSentReceipt, sessionOutbox } from './native-session-view-outbox.js';
 import {
   jumpToSequence,
   renderSessionOutline,
@@ -247,13 +248,10 @@ function renderActiveSessionBody(
   });
   const queuedFollowUps = resolveNativeQueuedFollowUps({
     session,
-    localCommand: [...host.queuedCommands, ...(host.localCommand ? [host.localCommand] : [])],
+    localCommand: [...host.queuedCommands, ...host.pendingCommands],
     receipts: host.receipts,
     events: host.transcript.events,
   });
-  const lastReceipt = host.localCommand
-    ? host.receipts.find((receipt) => receipt.commandId === host.localCommand?.commandId)
-    : host.receipts.at(-1);
   return html`
     ${renderSessionIdentityBar(host, session, sessionAnalytics)}
     ${renderSessionLayout(
@@ -293,7 +291,7 @@ function renderActiveSessionBody(
                 ),
               historyWindow,
             )}
-            ${renderPendingLocalCommand(host, session, lastReceipt)}
+            ${renderPendingCommands(host)}
             ${!host.transcript.events.length
               ? host.caughtUp
                 ? html`<p class="empty">Send a task to begin.</p>`
@@ -311,10 +309,11 @@ function renderActiveSessionBody(
           session,
           composerState,
           queuedFollowUps,
+          outbox: sessionOutbox(host),
           canStop,
           slashMatches,
           contextFill,
-          lastReceipt,
+          lastReceipt: lastSentReceipt(host),
           canResume: computeCanResume(host, session),
         })}
       </section>`,
@@ -439,7 +438,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const historyWindow = buildNativeHistoryWindowSummary(host.historyObservation) ?? null;
   host.implementKey =
     session && implementable
-      ? nativeImplementableKey(session, rows, host.requests, Boolean(host.localCommand))
+      ? nativeImplementableKey(session, rows, host.requests, host.pendingCommands.length > 0)
       : undefined;
   const readError = host.pollError || host.inventoryError || host.catalogError;
   const headerContext = buildHeaderContext(

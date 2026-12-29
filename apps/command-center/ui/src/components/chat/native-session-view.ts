@@ -50,11 +50,8 @@ import {
 } from './native-session-view/native-session-view-chrome-renderers.js';
 import {
   canSubmitPrompt,
-  deliverLocalCommand,
-  editQueuedCommand,
   handleSelectSlashCommand,
   prepareUnsentDraft,
-  releaseLocalCommand,
   sendNativeMessage,
   submitPrompt,
   takeUnsentDraft,
@@ -115,6 +112,7 @@ import {
   sessionStorageKeyForView,
   storageKeyForView,
 } from './native-session-view/native-session-view-model.js';
+import { deliverLocalCommand } from './native-session-view/native-session-view-outbox.js';
 import {
   followTimeline,
   revealNewRequests,
@@ -365,20 +363,14 @@ export class NativeSessionView extends NativeSessionViewState {
   send(delivery?: 'steer') {
     return sendNativeMessage(this, delivery);
   }
-  deliver(command: LocalCommand, delivery?: 'steer'): Promise<NativeSessionSendResult | undefined> {
-    return deliverLocalCommand(this, command, delivery);
-  }
-  releaseLocalCommand(receipt?: NativeCommandReceipt) {
-    releaseLocalCommand(this, receipt);
+  deliver(command: LocalCommand): Promise<NativeSessionSendResult | undefined> {
+    return deliverLocalCommand(this, command);
   }
   setApprovalMode(approvalMode: NativeApprovalMode) {
     return setSessionApprovalMode(this, approvalMode);
   }
   implement(plan: string) {
     return implementPlan(this, plan);
-  }
-  editQueued() {
-    return editQueuedCommand(this);
   }
   respond(event: NativeSessionEvent, response: NativeSessionResponse) {
     return respondToRequest(this, event, response);

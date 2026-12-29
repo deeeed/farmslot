@@ -54,3 +54,17 @@ test('a real error stays visible during retry and clears after success or scope 
   t.mock.timers.tick(2000);
   assert.equal(notice.visible, undefined);
 });
+
+test('a longer grace period hides slow refreshes and still shows an error at once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const notice = new ReadNoticeDelay(() => {}, 10_000);
+  notice.update({ kind: 'saved', text: 'Saved workers, 4s old.' });
+  t.mock.timers.tick(9_999);
+  assert.equal(notice.visible, undefined);
+  t.mock.timers.tick(1);
+  assert.deepEqual(notice.visible, { kind: 'saved', text: 'Saved workers, 4s old.' });
+  notice.clear();
+  const error = { kind: 'error' as const, text: 'Could not read workers' };
+  notice.update(error);
+  assert.deepEqual(notice.visible, error);
+});

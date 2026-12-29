@@ -51,7 +51,7 @@ function activityInput(
     receipts: host.receipts,
     pendingRequests: host.requests,
     watches: host.sessionWatches.watches,
-    localCommand: [...host.queuedCommands, ...(host.localCommand ? [host.localCommand] : [])],
+    localCommand: [...host.queuedCommands, ...host.pendingCommands],
   };
 }
 
@@ -73,7 +73,7 @@ export function resolveActivityPanel(
     host.requests,
     host.sessionWatches.watches,
     host.sessionWatches.error,
-    host.localCommand,
+    host.pendingCommands,
     host.queuedCommands,
     canInterrupt,
     controlsDisabled,

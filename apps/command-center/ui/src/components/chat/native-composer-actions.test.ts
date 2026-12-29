@@ -532,3 +532,25 @@ test('renderQueuedFollowUpsStrip renders expandable details for remote receipt t
     /<summary[\s\S]*?data-testid="native-queued-cancel"[\s\S]*?<\/summary>/,
   );
 });
+
+test('the strip shows a message on its way even when the host queues nothing', () => {
+  const html = litText(
+    renderQueuedFollowUpsStrip({
+      items: [],
+      outbox: [
+        {
+          commandId: 'cmd-1',
+          text: 'first',
+          attachmentCount: 0,
+          state: 'sending',
+          deliveryLabel: 'Sending…',
+        },
+      ],
+      disabled: false,
+      onSteer: () => undefined,
+      onCancel: () => undefined,
+    }),
+  );
+  assert.match(html, /Queued \(1\)[\s\S]*first[\s\S]*Sending…/);
+  assert.doesNotMatch(html, /native-outbox-retry/);
+});

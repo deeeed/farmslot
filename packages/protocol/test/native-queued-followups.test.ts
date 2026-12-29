@@ -13,6 +13,8 @@ import {
   NATIVE_QUEUED_FALLBACK_LABEL,
   NATIVE_QUEUED_TEXT_MAX_BYTES,
   nativeQueuedRowStatus,
+  NativeSendQueue,
+  resolveNativeOutbox,
   resolveNativeQueuedFollowUps,
   summarizeNativeQueuedFollowUp,
 } from '../src/native-session-models/queued-followups.js';
@@ -343,4 +345,84 @@ test('compact queued strip shows one header count and only non-default row statu
     events: [],
   });
   assert.deepEqual(items.map(nativeQueuedRowStatus), [undefined, 'Interrupting turn to send next']);
+});
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('sends of a session go out one at a time, in order, and a failed one does not hold up the next', async () => {
+  const queue = new NativeSendQueue();
+  const started: string[] = [];
+  const settle = new Map<string, { resolve: () => void; reject: (cause: Error) => void }>();
+  const send = (session: string, id: string) =>
+    queue
+      .run(session, id, () => {
+        started.push(id);
+        return new Promise<string>((resolve, reject) =>
+          settle.set(id, { resolve: () => resolve(id), reject }),
+        );
+      })
+      .catch((cause: Error) => cause.message);
+  const first = send('a', 'one');
+  const second = send('a', 'two');
+  const third = send('a', 'three');
+  void send('b', 'other');
+  assert.deepEqual(started, ['one', 'other'], 'sessions do not wait for each other');
+  assert.deepEqual(queue.state('two'), { phase: 'waiting' });
+
+  settle.get('one')!.reject(new Error('timed out'));
+  assert.equal(await first, 'timed out');
+  await tick();
+  assert.deepEqual(queue.state('one'), { phase: 'failed', error: 'timed out' });
+  assert.deepEqual(started, ['one', 'other', 'two']);
+
+  queue.forget('three');
+  settle.get('two')!.resolve();
+  assert.equal(await second, 'two');
+  assert.equal(await third, undefined, 'forgotten before its turn, so never sent');
+  assert.deepEqual(started, ['one', 'other', 'two']);
+});
+
+test('the outbox lists messages the host has not reported, each with its own state', async () => {
+  const queue = new NativeSendQueue();
+  const change = { count: 0 };
+  queue.subscribe(() => (change.count += 1));
+  await queue
+    .run('a', 'failed', () => Promise.reject(new Error('timed out')))
+    .catch(() => undefined);
+  void queue.run('a', 'sending', () => new Promise(() => undefined));
+  assert.ok(change.count > 0);
+  const command = (commandId: string, generation = 'gen-1') => ({
+    commandId,
+    generation,
+    text: commandId,
+  });
+  const items = resolveNativeOutbox({
+    session: { generation: 'gen-1' },
+    commands: [
+      command('failed'),
+      command('sending'),
+      command('reloaded'),
+      command('received'),
+      command('old', 'gen-0'),
+    ],
+    receipts: [
+      {
+        commandId: 'received',
+        generation: 'gen-1',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+      },
+    ],
+    events: [],
+    sends: queue,
+  });
+  assert.deepEqual(
+    items.map((item) => [item.commandId, item.state, item.error]),
+    [
+      ['failed', 'unconfirmed', 'timed out'],
+      ['sending', 'sending', undefined],
+      ['reloaded', 'unconfirmed', undefined],
+    ],
+  );
 });

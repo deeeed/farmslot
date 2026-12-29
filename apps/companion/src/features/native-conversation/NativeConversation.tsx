@@ -321,7 +321,7 @@ export function NativeConversation({
   useEffect(() => {
     if (!quickSendRequest || quickSendRequest.seq <= handledQuickSendSeqRef.current) return;
     if (!screen.viewModel.session || !screen.viewModel.connected) return;
-    if (screen.viewModel.canSendInput && !screen.viewModel.busy && !screen.viewModel.pending) {
+    if (screen.viewModel.canSendInput && !screen.viewModel.busy) {
       handledQuickSendSeqRef.current = quickSendRequest.seq;
       void effectiveActions.send(undefined, quickSendRequest.text);
     } else if (screen.viewModel.writable) {
@@ -338,7 +338,6 @@ export function NativeConversation({
     screen.viewModel.canSendInput,
     screen.viewModel.connected,
     screen.viewModel.draft,
-    screen.viewModel.pending,
     screen.viewModel.session,
     screen.viewModel.writable,
   ]);

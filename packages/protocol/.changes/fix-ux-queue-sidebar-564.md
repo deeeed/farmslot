@@ -1,0 +1,1 @@
+- `NativeSendQueue` sends each session's messages one at a time, in order; a failed one does not hold up the next. `resolveNativeOutbox` lists the messages the host has not reported yet as sending or unconfirmed.

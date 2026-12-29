@@ -19,6 +19,7 @@ import {
   RECONNECTING_NOTICE,
   resolveConversationNode,
 } from './native-conversation-controller-helpers';
+import { useNativeSendUpdates } from './native-conversation-outbox';
 import { buildConversationViewModel, deriveComposerStatus } from './native-conversation-view-model';
 import { useNativeConversationActions } from './use-native-conversation-actions';
 import { useNativeConversationAttachments } from './use-native-conversation-attachments';
@@ -208,7 +209,8 @@ function useStableControllerActions(inputs: {
         ref.current.attachments.removeAttachment(...args),
       retryAttachment: (...args: Parameters<typeof inputs.attachments.retryAttachment>) =>
         ref.current.attachments.retryAttachment(...args),
-      retry: () => ref.current.actions.retry(),
+      retry: (commandId: string) => ref.current.actions.retry(commandId),
+      dismiss: (commandId: string) => ref.current.actions.dismiss(commandId),
       cancelQueued: (...args: Parameters<typeof inputs.actions.cancelQueued>) =>
         ref.current.actions.cancelQueued(...args),
       editQueued: (...args: Parameters<typeof inputs.actions.editQueued>) =>
@@ -296,6 +298,7 @@ export function useNativeConversationController(params: NativeConversationParams
     sendTextRef: actions.sendTextRef,
     alive: refs.alive,
   });
+  useNativeSendUpdates();
   const composerStatus = deriveComposerStatus({
     session: streaming.session,
     snapshot: streaming.snapshot,

@@ -423,10 +423,9 @@ test('native Default sends the selected node model after switching execution nod
 /** The private state and methods the tests drive. */
 interface View {
   draft: string;
-  localCommand?: { commandId: string; text: string };
+  pendingCommands: Array<{ commandId: string; text: string }>;
   queuedCommands: Array<{ commandId: string; text: string; editedText?: string }>;
   poll(): Promise<void>;
-  editQueued(): Promise<void>;
   sessionKey(suffix: string): string;
 }
 
@@ -487,16 +486,18 @@ function makeView(receipt: NativeCommandReceipt, draft: string, generation?: str
     responseAttempts: new Set<string>(),
     draft,
     queuedCommands: [],
-    localCommand: {
-      sessionId: 'session',
-      executionNodeId: 'local',
-      generation: 'generation',
-      commandId: 'queued',
-      text,
-    },
+    pendingCommands: [
+      {
+        sessionId: 'session',
+        executionNodeId: 'local',
+        generation: 'generation',
+        commandId: 'queued',
+        text,
+      },
+    ],
   });
   stored.clear();
-  stored.set(view.sessionKey('command:session'), JSON.stringify(view.localCommand));
+  stored.set(view.sessionKey('outbox:session'), JSON.stringify(view.pendingCommands));
   return view;
 }
 
@@ -512,16 +513,16 @@ const receipt = (submitted: boolean): NativeCommandReceipt => ({
 test('a queued message the session closed before taking goes back to the composer', async () => {
   const view = makeView(receipt(false), 'typed meanwhile');
   await view.poll();
-  assert.equal(view.localCommand, undefined);
+  assert.deepEqual(view.pendingCommands, []);
   assert.equal(view.draft, `${text}\n\ntyped meanwhile`);
   assert.equal(stored.get(view.sessionKey('draft:session')), view.draft);
-  assert.equal(stored.has(view.sessionKey('command:session')), false);
+  assert.equal(stored.has(view.sessionKey('outbox:session')), false);
 });
 
 test('a delivered message that failed stays out of the composer', async () => {
   const view = makeView(receipt(true), '');
   await view.poll();
-  assert.equal(view.localCommand, undefined);
+  assert.deepEqual(view.pendingCommands, []);
   assert.equal(view.draft, '');
   assert.equal(stored.has(view.sessionKey('draft:session')), false);
 });
@@ -536,7 +537,7 @@ test('a queued message a resume carried into the new generation stays out of the
   };
   const view = makeView(carried, '', 'resumed');
   await view.poll();
-  assert.equal(view.localCommand, undefined);
+  assert.deepEqual(view.pendingCommands, []);
   assert.equal(view.draft, '');
 });
 
@@ -552,12 +553,12 @@ test('a host-queued message frees the composer, and a dropped one goes back to i
   const view = makeView(waiting, '');
   await view.poll();
   // The strip shows it from here on; no pending bubble or input lock holds it.
-  assert.equal(view.localCommand, undefined);
+  assert.deepEqual(view.pendingCommands, []);
   assert.deepEqual(
     view.queuedCommands.map((command) => command.commandId),
     ['queued'],
   );
-  assert.equal(stored.has(view.sessionKey('command:session')), false);
+  assert.equal(stored.has(view.sessionKey('outbox:session')), false);
   assert.ok(stored.get(view.sessionKey('queued:session'))?.includes('"queued"'));
 
   Object.assign(view, {
@@ -627,7 +628,7 @@ test('a long edit from another client goes back as the host preview, marked inco
   assert.equal(item?.inlineEditable, false);
   const { saveQueuedEdit, startQueuedEdit } =
     await import('./native-session-view/native-session-view-queued-effects.js');
-  const host = view as InstanceType<typeof NativeSessionView>;
+  const host = view as View & InstanceType<typeof NativeSessionView>;
   const requests: string[] = [];
   Object.assign(view, {
     session: editable,
@@ -662,7 +663,11 @@ test("a local edit clears another client's edit, and saved records keep string e
   const { updateQueuedCommandText } =
     await import('./native-session-view/native-session-view-sent-commands.js');
   const { storedLocalCommand } = await import('./native-session-view/native-session-view-model.js');
-  updateQueuedCommandText(view as InstanceType<typeof NativeSessionView>, 'queued', 'Edited here.');
+  updateQueuedCommandText(
+    view as View & InstanceType<typeof NativeSessionView>,
+    'queued',
+    'Edited here.',
+  );
   assert.equal(view.queuedCommands[0]?.editedText, undefined);
   Object.assign(view, { fixture: { read: async () => page(receipt(false)) } });
   await view.poll();
@@ -791,13 +796,21 @@ test('Edit removes the queued message, and the composer gets its text back', asy
         },
       },
     });
-    await view.editQueued();
+    const { cancelQueuedFollowUp } =
+      await import('./native-session-view/native-session-view-composer-effects.js');
+    const [item] = resolveNativeQueuedFollowUps({
+      session: { ...session, state: 'running' },
+      localCommand: [],
+      receipts: [queued],
+      events: [],
+    });
+    await cancelQueuedFollowUp(view as View & InstanceType<typeof NativeSessionView>, item!);
     return view;
   };
   // A session on an older host cannot remove it: no request, and the message stays.
   const older = await edit(false);
   assert.deepEqual(requests, []);
-  assert.equal(older.localCommand?.commandId, 'queued');
+  assert.equal(older.pendingCommands[0]?.commandId, 'queued');
   const view = await edit(true);
   assert.deepEqual(requests, [
     [
@@ -806,7 +819,7 @@ test('Edit removes the queued message, and the composer gets its text back', asy
     ],
   ]);
   await view.poll();
-  assert.equal(view.localCommand, undefined);
+  assert.deepEqual(view.pendingCommands, []);
   assert.equal(view.draft, `${text}\n\ntyped meanwhile`);
 });
 
@@ -892,7 +905,7 @@ test('prompt-first creation sends the first message once and keeps its delivery 
     [Methods.NATIVE_SESSION_CREATE, Methods.NATIVE_SESSION_SEND],
   );
   assert.equal((calls[0].params as { approvalMode?: string }).approvalMode, 'bypass');
-  const command = JSON.parse(stored.get('prompt-first:command:session') ?? '{}');
+  const command = JSON.parse(stored.get('prompt-first:outbox:session') ?? '[]')[0];
   assert.equal(command.text, 'Read the workspace');
   assert.equal(command.sessionId, result.session.id);
   assert.match(command.commandId, /^[0-9a-f-]{36}$/);
@@ -2044,14 +2057,16 @@ test('interactive card segment cache preserves object identity, card drop preser
 
   // 3. Dropping a card-originated queued command must NEVER overwrite the operator's composer draft.
   Reflect.set(view, 'draft', 'My active composer draft');
-  Reflect.set(view, 'localCommand', {
-    sessionId: 'session-a',
-    executionNodeId: 'local',
-    generation: 'gen-a',
-    commandId: 'cmd-card-1',
-    text: 'Selection — Strategy\n- Pick: Canary',
-    origin: 'card',
-  });
+  Reflect.set(view, 'pendingCommands', [
+    {
+      sessionId: 'session-a',
+      executionNodeId: 'local',
+      generation: 'gen-a',
+      commandId: 'cmd-card-1',
+      text: 'Selection — Strategy\n- Pick: Canary',
+      origin: 'card',
+    },
+  ]);
   Reflect.set(
     view,
     'cardReceipts',
@@ -2059,14 +2074,18 @@ test('interactive card segment cache preserves object identity, card drop preser
       ['local:session-a:10:0', { phase: 'queued', commandId: 'cmd-card-1', summary: 'Canary' }],
     ]),
   );
-  Reflect.get(view, 'releaseLocalCommand').call(view, {
+  const { settlePendingCommands } =
+    await import('./native-session-view/native-session-view-outbox.js');
+  const dropped = {
     generation: 'gen-a',
     commandId: 'cmd-card-1',
-    state: 'failed',
+    state: 'failed' as const,
     submitted: false,
     accepted: false,
-    outcome: 'cancelled',
-  });
+    outcome: 'cancelled' as const,
+  };
+  const droppedPage = page(dropped, 'gen-a');
+  settlePendingCommands(view, droppedPage, false);
   assert.equal(Reflect.get(view, 'draft'), 'My active composer draft');
   // And the queued card receipt is unlocked cleanly back to open!
   assert.equal(Reflect.get(view, 'cardReceipts').has('local:session-a:10:0'), false);
@@ -2602,7 +2621,7 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
   // Load before copilot.status arrives (fixedTarget === false), then transition to fixedTarget === true.
   Reflect.get(compactCopilot, 'loadLocal').call(compactCopilot);
   assert.equal(Reflect.get(compactCopilot, 'draft'), 'Draft typed in full Co-Pilot');
-  assert.equal(Reflect.get(compactCopilot, 'localCommand')?.commandId, 'cmd-shared-1');
+  assert.equal(Reflect.get(compactCopilot, 'pendingCommands')[0]?.commandId, 'cmd-shared-1');
 
   compactCopilot.fixedTarget = true;
   const postStatusCommandKey = Reflect.get(compactCopilot, 'sessionKey').call(
@@ -2611,7 +2630,7 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
   );
   assert.equal(postStatusCommandKey, 'farmslot-native:ws-shared:command:copilot-sess-1');
   Reflect.get(compactCopilot, 'loadLocal').call(compactCopilot);
-  assert.equal(Reflect.get(compactCopilot, 'localCommand')?.commandId, 'cmd-shared-1');
+  assert.equal(Reflect.get(compactCopilot, 'pendingCommands')[0]?.commandId, 'cmd-shared-1');
 });
 
 test('NativeSessionView renders mid-turn Queue/Steer/Stop parity, queued strip, and live context meter actions', async () => {
@@ -2702,13 +2721,15 @@ test('NativeSessionView renders mid-turn Queue/Steer/Stop parity, queued strip, 
   assert.doesNotMatch(runningDraft, />Stop</);
 
   // 3. Queued follow-up strip shows local queued command cleanly.
-  Reflect.set(view, 'localCommand', {
-    sessionId: session.id,
-    executionNodeId: session.executionNodeId,
-    generation: session.generation,
-    commandId: 'cmd-q-1',
-    text: 'Then run yarn lint',
-  });
+  Reflect.set(view, 'pendingCommands', [
+    {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      generation: session.generation,
+      commandId: 'cmd-q-1',
+      text: 'Then run yarn lint',
+    },
+  ]);
   Reflect.set(view, 'receipts', [
     {
       generation: session.generation,
@@ -2725,7 +2746,7 @@ test('NativeSessionView renders mid-turn Queue/Steer/Stop parity, queued strip, 
   assert.match(withQueued, /data-testid="native-queued-edit"/);
 
   // 4. Context fill meter pill & popover appear when real usage exists and dispatch Compact + New session here.
-  Reflect.set(view, 'localCommand', undefined);
+  Reflect.set(view, 'pendingCommands', []);
   Reflect.set(view, 'receipts', []);
   Reflect.set(view, 'transcript', {
     cursor: 2,

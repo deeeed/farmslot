@@ -63,7 +63,8 @@ export interface NativeConversationComposerModel {
   handleChangeDraft: (value: string) => void;
   handleSelectDraft: (selection: { start: number; end: number }) => void;
   handleBlurDraft: () => void;
-  handleRetryPending: () => void;
+  handleRetryOutbox: (commandId: string) => void;
+  handleDismissOutbox: (commandId: string) => void;
   handleCancelQueued: (item: NativeQueuedFollowUp) => void;
   handleEditQueued: (
     item: NativeQueuedFollowUp,
@@ -274,7 +275,7 @@ function useComposerQuickSteer(params: {
       }
       if (slashNotice) setSlashNotice('');
       if (chip.action.kind === 'send') {
-        if (vm.canSendInput && !vm.busy && !vm.pending && !streaming) {
+        if (vm.canSendInput && !vm.busy && !streaming) {
           void actions.send(undefined, chip.action.text);
           return;
         }
@@ -285,16 +286,7 @@ function useComposerQuickSteer(params: {
       actions.setDraft(chip.action.text);
       if (chip.action.focus) draftInputRef.current?.focus();
     },
-    [
-      actions,
-      draftInputRef,
-      setSlashNotice,
-      slashNotice,
-      streaming,
-      vm.busy,
-      vm.canSendInput,
-      vm.pending,
-    ],
+    [actions, draftInputRef, setSlashNotice, slashNotice, streaming, vm.busy, vm.canSendInput],
   );
 
   return { quickSteerChips, handleSelectQuickSteerChip };
@@ -323,7 +315,14 @@ function useComposerDraftCallbacks(
     [actions, setSlashNotice, slashNotice],
   );
   const handleBlurDraft = useCallback(() => void actions.saveDraft(), [actions]);
-  const handleRetryPending = useCallback(() => void actions.retry(), [actions]);
+  const handleRetryOutbox = useCallback(
+    (commandId: string) => void actions.retry(commandId),
+    [actions],
+  );
+  const handleDismissOutbox = useCallback(
+    (commandId: string) => void actions.dismiss(commandId),
+    [actions],
+  );
   const handleCancelQueued = useCallback(
     (item: NativeQueuedFollowUp) => void actions.cancelQueued(item.commandId),
     [actions],
@@ -342,7 +341,8 @@ function useComposerDraftCallbacks(
     handleChangeDraft,
     handleSelectDraft,
     handleBlurDraft,
-    handleRetryPending,
+    handleRetryOutbox,
+    handleDismissOutbox,
     handleCancelQueued,
     handleEditQueued,
     handleSteerAllQueued,
@@ -361,7 +361,7 @@ export function useNativeConversationComposer(
   const { vm, actions, selected, slashNotice, setSlashNotice } = options;
   const draftInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const composerVisible = selected && !vm.resume.available;
-  const composerEditable = vm.writable && !vm.busy && !vm.pending;
+  const composerEditable = vm.writable && !vm.busy;
   const streaming = vm.session?.state === 'running';
 
   const slash = useComposerSlashCommands({
@@ -463,7 +463,8 @@ export function useNativeConversationComposer(
       draftCallbacks.handleChangeDraft,
       draftCallbacks.handleSelectDraft,
       draftCallbacks.handleBlurDraft,
-      draftCallbacks.handleRetryPending,
+      draftCallbacks.handleRetryOutbox,
+      draftCallbacks.handleDismissOutbox,
       draftCallbacks.handleCancelQueued,
       draftCallbacks.handleEditQueued,
       draftCallbacks.handleSteerAllQueued,

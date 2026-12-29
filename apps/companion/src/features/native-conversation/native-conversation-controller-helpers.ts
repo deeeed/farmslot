@@ -184,12 +184,14 @@ export function createPendingCommand(
   text: string,
   attachmentRefs?: NativeChatAttachmentRef[],
   origin: 'composer' | 'card' = 'composer',
+  delivery?: 'steer',
 ): PendingCommand {
   return {
     ...to,
     generation,
     commandId: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     text,
+    ...(delivery ? { delivery } : {}),
     ...(origin === 'card' ? { origin: 'card' } : {}),
     ...(attachmentRefs?.length
       ? {
@@ -313,25 +315,25 @@ function withRemoteEdit(command: PendingCommand, receipt: NativeCommandReceipt):
 }
 
 /**
- * Reconciles what this client sent with the host's receipts. `pending` locks the composer until
- * the host holds the message; one in the host's queue moves to `queued`, which keeps its text
- * without a lock. `returned`: texts the host dropped unseen, which go back to the composer (a
+ * Reconciles what this client sent with the host's receipts. A `pending` message moves to `queued`
+ * once the host's queue holds it, and each leaves when it settles. `returned`: texts the host
+ * dropped unseen, or that never left this client (`unsent`), which go back to the composer (a
  * card's reply does not). Undefined when nothing changed. While `sending`, a returned text waits in
- * the saved queue: the send replaces the draft when its uploads end.
+ * the saved lists: the send replaces the draft when its uploads end.
  */
 export function reconcileSentCommands(input: {
-  pending: PendingCommand | undefined;
+  pending: PendingCommand[];
   queued: PendingCommand[];
   snapshot: Pick<ConversationSnapshot, 'session' | 'commands' | 'events'>;
+  unsent?: (commandId: string) => boolean;
   sending?: boolean;
-}):
-  | { pending: PendingCommand | undefined; queued: PendingCommand[]; returned: string[] }
-  | undefined {
-  const { pending, queued, snapshot } = input;
+}): { pending: PendingCommand[]; queued: PendingCommand[]; returned: string[] } | undefined {
+  const { pending, queued, snapshot, unsent } = input;
   const returned: string[] = [];
-  let nextPending: PendingCommand | undefined;
+  const nextPending: PendingCommand[] = [];
+  const nextQueued: PendingCommand[] = [];
   let changed = false;
-  const nextQueued = (pending ? [...queued, pending] : queued).flatMap((command) => {
+  const reconcile = (command: PendingCommand, unchanged: PendingCommand[]) => {
     const receipt = snapshot.commands.find(
       (item) => item.commandId === command.commandId && item.generation === command.generation,
     );
@@ -342,19 +344,23 @@ export function reconcileSentCommands(input: {
       command.generation === snapshot.session.generation
     ) {
       const current = withRemoteEdit(command, receipt);
-      if (command === pending || current !== command) changed = true;
-      return [current];
+      if (unchanged === nextPending || current !== command) changed = true;
+      nextQueued.push(current);
+      return;
     }
     if (nativeCommandLockSettled(command, snapshot.session.generation, receipt, snapshot.events)) {
       changed = true;
-      if (nativeMessageDropped(receipt) && command.origin !== 'card')
+      if (
+        command.origin !== 'card' &&
+        (nativeMessageDropped(receipt) || unsent?.(command.commandId))
+      )
         returned.push(command.editedText ?? command.text);
-      return [];
+      return;
     }
-    if (command !== pending) return [command];
-    nextPending = command;
-    return [];
-  });
+    unchanged.push(command);
+  };
+  for (const command of queued) reconcile(command, nextQueued);
+  for (const command of pending) reconcile(command, nextPending);
   if (input.sending && returned.length) return;
   return changed ? { pending: nextPending, queued: nextQueued, returned } : undefined;
 }

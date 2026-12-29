@@ -79,7 +79,6 @@ export function resolveCaptureSendDisabledReasons(params: {
   writable: boolean;
   canSendInput: boolean;
   busy: boolean;
-  pending: boolean;
 }): {
   recipeFrameSendDisabledReason: string | null;
   liveCaptureSendDisabledReason: string | null;
@@ -92,7 +91,6 @@ export function resolveCaptureSendDisabledReasons(params: {
     writable,
     canSendInput,
     busy,
-    pending,
   } = params;
 
   let recipeFrameSendDisabledReason: string | null = null;
@@ -100,7 +98,7 @@ export function resolveCaptureSendDisabledReasons(params: {
     if (!writable || !canSendInput) {
       recipeFrameSendDisabledReason =
         'Session cannot accept messages right now. Use Add to draft or Copy instead.';
-    } else if (busy || pending) {
+    } else if (busy) {
       recipeFrameSendDisabledReason = 'Wait for the current send to finish, or use Add to draft.';
     }
   }
@@ -112,7 +110,7 @@ export function resolveCaptureSendDisabledReasons(params: {
     } else if (!writable || !canSendInput) {
       liveCaptureSendDisabledReason =
         'Session cannot accept messages right now. Use Add to draft or Copy instead.';
-    } else if (busy || pending) {
+    } else if (busy) {
       liveCaptureSendDisabledReason = 'Wait for the current send to finish, or use Add to draft.';
     } else if (hasUploadingAttachments) {
       liveCaptureSendDisabledReason =

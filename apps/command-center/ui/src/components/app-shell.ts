@@ -218,7 +218,8 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state({ hasChanged: resourcePresentationChanged })
   workerObservation: ResourceQueryState<TmuxWorkerListResult> = { status: 'loading' };
   workerAgeTimer?: ReturnType<typeof setInterval>;
-  readonly workerReadDelay = new ReadNoticeDelay(() => this.requestUpdate());
+  // Long enough that an ordinary refresh or a reconnect never shows as stale.
+  readonly workerReadDelay = new ReadNoticeDelay(() => this.requestUpdate(), 10_000);
   readonly workerQuery = new ResourceQueryController<TmuxWorkerListResult>(this, (result) => {
     this.workerObservation = result;
     this.workerReadDelay.update(

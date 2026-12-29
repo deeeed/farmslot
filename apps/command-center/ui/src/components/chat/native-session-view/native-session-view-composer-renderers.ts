@@ -12,7 +12,7 @@ import {
   type NativeContextFillMetrics,
   nativeDeliveryLabel,
 } from '@farmslot/protocol/client-cache';
-import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
+import type { NativeOutboxItem } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import '../inline-token-composer.js';
 
@@ -30,7 +30,6 @@ import {
   type NativeQueuedFollowUp,
   renderComposerActionButton,
   renderComposerStopButton,
-  renderQueuedFollowUpsStrip,
   type resolveCommandCenterComposerState,
 } from '../native-composer-actions.js';
 import { draftAttachmentsKey } from '../native-draft-attachments-store.js';
@@ -62,7 +61,6 @@ import {
 } from './native-session-view-card-attachment-effects.js';
 import {
   applyQuickSteerChip,
-  cancelQueuedFollowUp,
   openQuickAsksSettings,
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
@@ -83,16 +81,7 @@ import {
   currentMultimodalCapabilities,
   resolveEffectiveQuickAskContext,
 } from './native-session-view-model.js';
-import {
-  activeQueuedEdit,
-  cancelQueuedEdit,
-  clearAllQueuedFollowUps,
-  isSteeringAllQueued,
-  saveQueuedEdit,
-  startQueuedEdit,
-  steerAllQueuedFollowUps,
-  updateQueuedEditDraft,
-} from './native-session-view-queued-effects.js';
+import { renderSessionQueue } from './native-session-view-queued-renderers.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { sessionFiles, sessionMentionList } from './native-workspace-files.js';
 
@@ -268,7 +257,7 @@ function hasUrgentDeliveryReceipt(
   host: NativeSessionViewState,
   lastReceipt: NativeCommandReceipt | undefined,
 ): boolean {
-  if (host.localCommand) return true;
+  if (host.pendingCommands.length) return true;
   if (!lastReceipt) return false;
   return (
     lastReceipt.state === 'failed' ||
@@ -283,16 +272,17 @@ function renderComposerFooterMeta(
   host: NativeSessionViewState,
   composerState: CommandCenterComposerState,
   lastReceipt: NativeCommandReceipt | undefined,
+  outbox: readonly NativeOutboxItem[],
 ) {
   const quietCompactFooter = host.compact && host.hideQuickAsks;
   const showDelivery = !quietCompactFooter || hasUrgentDeliveryReceipt(host, lastReceipt);
-  const hasDelivery = Boolean(lastReceipt || host.localCommand);
+  const delivery = lastReceipt ? nativeDeliveryLabel(lastReceipt) : outbox.at(-1)?.deliveryLabel;
   return html`${showDelivery
     ? html`<span class="meta" data-testid="native-delivery"
-        >${hasDelivery ? nativeDeliveryLabel(lastReceipt) : composerState.shortcutHint}</span
+        >${delivery ?? composerState.shortcutHint}</span
       >`
     : nothing}
-  ${!quietCompactFooter && hasDelivery && composerState.turnActive && composerState.primaryAction
+  ${!quietCompactFooter && delivery && composerState.turnActive && composerState.primaryAction
     ? html`<span class="meta" data-testid="native-shortcut-hint"
         >· ${composerState.shortcutHint}</span
       >`
@@ -309,6 +299,7 @@ function renderComposerActions(
   session: NativeSessionInfo,
   composerState: CommandCenterComposerState,
   lastReceipt: NativeCommandReceipt | undefined,
+  outbox: readonly NativeOutboxItem[],
   canResume: boolean,
 ) {
   const canClose = !host.compact && !['closed', 'failed'].includes(session.state);
@@ -377,7 +368,7 @@ function renderComposerActions(
           Resume conversation
         </button>`
       : nothing}
-    ${renderComposerFooterMeta(host, composerState, lastReceipt)}
+    ${renderComposerFooterMeta(host, composerState, lastReceipt, outbox)}
   </div>`;
 }
 
@@ -385,6 +376,7 @@ export interface SessionComposerRenderParams {
   session: NativeSessionInfo;
   composerState: CommandCenterComposerState;
   queuedFollowUps: readonly NativeQueuedFollowUp[];
+  outbox: readonly NativeOutboxItem[];
   canStop: boolean;
   slashMatches: readonly NativeSlashCommandSpec[];
   contextFill: NativeContextFillMetrics | null;
@@ -400,6 +392,7 @@ export function renderSessionComposer(
     session,
     composerState,
     queuedFollowUps,
+    outbox,
     canStop,
     slashMatches,
     contextFill,
@@ -446,34 +439,7 @@ export function renderSessionComposer(
       )}
     </div>
     ${recoveryNote ? html`<p class="meta">${recoveryNote}</p>` : nothing}
-    ${renderQueuedFollowUpsStrip({
-      items: queuedFollowUps,
-      disabled: !host.connected || !host.inputAllowed || host.busy,
-      steeringAll: isSteeringAllQueued(host),
-      editState: activeQueuedEdit(host),
-      onCancel: (item) => {
-        void cancelQueuedFollowUp(host, item);
-      },
-      onSteer: canStop
-        ? () => {
-            void runSessionAction(host, Methods.NATIVE_SESSION_INTERRUPT);
-          }
-        : undefined,
-      onEditStart: (item) => startQueuedEdit(host, item),
-      onEditDraftChange: (draft) => updateQueuedEditDraft(host, draft),
-      onEditSave: () => {
-        void saveQueuedEdit(host);
-      },
-      onEditCancel: () => cancelQueuedEdit(host),
-      onSteerAll: canSteerAllQueuedFollowUps(session, queuedFollowUps, host.requests)
-        ? (items) => {
-            void steerAllQueuedFollowUps(host, items);
-          }
-        : undefined,
-      onClearAll: (items) => {
-        void clearAllQueuedFollowUps(host, items);
-      },
-    })}
+    ${renderSessionQueue(host, session, queuedFollowUps, outbox, canStop)}
     ${renderSteerWaitingNote(host, session, canStop)}
     ${composerState.showInterruptUnavailableNote
       ? html`<p class="composer-note" data-testid="native-interrupt-unavailable">
@@ -494,7 +460,7 @@ export function renderSessionComposer(
     ${renderVoiceDictationBar({ controller: host.voiceDictation, target: 'draft' })}
     ${renderQuickSteerBar(host, session, contextFill)} ${renderReplyBanner(host)}
     ${renderComposerField(host, composerState, slashMatches)}
-    ${renderComposerActions(host, session, composerState, lastReceipt, canResume)}
+    ${renderComposerActions(host, session, composerState, lastReceipt, outbox, canResume)}
     ${renderManualSlotCloseDialog(host)}
   </div>`;
 }

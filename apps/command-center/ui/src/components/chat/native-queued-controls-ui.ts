@@ -6,6 +6,7 @@ import {
   formatNativeQueuedHeader,
   formatNativeQueuedTruncatedNotice,
   NATIVE_QUEUED_LEGACY_HINT,
+  type NativeOutboxItem,
   type NativeQueuedFollowUp,
   nativeQueuedRowStatus,
   nativeSteerWaitingOnTool,
@@ -23,6 +24,8 @@ export interface QueuedFollowUpEditState {
 
 export interface RenderQueuedFollowUpsStripOptions {
   items: readonly NativeQueuedFollowUp[];
+  /** Messages still on their way to the host, listed after the ones it holds. */
+  outbox?: readonly NativeOutboxItem[];
   disabled: boolean;
   steeringAll?: boolean;
   editState?: QueuedFollowUpEditState;
@@ -34,6 +37,8 @@ export interface RenderQueuedFollowUpsStripOptions {
   onEditCancel?: () => void;
   onSteerAll?: (items: readonly NativeQueuedFollowUp[]) => void;
   onClearAll?: (items: readonly NativeQueuedFollowUp[]) => void;
+  onRetry?: (commandId: string) => void;
+  onDismiss?: (commandId: string) => void;
 }
 
 const QUEUED_HEADER_STYLE =
@@ -67,6 +72,7 @@ const QUEUED_ACTIONS_GROUP_STYLE = 'display:flex;align-items:center;gap:4px;flex
 
 function renderQueueHeaderBar(
   items: readonly NativeQueuedFollowUp[],
+  total: number,
   disabled: boolean,
   steeringAll: boolean,
   onSteerAll: RenderQueuedFollowUpsStripOptions['onSteerAll'],
@@ -80,7 +86,7 @@ function renderQueueHeaderBar(
     style=${QUEUED_HEADER_STYLE}
   >
     <span class="queued-count" style=${QUEUED_HEADER_COUNT_STYLE}
-      >${formatNativeQueuedHeader(items.length)}</span
+      >${formatNativeQueuedHeader(total)}</span
     >
     <div class="queued-header-actions" style=${QUEUED_HEADER_ACTIONS_STYLE}>
       ${many && onSteerAll
@@ -346,19 +352,65 @@ ${item.text}</pre
   </div>`;
 }
 
+/** Retry and Dismiss work on this message alone: the ones after it are already on their way. */
+function renderOutboxItem(
+  item: NativeOutboxItem,
+  { disabled, onRetry, onDismiss }: RenderQueuedFollowUpsStripOptions,
+): TemplateResult {
+  return html`<div
+    class="queued-item"
+    data-testid="native-outbox-item"
+    data-outbox-state=${item.state}
+  >
+    <span class="queued-preview" title=${item.text}>${summarizeNativeQueuedFollowUp(item)}</span>
+    <span
+      class="queued-meta"
+      data-testid="native-outbox-status"
+      style=${QUEUED_STATUS_STYLE}
+      title=${item.error ?? nothing}
+      >${item.deliveryLabel}</span
+    >
+    ${item.state === 'unconfirmed'
+      ? html`<span class="queued-actions" style=${QUEUED_ACTIONS_GROUP_STYLE}>
+          <button
+            type="button"
+            class="queued-steer"
+            data-testid="native-outbox-retry"
+            title="Send this message again; the host never runs it twice"
+            ?disabled=${disabled}
+            @click=${() => onRetry?.(item.commandId)}
+          >
+            Retry
+          </button>
+          <button
+            type="button"
+            class="queued-cancel"
+            data-testid="native-outbox-dismiss"
+            title="Remove this message here; the host keeps it if it arrived"
+            @click=${() => onDismiss?.(item.commandId)}
+          >
+            Dismiss
+          </button>
+        </span>`
+      : nothing}
+  </div>`;
+}
+
 export function renderQueuedFollowUpsStrip(
   options: RenderQueuedFollowUpsStripOptions,
 ): TemplateResult | typeof nothing {
-  const { items, disabled, steeringAll = false, onSteerAll, onClearAll } = options;
-  if (!items.length) return nothing;
+  const { items, outbox = [], disabled, steeringAll = false, onSteerAll, onClearAll } = options;
+  const total = items.length + outbox.length;
+  if (!total) return nothing;
   return html`<div
     class="queued-strip"
     role="status"
     aria-live="polite"
     data-testid="native-queued-strip"
   >
-    ${renderQueueHeaderBar(items, disabled, steeringAll, onSteerAll, onClearAll)}
+    ${renderQueueHeaderBar(items, total, disabled, steeringAll, onSteerAll, onClearAll)}
     ${items.map((item) => renderQueuedFollowUpItem(item, options))}
+    ${outbox.map((item) => renderOutboxItem(item, options))}
   </div>`;
 }
 
