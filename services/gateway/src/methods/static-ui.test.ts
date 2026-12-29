@@ -309,3 +309,36 @@ test('static UI: gzip, 404 for missing assets, immutable only under assets, and 
   await writeFile(join(uiDist, 'index.html'), '<!doctype html><title>Next build</title>');
   assert.match(gunzipSync((await send('GET', '/', 'gzip')).body).toString(), /Next build/);
 });
+
+test('static UI: a path segment too long for the filesystem is a missing file, not a crash', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-static-ui-long-'));
+  const uiDist = join(dir, 'dist');
+  const index = '<!doctype html><title>Command Center</title>';
+  await mkdir(join(uiDist, 'assets'), { recursive: true });
+  await writeFile(join(uiDist, 'index.html'), index);
+
+  const server = await startTestServer((req, res) => {
+    if (!serveStaticUi(req, res, { uiDistDir: uiDist })) {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  t.after(async () => {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const get = (path: string) =>
+    fetch(`${server.origin}${path}`, { signal: AbortSignal.timeout(2000) });
+
+  const segment = 'a'.repeat(300);
+  const route = await get(`/${segment}`);
+  assert.equal(route.status, 200);
+  assert.equal(await route.text(), index);
+
+  const asset = await get(`/assets/${segment}`);
+  assert.equal(asset.status, 404);
+  assert.equal(await asset.text(), 'Not found');
+
+  // The same server still answers.
+  assert.equal((await get('/')).status, 200);
+});

@@ -437,8 +437,13 @@ export const STATIC_UI_CSP =
 
 /** A file's stats, or undefined when no regular file is there. */
 function regularFile(path: string): Stats | undefined {
-  const stats = statSync(path, { throwIfNoEntry: false });
-  return stats?.isFile() ? stats : undefined;
+  try {
+    const stats = statSync(path, { throwIfNoEntry: false });
+    return stats?.isFile() ? stats : undefined;
+  } catch {
+    // The path comes from the request, so ENAMETOOLONG, ELOOP or EACCES means no file to serve here.
+    return undefined;
+  }
 }
 
 /**

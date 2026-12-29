@@ -1,0 +1,1 @@
+- A request path the filesystem cannot look up, such as one with a segment over 255 characters, no longer crashes the gateway. It is answered like any other missing file.
