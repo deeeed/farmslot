@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { currentFarmConnection } from '../../lib/connection-authority';
+import { pendingDecisionRead } from '../../lib/decision-resolve-freshness';
 import { toast } from '../../lib/feedback';
 import {
   ADOPT_PUBLISHED_PR_ACTION,
@@ -44,6 +45,7 @@ export function useAdoptPublishedPr({
       const currentConnection = currentFarmConnection(client, useConnectionStore.getState);
       setSendingActionId(ADOPT_PUBLISHED_PR_ACTION);
       try {
+        await pendingDecisionRead();
         assertNativeDecisionReady(decision.id);
         assertNativeRunReady(run.id, run);
         // No deadline: the gateway reads GitHub and may finish the run before it replies.
@@ -53,8 +55,8 @@ export function useAdoptPublishedPr({
           null,
         );
         if (currentConnection()) {
-          const { adopted, message, refused } = adoptionOutcome(result);
-          (refused ? toast.warn : toast.success)(adopted, message);
+          const { adopted, message, incomplete } = adoptionOutcome(result);
+          (incomplete ? toast.warn : toast.success)(adopted, message);
         }
         return null;
       } catch (error) {

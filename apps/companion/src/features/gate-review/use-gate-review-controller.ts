@@ -38,6 +38,7 @@ import {
 import { requestClaimUntestableOverride } from '../../lib/claim-overrides';
 import { currentFarmConnection } from '../../lib/connection-authority';
 import { decisionResolveRequest, gateActionReasons } from '../../lib/decision-resolve';
+import { onCurrentDecisions } from '../../lib/decision-resolve-freshness';
 import {
   evidenceMediaItems,
   recordedEvidenceArtifactUrl,
@@ -288,7 +289,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
-          onPress: () => {
+          onPress: onCurrentDecisions(() => {
             try {
               assertNativeDecisionReady(decision.id);
               assertNativeRunReady(run.id, run);
@@ -314,8 +315,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
               toast.warn(action.label, 'A written reason is required.');
               return;
             }
-            // A package refreshed while the confirmation was open is not the one
-            // the operator reviewed.
+            // A package refreshed while the confirmation was open was not reviewed.
             const latestReasons = gateActionReasons(
               action.id,
               latest.attestationReason,
@@ -370,7 +370,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
               .finally(() => {
                 if (scope === criterionDrafts.scopeVersion) setSendingActionId(null);
               });
-          },
+          }),
         },
       ]);
     },
@@ -476,7 +476,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
       refresh: () => void retry(),
       openEvidence,
       openLog,
-      resolve,
+      resolve: onCurrentDecisions(resolve),
       setAttestationReason: draftState.setReason,
     },
   };

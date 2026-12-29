@@ -61,15 +61,22 @@ test('the form names the first thing it still needs', () => {
   assert.match(adoptionFormProblem({ ...form, reason: ' ' }) ?? '', /why/);
 });
 
-test('a refused continuation says the adoption is recorded and what holds the run', () => {
-  const outcome = adoptionOutcome({
-    target: { repository: 'acme/app', prNumber: 7 },
-    continuation: 'refused',
-    refusals: [{ code: 'x', prerequisite: 'lifecycle', message: 'CI is red' }] as never,
-  });
-  assert.deepEqual(outcome, {
+test('every refusal is shown, whether or not the run continued', () => {
+  const outcome = (continuation: 'refused' | 'resumed', messages: string[]) =>
+    adoptionOutcome({
+      target: { repository: 'acme/app', prNumber: 7 },
+      continuation,
+      refusals: messages.map((message) => ({ code: 'x', prerequisite: 'lifecycle', message })),
+    });
+  assert.deepEqual(outcome('refused', ['CI is red']), {
     adopted: 'Adopted PR #7',
-    refused: true,
-    message: 'The run has not continued: CI is red',
+    incomplete: true,
+    message: 'The run has not continued. CI is red',
   });
+  assert.deepEqual(outcome('resumed', ['slot-release: node offline']), {
+    adopted: 'Adopted PR #7',
+    incomplete: true,
+    message: 'The run is continuing. slot-release: node offline',
+  });
+  assert.equal(outcome('resumed', []).incomplete, false);
 });

@@ -91,20 +91,23 @@ export function adoptionParams(
   };
 }
 
-/** The adoption is recorded in every case; a refused continuation says what still holds the run. */
+/**
+ * The adoption is recorded in every case. Refusals say what still holds the run, or which
+ * follow-up (such as releasing the slot) failed after it continued.
+ */
 export function adoptionOutcome(
   result: Pick<RunAdoptPublishedPrResult, 'target' | 'continuation' | 'refusals'>,
-): { adopted: string; message: string; refused: boolean } {
-  const refused = result.continuation === 'refused';
+): { adopted: string; message: string; incomplete: boolean } {
+  const { continuation, refusals } = result;
+  const progress =
+    continuation === 'refused'
+      ? 'The run has not continued.'
+      : continuation === 'resumed'
+        ? 'The run is continuing.'
+        : 'The adoption is recorded on the run.';
   return {
     adopted: `Adopted PR #${result.target.prNumber}`,
-    refused,
-    message: refused
-      ? `The run has not continued: ${
-          result.refusals.map(({ message }) => message).join(' · ') || 'no reason was given.'
-        }`
-      : result.continuation === 'resumed'
-        ? 'The run is continuing.'
-        : 'The adoption is recorded on the run.',
+    incomplete: continuation === 'refused' || refusals.length > 0,
+    message: [progress, ...refusals.map(({ message }) => message)].join(' '),
   };
 }

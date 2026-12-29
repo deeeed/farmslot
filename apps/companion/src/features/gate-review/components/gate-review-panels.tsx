@@ -38,7 +38,11 @@ import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker
 import { gateActionStyles } from '../styles/gate-actions.styles';
 import { gateReviewStyles as styles } from '../styles/gate-review.styles';
 
-import { AdoptPublishedPr } from './AdoptPublishedPr';
+import {
+  AdoptPublishedPrButton,
+  AdoptPublishedPrSheet,
+  useAdoptPublishedPrForm,
+} from './AdoptPublishedPr';
 import { GateActionStatus } from './GateActionStatus';
 import { GateClaimSkeleton } from './GateReviewSkeleton';
 import { GateSecondaryActions } from './GateSecondaryActions';
@@ -221,6 +225,7 @@ export function GateActions({
   const [acceptingDecisionId, setAcceptingDecisionId] = useState<string | null>(null);
   const [judging, setJudging] = useState(false);
   const [reviewingRequest, setReviewingRequest] = useState(false);
+  const adoptForm = useAdoptPublishedPrForm(onAdoptPublishedPr);
   if (decision.resolvedAt) {
     return (
       <View style={styles.resolvedCard} testID="companion-gate-review-resolved">
@@ -496,17 +501,20 @@ export function GateActions({
           renderAction={renderAction}
           adopt={
             adoption && onAdoptPublishedPr ? (
-              <AdoptPublishedPr
-                key={decision.id}
-                initial={adoption}
+              <AdoptPublishedPrButton
                 disabled={disabled || judging || sendingActionId !== null}
                 sending={sendingActionId === ADOPT_PUBLISHED_PR_ACTION}
-                onSubmit={onAdoptPublishedPr}
+                onPress={() => adoptForm.open(adoption)}
               />
             ) : null
           }
         />
       </View>
+      <AdoptPublishedPrSheet
+        model={adoptForm}
+        disabled={disabled || judging || sendingActionId !== null}
+        sending={sendingActionId === ADOPT_PUBLISHED_PR_ACTION}
+      />
     </View>
   );
 }
