@@ -1,0 +1,1 @@
+- Execution nodes accept blind review eval trials again; task init no longer refuses them with `TASK_INIT_POLICY_CHANGED`.
