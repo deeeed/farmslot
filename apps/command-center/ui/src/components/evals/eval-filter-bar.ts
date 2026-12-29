@@ -26,6 +26,8 @@ export interface EvalFilterBarInput {
   noun: string;
   /** Whether the list follows the date order in the link. */
   dated?: boolean;
+  /** The list's own order, in place of the date order. */
+  sort?: TemplateResult;
   /** What the list needs in reach besides its filters; it stays when they are folded. */
   extra?: TemplateResult | typeof nothing;
 }
@@ -62,7 +64,7 @@ export function renderEvalFilterGroups(view: ViewStateContext, groups: readonly 
 
 export function renderEvalFilterBar(input: EvalFilterBarInput) {
   const { view, groups, elsewhere = [], placeholder, shown, total, noun, dated } = input;
-  const { extra = nothing } = input;
+  const { extra = nothing, sort = nothing } = input;
   const every = [...groups, ...elsewhere];
   const search = view.get(EVAL_FILTER_VIEW.search);
   const active = evalActiveFilterCount(every, view) + (search.trim() ? 1 : 0);
@@ -91,9 +93,7 @@ export function renderEvalFilterBar(input: EvalFilterBarInput) {
             view.set(EVAL_FILTER_VIEW.search, event.target.value, 'replace');
         }}
     /></label>
-    ${groups.map((group) => renderSelect(view, group))}${dated
-      ? renderEvalSort()
-      : nothing}${toggle}
+    ${groups.map((group) => renderSelect(view, group))}${dated ? renderEvalSort() : sort}${toggle}
   </div>`;
   const match = html`<div class="eval-match" role="status" data-testid="eval-match-count">
     <span

@@ -3,13 +3,15 @@ import { html, nothing } from 'lit';
 
 import {
   evalFixRoundsLabel,
+  evalRunArmMode,
+  evalRunDisplay,
   evalRunFixRounds,
   evalRunIdentityView,
   isTerminalRunStatus,
   type RunListRow,
 } from '@farmslot/protocol';
 
-import { renderEvalRunEngine } from './eval-arm-badges.js';
+import { renderEvalRecipeArm, renderEvalRunEngine } from './eval-arm-badges.js';
 import {
   type EvalLiveBaseline,
   evalLiveUsage,
@@ -39,7 +41,7 @@ export const evalLiveTrialLabel = (run: RunListRow): string => {
 };
 
 function renderCard(run: RunListRow, { baseline, pin, pick, open }: EvalLiveTrialCards) {
-  const view = evalRunIdentityView(run);
+  const armMode = evalRunArmMode(run);
   const rounds = evalRunFixRounds(run);
   const isBase = baseline?.runId === run.id;
   // The diff of a running trial is its slot's, which would leave this page.
@@ -58,7 +60,11 @@ function renderCard(run: RunListRow, { baseline, pin, pick, open }: EvalLiveTria
       ${evalLiveTrialLabel(run)}
     </button>
     ${renderEvalRunEngine(run)}
-    ${view?.trialLabel && view.arm ? html`<span class="badge">${view.arm}</span>` : nothing}
+    ${armMode
+      ? html`<div class="arm-badges">
+          ${renderEvalRecipeArm(armMode, evalRunDisplay(run)?.armLibraries ?? [])}
+        </div>`
+      : nothing}
     <strong class="status-pill ${run.status}">${run.status}</strong>
     ${rounds ? html`<div>${evalFixRoundsLabel(rounds)}</div>` : nothing}
     ${evalUsageLines(evalLiveUsage(run), isBase || !finished ? undefined : baseline?.usage).map(

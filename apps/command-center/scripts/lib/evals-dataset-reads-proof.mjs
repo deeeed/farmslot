@@ -11,7 +11,7 @@ export const SIZES = [
 export const test = (name) => `id('${name}')`;
 /** The open panel comes after the list, which has the same filters. */
 export const last = (name) => `ids('${name}').at(-1)`;
-export const COUNTED = (count) => /live trials?( →)?$/.test(count);
+export const COUNTED = (count) => /^0 trials$|live trials? →$/.test(count);
 export const CHECKOUT_CARD = `ids('eval-dataset-card').find(e=>text(e.querySelector('.case'))==='Checkout regressions')`;
 
 export async function checked({ drive }, name) {

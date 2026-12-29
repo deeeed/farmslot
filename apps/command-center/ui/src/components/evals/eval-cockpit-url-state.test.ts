@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createViewStateContext,
+  EVAL_LAUNCH_VIEW,
+  evalLaunchReview,
+  setEvalJudge,
+} from '@farmslot/protocol';
+import { validViewRoute } from '@farmslot/protocol/surfaces/view-links';
+
+import {
   decodeEvalCockpitUrlState,
   encodeEvalCockpitUrlState,
   evalCockpitUrlStateFromHash,
@@ -51,4 +59,24 @@ test('eval cockpit URL state ignores invalid state and non-eval routes', () => {
   });
   assert.equal(evalCockpitUrlStateHash({ q: 'ignored' }, '#fleet?state=old'), null);
   assert.equal(evalCockpitUrlStateFromHash('#fleet?state=old'), null);
+});
+
+test('the skipped judge survives in the link and leaves no fix rounds', () => {
+  let params = new URLSearchParams('evalRetries=3');
+  const view = createViewStateContext({
+    read: () => params,
+    write: (next) => (params = next),
+    subscribe: () => () => {},
+  });
+  assert.deepEqual(evalLaunchReview(view), { reviewMaxRetries: 3 });
+  view.update((values) => setEvalJudge(values, 'off'));
+  assert.equal(view.snapshot(), 'evalJudge=off');
+  assert.ok(validViewRoute(`#evals?${view.snapshot()}`));
+  params = new URLSearchParams(view.snapshot());
+  assert.deepEqual(evalLaunchReview(view), { review: false, reviewMaxRetries: 0 });
+  // An edited link cannot ask for both.
+  view.set(EVAL_LAUNCH_VIEW.retries, '2');
+  assert.deepEqual(evalLaunchReview(view), { review: false, reviewMaxRetries: 0 });
+  view.update((values) => setEvalJudge(values, 'on'));
+  assert.doesNotMatch(view.snapshot(), /evalJudge/);
 });

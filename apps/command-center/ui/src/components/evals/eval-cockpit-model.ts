@@ -28,6 +28,7 @@ import {
   type CandidateTemplateChoice,
   candidateVariant,
   textOr,
+  withJudgeLabel,
 } from './eval-candidate-model.js';
 import type { CandidateRow } from './eval-cockpit-url-state.js';
 import { datasetIdFor, type EvalSelectedCase } from './eval-suite-helpers.js';
@@ -297,8 +298,9 @@ export function buildEvalCellQueueRequest(input: {
   cellId: string;
   trialId: string;
   reviewMaxRetries?: number;
+  review?: false;
 }): EvalCellQueueParams {
-  const { selectedCase, reviewMaxRetries = 0 } = input;
+  const { selectedCase, review, reviewMaxRetries = 0 } = input;
   const row = candidateRowForProfile(input.row, selectedCase.taskProfile);
   const retries = evalCaseReviewRetries(selectedCase.taskProfile, reviewMaxRetries);
   return evalCellQueueParams({
@@ -306,9 +308,9 @@ export function buildEvalCellQueueRequest(input: {
     caseSelectionId: selectedCase.selectionId,
     arm: {
       id: row.id,
-      label: candidateLabel(row, selectedCase, input.choices),
+      label: withJudgeLabel(candidateLabel(row, selectedCase, input.choices), review),
       variant: candidateVariant(row, selectedCase),
-      axes: axesForCandidateRow(row, retries),
+      axes: axesForCandidateRow(row, retries, review),
       runner: row.runner.trim(),
       model: row.model.trim(),
       repeat: row.repeat,
@@ -321,6 +323,7 @@ export function buildEvalCellQueueRequest(input: {
     cellId: input.cellId,
     trialId: input.trialId,
     reviewMaxRetries,
+    review,
   });
 }
 

@@ -13,10 +13,12 @@ import {
 
 import { colors } from '../../styles/theme-tokens.js';
 
+import { evalCasesCatalog, type EvalCatalogCase } from './eval-cases-catalog.js';
 import {
   EVAL_LIVE_SCOPE,
   type EvalDatasetTrials,
   evalDatasetTrials,
+  type EvalStoredDataset,
   evalTrialCount,
   type EvalTrialIndex,
   indexEvalTrials,
@@ -44,6 +46,12 @@ export function openEvalLiveTrials(
   }, 'push');
 }
 
+/** How many live trials a dataset or case has; undefined while they are counted. */
+export const renderEvalTrialBadge = (count: number | undefined) =>
+  html`<span class="trial-badge ${count ? '' : 'none'}" data-testid="eval-trial-badge"
+    >${count === undefined ? 'Counting…' : count ? evalTrialCount(count) : '0 trials'}</span
+  >`;
+
 /** Counts are made once per run list and dataset read, not once per card or row. */
 export class EvalLiveCounts {
   readonly stored: StoredDatasetsController;
@@ -54,6 +62,8 @@ export class EvalLiveCounts {
     string,
     { source: unknown; trials: EvalDatasetTrials<RunListRow> }
   >();
+
+  private catalogued?: { sources: EvalStoredDataset[]; rows: EvalCatalogCase<RunListRow>[] };
 
   constructor(
     host: ReactiveControllerHost,
@@ -75,6 +85,21 @@ export class EvalLiveCounts {
     this.ids = ids.join();
     this.index = runs && indexEvalTrials(runs, ids);
     this.counted.clear();
+    this.catalogued = undefined;
+  }
+
+  /** Every stored case once. Kept until the runs or the read datasets change. */
+  catalog(): readonly EvalCatalogCase<RunListRow>[] {
+    const sources = this.stored.all;
+    const held = this.catalogued;
+    if (
+      held?.sources.length === sources.length &&
+      sources.every((source, index) => source === held.sources[index])
+    )
+      return held.rows;
+    const rows = evalCasesCatalog(sources, (datasetId) => this.trials(datasetId));
+    this.catalogued = { sources, rows };
+    return rows;
   }
 
   /** Undefined until both the runs and the cases of this dataset are read. */
@@ -99,7 +124,7 @@ export class EvalLiveCounts {
     }
     const trials = caseId ? (found.byCase.get(caseId) ?? []) : found.all;
     if (!trials.length)
-      return html`<span class="live-none" data-testid="eval-live-count">No live trials</span>`;
+      return html`<span class="trial-badge none" data-testid="eval-live-count">0 trials</span>`;
     return html`<button
       class="eval-button live-count"
       data-testid="eval-live-count"

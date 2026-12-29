@@ -1,6 +1,11 @@
 import { html, nothing } from 'lit';
 
-import { evalCaseReviewRetries, evalMatrixSummary, type SlotStatus } from '@farmslot/protocol';
+import {
+  EVAL_UNJUDGED_LABEL,
+  evalCaseReviewRetries,
+  evalMatrixSummary,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import { renderProfileBadge } from './eval-case-fields.js';
 import {
@@ -16,6 +21,7 @@ export interface EvalLaunchPlanOptions {
   arms: readonly { id: string; label: string }[];
   problems: readonly string[];
   reviewMaxRetries: number;
+  review?: false;
   slots: readonly SlotStatus[];
   coverage: EvalCoverageController;
   busy: string;
@@ -24,7 +30,14 @@ export interface EvalLaunchPlanOptions {
   launch: () => void;
 }
 
-function renderMatrix({ cases, arms, coverage, reviewMaxRetries }: EvalLaunchPlanOptions) {
+function renderMatrix(options: EvalLaunchPlanOptions) {
+  const { cases, arms, coverage, reviewMaxRetries, review } = options;
+  const trialText = ({ taskProfile }: EvalSelectedCase) => {
+    if (review === false) return `1 trial · ${EVAL_UNJUDGED_LABEL}`;
+    return evalCaseReviewRetries(taskProfile, reviewMaxRetries)
+      ? `1 trial, up to ${reviewMaxRetries} fix round${reviewMaxRetries === 1 ? '' : 's'}`
+      : '1 trial, first pass';
+  };
   return html`<div class="plan-scroll" tabindex="0" role="region" aria-label="Planned trials">
     <table class="plan-table" data-testid="eval-plan-matrix">
       <thead>
@@ -49,14 +62,7 @@ function renderMatrix({ cases, arms, coverage, reviewMaxRetries }: EvalLaunchPla
                   ${renderProfileBadge(item.taskProfile)}${renderCoverageBadge(coverage.view(item))}
                 </div>
               </th>
-              ${arms.map(
-                () =>
-                  html`<td>
-                    ${evalCaseReviewRetries(item.taskProfile, reviewMaxRetries)
-                      ? `1 trial, up to ${reviewMaxRetries} fix round${reviewMaxRetries === 1 ? '' : 's'}`
-                      : '1 trial, first pass'}
-                  </td>`,
-              )}
+              ${arms.map(() => html`<td>${trialText(item)}</td>`)}
             </tr>`,
         )}
       </tbody>

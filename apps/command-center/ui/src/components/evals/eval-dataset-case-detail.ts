@@ -23,8 +23,13 @@ export interface EvalCaseDetailOptions {
   /** What the case's reference package records of the original change. */
   reference?: EvalCaseReference;
   arms: readonly EvalArm[];
-  base: EvalArm;
-  /** Opens another case; empty goes back to the matrix. */
+  /** Absent without arms. */
+  base?: EvalArm;
+  /** Where `open('')` leads; the matrix when omitted. */
+  backLabel?: string;
+  /** Shown under the case's name. */
+  membership?: unknown;
+  /** Opens another case; empty goes back. */
   open: (caseId: string) => void;
   /** Opens Launch with only this case picked. */
   launch: () => void;
@@ -52,7 +57,7 @@ function renderCaseBar({ cases, open, launch }: EvalCaseDetailOptions, index: nu
       >Case ${index + 1} of ${cases.length}
       <select
         data-testid="eval-case-choice"
-        aria-label="Case of this dataset"
+        aria-label="Case to show"
         @change=${(event: Event) => open((event.target as HTMLSelectElement).value)}
       >
         ${cases.map(
@@ -79,14 +84,20 @@ export function renderEvalCaseDetail(options: EvalCaseDetailOptions) {
   const { cases, caseId, arms, base, open, pin, live, openEvidence } = options;
   const index = cases.findIndex((c) => c.caseId === caseId);
   const entry = cases[index];
-  const back = html`<button class="eval-button" @click=${() => open('')}>Back to matrix</button>`;
+  const back = html`<button
+    class="eval-button"
+    data-testid="eval-case-back"
+    @click=${() => open('')}
+  >
+    ${options.backLabel ?? 'Back to matrix'}
+  </button>`;
   if (!entry)
     return html`${back}
       <p role="alert">Case not found in this dataset.</p>`;
   return html`<div class="eval-panel-head">${back}${renderCaseBar(options, index)}</div>
     <div>
       <h2>${entry.label || entry.caseId}</h2>
-      ${options.tags(entry)}
+      ${options.membership ?? nothing} ${options.tags(entry)}
       ${keyed(
         entry.caseId,
         html`<eval-case-provenance
@@ -109,13 +120,14 @@ export function renderEvalCaseDetail(options: EvalCaseDetailOptions) {
             ${arm.byCase.get(caseId)?.map(
               (trial) =>
                 html`<div>
-                  ${outcome(trial, arm === base ? undefined : base.byCase.get(caseId))}${efficiency(
+                  ${outcome(
                     trial,
-                  )}${integrity(trial)}
+                    arm === base ? undefined : base?.byCase.get(caseId),
+                  )}${efficiency(trial)}${integrity(trial)}
                   <small>${trial.host ?? 'Host unknown'} · ${trial.runId}</small>
                   <button
                     class="eval-button"
-                    @click=${() => openEvidence(trial, base.byCase.get(caseId))}
+                    @click=${() => openEvidence(trial, base?.byCase.get(caseId))}
                   >
                     Diff & evidence
                   </button>

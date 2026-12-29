@@ -209,7 +209,8 @@ export class EvalCockpit extends EvalCockpitSuite {
   private _renderPlan() {
     const cases = this._selectedCases;
     const arms = this._enabledCandidates();
-    const problems = evalLaunchProblems(cases, arms, this._reviewMaxRetries());
+    const { reviewMaxRetries, review } = this._review();
+    const problems = evalLaunchProblems(cases, arms, reviewMaxRetries, review);
     return renderEvalLaunchPlan({
       cases,
       arms: arms.map((row) => ({
@@ -217,7 +218,8 @@ export class EvalCockpit extends EvalCockpitSuite {
         label: this._candidateLabel(row),
       })),
       problems,
-      reviewMaxRetries: this._reviewMaxRetries(),
+      reviewMaxRetries,
+      review,
       slots: this._slots,
       coverage: this._coverage,
       busy: this._busy,
@@ -279,7 +281,7 @@ export class EvalCockpit extends EvalCockpitSuite {
       step,
       caseCount: this._selectedCases.length,
       armCount: this._enabledCandidates().length,
-      reviewMaxRetries: this._reviewMaxRetries(),
+      ...this._review(),
       evalSlotCap: this._evalSlotCap,
       busy: this._busy,
       error: this._error,
