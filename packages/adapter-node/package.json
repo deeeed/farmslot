@@ -1,6 +1,6 @@
 {
   "name": "@farmslot/adapter-node",
-  "version": "0.8.43",
+  "version": "0.8.44",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

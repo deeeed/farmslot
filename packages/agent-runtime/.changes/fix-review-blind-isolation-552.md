@@ -1,1 +1,0 @@
-- Task init can leave the shared diff-scope review rule out of `TASK.md`, for blind review trials that follow only their own checklist.

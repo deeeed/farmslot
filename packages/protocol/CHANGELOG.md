@@ -6,6 +6,51 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.100.0 - 2026-12-29
+
+- Evals comparisons share one model and scorecard for archived and live trials: `evalArchiveWorkbench`, `evalCompareScorecard` and `evalComparePatches`.
+- Compare links take `tab=scorecard` (the new default) and `tab=evidence`; old `tab=acceptance` links open Evidence. `evalPick` holds live trials picked for a comparison and `evalDiff` the diff layout.
+- Evals links take `evalSort=oldest`; newest first is the default and is left out. Both apps share the order through `sortEvalRuns`, `sortEvalCases`, `sortEvalDatasets` and `sortEvalBenchTrials`.
+- Eval datasets and stored eval cases take operator-only `tags`, normalized like run tags. `eval.dataset.create` and `eval.dataset.case.upsert` accept them, and the new `eval.dataset.update` changes a dataset's label, description or tags in place.
+- The `evalTag` link parameter filters the Evals dataset and case lists by tag, and their search reads tags.
+- The `domain` badge is gone from eval case provenance. Use a tag instead.
+- `eval.dataset.case.upsert` takes `case: { caseId }` for a stored case, so an edit of its tags or metadata never resends older copies of its other fields.
+- `eval.dataset.list` accepts `includeCases`: each listed dataset then carries its `cases`, as `eval.dataset.get` returns them. The default is unchanged.
+- Evals links now hold the Cases list (`evalList`), its order (`evalCaseSort`), the live trial coverage and dataset filters, and whether empty and superseded datasets are hidden.
+- `evalCellQueueParams`, `evalCellTrialId` and `evalReviewAxis` take `review: false` for a trial without an LLM judge, kept apart from judged arms. `evalLaunchReview` reads the choice from a link.
+- Stored eval cases can record where they come from in operator-only `metadata`: `prUrl`, `jiraKey`, `jiraUrl`, `baseSha`, `mergeCommitSha` and `mergedAt`. `eval.dataset.get` also returns `references`, what each case's reference package records of the original change. `eval.dataset.case.upsert` accepts `metadataPatch`, which changes single metadata keys and keeps the rest.
+- Live eval trials can be grouped by the case they ran, with what each relaunch changed: model, effort, runner, recipes, skills or harness.
+- Full and summary `run.list` rows of eval trials carry a small `setup` (skills, harness and library versions), so clients can compare relaunches without reading each run.
+- The publish action after an attestation reads "Attest and publish PR".
+- Live eval rollups name their trials in `runIds`, and `evalLiveRollupKey` and `evalLiveReviewView` give a trial's scorecard and a scorecard's review verdict. Benchmark rollups name their `runner` when every trial shares it.
+- `EVAL_SCORECARD_VIEW` keeps the open live scorecard and the trials compared from it in the link.
+- Add the Subscriptions view model: opaque account references, masked emails, quota pace, provider capacity and per-pool cooling.
+- Keep the freshest unexpired quota sample per pool and window when several machines hold one account.
+- Add a `90d` analytics window and per-account cost rows.
+- Add `resetCredits` to native seat quota and provider account rows, and `resetSupport` per runner row.
+- Add admin methods `providerAccounts.resetOptions` and `providerAccounts.useReset`, and the node capability `accountResets`.
+- Identify a Codex account by workspace and email, so one email in two workspaces is two accounts.
+- Add quota watches, `expectedLastCommandId` on native session sends, the shared rate-limit banner model and the `chat.quota.autoResume` preference (off by default).
+- Add `node/socket-heartbeat`, which ends a WebSocket whose peer has gone silent.
+- Replace `configuredNodeLinkEnabled` with `configuredNodeLinkMode`, which tells an unset pool from one that names no SSH host.
+- Accept a pool file without `host` and `ssh_user`, for a machine the gateway cannot reach over SSH.
+- `eval.suite.cap.update` takes `paused`, and `cap` is now optional; a field left out keeps its value. Cap summaries carry `paused`.
+- `dispatch.queue.list` also returns `evalCapGroups`: the usage and pause of each eval group with queued cells, and of every paused group.
+- A first conversation open sends the newest 80 rows or 96 KB instead of 400 rows; older turns load as you scroll up. A client that already holds older rows keeps them.
+- A reconnect replays up to 4,096 missed events, still bounded by bytes, instead of falling back to a full snapshot after 128.
+- `HumanPublicationAdoptionReceipt.attested` is `true` when a person adopted the PR with `--attest-reviewed-publication`, including when its content also matched the reviewed patch.
+- `HumanPublicationAdoptionReceipt.approver` is a `PublicationAdopter`: `subjectKind: 'service'` marks an adoption by a service principal.
+- Add `resolveLocalGitHubAccountForWrite`, which refuses a GitHub write when `github-accounts.json` exists but maps no account for the repository owner.
+- `DeviceInventorySource` has an optional `notInstalled` flag, set when a device tool is missing from the host rather than failing.
+- Runs record the accepted review-fix turn and how many automatic passes were charged (`engineState.reviewFixRetry`), so a gateway restart resumes that fix and keeps the count.
+- `evalTrialKind` names only review trials; a proof trial reads as its `qa` flow. `isEvalCandidateRun` is the shared test for an eval candidate run.
+- Drop a frozen peer over `wss://` as soon as over `ws://`: the heartbeat no longer takes its own ping leaving the TLS write buffer for an answer.
+- A visual judgment receipt must name a recorded moment or a retained file with its digest. One that names neither no longer qualifies.
+- `EvalTrialIsolation.noSkills` records that a blind review trial's worker runs without skills.
+- `NativeSendQueue` sends each session's messages one at a time, in order; a failed one does not hold up the next. `resolveNativeOutbox` lists the messages the host has not reported yet as sending or unconfirmed.
+- `evalTrialKind` tells a review trial from the flow that carries it.
+- Remote clients ask for lean chat updates: ids that every event repeats are sent once per frame, and only the command receipts that changed are sent. Older clients and gateways keep the full form.
+
 ## 0.99.0 - 2026-12-28
 
 - Add a `review` eval task profile that pins a change by its full `baseCommit` and `headCommit`, with shared checks, launch rules and a findings count (`reviewOutput`) on result packages.

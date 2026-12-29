@@ -1,2 +1,0 @@
-- A first conversation open sends the newest 80 rows or 96 KB instead of 400 rows; older turns load as you scroll up. A client that already holds older rows keeps them.
-- A reconnect replays up to 4,096 missed events, still bounded by bytes, instead of falling back to a full snapshot after 128.

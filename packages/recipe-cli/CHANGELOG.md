@@ -6,6 +6,10 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.40.0 - 2026-12-29
+
+- `--record-video` is refused with `RECORDING_UNSUPPORTED` and the provider's reason when the adapter sets `recording.unsupportedReason`. Such an adapter is no longer suggested as one that records.
+
 ## 0.39.0 - 2026-12-28
 
 - Binding a task records the git commit, or `<package>@<version>`, that each recipe library was pinned from. Pinned copies have no Git history, so their revision was lost.

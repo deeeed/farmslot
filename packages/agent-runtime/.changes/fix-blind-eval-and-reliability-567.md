@@ -1,1 +1,0 @@
-- Blind review trials run Claude without the operator's own `~/.claude/CLAUDE.md`, rules and settings. The login, the checkout's `CLAUDE.md` and the read guard stay.

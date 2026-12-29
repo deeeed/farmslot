@@ -1,1 +1,0 @@
-- Stored eval cases can record where they come from in operator-only `metadata`: `prUrl`, `jiraKey`, `jiraUrl`, `baseSha`, `mergeCommitSha` and `mergedAt`. `eval.dataset.get` also returns `references`, what each case's reference package records of the original change. `eval.dataset.case.upsert` accepts `metadataPatch`, which changes single metadata keys and keeps the rest.

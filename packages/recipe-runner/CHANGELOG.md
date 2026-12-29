@@ -6,6 +6,11 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.54.0 - 2026-12-29
+
+- `RecipeRecordingOptions.unsupportedReason` lets a trusted provider or host say its target has no video recorder, such as a physical iOS device. UI recipes then run without video and record `not-required` with a reason instead of `explicit-off`. An explicit full-run request fails with the reason. Other targets still require video.
+- On such a target, a passing visual or mixed claim with a retained screenshot is `awaiting-review` instead of `weak`, so a reviewer can judge the screenshot. Without a screenshot it stays `weak`. Name the claim on the capture node, as in `"ac": "AC-1"`.
+
 ## 0.53.1 - 2026-12-28
 
 - Align workspace dependency ranges with the @farmslot/protocol@0.99.0 release cohort.

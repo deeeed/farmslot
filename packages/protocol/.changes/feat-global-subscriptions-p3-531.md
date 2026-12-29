@@ -1,1 +1,0 @@
-- Add quota watches, `expectedLastCommandId` on native session sends, the shared rate-limit banner model and the `chat.quota.autoResume` preference (off by default).

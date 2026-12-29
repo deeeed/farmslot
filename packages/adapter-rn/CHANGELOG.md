@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.33.2 - 2026-12-29
+
+- Align workspace dependency ranges with the @farmslot/agent-runtime@0.57.0, @farmslot/protocol@0.100.0, @farmslot/recipe-runner@0.54.0 release cohort.
+
 ## 0.33.1 - 2026-12-28
 
 - Align workspace dependency ranges with the @farmslot/agent-runtime@0.56.0, @farmslot/protocol@0.99.0, @farmslot/recipe-runner@0.53.1 release cohort.
