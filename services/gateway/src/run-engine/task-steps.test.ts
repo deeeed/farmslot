@@ -347,7 +347,7 @@ test('a tracker ticket and its spec repeating a labelled criterion list it once'
     ...trackerTicket,
     acceptanceCriteria: acceptanceCriteriaFromMarkdown(section),
   };
-  assert.equal(ticket.acceptanceCriteria[0], 'AC-1: Saves the draft');
+  assert.deepEqual(ticket.acceptanceCriteria, ['Saves the draft', 'Restores it', 'Clears it']);
   const merged = mergeInitialContextIntoTicketData(ticket, section);
   assert.strictEqual(merged, ticket);
 
@@ -357,7 +357,7 @@ test('a tracker ticket and its spec repeating a labelled criterion list it once'
     '2. Syncs it',
   ]);
 
-  // The tracker's label-only layout has no hyphen and is already stripped there.
+  // The tracker's label-only layout has no hyphen.
   const unlabelled = {
     ...trackerTicket,
     acceptanceCriteria: acceptanceCriteriaFromMarkdown('AC1: Saves the draft'),

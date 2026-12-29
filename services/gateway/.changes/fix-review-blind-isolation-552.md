@@ -1,0 +1,2 @@
+- A blind review trial's `TASK.md` holds only its checklist and the blind review rules; the pack's task addendum, the diff-scope rule and the runtime capability plan are left out.
+- Blind trials with their own template no longer fail the blind input guard: the worker gets a neutral template name instead of the gateway path, which could contain the source PR number.

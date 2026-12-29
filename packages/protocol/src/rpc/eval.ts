@@ -193,11 +193,15 @@ export interface EvalSuiteCapSummary {
   dispatching: number;
   queued: number;
   total: number;
+  /** Queued cells of a paused group stay queued until it is resumed. */
+  paused?: boolean;
 }
 
+/** Sets the cap, the pause, or both; a field left out keeps its stored value. */
 export interface EvalSuiteCapUpdateParams {
   capGroupId: string;
-  cap: number;
+  cap?: number;
+  paused?: boolean;
   suiteId?: string;
 }
 

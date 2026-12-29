@@ -343,8 +343,11 @@ test('a pinned-commit review case is stored, validated and queued over RPC', asy
     Methods.EVAL_TRIAL_START,
     start({ candidateTemplatePath: checklist, trialId: 'strict' }),
   )) as EvalTrialStartResult;
-  const taskTemplate = JSON.stringify(getAllRuns().find((run) => run.id === own.run?.id));
-  assert.match(taskTemplate, /strict\.md/, 'the trial names its own checklist');
+  assert.equal(own.candidatePackage.axes.template?.name, 'dev/strict');
+  // The run its worker is made from gets a neutral name: a file name can hold the PR number.
+  const ownRun = getAllRuns().find((run) => run.id === own.run?.id);
+  assert.equal(ownRun?.executionTemplate?.relativePath, 'dev/candidate-template.md');
+  assert.doesNotMatch(JSON.stringify(ownRun), /strict\.md/);
 
   // A merged PR supplies the same change; what its reviewers wrote never reaches the trial.
   const pr = (await socket.ok(Methods.EVAL_EXPERIMENT_CREATE, {

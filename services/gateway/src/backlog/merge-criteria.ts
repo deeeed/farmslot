@@ -1,14 +1,9 @@
 import { extractBacklogAcceptanceCriteria, stripCriterionLabel } from './spec.js';
 
-// `AC-1: Text`, `AC1: Text` and `1. Text` state the same criterion: the tracker parser drops list
-// numbers and keeps labels, the spec parser does the opposite.
+// `AC-1: Text`, `AC1: Text` and `1. Text` state the same criterion. The spec parser keeps list
+// numbers, and tickets stored before the tracker parser dropped labels still carry them.
 function criterionKey(criterion: string): string {
-  return stripCriterionLabel(
-    criterion
-      .trim()
-      .replace(/^\d+[.)]\s+/, '')
-      .replace(/^(\*\*|__)?AC(?=\d)/i, '$1AC-'),
-  ).trim();
+  return stripCriterionLabel(criterion.trim().replace(/^\d+[.)]\s+/, '')).trim();
 }
 
 /** Every ticket criterion as authored, then the spec's criteria the ticket does not already state. */

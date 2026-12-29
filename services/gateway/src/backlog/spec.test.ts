@@ -221,6 +221,8 @@ test('an authored label without text is not a criterion', () => {
 test('only a leading AC label is stripped; prose and other markers are kept', () => {
   for (const [line, expected] of [
     ['AC-1: Text', 'Text'],
+    ['AC1: Text', 'Text'],
+    ['- **AC12:** Text', 'Text'],
     ['ac-1. Text', 'Text'],
     ['AC-1 - Text', 'Text'],
     ['AC-12 – Text', 'Text'],

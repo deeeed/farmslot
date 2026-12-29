@@ -21,6 +21,7 @@ import {
 
 import {
   addItem,
+  listEvalQueueItems,
   listItems,
   queueRecordOriginator,
   recheckRepairedReviewPlan,
@@ -32,6 +33,7 @@ import { admitQueueTransport } from '../../backlog/queue-transport.js';
 import { removeOrphanBacklogQueueItem } from '../../backlog/store.js';
 import { normalizeRawStaticReview } from '../../core/config.js';
 import { loadProjectVars, loadSlotVars } from '../../core/index.js';
+import { listEvalCapGroups } from '../../evals/suite-cap-store.js';
 import { loadProjectConfig } from '../../fleet/state.js';
 import { captureDirectReviewPublication } from '../../review-publication/direct.js';
 import {
@@ -248,7 +250,7 @@ export async function dispatchQueueAdd(
 }
 
 export function dispatchQueueList(): DispatchQueueListResult {
-  return { items: listItems() };
+  return { items: listItems(), evalCapGroups: listEvalCapGroups(listEvalQueueItems()) };
 }
 
 export function dispatchQueueRemove(params: DispatchQueueRemoveParams): DispatchQueueRemoveResult {

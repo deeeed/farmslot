@@ -297,6 +297,8 @@ export interface TaskDocumentInput extends AcceptanceDocumentInput {
   commentSummaryMarkdown?: string;
   /** Rendered project addendum (`templates/task-document.md`), if the project ships one. */
   addendum?: string | null;
+  /** `false` omits the shared diff-scope review rule. */
+  diffScopeRule?: false;
   /** Static review supplies its enforced completion command instead of development guidance. */
   completionInstructions?: string;
   hasTicketData: boolean;
@@ -428,7 +430,7 @@ export function buildTaskDocument(input: TaskDocumentInput): string {
     sections.push('', input.addendum.trim());
   }
 
-  sections.push('', REVIEW_DIFF_SCOPE_RULE);
+  if (input.diffScopeRule !== false) sections.push('', REVIEW_DIFF_SCOPE_RULE);
 
   sections.push(
     '',

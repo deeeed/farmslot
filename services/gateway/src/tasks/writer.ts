@@ -15,7 +15,6 @@ import {
   parseNeutralizingConfigArgs,
   parseProjectWorkerTemplateFileName,
   portableProjectRepo,
-  readTaskDocumentAddendum,
   refreshTaskAcceptanceInputs,
   type TaskAcceptanceState,
   type TaskInitSpec,
@@ -78,7 +77,12 @@ import {
   slotReadFile,
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
-import { applyEvalReviewContract, evalReviewTaskSection } from '../evals/review-task.js';
+import {
+  applyEvalReviewContract,
+  evalReviewTaskSection,
+  isBlindReviewRun,
+  packTaskDocumentRules,
+} from '../evals/review-task.js';
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
 import {
   assertTrialLibrariesBound,
@@ -122,6 +126,7 @@ import {
   supportDirTemplateVars,
 } from './agent-runtime-script.js';
 import { fetchPRCompletionIntake, originalPRCompletionCriteria } from './completion-intake.js';
+import { hostedTemplateInput, workerTemplateProvenance } from './eval-candidate-template.js';
 import {
   projectUsesExecutionTemplateCatalog,
   resolveConfiguredExecutionTemplateForRunSlot,
@@ -1476,8 +1481,6 @@ export async function writeTaskFile(
           : isPrFlow
             ? 'github-pr'
             : 'text';
-  const addendum = await readTaskDocumentAddendum(projectVars.projectTemplatesDir);
-  const { executionTemplate: _reference, ...portableProvenance } = templateProvenance;
   // A node older than OPERATOR_NOTE_RUNTIME_VERSION ignores `operatorNote` and would
   // drop the note entirely, so it keeps the old end-of-document section until it is
   // redeployed. An unreported runtime counts as old.
@@ -1486,7 +1489,7 @@ export async function writeTaskFile(
     OPERATOR_NOTE_RUNTIME_VERSION,
   );
   const additions =
-    (await appendTaskContext('')) +
+    (isBlindReviewRun(run) ? '\n' : await appendTaskContext('')) +
     (nodeRendersOperatorNote ? '' : taskNoteSection(run.taskNote)) +
     (run.engineState?.evalExperiment?.blind?.executionPolicy === 'normal-slot'
       ? '\nDo not look up the original answer: do not fetch or read newer Git history, reference PRs or patches, earlier task artifacts, or other checkouts to find the fix.\n'
@@ -1566,11 +1569,11 @@ export async function writeTaskFile(
       project: run.project,
       repo: portableProjectRepo(projectVars.projectJson as Record<string, unknown>),
       startedAt: templateProvenance.renderedAt,
-      templateProvenance: portableProvenance,
+      templateProvenance: workerTemplateProvenance(run, templateProvenance),
     },
     vars,
     modePreamble,
-    addendum: addendum?.content ?? null,
+    ...(await packTaskDocumentRules(run, projectVars.projectTemplatesDir)),
     taskDocumentAdditions,
     terminalContract,
     bugInput: run.ticketData ?? undefined,
@@ -1593,11 +1596,8 @@ export async function writeTaskFile(
     ...(scriptedCommand ? { scriptedCommand: true } : {}),
     binding: projectVars.projectJson.recipe?.provider ? 'project' : 'static',
     task: taskData,
-    template: configuredTemplate,
+    ...hostedTemplateInput(run, configuredTemplate),
     recipeLibraries: trialTaskLibraries(run, slotVars, projectVars),
-    ...(run.engineState?.evalExperiment?.candidateTemplate
-      ? { candidateTemplateMarkdown: template }
-      : {}),
   };
   // Refuse an oversized request now rather than after prepare.
   hostedTaskRequest(slotVars.slotId, input);

@@ -1,0 +1,1 @@
+- A blind review trial no longer reads the project pack's required skills; it follows only its own checklist.
