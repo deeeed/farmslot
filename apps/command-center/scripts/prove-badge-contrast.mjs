@@ -1,5 +1,5 @@
-// The runner, flow and eval badges on Runs read at 4.5:1 or more, in dark and in light, end to end:
-// a private gateway and the colors the browser computed.
+// The runner, flow and eval badges on Runs, and the sidebar's running count, read at 4.5:1 or more,
+// in dark and in light, end to end: a private gateway and the colors the browser computed.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-badge-contrast.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
@@ -22,7 +22,8 @@ const STATE = `const parse=c=>{const n=(c.match(/-?[\\d.]+(e-?\\d+)?/g)??[]).map
     return {label:text(e),ratio:Math.round((a+.05)/(b+.05)*100)/100,faded,solid};};
   const runners=all.filter(e=>e.tagName==='RUNNER-MODEL-BADGE'&&shown(e)).flatMap(e=>[...e.shadowRoot.querySelectorAll('.runner,.model,.effort')].map(part=>measure(part,part.closest('.badge'))));
   const pills=all.filter(e=>e.matches('.flow-badge,.eval-run-badge')&&shown(e)).map(e=>measure(e,e));
-  return {badges:[...runners,...pills]};`;
+  const counts=ids('sidebar-running').map(e=>({...measure(e,e.parentElement),color:getComputedStyle(e).color}));
+  return {badges:[...runners,...pills],counts};`;
 
 const WANTED = [
   ...Object.keys(RUNNER_COLORS),
@@ -43,14 +44,20 @@ async function prove({ page, drive }) {
       features: [{ name: 'prefers-color-scheme', value: theme }],
     });
     await page.evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
-    const { badges } = await drive.reach(
-      (s) => WANTED.every((label) => s.badges.some((badge) => badge.label === label)),
+    const { badges, counts } = await drive.reach(
+      (s) =>
+        s.counts.length === 1 &&
+        WANTED.every((label) => s.badges.some((badge) => badge.label === label)),
       `every badge in ${theme}`,
     );
     await drive.shot(`badges-${theme}`);
     result[theme] = Object.fromEntries(badges.map(({ label, ratio }) => [label, ratio]));
     log(theme, JSON.stringify(result[theme]));
-    const poor = badges.filter(({ ratio, faded, solid }) => ratio < 4.5 || faded || !solid);
+    log(theme, `sidebar running count ${JSON.stringify(counts[0])}`);
+    assert.equal(counts[0].color, 'rgb(255, 255, 255)', `running count in ${theme}`);
+    const poor = [...badges, ...counts].filter(
+      ({ ratio, faded, solid }) => ratio < 4.5 || faded || !solid,
+    );
     assert.deepEqual(poor, [], `every badge reads at 4.5:1 over its own fill in ${theme}`);
   }
   return result;

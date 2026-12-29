@@ -280,6 +280,7 @@ test('connected sidebar renders the primary routes, full-height Pinned Workspace
     rendered,
     /data-sidebar-section="?runs[\s\S]*?sidebar-running">3<[\s\S]*?sidebar-failed">2</,
   );
+  assert.match(rendered, /\.fa-run-counts \{\s*background: #4f46e5;\s*color: #fff;/);
   // The sidebar badges the shell's Needs You count, the same one every other badge shows.
   assert.match(rendered, /data-testid="sidebar-needs-you-badge"[^>]*>2</);
   const dropsIndex = rendered.indexOf('data-sidebar-section=drops');

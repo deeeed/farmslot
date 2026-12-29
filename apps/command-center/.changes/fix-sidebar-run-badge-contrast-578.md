@@ -1,0 +1,1 @@
+- The badge contrast proof also checks the running count beside Runs in the sidebar.
