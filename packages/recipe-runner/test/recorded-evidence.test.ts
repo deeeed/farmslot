@@ -389,6 +389,23 @@ test('a screenshot stands in for video only when a UI run declared its target un
     verdict({ artifacts: [{ path: 'view.json', type: 'json', nodeId: 'assert' }] }),
     'weak',
   );
+  const capture = { recipeRunId: 'attempt-a', nodeId: 'elsewhere', traceIndex: 0 };
+  const named = (binding: { ac: string; role?: 'before' | 'after' }) => ({
+    artifacts: [
+      {
+        path: 'view.png',
+        type: 'screenshot' as const,
+        nodeId: 'elsewhere',
+        capture: { ...capture, ...binding },
+      },
+    ],
+  });
+  const id = base.declarations[0]!.id.replace(/^AC(?=\d)/u, 'AC-');
+  assert.equal(verdict(named({ ac: id })), 'awaiting-review');
+  assert.equal(verdict(named({ ac: id, role: 'after' })), 'awaiting-review');
+  assert.equal(verdict(named({ ac: id, role: 'before' })), 'weak');
+  assert.equal(verdict(named({ ac: 'AC-99' })), 'weak');
+  assert.equal(verdict({ ...named({ ac: id }), recordingStatus: 'explicit-off' }), 'weak');
   // Without UI nodes any caller can turn recording off with a reason and stay `not-required`.
   assert.equal(verdict({ nodes }), 'weak');
   assert.equal(

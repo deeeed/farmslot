@@ -69,6 +69,13 @@ export function deriveClaimsFromInput(
   );
 }
 
+/** With no recorded moment, a visual judgment rests on the claim's files, so they must be exact. */
+const judgedByFilesAlone = ({ verdict, proofMode, moments }: RecipeClaimEvidence) =>
+  verdict === 'awaiting-review' && proofMode !== 'review' && !moments.length;
+
+const sameFiles = (left: readonly string[], right: readonly string[]) =>
+  digestRecipeDocument([...left].sort()) === digestRecipeDocument([...right].sort());
+
 /** The stored ledger must state what the retained execution derives. */
 export function compareStoredClaims(
   input: RecordedEvidencePackageInput,
@@ -111,6 +118,11 @@ export function compareStoredClaims(
       issue(
         `claims.${claim.id}.moments`,
         'Stored assertion/moment references do not match execution.',
+      );
+    if (judgedByFilesAlone(actual) && !sameFiles(actual.evidence, claim.evidence))
+      issue(
+        `claims.${claim.id}.evidence`,
+        'Stored evidence files differ from the files this execution bound to the claim.',
       );
   }
 }

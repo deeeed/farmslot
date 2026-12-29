@@ -449,6 +449,31 @@ test('a screenshot-backed visual claim publishes after review on a target that c
   assert.deepEqual(reviewed.reasons, []);
   assert.equal(reviewed.acceptance.ledger?.criteria[0]?.verdict, 'proven');
 
+  // The package cannot swap the file under review, or carry its own confirmation of it.
+  const swapped = structuredClone(proof.input);
+  swapped.claims!.criteria[0]!.evidence = ['summary.json'];
+  const judged = structuredClone(proof.input);
+  judged.claims!.judgments = [
+    {
+      claimId: 'AC-1',
+      recipeRunId: proof.claims.recipeRunId,
+      verdict: 'confirmed',
+      moments: [],
+      actor: 'worker',
+      reason: 'Looks right.',
+      judgedAt: '2026-12-29T00:00:00Z',
+    },
+  ];
+  judged.claims!.criteria[0]!.verdict = 'proven';
+  for (const [forged, message] of [
+    [swapped, /Stored evidence files differ/u],
+    [judged, /does not bind these retained moments/u],
+  ] as const) {
+    const result = validateRecordedEvidencePackage(forged);
+    assert.equal(result.status, 'invalid');
+    assert.match(JSON.stringify(result.findings), message);
+  }
+
   // A receipt that names no media promotes nothing.
   for (const reviewedFiles of [undefined, []]) {
     const blind = assessProof(proof, [personReceipt(proof, reviewedFiles)]);
@@ -481,7 +506,7 @@ test('a visual claim without a screenshot stays weak on a target that cannot rec
 test('recording turned off on a recordable target stays weak and blocked despite a screenshot', async (t) => {
   const proof = await runScreenshotProof(t, {});
   assert.equal(proof.claims.recording.status, 'explicit-off');
-  assert.deepEqual(proof.claims.criteria[0]?.evidence, ['market.png']);
+  assert.ok(proof.input.artifactDigests['market.png']);
   assert.equal(proof.claims.criteria[0]?.verdict, 'weak');
   assert.equal(validateRecordedEvidencePackage(proof.input).status, 'valid');
   assert.deepEqual(claimVerdictMessages(assessProof(proof).reasons), [

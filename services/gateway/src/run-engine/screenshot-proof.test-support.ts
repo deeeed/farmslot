@@ -27,13 +27,7 @@ const capture = {
   action: 'ui.screenshot',
   intent: 'Keep the market view',
   path: 'market.png',
-  next: 'attach',
-};
-const attach = {
-  action: 'index_artifacts',
-  intent: 'File the market view under its claim',
-  artifacts: ['market.png'],
-  proves: ['AC-1'],
+  ac: 'AC-1',
   next: 'done',
 };
 const end = { action: 'end', status: 'pass' };
@@ -56,15 +50,6 @@ export async function runScreenshotProof(
       $schema: RECIPE_ACTION_MANIFEST_SCHEMA_URL,
       actions: {
         end: { description: 'Finish.', examples: [end] },
-        index_artifacts: {
-          description: 'Index files.',
-          schema: {
-            type: 'object',
-            properties: { artifacts: { type: 'array', items: { type: 'string' } } },
-            additionalProperties: false,
-          },
-          examples: [attach],
-        },
         'ui.press': { description: 'Tap the app.', schema, examples: [press] },
         'ui.wait_for': { description: 'Check the app.', schema, examples: [shown] },
         'ui.screenshot': { description: 'Capture the app.', schema, examples: [capture] },
@@ -73,7 +58,7 @@ export async function runScreenshotProof(
     hud: false,
     defaultSource: { kind: 'operator', trust: 'trusted' },
     adapters: [
-      ...createStandardCoreAdapters({ actions: ['end', 'index_artifacts'] }),
+      ...createStandardCoreAdapters({ actions: ['end'] }),
       ...createStandardUiAdapters({
         actions: ['ui.press', 'ui.wait_for', 'ui.screenshot'],
         transport: {
@@ -84,7 +69,19 @@ export async function runScreenshotProof(
               path.join(context.artifactsDir, 'market.png'),
               Buffer.from(PIXEL, 'base64'),
             );
-            return { path: 'market.png' };
+            // As the CDP transport does: the capture node owns the file it wrote.
+            const artifact = {
+              path: 'market.png',
+              type: 'screenshot',
+              nodeId: context.nodeId,
+              mimeType: 'image/png',
+            };
+            context.registerArtifact(artifact);
+            return {
+              kind: 'ui-transport-result',
+              output: { captured: true, path: artifact.path, artifact },
+              control: { artifacts: [artifact] },
+            };
           },
         },
       }),
@@ -104,7 +101,7 @@ export async function runScreenshotProof(
         nodes: {
           open: press,
           shown: screenshot ? shown : { ...shown, next: 'done' },
-          ...(screenshot ? { capture, attach } : {}),
+          ...(screenshot ? { capture } : {}),
           done: end,
         },
       },

@@ -145,6 +145,7 @@ export function deriveRecipeClaims(
         ...assertionIndices.map((index) => input.trace[index]?.nodeId ?? input.trace[index]?.id),
       ]),
       recipeNodes,
+      id,
     );
     const own = { recipeNodes, indices, evidence };
     let verdict = engineVerdict(input, { proofMode, evidenceClass, timing, ...own });
@@ -165,6 +166,8 @@ export function deriveRecipeClaims(
       if (
         judgment.recipeRunId !== input.recipeRunId ||
         !judgment.actor.trim() ||
+        // Without a moment only a gateway receipt can name the files that were judged.
+        (!qualified && !moments.length) ||
         !validVisualJudgmentReason(qualified?.kind, judgment.verdict, judgment.reason) ||
         !Number.isFinite(Date.parse(judgment.judgedAt)) ||
         digestRecipeDocument(judgment.moments) !== digestRecipeDocument(moments)
@@ -262,20 +265,37 @@ function engineVerdict(
 }
 
 /**
- * A provider declared that this target cannot record, and the claim retains a screenshot to judge.
- * A run with UI nodes is `not-required` only on such a target; without UI nodes it always can be,
- * so those runs do not qualify.
+ * A provider declared that this run's target has no video recorder. A run with UI nodes is
+ * `not-required` only on such a target; without UI nodes any run can be, so those do not qualify.
  */
-function screenshotReplacesVideo(
-  { recordingStatus, recordingReason, nodes, artifacts }: DeriveRecipeClaimsInput,
-  evidence: readonly string[],
-): boolean {
+function targetCannotRecord({
+  recordingStatus,
+  recordingReason,
+  nodes,
+}: DeriveRecipeClaimsInput): boolean {
   return (
     recordingStatus === 'not-required' &&
     Boolean(recordingReason?.trim()) &&
-    [...nodes.values()].some(({ action }) => action.startsWith('ui.')) &&
-    artifacts.some(({ type, path }) => type === 'screenshot' && evidence.includes(path))
+    [...nodes.values()].some(({ action }) => action.startsWith('ui.'))
   );
+}
+
+function screenshotReplacesVideo(
+  input: DeriveRecipeClaimsInput,
+  evidence: readonly string[],
+): boolean {
+  return (
+    targetCannotRecord(input) &&
+    input.artifacts.some(({ type, path }) => type === 'screenshot' && evidence.includes(path))
+  );
+}
+
+/** A capture node named this claim in `ac`. A `before` shot shows the old state, so it is not proof. */
+function isClaimScreenshot(
+  { type, capture }: RecipeArtifactManifestEntry,
+  claimId: string,
+): boolean {
+  return type === 'screenshot' && capture?.ac === claimId && capture.role !== 'before';
 }
 
 /**
@@ -357,7 +377,9 @@ function claimEvidenceFiles(
   media: ReadonlySet<string>,
   nodes: ReadonlySet<string | undefined>,
   recipeNodes: readonly string[],
+  claimId: string,
 ): string[] {
+  const unrecordable = targetCannotRecord(input);
   const assertionFiles = new Set(
     recipeNodes.flatMap((nodeId) => {
       const file = input.nodes.get(nodeId)?.path;
@@ -369,7 +391,8 @@ function claimEvidenceFiles(
       (artifact) =>
         media.has(artifact.path) ||
         assertionFiles.has(artifact.path) ||
-        (artifact.nodeId !== undefined && nodes.has(artifact.nodeId)),
+        (artifact.nodeId !== undefined && nodes.has(artifact.nodeId)) ||
+        (unrecordable && isClaimScreenshot(artifact, claimId)),
     )
     .map((artifact) => artifact.path);
 }
