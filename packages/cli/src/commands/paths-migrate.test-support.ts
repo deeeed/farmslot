@@ -12,6 +12,7 @@ import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { openRunBundleStore } from '@farmslot/run-bundle';
 
 import { type MigrationOptions, type MigrationPlan } from './paths-migrate.js';
+import { assertIsolatedHome } from './paths-migrate.test-home.js';
 import { info, inventory } from './paths-migrate-io.js';
 import { writeJournal } from './paths-migrate-journal.js';
 import { hashForCopy } from './paths-migrate-links.js';
@@ -40,6 +41,7 @@ export async function plannedBody(plan: MigrationPlan, step: WriteStep): Promise
   return Buffer.concat(chunks).toString('utf8');
 }
 export async function fixture(t: TestContext) {
+  assertIsolatedHome();
   const started = performance.now();
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'farm-migrate-')));
   // One hook, cleanup first: a failed duration check must never leak the fixture directory.

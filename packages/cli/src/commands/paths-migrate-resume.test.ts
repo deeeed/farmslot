@@ -7,6 +7,8 @@ import path from 'node:path';
 import test, { mock, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import './paths-migrate.test-home.js';
+
 import { migratePaths, planMigration } from './paths-migrate.js';
 import {
   assertLegacy,
