@@ -613,7 +613,9 @@ if [[ -z "$NODE_GATEWAY_URL" ]]; then NODE_GATEWAY_URL="ws://${GATEWAY_IP}:${GAT
 # --drain talks to the gateway this node registers with, at the address the node dials, never
 # the CLI's active profile or FARMSLOT_URL: prod and dev nodes share a machine name and differ
 # only by gateway port, and a LAN-bound gateway may not listen on localhost at all.
-DRAIN_GATEWAY_URL="$NODE_GATEWAY_URL"
+# On a remote target, loopback in that URL is the target's own: from here it is $MACHINE.local.
+source "$SCRIPT_DIR/lib/drain-gateway-url.sh"
+DRAIN_GATEWAY_URL=$(drain_gateway_url "$NODE_GATEWAY_URL" "$TARGET_IS_LOCAL" "$MACHINE.local")
 echo "[deploy] target=$MACHINE instance=$INSTANCE os=$REMOTE_OS gateway=$NODE_GATEWAY_URL dir=$REMOTE_DIR"
 
 SYNC_PROJECTS=false

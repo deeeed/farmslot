@@ -1,0 +1,2 @@
+- Pause and resume eval groups from Plan, Backlog & Queue. Queued cells stay listed while paused.
+- Adopt a published PR from the publish gate or a held run: enter the PR URL, the reviewed commit and a reason. It needs a person's sign-in. A held review result is accepted at the same time, which closes the run; the form says so first.

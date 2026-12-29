@@ -5,11 +5,11 @@
 
 import type { RunTicketData } from '@farmslot/protocol';
 
+import { sectionItems } from './section-items.js';
 import {
   acceptanceCriteriaFromMarkdown,
   adfToInlineText,
   extractSection,
-  sectionItems,
   ticketBodyToMarkdown,
 } from './ticket-markdown.js';
 

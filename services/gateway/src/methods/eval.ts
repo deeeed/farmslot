@@ -36,7 +36,7 @@ import {
   toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
-import { getQueueSnapshot, tryDispatchNext } from '../backlog/dispatch-queue.js';
+import { broadcastQueue, listEvalQueueItems, tryDispatchNext } from '../backlog/dispatch-queue.js';
 import { EVAL_TASK_FLOW, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { getOrchestratorTaskRoot } from '../core/index.js';
 import { GatewayMethodError } from '../core/method-error.js';
@@ -81,7 +81,7 @@ import {
   reviewTrialParams,
   storedReviewInput,
 } from '../evals/review-profile.js';
-import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
+import { evalSuiteCapUsage, updateEvalSuiteCap } from '../evals/suite-cap-store.js';
 import {
   admitBlindTrial,
   assertRetainedTrialDebrief,
@@ -1149,15 +1149,16 @@ export async function evalTrialResultGet(
 }
 
 export function evalSuiteCapGet(params: EvalSuiteCapGetParams): EvalSuiteCapGetResult {
-  return evalSuiteCapUsage(params.capGroupId, getQueueSnapshot());
+  return evalSuiteCapUsage(params.capGroupId, listEvalQueueItems());
 }
 
 export async function evalSuiteCapUpdate(
   params: EvalSuiteCapUpdateParams,
 ): Promise<EvalSuiteCapUpdateResult> {
-  await setEvalSuiteCap(params.capGroupId, params.cap, params.suiteId);
+  await updateEvalSuiteCap(params);
+  broadcastQueue();
   tryDispatchNext().catch((error) => {
     console.error(`[eval-cap] dispatch after cap update failed: ${(error as Error).message}`);
   });
-  return evalSuiteCapUsage(params.capGroupId, getQueueSnapshot());
+  return evalSuiteCapUsage(params.capGroupId, listEvalQueueItems());
 }

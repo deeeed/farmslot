@@ -248,6 +248,8 @@ export interface DispatchQueueListParams {}
 
 export interface DispatchQueueListResult {
   items: QueueItem[];
+  /** Eval cap groups that hold queue cells or are paused. Absent from older gateways. */
+  evalCapGroups?: import('./eval.js').EvalSuiteCapSummary[];
 }
 
 export interface DispatchQueueRemoveParams {

@@ -4,7 +4,8 @@ import type { RunTicketData } from '@farmslot/protocol';
 
 import { type GhRequestOpts, github } from '../integrations/github-client.js';
 
-import { acceptanceCriteriaFromMarkdown, extractSection, sectionItems } from './ticket-markdown.js';
+import { sectionItems } from './section-items.js';
+import { acceptanceCriteriaFromMarkdown, extractSection } from './ticket-markdown.js';
 
 interface GitHubIssue {
   title: string;

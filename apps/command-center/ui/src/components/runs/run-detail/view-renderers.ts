@@ -1,4 +1,8 @@
+import { html, nothing } from 'lit';
+
 import { cancelledRunSlotChoices, liveGateParkView, type Run } from '@farmslot/protocol';
+
+import '../../workspace/adopt-published-pr.js';
 
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
@@ -9,6 +13,7 @@ import {
   emptyArtifactBrowserView,
   hasArtifactBrowserView,
 } from '../../shared/artifact-browser-model.js';
+import { adoptionShownInGate } from '../../workspace/adopt-published-pr-model.js';
 import { renderRunCiStatus } from '../run-detail-ci-status-renderer.js';
 import { renderRunGateSection } from '../run-detail-decision-renderers.js';
 import {
@@ -80,6 +85,15 @@ import type { RunDetailHost } from './types.js';
 import { renderRunDetailVisualProof } from './visual-proof-controller.js';
 
 export function renderRunDetailGateSection(host: RunDetailHost, run: Run) {
+  return html`${renderDecisionSection(host, run)}${adoptionShownInGate(run)
+    ? nothing
+    : html`<adopt-published-pr
+        .run=${run}
+        .blocked=${host._actionsBlocked()}
+      ></adopt-published-pr>`}`;
+}
+
+function renderDecisionSection(host: RunDetailHost, run: Run) {
   const posture = postureGateStateForRender(host);
   return renderRunGateSection(run, {
     allRuns: getState().runs,

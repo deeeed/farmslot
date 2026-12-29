@@ -251,7 +251,7 @@ LINE_COMMENTS_SUMMARY=""
 LINE_COMMENTS_FORMATTED=""
 if [ -n "$LINE_COMMENTS_JSON" ]; then
   # Parse into summary + formatted lines via python
-  LC_TMPFILE=$(mktemp /tmp/lc-formatted-XXXXXX.md)
+  LC_TMPFILE=$(mktemp /tmp/lc-formatted-XXXXXX)
   LINE_COMMENTS_SUMMARY=$(echo "$LINE_COMMENTS_JSON" | python3 -c "
 import json, sys
 

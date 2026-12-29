@@ -90,6 +90,7 @@ import {
 } from '../review-workspaces/storage-use.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
+import { onActiveEvalTrialsChanged } from '../runs/store/eval-trial-index.js';
 import {
   isWorkOriginator,
   runWithSystemOriginator,
@@ -100,7 +101,7 @@ import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
 import { assertAllowedSlots, normalizeAllowedSlots } from './allowed-slots.js';
 import { holdCoverage, withoutHeldCoverage } from './coverage-holds.js';
-import { isQueueCapHeld } from './dispatch-caps.js';
+import { assertEvalGroupNotPaused, isQueueCapHeld, withLiveEvalPause } from './dispatch-caps.js';
 import {
   isNonRetryableAuthDispatchError,
   isNonRetryableEvalQueueError,
@@ -338,6 +339,7 @@ export function initDispatchQueue(
   restoreParkedRun?: RestoreParkedRunFn,
 ): void {
   _broadcast = broadcast;
+  onActiveEvalTrialsChanged(broadcastQueue);
   _createAndStartRun = createAndStartRun;
   if (restoreParkedRun) _restoreParkedRun = restoreParkedRun;
 }
@@ -386,7 +388,9 @@ export function assertQueueClaimHeld(claim: QueueClaim, phase = 'pre-createRun')
     throw new QueueClaimLostError(claim, phase);
   }
   const item = queue.find(({ id }) => id === claim.itemId);
-  if (item) assertQueuedSlotFree(item);
+  if (!item) return;
+  assertQueuedSlotFree(item);
+  assertEvalGroupNotPaused(item);
 }
 
 /**
@@ -1391,7 +1395,7 @@ export function reorderItems(itemIds: string[], originator: WorkOriginator): Que
   return listItems();
 }
 
-function broadcastQueue(): void {
+export function broadcastQueue(): void {
   publishPlanningResources('dispatch-queue');
   _broadcast?.('queue.updated', { items: listItems() });
 }
@@ -1408,6 +1412,10 @@ export function listItems(): QueueItem[] {
     )
     .map(publicQueueItem);
 }
+
+/** Eval cells in the queue; one that is only being matched to a slot still counts as queued. */
+export const listEvalQueueItems = (): QueueItem[] =>
+  queue.filter((r) => r.evalCell).map((r) => (probing.has(r) ? { ...r, status: 'queued' } : r));
 
 export function getQueueSnapshot(options: { forRetention?: boolean } = {}): QueueRecord[] {
   return queue
@@ -1449,7 +1457,7 @@ function publicQueueItem(record: QueueRecord): QueueItem {
     transportDefaulted: _transportDefaulted,
     ...item
   } = record;
-  return structuredClone(item);
+  return withLiveEvalPause(structuredClone(item));
 }
 
 function cloneQueueRecord(record: QueueRecord): QueueRecord {

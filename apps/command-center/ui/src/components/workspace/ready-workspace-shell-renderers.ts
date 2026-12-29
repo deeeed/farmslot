@@ -67,6 +67,12 @@ export function renderReadyTopBar(input: {
     input.decision?.actions ??
     (!input.payload.prPackage ? [{ id: 'ready', label: 'Mark Ready', style: 'primary' }] : []);
   return html`
+    ${input.run && !input.decision?.resolvedAt
+      ? html`<adopt-published-pr
+          .run=${input.run}
+          .blocked=${input.acting || Boolean(input.pausedReason) || input.recovering}
+        ></adopt-published-pr>`
+      : nothing}
     ${renderPublicationGatePanel({
       run: input.run,
       gate: input.decision,

@@ -1,11 +1,30 @@
 import type { QueueItem } from '@farmslot/protocol';
 
-import { evalSuiteCapUsage } from '../evals/suite-cap-store.js';
+import { GatewayMethodError } from '../core/method-error.js';
+import { evalSuiteCapUsage, isEvalSuitePaused } from '../evals/suite-cap-store.js';
 import { workGraphGoalQueueHold } from '../work-graph/goal-policy.js';
 
 export interface QueueCapEffects {
   schedulePersist(reason: string): void;
   broadcastQueue(): void;
+}
+
+const EVAL_GROUP_PAUSED = 'Eval group paused; resume it to dispatch';
+
+function inPausedEvalGroup(item: QueueItem): boolean {
+  return Boolean(item.evalCell && isEvalSuitePaused(item.evalCell.capGroupId));
+}
+
+/** Shows the pause as the row's hold. It is read live, so a resume leaves nothing behind. */
+export function withLiveEvalPause(item: QueueItem): QueueItem {
+  if (inPausedEvalGroup(item)) item.waitingReason = EVAL_GROUP_PAUSED;
+  else if (item.waitingReason === EVAL_GROUP_PAUSED) delete item.waitingReason;
+  return item;
+}
+
+/** Stops a cell whose group was paused after the row was claimed and before its run exists. */
+export function assertEvalGroupNotPaused(item: QueueItem): void {
+  if (inPausedEvalGroup(item)) throw new GatewayMethodError('INVALID_STATE', EVAL_GROUP_PAUSED);
 }
 
 /**
@@ -20,6 +39,7 @@ export function isQueueCapHeld(
 ): boolean {
   if (item.queueKind === 'eval-cell' && item.evalCell) {
     const usage = evalSuiteCapUsage(item.evalCell.capGroupId, queue);
+    if (usage.paused) return true;
     if (usage.active + usage.dispatching >= usage.cap) return true;
   }
   const goalHold = workGraphGoalQueueHold(item, queue);

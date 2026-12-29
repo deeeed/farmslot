@@ -1,0 +1,1 @@
+- Add a browser proof for pausing eval groups on Plan and adopting a published PR from the gate.

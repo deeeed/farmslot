@@ -4,11 +4,11 @@ import test from 'node:test';
 import { renderAcceptanceCriteria } from '../tasks/task-document.js';
 
 import { fetchJiraIssue } from './jira.js';
+import { sectionItems } from './section-items.js';
 import {
   acceptanceCriteriaFromMarkdown,
   adfToInlineText,
   extractSection,
-  sectionItems,
   ticketBodyToMarkdown,
   wikiToMarkdown,
 } from './ticket-markdown.js';
@@ -682,7 +682,7 @@ test('an explicitly empty heading or label suppresses retired AC paragraphs', ()
   );
 });
 
-test('Jira criterion link marks stay plain while actual ticket links survive task rendering', () => {
+test('Jira criterion link marks drop with their label while actual ticket links survive task rendering', () => {
   const base = 'https://consensyssoftware.atlassian.net/browse/';
   const linked = (key: string) => text(key, [{ type: 'link', attrs: { href: `${base}${key}` } }]);
   const markdown = ticketBodyToMarkdown(
@@ -706,7 +706,7 @@ test('Jira criterion link marks stay plain while actual ticket links survive tas
   );
   const criteria = acceptanceCriteriaFromMarkdown(markdown);
   const rendered = renderAcceptanceCriteria(criteria);
-  assert.match(rendered, /^- AC-4: complete review/);
+  assert.match(rendered, /^- complete review/);
   assert.doesNotMatch(rendered, /browse\/AC-4/);
   for (const key of ['TAT-4506', 'TTT-123', 'MMQA-456']) {
     assert.ok(rendered.includes(`[${key}](${base}${key})`));
@@ -822,5 +822,41 @@ test('nested added criteria retain their existing group and are not collected tw
   assert.deepEqual(acceptanceCriteriaFromMarkdown(body), [
     'Preserve the existing output.',
     'Added acceptance criteria: Include the added case.',
+  ]);
+});
+
+test('ticket criteria drop authored AC labels and never include a bare heading', () => {
+  const body = [
+    '## Acceptance Criteria',
+    '- AC-1: Works on web',
+    '- **AC2:** Works on Android',
+    '- AC-3 and AC-4 agree',
+    '- # of retries is 3',
+    '',
+    '### End to end',
+    '- [ ] AC-7: That recipe passes',
+    '',
+    '### Finish',
+    '- AC-13:',
+    '  README covers both models',
+    '- ## Notes',
+    '- ### Release',
+    '  - AC-14 is in the changelog',
+  ].join('\n');
+  assert.deepEqual(acceptanceCriteriaFromMarkdown(body), [
+    'Works on web',
+    'Works on Android',
+    'AC-3 and AC-4 agree',
+    '# of retries is 3',
+    'End to end: That recipe passes',
+    'Finish: README covers both models',
+    'Finish: Release\n- AC-14 is in the changelog',
+  ]);
+});
+
+test('reproduction steps keep a leading AC label', () => {
+  assert.deepEqual(sectionItems('- AC-1: open the form\n- ### Later\n- Submit'), [
+    'AC-1: open the form',
+    'Submit',
   ]);
 });

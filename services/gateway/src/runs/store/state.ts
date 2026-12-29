@@ -11,6 +11,7 @@ import { decisionHistoryFile, readDecisionHistoryFile } from '@farmslot/run-bund
 
 import { forgetRunListRow } from '../list-version.js';
 
+import { indexEvalTrial, unindexEvalTrial } from './eval-trial-index.js';
 import { archivedRunsDirectory, runsDirectory } from './paths.js';
 import { notifyRunRemoved } from './run-observers.js';
 
@@ -40,6 +41,7 @@ function isNativeSlotCandidate(run: Run): boolean {
 }
 
 export function unindexRun(id: string): void {
+  unindexEvalTrial(id);
   correlationRunIds.delete(id);
   const previousSlot = nativeSlotByRunId.get(id);
   if (previousSlot !== undefined) {
@@ -51,6 +53,7 @@ export function unindexRun(id: string): void {
 }
 
 export function syncRunIndexes(run: Run): void {
+  indexEvalTrial(run);
   if (isCorrelationCandidate(run)) correlationRunIds.add(run.id);
   else correlationRunIds.delete(run.id);
 

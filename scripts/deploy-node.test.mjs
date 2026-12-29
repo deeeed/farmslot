@@ -80,6 +80,7 @@ const deployFixture = (t, prefix) => {
     'scripts/lib/node-cli-refresh.sh',
     'scripts/lib/node-token.sh',
     'scripts/lib/node-gateway-url.sh',
+    'scripts/lib/drain-gateway-url.sh',
     'scripts/lib/node-member-machine.sh',
     'scripts/lib/systemd-unit-env.sh',
     'scripts/lib/launchd-reload.sh',
@@ -4114,7 +4115,12 @@ test('deploy-node --drain binds to the deployed instance gateway, not FARMSLOT_U
     [];
   const [, port] = /gateway=ws:\/\/127\.0\.0\.1:(\d+)/.exec(output) ?? [];
   assert.ok(port, output);
-  assert.equal(url, `ws://127.0.0.1:${port}`, 'the drain goes where the dev node registers');
+  // Loopback in a remote node's URL is that machine's own, so this host reaches it by name.
+  assert.equal(
+    url,
+    `ws://fixture-machine.local:${port}`,
+    'the drain goes where the dev node registers',
+  );
   assert.notEqual(port, '7777');
   assert.deepEqual(fixture.calls(), [], 'a dry run drains nothing');
 });

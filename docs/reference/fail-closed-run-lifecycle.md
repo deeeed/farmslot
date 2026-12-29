@@ -427,7 +427,8 @@ QA, review-only, PR-bound and artifact-only runs MUST be refused.
 
 The operator CLI is `farmslot run adopt-published-pr <runId> --pr <url>`, which
 adopts by content match (ADR-065 Amendment 12). `--head <full-sha> --reason <text>
---attest-reviewed-publication` is the attested override. The typed request contains
+--attest-reviewed-publication` is the attested override. Command Center sends the same
+attested request from the publish gate and from held runs. The typed request contains
 `runId`, `prRef` and an optional `reason`; the attested request adds `headSha`, a
 written `reason`, and `attestReviewedPublication: true`. No client actor identity
 confers authority.
