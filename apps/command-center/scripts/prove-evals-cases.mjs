@@ -86,7 +86,15 @@ async function proveDatasets(context, name) {
 }
 
 async function proveCases(context, name, phone) {
-  const { drive, runs } = context;
+  const { drive, page, runs } = context;
+  // The cases come with the dataset list, so neither they nor a detail read anything else.
+  const sent = [];
+  await page.session.call('Network.enable');
+  const stop = page.session.on('Network.webSocketFrameSent', ({ response }) => {
+    if (!response.payloadData.startsWith('{')) return;
+    const { method } = JSON.parse(response.payloadData);
+    if (/^eval\./.test(method)) sent.push(method);
+  });
   await drive.click(choice('Cases'));
   const all = await drive.reach(
     (s) => s.unique.length === 3 && /evalList=cases/.test(s.hash) && /2 live/.test(s.unique[0]),
@@ -114,6 +122,8 @@ async function proveCases(context, name, phone) {
   assert.deepEqual([...detail.trials].sort(), [runs.first, runs.second].sort());
   if (!phone) assert.equal(detail.selected, 1);
   await shot(context, `${name}-case`);
+  stop();
+  assert.deepEqual([...new Set(sent)], ['eval.dataset.list'], 'one read, at the reload');
   await drive.click(test('eval-live-open'));
   const run = await drive.reach((s) => s.run && s.hash.startsWith('#evals?'), 'the run in place');
   if (!phone) assert.equal(run.unique.length, 1, 'beside the list');
