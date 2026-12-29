@@ -60,6 +60,12 @@ export function deriveClaimsFromInput(
       segments: input.claims!.recording.segments,
       recordingStatus: input.claims!.recording.status,
       recordingReason: input.claims!.recording.reason,
+      // The provider's declaration comes from the digest-bound invocation, not the ledger.
+      recordingUnsupportedReason:
+        isRecord(input.invocation) &&
+        typeof input.invocation.recordingUnsupportedReason === 'string'
+          ? input.invocation.recordingUnsupportedReason
+          : undefined,
       judgments,
       timelines: indexRecordingTimelines(Object.values(input.timelines)),
       codeReviewCertified,

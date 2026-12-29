@@ -17,7 +17,7 @@ export function resolveVideoRecording(
   request: Pick<RecipeRunRequest, 'recordVideo' | 'recordingReason'>,
   needsUi: boolean,
   recording: RecipeRecordingOptions | undefined,
-): { videoOptions: ResolvedVideoOptions; recordingRequired: boolean } {
+): { videoOptions: ResolvedVideoOptions; recordingRequired: boolean; unsupportedReason?: string } {
   const { recordVideo, recordingReason } = request;
   const unsupportedReason = recording?.unsupportedReason?.trim();
   if (!unsupportedReason)
@@ -36,6 +36,7 @@ export function resolveVideoRecording(
   return {
     videoOptions: { mode: 'off', reason: callerReason?.trim() || unsupportedReason },
     recordingRequired: false,
+    unsupportedReason,
   };
 }
 

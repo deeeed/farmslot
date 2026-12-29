@@ -4,7 +4,8 @@ Part of the [recorded run evidence specification](recorded-run-evidence.md).
 
 A provider MAY set
 `recording.unsupportedReason` when the assigned target has no video recorder, such
-as a physical iOS device. A UI recipe then runs without video and its ledger
+as a physical iOS device. The run's invocation keeps that declaration as
+`recordingUnsupportedReason`, and claim derivation reads it there. A UI recipe then runs without video and its ledger
 records `not-required` with a non-empty reason: the caller's own reason for turning
 recording off, else the provider's. Explicit full-run video on that target fails.
 On such a run a passing visual or mixed claim outside recording is
@@ -14,7 +15,9 @@ reviewable and never proves it.
 
 These targets have no recorder stills, so the recipe takes the screenshot. Name the
 claim on the capture node: `{ "action": "ui.screenshot", "ac": "AC-1" }`. The claim's
-`evidence` then lists that file. A capture with `role: "before"` does not count.
+`evidence` then lists that file. A capture with
+`role: "before"` does not count, nor does a templated `ac` or `role`, which cannot be
+checked against the retained recipe.
 
 Everywhere else missing video stays `weak`, whatever screenshots exist:
 `explicit-off`, `incomplete` and `failed` recordings, and a recipe without UI nodes,

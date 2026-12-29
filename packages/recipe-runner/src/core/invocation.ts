@@ -35,6 +35,8 @@ export interface RecipeInvocationDocument extends RecipeRunSource {
   comparisonDependencies?: readonly RecipeComparisonDependency[];
   /** Gateway-authorised repair this execution re-proves; binds the retained scope bytes. */
   repair?: { repairId: string; scopeDigest: string };
+  /** The provider's declaration that this run's target has no video recorder. */
+  recordingUnsupportedReason?: string;
 }
 
 /** Retain typed public inputs without recording credential-bearing fields. */

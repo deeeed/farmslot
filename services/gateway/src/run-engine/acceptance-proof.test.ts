@@ -509,6 +509,14 @@ test('recording turned off on a recordable target stays weak and blocked despite
   assert.ok(proof.input.artifactDigests['market.png']);
   assert.equal(proof.claims.criteria[0]?.verdict, 'weak');
   assert.equal(validateRecordedEvidencePackage(proof.input).status, 'valid');
+  // Relabelling the ledger does not make the target unsupported: the run's inputs say otherwise.
+  const relabelled = structuredClone(proof.input);
+  relabelled.claims!.recording.status = 'not-required';
+  Object.assign(relabelled.claims!.criteria[0]!, {
+    verdict: 'awaiting-review',
+    evidence: ['market.png'],
+  });
+  assert.equal(validateRecordedEvidencePackage(relabelled).status, 'invalid');
   assert.deepEqual(claimVerdictMessages(assessProof(proof).reasons), [
     [
       'evidence-policy-unsatisfied',

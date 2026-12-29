@@ -173,6 +173,7 @@ interface ResolvedRecipeRun {
   evidencePlan: RecipeEvidencePlan;
   proofNodeIds: ReadonlySet<string>;
   recordingRequired: boolean;
+  unsupportedReason?: string;
   videoOptions: ResolvedVideoOptions;
   resolvedClaims?: readonly RecipeClaimDeclaration[];
 }
@@ -401,7 +402,7 @@ class DefaultRecipeRunner implements RecipeRunner {
         .map(([nodeId]) => nodeId),
     );
     const needsUi = [...evidencePlan.nodes.values()].some((node) => node.action.startsWith('ui.'));
-    const { videoOptions, recordingRequired } = resolveVideoRecording(
+    const { videoOptions, recordingRequired, unsupportedReason } = resolveVideoRecording(
       request,
       needsUi,
       this.#recording,
@@ -438,6 +439,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       evidencePlan,
       proofNodeIds,
       recordingRequired,
+      unsupportedReason,
       videoOptions,
       resolvedClaims,
     };
@@ -459,6 +461,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       evidencePlan,
       proofNodeIds,
       recordingRequired,
+      unsupportedReason,
       videoOptions,
       resolvedClaims,
     } = await this.#resolveRequest(request);
@@ -532,6 +535,7 @@ class DefaultRecipeRunner implements RecipeRunner {
         repairId: repairScope.repairId,
         scopeDigest: recipeRepairScopeDigest(repairScope),
       };
+    if (unsupportedReason) invocation.recordingUnsupportedReason = unsupportedReason;
     await artifactWriter.writeInvocation(invocation);
     const captures = new Map<string, RecipeEvidenceCaptureBinding>();
     const artifactPaths = new RecipeArtifactPaths(artifactWriter, captures);
@@ -967,6 +971,7 @@ class DefaultRecipeRunner implements RecipeRunner {
         segments,
         recordingStatus: recording.status,
         recordingReason: recording.reason,
+        recordingUnsupportedReason: unsupportedReason,
         timelines,
       }),
       recording,

@@ -1,5 +1,7 @@
 import {
   digestRecipeDocument,
+  isRecipeVisualCaptureAction,
+  isReviewableMediaFile,
   normalizeRecipeClaimId,
   type QualifiedRecipeVisualJudgment,
   type RecipeArtifactManifestEntry,
@@ -18,6 +20,7 @@ import {
 import { reachableNodes } from '../core/graph.js';
 
 import {
+  captureClaimId,
   executedProofIndices,
   isEvidenceAttachment,
   PROOF_INFERENCE_VERSION,
@@ -39,6 +42,8 @@ export interface DeriveRecipeClaimsInput {
   /** The ledger's recording state; only an unsupported target lets a screenshot stand in for video. */
   recordingStatus?: RecordedEvidenceState['status'];
   recordingReason?: string;
+  /** The provider's own declaration, retained with the run's inputs. */
+  recordingUnsupportedReason?: string;
   timelines?: ReadonlyMap<string, RecipeRecordingTimelineDocument>;
   judgments?: readonly RecipeVisualJudgment[];
   /** Gateway review authority: the publication review certifies the package head. */
@@ -264,38 +269,49 @@ function engineVerdict(
     : 'weak';
 }
 
-/**
- * A provider declared that this run's target has no video recorder. A run with UI nodes is
- * `not-required` only on such a target; without UI nodes any run can be, so those do not qualify.
- */
-function targetCannotRecord({
-  recordingStatus,
-  recordingReason,
-  nodes,
-}: DeriveRecipeClaimsInput): boolean {
+/** A provider declared, before the run, that its target has no video recorder. */
+function targetCannotRecord(input: DeriveRecipeClaimsInput): boolean {
   return (
-    recordingStatus === 'not-required' &&
-    Boolean(recordingReason?.trim()) &&
-    [...nodes.values()].some(({ action }) => action.startsWith('ui.'))
+    input.recordingStatus === 'not-required' &&
+    Boolean(input.recordingReason?.trim()) &&
+    Boolean(input.recordingUnsupportedReason?.trim())
   );
 }
 
+/** Only a file a review receipt can name makes the claim reviewable. */
 function screenshotReplacesVideo(
   input: DeriveRecipeClaimsInput,
   evidence: readonly string[],
 ): boolean {
   return (
     targetCannotRecord(input) &&
-    input.artifacts.some(({ type, path }) => type === 'screenshot' && evidence.includes(path))
+    input.artifacts.some(
+      ({ type, path }) =>
+        type === 'screenshot' && isReviewableMediaFile(path) && evidence.includes(path),
+    )
   );
 }
 
-/** A capture node named this claim in `ac`. A `before` shot shows the old state, so it is not proof. */
+/**
+ * The capture node names this claim in `ac`, and the artifact's binding agrees with that node. A
+ * `before` shot shows the old state, so it is not proof. Templated bindings cannot be checked
+ * against the retained recipe and do not count.
+ */
 function isClaimScreenshot(
   { type, capture }: RecipeArtifactManifestEntry,
   claimId: string,
+  nodes: ReadonlyMap<string, ProofNode>,
 ): boolean {
-  return type === 'screenshot' && capture?.ac === claimId && capture.role !== 'before';
+  const node = capture && nodes.get(capture.nodeId);
+  return (
+    type === 'screenshot' &&
+    capture?.ac === claimId &&
+    isRecipeVisualCaptureAction(node?.action) &&
+    typeof node?.ac === 'string' &&
+    captureClaimId(node.ac, node.captureClaimBindings) === claimId &&
+    capture.role === node.role &&
+    capture.role !== 'before'
+  );
 }
 
 /**
@@ -392,7 +408,7 @@ function claimEvidenceFiles(
         media.has(artifact.path) ||
         assertionFiles.has(artifact.path) ||
         (artifact.nodeId !== undefined && nodes.has(artifact.nodeId)) ||
-        (unrecordable && isClaimScreenshot(artifact, claimId)),
+        (unrecordable && isClaimScreenshot(artifact, claimId, input.nodes)),
     )
     .map((artifact) => artifact.path);
 }

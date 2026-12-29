@@ -352,18 +352,17 @@ test('visual evidence waits for review and refers to this attempt without stored
   assert.equal(deriveRecipeClaims({ ...visual, segments: [] })[0]?.verdict, 'weak');
 });
 
-test('a screenshot stands in for video only when a UI run declared its target unsupported', () => {
+test('a screenshot stands in for video only when the provider declared its target unsupported', () => {
   const recordingReason = 'Physical iOS video capture is not supported.';
-  const uiNodes = new Map([...nodes, ['open', { action: 'ui.press' }]]);
   const verdict = (overrides: Partial<DeriveRecipeClaimsInput>) =>
     deriveRecipeClaims({
       ...base,
-      nodes: uiNodes,
       declarations: [{ ...base.declarations[0]!, proofMode: 'visual' }],
       artifacts: [{ path: 'view.png', type: 'screenshot', nodeId: 'assert' }],
       segments: [],
       recordingStatus: 'not-required',
       recordingReason,
+      recordingUnsupportedReason: recordingReason,
       ...overrides,
     })[0]?.verdict;
   assert.equal(verdict({}), 'awaiting-review');
@@ -389,25 +388,37 @@ test('a screenshot stands in for video only when a UI run declared its target un
     verdict({ artifacts: [{ path: 'view.json', type: 'json', nodeId: 'assert' }] }),
     'weak',
   );
-  const capture = { recipeRunId: 'attempt-a', nodeId: 'elsewhere', traceIndex: 0 };
-  const named = (binding: { ac: string; role?: 'before' | 'after' }) => ({
+  // An extensionless image could never be named by a review receipt.
+  assert.equal(
+    verdict({ artifacts: [{ path: 'view', type: 'screenshot', nodeId: 'assert' }] }),
+    'weak',
+  );
+
+  type Binding = { ac?: string; role?: 'before' | 'after' };
+  const id = base.declarations[0]!.id.replace(/^AC(?=\d)/u, 'AC-');
+  const captured = (declared: Binding, stored: Binding = declared, action = 'ui.screenshot') => ({
+    nodes: new Map([...nodes, ['shot', { action, ...declared }]]),
     artifacts: [
       {
         path: 'view.png',
         type: 'screenshot' as const,
-        nodeId: 'elsewhere',
-        capture: { ...capture, ...binding },
+        nodeId: 'shot',
+        capture: { recipeRunId: 'attempt-a', nodeId: 'shot', traceIndex: 0, ...stored },
       },
     ],
   });
-  const id = base.declarations[0]!.id.replace(/^AC(?=\d)/u, 'AC-');
-  assert.equal(verdict(named({ ac: id })), 'awaiting-review');
-  assert.equal(verdict(named({ ac: id, role: 'after' })), 'awaiting-review');
-  assert.equal(verdict(named({ ac: id, role: 'before' })), 'weak');
-  assert.equal(verdict(named({ ac: 'AC-99' })), 'weak');
-  assert.equal(verdict({ ...named({ ac: id }), recordingStatus: 'explicit-off' }), 'weak');
-  // Without UI nodes any caller can turn recording off with a reason and stay `not-required`.
-  assert.equal(verdict({ nodes }), 'weak');
+  assert.equal(verdict(captured({ ac: id })), 'awaiting-review');
+  assert.equal(verdict(captured({ ac: id, role: 'after' })), 'awaiting-review');
+  assert.equal(verdict(captured({ ac: id, role: 'before' })), 'weak');
+  assert.equal(verdict({ ...captured({ ac: id }), recordingStatus: 'explicit-off' }), 'weak');
+  // The stored binding must be the one the recipe node declared.
+  assert.equal(verdict(captured({ ac: 'AC-99' }, { ac: id })), 'weak');
+  assert.equal(verdict(captured({}, { ac: id })), 'weak');
+  assert.equal(verdict(captured({ ac: id, role: 'before' }, { ac: id, role: 'after' })), 'weak');
+  assert.equal(verdict(captured({ ac: id }, { ac: id }, 'command')), 'weak');
+
+  // Any caller of a recipe without UI nodes can turn recording off and stay `not-required`.
+  assert.equal(verdict({ recordingUnsupportedReason: undefined }), 'weak');
   assert.equal(
     verdict({ trace: [...base.trace, { nodeId: 'assert', action: 'assert_output', ok: false }] }),
     'failed',

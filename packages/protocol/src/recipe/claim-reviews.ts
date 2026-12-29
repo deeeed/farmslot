@@ -110,13 +110,18 @@ export type RecipeVisualReviewerIdentity =
       personSessionId?: never;
     };
 
+/** A still or video a reviewer can open; the only files a visual judgment binds. */
+export function isReviewableMediaFile(file: string): boolean {
+  return /\.(?:png|jpe?g|webp|gif|mp4|mov|webm)$/iu.test(file);
+}
+
 export function reviewedVisualFiles(
   input: RecordedEvidencePackageInput,
   claimId: string,
 ): { path: string; digest: string }[] {
   const claim = input.claims?.criteria.find(({ id }) => id === claimId);
   return [...new Set(claim?.evidence ?? [])]
-    .filter((file) => /\.(?:png|jpe?g|webp|gif|mp4|mov|webm)$/iu.test(file))
+    .filter(isReviewableMediaFile)
     .sort()
     .map((path) => ({ path, digest: input.artifactDigests[path]! }));
 }
