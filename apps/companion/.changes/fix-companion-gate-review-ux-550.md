@@ -1,0 +1,4 @@
+- Publish gate buttons no longer flash off and on while the fleet updates.
+- When publish is withheld, the gate says why right above its buttons on every tab.
+- A lone extra gate action such as Hold shows directly instead of behind More actions.
+- Adopt a PR that is already published on GitHub from the publish gate, with its URL, head SHA and your reason.

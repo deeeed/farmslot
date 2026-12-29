@@ -82,6 +82,7 @@ export function GateReviewScreen({
   }
   const { viewModel } = state;
   const { acceptance } = viewModel;
+  const canJudge = viewModel.commandsReady && acceptance.commandsReady;
   const expectedRows = publicationGateCriteria(
     viewModel.decision.payload?.kind === 'ready' ? viewModel.decision.payload : undefined,
   ).length;
@@ -167,11 +168,7 @@ export function GateReviewScreen({
                   expectedRows={expectedRows}
                   evidenceModel={acceptance.evidenceModel}
                   judgmentRows={acceptance.evidenceModel?.judgmentRows(acceptance.reviewer)}
-                  onRecordVisualReview={
-                    viewModel.commandsReady && acceptance.commandsReady
-                      ? recordVisualReview
-                      : undefined
-                  }
+                  onRecordVisualReview={canJudge ? recordVisualReview : undefined}
                   initiallyExpanded
                   attestationReason={viewModel.attestationReason}
                   criterionDrafts={
@@ -182,11 +179,7 @@ export function GateReviewScreen({
                       ? viewModel.draftActions
                       : undefined
                   }
-                  onMarkUntestable={
-                    viewModel.commandsReady && acceptance.commandsReady
-                      ? actions.markUntestable
-                      : undefined
-                  }
+                  onMarkUntestable={canJudge ? actions.markUntestable : undefined}
                   acceptanceStatus={acceptance.acceptanceStatus}
                   acceptanceCriteria={acceptance.acceptanceCriteria}
                   acceptanceEvidenceLinks={acceptance.acceptanceEvidenceLinks}
@@ -220,9 +213,7 @@ export function GateReviewScreen({
                 scroll.current?.scrollTo({ y: evidenceOffset.current + y, animated: true })
               }
               reviewer={acceptance.reviewer}
-              onRecordVisualReview={
-                viewModel.commandsReady && acceptance.commandsReady ? recordVisualReview : undefined
-              }
+              onRecordVisualReview={canJudge ? recordVisualReview : undefined}
               focusClaim={focusClaim}
               onOpenRecordedEvidence={actions.openRecordedEvidence}
               onOpenVisual={actions.openVisual}
@@ -276,10 +267,9 @@ export function GateReviewScreen({
           onResolve={actions.resolve}
           claims={acceptance.evidenceModel?.claims}
           judgmentRows={acceptance.evidenceModel?.judgmentRows(acceptance.reviewer)}
-          onRecordVisualReview={
-            viewModel.commandsReady && acceptance.commandsReady ? recordVisualReview : undefined
-          }
+          onRecordVisualReview={canJudge ? recordVisualReview : undefined}
           onRefreshPackage={() => void actions.refreshPackage()}
+          onAdoptPublishedPr={actions.adoptPublishedPr}
           pendingVisualClaimIds={acceptance.evidenceModel?.pendingVisualClaimIds}
           readiness={
             viewModel.decision.payload?.kind === 'ready'
