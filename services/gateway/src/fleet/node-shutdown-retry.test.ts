@@ -25,7 +25,7 @@ const drain = async () => {
 function socket(send: (raw: string) => void): WebSocket {
   return Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: (error?: Error) => void) {
+    send(raw: string, _options: unknown, callback?: (error?: Error) => void) {
       send(raw);
       callback?.();
     },

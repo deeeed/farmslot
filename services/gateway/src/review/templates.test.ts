@@ -300,7 +300,7 @@ test('review-fix templates resolve nested helpers in the active node and preserv
   const requests: RequestFrame[] = [];
   const ws = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const request: RequestFrame = JSON.parse(raw);
       requests.push(request);
       callback?.();

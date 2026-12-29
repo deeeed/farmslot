@@ -207,7 +207,7 @@ printf '{"cases":[{"baseSha":"%s","status":"covered","artifact":{"runId":"1","re
   );
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const { id, method, params } = JSON.parse(raw);
       callback?.();
       const result =

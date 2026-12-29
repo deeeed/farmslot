@@ -78,7 +78,7 @@ test('the production source gate and verification wait for reconnect without cha
   const methods: string[] = [];
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const { id, method, params } = JSON.parse(raw);
       methods.push(method);
       callback?.();

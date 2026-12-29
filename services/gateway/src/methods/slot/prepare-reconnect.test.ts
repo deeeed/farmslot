@@ -57,7 +57,7 @@ test('cancel during active deps stops its window and scope before releasing the 
   const effects: string[] = [];
   const socket = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
+    send(raw: string, _options: unknown, callback?: () => void) {
       const { id, params } = JSON.parse(raw);
       const cmd = String(params.cmd);
       callback?.();
