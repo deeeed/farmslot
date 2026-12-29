@@ -1,7 +1,9 @@
-// A blind review's worker only reads code, so its prepare is the built-in git-only one: the
-// project's runtime phases, its slot's device and its host's browser permit stay out of it.
+// A blind review's worker only reads code, so its prepare is the built-in one, Git and JS
+// dependencies: the project's runtime phases, its slot's device and its host's browser permit stay
+// out of it.
 // Real slot.prepare over real checkouts; only the project's hook commands and fixture sync are stubbed.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +15,7 @@ import type { EvalBlindTrial, Run, SlotPrepareParams } from '@farmslot/protocol'
 import '../core/hermetic-git.test-support.js';
 import '../core/private-pool.test-support.js';
 
-import { poolDirectory } from '../core/config.js';
+import { loadProjectVars, poolDirectory } from '../core/config.js';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'prepare-blind-review-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -36,6 +38,7 @@ writeFileSync(
       profiles: {
         runtime: { phases: ['git', 'fixtures', 'deps', 'preflight', 'health'] },
         install: { phases: ['git', 'deps'] },
+        'blind-review': { phases: ['git', 'deps'] },
       },
     },
   }),
@@ -60,6 +63,8 @@ interface Trial {
   review: boolean;
   slot?: Record<string, unknown>;
   params?: Partial<SlotPrepareParams>;
+  /** Shell body of the project's install hook, run for real in the slot. Default: it fails. */
+  install?: string;
 }
 
 async function trialFixture(t: TestContext, label: string, trial: Trial) {
@@ -70,14 +75,26 @@ async function trialFixture(t: TestContext, label: string, trial: Trial) {
   Object.assign(pool.slots[0], trial.slot);
   writeFileSync(poolPath, JSON.stringify(pool));
 
-  // Every project hook fails, and says that it ran.
+  // An earlier run's record of its install, ignored as in a real checkout.
+  const { runtimeDir } = await loadProjectVars(project);
+  const sentinel = path.join(slotRepo, runtimeDir, 'deps.lock-hash');
+  mkdirSync(path.dirname(sentinel), { recursive: true });
+  writeFileSync(path.join(slotRepo, '.git/info/exclude'), `${runtimeDir}/\nhook-env\n`);
+  writeFileSync(sentinel, 'stale\n');
+
+  // Every project hook says that it ran, and fails unless the trial gives it a body.
   const ran: string[] = [];
   mockPrepareCommand(t, async (_vars, _log, command, options) => {
     // Signing and the runtime context are the farm's own commands, not the project's.
     if (options?.phase === 'signing' || options?.phase === 'fixtures')
       return { stdout: '', stderr: '', exitCode: 0 };
     ran.push(options?.phase ?? command);
-    return { stdout: '', stderr: '', exitCode: 1 };
+    if (options?.phase !== 'deps' || !trial.install) return { stdout: '', stderr: '', exitCode: 1 };
+    const hook = spawnSync('bash', ['-c', `install-hook() { ${trial.install}\n}\n${command}`], {
+      encoding: 'utf8',
+      env: { ...process.env, SENTINEL: sentinel },
+    });
+    return { stdout: hook.stdout, stderr: hook.stderr, exitCode: hook.status ?? 1 };
   });
   mockFixtureSync(t, async () => {
     ran.push('fixtures');
@@ -120,6 +137,7 @@ async function trialFixture(t: TestContext, label: string, trial: Trial) {
   const steps: string[] = [];
   const queued = new AbortController();
   let isolated = 0;
+  let sentinelAtIsolation: boolean | undefined;
   const prepare = () =>
     slotPrepare(
       { slotId, runId: created.id, branch: 'eval/fixture', forceNewBranch: true, ...trial.params },
@@ -135,18 +153,32 @@ async function trialFixture(t: TestContext, label: string, trial: Trial) {
         startRef: { requestedRef: mainHead },
         beforeBranchSetup: async () => {
           isolated++;
+          sentinelAtIsolation = existsSync(sentinel);
         },
       },
     );
-  return { slotId, slotRepo, mainHead, ran, steps, prepare, isolated: () => isolated };
+  return {
+    slotId,
+    slotRepo,
+    mainHead,
+    ran,
+    steps,
+    sentinel,
+    prepare,
+    isolated: () => isolated,
+    sentinelAtIsolation: () => sentinelAtIsolation,
+  };
 }
 
 test(
-  'a blind review prepares with git only, whatever its project and device need',
+  'a blind review prepares with git and JS deps only, whatever its project and device need',
   needsTmuxSandbox,
   async (t) => {
     const slot = await trialFixture(t, 'ios', {
       review: true,
+      // It also records its own install, as a project's hook may.
+      install: `printf '%s %s %s' "$FARMSLOT_PREPARE_PROFILE" "$FARMSLOT_BLIND_NO_SKILLS" "$SKILLS_SKIP_POSTINSTALL" > hook-env
+        echo fresh > "$SENTINEL"`,
       slot: {
         platform: 'ios',
         resources: {
@@ -159,9 +191,12 @@ test(
     assert.equal(result.prepared, true);
     assert.deepEqual(result.profile, { selected: 'blind-review', fallbacks: [] });
     assert.equal(slot.isolated(), 1);
-    assert.deepEqual(slot.ran, []);
+    assert.deepEqual(slot.ran, ['deps'], 'no fixtures, preflight or health');
+    assert.equal(readFileSync(path.join(slot.slotRepo, 'hook-env'), 'utf8'), 'blind-review 1 1');
+    assert.equal(slot.sentinelAtIsolation(), false, 'isolation has no stale record to restore');
+    assert.equal(existsSync(slot.sentinel), false, 'the install does not count as deps_current');
     const log = slot.steps.join('\n');
-    assert.match(log, /Prepare profile 'blind-review' — phases: git"/);
+    assert.match(log, /Prepare profile 'blind-review' — phases: git, deps"/);
     assert.match(log, /Index lock/, 'the slot is still checked for a Git command in progress');
     assert.doesNotMatch(log, /farmslot-absent-simulator|runtime-tool/);
     assert.equal(existsSync(path.join(slot.slotRepo, '.env.ports')), false);
@@ -171,11 +206,48 @@ test(
 );
 
 test(
+  'a blind review fails when its install fails or changes a tracked file',
+  needsTmuxSandbox,
+  async (t) => {
+    const failing = await trialFixture(t, 'deps-fail', {
+      review: true,
+      install: 'echo fresh > "$SENTINEL"; return 7',
+    });
+    await assert.rejects(failing.prepare(), /install-hook failed \(exit 7\)/);
+    assert.equal(existsSync(failing.sentinel), false);
+
+    const dirty = await trialFixture(t, 'deps-dirty', {
+      review: true,
+      install: 'echo fresh > "$SENTINEL"; echo changed > README.md',
+    });
+    await assert.rejects(dirty.prepare(), /README\.md/);
+    assert.equal(existsSync(dirty.sentinel), false);
+  },
+);
+
+test(
+  "a project's own blind-review profile does not count as deps_current either",
+  needsTmuxSandbox,
+  async (t) => {
+    writeFileSync(runtimeTool, '');
+    t.after(() => rmSync(runtimeTool));
+    const slot = await trialFixture(t, 'own-profile', {
+      review: false,
+      params: { prepareProfile: 'blind-review' },
+      install: 'echo fresh > "$SENTINEL"',
+    });
+    assert.equal((await slot.prepare()).prepared, true);
+    assert.equal(existsSync(slot.sentinel), false);
+  },
+);
+
+test(
   "a blind review neither waits for nor takes its host's browser permit",
   needsTmuxSandbox,
   async (t) => {
     const slot = await trialFixture(t, 'browser', {
       review: true,
+      install: 'true',
       slot: { platform: 'chrome-extension' },
     });
     const release = await acquireBrowserPreparePermit({
