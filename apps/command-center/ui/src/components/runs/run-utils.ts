@@ -40,12 +40,7 @@ import {
   runStatusColor,
 } from './run-display-primitives.js';
 export { flowColor, flowLabel, formatDuration, formatElapsed, runStatusColor };
-export {
-  isEvalCandidateRun,
-  runDisplayColor,
-  runDisplayLabel,
-  runDisplayTitle,
-} from './run-eval-display.js';
+export { runDisplayColor, runDisplayLabel, runDisplayTitle } from './run-eval-display.js';
 
 export function formatCompletionPercent(percent: number): string {
   if (!Number.isFinite(percent)) return '0%';

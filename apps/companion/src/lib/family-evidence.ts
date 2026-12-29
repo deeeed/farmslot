@@ -2,6 +2,7 @@ import {
   evalTrialKind,
   type FamilyObservabilityArtifact,
   type FamilyObservabilityRunSummary,
+  isEvalCandidateRun,
   isRunEvidenceVideoArtifact,
 } from '@farmslot/protocol';
 import { evalCandidateLabel } from '@farmslot/theme';
@@ -91,7 +92,7 @@ export function familyEvidenceKindLabel(kind: FamilyEvidenceKind): string {
 }
 
 export function familyRunBadgeLabel(run: FamilyRunEvidenceSummary): string {
-  if (run.lane === 'comparison' && /^EVAL-/i.test(run.ticketOrPr)) {
+  if (isEvalCandidateRun(run)) {
     return evalCandidateLabel(run.flowType, evalTrialKind(run));
   }
   if (run.lane === 'comparison') return 'COMPARE';
@@ -201,7 +202,7 @@ function evidenceGroupTitle(
 ): string {
   if (isCapturedBeforeRun) return 'Earlier carried-over evidence';
   if (!run) return 'Evidence';
-  if (run.lane === 'comparison' && /^EVAL-/i.test(run.ticketOrPr)) return 'Eval candidate evidence';
+  if (isEvalCandidateRun(run)) return 'Eval candidate evidence';
   if (run.lane === 'comparison') return 'Comparison evidence';
   if (run.flowType === 'review-pr') return 'Review-triggered evidence';
   if (run.flowType === 'fix-bug') return 'Original bugfix evidence';

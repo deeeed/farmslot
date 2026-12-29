@@ -1,12 +1,12 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import type { QueueItem } from '@farmslot/protocol';
+import type { QueueItem, RunListRow } from '@farmslot/protocol';
 import { flowColor, flowLabel, runnerColor } from '@farmslot/theme';
 
 import { colors } from '../../../lib/theme';
 import { runCardStyles } from '../styles/run-card.styles';
 
-import { engineBadgeView, queueSlotChip } from './run-badge-model';
+import { engineBadgeView, evalCandidateBadge, queueSlotChip } from './run-badge-model';
 
 /** One tinted pill, as run cards and queue cards show their flow, runner, slot and status. */
 export function TintedBadge({
@@ -40,6 +40,12 @@ export function FlowBadge({ flow }: { flow: string }) {
       label={`Flow ${flow}`}
     />
   );
+}
+
+/** A run's flow, or the kind of trial when it is an eval candidate. */
+export function RunFlowBadge({ run }: { run: RunListRow }) {
+  const badge = evalCandidateBadge(run);
+  return badge ? <TintedBadge {...badge} /> : <FlowBadge flow={run.flowType} />;
 }
 
 /** Runner with its model, and the effort beside them when it is not the default. */

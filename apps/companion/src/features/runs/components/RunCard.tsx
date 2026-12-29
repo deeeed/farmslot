@@ -7,6 +7,7 @@ import {
   evalRunBadge,
   evalRunIdentityView,
   extractRunArtifactManifest,
+  isEvalCandidateRun,
   isEvalRun,
   isTerminalRunStatus,
   normalizeRunTags,
@@ -39,7 +40,7 @@ import { runCardStyles as styles } from '../styles/run-card.styles';
 
 import { ProjectBadge } from './ProjectBadge';
 import { runCardEngine } from './run-badge-model';
-import { EngineBadge, FlowBadge } from './RunBadges';
+import { EngineBadge, RunFlowBadge } from './RunBadges';
 import { RunEvidenceSignals } from './RunEvidenceSignals';
 import type { OpenSwipeRowTracker } from './swipe-to-archive-model';
 import { SwipeToArchiveRow } from './SwipeToArchiveRow';
@@ -79,7 +80,7 @@ function RunCardHeader({
   const statusLabel = companionRunStatusLabel(run);
   const isWorkingRun = deriveRunLifecycleView(run).tone === 'running';
   const showWatchButton = !isTerminalRunStatus(run.status) || watched;
-  const evalBadge = evalRunBadge(run);
+  const evalBadge = evalRunBadge(run, isEvalCandidateRun(run));
 
   return (
     <View style={styles.row}>
@@ -90,7 +91,7 @@ function RunCardHeader({
             <Text style={styles.familyRunPositionText}>{runPositionLabel}</Text>
           </View>
         ) : null}
-        <FlowBadge flow={run.flowType} />
+        <RunFlowBadge run={run} />
         {evalBadge ? (
           <View
             testID={`companion-run-eval-${run.id}`}

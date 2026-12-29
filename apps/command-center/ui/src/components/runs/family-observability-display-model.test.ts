@@ -57,6 +57,10 @@ test('familyOriginLabel prefers family id root then parentless then first run', 
 
 test('display colors and formatting match existing UI semantics', () => {
   assert.equal(runBadgeColor(run('compare', { lane: 'comparison' })), colors.accent);
+  const trial = { lane: 'comparison', ticketOrPr: 'EVAL-1' };
+  const evalDisplay = { reviewRange: { baseCommit: 'a', headCommit: 'b' } };
+  assert.equal(runBadgeColor(run('qa', { ...trial, flowType: 'qa' })), '#14b8a6');
+  assert.equal(runBadgeColor(run('review', { ...trial, evalDisplay })), '#06b6d4');
   assert.equal(terminalRunEmphasisClass('failed'), 'terminal-alert');
   assert.equal(terminalRunEmphasisClass('cancelled'), 'terminal-alert');
   assert.equal(terminalRunEmphasisClass('done'), '');
