@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Run, TaskProgressStructured } from '@farmslot/protocol';
 
 import { RunElapsedTime, RunPipelineFull } from '../../../components/RunPipeline';
 import { TaskProgressPanel } from '../../../components/TaskProgressPanel';
+import { toast } from '../../../lib/feedback';
 import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { type fallbackTaskProgressSummary } from '../../../lib/task-progress';
 import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
@@ -80,14 +81,23 @@ export const SlotTimelineOverview = memo(function SlotTimelineOverview({
 
   const currentStep = useMemo(() => deriveCurrentStepSummary(run), [run]);
   const evidencePreview = useMemo(
-    () => summarizeTimelineEvidencePreview(model, currentEvidenceModel),
-    [currentEvidenceModel, model],
+    () => summarizeTimelineEvidencePreview(model, currentEvidenceModel, run),
+    [currentEvidenceModel, model, run],
   );
   const gateBanner = useMemo(() => deriveTimelineGateBanner(model, run), [model, run]);
 
   const handleStageAction = (action: OrchestratorStageAction) => {
     triggerSelectionHaptic();
     switch (action.id) {
+      case 'open-pr':
+        if (action.url)
+          Linking.openURL(action.url).catch((cause: unknown) =>
+            toast.error(
+              'Could not open the pull request',
+              cause instanceof Error ? cause.message : String(cause),
+            ),
+          );
+        return;
       case 'review-gate':
         if (model.blockedAlert && onPressBlockedAlert) {
           onPressBlockedAlert(model.blockedAlert);

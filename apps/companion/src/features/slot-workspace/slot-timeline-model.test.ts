@@ -233,3 +233,96 @@ test('deriveTimelineGateBanner surfaces blocked alerts and resolved gate decisio
   assert.equal(resolved?.tone, 'ok');
   assert.equal(resolved?.actionLabel, 'Inspect →');
 });
+
+const model = {
+  blockedAlert: null,
+  hasEvidence: true,
+  evidenceCount: 3,
+  visualPairCount: 1,
+  availableModes: { native: true, terminal: true },
+};
+
+/** A run whose publication gate was resolved with `resolvedAction`. */
+function gatedRun(resolvedAction: string, overrides: Partial<Run> = {}): Run {
+  return makeRun({
+    flowType: 'dev',
+    decisions: [
+      {
+        id: 'gate',
+        type: 'engine_human_gate',
+        title: 'Ready to publish',
+        description: '',
+        createdAt: '2026-12-03T08:05:00.000Z',
+        resolvedAt: '2026-12-03T08:10:00.000Z',
+        resolvedAction,
+        actions: [],
+        payload: {
+          kind: 'ready',
+          prNumber: null,
+          repo: 'org/repo',
+          branch: 'feat/orchestrator',
+          workerReport: 'artifacts/acceptance-status.json',
+          diffStat: { files: 2, additions: 40, deletions: 5 },
+          publicationStatus: 'pending_publish',
+        },
+      },
+    ],
+    ...overrides,
+  });
+}
+
+const PUBLISHED: [string, Partial<Run>][] = [
+  ['prNumber', { prNumber: 77 }],
+  [
+    'prPublications',
+    {
+      prPublications: [
+        {
+          pr: { host: 'github.com', repo: 'org/repo', number: 77 },
+          publishedAt: '2026-12-03T08:12:00.000Z',
+        },
+      ],
+    },
+  ],
+  ['links', { links: [{ label: 'PR', url: 'https://github.com/org/repo/pull/77' }] }],
+];
+
+for (const [source, fields] of PUBLISHED)
+  test(`a PR published per ${source} leads the actions and names the resolved gate`, () => {
+    const run = gatedRun('approve-publish', fields);
+    const [first, ...others] = deriveOrchestratorStageActions(model, run);
+    assert.deepEqual(
+      [first.id, first.label, first.emphasis, first.url],
+      ['open-pr', 'Open PR #77', 'primary', 'https://github.com/org/repo/pull/77'],
+    );
+    assert.ok(others.every(({ emphasis }) => emphasis === 'secondary'));
+    const banner = deriveTimelineGateBanner(model, run);
+    assert.equal(banner?.title, 'Published PR #77');
+    assert.equal(banner?.summary, 'Approved for publishing');
+    assert.equal(summarizeTimelineEvidencePreview(model, null, run), null);
+  });
+
+test('a resolved gate without a PR yet says its resolution, never an artifact path', () => {
+  const run = gatedRun('approve-publish');
+  const banner = deriveTimelineGateBanner(model, run);
+  assert.equal(banner?.title, 'Approved for publishing');
+  assert.doesNotMatch(JSON.stringify(banner), /artifacts\//);
+  assert.equal(summarizeTimelineEvidencePreview(model, null, run), null, 'already decided on');
+  assert.ok(deriveOrchestratorStageActions(model, run).every(({ id }) => id !== 'open-pr'));
+  assert.equal(
+    deriveTimelineGateBanner(model, gatedRun('request-changes'))?.title,
+    'Request changes',
+  );
+});
+
+test('a run that started from a PR links it without calling it published', () => {
+  const run = makeRun({
+    flowType: 'pr-complete',
+    prNumber: 77,
+    links: [{ label: 'PR', url: 'https://github.com/org/repo/pull/77' }],
+  });
+  const actions = deriveOrchestratorStageActions(model, run);
+  assert.equal(actions[0].id, 'review-evidence');
+  assert.equal(actions.find(({ id }) => id === 'open-pr')?.emphasis, 'secondary');
+  assert.ok(summarizeTimelineEvidencePreview(model, null, run), 'its evidence is still to review');
+});

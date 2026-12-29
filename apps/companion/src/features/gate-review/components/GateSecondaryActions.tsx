@@ -51,7 +51,7 @@ export function GateSecondaryActions({
               style={styles.button}
               onPress={onAttest}
             >
-              <Text style={{ color: palette.text }}>Attest evidence</Text>
+              <Text style={{ color: palette.text }}>Attest and publish PR</Text>
             </Pressable>
           ) : null}
           {actions}

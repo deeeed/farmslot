@@ -107,6 +107,45 @@ export type EvalSort = (typeof EVAL_SORTS)[number];
 /** Date order of every Evals list. It is no filter, so clearing those leaves it alone. */
 export const EVAL_SORT = viewChoiceField('evalSort', 'newest', EVAL_SORTS);
 
+export const EVAL_LIVE_GROUPINGS = ['case', 'batch'] as const;
+export type EvalLiveGrouping = (typeof EVAL_LIVE_GROUPINGS)[number];
+export const EVAL_LIVE_GROUPING_LABELS: Record<EvalLiveGrouping, string> = {
+  case: 'By case',
+  batch: 'By batch',
+};
+/** How the live trials are put together, and which of the groups are folded. */
+export const EVAL_LIVE_VIEW = {
+  group: viewChoiceField('evalGroup', 'case', EVAL_LIVE_GROUPINGS),
+  /** Whether a group is open unless `flipped` names it. */
+  groups: viewChoiceField('evalGroups', 'open', ['open', 'closed']),
+  flipped: viewListField('evalFlip', [], 'csv'),
+};
+
+export function evalGroupIsOpen(view: Pick<ViewStateValues, 'get'>, id: string): boolean {
+  const open = view.get(EVAL_LIVE_VIEW.groups) === 'open';
+  return view.get(EVAL_LIVE_VIEW.flipped).includes(id) ? !open : open;
+}
+
+export function setEvalGroupOpen(values: ViewStateValues, id: string, open: boolean): void {
+  if (evalGroupIsOpen(values, id) === open) return;
+  const flipped = values.get(EVAL_LIVE_VIEW.flipped);
+  values.set(
+    EVAL_LIVE_VIEW.flipped,
+    flipped.includes(id) ? flipped.filter((other) => other !== id) : [...flipped, id],
+  );
+}
+
+export function setAllEvalGroups(values: ViewStateValues, state: 'open' | 'closed'): void {
+  values.set(EVAL_LIVE_VIEW.groups, state);
+  values.set(EVAL_LIVE_VIEW.flipped, []);
+}
+
+/** The folded groups are those of one grouping, so changing it opens the new ones. */
+export function setEvalGrouping(values: ViewStateValues, grouping: EvalLiveGrouping): void {
+  values.set(EVAL_LIVE_VIEW.group, grouping);
+  setAllEvalGroups(values, 'open');
+}
+
 /** Drops the search and filters of the list being left, so the next one opens whole. */
 export function clearEvalListFilters(values: Pick<ViewStateValues, 'set'>): void {
   for (const field of Object.values(EVAL_FILTER_VIEW)) values.set(field, '');

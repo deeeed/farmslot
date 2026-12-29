@@ -72,11 +72,13 @@ export interface EvalRunGroup<T> {
 
 /**
  * Eval trials by experiment, whose trials share a family, and held bake-offs by ticket. Groups with
- * a live run come first. Then groups go by their first run, and runs by date.
+ * a live run come first. Then groups go by their first run, and runs by date. `trialKey` puts trials
+ * together by something else than their experiment.
  */
 export function evalRunGroups<T extends EvalListRun>(
   runs: readonly T[],
   sort: EvalSort = 'newest',
+  trialKey: (run: T) => string = ({ familyId }) => familyId,
 ): EvalRunGroup<T>[] {
   const groups = new Map<string, EvalRunGroup<T>>();
   // Groups are made in this order too, so each stands where its first run does.
@@ -88,8 +90,7 @@ export function evalRunGroups<T extends EvalListRun>(
     const key = JSON.stringify([
       kind,
       run.project,
-      run.familyId,
-      ...(trial ? [] : [run.ticketOrPr, run.flowType]),
+      ...(trial ? [trialKey(run)] : [run.familyId, run.ticketOrPr, run.flowType]),
     ]);
     const group = groups.get(key) ?? { key, kind, runs: [], active: 0 };
     group.runs.push(run);

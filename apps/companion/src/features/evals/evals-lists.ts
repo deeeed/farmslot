@@ -1,5 +1,6 @@
 import {
   EVAL_FILTER_VIEW,
+  EVAL_LIVE_VIEW,
   EVAL_SORT,
   evalActiveFilterCount,
   type EvalBenchTrial,
@@ -8,8 +9,13 @@ import {
   evalDatasetFilterGroups,
   type EvalDatasetSummary,
   type EvalFilterGroup,
+  evalGroupIsOpen,
   evalLiveFilterGroups,
+  type EvalLiveGroup,
+  evalLiveGroups,
   evalLiveRollups,
+  type EvalRelaunch,
+  evalRelaunches,
   evalRunGroups,
   evalScorecardFilterGroups,
   filterEvalBenchTrials,
@@ -44,11 +50,47 @@ const PLACEHOLDERS: Record<EvalsList, string> = {
 
 type Values = Pick<ViewStateValues, 'get'>;
 
+/** The live trials as rows of one list: a heading for each case or batch, then its trials. */
+export type EvalsLiveItem =
+  | { kind: 'group'; key: string; group: EvalLiveGroup; open: boolean }
+  | {
+      kind: 'trial';
+      key: string;
+      run: RunListRow;
+      relaunch: EvalRelaunch | undefined;
+      last: boolean;
+    };
+
+function liveItems(
+  groups: readonly EvalLiveGroup[],
+  relaunches: ReadonlyMap<string, EvalRelaunch>,
+  view: Values,
+): EvalsLiveItem[] {
+  return groups.flatMap((group) => {
+    const open = evalGroupIsOpen(view, group.id);
+    const heading: EvalsLiveItem = { kind: 'group', key: group.id, group, open };
+    if (!open) return [heading];
+    return [
+      heading,
+      ...group.runs.map(
+        (run, index): EvalsLiveItem => ({
+          kind: 'trial',
+          key: run.id,
+          run,
+          relaunch: relaunches.get(run.id),
+          last: index === group.runs.length - 1,
+        }),
+      ),
+    ];
+  });
+}
+
 /** The rows of the open list under its filters. Only that list is computed. */
 function listRows({ list, runs, datasets, cases, trials }: EvalsListSource, view: Values) {
   const sort = view.get(EVAL_SORT);
   const rows = {
-    groups: evalRunGroups<RunListRow>([]),
+    groups: Array<EvalLiveGroup>(),
+    live: Array<EvalsLiveItem>(),
     datasets: [...datasets],
     cases: [...cases],
     trials: [...trials],
@@ -61,7 +103,8 @@ function listRows({ list, runs, datasets, cases, trials }: EvalsListSource, view
   if (list === 'live') {
     const listed = evalRunGroups(runs).flatMap((group) => group.runs);
     const matching = filterEvalRuns(listed, view);
-    rows.groups = evalRunGroups(matching, sort);
+    rows.groups = evalLiveGroups(matching, view.get(EVAL_LIVE_VIEW.group), sort);
+    rows.live = liveItems(rows.groups, evalRelaunches(listed), view);
     rows.filterGroups = evalLiveFilterGroups(listed, view);
     return { ...rows, shown: matching.length, total: listed.length };
   }

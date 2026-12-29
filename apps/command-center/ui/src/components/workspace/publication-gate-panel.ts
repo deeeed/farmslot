@@ -226,7 +226,7 @@ export function renderPublicationGatePanel(input: PublicationGatePanelInput) {
                       title=${view.attestation.description ?? ''}
                       @click=${input.chooseAttestation}
                     >
-                      Attest evidence
+                      Attest and publish PR
                     </button>`
                   : nothing}
                 ${view.secondaryActions.map(renderAction)}

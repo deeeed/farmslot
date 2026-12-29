@@ -1,5 +1,13 @@
-import React, { createContext, useContext, useMemo } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import {
+  ActivityIndicator,
+  type LayoutChangeEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import {
   type Run,
@@ -22,6 +30,8 @@ import { useSharedClock } from '../hooks/useSharedClock';
 import { toast } from '../lib/feedback';
 import {
   companionPipelineStepColor,
+  pipelineFocusIndex,
+  pipelineFocusOffset,
   resolveRunPipelineSummaryDisplay,
 } from '../lib/run-status-display';
 import { colors, fonts, spacing, tabularNums } from '../lib/theme';
@@ -223,6 +233,46 @@ export function RunPipelineMini({ run }: { run: RunListRow }) {
   );
 }
 
+/**
+ * Brings the step a run is at into view: a long pipeline would otherwise end at the screen's edge,
+ * under the floating button. It scrolls once per step, so a reader can look around in between.
+ */
+function usePipelineFocus(focus: number) {
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const columns = useRef(new Map<number, { x: number; width: number }>());
+  const size = useRef({ viewport: 0, content: 0 });
+  const revealed = useRef(-1);
+  const reveal = useCallback(() => {
+    const step = columns.current.get(focus);
+    const { viewport, content } = size.current;
+    if (!step || !viewport || !content || revealed.current === focus) return;
+    revealed.current = focus;
+    scrollRef.current?.scrollTo({
+      x: pipelineFocusOffset(step, viewport, content),
+      animated: false,
+    });
+  }, [focus]);
+  useEffect(reveal, [reveal]);
+  return {
+    scrollRef,
+    onColumnLayout: (index: number, { nativeEvent }: LayoutChangeEvent) => {
+      columns.current.set(index, nativeEvent.layout);
+      reveal();
+    },
+    onLayout: ({ nativeEvent }: LayoutChangeEvent) => {
+      const { width } = nativeEvent.layout;
+      // A turned phone shows another part of it.
+      if (width !== size.current.viewport) revealed.current = -1;
+      size.current.viewport = width;
+      reveal();
+    },
+    onContentSizeChange: (width: number) => {
+      size.current.content = width;
+      reveal();
+    },
+  };
+}
+
 export function RunPipelineFull({
   run,
   onStepPress,
@@ -236,14 +286,19 @@ export function RunPipelineFull({
   const activity = runActivityView(run);
   const nowMs = useSharedClock(1_000, Boolean(activity));
   const visible = (activity?.steps ?? steps).filter((s) => s.status !== 'skipped');
-  if (visible.length === 0) return null;
-
   const eff = (s: RunStep) => runActivityStepStatus(run, s);
+  const { scrollRef, onColumnLayout, onLayout, onContentSizeChange } = usePipelineFocus(
+    pipelineFocusIndex(visible.map(eff)),
+  );
+  if (visible.length === 0) return null;
 
   return (
     <View>
       <ScrollView
+        ref={scrollRef}
         horizontal
+        onLayout={onLayout}
+        onContentSizeChange={onContentSizeChange}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={fullStyles.scrollContent}
       >
@@ -270,6 +325,7 @@ export function RunPipelineFull({
               )}
               <Pressable
                 style={fullStyles.stepColumn}
+                onLayout={(event) => onColumnLayout(i, event)}
                 accessibilityLabel={step.name === activity?.nodeId ? activity.label : step.name}
                 onPress={
                   onStepPress
@@ -374,11 +430,14 @@ const miniStyles = StyleSheet.create({
 });
 
 const DOT_SIZE = 22;
+const FLOATING_BUTTON_WIDTH = 72;
 
 const fullStyles = StyleSheet.create({
   scrollContent: {
     alignItems: 'flex-start',
-    paddingHorizontal: spacing.sm,
+    paddingLeft: spacing.sm,
+    // The last step scrolls clear of the floating button.
+    paddingRight: FLOATING_BUTTON_WIDTH,
     paddingVertical: spacing.md,
   },
   connectorWrap: {

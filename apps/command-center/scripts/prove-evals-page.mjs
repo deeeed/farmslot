@@ -215,7 +215,7 @@ async function proveReview(context, size) {
 async function proveResults(context, size) {
   const { drive } = context;
   await drive.click(test('evals-tab-results'));
-  await drive.reach((s) => s.tab === 'Live & Scorecards', 'results');
+  await drive.reach((s) => s.tab === 'Results', 'results');
   await drive.click(test('evals-results-live'));
   const live = await drive.reach((s) => s.trials.length === 3, 'live trials');
   assert.deepEqual([...live.rounds].sort(), [
@@ -248,10 +248,7 @@ async function proveResults(context, size) {
   await open(context, '#evals?view=datasets&evalMode=live');
   await drive.reach((s) => s.trials.length === 3 && s.bars === 1, 'an old live link');
   await drive.click(test('evals-results-eval'));
-  await drive.reach(
-    (s) => s.tab === 'Live & Scorecards' && /shop-bench/.test(s.scores),
-    'its scorecards',
-  );
+  await drive.reach((s) => s.tab === 'Results' && /shop-bench/.test(s.scores), 'its scorecards');
 }
 
 /** Picks a list option by typing its name into the focused list, as a keyboard user does. */

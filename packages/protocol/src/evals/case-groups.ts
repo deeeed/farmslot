@@ -1,0 +1,148 @@
+// Live eval trials by the case they ran, across batches, and what each relaunch changed since the
+// run before it. Shared so both apps group, count and word them alike.
+import { type EvalRunGroup, evalRunGroups, isEvalTrialRun } from '../runs/eval-run-groups.js';
+import { evalTrialSetup } from '../runs/eval-run-setup.js';
+import { type RunListRow } from '../runs/list-row.js';
+import { runWorkerEffort } from '../runs/run-engine-label.js';
+import { evalRunDisplay, runDisplayTitle } from '../runs/run-title.js';
+import type { EvalLiveGrouping, EvalSort } from '../surfaces/eval-view-state.js';
+
+import { sortEvalRuns } from './list-sort.js';
+import { evalRunHarnessProfile, evalRunModel } from './live-rollup.js';
+import { evalTargetKeys, evalTrialTarget } from './trial-target.js';
+
+/** The case a trial ran; its own experiment when the record names no case, pull request or ref. */
+export const evalCaseKey = (run: RunListRow): string =>
+  evalTargetKeys(evalTrialTarget(run))[0] ?? run.familyId;
+
+export interface EvalLiveGroup extends EvalRunGroup<RunListRow> {
+  /** Short form of `key` for a link. */
+  id: string;
+  title: string;
+  /** The title with its reference, for a list to pick a case from. */
+  label: string;
+  /** `5 trials in 2 batches, 1 active`. */
+  counts: string;
+}
+
+/** FNV-1a: a link needs a short stable name, not a secret one. */
+function shortId(key: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index++)
+    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193) >>> 0;
+  return hash.toString(36);
+}
+
+const plural = (count: number, one: string, many = `${one}s`) =>
+  `${count} ${count === 1 ? one : many}`;
+
+function groupTitle(kind: EvalRunGroup<RunListRow>['kind'], run: RunListRow): string {
+  return kind === 'trial'
+    ? runDisplayTitle(run).title
+    : `${run.ticketOrPr} · ${run.project} · ${run.flowType}`;
+}
+
+export function evalLiveGroups(
+  runs: readonly RunListRow[],
+  by: EvalLiveGrouping,
+  sort?: EvalSort,
+): EvalLiveGroup[] {
+  const groups = evalRunGroups(runs, sort, by === 'case' ? evalCaseKey : undefined);
+  return groups.map((group) => {
+    const { key, kind, active } = group;
+    const [first] = group.runs;
+    const title = groupTitle(kind, first);
+    const caseLabel = kind === 'trial' ? evalRunDisplay(first)?.caseLabel : undefined;
+    const batches = new Set(group.runs.map(({ familyId }) => familyId)).size;
+    const count = plural(group.runs.length, kind === 'trial' ? 'trial' : 'held candidate');
+    return {
+      ...group,
+      id: shortId(key),
+      title,
+      label: caseLabel && caseLabel !== title ? `${caseLabel} · ${title}` : title,
+      counts: `${count}${batches > 1 ? ` in ${batches} batches` : ''}, ${active} active`,
+    };
+  });
+}
+
+export type EvalSetupField = 'runner' | 'model' | 'effort' | 'recipes' | 'skills' | 'harness';
+
+export interface EvalSetupChange {
+  field: EvalSetupField;
+  from: string;
+  to: string;
+}
+
+export interface EvalRelaunch {
+  priorRunId: string;
+  /** Empty when the case ran again with the same setup. */
+  changes: EvalSetupChange[];
+}
+
+/** A row the gateway served in full holds the record the short form comes from. */
+const setupOf = (run: RunListRow) =>
+  run.engineState?.evalExperiment?.setup ?? evalTrialSetup(run) ?? {};
+
+function recipesOf(run: RunListRow): string {
+  const display = evalRunDisplay(run);
+  if (display?.noRecipes) return 'none';
+  return [...(display?.armLibraries ?? [])].sort().join(' + ') || 'default';
+}
+
+/** The same libraries at another version, such as `mm-harness 1.4.0` to `mm-harness 1.5.0`. */
+function versionChange(prior: RunListRow, run: RunListRow): EvalSetupChange[] {
+  const before = new Map(setupOf(prior).libraries?.map(({ name, head }) => [name, head]));
+  const moved = (setupOf(run).libraries ?? []).flatMap(({ name, head }) => {
+    const old = before.get(name);
+    return old && old !== head ? [{ name, old, head }] : [];
+  });
+  if (!moved.length) return [];
+  return [
+    {
+      field: 'recipes',
+      from: moved.map(({ name, old }) => `${name} ${old}`).join(', '),
+      to: moved.map(({ name, head }) => `${name} ${head}`).join(', '),
+    },
+  ];
+}
+
+/** Nothing is said about a value that either run did not record. */
+export function evalSetupChanges(prior: RunListRow, run: RunListRow): EvalSetupChange[] {
+  const change = (field: EvalSetupField, read: (row: RunListRow) => string): EvalSetupChange[] => {
+    const [from, to] = [read(prior), read(run)];
+    return from && to && from !== to ? [{ field, from, to }] : [];
+  };
+  const runner = change('runner', ({ metrics }) => metrics.runner ?? '');
+  // Another runner brings its own harness along, which only says the same thing twice.
+  const ownHarness =
+    runner.length > 0 && !prior.requestedHarnessProfile && !run.requestedHarnessProfile;
+  const recipes = change('recipes', recipesOf);
+  return [
+    ...runner,
+    ...change('model', evalRunModel),
+    ...change('effort', (row) => runWorkerEffort(row) ?? 'default'),
+    ...(recipes.length ? recipes : versionChange(prior, run)),
+    ...change('skills', (row) => setupOf(row).skills ?? 'default'),
+    ...(ownHarness
+      ? []
+      : change('harness', (row) => setupOf(row).harness ?? evalRunHarnessProfile(row))),
+  ];
+}
+
+/**
+ * Every trial that ran its case again, with what changed since the run before. Read from all trials
+ * a list knows, so a filter that hides the run before does not change what is compared.
+ */
+export function evalRelaunches(runs: readonly RunListRow[]): Map<string, EvalRelaunch> {
+  const relaunches = new Map<string, EvalRelaunch>();
+  const last = new Map<string, RunListRow>();
+  for (const run of sortEvalRuns(runs, 'oldest')) {
+    if (!isEvalTrialRun(run)) continue;
+    const key = evalCaseKey(run);
+    const prior = last.get(key);
+    if (prior)
+      relaunches.set(run.id, { priorRunId: prior.id, changes: evalSetupChanges(prior, run) });
+    last.set(key, run);
+  }
+  return relaunches;
+}

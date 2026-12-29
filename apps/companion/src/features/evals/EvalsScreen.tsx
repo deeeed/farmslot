@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { FlashListRef, ListRenderItemInfo } from '@shopify/flash-list';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, Text, View } from 'react-native';
-import Animated from 'react-native-reanimated';
 
 import {
   CollapsibleHeaderBar,
   CollapsibleLargeTitle,
   CollapsibleSubBar,
+  createAnimatedFlashList,
 } from '../../components/CollapsibleHeader';
 import { FallbackHeaderBack } from '../../components/FallbackHeaderBack';
 import { GestureProofSurface } from '../../components/GestureProofSurface';
@@ -14,18 +15,26 @@ import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { colors } from '../../lib/theme';
 
+import { CaseJumpSheet } from './components/CaseJumpSheet';
 import { DatasetsSection } from './components/DatasetsSection';
 import { EvalsFilterBadge } from './components/EvalsFilterStatus';
-import { EvalsSubBar } from './components/EvalsSubBar';
+import { EvalsSubBar, MODE_HINTS } from './components/EvalsSubBar';
 import { LaunchSheet } from './components/LaunchSheet';
-import { LiveSection } from './components/LiveSection';
+import { LiveRow, LiveSectionHeader } from './components/LiveSection';
 import { ScorecardsSection } from './components/ScorecardsSection';
 import { evalsStyles as styles } from './styles/evals.styles';
+import type { EvalsLiveItem } from './evals-lists';
 import type { EvalsScreenModel } from './use-evals-controller';
 
 /** Until the first layout: navigation, search and one line of chips. */
 const ESTIMATED_SUB_BAR_HEIGHT = 124;
 
+const AnimatedEvalsList = createAnimatedFlashList<EvalsLiveItem>();
+const itemKey = ({ key }: EvalsLiveItem) => key;
+const itemType = ({ kind }: EvalsLiveItem) => kind;
+const NO_ITEMS: EvalsLiveItem[] = [];
+
+/** What stands above the live rows; every other section is short enough to be only this. */
 function EvalsBody(model: EvalsScreenModel) {
   const { state } = model;
   if (state.segment === 'datasets')
@@ -39,18 +48,23 @@ function EvalsBody(model: EvalsScreenModel) {
         <DatasetsSection {...model} />
       </>
     );
-  return state.mode === 'live' ? <LiveSection {...model} /> : <ScorecardsSection {...model} />;
+  return state.mode === 'live' ? (
+    <LiveSectionHeader {...model} />
+  ) : (
+    <ScorecardsSection {...model} />
+  );
 }
 
 /** The scroll position and the sub-bar that slides away with it, reset whenever the list changes. */
 function useEvalsScroll({ state, filters }: EvalsScreenModel) {
-  const scrollRef = useRef<React.ComponentRef<typeof Animated.ScrollView>>(null);
+  const scrollRef = useRef<FlashListRef<EvalsLiveItem>>(null);
   const [subBarHeight, setSubBarHeight] = useState(ESTIMATED_SUB_BAR_HEIGHT);
   const scroll = useCollapsibleHeaderScroll({ subBarHeight, searchQuery: filters.search });
   const { reset } = scroll;
   const listKey = JSON.stringify([
     state.openList,
     state.datasetId,
+    state.grouping,
     filters.search,
     // Only choices in force: a group that appears with late data is not a new list.
     filters.groups
@@ -58,18 +72,58 @@ function useEvalsScroll({ state, filters }: EvalsScreenModel) {
       .filter(([, value]) => value),
   ]);
   useEffect(() => {
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    scrollRef.current?.scrollToOffset({ offset: 0, animated: false });
     reset();
   }, [listKey, reset]);
-  const scrollToTop = useCallback(() => scrollRef.current?.scrollTo({ y: 0, animated: true }), []);
+  const scrollToTop = useCallback(
+    () => scrollRef.current?.scrollToOffset({ offset: 0, animated: true }),
+    [],
+  );
   const scrollToBottom = useCallback(() => scrollRef.current?.scrollToEnd({ animated: true }), []);
   return { scroll, scrollRef, subBarHeight, setSubBarHeight, scrollToTop, scrollToBottom };
 }
 
+/** Picking a case from the sheet opens it and brings its heading right below the sub-bar. */
+function useCaseJump(
+  { state, actions }: EvalsScreenModel,
+  scroll: ReturnType<typeof useEvalsScroll>,
+) {
+  const [jumping, setJumping] = useState(false);
+  const { scrollRef, subBarHeight } = scroll;
+  const { live } = state.rows;
+  const pick = (id: string) => {
+    setJumping(false);
+    actions.setGroupOpen(id, true);
+    // Opening a group adds rows after its heading, which keeps its place.
+    const index = live.findIndex(({ key }) => key === id);
+    if (index >= 0)
+      void scrollRef.current?.scrollToIndex({ index, animated: false, viewOffset: -subBarHeight });
+  };
+  return { jumping, pick, open: () => setJumping(true), close: () => setJumping(false) };
+}
+
 export function EvalsScreen(model: EvalsScreenModel) {
   const { state, filters, actions } = model;
+  const position = useEvalsScroll(model);
   const { scroll, scrollRef, subBarHeight, setSubBarHeight, scrollToTop, scrollToBottom } =
-    useEvalsScroll(model);
+    position;
+  const jump = useCaseJump(model, position);
+  const latest = useRef(actions);
+  latest.current = actions;
+  // The controller makes new actions on every render; a row must not follow each of them.
+  const rowActions = useMemo<typeof actions>(
+    () => ({
+      ...latest.current,
+      openRun: (id) => latest.current.openRun(id),
+      openFamily: (id) => latest.current.openFamily(id),
+      setGroupOpen: (id, open) => latest.current.setGroupOpen(id, open),
+    }),
+    [],
+  );
+  const renderItem = useCallback(
+    ({ item }: ListRenderItemInfo<EvalsLiveItem>) => <LiveRow item={item} actions={rowActions} />,
+    [rowActions],
+  );
   const observation =
     state.segment === 'results' ? state.bench : state.datasetId ? state.detail : state.list;
   return (
@@ -102,11 +156,15 @@ export function EvalsScreen(model: EvalsScreenModel) {
           maxHeight={subBarHeight}
           onMeasuredHeight={setSubBarHeight}
         >
-          <EvalsSubBar model={model} search={scroll.search} />
+          <EvalsSubBar model={model} search={scroll.search} onJump={jump.open} />
         </CollapsibleSubBar>
-        <Animated.ScrollView
+        <AnimatedEvalsList
           ref={scrollRef}
           testID="companion-screen-evals"
+          data={state.openList === 'live' ? state.rows.live : NO_ITEMS}
+          keyExtractor={itemKey}
+          getItemType={itemType}
+          renderItem={renderItem}
           style={styles.scroll}
           onScroll={scroll.scrollHandler}
           onContentSizeChange={scroll.onContentSizeChange}
@@ -122,19 +180,27 @@ export function EvalsScreen(model: EvalsScreenModel) {
               tintColor={colors.accent}
             />
           }
-        >
-          <View>
-            <CollapsibleLargeTitle
-              title="Evals"
-              scrollY={scroll.scrollY}
-              style={styles.largeTitle}
-              onLayout={scroll.onTitleLayout}
-            />
-            <View style={{ height: subBarHeight }} />
-          </View>
-          <EvalsBody {...model} />
-          <GestureProofSurface />
-        </Animated.ScrollView>
+          ListHeaderComponent={
+            <View style={styles.section}>
+              <View>
+                <CollapsibleLargeTitle
+                  title="Evals"
+                  scrollY={scroll.scrollY}
+                  style={styles.largeTitle}
+                  onLayout={scroll.onTitleLayout}
+                />
+                <View style={{ height: subBarHeight }} />
+                {state.segment === 'results' ? (
+                  <Text testID="evals-mode-hint" style={styles.hint}>
+                    {MODE_HINTS[state.mode]}
+                  </Text>
+                ) : null}
+              </View>
+              <EvalsBody {...model} />
+            </View>
+          }
+          ListFooterComponent={<GestureProofSurface />}
+        />
         <ScrollJumpControls
           scrollY={scroll.scrollY}
           contentHeight={scroll.contentHeight}
@@ -144,6 +210,13 @@ export function EvalsScreen(model: EvalsScreenModel) {
           hasTabBar
         />
       </View>
+      <CaseJumpSheet
+        visible={jump.jumping}
+        title={state.grouping === 'case' ? 'Jump to case' : 'Jump to batch'}
+        groups={state.rows.groups}
+        onPick={jump.pick}
+        onClose={jump.close}
+      />
       <LaunchSheet
         visible={state.launching}
         data={state.detail.data}

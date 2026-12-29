@@ -1,4 +1,4 @@
-// The Evals compare workbench on a private gateway: live trials picked from the live matrix and
+// The Evals compare workbench on a private gateway: live trials picked from the live cases and
 // from their case, and archived benchmark trials, with coloured diffs, captures side by side, the
 // scorecard and the exported report. Real clicks on desktop and phone.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-evals-compare.mjs
@@ -79,18 +79,32 @@ const tab = async ({ drive }, name, label) => {
   return drive.reach((s) => s.tab === label, `${label} tab`);
 };
 
+/** Scrolls the live list, which renders only the rows near its viewport, until it shows a trial. */
+async function bring({ drive }, runId) {
+  await drive.read(`all.find(e=>e.matches?.('.eval-scroll')&&shown(e)).scrollTop=0`);
+  await drive.reach((s) => {
+    if (s.picks.some(([id]) => id === runId)) return true;
+    void drive.read(`all.find(e=>e.matches?.('.eval-scroll')&&shown(e)).scrollBy(0,150)`);
+    return false;
+  }, `${runId} is rendered`);
+}
+
 async function provePicking(context, size, from) {
   const { drive, runs } = context;
   const { skills, recipes, otherCase } = runs;
   await drive.reach((s) => s.picks.length >= 3, `${from}: Compare on every trial`);
+  if (from === 'matrix') await bring(context, skills);
   await drive.click(pick(skills));
   const one = await drive.reach((s) => /1 of 3 selected/.test(s.bar), 'one picked');
   assert.equal(one.compare, false, 'one trial is not a comparison');
   assert.match(one.hash, new RegExp(`evalPick=${skills}`));
   if (from === 'matrix') {
-    const other = one.picks.find(([id]) => id === otherCase);
+    await bring(context, otherCase);
+    const { picks } = await drive.state();
+    const other = picks.find(([id]) => id === otherCase);
     assert.deepEqual(other.slice(2), [true, 'Only trials of the same case can be compared']);
   }
+  if (from === 'matrix') await bring(context, recipes);
   await drive.click(pick(recipes));
   await drive.reach((s) => /2 of 3 selected/.test(s.bar) && s.compare, 'two picked');
   await shot(context, `${size}-${from}-picked`);
@@ -397,7 +411,14 @@ async function proveSort(context, size) {
   const dataset = `#evals?view=datasets&dataset=${runs.datasetId}`;
   const lists = [
     // The experiment that still runs stays in front either way.
-    ['matrix', '#evals?view=results&evalMode=live', 'runs', finished, [running], []],
+    [
+      'matrix',
+      '#evals?view=results&evalMode=live&evalGroup=batch',
+      'runs',
+      finished,
+      [running],
+      [],
+    ],
     ['scorecards', '#evals?view=results', 'archive', [skills, recipes], [], [runs.archived]],
     ['datasets', '#evals?view=datasets', 'datasets', [runs.older, runs.datasetId], [], []],
     ['cases', dataset, 'cases', ['cart-total', 'receipt'], [], []],
@@ -413,7 +434,11 @@ async function proveSort(context, size) {
   for (const [name, route, key, dated, first, last] of lists) {
     const oldest = [...first, ...dated, ...last];
     const newest = [...first, ...dated.toReversed(), ...last];
-    const shows = (rows) => (s) => s.order[key].join() === rows.join();
+    // The live list renders only the rows near its viewport, from its first one on.
+    const shows = (rows) => (s) =>
+      name === 'matrix'
+        ? s.order[key].length > 1 && rows.join().startsWith(s.order[key].join())
+        : s.order[key].join() === rows.join();
     await open(context, route);
     const start = await drive.reach(shows(newest), `${name}: newest first by default`);
     assert.doesNotMatch(start.hash, /evalSort/);

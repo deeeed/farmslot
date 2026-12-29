@@ -14,7 +14,7 @@ export const APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION = 'approve-publish-evidenc
 
 export const EVIDENCE_ATTESTATION_ACTION: DecisionAction = {
   id: APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION,
-  label: 'Attest evidence and approve',
+  label: 'Attest and publish PR',
   style: 'danger',
   description:
     'Your reason and approver identity will appear in the PR. Integrity, source, CI and review checks remain required.',

@@ -264,5 +264,5 @@ test('the attestation form is primary when only code-review criteria remain', ()
   ];
   const text = litText(renderReadyTopBar(input));
   assert.match(text, /Reason for evidence policy attestation/);
-  assert.match(text, /Attest evidence and approve/);
+  assert.match(text, /Attest and publish PR/);
 });

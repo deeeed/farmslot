@@ -1,0 +1,3 @@
+- Live eval trials can be grouped by the case they ran, with what each relaunch changed: model, effort, runner, recipes, skills or harness.
+- Run list rows of eval trials carry a small `setup` (skills, harness and library versions), so clients can compare relaunches without reading each run.
+- The publish action after an attestation reads "Attest and publish PR".

@@ -9,6 +9,8 @@ import {
   companionPipelineStepColor,
   companionRunStatusColor,
   companionRunStatusLabel,
+  pipelineFocusIndex,
+  pipelineFocusOffset,
   resolveRunPipelineSummaryDisplay,
   RUN_STATUS_ACTIVE_INDIGO,
   RUN_STATUS_GATE_VIOLET,
@@ -187,4 +189,14 @@ test('a run waiting for a busy slot reads Queued, never as a blocked warning', (
   const blocked = { status: 'blocked', decisions: [picker()] } as RunStatusBadgeInput;
   assert.equal(companionRunStatusLabel(blocked), 'blocked');
   assert.equal(companionRunStatusColor(blocked), colors.statusWarn);
+});
+
+test('a pipeline centers the step it is at, so later steps are not cut off', () => {
+  assert.equal(pipelineFocusIndex(['done', 'done', 'running', 'pending']), 2);
+  assert.equal(pipelineFocusIndex(['done', 'blocked', 'pending']), 1);
+  assert.equal(pipelineFocusIndex(['done', 'done']), 1);
+  assert.equal(pipelineFocusOffset({ x: 500, width: 40 }, 300, 800), 370);
+  assert.equal(pipelineFocusOffset({ x: 20, width: 40 }, 300, 800), 0);
+  assert.equal(pipelineFocusOffset({ x: 760, width: 40 }, 300, 800), 500);
+  assert.equal(pipelineFocusOffset({ x: 60, width: 40 }, 300, 200), 0);
 });

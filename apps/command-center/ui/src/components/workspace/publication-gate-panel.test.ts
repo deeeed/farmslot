@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { RunGateReadiness } from '@farmslot/protocol';
+import { EVIDENCE_ATTESTATION_ACTION, type RunGateReadiness } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
@@ -143,4 +143,35 @@ test('combined confirmation names the findings and evidence-policy gap being att
   assert.match(text, /The production-state evidence is missing/);
   assert.match(text, /combined-evidence-gaps/);
   assert.match(text, /Reason for accepting findings and attesting evidence/);
+});
+
+test('the attestation trigger and its confirmation both say that the PR is published', () => {
+  const input: Parameters<typeof renderPublicationGatePanel>[0] = {
+    actions: [EVIDENCE_ATTESTATION_ACTION],
+    readiness: {
+      state: 'not-ready',
+      identity: { runId: 'run', generation: 1 },
+      reasons: [
+        {
+          code: 'evidence-policy-unsatisfied',
+          prerequisite: 'evidence',
+          evidencePolicy: 'claim-verdict',
+          message: 'Evidence policy needs attestation.',
+        },
+      ],
+    },
+    busy: false,
+    pendingConfirm: null,
+    reviewDisabled: false,
+    changeReason: () => undefined,
+    chooseAttestation: () => undefined,
+    chooseAcceptFindings: () => undefined,
+    invoke: () => undefined,
+    requestReview: () => undefined,
+  };
+  assert.match(litText(renderPublicationGatePanel(input)), /Attest and publish PR/);
+  const attesting = litText(
+    renderPublicationGatePanel({ ...input, attesting: true, attestationReason: 'Read it.' }),
+  );
+  assert.match(attesting, /gate-approve[\s\S]*Attest and publish PR/);
 });

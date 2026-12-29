@@ -4,6 +4,9 @@ import { css, html, nothing, unsafeCSS } from 'lit';
 import {
   EVAL_COMPARE_LIVE_MAX,
   EVAL_COMPARE_PICKS,
+  evalTargetKeys,
+  type EvalTrialRow,
+  evalTrialTarget,
   isEvalTrialRun,
   openEvalLiveComparison,
   type RunListRow,
@@ -14,7 +17,6 @@ import {
 import { colors } from '../../styles/theme-tokens.js';
 
 import { evalLiveTrialLabel } from './eval-live-trial-cards.js';
-import { evalTargetKeys, type EvalTrialRow, evalTrialTarget } from './eval-live-trials.js';
 import { EVAL_OPEN_RUN } from './eval-open-run.js';
 
 /**

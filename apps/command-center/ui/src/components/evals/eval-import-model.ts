@@ -12,6 +12,10 @@ import {
   evalRunDisplay,
   type EvalRunDisplayCarrier,
   evalSourceProvenance,
+  evalTargetKeys,
+  type EvalTrialRow,
+  type EvalTrialTarget,
+  evalTrialTarget,
   isEvalDatasetCaseFields,
   isEvalTrialRun,
   runDisplayTitle,
@@ -19,14 +23,7 @@ import {
   type RunTicketSource,
 } from '@farmslot/protocol';
 
-import {
-  evalCaseKeys,
-  type EvalStoredDataset,
-  evalTargetKeys,
-  type EvalTrialRow,
-  type EvalTrialTarget,
-  evalTrialTarget,
-} from './eval-live-trials.js';
+import { evalCaseKeys, type EvalStoredDataset } from './eval-live-trials.js';
 
 export interface EvalImportTarget<T extends EvalTrialRow = EvalTrialRow> extends EvalTrialTarget {
   key: string;

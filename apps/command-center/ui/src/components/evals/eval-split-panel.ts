@@ -34,6 +34,8 @@ export interface EvalSplitOptions {
   close: () => void;
   /** True while the detail compares several rows and needs most of the page. */
   wide?: () => boolean;
+  /** Brings a row into view, for a list that renders only the rows near its viewport. */
+  reveal?: (id: string) => void;
   /** False while Escape would throw away unsaved input. */
   escapable?: () => boolean;
 }
@@ -98,7 +100,12 @@ export class EvalSplitController implements ReactiveController {
     const row = this.reveal && this.row(this.reveal);
     if (!row) return;
     this.reveal = '';
-    row.scrollIntoView({ block: 'nearest' });
+    this.show(selected, row);
+  }
+
+  private show(id: string, row: HTMLElement): void {
+    if (this.options.reveal) this.options.reveal(id);
+    else row.scrollIntoView({ block: 'nearest' });
   }
 
   /** Closes the detail and gives the keyboard back to the row that opened it. */
@@ -109,7 +116,7 @@ export class EvalSplitController implements ReactiveController {
       const row = this.row(id);
       // Focus alone may scroll the list, which has to come back where it was left.
       row?.focus({ preventScroll: true });
-      if (!this.narrow) row?.scrollIntoView({ block: 'nearest' });
+      if (!this.narrow && row) this.show(id, row);
     });
   };
 

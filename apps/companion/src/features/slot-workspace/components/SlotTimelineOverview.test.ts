@@ -19,6 +19,7 @@ interface PrimitiveProps {
   onPress?: () => void;
 }
 
+const openedUrls: string[] = [];
 const pressHandlers = new Map<string, () => void>();
 
 function primitive(tag: string) {
@@ -36,6 +37,11 @@ mock.module('@expo/vector-icons', {
 
 mock.module('react-native', {
   namedExports: {
+    Linking: {
+      openURL: async (url: string) => {
+        openedUrls.push(url);
+      },
+    },
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
@@ -49,6 +55,8 @@ mock.module('react-native-safe-area-context', {
     useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }),
   },
 });
+
+mock.module('../../../lib/feedback', { namedExports: { toast: { error: () => undefined } } });
 
 mock.module('../../../lib/haptics', {
   namedExports: {
@@ -176,4 +184,28 @@ test('SlotTimelineOverview renders current step, stage actions, evidence preview
 
   assert.deepEqual(openedTabs, ['evidence', 'diff', 'evidence']);
   assert.deepEqual(selectedModes, ['native']);
+});
+
+test('a published PR opens from the overview and the visuals no longer ask for a review', async () => {
+  const { SlotTimelineOverview } = await import('./SlotTimelineOverview');
+  const markup = renderToStaticMarkup(
+    React.createElement(SlotTimelineOverview, {
+      model: makeHudModel(),
+      run: makeRun({
+        prPublications: [
+          {
+            pr: { host: 'github.com', repo: 'org/repo', number: 128 },
+            publishedAt: '2026-12-03T08:20:00.000Z',
+          },
+        ],
+      }),
+      shouldShowTaskProgress: false,
+      onSelectViewMode: () => undefined,
+      onOpenInspector: () => undefined,
+    }),
+  );
+  assert.match(markup, /Open PR #128/);
+  assert.doesNotMatch(markup, /Tap to review/);
+  pressHandlers.get('companion-slot-timeline-action-open-pr')?.();
+  assert.deepEqual(openedUrls, ['https://github.com/org/repo/pull/128']);
 });

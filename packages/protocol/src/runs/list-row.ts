@@ -18,6 +18,7 @@ import type {
   RunTicketData,
 } from '../contracts/runs.js';
 
+import type { EvalTrialSetup } from './eval-run-setup.js';
 import type { RunEvidenceSummary } from './evidence-summary.js';
 
 /** Projection depth for list RPCs (`full` preserves standard list rows; `summary` sheds detail-only bloat). */
@@ -72,11 +73,12 @@ export interface EvalFixRounds {
 }
 
 /**
- * An eval trial link on a list row; a summary row keeps only the operator's display metadata and,
- * for a trial that opted in to them, its fix round count.
+ * An eval trial link on a list row; a summary row keeps only the operator's display metadata, the
+ * setup its full record holds and, for a trial that opted in to them, its fix round count.
  */
 export type RunListEvalExperiment = Partial<NonNullable<RunEngineState['evalExperiment']>> & {
   fixRounds?: EvalFixRounds;
+  setup?: EvalTrialSetup;
 };
 
 /** Engine state on a list row, without the publish gate's summary. */
