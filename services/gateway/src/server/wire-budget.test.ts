@@ -136,10 +136,15 @@ const url = `ws://127.0.0.1:${address.port}/ws`;
 async function signIn(): Promise<MeteredSocket> {
   const socket = await openMeteredSocket(url);
   assert.match(socket.negotiated, /permessage-deflate/);
+  // The last frame of a sign-in. Counting from its reply would sometimes include this one.
+  const hello = new Promise<void>((resolve) =>
+    socket.events.add((event) => event === Events.HELLO && resolve()),
+  );
   await socket.ok<GatewayAuthConnectResult>(Methods.AUTH_CONNECT, {
     clientKind: 'companion',
     token: accessToken,
   });
+  await hello;
   return socket;
 }
 
