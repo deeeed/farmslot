@@ -39,6 +39,7 @@ async function launch(
   refuse: (sent: Sent) => boolean = () => false,
   order: readonly EvalSheetArm[] = arms,
   chosen = cases,
+  review?: false,
 ) {
   const sent: Sent[] = [];
   const outcome = await launchEvalDataset({
@@ -46,6 +47,7 @@ async function launch(
     cases: chosen,
     arms: order,
     reviewMaxRetries: 2,
+    review,
     cap: 3,
     client: {
       request: async <T>(method: string, params: unknown) => {
@@ -84,6 +86,19 @@ test('a launch sets the cap once, then queues every case x arm with its fix budg
   assert.equal(queued.length, 4);
   for (const { params } of queued) assert.match(JSON.stringify(params), /"reviewMaxRetries":2/);
   assert.equal(new Set(trialIds(sent)).size, 4);
+});
+
+test('a suite without a judge queues unjudged trials that no judged one stands in for', async () => {
+  const { sent } = await launch(undefined, arms, cases, false);
+  for (const { params } of of(sent, Methods.DISPATCH_QUEUE_ADD)) {
+    const text = JSON.stringify(params);
+    assert.match(text, /"review":false,"reviewMaxRetries":0/);
+    assert.match(text, /"review":\{"name":"unjudged","version":"no-llm-judge"\}/);
+    assert.match(text, /Unjudged \(no LLM judge\)/);
+    assert.doesNotMatch(text, /reviewRunner|reviewModel/);
+  }
+  const judged = new Set(trialIds((await launch()).sent));
+  assert.ok(trialIds(sent).every((id) => !judged.has(id)));
 });
 
 test('a no-recipe arm is sent as an empty selection and is its own trial', async () => {

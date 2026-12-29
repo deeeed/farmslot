@@ -252,6 +252,7 @@ export function evalArmAxes(input: {
   runner: string;
   model: string;
   reviewMaxRetries?: number;
+  review?: false;
   /** A no-recipe arm has no recipe harness to record; neither has any arm on a review case. */
   noRecipes?: boolean;
 }): EvalPackageAxes {
@@ -260,7 +261,7 @@ export function evalArmAxes(input: {
     ...(input.noRecipes || input.taskProfile === 'review'
       ? {}
       : { harness: { name: 'recipe-harness' } }),
-    review: evalReviewAxis(input.reviewMaxRetries),
+    review: evalReviewAxis(input.reviewMaxRetries, input.review),
     runner: { name: input.runner },
     ...(input.model ? { model: { name: input.model } } : {}),
   };

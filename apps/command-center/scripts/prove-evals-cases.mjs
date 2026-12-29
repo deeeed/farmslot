@@ -123,7 +123,7 @@ async function proveCases(context, name, phone) {
   if (!phone) assert.equal(detail.selected, 1);
   await shot(context, `${name}-case`);
   stop();
-  assert.deepEqual([...new Set(sent)], ['eval.dataset.list'], 'one read, at the reload');
+  assert.deepEqual(sent, ['eval.dataset.list'], 'one read, at the reload');
   await drive.click(test('eval-live-open'));
   const run = await drive.reach((s) => s.run && s.hash.startsWith('#evals?'), 'the run in place');
   if (!phone) assert.equal(run.unique.length, 1, 'beside the list');

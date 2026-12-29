@@ -4,8 +4,10 @@ import { Pressable, Text, View } from 'react-native';
 import {
   EVAL_LAUNCH_VIEW,
   EVAL_REVIEW_RETRY_CHOICES,
+  EVAL_UNJUDGED_LABEL,
   evalCaseReviewRetries,
   type EvalDatasetGetResult,
+  evalLaunchReview,
   type EvalLinkedArm,
   type EvalLinkedPlan,
   evalMatrixSummary,
@@ -14,6 +16,7 @@ import {
   type EvalSuiteCapGetResult,
   evalSuiteCapGroupId,
   Methods,
+  setEvalJudge,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
@@ -244,6 +247,8 @@ function LaunchForm({
   const view = useViewState();
   const connected = useHeldConnection();
   const retries = view.get(EVAL_LAUNCH_VIEW.retries);
+  // A link from Command Center can leave the judge out; this sheet has to launch the same trials.
+  const review = evalLaunchReview(view);
   const { datasetId } = data.dataset;
   const arms = useArms(plan);
   const cases = plannedCases(data.cases, plan);
@@ -266,7 +271,7 @@ function LaunchForm({
         datasetId,
         cases,
         arms: arms.arms,
-        reviewMaxRetries: Number(retries),
+        ...review,
         cap: slotCap.edited ?? undefined,
         client,
       });
@@ -295,11 +300,18 @@ function LaunchForm({
       <View style={styles.section}>
         <Text style={styles.heading}>Review fix rounds</Text>
         <RetryChoices
-          value={retries}
-          onSelect={(next) => view.set(EVAL_LAUNCH_VIEW.retries, next, 'replace')}
+          value={review.review === false ? '' : retries}
+          onSelect={(next) =>
+            view.update((values) => {
+              setEvalJudge(values, 'on');
+              values.set(EVAL_LAUNCH_VIEW.retries, next);
+            }, 'replace')
+          }
         />
         <Text style={styles.body}>
-          {evalReviewRetriesHelp(Number(retries))}
+          {review.review === false
+            ? `${EVAL_UNJUDGED_LABEL}, as this link asks. Pick a number of rounds to judge the trials.`
+            : evalReviewRetriesHelp(Number(retries))}
           {fixed ? ' Proof and review cases always run without fix rounds.' : ''}
         </Text>
       </View>

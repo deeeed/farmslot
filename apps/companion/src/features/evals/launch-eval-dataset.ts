@@ -1,5 +1,6 @@
 import {
   type DispatchQueueAddResult,
+  EVAL_UNJUDGED_LABEL,
   evalArmAxes,
   evalCandidateVariant,
   evalCaseRecipeLibraries,
@@ -102,11 +103,13 @@ export async function launchEvalDataset(input: {
   cases: readonly EvalDatasetCase[];
   arms: readonly EvalSheetArm[];
   reviewMaxRetries: number;
+  /** `false` launches every trial without its LLM judge. */
+  review?: false;
   /** Only a cap the operator set here; the suite keeps its current one otherwise. */
   cap?: number;
   client: Pick<GatewayClient, 'request'>;
 }): Promise<EvalLaunchOutcome> {
-  const { datasetId, arms, reviewMaxRetries, client } = input;
+  const { datasetId, arms, reviewMaxRetries, review, client } = input;
   const capGroupId = evalSuiteCapGroupId(datasetId);
   if (input.cap !== undefined)
     await client.request<EvalSuiteCapUpdateResult>(Methods.EVAL_SUITE_CAP_UPDATE, {
@@ -134,9 +137,10 @@ export async function launchEvalDataset(input: {
         arm: {
           ...choice,
           recipeLibraries,
-          label: evalArmLabel(arm),
+          label:
+            review === false ? `${evalArmLabel(arm)} · ${EVAL_UNJUDGED_LABEL}` : evalArmLabel(arm),
           variant,
-          axes: evalArmAxes({ ...arm, taskProfile, reviewMaxRetries: retries }),
+          axes: evalArmAxes({ ...arm, taskProfile, reviewMaxRetries: retries, review }),
         },
         experiment,
         datasetId,
@@ -149,8 +153,10 @@ export async function launchEvalDataset(input: {
           repeat: false,
           nonce: '',
           reviewMaxRetries: retries,
+          review,
         }),
         reviewMaxRetries,
+        review,
       }),
       CREATE_TIMEOUT_MS,
     );

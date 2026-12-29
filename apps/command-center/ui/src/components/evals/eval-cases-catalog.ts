@@ -39,15 +39,24 @@ export interface EvalCatalogCase<T = EvalTrialRow> {
 
 /**
  * The objective's digest tells a case, or its source when it has none. Project and profile are part
- * of it: two projects can ask the same words of different code, and a proof is not a fix.
+ * of it: two projects can ask the same words of different code, and a proof is not a fix. So is the
+ * pull request, and the range of a review without one, as reviews share generic instructions. A
+ * pull request reviewed again at another range stays one case.
  */
 export function evalCaseKey(entry: EvalDatasetCase): string {
   const { project, taskProfile, source } = entry;
   const objective = entry.objectiveHash?.trim();
+  const range = `${entry.baseCommit}..${entry.headCommit}`.toLowerCase();
+  const change =
+    source.kind === 'merged-pr'
+      ? canonicalSourceIdentity(source)
+      : taskProfile === 'review'
+        ? range
+        : '';
   return JSON.stringify([
     project,
     taskProfile,
-    objective ? `objective:${objective}` : canonicalSourceIdentity(source),
+    ...(objective ? [objective, change] : [canonicalSourceIdentity(source)]),
   ]);
 }
 
@@ -163,6 +172,12 @@ export function evalCatalogFilterGroups(
   ];
 }
 
+/** The case as `datasetId` has it, so a list of one dataset shows and launches that record. */
+function asIn<T>(row: EvalCatalogCase<T>, datasetId: string): EvalCatalogCase<T> {
+  const member = row.members.find((it) => it.datasetId === datasetId);
+  return member ? { ...row, datasetId, entry: member.entry } : row;
+}
+
 /** A case matches when any of its records does. */
 export function filterEvalCatalog<T>(
   rows: readonly EvalCatalogCase<T>[],
@@ -170,7 +185,7 @@ export function filterEvalCatalog<T>(
 ): EvalCatalogCase<T>[] {
   const project = view.get(EVAL_FILTER_VIEW.project);
   const dataset = view.get(EVAL_FILTER_VIEW.dataset);
-  return rows.filter(
+  const found = rows.filter(
     ({ entry, members, trials }) =>
       (!project || entry.project === project) &&
       (!dataset || members.some(({ datasetId }) => datasetId === dataset)) &&
@@ -180,6 +195,7 @@ export function filterEvalCatalog<T>(
         view,
       ).length > 0,
   );
+  return dataset ? found.map((row) => asIn(row, dataset)) : found;
 }
 
 export function sortEvalCatalog<T>(

@@ -45,11 +45,10 @@ export class EvalCasesPanel {
     const datasetId = view.get(fields.dataset);
     const caseId = view.get(fields.caseId);
     if (!datasetId || !caseId) return undefined;
-    return live
-      .catalog()
-      .find(({ members }) =>
-        members.some((it) => it.datasetId === datasetId && it.entry.caseId === caseId),
-      );
+    const named = ({ members }: Row) =>
+      members.some((it) => it.datasetId === datasetId && it.entry.caseId === caseId);
+    // As the list shows it, which can be another record than the catalog's own.
+    return this.shown().find(named) ?? live.catalog().find(named);
   }
 
   /** The row beside the detail; the link's own case while the datasets are still read. */
@@ -104,7 +103,7 @@ export class EvalCasesPanel {
     const { entry, datasetId } = row;
     // A case the filters hide by now still shows, alone.
     const shown = this.shown();
-    const rows = shown.includes(row) ? shown : [row];
+    const rows = shown.some(({ key }) => key === row.key) ? shown : [row];
     return renderEvalCaseDetail({
       datasetId,
       cases: rows.map((it) => it.entry),

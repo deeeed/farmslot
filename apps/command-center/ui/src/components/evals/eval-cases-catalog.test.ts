@@ -130,6 +130,17 @@ test('without an objective the source tells a case; project and profile always d
   assert.notEqual(evalCaseKey(bare('a')), evalCaseKey({ ...bare('b'), source: pr(8) }));
   assert.notEqual(evalCaseKey(one), evalCaseKey({ ...one, taskProfile: 'proof' }));
   assert.notEqual(evalCaseKey(one), evalCaseKey({ ...one, project: 'web' }));
+  // Reviews share generic instructions, so the reviewed change tells them apart.
+  const review = (id: string, extra: Partial<EvalDatasetCase>) =>
+    evalCaseKey(stored(id, pr(7), { objectiveHash: 'generic', taskProfile: 'review', ...extra }));
+  const range = (digit: string) => ({
+    baseCommit: digit.repeat(40),
+    headCommit: digit.repeat(40),
+    source: { kind: 'git-ref' as const, ref: 'main', repository: 'demo/app' },
+  });
+  assert.notEqual(review('a', {}), review('b', { source: pr(8) }));
+  assert.notEqual(review('a', range('1')), review('b', range('2')));
+  assert.equal(review('a', { headCommit: '1' }), review('b', { headCommit: '2' }), 'one PR');
 });
 
 test('live trials add up across datasets, each counted once', () => {
@@ -152,7 +163,12 @@ test('coverage, dataset, profile and tag narrow the cases', () => {
     filterEvalCatalog(rows, link(query)).map(({ entry }) => entry.caseId);
   assert.deepEqual(found('evalCoverage=with'), ['one']);
   assert.deepEqual(found('evalCoverage=none'), ['two']);
-  assert.deepEqual(found('evalInDataset=nightly'), ['one']);
+  // Shown and launched as that dataset has it, with the trials of every dataset.
+  const [nightly] = filterEvalCatalog(rows, link('evalInDataset=nightly'));
+  assert.deepEqual(
+    [nightly.datasetId, nightly.entry.caseId, nightly.trials?.length],
+    ['nightly', 'one-again', 1],
+  );
   assert.deepEqual(found('evalProfile=dev'), ['two']);
   assert.deepEqual(found('evalTag=cart'), ['two']);
   assert.deepEqual(found('evalProject=web'), []);
