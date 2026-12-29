@@ -1,0 +1,1 @@
+- `evalTrialKind` names only review trials; a proof trial reads as its `qa` flow. `isEvalCandidateRun` is the shared test for an eval candidate run.

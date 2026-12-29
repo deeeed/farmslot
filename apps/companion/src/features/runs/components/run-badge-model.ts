@@ -1,4 +1,11 @@
-import { type QueueItem, reasoningEffortLabel, type RunListRow } from '@farmslot/protocol';
+import {
+  evalTrialKind,
+  isEvalCandidateRun,
+  type QueueItem,
+  reasoningEffortLabel,
+  type RunListRow,
+} from '@farmslot/protocol';
+import { evalCandidateColor, evalCandidateLabel } from '@farmslot/theme';
 
 import { queueItemPlacementLock } from '../../planning/queue-item-edit-model';
 
@@ -49,6 +56,19 @@ export function runCardEngine(run: Pick<RunListRow, 'metrics' | 'steps'>): {
     );
   };
   return { runner: pick('runner'), model: pick('model') };
+}
+
+/** The flow badge of an eval candidate, as Command Center shows it; null for any other run. */
+export function evalCandidateBadge(
+  run: Pick<RunListRow, 'flowType' | 'lane' | 'ticketOrPr' | 'engineState'>,
+): { text: string; color: string; label: string } | null {
+  if (!isEvalCandidateRun(run)) return null;
+  const kind = evalTrialKind(run);
+  return {
+    text: evalCandidateLabel(run.flowType, kind),
+    color: evalCandidateColor(run.flowType, kind),
+    label: `Eval ${kind ?? run.flowType}`,
+  };
 }
 
 /** The short name of the place `queueItemPlacementLock` explains. */

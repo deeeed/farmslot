@@ -1,0 +1,1 @@
+- Eval badges use the colors of regular flow badges: `EVAL · QA` is teal for QA and proof trials, `EVAL · REVIEW` is cyan, and `EVAL · DEV` and `EVAL · BUG` match `DEV` and `BUG`.

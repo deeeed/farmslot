@@ -14,6 +14,7 @@ import {
   type FleetStatusResult,
   type GatewayWorkspaceAccess,
   type GitHubRateLimitPayload,
+  isEvalCandidateRun,
   isTerminalRunStatus,
   mergeRunListObservations,
   Methods,
@@ -39,7 +40,6 @@ import {
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
 
-import { isEvalCandidateRun } from './components/runs/run-eval-display.js';
 import {
   notificationTray,
   publishActivityNotice,

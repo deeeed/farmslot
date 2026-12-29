@@ -191,7 +191,7 @@ test('family run badge labels identify eval and comparison runs', () => {
     familyRunBadgeLabel(
       run({ lane: 'comparison', ticketOrPr: 'EVAL-demo', flowType: 'qa', evalDisplay }),
     ),
-    'EVAL · PROOF',
+    'EVAL · QA',
   );
   assert.equal(
     familyRunBadgeLabel(

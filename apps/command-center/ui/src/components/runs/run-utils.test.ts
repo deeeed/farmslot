@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  EvalRunDisplay,
-  FamilyChangeLedgerEntry,
-  Run,
-  RunFamilyReadinessSummary,
-  RunProjectAnalyticsSummary,
+import {
+  type EvalRunDisplay,
+  type FamilyChangeLedgerEntry,
+  isEvalCandidateRun,
+  type Run,
+  type RunFamilyReadinessSummary,
+  type RunProjectAnalyticsSummary,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
@@ -20,10 +21,10 @@ import {
   familyCompletionColor,
   familyCompletionLabel,
   familyLedgerTurnLabel,
+  flowColor,
   formatCompletionPercent,
   formatEngineIdentifier,
   isCIWatchWorkerFixActive,
-  isEvalCandidateRun,
   isReviewStepOnlyFailure,
   isSameFamilyComparisonPair,
   pickComparisonPartner,
@@ -33,6 +34,7 @@ import {
   resolveRunEngine,
   routeForRun,
   runChainedModeDrift,
+  runDisplayColor,
   runDisplayLabel,
   runDisplayTitle,
   runModeDiffersFromDefault,
@@ -480,21 +482,24 @@ test('eval candidate runs display as eval with their carrier flow', () => {
   };
   const shown = (flowType: 'dev' | 'qa', evalDisplay: EvalRunDisplay) => {
     const row = { ...evalRun, flowType, engineState: { evalExperiment: { display: evalDisplay } } };
-    return [runDisplayLabel(row), runDisplayTitle(row)];
+    return [runDisplayLabel(row), runDisplayTitle(row), runDisplayColor(row)];
   };
   assert.deepEqual(
     shown('dev', {
       ...display,
       reviewRange: { baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40) },
     }),
-    ['EVAL · REVIEW', 'Eval Candidate · review trial · artifact-only'],
+    ['EVAL · REVIEW', 'Eval Candidate · review trial · artifact-only', '#06b6d4'],
   );
   assert.deepEqual(shown('qa', display), [
-    'EVAL · PROOF',
-    'Eval Candidate · proof trial · artifact-only',
+    'EVAL · QA',
+    'Eval Candidate · qa carrier · artifact-only',
+    '#14b8a6',
   ]);
+  assert.deepEqual(shown('qa', { ...display, blind: false }), shown('qa', display));
   assert.equal(shown('dev', display)[0], 'EVAL · DEV');
-  assert.equal(shown('qa', { ...display, blind: false })[0], 'EVAL · QA');
+  assert.equal(runDisplayColor(evalRun), flowColor('dev'));
+  assert.equal(runDisplayColor({ ...evalRun, flowType: 'fix-bug' }), flowColor('fix-bug'));
   assert.equal(
     runDisplayLabel(makeRun({ flowType: 'dev', lane: 'production', ticketOrPr: 'PROJ-1' })),
     'DEV',

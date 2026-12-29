@@ -2,7 +2,8 @@ import type {
   FamilyObservabilityRunSummary,
   FamilyObservabilitySnapshot,
 } from '@farmslot/protocol';
-import { modelsMatch } from '@farmslot/protocol';
+import { evalTrialKind, isEvalCandidateRun, modelsMatch } from '@farmslot/protocol';
+import { evalCandidateColor } from '@farmslot/theme';
 
 import { colors } from '../../styles/theme-tokens.js';
 
@@ -21,8 +22,9 @@ export function familyOriginLabel(
 }
 
 export function runBadgeColor(
-  run: Pick<FamilyObservabilityRunSummary, 'flowType' | 'lane' | 'ticketOrPr'>,
+  run: Pick<FamilyObservabilityRunSummary, 'flowType' | 'lane' | 'ticketOrPr' | 'evalDisplay'>,
 ): string {
+  if (isEvalCandidateRun(run)) return evalCandidateColor(run.flowType, evalTrialKind(run));
   return run.lane === 'comparison' ? colors.accent : flowColor(run.flowType);
 }
 
