@@ -49,7 +49,10 @@ function commit(repo: string, text: string): string {
   );
   return git(repo, 'rev-parse', 'HEAD');
 }
-function command(action: BlindGitAction, spec: BlindGitSpec) {
+function command(
+  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'restore',
+  spec: BlindGitSpec,
+) {
   return JSON.parse(
     execFileSync('bash', ['-c', buildBlindGitCommand(action, spec)], {
       env,
