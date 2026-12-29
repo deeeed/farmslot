@@ -15,7 +15,7 @@ import {
   type RunDecision,
   type RunGetResult,
 } from '@farmslot/protocol';
-import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
+import { canActOn, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 import {
   gateReviewLineageOptions,
   ReviewDispatchViewModel,
@@ -38,6 +38,7 @@ import {
 import { requestClaimUntestableOverride } from '../../lib/claim-overrides';
 import { currentFarmConnection } from '../../lib/connection-authority';
 import { decisionResolveRequest, gateActionReasons } from '../../lib/decision-resolve';
+import { onCurrentGate, requireCurrentGate } from '../../lib/decision-resolve-freshness';
 import {
   evidenceMediaItems,
   recordedEvidenceArtifactUrl,
@@ -61,6 +62,8 @@ import { useDecisionStore } from '../../store/decisions';
 import { heldConnectionCurrent } from '../../store/held-connection';
 import { decisionDetailFromRun } from '../decision-workspace/components/decision-workspace-panels';
 import { useRunDetailRun } from '../run-detail/use-run-detail-run';
+
+import { useAdoptPublishedPr } from './use-adopt-published-pr';
 
 export interface GateReviewRouteParams {
   runId: string;
@@ -110,11 +113,9 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
   const decisionsObservation = useDecisionStore((s) => s.observation);
   const { runQuery: query, runObservation: observation, run } = useRunDetailRun(runId);
   const actionsCurrent =
-    // Decisions authorize publication: they still need a current read (Command Center rereads
-    // before acting). The buttons only disable for that read; nothing is shown.
-    connection !== null &&
-    decisionsObservation.status === 'ready' &&
-    observation.status === 'ready';
+    // A live reread keeps the dock ready; each submit still checks freshness itself.
+    canActOn(decisionsObservation, connection !== null) &&
+    canActOn(observation, connection !== null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sendingActionId, setSendingActionId] = useState<string | null>(null);
   const [media, setMedia] = useState<GateReviewMedia | null>(null);
@@ -251,10 +252,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         assertNativeDecisionReady(decision.id);
         assertNativeRunReady(run.id, run);
       } catch (error) {
-        toast.error(
-          'Decision is not current',
-          error instanceof Error ? error.message : String(error),
-        );
+        warnNotCurrent(error);
         return;
       }
       if (action.disabledReason) {
@@ -291,15 +289,12 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
-          onPress: () => {
+          onPress: onCurrentGate(run.id, () => {
             try {
               assertNativeDecisionReady(decision.id);
               assertNativeRunReady(run.id, run);
             } catch (error) {
-              toast.error(
-                'Decision is not current',
-                error instanceof Error ? error.message : String(error),
-              );
+              warnNotCurrent(error);
               return;
             }
             const latest = latestRef.current;
@@ -320,8 +315,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
               toast.warn(action.label, 'A written reason is required.');
               return;
             }
-            // A package refreshed while the confirmation was open is not the one
-            // the operator reviewed.
+            // A package refreshed while the confirmation was open was not reviewed.
             const latestReasons = gateActionReasons(
               action.id,
               latest.attestationReason,
@@ -376,13 +370,14 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
               .finally(() => {
                 if (scope === criterionDrafts.scopeVersion) setSendingActionId(null);
               });
-          },
+          }),
         },
       ]);
     },
     [attestationReason, draftState, criterionDrafts, client, decision, run],
   );
 
+  const adoptPublishedPr = useAdoptPublishedPr({ client, run, decision, setSendingActionId });
   const state = gateReviewScreenState({
     run,
     decision,
@@ -438,7 +433,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
         const model = viewModel?.acceptance.evidenceModel;
         if (!client || !run || !decision || !model) return;
         try {
-          assertNativeRunReady(run.id, run);
+          await requireCurrentGate(run, decision.id);
           await requestClaimUntestableOverride(client, run.id, decision, model, claimId, reason);
         } catch (error) {
           setLoadError(error instanceof Error ? error.message : String(error));
@@ -447,7 +442,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
       giveAnotherRound: async (brief: string) => {
         if (!client || !run || !decision) return;
         try {
-          assertNativeRunReady(run.id, run);
+          await requireCurrentGate(run, decision.id);
           await requestAnotherReviewRound(client, run.id, decision, brief);
         } catch (error) {
           setLoadError(error instanceof Error ? error.message : String(error));
@@ -464,7 +459,7 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
           return;
         setSendingActionId('refresh-package');
         try {
-          assertNativeRunReady(run.id, run);
+          await requireCurrentGate(run, decision.id);
           // The gateway may first wait for a worker still finishing its turn.
           await client.request(
             Methods.RUN_REFRESH_PUBLISH_PACKAGE,
@@ -477,13 +472,18 @@ export function useGateReviewController({ runId, decisionId }: GateReviewRoutePa
           setSendingActionId(null);
         }
       },
+      adoptPublishedPr,
       refresh: () => void retry(),
       openEvidence,
       openLog,
-      resolve,
+      resolve: onCurrentGate(runId, resolve),
       setAttestationReason: draftState.setReason,
     },
   };
+}
+
+function warnNotCurrent(error: unknown) {
+  toast.error('Decision is not current', error instanceof Error ? error.message : String(error));
 }
 
 export type GateReviewActions = ReturnType<typeof useGateReviewController>['actions'];

@@ -25,18 +25,27 @@ import {
   subscribe,
   workGraphsQuery,
 } from '../../state.js';
+import { evalArmBadgeStyles } from '../evals/eval-arm-badges.js';
+import { renderFlowBadge } from '../shared/flow-badge.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import {
   graphContext,
   isOrphanedBacklogQueueItemForUi,
-  isSlotReady,
-  kindLabel,
+  queueBlocker,
   queueItemLabel,
+  queueMinimized,
   queueRemoveRequestForUi,
-  slotsText,
+  queueSlotChip,
+  queueSummary,
 } from './dispatch-queue-panel-model.js';
 import { dispatchQueuePanelStyles } from './dispatch-queue-panel-styles.js';
+import {
+  renderProjectPill,
+  renderQueueSummary,
+  renderQueueToggle,
+} from './dispatch-queue-panel-summary.js';
 import { queueItemMinPriority, type QueueItemPatch } from './queue-item-edit-model.js';
 
 @customElement('dispatch-queue-panel')
@@ -52,6 +61,8 @@ export class DispatchQueuePanel extends LitElement {
   @state() private _pickerItemId = '';
   @state() private _editorItemId = '';
   @state() private _notice = '';
+  /** The operator's own Minimize or Expand; null follows the length of the queue. */
+  @state() private _minimizeChoice: boolean | null = null;
   @state() private _slots: SlotStatus[] = [];
   @state() private _backlogItems: BacklogItem[] = [];
   @state() private _workGraphs: WorkGraphProjection[] = [];
@@ -76,7 +87,7 @@ export class DispatchQueuePanel extends LitElement {
   }
   private _unsub?: () => void;
 
-  static styles = dispatchQueuePanelStyles;
+  static styles = [evalArmBadgeStyles, dispatchQueuePanelStyles];
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -217,12 +228,39 @@ export class DispatchQueuePanel extends LitElement {
     await this._update(item, { allowedSlots: next.length ? next : null });
   }
 
+  private _renderSlotChip(item: QueueItem) {
+    const chip = queueSlotChip(item);
+    return html`<span class="arm-chip" data-testid="queue-slot-chip" title=${chip.title}
+      >${chip.text}</span
+    >`;
+  }
+
+  /** The same badges Runs and Evals show; the slot is here only when the row has no slot control. */
+  private _renderBadges(item: QueueItem) {
+    return html`<div class="arm-badges" data-testid="queue-badges">
+      ${renderProjectPill(item.project)} ${renderFlowBadge(item.flowType)}
+      ${item.queueKind === 'eval-cell'
+        ? html`<span class="arm-chip" data-testid="queue-eval-chip">EVAL</span>`
+        : nothing}
+      ${renderRunnerModelBadge(
+        {
+          runner: item.runner,
+          model: item.model,
+          effort: item.effort ?? '',
+          hideDefaultEffort: true,
+        },
+        '',
+      )}
+      ${this.compact ? this._renderSlotChip(item) : nothing}
+    </div>`;
+  }
+
   private _renderSlotControl(item: QueueItem) {
     if (this.compact) return nothing;
     const open = this._pickerItemId === item.id;
     return html`
       <div class="slot-control">
-        <span class="slot-summary" title=${slotsText(item)}>${slotsText(item)}</span>
+        ${this._renderSlotChip(item)}
         <button
           title="Choose allowed slots"
           ?disabled=${this.readonly || !this._commandsReady || this._busyItem === item.id}
@@ -292,18 +330,6 @@ export class DispatchQueuePanel extends LitElement {
     `;
   }
 
-  private _queueBlocker(item: QueueItem): string {
-    const candidates = this._slots.filter((slot) => {
-      if (slot.project !== item.project) return false;
-      if (item.slotId) return slot.slot === item.slotId;
-      if (item.allowedSlots?.length) return item.allowedSlots.includes(slot.slot);
-      return true;
-    });
-    if (candidates.length === 0) return 'waiting for visible allowed slot(s)';
-    if (candidates.some((slot) => isSlotReady(slot))) return '';
-    return 'waiting for allowed slot(s)';
-  }
-
   private async _reorder(targetId: string): Promise<void> {
     if (!this._dragId || this._dragId === targetId) return;
     const next = [...this._rows];
@@ -348,9 +374,9 @@ export class DispatchQueuePanel extends LitElement {
         <span class="handle" title="Drag to reorder">≡</span>
         <div class="main">
           <span class="label">${queueItemLabel(item)}</span>
+          ${this._renderBadges(item)}
           <span class="meta"
-            >${item.project} ·
-            ${item.ticketOrPr}${item.prepareProfile ? ` · prep:${item.prepareProfile}` : ''}${item
+            >${item.ticketOrPr}${item.prepareProfile ? ` · prep:${item.prepareProfile}` : ''}${item
               .evalCell?.capGroupId
               ? ` · ${item.evalCell.capGroupId}`
               : ''}</span
@@ -365,11 +391,10 @@ export class DispatchQueuePanel extends LitElement {
                 >orphaned backlog link — remove to discard stale queue row</span
               >`
             : nothing}
-          ${this._queueBlocker(item)
-            ? html`<span class="meta warn">${this._queueBlocker(item)}</span>`
+          ${queueBlocker(item, this._slots)
+            ? html`<span class="meta warn">${queueBlocker(item, this._slots)}</span>`
             : nothing}
         </div>
-        <span class="kind">${kindLabel(item)}</span>
         ${this._renderSlotControl(item)}
         <input
           class="priority"
@@ -408,11 +433,18 @@ export class DispatchQueuePanel extends LitElement {
     const rows = [...this._rows].sort(
       (a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt),
     );
+    const minimized = queueMinimized(this.compact, rows.length, this._minimizeChoice);
+    const toggle = () => {
+      this._minimizeChoice = !minimized;
+    };
     return html`
       <section class="queue-shell">
         <div class="queue-head">
           <span class="title">${this.panelTitle}</span>
-          <span class="count">${rows.length} upcoming</span>
+          ${minimized ? nothing : html`<span class="count">${rows.length} upcoming</span>`}
+          ${this.compact && rows.length > 0
+            ? renderQueueToggle(minimized, this.panelTitle, toggle)
+            : nothing}
         </div>
         ${!this.readonly && this._queueQuery.state.status === 'stale'
           ? html`<p data-testid="queue-stale">
@@ -435,7 +467,9 @@ export class DispatchQueuePanel extends LitElement {
           : nothing}
         ${rows.length === 0
           ? html`<div class="empty">No queued work</div>`
-          : html` <div class="rows">${rows.map((item) => this._renderRow(item))}</div> `}
+          : minimized
+            ? renderQueueSummary(queueSummary(rows, this._slots), toggle)
+            : html` <div class="rows">${rows.map((item) => this._renderRow(item))}</div> `}
         ${this._renderEditor()}
       </section>
     `;

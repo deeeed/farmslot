@@ -1,0 +1,2 @@
+- Dispatch queue rows show the project, flow, runner, model, effort and slot as the same badges Runs and Evals use.
+- The compact queue above Runs can be minimized to a short summary, and opens minimized when it has more than three items.

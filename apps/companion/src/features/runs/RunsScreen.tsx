@@ -59,7 +59,6 @@ const RunsListHeader = React.memo(function RunsListHeader({
   watchlistStorageError,
   onPressWatchlistItem,
   onRemoveWatchlistItem,
-  scopeSummary,
   scrollY,
   onTitleLayout,
 }: {
@@ -72,17 +71,12 @@ const RunsListHeader = React.memo(function RunsListHeader({
   watchlistStorageError: string | null;
   onPressWatchlistItem: (href: WatchlistDestinationHref) => void;
   onRemoveWatchlistItem: (id: string) => void;
-  scopeSummary: string;
   scrollY: SharedValue<number>;
 }) {
   return (
     <View>
-      <CollapsibleLargeTitle
-        title="Runs"
-        subtitle={scopeSummary}
-        scrollY={scrollY}
-        onLayout={onTitleLayout}
-      />
+      {/* The scope bar below says the counts; it also shows when the list is empty. */}
+      <CollapsibleLargeTitle title="Runs" scrollY={scrollY} onLayout={onTitleLayout} />
       {showScopeBar ? <View style={{ height: measuredSubBarHeight }} /> : null}
       {showWatchlistRail ? (
         <RunsWatchlistRail
@@ -189,7 +183,6 @@ function RunsListSection({
         watchlistStorageError={controller.watchlistStorageError}
         onPressWatchlistItem={controller.handleOpenWatchlistItem}
         onRemoveWatchlistItem={controller.removeWatchItem}
-        scopeSummary={controller.scopeSummary}
         scrollY={collapsibleScroll.scrollY}
         onTitleLayout={collapsibleScroll.onTitleLayout}
       />
@@ -201,7 +194,6 @@ function RunsListSection({
       controller.listRuns,
       controller.measuredSubBarHeight,
       controller.removeWatchItem,
-      controller.scopeSummary,
       controller.showScopeBar,
       controller.showWatchlistRail,
       controller.watchlistItems,

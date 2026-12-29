@@ -18,6 +18,7 @@ import { colors } from '@farmslot/theme';
 
 import {
   approvePublishGuard,
+  gateBlockerMessage,
   gateRequiredReviewCount,
   gateReviewActions,
   gateReviewHref,
@@ -659,4 +660,30 @@ test('combined approval uses the checked mixed reasons without a second acceptan
     })[0]![1],
     null,
   );
+});
+
+test('the dock banner prefers a specific reason, then readiness, then the blocked description', () => {
+  const generic = 'Publication prerequisites are not satisfied.';
+  const ci = 'Deterministic CI gate blocked: 1 declared check(s) have no current passing receipt.';
+  const decision = {
+    type: 'engine_human_gate' as const,
+    description: `**Package:** fixture\n**${ci}**`,
+    payload: undefined,
+    actions: [],
+  };
+  assert.equal(gateBlockerMessage(decision, 'AC-1 has no verdict'), 'AC-1 has no verdict');
+  assert.equal(gateBlockerMessage(decision, generic), ci);
+  const readiness = {
+    state: 'not-ready',
+    identity: { runId: 'run-1', generation: 1 },
+    reasons: [{ code: 'source-changed', prerequisite: 'lifecycle', message: 'Source changed.' }],
+  };
+  assert.equal(
+    gateBlockerMessage(
+      { ...decision, payload: { kind: 'ready', gateReadiness: readiness } as never },
+      generic,
+    ),
+    'Source changed.',
+  );
+  assert.equal(gateBlockerMessage({ ...decision, description: 'Package' }, generic), generic);
 });

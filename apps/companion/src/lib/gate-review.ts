@@ -15,6 +15,7 @@ import {
   type DeterministicChecklistCheck,
   effectiveRequiredReviewCount,
   evidenceAttestationAvailable,
+  gateWaitReason,
   isPublishApprovalAction,
   isQualifyingReview,
   qualifyingPassingReviews,
@@ -307,6 +308,25 @@ export function gateReviewActions(
       : [...guard.acceptanceReasons, ...guard.reviewReasons];
     return { ...action, disabledReason: reasons.length > 0 ? reasons.join(' · ') : null };
   });
+}
+
+/** What the shared view says when it knows only that approval is not offered. */
+const UNEXPLAINED_BLOCK = 'Publication prerequisites are not satisfied.';
+
+/**
+ * Why publish is withheld, for the banner above the dock. When the view has no specific reason,
+ * the gate's own readiness reason explains it, then a blocked line in its description.
+ */
+export function gateBlockerMessage(
+  decision: Pick<RunDecision, 'type' | 'description' | 'payload' | 'actions'>,
+  blockedReason: string | undefined,
+): string {
+  if (blockedReason && blockedReason !== UNEXPLAINED_BLOCK) return blockedReason;
+  const described = decision.description
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[*_`#>]/g, '').trim())
+    .find((line) => /\bblocked\b/i.test(line));
+  return gateWaitReason(decision) ?? described ?? UNEXPLAINED_BLOCK;
 }
 
 /**

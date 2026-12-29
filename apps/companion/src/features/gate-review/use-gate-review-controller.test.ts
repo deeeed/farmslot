@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import * as protocol from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { canActOn, resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 import * as reviewDispatch from '@farmslot/review-dispatch';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
 import * as connectionAuthority from '../../lib/connection-authority';
 import * as decisionResolve from '../../lib/decision-resolve';
 import { testFeedback } from '../../lib/feedback.fixtures';
+import * as adoption from '../../lib/gate-review-adoption';
 import { readErrorMessage } from '../../lib/resource-read-status';
 import {
   HELD_EVIDENCE_MANIFEST,
@@ -90,6 +91,7 @@ function gateWorld({
     hold: false,
     request(method: string, requestParams: Record<string, unknown>) {
       sent.push({ method, params: requestParams });
+      if (method === Methods.RUN_ADOPT_PUBLISHED_PR) return world.adoptReply();
       if (method === Methods.RUN_OVERRIDE_CLAIM) {
         const next = gateDecision('pkg-2');
         return Promise.resolve({
@@ -132,6 +134,18 @@ function gateWorld({
     },
     drafts,
     decisionsCurrent: online,
+    /** False while run.get alone waits for its reread. */
+    runCurrent: true,
+    /** True once a reread brought another run than the one on screen. */
+    runChanged: false,
+    /** Replaces the status of both held reads, as a live reread or a failed one does. */
+    reads: null as Omit<ResourceQueryState<unknown>, 'data' | 'observedAt'> | null,
+    reread: async (): Promise<void> => {},
+    adoptReply: async (): Promise<unknown> => ({
+      target: { repository: 'acme/app', prNumber: 12 },
+      continuation: 'resumed',
+      refusals: [],
+    }),
     get haptics() {
       return haptics;
     },
@@ -162,6 +176,60 @@ function gateWorld({
       },
     },
   );
+  const runCollections = {
+    assertNativeDecisionReady: () => {
+      if (!world.decisionsCurrent) throw new Error('Wait for current decisions before acting.');
+    },
+    assertNativeRunReady: () => {
+      if (!world.runCurrent) throw new Error('Wait for the current run before acting.');
+      if (world.runChanged) throw new Error('The run changed. Review it again before acting.');
+    },
+  };
+  const decisionsRead = () => ({
+    status: world.decisionsCurrent ? 'ready' : 'stale',
+    data: { decisions: [] },
+    observedAt: 1,
+    ...world.reads,
+  });
+  // The real freshness helper over a cache whose reread `world.reread` settles.
+  const freshness = <Name extends 'onCurrentGate' | 'requireCurrentGate'>(name: Name) =>
+    mountHook<unknown[]>(
+      new URL('../../lib/decision-resolve-freshness.ts', import.meta.url),
+      name,
+      {
+        '@farmslot/protocol/client-cache': { canActOn, resourceQuery },
+        '../store/connection': { useConnectionStore: store },
+        './gateway-run-sync': { nativeDecisionsQuery: {} },
+        './resource-cache': {
+          getResourceCache: () => ({
+            read: ({ method }: { method?: string }) =>
+              method === 'run.get'
+                ? { ...decisionsRead(), status: world.runCurrent ? 'ready' : 'stale' }
+                : decisionsRead(),
+            retry: () => world.reread(),
+          }),
+        },
+        './run-collections': runCollections,
+      },
+    );
+  const currentDecisions = {
+    onCurrentGate: (runId: unknown, submit: unknown) =>
+      freshness('onCurrentGate').render(runId, submit),
+    requireCurrentGate: (run: unknown, decisionId: unknown) =>
+      freshness('requireCurrentGate').render(run, decisionId),
+  };
+  const adoptHook = mountHook<[unknown]>(
+    new URL('./use-adopt-published-pr.ts', import.meta.url),
+    'useAdoptPublishedPr',
+    {
+      '@farmslot/protocol': protocol,
+      '../../lib/connection-authority': connectionAuthority,
+      '../../lib/decision-resolve-freshness': currentDecisions,
+      '../../lib/feedback': feedback.module,
+      '../../lib/gate-review-adoption': adoption,
+      '../../store/connection': { useConnectionStore: store },
+    },
+  );
   const controller = mountHook<[typeof params]>(
     new URL('./use-gate-review-controller.ts', import.meta.url),
     'useGateReviewController',
@@ -175,7 +243,10 @@ function gateWorld({
       'expo-router': { useRouter: () => ({ push() {}, back() {} }) },
       '../../lib/feedback': feedback.module,
       '@farmslot/protocol': protocol,
-      '@farmslot/protocol/client-cache': { resourceQuery },
+      '@farmslot/protocol/client-cache': { canActOn, resourceQuery },
+      './use-adopt-published-pr': {
+        useAdoptPublishedPr: (input: unknown) => adoptHook.render(input),
+      },
       '@farmslot/review-dispatch': {
         ...reviewDispatch,
         gateReviewLineageOptions: () => undefined,
@@ -204,6 +275,7 @@ function gateWorld({
             status: nullRun ? 'loading' : online && detailStored ? 'ready' : 'stale',
             ...(detailStored && !nullRun ? { data: { run } } : {}),
             observedAt: 1,
+            ...world.reads,
           },
           row,
           run: nullRun ? null : detail,
@@ -215,6 +287,7 @@ function gateWorld({
         requestClaimUntestableOverride: async () => assert.fail('Skips go through drafts'),
       },
       '../../lib/connection-authority': connectionAuthority,
+      '../../lib/decision-resolve-freshness': currentDecisions,
       '../../lib/decision-resolve': decisionResolve,
       '../../lib/evidence-media-items': {
         evidenceMediaItems: () => [],
@@ -224,18 +297,13 @@ function gateWorld({
       '../../lib/gate-review': { gateReviewSummary: () => ({}), HUMAN_GATE_DECISION_TYPE },
       '../../lib/resource-cache': { getResourceCache: () => undefined },
       '../../lib/review-budget': { requestAnotherReviewRound: async () => undefined },
-      '../../lib/run-collections': {
-        assertNativeDecisionReady: () => {
-          if (!world.decisionsCurrent) throw new Error('Wait for current decisions before acting.');
-        },
-        assertNativeRunReady: () => undefined,
-      },
+      '../../lib/run-collections': runCollections,
       '../../store/connection': { useConnectionStore: store },
       '../../store/held-connection': { heldConnectionCurrent: () => true },
       '../../lib/resource-read-status': { readErrorMessage },
       '../../store/decisions': {
         useDecisionStore: (select: (value: { observation: unknown }) => unknown) =>
-          select({ observation: { status: world.decisionsCurrent ? 'ready' : 'stale' } }),
+          select({ observation: decisionsRead() }),
       },
       '../decision-workspace/components/decision-workspace-panels': {
         decisionDetailFromRun: (current: Run, decision: RunDecision) => ({
@@ -434,6 +502,161 @@ test('a newer slim row over a held gate keeps its package, evidence and refresh 
       world.sent.map(({ method, params: sentParams }) => [method, sentParams.decisionId]),
       [[Methods.RUN_REFRESH_PUBLISH_PACKAGE, params.decisionId]],
     );
+  } finally {
+    cleanup();
+  }
+});
+
+// A live fleet update marks both reads stale for one reread; the dock must not flash on it.
+test('a live stale reread keeps the dock ready, a saved or failed one does not', () => {
+  const { world, viewModel, cleanup } = gateWorld();
+  const approveReason = () =>
+    viewModel().actions.find(({ id }) => id === APPROVE_PUBLISH_ACTION)!.disabledReason;
+  try {
+    assert.equal(viewModel().commandsReady, true);
+    world.reads = { status: 'stale' };
+    assert.equal(viewModel().commandsReady, true);
+    assert.equal(approveReason(), null);
+
+    world.reads = { status: 'stale', error: { code: 'READ_FAILED', message: 'read failed' } };
+    assert.equal(viewModel().commandsReady, false);
+    assert.equal(approveReason(), 'Wait for current decisions before acting.');
+
+    world.reads = { status: 'error', error: { code: 'READ_FAILED', message: 'read failed' } };
+    assert.equal(viewModel().commandsReady, false);
+
+    world.reads = null;
+    assert.equal(viewModel().commandsReady, true);
+  } finally {
+    cleanup();
+  }
+});
+
+const ADOPTION = {
+  prUrl: ' https://github.com/acme/app/pull/12 ',
+  headSha: 'a'.repeat(40),
+  reason: ' Reviewed and merged by hand ',
+};
+
+// Buttons stay enabled through a live reread, so pressing one then must wait for it, not fail.
+test('approving and adopting during a live reread wait for current decisions, then send', async () => {
+  const { world, viewModel, render, cleanup } = gateWorld();
+  let rereads = 0;
+  world.reread = async () => {
+    rereads++;
+    world.decisionsCurrent = true;
+  };
+  try {
+    world.decisionsCurrent = false;
+    const action = viewModel().actions.find(({ id }) => id === APPROVE_PUBLISH_ACTION)!;
+    assert.equal(action.disabledReason, null);
+    render().actions.resolve(action);
+    await settle();
+    render();
+    world.decisionsCurrent = false;
+    world.feedback.press('Send');
+    await settle();
+    assert.equal(rereads, 2, 'both the press and Send waited');
+
+    world.decisionsCurrent = false;
+    assert.equal(await render().actions.adoptPublishedPr(ADOPTION), null);
+    assert.deepEqual(
+      world.sent.map(({ method }) => method),
+      [Methods.RUN_RESOLVE_DECISION, Methods.RUN_ADOPT_PUBLISHED_PR],
+    );
+    assert.equal(rereads, 3);
+  } finally {
+    cleanup();
+  }
+});
+
+// Decisions can be current while run.get still waits: no gate action may send on the older run.
+test('gate actions wait for the run too, and refuse one that changed under them', async () => {
+  const { world, render, cleanup } = gateWorld({ heldRun: heldGateRun() });
+  const press = {
+    adopt: () => render().actions.adoptPublishedPr(ADOPTION),
+    refresh: () => render().actions.refreshPackage(),
+  };
+  try {
+    for (const [name, send] of Object.entries(press)) {
+      let rereads = 0;
+      world.sent.length = 0;
+      world.runChanged = false;
+      world.reread = async () => {
+        rereads++;
+        world.runCurrent = true;
+      };
+      world.runCurrent = false;
+      await send();
+      assert.equal(rereads, 1, `${name} waited for the run`);
+      assert.equal(world.sent.length, 1, name);
+
+      world.reread = async () => {
+        world.runCurrent = true;
+        world.runChanged = true;
+      };
+      world.runCurrent = false;
+      await send();
+      assert.equal(world.sent.length, 1, `${name} sent nothing for the changed run`);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test('adopting a published PR sends the attested request and reports how the run continues', async () => {
+  const { world, render, cleanup } = gateWorld();
+  try {
+    assert.equal(await render().actions.adoptPublishedPr(ADOPTION), null);
+    assert.deepEqual(world.sent, [
+      {
+        method: Methods.RUN_ADOPT_PUBLISHED_PR,
+        params: {
+          runId: params.runId,
+          prRef: 'https://github.com/acme/app/pull/12',
+          headSha: 'a'.repeat(40),
+          reason: 'Reviewed and merged by hand',
+          attestReviewedPublication: true,
+        },
+      },
+    ]);
+    assert.equal(world.toasts[0]?.title, 'Adopted PR #12');
+    assert.equal(world.toasts[0]?.tone, 'success');
+    assert.equal((render().state as { viewModel: ReadyViewModel }).viewModel.sendingActionId, null);
+  } finally {
+    cleanup();
+  }
+});
+
+test('a refused adoption returns the gateway error to the form and frees the dock', async () => {
+  const { world, render, viewModel, cleanup } = gateWorld();
+  try {
+    world.adoptReply = async () => {
+      throw new Error('The attested head is not in this PR history');
+    };
+    const pending = render().actions.adoptPublishedPr(ADOPTION);
+    assert.equal(viewModel().sendingActionId, adoption.ADOPT_PUBLISHED_PR_ACTION);
+    assert.equal(await pending, 'The attested head is not in this PR history');
+    assert.equal(viewModel().sendingActionId, null);
+    assert.deepEqual(world.toasts, []);
+  } finally {
+    cleanup();
+  }
+});
+
+test('adoption re-checks freshness and the form before it sends anything', async () => {
+  const { world, render, cleanup } = gateWorld();
+  try {
+    assert.match(
+      (await render().actions.adoptPublishedPr({ ...ADOPTION, headSha: 'abc' })) ?? '',
+      /40-character/,
+    );
+    world.decisionsCurrent = false;
+    assert.equal(
+      await render().actions.adoptPublishedPr(ADOPTION),
+      'Wait for current decisions before acting.',
+    );
+    assert.deepEqual(world.sent, []);
   } finally {
     cleanup();
   }

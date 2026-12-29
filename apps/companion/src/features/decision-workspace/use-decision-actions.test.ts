@@ -18,6 +18,12 @@ mock.module('../../lib/feedback', {
     toast: { info: (_title: string, text: string) => notices.push(text) },
   },
 });
+mock.module('../../lib/decision-resolve-freshness', {
+  namedExports: {
+    onCurrentGate: (_runId: unknown, submit: unknown) => submit,
+    requireCurrentGate: async () => {},
+  },
+});
 mock.module('../../lib/run-collections', {
   namedExports: { assertNativeDecisionReady: () => {}, assertNativeRunReady: () => {} },
 });

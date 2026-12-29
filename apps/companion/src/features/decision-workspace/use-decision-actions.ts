@@ -27,6 +27,7 @@ import {
   roadmapRequestTarget,
   sendDecisionResolveRequest,
 } from '../../lib/decision-resolve';
+import { onCurrentGate, requireCurrentGate } from '../../lib/decision-resolve-freshness';
 import { showConfirm, toast } from '../../lib/feedback';
 import { requestAnotherReviewRound } from '../../lib/review-budget';
 import { assertNativeDecisionReady, assertNativeRunReady } from '../../lib/run-collections';
@@ -150,7 +151,7 @@ export function useDecisionActions({
       );
       if (!client || !sourceRun || !gate || !outputEvidenceModel) return;
       try {
-        assertNativeRunReady(sourceRun.id, sourceRun);
+        await requireCurrentGate(sourceRun, gate.id);
         await requestClaimUntestableOverride(
           client,
           sourceRun.id,
@@ -170,15 +171,15 @@ export function useDecisionActions({
   const gateBlockerAction = useCallback(
     async (send: (gate: RunDecision, runId: string) => Promise<unknown>) => {
       if (!client || !sourceRun || !decision) return;
+      const current = captureCurrent();
       try {
-        assertNativeRunReady(sourceRun.id, sourceRun);
-        assertNativeDecisionReady(decision.id);
+        await requireCurrentGate(sourceRun, decision.id);
         await send(decision, sourceRun.id);
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : String(failure));
+        if (current()) setError(failure instanceof Error ? failure.message : String(failure));
       }
     },
-    [client, decision, setError, sourceRun],
+    [captureCurrent, client, decision, setError, sourceRun],
   );
 
   const requestAnotherRound = useCallback(
@@ -190,24 +191,21 @@ export function useDecisionActions({
     [client, gateBlockerAction],
   );
 
-  const refreshPublishPackage = useCallback(async () => {
-    if (!client || !sourceRun || !decision) return;
-    const current = captureCurrent();
-    try {
-      assertNativeRunReady(sourceRun.id, sourceRun);
-      assertNativeDecisionReady(decision.id);
-      // The gateway may first wait for a worker still finishing its turn.
-      await client.request(
-        Methods.RUN_REFRESH_PUBLISH_PACKAGE,
-        { runId: sourceRun.id, decisionId: decision.id },
-        RUN_REFRESH_PUBLISH_PACKAGE_TIMEOUT_MS,
-      );
-    } catch (failure) {
-      if (current()) setError(failure instanceof Error ? failure.message : String(failure));
-    }
-  }, [captureCurrent, client, decision, setError, sourceRun]);
+  const refreshPublishPackage = useCallback(
+    () =>
+      gateBlockerAction((gate, runId) => {
+        if (!client) throw new Error('Not connected to the gateway.');
+        // The gateway may first wait for a worker still finishing its turn.
+        return client.request(
+          Methods.RUN_REFRESH_PUBLISH_PACKAGE,
+          { runId, decisionId: gate.id },
+          RUN_REFRESH_PUBLISH_PACKAGE_TIMEOUT_MS,
+        );
+      }),
+    [client, gateBlockerAction],
+  );
 
-  const resolveAction = useCallback(
+  const resolveHeld = useCallback(
     (actionId: string, selectionData?: Record<string, unknown>, reason?: string) => {
       if (!client || !decision) return;
       const roadmap = roadmapRequestTarget(decision, actionId);
@@ -291,7 +289,7 @@ export function useDecisionActions({
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
-          onPress: () => {
+          onPress: onCurrentGate(sourceRunId, () => {
             if (!decisionStillCurrent(decision, sourceRun)) return;
             if (reviewStillCurrent && !reviewStillCurrent()) {
               toast.warn('Review changed', 'Inspect the current review before posting.');
@@ -345,7 +343,7 @@ export function useDecisionActions({
               .catch((err: Error) => {
                 if (current()) draftState.reportError(scope, 'Failed to resolve')(err);
               });
-          },
+          }),
         },
       ]);
     },
@@ -367,6 +365,11 @@ export function useDecisionActions({
       sourceRun,
       sourceRunId,
     ],
+  );
+
+  const resolveAction = useMemo(
+    () => onCurrentGate(sourceRunId, resolveHeld),
+    [resolveHeld, sourceRunId],
   );
 
   const evaluatedActions = useMemo(

@@ -12,7 +12,6 @@ import {
   normalizeRunTags,
   type RunListRow,
 } from '@farmslot/protocol';
-import { FLOW_COLORS, FLOW_LABELS, RUNNER_COLORS } from '@farmslot/theme';
 
 import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
 import { EvalRunIdentity } from '../../../components/EvalRunIdentity';
@@ -32,13 +31,15 @@ import {
   type VisualArtifactPair,
 } from '../../../lib/artifact-url';
 import { companionRunStatusColor, companionRunStatusLabel } from '../../../lib/run-status-display';
-import { baseStyles, colors } from '../../../lib/theme';
+import { baseStyles } from '../../../lib/theme';
 import { artifactFilterParamForWorkspaceNav } from '../../../lib/workspace-navigation';
 import { resolveRunCardHref } from '../../slot-workspace/run-card-href';
 import { formatRunPositionLabel } from '../runs-list-model';
 import { runCardStyles as styles } from '../styles/run-card.styles';
 
 import { ProjectBadge } from './ProjectBadge';
+import { runCardEngine } from './run-badge-model';
+import { EngineBadge, FlowBadge } from './RunBadges';
 import { RunEvidenceSignals } from './RunEvidenceSignals';
 import type { OpenSwipeRowTracker } from './swipe-to-archive-model';
 import { SwipeToArchiveRow } from './SwipeToArchiveRow';
@@ -79,9 +80,6 @@ function RunCardHeader({
   const isWorkingRun = deriveRunLifecycleView(run).tone === 'running';
   const showWatchButton = !isTerminalRunStatus(run.status) || watched;
   const evalBadge = evalRunBadge(run);
-  const flowColor = FLOW_COLORS[run.flowType] ?? colors.textMuted;
-  const runner = run.metrics?.runner;
-  const runnerColor = runner ? (RUNNER_COLORS[runner] ?? colors.textMuted) : null;
 
   return (
     <View style={styles.row}>
@@ -92,11 +90,7 @@ function RunCardHeader({
             <Text style={styles.familyRunPositionText}>{runPositionLabel}</Text>
           </View>
         ) : null}
-        <View style={[styles.flowBadge, { backgroundColor: flowColor + '30' }]}>
-          <Text style={[styles.badgeText, { color: flowColor }]}>
-            {FLOW_LABELS[run.flowType] ?? run.flowType}
-          </Text>
-        </View>
+        <FlowBadge flow={run.flowType} />
         {evalBadge ? (
           <View
             testID={`companion-run-eval-${run.id}`}
@@ -106,11 +100,7 @@ function RunCardHeader({
             <Text style={[styles.badgeText, styles.evalBadgeText]}>{evalBadge.label}</Text>
           </View>
         ) : null}
-        {runner && runnerColor ? (
-          <View style={[styles.flowBadge, { backgroundColor: runnerColor + '30' }]}>
-            <Text style={[styles.badgeText, { color: runnerColor }]}>{runner}</Text>
-          </View>
-        ) : null}
+        <EngineBadge {...runCardEngine(run)} />
       </View>
       <View style={styles.statusCluster}>
         {showWatchButton ? (

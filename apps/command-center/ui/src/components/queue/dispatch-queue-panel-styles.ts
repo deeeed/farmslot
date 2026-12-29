@@ -38,13 +38,40 @@ export const dispatchQueuePanelStyles = css`
   .error {
     color: ${unsafeCSS(colors.statusFail)};
   }
+  .queue-head .title {
+    margin-right: auto;
+  }
+  .summary {
+    display: grid;
+    gap: 6px;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+  }
+  .summary strong {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .engine-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .summary-next {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .summary-next > .meta,
+  .summary-next > button {
+    flex-shrink: 0;
+  }
   .rows {
     display: grid;
     gap: 6px;
   }
   .row {
     display: grid;
-    grid-template-columns: 32px minmax(170px, 1fr) 78px minmax(120px, 180px) 58px 46px 42px;
+    grid-template-columns: 32px minmax(170px, 1fr) minmax(150px, 250px) 58px 46px 42px;
     align-items: center;
     gap: 8px;
     border: 1px solid ${unsafeCSS(colors.textMuted)}22;
@@ -62,7 +89,7 @@ export const dispatchQueuePanelStyles = css`
     outline-offset: 1px;
   }
   :host([compact]) .row {
-    grid-template-columns: 28px minmax(130px, 1fr) 58px 58px 46px 42px;
+    grid-template-columns: 28px minmax(130px, 1fr) 58px 46px 42px;
   }
   .row.dragging {
     border-color: ${unsafeCSS(colors.accent)};
@@ -100,14 +127,20 @@ export const dispatchQueuePanelStyles = css`
   .meta.warn {
     color: ${unsafeCSS(colors.statusWarn)};
   }
-  .kind {
-    color: ${unsafeCSS(colors.accent)};
-    border: 1px solid ${unsafeCSS(colors.accent)}55;
-    border-radius: ${unsafeCSS(radii.sm)};
-    padding: 3px 6px;
+  /* As the project pill of a Runs row. */
+  .project-pill {
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--project-color) 55%, transparent);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--project-color) 12%, transparent);
+    color: var(--project-color);
     font-size: 10px;
-    text-align: center;
-    text-transform: uppercase;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow: hidden;
+    padding: 2px 5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   input {
     width: 100%;
@@ -128,14 +161,6 @@ export const dispatchQueuePanelStyles = css`
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    min-width: 0;
-  }
-  .slot-summary {
-    color: ${unsafeCSS(colors.textMuted)};
-    font-size: ${unsafeCSS(fonts.sizeXs)};
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     min-width: 0;
   }
   .picker {
@@ -223,9 +248,8 @@ export const dispatchQueuePanelStyles = css`
     .slot-control {
       grid-column: 2 / -1;
     }
-    .kind {
-      grid-column: 2;
-      justify-self: start;
+    .priority {
+      grid-column: 3;
     }
   }
 `;

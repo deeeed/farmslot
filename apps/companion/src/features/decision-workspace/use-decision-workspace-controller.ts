@@ -4,7 +4,7 @@ import { type ScrollViewInstance, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Methods, type RunGetResult, type TaskProgressResult } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { canActOn, resourceQuery } from '@farmslot/protocol/client-cache';
 import {
   gateReviewLineageOptions,
   ReviewDispatchViewModel,
@@ -148,9 +148,9 @@ export function useDecisionWorkspaceController({
     [sourceRun, sourceDecision, storeDecision],
   );
   const actionsCurrent =
-    client?.connectionState === 'connected' &&
-    decisionsObservation.status === 'ready' &&
-    (!sourceRunId || sourceObservation.status === 'ready');
+    // A live reread keeps the held data usable, so the dock does not flash on every fleet change.
+    canActOn(decisionsObservation, client?.connectionState === 'connected') &&
+    (!sourceRunId || canActOn(sourceObservation, client?.connectionState === 'connected'));
 
   const [actionError, setError] = useState<string | null>(null);
   const error =

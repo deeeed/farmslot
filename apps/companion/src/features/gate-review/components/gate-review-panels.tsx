@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   useColorScheme,
@@ -30,11 +29,23 @@ import type {
   GateReviewSummary,
   GateReviewVerdict,
 } from '../../../lib/gate-review';
-import { fonts, radii, spacing } from '../../../lib/theme';
+import {
+  ADOPT_PUBLISHED_PR_ACTION,
+  publishedPrAdoption,
+  type PublishedPrAdoptionForm,
+} from '../../../lib/gate-review-adoption';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
+import { gateActionStyles } from '../styles/gate-actions.styles';
 import { gateReviewStyles as styles } from '../styles/gate-review.styles';
 
+import {
+  AdoptPublishedPrButton,
+  AdoptPublishedPrSheet,
+  useAdoptPublishedPrForm,
+} from './AdoptPublishedPr';
+import { GateActionStatus } from './GateActionStatus';
 import { GateClaimSkeleton } from './GateReviewSkeleton';
+import { GateSecondaryActions } from './GateSecondaryActions';
 
 /** Entry from run detail and the decision workspace into the gate review. */
 export function GateReviewEntryCard({ onOpen, testID }: { onOpen: () => void; testID: string }) {
@@ -164,6 +175,7 @@ export function GateActions({
   judgmentRows,
   onRecordVisualReview,
   onRefreshPackage,
+  onAdoptPublishedPr,
   pendingVisualClaimIds,
   readiness,
   onFocusClaim,
@@ -189,6 +201,8 @@ export function GateActions({
     reason?: string,
   ) => Promise<void>;
   onRefreshPackage?: () => void;
+  /** Offers adopting an already published PR; resolves to the error to show, or null. */
+  onAdoptPublishedPr?: (form: PublishedPrAdoptionForm) => Promise<string | null>;
   pendingVisualClaimIds?: readonly string[];
   readiness?: RunGateReadiness;
   onFocusClaim?: (id: string) => void;
@@ -210,8 +224,8 @@ export function GateActions({
   const [attestingDecisionId, setAttestingDecisionId] = useState<string | null>(null);
   const [acceptingDecisionId, setAcceptingDecisionId] = useState<string | null>(null);
   const [judging, setJudging] = useState(false);
-  const [moreActions, setMoreActions] = useState(false);
   const [reviewingRequest, setReviewingRequest] = useState(false);
+  const adoptForm = useAdoptPublishedPrForm(onAdoptPublishedPr);
   if (decision.resolvedAt) {
     return (
       <View style={styles.resolvedCard} testID="companion-gate-review-resolved">
@@ -238,6 +252,12 @@ export function GateActions({
     acceptingFindings: acceptingFindings ?? acceptingDecisionId === decision.id,
   });
   const accepting = view.approval?.id === view.acceptFindings?.id && Boolean(view.acceptFindings);
+  const approvalHidden =
+    inlineBlockers &&
+    Boolean(view.blockedReason) &&
+    !accepting &&
+    attestingDecisionId !== decision.id;
+  const adoption = publishedPrAdoption(run, decision, Boolean(view.blockedReason));
   const handled = (id: string) => inlineBlockers && view.blockerActionIds.includes(id);
   const declaredRows = publicationGateCriteria(
     decision.payload?.kind === 'ready' ? decision.payload : undefined,
@@ -288,12 +308,12 @@ export function GateActions({
         disabled={actionDisabled}
         onPress={() => onResolve(guarded)}
         style={[
-          gateStyles.button,
+          gateActionStyles.button,
           {
             borderColor: palette.border,
             backgroundColor: primary ? palette.accent : palette.surface,
           },
-          actionDisabled && gateStyles.disabled,
+          actionDisabled && gateActionStyles.disabled,
         ]}
       >
         <Text style={{ color: primary ? palette.onAccent : palette.text, fontWeight: '600' }}>
@@ -308,42 +328,36 @@ export function GateActions({
     <View
       testID="companion-gate-review-actions"
       style={[
-        gateStyles.panel,
+        gateActionStyles.panel,
         { backgroundColor: palette.background, borderColor: palette.border },
       ]}
     >
-      {!inlineBlockers ||
-      !view.blockedReason ||
-      judging ||
-      sendingActionId ||
-      accepting ||
-      view.attesting ? (
-        <Text
-          testID="companion-gate-review-approve-reason"
-          accessibilityRole="header"
-          accessibilityLabel={view.status}
-          numberOfLines={2}
-          style={[gateStyles.status, { color: palette.text }]}
-        >
-          {judging
+      <GateActionStatus
+        view={view}
+        decision={decision}
+        withheld={approvalHidden}
+        progress={
+          judging
             ? 'Saving judgment and refreshing…'
             : sendingActionId === 'refresh-package'
               ? 'Refreshing…'
-              : view.status}
-        </Text>
-      ) : null}
+              : null
+        }
+      />
       {view.warnings.map((warning) => (
         <Text
           key={warning}
           testID="companion-gate-review-warning"
-          style={[gateStyles.status, { color: palette.text }]}
+          style={[gateActionStyles.status, { color: palette.text }]}
         >
           {warning}
         </Text>
       ))}
       {showClaims && rowCount ? (
         <View accessibilityLabel="Acceptance judgments">
-          <Text style={[gateStyles.label, { color: palette.text }]}>Acceptance judgments</Text>
+          <Text style={[gateActionStyles.label, { color: palette.text }]}>
+            Acceptance judgments
+          </Text>
           <ScrollView
             nestedScrollEnabled
             style={{ height: gateClaimsHeight(rowCount, viewport.height) }}
@@ -369,8 +383,8 @@ export function GateActions({
         </View>
       ) : null}
       {view.attestation && view.attesting ? (
-        <View style={gateStyles.section} accessibilityLabel="Evidence attestation">
-          <Text style={[gateStyles.label, { color: palette.text }]}>
+        <View style={gateActionStyles.section} accessibilityLabel="Evidence attestation">
+          <Text style={[gateActionStyles.label, { color: palette.text }]}>
             Reason for evidence policy attestation
           </Text>
           <TextInput
@@ -381,7 +395,7 @@ export function GateActions({
             editable={!disabled && sendingActionId === null}
             onChangeText={onAttestationReason}
             style={[
-              gateStyles.input,
+              gateActionStyles.input,
               {
                 color: palette.text,
                 borderColor: palette.border,
@@ -392,8 +406,10 @@ export function GateActions({
         </View>
       ) : null}
       {accepting ? (
-        <View style={gateStyles.section} accessibilityLabel="Accept review findings">
-          <Text style={[gateStyles.label, { color: palette.text }]}>Open review findings</Text>
+        <View style={gateActionStyles.section} accessibilityLabel="Accept review findings">
+          <Text style={[gateActionStyles.label, { color: palette.text }]}>
+            Open review findings
+          </Text>
           {view.findings.map((finding, index) => (
             <Text key={index} style={{ color: palette.text }}>
               {`${finding.file}${finding.line ? `:${finding.line}` : ''}  ${finding.description}`}
@@ -404,7 +420,7 @@ export function GateActions({
               accessibilityLabel="Evidence policy gaps being attested"
               testID="companion-combined-evidence-gaps"
             >
-              <Text style={[gateStyles.label, { color: palette.text }]}>
+              <Text style={[gateActionStyles.label, { color: palette.text }]}>
                 Evidence policy gaps being attested
               </Text>
               {view.evidencePolicyReasons.map((reason, index) => (
@@ -414,7 +430,7 @@ export function GateActions({
               ))}
             </View>
           ) : null}
-          <Text style={[gateStyles.label, { color: palette.text }]}>
+          <Text style={[gateActionStyles.label, { color: palette.text }]}>
             {view.combinedApproval
               ? 'Reason for accepting findings and attesting evidence'
               : 'Reason for accepting these findings'}
@@ -431,7 +447,7 @@ export function GateActions({
             editable={!disabled && sendingActionId === null}
             onChangeText={onAttestationReason}
             style={[
-              gateStyles.input,
+              gateActionStyles.input,
               {
                 color: palette.text,
                 borderColor: palette.border,
@@ -443,7 +459,7 @@ export function GateActions({
       ) : null}
       <View
         style={[
-          gateStyles.section,
+          gateActionStyles.section,
           { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
         ]}
         accessibilityLabel="Publication actions"
@@ -451,7 +467,7 @@ export function GateActions({
         {view.refreshRequired && onRefreshPackage ? (
           <Pressable
             accessibilityRole="button"
-            style={gateStyles.button}
+            style={gateActionStyles.button}
             onPress={onRefreshPackage}
             disabled={disabled || judging || sendingActionId !== null}
           >
@@ -459,10 +475,7 @@ export function GateActions({
           </Pressable>
         ) : null}
         {view.sendBack ? renderAction(view.sendBack, true, false) : null}
-        {view.approval &&
-        (!inlineBlockers || !view.blockedReason || accepting || attestingDecisionId === decision.id)
-          ? renderAction(view.approval, true)
-          : null}
+        {view.approval && !approvalHidden ? renderAction(view.approval, true) : null}
         {view.primaryActions
           .filter((action) => !handled(action.id))
           .map((action) => renderAction(action))}
@@ -471,7 +484,7 @@ export function GateActions({
             accessibilityRole="button"
             accessibilityHint={view.acceptFindings.description}
             testID="companion-gate-review-accept-findings"
-            style={gateStyles.button}
+            style={gateActionStyles.button}
             onPress={() => {
               setReviewingRequest(false);
               if (onAcceptFindings) onAcceptFindings();
@@ -481,57 +494,27 @@ export function GateActions({
             <Text style={{ color: palette.text }}>{view.acceptFindings.label}</Text>
           </Pressable>
         ) : null}
-        {view.attestation || view.secondaryActions.length ? (
-          <Pressable
-            style={gateStyles.button}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: moreActions }}
-            testID="companion-gate-review-more-actions"
-            onPress={() => setMoreActions(!moreActions)}
-          >
-            <Text style={{ color: palette.secondary }}>More actions</Text>
-          </Pressable>
-        ) : null}
-        {moreActions ? (
-          <View style={gateStyles.section}>
-            {view.attestation && attestingDecisionId !== decision.id ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityHint={view.attestation.description}
-                style={gateStyles.button}
-                onPress={() => setAttestingDecisionId(decision.id)}
-              >
-                <Text style={{ color: palette.text }}>Attest evidence</Text>
-              </Pressable>
-            ) : null}
-            {view.secondaryActions.map((action) => renderAction(action))}
-          </View>
-        ) : null}
+        <GateSecondaryActions
+          view={view}
+          attesting={attestingDecisionId === decision.id}
+          onAttest={() => setAttestingDecisionId(decision.id)}
+          renderAction={renderAction}
+          adopt={
+            adoption && onAdoptPublishedPr ? (
+              <AdoptPublishedPrButton
+                disabled={disabled || judging || sendingActionId !== null}
+                sending={sendingActionId === ADOPT_PUBLISHED_PR_ACTION}
+                onPress={() => adoptForm.open(adoption)}
+              />
+            ) : null
+          }
+        />
       </View>
+      <AdoptPublishedPrSheet
+        model={adoptForm}
+        disabled={disabled || judging || sendingActionId !== null}
+        sending={sendingActionId === ADOPT_PUBLISHED_PR_ACTION}
+      />
     </View>
   );
 }
-
-const gateStyles = StyleSheet.create({
-  panel: { padding: spacing.md, borderTopWidth: 1, gap: spacing.md },
-  status: { fontSize: fonts.sizeMd, fontWeight: '600' },
-  label: { fontSize: fonts.sizeSm, fontWeight: '600' },
-  button: {
-    minHeight: 44,
-    minWidth: 44,
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
-    alignItems: 'center',
-  },
-  disabled: { opacity: 0.65 },
-  section: { gap: spacing.md },
-  input: {
-    minHeight: 72,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
-    textAlignVertical: 'top',
-  },
-});
