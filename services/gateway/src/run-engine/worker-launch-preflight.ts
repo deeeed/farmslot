@@ -26,6 +26,7 @@ import { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } from '../core/exec.js';
 import { withMachineEnv } from '../core/project-env.js';
 import { readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
+import { isBlindReviewRun } from '../evals/trial-policy.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { NodeStdinUnsupportedError } from '../fleet/node-exec-options.js';
 import { wrapWorkerShellCommand } from '../runners/launch-command.js';
@@ -332,7 +333,9 @@ export async function admitWorkerLaunch(
             fixturesDir: project.projectFixturesDir,
             bound: Boolean(currentProjectSources() ?? project.sourceContext),
           });
-          const result = await execute(toolchainProbeCommand(pins ?? ''), signal, timeout);
+          const nodeOnly = Boolean(initial && isBlindReviewRun(initial));
+          const probe = toolchainProbeCommand(pins ?? '', { nodeOnly });
+          const result = await execute(probe, signal, timeout);
           if (typeof result !== 'string') return result;
           return inspectToolchain(result, input.vars.slotId, {
             packDeclarationVerified: pins !== null,

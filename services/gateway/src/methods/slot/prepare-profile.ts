@@ -15,6 +15,7 @@ import {
 } from '../../core/index.js';
 import { shellQuote } from '../../core/tmux.js';
 import {
+  blindReviewPrepareProfile,
   configuredPrepareProfileNames,
   CORE_PROFILE,
   expandPrepareProfileHook,
@@ -374,8 +375,11 @@ export async function selectPrepareProfile(
     strict?: boolean;
     /** Requirements the caller proves another way; a pinned run's preflight proves its build. */
     skip?: readonly PrepareRequirement[];
+    /** Take the built-in git-only profile instead of one of the project's. */
+    blindReview?: boolean;
   },
 ): Promise<PrepareProfileSelection> {
+  if (options?.blindReview) return { profile: blindReviewPrepareProfile(), fallbacks: [] };
   let profile = resolvePrepareProfile(ctx.projectJson, requested);
   const fallbacks: PrepareProfileFallback[] = [];
   const checked = () =>

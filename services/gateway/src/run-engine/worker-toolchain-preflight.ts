@@ -46,17 +46,22 @@ export interface ToolchainObservation {
   tools: Record<LaunchTool, ToolVersion>;
 }
 
+const NODE_ONLY_PROGRAM = `process.stdout.write(JSON.stringify({packageManager:null,requirements:[],tools:{node:{version:process.version},packageManager:{},packageManagerNode:{},ruby:{}}}))`;
+
 /**
  * Runs inside the same project and worker wrappers as the command being admitted. `beforeSetup`
  * probes a directory that holds only a commit's version files: there is no installed project for
  * the package manager to run Node in, and setup may still enable a manager Corepack provides or
- * download the version it pins, so Corepack may do the same here.
+ * download the version it pins, so Corepack may do the same here. `nodeOnly` is for a worker that
+ * only reads the checkout: its tools need the Node selected there to start, and nothing else is run.
  */
 export function toolchainProbeCommand(
   packPins: string,
-  options: { beforeSetup?: boolean } = {},
+  options: { beforeSetup?: boolean; nodeOnly?: boolean } = {},
 ): string {
-  const program = String.raw`
+  const program = options.nodeOnly
+    ? NODE_ONLY_PROGRAM
+    : String.raw`
 const fs=require('node:fs'), cp=require('node:child_process');
 const read=(file)=>{try{return fs.readFileSync(file,'utf8').trim()}catch(e){if(e.code==='ENOENT')return '';throw e}};
 const requirements=[];

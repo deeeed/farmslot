@@ -117,10 +117,13 @@ check_lock() {
 
 export interface ReadinessProbe {
   repo: string;
-  defaultBranch: string;
+  /** Left out for a run that never sets up or runs the default branch. */
+  defaultBranch?: string;
   targetCommit?: string;
   programs: readonly string[];
   packPins: string;
+  /** Check only that Node starts, for a run that sets up and runs nothing. */
+  nodeOnly?: boolean;
   lockWaitSeconds?: number;
 }
 
@@ -134,13 +137,13 @@ export interface ReadinessProbe {
  */
 export function readinessProbeCommand(probe: ReadinessProbe): string {
   const commits = [
-    ['main', `refs/remotes/origin/${probe.defaultBranch}`],
+    ...(probe.defaultBranch ? [['main', `refs/remotes/origin/${probe.defaultBranch}`]] : []),
     ...(probe.targetCommit ? [['target', probe.targetCommit]] : []),
   ];
   return [
     `cd ${shellQuote(probe.repo)} || exit 1`,
     `lock_tries=${Math.round((probe.lockWaitSeconds ?? LOCK_WAIT_SECONDS) * 5)}; checked=; pack_pins=${shellQuote(probe.packPins.trim())}`,
-    `probe_toolchain() { ${toolchainProbeCommand(probe.packPins, { beforeSetup: true })}; }`,
+    `probe_toolchain() { ${toolchainProbeCommand(probe.packPins, { beforeSetup: true, nodeOnly: probe.nodeOnly })}; }`,
     PROBE_FUNCTIONS.trim(),
     'check_lock',
     `for program in ${probe.programs.map(shellQuote).join(' ')}; do command -v "$program" >/dev/null 2>&1 || printf 'missing\\t%s\\n' "$program"; done`,
@@ -217,6 +220,8 @@ export interface ExecutionReadinessInput {
   projectVars?: ProjectVars;
   defaultBranch: string;
   target?: ReadinessTarget;
+  /** The worker only reads the target commit: no provider, capability or tool version is needed. */
+  readOnly?: boolean;
   lockWaitSeconds?: number;
   signal?: AbortSignal;
   onStep: (detail: string) => void;
@@ -261,9 +266,10 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     ? await readLaunchPackPins({ fixturesDir: projectVars.projectFixturesDir, bound })
     : null;
   // A bound execution takes its provider from the source lock, never from the pool root.
-  const providers = bound
-    ? []
-    : providerRootRequests([projectVars?.projectJson.recipe?.provider], vars.machineEnv);
+  const providers =
+    bound || input.readOnly
+      ? []
+      : providerRootRequests([projectVars?.projectJson.recipe?.provider], vars.machineEnv);
   // A failed fetch is prepare's own to report; the commits already here are still checked.
   const targetCommit = await readReadinessTargetCommit(
     vars,
@@ -277,10 +283,11 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     ]);
   const probe = readinessProbeCommand({
     repo: vars.remoteRepo,
-    defaultBranch: input.defaultBranch,
+    ...(input.readOnly ? { nodeOnly: true } : { defaultBranch: input.defaultBranch }),
     ...(targetCommit ? { targetCommit } : {}),
     programs: ['git', 'python3', ...(run.transport === 'native' ? ['ps'] : ['tmux', 'lsof'])],
-    packPins: packPins ?? '',
+    // The fixtures that would bring the pack's pins into the checkout are not synced for a reader.
+    packPins: (!input.readOnly && packPins) || '',
     lockWaitSeconds: input.lockWaitSeconds,
   });
   const inWorkerShell = (script: string) =>
@@ -303,7 +310,9 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
   const slotBlockers = providerRoots.flatMap(
     (probed) => providerRootBlocker(probed, vars.machine) ?? [],
   );
-  const capabilityIds = await declaredRunCapabilityIds(run, vars, projectVars);
+  const capabilityIds = input.readOnly
+    ? []
+    : await declaredRunCapabilityIds(run, vars, projectVars);
   if (capabilityIds.length) {
     const catalogs = await slotCapabilityCatalogs([vars.slotId], capabilityIds);
     const blocker = slotCapabilityBlocker(vars.slotId, capabilityIds, catalogs);

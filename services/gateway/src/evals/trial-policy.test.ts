@@ -191,6 +191,14 @@ const browserProject = (blindTrialBrowser?: false): RawProjectJson => ({
   },
 });
 
+test('a blind review records no trial browser port, so dispatch starts no browser', async (t) => {
+  const review = { ...capsule, reviewInput: { version: 1 as const, source: proof.source } };
+  const blindPort = async (trial: EvalBlindTrial) =>
+    (await workerEnvironment(t, trial, browserProject(), { browser: {} })).FARMSLOT_BLIND_CDP_PORT;
+  assert.equal(await blindPort(capsule), '19444');
+  assert.equal(await blindPort(review), undefined);
+});
+
 test('a capsule trial without a trial browser keeps the slot CDP port', async (t) => {
   for (const trial of [capsule, { ...capsule, proof }]) {
     for (const [project, resources] of [

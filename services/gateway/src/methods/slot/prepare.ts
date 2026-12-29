@@ -114,7 +114,7 @@ import {
   resolvePrepareBaseSha,
   sourceBuildRefusal,
 } from './pinned-prepare.js';
-import { admitSlotPrepare } from './prepare-admission.js';
+import { admitSlotPrepare, preparesBlindReview } from './prepare-admission.js';
 import { bindRunToSlot } from './prepare-bind.js';
 import {
   buildDevServerPortCleanup,
@@ -469,6 +469,7 @@ async function slotPrepareInner(
     PREPARE_PREFLIGHT_TIMEOUT_MS,
   );
   const branch = params.branch || '';
+  const blindReview = preparesBlindReview(params);
   // A QA ref or range scope has no branch: its frozen head is checked out detached.
   if (opts?.startRef && !branch && params.flowType !== 'qa') {
     throw new Error('startRef prepare requires a work branch');
@@ -782,7 +783,7 @@ async function slotPrepareInner(
     checkPrepareRequirement,
     pinned
       ? { strict: true, skip: ['artifact_available'] }
-      : { strict: params.strictProfile === true },
+      : { strict: params.strictProfile === true, blindReview },
   );
   for (const fb of profileSelection.fallbacks) {
     step(
@@ -807,7 +808,7 @@ async function slotPrepareInner(
 
   // 1c. Device inventory errors must retain their cause, not look like missing devices.
   const device = vars.resourceVars.simulator || vars.resourceVars.avd;
-  if (device && (vars.platform === 'ios' || vars.platform === 'android')) {
+  if (!blindReview && device && (vars.platform === 'ios' || vars.platform === 'android')) {
     step('device', `Checking device ${device}...`);
     const detail = await checkPrepareDevice(vars);
     if (detail) step('device', detail);
@@ -1881,7 +1882,7 @@ async function slotPrepareInner(
   //     (MANUAL-000085). Slots that declare resources.dev-server.vite_port get
   //     the file written BEFORE the sandbox preflight so a fresh checkout never
   //     fails on hand-created state. Operator-port collisions fail the prepare.
-  const sandboxPorts = resolveSandboxPorts(vars.resourceVars, vars.slotId);
+  const sandboxPorts = blindReview ? null : resolveSandboxPorts(vars.resourceVars, vars.slotId);
   if (sandboxPorts) {
     assertNoOperatorCollision(sandboxPorts, operatorPortsFromEnv(), vars.slotId);
     // loadMachineSlots reads the SAME pool dir every slot-config lookup uses
