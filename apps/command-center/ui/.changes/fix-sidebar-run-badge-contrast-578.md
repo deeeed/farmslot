@@ -1,0 +1,1 @@
+- The running count beside Runs in the sidebar is white on its accent fill, like the other sidebar badges, so it is easier to read.

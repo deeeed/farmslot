@@ -22,7 +22,8 @@ const STATE = `const parse=c=>{const n=(c.match(/-?[\\d.]+(e-?\\d+)?/g)??[]).map
     return {label:text(e),ratio:Math.round((a+.05)/(b+.05)*100)/100,faded,solid};};
   const runners=all.filter(e=>e.tagName==='RUNNER-MODEL-BADGE'&&shown(e)).flatMap(e=>[...e.shadowRoot.querySelectorAll('.runner,.model,.effort')].map(part=>measure(part,part.closest('.badge'))));
   const pills=all.filter(e=>e.matches('.flow-badge,.eval-run-badge')&&shown(e)).map(e=>measure(e,e));
-  return {badges:[...runners,...pills]};`;
+  const counts=ids('sidebar-running').map(e=>({...measure(e,e.parentElement),color:getComputedStyle(e).color}));
+  return {badges:[...runners,...pills],counts};`;
 
 const WANTED = [
   ...Object.keys(RUNNER_COLORS),
@@ -43,13 +44,19 @@ async function prove({ page, drive }) {
       features: [{ name: 'prefers-color-scheme', value: theme }],
     });
     await page.evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
-    const { badges } = await drive.reach(
-      (s) => WANTED.every((label) => s.badges.some((badge) => badge.label === label)),
+    const { badges, counts } = await drive.reach(
+      (s) =>
+        s.counts.length === 1 &&
+        WANTED.every((label) => s.badges.some((badge) => badge.label === label)),
       `every badge in ${theme}`,
     );
     await drive.shot(`badges-${theme}`);
     result[theme] = Object.fromEntries(badges.map(({ label, ratio }) => [label, ratio]));
     log(theme, JSON.stringify(result[theme]));
+    log(theme, `sidebar running count ${JSON.stringify(counts[0])}`);
+    // White on the accent is 4.47:1; the dark card color it replaced was 3.8:1.
+    const [{ ratio, color, solid }] = counts;
+    assert.ok(color === 'rgb(255, 255, 255)' && solid && ratio >= 4.4, `running count in ${theme}`);
     const poor = badges.filter(({ ratio, faded, solid }) => ratio < 4.5 || faded || !solid);
     assert.deepEqual(poor, [], `every badge reads at 4.5:1 over its own fill in ${theme}`);
   }

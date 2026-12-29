@@ -16,7 +16,13 @@ import {
 const flows = Object.keys(FLOW_LABELS).filter((flow) => flow !== 'qa') as Run['flowType'][];
 const runs: Record<string, string> = {};
 
-async function seed(name: string, runner: string, flowType: Run['flowType'], more = {}) {
+async function seed(
+  name: string,
+  runner: string,
+  flowType: Run['flowType'],
+  more = {},
+  status: Run['status'] = 'done',
+) {
   const { id } = createRun({
     flowType,
     project: 'badge-proof',
@@ -26,13 +32,16 @@ async function seed(name: string, runner: string, flowType: Run['flowType'], mor
     model: 'model-1',
     ...more,
   });
-  updateRun(id, { status: 'done' });
+  updateRun(id, { status });
   await persistRunNow(getRun(id)!, 'badge proof seed');
   runs[name] = id;
 }
 
 for (const [index, runner] of Object.keys(RUNNER_COLORS).entries())
   await seed(`BADGE-${index}`, runner, flows[index % flows.length]!);
+// The sidebar counts these two beside Runs.
+for (const status of ['running', 'failed'] as const)
+  await seed(`COUNT-${status}`, 'pi', 'dev', {}, status);
 for (const flowType of ['dev', 'fix-bug'] as const)
   await seed(`EVAL-${flowType}`, 'pi', flowType, {
     lane: 'comparison',
