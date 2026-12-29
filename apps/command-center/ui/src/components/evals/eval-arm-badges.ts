@@ -14,8 +14,8 @@ import {
 
 import { colors } from '../../styles/theme-tokens.js';
 import {
-  flowBadgeStyles,
   type FlowBadgePresentation,
+  flowBadgeStyles,
   renderFlowBadge,
 } from '../shared/flow-badge.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
