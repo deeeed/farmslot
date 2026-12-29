@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform, Pressable, Share } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { FullWindowOverlay } from 'react-native-screens';
 
 import { mergeViewStateParams } from '@farmslot/protocol';
 import {
@@ -21,7 +22,7 @@ import {
   isFullCopilotRoute,
 } from '../../lib/copilot-screen-context';
 import { showConfirm, toast } from '../../lib/feedback';
-import { quickVoiceLocation } from '../../lib/quick-actions';
+import { isFormSheetRoute, quickVoiceLocation } from '../../lib/quick-actions';
 import { colors } from '../../lib/theme';
 import { opensOnlyOwnChat } from '../../lib/workspace-access';
 import { buildWorkspaceCopilotDraftForRoute } from '../../lib/workspace-copilot';
@@ -64,6 +65,24 @@ function useFabVisibilityStyle(hidden: boolean, reducedMotion: boolean) {
     opacity.value = reducedMotion ? target : withTiming(target, { duration: 160 });
   }, [hidden, opacity, reducedMotion]);
   return useAnimatedStyle(() => ({ opacity: opacity.value }));
+}
+
+/**
+ * Floats the button above every iOS screen. Only the button may go in here: the overlay hangs off
+ * the window, outside any view controller, so a `<Modal>` inside it is never presented while its
+ * invisible full-screen host still takes every touch.
+ */
+function FloatingButtonWindow({ children }: { children: React.ReactNode }) {
+  // The native default makes the overlay accessibility-modal, which hides the app behind it from
+  // VoiceOver and XCUITest; the button floats over the app, it does not replace it.
+  return (
+    <FullWindowOverlay unstable_accessibilityContainerViewIsModal={false}>
+      {/* Outside the app's gesture root, so the button needs its own. */}
+      <GestureHandlerRootView pointerEvents="box-none" style={styles.floatingOverlayRoot}>
+        {children}
+      </GestureHandlerRootView>
+    </FullWindowOverlay>
+  );
 }
 
 function ActiveQuickActionsSheet({
@@ -324,7 +343,11 @@ export function FloatingQuickActions({
     router.push({ pathname: '/(tabs)/settings', params: { sheet: 'quick-asks' } });
   }, [closeOverlay, router]);
 
-  const fabHidden = shouldHideFloatingQuickActions({ selfOpen: open, activeSheetCount });
+  const inWindowOverlay = Platform.OS === 'ios' && !selection;
+  // iOS refuses to present the sheet while a native form sheet is up, so the button hides there too.
+  const fabHidden =
+    shouldHideFloatingQuickActions({ selfOpen: open, activeSheetCount }) ||
+    (inWindowOverlay && isFormSheetRoute(pathname));
   const fabVisibilityStyle = useFabVisibilityStyle(fabHidden, reducedMotion);
 
   // Never stack the Co-Pilot overlay button on top of the standalone full-screen Co-Pilot tab.
@@ -389,19 +412,9 @@ export function FloatingQuickActions({
     </Animated.View>
   );
 
-  // On iOS, QuickActionsRoot renders inside FullWindowOverlay (a separate UIWindow outside the
-  // app root GestureHandlerRootView), so only that top-level overlay needs its own gesture root.
-  const needsOverlayGestureRoot = Platform.OS === 'ios' && !selection;
-
   return (
     <>
-      {needsOverlayGestureRoot ? (
-        <GestureHandlerRootView pointerEvents="box-none" style={styles.floatingOverlayRoot}>
-          {floatingFab}
-        </GestureHandlerRootView>
-      ) : (
-        floatingFab
-      )}
+      {inWindowOverlay ? <FloatingButtonWindow>{floatingFab}</FloatingButtonWindow> : floatingFab}
       <ActiveQuickActionsSheet
         open={open}
         copilotOverlayEnabled={copilotOverlayEnabled}

@@ -1,7 +1,7 @@
 /**
  * iOS full-window overlays default to accessibility-modal, which hides the whole app behind them
  * from VoiceOver and XCUITest. Both of Companion's overlays float over the app, so each must turn
- * that off. `react-native` and `react-native-screens` are module-mocked; the real components
+ * that off; floating-quick-actions-window.test.ts covers the button's. `react-native` and `react-native-screens` are module-mocked; the real components
  * render through react-dom/server, and the overlay records the props it receives.
  */
 import assert from 'node:assert/strict';
@@ -60,16 +60,9 @@ const load = async () => ({
   RecipeHud: (await import('../../farmslot/RecipeHud')).RecipeHud,
 });
 
-test('the quick actions overlay leaves the app visible to iOS accessibility', async () => {
-  const { render, QuickActionsRoot } = await load();
-  overlays.length = 0;
-  assert.match(render(React.createElement(QuickActionsRoot)), /Quick/);
-  assert.equal(overlays.length, 1);
-  assert.equal(overlays[0]!.unstable_accessibilityContainerViewIsModal, false);
-});
-
 test('the quick actions stay off the intro', async () => {
   const { render, QuickActionsRoot } = await load();
+  assert.match(render(React.createElement(QuickActionsRoot)), /Quick/);
   pathname = '/setup-guide';
   assert.equal(render(React.createElement(QuickActionsRoot)), '');
   pathname = '/home';
