@@ -19,6 +19,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isNodeTransportUnavailableError } from '../../fleet/node-rpc.js';
+import { isRetryableTransientStepError } from '../../run-engine/transient-step-retry.js';
 import { getRun, updateRun } from '../../runs/store.js';
 import { PromptDeliveryUncertainError } from '../registry.js';
 
@@ -67,6 +68,8 @@ async function runFreshLaunchPreflight(input: {
   setHostLacksReservation: (lacks: boolean) => void;
 }): Promise<void> {
   input.setReadingHostState(true);
+  // An earlier pass may have sent ENSURE since the last list: only this list can prove absence.
+  input.setHostLacksReservation(false);
   const listed = (await routeNativeExecution(
     input.binding.ownerPrincipalId,
     Methods.NATIVE_SESSION_LIST,
@@ -255,6 +258,12 @@ export async function ensureNativeWorkerWithHostWait(
       await input.refuseUnsentLaunch(error, { ensureSent, hostLacksReservation });
       if (!ensureSent && isNativeHostVersionSkewError(error)) {
         await input.clearUnsentReservation?.();
+      }
+      // The host just listed no such session and ENSURE was never sent, so no worker can exist:
+      // the dispatch step retries a pending support bundle or a capacity refusal from a clean start.
+      if (!ensureSent && hostLacksReservation && isRetryableTransientStepError(error)) {
+        await input.clearUnsentReservation?.();
+        throw error;
       }
       throwClassifiedEnsureError({
         error,
