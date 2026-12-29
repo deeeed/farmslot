@@ -5,6 +5,8 @@
 // ticket as written and sections such as "Acceptance criteria" can be found by
 // heading whatever format the ticket was authored in.
 
+import { stripCriterionLabel } from '../backlog/spec.js';
+
 export interface AdfToMarkdownOptions {
   /** Added to every heading level (capped at 6), so ticket headings nest under the host document's. */
   headingOffset?: number;
@@ -483,6 +485,9 @@ function trimBlankLines(lines: string[]): string {
   return lines.slice(start, end).join('\n');
 }
 
+// An item that is only a heading (`- ### Finish`) structures the list. A single `#` is left
+// alone: `- # of retries is 3` is a criterion.
+const ITEM_HEADING = /^#{2,6}\s+/;
 const ITEM_MARKER = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:(?:\[[ xX]\]|\((?:done|todo)\))\s+)?/;
 
 /**
@@ -490,23 +495,27 @@ const ITEM_MARKER = /^(\s*)(?:[-*+]|\d+[.)])\s+(?:(?:\[[ xX]\]|\((?:done|todo)\)
  * own indentation, keeping nested entries, continuation lines and code blocks
  * with their item, markers stripped. Without one: one item per line, a code
  * block staying whole. A subheading inside the section is not an item; it
- * prefixes the items under it ("Mobile: …").
+ * prefixes the items under it ("Mobile: …"). `clean` rewrites an item's text
+ * before that prefix is added; an item left empty is dropped.
  */
-export function sectionItems(section: string): string[] {
+export function sectionItems(
+  section: string,
+  clean: (text: string) => string = (text) => text,
+): string[] {
   const lines = section.split('\n');
   const fenced = fencedLines(lines);
   const markers = lines
     .map((line, index) => (fenced[index] ? null : line.match(ITEM_MARKER)))
     .filter((match): match is RegExpMatchArray => match !== null);
   const rootIndent = markers.length > 0 ? Math.min(...markers.map((m) => m[1].length)) : -1;
-  const items: string[][] = [];
+  const items: { prefix: string; lines: string[] }[] = [];
   let current: string[] | null = null;
   let currentIsCode = false;
   let group = '';
   const start = (text: string, isCode = false) => {
-    current = [group && !isCode ? `${group}: ${text}` : text];
+    current = [text];
     currentIsCode = isCode;
-    items.push(current);
+    items.push({ prefix: group && !isCode ? `${group}: ` : '', lines: current });
     return current;
   };
   const opensList = (index: number): boolean => {
@@ -524,7 +533,7 @@ export function sectionItems(section: string): string[] {
     const heading =
       inCode || !(/^\s{0,3}#/.test(line) || opensList(index)) ? null : headingAt(line, index);
     if (heading) {
-      group = heading.title.replace(/[*_`]/g, '').replace(/:\s*$/, '').trim();
+      group = clean(heading.title.replace(/[*_`]/g, '').replace(/:\s*$/, '').trim());
       current = null;
       return;
     }
@@ -540,7 +549,11 @@ export function sectionItems(section: string): string[] {
     if (inCode && current && currentIsCode) current.push(line.trim());
     else start(line.trim(), inCode);
   });
-  return items.map((item) => item.join('\n')).filter(Boolean);
+  return items.flatMap(({ prefix, lines: [first, ...rest] }) => {
+    if (ITEM_HEADING.test(first) && rest.length === 0) return [];
+    const text = clean([first.replace(ITEM_HEADING, ''), ...rest].join('\n'));
+    return text ? [prefix + text] : [];
+  });
 }
 
 const AUTHORED_CRITERIA_SECTIONS = ['acceptance criteria', 'added acceptance criteria'];
@@ -552,7 +565,10 @@ const CRITERIA_SECTIONS = [
   'expected',
 ];
 
-/** Authored sections win over expected outcomes and AC-number paragraphs. */
+/**
+ * Authored sections win over expected outcomes and AC-number paragraphs. Criteria are numbered by
+ * position wherever they are shown, so an authored `AC-7:` label is dropped.
+ */
 export function acceptanceCriteriaFromMarkdown(
   markdown: string,
   names = CRITERIA_SECTIONS,
@@ -568,10 +584,10 @@ export function acceptanceCriteriaFromMarkdown(
         (section) =>
           !authored.some((other) => other.start < section.start && section.end <= other.end),
       )
-      .flatMap((section) => sectionItems(section.body));
+      .flatMap((section) => sectionItems(section.body, stripCriterionLabel));
   }
   const section = sections.values().next().value;
-  if (section !== undefined) return sectionItems(section.body);
+  if (section !== undefined) return sectionItems(section.body, stripCriterionLabel);
 
   const lines = markdown.split(/\r?\n/);
   const fenced = fencedLines(lines);

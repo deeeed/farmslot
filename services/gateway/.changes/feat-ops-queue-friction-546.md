@@ -1,2 +1,3 @@
 - Pause an eval group: its queued cells stay in the queue and none starts until it is resumed. The pause survives a gateway restart.
 - An eval trial started outside the queue counts toward its group's cap even when its tag has stray spaces, and the queue shows the new running count.
+- Acceptance criteria read from a ticket no longer keep their authored `AC-7:` or `AC7:` label, and a heading inside the list is no longer listed as a criterion.
