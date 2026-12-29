@@ -315,7 +315,7 @@ test('a suite without a judge sends review:false, no reviewer and no fix rounds'
     assert.ok(!('reviewRunner' in params) && !('reviewModel' in params));
     assert.equal(params.reviewMaxRetries ?? 0, 0);
     assert.deepEqual(params.axes.review, { name: 'unjudged', version: 'no-llm-judge' });
-    assert.match(request.evalCell.candidateLabel, /Unjudged \(no LLM judge\)$/);
+    assert.match(request.evalCell.candidateLabel ?? '', /Unjudged \(no LLM judge\)$/);
   }
 });
 
