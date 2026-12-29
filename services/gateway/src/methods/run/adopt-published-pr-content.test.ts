@@ -594,6 +594,9 @@ test('an unattested content match and a service adoption of a merged PR still ow
     assert.equal(receipt.approver.subjectKind, adopter === service ? 'service' : undefined);
     const held = await heldGate(getRun(run.id)!);
     assert.deepEqual(held.codes, ['deterministic-stale', ...OTHER_GUARDS]);
+    // Only a person's word settles them, whatever else the receipt records.
+    const claimed = await heldGate(withReceipt(run, { ...receipt, attested: true }));
+    assert.equal(claimed.codes.includes('deterministic-stale'), adopter === service);
   }
 });
 
