@@ -1,64 +1,71 @@
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { css, html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
   clearEvalComparison,
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
-  EVAL_BENCH_GROUP_BY,
-  EVAL_SORT,
-  evalBenchArchiveNotice,
-  evalBenchArmText,
-  evalBenchCostSaving,
-  type EvalBenchGroupMode,
+  EVAL_COMPARE_LIVE_MAX,
+  EVAL_SCORECARD_VIEW,
   type EvalBenchResult,
-  evalBenchReviewsText,
-  type EvalBenchRollup,
-  evalBenchRollups,
-  type EvalBenchTrial,
-  evalBenchVerdictText,
+  type EvalLiveRollup,
+  evalLiveRollupKey,
   evalLiveRollups,
-  evalScorecardFilterGroups,
   filterEvalBenchTrials,
   filterEvalScorecardRuns,
   isEvalTrialRun,
   Methods,
-  resolveEvalHarnessIdentity,
-  sortEvalBenchTrials,
+  type RunListRow,
+  type ViewStateValues,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import './eval-bench-comparison-view.js';
+import './eval-live-comparison.js';
+
 import { getState, subscribe } from '../../state.js';
-import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { sameBenchCase } from './eval-bench-comparison-view.js';
+import { evalArmBadgeStyles } from './eval-arm-badges.js';
+import { evalBenchTableStyles, renderEvalBenchArchive } from './eval-bench-archive.js';
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
+import { EvalComparePicks, evalComparePickStyles } from './eval-compare-picks.js';
 import { evalFilterBarStyles, renderEvalFilterBar } from './eval-filter-bar.js';
-import { renderEvalLiveScorecards } from './eval-live-scorecards.js';
+import { evalLiveScorecardStyles, renderEvalLiveScorecards } from './eval-live-scorecards.js';
+import { EVAL_OPEN_RUN, openEvalRun } from './eval-open-run.js';
+import { EvalRunPanel, evalRunPanelStyles, renderEvalPanelBack } from './eval-run-panel.js';
+import { evalScorecardArmStyles, renderEvalScorecardArm } from './eval-scorecard-arm.js';
+import { evalScorecardFilters } from './eval-scorecard-filters.js';
 import { EvalSplitController, evalSplitStyles } from './eval-split-panel.js';
 import { EvalStickyController, evalStickyStyles } from './eval-sticky.js';
 
-function display(value: number | null | undefined): string {
-  return value == null
-    ? 'Not captured'
-    : value.toLocaleString(undefined, { maximumFractionDigits: 1 });
-}
-function cost(value: number | null | undefined): string {
-  return value == null ? 'Unmetered' : `$${value.toFixed(4)}`;
+/** Leaves the open trial or comparison of an arm, and keeps the arm and the trials picked in it. */
+function showArm(values: ViewStateValues, arm: string): void {
+  values.set(EVAL_OPEN_RUN, '');
+  values.set(EVAL_SCORECARD_VIEW.arm, arm);
+  values.set(EVAL_SCORECARD_VIEW.compare, []);
 }
 
 @customElement('eval-bench-view')
 export class EvalBenchView extends LitElement {
   private readonly data = new ResourceQueryController<EvalBenchResult>(this);
-  private readonly view = new ViewStateController(this);
+  private readonly view = new ViewStateController(this).state;
   private readonly sticky = new EvalStickyController(this);
+  private readonly picks = new EvalComparePicks(this.view, (values, runIds) =>
+    this.openComparison(values, runIds),
+  );
+  private readonly panel = new EvalRunPanel(this);
   private readonly split = new EvalSplitController(this, {
     // Without the archive there is nothing to compare, and the list says why.
-    selected: () => (this.data.state.data ? (this.compared()[0] ?? '') : ''),
-    close: () => this.view.state.update((values) => clearEvalComparison(values), 'replace'),
-    wide: () => this.compared().length > 0,
+    selected: () => this.arm || (this.data.state.data ? (this.compared[0] ?? '') : ''),
+    close: () =>
+      this.view.update((values) => {
+        // A phone has to close one arm to pick a trial in the next, so its picks stay.
+        if (this.arm) showArm(values, '');
+        else clearEvalComparison(values);
+      }, 'replace'),
+    wide: () => (this.arm ? this.comparing : this.compared.length > 0),
   });
 
   @state() private runs = getState().runsObservation;
@@ -74,348 +81,144 @@ export class EvalBenchView extends LitElement {
     this.unsubscribe?.();
     super.disconnectedCallback();
   }
-  private compared(): readonly string[] {
-    return this.view.state.get(EVAL_BENCH_COMPARE);
+  /** Rollup key of the open live scorecard. */
+  private get arm(): string {
+    return this.view.get(EVAL_SCORECARD_VIEW.arm);
   }
-  private compare(...runIds: string[]): void {
-    if (runIds.join() === this.compared().join()) return this.split.close();
-    this.view.state.update((values) => {
+  /** The arm's trial open in the panel. The live matrix may leave a run behind, which is not one. */
+  private get openRun(): string {
+    return this.arm && this.view.get(EVAL_OPEN_RUN);
+  }
+  private get comparedLive(): readonly string[] {
+    return this.view.get(EVAL_SCORECARD_VIEW.compare);
+  }
+  private get comparing(): boolean {
+    return !this.openRun && this.comparedLive.length > 0;
+  }
+  /** Archived trials in the comparison. */
+  private get compared(): readonly string[] {
+    return this.arm ? [] : this.view.get(EVAL_BENCH_COMPARE);
+  }
+  /** Compares the picked trials here, where an arm stays one press away. */
+  private openComparison(values: ViewStateValues, runIds: readonly string[]): void {
+    const first = this.runs.data?.runs.find(({ id }) => id === runIds[0]);
+    const arm = this.arm || (first ? evalLiveRollupKey(first) : '');
+    clearEvalComparison(values);
+    showArm(values, arm);
+    values.set(EVAL_SCORECARD_VIEW.compare, runIds.slice(0, EVAL_COMPARE_LIVE_MAX));
+  }
+  private readonly compare = (...runIds: string[]): void => {
+    if (runIds.join() === this.compared.join()) return this.split.close();
+    this.view.update((values) => {
+      if (this.arm) showArm(values, '');
       values.set(EVAL_BENCH_COMPARE, runIds);
       values.set(EVAL_BENCH_FILE, '');
     });
-  }
-  /** A press on the row opens the trial, except on what the row itself offers. */
-  private readonly pressRow = (event: MouseEvent, trial: EvalBenchTrial): void => {
-    if (event.target instanceof Element && event.target.closest('a, button')) return;
-    this.compare(trial.runId);
   };
-  private trialButtons(trial: EvalBenchTrial, open: EvalBenchTrial | undefined) {
-    const expanded = this.compared().includes(trial.runId);
-    const pairs = open && open.runId !== trial.runId && sameBenchCase(open, trial);
-    return html`<button
-        data-testid="eval-open-bench-trial"
-        data-row-id=${trial.runId}
-        aria-expanded=${expanded}
-        @click=${() => this.compare(trial.runId)}
-      >
-        Compare
-      </button>
-      ${pairs && !expanded
-        ? html`<button
-            data-testid="eval-compare-with-open"
-            @click=${() => this.compare(open.runId, trial.runId)}
-          >
-            Add to comparison
-          </button>`
-        : nothing}`;
-  }
-  private groupBy(): EvalBenchGroupMode {
-    return this.view.state.get(EVAL_BENCH_GROUP_BY);
-  }
-  private setGroupBy(mode: EvalBenchGroupMode): void {
-    this.view.state.set(EVAL_BENCH_GROUP_BY, mode);
-  }
-  private trialHarness(trial: EvalBenchTrial) {
-    return resolveEvalHarnessIdentity({
-      harnessProfile: trial.harnessProfile,
-      runner: trial.runner,
-      route: trial.route,
-    });
-  }
-  private original(trial: EvalBenchTrial) {
-    const o = trial.original;
-    const saving = evalBenchCostSaving(trial);
-    return o
-      ? html`<strong>${o.model}</strong><br />
-          ${cost(o.usage.costUsd)} · ${display(o.usage.turns)} turns<br />
-          <small
-            >In ${display(o.usage.inputTokens)} / out ${display(o.usage.outputTokens)}<br />
-            Cache read ${display(o.usage.cacheReadTokens)} / write
-            ${display(o.usage.cacheWriteTokens)}</small
-          ><br />
-          ${saving === null
-            ? nothing
-            : html`<strong
-                  >${Math.abs(saving * 100).toFixed(1)}%
-                  ${saving >= 0 ? 'cheaper' : 'more expensive'}</strong
-                ><br />`}
-          <small
-            >${o.scope}<br />${o.startedAt} to ${o.completedAt}<br />
-            <a href=${`#run/${encodeURIComponent(o.runId)}`}
-              >Original run ${o.runId.slice(0, 8)}</a
-            ></small
-          >`
-      : html`<span
-          >${trial.reference.head ? 'Original usage not captured' : 'Original unavailable'}</span
-        >`;
-  }
-  private reviews(row: EvalBenchRollup) {
-    const text = evalBenchReviewsText(row);
-    return text ? html`<br /><small data-testid="eval-bench-reviews">${text}</small>` : nothing;
-  }
-  private refresh() {
-    return html`<button class="eval-button" @click=${() => void this.data.retry()}>
-      Refresh
-    </button>`;
-  }
+  /** Trials picked in one arm stay picked in the next, since a case is compared across arms. */
+  private readonly pressArm = (key: string): void => {
+    if (key === this.arm) return this.split.close();
+    this.view.update((values) => {
+      values.set(EVAL_BENCH_COMPARE, []);
+      showArm(values, key);
+    }, 'push');
+  };
+  private readonly backToArm = (): void => {
+    const run = this.openRun;
+    this.view.update((values) => showArm(values, this.arm), 'push');
+    void this.updateComplete.then(() =>
+      this.renderRoot
+        .querySelector<HTMLElement>(`[data-row-id="${CSS.escape(run || this.arm)}"]`)
+        ?.focus(),
+    );
+  };
+
   render() {
+    const runs = this.runs.data?.runs;
+    const live = (runs ?? []).filter(isEvalTrialRun);
+    const liveRows = filterEvalScorecardRuns(live, this.view);
+    const rollups = evalLiveRollups(liveRows);
     return this.split.render({
       testId: 'eval-bench-layout',
-      label: 'Trial comparison',
-      list: this.list(),
-      detail: () =>
-        html`<eval-bench-comparison-view
-          .bench=${this.data.state.data ?? null}
-        ></eval-bench-comparison-view>`,
-      runIds: this.compared(),
+      label: this.arm && !this.comparing ? 'Scorecard trials' : 'Trial comparison',
+      list: this.list(live, liveRows.length, rollups),
+      detail: () => this.detail(rollups),
+      runIds: this.openRun ? [this.openRun] : this.arm ? this.comparedLive : this.compared,
       // Its own pickers change the trials, and keep their focus while they do.
-      detailKey: 'comparison',
+      detailKey: this.openRun || (this.arm && !this.comparing ? this.arm : 'comparison'),
     });
   }
-  private list() {
-    const { data } = this.data.state;
-    const { state: view } = this.view;
-    const live = (this.runs.data?.runs ?? []).filter(isEvalTrialRun);
-    const archived = data?.trials ?? [];
-    const liveRows = filterEvalScorecardRuns(live, view);
+  private detail(rollups: readonly EvalLiveRollup[]) {
+    const runs = this.runs.data?.runs;
+    if (!this.arm)
+      return html`<eval-bench-comparison-view
+        .bench=${this.data.state.data ?? null}
+      ></eval-bench-comparison-view>`;
+    const back = renderEvalPanelBack('Back to arm', this.backToArm);
+    if (this.openRun) return this.panel.render({ runId: this.openRun, before: back });
+    if (this.comparing)
+      return html`<div class="run-panel">
+        ${back}<eval-live-comparison
+          .field=${EVAL_SCORECARD_VIEW.compare}
+          .runs=${runs ?? []}
+        ></eval-live-comparison>
+      </div>`;
+    return renderEvalScorecardArm({
+      view: this.view,
+      arm: this.arm,
+      row: rollups.find(({ key }) => key === this.arm),
+      runs: runs?.filter(isEvalTrialRun),
+      picks: this.picks,
+      open: (runId) => this.view.update((values) => openEvalRun(values, runId), 'push'),
+    });
+  }
+  private list(live: readonly RunListRow[], liveShown: number, rollups: readonly EvalLiveRollup[]) {
+    const { view } = this;
+    const archived = this.data.state.data?.trials ?? [];
     const trials = filterEvalBenchTrials(archived, view);
     const total = live.length + archived.length;
+    const filters = evalScorecardFilters(live, archived, view);
     return html`<div class="eval-cockpit eval-scroll">
       <div class="eval-panel-head">
         <p>Live trials of this gateway first, then the imported benchmark archive.</p>
-        ${this.refresh()}
+        <button class="eval-button" @click=${() => void this.data.retry()}>Refresh</button>
       </div>
       ${total
         ? renderEvalFilterBar({
             view,
-            groups: evalScorecardFilterGroups(live, archived, view),
+            groups: filters.shared,
+            elsewhere: filters.archive,
             placeholder: 'Case, PR, model, runner, harness or verdict',
-            shown: liveRows.length + trials.length,
+            shown: liveShown + trials.length,
             total,
             noun: 'trials',
             dated: archived.length > 0,
           })
         : nothing}
-      ${renderEvalLiveScorecards(evalLiveRollups(liveRows))} ${this.archive(trials)}
+      ${renderEvalLiveScorecards({ rows: rollups, selected: this.arm, press: this.pressArm })}
+      ${renderEvalBenchArchive({
+        view,
+        state: this.data.state,
+        trials,
+        filters: filters.archive,
+        runs: this.runs.data?.runs ?? [],
+        compared: this.compared,
+        compare: this.compare,
+      })}
+      ${this.arm || this.compared.length ? nothing : this.picks.bar(live)}
     </div>`;
-  }
-  /** The imported records, and one line when they are missing or can no longer be read. */
-  private archive(trials: EvalBenchTrial[]) {
-    const { data } = this.data.state;
-    const text =
-      evalBenchArchiveNotice(this.data.state) ?? (data ? null : 'Reading benchmark records…');
-    const notice = text
-      ? html`<section class="eval-panel archive-notice" data-testid="eval-bench-notice">
-          <h3>Benchmark archive</h3>
-          <p role="status">${text}</p>
-        </section>`
-      : nothing;
-    if (!data?.configured) return notice;
-    return html`${notice}
-      <section class="eval-panel">
-        <h3>${text ? 'Benchmark records read earlier' : 'Benchmark archive'}</h3>
-        <p>
-          Original before review is the main score; merged output is compared separately.
-          ${data.dataset ?? ''}
-        </p>
-        ${this.groupToggle()}
-      </section>
-      ${this.rollup(trials)}${this.trialTable(trials)}${this.failures(data)}`;
-  }
-  private groupToggle() {
-    const groupBy = this.groupBy();
-    return html`<div class="eval-group-toggle" role="group" aria-label="Grouping mode">
-      <span class="group-label">Group by</span>
-      <button
-        type="button"
-        class="chip ${groupBy === 'harness-model' ? 'active' : ''}"
-        data-testid="eval-bench-group-harness-model"
-        aria-pressed=${String(groupBy === 'harness-model')}
-        @click=${() => this.setGroupBy('harness-model')}
-      >
-        Harness × Model
-      </button>
-      <button
-        type="button"
-        class="chip ${groupBy === 'model' ? 'active' : ''}"
-        data-testid="eval-bench-group-model"
-        aria-pressed=${String(groupBy === 'model')}
-        @click=${() => this.setGroupBy('model')}
-      >
-        Model only
-      </button>
-    </div>`;
-  }
-  private rollup(trials: EvalBenchTrial[]) {
-    const rows = evalBenchRollups(trials, { groupBy: this.groupBy() });
-    return html`<section class="eval-panel">
-      <h3>Across cases</h3>
-      <p>
-        Solved = MATCHES-REF or ACCEPTABLE-ALT versus pre-review original. Mergeable is the judge's
-        separate yes/no assessment.
-      </p>
-      <div class="table-scroll">
-        <table data-testid="eval-bench-rollup">
-          <thead>
-            <tr>
-              <th>Harness × Model</th>
-              <th>Problem / arm</th>
-              <th>Cases / trials</th>
-              <th>Solved</th>
-              <th>Mergeable</th>
-              <th>Recorded cost</th>
-              <th>Turns</th>
-              <th>Unscored</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows.map(
-              (r) =>
-                html`<tr>
-                  <td data-testid="eval-bench-harness-model">
-                    <span class="harness-model-cell">
-                      <span
-                        class="harness-badge ${r.harnessInferred ? 'inferred' : ''}"
-                        title=${r.harnessInferred
-                          ? 'Inferred from historical record (no harnessProfile receipt)'
-                          : (r.harnessProfile?.label ?? r.harnessLabel ?? r.harnessId ?? '')}
-                        >${r.harnessId ?? 'legacy'}${r.harnessProfile?.extensionVersion
-                          ? ` v${r.harnessProfile.extensionVersion}`
-                          : r.harnessLabel?.includes('mixed versions')
-                            ? ' · mixed versions'
-                            : ''}</span
-                      >
-                      <span class="harness-sep">×</span>
-                      <strong>${r.model}</strong>
-                    </span>
-                  </td>
-                  <td>${r.problemType}<br /><small>${evalBenchArmText(r)}</small></td>
-                  <td>${r.cases} / ${r.trials}</td>
-                  <td>${r.solved} / ${r.scored}${this.reviews(r)}</td>
-                  <td>${r.mergeable} / ${r.mergeabilityKnown}</td>
-                  <td>
-                    ${r.pricedTrials ? cost(r.costUsd) : 'Unmetered'}<br /><small
-                      >${r.pricedTrials}/${r.trials} priced</small
-                    >
-                  </td>
-                  <td>
-                    ${r.measuredTurnTrials ? display(r.turns) : 'Not captured'}<br /><small
-                      >${r.measuredTurnTrials}/${r.trials} measured</small
-                    >
-                  </td>
-                  <td>${r.unscored}</td>
-                </tr>`,
-            )}
-          </tbody>
-        </table>
-      </div>
-      <p>
-        Counts are trials; repeats stay visible. Cost and turns include unscored attempts. Unknown
-        prices are excluded, never $0.
-      </p>
-    </section>`;
-  }
-  private trialTable(filtered: EvalBenchTrial[]) {
-    const { trials, undated } = sortEvalBenchTrials(
-      filtered,
-      this.runs.data?.runs ?? [],
-      this.view.state.get(EVAL_SORT),
-    );
-    const compared = this.compared();
-    const open = this.data.state.data?.trials.find((t) => t.runId === compared[0]);
-    return html`<section class="eval-panel">
-      <h3>Trials and pinned originals</h3>
-      ${undated
-        ? html`<p data-testid="eval-bench-undated">
-            ${undated} of ${trials.length} have no date, because this gateway does not list their
-            run. They come last, in archive order.
-          </p>`
-        : nothing}
-      <div class="table-scroll">
-        <table data-testid="eval-bench-trials">
-          <thead>
-            <tr>
-              <th>Case / Harness × Model</th>
-              <th>Vs pre-review original</th>
-              <th>Vs merged</th>
-              <th>Mergeability</th>
-              <th>Trial usage</th>
-              <th>Pinned original / measured saving</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${trials.map((t) => {
-              const harness = this.trialHarness(t);
-              return html`<tr
-                class="trial-row ${compared.includes(t.runId) ? 'selected' : ''}"
-                @click=${(event: MouseEvent) => this.pressRow(event, t)}
-              >
-                <td>
-                  <strong>${t.item}</strong><br />
-                  <span class="harness-model-cell" data-testid="eval-bench-trial-harness">
-                    <span
-                      class="harness-badge ${harness.inferred ? 'inferred' : ''}"
-                      title=${harness.inferred
-                        ? 'Inferred from historical record (no harnessProfile receipt)'
-                        : harness.label}
-                      >${harness.id}${t.harnessProfile?.extensionVersion
-                        ? ` v${t.harnessProfile.extensionVersion}`
-                        : ''}</span
-                    >
-                    <span class="harness-sep">×</span>
-                    <strong>${t.model}</strong>
-                  </span>
-                  <br />${this.trialButtons(t, open)}<br /><small
-                    >${t.area} · ${t.sizeClass} · ${evalBenchArmText(t)}</small
-                  ><br /><a href=${`#run/${encodeURIComponent(t.runId)}`}>${t.runId.slice(0, 8)}</a
-                  ><br /><small
-                    >${t.reference.base || 'Base unavailable'} →
-                    ${t.reference.head || 'Original unavailable'}</small
-                  >
-                </td>
-                <td>${evalBenchVerdictText(t)}</td>
-                <td>${t.verdictVsMerged ?? 'Unjudged'}</td>
-                <td>${t.unscored ? 'Unscored' : (t.mergeable ?? 'Not assessed')}</td>
-                <td>
-                  ${cost(t.usage.costUsd)} · ${display(t.usage.turns)} turns<br />${display(
-                    t.usage.wallMinutes,
-                  )}
-                  min<br />
-                  <small
-                    >In ${display(t.usage.inputTokens)} / out ${display(t.usage.outputTokens)}<br />Cache
-                    read ${display(t.usage.cacheReadTokens)} / write
-                    ${display(t.usage.cacheWriteTokens)}</small
-                  >
-                </td>
-                <td>${this.original(t)}</td>
-              </tr>`;
-            })}
-          </tbody>
-        </table>
-      </div>
-      ${!trials.length ? html`<p>No trials match these filters.</p>` : nothing}
-    </section>`;
-  }
-  private failures(data: EvalBenchResult) {
-    return html`<section class="eval-panel">
-      <details>
-        <summary>
-          Infrastructure failures (${data.infraFailures.length}), excluded from scores
-        </summary>
-        ${data.infraFailures.map(
-          (f) =>
-            html`<p>
-              ${f.item} · ${f.runId.slice(0, 8)} · ${f.failedStep}<br /><small>${f.error}</small>
-            </p>`,
-        )}
-      </details>
-    </section>`;
   }
   static styles = [
     evalCockpitStyles,
     evalFilterBarStyles,
     evalStickyStyles,
     evalSplitStyles,
+    evalArmBadgeStyles,
+    evalBenchTableStyles,
+    evalLiveScorecardStyles,
+    evalScorecardArmStyles,
+    evalRunPanelStyles,
+    evalComparePickStyles,
     css`
       :host {
         display: block;
@@ -431,69 +234,6 @@ export class EvalBenchView extends LitElement {
       small,
       p {
         overflow-wrap: anywhere;
-      }
-      .archive-notice {
-        border-style: dashed;
-      }
-      button {
-        background: #16162a;
-        color: #e0e0e8;
-        border: 1px solid #555570;
-        border-radius: 4px;
-        padding: 8px;
-      }
-      button {
-        cursor: pointer;
-      }
-      button:hover,
-      button[aria-expanded='true'],
-      .trial-row:hover {
-        background: ${unsafeCSS(colors.bgCardHover)};
-      }
-      .trial-row {
-        cursor: pointer;
-      }
-      .trial-row.selected {
-        ${unsafeCSS(selectedItemDeclarations)}
-      }
-      a {
-        color: #a5a8ff;
-      }
-      small,
-      p {
-        color: #a0a0b4;
-      }
-      .table-scroll {
-        overflow-x: auto;
-      }
-      table {
-        border-collapse: collapse;
-        width: 100%;
-        font-size: 12px;
-      }
-      th,
-      td {
-        padding: 12px;
-        text-align: left;
-        vertical-align: top;
-        border-bottom: 1px solid #303046;
-        min-width: 110px;
-      }
-      th {
-        color: #a5a8ff;
-      }
-      td:first-child {
-        min-width: 230px;
-      }
-      td:last-child {
-        min-width: 270px;
-      }
-      h3 {
-        margin-top: 0;
-      }
-      p {
-        font-size: 12px;
-        line-height: 1.6;
       }
     `,
   ];

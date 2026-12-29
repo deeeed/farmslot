@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import React from 'react';
 
 import { isStoreScreenshotMode } from '../../../lib/store-screenshot-mode';
@@ -79,6 +80,23 @@ export function SystemRow({
         value={diagnosticsRowSummary}
         valueTone={updateDownloaded ? 'warn' : undefined}
         onPress={onOpenSystemSheet}
+        isLast
+      />
+    </SettingsRowGroup>
+  );
+}
+
+export function SetupGuideRow() {
+  const router = useRouter();
+  return (
+    <SettingsRowGroup>
+      <SettingsActionRow
+        testID="settings-row-setup-guide"
+        icon="sparkles-outline"
+        iconColor={colors.accentHover}
+        title="Show intro & setup guide"
+        subtitle="How Farmslot works and how to connect"
+        onPress={() => router.push('/setup-guide')}
         isLast
       />
     </SettingsRowGroup>

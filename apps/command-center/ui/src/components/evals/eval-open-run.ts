@@ -1,5 +1,10 @@
-// The run open beside the live matrix, as the link keeps it.
-import { EVAL_DATASET_VIEW, type ViewStateField, viewTextField } from '@farmslot/protocol';
+// The run open beside an Evals list, as the link keeps it.
+import {
+  EVAL_DATASET_VIEW,
+  type ViewStateField,
+  type ViewStateValues,
+  viewTextField,
+} from '@farmslot/protocol';
 
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
 import { runInventoryHashFromDetail } from '../runs/run-detail-url-state.js';
@@ -17,3 +22,11 @@ export const EVAL_OPEN_RUN: ViewStateField<string> = {
     RUN.write(params, runId);
   },
 };
+
+const RUN_TAB = viewTextField('tab');
+
+/** Opens a run in the panel, on its diff if asked. */
+export function openEvalRun(values: ViewStateValues, runId: string, diff = false): void {
+  values.set(EVAL_OPEN_RUN, runId);
+  if (diff) values.set(RUN_TAB, 'diff');
+}

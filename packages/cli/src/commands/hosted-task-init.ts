@@ -25,6 +25,8 @@ import {
 } from '@farmslot/agent-runtime';
 import {
   DEVICE_INVENTORY_PLATFORMS,
+  EVAL_REVIEW_COMMENTS,
+  EVAL_REVIEW_REPORT,
   isExecutionTemplateReference,
   isRecord,
   isTemplateProvenance,
@@ -465,15 +467,32 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
       'TASK_INIT_POLICY_CHANGED',
       'Remove `acceptance.require: false` from the task terminal contract, then start the run again.',
     );
-  return hostedTerminalPolicy(
-    request.task,
-    resolve(isRecord(projectJson) ? projectJson.worker_terminal : undefined, flow, {
+  const configured = resolve(
+    isRecord(projectJson) ? projectJson.worker_terminal : undefined,
+    flow,
+    {
       mode,
       ...(request.scriptedCommand ? { scriptedCommand: true } : {}),
       ...(proof === true ? { proofMeasurement: true } : {}),
       ...(noRecipes ? { noRecipes: true } : {}),
-    }),
+    },
   );
+  // Blind review trials run as no-recipe `dev` tasks that leave only these two review files.
+  // Match the whole command: a project may give its own dev report the same name.
+  const reviewOutput = {
+    report: EVAL_REVIEW_REPORT,
+    artifacts: [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS],
+  };
+  if (
+    !request.scriptedCommand &&
+    flow === 'dev' &&
+    noRecipes &&
+    isDeepStrictEqual(terminalContract?.commands.complete, reviewOutput)
+  ) {
+    for (const command of ['complete', 'no-change'] as const)
+      configured.commands[command] = reviewOutput;
+  }
+  return hostedTerminalPolicy(request.task, configured);
 }
 
 export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResult> {

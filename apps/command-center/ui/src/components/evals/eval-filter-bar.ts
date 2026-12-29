@@ -18,6 +18,8 @@ import { renderEvalSort } from './eval-sort.js';
 export interface EvalFilterBarInput {
   view: ViewStateContext;
   groups: readonly EvalFilterGroup[];
+  /** Filters shown further down the page, which this bar still counts and clears. */
+  elsewhere?: readonly EvalFilterGroup[];
   placeholder: string;
   shown: number;
   total: number;
@@ -49,15 +51,26 @@ function renderSelect(view: ViewStateContext, { field, label, options }: EvalFil
   >`;
 }
 
+/** Filters of one part of a list, apart from the bar above all of it. */
+export function renderEvalFilterGroups(view: ViewStateContext, groups: readonly EvalFilterGroup[]) {
+  return groups.length
+    ? html`<div class="eval-filters" data-testid="eval-part-filters">
+        ${groups.map((group) => renderSelect(view, group))}
+      </div>`
+    : nothing;
+}
+
 export function renderEvalFilterBar(input: EvalFilterBarInput) {
-  const { view, groups, placeholder, shown, total, noun, dated, extra = nothing } = input;
+  const { view, groups, elsewhere = [], placeholder, shown, total, noun, dated } = input;
+  const { extra = nothing } = input;
+  const every = [...groups, ...elsewhere];
   const search = view.get(EVAL_FILTER_VIEW.search);
-  const active = evalActiveFilterCount(groups, view) + (search.trim() ? 1 : 0);
+  const active = evalActiveFilterCount(every, view) + (search.trim() ? 1 : 0);
   // Two lists can stand side by side, and each folds alone. A list may keep its filters out of
   // the link, but never whether they are folded.
   const fold = viewToggleField('folds', `evalFilters:${noun}`, false);
   const folded = browserViewState.get(fold);
-  const clear = () => view.update((values) => clearEvalFilterGroups(groups, values), 'replace');
+  const clear = () => view.update((values) => clearEvalFilterGroups(every, values), 'replace');
   const toggle = html`<button
     class="eval-button"
     data-testid="eval-filters-toggle"
@@ -120,13 +133,19 @@ export const evalFilterBarStyles = css`
   }
   .eval-filters label {
     display: grid;
+    /* A long model or harness name is cut in its own box and never widens the page. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     min-width: 0;
-    max-width: 100%;
+    max-width: min(100%, 220px);
     font-size: 12px;
+  }
+  .eval-filters select {
+    text-overflow: ellipsis;
   }
   .eval-filters .eval-search {
     flex: 1 1 240px;
+    max-width: 100%;
   }
   .eval-filters :is(input, select) {
     box-sizing: border-box;
@@ -143,6 +162,7 @@ export const evalFilterBarStyles = css`
   @media (max-width: 640px) {
     .eval-filters label {
       flex: 1 1 calc(33% - 12px);
+      max-width: 100%;
     }
     .eval-filters .eval-search {
       flex-basis: 100%;

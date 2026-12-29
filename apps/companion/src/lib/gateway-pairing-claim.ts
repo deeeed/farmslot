@@ -15,6 +15,11 @@ export function claimPairing(data: string): PairingClaim {
   return 'claimed';
 }
 
+/** From the claim, prompt included, until it is released: no other sign-in may change profiles. */
+export function isPairingRunning(): boolean {
+  return pairingRunning;
+}
+
 export function releasePairing(): void {
   pairingRunning = false;
 }

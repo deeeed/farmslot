@@ -2,18 +2,52 @@
 import { css, html, unsafeCSS } from 'lit';
 
 import type { EvalsTab } from '@farmslot/protocol';
+import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { colors } from '../../styles/theme-tokens.js';
-import { safeLsGet, safeLsRemove, safeLsSet } from '../../utils/storage.js';
+import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 
 const DISMISSED_KEY = 'farmslot:evals-guide-dismissed';
 
-export const evalGuideOpen = (): boolean => safeLsGet(DISMISSED_KEY) !== 'true';
+/** What the operator last chose; null before any choice. */
+export function evalGuideChoice(): boolean | null {
+  const dismissed = safeLsGet(DISMISSED_KEY);
+  return dismissed === null ? null : dismissed !== 'true';
+}
 
 /** Where storage is blocked the choice lasts as long as the page. */
 export function setEvalGuideOpen(open: boolean): void {
-  if (open) safeLsRemove(DISMISSED_KEY);
-  else safeLsSet(DISMISSED_KEY, 'true');
+  safeLsSet(DISMISSED_KEY, String(!open));
+}
+
+/**
+ * How many rows a list is known to hold. A saved or half-read list can say this gateway is in use,
+ * but only a complete read says it is empty.
+ */
+export function evalKnownCount<T>(
+  state: ResourceQueryState<T>,
+  count: (data: T) => number,
+  complete = state.status === 'ready',
+): number | undefined {
+  const held = state.data && count(state.data);
+  return held || complete ? held : undefined;
+}
+
+/** One list read in full. A gateway that sends no changes for it answers `unsupported` with the rows. */
+export function evalListIsRead({ status, error }: ResourceQueryState<unknown>): boolean {
+  return status === 'ready' || (status === 'unsupported' && !error);
+}
+
+/**
+ * Whether the guide starts open for someone who never chose: only on a gateway that holds neither a
+ * dataset nor a live trial. Null until both lists are read, unless one already answers.
+ */
+export function evalGuideStartsOpen(
+  datasets: number | undefined,
+  trials: number | undefined,
+): boolean | null {
+  if (datasets || trials) return false;
+  return datasets === undefined || trials === undefined ? null : true;
 }
 
 const STEPS: readonly { tab: EvalsTab; title: string; text: string; action: string }[] = [

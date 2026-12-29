@@ -12,7 +12,11 @@ import {
   EXECUTION_TEMPLATE_CATALOG_FILE,
   type ExecutionTemplateCatalogSnapshot,
 } from '@farmslot/agent-runtime';
-import type { WorkerTerminalContractDocument } from '@farmslot/protocol';
+import {
+  EVAL_REVIEW_COMMENTS,
+  EVAL_REVIEW_REPORT,
+  type WorkerTerminalContractDocument,
+} from '@farmslot/protocol';
 
 import { fixture } from '../../test/helpers/project-doctor.js';
 
@@ -671,7 +675,10 @@ test('hosted trial selects transported candidate bytes without changing the node
  * A static-binding pack, pool and checkout on this machine, so the real
  * `runHostedTaskInit` resolves the node's terminal policy from them.
  */
-function hostedNode(t: TestContext) {
+function hostedNode(
+  t: TestContext,
+  workerTerminal: Record<string, unknown> = { acceptance: { require: true } },
+) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-proof-node-')));
   const checkout = path.join(root, 'checkout');
   const pack = path.join(root, 'projects/fixture');
@@ -684,12 +691,12 @@ function hostedNode(t: TestContext) {
       name: 'fixture',
       task_dir: 'tasks',
       execution_templates: { sources: [] },
-      worker_terminal: { acceptance: { require: true } },
+      worker_terminal: workerTerminal,
       qa: { profiles: [{ id: 'proof', title: 'Proof QA', template_id: 'qa/default' }] },
     }),
   );
   const sha256: Record<string, string> = {};
-  for (const flow of ['qa', 'fix-bug']) {
+  for (const flow of ['qa', 'fix-bug', 'dev']) {
     const template = path.join(pack, `templates/worker/${flow}.md`);
     fs.writeFileSync(template, `# ${flow}\n\n- [ ] Observe\n`);
     sha256[flow] = createHash('sha256').update(fs.readFileSync(template)).digest('hex');
@@ -866,4 +873,53 @@ test('a proof measurement cannot reach the node outside the QA worker contract',
     { ...proof, acceptance: { require: false } },
   ])
     await assert.rejects(node.init('qa', tampered).result, refused);
+});
+
+// Live blocker on review trials f0b5b92d and fdf814da: the gateway swaps in the
+// review outputs after it resolves the project's dev contract.
+test('the node accepts the blind review contract only from a no-recipe dev trial', async (t) => {
+  const node = hostedNode(t);
+  const dev = nodeContract('dev', { noRecipes: true });
+  const output = {
+    report: EVAL_REVIEW_REPORT,
+    artifacts: [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS],
+  };
+  const weaker = { ...output, artifacts: [EVAL_REVIEW_REPORT] };
+  const withCommands = (
+    contract: WorkerTerminalContractDocument,
+    commands: Partial<WorkerTerminalContractDocument['commands']>,
+  ) => ({ ...contract, commands: { ...contract.commands, ...commands } });
+  const review = withCommands(dev, { complete: output, 'no-change': output });
+  await assert.rejects(node.init('dev', review, false, []).result, policyAccepted);
+  await assert.rejects(node.init('dev', dev, false, []).result, policyAccepted);
+
+  // With recipes the acceptance waiver is refused first, so also send an unwaived contract.
+  const unwaived = withCommands(nodeContract('dev'), { complete: output, 'no-change': output });
+  await assert.rejects(node.init('dev', review, false, ['core']).result, policyRefused);
+  await assert.rejects(node.init('dev', unwaived, false, ['core']).result, policyRefused);
+  await assert.rejects(node.init('dev', unwaived).result, policyRefused);
+  await assert.rejects(node.init('dev', review, true, []).result, policyRefused);
+  // Only the scripted check separates this contract from the accepted scripted policy.
+  const scripted = withCommands(nodeContract('dev', { scriptedCommand: true }), {
+    complete: output,
+    'no-change': output,
+  });
+  await assert.rejects(node.init('dev', scripted, true, []).result, policyRefused);
+  for (const commands of [
+    { complete: weaker },
+    { 'no-change': weaker },
+    { 'no-change': dev.commands['no-change'] },
+  ])
+    await assert.rejects(
+      node.init('dev', withCommands(review, commands), false, []).result,
+      policyRefused,
+    );
+});
+
+test('a project dev report named like the review report keeps its own policy', async (t) => {
+  const complete = { report: EVAL_REVIEW_REPORT, artifacts: [EVAL_REVIEW_REPORT] };
+  const node = hostedNode(t, { acceptance: { require: true }, flows: { dev: { complete } } });
+  const dev = nodeContract('dev', { noRecipes: true });
+  const own = { ...dev, commands: { ...dev.commands, complete } };
+  await assert.rejects(node.init('dev', own, false, []).result, policyAccepted);
 });

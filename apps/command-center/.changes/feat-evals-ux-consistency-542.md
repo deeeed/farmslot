@@ -1,0 +1,1 @@
+- `prove-evals-consistency.mjs` proves the shared runner badges, the scorecard and case run panels, archive filters and the guide of an empty gateway in a real browser. `prove-evals-page.mjs` and `prove-evals-ux.mjs` can run in independent parts.

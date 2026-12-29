@@ -77,6 +77,8 @@ export function evalRunHarnessProfile(
 
 export interface EvalLiveRollup {
   key: string;
+  /** The trials behind the row, in the order they were given. */
+  runIds: string[];
   profile: string;
   armMode: EvalArmMode | null;
   /** Recipe libraries the trials named, sorted. */
@@ -102,6 +104,7 @@ export interface EvalLiveRollup {
 function emptyRollup(run: EvalLiveRun, key: string): EvalLiveRollup {
   return {
     key,
+    runIds: [],
     profile: evalRunProfile(run),
     armMode: evalRunArmMode(run),
     libraries: [],
@@ -122,6 +125,7 @@ function emptyRollup(run: EvalLiveRun, key: string): EvalLiveRollup {
 
 function addTrial(row: EvalLiveRollup, run: EvalLiveRun): void {
   row.trials++;
+  row.runIds.push(run.id);
   row[evalRunOutcome(run)]++;
   const rounds = evalRunFixRounds(run);
   if (rounds && (rounds.state === 'pass' || rounds.state === 'issues')) {
@@ -137,18 +141,23 @@ function addTrial(row: EvalLiveRollup, run: EvalLiveRun): void {
     if (!row.libraries.includes(library)) row.libraries.push(library);
 }
 
+/** Names the scorecard a trial counts in. A link keeps it, so it holds no order and no count. */
+export function evalLiveRollupKey(run: EvalLiveRun): string {
+  return JSON.stringify([
+    evalRunProfile(run),
+    evalRunArmMode(run),
+    run.metrics.runner ?? '',
+    evalRunHarnessProfile(run),
+    evalRunModel(run),
+  ]);
+}
+
 /** One scorecard per task profile, arm mode, runner, harness and model. Runs that are not trials are left out. */
 export function evalLiveRollups(runs: readonly EvalLiveRun[]): EvalLiveRollup[] {
   const rows = new Map<string, EvalLiveRollup>();
   for (const run of runs) {
     if (!isEvalTrialRun(run)) continue;
-    const key = JSON.stringify([
-      evalRunProfile(run),
-      evalRunArmMode(run),
-      run.metrics.runner ?? '',
-      evalRunHarnessProfile(run),
-      evalRunModel(run),
-    ]);
+    const key = evalLiveRollupKey(run);
     let row = rows.get(key);
     if (!row) rows.set(key, (row = emptyRollup(run, key)));
     addTrial(row, run);
@@ -163,6 +172,23 @@ export function evalLiveRollups(runs: readonly EvalLiveRun[]): EvalLiveRollup[] 
       a.harness.localeCompare(b.harness) ||
       (a.armMode ?? '').localeCompare(b.armMode ?? ''),
   );
+}
+
+/**
+ * The review verdicts of a scorecard, apart from the trials without one: a pass rate over the
+ * reviewed trials alone would otherwise read as one over all of them.
+ */
+export function evalLiveReviewView(
+  row: Pick<EvalLiveRollup, 'trials' | 'active' | 'reviewed' | 'passed' | 'fixRounds'>,
+): { verdict: string; unreviewed: string } {
+  const { trials, active, reviewed, passed, fixRounds } = row;
+  if (!reviewed)
+    return { verdict: active ? 'No review verdict yet' : 'Unreviewed', unreviewed: '' };
+  const rate = Math.round((100 * passed) / reviewed);
+  return {
+    verdict: `${passed}/${reviewed} passed (${rate}%) · ${fixRounds} fix round${fixRounds === 1 ? '' : 's'}`,
+    unreviewed: reviewed < trials ? `${trials - reviewed} unreviewed` : '',
+  };
 }
 
 /** What both apps print on a live scorecard. */

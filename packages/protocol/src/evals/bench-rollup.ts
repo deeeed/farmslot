@@ -34,8 +34,10 @@ export interface EvalBenchRollupOptions {
   groupBy?: EvalBenchRollupGroupBy;
 }
 
-/** Adds what a trial measured to its arm, whatever its verdict. */
+/** Adds what a trial ran on and measured to its arm, whatever its verdict. */
 function addMeasures(row: EvalBenchRollup, trial: EvalBenchTrial): void {
+  if (row.trials === 1 && trial.runner) row.runner = trial.runner;
+  else if (row.runner !== trial.runner) delete row.runner;
   if (trial.reviewOutput) {
     const { trials: reviewed, findings } = row.reviews ?? { trials: 0, findings: 0 };
     row.reviews = { trials: reviewed + 1, findings: findings + trial.reviewOutput.findings };
