@@ -47,16 +47,11 @@ interface CachedManifest {
 const manifestCache = new Map<string, CachedManifest>();
 const manifestInFlight = new Map<string, Promise<CachedManifest | null>>();
 
-function errorCode(error: unknown): string | undefined {
+function errorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
     return error.code;
   }
-  return undefined;
-}
-
-function isRetryableFsError(error: unknown): boolean {
-  const code = errorCode(error);
-  return code !== undefined && RETRYABLE_FS_CODES.has(code);
+  return '';
 }
 
 async function readGitCommitSha(repoRoot: string): Promise<string | null> {
@@ -276,10 +271,7 @@ export async function serveUiBundleRoute(
   options?: { uiDistDir?: string; repoRoot?: string },
 ): Promise<boolean> {
   const urlPath = (req.url ?? '').split('?')[0];
-  if (!isUiBundleRoute(urlPath)) {
-    return false;
-  }
-
+  if (!isUiBundleRoute(urlPath)) return false;
   const method = req.method ?? 'GET';
   if (method !== 'GET' && method !== 'HEAD') {
     sendJson(res, 405, { error: 'Method not allowed' });
@@ -405,7 +397,7 @@ export async function serveUiBundleRoute(
     });
     return true;
   } catch (error) {
-    if (isRetryableFsError(error)) {
+    if (RETRYABLE_FS_CODES.has(errorCode(error))) {
       const failedSignature =
         error && typeof error === 'object' && 'failedSignature' in error
           ? (error as { failedSignature?: string }).failedSignature
@@ -437,8 +429,16 @@ export const STATIC_UI_CSP =
 
 /** A file's stats, or undefined when no regular file is there. */
 function regularFile(path: string): Stats | undefined {
-  const stats = statSync(path, { throwIfNoEntry: false });
-  return stats?.isFile() ? stats : undefined;
+  try {
+    const stats = statSync(path, { throwIfNoEntry: false });
+    return stats?.isFile() ? stats : undefined;
+  } catch (error) {
+    // Still a missing file to the client. Only a fault that no request path can cause is logged.
+    if (!['ENAMETOOLONG', 'ELOOP'].includes(errorCode(error))) {
+      console.error(`[static-ui] could not stat ${path}: ${(error as Error).message}`);
+    }
+    return undefined;
+  }
 }
 
 /**
