@@ -61,6 +61,8 @@ export interface RunReplayStepHooks {
    * (resumeBlockedRunWhoseWorkerContinued), not only finished.
    */
   acceptRunningBlockedAttempt?: boolean;
+  /** The caller just handed work to the retained worker: monitor it, never relaunch over it. */
+  continuesRetainedWorker?: boolean;
   /** Operator-approved fallback account label committed atomically with replay. */
   providerAccountLabel?: string | null;
   /** True when an operator-approved provider fallback explicitly updates the run's native profile. */

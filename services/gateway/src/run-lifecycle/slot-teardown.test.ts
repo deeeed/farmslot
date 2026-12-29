@@ -2342,6 +2342,31 @@ test('a cancelled blind trial whose Git restore fails keeps the slot held for re
   assert.equal(slotRow?.cleanup_run_id, RUN_ID, 'occupied-slot recovery retries the restore');
 });
 
+test('the retry of a cancelled blind trial gives the slot up before returning its checkout', async () => {
+  asFinishedBlindTrial();
+  configuredResources = slotRuntimeResources();
+  shutdownHookNotSent = true;
+  const cancel = defaultCancelCollaborators();
+  await cancel.releaseCapabilities(run);
+  await cancel.releaseSlot(run);
+  assert.equal(slotRow?.lifecycle, 'held');
+  assert.equal(slotRow?.cleanup_run_id, RUN_ID);
+
+  shutdownHookNotSent = false;
+  // As workspaceProtectedReason: a checkout its cancelled run still owns is never recovered.
+  onIdleReturn = () => {
+    idleReturnResult =
+      slotRow?.current_run_id === RUN_ID
+        ? { kind: 'unavailable', reason: 'Use the owner-bound cancelled-run release action' }
+        : { kind: 'ready' };
+  };
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
+  assert.equal(idleReturnCalls, 1);
+  assert.equal(slotRow?.lifecycle, 'ready');
+  assert.equal(slotRow?.current_run_id, null);
+  assert.equal(slotRow?.cleanup_run_id ?? null, null);
+});
+
 test('the engine cleans up a successful CI end that deferred no slot release', async () => {
   const { makeRun } = await import('../run-engine/test-fixtures.js');
   Object.assign(

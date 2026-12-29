@@ -125,7 +125,7 @@ export async function resolveAndValidateReplayPlan(
     previousMonitorSignal.status === 'blocked';
   const evalCanRestartFromPrepare = shouldRerouteEvalReplayToPrepare({
     evalExperiment: Boolean(existing.engineState?.evalExperiment),
-    adoptedLiveWorker: Boolean(adoptedTaskSignal),
+    adoptedLiveWorker: Boolean(adoptedTaskSignal || hooks.continuesRetainedWorker),
     targetIdx,
     prepareIdx,
     monitorIdx,
@@ -178,7 +178,9 @@ export async function resolveAndValidateReplayPlan(
     replayStepName !== PS.FIND_SLOT &&
     shouldRerouteEvalReplayToPrepare({
       evalExperiment: Boolean(existing.engineState?.evalExperiment),
-      adoptedLiveWorker: Boolean(adoptedTaskSignal || blockedAttempt),
+      adoptedLiveWorker: Boolean(
+        adoptedTaskSignal || blockedAttempt || hooks.continuesRetainedWorker,
+      ),
       targetIdx,
       prepareIdx,
       monitorIdx,

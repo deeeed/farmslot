@@ -494,7 +494,9 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     const retainedCandidate = Boolean(run.engineState?.evalExperiment?.blind?.firstOutput);
     const returnsToIdle =
       run.status === 'done' || retainedCandidate || parksOnRelease || preWorkerFailure;
-    if (!blocker && returnsToIdle) {
+    // Recovery refuses a checkout a cancelled run still owns, so a cancelled run gives the slot up
+    // first and returns the checkout below, as its cancel does. Trying here would hold it forever.
+    if (!blocker && returnsToIdle && run.status !== 'cancelled') {
       const before = await readSlotRow(slotId);
       const { reuseSafeIdleSlot } = await import('../../run-lifecycle/safe-idle-slot.js');
       // Worker/resource shutdown is confirmed; keep the named owner through safe recovery.

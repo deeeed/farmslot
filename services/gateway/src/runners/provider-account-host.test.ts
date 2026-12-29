@@ -14,6 +14,10 @@ import type { SlotVars } from '@farmslot/slot-config';
 import { withSlotCommandExecutor } from '../core/exec-scope.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { handleNodeResponse } from '../fleet/node-rpc.js';
+import {
+  NodeSupportPendingError,
+  pendingDeliveryTimeoutResult,
+} from '../node-support/delivery-wait.js';
 import { resourceRevisions } from '../resources/revisions.js';
 
 import {
@@ -21,6 +25,7 @@ import {
   hostListEligibleLabels,
   hostMarkAccountExhausted,
   hostProbeIdentity,
+  hostSelectProviderAccount,
 } from './provider-account-host.js';
 
 const remoteVars: SlotVars = {
@@ -242,6 +247,24 @@ test('write operations do not retry on ENOENT returned by the launched CLI and k
   );
   assert.equal(invocations, 1);
   assert.equal(observedSelect, false);
+});
+
+test('a support bundle still being delivered is reported as pending, not as bad CLI output', async () => {
+  const pending = new NodeSupportPendingError(
+    'node support bundle 7da76488 for dev-slot-1 still being delivered after 15000ms (activating; 0 of 10619672 bytes left to send, 1223 files)',
+  );
+  await assert.rejects(
+    withSlotCommandExecutor(
+      async () => pendingDeliveryTimeoutResult(124, pending),
+      () =>
+        hostSelectProviderAccount({
+          vars: remoteVars,
+          slotId: remoteVars.slotId,
+          provider: 'claude',
+        }),
+    ),
+    (error) => error === pending,
+  );
 });
 
 test('unreported connected node probe prefers configured candidate and exposes discovered root for bundle remapping', async (t) => {

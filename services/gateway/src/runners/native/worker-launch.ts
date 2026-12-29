@@ -30,6 +30,7 @@ import { shellQuote } from '../../core/tmux.js';
 import type { BlindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { blindNativeLaunch, nativeCodexRuntimeDir } from '../../evals/blind-native-worker.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
+import { retryPendingNodeSupport } from '../../run-engine/transient-step-retry.js';
 import { resolveRunnerEffort, taskRecipeTrustEnvironment } from '../launch-command.js';
 import { hostResolveProviderAccount } from '../provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL, type ResolvedProviderAccount } from '../provider-accounts.js';
@@ -198,13 +199,15 @@ export async function prepareNativeWorkerLaunch(
   let accountLabel = input.accountLabel;
   let launchAccountLabel: string | null | undefined;
   if (input.prepareAccount && !input.profile) {
-    const account = await resolveRunnerAccountForDispatch({
-      vars,
-      runnerId: runner,
-      slotId: vars.slotId,
-      forcedLabel: accountLabel,
-      privacyTier: effectiveWorkerPrivacyTier(input),
-    });
+    const account = await retryPendingNodeSupport(() =>
+      resolveRunnerAccountForDispatch({
+        vars,
+        runnerId: runner,
+        slotId: vars.slotId,
+        forcedLabel: accountLabel,
+        privacyTier: effectiveWorkerPrivacyTier(input),
+      }),
+    );
     if (!account && accountLabel)
       throw new Error('This native runner does not support named account binding');
     resolvedAccount = account?.account;
