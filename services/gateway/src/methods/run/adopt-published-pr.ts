@@ -16,6 +16,7 @@ import {
   type Run,
   type RunAdoptPublishedPrParams,
   type RunAdoptPublishedPrResult,
+  type RunDecision,
   type RunGatePrerequisiteReason,
   sameEvidenceAttestationApprover,
 } from '@farmslot/protocol';
@@ -45,9 +46,13 @@ import {
   assertMatchingPublication,
   assertPublicationRun,
   assertSameAdoption,
-  continuationHold,
   heldAtAdoption,
 } from './publication-adoption-checks.js';
+import {
+  continuationHold,
+  continuePastHold,
+  type SupersededHold,
+} from './publication-adoption-continuation.js';
 import {
   comparePublishedContent,
   type PublishedContentComparison,
@@ -137,6 +142,25 @@ function continuationEffectRefusals(
       prerequisite: 'lifecycle',
       message: `${effect.name}: ${effect.detail}`,
     }));
+}
+
+/** The live checks, read as if the hold this retry continues past were already gone. */
+async function continuationRefusals(
+  run: Run,
+  hold: RunDecision | undefined,
+  approver: PublicationAdopter,
+  { continuationRefusals: read }: PublicationAdoptionDependencies,
+): Promise<RunGatePrerequisiteReason[]> {
+  const continuing = hold
+    ? { ...run, decisions: run.decisions.filter((decision) => decision.id !== hold.id) }
+    : run;
+  try {
+    return await (read ?? adoptedPublicationContinuationRefusals)(
+      runForAdopter(continuing, approver),
+    );
+  } catch (error) {
+    return unavailableReadiness(error);
+  }
 }
 
 export async function runAdoptPublishedPr(
@@ -304,9 +328,7 @@ export async function runAdoptPublishedPr(
   }
   let completed = false;
   let acceptedResultDecisionId: string | null = null;
-  let supersededHold:
-    | { decisionId: string; stepName: 'complete' | 'finalize'; identity: string }
-    | undefined;
+  let supersededHold: SupersededHold | undefined;
   let teardownSlotId: string | null = null;
   return withRunTransition<RunAdoptPublishedPrResult>(initial.id, async () => {
     const currentApprover = authorize();
@@ -376,23 +398,10 @@ export async function runAdoptPublishedPr(
     const continuationIdentity = adoptionIdentity(run);
     // A hold this adoption's own continuation ran into waits on the checks read again here.
     const refusedHold = continuationHold(run, receipt!, approver);
-    const continuing = refusedHold
-      ? { ...run, decisions: run.decisions.filter((decision) => decision.id !== refusedHold.id) }
-      : run;
-    try {
-      result.refusals = await (
-        dependencies.continuationRefusals ?? adoptedPublicationContinuationRefusals
-      )(runForAdopter(continuing, approver));
-    } catch (error) {
-      result.refusals = unavailableReadiness(error);
-    }
+    result.refusals = await continuationRefusals(run, refusedHold, approver, dependencies);
     if (result.refusals.length) return { ...result, continuation: 'refused' };
     if (refusedHold) {
-      supersededHold = {
-        decisionId: refusedHold.id,
-        stepName: refusedHold.payload.stoppedAt === 'complete' ? 'complete' : 'finalize',
-        identity: continuationIdentity,
-      };
+      supersededHold = { hold: refusedHold, identity: continuationIdentity };
       return result;
     }
     const { publishCompletedRun } = await import('./lifecycle-control.js');
@@ -505,31 +514,8 @@ export async function runAdoptPublishedPr(
         return { ...result, run, continuation: 'resumed' as const };
       }
       if (supersededHold) {
-        const { decisionId, stepName, identity } = supersededHold;
-        const { continuePRCompletionStep } = await import('./replay-step.js');
-        // The replay supersedes the hold and runs the refused step again, which checks its own gate.
-        const { run, continued } = await continuePRCompletionStep(
-          initial.id,
-          stepName,
-          emit,
-          async () => {
-            const latest = getRun(initial.id);
-            return (
-              latest !== undefined &&
-              adoptionIdentity(latest) === identity &&
-              sameEvidenceAttestationApprover(authorize(), approver)
-            );
-          },
-        );
-        // An identical concurrent adoption may have continued it first.
-        const superseded = run.decisions.some(
-          (decision) => decision.id === decisionId && decision.resolvedAction === 'superseded',
-        );
-        return {
-          ...result,
-          run,
-          continuation: continued || superseded ? ('resumed' as const) : ('waiting' as const),
-        };
+        const sameApprover = () => sameEvidenceAttestationApprover(authorize(), approver);
+        return continuePastHold(supersededHold, result, sameApprover, emit);
       }
       if (!completed) return result;
       // Release can join another machine/run transition; never hold those keys here.

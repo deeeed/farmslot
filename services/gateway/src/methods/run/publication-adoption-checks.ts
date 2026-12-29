@@ -3,20 +3,13 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   type HumanPublicationAdoptionReceipt,
-  isHeldForResultDecision,
-  isStaleReceiptSendBackHold,
   parseGitHubPullUrl,
-  pendingResultDecision,
   type PublicationAdopter,
-  refusedCompletionStep,
-  type ResultDecision,
   type Run,
   type RunDecision,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../../core/method-error.js';
-import { skipsDeterministicChecksForAdoptedMergedPr } from '../../run-engine/deterministic-gate-read.js';
-import { isNoCodeTerminalDisposition } from '../../tasks/worker-signals.js';
 
 export function adoptionIdentity(run: Run): string {
   return JSON.stringify({
@@ -113,37 +106,4 @@ export function heldAtAdoption(run: Run, held: RunDecision, adoptedAt: string): 
       isDeepStrictEqual(decision.payload.delivered, delivered) &&
       decision.createdAt <= adoptedAt,
   );
-}
-
-/**
- * The hold a refused COMPLETE or FINALIZE raised while it continued this adoption, as when a gateway
- * restart cut in right after the receipt was saved (run 2a2127e0). A person already attested that the
- * merged PR is this run's publication, so a retry reads the live checks again instead of waiting on
- * that hold. A person still decides a hold that was there before the adoption, one from a later
- * generation, and one refused on anything but a declared check or the run's own state.
- */
-export function continuationHold(
-  run: Run,
-  adoption: HumanPublicationAdoptionReceipt,
-  adopter: PublicationAdopter,
-): ResultDecision | undefined {
-  const held =
-    isHeldForResultDecision(run) && !isStaleReceiptSendBackHold(run)
-      ? pendingResultDecision(run)
-      : undefined;
-  if (
-    !held ||
-    refusedCompletionStep(run)?.name !== held.payload.stoppedAt ||
-    adopter.subjectKind === 'service' ||
-    !skipsDeterministicChecksForAdoptedMergedPr(adoption) ||
-    isNoCodeTerminalDisposition(run.metrics.disposition) ||
-    (run.engineState?.generation ?? 0) !== adoption.generation ||
-    heldAtAdoption(run, held, adoption.adoptedAt)
-  )
-    return undefined;
-  const reasons = held.payload.refusal?.reasons ?? [];
-  return reasons.length > 0 &&
-    reasons.every(({ prerequisite }) => ['deterministic', 'lifecycle'].includes(prerequisite))
-    ? held
-    : undefined;
 }

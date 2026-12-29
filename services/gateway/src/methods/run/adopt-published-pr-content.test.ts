@@ -32,7 +32,7 @@ Object.assign(process.env, {
 test.after(() => rm(scratch, { recursive: true, force: true }));
 await import('../../runtime/mock-pty.test-support.js');
 const { runAdoptPublishedPr } = await import('./adopt-published-pr.js');
-const { continuationHold } = await import('./publication-adoption-checks.js');
+const { continuationHold } = await import('./publication-adoption-continuation.js');
 const { differingPatchFiles } = await import('./publication-content-match.js');
 const { createRun, getRun, updateRun } = await import('../../runs/store.js');
 const { makeReadyGatePackage, deleteTestRunIfPresent, retainRunFixture } =
@@ -922,15 +922,18 @@ async function refusedAfterRestart(
     pr?: GithubOverrides['pr'];
     reasons?: RunGatePrerequisiteReason[];
     heldFirst?: boolean;
+    stoppedAt?: 'complete' | 'finalize';
   } = {},
 ) {
+  const stoppedAt = options.stoppedAt ?? 'finalize';
+  const unreached: readonly string[] = FLOW_STEPS.dev.slice(FLOW_STEPS.dev.indexOf(stoppedAt));
   const run = await ownedSlotRun(t, {
     ticketOrPr: 'TEST-567',
     status: 'human-gating',
     engineState: { generation: 1 },
     steps: FLOW_STEPS.dev.map((name) => ({
       name,
-      status: ['finalize', 'ci-watch'].includes(name) ? 'pending' : 'done',
+      status: unreached.includes(name) ? 'pending' : 'done',
     })),
     output: {
       capturedAt: new Date().toISOString(),
@@ -956,19 +959,19 @@ async function refusedAfterRestart(
     updateRun(run.id, {
       status: 'completing',
       steps: getRun(run.id)!.steps.map((step) =>
-        step.name === 'finalize'
+        step.name === stoppedAt
           ? {
               ...step,
               status: 'failed',
               detail: 'Refused.',
               outputs: { gatePrerequisiteRefusal: { reasons: options.reasons ?? [STALE_CHECK] } },
             }
-          : step.name === 'ci-watch'
+          : unreached.includes(step.name)
             ? { ...step, status: 'skipped' }
             : step,
       ),
     });
-    assert.ok(await holdRunForResultDecision(run.id, 'finalize', 'Refused.'));
+    assert.ok(await holdRunForResultDecision(run.id, stoppedAt, 'Refused.'));
   };
   const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
   if (options.heldFirst) {
@@ -981,7 +984,8 @@ async function refusedAfterRestart(
     await refuse();
   }
   await tick();
-  // A second restart presents the same hold again under another id.
+  // The output is captured again, then a second restart presents the hold again under another id.
+  updateRun(run.id, { output: { ...getRun(run.id)!.output!, manifestDigest: 'recaptured' } });
   await representResultDecisions([getRun(run.id)!]);
   // The gateway's frozen copy of the dispatch contract, which a replay restores to the slot.
   const inputs = path.join(path.dirname(run.taskFile!), 'inputs');
@@ -1017,34 +1021,30 @@ function assertStillHeld(before: Run, label: string) {
   assert.equal(after.steps.find((step) => step.name === 'finalize')?.status, 'failed', label);
 }
 
-test('an attested retry continues past the hold a restart left after the adoption', async (t) => {
-  const held = await refusedAfterRestart(t);
-  const holdId = openDecisions(held)[0].id;
-  const [first, second] = await Promise.all([
-    runAdoptPublishedPr(attestedRequest(held), noop, live()),
-    runAdoptPublishedPr(attestedRequest(held), noop, live()),
-  ]);
-  for (const result of [first, second]) {
-    assert.deepEqual(result.refusals, []);
-    assert.equal(result.continuation, 'resumed');
-  }
-  const run = getRun(held.id)!;
-  assert.equal(run.status, 'completing');
-  assert.deepEqual(openDecisions(run), []);
-  assert.equal(
-    run.decisions.find((decision) => decision.id === holdId)?.resolvedAction,
-    'superseded',
-  );
-  assert.equal(run.steps.find((step) => step.name === 'finalize')?.status, 'pending');
-  assert.equal(run.engineState?.generation, 2, 'two identical retries replay the step once');
-  assert.equal(run.slotId, held.slotId);
-  assert.deepEqual(
-    run.engineState?.publishGate?.humanPublicationAdoption,
-    held.engineState?.publishGate?.humanPublicationAdoption,
-  );
-  // The refused step passes its own gate now, stale receipt and all.
-  await assert.rejects(startFinalize(run.id), /finalization started/);
-});
+for (const stoppedAt of ['finalize', 'complete'] as const)
+  test(`an attested retry continues past the ${stoppedAt} hold a restart left after the adoption`, async (t) => {
+    const held = await refusedAfterRestart(t, { stoppedAt });
+    const [first, second] = await Promise.all([
+      runAdoptPublishedPr(attestedRequest(held), noop, live()),
+      runAdoptPublishedPr(attestedRequest(held), noop, live()),
+    ]);
+    for (const result of [first, second]) {
+      assert.deepEqual(result.refusals, []);
+      assert.equal(result.continuation, 'resumed');
+    }
+    const run = getRun(held.id)!;
+    assert.deepEqual(openDecisions(run), []);
+    assert.equal(run.steps.find((step) => step.name === stoppedAt)?.status, 'pending');
+    assert.equal(run.engineState?.generation, 2, 'two identical retries replay the step once');
+    assert.equal(run.slotId, held.slotId);
+    assert.deepEqual(
+      run.engineState?.publishGate?.humanPublicationAdoption,
+      held.engineState?.publishGate?.humanPublicationAdoption,
+    );
+    // The refused step passes its own gate now, stale receipt and all.
+    if (stoppedAt === 'finalize')
+      await assert.rejects(startFinalize(run.id), /finalization started/);
+  });
 
 type HoldOptions = Parameters<typeof refusedAfterRestart>[1];
 const refusedWith = (prerequisite: RunGatePrerequisiteReason['prerequisite'], code: string) => ({

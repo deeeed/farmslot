@@ -1687,26 +1687,32 @@ describe('buildLaunchCommand', () => {
 
   it('turns skills off for a blind review trial on fresh launch and reload, and nowhere else', () => {
     const flags = {
-      claude: "'--disable-slash-commands' '--setting-sources' 'project'",
+      claude: '--disable-slash-commands --setting-sources project',
       codex: 'skills.include_instructions=false',
       pi: '${FARMSLOT_BLIND_NO_SKILLS:+--no-skills}',
     };
     const vars = makeVars({ dispatchCmd: '' });
     const boundary = { capsule: '/synthetic/capsule', baseSha: 'a'.repeat(40) };
-    const commands = (runner: string, blindTrialBoundary?: typeof boundary) => [
-      buildLaunchCommand(vars, runner, null, PROMPT, { blindTrialBoundary }),
-      buildLaunchCommand(
-        makeVars({ dispatchCmd: 'cd {repo} && {runner_path} {safety_flags}' }),
-        runner,
-        null,
-        PROMPT,
-        { blindTrialBoundary, claudeUsesDispatchCmd: true },
-      ),
-      buildRunnerSessionReloadCommand(vars, runner, null, 'sess-1', { blindTrialBoundary }),
-    ];
+    // The boundary quotes the worker's own command again.
+    const unquoted = (command: string) => command.replace(/['\\]+/gu, '');
+    const commands = (runner: string, blindTrialBoundary?: typeof boundary) =>
+      [
+        buildLaunchCommand(vars, runner, null, PROMPT, { blindTrialBoundary }),
+        buildLaunchCommand(
+          makeVars({ dispatchCmd: 'cd {repo} && {runner_path} {safety_flags}' }),
+          runner,
+          null,
+          PROMPT,
+          { blindTrialBoundary, claudeUsesDispatchCmd: true },
+        ),
+        buildRunnerSessionReloadCommand(vars, runner, null, 'sess-1', { blindTrialBoundary }),
+      ].map(unquoted);
     for (const [runner, flag] of Object.entries(flags)) {
-      for (const command of commands(runner, { ...boundary, ...{ noSkills: true } }))
+      for (const command of commands(runner, { ...boundary, ...{ noSkills: true } })) {
         assert.ok(command.includes(flag), `${runner}: ${command}`);
+        // Without its settings install, Claude would read the operator's instructions again.
+        if (runner === 'claude') assert.ok(!command.includes('continuing without hooks'));
+      }
       for (const command of commands(runner)) assert.ok(!command.includes(flag), runner);
       // Pi decides at run time, from a name only a review trial's boundary sets.
       for (const command of commands(runner, boundary))

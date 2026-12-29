@@ -1855,15 +1855,22 @@ test('worker settings carry only a bypass-permissions answer the operator gave',
 test('only a blind review trial leaves the operator instructions out of worker settings', () => {
   const home = temporaryDirectory(path.join(os.tmpdir(), 'obs-user-instructions-'));
   const env = { HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
-  const blind = { ...env, FARMSLOT_BLIND_NO_SKILLS: '1' };
-  const { repo, claudeSettingsPath } = installToTempDir('claude', undefined, blind);
-  const excludes = () => JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8')).claudeMdExcludes;
-  assert.deepEqual(excludes(), [
+  fs.mkdirSync(env.CLAUDE_CONFIG_DIR);
+  const hooks = { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'house-rules' }] }] };
+  fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ hooks }));
+  const { repo, claudeSettingsPath } = installToTempDir('claude', undefined, env);
+  const settings = () => fs.readFileSync(claudeSettingsPath, 'utf8');
+  assert.match(settings(), /house-rules/);
+  assert.equal(JSON.parse(settings()).claudeMdExcludes, undefined);
+  installToTempDir('claude', repo, { ...env, FARMSLOT_BLIND_NO_SKILLS: '1' });
+  assert.doesNotMatch(settings(), /house-rules/);
+  assert.deepEqual(JSON.parse(settings()).claudeMdExcludes, [
     path.join(home, '.claude/CLAUDE.md'),
     path.join(home, '.claude/rules/**'),
   ]);
   installToTempDir('claude', repo, { ...env, FARMSLOT_BLIND_NO_SKILLS: '' });
-  assert.equal(excludes(), undefined);
+  assert.match(settings(), /house-rules/);
+  assert.equal(JSON.parse(settings()).claudeMdExcludes, undefined);
 });
 
 test('worker prompt hooks replace owned copies on reinstall', () => {

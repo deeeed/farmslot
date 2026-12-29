@@ -963,7 +963,9 @@ function mergeClaudeSettings(settingsPath, markerPath, hookCommand, statusComman
   else delete settings.skipDangerousModePermissionPrompt;
   delete settings.claudeMdExcludes;
   Object.assign(settings, claudeOperatorInstructionSettings(process.env));
-  const inheritedEntries = userSettings.hooks?.UserPromptSubmit;
+  // A prompt hook can add the operator's instructions to every prompt.
+  const inheritedEntries =
+    process.env.FARMSLOT_BLIND_NO_SKILLS === '1' ? [] : userSettings.hooks?.UserPromptSubmit;
   const inheritedHooks = (Array.isArray(inheritedEntries) ? inheritedEntries : []).flatMap(
     (entry) => {
       const hooks = (Array.isArray(entry.hooks) ? entry.hooks : [])

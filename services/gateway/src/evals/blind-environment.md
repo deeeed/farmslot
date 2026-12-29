@@ -251,7 +251,8 @@ only in the user's `settings.json` (`env` or `apiKeyHelper`) is not loaded. An o
 `skipDangerousModePermissionPrompt` reaches a terminal worker through the farm's `--settings` file,
 so Claude does not stop at that warning. Both launches also name the operator's `CLAUDE.md` and rules
 in the `claudeMdExcludes` setting: Claude reads every parent directory's `.claude/CLAUDE.md`, so a
-checkout below the home directory would find them again. Its `/compact` command is off as well;
+checkout below the home directory would find them again. The terminal launch also leaves out the
+operator's `UserPromptSubmit` hooks, and does not start if its settings cannot be installed. Its `/compact` command is off as well;
 automatic compaction still runs. Other runners have no such switch here.
 
 Isolation also parks the ignored `.agents/skills`, `.claude/skills`, `.skills-cache`,
