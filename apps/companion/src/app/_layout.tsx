@@ -141,10 +141,7 @@ function CompanionRootLayout() {
             <Stack.Screen name="pair" options={{ title: 'Pair Companion' }} />
             <Stack.Screen name="setup-guide" options={{ title: 'Guide', headerShown: false }} />
             <Stack.Screen name="preview" options={{ title: 'Preview', headerShown: false }} />
-            {/* Leaves the back stack once a gateway grants access, so Back never returns to it. */}
-            <Stack.Protected guard={renderAccess === 'none'}>
-              <Stack.Screen name="onboarding" options={{ title: 'Welcome', headerShown: false }} />
-            </Stack.Protected>
+            <Stack.Screen name="onboarding" options={{ title: 'Welcome', headerShown: false }} />
             <Stack.Protected guard={farm || renderAccess === 'none'}>
               {/* One tab navigator: a link pushed into the tabs (a deep link to /fleet) reuses it. */}
               <Stack.Screen

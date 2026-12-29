@@ -82,6 +82,14 @@ export function NativeConnectionScreen({
               <Text style={styles.link}>Try the preview</Text>
             </Pressable>
             <Pressable
+              testID="companion-connection-intro"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.push('/setup-guide')}
+            >
+              <Text style={styles.link}>Show intro</Text>
+            </Pressable>
+            <Pressable
               testID="companion-connection-settings"
               accessibilityRole="button"
               hitSlop={8}

@@ -28,7 +28,10 @@ const SLIDES = {
   features: FeaturesSlide,
 } as const;
 
-/** Swipeable intro. `first-run` leads into the connection guide; `replay` returns to where it opened. */
+/**
+ * Swipeable intro. `first-run` is replaced by what it leads to, so Back from the workspace never
+ * returns to it; `replay` keeps the screen it was opened from.
+ */
 export function OnboardingScreen({ mode }: { mode: 'first-run' | 'replay' }) {
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -55,11 +58,13 @@ export function OnboardingScreen({ mode }: { mode: 'first-run' | 'replay' }) {
   };
   const connect = () => {
     void markSeen();
-    router.push('/connection');
+    if (mode === 'replay') router.dismissTo('/connection');
+    else router.replace('/connection');
   };
   const preview = () => {
     void markSeen();
-    router.push('/preview');
+    if (mode === 'replay') router.push('/preview');
+    else router.replace('/preview');
   };
   const skip = () => {
     void markSeen();
