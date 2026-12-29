@@ -58,6 +58,8 @@ export function deriveClaimsFromInput(
         ? input.manifest.artifacts
         : []) as RecipeArtifactManifestEntry[],
       segments: input.claims!.recording.segments,
+      recordingStatus: input.claims!.recording.status,
+      recordingReason: input.claims!.recording.reason,
       judgments,
       timelines: indexRecordingTimelines(Object.values(input.timelines)),
       codeReviewCertified,

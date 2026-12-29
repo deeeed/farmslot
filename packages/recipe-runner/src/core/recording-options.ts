@@ -1,4 +1,8 @@
-import { DEFAULT_RECORDED_EVIDENCE_POLICY } from '@farmslot/protocol';
+import {
+  DEFAULT_RECORDED_EVIDENCE_POLICY,
+  type RecordedEvidenceState,
+  type RecordingSegmentRef,
+} from '@farmslot/protocol';
 
 import type {
   RecipeRecordingOptions,
@@ -88,4 +92,20 @@ function normalizeVideoRecordingMode(mode: unknown): { mode: 'off' | 'full-run' 
     );
   }
   throw new Error(`recordVideo mode must be full-run or off, got ${JSON.stringify(mode)}.`);
+}
+
+/** What the finished run's ledger states about its recording. */
+export function recordedEvidenceState(
+  { mode, reason }: ResolvedVideoOptions,
+  required: boolean,
+  segments: RecordingSegmentRef[],
+  interrupted: boolean,
+): RecordedEvidenceState {
+  const captured = segments.length ? 'complete' : 'failed';
+  const off = required ? 'explicit-off' : 'not-required';
+  return {
+    status: mode === 'off' ? off : interrupted ? 'incomplete' : captured,
+    ...(reason ? { reason } : {}),
+    segments,
+  };
 }

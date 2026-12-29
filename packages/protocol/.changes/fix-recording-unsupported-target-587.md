@@ -1,0 +1,1 @@
+- A visual judgment receipt must name a recorded moment or a retained file with its digest. One that names neither no longer qualifies.

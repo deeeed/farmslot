@@ -4,27 +4,25 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { validateRecordedEvidencePackage } from '@farmslot/adapter-sdk/evidence';
 import {
   deriveRunLifecycleView,
   HUMAN_GATE_DECISION_TYPE,
   reasonWithoutRemedy,
-  RECIPE_ACTION_MANIFEST_SCHEMA_URL,
   type RecipeClaimEvidence,
+  type RecipeVisualJudgmentReceipt,
+  recordedEvidenceClosureIdentity,
   type RecordedEvidencePackageInput,
   type RecordedEvidenceState,
+  reviewedVisualFiles,
 } from '@farmslot/protocol';
-import {
-  createRecipeRunner,
-  createStandardCoreAdapters,
-  createStandardUiAdapters,
-  readRecordedEvidencePackage,
-} from '@farmslot/recipe-runner';
 
 import { writeAcceptanceVisualPackage } from './acceptance-package.test-support.js';
 import {
   assessRecordedAcceptance,
   describeUnsatisfiedClaimVerdictPolicy,
 } from './acceptance-proof.js';
+import { runScreenshotProof, UNSUPPORTED_REASON } from './screenshot-proof.test-support.js';
 import { makeRun } from './test-fixtures.js';
 
 function makeClaim(
@@ -379,90 +377,118 @@ test('assessRecordedAcceptance emits structured claim-verdict reason with specif
   );
 });
 
-test('a UI package from a target that cannot record satisfies publication; explicit-off does not', async (t) => {
-  const unsupportedReason = 'Physical iOS video capture is not supported.';
-  const press = { action: 'ui.press', intent: 'Open the market', selector: '#open', next: 'shown' };
-  const shown = {
-    action: 'ui.wait_for',
-    intent: 'The market is shown',
-    selector: '#market',
-    proves: ['AC-1'],
-    next: 'done',
-  };
-  const end = { action: 'end', status: 'pass' };
-  const schema = {
-    type: 'object',
-    properties: { selector: { type: 'string' } },
-    additionalProperties: false,
-  };
-  const assess = async (recording: { unsupportedReason?: string }) => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'acceptance-unsupported-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    const runner = createRecipeRunner({
-      actionManifest: {
-        $schema: RECIPE_ACTION_MANIFEST_SCHEMA_URL,
-        actions: {
-          end: { description: 'Finish.', examples: [end] },
-          'ui.press': { description: 'Tap the app.', schema, examples: [press] },
-          'ui.wait_for': { description: 'Check the app.', schema, examples: [shown] },
-        },
-      },
-      hud: false,
-      defaultSource: { kind: 'operator', trust: 'trusted' },
-      adapters: [
-        ...createStandardCoreAdapters({ actions: ['end'] }),
-        ...createStandardUiAdapters({
-          actions: ['ui.press', 'ui.wait_for'],
-          transport: { execute: async () => ({ found: true }) },
-        }),
-      ],
-      recording,
-    });
-    const artifactsDir = path.join(root, 'artifacts');
-    await runner.run({
-      recipeDocument: {
-        $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
-        title: 'Open a market',
-        proofTargets: [{ id: 'AC-1', claim: 'The market opens.', proofMode: 'state' }],
-        workflow: { entry: 'open', nodes: { open: press, shown, done: end } },
-      },
-      projectRoot: root,
-      artifactsDir,
-      recordVideo: 'off',
-      ...(recording.unsupportedReason ? {} : { recordingReason: 'Operator turned it off.' }),
-    });
-    const { input } = await readRecordedEvidencePackage(artifactsDir);
-    assert.ok(input.claims);
-    const { reasons } = assessRecordedAcceptance({
-      run: makeRun({ status: 'blocked' }),
-      acceptance: {
-        criteria: input.claims.criteria.map(({ id, text, proofMode }) => ({ id, text, proofMode })),
-        ledger: input.claims,
-        issues: [],
-      },
-      inputs: [input],
-    });
-    return { recording: input.claims.recording, reasons };
-  };
+type ScreenshotProof = Awaited<ReturnType<typeof runScreenshotProof>>;
 
-  const unsupported = await assess({ unsupportedReason });
-  assert.deepEqual(unsupported.recording, {
+function assessProof(
+  { input, claims }: ScreenshotProof,
+  receipts: RecipeVisualJudgmentReceipt[] = [],
+) {
+  return assessRecordedAcceptance({
+    run: { ...makeRun({ status: 'blocked' }), visualJudgmentReceipts: receipts },
+    acceptance: {
+      criteria: claims.criteria.map(({ id, text, proofMode }) => ({ id, text, proofMode })),
+      ledger: claims,
+      issues: [],
+    },
+    inputs: [input],
+    visualJudgmentReceiptIds: receipts.map(({ id }) => id),
+  });
+}
+
+const personReceipt = (
+  { input, claims }: ScreenshotProof,
+  reviewedFiles?: RecipeVisualJudgmentReceipt['reviewedFiles'],
+): RecipeVisualJudgmentReceipt => ({
+  id: 'review-1',
+  runId: 'run-1',
+  claimId: 'AC-1',
+  recipeRunId: claims.recipeRunId,
+  closureIdentity: recordedEvidenceClosureIdentity(input),
+  snapshotIdentity: 'captured',
+  verdict: 'confirmed',
+  moments: claims.criteria[0]!.moments,
+  approver: { principalId: 'person', credentialId: 'credential', displayName: 'Reviewer' },
+  judgedAt: '2026-12-29T00:00:00Z',
+  ...(reviewedFiles ? { reviewedFiles } : {}),
+});
+
+const claimVerdictMessages = (reasons: ReturnType<typeof assessProof>['reasons']) =>
+  reasons.map(({ code, evidencePolicy, message }) => [code, evidencePolicy, message]);
+
+test('a screenshot-backed visual claim publishes after review on a target that cannot record', async (t) => {
+  const proof = await runScreenshotProof(t, { unsupportedReason: UNSUPPORTED_REASON });
+  assert.equal(proof.result.status, 'pass');
+  assert.deepEqual(proof.claims.recording, {
     status: 'not-required',
-    reason: unsupportedReason,
+    reason: UNSUPPORTED_REASON,
     segments: [],
   });
-  assert.deepEqual(unsupported.reasons, []);
+  const [claim] = proof.claims.criteria;
+  assert.deepEqual(
+    [claim?.proofMode, claim?.verdict, claim?.evidence, claim?.moments],
+    ['visual', 'awaiting-review', ['market.png'], []],
+  );
+  const validation = validateRecordedEvidencePackage(proof.input);
+  assert.equal(validation.status, 'valid', JSON.stringify(validation.findings));
 
-  const off = await assess({});
-  assert.equal(off.recording.status, 'explicit-off');
-  assert.deepEqual(off.reasons, [
-    {
-      code: 'evidence-policy-unsatisfied',
-      prerequisite: 'evidence',
-      evidencePolicy: 'claim-verdict',
-      message:
-        'Video recording was turned off (explicit-off); recording is required for publication.',
-      actionId: 'hold',
-    },
+  // The screenshot makes the claim reviewable. It never proves it.
+  assert.deepEqual(claimVerdictMessages(assessProof(proof).reasons), [
+    [
+      'evidence-policy-unsatisfied',
+      'claim-verdict',
+      '1 visual claim awaiting human or vision review (AC-1).',
+    ],
+  ]);
+
+  const files = reviewedVisualFiles(proof.input, 'AC-1');
+  assert.deepEqual(
+    files.map((file) => file.path),
+    ['market.png'],
+  );
+  const reviewed = assessProof(proof, [personReceipt(proof, files)]);
+  assert.deepEqual(reviewed.reasons, []);
+  assert.equal(reviewed.acceptance.ledger?.criteria[0]?.verdict, 'proven');
+
+  // A receipt that names no media promotes nothing.
+  for (const reviewedFiles of [undefined, []]) {
+    const blind = assessProof(proof, [personReceipt(proof, reviewedFiles)]);
+    assert.equal(blind.acceptance.ledger?.criteria[0]?.verdict, 'awaiting-review');
+    assert.notDeepEqual(blind.reasons, []);
+  }
+});
+
+test('a state claim publishes without review on a target that cannot record', async (t) => {
+  const proof = await runScreenshotProof(t, {
+    unsupportedReason: UNSUPPORTED_REASON,
+    proofMode: 'state',
+  });
+  assert.deepEqual(assessProof(proof).reasons, []);
+});
+
+test('a visual claim without a screenshot stays weak on a target that cannot record', async (t) => {
+  const proof = await runScreenshotProof(t, {
+    unsupportedReason: UNSUPPORTED_REASON,
+    screenshot: false,
+  });
+  assert.equal(proof.claims.recording.status, 'not-required');
+  assert.equal(proof.claims.criteria[0]?.verdict, 'weak');
+  assert.equal(validateRecordedEvidencePackage(proof.input).status, 'valid');
+  assert.deepEqual(claimVerdictMessages(assessProof(proof).reasons), [
+    ['evidence-policy-unsatisfied', 'claim-verdict', '1 recorded claim has weak evidence (AC-1).'],
+  ]);
+});
+
+test('recording turned off on a recordable target stays weak and blocked despite a screenshot', async (t) => {
+  const proof = await runScreenshotProof(t, {});
+  assert.equal(proof.claims.recording.status, 'explicit-off');
+  assert.deepEqual(proof.claims.criteria[0]?.evidence, ['market.png']);
+  assert.equal(proof.claims.criteria[0]?.verdict, 'weak');
+  assert.equal(validateRecordedEvidencePackage(proof.input).status, 'valid');
+  assert.deepEqual(claimVerdictMessages(assessProof(proof).reasons), [
+    [
+      'evidence-policy-unsatisfied',
+      'claim-verdict',
+      '1 recorded claim has weak evidence (AC-1); video recording was turned off (explicit-off).',
+    ],
   ]);
 });

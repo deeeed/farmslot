@@ -106,7 +106,11 @@ import {
   removePartialRunVideoOutput,
 } from './recording-cleanup.js';
 import { boundRecording } from './recording-limits.js';
-import { type ResolvedVideoOptions, resolveVideoRecording } from './recording-options.js';
+import {
+  recordedEvidenceState,
+  type ResolvedVideoOptions,
+  resolveVideoRecording,
+} from './recording-options.js';
 import { startSegmentedRecording } from './recording-segments.js';
 import { RecipeResolutionError } from './resolution-error.js';
 import {
@@ -946,6 +950,12 @@ class DefaultRecipeRunner implements RecipeRunner {
         'recording-derivatives.json',
         JSON.stringify(derivativeIssues),
       );
+    const recording = recordedEvidenceState(
+      videoOptions,
+      recordingRequired,
+      segments,
+      captureInterruption !== undefined,
+    );
     const claims: RecipeClaimLedger = {
       schemaVersion: 2,
       recipeRunId,
@@ -955,22 +965,11 @@ class DefaultRecipeRunner implements RecipeRunner {
         trace,
         artifacts: artifactWriter.list(),
         segments,
+        recordingStatus: recording.status,
+        recordingReason: recording.reason,
         timelines,
       }),
-      recording: {
-        status:
-          videoOptions.mode === 'off'
-            ? recordingRequired
-              ? 'explicit-off'
-              : 'not-required'
-            : captureInterruption
-              ? 'incomplete'
-              : segments.length
-                ? 'complete'
-                : 'failed',
-        ...(videoOptions.reason ? { reason: videoOptions.reason } : {}),
-        segments,
-      },
+      recording,
     };
     const claimsPath = await writeFileWithinRoot(
       artifactsDir,

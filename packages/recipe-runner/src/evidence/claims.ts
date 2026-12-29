@@ -8,6 +8,7 @@ import {
   type RecipeClaimVerdict,
   type RecipeRecordingTimelineDocument,
   type RecipeVisualJudgment,
+  type RecordedEvidenceState,
   type RecordingSegmentRef,
   validateRecipeClaimDeclarations,
   validVisualJudgmentReason,
@@ -35,6 +36,9 @@ export interface DeriveRecipeClaimsInput {
   trace: readonly ProofTraceEntry[];
   artifacts: readonly RecipeArtifactManifestEntry[];
   segments: readonly RecordingSegmentRef[];
+  /** The ledger's recording state; only an unsupported target lets a screenshot stand in for video. */
+  recordingStatus?: RecordedEvidenceState['status'];
+  recordingReason?: string;
   timelines?: ReadonlyMap<string, RecipeRecordingTimelineDocument>;
   judgments?: readonly RecipeVisualJudgment[];
   /** Gateway review authority: the publication review certifies the package head. */
@@ -132,7 +136,6 @@ export function deriveRecipeClaims(
         : momentData.some((moment) => moment.timing === 'untimed')
           ? 'untimed'
           : 'measured';
-    let verdict = engineVerdict(input, { proofMode, recipeNodes, indices, evidenceClass, timing });
     const evidence = claimEvidenceFiles(
       input,
       new Set(momentData.flatMap((moment) => moment.segments.map((segment) => segment.videoPath))),
@@ -143,6 +146,8 @@ export function deriveRecipeClaims(
       ]),
       recipeNodes,
     );
+    const own = { recipeNodes, indices, evidence };
+    let verdict = engineVerdict(input, { proofMode, evidenceClass, timing, ...own });
     const moments = momentData.flatMap(({ traceIndex, segments }) =>
       segments.map((segment) => ({
         recipeRunId: input.recipeRunId,
@@ -239,9 +244,10 @@ const usesCurrentRule = ({ proofRule = PROOF_INFERENCE_VERSION }: DeriveRecipeCl
 /** The claim's own verdict before a person's judgment and its children. */
 function engineVerdict(
   input: DeriveRecipeClaimsInput,
-  claim: Pick<RecipeClaimEvidence, 'proofMode' | 'recipeNodes' | 'evidenceClass' | 'timing'> & {
-    indices: readonly (number | null)[];
-  },
+  claim: Pick<
+    RecipeClaimEvidence,
+    'proofMode' | 'recipeNodes' | 'evidenceClass' | 'timing' | 'evidence'
+  > & { indices: readonly (number | null)[] },
 ): RecipeClaimVerdict {
   const { proofMode, indices } = claim;
   // ADR-062 Amendment 18: no node proves a review claim; only a certified code review does.
@@ -250,7 +256,26 @@ function engineVerdict(
   if (!claim.recipeNodes.length || indices.includes(null)) return 'missing';
   if (usesCurrentRule(input) && claim.evidenceClass === 'unverified') return 'missing';
   if (proofMode === 'state') return 'proven';
-  return claim.timing === 'outside-recording' ? 'weak' : 'awaiting-review';
+  return claim.timing !== 'outside-recording' || screenshotReplacesVideo(input, claim.evidence)
+    ? 'awaiting-review'
+    : 'weak';
+}
+
+/**
+ * A provider declared that this target cannot record, and the claim retains a screenshot to judge.
+ * A run with UI nodes is `not-required` only on such a target; without UI nodes it always can be,
+ * so those runs do not qualify.
+ */
+function screenshotReplacesVideo(
+  { recordingStatus, recordingReason, nodes, artifacts }: DeriveRecipeClaimsInput,
+  evidence: readonly string[],
+): boolean {
+  return (
+    recordingStatus === 'not-required' &&
+    Boolean(recordingReason?.trim()) &&
+    [...nodes.values()].some(({ action }) => action.startsWith('ui.')) &&
+    artifacts.some(({ type, path }) => type === 'screenshot' && evidence.includes(path))
+  );
 }
 
 /**

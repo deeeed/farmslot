@@ -38,18 +38,20 @@ const { collectRunGateReadiness, readGateRecordedEvidence, refreshRunGateReadine
 const { readRunRecordedEvidence } = await import('./evidence-review.js');
 const { captureRunOutput } = await import('../../run-completion/output.js');
 
-export async function fixture(t: TestContext) {
+export async function fixture(t: TestContext, packageFiles?: Record<string, string | Buffer>) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'visual-claim-review-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { files } = JSON.parse(
-    await readFile(
-      new URL(
-        '../../../../../packages/recipe-runner/test/fixtures/visual-review-package.json',
-        import.meta.url,
-      ),
-      'utf8',
-    ),
-  ) as { files: Record<string, string> };
+  const { files } = packageFiles
+    ? { files: packageFiles }
+    : (JSON.parse(
+        await readFile(
+          new URL(
+            '../../../../../packages/recipe-runner/test/fixtures/visual-review-package.json',
+            import.meta.url,
+          ),
+          'utf8',
+        ),
+      ) as { files: Record<string, string> });
   const prefix = 'artifacts/recipe-runs/attempt/';
   const inventory: ArtifactRef[] = [];
   for (const [file, bytes] of Object.entries({
@@ -73,9 +75,10 @@ export async function fixture(t: TestContext) {
   const legacy = (await readRecordedEvidencePackage(directory)).input;
   const writer = new JsonArtifactWriter(directory);
   const fixtureManifest: { artifacts: RecipeArtifactManifestEntry[] } = JSON.parse(
-    files['artifact-manifest.json']!,
+    String(files['artifact-manifest.json']),
   );
-  for (const artifact of fixtureManifest.artifacts) writer.register(artifact);
+  for (const artifact of fixtureManifest.artifacts)
+    if (artifact.path !== 'evidence-manifest.json') writer.register(artifact);
   await writer.writeEvidenceManifest(legacy.claims!);
   await writer.write('pass');
   inventory.push({ path: `${prefix}evidence-manifest.json`, purpose: 'evidence' });
@@ -1009,4 +1012,37 @@ test('a person Issue is a qualified Send back Issue until a later Looks right re
     f.dependencies,
   );
   assert.deepEqual(qualifiedVisualIssues(getRun(f.run.id)!, f.input), []);
+});
+
+test('a person judges a retained screenshot when the target could not record', async (t) => {
+  const { runScreenshotProof, UNSUPPORTED_REASON } =
+    await import('../../run-engine/screenshot-proof.test-support.js');
+  const review = async (screenshot: boolean) => {
+    const proof = await runScreenshotProof(t, {
+      unsupportedReason: UNSUPPORTED_REASON,
+      screenshot,
+    });
+    const names = await fsPromises.readdir(proof.directory, { recursive: true });
+    const files: Record<string, Buffer> = {};
+    for (const name of names)
+      if ((await fsPromises.stat(path.join(proof.directory, name))).isFile())
+        files[name] = await readFile(path.join(proof.directory, name));
+    const f = await fixture(t, files);
+    return {
+      input: f.input,
+      result: runReviewVisualClaim({ ...f.params, claimId: 'AC-1' }, () => {}, f.dependencies),
+    };
+  };
+  const { input, result } = await review(true);
+  const { receipt } = await result;
+  assert.deepEqual(receipt.moments, []);
+  assert.deepEqual(receipt.reviewedFiles, [
+    { path: 'market.png', digest: input.artifactDigests['market.png'] },
+  ]);
+  assert.match(String(receipt.reviewedFiles?.[0]?.digest), /[a-f0-9]{64}/u);
+
+  await assert.rejects(
+    (await review(false)).result,
+    /Only an eligible visual expectation with passing assertions can be reviewed/u,
+  );
 });

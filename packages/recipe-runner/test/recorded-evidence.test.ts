@@ -352,6 +352,51 @@ test('visual evidence waits for review and refers to this attempt without stored
   assert.equal(deriveRecipeClaims({ ...visual, segments: [] })[0]?.verdict, 'weak');
 });
 
+test('a screenshot stands in for video only when a UI run declared its target unsupported', () => {
+  const recordingReason = 'Physical iOS video capture is not supported.';
+  const uiNodes = new Map([...nodes, ['open', { action: 'ui.press' }]]);
+  const verdict = (overrides: Partial<DeriveRecipeClaimsInput>) =>
+    deriveRecipeClaims({
+      ...base,
+      nodes: uiNodes,
+      declarations: [{ ...base.declarations[0]!, proofMode: 'visual' }],
+      artifacts: [{ path: 'view.png', type: 'screenshot', nodeId: 'assert' }],
+      segments: [],
+      recordingStatus: 'not-required',
+      recordingReason,
+      ...overrides,
+    })[0]?.verdict;
+  assert.equal(verdict({}), 'awaiting-review');
+  for (const recordingStatus of [
+    undefined,
+    'explicit-off',
+    'recording',
+    'finalizing',
+    'complete',
+    'incomplete',
+    'failed',
+  ] as const)
+    assert.equal(verdict({ recordingStatus }), 'weak', recordingStatus);
+  assert.equal(verdict({ recordingReason: undefined }), 'weak');
+  assert.equal(verdict({ recordingReason: ' ' }), 'weak');
+  assert.equal(verdict({ artifacts: [] }), 'weak');
+  assert.equal(
+    verdict({ artifacts: [{ path: 'view.png', type: 'screenshot', nodeId: 'elsewhere' }] }),
+    'weak',
+    'a screenshot no node binds to the claim',
+  );
+  assert.equal(
+    verdict({ artifacts: [{ path: 'view.json', type: 'json', nodeId: 'assert' }] }),
+    'weak',
+  );
+  // Without UI nodes any caller can turn recording off with a reason and stay `not-required`.
+  assert.equal(verdict({ nodes }), 'weak');
+  assert.equal(
+    verdict({ trace: [...base.trace, { nodeId: 'assert', action: 'assert_output', ok: false }] }),
+    'failed',
+  );
+});
+
 test('required QA child failure and absence propagate to the case', () => {
   const declarations = [
     { id: 'case-a', claim: 'The counter works.', kind: 'qa-case' as const },
