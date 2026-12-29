@@ -440,8 +440,13 @@ function regularFile(path: string): Stats | undefined {
   try {
     const stats = statSync(path, { throwIfNoEntry: false });
     return stats?.isFile() ? stats : undefined;
-  } catch {
-    // The path comes from the request, so ENAMETOOLONG, ELOOP or EACCES means no file to serve here.
+  } catch (error) {
+    // A request can name a path that cannot be looked up, which is a missing file. Any other failure
+    // is a fault of the host: this request still gets the missing-file answer, and the log says why.
+    const code = errorCode(error);
+    if (code !== 'ENAMETOOLONG' && code !== 'ELOOP') {
+      console.error(`[static-ui] could not stat ${path}: ${(error as Error).message}`);
+    }
     return undefined;
   }
 }

@@ -310,7 +310,7 @@ test('static UI: gzip, 404 for missing assets, immutable only under assets, and 
   assert.match(gunzipSync((await send('GET', '/', 'gzip')).body).toString(), /Next build/);
 });
 
-test('static UI: a path segment too long for the filesystem is a missing file, not a crash', async (t) => {
+test('static UI: a path that cannot be looked up is a missing file, not a crash', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'farmslot-static-ui-long-'));
   const uiDist = join(dir, 'dist');
   const index = '<!doctype html><title>Command Center</title>';
@@ -338,6 +338,14 @@ test('static UI: a path segment too long for the filesystem is a missing file, n
   const asset = await get(`/assets/${segment}`);
   assert.equal(asset.status, 404);
   assert.equal(await asset.text(), 'Not found');
+
+  // A fault of the host gets the same answer, and is logged.
+  const logged = t.mock.method(console, 'error', () => {});
+  await chmod(join(uiDist, 'assets'), 0o000);
+  assert.equal((await get('/assets/app.js')).status, 404);
+  await chmod(join(uiDist, 'assets'), 0o755);
+  assert.equal(logged.mock.callCount(), 1);
+  assert.match(String(logged.mock.calls[0].arguments[0]), /could not stat .*EACCES/);
 
   // The same server still answers.
   assert.equal((await get('/')).status, 200);
