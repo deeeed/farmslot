@@ -331,3 +331,21 @@ test('all consumers share the person-confirmation rationale rule', () => {
     }
   }
 });
+
+test('a judgment that names neither a moment nor a retained file qualifies nothing', () => {
+  const still: RecordedEvidencePackageInput = structuredClone(input);
+  const claim = still.claims!.criteria.find(({ id }) => id === receipt.claimId)!;
+  claim.moments = [];
+  const closureIdentity = recordedEvidenceClosureIdentity(still);
+  const judge = (reviewedFiles?: RecipeVisualJudgmentReceipt['reviewedFiles']) =>
+    recordedVisualJudgments(still, {
+      ...authority([{ ...receipt, closureIdentity, moments: [], reviewedFiles }]),
+      closureIdentity,
+    });
+  const files = reviewedVisualFiles(still, receipt.claimId);
+  assert.ok(files.length);
+  assert.equal(judge(files)[0]?.verdict, 'confirmed');
+  assert.deepEqual(judge(), []);
+  claim.evidence = [];
+  assert.deepEqual(judge([]), []);
+});

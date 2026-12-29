@@ -83,18 +83,18 @@ is a separate required occurrence, not a retry that hides an earlier failure.
 All required occurrences must satisfy the claim. QA cases use the same reducer
 over their required child checks.
 
-| Required facts                                                            | Derived verdict   |
-| ------------------------------------------------------------------------- | ----------------- |
-| Executed eligible expectation fails                                       | `failed`          |
-| Required prover/occurrence never executes or no eligible prover exists    | `missing`         |
-| Expectations pass but required media is absent or outside recording       | `weak`            |
-| State expectations pass, with their required evidence                     | `proven`          |
-| Visual/mixed expectations pass with media but no recorded visual judgment | `awaiting-review` |
-| Required visual judgment confirms the claim and assertions pass           | `proven`          |
-| Recorded visual judgment rejects the claim                                | `failed`          |
-| Authorized untestable override with reason/audit trail                    | `untestable`      |
-| `review` claim before the code review certifies the package head          | `awaiting-review` |
-| `review` claim at a package head the code review certifies                | `proven`          |
+| Required facts                                                            | Derived verdict                                                                                                  |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Executed eligible expectation fails                                       | `failed`                                                                                                         |
+| Required prover/occurrence never executes or no eligible prover exists    | `missing`                                                                                                        |
+| Expectations pass but required media is absent or outside recording       | `weak`, or `awaiting-review` for a [screenshot on a target that cannot record](recording-unsupported-targets.md) |
+| State expectations pass, with their required evidence                     | `proven`                                                                                                         |
+| Visual/mixed expectations pass with media but no recorded visual judgment | `awaiting-review`                                                                                                |
+| Required visual judgment confirms the claim and assertions pass           | `proven`                                                                                                         |
+| Recorded visual judgment rejects the claim                                | `failed`                                                                                                         |
+| Authorized untestable override with reason/audit trail                    | `untestable`                                                                                                     |
+| `review` claim before the code review certifies the package head          | `awaiting-review`                                                                                                |
+| `review` claim at a package head the code review certifies                | `proven`                                                                                                         |
 
 A parent is proven only if all required children are proven; otherwise use the
 first applicable result in this order: failed, missing, weak, awaiting-review,

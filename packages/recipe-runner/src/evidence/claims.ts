@@ -1,5 +1,7 @@
 import {
   digestRecipeDocument,
+  isRecipeVisualCaptureAction,
+  isReviewableMediaFile,
   normalizeRecipeClaimId,
   type QualifiedRecipeVisualJudgment,
   type RecipeArtifactManifestEntry,
@@ -8,6 +10,7 @@ import {
   type RecipeClaimVerdict,
   type RecipeRecordingTimelineDocument,
   type RecipeVisualJudgment,
+  type RecordedEvidenceState,
   type RecordingSegmentRef,
   validateRecipeClaimDeclarations,
   validVisualJudgmentReason,
@@ -17,6 +20,7 @@ import {
 import { reachableNodes } from '../core/graph.js';
 
 import {
+  captureClaimId,
   executedProofIndices,
   isEvidenceAttachment,
   PROOF_INFERENCE_VERSION,
@@ -35,6 +39,11 @@ export interface DeriveRecipeClaimsInput {
   trace: readonly ProofTraceEntry[];
   artifacts: readonly RecipeArtifactManifestEntry[];
   segments: readonly RecordingSegmentRef[];
+  /** The ledger's recording state; only an unsupported target lets a screenshot stand in for video. */
+  recordingStatus?: RecordedEvidenceState['status'];
+  recordingReason?: string;
+  /** The provider's own declaration, retained with the run's inputs. */
+  recordingUnsupportedReason?: string;
   timelines?: ReadonlyMap<string, RecipeRecordingTimelineDocument>;
   judgments?: readonly RecipeVisualJudgment[];
   /** Gateway review authority: the publication review certifies the package head. */
@@ -132,7 +141,6 @@ export function deriveRecipeClaims(
         : momentData.some((moment) => moment.timing === 'untimed')
           ? 'untimed'
           : 'measured';
-    let verdict = engineVerdict(input, { proofMode, recipeNodes, indices, evidenceClass, timing });
     const evidence = claimEvidenceFiles(
       input,
       new Set(momentData.flatMap((moment) => moment.segments.map((segment) => segment.videoPath))),
@@ -142,7 +150,10 @@ export function deriveRecipeClaims(
         ...assertionIndices.map((index) => input.trace[index]?.nodeId ?? input.trace[index]?.id),
       ]),
       recipeNodes,
+      id,
     );
+    const own = { recipeNodes, indices, evidence };
+    let verdict = engineVerdict(input, { proofMode, evidenceClass, timing, ...own });
     const moments = momentData.flatMap(({ traceIndex, segments }) =>
       segments.map((segment) => ({
         recipeRunId: input.recipeRunId,
@@ -160,6 +171,8 @@ export function deriveRecipeClaims(
       if (
         judgment.recipeRunId !== input.recipeRunId ||
         !judgment.actor.trim() ||
+        // Without a moment only a gateway receipt can name the files that were judged.
+        (!qualified && !moments.length) ||
         !validVisualJudgmentReason(qualified?.kind, judgment.verdict, judgment.reason) ||
         !Number.isFinite(Date.parse(judgment.judgedAt)) ||
         digestRecipeDocument(judgment.moments) !== digestRecipeDocument(moments)
@@ -239,9 +252,10 @@ const usesCurrentRule = ({ proofRule = PROOF_INFERENCE_VERSION }: DeriveRecipeCl
 /** The claim's own verdict before a person's judgment and its children. */
 function engineVerdict(
   input: DeriveRecipeClaimsInput,
-  claim: Pick<RecipeClaimEvidence, 'proofMode' | 'recipeNodes' | 'evidenceClass' | 'timing'> & {
-    indices: readonly (number | null)[];
-  },
+  claim: Pick<
+    RecipeClaimEvidence,
+    'proofMode' | 'recipeNodes' | 'evidenceClass' | 'timing' | 'evidence'
+  > & { indices: readonly (number | null)[] },
 ): RecipeClaimVerdict {
   const { proofMode, indices } = claim;
   // ADR-062 Amendment 18: no node proves a review claim; only a certified code review does.
@@ -250,7 +264,54 @@ function engineVerdict(
   if (!claim.recipeNodes.length || indices.includes(null)) return 'missing';
   if (usesCurrentRule(input) && claim.evidenceClass === 'unverified') return 'missing';
   if (proofMode === 'state') return 'proven';
-  return claim.timing === 'outside-recording' ? 'weak' : 'awaiting-review';
+  return claim.timing !== 'outside-recording' || screenshotReplacesVideo(input, claim.evidence)
+    ? 'awaiting-review'
+    : 'weak';
+}
+
+/** A provider declared, before the run, that its target has no video recorder. */
+function targetCannotRecord(input: DeriveRecipeClaimsInput): boolean {
+  return (
+    input.recordingStatus === 'not-required' &&
+    Boolean(input.recordingReason?.trim()) &&
+    Boolean(input.recordingUnsupportedReason?.trim())
+  );
+}
+
+/** Only a file a review receipt can name makes the claim reviewable. */
+function screenshotReplacesVideo(
+  input: DeriveRecipeClaimsInput,
+  evidence: readonly string[],
+): boolean {
+  return (
+    targetCannotRecord(input) &&
+    input.artifacts.some(
+      ({ type, path }) =>
+        type === 'screenshot' && isReviewableMediaFile(path) && evidence.includes(path),
+    )
+  );
+}
+
+/**
+ * The capture node names this claim in `ac`, and the artifact's binding agrees with that node. A
+ * `before` shot shows the old state, so it is not proof. Templated bindings cannot be checked
+ * against the retained recipe and do not count.
+ */
+function isClaimScreenshot(
+  { type, capture }: RecipeArtifactManifestEntry,
+  claimId: string,
+  nodes: ReadonlyMap<string, ProofNode>,
+): boolean {
+  const node = capture && nodes.get(capture.nodeId);
+  return (
+    type === 'screenshot' &&
+    capture?.ac === claimId &&
+    isRecipeVisualCaptureAction(node?.action) &&
+    typeof node?.ac === 'string' &&
+    captureClaimId(node.ac, node.captureClaimBindings) === claimId &&
+    capture.role === node.role &&
+    capture.role !== 'before'
+  );
 }
 
 /**
@@ -332,7 +393,9 @@ function claimEvidenceFiles(
   media: ReadonlySet<string>,
   nodes: ReadonlySet<string | undefined>,
   recipeNodes: readonly string[],
+  claimId: string,
 ): string[] {
+  const unrecordable = targetCannotRecord(input);
   const assertionFiles = new Set(
     recipeNodes.flatMap((nodeId) => {
       const file = input.nodes.get(nodeId)?.path;
@@ -344,7 +407,8 @@ function claimEvidenceFiles(
       (artifact) =>
         media.has(artifact.path) ||
         assertionFiles.has(artifact.path) ||
-        (artifact.nodeId !== undefined && nodes.has(artifact.nodeId)),
+        (artifact.nodeId !== undefined && nodes.has(artifact.nodeId)) ||
+        (unrecordable && isClaimScreenshot(artifact, claimId, input.nodes)),
     )
     .map((artifact) => artifact.path);
 }

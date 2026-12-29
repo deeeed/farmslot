@@ -11,14 +11,13 @@ import type {
   ActionExecutionContext,
   ActionHandler,
   RecipeLibrarySource,
-  RecordingTarget,
-  RecordingTargetContext,
   StandardUiAction,
   UiActionTransport,
-  VideoRecorder,
 } from '@farmslot/recipe-runner';
 import type { CreateCdpWebUiTransportOptions } from '@farmslot/recipe-runner/runtime/cdp';
 import type { CreateReactNativeBridgeUiTransportOptions } from '@farmslot/recipe-runner/runtime/react-native-bridge';
+
+import type { AdapterRecording } from './adapter-recording.js';
 
 /** The adapter SDK major version a host implements. */
 export const ADAPTER_SDK_VERSION = 1;
@@ -639,12 +638,6 @@ export interface AdapterRuntimeContextSpec {
     defaults: Record<string, string | number>;
     envPort(...names: string[]): number | undefined;
   }): Record<string, unknown>;
-}
-
-export interface AdapterRecording {
-  target(context: RecordingTargetContext): Promise<RecordingTarget>;
-  // The device recorder the runner records with, when the platform has one.
-  videoRecorder?(): Promise<VideoRecorder | undefined>;
 }
 
 export interface AdapterConsoleFiles {

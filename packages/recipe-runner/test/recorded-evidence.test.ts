@@ -352,6 +352,79 @@ test('visual evidence waits for review and refers to this attempt without stored
   assert.equal(deriveRecipeClaims({ ...visual, segments: [] })[0]?.verdict, 'weak');
 });
 
+test('a screenshot stands in for video only when the provider declared its target unsupported', () => {
+  const recordingReason = 'Physical iOS video capture is not supported.';
+  const verdict = (overrides: Partial<DeriveRecipeClaimsInput>) =>
+    deriveRecipeClaims({
+      ...base,
+      declarations: [{ ...base.declarations[0]!, proofMode: 'visual' }],
+      artifacts: [{ path: 'view.png', type: 'screenshot', nodeId: 'assert' }],
+      segments: [],
+      recordingStatus: 'not-required',
+      recordingReason,
+      recordingUnsupportedReason: recordingReason,
+      ...overrides,
+    })[0]?.verdict;
+  assert.equal(verdict({}), 'awaiting-review');
+  for (const recordingStatus of [
+    undefined,
+    'explicit-off',
+    'recording',
+    'finalizing',
+    'complete',
+    'incomplete',
+    'failed',
+  ] as const)
+    assert.equal(verdict({ recordingStatus }), 'weak', recordingStatus);
+  assert.equal(verdict({ recordingReason: undefined }), 'weak');
+  assert.equal(verdict({ recordingReason: ' ' }), 'weak');
+  assert.equal(verdict({ artifacts: [] }), 'weak');
+  assert.equal(
+    verdict({ artifacts: [{ path: 'view.png', type: 'screenshot', nodeId: 'elsewhere' }] }),
+    'weak',
+    'a screenshot no node binds to the claim',
+  );
+  assert.equal(
+    verdict({ artifacts: [{ path: 'view.json', type: 'json', nodeId: 'assert' }] }),
+    'weak',
+  );
+  // An extensionless image could never be named by a review receipt.
+  assert.equal(
+    verdict({ artifacts: [{ path: 'view', type: 'screenshot', nodeId: 'assert' }] }),
+    'weak',
+  );
+
+  type Binding = { ac?: string; role?: 'before' | 'after' };
+  const id = base.declarations[0]!.id.replace(/^AC(?=\d)/u, 'AC-');
+  const captured = (declared: Binding, stored: Binding = declared, action = 'ui.screenshot') => ({
+    nodes: new Map([...nodes, ['shot', { action, ...declared }]]),
+    artifacts: [
+      {
+        path: 'view.png',
+        type: 'screenshot' as const,
+        nodeId: 'shot',
+        capture: { recipeRunId: 'attempt-a', nodeId: 'shot', traceIndex: 0, ...stored },
+      },
+    ],
+  });
+  assert.equal(verdict(captured({ ac: id })), 'awaiting-review');
+  assert.equal(verdict(captured({ ac: id, role: 'after' })), 'awaiting-review');
+  assert.equal(verdict(captured({ ac: id, role: 'before' })), 'weak');
+  assert.equal(verdict({ ...captured({ ac: id }), recordingStatus: 'explicit-off' }), 'weak');
+  // The stored binding must be the one the recipe node declared.
+  assert.equal(verdict(captured({ ac: 'AC-99' }, { ac: id })), 'weak');
+  assert.equal(verdict(captured({}, { ac: id })), 'weak');
+  assert.equal(verdict(captured({ ac: id, role: 'before' }, { ac: id, role: 'after' })), 'weak');
+  assert.equal(verdict(captured({ ac: id }, { ac: id }, 'command')), 'weak');
+
+  // Any caller of a recipe without UI nodes can turn recording off and stay `not-required`.
+  assert.equal(verdict({ recordingUnsupportedReason: undefined }), 'weak');
+  assert.equal(
+    verdict({ trace: [...base.trace, { nodeId: 'assert', action: 'assert_output', ok: false }] }),
+    'failed',
+  );
+});
+
 test('required QA child failure and absence propagate to the case', () => {
   const declarations = [
     { id: 'case-a', claim: 'The counter works.', kind: 'qa-case' as const },

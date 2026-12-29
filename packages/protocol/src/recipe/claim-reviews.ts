@@ -6,7 +6,11 @@ import {
 import { recordedEvidenceClosureIdentity } from './claim-overrides.js';
 import { isRecord } from './common.js';
 import { digestRecipeDocument } from './digest.js';
-import { type RecipeVisualJudgment, type RecordedEvidencePackageInput } from './evidence.js';
+import {
+  type RecipeClaimEvidence,
+  type RecipeVisualJudgment,
+  type RecordedEvidencePackageInput,
+} from './evidence.js';
 
 export const CONFIRM_VISUAL_CLAIM_ACTION = 'confirm-visual';
 export const REJECT_VISUAL_CLAIM_ACTION = 'reject-visual';
@@ -106,15 +110,38 @@ export type RecipeVisualReviewerIdentity =
       personSessionId?: never;
     };
 
+/** A still or video a reviewer can open; the only files a visual judgment binds. */
+export function isReviewableMediaFile(file: string): boolean {
+  return /\.(?:png|jpe?g|webp|gif|mp4|mov|webm)$/iu.test(file);
+}
+
 export function reviewedVisualFiles(
   input: RecordedEvidencePackageInput,
   claimId: string,
 ): { path: string; digest: string }[] {
   const claim = input.claims?.criteria.find(({ id }) => id === claimId);
   return [...new Set(claim?.evidence ?? [])]
-    .filter((file) => /\.(?:png|jpe?g|webp|gif|mp4|mov|webm)$/iu.test(file))
+    .filter(isReviewableMediaFile)
     .sort()
     .map((path) => ({ path, digest: input.artifactDigests[path]! }));
+}
+
+/**
+ * The receipt judges exactly the claim's retained media, and names some: a recorded moment, or a
+ * file with its digest. Receipts from before `reviewedFiles` bind their moments alone.
+ */
+function judgesRetainedMedia(
+  input: RecordedEvidencePackageInput,
+  claim: RecipeClaimEvidence,
+  { moments, reviewedFiles }: RecipeVisualJudgmentReceipt,
+): boolean {
+  return (
+    digestRecipeDocument(moments) === digestRecipeDocument(claim.moments) &&
+    (reviewedFiles === undefined ||
+      digestRecipeDocument(reviewedFiles) ===
+        digestRecipeDocument(reviewedVisualFiles(input, claim.id))) &&
+    (moments.length > 0 || Boolean(reviewedFiles?.some(({ digest }) => digest)))
+  );
 }
 
 /** The gateway owns reviewer identity and time; the engine owns the reviewed moments. */
@@ -215,13 +242,10 @@ export function recordedVisualJudgments(
       !validVisualJudgmentReason(kind, receipt.verdict, receipt.reason) ||
       !['confirmed', 'rejected'].includes(receipt.verdict) ||
       !Number.isFinite(Date.parse(receipt.judgedAt)) ||
-      digestRecipeDocument(receipt.moments) !== digestRecipeDocument(claim.moments) ||
+      !judgesRetainedMedia(input, claim, receipt) ||
       !['person-reviewed', 'lead-agent-reviewed', 'pipeline-reviewed'].includes(kind) ||
       (receipt.kind !== undefined &&
         receipt.reviewerSubjectKind !== (kind === 'person-reviewed' ? 'person' : 'service')) ||
-      (receipt.reviewedFiles !== undefined &&
-        digestRecipeDocument(receipt.reviewedFiles) !==
-          digestRecipeDocument(reviewedVisualFiles(input, receipt.claimId))) ||
       (pipeline &&
         (!receipt.pipeline ||
           Object.values(receipt.pipeline).some(

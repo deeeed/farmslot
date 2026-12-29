@@ -86,6 +86,7 @@ test('recipe module exposes only the public recipe protocol surface', async () =
     'isRecipeVisualCaptureAction',
     'isRecord',
     'isRedactedRecipeParamKey',
+    'isReviewableMediaFile',
     'mergeRecipeValidationResults',
     'nativeResultJsonSchema',
     'nativeStructuredResult',

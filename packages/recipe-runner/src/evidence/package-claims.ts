@@ -58,6 +58,14 @@ export function deriveClaimsFromInput(
         ? input.manifest.artifacts
         : []) as RecipeArtifactManifestEntry[],
       segments: input.claims!.recording.segments,
+      recordingStatus: input.claims!.recording.status,
+      recordingReason: input.claims!.recording.reason,
+      // The provider's declaration comes from the digest-bound invocation, not the ledger.
+      recordingUnsupportedReason:
+        isRecord(input.invocation) &&
+        typeof input.invocation.recordingUnsupportedReason === 'string'
+          ? input.invocation.recordingUnsupportedReason
+          : undefined,
       judgments,
       timelines: indexRecordingTimelines(Object.values(input.timelines)),
       codeReviewCertified,
@@ -66,6 +74,13 @@ export function deriveClaimsFromInput(
     qualifiedJudgments,
   );
 }
+
+/** With no recorded moment, a visual judgment rests on the claim's files, so they must be exact. */
+const judgedByFilesAlone = ({ verdict, proofMode, moments }: RecipeClaimEvidence) =>
+  verdict === 'awaiting-review' && proofMode !== 'review' && !moments.length;
+
+const sameFiles = (left: readonly string[], right: readonly string[]) =>
+  digestRecipeDocument([...left].sort()) === digestRecipeDocument([...right].sort());
 
 /** The stored ledger must state what the retained execution derives. */
 export function compareStoredClaims(
@@ -109,6 +124,11 @@ export function compareStoredClaims(
       issue(
         `claims.${claim.id}.moments`,
         'Stored assertion/moment references do not match execution.',
+      );
+    if (judgedByFilesAlone(actual) && !sameFiles(actual.evidence, claim.evidence))
+      issue(
+        `claims.${claim.id}.evidence`,
+        'Stored evidence files differ from the files this execution bound to the claim.',
       );
   }
 }

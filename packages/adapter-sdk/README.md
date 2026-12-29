@@ -25,6 +25,9 @@ Docs: https://farmslot.io/docs/reference/adapter-sdk
 the recipe CLI. A provider supplies `recording.target` and an optional platform `videoRecorder`;
 recipes declare expectations through `proofTargets` and node `proves`. UI recipes record by
 default. State-only headless recipes acquire no recorder. Explicit recording off requires a reason.
+A provider whose assigned target has no video recorder (a physical iOS device) sets
+`recording.unsupportedReason`: UI recipes then run without video, their package records
+`not-required` with that reason, and an explicit full-run request fails.
 
 Hosted callers supply `recordingAdmission` once to the factory. The public
 `createRuntimeCapabilityRecordingAdmission(authority, owner)` delegates to the existing runtime

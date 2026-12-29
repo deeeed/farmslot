@@ -16,22 +16,22 @@ export function createRecordingTargetProvider(adapter: string): RecordingTargetP
     async resolveRecordingTarget(context: RecordingTargetContext): Promise<RecordingTarget> {
       const recording = harnessAdapter(adapter).recording;
       // `run` and `call` refuse this before execution; the throw guards other callers.
-      if (!recording) throw new Error(recordingUnsupportedMessage(adapter));
+      if (!recording || !adapterRecords(adapter))
+        throw new Error(recordingUnsupportedMessage(adapter));
       return recording.target(context);
     },
   };
 }
 
 /**
- * The capability refusal for `--record-video` on an adapter whose harness
- * surface has no `recording`, or undefined when the adapter records.
+ * The capability refusal for `--record-video` on an adapter that has no `recording`
+ * or declares its target unsupported, or undefined when the adapter records.
  */
 export function recordingUnsupported(
   adapter: string,
 ): { code: 'RECORDING_UNSUPPORTED'; message: string; userAction: string } | undefined {
-  if (harnessAdapter(adapter).recording) return undefined;
-  const registry = harnessAdapters();
-  const recorders = registry.list().filter((id) => registry.get(id).recording);
+  if (adapterRecords(adapter)) return undefined;
+  const recorders = harnessAdapters().list().filter(adapterRecords);
   return {
     code: 'RECORDING_UNSUPPORTED',
     message: recordingUnsupportedMessage(adapter),
@@ -54,7 +54,13 @@ export function recordingUnsupportedFailure(
 // recordingUnsupportedFailure parses this exact message: rewording it here
 // without updating that pattern disables the net in checkHealBounds.
 function recordingUnsupportedMessage(adapter: string): string {
-  return `--record-video is not implemented for the ${adapter} adapter.`;
+  const reason = harnessAdapter(adapter).recording?.unsupportedReason?.trim();
+  return `--record-video is not implemented for the ${adapter} adapter.${reason ? ` ${reason}` : ''}`;
+}
+
+function adapterRecords(adapter: string): boolean {
+  const { recording } = harnessAdapter(adapter);
+  return Boolean(recording && !recording.unsupportedReason?.trim());
 }
 
 export function captureHelperSupportsRecordSessionSnapshots(projectRoot: string): boolean {

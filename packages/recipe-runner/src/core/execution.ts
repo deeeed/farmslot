@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import {
   type EvidenceStillFormat,
   isRecipeVisualCaptureAction,
-  normalizeRecipeClaimId,
   normalizeRecipeRef,
   RECIPE_ASSERTION_ACTIONS,
   type RecipeActionManifestDocument,
@@ -12,6 +11,7 @@ import {
   validateResolvedRecipeActionNode,
 } from '@farmslot/protocol';
 
+import { captureClaimId } from '../evidence/assertions.js';
 import { publishEvidenceStill } from '../evidence/still-format.js';
 
 import { withRecipeExecutionSignal } from './execution-signal.js';
@@ -231,9 +231,7 @@ export async function executeRecipe(options: ExecuteRecipeOptions): Promise<Exec
       const node = resolvedNode;
       if (isRecipeVisualCaptureAction(node.action) && typeof node.ac === 'string') {
         const bindings = options.claimProjections?.get(namespacedNodeId)?.captureClaimBindings;
-        node.ac =
-          bindings?.[normalizeRecipeClaimId(node.ac.trim())] ??
-          normalizeRecipeClaimId(node.ac.trim());
+        node.ac = captureClaimId(node.ac, bindings);
       }
       const action = String(node.action);
       const retryAttempt = (attempts.get(localNodeId) ?? 0) + 1;

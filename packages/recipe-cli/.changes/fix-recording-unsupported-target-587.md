@@ -1,0 +1,1 @@
+- `--record-video` is refused with `RECORDING_UNSUPPORTED` and the provider's reason when the adapter sets `recording.unsupportedReason`. Such an adapter is no longer suggested as one that records.

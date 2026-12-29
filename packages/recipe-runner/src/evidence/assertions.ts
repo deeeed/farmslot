@@ -1,6 +1,7 @@
 import {
   getRecipeWorkflowActionEntries,
   isRecord,
+  normalizeRecipeClaimId,
   normalizeRecipeRef,
   RECIPE_ASSERTION_ACTIONS,
 } from '@farmslot/protocol';
@@ -20,6 +21,12 @@ export interface ProofNode extends Record<string, unknown> {
   cause_class?: string;
   default?: string;
   cases?: Record<string, string>;
+}
+
+/** The registered claim a capture node's `ac` names, through any composed-recipe binding. */
+export function captureClaimId(ac: string, bindings: ProofNode['captureClaimBindings']): string {
+  const id = normalizeRecipeClaimId(ac.trim());
+  return bindings?.[id] ?? id;
 }
 
 export interface ProofDocument {
