@@ -101,7 +101,15 @@ const target = async (): Promise<never> => {
 };
 
 test('a provider that cannot record runs UI recipes without video', async (t) => {
-  const result = await runWith(t, { target, unsupportedReason });
+  // A recorder factory shared with recordable targets may refuse this one.
+  const recording: AdapterRecording = {
+    target,
+    unsupportedReason,
+    async videoRecorder() {
+      throw new Error('The recorder factory was called.');
+    },
+  };
+  const result = await runWith(t, recording);
   assert.equal(result.status, 'pass');
   assert.deepEqual(result.claims.recording, {
     status: 'not-required',
@@ -109,7 +117,7 @@ test('a provider that cannot record runs UI recipes without video', async (t) =>
     segments: [],
   });
   await assert.rejects(
-    runWith(t, { target, unsupportedReason }, 'full-run'),
+    runWith(t, recording, 'full-run'),
     /cannot record it: Physical iOS video capture is not supported\./u,
   );
 });

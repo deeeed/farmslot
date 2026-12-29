@@ -3634,6 +3634,40 @@ describe('--record-video', () => {
     assert.deepEqual(recorded, ['web']);
   });
 
+  test('an adapter that declares its target unsupported is refused with its reason', async () => {
+    const unsupportedReason = 'Physical iOS video capture is not supported.';
+    const registry = createAdapterRegistry();
+    const target = async (): Promise<never> => {
+      throw new Error('The recording target was resolved.');
+    };
+    registry.register(shopAdapter('ios', calls, { recording: { target, unsupportedReason } }));
+    registry.register(shopAdapter('web', calls, { recording: { target } }));
+    registry.register(shopAdapter('api', calls));
+    configureHarnessAdapters(registry);
+    const root = checkout();
+    const recipe = recipeFile(root, { done: { action: 'end', status: 'pass' } });
+    const refused = await capture(() =>
+      handleRun([recipe, '--adapter', 'ios', '--target', root, '--record-video', '--json'], {
+        engine: recordingEngine,
+      }),
+    );
+    assert.equal(refused.value, 2);
+    const message = `--record-video is not implemented for the ios adapter. ${unsupportedReason}`;
+    assert.deepEqual(lastJson(refused.stdout).error, { ...unsupported, message });
+    assert.deepEqual(calls.runners, []);
+    await assert.rejects(
+      createRecordingTargetProvider('ios').resolveRecordingTarget({
+        nodeId: 'recipe-run',
+        node: {},
+        recipe: {},
+        projectRoot: root,
+        artifactsDir: root,
+        env: {},
+      }),
+      { message },
+    );
+  });
+
   test('run --json-stream reports the refusal as an error event and a failed completion', async () => {
     const target = checkout();
     const recipe = recipeFile(target, { done: { action: 'end', status: 'pass' } });

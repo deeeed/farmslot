@@ -10,8 +10,8 @@ export interface AdapterRecording {
   target(context: RecordingTargetContext): Promise<RecordingTarget>;
   // The device recorder the runner records with, when the platform has one.
   videoRecorder?(): Promise<VideoRecorder | undefined>;
-  // Why the assigned target cannot record video. When set, `target` is never called,
-  // UI recipes run without video, and an explicit full-run request fails.
+  // Why the assigned target cannot record video. When set, `target` and `videoRecorder` are never
+  // called, UI recipes run without video, and an explicit full-run request fails.
   unsupportedReason?: string;
 }
 
@@ -21,11 +21,12 @@ export async function runnerRecording(
   admission: RecordingAdmission | undefined,
 ): Promise<RecipeRecordingOptions | undefined> {
   if (!recording) return undefined;
+  const unsupportedReason = recording.unsupportedReason?.trim();
+  if (unsupportedReason) return { unsupportedReason };
   const videoRecorder = await recording.videoRecorder?.();
   return {
     admission,
     targetProvider: { resolveRecordingTarget: (context) => recording.target(context) },
     ...(videoRecorder ? { videoRecorder } : {}),
-    unsupportedReason: recording.unsupportedReason,
   };
 }
