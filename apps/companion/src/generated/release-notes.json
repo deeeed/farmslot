@@ -1,12 +1,11 @@
 {
-  "version": "0.18.0",
-  "date": "2026-12-28",
+  "version": "0.19.0",
+  "date": "2026-12-29",
   "items": [
-    "New Home screen, with the decisions that need you, active work and your ideas. Send a message to your lead from the same screen.",
-    "Sessions lists chats, runs and leads together, with search, filters and grouping by repo or pull request. Terminals have their own filter.",
-    "New Devices screen: watch a simulator, emulator or Android phone live, take control and use its tools.",
-    "New Evals screen: launch saved datasets, follow live trials and compare scorecards.",
-    "Change a chat's model or effort between turns, start a chat in a new worktree, and restore the files a turn changed.",
-    "See spend, tokens and cache hit rate in Usage & cost, and your weekly quotas in Settings."
+    "Your own chat messages stand out with an accent fill, border and `You` badge. Messages from other sessions and watches move to the left with a `From <sender>` or `Watch · <kind>` badge instead of `You`",
+    "Assistant replies in session chat read as plain text, without a box around them",
+    "When a newer Farmslot release is out for your phone, a small banner says so and opens the store. Dismiss it and it stays away until the next release",
+    "Settings shows whether a newer app version is available next to the OTA update controls, and Check Now looks for both",
+    "First launch opens a short intro with a guided gateway connection: scan the QR, paste a pairing link, or enter an address and test it. The camera now opens only when you ask for it"
   ]
 }

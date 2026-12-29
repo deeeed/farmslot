@@ -1,2 +1,0 @@
-- When a newer Farmslot release is out for your phone, a small banner says so and opens the store. Dismiss it and it stays away until the next release.
-- Settings shows whether a newer app version is available next to the OTA update controls, and Check Now looks for both.

@@ -6,6 +6,40 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.19.0 - 2026-12-29
+
+- Your own chat messages stand out with an accent fill, border and `You` badge. Messages from other sessions and watches move to the left with a `From <sender>` or `Watch · <kind>` badge instead of `You`.
+- Assistant replies in session chat read as plain text, without a box around them.
+- When a newer Farmslot release is out for your phone, a small banner says so and opens the store. Dismiss it and it stays away until the next release.
+- Settings shows whether a newer app version is available next to the OTA update controls, and Check Now looks for both.
+- First launch opens a short intro with a guided gateway connection: scan the QR, paste a pairing link, or enter an address and test it. The camera now opens only when you ask for it.
+- Try a read-only preview with sample data before pairing. Reopen the intro from Settings → Connection & Sources.
+- Evals lists show the newest first, and follow the date order of an opened link (`evalSort=oldest`).
+- Evals shows the tags of datasets and cases, and can filter both lists by tag.
+- An Evals link that skips the LLM judge now launches unjudged trials from Companion too, and the launch sheet says so.
+- Evals shows live trials by case or by batch, with what changed on each relaunch, folding and a jump to any case. Long lists scroll without rendering every trial.
+- "Live matrix" and "Scorecards" are now "Cases" and "By setup", each with a line that says what it shows.
+- The slot timeline opens the published pull request, and a resolved gate says how it was resolved instead of naming a file.
+- The visual evidence reminder goes away once the gate is resolved or the pull request is published.
+- The run pipeline scrolls to its active step, clear of the floating button.
+- The publish button reads "Attest and publish PR" when publishing also records your attestation.
+- Mask subscription emails and show which Antigravity model pool is cooling.
+- Show how many banked resets each subscription account has.
+- Rate-limited chats show a banner with Resume at reset, Switch account and Dismiss. Settings can resume them automatically; it is off by default.
+- The gateway connection is compressed on iPhone, and small messages are compressed on Android too (next store build).
+- Control Center, Face ID, banners and the app switcher no longer drop the gateway connection.
+- Publish gate buttons no longer flash off and on while the fleet updates.
+- When publish is withheld, the gate says why right above its buttons on every tab.
+- A lone extra gate action such as Hold shows directly instead of behind More actions.
+- Adopt a PR that is already published on GitHub from the publish gate, with its URL, head SHA and your reason.
+- Dispatch queue cards show the project, flow, runner, model, effort, slot, priority and status as badges, with a readable title and the reason an item waits.
+- The queue banner shows each waiting item's project color, flow, title and slot or model.
+- Run cards show the model beside the runner, and the Runs screen shows its counts once.
+- The Devices screen says a missing device tool "is not installed on this host" instead of showing the raw shell error.
+- Run cards and run detail show eval trials as `EVAL · DEV`, `EVAL · BUG`, `EVAL · QA` or `EVAL · REVIEW`, in the same colors as Command Center.
+- Send any number of messages in a row: each shows as "Sending…" in the queued strip and goes out in order. One whose delivery is unconfirmed has its own Retry and Dismiss, and the rest continue.
+- Blind review trials show as `EVAL · REVIEW` in family evidence.
+
 ## 0.18.0 - 2026-12-28
 
 - Refresh What's New and the App Store release notes for 0.18.0.

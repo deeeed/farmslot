@@ -1,6 +1,0 @@
-- Evals shows live trials by case or by batch, with what changed on each relaunch, folding and a jump to any case. Long lists scroll without rendering every trial.
-- "Live matrix" and "Scorecards" are now "Cases" and "By setup", each with a line that says what it shows.
-- The slot timeline opens the published pull request, and a resolved gate says how it was resolved instead of naming a file.
-- The visual evidence reminder goes away once the gate is resolved or the pull request is published.
-- The run pipeline scrolls to its active step, clear of the floating button.
-- The publish button reads "Attest and publish PR" when publishing also records your attestation.
