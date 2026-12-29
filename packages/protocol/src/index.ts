@@ -28,6 +28,7 @@ export * from './evals/compare-model.js';
 export * from './evals/compare-scorecard.js';
 export * from './evals/list-filters.js';
 export * from './evals/list-sort.js';
+export * from './evals/live-grouping.js';
 export * from './evals/live-rollup.js';
 export * from './evals/plan-link.js';
 export * from './evals/suite-launch.js';

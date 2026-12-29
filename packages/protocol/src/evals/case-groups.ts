@@ -1,7 +1,6 @@
 // Live eval trials by the case they ran, across batches, and what each relaunch changed since the
 // run before it. Shared so both apps group, count and word them alike.
 import { type EvalRunGroup, evalRunGroups, isEvalTrialRun } from '../runs/eval-run-groups.js';
-import { evalTrialSetup } from '../runs/eval-run-setup.js';
 import { type RunListRow } from '../runs/list-row.js';
 import { runWorkerEffort } from '../runs/run-engine-label.js';
 import { evalRunDisplay, runDisplayTitle } from '../runs/run-title.js';
@@ -108,9 +107,7 @@ export interface EvalRelaunch {
   changes: EvalSetupChange[];
 }
 
-/** A row the gateway served in full holds the record the short form comes from. */
-const setupOf = (run: RunListRow) =>
-  run.engineState?.evalExperiment?.setup ?? evalTrialSetup(run) ?? {};
+const setupOf = (run: RunListRow) => run.engineState?.evalExperiment?.setup ?? {};
 
 function recipesOf(run: RunListRow): string {
   const display = evalRunDisplay(run);
