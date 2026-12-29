@@ -1,0 +1,2 @@
+- Queued eval cells that wait for a stale native host stay queued, instead of starting and being put back on every dispatch attempt.
+- `dispatch.queue.list` and `queue.updated` keep a row that is starting, with status `dispatching`, until its run exists or it is queued again. `dispatch.queue.remove` refuses a row that is starting.

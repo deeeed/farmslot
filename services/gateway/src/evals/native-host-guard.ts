@@ -1,9 +1,11 @@
 // Refuses to start a native eval trial where the detached native host predates its deploy.
 import { NATIVE_HOST_VERSION_SKEW } from '@farmslot/agent-runtime/native/host-unavailable';
 import {
+  findBuiltInHarnessProfile,
   Methods,
   type NativeSessionListResult,
   primaryRoleForFlow,
+  type QueueItem,
   type Run,
 } from '@farmslot/protocol';
 
@@ -12,10 +14,12 @@ import { loadSlotVars } from '../core/config.js';
 import { isLocal } from '../core/locality.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { getNode } from '../fleet/machine-registry.js';
+import { trialRunTransport } from '../methods/eval/candidate-setup.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 
 import { dispatchableProjectSlots } from './native-coverage.js';
+import { boundSlotId } from './native-coverage-guard.js';
 
 type SlotHost = { host: string; machine: string };
 
@@ -103,4 +107,35 @@ export async function assertTrialNativeHosts(trial: {
     ({ slot }) => !allowed?.length || allowed.includes(slot),
   );
   assertNativeHostsCurrent(await Promise.all(slots.map(({ slot }) => loadSlotVars(slot))));
+}
+
+export const isStaleHostRefusal = (error: unknown): boolean =>
+  error instanceof GatewayMethodError && error.code === 'EVAL_NATIVE_HOST_STALE';
+
+/** As `eval.trial.start` resolves it; a request it would refuse is left to it. */
+function isNativeQueuedTrial({ transport, runner, harnessProfile }: Record<string, unknown>) {
+  if (transport !== undefined) return transport === 'native';
+  const profile =
+    typeof harnessProfile === 'string' ? findBuiltInHarnessProfile(harnessProfile) : undefined;
+  const named = typeof runner === 'string' ? runner : profile?.runner;
+  return trialRunTransport(undefined, named) === 'native';
+}
+
+/**
+ * Queue: the same refusal while the row is still queued, so a waiting trial never starts to be put
+ * back. It covers the hosts `admitBlindTrial` will, not only the slot selected for this attempt.
+ */
+export async function assertQueuedTrialHosts(
+  item: Pick<QueueItem, 'queueKind' | 'project' | 'allowedSlots' | 'evalCell'> & {
+    requestedSlotId?: string | null;
+  },
+): Promise<void> {
+  if (item.queueKind !== 'eval-cell' || !item.evalCell) return;
+  if (!isNativeQueuedTrial(item.evalCell.trialStartParams)) return;
+  const allowedSlots = item.allowedSlots ?? undefined;
+  await assertTrialNativeHosts({
+    project: item.project,
+    slotId: boundSlotId(allowedSlots, item.requestedSlotId),
+    allowedSlots,
+  });
 }
