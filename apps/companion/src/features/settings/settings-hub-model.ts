@@ -85,6 +85,12 @@ const STATIC_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: 'status connected offline sign out update whats new version',
     anchor: 'connection',
   },
+  {
+    id: 'setup-guide',
+    title: 'Intro & setup guide',
+    keywords: 'onboarding welcome help tour preview start',
+    anchor: 'connection',
+  },
   { id: 'sources', title: 'Sources', keywords: 'sync pin unpin farm repos', anchor: 'sources' },
   {
     id: 'gateway-profiles',

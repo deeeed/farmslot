@@ -160,9 +160,9 @@ export function useGatewayPairingController(options: GatewayPairingControllerOpt
     } catch (error) {
       // The code may be spent: rescanning the same QR would only report it invalid.
       setPairingScannerOpen(false);
-      setPairingInProgress(false);
       toast.error('Pairing failed', (error as Error).message);
     } finally {
+      setPairingInProgress(false);
       releasePairing();
     }
   };

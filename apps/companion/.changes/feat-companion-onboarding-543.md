@@ -1,0 +1,2 @@
+- First launch opens a short intro with a guided gateway connection: scan the QR, paste a pairing link, or enter an address and test it. The camera now opens only when you ask for it.
+- Try a read-only preview with sample data before pairing. Reopen the intro from Settings → Connection & Sources.

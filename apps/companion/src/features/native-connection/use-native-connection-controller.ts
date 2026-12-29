@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { hasAuthErrorCode } from '@farmslot/protocol';
 
+import { forgetLastPairing, isPairingRunning } from '../../lib/gateway-pairing-claim';
 import { inferGatewayProfileKindFromUrl } from '../../lib/gateway-profile-kind';
 import { type GatewayProfile, mobileGatewayProfileUrlError } from '../../lib/gateway-profiles';
 import { keepCompanionSignIn, resolveCompanionSignIn } from '../../lib/gateway-sign-in';
@@ -11,6 +12,8 @@ import { workspaceHome } from '../../lib/workspace-access';
 import { useConnectionStore } from '../../store/connection';
 import { useGatewayPairingController } from '../settings/use-gateway-pairing-controller';
 import type { ProfileConnectionTestState } from '../settings/use-gateway-profile-controller';
+
+import { canOpenWorkspace, pairedGatewayStep } from './connection-guide-model';
 
 type ConnectionState = ReturnType<typeof useConnectionStore.getState>;
 
@@ -29,6 +32,33 @@ const selectNativeConnection = (s: ConnectionState) => ({
   saveProfile: s.saveProfile,
 });
 
+// Outside React: the first access a pairing grants remounts the whole tree, this screen included.
+let pairedProfileId: string | null = null;
+
+/** Leaves for the workspace once the gateway just paired grants access, whichever comes last. */
+function openPairedWorkspace(router: Pick<ReturnType<typeof useRouter>, 'dismissTo'>) {
+  if (pairedProfileId === null) return;
+  const { activeProfileId, status, workspaceAccess: access } = useConnectionStore.getState();
+  const step = pairedGatewayStep(pairedProfileId, { activeProfileId, status, access });
+  if (step === 'wait') return;
+  pairedProfileId = null;
+  if (step === 'open') router.dismissTo(workspaceHome(access));
+}
+
+/** False once the screen is gone, when late results must not touch its state. */
+function useScreenAlive() {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      // Leaving before the gateway grants access gives the plan up; the remount comes with access.
+      if (useConnectionStore.getState().workspaceAccess === 'none') pairedProfileId = null;
+    };
+  }, []);
+  return alive;
+}
+
 /** `pairingLink` is a pairing QR payload from a pair link; once the connection store is ready it asks, then pairs. */
 export function useNativeConnectionController(options: { pairingLink?: string } = {}) {
   const { pairingLink } = options;
@@ -42,15 +72,13 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
-  const [paired, setPaired] = useState(false);
   const [pairingImportMessage, setPairingImportMessage] = useState<string | null>(null);
   const [, setProfileConnectionTests] = useState<Record<string, ProfileConnectionTestState>>({});
   const [, setRecentImportedProfiles] = useState<GatewayProfile[]>([]);
   const [draftTargetUrl, setDraftTargetUrl] = useState(connection.gatewayUrl.trim());
-  const alive = useRef(true);
+  const alive = useScreenAlive();
   const mutation = useRef(false);
-  const autoOpenedScanner = useRef(false);
-  const openScannerRef = useRef<() => Promise<void>>(async () => undefined);
+  const pastedLink = useRef(false);
   const lastDraftUrl = useRef(url.trim());
   const trimmedUrl = url.trim();
   const clearSignInDraft = (nextTargetUrl: string) => {
@@ -85,35 +113,24 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
     setAdvancedGatewaySetupOpen: setManualOpen,
     onPaired: () => {
       clearSignInDraft(trimmedUrl);
-      setPaired(true);
+      pairedProfileId = useConnectionStore.getState().activeProfileId;
+      openPairedWorkspace(router);
     },
     onPairingLinkCancelled: () => {
-      if (!alive.current) return;
+      // A pasted link was started here, so cancelling it stays here.
+      if (!alive.current || pastedLink.current) return;
       const { status, workspaceAccess } = useConnectionStore.getState();
-      if (status === 'connected' && workspaceAccess !== 'none') {
+      if (canOpenWorkspace(status, workspaceAccess)) {
         router.dismissTo(workspaceHome(workspaceAccess));
       } else {
-        // Consume the rejected route without treating it as a request to open the camera.
-        autoOpenedScanner.current = true;
+        // Consume the rejected route so a remount does not ask again.
         router.setParams({ payload: '' });
       }
     },
   });
-  openScannerRef.current = pairing.openPairingScanner;
   const pairFromLinkRef = useRef(pairing.pairFromLink);
   pairFromLinkRef.current = pairing.pairFromLink;
   const storeReady = Boolean(connection.client) && !connection.initializing;
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (pairingLink || autoOpenedScanner.current || connection.profiles.length > 0) return;
-    autoOpenedScanner.current = true;
-    void openScannerRef.current();
-  }, [connection.profiles.length, pairingLink]);
   useEffect(() => {
     if (lastDraftUrl.current !== trimmedUrl) {
       lastDraftUrl.current = trimmedUrl;
@@ -121,11 +138,13 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
     }
   }, [trimmedUrl]);
   useEffect(() => {
-    // The prompt names the saved profiles a pairing replaces, so it waits for the store to load them.
-    if (pairingLink && storeReady) pairFromLinkRef.current(pairingLink);
-  }, [pairingLink, storeReady]);
+    // The prompt names the profiles it replaces, so it waits for the store and any running change.
+    if (!pairingLink || !storeReady || busy) return;
+    pastedLink.current = false;
+    pairFromLinkRef.current(pairingLink);
+  }, [pairingLink, storeReady, busy]);
   const act = async (work: () => Promise<unknown>) => {
-    if (mutation.current) return;
+    if (mutation.current || isPairingRunning()) return;
     mutation.current = true;
     setBusy(true);
     setError('');
@@ -139,14 +158,13 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
       if (alive.current) setBusy(false);
     }
   };
-  const canOpen = connection.status === 'connected' && connection.workspaceAccess !== 'none';
-  const home = workspaceHome(connection.workspaceAccess);
+  const canOpen = canOpenWorkspace(connection.status, connection.workspaceAccess);
   // Back to the workspace already under this screen, not a second copy of it on the stack: a
   // pushed connection or pair screen replaced by the tabs left the old tabs behind it.
-  const openWorkspace = () => router.dismissTo(home);
+  const openWorkspace = () => router.dismissTo(workspaceHome(connection.workspaceAccess));
   useEffect(() => {
-    if (paired && canOpen) router.dismissTo(home);
-  }, [paired, canOpen, home, router]);
+    openPairedWorkspace(router);
+  }, [canOpen, connection.activeProfileId, router]);
   return {
     viewModel: {
       name,
@@ -155,7 +173,7 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
       username,
       usernameShown,
       error,
-      busy,
+      busy: busy || pairing.pairingInProgress,
       manualOpen,
       pairingImportMessage,
       pairingScannerOpen: pairing.pairingScannerOpen,
@@ -177,6 +195,12 @@ export function useNativeConnectionController(options: { pairingLink?: string } 
       showUsername: () => setUsernameShown(true),
       toggleManual: () => setManualOpen((open) => !open),
       openPairingScanner: pairing.openPairingScanner,
+      pairFromPastedLink: (payload: string) => {
+        if (mutation.current) return;
+        pastedLink.current = true;
+        forgetLastPairing(); // Pasting again is a new request, also for a link that failed before.
+        pairing.pairFromLink(payload);
+      },
       closePairingScanner: pairing.closePairingScanner,
       handlePairingBarcodeScanned: pairing.handlePairingBarcodeScanned,
       selectProfile: (id: string) => act(() => connection.setActiveProfile(id)),
