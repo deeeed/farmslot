@@ -164,3 +164,13 @@ test('the terminal tile and QA line are the same from the served row and the ful
     qaProfile: 'Smoke (smoke)',
   });
 });
+
+test('an eval candidate keeps its run card badge in the header; other runs have none', () => {
+  const trial = run({ flowType: 'qa', lane: 'comparison', ticketOrPr: 'EVAL-0123456789AB' });
+  assert.deepEqual(runDetailHeaderModel(trial).evalBadge, {
+    text: 'EVAL · QA',
+    color: '#14b8a6',
+    label: 'Eval qa',
+  });
+  assert.equal(runDetailHeaderModel(states[0]).evalBadge, null);
+});
