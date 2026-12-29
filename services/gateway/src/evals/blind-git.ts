@@ -109,10 +109,17 @@ const packed = deflateSync(readFileSync(new URL('./blind-git.py', import.meta.ur
 const script = `import base64, zlib
 exec(compile(zlib.decompress(base64.b64decode('${packed}')), 'blind-git.py', 'exec'))`;
 
-export function buildBlindGitCommand(
-  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'probe' | 'restore' | 'park-ignored',
-  spec: BlindGitSpec,
-): string {
+export type BlindGitAction =
+  | 'plan'
+  | 'isolate'
+  | 'boundary'
+  | 'verify'
+  | 'probe'
+  | 'restore'
+  | 'park-ignored'
+  | 'park-reinstalled';
+
+export function buildBlindGitCommand(action: BlindGitAction, spec: BlindGitSpec): string {
   // As tmux-launch-script.ts writes it.
   const launchDirs = [runnerLaunchDir(spec.repo)];
   return withFarmGitConfig(
@@ -420,7 +427,7 @@ export function blindTrialWorkerBoundary(
         ...(name && root ? { providerRoot: { name, root } } : {}),
         ...(recipeLibraries ? { recipeLibraries } : {}),
         ...(selectsNoRecipes(run.engineState?.evalExperiment) ? { noRecipes: true } : {}),
-        ...(trial.reviewInput ? { noSkills: true } : {}),
+        ...(trial.isolation?.noSkills ? { noSkills: true } : {}),
         ...(run.taskFile ? { task: workerTaskDirectory(run.taskFile, '', '') } : {}),
       }
     : undefined;

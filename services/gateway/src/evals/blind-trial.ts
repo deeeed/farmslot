@@ -34,7 +34,12 @@ import {
   proofBoundarySpec,
   slotResourcePorts,
 } from './blind-boundary-launch.js';
-import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand } from './blind-git.js';
+import {
+  type BlindGitAction,
+  type BlindGitSpec,
+  blindHostRoots,
+  buildBlindGitCommand,
+} from './blind-git.js';
 import {
   assertBlindRunInputs,
   buildBlindInputAuditCommand,
@@ -84,7 +89,7 @@ export async function ownedEpoch(run: Run, expected?: number): Promise<number> {
 }
 
 async function executeGit(
-  action: Parameters<typeof buildBlindGitCommand>[0],
+  action: BlindGitAction,
   vars: SlotVars,
   spec: BlindGitSpec,
   signal?: AbortSignal,
@@ -192,6 +197,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       slotEpoch: epoch,
       capsulePath: planned.capsule,
       repoKey: planned.repoKey,
+      ...(isBlindReviewRun(run) ? { noSkills: true } : {}),
     };
     await persistRunNow(
       updateBlind(runId, { ...blind, isolation }),
@@ -293,7 +299,7 @@ async function parkReinstalledSkills(run: Run, launchVars?: SlotVars): Promise<v
   const blind = blindFor(run);
   const { slotId, slotEpoch, capsulePath } = verifiedIsolation(blind);
   const vars = launchVars ?? (await loadSlotVars(slotId));
-  await executeGit('park-ignored', vars, {
+  await executeGit('park-reinstalled', vars, {
     ...trialGitSpec(run, vars, blind, slotEpoch, capsulePath),
     ...reinstalledSkillParking(capsulePath),
   });

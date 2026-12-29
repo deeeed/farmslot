@@ -237,13 +237,20 @@ checkout. `FARMSLOT_BLIND_NO_SKILLS=1` and the matching runner argument reach th
 | Claude | `--disable-slash-commands`                   | `~/.claude/skills`, `.claude/skills`, plugins' skills  |
 | Codex  | `--config skills.include_instructions=false` | `~/.agents/skills`, even with an isolated `CODEX_HOME` |
 
+Codex still loads a skill that a prompt names as `$skill`, and has no switch for that. The farm's
+prompt to the worker names none, and a mention in the task file is not one.
+
+The trial's record keeps this choice from isolation on, so a trial that was already running when the
+farm was upgraded keeps the launch it started with.
+
 Claude keeps its login and the `--settings` guard hook. Its `/compact` command is off as well;
 automatic compaction still runs. Other runners have no such switch here.
 
 Isolation also parks the ignored `.agents/skills`, `.claude/skills`, `.skills-cache`,
 `.cursor/rules` and `.skills.local`, whatever `blind_keep_ignored` lists. A project's prepare hooks
 may install them again, so dispatch moves that copy to the capsule's `reinstalled-skills/` before
-the worker starts. Restore returns the slot's originals. Tracked files stay in place.
+the worker starts, under the lock restore uses and only where isolation had parked the originals.
+Restore returns those originals. Tracked files stay in place.
 
 Dispatch checks that the run still owns its slot, then starts no dev server, browser or device
 resource for the trial and skips `pre_worker_unlock`: a reviewer runs no app. A slot whose project

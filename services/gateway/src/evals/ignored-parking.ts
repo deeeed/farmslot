@@ -86,7 +86,7 @@ export function wholeParking(run: Pick<Run, 'engineState'>): Pick<BlindGitSpec, 
 }
 
 /**
- * `park-ignored` input that moves skills installed after isolation into the capsule: a project's
+ * `park-reinstalled` input that moves skills installed after isolation into the capsule: a project's
  * prepare hooks refresh them. The slot's own copies are parked already and return on restore.
  */
 export const reinstalledSkillParking = (

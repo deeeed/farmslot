@@ -1886,6 +1886,20 @@ def park_ignored(spec):
     return {'status': 'parked-ignored', 'runId': spec['runId'], 'parkingPath': str(parking), 'moved': moved}
 
 
+def park_reinstalled(spec):
+    # Moves files a prepare hook put back where isolation had parked the slot's own. Restore takes
+    # the same lock, so a late dispatch never moves what a restore just returned.
+    capsule = Path(spec['capsule'])
+    with open(capsule.parent / (capsule.name + '.lock'), 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads((capsule / 'state.json').read_text())
+        if state['phase'] != 'isolated' or any(state.get(key) != spec.get(key) for key in ('runId', 'repo', 'slotId', 'slotEpoch')):
+            raise RuntimeError('Blind trial checkout is no longer isolated for this run')
+        # Only roots isolation parked whole: elsewhere the files are the slot's originals.
+        parked = state.get('parkWhole') or []
+        return park_ignored({**spec, 'cleanupRoots': [root for root in spec['cleanupRoots'] if root in parked]})
+
+
 def move_back(source, destination, aside):
     # Never delete: a path the trial created where an original returns is set aside in the capsule.
     if not os.path.lexists(destination):
@@ -2634,6 +2648,6 @@ if __name__ == '__main__':
         repo_key = hashlib.sha256(os.path.abspath(repo / common).encode()).hexdigest()
         result = {'status': 'planned', 'capsule': str(capsule), 'repoKey': repo_key}
     else:
-        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'restore': restore, 'park-ignored': park_ignored,
+        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'restore': restore, 'park-ignored': park_ignored, 'park-reinstalled': park_reinstalled,
                   'trial-browser-start': start_trial_browser}[action](request)
     print(json.dumps(result))

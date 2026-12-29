@@ -22,7 +22,12 @@ import type { execOnSlot } from '../core/exec.js';
 import { recipeCheckoutRoots } from '../host-services/recipe-harness-ops.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
-import { type BlindGitSpec, buildBlindGitCommand, withBlindTrialBoundary } from './blind-git.js';
+import {
+  type BlindGitAction,
+  type BlindGitSpec,
+  buildBlindGitCommand,
+  withBlindTrialBoundary,
+} from './blind-git.js';
 import { prepareRecipeFiles } from './no-recipe-checkout.test-support.js';
 
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
@@ -49,10 +54,7 @@ function commit(repo: string, text: string): string {
   );
   return git(repo, 'rev-parse', 'HEAD');
 }
-function command(
-  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'restore' | 'park-ignored',
-  spec: BlindGitSpec,
-) {
+function command(action: BlindGitAction, spec: BlindGitSpec) {
   return JSON.parse(
     execFileSync('bash', ['-c', buildBlindGitCommand(action, spec)], {
       env,
@@ -1205,17 +1207,30 @@ for (const review of [true, false])
     const present = () => skills.filter((name) => existsSync(path.join(repo, name)));
     assert.equal(command('isolate', trial).status, 'isolated');
     assert.deepEqual(present(), review ? [] : skills);
+    if (!review) {
+      // An isolation that left the originals in place must not lose them to a later parking.
+      const parking = { ...trial, ...reinstalledSkillParking(spec.capsule) };
+      assert.deepEqual(command('park-reinstalled', parking).moved, []);
+      assert.deepEqual(present(), skills);
+    }
     if (review) {
       // The project's prepare hook installs them again; dispatch parks that copy.
       for (const name of skills) write(name, 'reinstalled\n');
       const parking = { ...trial, ...reinstalledSkillParking(spec.capsule) };
-      assert.equal(command('park-ignored', parking).status, 'parked-ignored');
+      assert.equal(command('park-reinstalled', parking).status, 'parked-ignored');
       assert.deepEqual(present(), []);
-      assert.deepEqual(command('park-ignored', parking).moved, [], 'nothing left to park');
+      assert.deepEqual(command('park-reinstalled', parking).moved, [], 'nothing left to park');
     }
     assert.equal(readFileSync(path.join(repo, tracked), 'utf8'), 'team rule\n');
     assert.equal(git(repo, 'status', '--porcelain'), '');
     assert.equal(command('restore', trial).status, 'restored');
-    for (const name of skills)
-      assert.equal(readFileSync(path.join(repo, name), 'utf8'), 'original\n', name);
+    const originals = () => {
+      for (const name of skills)
+        assert.equal(readFileSync(path.join(repo, name), 'utf8'), 'original\n', name);
+    };
+    originals();
+    // A dispatch that lost its slot must not take the skills the restore just returned.
+    const late = { ...trial, ...reinstalledSkillParking(spec.capsule) };
+    assert.throws(() => command('park-reinstalled', late), /no longer isolated/);
+    originals();
   });

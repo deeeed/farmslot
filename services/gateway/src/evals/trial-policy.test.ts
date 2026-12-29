@@ -89,8 +89,11 @@ test('only a review trial turns its worker skills off, whatever the ambient valu
   mkdirSync(path.join(root, 'boundary'));
   symlinkSync(os.tmpdir(), path.join(root, 'boundary', 'tmp'));
   const trial = { ...capsule, isolation: { ...capsule.isolation!, capsulePath: root } };
+  const review = { ...trial, reviewInput: { version: 1 as const, source: proof.source } };
   for (const [blind, flowType, expected] of [
-    [{ ...trial, reviewInput: { version: 1, source: proof.source } }, 'qa', '1'],
+    [{ ...review, isolation: { ...trial.isolation, noSkills: true } }, 'qa', '1'],
+    // Isolated before trials recorded the choice: it keeps the launch it was reserved with.
+    [review, 'qa', 'unset'],
     [{ ...trial, proof }, 'qa', 'unset'],
     [trial, 'fix-bug', 'unset'],
   ] as const) {

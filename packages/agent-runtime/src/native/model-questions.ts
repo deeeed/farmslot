@@ -30,7 +30,7 @@ export const modelQuestionsOffByRunner = {
 /**
  * Launch arguments, by runner, that load no skill from the operator's home or the checkout, for a
  * blind review trial (`FARMSLOT_BLIND_NO_SKILLS`). Codex reads `~/.agents/skills` whatever its
- * `CODEX_HOME`. Claude's switch also turns off `/compact`; its automatic compaction stays.
+ * `CODEX_HOME`, and still loads one that a prompt names as `$skill`. Claude's switch also turns off `/compact`; its automatic compaction stays.
  */
 export const noSkillsArgsByRunner = {
   claude: ['--disable-slash-commands'],

@@ -88,7 +88,7 @@ mock.module('../core/exec.js', {
     slotFilesReadInProcess: () => false,
     execOnSlot: async (_vars: SlotVars, command: string) => {
       slotCommands.push(command);
-      if (command.includes('"action":"park-ignored"'))
+      if (/"action":"park-(ignored|reinstalled)"/.test(command))
         return {
           exitCode: 0,
           stdout: JSON.stringify({ status: 'parked-ignored', runId: run.id }),
@@ -472,8 +472,11 @@ test('only a review trial parks agent skills, even those its project keeps', asy
       await fixture(t);
       projectJson = configured ? { blind_keep_ignored: configured } : {};
       if (review) reviewTrial();
+      delete run.engineState!.evalExperiment!.blind!.isolation;
       slotCommands.length = 0;
       await prepareBlindTrialGit(run.id);
+      const { noSkills } = run.engineState!.evalExperiment!.blind!.isolation!;
+      assert.equal(noSkills, review ? true : undefined, 'recorded for every later launch');
       const { keepIgnored, parkWhole } = sent('isolate')[0];
       const kept = configured ?? DEFAULT_BLIND_KEEP_IGNORED;
       assert.deepEqual(
@@ -495,7 +498,7 @@ test('dispatch parks skills a prepare hook reinstalled, for a review trial only'
       run.taskFile = '/farm/tasks/qa/current/TASK.md';
       const launch = { vars: captured, project: capturedProject };
       await verifyBlindTrialForDispatch(run, retained, launch);
-      const parked = sent('park-ignored');
+      const parked = sent('park-reinstalled');
       assert.equal(parked.length, review ? 1 : 0);
       if (!review) continue;
       assert.equal(parked[0].repo, '/captured/checkout');
