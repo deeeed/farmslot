@@ -65,7 +65,7 @@ export function evalLiveRows(
 }
 
 const sameItems = <T>(a: readonly T[], b: readonly T[]) =>
-  a.length === b.length && a.every((item, index) => item === b[index]);
+  a === b || (a.length === b.length && a.every((item, index) => item === b[index]));
 
 interface EvalLiveList {
   /** Every live trial and held candidate, whatever a filter hides. */

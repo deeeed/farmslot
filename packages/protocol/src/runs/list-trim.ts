@@ -24,6 +24,7 @@ import {
 import { utf8ByteLength } from '../utf8-byte-length.js';
 
 import { CI_SNAPSHOT_TRIM_KEY } from './ci-decision-context.js';
+import { evalTrialSetup } from './eval-run-setup.js';
 import { listStepArtifactPaths, summarizeRunEvidence } from './evidence-summary.js';
 import {
   type RunListDecision,
@@ -452,6 +453,13 @@ export function runListRow(run: Run): RunListRow {
     heavy.push(gateSummary);
     engineState = { ...(engineState ?? run.engineState), publishGate };
   }
+  const experiment = run.engineState?.evalExperiment;
+  const setup = experiment && evalTrialSetup(run);
+  if (setup)
+    engineState = {
+      ...(engineState ?? run.engineState),
+      evalExperiment: { ...experiment, setup },
+    };
   const detailTrimmed = heavy.some((value) => value !== undefined);
   const output = listRunOutput(run);
 

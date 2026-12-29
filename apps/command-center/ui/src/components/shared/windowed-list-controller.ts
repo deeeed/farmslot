@@ -68,8 +68,8 @@ export class WindowedListController<Row extends WindowedRow> implements Reactive
     if (rows !== this.rows) {
       this.rows = rows;
       this.indexOf = new Map(rows.flatMap(({ ids }, index) => ids.map((id) => [id, index])));
+      this.offsets = windowOffsets(rows, this.heights);
     }
-    this.offsets = windowOffsets(rows, this.heights);
     this.shown = this.visible();
     return html`<div
       class="windowed-list"

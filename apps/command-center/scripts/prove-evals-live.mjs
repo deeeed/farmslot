@@ -111,7 +111,16 @@ async function proveCase(context, size) {
   assert.equal(first.options, runs.cases, 'one group for each case');
   assert.match(first.groups[0], /\d+ trials in \d+ batches/);
   assert.match(first.hint, /what changed on each relaunch/);
-  assert.ok(first.strips.some((strip) => /Skills|Recipes|Model|Effort|Same setup/.test(strip)));
+  for (const change of [
+    /Skills main@1{7} → main@2{7}/,
+    /Recipes default → core/,
+    /Effort high → xhigh/,
+    /^Same setup as run [0-9a-f]{8}$/,
+  ])
+    assert.ok(
+      first.strips.some((strip) => change.test(strip)),
+      `${change} among ${first.strips}`,
+    );
   assert.ok(first.cards < 90, `${first.cards} of ${runs.total} cards rendered`);
   assert.ok(first.barShare < 0.5, `the bar leaves half the list: ${first.barShare}`);
   await checked(context, `${size}-by-case`);

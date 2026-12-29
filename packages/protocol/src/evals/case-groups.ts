@@ -13,10 +13,15 @@ import { evalTargetKeys, evalTrialTarget } from './trial-target.js';
 
 /**
  * The case a trial ran; its own experiment when the record names no case, pull request or ref.
- * What it worked on comes before the case id, which changes once the trial is saved to a dataset.
+ * Saving a trial to a dataset gives its case another id, so what it worked on and was asked to do
+ * comes first. Two cases may share a pull request and ask different things.
  */
-export const evalCaseKey = (run: RunListRow): string =>
-  evalTargetKeys(evalTrialTarget(run)).at(-1) ?? run.familyId;
+export function evalCaseKey(run: RunListRow): string {
+  const keys = evalTargetKeys(evalTrialTarget(run));
+  const asked = evalRunDisplay(run)?.taskSummary;
+  if (asked && keys.length > 1) return JSON.stringify([keys.at(-1), asked]);
+  return keys[0] ?? run.familyId;
+}
 
 export interface EvalLiveGroup extends EvalRunGroup<RunListRow> {
   /** Short form of `key` for a link. */
@@ -39,6 +44,14 @@ function shortId(key: string): string {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
+const launchedAt = (at: string) =>
+  new Date(at).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
 function groupTitle(kind: EvalRunGroup<RunListRow>['kind'], run: RunListRow): string {
   return kind === 'trial'
     ? runDisplayTitle(run).title
@@ -55,6 +68,8 @@ export function evalLiveGroups(
     const { key, kind, active } = group;
     const [first] = group.runs;
     const title = groupTitle(kind, first);
+    // Batches of one case read alike, so a list to pick from says when each ran.
+    const when = by === 'batch' ? ` · ${launchedAt(first.createdAt)}` : '';
     const caseLabel = kind === 'trial' ? evalRunDisplay(first)?.caseLabel : undefined;
     const batches = new Set(group.runs.map(({ familyId }) => familyId)).size;
     const count = plural(group.runs.length, kind === 'trial' ? 'trial' : 'held candidate');
@@ -62,7 +77,7 @@ export function evalLiveGroups(
       ...group,
       id: shortId(key),
       title,
-      label: caseLabel && caseLabel !== title ? `${caseLabel} · ${title}` : title,
+      label: `${caseLabel && caseLabel !== title ? `${caseLabel} · ` : ''}${title}${when}`,
       counts: `${count}${batches > 1 ? ` in ${batches} batches` : ''}, ${active} active`,
     };
   });

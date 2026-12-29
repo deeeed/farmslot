@@ -10,6 +10,7 @@ import {
   evalSetupChanges,
   type Run,
   type RunListRow,
+  runListRow,
   runListSummaryRow,
   setAllEvalGroups,
   setEvalGrouping,
@@ -23,6 +24,7 @@ interface Seed {
   family?: string;
   caseId?: string;
   pr?: number;
+  asked?: string;
   status?: Run['status'];
   metrics?: Partial<Run['metrics']>;
   libraries?: string[];
@@ -73,7 +75,7 @@ function trial(seed: Seed): RunListRow {
           sourceTitle: 'fix: cart total',
           armLibraries: libraries,
           blind: true,
-          taskSummary: '',
+          taskSummary: seed.asked ?? '',
         },
       },
     },
@@ -115,9 +117,11 @@ test('a relaunch is compared with the run before it on the same case', () => {
 
 test('a trial saved to a dataset stays with its reruns, whatever id the case got there', () => {
   const saved = [
-    trial({ id: 'first', day: 1 }),
-    trial({ id: 'again', day: 2, caseId: 'case-from-dataset', metrics: { model: 'gpt-6.3' } }),
+    trial({ id: 'first', day: 1, asked: 'Fix the total' }),
+    trial({ id: 'again', day: 2, caseId: 'case-from-dataset', asked: 'Fix the total' }),
   ];
+  const other = trial({ id: 'other', day: 3, caseId: 'case-two', asked: 'Fix the tax' });
+  assert.equal(evalLiveGroups([...saved, other], 'case').length, 2, 'one PR, two tasks');
   assert.equal(evalLiveGroups(saved, 'case').length, 1);
   assert.equal(evalRelaunches(saved).get('again')?.priorRunId, 'first');
 });
@@ -153,6 +157,15 @@ test('two edits of one Skills checkout are two setups', () => {
       to: 'local@1111111 (edited bbbbbbb)',
     },
   ]);
+});
+
+test('full and summary rows both say what setup a trial ran with', () => {
+  const run = {
+    ...trial({ id: 'one', day: 1 }),
+    skillsSourceOverride: skills('1'),
+  } as Run;
+  for (const row of [runListRow(run), runListSummaryRow(run)])
+    assert.equal(row.engineState?.evalExperiment?.setup?.skills, 'main@1111111');
 });
 
 const pin = (name: string, head: string) => ({ name, head, sourceFingerprint: 'x' });

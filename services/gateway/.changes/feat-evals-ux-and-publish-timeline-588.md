@@ -1,0 +1,1 @@
+- Run lists say which skills, harness and library versions an eval trial ran with. Rows of such trials that a client kept from an earlier version are read again once.
