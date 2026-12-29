@@ -199,6 +199,7 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
       'taskDocumentAdditions',
     ]) ||
     !optional(task.addendum, (entry) => entry === null || string(entry)) ||
+    !optional(task.diffScopeRule, (entry) => entry === false) ||
     !optional(task.runMode, (entry) =>
       ['interactive', 'autonomous', 'validation'].includes(String(entry)),
     ) ||
@@ -444,6 +445,24 @@ export function hostedRequiredSkills(
   }
 }
 
+/** Blind review trials run as no-recipe `dev` tasks that leave only these two review files. */
+const BLIND_REVIEW_OUTPUT = {
+  report: EVAL_REVIEW_REPORT,
+  artifacts: [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS],
+};
+
+/** Matches the whole command: a project may give its own dev report the same name. */
+export function isBlindReviewTrial(
+  request: Pick<HostedTaskInitRequest, 'scriptedCommand' | 'recipeLibraries' | 'task'>,
+): boolean {
+  return (
+    !request.scriptedCommand &&
+    request.task.flow === 'dev' &&
+    request.recipeLibraries?.names.length === 0 &&
+    isDeepStrictEqual(request.task.terminalContract?.commands.complete, BLIND_REVIEW_OUTPUT)
+  );
+}
+
 function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest) {
   const resolve: (
     config: unknown,
@@ -477,20 +496,9 @@ function nodeTerminalPolicy(projectJson: unknown, request: HostedTaskInitRequest
       ...(noRecipes ? { noRecipes: true } : {}),
     },
   );
-  // Blind review trials run as no-recipe `dev` tasks that leave only these two review files.
-  // Match the whole command: a project may give its own dev report the same name.
-  const reviewOutput = {
-    report: EVAL_REVIEW_REPORT,
-    artifacts: [EVAL_REVIEW_REPORT, EVAL_REVIEW_COMMENTS],
-  };
-  if (
-    !request.scriptedCommand &&
-    flow === 'dev' &&
-    noRecipes &&
-    isDeepStrictEqual(terminalContract?.commands.complete, reviewOutput)
-  ) {
+  if (isBlindReviewTrial(request)) {
     for (const command of ['complete', 'no-change'] as const)
-      configured.commands[command] = reviewOutput;
+      configured.commands[command] = BLIND_REVIEW_OUTPUT;
   }
   return hostedTerminalPolicy(request.task, configured);
 }
@@ -595,7 +603,10 @@ export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResu
       fs.writeFileSync(selected.entry.path, request.template.candidate.markdown);
     }
     const terminal = nodeTerminalPolicy(project.projectJson, request);
-    const requiredSkills = hostedRequiredSkills(project.projectJson, slot.remoteRepo, request.task);
+    // A blind review follows its own checklist only, so it reads no skill of the pack.
+    const requiredSkills = isBlindReviewTrial(request)
+      ? undefined
+      : hostedRequiredSkills(project.projectJson, slot.remoteRepo, request.task);
     const installation = cliInstallation();
     const produce = async (execution: import('@farmslot/agent-runtime').TaskExecutionInput) =>
       taskInit({

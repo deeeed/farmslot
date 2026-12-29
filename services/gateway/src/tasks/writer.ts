@@ -122,6 +122,7 @@ import {
   supportDirTemplateVars,
 } from './agent-runtime-script.js';
 import { fetchPRCompletionIntake, originalPRCompletionCriteria } from './completion-intake.js';
+import { hostedTemplateInput, workerTemplateProvenance } from './eval-candidate-template.js';
 import {
   projectUsesExecutionTemplateCatalog,
   resolveConfiguredExecutionTemplateForRunSlot,
@@ -1476,8 +1477,11 @@ export async function writeTaskFile(
           : isPrFlow
             ? 'github-pr'
             : 'text';
-  const addendum = await readTaskDocumentAddendum(projectVars.projectTemplatesDir);
-  const { executionTemplate: _reference, ...portableProvenance } = templateProvenance;
+  // A blind review reads its own checklist and rules only, never the pack's.
+  const blindReview = Boolean(run.engineState?.evalExperiment?.blind?.reviewInput);
+  const addendum = blindReview
+    ? null
+    : await readTaskDocumentAddendum(projectVars.projectTemplatesDir);
   // A node older than OPERATOR_NOTE_RUNTIME_VERSION ignores `operatorNote` and would
   // drop the note entirely, so it keeps the old end-of-document section until it is
   // redeployed. An unreported runtime counts as old.
@@ -1486,7 +1490,7 @@ export async function writeTaskFile(
     OPERATOR_NOTE_RUNTIME_VERSION,
   );
   const additions =
-    (await appendTaskContext('')) +
+    (blindReview ? '\n' : await appendTaskContext('')) +
     (nodeRendersOperatorNote ? '' : taskNoteSection(run.taskNote)) +
     (run.engineState?.evalExperiment?.blind?.executionPolicy === 'normal-slot'
       ? '\nDo not look up the original answer: do not fetch or read newer Git history, reference PRs or patches, earlier task artifacts, or other checkouts to find the fix.\n'
@@ -1566,11 +1570,12 @@ export async function writeTaskFile(
       project: run.project,
       repo: portableProjectRepo(projectVars.projectJson as Record<string, unknown>),
       startedAt: templateProvenance.renderedAt,
-      templateProvenance: portableProvenance,
+      templateProvenance: workerTemplateProvenance(run, templateProvenance),
     },
     vars,
     modePreamble,
     addendum: addendum?.content ?? null,
+    ...(blindReview ? { diffScopeRule: false as const } : {}),
     taskDocumentAdditions,
     terminalContract,
     bugInput: run.ticketData ?? undefined,
@@ -1593,11 +1598,8 @@ export async function writeTaskFile(
     ...(scriptedCommand ? { scriptedCommand: true } : {}),
     binding: projectVars.projectJson.recipe?.provider ? 'project' : 'static',
     task: taskData,
-    template: configuredTemplate,
+    ...hostedTemplateInput(run, configuredTemplate),
     recipeLibraries: trialTaskLibraries(run, slotVars, projectVars),
-    ...(run.engineState?.evalExperiment?.candidateTemplate
-      ? { candidateTemplateMarkdown: template }
-      : {}),
   };
   // Refuse an oversized request now rather than after prepare.
   hostedTaskRequest(slotVars.slotId, input);

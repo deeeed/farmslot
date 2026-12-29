@@ -30,6 +30,7 @@ import {
   normalizeRunner,
   runnerHasNativeTransport,
 } from '../../runners/registry.js';
+import { candidateTemplateName } from '../../tasks/eval-candidate-template.js';
 import {
   configuredExecutionTemplateOptions,
   projectUsesExecutionTemplateCatalog,
@@ -221,11 +222,19 @@ async function resolveTrialOwnedTemplate(
     throw new Error(
       `Candidate template hash mismatch: expected ${expectedHash}, resolved ${selected.entry.sha256}.`,
     );
-  const provenance = await buildTemplateProvenance({
-    flowType: evalTaskProfileFlow(taskProfile),
+  const flow = evalTaskProfileFlow(taskProfile);
+  // The axes keep the operator's file name; the run and its worker get a neutral one.
+  const { reference } = candidateExecutionTemplate({
+    path: selected.entry.path,
+    relativePath: candidateTemplateName(flow, selected.entry.relativePath),
+    markdown: selected.markdown,
+    flow,
+  });
+  const { projectRepoPath: _operatorDirectory, ...provenance } = await buildTemplateProvenance({
+    flowType: flow,
     project,
     templatePath: selected.entry.path,
-    templateName: selected.entry.relativePath,
+    templateName: reference.relativePath,
     templateContent: selected.markdown,
     role: 'eval-candidate',
     source: 'external',
@@ -241,10 +250,10 @@ async function resolveTrialOwnedTemplate(
     },
     provenance: {
       ...provenance,
-      templatePath: selected.entry.relativePath,
-      executionTemplate: selected.reference,
+      templatePath: reference.relativePath,
+      executionTemplate: reference,
     },
-    executionTemplate: selected.reference,
+    executionTemplate: reference,
     templateContent: selected.markdown,
     mode: 'autonomous',
     missingData: [],
