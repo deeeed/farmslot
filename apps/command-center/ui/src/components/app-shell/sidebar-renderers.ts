@@ -144,7 +144,7 @@ function renderSidebarNavItem(host: AppShellHost, nav: ShellNavItem, counts: Sid
 
 const runBadgeStyles = html`<style>
   farm-app .fa-run-counts {
-    background: ${colors.accent};
+    background: ${colors.accentDim};
     color: #fff;
     padding: 0;
     overflow: hidden;

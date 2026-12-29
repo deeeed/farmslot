@@ -1,5 +1,5 @@
-// The runner, flow and eval badges on Runs read at 4.5:1 or more, in dark and in light, end to end:
-// a private gateway and the colors the browser computed.
+// The runner, flow and eval badges on Runs, and the sidebar's running count, read at 4.5:1 or more,
+// in dark and in light, end to end: a private gateway and the colors the browser computed.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-badge-contrast.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
@@ -54,10 +54,10 @@ async function prove({ page, drive }) {
     result[theme] = Object.fromEntries(badges.map(({ label, ratio }) => [label, ratio]));
     log(theme, JSON.stringify(result[theme]));
     log(theme, `sidebar running count ${JSON.stringify(counts[0])}`);
-    // White on the accent is 4.47:1; the dark card color it replaced was 3.8:1.
-    const [{ ratio, color, solid }] = counts;
-    assert.ok(color === 'rgb(255, 255, 255)' && solid && ratio >= 4.4, `running count in ${theme}`);
-    const poor = badges.filter(({ ratio, faded, solid }) => ratio < 4.5 || faded || !solid);
+    assert.equal(counts[0].color, 'rgb(255, 255, 255)', `running count in ${theme}`);
+    const poor = [...badges, ...counts].filter(
+      ({ ratio, faded, solid }) => ratio < 4.5 || faded || !solid,
+    );
     assert.deepEqual(poor, [], `every badge reads at 4.5:1 over its own fill in ${theme}`);
   }
   return result;
