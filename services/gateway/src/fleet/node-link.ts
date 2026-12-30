@@ -144,9 +144,7 @@ async function invokeUnqueued(
   const node = requireInvocationNode(operation, invocation, !intentSent);
   // The grant travels with the command, which saves a request and the unsent intent's write.
   const inlineGrant =
-    allowInlineGrant &&
-    node.nodeLink?.inlineGrant === 1 &&
-    inlineGrantFits(request, invocation.stdin);
+    allowInlineGrant && node.nodeLink?.inlineGrant === 1 && inlineGrantFits(request, invocation);
   const assertCurrent = () => assertInvocationCurrent(node, invocation, !intentSent);
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();

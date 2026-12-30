@@ -110,6 +110,13 @@ async function remoteSlot(t: TestContext, connect = true) {
   return { repo, slotId, node, git, sync, record: () => readFixtureSyncRecordFile(slotId) };
 }
 
+async function withoutFixtures(t: TestContext) {
+  const config = path.join(pack, 'project.json');
+  const declared = await readFile(config, 'utf8');
+  await writeFile(config, JSON.stringify({ name: 'demo', repo: 'example/demo', fixtures: {} }));
+  t.after(() => writeFile(config, declared));
+}
+
 test('a remote slot gets the whole plan over its node link and one record of it', async (t) => {
   const { repo, slotId, node, git, sync, record } = await remoteSlot(t);
   await sync({ domain: 'blue' });
@@ -229,16 +236,23 @@ test('a cancelled sync whose installer may still run stays unconfirmed', async (
   assert.equal(error.name, 'NodeExecUnconfirmedError', String(error));
   assert.equal(error.failedLogPath, logPath);
   assert.equal((await record()).kind, 'applying');
+
+  // Even a sync with nothing to install must shut that installer out before it reports success.
+  await withoutFixtures(t);
+  await assert.rejects(sync(), /offline/u);
+  assert.equal((await record()).kind, 'applying');
+  holder.stdin.end();
+  const back = await connectNodeAgent(slotId.replace(/-slot$/u, ''), path.dirname(repo));
+  t.after(() => back.disconnect());
+  await sync();
+  assert.equal((await record()).kind, 'applied');
 });
 
 test('a sync cancelled before it starts leaves the last record, even with nothing to install', async (t) => {
   const { sync, record } = await remoteSlot(t);
   await sync({ domain: 'blue' });
   const before = await record();
-  const config = path.join(pack, 'project.json');
-  const declared = await readFile(config, 'utf8');
-  await writeFile(config, JSON.stringify({ name: 'demo', repo: 'example/demo', fixtures: {} }));
-  t.after(() => writeFile(config, declared));
+  await withoutFixtures(t);
   await assert.rejects(sync({ signal: AbortSignal.abort() }), /failed \(exit 130\)/u);
   assert.deepEqual(await record(), before);
 });

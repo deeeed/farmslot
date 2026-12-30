@@ -142,16 +142,17 @@ export function nodeLinkRequestBytes(
 }
 
 /**
- * Whether the command's envelope stays inside one frame with its grant, which names the input of a
- * process or task again. A larger command is authorized in a request of its own.
+ * Whether the command's envelope stays inside one frame with its grant, which names its
+ * identity, and the input of a process or task, again. A larger command is authorized in a request of its own.
  */
 export function inlineGrantFits(
   request: NodeLinkOperationRequest,
-  stdin: string | undefined,
+  { authority, target, commandId, root, stdin }: NodeLinkInvocation,
 ): boolean {
   const repeats = request.operation === 'process.run' || request.operation === 'task.runtime';
   const repeated = repeats ? Buffer.byteLength(JSON.stringify(request)) : 0;
-  return nodeLinkRequestBytes(request, stdin) + repeated <= REQUEST_MAX_BYTES;
+  const identity = Buffer.byteLength(JSON.stringify({ authority, target, commandId, root }));
+  return nodeLinkRequestBytes(request, stdin) + repeated + 2 * identity <= REQUEST_MAX_BYTES;
 }
 
 /** `node.link.command` parameters: older nodes accept only what they advertise. */

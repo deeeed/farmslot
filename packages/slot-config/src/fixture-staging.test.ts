@@ -84,9 +84,12 @@ test('a copied directory keeps its mode and stays open to its owner', async (t) 
   fs.chmodSync(path.join(kit, 'closed'), 0o555);
   const { entries } = await stage({ directories: [{ src: 'kit', dst: 'kit' }] });
   fs.chmodSync(path.join(kit, 'closed'), 0o755);
-  const mode = (dst: string) =>
-    fs.statSync(entries.find((entry) => entry.dst === dst)!.staged).mode & 0o777;
-  assert.deepEqual([mode('kit/private'), mode('kit/closed')], [0o700, 0o755]);
+  const modes = (dst: string) => {
+    const { staged, mode } = entries.find((entry) => entry.dst === dst)!;
+    return [mode, fs.statSync(staged).mode & 0o777];
+  };
+  assert.deepEqual(modes('kit/private'), [0o700, 0o700]);
+  assert.deepEqual(modes('kit/closed'), [0o555, 0o755]);
 });
 
 test('directory entries come before templates, and both are rendered for the slot', async (t) => {

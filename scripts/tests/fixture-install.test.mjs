@@ -151,24 +151,25 @@ function pushFixture(t) {
   const staging = path.join(f.repo, '.agent/fixture-sync');
   const kit = path.join(path.dirname(f.repo), 'kit');
   fs.mkdirSync(kit);
-  const push = (lines, count = lines.length) => {
+  const stage = (lines, name = 'current') => {
     const manifest = path.join(path.dirname(f.repo), 'push-manifest');
     fs.writeFileSync(manifest, lines.map((fields) => `${fields.join('\t')}\n`).join(''));
     const archive = gzipSync(execFileSync('python3', ['-I', installer, 'pack', manifest]));
-    const parts = path.join(staging, 'current');
+    const parts = path.join(staging, name);
     fs.mkdirSync(parts, { recursive: true });
     for (let at = 0; at * 100 < archive.length; at += 1)
       fs.writeFileSync(
         path.join(parts, String(at).padStart(6, '0')),
         archive.subarray(at * 100, at * 100 + 100),
       );
-    return spawnSync(
-      'python3',
-      ['-I', installer, 'install', f.repo, String(count), 'demo', parts],
-      { encoding: 'utf8' },
-    );
+    return () =>
+      spawnSync(
+        'python3',
+        ['-I', installer, 'install', f.repo, String(lines.length), 'demo', parts],
+        { encoding: 'utf8' },
+      );
   };
-  return { ...f, staging, kit, push };
+  return { ...f, staging, kit, stage, push: (lines, name) => stage(lines, name)() };
 }
 
 test('installs a pushed directory with its modes and links, then removes the parts', (t) => {
@@ -180,10 +181,8 @@ test('installs a pushed directory with its modes and links, then removes the par
   fs.writeFileSync(path.join(f.outside, 'victim'), 'untouched');
   fs.mkdirSync(path.join(f.repo, 'kit'));
   fs.symlinkSync(path.join(f.outside, 'victim'), path.join(f.repo, 'kit/run.sh'));
-  const old = path.join(f.staging, 'abandoned');
-  const recent = path.join(f.staging, 'recent');
-  for (const dir of [old, recent]) fs.mkdirSync(dir, { recursive: true });
-  fs.utimesSync(old, 1, 1);
+  for (const name of ['abandoned', 'newer'])
+    fs.mkdirSync(path.join(f.staging, name), { recursive: true });
 
   // The directory's own mode is set even where one already stands.
   fs.chmodSync(f.kit, 0o700);
@@ -198,7 +197,7 @@ test('installs a pushed directory with its modes and links, then removes the par
   assert.equal(f.mode('kit'), 0o700);
   assert.equal(fs.readlinkSync(path.join(f.repo, 'kit/link')), 'run.sh');
   assert.equal(fs.readFileSync(path.join(f.outside, 'victim'), 'utf8'), 'untouched');
-  assert.deepEqual(fs.readdirSync(f.staging), ['recent'], 'another sync may still need its parts');
+  assert.deepEqual(fs.readdirSync(f.staging), ['newer'], 'a newer sync still needs its parts');
 });
 
 test('refuses a pushed file below a link the same push installs, and still removes the parts', (t) => {
@@ -213,6 +212,47 @@ test('refuses a pushed file below a link the same push installs, and still remov
   assert.notEqual(result.status, 0);
   assert.deepEqual(fs.readdirSync(f.outside), []);
   assert.equal(fs.existsSync(f.staging), false);
+});
+
+test('an installer that starts after a newer sync installs nothing', (t) => {
+  const f = pushFixture(t);
+  const source = (content) => {
+    const file = path.join(f.kit, content);
+    fs.writeFileSync(file, content);
+    return [['a.md', file]];
+  };
+  const older = f.stage(source('older'), '1');
+  const newer = f.stage(source('newer'), '2');
+  assert.equal(newer().status, 0);
+  const late = older();
+  assert.notEqual(late.status, 0);
+  assert.match(late.stderr, /newer fixture sync replaced this one/);
+  assert.equal(f.read('a.md'), 'newer');
+
+  // A sync with nothing to install shuts older ones out as well.
+  const pending = f.stage(source('pending'), '3');
+  const empty = f.push([], '4');
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.notEqual(pending().status, 0);
+  assert.equal(f.read('a.md'), 'newer');
+});
+
+test('a read-only directory arrives read-only and can be installed again', (t) => {
+  const f = pushFixture(t);
+  const file = path.join(f.kit, 'file');
+  fs.writeFileSync(file, 'x');
+  for (const run of ['1', '2']) {
+    const result = f.push(
+      [
+        ['kit', f.kit, 'directory', '555'],
+        ['kit/file', file, 'directory'],
+      ],
+      run,
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(f.mode('kit'), 0o555);
+  }
+  fs.chmodSync(path.join(f.repo, 'kit'), 0o755);
 });
 
 test('waits for an earlier installer that may still be writing', async (t) => {

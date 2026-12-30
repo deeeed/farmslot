@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import {
   mkdir,
   mkdtemp,
@@ -32,6 +33,8 @@ process.env.FARMSLOT_PROJECTS_DIR = path.join(suite, 'projects');
 after(() => rm(suite, { recursive: true, force: true }));
 
 const { createNodeLinkCommandId, invokeNodeLink } = await import('./node-link.js');
+const { inlineGrantFits, nodeLinkCommandParams } = await import('./node-link-connection.js');
+const { getNode } = await import('./machine-registry.js');
 const { connectNodeAgent } = await import('./settling-node.test-support.js');
 const { nodeLinkTmuxBinary } = await import('./node-link-tmux.js');
 const { loadSlotVars } = await import('../core/config.js');
@@ -155,6 +158,49 @@ test('a command too large to carry its input twice is authorized on its own', as
     for (const { params } of node.frames)
       assert.ok(JSON.stringify(params).length < NODE_LINK_LIMITS.frameBytes, `${kib} KiB`);
   }
+});
+
+test('no envelope that is judged to fit leaves its frame, however long its identity', async (t) => {
+  const { shared } = await linked(t);
+  const long = '\u20ac'.repeat(512);
+  const base = shared('sized');
+  const authority = { ...base.authority, grantId: long, approvalId: long };
+  const invocation = {
+    commandId: createNodeLinkCommandId(60_000),
+    target: { ...base.target, resourceId: long },
+    authority: {
+      ...authority,
+      lease: { runId: long, contextId: long, leaseId: long, generation: long },
+    },
+  };
+  const connected = getNode(base.target.nodeId)!;
+  let largest = 0;
+  // Bisects to the largest input that still travels with its grant.
+  for (let step = 256 * 1024; step >= 1; step = Math.floor(step / 2)) {
+    const bytes = largest + step;
+    const request = {
+      operation: 'process.run' as const,
+      input: {
+        argv: ['/usr/bin/true', 'x'.repeat(bytes)],
+        ...{ cwd: '/', timeoutMs: 1000, maxOutputBytes: 1, environment: 'service' as const },
+      },
+    };
+    if (!inlineGrantFits(request, { ...invocation, assertCurrent: async () => {} })) continue;
+    largest = bytes;
+    const { target } = invocation;
+    const expiresAt = Date.now();
+    const grant = { authority: invocation.authority, target, expiresAt, process: request.input };
+    const params = nodeLinkCommandParams(
+      connected,
+      { ...request, ...invocation, expiresAt },
+      'control',
+      { grant: { ...grant, operations: ['process.run'] }, durable: true },
+    );
+    const frame = { type: 'request', id: randomUUID(), method: 'node.link.command', params };
+    const size = Buffer.byteLength(JSON.stringify(frame));
+    assert.ok(size <= NODE_LINK_LIMITS.frameBytes, `${bytes} makes ${size}`);
+  }
+  assert.ok(largest > 450 * 1024, `${largest}`);
 });
 
 test('a node without room for the grant is asked again with a separate authorize', async (t) => {

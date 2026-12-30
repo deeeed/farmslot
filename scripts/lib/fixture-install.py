@@ -6,8 +6,12 @@
                                      <parts>, a directory below <repo>, read it from the files there
                                      and remove them
 
-A manifest line ending in "\\tdirectory" is part of a directory fixture. It is installed the way
-`rsync -a` does: modes and symlinks are kept, and it is not reported or hidden from `git status`.
+A manifest line with a third field "directory" is part of a directory fixture. It is installed the
+way `rsync -a` does: modes and symlinks are kept, and it is not reported or hidden from `git status`.
+A fourth field is its octal mode, for a directory whose staged copy had to stay writable.
+
+Pushed syncs of one checkout install in the order of their <parts> names: an installer removes the
+older parts, and one whose own parts are gone installs nothing.
 
 Every destination is checked before the first write. A private fixture (no group or other access)
 replaces the destination and is never readable by others, not even while it is written. The rest are
@@ -21,7 +25,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import time
 
 
 DIRECTORY_FIXTURE = "FARMSLOT.directory"
@@ -31,17 +34,19 @@ def planned(manifest):
     with open(manifest, encoding="utf-8") as lines:
         for line in lines:
             dst, _, rest = line.rstrip("\n").partition("\t")
-            staged, _, kind = rest.partition("\t")
+            staged, kind, mode = (rest.split("\t") + ["", ""])[:3]
             if dst:
-                yield dst, staged, kind == "directory"
+                yield dst, staged, kind == "directory", mode
 
 
 def pack(manifest):
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT) as archive:
-        for dst, staged, directory in planned(manifest):
+        for dst, staged, directory, mode in planned(manifest):
             if directory:
                 entry = archive.gettarinfo(staged, dst)
                 entry.pax_headers = {DIRECTORY_FIXTURE: "1"}
+                if mode:
+                    entry.mode = int(mode, 8)
                 if entry.isreg():
                     with open(staged, "rb") as source:
                         archive.addfile(entry, source)
@@ -103,6 +108,8 @@ def write_directory_entry(target, entry, content):
     """One path of a directory fixture. A file or link already there is replaced, never followed."""
     if entry.isdir():
         os.makedirs(target, exist_ok=True)
+        # Open to this installer until everything below it is written.
+        os.chmod(target, (entry.mode & 0o777) | 0o700)
         return
     os.makedirs(os.path.dirname(target), exist_ok=True)
     if os.path.lexists(target):
@@ -117,15 +124,21 @@ def write_directory_entry(target, entry, content):
 
 
 def remove_parts(parts):
-    """Remove this sync's parts, and those of syncs that ended before they could install."""
+    """Remove the parts of this sync; its directory goes with the last one."""
     parent = os.path.dirname(parts)
-    abandoned = time.time() - 24 * 60 * 60
-    for name in os.listdir(parent):
-        path = os.path.join(parent, name)
-        if path == parts or os.lstat(path).st_mtime < abandoned:
-            shutil.rmtree(path)
-    if not os.listdir(parent):
+    shutil.rmtree(parts, ignore_errors=True)
+    if os.path.isdir(parent) and not os.listdir(parent):
         os.rmdir(parent)
+
+
+def supersede_older(parts):
+    """Under the checkout lock: shut out every sync that started before this one."""
+    if not os.path.isdir(parts):
+        fail("A newer fixture sync replaced this one; nothing was installed")
+    parent, own = os.path.split(parts)
+    for name in os.listdir(parent):
+        if name < own:
+            shutil.rmtree(os.path.join(parent, name))
 
 
 def opened(parts):
@@ -170,6 +183,14 @@ def mark_tracked(root, destinations):
 
 
 def install(root, count, label, parts):
+    if not os.path.isdir(root):
+        fail(f"Slot checkout {root} does not exist")
+    repo = os.path.realpath(root)
+    # An installer whose gateway lost sight of it may still be writing: wait for it to end.
+    # The lock goes with this process.
+    fcntl.flock(os.open(repo, os.O_RDONLY), fcntl.LOCK_EX)
+    if parts:
+        supersede_older(parts)
     with opened(parts) as archive:
         entries = [(entry, archive.extractfile(entry).read() if entry.isreg() else b"") for entry in archive]
     fixtures = [
@@ -179,12 +200,6 @@ def install(root, count, label, parts):
     # A stream cut between two entries still reads as a complete archive.
     if len(fixtures) != count:
         fail(f"Fixture stream holds {len(fixtures)} of {count} files; nothing was installed")
-    if not os.path.isdir(root):
-        fail(f"Slot checkout {root} does not exist")
-    repo = os.path.realpath(root)
-    # An installer whose gateway lost sight of it may still be writing: wait for it to end.
-    # The lock goes with this process.
-    fcntl.flock(os.open(repo, os.O_RDONLY), fcntl.LOCK_EX)
     for dst, _, _, directory in fixtures:
         assert_inside(repo, root, dst, replaces=directory and not directory.isdir())
     for dst, mode, content, directory in fixtures:

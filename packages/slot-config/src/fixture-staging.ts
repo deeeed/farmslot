@@ -65,12 +65,16 @@ function excludeMatcher(pattern: string): (relPath: string, directory: boolean) 
   return (relPath, directory) => (directory || !directoryOnly) && expression.test(relPath);
 }
 
-/** Copies a directory fixture as `rsync -a` does: modes and symlinks kept, excluded paths left out. */
+/**
+ * Copies a directory fixture as `rsync -a` does: modes and symlinks kept, excluded paths left out.
+ * Returns the source mode of every staged directory.
+ */
 async function copyFixtureDirectory(
   source: string,
   target: string,
   exclude: readonly string[],
-): Promise<void> {
+): Promise<Map<string, number>> {
+  const modes = new Map<string, number>();
   const matchers = exclude.map(excludeMatcher);
   const walk = async (relDir: string): Promise<void> => {
     await mkdir(path.join(target, relDir), { recursive: true });
@@ -90,9 +94,11 @@ async function copyFixtureDirectory(
     }
     // Its owner must still be able to render, list and remove what is staged here.
     const { mode } = await stat(path.join(source, relDir));
+    modes.set(path.join(target, relDir), mode & 0o777);
     await chmod(path.join(target, relDir), (mode & 0o777) | 0o700);
   };
   await walk('');
+  return modes;
 }
 
 export interface StagedFixture {
@@ -105,6 +111,8 @@ export interface StagedFixture {
    * which are copies of a whole pack directory.
    */
   kind: 'template' | 'directory';
+  /** The mode to install a directory with; its staged copy stays open to its owner. */
+  mode?: number;
 }
 
 export interface StagedFixtures {
@@ -137,29 +145,33 @@ export async function stageFixtures(options: StageFixturesOptions): Promise<Stag
   const farmslotDir = expandTemplate('{{farmslot_dir}}', slotVars, projectVars);
   const entries: StagedFixture[] = [];
   const directories: string[] = [];
-  const list = async (staged: string, dst: string): Promise<void> => {
+  const list = async (
+    staged: string,
+    dst: string,
+    modes: ReadonlyMap<string, number>,
+  ): Promise<void> => {
     for (const entry of await readdir(staged, { withFileTypes: true })) {
       const child = {
         staged: path.join(staged, entry.name),
         dst: path.posix.join(dst, entry.name),
       };
       assertSafeFixtureDestination(child.dst);
-      entries.push({ ...child, kind: 'directory' });
-      if (entry.isDirectory()) await list(child.staged, child.dst);
+      entries.push({ ...child, kind: 'directory', mode: modes.get(child.staged) });
+      if (entry.isDirectory()) await list(child.staged, child.dst, modes);
     }
   };
   for (const [index, entry] of (projectVars.projectJson.fixtures?.directories ?? []).entries()) {
     const dst = path.posix.normalize(expandTemplate(entry.dst, slotVars, projectVars, extraVars));
     const staged = path.join(stage, `directory-${index}`);
     const source = path.join(projectVars.projectFixturesDir, entry.src);
-    await copyFixtureDirectory(source, staged, entry.exclude ?? []);
+    const modes = await copyFixtureDirectory(source, staged, entry.exclude ?? []);
     await renderFixtureDirectory(staged, slotVars, projectVars, {
       ...extraVars,
       farmslot_dir: farmslotDir,
       node_support_dir: nodeSupportDir ?? farmslotDir,
     });
-    entries.push({ dst, staged, kind: 'directory' });
-    await list(staged, dst);
+    entries.push({ dst, staged, kind: 'directory', mode: modes.get(staged) });
+    await list(staged, dst, modes);
     directories.push(dst);
   }
   for (const [index, { dst, content, mode }] of plan.files.entries()) {

@@ -12,6 +12,7 @@ import {
   fixtureSyncPaths,
   type FixtureSyncRecord,
   isFixtureSyncHolderAlive,
+  readFixtureSyncRecordFile,
   type StagedFixture,
   stageFixtures,
 } from '@farmslot/slot-config';
@@ -85,8 +86,10 @@ async function packFixtures(
     manifest,
     entries
       .map(
-        ({ dst, staged, kind }) =>
-          `${dst}\t${staged}${kind === 'directory' ? '\tdirectory' : ''}\n`,
+        ({ dst, staged, kind, mode }) =>
+          `${dst}\t${staged}${kind === 'directory' ? '\tdirectory' : ''}${
+            mode === undefined ? '' : `\t${mode.toString(8)}`
+          }\n`,
       )
       .join(''),
   );
@@ -144,7 +147,10 @@ export async function pushFixtures(
       });
       signal.throwIfAborted();
       lines.push(...logs.map(({ level, message }) => `  [${level}] ${message}`));
-      const generation = randomUUID();
+      // Names sort in the order syncs start: the installer lets no older one follow a newer one.
+      const generation = `${String(Date.now()).padStart(15, '0')}-${randomUUID()}`;
+      // An installer of an earlier sync may still run; only another installer can shut it out.
+      const { kind: previous } = await readFixtureSyncRecordFile(options.slotId);
       const record = (state: FixtureSyncRecord['state']) => {
         const { nodeSupportDir } = options;
         const value: FixtureSyncRecord = {
@@ -156,8 +162,10 @@ export async function pushFixtures(
         );
       };
       let installed: ExecResult = { exitCode: 0, stdout: '', stderr: '' };
-      if (entries.length === 0) await record('applying');
-      else {
+      if (entries.length === 0 && previous !== 'applying') {
+        await record('applying');
+        signal.throwIfAborted();
+      } else {
         const installer = path.join(farmslotRoot(), 'scripts/lib/fixture-install.py');
         const archive = await packFixtures(installer, stage, entries, signal);
         const parts = `${projectVars.runtimeDir || '.agent'}/fixture-sync/${generation}`;
