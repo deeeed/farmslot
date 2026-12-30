@@ -6,8 +6,10 @@ import { BEATS } from './story';
 export const SCENES = [
   ...BEATS,
   { id: 'real', caption: 'See a real run' },
+  { id: 'what', caption: 'Use it on any repo' },
   { id: 'watch', caption: 'Watch every agent' },
   { id: 'phone', caption: 'Take it with you' },
+  { id: 'reference', caption: 'Follow AudioLab' },
   { id: 'note', caption: 'Why I built it' },
   { id: 'yours', caption: 'Make it yours' },
 ];
