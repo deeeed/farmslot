@@ -4,6 +4,7 @@ import {
   DISK_GB,
   type DiskAlertLevel,
   DISPATCH_DISK_FLOOR_DEFAULT_GB,
+  isSmallRoot,
   machineDiskAlertText,
   machineDiskStatus,
   type MachineHealth,
@@ -30,12 +31,10 @@ export function dispatchDiskFloorBytes(
 }
 
 const LEVEL_RANK = { ok: 0, warn: 1, critical: 2 } as const;
-/**
- * Free space a volume must regain above a threshold before its alert level drops again: 5 GB, or
- * 5% of a volume under 100 GB, whose limits can be a share of its size.
- */
+/** Free space a volume must regain above a threshold before its alert level drops again. */
 const DISK_ALERT_HYSTERESIS_BYTES = 5 * DISK_GB;
-const DISK_ALERT_HYSTERESIS_RATIO = 0.05;
+/** The same margin for a small root, whose limits are a share of its size. */
+const SMALL_ROOT_HYSTERESIS_RATIO = 0.05;
 /** Last alerted level per machine; survives offline flaps so a reconnect does not re-alert. */
 const alertedLevels = new Map<string, DiskAlertLevel>();
 
@@ -43,27 +42,20 @@ const alertedLevels = new Map<string, DiskAlertLevel>();
 function settledDiskLevel(next: MachineHealth): DiskAlertLevel {
   const { system } = next;
   if (!system) return 'ok';
-  const less = (freeBytes: number, totalBytes: number) =>
-    Math.max(
-      0,
-      freeBytes - Math.min(DISK_ALERT_HYSTERESIS_BYTES, totalBytes * DISK_ALERT_HYSTERESIS_RATIO),
-    );
-  const { diskFreeBytes, diskTotalBytes, diskVolumes } = system;
+  const volumes = system.diskVolumes ?? [];
   const reduced: MachineHealth = {
     ...next,
     system: {
       ...system,
-      ...(diskFreeBytes !== undefined && diskTotalBytes !== undefined
-        ? { diskFreeBytes: less(diskFreeBytes, diskTotalBytes) }
+      ...(system.diskFreeBytes !== undefined
+        ? { diskFreeBytes: Math.max(0, system.diskFreeBytes - DISK_ALERT_HYSTERESIS_BYTES) }
         : {}),
-      ...(diskVolumes
-        ? {
-            diskVolumes: diskVolumes.map((volume) => ({
-              ...volume,
-              freeBytes: less(volume.freeBytes, volume.totalBytes),
-            })),
-          }
-        : {}),
+      diskVolumes: volumes.map((volume) => {
+        const margin = isSmallRoot(volume, volumes)
+          ? volume.totalBytes * SMALL_ROOT_HYSTERESIS_RATIO
+          : DISK_ALERT_HYSTERESIS_BYTES;
+        return { ...volume, freeBytes: Math.max(0, volume.freeBytes - margin) };
+      }),
     },
   };
   return machineDiskStatus(reduced)?.level ?? 'ok';

@@ -1532,6 +1532,47 @@ test('an update moves an inline systemd token into a private EnvironmentFile and
   );
 });
 
+test('a token file write that fails leaves the existing credential and no copy', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'node-token-write-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = path.join(home, 'node-token.env');
+  const write = (setup) =>
+    spawnSync(
+      'bash',
+      [
+        '-euo',
+        'pipefail',
+        '-c',
+        `run() { eval "$@"; }; source ${JSON.stringify(nodeTokenLib)}; ${setup} write_systemd_node_token_file fixture-new-token`,
+      ],
+      { env: { ...process.env, TARGET_HOME: home }, encoding: 'utf8' },
+    );
+  fs.writeFileSync(file, 'FARMSLOT_NODE_TOKEN="kept"\n');
+  assert.notEqual(write('sed() { return 1; };').status, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'FARMSLOT_NODE_TOKEN="kept"\n');
+  assert.deepEqual(fs.readdirSync(home), ['node-token.env']);
+
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  const refused = write('');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /node-token\.env is a directory/);
+  assert.deepEqual(fs.readdirSync(home), ['node-token.env']);
+  assert.deepEqual(fs.readdirSync(file), []);
+});
+
+test('--no-node-token removes the credential an earlier deploy wrote', (t) => {
+  const fixture = cliFixture(t);
+  fixture.write('home/.farmslot/node-token.env', 'FARMSLOT_NODE_TOKEN="fixture-old-token"\n');
+  fixture.write(
+    'home/.config/systemd/user/farmslot-node.service',
+    `[Service]\nEnvironmentFile=${tokenFilePath(fixture)}\n`,
+  );
+  fixture.deploy({ nodeTokenFile: false, args: ['--no-node-token'] });
+  assert.equal(unitToken(fixture), undefined);
+  assert.equal(fs.existsSync(tokenFilePath(fixture)), false);
+});
+
 test('an EnvironmentFile token is read as systemd reads it', (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'node-token-envfile-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -1564,6 +1605,13 @@ test('an EnvironmentFile token is read as systemd reads it', (t) => {
   assert.equal(read(`EnvironmentFile=%h/a.env\nEnvironmentFile=-%h/b.env`, files), 'b');
   assert.equal(read(`EnvironmentFile=%h/a.env\nEnvironmentFile=\n${inline}`, files), 'inline');
   assert.equal(read(`EnvironmentFile=-%h/missing.env\n${inline}`, files), 'inline');
+  // A wildcard names every match, the last by name winning, ahead of an older inline token.
+  assert.equal(read(`EnvironmentFile=%h/*.env\n${inline}`, files), 'b');
+  // A path this cannot resolve stops the lookup: the inline token may be a rotated-out one.
+  assert.throws(
+    () => read(`EnvironmentFile=/run/%U/node.env\n${inline}`, files),
+    (error) => /cannot resolve the specifier/.test(String(error.stderr)) && !error.stdout,
+  );
 });
 
 test('a remote update refuses a blank token in the existing service definition', (t) => {

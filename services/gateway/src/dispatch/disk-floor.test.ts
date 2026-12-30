@@ -190,6 +190,31 @@ test('a small root alert lowers by its free share, with the same hysteresis', ()
   assert.equal(after(9), 3);
 });
 
+test('a small disk that holds everything keeps the 5 GB hysteresis margin', () => {
+  const alerts = (name: string) =>
+    getRecentEvents().filter(
+      (event) => event.type === 'node.disk-space' && event.summary.includes(name),
+    ).length;
+  for (const [name, withVolumes] of [
+    ['only-volume', true],
+    ['older-node', false],
+  ] as const) {
+    for (const freeGb of [49, 54, 49]) {
+      const freeBytes = freeGb * GB;
+      const totalBytes = 60 * GB;
+      updateMachineMetrics(name, {
+        ...sample(undefined),
+        diskFreeBytes: freeBytes,
+        diskTotalBytes: totalBytes,
+        ...(withVolumes
+          ? { diskVolumes: [{ path: '/', freeBytes, totalBytes, usedPercent: 10 }] }
+          : {}),
+      });
+    }
+    assert.equal(alerts(name), 1, name);
+  }
+});
+
 test('disk alerts fire once per rise, survive offline flaps and clear only with hysteresis', () => {
   const alerts = () =>
     getRecentEvents().filter(

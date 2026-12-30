@@ -75,11 +75,14 @@ systemd_node_token_file() { printf '%s/node-token.env' "$TARGET_HOME"; }
 
 # write_systemd_node_token_file <token>: writes that file, 0600 from its first byte, replacing it atomically.
 write_systemd_node_token_file() {
-  local file dir
+  local file dir encoded
   file=$(printf '%q' "$(systemd_node_token_file)")
   dir=$(printf '%q' "$TARGET_HOME")
   # Quoted for an environment file: only these four characters are escaped, and % is literal.
-  # The token crosses on stdin, never in an argument list.
-  printf 'FARMSLOT_NODE_TOKEN="%s"\n' "$(printf '%s' "$1" | sed 's/[\\"`$]/\\&/g')" |
-    run "(umask 077; mkdir -p $dir && private_tmp=\$(mktemp $file.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" $file && trap - EXIT)"
+  # Encoded before the write starts, so a failure here leaves the existing file alone.
+  encoded=$(printf '%s' "$1" | sed 's/[\\"`$]/\\&/g') || return 1
+  [[ -n "$encoded" ]] || return 1
+  # The token crosses on stdin, never in an argument list. mv would put it inside a directory.
+  printf 'FARMSLOT_NODE_TOKEN="%s"\n' "$encoded" |
+    run "(umask 077; mkdir -p $dir && private_tmp=\$(mktemp $file.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && if [ -d $file ]; then echo '[deploy] ERROR: node-token.env is a directory' >&2; exit 1; fi && mv \"\$private_tmp\" $file && trap - EXIT)"
 }

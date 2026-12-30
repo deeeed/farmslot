@@ -1232,6 +1232,8 @@ StandardError=append:${REMOTE_DIR}/node.log
 WantedBy=default.target
 UNIT
   run "chmod 600 ~/$UNIT_DIR/${UNIT_NAME}.service"
+  # The new unit no longer names the file an earlier deploy wrote; do not leave its credential.
+  if [[ "$NO_NODE_TOKEN" == true ]]; then run "rm -f $(printf '%q' "$(systemd_node_token_file)")"; fi
 
   echo "[deploy] reloading systemd service..."
   run "$(systemd_restart_script "$UNIT_NAME" "$REMOTE_DIR/node.log")"

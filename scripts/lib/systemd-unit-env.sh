@@ -4,8 +4,9 @@
 # [Service] Environment= key (last assignment wins, an empty Environment= resets; spacing
 # around =, single or double quoting, backslash escapes, continuations and %% as systemd reads them). A key set in an
 # EnvironmentFile= wins over Environment=, and a later file over an earlier one, as in systemd.exec(5). Nothing else in
-# the unit crosses SSH or argv. A missing unit or environment file prints nothing; an unreadable one fails.
-SYSTEMD_UNIT_ENV_READER='import os, re, sys
+# the unit crosses SSH or argv. A missing unit or environment file prints nothing; an unreadable one fails, and so does
+# an EnvironmentFile= path this cannot resolve, rather than answering with a value systemd does not use.
+SYSTEMD_UNIT_ENV_READER='import glob, os, re, sys
 key = sys.argv[1] + "="
 path = sys.argv[2]
 if not os.path.lexists(path):
@@ -123,8 +124,12 @@ for line in lines:
     if name.strip() == "EnvironmentFile":
         # An empty assignment resets the list; a leading - marks the file optional.
         if rest:
-            home = os.path.expanduser("~")
-            env_files.append(re.sub("%[%h]", lambda m: "%" if m[0] == "%%" else home, rest.lstrip("-")))
+            pattern = rest[1:] if rest.startswith("-") else rest
+            if re.search("%[^%h]|%$", pattern.replace("%%", "")):
+                print("cannot resolve the specifier in EnvironmentFile=" + rest, file=sys.stderr)
+                sys.exit(1)
+            home = glob.escape(os.path.expanduser("~"))
+            env_files.append(re.sub("%[%h]", lambda m: "%" if m[0] == "%%" else home, pattern))
         else:
             env_files = []
         continue
@@ -134,8 +139,9 @@ for line in lines:
     for token in words(rest):
         if token.startswith(key):
             effective = token[len(key):]
-for env_file in env_files:
-    if os.path.exists(env_file):
+# Each path may be a wildcard, whose files systemd reads in name order.
+for pattern in env_files:
+    for env_file in sorted(glob.glob(pattern)):
         with open(env_file, encoding="utf-8", errors="replace") as fh:
             effective = (file_values(fh.read()) or [effective])[-1]
 if effective:

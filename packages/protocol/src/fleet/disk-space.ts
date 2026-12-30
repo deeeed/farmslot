@@ -32,7 +32,7 @@ export function diskAlertLevel(freeBytes: number): DiskAlertLevel {
  * A root partition too small to ever clear the byte limits, on a host whose home or stores sit on
  * another volume. A volume that holds the workload keeps the byte limits at any size.
  */
-function isSmallRoot(volume: NodeDiskVolume, volumes: readonly NodeDiskVolume[]): boolean {
+export function isSmallRoot(volume: NodeDiskVolume, volumes: readonly NodeDiskVolume[]): boolean {
   return volume.path === '/' && volumes.length > 1 && volume.totalBytes < DISK_WARN_FREE_BYTES;
 }
 
