@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { useState } from 'react';
 
 import { Clip, CopyCommand, Hud, RealRun, useScrollIndex } from '../components/Landing/parts';
+import { Reference, ReferenceBadge, What } from '../components/Landing/reference';
 import { VIEWS } from '../components/Landing/scenes';
 import { Stage } from '../components/Landing/Stage';
 import { BEATS, DRAWN } from '../components/Landing/story';
@@ -15,7 +16,7 @@ const INSTALL_COMMAND =
 const GITHUB_URL = 'https://github.com/deeeed/farmslot';
 const TITLE = 'Farmslot: opinionated open source agentic control plane';
 const DESCRIPTION =
-  'Run a fleet of coding agents on your machines. They follow clear steps and prove their work, and you decide on the evidence.';
+  'Run coding agents on any repo, across your own machines. They follow clear steps and prove their work in your real app, and you decide on the evidence.';
 
 function Header() {
   return (
@@ -42,8 +43,9 @@ function Story() {
       <section id="ask" className={clsx(styles.beat, styles.first)}>
         <h1>Opinionated open source agentic control plane.</h1>
         <p>
-          Check proof, not promises. Your agents follow clear steps and prove their work in your
-          real app, and you decide on the evidence.
+          Check proof, not promises. Farmslot runs coding agents on any repo, across your own
+          machines. They follow clear steps and prove their work in your real app, and you decide on
+          the evidence.
         </p>
         <div className={styles.actions}>
           <Link className={styles.primary} to="/docs/guides/getting-started">
@@ -95,9 +97,12 @@ function Real() {
     <section id="real" className={styles.scene}>
       <h2>That was a drawing. This is a real run.</h2>
       <p className={styles.lead}>
-        A recipe checked an audio app by reading the colors off the screen, with a caption for each
-        step. Pick a step to jump to it.
+        Farmslot ran a recipe against AudioLab. It read the colors off the screen, with a caption
+        for each step. Pick a step to jump to it.
       </p>
+      <div className={styles.runBadge}>
+        <ReferenceBadge>The app in this recording is AudioLab, not Farmslot</ReferenceBadge>
+      </div>
       <RealRun />
       <p className={styles.note}>
         <Link to="/docs/concepts/recipe-evidence-loop">See how proof works</Link>
@@ -213,6 +218,7 @@ function Yours() {
         <Link to="/docs/intro">Docs</Link>
         <Link to="/docs/features">All features</Link>
         <Link to={GITHUB_URL}>GitHub</Link>
+        <Link to="https://github.com/deeeed/audiolab">AudioLab, our reference project</Link>
         <span>Captures show a demo project with scripted agents.</span>
       </footer>
     </section>
@@ -233,8 +239,10 @@ export default function Home() {
       <main>
         <Story />
         <Real />
+        <What />
         <Watch />
         <Phone />
+        <Reference />
         <Note />
         <Yours />
       </main>

@@ -2,6 +2,7 @@ import clsx from 'clsx';
 import { useEffect, useState } from 'react';
 
 import { calm } from './parts';
+import { ReferenceBadge } from './reference';
 import styles from './stage.module.css';
 import { AGENTS, BEATS, CLAIMS, MACHINES, REQUEST, WAVE } from './story';
 
@@ -78,6 +79,7 @@ function Phone({ active }) {
     <div className={styles.phone}>
       <p>{approved ? 'All done' : 'Needs you'}</p>
       <strong>Speaker colors</strong>
+      <span className={styles.appName}>AudioLab</span>
       <Wave progress={1} />
       <span className={styles.ok}>3 of 3 proven</span>
       <button
@@ -96,40 +98,46 @@ export function Stage({ beat }) {
   const passed = useChecks(beat);
   const running = CLAIMS[passed];
   return (
-    <div className={styles.stage} data-beat={BEATS[beat].id}>
-      <div aria-hidden="true">
-        {MACHINES.map(({ id, name }) => (
-          <div key={id} className={clsx(styles.machine, styles[id])}>
-            <span>{name}</span>
-          </div>
-        ))}
-        {AGENTS.map((agent) => (
-          <Agent key={agent.id} {...agent} />
-        ))}
-        <p className={styles.request}>
-          {REQUEST.split(' ').map((word, index) => (
-            <span key={index} style={{ '--at': index }}>
-              {word}{' '}
-            </span>
+    <div className={styles.frame}>
+      <ReferenceBadge>Farmslot at work on our open source audio library</ReferenceBadge>
+      <div className={styles.stage} data-beat={BEATS[beat].id}>
+        <div aria-hidden="true">
+          {MACHINES.map(({ id, name }) => (
+            <div key={id} className={clsx(styles.machine, styles[id])}>
+              <span>{name}</span>
+            </div>
           ))}
-        </p>
-        <div className={styles.claim}>
-          <span>Codex</span>
-          <p>Done! Each speaker has their own color now.</p>
-        </div>
-        <div className={styles.app}>
-          <strong>Two-speaker interview</strong>
-          <Wave progress={passed / CLAIMS.length} />
-          <p className={clsx(!running && styles.ok)}>
-            {running ? running.check : 'Check completed'}
-            <span>
-              {Math.min(passed + 1, CLAIMS.length)}/{CLAIMS.length}
-            </span>
+          {AGENTS.map((agent) => (
+            <Agent key={agent.id} {...agent} />
+          ))}
+          <p className={styles.request}>
+            {REQUEST.split(' ').map((word, index) => (
+              <span key={index} style={{ '--at': index }}>
+                {word}{' '}
+              </span>
+            ))}
           </p>
+          <div className={styles.claim}>
+            <span>Codex</span>
+            <p>Done! Each speaker has their own color now.</p>
+          </div>
+          <div className={styles.app}>
+            <div className={styles.appTitle}>
+              <strong>Two-speaker interview</strong>
+              <span className={styles.appName}>AudioLab app</span>
+            </div>
+            <Wave progress={passed / CLAIMS.length} />
+            <p className={clsx(!running && styles.ok)}>
+              {running ? running.check : 'Check completed'}
+              <span>
+                {Math.min(passed + 1, CLAIMS.length)}/{CLAIMS.length}
+              </span>
+            </p>
+          </div>
+          <Claims passed={passed} />
         </div>
-        <Claims passed={passed} />
+        <Phone active={BEATS[beat].id === 'decide'} />
       </div>
-      <Phone active={BEATS[beat].id === 'decide'} />
     </div>
   );
 }

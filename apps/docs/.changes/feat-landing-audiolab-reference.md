@@ -1,0 +1,1 @@
+- Say on the landing page that Farmslot works on any repo, and label AudioLab as the reference project in its demos.

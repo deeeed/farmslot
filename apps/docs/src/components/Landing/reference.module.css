@@ -1,0 +1,102 @@
+.badge {
+  align-items: center;
+  color: var(--soft);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 1rem;
+  gap: 0.4rem 0.8rem;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.badge a {
+  border: 1px solid var(--orange);
+  border-radius: 0.5rem;
+  color: var(--text);
+  font-weight: 650;
+  padding: 0.3rem 0.7rem;
+  text-decoration: none;
+}
+
+.badge a:hover {
+  background: var(--raised);
+}
+
+.badge + h2 {
+  margin-top: 1.5rem;
+}
+
+.parts,
+.cases {
+  display: grid;
+  gap: 2.5rem 2rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  list-style: none;
+  margin: 3.5rem 0 0;
+  padding: 0;
+}
+
+.parts a {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.parts p,
+.cases p {
+  color: var(--soft);
+  margin: 0.5rem 0 0;
+}
+
+.cases {
+  gap: 1rem;
+}
+
+.cases li {
+  background: var(--raised);
+  border-radius: 0.75rem;
+  padding: 1.5rem;
+}
+
+.cases h3 {
+  color: var(--text);
+  font-size: 1.35rem;
+  line-height: 1.2;
+  margin: 0.75rem 0 0;
+}
+
+.cases a {
+  display: inline-block;
+  margin-top: 1rem;
+}
+
+.status {
+  color: var(--soft);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.done {
+  color: var(--proven);
+}
+
+@media (max-width: 1100px) {
+  .parts,
+  .cases {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .parts,
+  .cases {
+    grid-template-columns: 1fr;
+  }
+
+  .parts {
+    gap: 1.75rem;
+  }
+
+  .badge {
+    font-size: 0.9rem;
+  }
+}

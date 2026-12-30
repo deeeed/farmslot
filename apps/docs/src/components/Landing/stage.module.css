@@ -1,3 +1,7 @@
+.frame {
+  width: 100%;
+}
+
 /* Every piece sits at the stage's corner and is moved by --x, --y and --s, in stage widths. */
 .stage {
   --text: 2.3cqw;
@@ -5,6 +9,7 @@
 
   aspect-ratio: 1 / 0.92;
   container-type: inline-size;
+  margin-top: 1rem;
   position: relative;
   width: 100%;
 }
@@ -166,6 +171,18 @@
 
 .app strong {
   font-size: 1.5em;
+}
+
+.appTitle {
+  align-items: baseline;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* The app under test, not Farmslot. */
+.appName {
+  color: #b5add4;
+  display: block;
 }
 
 .wave {
@@ -419,6 +436,18 @@
 
   .verdict > strong {
     font-size: 3.2em;
+  }
+}
+
+/* A phone on its side: one line for the badge, so the story stays readable below the stage. */
+@media (max-width: 860px) and (max-height: 500px) {
+  .frame > p > span {
+    display: none;
+  }
+
+  .stage {
+    margin: 0.5rem auto 0;
+    max-width: calc((100vh - 13rem) / 0.92);
   }
 }
 

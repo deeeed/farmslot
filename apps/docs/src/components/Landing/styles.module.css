@@ -129,7 +129,16 @@
 
 .stageColumn > div {
   margin: 0 auto;
-  max-width: calc((100vh - 9rem) / 0.92);
+  max-width: calc((100vh - 13rem) / 0.92);
+}
+
+/* The badge belongs to the recording below it. */
+.runBadge {
+  margin: 3.5rem 0 1rem;
+}
+
+.runBadge + .run {
+  margin-top: 0;
 }
 
 .run {
@@ -537,5 +546,11 @@
 
   .footer span {
     margin-left: 0;
+  }
+}
+
+@media (max-width: 860px) and (max-height: 500px) {
+  .stageColumn > div {
+    max-width: none;
   }
 }
