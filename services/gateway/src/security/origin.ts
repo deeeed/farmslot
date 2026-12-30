@@ -62,13 +62,36 @@ export function allowedGatewayFrameAncestors(): string[] {
   return [...sources];
 }
 
+/**
+ * True for pages whose requests may carry the browser's own credentials. Any other loopback page
+ * is just another local app: it may call the gateway, but only with a token it holds itself.
+ */
+function isCredentialedOrigin(origin: string, hostHeader: string | undefined): boolean {
+  const parsed = new URL(origin);
+  if (HOSTED_ORIGINS.has(parsed.origin) || configuredOrigins().has(parsed.origin)) return true;
+  if (hostHeader && parsed.host === hostHeader) return true;
+  return isLoopbackHost(parsed.hostname) && parsed.port !== '' && parsed.port === devUiPort();
+}
+
+/** A page's image, script or `no-cors` fetch states no Origin, only that it is another site's. */
+function isForeignSubresource(req: IncomingMessage): boolean {
+  const site = req.headers['sec-fetch-site'];
+  if (site !== 'same-site' && site !== 'cross-site') return false;
+  return req.headers['sec-fetch-mode'] !== 'navigate';
+}
+
 export function applyGatewayCors(req: IncomingMessage, res: ServerResponse): boolean {
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
   if (!isGatewayOriginAllowed(origin, req.headers.host)) return false;
+  const credentialed = origin
+    ? isCredentialedOrigin(origin, req.headers.host)
+    : !isForeignSubresource(req);
+  // Cookies ignore ports, so the browser attaches the gateway's cookie for every localhost page.
+  if (!credentialed) delete req.headers.cookie;
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    if (credentialed) res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   }
@@ -89,13 +112,19 @@ function configuredOrigins(): Set<string> {
   return new Set([...splitCsv(process.env[EXTRA_ORIGINS_ENV]), ...devLanPageOrigins()]);
 }
 
-/** Dev page origins for hosts the operator already listed. Other ports and hosts stay out. */
-function devLanPageOrigins(): string[] {
+/** Port of the dev stack's Command Center page, or undefined outside the dev stack. */
+function devUiPort(): string | undefined {
   // An installed gateway does not set this flag, so inherited UI hosts do not
   // open it. scripts/dev.sh sets the flag for the dev stack and does not export NODE_ENV.
-  if (process.env[DEV_UI_ORIGINS_ENV] !== '1') return [];
+  if (process.env[DEV_UI_ORIGINS_ENV] !== '1') return undefined;
   const port = process.env[UI_PORT_ENV]?.trim() ?? '';
-  if (!/^\d+$/.test(port)) return [];
+  return /^\d+$/.test(port) ? port : undefined;
+}
+
+/** Dev page origins for hosts the operator already listed. Other ports and hosts stay out. */
+function devLanPageOrigins(): string[] {
+  const port = devUiPort();
+  if (!port) return [];
   return explicitDevHosts(process.env[UI_ALLOWED_HOSTS_ENV]).map(
     (host) => `http://${host}:${port}`,
   );

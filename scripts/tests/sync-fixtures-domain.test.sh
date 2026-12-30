@@ -78,4 +78,12 @@ sync --slot tt-1 --domain a..b >/dev/null
 [ "$(cat "$TMP/repo/WITH_DOMAIN.md")" = "domain=a..b DOMAIN=a..b" ] \
   || fail "expected a..b substitution, got: $(cat "$TMP/repo/WITH_DOMAIN.md")"
 
+# 5. A slot on another machine is the gateway's to sync: refused before anything runs.
+sed -e 's/"shelltest"/"elsewhere"/; s/"localhost"/"node.invalid"/; s/"tt-1"/"tt-2"/' \
+  "$TMP/pool/local.json" > "$TMP/pool/elsewhere.json"
+rm -f "$TMP/repo/PLAIN.md"
+if out=$(sync --slot tt-2 2>&1); then fail "a remote slot was accepted"; fi
+printf '%s' "$out" | grep -q "farmslot slot fixtures tt-2" || fail "no next step for a remote slot: $out"
+[ ! -e "$TMP/repo/PLAIN.md" ] || fail "fixtures were written for a remote slot"
+
 echo "sync-fixtures --domain: all cases passed"

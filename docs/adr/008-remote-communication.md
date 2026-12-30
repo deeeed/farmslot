@@ -293,3 +293,9 @@ ADR-008 already chooses a persistent node-initiated WebSocket; RPC, exec output 
 Before implementation, specify fields, errors, limits, receipt/replay retention, state transitions, consumers and the default-off pilot flag in `docs/reference/node-link-protocol.md`, referencing Amendment 2 and ACP rather than copying either. Conformance covers socket/lease authority, duplicate/changed keys, uncertain outcomes, cancellation/closeout, offset replay/reset, revocation, queue/bulk fairness and compatible/breaking peer pairs. Every adapter must preserve these semantics.
 
 After 0.79 LIVE, run the [baseline measurement plan](../plans/node-link-measurements.md) with F366/F412 active. After amendment/spec acceptance, implement on one idle flagged node, repeat measurements and then roll out/read back across nodes. Keep the existing publisher/activation owner; this is not a second 0.79 activation. For AC-3, zero SSH means the farm's node-control transport; git/VCS and tools an agent runs that use SSH stay allowed and are counted separately.
+
+## Amendment 4: The node link is the default, 2026-12-30
+
+A remote machine uses its node link unless its pool file sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"`. The gateway no longer probes SSH or falls back to it: work for an offline node fails and names the node to start. Fixture sync to another machine goes over the link too.
+
+SSH stays for `scripts/deploy-node.sh`, bootstrapping a node, repairing one whose daemon cannot reconnect, Git remotes and commit signing. The `"0"` setting still selects the older SSH terminal and task-copy transport; its removal is a later step.

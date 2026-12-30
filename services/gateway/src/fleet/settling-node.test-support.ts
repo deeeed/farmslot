@@ -93,6 +93,10 @@ export interface LinkedNode {
   hang(resourceId: string, runId?: string): Promise<{ pid: number; ended: Promise<unknown> }>;
   /** Every method the gateway called. */
   readonly methods: string[];
+  /** Every frame the gateway sent, in the same order. */
+  readonly frames: { method: string; params: unknown }[];
+  readonly agent: NodeLinkAgent;
+  readonly principal: { principalId: string; generation: number };
   disconnect(): Promise<void>;
 }
 
@@ -115,9 +119,11 @@ export async function connectNodeAgent(
     },
   );
   const methods: string[] = [];
+  const frames: LinkedNode['frames'] = [];
   socket.send = (raw: unknown) => {
     const frame = JSON.parse(String(raw)) as { id: string; method: string; params: unknown };
     methods.push(frame.method);
+    frames.push({ method: frame.method, params: frame.params });
     void agent.handle(frame.method, frame.params).then(
       (payload) => handleNodeResponse(frame.id, true, payload, undefined, undefined, socket),
       (error: Error & { code?: string; details?: unknown }) =>
@@ -137,7 +143,7 @@ export async function connectNodeAgent(
   register(machine, socket, { nodeLink, nodePrincipal: principal });
   let sequence = 0;
   return {
-    methods,
+    ...{ methods, frames, agent, principal },
     async hang(resourceId, runId) {
       const id = `hang-${++sequence}`;
       const started = path.join(root, id);

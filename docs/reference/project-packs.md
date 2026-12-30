@@ -143,7 +143,9 @@ Public surface: `RequiredSkillsConfig`, `RequiredSkillSet`, `parseRequiredSkills
 ## Required fixture sources
 
 Fixture planning is owned by `@farmslot/slot-config` and consumed by
-`farmslot internal fixture-plan` before `sync-fixtures.sh` copies anything.
+`farmslot internal fixture-plan` before `sync-fixtures.sh` copies anything to a slot on the
+gateway's machine. For a slot on another machine the gateway computes the same plan and pushes
+the files over the node link; `sync-fixtures.sh` refuses such a slot.
 Prepare and fixture refresh fail when a required template source, selected
 compose variant, compose include or declared directory is absent. The error
 names the source, destination and project configuration; restore the pack input
@@ -186,7 +188,7 @@ must not share one account, such as trading wallets, each name their own file in
   never enter a pack repository.
 - The override replaces the template's `src` or `compose` source whole. It is
   rendered like any template, so `{{var}}` placeholders still apply.
-  `sync-fixtures.sh` logs `[OVERRIDE] <dst> <- <file name>` and never prints the
+  Fixture sync logs `[OVERRIDE] <dst> <- <file name>` and never prints the
   content.
 - A missing override file fails sync and `slot check`
   (`Slot <id> fixture override missing: <path>`); the shared default is never
@@ -198,7 +200,7 @@ must not share one account, such as trading wallets, each name their own file in
   are refused, as are values with control characters or `{{...}}`.
 - `farmslot slot check <id>` hashes the installed file against the resolved
   override and slot vars, so a synced overridden slot reports no drift.
-  `sync-fixtures.sh` records what it installed in
+  Fixture sync records what it installed in
   `$FARMSLOT_HOME/state/fixture-sync/<encoded-slot>.json` on the gateway host:
   `applying` once copies start, `applied` with its `--domain` (and optional
   `nodeSupportDir`) when they all land. A plan or local staging step that fails

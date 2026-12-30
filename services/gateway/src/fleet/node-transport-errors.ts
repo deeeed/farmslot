@@ -44,6 +44,23 @@ export class NodeTransportUnavailableError extends Error {
   }
 }
 
+/**
+ * A machine on its node link whose node is not usable now. Nothing retries the request over SSH.
+ * `admitted: false` only when this request certainly never reached the node.
+ */
+export function nodeLinkOffline(
+  machine: string,
+  connected: boolean,
+  options?: { admitted: false },
+): NodeTransportUnavailableError {
+  return new NodeTransportUnavailableError(
+    machine,
+    connected ? 'disconnected' : 'not-connected',
+    `Node ${machine} is offline: it has no usable connection to this gateway, and the gateway does not use SSH instead. Next: start the node on ${machine}, or repair it with scripts/deploy-node.sh ${machine}, then retry.`,
+    options,
+  );
+}
+
 /** The authenticated daemon rejected admission before executing the request. */
 export class NodeRequestNotAcceptedError extends NodeTransportUnavailableError {
   constructor(machine: string, state: 'stopping' | 'draining' = 'stopping') {

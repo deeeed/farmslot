@@ -245,9 +245,8 @@ export function prepareSilenceNotice(silenceMs: number, thresholdMs = 30_000): s
 
 /**
  * Emits the connection step for a slot. Local slots report a single connect step
- * and never open SSH; remote slots report the SSH check, probe reachability, and
- * throw when the slot cannot be reached. probe is injectable for tests and
- * defaults to the real SSH exec.
+ * without leaving this host; remote slots run a probe through their node and
+ * throw when the slot cannot be reached. probe is injectable for tests.
  */
 export async function ensureSlotReachable(
   vars: SlotVars,
@@ -258,15 +257,15 @@ export async function ensureSlotReachable(
     step('connect', `Local slot on ${vars.machine}`);
     return;
   }
-  step('ssh', `Checking ${vars.sshTarget}...`);
+  step('ssh', `Checking node ${vars.machine}...`);
   const r = await probe(vars, 'echo ok');
   if (r.exitCode !== 0) {
     throw new Error(
-      `Cannot reach ${vars.sshTarget}. Next: confirm the slot host is online and SSH is configured ` +
-        `(ssh ${vars.sshTarget} echo ok), or point the slot at a local/reachable host and rerun prepare.`,
+      `Cannot reach node ${vars.machine}. Next: confirm the machine is online and its node is connected, ` +
+        `or point the slot at a local/reachable machine, and rerun prepare.`,
     );
   }
-  step('ssh', `Connected to ${vars.sshTarget}`);
+  step('ssh', `Connected to node ${vars.machine}`);
 }
 
 function prepareEnsureSessionSnippet(sessionName: string, cwd: string): string {

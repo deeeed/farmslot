@@ -77,7 +77,7 @@ after(async () => {
   await rm(suiteRoot, { recursive: true, force: true });
 });
 
-const { registerNode, unregisterByWs } = await import('./machine-registry.js');
+const { getNode, registerNode, unregisterByWs } = await import('./machine-registry.js');
 const {
   acceptNodeLinkStream,
   createNodeLinkCommandId,
@@ -87,11 +87,11 @@ const {
 const { forgetNodeLinkTmux, nodeLinkTmuxBinary } = await import('./node-link-tmux.js');
 const { ensureLinkedTmuxSession } = await import('../methods/terminal-linked.js');
 const { execThroughNodeLink } = await import('./node-link-process.js');
-const { handleNodeResponse, NodeExecUnconfirmedError } = await import('./node-rpc.js');
+const { getSlotLocality, handleNodeResponse, NodeExecUnconfirmedError } =
+  await import('./node-rpc.js');
 const { resolveTerminalKey, terminalResize, terminalSubscribe, terminalUnsubscribe } =
   await import('../methods/terminal.js');
 const { usesNodeLink } = await import('./node-link-policy.js');
-const { slotTerminalLocality } = await import('./terminal-transport.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 
 const LINKED_POOL = {
@@ -517,6 +517,8 @@ test(
     const { agent, principal, repoDir } = await linkedSlotNode(t, root, machine, slotId);
     t.after(() => rm(root, { recursive: true, force: true }));
 
+    // Only a separate authorize request leaves room for another owner before the command.
+    delete getNode(machine)?.nodeLink?.inlineGrant;
     // Bind a competing lease on the same resource right after the first grant is authorized,
     // simulating a pre-admission grant eviction before `node.link.command` reaches the node.
     const originalHandle = agent.handle.bind(agent);
@@ -714,7 +716,7 @@ test(
         typeof value === 'object' &&
         !('priority' in value)
       ) {
-        const cmd = value as { operation?: string };
+        const cmd = ('command' in value ? value.command : value) as { operation?: string };
         if (cmd.operation === 'file.read') {
           heldCount += 1;
           if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY) allNormalHeld();
@@ -854,11 +856,10 @@ test(
   },
 );
 
-// No pool here sets FARMSLOT_NODE_LINK_ENABLED. `.invalid` never resolves, so the real ssh client
-// fails to reach it as it would fail to reach a machine behind NAT.
+// No pool here sets FARMSLOT_NODE_LINK_ENABLED.
 for (const [name, transport] of [
   ['names no SSH host', {}],
-  ['names an SSH host the gateway cannot reach', { host: 'remote.invalid', ssh_user: 'fixture' }],
+  ['names an SSH host', { host: 'remote.invalid', ssh_user: 'fixture' }],
 ] as const)
   test(
     `a slot terminal uses the node link when its pool ${name}`,
@@ -894,7 +895,7 @@ test(
       env: { FARMSLOT_NODE_LINK_ENABLED: '0' },
     });
     t.after(() => rm(root, { recursive: true, force: true }));
-    assert.equal((await slotTerminalLocality(slotId)).sshTarget, 'fixture@remote.invalid');
+    assert.equal((await getSlotLocality(slotId)).sshTarget, 'fixture@remote.invalid');
     assert.equal(usesNodeLink(machine), false);
   },
 );

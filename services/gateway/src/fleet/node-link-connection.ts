@@ -7,7 +7,6 @@ import {
   type NodeLinkCommand,
   type NodeLinkCommandEnvelope,
   NodeLinkFailure,
-  type NodeLinkGrant,
   type NodeLinkOperation,
   type NodeLinkOperationRequest,
   type NodeLinkReceipt,
@@ -19,6 +18,7 @@ import { type ConnectedNode, getNode } from './machine-registry.js';
 import { usesNodeLink } from './node-link-policy.js';
 import type { NodeLinkInvocation, PendingInvocation } from './node-link-stream.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from './node-rpc.js';
+import { nodeLinkOffline } from './node-transport-errors.js';
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -72,17 +72,12 @@ export function requireInvocationNode(
   if (!usesNodeLink(nodeId))
     throw new NodeLinkFailure(
       'NODE_LINK_DISABLED',
-      'Node-link pilot is disabled for this machine.',
+      'The pool file of this machine turns its node link off (FARMSLOT_NODE_LINK_ENABLED=0).',
     );
   const refused = neverSent ? ({ admitted: false } as const) : undefined;
   const node = getNode(nodeId);
   if (!node || !node.observationAuthority?.())
-    throw new NodeTransportUnavailableError(
-      nodeId,
-      !node ? 'not-connected' : 'disconnected',
-      'Configured node link is offline.',
-      refused,
-    );
+    throw nodeLinkOffline(nodeId, Boolean(node), refused);
   const { nodeLink, nodePrincipal } = node;
   if (nodeLink?.commands !== 1 || !nodeLink.operations?.includes(operation) || !nodePrincipal)
     throw new NodeLinkFailure(
@@ -148,13 +143,14 @@ export function nodeLinkCommandParams(
   node: ConnectedNode,
   command: NodeLinkCommand,
   lane: NodeLinkLane,
-  { grant, stdin }: { grant?: NodeLinkGrant; stdin?: string },
+  { grant, durable, stdin }: Pick<NodeLinkCommandEnvelope, 'grant' | 'durable' | 'stdin'>,
 ): NodeLinkCommand | NodeLinkCommandEnvelope {
   const streams = command.operation === 'process.run' || command.operation === 'task.runtime';
   const envelope: NodeLinkCommandEnvelope = {
     command,
     ...(lane === 'control' && node.nodeLink?.priority === 1 ? { priority: 'control' } : {}),
     ...(grant ? { grant } : {}),
+    ...(grant && durable ? { durable } : {}),
     ...(streams && node.nodeLink?.streamWindow === 1
       ? { streamWindow: NODE_LINK_LIMITS.streamWindowMaxBytes }
       : {}),

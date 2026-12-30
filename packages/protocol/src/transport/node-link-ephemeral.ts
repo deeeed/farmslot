@@ -3,13 +3,15 @@ import type { NodeLinkGrant, NodeLinkOperationRequest } from './node-link-operat
 
 /**
  * Everything after the bare command is optional and sent only to a node that advertises it:
- * `grant` needs `ephemeral`, `streamWindow` needs `streamWindow`, `stdin` needs `stdin`.
+ * `grant` needs `ephemeral`, `durable` needs `inlineGrant`, `streamWindow` needs `streamWindow`, `stdin` needs `stdin`.
  */
 export interface NodeLinkCommandEnvelope {
   command: NodeLinkCommand;
   priority?: NodeLinkPriority;
-  /** Authorizes this one command inline and runs it with a memory-only receipt. */
+  /** Authorizes this one command inline. It runs with a memory-only receipt unless `durable`. */
   grant?: NodeLinkGrant;
+  /** The inline grant's command keeps its durable receipt, as after `node.link.authorize`. */
+  durable?: true;
   /** Unacknowledged stream bytes this gateway accepts for the command. */
   streamWindow?: number;
   /** Written to a `process.run` command's stdin. Never part of the command, which both sides save. */
@@ -67,7 +69,7 @@ function isPlainAttach(args: string[]): boolean {
 export function isEphemeralNodeLinkRequest(
   request: Pick<NodeLinkOperationRequest, 'operation' | 'input'>,
 ): boolean {
-  if (request.operation === 'system.which') return true;
+  if (request.operation === 'system.which' || request.operation === 'file.inspect') return true;
   if (request.operation !== 'process.run' || !('argv' in request.input)) return false;
   const [binary, ...args] = request.input.argv;
   if (!binary || !/^(?:.*\/)?tmux$/.test(binary)) return false;

@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { SlotVars } from '@farmslot/slot-config';
+import { buildFixtureSelectionVars, type SlotVars } from '@farmslot/slot-config';
 
-import { buildFixtureSelectionVars, slotVarsShellLines } from './internal.js';
+import { slotVarsShellLines } from './internal.js';
 
 test('buildFixtureSelectionVars picks up an env var named by a non-standard compose.var', () => {
   // A project with `compose.var: "TARGET"` relies on bash `${!TARGET}` reach:

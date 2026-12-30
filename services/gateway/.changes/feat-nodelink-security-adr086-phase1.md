@@ -1,0 +1,5 @@
+- Breaking: every remote machine now uses its node link unless its pool sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"`. The gateway no longer tries SSH first or falls back to it. While a node is offline, work for its slots fails and names the node to start.
+- Push fixtures to remote slots over the node link instead of running `sync-fixtures.sh` through SSH. The files are checked and installed in one step on the node.
+- Run node commands with fewer round trips: a durable command to an up-to-date node takes two requests instead of three and half the disk syncs, and `file.inspect` and tmux session checks no longer write receipts.
+- Warn at startup and in `farmslot doctor` when the gateway accepts unencrypted connections on every network interface. A gateway bound to one address, such as a Tailscale IP, now also listens on `127.0.0.1` for local clients.
+- Stop pages served from other `localhost` ports from sending the sign-in cookie to the gateway or making credentialed cross-origin requests.

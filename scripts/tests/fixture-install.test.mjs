@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const installer = fileURLToPath(new URL('../lib/fixture-install.py', import.meta.url));
 
@@ -140,4 +141,71 @@ test('a checkout git cannot read or mark fails instead of passing as untracked',
   assert.match(f.sync([{ dst: 'CLAUDE.md' }]).stderr, /Could not list tracked fixtures/);
   fs.rmSync(path.join(f.repo, '.git'), { recursive: true });
   assert.equal(f.sync([{ dst: 'CLAUDE.md' }]).status, 0, 'a checkout outside git tracks nothing');
+});
+
+/** Installs from part files below the checkout, as a push over a node link does. */
+function pushFixture(t) {
+  const f = fixture(t);
+  const staging = path.join(f.repo, '.agent/fixture-sync');
+  const kit = path.join(path.dirname(f.repo), 'kit');
+  fs.mkdirSync(kit);
+  const push = (lines, count = lines.length) => {
+    const manifest = path.join(path.dirname(f.repo), 'push-manifest');
+    fs.writeFileSync(manifest, lines.map((fields) => `${fields.join('\t')}\n`).join(''));
+    const archive = gzipSync(execFileSync('python3', ['-I', installer, 'pack', manifest]));
+    const parts = path.join(staging, 'current');
+    fs.mkdirSync(parts, { recursive: true });
+    for (let at = 0; at * 100 < archive.length; at += 1)
+      fs.writeFileSync(
+        path.join(parts, String(at).padStart(6, '0')),
+        archive.subarray(at * 100, at * 100 + 100),
+      );
+    return spawnSync(
+      'python3',
+      ['-I', installer, 'install', f.repo, String(count), 'demo', parts],
+      { encoding: 'utf8' },
+    );
+  };
+  return { ...f, staging, kit, push };
+}
+
+test('installs a pushed directory with its modes and links, then removes the parts', (t) => {
+  const f = pushFixture(t);
+  fs.writeFileSync(path.join(f.kit, 'run.sh'), 'echo');
+  fs.chmodSync(path.join(f.kit, 'run.sh'), 0o755);
+  fs.symlinkSync('run.sh', path.join(f.kit, 'link'));
+  // What stands at a destination is replaced; a link there is not written through.
+  fs.writeFileSync(path.join(f.outside, 'victim'), 'untouched');
+  fs.mkdirSync(path.join(f.repo, 'kit'));
+  fs.symlinkSync(path.join(f.outside, 'victim'), path.join(f.repo, 'kit/run.sh'));
+  const old = path.join(f.staging, 'abandoned');
+  const recent = path.join(f.staging, 'recent');
+  for (const dir of [old, recent]) fs.mkdirSync(dir, { recursive: true });
+  fs.utimesSync(old, 1, 1);
+
+  const result = f.push([
+    ['kit', f.kit, 'directory'],
+    ['kit/run.sh', path.join(f.kit, 'run.sh'), 'directory'],
+    ['kit/link', path.join(f.kit, 'link'), 'directory'],
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.read('kit/run.sh'), 'echo');
+  assert.equal(f.mode('kit/run.sh'), 0o755);
+  assert.equal(fs.readlinkSync(path.join(f.repo, 'kit/link')), 'run.sh');
+  assert.equal(fs.readFileSync(path.join(f.outside, 'victim'), 'utf8'), 'untouched');
+  assert.deepEqual(fs.readdirSync(f.staging), ['recent'], 'another sync may still need its parts');
+});
+
+test('refuses a pushed file below a link the same push installs, and still removes the parts', (t) => {
+  const f = pushFixture(t);
+  fs.symlinkSync(f.outside, path.join(f.kit, 'out'));
+  fs.writeFileSync(path.join(f.kit, 'file'), 'x');
+  const result = f.push([
+    ['kit', f.kit, 'directory'],
+    ['kit/out', path.join(f.kit, 'out'), 'directory'],
+    ['kit/out/escaped', path.join(f.kit, 'file'), 'directory'],
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(fs.readdirSync(f.outside), []);
+  assert.equal(fs.existsSync(f.staging), false);
 });

@@ -90,6 +90,8 @@ async function held(
       project,
       platform: 'ios',
       os: 'linux',
+      // The fake node answers only the older exec RPC.
+      env: { FARMSLOT_NODE_LINK_ENABLED: '0' },
       host: '203.0.113.20',
       ssh_user: 'tester',
       slots: [{ id: slotId, repo: remoteRepo, session: 'item7-slot' }],

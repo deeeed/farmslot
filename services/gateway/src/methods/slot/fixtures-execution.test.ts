@@ -46,38 +46,31 @@ beforeEach(() => {
   calls.length = 0;
   execute = realCore.execLocal;
 });
-const remote = { host: 'node.example', machine: 'node', slotId: 'node-slot' } as SlotVars;
+// A remote slot's fixtures go over its node link: see fixture-push.test.ts.
+const slot = { host: 'localhost', machine: 'node', slotId: 'node-slot' } as SlotVars;
 const logPath = path.join(root, 'fixture.log');
 
-for (const [host, timeout] of [
-  ['node.example', 180_000],
-  ['localhost', 300_000],
-] as const) {
-  test(`fixture sync for ${host} uses its command backstop without tmux setup`, async () => {
-    await runFixtureSync(
-      { ...remote, host },
-      {
-        slotId: remote.slotId,
-        logPath,
-        flowType: 'dev',
-        selectedApp: 'apps/example',
-        domain: 'blue',
-      },
-    );
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].options?.timeout, timeout);
-    assert.equal(calls[0].options?.cwd, root);
-    const log = await readFile(logPath, 'utf8');
-    assert.match(
-      log,
-      /fixture args: --slot node-slot --flow-type dev --app apps\/example --domain blue/,
-    );
-    assert.match(log, /fixture diagnostic/);
-    assert.match(log, /exit: 0/);
+test('fixture sync uses its command backstop without tmux setup', async () => {
+  await runFixtureSync(slot, {
+    slotId: slot.slotId,
+    logPath,
+    flowType: 'dev',
+    selectedApp: 'apps/example',
+    domain: 'blue',
   });
-}
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options?.timeout, 300_000);
+  assert.equal(calls[0].options?.cwd, root);
+  const log = await readFile(logPath, 'utf8');
+  assert.match(
+    log,
+    /fixture args: --slot node-slot --flow-type dev --app apps\/example --domain blue/,
+  );
+  assert.match(log, /fixture diagnostic/);
+  assert.match(log, /exit: 0/);
+});
 
-test('a remote command timeout preserves its actual deadline and failure log', async (t) => {
+test('a command timeout preserves its actual deadline and failure log', async (t) => {
   const previous = process.env[FIXTURE_SYNC_TIMEOUT_ENV_VAR];
   process.env[FIXTURE_SYNC_TIMEOUT_ENV_VAR] = '45000';
   t.after(() => {
@@ -89,7 +82,7 @@ test('a remote command timeout preserves its actual deadline and failure log', a
     stderr: 'command timed out',
     exitCode: 124,
   });
-  await assert.rejects(runFixtureSync(remote, { slotId: remote.slotId, logPath }), (error) => {
+  await assert.rejects(runFixtureSync(slot, { slotId: slot.slotId, logPath }), (error) => {
     const failure = error as PrepareCommandError;
     assert.match(failure.message, /backstop 45000ms/);
     assert.equal(failure.failedLogPath, logPath);
@@ -101,20 +94,17 @@ test('a remote command timeout preserves its actual deadline and failure log', a
   assert.match(await readFile(logPath, 'utf8'), /command timed out/);
 });
 
-test('remote transfer errors stay failures instead of becoming sync timeouts', async () => {
-  execute = async () => ({ stdout: '', stderr: 'scp: connection lost', exitCode: 1 });
-  await assert.rejects(
-    runFixtureSync(remote, { slotId: remote.slotId, logPath }),
-    /failed \(exit 1\)/,
-  );
-  assert.match(await readFile(logPath, 'utf8'), /scp: connection lost/);
+test('script errors stay failures instead of becoming sync timeouts', async () => {
+  execute = async () => ({ stdout: '', stderr: 'cp: disk full', exitCode: 1 });
+  await assert.rejects(runFixtureSync(slot, { slotId: slot.slotId, logPath }), /failed \(exit 1\)/);
+  assert.match(await readFile(logPath, 'utf8'), /cp: disk full/);
 });
 
-test('an already-cancelled remote fixture request never executes the script', async () => {
+test('an already-cancelled fixture request never executes the script', async () => {
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(
-    runFixtureSync(remote, { slotId: remote.slotId, logPath, signal: controller.signal }),
+    runFixtureSync(slot, { slotId: slot.slotId, logPath, signal: controller.signal }),
     /failed \(exit 130\)/,
   );
   assert.equal(calls[0].options?.signal?.aborted, true);

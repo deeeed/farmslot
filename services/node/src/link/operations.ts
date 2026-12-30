@@ -44,11 +44,12 @@ export const NODE_LINK_CAPABILITIES = {
   resourceSettle: 1 as const,
   ephemeral: 1 as const,
   streamWindow: 1 as const,
+  inlineGrant: 1 as const,
   stdin: 1 as const,
   operations: NODE_LINK_OPERATIONS,
 };
 
-const ENVELOPE_KEYS = ['command', 'priority', 'grant', 'streamWindow', 'stdin'];
+const ENVELOPE_KEYS = ['command', 'priority', 'grant', 'durable', 'streamWindow', 'stdin'];
 
 /** `node.link.command` takes a bare command, or an envelope with its delivery options. */
 export function parseNodeLinkCommandRequest(
@@ -60,7 +61,10 @@ export function parseNodeLinkCommandRequest(
     Object.keys(value).every((key) => ENVELOPE_KEYS.includes(key))
       ? value
       : { command: value };
-  const { command, priority, grant, streamWindow, stdin } = envelope as Record<string, unknown>;
+  const { command, priority, grant, durable, streamWindow, stdin } = envelope as Record<
+    string,
+    unknown
+  >;
   if (
     priority !== undefined &&
     priority !== 'control' &&
@@ -75,7 +79,9 @@ export function parseNodeLinkCommandRequest(
     invalid('Invalid stream window.');
   if (!isNodeLinkCommand(command)) invalid('Invalid node link command.');
   const parsed = parseNodeLinkOperation(command);
-  if (grant !== undefined && !isEphemeralNodeLinkRequest(parsed))
+  if (durable !== undefined && (durable !== true || grant === undefined))
+    invalid('Only an inline grant can ask for a durable receipt.');
+  if (grant !== undefined && !durable && !isEphemeralNodeLinkRequest(parsed))
     throw new NodeLinkFailure(
       'POLICY_REFUSED',
       'This operation requires a durable command receipt.',
@@ -91,6 +97,7 @@ export function parseNodeLinkCommandRequest(
     command: parsed,
     ...(priority ? { priority } : {}),
     ...(inline ? { grant: inline } : {}),
+    ...(durable ? { durable: true } : {}),
     ...(streamWindow === undefined
       ? {}
       : { streamWindow: Math.min(streamWindow, NODE_LINK_LIMITS.streamWindowMaxBytes) }),
@@ -104,7 +111,8 @@ function isGrantFor(grant: NodeLinkGrant, command: NodeLinkCommand): boolean {
     isDeepStrictEqual(grant.operations, [command.operation]) &&
     isDeepStrictEqual(grant.target, command.target) &&
     isDeepStrictEqual(grant.authority, command.authority) &&
-    (command.operation !== 'process.run' || isDeepStrictEqual(grant.process, command.input))
+    (command.operation !== 'process.run' || isDeepStrictEqual(grant.process, command.input)) &&
+    (command.operation !== 'task.runtime' || isDeepStrictEqual(grant.task, command.input))
   );
 }
 

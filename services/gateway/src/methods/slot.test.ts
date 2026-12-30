@@ -161,13 +161,13 @@ test('ensureSlotReachable probes and reports a reachable remote slot', async () 
   );
 
   assert.deepEqual(steps, [
-    ['ssh', 'Checking deeeed@gohan...'],
-    ['ssh', 'Connected to deeeed@gohan'],
+    ['ssh', 'Checking node gohan...'],
+    ['ssh', 'Connected to node gohan'],
   ]);
   assert.deepEqual(probeCalls, ['echo ok']);
 });
 
-test('ensureSlotReachable throws with the ssh target when a remote slot is unreachable', async () => {
+test('ensureSlotReachable names the machine when a remote slot is unreachable', async () => {
   const steps: Array<[string, string]> = [];
   await assert.rejects(
     ensureSlotReachable(
@@ -181,10 +181,10 @@ test('ensureSlotReachable throws with the ssh target when a remote slot is unrea
       (name, detail) => steps.push([name, detail]),
       async () => ({ exitCode: 255 }),
     ),
-    /Cannot reach deeeed@gohan\. Next: .*rerun prepare/,
+    /Cannot reach node gohan\. Next: .*rerun prepare/,
   );
 
-  assert.deepEqual(steps, [['ssh', 'Checking deeeed@gohan...']]);
+  assert.deepEqual(steps, [['ssh', 'Checking node gohan...']]);
 });
 
 test('buildPreparePlaceholderCommand avoids GNU-only sleep infinity', () => {

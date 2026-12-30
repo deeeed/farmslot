@@ -28,6 +28,8 @@ export interface NodeLinkCapabilities {
   ephemeral?: 1;
   /** Takes the gateway's stream window with a command instead of the fixed `streamBytes`. */
   streamWindow?: 1;
+  /** Takes a durable command's grant with it, and runs `file.inspect` as an ephemeral read. */
+  inlineGrant?: 1;
   /** Takes private process stdin beside a command, outside its durable record. */
   stdin?: 1;
 }

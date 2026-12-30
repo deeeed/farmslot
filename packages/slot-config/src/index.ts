@@ -1,5 +1,6 @@
 export * from './config.js';
 export * from './error.js';
+export * from './fixture-staging.js';
 export * from './fixtures.js';
 export * from './hooks.js';
 export { readJsonFile } from './json-file-cache.js';

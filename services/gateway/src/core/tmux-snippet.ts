@@ -34,3 +34,14 @@ export function tmuxShellScript(lines: string[]): string {
     ...lines,
   ].join('\n');
 }
+
+const SESSION_PROBE_RE = /^has-session -t '([^']+)'(?: 2>\/dev\/null)?$/u;
+
+/** The target of a script that only asks tmux whether a session exists, as `tmuxShellSnippet` writes it. */
+export function tmuxSessionProbeTarget(script: string): string | undefined {
+  const start = script.lastIndexOf('has-session ');
+  if (start < 0) return undefined;
+  const probe = script.slice(start);
+  const target = SESSION_PROBE_RE.exec(probe)?.[1];
+  return target !== undefined && script === tmuxShellSnippet(probe) ? target : undefined;
+}

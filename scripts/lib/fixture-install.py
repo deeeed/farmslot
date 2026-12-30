@@ -1,7 +1,13 @@
-"""Install rendered fixtures into a slot checkout as one batch (sync-fixtures.sh).
+"""Install rendered fixtures into a slot checkout as one batch (sync-fixtures.sh, fixture-push.ts).
 
   pack <manifest>                    tar the planned fixtures ("<dst>\\t<staged file>" lines) to stdout
-  install <repo> <count> [<label>]   install that stream, on the machine that holds the checkout
+  install <repo> <count> [<label> [<parts>]]
+                                     install that stream, on the machine that holds the checkout; with
+                                     <parts>, a directory below <repo>, read it from the files there
+                                     and remove them
+
+A manifest line ending in "\\tdirectory" is part of a directory fixture. It is installed the way
+`rsync -a` does: modes and symlinks are kept, and it is not reported or hidden from `git status`.
 
 Every destination is checked before the first write. A private fixture (no group or other access)
 replaces the destination and is never readable by others, not even while it is written. The rest are
@@ -10,22 +16,37 @@ written the way `cp` does: an existing file keeps its mode, and a `.sh` becomes 
 
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
+import time
+
+
+DIRECTORY_FIXTURE = "FARMSLOT.directory"
 
 
 def planned(manifest):
     with open(manifest, encoding="utf-8") as lines:
         for line in lines:
-            dst, _, staged = line.rstrip("\n").partition("\t")
+            dst, _, rest = line.rstrip("\n").partition("\t")
+            staged, _, kind = rest.partition("\t")
             if dst:
-                yield dst, staged
+                yield dst, staged, kind == "directory"
 
 
 def pack(manifest):
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT) as archive:
-        for dst, staged in planned(manifest):
+        for dst, staged, directory in planned(manifest):
+            if directory:
+                entry = archive.gettarinfo(staged, dst)
+                entry.pax_headers = {DIRECTORY_FIXTURE: "1"}
+                if entry.isreg():
+                    with open(staged, "rb") as source:
+                        archive.addfile(entry, source)
+                else:
+                    archive.addfile(entry)
+                continue
             with open(staged, "rb") as source:
                 content = source.read()
                 entry = tarfile.TarInfo(dst)
@@ -43,8 +64,8 @@ def within(repo, target):
     return target == repo or target.startswith(repo + os.sep)
 
 
-def assert_inside(repo, root, dst):
-    """Refuse a destination that leaves the checkout by `..` or through a symlink."""
+def assert_inside(repo, root, dst, replaces=False):
+    """Refuse a destination that leaves the checkout by `..` or through a symlink it follows."""
     target = f"{root}/{dst}"
     if not within(os.path.normpath(root), os.path.normpath(target)):
         fail(f"Fixture destination escapes checkout {repo}: {target}")
@@ -53,7 +74,7 @@ def assert_inside(repo, root, dst):
         parent = os.path.dirname(parent)
     if not within(repo, os.path.realpath(parent)):
         fail(f"Fixture destination parent escapes checkout {repo}: {target}")
-    if os.path.islink(target) and not within(repo, os.path.realpath(target)):
+    if not replaces and os.path.islink(target) and not within(repo, os.path.realpath(target)):
         fail(f"Fixture destination symlink escapes checkout {repo}: {target}")
 
 
@@ -77,6 +98,45 @@ def write(target, mode, content):
             os.fchmod(out.fileno(), os.fstat(out.fileno()).st_mode & 0o7777 | (0o111 & ~umask))
 
 
+def write_directory_entry(target, entry, content):
+    """One path of a directory fixture. A file or link already there is replaced, never followed."""
+    if entry.isdir():
+        os.makedirs(target, exist_ok=True)
+        return
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    if os.path.lexists(target):
+        os.unlink(target)
+    if entry.issym():
+        os.symlink(entry.linkname, target)
+        return
+    with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        os.fchmod(out.fileno(), entry.mode & 0o777)
+        out.write(content)
+    os.utime(target, (entry.mtime, entry.mtime))
+
+
+def remove_parts(parts):
+    """Remove this sync's parts, and those of syncs that ended before they could install."""
+    parent = os.path.dirname(parts)
+    abandoned = time.time() - 24 * 60 * 60
+    for name in os.listdir(parent):
+        path = os.path.join(parent, name)
+        if path == parts or os.lstat(path).st_mtime < abandoned:
+            shutil.rmtree(path)
+    if not os.listdir(parent):
+        os.rmdir(parent)
+
+
+def opened(parts):
+    if not parts:
+        return tarfile.open(fileobj=sys.stdin.buffer, mode="r|")
+    held = b""
+    for name in sorted(os.listdir(parts)):
+        with open(os.path.join(parts, name), "rb") as part:
+            held += part.read()
+    return tarfile.open(fileobj=io.BytesIO(held), mode="r:*")
+
+
 def git(root, args, **options):
     return subprocess.run(
         ["git", "--literal-pathspecs", "-C", root, *args], capture_output=True, check=False, **options
@@ -86,6 +146,8 @@ def git(root, args, **options):
 def mark_tracked(root, destinations):
     """Hide fixtures laid over tracked files from the worker's `git status`; returns those files."""
     paths = {os.path.normpath(dst.lstrip("/")): dst for dst in destinations}
+    if not paths:
+        return []
     listed = git(root, ["ls-files", "-z", "--", *paths])
     if listed.returncode != 0:
         # A checkout outside git tracks nothing; any other failure is not "untracked".
@@ -106,27 +168,37 @@ def mark_tracked(root, destinations):
     return [paths[path] for path in tracked]
 
 
-def install(root, count, label):
-    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
-        fixtures = [(entry.name, entry.mode, archive.extractfile(entry).read()) for entry in archive]
+def install(root, count, label, parts):
+    with opened(parts) as archive:
+        entries = [(entry, archive.extractfile(entry).read() if entry.isreg() else b"") for entry in archive]
+    fixtures = [
+        (entry.name, entry.mode, content, entry if DIRECTORY_FIXTURE in entry.pax_headers else None)
+        for entry, content in entries
+    ]
     # A stream cut between two entries still reads as a complete archive.
     if len(fixtures) != count:
         fail(f"Fixture stream holds {len(fixtures)} of {count} files; nothing was installed")
     if not os.path.isdir(root):
         fail(f"Slot checkout {root} does not exist")
     repo = os.path.realpath(root)
-    for dst, _, _ in fixtures:
-        assert_inside(repo, root, dst)
-    for dst, mode, content in fixtures:
-        write(f"{root}/{dst}", mode, content)
+    for dst, _, _, directory in fixtures:
+        assert_inside(repo, root, dst, replaces=directory and not directory.isdir())
+    for dst, mode, content, directory in fixtures:
+        # A symlink installed a moment ago may be this entry's parent.
+        assert_inside(repo, root, dst, replaces=directory and not directory.isdir())
+        if directory:
+            write_directory_entry(f"{root}/{dst}", directory, content)
+        else:
+            write(f"{root}/{dst}", mode, content)
+    templates = [dst for dst, _, _, directory in fixtures if not directory]
     where = f" on {label}" if label else ""
-    for dst in mark_tracked(root, [dst for dst, _, _ in fixtures]):
+    for dst in mark_tracked(root, templates):
         print(
             f"  [WARN] forced fixture patch onto tracked upstream file '{dst}'{where}"
             " — visible to worker, reset by next prepare.",
             file=sys.stderr,
         )
-    for dst, _, _ in fixtures:
+    for dst in templates:
         print(f"  [OK] {dst}")
 
 
@@ -135,4 +207,9 @@ for stream in (sys.stdout, sys.stderr):
 if sys.argv[1] == "pack":
     pack(sys.argv[2])
 else:
-    install(sys.argv[2], int(sys.argv[3]), sys.argv[4] if len(sys.argv) > 4 else "")
+    label, parts = (sys.argv[4:6] + ["", ""])[:2]
+    try:
+        install(sys.argv[2], int(sys.argv[3]), label, parts)
+    finally:
+        if parts:
+            remove_parts(parts)

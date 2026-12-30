@@ -32,6 +32,8 @@ async function pool(file: string, machine: string, project: string, slot?: strin
     path.join(root, 'pool', file),
     JSON.stringify({
       machine,
+      // The fake node answers only the older exec RPC.
+      env: { FARMSLOT_NODE_LINK_ENABLED: '0' },
       host: `${machine}.invalid`,
       ssh_user: 'fixture',
       os: 'linux',

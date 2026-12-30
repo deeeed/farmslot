@@ -505,11 +505,8 @@ export async function execOnSlot(
     }
   }
   if (usesNodeLink(slotVars.machine)) {
-    const { execThroughNodeLink } = await loadNodeLinkProcess();
-    const shell =
-      slotVars.osType === 'darwin' || slotVars.osType === 'macos' ? '/bin/zsh' : '/bin/bash';
-    const args = shell === '/bin/zsh' ? ['-f', '-c'] : ['--noprofile', '--norc', '-c'];
-    return execThroughNodeLink(slotVars, [shell, ...args, cmd], { ...opts, cwd, signal }, 'login');
+    const { execShellThroughNodeLink } = await loadNodeLinkProcess();
+    return execShellThroughNodeLink(slotVars, cmd, { ...opts, cwd, signal });
   }
   // The timeout belongs to the command after its support bundle is ready,
   // just as execLocal starts its timer at spawn. Resolution has its own

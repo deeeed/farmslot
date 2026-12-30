@@ -17,6 +17,7 @@ import {
   validateBugScore,
 } from '@farmslot/protocol';
 import {
+  buildFixtureSelectionVars,
   computeFixturePlan,
   expandDispatchCmd,
   expandHook,
@@ -114,36 +115,6 @@ export function slotVarsShellLines(vars: SlotVars): string[] {
     ...slotLines,
     ...(local ? [`export FARMSLOT_MACHINE=${shellQuote(vars.machine)}`] : []),
   ];
-}
-
-/**
- * Assemble the compose selection vars for `fixture-plan`, restoring the retired
- * bash `${!COMPOSE_VAR:-}` reach: a project's `compose.var` may name ANY exported
- * variable (e.g. `TARGET`), not just FLOW_TYPE/APP/DOMAIN. The environment is
- * seeded first, then the explicit flags overlay it — a passed flag wins
- * (mirroring bash `export FLOW_TYPE=...`), an absent flag leaves the env value.
- * Custom slots default the FLOW_TYPE variant to `custom` (sync-fixtures.sh
- * parity). The `computeFixturePlan` decision core stays env-free; this CLI edge
- * does the env read.
- */
-export function buildFixtureSelectionVars(opts: {
-  env: NodeJS.ProcessEnv;
-  flowType?: string;
-  app?: string;
-  domain?: string;
-  slotMode?: string;
-}): Record<string, string> {
-  const selectionVars: Record<string, string> = {};
-  for (const [key, value] of Object.entries(opts.env)) {
-    if (typeof value === 'string') selectionVars[key] = value;
-  }
-  if (opts.flowType !== undefined) selectionVars.FLOW_TYPE = opts.flowType;
-  if (opts.app !== undefined) selectionVars.APP = opts.app;
-  if (opts.domain !== undefined) selectionVars.DOMAIN = opts.domain;
-  if (!selectionVars.FLOW_TYPE && opts.slotMode === 'custom') {
-    selectionVars.FLOW_TYPE = 'custom';
-  }
-  return selectionVars;
 }
 
 function parseExtraVars(extras: string[]): Record<string, string> {

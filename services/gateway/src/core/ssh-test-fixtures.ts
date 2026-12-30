@@ -20,10 +20,10 @@ export function fakeSshTools(): {
   const log = path.join(root, 'calls.log');
   mkdirSync(bin);
   for (const tool of ['ssh', 'scp', 'rsync']) {
-    // One record per call: NUL-separated words, ended by an RS byte.
+    // One record per call, in one write: NUL-separated words, the last an RS byte.
     writeFileSync(
       path.join(bin, tool),
-      `#!/bin/bash\n{ printf '%s\\0' ${tool} "$@"; printf '\\036'; } >> ${shellQuote(log)}\n`,
+      `#!/bin/bash\nprintf '%s\\0' ${tool} "$@" $'\\036' >> ${shellQuote(log)}\n`,
       { mode: 0o755 },
     );
   }
@@ -33,7 +33,7 @@ export function fakeSshTools(): {
     calls: () =>
       existsSync(log)
         ? readFileSync(log, 'utf8')
-            .split('\x1e')
+            .split('\x1e\0')
             .filter(Boolean)
             .map((record) => record.split('\0').slice(0, -1))
         : [],

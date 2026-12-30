@@ -36,8 +36,8 @@ import {
 } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { getSlotLocality } from '../fleet/node-rpc.js';
 import { loadPoolConfigs } from '../fleet/state.js';
-import { slotTerminalLocality } from '../fleet/terminal-transport.js';
 import { getRun } from '../runs/store.js';
 import {
   hasPty,
@@ -382,7 +382,7 @@ export async function terminalSubscribe(
     return { key, handler: (_data: TerminalData) => {}, ptyHandler, identity, joined };
   }
   const bare = params.bareSession === true;
-  const { isLocal: local, sshTarget, machine } = await slotTerminalLocality(params.slotId);
+  const { isLocal: local, sshTarget, machine } = await getSlotLocality(params.slotId);
   const linked = params.interactive && usesNodeLink(machine);
   const linkedProbe = linked ? createLinkedSessionProbe(machine, execArgvOnSlot) : undefined;
   const resolved = await resolveAgentOrBareTarget(
@@ -743,7 +743,7 @@ function workspaceScrollScope(runId: string): string {
 
 /** Runs a direct-PTY copy-mode helper directly over SSH (or locally), independent of the node daemon. */
 async function execSlotPtyShell(slotId: string, command: string) {
-  const { sshTarget } = await slotTerminalLocality(slotId);
+  const { sshTarget } = await getSlotLocality(slotId);
   return sshTarget
     ? execFileArgv(remoteSshShellArgv(sshTarget, command), { timeout: 5_000 })
     : execLocal(command, { timeout: 5_000 });
@@ -840,7 +840,7 @@ export async function terminalReinit(
   const resolved = await resolveAgentOrBareTarget(params.slotId, params);
   const session = resolved.session;
   const repoDir = await resolveRepoDir(params.slotId);
-  const { sshTarget, machine } = await slotTerminalLocality(params.slotId);
+  const { sshTarget, machine } = await getSlotLocality(params.slotId);
   console.log(
     `[terminal] reinit slot=${params.slotId} session=${session} repoDir=${repoDir} ssh=${sshTarget || 'local'}`,
   );

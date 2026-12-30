@@ -1,0 +1,4 @@
+- Add the `inlineGrant` node-link capability and the `durable` command option, which let a gateway send a durable command and its grant in one request.
+- Treat `file.inspect` as a read-only probe that needs no receipt.
+- Add `plaintextExposureWarning` for a gateway that listens on every network interface without TLS.
+- Breaking: replace `configuredSshTarget` with `configuredSshHost`.

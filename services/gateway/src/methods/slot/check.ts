@@ -231,17 +231,18 @@ async function checkSSH(vars: SlotVars): Promise<CheckStep> {
   if (isLocal(vars.host, vars.machine)) {
     return { name: 'ssh', status: 'pass', detail: `LOCAL (${vars.machine})` };
   }
+  const node = `node ${vars.machine}`;
   try {
     const result = await execOnSlot(vars, 'echo ok');
     if (result.exitCode === 0 && result.stdout.trim() === 'ok') {
-      return { name: 'ssh', status: 'pass', detail: `SSH to ${vars.sshTarget}` };
+      return { name: 'ssh', status: 'pass', detail: `Connected to ${node}` };
     }
-    return { name: 'ssh', status: 'fail', detail: `Cannot SSH to ${vars.sshTarget}` };
+    return { name: 'ssh', status: 'fail', detail: `Cannot reach ${node}` };
   } catch (err) {
     return {
       name: 'ssh',
       status: 'fail',
-      detail: `Cannot SSH to ${vars.sshTarget}: ${(err as Error).message}`,
+      detail: `Cannot reach ${node}: ${(err as Error).message}`,
     };
   }
 }

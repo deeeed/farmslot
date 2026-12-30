@@ -95,6 +95,27 @@ deploy-node would rewrite (a `wss://` URL, another label) is reported as unsuppo
 a workspace unloads the gateway services installed from it, and removes nothing when one cannot
 be unloaded. One `install` per label runs at a time (`<plist>.install-claim`).
 
+## Bind address
+
+On `0.0.0.0` without TLS, credentials and terminal traffic cross the network in clear text. The
+gateway logs a `[security]` warning when it starts that way, and `farmslot doctor` reports it.
+Bind one private interface instead, such as the machine's Tailscale address:
+
+```bash
+farmslot gateway install --port <port> --host "$(tailscale ip -4)"
+```
+
+A gateway bound to one interface also listens on `127.0.0.1`, so the local CLI, node and browser
+keep working. Everything else has to reach that address: first point each remote node's gateway URL
+at it (`scripts/deploy-node.sh`), then switch. To go back:
+
+```bash
+farmslot gateway install --port <port> --host 0.0.0.0
+```
+
+`farmslot certs setup` adds a `wss://` port and ends the warning, but the plaintext port stays
+open on the same address. Only a narrower bind closes it.
+
 ## Without the service
 
 `farmslot up` starts the same compiled gateway and node in the background when their `dist/` is

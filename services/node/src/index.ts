@@ -338,7 +338,7 @@ async function handshake(socket: WebSocket): Promise<void> {
         throw new GatewayRequestError(
           'NODE_LINK_IDENTITY_REQUIRED',
           'Pilot needs an issued node identity and generation.',
-          'Enroll this node with its existing machine owner before enabling the pilot.',
+          'Enroll this node with its existing machine owner before enabling the node link.',
         );
       nodeLinks.set(
         socket,
@@ -490,7 +490,10 @@ async function handleRequest(
   try {
     if (frame.method.startsWith('node.link.')) {
       if (nodeLinkMode === 'off')
-        throw new NodeLinkFailure('NODE_LINK_DISABLED', 'Node-link pilot is disabled.');
+        throw new NodeLinkFailure(
+          'NODE_LINK_DISABLED',
+          'This node has its node link turned off (FARMSLOT_NODE_LINK_ENABLED="0" in its pool file).',
+        );
       if (nodeLinkCloseouts.size) {
         // A replacement cannot admit effects until every original owner confirms cleanup.
         const closeouts = await Promise.all(nodeLinkCloseouts.values());

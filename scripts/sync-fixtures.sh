@@ -1,5 +1,5 @@
 #!/bin/bash
-# sync-fixtures.sh — Apply project fixtures to a slot.
+# sync-fixtures.sh — Apply project fixtures to a slot on this machine.
 # Reads fixture mappings from projects/<name>/project.json.
 #
 # Usage:
@@ -61,48 +61,19 @@ if [ -n "${SLOT_ID}" ]; then
     export FLOW_TYPE="${FLOW_TYPE:-custom}"
   fi
 
-  LOCAL_HOSTNAME=$(hostname)
-
-  # Detect if slot is on this machine
-  is_local_slot=false
-  is_local "$HOST" "$MACHINE" && is_local_slot=true
-
-  # farmslot_dir: local = repo root, remote = agent deployment dir (matches gateway REMOTE_FARMSLOT_DIR)
-  if [ "$is_local_slot" = true ]; then
-    FARMSLOT_DIR="${PROJECT_DIR}"
-  else
-    FARMSLOT_DIR="$(expand_slot_template '{{farmslot_dir}}')" || exit 1
+  # Only the gateway reaches a remote slot: it pushes the same plan over the slot's node link.
+  if ! is_local "$HOST" "$MACHINE"; then
+    echo "FAIL: slot ${SLOT_ID} is on ${MACHINE}, not on this machine. Next: farmslot slot fixtures ${SLOT_ID}" >&2
+    exit 1
   fi
+  FARMSLOT_DIR="${PROJECT_DIR}"
 
-  echo "  host:     ${SSH_TARGET} $([ "$is_local_slot" = true ] && echo '(local)')"
   echo "  repo:     ${REMOTE_REPO}"
   echo "  project:  ${PROJECT_NAME}"
 
-  # Reuse a single SSH connection across every ssh/rsync for remote slots.
-  # Without this, each directory and file transfer spawns a fresh TCP+TLS handshake
-  # to the node (~2-3s cold on WAN).
-  SSH_MUX_OPTS=()
-  SSH_MUX_E=""
-  if [ "$is_local_slot" != true ]; then
-    # ControlPath must stay under the Unix-socket path limit (104 bytes on
-    # macOS/Darwin, 108 on Linux). Default $TMPDIR on macOS is
-    # /var/folders/<2>/<24>/T/ — over 40 chars before we add cm-%C (another
-    # 40-char SHA), which overflows and makes every ssh fail with exit 255.
-    # Stay under /tmp/ to keep total path short.
-    SSH_CTL_DIR="$(mktemp -d /tmp/fs-ssh.XXXXXX)"
-    SSH_CTL_PATH="${SSH_CTL_DIR}/cm-%C"
-    trap 'rm -rf "${SSH_CTL_DIR}"' EXIT
-    SSH_MUX_OPTS=("${SSH_CONNECT_OPTS[@]}" -o ControlMaster=auto -o "ControlPath=${SSH_CTL_PATH}" -o ControlPersist=60)
-    SSH_MUX_E="${RSYNC_SSH} -o ControlMaster=auto -o ControlPath=${SSH_CTL_PATH} -o ControlPersist=60"
-  fi
-
-  sh_quote() {
-    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
-  }
-
-  # Install every planned file in one step: a single tar stream into lib/fixture-install.py, which
-  # runs where the checkout is (over one ssh call for a remote slot). It refuses destinations that
-  # leave the checkout before it writes any file, and keeps private 0600/0700 files private.
+  # Install every planned file in one step: a single tar stream into lib/fixture-install.py. It
+  # refuses destinations that leave the checkout before it writes any file, and keeps private
+  # 0600/0700 files private.
   #
   # A fixture laid over a tracked upstream file is marked `skip-worktree`, so the forced patch
   # doesn't show up in `git status` during the worker session, and is reported as a
@@ -112,16 +83,7 @@ if [ -n "${SLOT_ID}" ]; then
     local manifest="$1" installer="${SCRIPT_DIR}/lib/fixture-install.py" count
     count=$(awk -F '\t' '$1 != ""' "$manifest" | wc -l | tr -d ' ')
     [ "$count" -gt 0 ] || return 0
-    if [ "$is_local_slot" = true ]; then
-      python3 -I "$installer" pack "$manifest" | python3 -I "$installer" install "$REMOTE_REPO" "$count"
-    else
-      # Don't redirect ssh stderr — swallowing it has hidden 255-class failures
-      # (e.g. ControlPath > 104 bytes) for hours of debugging. Let real errors
-      # land in the prepare log.
-      python3 -I "$installer" pack "$manifest" |
-        ssh "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" \
-          "python3 -I -c $(sh_quote "$(cat "$installer")") install $(sh_quote "$REMOTE_REPO") ${count} $(sh_quote "$SSH_TARGET")"
-    fi
+    python3 -I "$installer" pack "$manifest" | python3 -I "$installer" install "$REMOTE_REPO" "$count"
   }
 
   # Render every template/compose fixture in a single pass. The variant/include
@@ -129,14 +91,14 @@ if [ -n "${SLOT_ID}" ]; then
   # shared with the gateway — one node start instead of one per template/include
   # (~0.3s each, ~40 on the largest packs). The plan renders each destination
   # into a stage file and lists "<dst>\t<staged-file>" in the manifest; the
-  # remote copy + skip-worktree marking below stay shell edges. The plan streams
+  # copy + skip-worktree marking below stay shell edges. The plan streams
   # [PLAN]/[SKIP]/[WARN] lines; [OK] is printed only after the copies land, so a
   # failed copy or update-index never leaves a log claiming a file was installed.
   # The gateway's slot check, reopen, and preflight read the instance-scoped record to judge
   # fixtures in the context this sync installed them in. One sync per slot at a time per farm
   # instance, so a record always describes the bytes of the sync that wrote it. The lock is a
   # symlink naming "<pid>|<lstart>" and updated under an fcntl.flock meta lock so stale locks
-  # (including recycled PIDs) are reclaimed atomically with zero leaked FDs into ssh masters.
+  # (including recycled PIDs) are reclaimed atomically.
   IFS=$'\t' read -r FIXTURE_SYNC_DIR FIXTURE_SYNC_RECORD FIXTURE_SYNC_LOCK < <("$FARMSLOT_CLI" internal fixture-sync-paths "$SLOT_ID")
   FIXTURE_SYNC_GEN="$$-$(date +%s)-${RANDOM}"
   mkdir -p "$FIXTURE_SYNC_DIR"
@@ -228,7 +190,6 @@ finally:
     if [ -n "${FIXTURE_STAGE:-}" ]; then rm -rf "$FIXTURE_STAGE"; fi
     if [ -n "${FIXTURE_MANIFEST:-}" ]; then rm -f "$FIXTURE_MANIFEST"; fi
     fixture_sync_lock_op release 2>/dev/null || true
-    if [ -n "${SSH_CTL_DIR:-}" ]; then rm -rf "$SSH_CTL_DIR"; fi
   }
   if ! holder="$(fixture_sync_lock_op acquire)"; then
     echo "[FAIL] Another fixture sync for slot ${SLOT_ID} is running (pid ${holder}). Next: rerun after it finishes." >&2
@@ -315,13 +276,8 @@ os.replace(tmp, target)
     STAGED_DIR="${STAGED_SYNC_DIRS[$i]}"
     REMOTE_DST="${STAGED_SYNC_DSTS[$i]}"
     DIR_DST="${STAGED_SYNC_LABELS[$i]}"
-    if [ "$is_local_slot" = true ]; then
-      mkdir -p "$REMOTE_DST"
-      rsync -a "$STAGED_DIR/" "$REMOTE_DST/"
-    else
-      ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "mkdir -p '${REMOTE_DST}'" 2>/dev/null
-      rsync -az -e "${SSH_MUX_E:-ssh}" "$STAGED_DIR/" "${SSH_TARGET}:${REMOTE_DST}/"
-    fi
+    mkdir -p "$REMOTE_DST"
+    rsync -a "$STAGED_DIR/" "$REMOTE_DST/"
     echo "  [OK] ${DIR_DST}/ (directory)"
   done
   fi

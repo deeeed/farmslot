@@ -1,7 +1,7 @@
 /**
  * Terminal and node-link performance on an isolated loopback gateway, node and tmux server:
  * probe latency, cold subscribe on a new slot, the first keystroke, and burst output.
- *   yarn workspace @farmslot/gateway test:terminal-link-perf-live [--out file.json] [--burst-only | --interactive-only] [--delay-ms 20]
+ *   yarn workspace @farmslot/gateway test:terminal-link-perf-live [--out file.json] [--burst-only | --interactive-only | --probes-only] [--delay-ms 20]
  * `--delay-ms` puts that one-way delay on the node's connection, to show the effect of the window.
  */
 import assert from 'node:assert/strict';
@@ -33,6 +33,7 @@ const { values: args } = parseArgs({
     out: { type: 'string' },
     'delay-ms': { type: 'string', default: '0' },
     'burst-only': { type: 'boolean' },
+    'probes-only': { type: 'boolean' },
     'interactive-only': { type: 'boolean' },
   },
 });
@@ -46,21 +47,61 @@ const echoSlots = range('echo', ECHO_SLOTS);
 const log = console.log;
 console.log = () => undefined; // The gateway logs each attach; keep the report readable.
 
-async function measureProbes(slotId: string) {
-  const { inspectNodeLinkPrograms } = await import('../fleet/node-link.js');
+async function measureProbes(
+  slotId: string,
+  counter: ReturnType<typeof instrumentNodeRpcs>,
+  syncs: ReturnType<typeof countFileSyncs>,
+) {
+  const { createNodeLinkCommandId, inspectNodeLinkPrograms, invokeNodeLink } =
+    await import('../fleet/node-link.js');
+  const { getNode } = await import('../fleet/machine-registry.js');
   const { probeLinkedTmuxSession } = await import('./terminal-linked.js');
   const { loadSlotVars } = await import('../core/config.js');
-  const { execArgvOnSlot } = await import('../core/exec.js');
+  const { execArgvOnSlot, execOnSlot } = await import('../core/exec.js');
+  const { tmuxShellSnippet } = await import('../core/tmux.js');
   const vars = await loadSlotVars(slotId);
   const tmux = (await inspectNodeLinkPrograms(machine, ['tmux'])).paths.tmux!;
   const time = async (label: string, count: number, run: () => Promise<unknown>) => {
     const samples: number[] = [];
+    counter.reset();
+    syncs.reset();
     for (let i = 0; i < count; i += 1) {
       const t0 = performance.now();
       await run();
       samples.push(performance.now() - t0);
     }
-    return summarize(label, samples);
+    const requests = Object.values(counter.snapshot()).reduce((sum, n) => sum + n, 0);
+    return {
+      ...summarize(label, samples),
+      nodeRequestsPerCall: requests / count,
+      gatewayFsyncsPerCall: syncs.count() / count,
+    };
+  };
+  const file = async (
+    operation: 'file.inspect' | 'file.write-files',
+    input: Record<string, unknown>,
+  ) => {
+    const id = createNodeLinkCommandId(60_000);
+    const receipt = await invokeNodeLink(
+      { operation, input: { root: vars.remoteRepo, relPath: '.', ...input } } as Parameters<
+        typeof invokeNodeLink
+      >[0],
+      {
+        commandId: id,
+        target: { nodeId: machine, resourceId: slotId },
+        root: vars.remoteRepo,
+        authority: {
+          requester: { kind: 'system' },
+          executor: getNode(machine)!.nodePrincipal!,
+          grantId: id,
+          approvalId: id,
+          approval: 'framework',
+        },
+        mode: 'ephemeral',
+        assertCurrent: () => undefined,
+      },
+    );
+    assert.equal(receipt.state, 'completed', JSON.stringify(receipt.error));
   };
   return {
     which: await time('system.which', 25, () => inspectNodeLinkPrograms(machine, ['tmux'])),
@@ -68,6 +109,24 @@ async function measureProbes(slotId: string) {
       const found = await probeLinkedTmuxSession(slotId, vars, tmux, execArgvOnSlot);
       assert.equal(found.session, slotId);
     }),
+    inspect: await time('file.inspect', 25, () => file('file.inspect', {})),
+    hasSession: await time('has-session as slot code asks it', 25, async () => {
+      const found = await execOnSlot(
+        vars,
+        tmuxShellSnippet(`has-session -t '=${slotId}' 2>/dev/null`),
+        { timeout: 10_000 },
+      );
+      assert.equal(found.exitCode, 0);
+    }),
+    writeFiles: await time('file.write-files, 20 files', 15, () =>
+      file('file.write-files', {
+        files: Array.from({ length: 20 }, (_, index) => ({
+          path: `fixture-${index}.md`,
+          content: Buffer.alloc(2048, 'f').toString('base64'),
+          mode: 0o644,
+        })),
+      }),
+    ),
     mutating: await time('durable process.run true', 15, async () => {
       const done = await execArgvOnSlot(vars, ['/usr/bin/true'], { cwd: '/', timeout: 10_000 });
       assert.equal(done.exitCode, 0);
@@ -208,7 +267,7 @@ async function measureInteractive(
     report[`${attach}FirstKey`] = summarize(`first keystroke echo, ${attach}`, first);
     report[`${attach}WarmKey`] = summarize(`warm keystroke echo, ${attach}`, warm);
   }
-  report.probes = await measureProbes(echoSlots[0]!);
+  report.probes = await measureProbes(echoSlots[0]!, counter, syncs);
 }
 
 async function main() {
@@ -261,8 +320,9 @@ async function main() {
     state.ui = ui;
     const report: Record<string, unknown> = { delayMs: Number(args['delay-ms']) };
 
-    if (!args['burst-only']) await measureInteractive(ui, counter, syncs, report);
-    if (!args['interactive-only']) {
+    if (args['probes-only']) report.probes = await measureProbes(echoSlots[0]!, counter, syncs);
+    else if (!args['burst-only']) await measureInteractive(ui, counter, syncs, report);
+    if (!args['interactive-only'] && !args['probes-only']) {
       report.burst256 = await measureBurst(root, 'pty', 256, 25);
       report.burst2048 = await measureBurst(root, 'pty', 2048, 5);
       report.burstPipe256 = await measureBurst(root, 'pipe', 256, 25);

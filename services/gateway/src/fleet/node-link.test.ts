@@ -98,16 +98,21 @@ test('typed node link streams real argv output and reuses the durable receipt wi
       maxOutputBytes: 1024,
     },
   };
-  // Without the setting, a machine with an SSH host stays off the link.
+  // Only the pool's own setting turns the link off.
   await writeFile(
     path.join(suiteRoot, 'pool', `${machine}.json`),
-    JSON.stringify({ machine, host: 'ssh.invalid', ssh_user: 'fixture', env: {} }),
+    JSON.stringify({
+      machine,
+      host: 'ssh.invalid',
+      ssh_user: 'fixture',
+      env: { FARMSLOT_NODE_LINK_ENABLED: '0' },
+    }),
   );
   await assert.rejects(invokeNodeLink(request, invocation), { code: 'NODE_LINK_DISABLED' });
   assert.equal(output, '');
   await writeFile(
     path.join(suiteRoot, 'pool', `${machine}.json`),
-    JSON.stringify({ machine, env: { FARMSLOT_NODE_LINK_ENABLED: '1' } }),
+    JSON.stringify({ machine, host: 'ssh.invalid', ssh_user: 'fixture', env: {} }),
   );
   const receipt = await invokeNodeLink(request, invocation);
   assert.equal(receipt.state, 'completed');
@@ -148,6 +153,13 @@ test('typed node link streams real argv output and reuses the durable receipt wi
     },
   );
 });
+
+/** A node from before `inlineGrant`: the gateway authorizes its commands with their own request. */
+function dropInlineGrant(machine: string): void {
+  const node = getNode(machine);
+  assert(node?.nodeLink?.inlineGrant);
+  delete node.nodeLink.inlineGrant;
+}
 
 async function linkedNode(
   t: TestContext,
@@ -358,16 +370,12 @@ test('flagged task staging uses node commands, preserves existing artifacts and 
       call.method !== 'node.link.command' ||
       !value ||
       typeof value !== 'object' ||
-      !('operation' in value) ||
-      value.operation !== 'file.write-files' ||
-      !('input' in value) ||
-      !value.input ||
-      typeof value.input !== 'object' ||
-      !('files' in value.input) ||
-      !Array.isArray(value.input.files)
+      !('command' in value)
     )
       return [];
-    return value.input.files.map((file: { path: string }) => file.path);
+    const { operation, input } = value.command as NodeLinkCommand;
+    if (operation !== 'file.write-files') return [];
+    return (input as { files: { path: string }[] }).files.map((file) => file.path);
   });
   assert.equal(writes.at(-1), 'tasks/task/mark');
   assert(
@@ -2300,6 +2308,7 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
   process.env.FARMSLOT_HOME = root;
   const machine = 'node-link-wire-refusal';
   const { principal, agent } = await linkedNode(t, root, machine);
+  dropInlineGrant(machine);
   t.after(async () => {
     if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
     else process.env.FARMSLOT_HOME = previousHome;
@@ -2753,6 +2762,7 @@ test('pre-dispatch socket close after authorize preserves admitted: false and no
   //    rethrown transport error must preserve `admitted: false`.
   const preDispatchMachine = 'node-link-pre-dispatch-close';
   const preDispatchNode = await linkedNode(t, root, preDispatchMachine);
+  dropInlineGrant(preDispatchMachine);
   const preDispatchOrigin = preDispatchNode.agent.handle.bind(preDispatchNode.agent);
   const preDispatchMock = t.mock.method(
     preDispatchNode.agent,
@@ -3149,6 +3159,7 @@ test('writeSnapshotFileThroughNodeLink persists durable node-link fences for sma
   // 4. If a second chunk fails pre-admission after an earlier chunk mutated, writerStopped is set
   //    and admitted:false is stripped.
   const writerOrigin = writerNode.agent.handle.bind(writerNode.agent);
+  dropInlineGrant(machine);
   let rangeAuthorizeCalls = 0;
   const writerMock = t.mock.method(
     writerNode.agent,
@@ -3840,7 +3851,7 @@ test('an ephemeral probe is one request without durable state, and only for exac
 
   // The same option on a mutation changes nothing: both sides keep their durable record.
   await run(['kill-session', '-t', '=slot']);
-  assert.ok(methods().includes('node.link.authorize'));
+  assert.ok(!methods().includes('node.link.authorize'), 'its grant travels with it');
   assert.equal(await stored('node-link-intents'), 1);
   assert.equal(await stored('receipts'), 1);
 
@@ -3849,6 +3860,7 @@ test('an ephemeral probe is one request without durable state, and only for exac
   assert(node?.nodeLink);
   delete node.nodeLink.ephemeral;
   delete node.nodeLink.streamWindow;
+  delete node.nodeLink.inlineGrant;
   await run(['has-session', '-t', '=slot']);
   const command = calls.find(({ method }) => method === 'node.link.command')?.params;
   assert(command && typeof command === 'object' && 'commandId' in command, 'a bare command');

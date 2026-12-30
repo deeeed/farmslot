@@ -1,0 +1,1 @@
+- Accept a durable command together with its grant in one request, so the gateway no longer has to authorize it first.
