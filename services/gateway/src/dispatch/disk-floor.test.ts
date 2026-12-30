@@ -3,7 +3,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { NodeMetricsSample, SlotStatus } from '@farmslot/protocol';
+import {
+  type NodeMetricsSample,
+  reattachHostLoad,
+  slotDiskFloorBlocker,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import { getRecentEvents } from '../chat/copilot-observer.js';
 import { classifyFailureText } from '../core/failure-patterns.js';
@@ -151,13 +156,26 @@ test('a small root beside a roomy workload volume does not refuse dispatch', () 
   process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB = '50';
   try {
     const slots = [slot('small-root-1', 'small-root')];
+    // The clients' slot picker reads the same health sample and must agree with the gateway.
+    const clientBlocker = () => {
+      const [entity] = reattachHostLoad(slots as SlotStatus[], [getMachineHealth('small-root')!]);
+      return slotDiskFloorBlocker(entity);
+    };
     updateMachineMetrics('small-root', smallRootSample(16));
+    assert.equal(clientBlocker(), null);
+    // The root's own volume stays in the sample for the gauges and alerts.
+    assert.equal(getMachineHealth('small-root')?.system?.diskVolumes?.[0].path, '/');
+    // A root that only warns still leaves the workload volume in charge.
+    updateMachineMetrics('small-root', smallRootSample(8));
+    assert.equal(clientBlocker(), null);
     assert.doesNotThrow(() => assertDispatchDiskRoom(slots, 'small-root-1'));
     assert.doesNotThrow(() => assertDispatchDiskRoom(slots, undefined));
     assert.equal(withMachineRunCaps(slots as SlotStatus[], undefined, true)?.size ?? 0, 0);
     updateMachineMetrics('small-root', smallRootSample(16, 30));
     assert.match(machineDiskFloorBlocker('small-root') ?? '', /has 30 GB free, under the 50 GB/);
+    assert.match(clientBlocker() ?? '', /has 30 GB free, under the 50 GB/);
     updateMachineMetrics('small-root', smallRootSample(2));
+    assert.match(clientBlocker() ?? '', /has 2\.0 GB free/);
     assert.match(machineDiskFloorBlocker('small-root') ?? '', /has 2\.0 GB free/);
   } finally {
     if (previous === undefined) delete process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB;

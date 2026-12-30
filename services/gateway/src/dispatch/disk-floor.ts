@@ -1,12 +1,7 @@
 // dispatch/disk-floor.ts — a node under the dispatch disk floor takes no new run. Automatic
 // selection skips it; a run pinned to it, or whose every candidate node is under the floor,
 // fails at find-slot with an infra reason before any worker or model is started.
-import {
-  diskFloorReason,
-  dispatchDiskFreeBytes,
-  type Run,
-  type SlotStatus,
-} from '@farmslot/protocol';
+import { diskFloorReason, type Run, type SlotStatus } from '@farmslot/protocol';
 
 import { dispatchDiskFloorBytes } from '../fleet/node-disk.js';
 import { getMachineHealth } from '../fleet/node-health.js';
@@ -21,7 +16,7 @@ export function machineDiskFloorBlocker(
   floor = dispatchDiskFloorBytes(),
 ): string | null {
   const health = getMachineHealth(machine);
-  const free = health?.online ? dispatchDiskFreeBytes(health.system) : undefined;
+  const free = health?.online ? health.system?.diskFreeBytes : undefined;
   if (free === undefined || !floor || free >= floor) return null;
   return diskFloorReason(machine, free, floor);
 }

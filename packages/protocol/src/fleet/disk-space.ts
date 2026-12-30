@@ -1,12 +1,7 @@
 // disk-space.ts — shared disk alert levels and the dispatch disk floor check.
 // Gauges and alerts in Command Center, Companion and the CLI read these; the gateway
 // stamps the configured floor on MachineHealth so every client applies the same one.
-import type {
-  MachineHealth,
-  NodeDiskVolume,
-  NodeSystemMetrics,
-  SlotStatus,
-} from '../contracts/slots.js';
+import type { MachineHealth, NodeDiskVolume, SlotStatus } from '../contracts/slots.js';
 
 /** Decimal gigabyte, matching the heavy-write floor (FARMSLOT_HEAVY_WRITE_FLOOR_GB). */
 export const DISK_GB = 1e9;
@@ -96,19 +91,6 @@ export function machineDiskStatus(machine: MachineHealth | undefined): MachineDi
     totalBytes: system.diskTotalBytes,
     usedPercent: system.diskUsedPercent ?? system.diskPercent,
   };
-}
-
-/**
- * Free bytes the dispatch floor is held against: the tightest volume that holds the workload. A
- * small root partition counts only once it is critical by its own share, since it can never reach
- * a floor sized for workload volumes.
- */
-export function dispatchDiskFreeBytes(system: NodeSystemMetrics | undefined): number | undefined {
-  const volumes = system?.diskVolumes ?? [];
-  const held = volumes.filter(
-    (volume) => !isSmallRoot(volume, volumes) || volumeAlertLevel(volume, volumes) === 'critical',
-  );
-  return held.length ? Math.min(...held.map((volume) => volume.freeBytes)) : system?.diskFreeBytes;
 }
 
 /** One-line alert text, e.g. "disk critical: 20 GB free of 994 GB (98%)"; null when ok or unknown. */

@@ -8,6 +8,8 @@ import {
   machineDiskAlertText,
   machineDiskStatus,
   type MachineHealth,
+  type NodeSystemMetrics,
+  SMALL_ROOT_CRITICAL_FREE_RATIO,
 } from '@farmslot/protocol';
 
 import { reportGatewayWarning } from '../chat/copilot-observer.js';
@@ -62,12 +64,36 @@ function settledDiskLevel(next: MachineHealth): DiskAlertLevel {
 }
 
 /**
+ * Point the sample's byte fields at the tightest volume that holds the workload. The dispatch
+ * floor is held against them here and in every client. A small root counts only once it is
+ * critical by its own share, since it can never reach a floor sized for workload volumes.
+ */
+function withWorkloadDiskBytes(system: NodeSystemMetrics): NodeSystemMetrics {
+  const volumes = system.diskVolumes ?? [];
+  const [tightest] = volumes
+    .filter(
+      (volume) =>
+        !isSmallRoot(volume, volumes) ||
+        volume.freeBytes / volume.totalBytes < SMALL_ROOT_CRITICAL_FREE_RATIO,
+    )
+    .sort((a, b) => a.freeBytes - b.freeBytes);
+  if (!tightest) return system;
+  return {
+    ...system,
+    diskFreeBytes: tightest.freeBytes,
+    diskTotalBytes: tightest.totalBytes,
+    diskUsedPercent: tightest.usedPercent,
+  };
+}
+
+/**
  * Stamp the dispatch floor and warn once each time `next` rises into a worse disk alert level.
  * The level only drops back once every volume clears its own limit by the hysteresis margin.
  */
 export function applyDiskAlert(next: MachineHealth): void {
   const floor = dispatchDiskFloorBytes();
   if (floor > 0) next.diskFloorBytes = floor;
+  if (next.system) next.system = withWorkloadDiskBytes(next.system);
   const disk = machineDiskStatus(next);
   if (!disk) return;
   const alerted = alertedLevels.get(next.machine) ?? 'ok';

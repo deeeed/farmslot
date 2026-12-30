@@ -149,7 +149,6 @@ export interface SlotStatus {
     memoryPercent: number;
     diskPercent: number;
     headroom: string;
-    /** Free bytes the dispatch disk floor is held against (`dispatchDiskFreeBytes`). */
     diskFreeBytes?: number;
     diskFloorBytes?: number;
   };
@@ -336,7 +335,10 @@ export interface NodeSystemMetrics {
   memoryUsedGb: number;
   memoryTotalGb: number;
   diskPercent: number; // 0-100
-  /** Free bytes (statfs bavail) on the tightest probed farm volume. */
+  /**
+   * Free bytes on the tightest probed farm volume. In MachineHealth, the tightest volume the
+   * dispatch floor is held against: the gateway leaves out a small root beside the workload volumes.
+   */
   diskFreeBytes?: number;
   /** Size of the tightest probed farm volume in bytes. */
   diskTotalBytes?: number;

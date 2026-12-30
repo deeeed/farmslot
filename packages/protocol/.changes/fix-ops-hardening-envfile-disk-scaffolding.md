@@ -1,1 +1,1 @@
-- Add `dispatchDiskFreeBytes`, the free space the dispatch disk floor is held against, and use it for a slot's `hostLoad.diskFreeBytes`, so a small root partition beside a workload volume no longer refuses dispatch.
+- Export `isSmallRoot`, the rule that judges a small root partition beside the workload volumes by its free share.
