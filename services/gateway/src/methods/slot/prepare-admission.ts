@@ -10,7 +10,6 @@ import {
 } from '../../run-engine/execution-readiness.js';
 import { getRun } from '../../runs/store.js';
 
-import { acquireBrowserPreparePermit } from './browser-prepare-gate.js';
 import { assertPrerequisitesPassed, checkProjectPrerequisites } from './prerequisites.js';
 import type { SlotPrepareInternalOptions } from './shared.js';
 
@@ -59,33 +58,10 @@ interface SlotPrepareAdmission {
  * Everything that can refuse a prepare from the slot's own state, before prepare changes it. The
  * readiness gate goes first: a project's prerequisites hook may itself install a toolchain. Only
  * the engine's own prepare is gated: binding a run to a slot, or preparing by hand, starts no worker.
- *
- * A browser slot first queues for its host's prepare permit, so the checks describe the slot as
- * prepare will find it. Returns the permit's release, which the caller runs when prepare ends.
- * A blind review prepare starts no browser, so it takes no permit.
  */
-export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<() => void> {
-  const { params, vars, signal, stream } = input;
-  if (!vars.slotEnabled) return () => {};
-  const release = preparesBlindReview(params)
-    ? () => {}
-    : await acquireBrowserPreparePermit({
-        vars,
-        params,
-        signal,
-        onStep: (detail) => stream.step('browser-permit', detail),
-      });
-  try {
-    if (signal.aborted) throw new Error('Prepare cancelled');
-    await assertSlotAdmits(input);
-    return release;
-  } catch (error) {
-    release();
-    throw error;
-  }
-}
-
-async function assertSlotAdmits(input: SlotPrepareAdmission): Promise<void> {
+export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<void> {
+  if (!input.vars.slotEnabled) return;
+  if (input.signal.aborted) throw new Error('Prepare cancelled');
   const { params, opts, vars, projectVars, signal, stream } = input;
   const projectJson = projectVars?.projectJson ?? {};
   const blindReview = preparesBlindReview(params);

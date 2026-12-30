@@ -239,7 +239,7 @@ test('initializing a retained task again preserves its receipt and authored file
     '{"name":"@farmslot/cli","version":"1.0.0"}',
   );
   fs.writeFileSync(path.join(installed, 'farmslot'), '#!/usr/bin/env node\n');
-  retainTaskExecution(task, {
+  await retainTaskExecution(task, {
     executable: path.join(installed, 'farmslot'),
     packageRoot: installed,
     distributionRoot: installed,
@@ -334,7 +334,7 @@ test('task debrief validate rejects explicit empty --prompt-file= and --project-
   );
 });
 
-function retainedUnboundTask(t: TestContext): string {
+async function retainedUnboundTask(t: TestContext): Promise<string> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-closeout-'));
   // The task's pin goes to the pin store under FARMSLOT_HOME: keep it inside this fixture.
   const previousFarmHome = process.env.FARMSLOT_HOME;
@@ -352,7 +352,7 @@ function retainedUnboundTask(t: TestContext): string {
     '{"name":"@farmslot/cli","version":"1.0.0"}',
   );
   fs.writeFileSync(path.join(installed, 'farmslot'), '#!/usr/bin/env node\n');
-  retainTaskExecution(task, {
+  await retainTaskExecution(task, {
     executable: path.join(installed, 'farmslot'),
     packageRoot: installed,
     distributionRoot: installed,
@@ -387,7 +387,7 @@ function restoreHandoffBin(t: TestContext, value: string | undefined): void {
 // A provider's closeout spawns HANDOFF_BIN and refused to run when nothing set it.
 test('task closeout defaults HANDOFF_BIN to the handoff CLI this CLI ships', async (t) => {
   restoreHandoffBin(t, undefined);
-  const task = retainedUnboundTask(t);
+  const task = await retainedUnboundTask(t);
   await runTaskCloseout(task);
   const handoffBin = process.env.HANDOFF_BIN;
   assert.ok(handoffBin, 'HANDOFF_BIN is set');
@@ -403,6 +403,6 @@ test('task closeout defaults HANDOFF_BIN to the handoff CLI this CLI ships', asy
 
 test('task closeout keeps an explicit HANDOFF_BIN', async (t) => {
   restoreHandoffBin(t, '/opt/custom/handoff');
-  await runTaskCloseout(retainedUnboundTask(t));
+  await runTaskCloseout(await retainedUnboundTask(t));
   assert.equal(process.env.HANDOFF_BIN, '/opt/custom/handoff');
 });

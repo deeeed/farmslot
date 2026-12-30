@@ -760,7 +760,7 @@ test('task refresh preserves a valid execution receipt and updates the frozen re
     path.join(distributionRoot, 'package.json'),
     JSON.stringify({ name: '@farmslot/cli', version: '1.0.0' }),
   );
-  const receipt = retainTaskExecution(taskDir, {
+  const receipt = await retainTaskExecution(taskDir, {
     executable,
     distributionRoot,
     packageRoot: distributionRoot,

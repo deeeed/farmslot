@@ -126,7 +126,8 @@ class WorkerLaunchInputsChangedError extends Error {}
 mock.module('../../run-engine/worker-launch-preflight.js', {
   namedExports: {
     WorkerLaunchInputsChangedError,
-    admitWorkerLaunch: async () => {
+    admitWorkerLaunch: async (input: { verifyTask?: () => Promise<void> }) => {
+      await input.verifyTask?.();
       if (probesSeeChange) throw new WorkerLaunchInputsChangedError('Worker launch inputs changed');
       return async () => {
         if (inputsChanged) throw new WorkerLaunchInputsChangedError('Worker launch inputs changed');
@@ -294,6 +295,21 @@ test('unavailable host presence and cancelled observations never authorize ENSUR
   calls.length = 0;
   await assert.rejects(dispatch(), /no longer admitted/);
   assert.deepEqual(calls, [Methods.NATIVE_SESSION_LIST]);
+});
+test('a refused task verification stops the launch, with or without a launch preflight', async () => {
+  const verifyTask = async () => {
+    throw new Error('Retained task verification refused: TASK_INPUT_CHANGED');
+  };
+  // Only a worker launch runs the preflight; a reviewer's owes the verification just the same.
+  for (const role of ['primary', 'review'] as const) {
+    calls.length = 0;
+    run.agentContexts![0].role = role;
+    await assert.rejects(
+      dispatch({ role, contextId: contextIdFor('primary'), verifyTask }),
+      /TASK_INPUT_CHANGED/,
+    );
+    assert.deepEqual(calls, [], `${role}: nothing reached the native host`);
+  }
 });
 test('a rewrite during LIST forgets the unsent launch, so the retry ENSUREs once on the new inputs', async () => {
   afterList = () => {

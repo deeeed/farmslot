@@ -1,0 +1,1 @@
+- The task runtime verifies retained tooling with overlapping reads when the selected CLI supports it.

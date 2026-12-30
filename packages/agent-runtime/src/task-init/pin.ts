@@ -1,4 +1,3 @@
-import { createHash, type Hash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,9 +6,10 @@ import { isRecord } from '@farmslot/protocol';
 import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
 import { cloneInputTree } from './clone-tree.js';
+import { copyInputTree } from './copy-tree.js';
 import type { TaskRetainedInput } from './execution-provenance.js';
+import { neverRetained, readTaskInputDigests } from './input-digest.js';
 
-const ignored = new Set(['.git', '.omc', '.omx']);
 const workspaceIgnored = new Set([
   'node_modules',
   '.cache',
@@ -26,84 +26,9 @@ interface InputRetentionOptions {
   onDependency?: (input: TaskRetainedInput) => void;
 }
 
-/** Entries no retained input holds: repository state and local credentials. */
-const neverRetained = (name: string): boolean =>
-  ignored.has(name) ||
-  name === '.npmrc' ||
-  name === '.env' ||
-  (name.startsWith('.env.') && !['.env.example', '.env.template'].includes(name));
-
-interface InputDigestState {
-  root: string;
-  hash: Hash;
-}
-
 export function ensureTaskPinStore(store: string): void {
   fs.mkdirSync(store, { recursive: true });
   excludeDirFromSpotlight(store);
-}
-
-/** Verify overlapping retained trees with one read per file, preserving each root's digest. */
-export function taskInputDigests(
-  roots: readonly string[],
-  include: (file: string) => boolean = () => true,
-): string[] {
-  const states = new Map<string, InputDigestState>();
-  for (const root of roots) {
-    const absolute = path.resolve(root);
-    if (!states.has(absolute)) states.set(absolute, { root: absolute, hash: createHash('sha256') });
-  }
-  const visited = new Set<string>();
-  const walk = (file: string, parents: readonly InputDigestState[]): void => {
-    const state = states.get(file);
-    const active = state ? [...parents, state] : parents;
-    if (state) visited.add(file);
-    const stat = fs.lstatSync(file);
-    if (stat.isDirectory()) {
-      for (const entry of active) entry.hash.update(`d\0${path.relative(entry.root, file)}\0`);
-      for (const name of fs.readdirSync(file).sort()) {
-        const child = path.join(file, name);
-        if (!ignored.has(name) && include(child)) walk(child, active);
-      }
-    } else if (stat.isSymbolicLink()) {
-      const target = fs.readlinkSync(file);
-      for (const entry of active)
-        entry.hash.update(`l\0${path.relative(entry.root, file)}\0${target}\0`);
-    } else if (stat.isFile()) {
-      const content = fs.readFileSync(file);
-      for (const entry of active) {
-        entry.hash.update(
-          `f\0${path.relative(entry.root, file)}\0${stat.mode & 0o111}\0${stat.size}\0`,
-        );
-        entry.hash.update(content);
-        entry.hash.update('\0');
-      }
-    } else throw new Error(`Unsupported task input: ${file}`);
-  };
-  // Ancestors first. Explicit roots under an ignored directory or a symlink
-  // are still visited separately, as they were by independent verification.
-  for (const root of [...states.keys()].sort((a, b) => a.length - b.length)) {
-    if (!visited.has(root)) walk(root, []);
-  }
-  const digests = new Map([...states].map(([root, state]) => [root, state.hash.digest('hex')]));
-  return roots.map((root) => digests.get(path.resolve(root))!);
-}
-
-/** Content and executable modes, including installed dependencies and link targets. */
-export function taskInputDigest(root: string): string {
-  return taskInputDigests([root])[0]!;
-}
-
-/** Scripted fixtures reuse an installation without reading local credentials. */
-export function taskInstallationDigests(roots: readonly string[]): string[] {
-  return taskInputDigests(roots, (file) => {
-    const name = path.basename(file);
-    return (
-      name !== '.npmrc' &&
-      name !== '.env' &&
-      !(name.startsWith('.env.') && !['.env.example', '.env.template'].includes(name))
-    );
-  });
 }
 
 /**
@@ -155,13 +80,15 @@ function moveStagedInput(copy: string, destination: string): void {
 const within = (root: string, file: string): boolean =>
   file === root || file.startsWith(`${root}${path.sep}`);
 
+type RetainDependencies = (original: string, retained: string, root?: boolean) => Promise<void>;
+
 /** Generalized task-local pinning; never installs packages or changes a global pointer. */
-export function retainTaskInput(
+export async function retainTaskInput(
   source: string,
   destination: string,
   excluded: readonly string[] = [],
   options: InputRetentionOptions = {},
-): TaskRetainedInput {
+): Promise<TaskRetainedInput> {
   source = fs.realpathSync(source);
   destination = path.resolve(destination);
   if (destination === source) throw new Error('A retained input cannot replace its source.');
@@ -171,7 +98,7 @@ export function retainTaskInput(
   try {
     const mappings = new Map<string, string>();
     const links: Array<{ original: string; retained: string }> = [];
-    const copySource = (original: string, retained: string): void => {
+    const copySource = async (original: string, retained: string): Promise<void> => {
       let selectedFiles: string[] | undefined;
       if (
         options.dependencies &&
@@ -201,50 +128,33 @@ export function retainTaskInput(
         }
       }
       mappings.set(original, retained);
-      fs.cpSync(original, retained, {
-        recursive: true,
-        verbatimSymlinks: true,
-        mode: fs.constants.COPYFILE_FICLONE,
-        filter: (file) => {
-          const name = path.basename(file);
-          const relative = path.relative(original, file);
-          if (
-            selectedFiles &&
-            relative &&
-            !selectedFiles.some(
-              (selected) =>
-                relative === selected ||
-                relative.startsWith(`${selected}${path.sep}`) ||
-                selected.startsWith(`${relative}${path.sep}`),
-            )
+      const copied = await copyInputTree(original, retained, (file) => {
+        const name = path.basename(file);
+        const relative = path.relative(original, file);
+        if (
+          selectedFiles &&
+          relative &&
+          !selectedFiles.some(
+            (selected) =>
+              relative === selected ||
+              relative.startsWith(`${selected}${path.sep}`) ||
+              selected.startsWith(`${relative}${path.sep}`),
           )
-            return false;
-
-          return (
-            !neverRetained(name) &&
-            !(
-              options.dependencies &&
-              file !== original &&
-              (workspaceIgnored.has(name) || name === '.env' || name.startsWith('.env.'))
-            ) &&
-            !excluded.some((root) => within(root, file))
-          );
-        },
+        )
+          return false;
+        return (
+          !neverRetained(name) &&
+          !(
+            options.dependencies &&
+            file !== original &&
+            (workspaceIgnored.has(name) || name === '.env' || name.startsWith('.env.'))
+          ) &&
+          !excluded.some((root) => within(root, file))
+        );
       });
-      ensureOwnerWritableDirsSync(retained);
-      const visit = (file: string): void => {
-        const stat = fs.lstatSync(file);
-        if (stat.isDirectory())
-          for (const name of fs.readdirSync(file)) visit(path.join(file, name));
-        else if (stat.isSymbolicLink())
-          links.push({
-            original: path.join(original, path.relative(retained, file)),
-            retained: file,
-          });
-      };
-      visit(retained);
+      links.push(...copied);
     };
-    copySource(source, copy);
+    await copySource(source, copy);
     const resolveDependency = (owner: string, name: string): string | undefined => {
       let directory = owner;
       for (;;) {
@@ -255,7 +165,7 @@ export function retainTaskInput(
         directory = parent;
       }
     };
-    const retainDependencies = (original: string, retained: string, root = false): void => {
+    const retainDependencies: RetainDependencies = async (original, retained, root = false) => {
       const manifest: unknown = JSON.parse(
         fs.readFileSync(path.join(original, 'package.json'), 'utf8'),
       );
@@ -300,8 +210,8 @@ export function retainTaskInput(
         if (existing)
           fs.symlinkSync(path.relative(path.dirname(destination), existing) || '.', destination);
         else {
-          copySource(dependency, destination);
-          retainDependencies(dependency, destination);
+          await copySource(dependency, destination);
+          await retainDependencies(dependency, destination);
         }
         const dependencyManifest: unknown = JSON.parse(
           fs.readFileSync(path.join(dependency, 'package.json'), 'utf8'),
@@ -326,7 +236,7 @@ export function retainTaskInput(
           }
       }
     };
-    if (options.dependencies) retainDependencies(source, copy, true);
+    if (options.dependencies) await retainDependencies(source, copy, true);
     for (const link of links) {
       const target = fs.realpathSync(link.original);
       const selected = [...mappings]
@@ -340,14 +250,20 @@ export function retainTaskInput(
       fs.unlinkSync(link.retained);
       fs.symlinkSync(path.relative(path.dirname(link.retained), mapped) || '.', link.retained);
     }
-    const sha256 = taskInputDigest(copy);
+    // Dependencies sit inside the copy: one pass reads each file once for every root it is under.
+    const dependencies = [...mappings].filter(([original]) => original !== source);
+    const [sha256, ...dependencyDigests] = await readTaskInputDigests([
+      copy,
+      ...dependencies.map(([, retained]) => retained),
+    ]);
     moveStagedInput(copy, destination);
-    for (const [original, retained] of mappings) {
-      if (original === source) continue;
-      const file = path.join(destination, path.relative(copy, retained));
-      options.onDependency?.({ source: original, path: file, sha256: taskInputDigest(file) });
-    }
-    return { source, path: destination, sha256 };
+    for (const [index, [original, retained]] of dependencies.entries())
+      options.onDependency?.({
+        source: original,
+        path: path.join(destination, path.relative(copy, retained)),
+        sha256: dependencyDigests[index]!,
+      });
+    return { source, path: destination, sha256: sha256! };
   } finally {
     removeTaskPinTreeSync(staging);
   }
@@ -357,21 +273,21 @@ export function retainTaskInput(
  * Retain a large installed tree: cloned whole where its volume can, with its digest kept in
  * `memoFile`, else copied like any input. Small inputs copy faster than the clone starts.
  */
-export function retainInstalledTree(
+export async function retainInstalledTree(
   source: string,
   destination: string,
   excluded: readonly string[],
   memoFile: string,
-): TaskRetainedInput {
+): Promise<TaskRetainedInput> {
   source = fs.realpathSync(source);
   const staging = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'farmslot-task-pin-')));
   try {
     const copy = path.join(staging, 'input');
-    const sha256 = cloneInputTree(
+    const sha256 = await cloneInputTree(
       source,
       copy,
       (file) => neverRetained(path.basename(file)) || excluded.some((root) => within(root, file)),
-      taskInputDigest,
+      async (root) => (await readTaskInputDigests([root]))[0]!,
       memoFile,
     );
     if (sha256) {

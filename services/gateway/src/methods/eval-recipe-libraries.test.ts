@@ -182,7 +182,7 @@ const initialize: typeof hosted.initializeHostedTaskOnSlot = async (_slot, direc
     ...input.task,
     template: { sources: [], selection: input.template },
   });
-  retainTaskExecution(input.task.taskDir, execution);
+  await retainTaskExecution(input.task.taskDir, execution);
   await cp(input.task.taskDir, directory, { recursive: true });
   return executionTemplate;
 };

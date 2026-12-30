@@ -566,6 +566,8 @@ export async function dispatchNativeWorker(input: {
   beforeInput: () => Promise<void>;
   beforeFreshLaunch?: () => Promise<void>;
   assertCurrent?: () => void;
+  /** The retained task's full verification, still owed when dispatch only checked its receipt. */
+  verifyTask?: () => Promise<void>;
   emit: (event: string, payload: unknown) => void;
 }): Promise<{ dispatched: boolean }> {
   const vars = { ...input.vars, remoteRepo: await slotRealpath(input.vars, input.vars.remoteRepo) };
@@ -877,8 +879,9 @@ export async function dispatchNativeWorker(input: {
       environment: prepared.launch.environment,
       record: (name, detail, outcome) => input.emit?.('dispatch.step', { name, detail, outcome }),
       assertCurrent: input.assertCurrent,
+      verifyTask: input.verifyTask,
     });
-  }
+  } else await input.verifyTask?.();
   const digest = nativeWorkerLaunchDigest(prepared.launch);
   let confirmedDigest: string | undefined;
   if (

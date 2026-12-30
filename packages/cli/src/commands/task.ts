@@ -109,13 +109,13 @@ export async function runTaskCommand(
     return 0;
   }
   if (action === 'init' && fs.existsSync(path.join(taskDir, 'artifacts/harness-provenance.json'))) {
-    shared.verifySelectedTask(taskDir);
+    await shared.verifySelectedTaskAsync(taskDir);
     throw shared.usageError(
       'This task is already initialized. Use farmslot task verify to resume its retained tooling.',
     );
   }
   if (action !== 'init') {
-    const receipt = shared.verifySelectedTask(taskDir);
+    const receipt = await shared.verifySelectedTaskAsync(taskDir);
     if (action === 'verify') {
       process.stdout.write(
         options.json ? `${JSON.stringify(receipt, null, 2)}\n` : `${receipt.resolvedExecutable}\n`,

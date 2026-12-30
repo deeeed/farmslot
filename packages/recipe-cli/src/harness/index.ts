@@ -358,6 +358,7 @@ export {
   repinSelectedTask,
   type TaskRepinResult,
   verifySelectedTask,
+  verifySelectedTaskAsync,
   withTaskProjectHost,
 } from './project-helpers.js';
 export {

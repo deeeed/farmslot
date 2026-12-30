@@ -33,7 +33,7 @@ test('actual retained-template byte drift refuses without changing a source sele
   const executable = path.join(distribution, 'entry.cjs');
   writeFileSync(executable, 'process.exit(0);\n');
   writeFileSync(path.join(template, 'worker.md'), 'Approved selected template\n');
-  const receipt = retainTaskExecution(taskDir, {
+  const receipt = await retainTaskExecution(taskDir, {
     executable,
     packageRoot: distribution,
     distributionRoot: distribution,

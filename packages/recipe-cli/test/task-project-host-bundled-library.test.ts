@@ -117,12 +117,12 @@ async function createFixture(t: TestContext, gitProvider: boolean, nestedHealth:
         executable: path.join(dist, 'farmslot'),
       }),
   );
-  const retain = (name: string, legacy: boolean) => {
+  const retain = async (name: string, legacy: boolean) => {
     const dir = sub(name);
     fs.mkdirSync(dir, { recursive: true });
     const pin = exec.pinSelection;
     const pinSelection: typeof exec.pinSelection = pin ? (c) => stripBundled(pin(c)) : undefined;
-    const receipt = retainTaskExecution(
+    const receipt = await retainTaskExecution(
       dir,
       legacy ? stripBundled({ ...exec, pinSelection }) : exec,
     );
@@ -159,10 +159,10 @@ test('re-attaches a provider-bundled library from a git pool checkout and retain
     lib?.name === 'probe-mobile' && lib.head === f.head && isPathWithin(real, lib.path ?? ''),
   );
 
-  const { dir: taskDir, receipt } = f.retain('task-current', false);
+  const { dir: taskDir, receipt } = await f.retain('task-current', false);
   const retainedProvider = receipt.retainedInputs.find((e) => path.resolve(e.source) === real);
   assert.ok(retainedProvider);
-  const { dir: legacyDir } = f.retain('task-legacy', true);
+  const { dir: legacyDir } = await f.retain('task-legacy', true);
 
   delete process.env.FIXTURE_TEST_PROVIDER_ROOT;
   const expectBundled = (expected: string) => async (h: ProjectRecipeHost) => {
@@ -184,7 +184,7 @@ test('re-attaches a provider-bundled library from a git pool checkout and retain
   writeFile(path.join(f.provider, 'library/rollout.md'), 'rolled out\n');
   execFileSync('git', ['-C', f.provider, 'add', '.']);
   execFileSync('git', ['-C', f.provider, 'commit', '-qm', 'rollout']);
-  const raced = f.retain('task-raced', false);
+  const raced = await f.retain('task-raced', false);
   assert.deepEqual(source(raced.receipt), {
     name: 'probe-mobile',
     revision: f.head,
@@ -218,8 +218,8 @@ for (const gitProvider of [true, false]) {
   test(`preserves separately registered nested libraries inside provider.root (gitProvider=${gitProvider})`, async (t) => {
     const f = await createFixture(t, gitProvider, true);
     assert.equal(parseBundled(f.exec.selectedConfiguration ?? '{}'), 'probe-mobile');
-    const current = f.retain('task-new-nested', false);
-    const legacy = f.retain('task-legacy-nested', true);
+    const current = await f.retain('task-new-nested', false);
+    const legacy = await f.retain('task-legacy-nested', true);
 
     delete process.env.FIXTURE_TEST_PROVIDER_ROOT;
     for (const { dir, receipt } of [current, legacy])

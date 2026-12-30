@@ -102,6 +102,7 @@ import {
   syncGitIdentity,
 } from './git-identity.js';
 import { commandWithHookSupport } from './hook-support.js';
+import { type HeavyPhases, heavyPhases } from './host-heavy-gate.js';
 import { integrateMain } from './integrate-main.js';
 import {
   blindHistoryGitDirExports,
@@ -266,7 +267,7 @@ async function slotPrepareWithSources(
   });
   let prepareError: unknown;
   let sentinel: PrepareSentinelLock | null = null;
-  let releasePermit = () => {};
+  let heavy: HeavyPhases | undefined;
   try {
     const stop = new AbortController();
     activePrepareAborts.set(params.slotId, {
@@ -373,8 +374,8 @@ async function slotPrepareWithSources(
         }
       }
     }
-    const admission = { params, opts, vars, projectVars, signal: prepareSignal, stream };
-    releasePermit = await admitSlotPrepare(admission);
+    await admitSlotPrepare({ params, opts, vars, projectVars, signal: prepareSignal, stream });
+    heavy = heavyPhases(vars, prepareSignal, stream, preparesBlindReview(params));
     sentinel = await acquirePrepareSentinel(vars, params);
     if (sentinel) startPrepareSentinelHeartbeat(sentinel);
     // Before the old worker stops, so a refusal replaces nothing.
@@ -386,7 +387,7 @@ async function slotPrepareWithSources(
     await retireNativeWorkersForSlot(params.slotId, params.runId);
     const result = await slotPrepareInner(
       params,
-      { vars, projectVars, selectedApp, resolvedSkillsOverride: slotSkillsOverride },
+      { vars, projectVars, selectedApp, resolvedSkillsOverride: slotSkillsOverride, heavy },
       stream,
       prepareSignal,
       opts,
@@ -405,7 +406,7 @@ async function slotPrepareWithSources(
     try {
       if (sentinel) await releasePrepareSentinel(sentinel, prepareError);
     } finally {
-      releasePermit();
+      heavy?.leave();
       activePrepareSlots.delete(params.slotId);
       activePrepareAborts.delete(params.slotId);
       settle();
@@ -439,6 +440,7 @@ interface PrepareProjectContext {
   projectVars?: ProjectVars;
   selectedApp: string;
   resolvedSkillsOverride?: RunSkillsSourceOverride;
+  heavy: HeavyPhases;
 }
 
 async function slotPrepareInner(
@@ -448,7 +450,7 @@ async function slotPrepareInner(
   signal?: AbortSignal,
   opts?: SlotPrepareInternalOptions,
 ): Promise<Omit<SlotPrepareResult, 'requestId'>> {
-  const { vars, projectVars, selectedApp } = context;
+  const { vars, projectVars, selectedApp, heavy } = context;
   const checkAborted = () => {
     if (signal?.aborted) throw new Error('Prepare cancelled');
   };
@@ -1787,6 +1789,7 @@ async function slotPrepareInner(
     const driftAllowed = lockfileDriftAllowed(params.flowType, workBranchPublished);
     const driftEnv = driftAllowed ? 'export FARMSLOT_PREPARE_LOCKFILE_DRIFT=allow; ' : '';
     checkAborted();
+    await heavy.enter('deps');
     step('deps', `Installing deps: ${installCmd}`);
     const depsLogPath = phaseLog('deps');
     let depsLastOutputAt = Date.now();
@@ -1860,6 +1863,7 @@ async function slotPrepareInner(
     );
     if (!partialInstall())
       await execOnSlot(vars, buildDepsSentinelWriteCommand(vars.remoteRepo, runtimeDir));
+    heavy.leave();
     step('deps', `Dependencies installed (log: ${depsLogPath})`);
   }
 
@@ -1988,6 +1992,8 @@ async function slotPrepareInner(
       : [];
     await clearStalePrepareProcess(vars, preflightPidPath, 'preflight', cleanupPatterns);
     checkAborted();
+    // Held through the health check: the app is still building and starting until then.
+    await heavy.enter('preflight');
     step('preflight', `Running preflight (${devServerName})...`);
     console.log(`[prepare] preflight hook: ${preflightHook}`);
     const preflightLogPath = phaseLog('preflight');
@@ -2210,6 +2216,7 @@ async function slotPrepareInner(
     step('health', `Health check — ${healthValue}`);
     await checkTrackedFiles(trackedBaseline, 'health', healthHook);
   }
+  heavy.leave();
 
   // Operator-driven warm switch: bind this run to the slot so resume / recipe
   // replay target it (the recipe-rerun gate accepts a slot whose current_run_id

@@ -12,6 +12,7 @@ import {
   type TaskExecutionProvenance,
   type TaskRecipeBindingIdentity,
   verifyTaskExecutionProvenance,
+  verifyTaskExecutionProvenanceAsync,
 } from '@farmslot/agent-runtime';
 import { isRecord } from '@farmslot/protocol';
 
@@ -262,6 +263,12 @@ export function verifySelectedTask(taskDir: string): TaskExecutionProvenance {
   return verifyTaskExecutionProvenance(taskDir, selection.identity);
 }
 
+/** The same verification with overlapping reads; see `verifyTaskExecutionProvenanceAsync`. */
+export async function verifySelectedTaskAsync(taskDir: string): Promise<TaskExecutionProvenance> {
+  const selection = readSelection(taskDir);
+  return verifyTaskExecutionProvenanceAsync(taskDir, selection.identity);
+}
+
 export interface TaskRepinResult {
   previous: TaskExecutionProvenance;
   receipt: TaskExecutionProvenance;
@@ -280,11 +287,11 @@ export async function repinSelectedTask(
 ): Promise<TaskRepinResult> {
   const resumed = resumeTaskRepin(taskDir);
   if (resumed) {
-    verifySelectedTask(taskDir);
+    await verifySelectedTaskAsync(taskDir);
     return resumed;
   }
   const selection = readSelection(taskDir);
-  const previous = verifyTaskExecutionProvenance(taskDir, selection.identity);
+  const previous = await verifyTaskExecutionProvenanceAsync(taskDir, selection.identity);
   const recorded = selection.identity;
   const refuse = (code: string, message: string): never => {
     throw new ProjectBindingError(code, message, 'initialize a separate task');
@@ -354,7 +361,10 @@ export async function repinSelectedTask(
           taskDir,
           readProject(host.context.project!.configPath).ci.localCheck,
         );
-        return { previous, receipt: repinTask(taskDir, execution, previous, checkout, documents) };
+        return {
+          previous,
+          receipt: await repinTask(taskDir, execution, previous, checkout, documents),
+        };
       }
       // Only tooling bytes and configuration follow the checkout; the selection stays.
       const kept = (
@@ -384,7 +394,7 @@ export async function repinSelectedTask(
       for (const field of Object.keys(before) as (keyof typeof before)[])
         if (JSON.stringify(before[field]) !== JSON.stringify(after[field]))
           refuse('TASK_BINDING_CHANGED', `The task ${field} changed; a repin keeps the selection.`);
-      return { previous, receipt: repinTask(taskDir, execution, previous, checkout) };
+      return { previous, receipt: await repinTask(taskDir, execution, previous, checkout) };
     },
   );
 }

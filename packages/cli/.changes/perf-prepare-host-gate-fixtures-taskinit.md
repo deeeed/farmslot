@@ -1,0 +1,1 @@
+- Task initialization and `task verify` read a task's retained tooling with overlapping reads, so both finish sooner on a busy host.

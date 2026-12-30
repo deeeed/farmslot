@@ -120,7 +120,7 @@ test('a task-bound recipe command inside a locked run rebinds its admitted sourc
   );
   const taskDir = sub('task');
   fs.mkdirSync(taskDir);
-  retainTaskExecution(taskDir, execution);
+  await retainTaskExecution(taskDir, execution);
   process.env.FARMSLOT_TASK_DIR = taskDir;
   const run = (resolveSourceBinding?: ReturnType<typeof binding>, tokens: string[] = []) =>
     withProjectRecipeHost(

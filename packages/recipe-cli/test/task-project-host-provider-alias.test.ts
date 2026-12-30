@@ -104,7 +104,7 @@ test('a task bound through a provider package alias reopens on the same renamed 
   );
   const taskDir = sub('task');
   fs.mkdirSync(taskDir);
-  retainTaskExecution(taskDir, execution);
+  await retainTaskExecution(taskDir, execution);
 
   await withTaskProjectHost(
     {

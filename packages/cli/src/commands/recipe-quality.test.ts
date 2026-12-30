@@ -185,11 +185,11 @@ for (const bound of [false, true]) {
             command: 'task',
           },
           async (host) => {
-            retainTaskExecution(taskDir, await projectTaskExecution(host, installation));
+            await retainTaskExecution(taskDir, await projectTaskExecution(host, installation));
           },
         );
       } else {
-        retainTaskExecution(taskDir, {
+        await retainTaskExecution(taskDir, {
           ...installation,
           bindingIdentity: null,
           inputs: [],

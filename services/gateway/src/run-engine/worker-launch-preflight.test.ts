@@ -69,6 +69,7 @@ const preflight = await import('./worker-preflight.js');
 const { RUNNER_OBSERVABILITY_BUNDLE_HASH } = await import('../runners/runner-observability.js');
 let legacySourceReceipt = false;
 let sourceFailures = 0;
+let taskVerified = false;
 let stdinUnsupported = false;
 let helperUnavailable = false;
 let observedBundleHash: string | undefined;
@@ -84,6 +85,7 @@ let duringSlotRead: (() => void) | undefined;
 beforeEach(() => {
   legacySourceReceipt = false;
   sourceFailures = 0;
+  taskVerified = false;
   stdinUnsupported = false;
   helperUnavailable = false;
   observedBundleHash = undefined;
@@ -217,6 +219,7 @@ mock.module('../core/exec.js', {
                 status: legacySourceReceipt ? 'unverified' : 'verified',
                 ...(legacySourceReceipt ? { retry: false } : {}),
                 runnerObservabilityHash: observedBundleHash,
+                ...(taskVerified ? { taskVerified } : {}),
                 detail: 'fixture retained inputs match',
                 peerVersions: gatewayPeerVersions,
               },
@@ -664,4 +667,34 @@ test('a verified hook identity preserves the legacy receipt policy', async () =>
     supportDir: '/fixture/current-bundle',
   });
   assert.equal(retryWaits, 0);
+});
+
+test('a launch that still owes its task verification runs it unless the code probe already did', async () => {
+  let verifications = 0;
+  const admit = (verifyTask: () => Promise<void>) =>
+    admitWorkerLaunch({ vars, projectVars: project, verifyTask });
+  const count = async () => {
+    verifications++;
+  };
+  taskVerified = true;
+  await admit(count);
+  assert.equal(verifications, 0, 'the probe hashed the pin already');
+  taskVerified = false;
+  await admit(count);
+  assert.equal(verifications, 1, 'a verified probe that names no task check is not enough');
+
+  // Every way the probe can end without that check still refuses a pin that fails it.
+  const refuse = async () => {
+    throw new Error('Retained task verification refused: TASK_INPUT_CHANGED');
+  };
+  for (const unproven of [
+    () => (sourceFailures = 2),
+    () => (legacySourceReceipt = true),
+    () => (stdinUnsupported = true),
+  ]) {
+    unproven();
+    await assert.rejects(admit(refuse), /TASK_INPUT_CHANGED/);
+    sourceFailures = 0;
+    legacySourceReceipt = stdinUnsupported = false;
+  }
 });

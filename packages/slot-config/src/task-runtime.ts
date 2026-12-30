@@ -238,8 +238,9 @@ ChildProcess.prototype.spawn = function(options) {
       const { runHostedTaskInit } = await import(pathToFileURL(path.join(root, 'src/commands/hosted-task-init.ts')).href);
       result = okEnvelope(command, await runHostedTaskInit(workerData.taskPath));
     } else {
-      const { verifySelectedTask } = await import(pathToFileURL(fromCli.resolve('@farmslot/recipe-cli/harness')).href);
-      result = verifySelectedTask(workerData.taskPath);
+      const harness = await import(pathToFileURL(fromCli.resolve('@farmslot/recipe-cli/harness')).href);
+      // The selected CLI can be older than this node and export only the synchronous check.
+      result = await (harness.verifySelectedTaskAsync ?? harness.verifySelectedTask)(workerData.taskPath);
     }
     parentPort.postMessage({ stdout: JSON.stringify(result, null, 2) + '\\n', stderr: '', exitCode: 0 }, parentPort.close);
   } catch (error) {

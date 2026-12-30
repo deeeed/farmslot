@@ -531,7 +531,7 @@ export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResu
     if (fs.existsSync(path.join(taskDir, 'artifacts/harness-provenance.json'))) {
       let receipt: TaskExecutionProvenance;
       try {
-        receipt = shared.verifySelectedTask(taskDir);
+        receipt = await shared.verifySelectedTaskAsync(taskDir);
       } catch (error) {
         if (isRecord(error) && error.code === 'ENOENT')
           throw refusal(

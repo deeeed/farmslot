@@ -11,13 +11,17 @@ import {
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import {
+  readTaskInputDigests,
+  readTaskInstallationDigests,
+  taskInputDigest,
+  taskInputDigests,
+  taskInstallationDigests,
+} from './input-digest.js';
+import {
   ensureTaskPinStore,
   removeTaskPinTreeSync,
   retainInstalledTree,
   retainTaskInput,
-  taskInputDigest,
-  taskInputDigests,
-  taskInstallationDigests,
 } from './pin.js';
 import { isBindingIdentity, isReceipt } from './receipt-validation.js';
 
@@ -182,12 +186,19 @@ export function taskExecutionPin(taskDir: string, input: TaskExecutionInput): st
 const sha256 = (file: string): string =>
   createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
-/** Verify through the trusted installed runtime before invoking the recorded executable. */
-export function verifyTaskExecutionProvenance(
+interface ReceiptInputs {
+  receipt: TaskExecutionProvenance;
+  installed: boolean;
+  /** Every retained input, then the package root. */
+  roots: string[];
+}
+
+/** Every check that precedes reading the retained bytes. */
+function admitReceipt(
   taskDir: string,
   expectedBindingIdentity: TaskRecipeBindingIdentity | null,
-  context: { runId?: string } = {},
-): TaskExecutionProvenance {
+  context: { runId?: string },
+): ReceiptInputs {
   const value: unknown = JSON.parse(fs.readFileSync(path.join(taskDir, receiptFile), 'utf8'));
   if (isRecord(value) && !('bindingIdentity' in value)) {
     throw new TaskProvenanceError(
@@ -242,6 +253,21 @@ export function verifyTaskExecutionProvenance(
       'The task receipt differs from its producer-owned installation pin.',
     );
   }
+  if (!isDeepStrictEqual(value.bindingIdentity, expectedBindingIdentity)) {
+    throw new TaskProvenanceError(
+      'TASK_BINDING_CHANGED',
+      'The selected tooling binding differs from the task binding.',
+    );
+  }
+  return retainedRoots(taskDir, pin, value);
+}
+
+/** The receipt's paths must lie in its pin or its task, and its CLI must be the pinned one. */
+function retainedRoots(
+  taskDir: string,
+  pin: string,
+  value: TaskExecutionProvenance,
+): ReceiptInputs {
   const inputsRoot = fs.realpathSync(path.join(taskDir, 'inputs'));
   const distribution = fs.realpathSync(value.retainedInputs[0]!.path);
   if (
@@ -254,12 +280,6 @@ export function verifyTaskExecutionProvenance(
     throw new TaskProvenanceError(
       'TASK_PROVENANCE_INVALID',
       'The task must retain its Farmslot CLI installation.',
-    );
-  }
-  if (!isDeepStrictEqual(value.bindingIdentity, expectedBindingIdentity)) {
-    throw new TaskProvenanceError(
-      'TASK_BINDING_CHANGED',
-      'The selected tooling binding differs from the task binding.',
     );
   }
   const installed = value.source.kind === 'scripted-installed';
@@ -283,12 +303,20 @@ export function verifyTaskExecutionProvenance(
         'A retained task input escapes its task directory.',
       );
   }
-  const digests = (installed ? taskInstallationDigests : taskInputDigests)([
+  const roots = [
     ...value.retainedInputs.map((input, index) =>
       installed && index === 0 ? distribution : input.path,
     ),
     installed ? fs.realpathSync(value.source.packageRoot) : value.source.packageRoot,
-  ]);
+  ];
+  return { receipt: value, installed, roots };
+}
+
+/** The retained bytes must still be the ones the receipt recorded. */
+function assertReceiptDigests(
+  value: TaskExecutionProvenance,
+  digests: readonly string[],
+): TaskExecutionProvenance {
   for (const [index, input] of value.retainedInputs.entries()) {
     if (digests[index] !== input.sha256) {
       throw new TaskProvenanceError(
@@ -315,19 +343,64 @@ export function verifyTaskExecutionProvenance(
   return value;
 }
 
+/**
+ * The receipt, its producer-owned pin and their allocation to this task, without reading the
+ * retained bytes. It never replaces verification: a caller that acts on it owes the task a full
+ * verification before a worker starts.
+ */
+export function checkTaskExecutionReceipt(taskDir: string, context: { runId?: string } = {}): void {
+  const selection = path.join(taskDir, 'inputs/recipe-binding.json');
+  const recorded: unknown = fs.existsSync(selection)
+    ? JSON.parse(fs.readFileSync(selection, 'utf8'))
+    : { identity: null };
+  if (!isRecord(recorded) || !isBindingIdentity(recorded.identity))
+    throw new TaskProvenanceError('TASK_BINDING_CHANGED', 'The retained task binding is invalid.');
+  admitReceipt(taskDir, recorded.identity, context);
+}
+
+/** Verify through the trusted installed runtime before invoking the recorded executable. */
+export function verifyTaskExecutionProvenance(
+  taskDir: string,
+  expectedBindingIdentity: TaskRecipeBindingIdentity | null,
+  context: { runId?: string } = {},
+): TaskExecutionProvenance {
+  const { receipt, installed, roots } = admitReceipt(taskDir, expectedBindingIdentity, context);
+  return assertReceiptDigests(
+    receipt,
+    (installed ? taskInstallationDigests : taskInputDigests)(roots),
+  );
+}
+
+/**
+ * The same verification with overlapping reads, for callers that can await it. It has its own name
+ * because the node, the CLI and the launch probe are installed separately: one that expects the
+ * synchronous function would take a pending promise for a verified receipt.
+ */
+export async function verifyTaskExecutionProvenanceAsync(
+  taskDir: string,
+  expectedBindingIdentity: TaskRecipeBindingIdentity | null,
+  context: { runId?: string } = {},
+): Promise<TaskExecutionProvenance> {
+  const { receipt, installed, roots } = admitReceipt(taskDir, expectedBindingIdentity, context);
+  return assertReceiptDigests(
+    receipt,
+    await (installed ? readTaskInstallationDigests : readTaskInputDigests)(roots),
+  );
+}
+
 /** Called by the task producer after selection and before it emits a marker. */
-export function retainTaskExecution(
+export async function retainTaskExecution(
   taskDir: string,
   input: TaskExecutionInput,
   additionalInputs: readonly string[] = [],
   context: { runId?: string } = {},
-): TaskExecutionProvenance {
+): Promise<TaskExecutionProvenance> {
   const receiptPath = path.join(taskDir, receiptFile);
   if (fs.existsSync(receiptPath)) {
     // Verify the recorded pin before reading its copies, then require the selection the
     // first run recorded: the same one, pinned the same way.
     const recorded: unknown = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-    const receipt = verifyTaskExecutionProvenance(
+    const receipt = await verifyTaskExecutionProvenanceAsync(
       taskDir,
       isRecord(recorded) && isBindingIdentity(recorded.bindingIdentity)
         ? recorded.bindingIdentity
@@ -372,13 +445,13 @@ function installRepinDocuments(taskDir: string, pin: string, documents: TaskRepi
  * receipt and retires with the task. Tooling retained from the checkout must differ
  * from the previous pin's bytes, or the repin refuses before the new pin exists.
  */
-export function repinTaskExecution(
+export async function repinTaskExecution(
   taskDir: string,
   input: TaskExecutionInput,
   previous: TaskExecutionProvenance,
   checkoutRoot: string,
   documents?: TaskRepinDocuments,
-): TaskExecutionProvenance {
+): Promise<TaskExecutionProvenance> {
   // Producer additions, such as a template root outside the pack, are retained again.
   const inputsRoot = path.join(previous.pin, 'inputs');
   const carried = previous.retainedInputs
@@ -388,7 +461,7 @@ export function repinTaskExecution(
   return writeTaskExecution(taskDir, input, carried, { previous, checkoutRoot, documents });
 }
 
-function writeTaskExecution(
+async function writeTaskExecution(
   taskDir: string,
   input: TaskExecutionInput,
   additionalInputs: readonly string[],
@@ -397,7 +470,7 @@ function writeTaskExecution(
     checkoutRoot: string;
     documents?: TaskRepinDocuments;
   },
-): TaskExecutionProvenance {
+): Promise<TaskExecutionProvenance> {
   const previousPin = repin?.previous.pin;
   const distribution = fs.realpathSync(input.distributionRoot);
   const packageRoot = fs.realpathSync(input.packageRoot);
@@ -438,9 +511,9 @@ function writeTaskExecution(
       ? {
           source: distribution,
           path: path.join(staging, 'cli'),
-          sha256: taskInstallationDigests([distribution])[0]!,
+          sha256: (await readTaskInstallationDigests([distribution]))[0]!,
         }
-      : retainInstalledTree(distribution, path.join(staging, 'cli'), excluded, digestMemo);
+      : await retainInstalledTree(distribution, path.join(staging, 'cli'), excluded, digestMemo);
     if (installed) fs.symlinkSync(distribution, cli.path, 'dir');
     const retainedInputs: TaskRetainedInput[] = [{ ...cli, path: path.join(pin, 'cli') }];
     for (const source of [
@@ -457,13 +530,13 @@ function writeTaskExecution(
         retainedInputs.push({
           source,
           path: source,
-          sha256: taskInstallationDigests([source])[0]!,
+          sha256: (await readTaskInstallationDigests([source]))[0]!,
         });
         continue;
       }
       const relative = path.join('inputs', String(retainedInputs.length), path.basename(source));
       const dependencies: TaskRetainedInput[] = [];
-      const copied = retainTaskInput(source, path.join(staging, relative), excluded, {
+      const copied = await retainTaskInput(source, path.join(staging, relative), excluded, {
         dependencies: input.dependencyRoots?.some((root) => fs.realpathSync(root) === source),
         onDependency: (entry) => dependencies.push(entry),
       });
@@ -512,10 +585,10 @@ function writeTaskExecution(
       resolvedExecutable: retainedExecutable,
       entrySha256: sha256(copiedExecutable),
       packageTreeSha256: installed
-        ? taskInstallationDigests([fs.realpathSync(copiedPackage)])[0]!
+        ? (await readTaskInstallationDigests([fs.realpathSync(copiedPackage)]))[0]!
         : packageRoot === distribution
           ? cli.sha256
-          : taskInputDigest(copiedPackage),
+          : (await readTaskInputDigests([copiedPackage]))[0]!,
       recordedAt: new Date().toISOString(),
       ...recorded,
       retainedInputs,

@@ -81,7 +81,7 @@ for (const [runner, model] of [
       JSON.stringify({ name: '@farmslot/cli', version: '1.0.0' }),
     );
     process.env.FARMSLOT_HOME = selectedHome;
-    const receipt = retainTaskExecution(taskDir, {
+    const receipt = await retainTaskExecution(taskDir, {
       executable,
       packageRoot: distribution,
       distributionRoot: distribution,

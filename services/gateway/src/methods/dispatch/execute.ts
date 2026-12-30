@@ -152,7 +152,6 @@ import { resolveStrictAccountDispatchModel } from '../../runners/visible-models.
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { clearWorkerSignalsForDispatch } from '../../tasks/checklist-target.js';
 import { initializeAuthoredTaskOnSlot } from '../../tasks/existing-runtime.js';
-import { verifyHostedTaskOnSlot } from '../../tasks/hosted-task-init.js';
 import { pinnedTaskLibraries } from '../../tasks/pinned-libraries.js';
 import { copyPreparedTaskRootSidecars, copyTaskDirSubdirectories } from '../../tasks/sidecars.js';
 import { watchContext, watchSlot } from '../../tasks/watcher.js';
@@ -199,6 +198,7 @@ import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js'
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
 
 import { unlockForBlindWorker } from './pre-worker-unlock.js';
+import { admitRetainedTask } from './retained-task.js';
 
 /**
  * Wait between the pre-clear (C-c C-u) and post-clear in the launch prelude
@@ -1238,6 +1238,7 @@ export async function dispatchExecute(
     }) ?? runnerDefaultSafetyTier(runner);
   const startRuntime = (runId: string) =>
     ensureRunRuntimeReady(params.slotId, runId, runPressureGate, options.assertCurrent);
+  let verifyTask: (() => Promise<void>) | undefined;
   const launchNative = async () => {
     if (!currentRun) throw new Error('Native dispatch requires a persisted run');
     const result = await dispatchNativeWorker({
@@ -1265,6 +1266,7 @@ export async function dispatchExecute(
         await options.onLaunchAttempt?.();
       },
       assertCurrent: options.assertCurrent,
+      verifyTask,
       emit,
     });
     if (primaryReviewId)
@@ -1572,8 +1574,12 @@ export async function dispatchExecute(
   }
   const retainedReceipt = `${workerTaskAbs}/artifacts/harness-provenance.json`;
   if (await slotFileExists(vars, retainedReceipt)) {
-    await verifyHostedTaskOnSlot(vars, workerTaskAbs);
-    step('copy', 'Retained task verified; task documents and evidence preserved');
+    verifyTask = await admitRetainedTask(
+      vars,
+      workerTaskAbs,
+      transport === 'native' && Boolean(currentRun),
+      step,
+    );
   } else {
     if (
       existsSync(path.join(taskDir, 'artifacts/harness-provenance.json')) ||
@@ -1628,6 +1634,7 @@ export async function dispatchExecute(
   }
 
   if (currentRun) {
+    step('task-audit', 'Checking the task and its trial inputs...');
     await auditBlindTrialTask(currentRun, workerTaskAbs, vars);
     await verifyBlindTrialWorkerForDispatch(
       currentRun,
@@ -1666,6 +1673,7 @@ export async function dispatchExecute(
       flowType: currentRun.flowType,
       mode: currentRun.mode,
     });
+    step('native-launch', 'Preparing the native worker launch...');
     return launchNative();
   }
 

@@ -29,6 +29,8 @@ export interface WorkerSourceProbeResult {
   retry?: false;
   peerVersions?: PeerVersionDeclaration;
   runnerObservabilityHash?: string;
+  /** The retained pin's bytes were hashed and match the task's receipt, whatever the status says. */
+  taskVerified?: true;
 }
 
 /** The remote reports facts; range decisions always use the gateway's shared comparator. */
@@ -61,13 +63,13 @@ export function workerSourceProbeCommand(expected: WorkerSourceExpectation): str
   );
   const program = String.raw`
 ${supportVerificationProgram()}
-const fs=require('node:fs'),{createRequire}=require('node:module'),{pathToFileURL}=require('node:url');let peerVersions,runnerObservabilityHash;
+const fs=require('node:fs'),{createRequire}=require('node:module'),{pathToFileURL}=require('node:url');let peerVersions,runnerObservabilityHash,taskVerified;
 (async()=>{
  const expected=JSON.parse(process.argv[1]),cliPath=process.argv[2];
  const warnings=[];
  const result=(status,detail,retry)=>{
   if(warnings.length){detail='Package version warning: '+warnings.join('; ')+'. '+detail;}
-  process.stdout.write(JSON.stringify({status,detail,...(peerVersions?{peerVersions}:{}),...(runnerObservabilityHash?{runnerObservabilityHash}:{}),...(retry===false?{retry:false}:{})}));
+  process.stdout.write(JSON.stringify({status,detail,...(peerVersions?{peerVersions}:{}),...(runnerObservabilityHash?{runnerObservabilityHash}:{}),...(taskVerified?{taskVerified}:{}),...(retry===false?{retry:false}:{})}));
  };
  if(expected.runnerObservability){
   const bundle=expected.runnerObservability;
@@ -96,7 +98,8 @@ const fs=require('node:fs'),{createRequire}=require('node:module'),{pathToFileUR
  // decides it (store containment first, legacy receipts first); for an older node runtime the
  // probe names it itself instead of a bare ENOENT. Either way: refused by name, never retried.
  if(typeof runtime.taskPinReleasedMessage!=='function'&&receipt&&'bindingIdentity' in receipt&&typeof receipt.pin==='string'&&!fs.existsSync(receipt.pin)){result('mismatch','TASK_PIN_RELEASED: '+(expected.runId?'Run '+expected.runId+': this':'This')+" task's installation pin "+receipt.pin+' is missing: run retention released it after its run settled, or it was removed. Its recorded tooling no longer exists, so the task cannot run again. Author a fresh task; a new run pins the current tooling.',false);return}
- try{runtime.verifyTaskExecutionProvenance(expected.taskDir,receipt.bindingIdentity??null,{runId:expected.runId})}catch(e){
+ // An older node runtime exports only the synchronous check.
+ try{await (runtime.verifyTaskExecutionProvenanceAsync??runtime.verifyTaskExecutionProvenance)(expected.taskDir,receipt.bindingIdentity??null,{runId:expected.runId});taskVerified=true}catch(e){
   if(e.code==='TASK_PROVENANCE_LEGACY'){result('unverified',e.message,false);return}
   if(e.code==='TASK_PIN_RELEASED'){result('mismatch','TASK_PIN_RELEASED: '+e.message,false);return}
   if((e.exitCode===5 && typeof e.code==='string') || e.code==='ENOENT'){result('mismatch',e.code+': '+e.message+' Repair the retained input through its supported source owner, then retry this same run.');return}
@@ -111,7 +114,7 @@ const fs=require('node:fs'),{createRequire}=require('node:module'),{pathToFileUR
   if(check.status==='missing'){result('mismatch',check.missing.map(gap=>'Required skill '+gap.skill+': '+gap.path+' is '+(gap.reason==='missing'?'missing':'changed since task init')).join('; ')+'. Refresh the slot skills, then prepare again.');return}
  }
  result('verified','Selected CLI/protocol and retained pack/template/library bytes match their receipts.'+(requiredSkills!==undefined?' Required skills match their frozen digests.':''));
-})().catch(e=>{process.stdout.write(JSON.stringify({status:'unverified',detail:e.message,...(peerVersions?{peerVersions}:{}),...(runnerObservabilityHash?{runnerObservabilityHash}:{})}));});`;
+})().catch(e=>{process.stdout.write(JSON.stringify({status:'unverified',detail:e.message,...(peerVersions?{peerVersions}:{}),...(runnerObservabilityHash?{runnerObservabilityHash}:{}),...(taskVerified?{taskVerified}:{})}));});`;
   const packet = JSON.stringify({
     ...expected,
     runtimeModule,

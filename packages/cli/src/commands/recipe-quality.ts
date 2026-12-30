@@ -49,7 +49,7 @@ export function registerRecipeQualityCommand(recipe: Command): void {
           const taskDir = process.env.RECIPE_TASK_DIR;
           const taskBinding =
             taskDir && existsSync(path.join(taskDir, 'artifacts/harness-provenance.json'))
-              ? shared.verifySelectedTask(taskDir).bindingIdentity
+              ? (await shared.verifySelectedTaskAsync(taskDir)).bindingIdentity
               : null;
           if (options.project !== undefined || taskBinding !== null) {
             await shared.withProjectRecipeHost(

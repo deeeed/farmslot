@@ -158,7 +158,7 @@ mock.module('../tasks/hosted-task-init.js', {
         ...input.task,
         template: { sources: [], selection: input.template },
       });
-      const receipt = retainTaskExecution(input.task.taskDir, {
+      const receipt = await retainTaskExecution(input.task.taskDir, {
         executable,
         packageRoot: distributionRoot,
         distributionRoot,
