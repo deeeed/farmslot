@@ -1,9 +1,9 @@
 // A native worker whose host stopped can still be resumed under its saved identity.
 import type { Run } from '@farmslot/protocol';
 
+import type { NativeHostLoss } from './liveness.js';
 import { currentMonitorContext, type MonitorLoopContext } from './loop-context.js';
 import { recordOperatorWait } from './loop-signals.js';
-import type { NativeHostLoss } from './liveness.js';
 
 /** How long a run nobody is asked about waits for its worker to be resumed after a host stop. */
 export const HOST_LOSS_RESUME_GRACE_MS = 15 * 60_000;
