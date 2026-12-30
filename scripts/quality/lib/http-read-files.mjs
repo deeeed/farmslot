@@ -27,6 +27,10 @@ export const HTTP_FILES = new Map([
     'content store: verifies bytes, then stores them',
   ],
   [
+    'apps/command-center/ui/src/components/chat/voice/tinyasr-model.ts',
+    'public speech model pinned by SHA-256 and kept in Cache storage, not the gateway',
+  ],
+  [
     'apps/command-center/ui/src/components/shared/gateway-media-src.ts',
     'large media fetched on open',
   ],

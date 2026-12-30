@@ -6,6 +6,7 @@ import { resolve } from 'path';
 import { defineConfig } from 'vite';
 
 import { commandCenterDevBind, devGatewayPortDefine } from './src/dev-server-bind.ts';
+import { tinyAsrWasm } from './tinyasr-wasm-plugin.ts';
 
 const uiPackage = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as {
   version?: string;
@@ -112,6 +113,7 @@ const LAZY_CLIENT_CACHE_MODULES = [
 export default defineConfig({
   base,
   plugins: [
+    tinyAsrWasm(),
     {
       name: 'shell-worker',
       apply: 'build',
@@ -174,7 +176,10 @@ export default defineConfig({
       '@farmslot/local-store': resolve(__dirname, '../../../packages/local-store/src'),
     },
   },
-  optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },
+  optimizeDeps: {
+    include: ['@siteed/tinyasr.rn'],
+    exclude: ['@sqlite.org/sqlite-wasm'],
+  },
   worker: { format: 'es' },
   server: {
     ...devBind,

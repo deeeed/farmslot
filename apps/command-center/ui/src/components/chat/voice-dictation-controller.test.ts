@@ -1,20 +1,24 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 import type { GatewayVoiceSttCapability } from '@farmslot/protocol';
 
+import { TINYASR_ENGLISH_FILES } from './voice/tinyasr-model.js';
+import { formatVoiceElapsed } from './voice/voice-dictation-view.js';
+import { gatewayVoiceEngine, localVoiceEngine, selectVoiceEngine } from './voice/voice-engine.js';
 import {
-  formatVoiceElapsed,
-  isBrowserVoiceDictationSupported,
   type MediaRecorderLike,
   type MediaStreamLike,
-  mergeDictatedText,
+  resolveVoiceCapture,
   selectSupportedVoiceMimeType,
-  VoiceDictationController,
   type VoiceRecorderFactory,
-} from './voice-dictation-controller.js';
+} from './voice/voice-recorder.js';
+import { mergeDictatedText, VoiceDictationController } from './voice-dictation-controller.js';
 
 function createHost(): ReactiveControllerHost & { updates: number } {
   const controllers: ReactiveController[] = [];
@@ -87,36 +91,13 @@ const ENABLED_CAPABILITY: GatewayVoiceSttCapability = {
   provider: 'openai-compatible',
 };
 
-test('isBrowserVoiceDictationSupported requires gateway voiceStt enabled and MediaRecorder support', () => {
-  const harness = createFakeRecorderHarness(['audio/webm;codecs=opus']);
-  assert.equal(
-    isBrowserVoiceDictationSupported(ENABLED_CAPABILITY, {
-      getUserMedia: harness.getUserMedia,
-      recorderFactory: harness.recorderFactory,
-    }),
-    true,
-  );
-  assert.equal(
-    isBrowserVoiceDictationSupported(
-      { ...ENABLED_CAPABILITY, enabled: false },
-      { getUserMedia: harness.getUserMedia, recorderFactory: harness.recorderFactory },
-    ),
-    false,
-  );
-  assert.equal(
-    isBrowserVoiceDictationSupported(undefined, {
-      getUserMedia: harness.getUserMedia,
-      recorderFactory: harness.recorderFactory,
-    }),
-    false,
-  );
-  assert.equal(
-    isBrowserVoiceDictationSupported(ENABLED_CAPABILITY, {
-      getUserMedia: harness.getUserMedia,
-      recorderFactory: null,
-    }),
-    false,
-  );
+test('resolveVoiceCapture needs both a microphone and a recorder', () => {
+  const { getUserMedia, recorderFactory } = createFakeRecorderHarness();
+  const capture = resolveVoiceCapture({ getUserMedia, recorderFactory });
+  assert.equal(capture?.selectMimeType(['audio/webm']), 'audio/webm;codecs=opus');
+  assert.equal(capture?.selectMimeType(['audio/ogg']), null);
+  assert.equal(resolveVoiceCapture({ getUserMedia, recorderFactory: null }), null);
+  assert.equal(resolveVoiceCapture({ recorderFactory }), null);
 });
 
 test('selectSupportedVoiceMimeType prefers webm/opus then webm then mp4 respecting gateway allowlist', () => {
@@ -154,22 +135,22 @@ test('VoiceDictationController records, uploads to /api/voice/transcribe, and de
   const controller = new VoiceDictationController<MediaStreamLike>(host, {
     getUserMedia: harness.getUserMedia,
     recorderFactory: harness.recorderFactory,
-    fetchImpl: async (url, init) => {
-      fetchedUrl = url;
-      fetchedMethod = init?.method ?? '';
-      fetchedContentType = new Headers(init?.headers).get('Content-Type') ?? '';
-      return new Response(
-        JSON.stringify({
-          text: 'ship it to staging',
-          latencyMs: 120,
-          provider: 'openai-compatible',
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    },
+  });
+  const engine = gatewayVoiceEngine(ENABLED_CAPABILITY, async (url, init) => {
+    fetchedUrl = url;
+    fetchedMethod = init?.method ?? '';
+    fetchedContentType = new Headers(init?.headers).get('Content-Type') ?? '';
+    return new Response(
+      JSON.stringify({
+        text: 'ship it to staging',
+        latencyMs: 120,
+        provider: 'openai-compatible',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
   });
 
-  await controller.start(ENABLED_CAPABILITY, 'draft', (text) => {
+  await controller.start(engine, 'draft', (text) => {
     receivedTranscript = text;
   });
   assert.equal(controller.phase, 'recording');
@@ -200,7 +181,10 @@ test('VoiceDictationController auto-stops when maxDurationSec expires and transc
       return 1 as unknown as ReturnType<typeof setTimeout>;
     }) as typeof setTimeout,
     clearTimeoutImpl: (() => {}) as typeof clearTimeout,
-    fetchImpl: async () =>
+  });
+  const engine = gatewayVoiceEngine(
+    { ...ENABLED_CAPABILITY, maxDurationSec: 15 },
+    async () =>
       new Response(
         JSON.stringify({ text: 'auto stopped clip', latencyMs: 50, provider: 'whisper-cli' }),
         {
@@ -208,9 +192,9 @@ test('VoiceDictationController auto-stops when maxDurationSec expires and transc
           headers: { 'Content-Type': 'application/json' },
         },
       ),
-  });
+  );
 
-  await controller.start({ ...ENABLED_CAPABILITY, maxDurationSec: 15 }, 'new-prompt', (text) => {
+  await controller.start(engine, 'new-prompt', (text) => {
     receivedTranscript = text;
   });
   assert.equal(scheduledMs, 15_000);
@@ -230,7 +214,10 @@ test('VoiceDictationController surfaces gateway errors cleanly and cancel stops 
   const controller = new VoiceDictationController<MediaStreamLike>(host, {
     getUserMedia: harness.getUserMedia,
     recorderFactory: harness.recorderFactory,
-    fetchImpl: async () =>
+  });
+  const engine = gatewayVoiceEngine(
+    ENABLED_CAPABILITY,
+    async () =>
       new Response(
         JSON.stringify({
           error: 'VOICE_STT_DISABLED',
@@ -238,9 +225,9 @@ test('VoiceDictationController surfaces gateway errors cleanly and cancel stops 
         }),
         { status: 503, headers: { 'Content-Type': 'application/json' } },
       ),
-  });
+  );
 
-  await controller.start(ENABLED_CAPABILITY, 'draft', () => {
+  await controller.start(engine, 'draft', () => {
     called = true;
   });
   await controller.stop();
@@ -252,11 +239,33 @@ test('VoiceDictationController surfaces gateway errors cleanly and cancel stops 
   assert.equal(controller.phase, 'idle');
   assert.equal(controller.error, null);
 
-  await controller.start(ENABLED_CAPABILITY, 'draft', () => {
+  await controller.start(engine, 'draft', () => {
     called = true;
   });
   assert.equal(controller.phase, 'recording');
   controller.cancel();
   assert.equal(controller.phase, 'idle');
   assert.equal(harness.getStoppedTracks(), 2);
+});
+
+test('the chosen engine is used, then the one that works; no choice keeps the gateway', () => {
+  const gateway = gatewayVoiceEngine(ENABLED_CAPABILITY);
+  const both = [localVoiceEngine, gateway];
+  assert.equal(selectVoiceEngine(both, null), gateway);
+  assert.equal(selectVoiceEngine(both, 'local'), localVoiceEngine);
+  assert.equal(selectVoiceEngine([localVoiceEngine], 'gateway'), localVoiceEngine);
+  assert.equal(selectVoiceEngine([localVoiceEngine], null), localVoiceEngine);
+  assert.equal(selectVoiceEngine([], 'local'), undefined);
+});
+
+test('the pinned English model is the one the installed engine lists', async () => {
+  // The package entry needs a browser; its catalog file does not.
+  const packageJson = createRequire(import.meta.url).resolve('@siteed/tinyasr.rn/package.json');
+  const source = await readFile(join(dirname(packageJson), 'src/models/catalog.ts'), 'utf8');
+  for (const { url, bytes, sha256 } of Object.values(TINYASR_ENGLISH_FILES)) {
+    const [, revision, fileName] = /resolve\/(\w+)\/models\/(.+)$/.exec(url) ?? [];
+    assert.ok(revision && source.includes(`revision: '${revision}'`));
+    const entry = source.slice(source.indexOf(`fileName: '${fileName}'`)).slice(0, 220);
+    assert.ok(entry.includes(`packedBytes: ${bytes},`) && entry.includes(sha256), fileName);
+  }
 });

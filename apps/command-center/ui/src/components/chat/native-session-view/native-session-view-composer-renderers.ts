@@ -39,10 +39,10 @@ import { renderNativeSessionRequest } from '../native-session-request.js';
 import { buildNativeSessionSteerChips } from '../native-session-steer-model.js';
 import { type NativeSlashCommandSpec, renderSlashCommandMenu } from '../native-slash-commands.js';
 import {
-  isBrowserVoiceDictationSupported,
   renderVoiceDictationBar,
   renderVoiceDictationButton,
-} from '../voice-dictation-controller.js';
+} from '../voice/voice-dictation-view.js';
+import { availableVoiceEngines } from '../voice/voice-engine.js';
 
 import {
   renderManualSlotCloseDialog,
@@ -335,12 +335,13 @@ function renderComposerActions(
       onFiles: (files) => addDraftFiles(host, files, false),
     })}
     ${renderVoiceDictationButton({
-      supported: isBrowserVoiceDictationSupported(host.voiceSttCapability),
+      engines: availableVoiceEngines(host.voiceSttCapability),
       controller: host.voiceDictation,
       target: 'draft',
       disabled: composerDisabled,
       testId: 'native-voice-dictate',
-      onStart: () => startVoiceDictation(host, 'draft'),
+      onStart: (engine) => void startVoiceDictation(host, 'draft', engine),
+      onEngineChosen: () => host.requestUpdate(),
     })}
     ${canClose
       ? html`<button

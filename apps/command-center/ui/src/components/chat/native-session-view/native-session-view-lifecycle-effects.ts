@@ -283,7 +283,8 @@ export function connectNativeSessionView(
       host.caughtUp = false;
       clearTimeout(host.timer);
       host.inventoryRevision++;
-      if (host.voiceDictation.active) host.voiceDictation.cancel();
+      // On-device dictation needs no gateway, so a dropped connection does not lose it.
+      if (host.voiceDictation.engineId === 'gateway') host.voiceDictation.cancel();
     }
   });
   if (host.connected) void host.connect();

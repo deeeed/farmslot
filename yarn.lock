@@ -5115,6 +5115,7 @@ __metadata:
     "@farmslot/review-dispatch": "workspace:*"
     "@farmslot/theme": "workspace:*"
     "@pierre/diffs": "npm:1.6.2"
+    "@siteed/tinyasr.rn": "npm:0.1.0"
     "@types/qrcode": "npm:^1.5.6"
     "@xterm/addon-fit": "npm:^0.11.0"
     "@xterm/xterm": "npm:^6.0.0"

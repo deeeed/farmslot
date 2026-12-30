@@ -32,6 +32,8 @@ import {
   type NativeSlashCommandSpec,
   selectSlashCommandItem,
 } from '../native-slash-commands.js';
+import { localVoiceModel } from '../voice/tinyasr-model.js';
+import type { VoiceEngine } from '../voice/voice-engine.js';
 import { mergeDictatedText } from '../voice-dictation-controller.js';
 
 import { runSessionAction } from './native-session-view-action-effects.js';
@@ -89,12 +91,18 @@ export function handleSelectSlashCommand(
   composerField(host, false)?.focus();
 }
 
-export function startVoiceDictation(
+export async function startVoiceDictation(
   host: NativeSessionViewState,
   target: 'draft' | 'new-prompt',
-): void {
+  engine: VoiceEngine,
+): Promise<void> {
   const originScope = currentVoiceComposerScope(host);
-  void host.voiceDictation.start(host.voiceSttCapability, target, (text) => {
+  if (engine.id === 'local' && !(await localVoiceModel.refresh())) {
+    host.voiceDictation.requestModel(target);
+    return;
+  }
+  if (currentVoiceComposerScope(host) !== originScope) return;
+  await host.voiceDictation.start(engine, target, (text) => {
     if (currentVoiceComposerScope(host) !== originScope) return;
     if (target === 'new-prompt') {
       host.prompt = mergeDictatedText(host.prompt, text);

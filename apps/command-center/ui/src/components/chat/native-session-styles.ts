@@ -540,6 +540,19 @@ export const nativeSessionStyles = css`
   .voice-timer {
     font-family: ${unsafeCSS(fonts.mono)};
   }
+  .voice-bar local-voice-model {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+  }
+  .voice-bar progress {
+    flex: 1;
+    min-width: 80px;
+    accent-color: ${unsafeCSS(colors.accent)};
+  }
   .voice-bar-actions {
     display: flex;
     align-items: center;

@@ -34,10 +34,10 @@ import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
 import type { SessionListStatus } from '../native-workspace-picker-farms.js';
 import {
-  isBrowserVoiceDictationSupported,
   renderVoiceDictationBar,
   renderVoiceDictationButton,
-} from '../voice-dictation-controller.js';
+} from '../voice/voice-dictation-view.js';
+import { availableVoiceEngines } from '../voice/voice-engine.js';
 
 import {
   addDraftFiles,
@@ -444,12 +444,13 @@ export function renderNewSessionView(host: NativeSessionViewState) {
         onFiles: (files) => addDraftFiles(host, files, true),
       })}
       ${renderVoiceDictationButton({
-        supported: isBrowserVoiceDictationSupported(host.voiceSttCapability),
+        engines: availableVoiceEngines(host.voiceSttCapability),
         controller: host.voiceDictation,
         target: 'new-prompt',
         disabled: host.busy || !host.connected,
         testId: 'native-new-voice-dictate',
-        onStart: () => startVoiceDictation(host, 'new-prompt'),
+        onStart: (engine) => void startVoiceDictation(host, 'new-prompt', engine),
+        onEngineChosen: () => host.requestUpdate(),
       })}
     </div>
   </section>`;
