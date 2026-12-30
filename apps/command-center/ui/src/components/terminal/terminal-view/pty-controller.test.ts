@@ -27,6 +27,7 @@ mock.module('../../../gateway-client.js', {
 mock.module('../terminal-view-xterm.js', { namedExports: { createTerminalRuntime: () => ({}) } });
 
 const { commitInitialPtySize, sendTerminalResize } = await import('./pty-controller.js');
+const { toggleSelectMode } = await import('./tmux-controller.js');
 const { receivePtyOutput } = await import('./pty-output.js');
 
 const TOO_MUCH = 'x'.repeat(1024 * 1024 + 1);
@@ -134,4 +135,28 @@ test('a layout change asks for a PTY size only when the size changed or the last
   resized = () => undefined;
   sendTerminalResize(host);
   assert.deepEqual(sizes.slice(3), ['90x40', '90x40'], 'a refused size is asked for again');
+});
+
+test('leaving select mode restores the current size, and only of the terminal it shrank', async () => {
+  const leaveSelectMode = async (during: (host: TerminalViewHost) => void) => {
+    const { host } = attachedHost(120);
+    host._terminal = Object.assign(host._terminal!, { focus: () => undefined });
+    host._selectMode = true;
+    resized = () => {
+      resized = () => undefined;
+      during(host);
+    };
+    sizes.length = 0;
+    toggleSelectMode(host);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    return [...sizes];
+  };
+  assert.deepEqual(await leaveSelectMode(() => undefined), ['119x40', '120x40']);
+  assert.deepEqual(await leaveSelectMode((host) => Object.assign(host._terminal!, { cols: 100 })), [
+    '119x40',
+    '100x40',
+  ]);
+  assert.deepEqual(await leaveSelectMode((host) => (host._attachment = { ...host._attachment! })), [
+    '119x40',
+  ]);
 });

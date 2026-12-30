@@ -192,8 +192,14 @@ export function toggleSelectMode(host: TerminalViewHost): void {
     // Re-enable: bounce the PTY size so tmux does a full redraw and re-sends mouse mode.
     // A same-size resize is a no-op, so shrink by 1 col then restore.
     const { cols, rows } = host._terminal;
+    const attachment = host._attachment;
     void requestPtySize(host, cols - 1, rows).then((shrunk) => {
-      if (shrunk) setTimeout(() => void requestPtySize(host, cols, rows), 50);
+      if (!shrunk) return;
+      setTimeout(() => {
+        // The view may show another terminal by now, or have another size.
+        if (host._attachment !== attachment || !host._terminal) return;
+        void requestPtySize(host, host._terminal.cols, host._terminal.rows);
+      }, 50);
     });
   }
   host._terminal.focus();
