@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
 import * as pty from 'node-pty';
 
 import {
@@ -14,7 +17,10 @@ import { resolveLoginEnvironment } from '../commands/exec.js';
 import { prepareLiteralTerminalPayload } from '../commands/terminal-input.js';
 import { sharedPaneInputSequenceTracker } from '../commands/terminal-input-tracker.js';
 
+import { supportsPaneModeChangedEvents } from './tmux-control-pipe.js';
 import { createTmuxControlWriter, parseTmuxAttachArgv } from './tmux-control-writer.js';
+
+const execFileAsync = promisify(execFile);
 
 export interface NodeLinkTerminal {
   result: Promise<ExecResult>;
@@ -32,7 +38,22 @@ const PTY_BULK_WINDOW_MS = 10;
 /** The PTY hands over about 1 KiB per read; bulk reads share a frame until this long a pause. */
 const PTY_BULK_PAUSE_MS = 0.2;
 const PTY_FLUSH_BYTES = 64 * 1024;
+/** How long a cleared screen waits for what replaces it. */
+const CLEAR_HOLD_MS = 50;
+const MAX_CLEAR_CHARS = 256;
 const MAX_WRITTEN_STREAMS = 16;
+
+/**
+ * True for output that clears the screen and draws nothing. tmux forwards a program's clear at once
+ * and the new screen when the program has finished it, so a viewer would show a blank screen between.
+ */
+function onlyClearsScreen(text: string): boolean {
+  return (
+    text.length <= MAX_CLEAR_CHARS &&
+    /\x1b\[\d*[JS]/u.test(text) &&
+    text.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, '') === ''
+  );
+}
 
 function createTerminalOutputFlow(
   client: pty.IPty,
@@ -47,6 +68,7 @@ function createTerminalOutputFlow(
   let bufferedText = '';
   let bufferedBytes = 0;
   let flushTurn: ReturnType<typeof setImmediate> | undefined;
+  let clearHold: ReturnType<typeof setTimeout> | undefined;
   let readAt = 0;
   let windowStart = -Infinity;
   let windowBytes = 0;
@@ -85,6 +107,8 @@ function createTerminalOutputFlow(
   const takeBuffered = () => {
     if (flushTurn) clearImmediate(flushTurn);
     flushTurn = undefined;
+    clearTimeout(clearHold);
+    clearHold = undefined;
     const taken = { text: bufferedText, bytes: bufferedBytes };
     // Terminal output is streamed, not returned as an ever-growing transcript.
     tail = (tail + bufferedText).slice(-8000);
@@ -102,7 +126,10 @@ function createTerminalOutputFlow(
     const bulk = windowBytes >= PTY_BULK_BYTES;
     if (bulk && performance.now() - readAt < PTY_BULK_PAUSE_MS)
       flushTurn = setImmediate(flushOnPause);
-    else flushBuffered();
+    else if (onlyClearsScreen(bufferedText)) {
+      flushTurn = undefined;
+      clearHold ??= setTimeout(flushBuffered, CLEAR_HOLD_MS);
+    } else flushBuffered();
   };
 
   return {
@@ -174,6 +201,23 @@ function createTerminalDirectWriter(
   };
 }
 
+function createTerminalWriter(
+  client: pty.IPty,
+  argv: string[],
+  env: Record<string, string>,
+  isClosed: () => boolean,
+) {
+  const attach = parseTmuxAttachArgv(argv);
+  if (!attach) return createTerminalDirectWriter(client, isClosed);
+  return createTmuxControlWriter({
+    ...attach,
+    // tmux finds no pane for `=name`; `=name:` is the active pane of that exact session.
+    target: /^=[^:]+$/u.test(attach.target) ? `${attach.target}:` : attach.target,
+    env,
+    tracker: sharedPaneInputSequenceTracker,
+  });
+}
+
 function buildTerminalEnv(
   mode: NodeLinkProcessInput['environment'],
   login: NodeJS.ProcessEnv,
@@ -185,6 +229,34 @@ function buildTerminalEnv(
     if (value !== undefined && !['FORCE_COLOR', 'SHLVL', 'PWD', 'OLDPWD', '_'].includes(name))
       env[name] = value;
   return env;
+}
+
+const tmuxTakesFeatures = new Map<string, boolean>();
+
+/**
+ * tmux brackets each screen update with DEC mode 2026 only for a client that declares `sync`, which
+ * its defaults for `xterm*` do not. Without the brackets a viewer paints a full-screen repaint half
+ * drawn, because it arrives in several reads. `-T` came with tmux 3.2, as pane mode events did.
+ */
+async function withSynchronizedOutput(
+  argv: string[],
+  env: Record<string, string>,
+): Promise<string[]> {
+  if (!parseTmuxAttachArgv(argv)) return argv;
+  const [binary, ...rest] = argv;
+  let supported = tmuxTakesFeatures.get(binary);
+  if (supported === undefined) {
+    try {
+      const { stdout } = await execFileAsync(binary, ['-V'], { env, timeout: 2000 });
+      supported = supportsPaneModeChangedEvents(stdout);
+      tmuxTakesFeatures.set(binary, supported);
+    } catch (error) {
+      // The flag is optional: attach without it, and let the attach report an unusable tmux.
+      console.warn(`[node-link] tmux version check failed for ${binary}: ${String(error)}`);
+      supported = false;
+    }
+  }
+  return supported ? [binary, '-T', 'sync', ...rest] : argv;
 }
 
 /** Owns only the attached client process. Detaching tmux leaves the worker running. */
@@ -200,7 +272,9 @@ export async function openNodeLinkTerminal(
   signal.throwIfAborted();
   const env = buildTerminalEnv(input.environment, login);
   ensureNodePtySpawnHelpersExecutable(import.meta.url);
-  const client = pty.spawn(input.argv[0], input.argv.slice(1), {
+  const argv = await withSynchronizedOutput(input.argv, env);
+  signal.throwIfAborted();
+  const client = pty.spawn(argv[0], argv.slice(1), {
     name: 'xterm-256color',
     cwd: input.cwd,
     env,
@@ -213,10 +287,7 @@ export async function openNodeLinkTerminal(
   let exited = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   let flow!: ReturnType<typeof createTerminalOutputFlow>;
-  const tmuxAttach = parseTmuxAttachArgv(input.argv);
-  const writer = tmuxAttach
-    ? createTmuxControlWriter({ ...tmuxAttach, env, tracker: sharedPaneInputSequenceTracker })
-    : createTerminalDirectWriter(client, () => stopped || exited);
+  const writer = createTerminalWriter(client, input.argv, env, () => stopped || exited);
   const stop = (message: string) => {
     if (stopped) return;
     stopped = true;

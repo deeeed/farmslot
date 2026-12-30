@@ -7,7 +7,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../../gateway-client.js';
-import type { TmuxActionMethod } from '../terminal-view-renderers.js';
+import type { TmuxActionMethod, TmuxWindowSummary } from '../terminal-view-renderers.js';
 
 import { copyToClipboard } from './clipboard-and-attachments.js';
 import { type TerminalViewHost, TMUX_LIST_ERROR_BACKOFF_MS, TMUX_LIST_POLL_MS } from './types.js';
@@ -99,6 +99,18 @@ export async function tmuxAction(
   }
 }
 
+/** The parts this view keeps. The reply also has the pane title, which agents change all the time. */
+function windowTabs(windows: TmuxWindowSummary[]): string {
+  return JSON.stringify(
+    windows.map(({ index, name, active, panes }) => [
+      index,
+      name,
+      active,
+      panes.map((pane) => [pane.index, pane.active]),
+    ]),
+  );
+}
+
 export async function refreshTmuxList(
   host: TerminalViewHost,
   opts: { force?: boolean } = {},
@@ -112,7 +124,8 @@ export async function refreshTmuxList(
     const result = await listSlotTmuxWindows(host.slotId, (method, params) =>
       gateway.request<TmuxListResult>(method, params),
     );
-    host._tmuxWindows = result.windows;
+    if (windowTabs(result.windows) !== windowTabs(host._tmuxWindows))
+      host._tmuxWindows = result.windows;
     host._tmuxListBackoffUntil = 0;
   } catch (err) {
     host._tmuxListBackoffUntil = Date.now() + TMUX_LIST_ERROR_BACKOFF_MS;

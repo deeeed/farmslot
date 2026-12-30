@@ -26,7 +26,7 @@ mock.module('../../../gateway-client.js', {
 // Loads xterm, which needs a browser. These tests bring their own terminal.
 mock.module('../terminal-view-xterm.js', { namedExports: { createTerminalRuntime: () => ({}) } });
 
-const { commitInitialPtySize } = await import('./pty-controller.js');
+const { commitInitialPtySize, sendTerminalResize } = await import('./pty-controller.js');
 const { receivePtyOutput } = await import('./pty-output.js');
 
 const TOO_MUCH = 'x'.repeat(1024 * 1024 + 1);
@@ -111,4 +111,27 @@ test('output for the old size is replaced by the redraw, or kept when the resize
   };
   await commitInitialPtySize(refused.host, 1);
   assert.deepEqual(refused.written, ['at 80']);
+});
+
+test('a layout change asks for a PTY size only when the size changed or the last ask failed', async () => {
+  const { host } = attachedHost(120);
+  await commitInitialPtySize(host, 1);
+  host._ptyInputBound = true;
+  sendTerminalResize(host);
+  assert.deepEqual(sizes, ['120x40'], 'the same size is not asked for again');
+  const resizeTo = (cols: number) => {
+    host._terminal = { ...host._terminal, cols, rows: 40 } as Terminal;
+    sendTerminalResize(host);
+  };
+  resizeTo(100);
+  resizeTo(120);
+  assert.deepEqual(sizes, ['120x40', '100x40', '120x40']);
+  resized = () => {
+    throw new Error('refused');
+  };
+  resizeTo(90);
+  await new Promise((resolve) => setImmediate(resolve));
+  resized = () => undefined;
+  sendTerminalResize(host);
+  assert.deepEqual(sizes.slice(3), ['90x40', '90x40'], 'a refused size is asked for again');
 });

@@ -1,0 +1,2 @@
+- Remote terminals no longer flash: a full-screen repaint reaches the viewer as one synchronized update instead of being drawn in pieces.
+- Typing in a slot terminal opened on its tmux session takes the fast input path, instead of starting tmux for every keystroke.

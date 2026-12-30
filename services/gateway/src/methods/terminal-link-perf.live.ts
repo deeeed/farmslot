@@ -1,7 +1,7 @@
 /**
  * Terminal and node-link performance on an isolated loopback gateway, node and tmux server:
  * probe latency, cold subscribe on a new slot, the first keystroke, and burst output.
- *   yarn workspace @farmslot/gateway test:terminal-link-perf-live [--out file.json] [--burst-only] [--delay-ms 20]
+ *   yarn workspace @farmslot/gateway test:terminal-link-perf-live [--out file.json] [--burst-only | --interactive-only] [--delay-ms 20]
  * `--delay-ms` puts that one-way delay on the node's connection, to show the effect of the window.
  */
 import assert from 'node:assert/strict';
@@ -33,6 +33,7 @@ const { values: args } = parseArgs({
     out: { type: 'string' },
     'delay-ms': { type: 'string', default: '0' },
     'burst-only': { type: 'boolean' },
+    'interactive-only': { type: 'boolean' },
   },
 });
 const machine = 'bench-node';
@@ -180,25 +181,33 @@ async function measureInteractive(
   };
 
   // The operator reads the screen before typing: the first key comes 400 ms after the attach.
-  const first: number[] = [];
-  const warm: number[] = [];
-  for (const slotId of echoSlots) {
-    const runId = `run-${slotId}`;
-    const waiter = createFramedEchoWaiter(ui.dataListeners, (p) => p.slotId === slotId);
-    await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
-      ...{ slotId, runId, interactive: true, cols: 120, rows: 40 },
-    });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    for (const [index, ch] of [...'abcdef'].entries()) {
-      const t0 = performance.now();
-      const seen = waiter.waitFor(`<<R:${index + 1}:${ch}>>`);
-      await ui.rpc(Methods.TERMINAL_INPUT, { slotId, runId, data: ch });
-      (index === 0 ? first : warm).push((await seen) - t0);
+  // `run` is attached to the worker's pane, `bare` to the slot's session, as Slot View opens it.
+  let typed = 0;
+  for (const attach of ['run', 'bare'] as const) {
+    const first: number[] = [];
+    const warm: number[] = [];
+    for (const slotId of echoSlots) {
+      const target = {
+        slotId,
+        ...(attach === 'bare' ? { bareSession: true } : { runId: `run-${slotId}` }),
+      };
+      const waiter = createFramedEchoWaiter(ui.dataListeners, (p) => p.slotId === slotId);
+      await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
+        ...{ ...target, interactive: true, cols: 120, rows: 40 },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      for (const [index, ch] of [...'abcdef'].entries()) {
+        const t0 = performance.now();
+        const seen = waiter.waitFor(`<<R:${typed + index + 1}:${ch}>>`);
+        await ui.rpc(Methods.TERMINAL_INPUT, { ...target, data: ch });
+        (index === 0 ? first : warm).push((await seen) - t0);
+      }
+      waiter.dispose();
     }
-    waiter.dispose();
+    typed += 6;
+    report[`${attach}FirstKey`] = summarize(`first keystroke echo, ${attach}`, first);
+    report[`${attach}WarmKey`] = summarize(`warm keystroke echo, ${attach}`, warm);
   }
-  report.firstKey = summarize('first keystroke echo', first);
-  report.warmKey = summarize('warm keystroke echo', warm);
   report.probes = await measureProbes(echoSlots[0]!);
 }
 
@@ -253,10 +262,12 @@ async function main() {
     const report: Record<string, unknown> = { delayMs: Number(args['delay-ms']) };
 
     if (!args['burst-only']) await measureInteractive(ui, counter, syncs, report);
-    report.burst256 = await measureBurst(root, 'pty', 256, 25);
-    report.burst2048 = await measureBurst(root, 'pty', 2048, 5);
-    report.burstPipe256 = await measureBurst(root, 'pipe', 256, 25);
-    report.burstPipe2048 = await measureBurst(root, 'pipe', 2048, 5);
+    if (!args['interactive-only']) {
+      report.burst256 = await measureBurst(root, 'pty', 256, 25);
+      report.burst2048 = await measureBurst(root, 'pty', 2048, 5);
+      report.burstPipe256 = await measureBurst(root, 'pipe', 256, 25);
+      report.burstPipe2048 = await measureBurst(root, 'pipe', 2048, 5);
+    }
     const text = JSON.stringify(report, null, 2);
     if (args.out) await writeFile(args.out, text);
     log(text);
