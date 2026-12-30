@@ -257,15 +257,15 @@ export async function ensureSlotReachable(
     step('connect', `Local slot on ${vars.machine}`);
     return;
   }
-  step('ssh', `Checking node ${vars.machine}...`);
+  step('node-link', `Checking node-link to ${vars.machine}...`);
   const r = await probe(vars, 'echo ok');
   if (r.exitCode !== 0) {
     throw new Error(
-      `Cannot reach node ${vars.machine}. Next: confirm the machine is online and its node is connected, ` +
+      `Node ${vars.machine} could not run a command over node-link (exit ${r.exitCode}). Next: confirm its node is healthy, ` +
         `or point the slot at a local/reachable machine, and rerun prepare.`,
     );
   }
-  step('ssh', `Connected to node ${vars.machine}`);
+  step('node-link', `Connected via node-link to ${vars.machine}`);
 }
 
 function prepareEnsureSessionSnippet(sessionName: string, cwd: string): string {
@@ -670,7 +670,7 @@ export async function runPrepareCommand(
   // capture. Writing to a script keeps zsh out of the loop entirely.
   const wrappedScriptPath = `${phaseBase}-${attemptNonce}.sh`;
   // Ensure session exists (idle slots may not have one yet) and add the prepare window.
-  // tmuxShellSnippet handles the PATH-fallback for remote ssh shells where /opt/homebrew/bin
+  // tmuxShellSnippet handles the PATH-fallback for remote shells where /opt/homebrew/bin
   // isn't on $PATH by default.
   const ensureSessionCmd = tmuxShellSnippet(prepareEnsureSessionSnippet(sessionName, windowCwd));
   const placeholderCmd = buildPreparePlaceholderCommand();

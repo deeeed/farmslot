@@ -4,9 +4,12 @@ import type { SlotVars } from '../../core/index.js';
 
 import type { CheckStep } from './shared.js';
 
-/** The cached health field each live probe re-observes. */
+/**
+ * The cached health field each live probe re-observes. The field for the node connection is still
+ * named `ssh`: Companion 0.20.0, Command Center and the CLI read `health.ssh`.
+ */
 const LIVE_HEALTH_FIELD: Readonly<Record<string, keyof SlotHealth>> = {
-  ssh: 'ssh',
+  'node-link': 'ssh',
   device: 'device',
   devserver: 'devserver',
   health: 'cdp',

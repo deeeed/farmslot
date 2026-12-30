@@ -59,7 +59,7 @@ test('a failing live devserver probe overrides a cached OK, dispatchable slot', 
   const { ready, failures, result } = slotCheckResult(
     slotVars,
     [
-      { name: 'ssh', status: 'pass', detail: 'LOCAL' },
+      { name: 'node-link', status: 'pass', detail: 'LOCAL' },
       { name: 'device', status: 'pass', detail: 'Simulator booted' },
       { name: 'devserver', status: 'fail', detail: 'DevServer not running' },
       { name: 'health', status: 'pass', detail: 'Health - Wallet' },
@@ -88,6 +88,16 @@ test('failing device and health probes mark their cached fields', () => {
   );
   assert.equal(result.slot.health.device, 'FAIL');
   assert.equal(result.slot.health.cdp, 'FAIL');
+  assert.equal(result.slot.dispatchable, false);
+});
+
+test('an offline node marks the health field released clients read', () => {
+  const { result } = slotCheckResult(
+    slotVars,
+    [{ name: 'node-link', status: 'fail', detail: 'Node offline' }],
+    cachedReady,
+  );
+  assert.equal(result.slot.health.ssh, 'FAIL');
   assert.equal(result.slot.dispatchable, false);
 });
 

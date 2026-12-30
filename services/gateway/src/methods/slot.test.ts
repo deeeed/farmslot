@@ -126,7 +126,7 @@ test('prepareSilenceNotice stays quiet until the threshold then reports elapsed 
   assert.equal(prepareSilenceNotice(150_000), 'Still running… (2m30s since last output)');
 });
 
-test('ensureSlotReachable reports a local slot without opening SSH', async () => {
+test('ensureSlotReachable reports a local slot without using the node link', async () => {
   const steps: Array<[string, string]> = [];
   let probed = 0;
   await ensureSlotReachable(
@@ -161,8 +161,8 @@ test('ensureSlotReachable probes and reports a reachable remote slot', async () 
   );
 
   assert.deepEqual(steps, [
-    ['ssh', 'Checking node gohan...'],
-    ['ssh', 'Connected to node gohan'],
+    ['node-link', 'Checking node-link to gohan...'],
+    ['node-link', 'Connected via node-link to gohan'],
   ]);
   assert.deepEqual(probeCalls, ['echo ok']);
 });
@@ -181,10 +181,10 @@ test('ensureSlotReachable names the machine when a remote slot is unreachable', 
       (name, detail) => steps.push([name, detail]),
       async () => ({ exitCode: 255 }),
     ),
-    /Cannot reach node gohan\. Next: .*rerun prepare/,
+    /Node gohan could not run a command over node-link \(exit 255\)\. Next: .*rerun prepare/,
   );
 
-  assert.deepEqual(steps, [['ssh', 'Checking node gohan...']]);
+  assert.deepEqual(steps, [['node-link', 'Checking node-link to gohan...']]);
 });
 
 test('buildPreparePlaceholderCommand avoids GNU-only sleep infinity', () => {

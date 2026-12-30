@@ -93,6 +93,7 @@ Reference: [Product Roadmap](../ROADMAP.md) | [ADR implementation status](../ref
 | [082](082-evidence-publication-and-review-surface.md)               | Evidence Publication and the PR Evidence Review Site                                | Accepted |
 | [083](083-portable-proof-moat-and-external-orchestrators.md)        | Portable Proof for External Orchestrators                                           | Proposed |
 | [085](085-companion-native-h264-player.md)                          | Native H.264 Player for Companion Device Video                                      | Accepted |
+| [086](086-retire-runtime-ssh.md)                                    | Retire SSH from Live Operations                                                     | Accepted |
 
 ADR-071 has an Accepted [persistent client store amendment](071-gateway-change-notifications.md#amendment-1-2026-10-20-persistent-client-store)
 and a Proposed [offline-first reads amendment](071-gateway-change-notifications.md#amendment-2-2026-11-02-offline-first-reads).

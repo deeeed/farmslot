@@ -38,6 +38,7 @@ import {
 } from '../../core/index.js';
 import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
 import { isOptionalFixtureAbsence } from '../../fleet/fixture-absence.js';
+import { isNodeTransportUnavailableError } from '../../fleet/node-transport-errors.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { slotFilesReadInProcess } from '../../host-services/slot-files.js';
 import { createSlotSession } from '../../host-services/slot-session.js';
@@ -108,18 +109,17 @@ async function slotCheckWithSources(
     slotId: params.slotId,
     machine: slotVars.machine,
     platform: slotVars.platform,
-    host: slotVars.sshTarget,
     repo: slotVars.remoteRepo,
     project: slotVars.projectName,
     session: slotVars.session,
     port: slotVars.resourceVars.port ?? '',
   });
 
-  // ── 1. SSH / connectivity ──
-  const sshStep = await checkSSH(slotVars);
-  checks.push(sshStep);
-  emitStep(emit, sshStep);
-  if (sshStep.status === 'fail') {
+  // ── 1. Node link ──
+  const linkStep = await checkNodeLink(slotVars);
+  checks.push(linkStep);
+  emitStep(emit, linkStep);
+  if (linkStep.status === 'fail') {
     aborted = true;
   }
 
@@ -227,22 +227,29 @@ async function slotCheckWithSources(
 
 // ─── Individual check functions ───
 
-async function checkSSH(vars: SlotVars): Promise<CheckStep> {
+async function checkNodeLink(vars: SlotVars): Promise<CheckStep> {
+  const name = 'node-link';
   if (isLocal(vars.host, vars.machine)) {
-    return { name: 'ssh', status: 'pass', detail: `LOCAL (${vars.machine})` };
+    return { name, status: 'pass', detail: `LOCAL (${vars.machine})` };
   }
-  const node = `node ${vars.machine}`;
   try {
     const result = await execOnSlot(vars, 'echo ok');
     if (result.exitCode === 0 && result.stdout.trim() === 'ok') {
-      return { name: 'ssh', status: 'pass', detail: `Connected to ${node}` };
+      return { name, status: 'pass', detail: `Connected via node-link to ${vars.machine}` };
     }
-    return { name: 'ssh', status: 'fail', detail: `Cannot reach ${node}` };
-  } catch (err) {
     return {
-      name: 'ssh',
+      name,
       status: 'fail',
-      detail: `Cannot reach ${node}: ${(err as Error).message}`,
+      detail: `Node ${vars.machine} answered but could not run a command (exit ${result.exitCode})`,
+    };
+  } catch (err) {
+    const { message } = err as Error;
+    return {
+      name,
+      status: 'fail',
+      detail: isNodeTransportUnavailableError(err)
+        ? `Node offline: ${message}`
+        : `node-link check failed on ${vars.machine}: ${message}`,
     };
   }
 }
