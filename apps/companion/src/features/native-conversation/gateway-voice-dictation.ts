@@ -109,9 +109,17 @@ export interface GatewayVoiceTranscribeOutcome {
   status: 'transcript_ready' | 'error';
   transcript: string;
   message: string;
+  /** The gateway was unreachable or restarting: the same request may work in a moment. */
+  retryable?: boolean;
   provider?: string;
   latencyMs?: number;
 }
+
+/** The request went out and nothing came back. Repeating it at once would only wait again. */
+export class GatewayUploadTimeoutError extends Error {}
+
+/** Answers of a running gateway that no retry changes, although it sends them as 503. */
+const SETTLED_VOICE_ERROR_CODES = new Set(['VOICE_STT_DISABLED', 'VOICE_STT_MISCONFIGURED']);
 
 type EngineListener = (engine: VoiceDictationEngine) => void;
 const engineListeners = new Set<EngineListener>();
@@ -313,16 +321,19 @@ export async function transcribeAudioViaGateway(
       status: 'error',
       transcript: '',
       message: `Gateway voice upload failed: ${detail}`,
+      retryable: !(err instanceof GatewayUploadTimeoutError),
     };
   }
 
   if (response.status < 200 || response.status >= 300) {
     let errorMessage = `Gateway voice transcription failed (HTTP ${response.status}).`;
+    let retryable = response.status === 502 || response.status === 503;
     try {
       const parsed = JSON.parse(response.body) as { message?: string; error?: string };
       if (typeof parsed?.message === 'string' && parsed.message.trim()) {
         errorMessage = parsed.message.trim();
       }
+      if (SETTLED_VOICE_ERROR_CODES.has(parsed?.error ?? '')) retryable = false;
     } catch {
       // Keep status-based fallback copy.
     }
@@ -330,6 +341,7 @@ export async function transcribeAudioViaGateway(
       status: 'error',
       transcript: '',
       message: errorMessage,
+      retryable,
     };
   }
 

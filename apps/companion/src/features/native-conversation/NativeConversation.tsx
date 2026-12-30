@@ -37,6 +37,7 @@ import {
   type SlotLiveScreenshotBridge,
   useSlotLiveScreenshot,
 } from '../slot-workspace/use-slot-live-screenshot';
+import { VOICE_MESSAGE_SLOT } from '../voice-clips/voice-clip';
 
 import { buildCompanionMediaArtifactUrl } from './components/companion-media-artifact-url';
 import {
@@ -313,6 +314,10 @@ export function NativeConversation({
               const { send, formatOutgoingMessage: format } = latestSendContextRef.current;
               return send(delivery, overrideText, formatText ?? format);
             },
+            holdForVoice: () => ({
+              ...screen.actions.holdForVoice(),
+              wrapper: latestSendContextRef.current.formatOutgoingMessage?.(VOICE_MESSAGE_SLOT),
+            }),
           }
         : screen.actions,
     [formatOutgoingMessage, screen.actions],

@@ -111,7 +111,7 @@ function ComposerVoiceMicButton({ micButton, onPress, onLongPress }: VoiceMicBut
 interface ComposerActionButtonsProps {
   composer: NativeComposerState;
   localSlashReady: boolean;
-  transcribingDictation: boolean;
+  savingRecording: boolean;
   onSend: (delivery?: 'steer') => void;
   onStop: () => void;
 }
@@ -119,12 +119,12 @@ interface ComposerActionButtonsProps {
 function ComposerActionButtons({
   composer,
   localSlashReady,
-  transcribingDictation,
+  savingRecording,
   onSend,
   onStop,
 }: ComposerActionButtonsProps) {
   const primaryDisabled =
-    (!localSlashReady && Boolean(composer.primaryAction?.disabled)) || transcribingDictation;
+    (!localSlashReady && Boolean(composer.primaryAction?.disabled)) || savingRecording;
   return (
     <View style={styles.composerActions}>
       {composer.secondaryAction ? (
@@ -132,10 +132,10 @@ function ComposerActionButtons({
           testID={composer.secondaryAction.testID}
           accessibilityRole="button"
           accessibilityLabel={composer.secondaryAction.accessibilityLabel}
-          disabled={composer.secondaryAction.disabled || transcribingDictation}
+          disabled={composer.secondaryAction.disabled || savingRecording}
           style={[
             styles.composerSecondaryButton,
-            (composer.secondaryAction.disabled || transcribingDictation) && styles.disabled,
+            (composer.secondaryAction.disabled || savingRecording) && styles.disabled,
           ]}
           onPress={() => onSend(composer.secondaryAction?.delivery)}
         >
@@ -194,7 +194,7 @@ export interface ComposerInputRowProps {
   composer: NativeComposerState;
   composerEditable: boolean;
   localSlashReady: boolean;
-  transcribingDictation: boolean;
+  savingRecording: boolean;
   voiceDictation: LocalVoiceDictationController;
   draftInputRef: RefObject<ComponentRef<typeof TextInput> | null>;
   attachDisabled: boolean;
@@ -219,7 +219,7 @@ export function ComposerInputRow(props: ComposerInputRowProps) {
     composer,
     composerEditable,
     localSlashReady,
-    transcribingDictation,
+    savingRecording,
     voiceDictation,
     draftInputRef,
     attachDisabled,
@@ -283,7 +283,7 @@ export function ComposerInputRow(props: ComposerInputRowProps) {
         placeholder={composer.placeholder}
         placeholderTextColor={colors.textMuted}
         style={styles.input}
-        editable={composerEditable && !transcribingDictation}
+        editable={composerEditable && !savingRecording}
         value={vm.draft}
         onChangeText={props.onChangeDraft}
         onSelectionChange={(event) => props.onSelectDraft(event.nativeEvent.selection)}
@@ -297,7 +297,7 @@ export function ComposerInputRow(props: ComposerInputRowProps) {
       <ComposerActionButtons
         composer={composer}
         localSlashReady={localSlashReady}
-        transcribingDictation={transcribingDictation}
+        savingRecording={savingRecording}
         onSend={props.onSend}
         onStop={props.onStop}
       />

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { DictationRecordingConfig } from './device-dictation-config';
 import type { GatewayCompressedRecordingConfig } from './gateway-voice-dictation';
 import {
   buildDictationTempFilename,
@@ -22,9 +23,8 @@ import {
 import {
   createLocalVoiceDictationSession,
   type DictationModelSnapshot,
-  type DictationRecordingConfig,
   type DictationRecordingResult,
-  type DictationTranscriptResult,
+  type FinishedDictation,
   type LocalVoiceDictationContext,
   type LocalVoiceDictationSessionDeps,
   type LocalVoiceDictationSessionState,
@@ -56,29 +56,20 @@ function createHarness(overrides?: {
   let stopCount = 0;
   let permissionCalls = 0;
   const deletedFiles: string[] = [];
-  const appliedDrafts: string[] = [];
-  const autoSentDrafts: string[] = [];
-  const transcribedCalls: Array<{ fileUri?: string; modelId: string }> = [];
+  const kept: FinishedDictation[] = [];
+  const claims = new Set<string>();
   const warnings: unknown[][] = [];
   const states: LocalVoiceDictationSessionState[] = [];
 
   const context: LocalVoiceDictationContext = {
     sessionScope: 'local:session-1',
-    draft: '',
+    clipOwner: { scope: 'local:session-1', gatewayKey: 'profile-1', principalId: 'owner-1' },
     editable: true,
     composerVisible: true,
     focused: true,
     canSendInput: true,
     hasUploadingAttachments: false,
     attachModalOpen: false,
-    onApplyDraft: (next) => {
-      appliedDrafts.push(next);
-      context.draft = next;
-    },
-    onAutoSendDraft: async (next) => {
-      autoSentDrafts.push(next);
-      context.draft = '';
-    },
     ...overrides?.context,
   };
 
@@ -103,14 +94,13 @@ function createHarness(overrides?: {
       permissionCalls += 1;
       return { granted: true };
     },
-    transcribe: async (rec, modelId): Promise<DictationTranscriptResult> => {
-      transcribedCalls.push({ fileUri: rec?.fileUri, modelId });
-      return {
-        status: 'transcript_ready',
-        transcript: 'check the failing tests',
-        message: 'Transcribed locally.',
-      };
+    holdComposer: () => ({ draft: 'typed first', pastes: [], files: [] }),
+    claimRecording: async (claim) => void claims.add(claim.id),
+    dropClaim: async (id) => void claims.delete(id),
+    keepRecording: async (dictation) => {
+      kept.push(dictation);
     },
+    ownsRecording: async () => false,
     getTempDirectory: () => 'file:///docs/',
     listDirectory: async () => [],
     deleteFile: async (uri) => {
@@ -136,9 +126,8 @@ function createHarness(overrides?: {
     getStopCount: () => stopCount,
     getPermissionCalls: () => permissionCalls,
     deletedFiles,
-    appliedDrafts,
-    autoSentDrafts,
-    transcribedCalls,
+    kept,
+    claims,
     warnings,
     states,
     readyModel,
@@ -304,16 +293,16 @@ test('resolveLocalVoiceMicButtonState handles recording, busy, downloading, disa
   assert.equal(preparing.busy, true);
   assert.match(preparing.accessibilityLabel, /Preparing/i);
 
-  const transcribing = resolveLocalVoiceMicButtonState({
-    phase: 'transcribing',
+  const saving = resolveLocalVoiceMicButtonState({
+    phase: 'saving',
     editable: true,
     attachModalOpen: false,
     needsModelSetup: false,
     runtimeUnavailable: false,
   });
-  assert.equal(transcribing.disabled, true);
-  assert.equal(transcribing.busy, true);
-  assert.match(transcribing.accessibilityLabel, /Transcribing/i);
+  assert.equal(saving.disabled, true);
+  assert.equal(saving.busy, true);
+  assert.match(saving.accessibilityLabel, /Saving/i);
 
   const lockedByModal = resolveLocalVoiceMicButtonState({
     phase: 'idle',
@@ -385,7 +374,7 @@ test('canStopAndSendDictation, shouldShowVoiceDictationBar, and isVoiceDictation
   );
   assert.equal(
     canStopAndSendDictation({
-      phase: 'transcribing',
+      phase: 'saving',
       canSendInput: true,
       hasUploadingAttachments: false,
     }),
@@ -405,82 +394,150 @@ test('canStopAndSendDictation, shouldShowVoiceDictationBar, and isVoiceDictation
   assert.equal(isVoiceDictationActive('model_unavailable'), false);
   assert.equal(isVoiceDictationActive('preparing'), true);
   assert.equal(isVoiceDictationActive('recording'), true);
-  assert.equal(isVoiceDictationActive('transcribing'), true);
+  assert.equal(isVoiceDictationActive('saving'), true);
 });
 
-test('Stop & Send merges draft and transcript, dispatches once, clears draft, and deletes temp WAV', async () => {
+test('Stop & Send hands the recording over once and frees the composer without deleting anything', async () => {
+  const saving = createDeferred<void>();
   const h = createHarness({
-    context: { draft: 'Review PR 42' },
     deps: {
-      transcribe: async () => ({
-        status: 'transcript_ready',
-        transcript: 'and run tests',
-        message: 'Transcribed locally.',
-      }),
+      keepRecording: (dictation) => {
+        h.kept.push(dictation);
+        return saving.promise;
+      },
     },
   });
-
   await h.session.initialize();
   await h.session.start();
-  assert.equal(h.session.getState().phase, 'recording');
-  assert.equal(h.startedConfigs.length, 1);
   assert.match(h.startedConfigs[0]!.filename, /^farmslot-voice-dictation-/);
 
-  await h.session.stop(true);
-  assert.deepEqual(h.autoSentDrafts, ['Review PR 42 and run tests']);
-  assert.deepEqual(h.appliedDrafts, []);
-  assert.equal(h.context.draft, '');
-  assert.equal(h.session.getState().phase, 'idle');
-  assert.equal(h.deletedFiles.length, 1);
-  assert.match(h.deletedFiles[0]!, /farmslot-voice-dictation-.*\.wav$/);
+  const stopped = h.session.stop(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.kept.length, 1);
+  assert.equal(h.kept[0]!.autoSend, true);
+  assert.equal(h.kept[0]!.interruption, undefined);
+  assert.equal(h.kept[0]!.owner.scope, 'local:session-1');
+  assert.equal(h.session.getState().phase, 'idle', 'free before the record is on disk');
+  saving.resolve();
+  await stopped;
+  await h.session.dispose();
+  assert.equal(h.kept.length, 1);
+  assert.deepEqual(h.deletedFiles, [], 'the file belongs to the clip now');
 });
 
-test('Stop & Send falls back cleanly on empty or failed transcript while preserving existing draft and deleting temp WAV', async () => {
+test('a recording the user did not end is kept, and only Cancel deletes it', async () => {
+  const interruptions: Array<[string, (h: ReturnType<typeof createHarness>) => unknown]> = [
+    ['blur', (h) => h.session.updateContext({ ...h.context, focused: false })],
+    ['composer closed', (h) => h.session.updateContext({ ...h.context, composerVisible: false })],
+    ['conversation switch', (h) => h.session.updateContext({ ...h.context, sessionScope: 'b' })],
+    ['background', (h) => h.session.handleAppStateChange('background')],
+    ['unmount', (h) => h.session.dispose()],
+  ];
+  for (const [name, interrupt] of interruptions) {
+    const h = createHarness();
+    await h.session.initialize();
+    await h.session.start();
+    await interrupt(h);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(h.getStopCount(), 1, name);
+    assert.equal(h.kept.length, 1, name);
+    assert.match(h.kept[0]!.interruption ?? '', /Your recording is safe/, name);
+    assert.equal(h.kept[0]!.owner.scope, 'local:session-1', name);
+    assert.deepEqual(h.deletedFiles, [], name);
+  }
+
+  const cancelled = createHarness();
+  await cancelled.session.initialize();
+  await cancelled.session.start();
+  await cancelled.session.cancel();
+  assert.deepEqual(cancelled.kept, []);
+  assert.equal(cancelled.deletedFiles.length, 1);
+});
+
+test('Stop & Send takes the composer at the press, before another conversation can open', async () => {
+  let live = 'local:session-1';
+  let composer = 'typed for the first';
+  const stopGate = createDeferred<DictationRecordingResult>();
   const h = createHarness({
-    context: { draft: 'Keep this draft' },
     deps: {
-      transcribe: async () => ({
-        status: 'error',
-        transcript: '',
-        message: 'No speech detected.',
+      getCurrentSessionScope: () => live,
+      holdComposer: () => ({ draft: composer, pastes: [], files: [] }),
+      getRecorder: () => ({
+        startRecording: async () => undefined,
+        stopRecording: () => stopGate.promise,
       }),
     },
   });
+  await h.session.initialize();
+  await h.session.start();
+  const stopped = h.session.stop(true);
+  live = 'local:session-2';
+  composer = 'typed for the second';
+  h.session.updateContext({ ...h.context, sessionScope: live });
+  stopGate.resolve({ fileUri: 'file:///docs/a.wav' });
+  await stopped;
+  assert.equal(h.kept.length, 1);
+  assert.equal(h.kept[0]!.owner.scope, 'local:session-1');
+  assert.equal(h.kept[0]!.held?.draft, 'typed for the first');
+});
 
+test('a recording is claimed before the microphone opens, and never opened without a claim', async () => {
+  const h = createHarness();
+  await h.session.initialize();
+  await h.session.start();
+  const { filename } = h.startedConfigs[0]!;
+  assert.deepEqual([...h.claims], [filename]);
+  await h.session.stop(true);
+  assert.equal(h.kept[0]?.id, filename, 'the clip takes the claim over');
+
+  await h.session.start();
+  await h.session.cancel();
+  assert.deepEqual([...h.claims], [filename], 'a cancelled one leaves no claim');
+
+  const full = createHarness({
+    deps: { claimRecording: () => Promise.reject(new Error('disk full')) },
+  });
+  await full.session.start();
+  assert.equal(full.startedConfigs.length, 0);
+  assert.match(full.session.getState().statusMessage ?? '', /disk full/);
+});
+
+test('a recorder that fails at Stop & Send still keeps what the composer held', async () => {
+  const h = createHarness({
+    deps: {
+      getRecorder: () => ({
+        startRecording: async () => undefined,
+        stopRecording: async () => {
+          throw new Error('disk full');
+        },
+      }),
+    },
+  });
   await h.session.initialize();
   await h.session.start();
   await h.session.stop(true);
-
-  assert.deepEqual(h.autoSentDrafts, []);
-  assert.deepEqual(h.appliedDrafts, []);
-  assert.equal(h.context.draft, 'Keep this draft');
-  assert.equal(h.session.getState().phase, 'error');
-  assert.equal(h.session.getState().statusMessage, 'No speech detected.');
-  assert.equal(h.deletedFiles.length, 1);
+  assert.equal(h.kept[0]?.recording, null);
+  assert.equal(h.kept[0]?.held?.draft, 'typed first');
+  assert.match(h.kept[0]?.interruption ?? '', /could not be saved: disk full/);
 });
 
-test('losing focus or replacing composer with Resume footer immediately stops recording and cleans temp WAV', async () => {
-  const h = createHarness();
-  await h.session.initialize();
-
-  // Case 1: tab/screen blur while recording.
+test('a recording the OS ended first is found on disk by its name', async () => {
+  const h = createHarness({
+    deps: {
+      getRecorder: () => ({
+        startRecording: async (config) => {
+          h.startedConfigs.push(config);
+        },
+        stopRecording: async () => {
+          throw new Error('Not recording');
+        },
+      }),
+      listDirectory: async () => ['other.wav', `${h.startedConfigs[0]?.filename}.m4a`],
+    },
+  });
   await h.session.start();
-  assert.equal(h.session.getState().phase, 'recording');
-  h.session.updateContext({ ...h.context, focused: false });
-  await Promise.resolve();
-  assert.equal(h.session.getState().phase, 'idle');
-  assert.equal(h.getStopCount(), 1);
-  assert.equal(h.deletedFiles.length, 1);
-
-  // Case 2: Resume footer replaces composer while recording.
-  h.session.updateContext({ ...h.context, focused: true, composerVisible: true });
-  await h.session.start();
-  assert.equal(h.session.getState().phase, 'recording');
-  h.session.updateContext({ ...h.context, focused: true, composerVisible: false });
-  await Promise.resolve();
-  assert.equal(h.session.getState().phase, 'idle');
-  assert.equal(h.getStopCount(), 2);
-  assert.equal(h.deletedFiles.length, 2);
+  await h.session.stop(false);
+  assert.equal(h.kept[0]?.recording?.fileUri, `file:///docs/${h.startedConfigs[0]!.filename}.m4a`);
 });
 
 test('cancelling or blurring while startRecording is in flight immediately stops and deletes the newly started recording', async () => {
@@ -516,7 +573,7 @@ test('cancelling or blurring while startRecording is in flight immediately stops
   assert.deepEqual(h.deletedFiles, ['file:///docs/farmslot-voice-dictation-inflight.wav']);
 });
 
-test('start always checks fresh model availability before opening mic and pins the verified model ID for transcription', async () => {
+test('start always checks fresh model availability before opening mic and pins the verified model ID to the recording', async () => {
   let modelOnDisk: DictationModelSnapshot = {
     model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
     status: 'ready',
@@ -566,8 +623,8 @@ test('start always checks fresh model availability before opening mic and pins t
   // Preference changes while recording is active -> stop must still transcribe with pinned ID.
   selectedModelId = 'whisper-tiny-en';
   await h.session.stop(false);
-  assert.equal(h.transcribedCalls.length, 1);
-  assert.equal(h.transcribedCalls[0]!.modelId, 'qwen3-asr-0.6B-int8-2026-03-25');
+  assert.equal(h.kept.length, 1);
+  assert.equal(h.kept[0]!.modelId, 'qwen3-asr-0.6B-int8-2026-03-25');
 });
 
 test('inline model download streams progress, transitions to idle when ready, and surfaces errors for retry', async () => {
@@ -646,37 +703,16 @@ test('sweepAbandonedTempFiles removes only abandoned dictation WAVs, ignores ENO
   assert.match(String(h.warnings[0]![0]), /Failed to delete temp audio file/);
 });
 
-test('async transcription resolving after synchronous session switch never leaks into the new conversation', async () => {
-  let liveSessionScope = 'local:session-1';
-  const transcribeGate = createDeferred<DictationTranscriptResult>();
-
+test('the sweep leaves a recording that still waits to be delivered', async () => {
+  const waiting = 'farmslot-voice-dictation-1000-1.m4a';
   const h = createHarness({
-    context: { sessionScope: 'local:session-1', draft: 'Draft A' },
     deps: {
-      getCurrentSessionScope: () => liveSessionScope,
-      transcribe: () => transcribeGate.promise,
+      listDirectory: async () => [waiting, 'farmslot-voice-dictation-2000-2.wav'],
+      ownsRecording: async (filename) => filename === waiting,
     },
   });
-
-  await h.session.initialize();
-  await h.session.start();
-  const stopPromise = h.session.stop(true);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(h.session.getState().phase, 'transcribing');
-
-  // Conversation switches synchronously during render BEFORE updateContext() effect runs.
-  liveSessionScope = 'local:session-2';
-  transcribeGate.resolve({
-    status: 'transcript_ready',
-    transcript: 'spoken for session 1',
-    message: 'Transcribed locally.',
-  });
-  await stopPromise;
-
-  assert.deepEqual(h.appliedDrafts, []);
-  assert.deepEqual(h.autoSentDrafts, []);
-  assert.equal(h.session.getState().phase, 'idle');
-  assert.equal(h.deletedFiles.length, 1);
+  assert.equal(await h.session.sweepAbandonedTempFiles(), 1);
+  assert.deepEqual(h.deletedFiles, ['file:///docs/farmslot-voice-dictation-2000-2.wav']);
 });
 
 test('rapid cancel and restart awaits pending recorder teardown before opening the microphone again', async () => {
@@ -782,19 +818,20 @@ test('dictation configures Android voiceRecognition audioSource, maps v4 start e
   await h.session.start();
   assert.deepEqual(h.startedConfigs[0]!.android, { audioSource: 'voiceRecognition' });
 
-  // AppState 'inactive' while actively recording (e.g. Control Center / lock screen) cancels immediately.
+  // AppState 'inactive' while actively recording (e.g. Control Center / lock screen) stops at once.
   h.session.handleAppStateChange('inactive');
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(h.session.getState().phase, 'idle');
   assert.equal(h.getStopCount(), 1);
-  assert.equal(h.deletedFiles.length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.kept.length, 1);
 
   // AppState 'background' also cancels active recording and blocks new starts.
   h.session.handleAppStateChange('active');
   await h.session.start();
   assert.equal(h.session.getState().phase, 'recording');
   h.session.handleAppStateChange('background');
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(h.session.getState().phase, 'idle');
   assert.equal(h.getStopCount(), 2);
 
@@ -859,9 +896,7 @@ test('dictation configures Android voiceRecognition audioSource, maps v4 start e
   assert.match(permDenied.session.getState().statusMessage ?? '', /Microphone permission/i);
 });
 
-test('gateway compressed mode records AAC without Sherpa model, transcribes via gateway, and cleans up temp file', async () => {
-  let gatewayTranscribedUri = '';
-  let localTranscribeCalled = false;
+test('gateway compressed mode records AAC without Sherpa model, and hands the clip over for the gateway', async () => {
   const gatewayHarness = createHarness({
     context: {
       voiceEngineMode: 'gateway',
@@ -894,18 +929,6 @@ test('gateway compressed mode records AAC without Sherpa model, transcribes via 
           };
         },
       }),
-      transcribe: async () => {
-        localTranscribeCalled = true;
-        return { status: 'error', transcript: '', message: 'should not call local transcribe' };
-      },
-      transcribeGateway: async (rec) => {
-        gatewayTranscribedUri = rec?.compression?.compressedFileUri ?? '';
-        return {
-          status: 'transcript_ready',
-          transcript: 'run the integration suite',
-          message: 'Transcribed via gateway.',
-        };
-      },
     },
   });
 
@@ -921,10 +944,9 @@ test('gateway compressed mode records AAC without Sherpa model, transcribes via 
 
   await gatewayHarness.session.stop(false);
   assert.equal(gatewayHarness.session.getState().phase, 'idle');
-  assert.equal(localTranscribeCalled, false);
-  assert.match(gatewayTranscribedUri, /\.m4a$/);
-  assert.deepEqual(gatewayHarness.appliedDrafts, ['run the integration suite']);
-  assert.deepEqual(gatewayHarness.deletedFiles, [gatewayTranscribedUri]);
+  assert.equal(gatewayHarness.kept[0]?.mode, 'gateway');
+  assert.match(gatewayHarness.kept[0]?.recording?.compression?.compressedFileUri ?? '', /\.m4a$/);
+  assert.deepEqual(gatewayHarness.deletedFiles, []);
 
   // Unavailable gateway reason fails cleanly before opening microphone
   const unavailableHarness = createHarness({
@@ -948,34 +970,6 @@ test('gateway compressed mode records AAC without Sherpa model, transcribes via 
     ),
     false,
   );
-});
-
-test('cancelling while transcribing aborts the transcription and deletes the recording', async () => {
-  const finished = createDeferred<DictationTranscriptResult>();
-  let signal: AbortSignal | undefined;
-  const h = createHarness({
-    deps: {
-      transcribe: async (_recording, _modelId, abortSignal) => {
-        signal = abortSignal;
-        return finished.promise;
-      },
-    },
-  });
-  await h.session.initialize();
-  await h.session.start();
-  const stopped = h.session.stop(false);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(h.session.getState().phase, 'transcribing');
-  assert.equal(signal?.aborted, false);
-
-  await h.session.cancel();
-  assert.equal(signal?.aborted, true);
-  assert.equal(h.session.getState().phase, 'idle');
-  finished.resolve({ status: 'error', transcript: '', message: 'cancelled' });
-  await stopped;
-  assert.equal(h.session.getState().phase, 'idle');
-  assert.deepEqual(h.appliedDrafts, []);
-  assert.equal(h.deletedFiles.length, 1);
 });
 
 test('dictation checks the runtime of the model selected now, not the one selected at mount', async () => {

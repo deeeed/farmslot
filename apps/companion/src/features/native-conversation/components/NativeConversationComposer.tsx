@@ -152,7 +152,7 @@ export const NativeConversationComposer = memo(function NativeConversationCompos
 ) {
   const { vm, composerState, liveSlotCapture, onOpenAttach, onOpenSlotEvidence } = props;
   const { voiceDictation } = composerState;
-  const transcribingDictation = voiceDictation.phase === 'transcribing';
+  const savingRecording = voiceDictation.phase === 'saving';
 
   const handleAnnotate = useCallback(
     (attachment: CompanionDraftAttachment) => props.onAnnotateAttachment(attachment.attachmentId),
@@ -236,7 +236,7 @@ export const NativeConversationComposer = memo(function NativeConversationCompos
         composer={composerState.composer}
         composerEditable={composerState.composerEditable}
         localSlashReady={composerState.localSlashReady}
-        transcribingDictation={transcribingDictation}
+        savingRecording={savingRecording}
         voiceDictation={voiceDictation}
         draftInputRef={composerState.draftInputRef}
         attachDisabled={props.attachDisabled}

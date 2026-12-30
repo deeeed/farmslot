@@ -55,10 +55,10 @@ export interface NativeConversationCaptureModel {
   handleSelectRecipeFrameFromSheet: (frame: RecentRecipeFrame) => void;
   handleCloseCaptureSheet: () => void;
   handleCaptureSheetDismiss: () => void;
-  handleApplyVisualFeedback: (result: ImageAnnotatorModalResult) => void;
-  handleSendRecipeFrameFeedback: (result: ImageAnnotatorModalResult) => Promise<void>;
-  handleAddLiveCaptureToDraft: (result: ImageAnnotatorModalResult) => void;
-  handleSendLiveCapture: (result: ImageAnnotatorModalResult) => Promise<void>;
+  handleApplyVisualFeedback: (result: ImageAnnotatorModalResult) => Promise<boolean>;
+  handleSendRecipeFrameFeedback: (result: ImageAnnotatorModalResult) => Promise<boolean>;
+  handleAddLiveCaptureToDraft: (result: ImageAnnotatorModalResult) => Promise<boolean>;
+  handleSendLiveCapture: (result: ImageAnnotatorModalResult) => Promise<boolean>;
   handleCloseAnnotator: () => void;
 }
 

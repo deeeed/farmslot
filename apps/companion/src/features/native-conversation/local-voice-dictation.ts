@@ -6,7 +6,8 @@ export type LocalVoiceDictationPhase =
   | 'idle'
   | 'preparing'
   | 'recording'
-  | 'transcribing'
+  /** Stopping the recorder and handing the file over; transcription is the clip's own. */
+  | 'saving'
   | 'downloading'
   | 'model_unavailable'
   | 'permission_denied'
@@ -240,15 +241,11 @@ export function resolveLocalVoiceMicButtonState(
       busy: false,
       needsSetup: false,
       accessibilityLabel: 'Stop voice dictation',
-      accessibilityHint: 'Stops recording and transcribes locally into the message draft',
+      accessibilityHint: 'Stops recording and transcribes it into the message draft',
     };
   }
 
-  if (
-    input.phase === 'preparing' ||
-    input.phase === 'transcribing' ||
-    input.phase === 'downloading'
-  ) {
+  if (input.phase === 'preparing' || input.phase === 'saving' || input.phase === 'downloading') {
     return {
       disabled: true,
       active: false,
@@ -259,7 +256,7 @@ export function resolveLocalVoiceMicButtonState(
           ? 'Preparing microphone'
           : input.phase === 'downloading'
             ? 'Downloading voice model'
-            : 'Transcribing voice dictation',
+            : 'Saving recording',
     };
   }
 
@@ -380,5 +377,5 @@ export function formatStartRecordingError(
  * audio recording (such as the multimodal attachment picker).
  */
 export function isVoiceDictationActive(phase: LocalVoiceDictationPhase): boolean {
-  return phase === 'preparing' || phase === 'recording' || phase === 'transcribing';
+  return phase === 'preparing' || phase === 'recording' || phase === 'saving';
 }

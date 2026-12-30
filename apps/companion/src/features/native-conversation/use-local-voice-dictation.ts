@@ -13,16 +13,19 @@ import {
   getVoiceAsrModelState,
   getVoiceCopilotRuntimeState,
   resolveVoiceAsrModelPreference,
-  transcribeVoiceInstructionFile,
   VOICE_MODEL_STORAGE_KEY,
 } from '../../lib/voice-copilot';
 import { useConnectionStore } from '../../store/connection';
+import { useVoiceClipOwner } from '../voice-clips/use-voice-clips';
+import type { VoiceClipHeldDraft } from '../voice-clips/voice-clip';
+import { normalizeFileUri } from '../voice-clips/voice-clip-records';
+import { voiceClips } from '../voice-clips/voice-clips';
 
 import {
+  extractRecordedAudioAsset,
   normalizeVoiceDictationEngine,
   resolveEffectiveVoiceDictationEngine,
   subscribeVoiceDictationEngine,
-  transcribeAudioViaGateway,
   VOICE_DICTATION_ENGINE_STORAGE_KEY,
   type VoiceDictationEngine,
 } from './gateway-voice-dictation';
@@ -39,6 +42,7 @@ import {
 import {
   createLocalVoiceDictationSession,
   type DictationAppState,
+  type FinishedDictation,
   type LocalVoiceDictationContext,
   type LocalVoiceDictationSession,
   type LocalVoiceDictationSessionState,
@@ -51,16 +55,21 @@ function normalizeAppState(state: string | null | undefined): DictationAppState 
 }
 
 export interface UseLocalVoiceDictationOptions {
+  /** What is dictated into. Changing it ends a recording. */
   sessionScope: string;
-  draft: string;
+  /** Whose clips the recordings join, when that is wider than `sessionScope`. */
+  clipScope?: string;
+  clipField?: string;
   editable: boolean;
   composerVisible: boolean;
   canSendInput: boolean;
   hasUploadingAttachments: boolean;
   attachModalOpen: boolean;
   focused?: boolean;
-  onApplyDraft: (nextDraft: string) => void;
-  onAutoSendDraft: (nextDraft: string) => Promise<void> | void;
+  /** Takes what the composer holds, for Stop & Send. Not needed where that is not offered. */
+  onHoldComposer?: () => VoiceClipHeldDraft;
+  /** What was taken is saved with the recording now. */
+  onComposerKept?: (held: VoiceClipHeldDraft) => Promise<void>;
 }
 
 export interface LocalVoiceDictationController {
@@ -84,6 +93,36 @@ export interface LocalVoiceDictationController {
   dismissStatus: () => void;
 }
 
+/** Hands a finished recording to the app's clip store, which outlives this screen. */
+async function keepDictation(
+  dictation: FinishedDictation,
+  onComposerKept: (held: VoiceClipHeldDraft) => Promise<void>,
+): Promise<void> {
+  const { recording, held } = dictation;
+  const asset = extractRecordedAudioAsset(recording);
+  if (!asset && !held) throw new Error('Recording stopped without producing an audio file.');
+  const id = await voiceClips.add({
+    id: dictation.id ?? undefined,
+    owner: dictation.owner,
+    intent: dictation.autoSend ? 'send' : 'draft',
+    engine: dictation.mode,
+    modelId: dictation.modelId,
+    fileUri: asset ? normalizeFileUri(asset.fileUri) : '',
+    mimeType: asset?.mimeType ?? '',
+    durationMs: dictation.durationMs,
+    field: dictation.field,
+    held,
+    interruption: asset
+      ? dictation.interruption
+      : (dictation.interruption ?? 'The recording could not be saved.'),
+  });
+  // Its saved draft goes only once the clip's record holds it.
+  if (held && !voiceClips.get(id)?.unsaved) await onComposerKept(held);
+}
+
+const holdNothing = (): VoiceClipHeldDraft => ({ draft: '', pastes: [], files: [] });
+const keptNothing = async () => undefined;
+
 const INITIAL_SESSION_STATE: LocalVoiceDictationSessionState = {
   phase: 'idle',
   statusMessage: null,
@@ -95,15 +134,16 @@ const INITIAL_SESSION_STATE: LocalVoiceDictationSessionState = {
 
 export function useLocalVoiceDictation({
   sessionScope,
-  draft,
+  clipScope = sessionScope,
+  clipField,
   editable,
   composerVisible,
   canSendInput,
   hasUploadingAttachments,
   attachModalOpen,
   focused = true,
-  onApplyDraft,
-  onAutoSendDraft,
+  onHoldComposer = holdNothing,
+  onComposerKept = keptNothing,
 }: UseLocalVoiceDictationOptions): LocalVoiceDictationController {
   const audioRecorder = useAudioRecorder();
   const audioRecorderRef = useRef(audioRecorder);
@@ -112,23 +152,11 @@ export function useLocalVoiceDictation({
   const connectionStatus = useConnectionStore((state) => state.status);
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
-  const activeProfileHttpAuthHeaders = useConnectionStore(
-    (state) => state.activeProfileHttpAuthHeaders,
-  );
   const gatewayVoiceStt = useConnectionStore((state) => state.gatewayVoiceStt);
-  const gatewayRef = useRef({
-    gatewayUrl,
-    authHeaders: activeProfileHttpAuthHeaders,
-    capability: gatewayVoiceStt,
-  });
-  gatewayRef.current = {
-    gatewayUrl,
-    authHeaders: activeProfileHttpAuthHeaders,
-    capability: gatewayVoiceStt,
-  };
   // Scope dictation sessions to the active gateway URL + authority epoch as well as conversation
-  // scope so switching profiles mid-recording discards the clip instead of uploading elsewhere.
+  // scope, so switching profiles ends a recording: the clip stays with the profile it was made on.
   const boundSessionScope = `${gatewayUrl}|${authorityEpoch}|${sessionScope}`;
+  const clipOwner = useVoiceClipOwner(clipScope);
 
   // Fail closed to on-device until AsyncStorage confirms the user's saved engine preference so
   // an explicit 'device' privacy setting can never upload audio during startup or storage errors.
@@ -168,10 +196,10 @@ export function useLocalVoiceDictation({
 
   const sessionScopeRef = useRef(boundSessionScope);
   sessionScopeRef.current = boundSessionScope;
-  const onApplyDraftRef = useRef(onApplyDraft);
-  onApplyDraftRef.current = onApplyDraft;
-  const onAutoSendDraftRef = useRef(onAutoSendDraft);
-  onAutoSendDraftRef.current = onAutoSendDraft;
+  const onHoldComposerRef = useRef(onHoldComposer);
+  onHoldComposerRef.current = onHoldComposer;
+  const onComposerKeptRef = useRef(onComposerKept);
+  onComposerKeptRef.current = onComposerKept;
 
   const [sessionState, setSessionState] =
     useState<LocalVoiceDictationSessionState>(INITIAL_SESSION_STATE);
@@ -182,7 +210,8 @@ export function useLocalVoiceDictation({
   const buildContext = useCallback(
     (): LocalVoiceDictationContext => ({
       sessionScope: boundSessionScope,
-      draft,
+      clipOwner,
+      clipField,
       editable,
       composerVisible,
       focused,
@@ -193,18 +222,11 @@ export function useLocalVoiceDictation({
       voiceEngineMode: effectiveEngine.mode,
       gatewayUnavailableReason: effectiveEngine.unavailableReason,
       gatewayMaxDurationSec: gatewayVoiceStt?.maxDurationSec ?? null,
-      onApplyDraft: (nextDraft, originSessionScope) => {
-        if (sessionScopeRef.current !== originSessionScope) return;
-        onApplyDraftRef.current(nextDraft);
-      },
-      onAutoSendDraft: async (nextDraft, originSessionScope) => {
-        if (sessionScopeRef.current !== originSessionScope) return;
-        await onAutoSendDraftRef.current(nextDraft);
-      },
     }),
     [
       boundSessionScope,
-      draft,
+      clipOwner,
+      clipField,
       editable,
       composerVisible,
       focused,
@@ -241,42 +263,27 @@ export function useLocalVoiceDictation({
       getModelState: (modelId) => getVoiceAsrModelState(modelId),
       downloadModel: (modelId, onState) => downloadVoiceAsrModel(modelId, onState),
       ensurePermission: ensureMicrophonePermission,
-      transcribe: async (recording, modelId, signal) => {
-        if (!recording?.fileUri) {
-          return {
-            status: 'error',
-            transcript: '',
-            message: 'Recording stopped without producing an audio file.',
-          };
+      holdComposer: () => onHoldComposerRef.current(),
+      claimRecording: ({ id, mode, modelId, owner, field }) =>
+        voiceClips.claim({
+          id,
+          owner,
+          field,
+          modelId,
+          engine: mode,
+          fileUri: `${FileSystem.documentDirectory ?? ''}${id}`,
+        }),
+      dropClaim: (id) => voiceClips.dropClaim(id),
+      keepRecording: (dictation) =>
+        keepDictation(dictation, (held) => onComposerKeptRef.current(held)),
+      ownsRecording: async (filename) => {
+        try {
+          await voiceClips.restore();
+          return voiceClips.ownsFile(filename);
+        } catch (cause) {
+          console.warn('[voice-dictation] Kept a recording whose owner is unknown:', cause);
+          return true;
         }
-        return transcribeVoiceInstructionFile(recording.fileUri, modelId, signal);
-      },
-      transcribeGateway: async (recording) => {
-        const { gatewayUrl: currentUrl, authHeaders, capability } = gatewayRef.current;
-        return transcribeAudioViaGateway({
-          recording,
-          gatewayWsUrl: currentUrl,
-          authHeaders,
-          capability,
-          uploadBinary: async (url, fileUri, headers) => {
-            const response = await FileSystem.uploadAsync(url, fileUri, {
-              httpMethod: 'POST',
-              uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-              headers,
-            });
-            return { status: response.status, body: response.body };
-          },
-          getFileSize: async (fileUri) => {
-            try {
-              const info = await FileSystem.getInfoAsync(fileUri);
-              return info.exists && 'size' in info && typeof info.size === 'number'
-                ? info.size
-                : null;
-            } catch {
-              return null;
-            }
-          },
-        });
       },
       getTempDirectory: () => FileSystem.documentDirectory,
       listDirectory: (dirUri) => FileSystem.readDirectoryAsync(dirUri),

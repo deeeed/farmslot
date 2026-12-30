@@ -178,6 +178,13 @@ export function reconcileScopedQueuedReceipts(
 }
 
 /** A message for a session: its target, generation and a new command ID. */
+/** Names one conversation in keys kept on this device. */
+export function nativeSessionScope(
+  session: Pick<NativeSessionInfo, 'executionNodeId' | 'id'> | undefined,
+): string {
+  return `${session?.executionNodeId ?? ''}:${session?.id ?? ''}`;
+}
+
 export function createPendingCommand(
   to: NativeSessionTargetParams,
   generation: string,
@@ -352,6 +359,7 @@ export function reconcileSentCommands(input: {
       changed = true;
       if (
         command.origin !== 'card' &&
+        !command.voiceClip &&
         (nativeMessageDropped(receipt) || unsent?.(command.commandId))
       )
         returned.push(command.editedText ?? command.text);

@@ -174,6 +174,21 @@ mock.module('../../native-conversation/use-local-voice-dictation', {
   },
 });
 
+// Its recordings live in an app-wide store with native modules behind it.
+mock.module('../use-annotator-voice-clips', {
+  namedExports: {
+    ANNOTATOR_CLIP_SCOPE: 'universal-annotator',
+    annotatorClipField: (target: string, id = '') => `${target}|${id}`,
+    useAnnotatorVoiceClips: () => ({
+      cells: { clips: [] },
+      deliverSpoken: async (send: () => unknown) => void (await send()),
+    }),
+  },
+});
+mock.module('../../voice-clips/components/VoiceClipList', {
+  namedExports: { VoiceClipList: () => null },
+});
+
 mock.module('./AnnotationCanvas', {
   namedExports: {
     AnnotationCanvas: (props: Record<string, unknown>) => {

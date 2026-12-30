@@ -161,21 +161,16 @@ function useComposerVoiceControls(params: {
     voiceTriggerSeq,
   } = params;
 
-  const handleAutoSendDraft = useCallback(
-    (nextDraft: string) => actions.send(undefined, nextDraft),
-    [actions],
-  );
   const voiceDictation = useLocalVoiceDictation({
     sessionScope: cardSessionScope,
-    draft: vm.draft,
     editable: composerVisible && composerEditable,
     composerVisible,
     canSendInput: vm.canSendInput,
     hasUploadingAttachments,
     attachModalOpen,
     focused: vm.focused,
-    onApplyDraft: actions.setDraft,
-    onAutoSendDraft: handleAutoSendDraft,
+    onHoldComposer: actions.holdForVoice,
+    onComposerKept: actions.clearHeldDraft,
   });
 
   const handleVoiceMicPress = useCallback(() => {

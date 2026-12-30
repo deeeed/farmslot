@@ -201,6 +201,19 @@ function useStableControllerActions(inputs: {
       refresh: () => ref.current.refs.refreshRef.current(),
       retryRun: () => ref.current.streaming.retryRun(),
       send: (...args: Parameters<typeof inputs.actions.send>) => ref.current.actions.send(...args),
+      sendVoice: (...args: Parameters<typeof inputs.actions.sendVoice>) =>
+        ref.current.actions.sendVoice(...args),
+      holdForVoice: () => ref.current.actions.holdForVoice(),
+      restoreFromVoice: (...args: Parameters<typeof inputs.actions.restoreFromVoice>) =>
+        ref.current.actions.restoreFromVoice(...args),
+      addVoiceText: (...args: Parameters<typeof inputs.actions.addVoiceText>) =>
+        ref.current.actions.addVoiceText(...args),
+      saveVoiceText: () => ref.current.actions.saveVoiceText(),
+      dropVoiceCommand: (...args: Parameters<typeof inputs.actions.dropVoiceCommand>) =>
+        ref.current.actions.dropVoiceCommand(...args),
+      clearHeldDraft: (...args: Parameters<typeof inputs.actions.clearHeldDraft>) =>
+        ref.current.actions.clearHeldDraft(...args),
+      voiceOutboxKey: () => ref.current.actions.voiceOutboxKey(),
       sendText: (...args: Parameters<typeof inputs.actions.sendText>) =>
         ref.current.actions.sendText(...args),
       submitCard: (...args: Parameters<typeof inputs.cards.submitCard>) =>

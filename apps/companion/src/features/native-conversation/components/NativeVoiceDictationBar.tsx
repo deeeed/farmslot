@@ -137,16 +137,15 @@ export function NativeVoiceDictationBar({
     );
   }
 
-  if (phase === 'preparing' || phase === 'transcribing') {
+  if (phase === 'preparing' || phase === 'saving') {
     return (
       <View testID="companion-native-voice-bar" style={styles.bar}>
         <View style={styles.statusRow}>
           <ActivityIndicator size="small" color={colors.accent} />
           <Text testID="companion-native-voice-status" style={styles.statusText}>
-            {statusMessage ||
-              (phase === 'preparing' ? 'Preparing microphone…' : 'Transcribing locally…')}
+            {statusMessage}
           </Text>
-          <CancelDictationButton onCancel={onCancel} />
+          {phase === 'preparing' ? <CancelDictationButton onCancel={onCancel} /> : null}
         </View>
       </View>
     );

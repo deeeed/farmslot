@@ -20,7 +20,9 @@ import {
 import { toUniversalTargetFromLiveCapture } from '../../lib/slot-live-screenshot';
 import { useConnectionStore } from '../../store/connection';
 import { resolveActiveLiveCaptureSlotId } from '../native-conversation/live-capture-sources-model';
+import { voiceReceiptOutcome } from '../native-conversation/voice-send-outcome';
 import { useSlotLiveScreenshot } from '../slot-workspace/use-slot-live-screenshot';
+import { deliverThen } from '../visual-review/annotator-delivery';
 import type { ImageAnnotatorModalResult } from '../visual-review/components/ImageAnnotatorModal';
 import { resolveEvidenceWorkerSendAvailability } from '../visual-review/evidence-annotator-delivery';
 import { useEvidenceAnnotator } from '../visual-review/use-evidence-annotator';
@@ -146,13 +148,14 @@ export function useRunLiveCaptureAnnotator({
         text: result.markdown,
         ...(attachmentIds ? { attachments: attachmentIds } : {}),
       };
-      await client.request<NativeSessionSendResult>(
+      const receipt = await client.request<NativeSessionSendResult>(
         Methods.NATIVE_SESSION_SEND,
         sendParams,
         30_000,
       );
       closeAnnotator();
       cancelCapture();
+      return voiceReceiptOutcome(receipt).status === 'sent';
     },
     [cancelCapture, capture, client, closeAnnotator, connected, liveNativeTarget, run],
   );
@@ -180,17 +183,9 @@ export function useRunLiveCaptureAnnotator({
       onSubmit: liveNativeTarget
         ? sendToNativeWorker
         : baseSubmit
-          ? async (result: ImageAnnotatorModalResult) => {
-              await baseSubmit(result);
-              cancelCapture();
-            }
+          ? deliverThen(baseSubmit, cancelCapture)
           : undefined,
-      onSecondaryAction: baseSecondary
-        ? async (result: ImageAnnotatorModalResult) => {
-            await baseSecondary(result);
-            cancelCapture();
-          }
-        : undefined,
+      onSecondaryAction: baseSecondary ? deliverThen(baseSecondary, cancelCapture) : undefined,
     };
   }, [
     baseModalProps,

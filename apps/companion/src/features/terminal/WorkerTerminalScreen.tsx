@@ -69,7 +69,6 @@ import {
   getVoiceAsrModelState,
   getVoiceCopilotAvailability,
   resolveVoiceAsrModelPreference,
-  transcribeVoiceInstruction,
   VOICE_MODEL_STORAGE_KEY,
   type VoiceAsrModelState,
   type VoiceCopilotStatus,
@@ -92,6 +91,7 @@ import {
   useSharedViewSelection,
 } from '../quick-actions/QuickActionsProvider';
 import { useQuickActionComposerInset } from '../quick-actions/use-quick-action-composer-inset';
+import { VoiceClipList } from '../voice-clips/components/VoiceClipList';
 
 import {
   TerminalModeToggle,
@@ -105,6 +105,7 @@ import { WindowPickerModal, WorkerTmuxShortcutPanel } from './components/worker-
 import { workerTerminalStyles as styles } from './styles/worker-terminal.styles';
 import { buildTerminalVoiceWaveform } from './terminal-voice-waveform';
 import { useTerminalTailLines } from './use-terminal-tail-lines';
+import { type TerminalVoiceDraft, useTerminalVoiceClips } from './use-terminal-voice-clips';
 import { useTerminalVoiceRuntime } from './use-terminal-voice-runtime';
 import { useWorkerTerminalInput } from './use-worker-terminal-input';
 
@@ -288,12 +289,32 @@ export function TerminalPane({
   const voiceRuntimePending = voiceRuntimeReady === null;
   const voiceBusy = isPreparingVoiceRecorder || voiceStatus === 'transcribing' || isFormattingVoice;
   const voiceInputLocked = voiceStatus === 'transcribing' || isFormattingVoice;
+  const draftPane = worker ? voiceDraftPane(worker) : '';
+  const [draftHydratedPane, setDraftHydratedPane] = useState('');
+  const showVoiceDraft = useCallback((next: TerminalVoiceDraft) => {
+    setVoiceTranscript(next.transcript);
+    setVoiceDraft(next.draft);
+    setVoiceComposerOpen(true);
+  }, []);
+  const {
+    cells: voiceClipCells,
+    openRecording,
+    finishRecording,
+  } = useTerminalVoiceClips({
+    pane: draftPane,
+    recorder: voiceRecorder,
+    modelId: selectedVoiceModelId,
+    hydratedPane: draftHydratedPane,
+    draftBusy: [isSending, isFormattingVoice, isPreparingVoiceRecorder],
+    current: { transcript: voiceTranscript, draft: voiceDraft },
+    onDraft: showVoiceDraft,
+  });
   const showVoiceComposer =
+    voiceClipCells.clips.length > 0 ||
     voiceComposerOpen ||
     voiceStatus !== 'idle' ||
     hasVoiceEditableInstruction ||
-    isPreparingVoiceRecorder ||
-    isFormattingVoice;
+    voiceBusy;
   const onVoiceComposerLayout = useQuickActionComposerInset(showVoiceComposer);
   const voiceWidgetWidth = Math.max(1, voicePanelWidth - spacing.md * 2);
   const voiceWaveform = useMemo<WaveformPoint[]>(
@@ -721,11 +742,13 @@ export function TerminalPane({
         if (permissionGate.blocked) promptOpenMicrophoneSettings(permissionGate.message);
         return;
       }
-      await voiceRecorder.prepareRecording(VOICE_RECORDING_CONFIG);
-      setVoiceMessage('Recording worker nudge. Tap stop when finished.');
-      await voiceRecorder.startRecording(VOICE_RECORDING_CONFIG);
-      setVoiceTranscript('');
-      setVoiceDraft('');
+      // What is in the field already stays: the new words join it.
+      await openRecording(async (filename) => {
+        const config = { ...VOICE_RECORDING_CONFIG, filename };
+        await voiceRecorder.prepareRecording(config);
+        setVoiceMessage('Recording worker nudge. Tap stop when finished.');
+        return voiceRecorder.startRecording(config);
+      });
       setVoiceStatus('recording');
     } catch (err) {
       setVoiceStatus('error');
@@ -737,6 +760,7 @@ export function TerminalPane({
   }, [
     isPreparingVoiceRecorder,
     promptOpenMicrophoneSettings,
+    openRecording,
     showModelWarning,
     voiceModelNeedsSetup,
     voiceRecorder,
@@ -748,21 +772,13 @@ export function TerminalPane({
     setVoiceStatus('transcribing');
     setVoiceWarning(null);
     try {
-      const recording = await voiceRecorder.stopRecording();
-      const result = await transcribeVoiceInstruction(recording, selectedVoiceModelId);
-      setVoiceStatus(result.status);
-      setVoiceMessage(result.message);
-      setVoiceTranscript(result.transcript);
-      setVoiceDraft('');
-      setVoiceComposerOpen(true);
-      if (result.status === 'model_unavailable') {
-        setVoiceWarning('Type the nudge manually until an on-device ASR model is configured.');
-      }
+      await finishRecording();
+      setVoiceStatus('idle');
     } catch (err) {
       setVoiceStatus('error');
-      setVoiceMessage(`Transcription failed: ${getErrorMessage(err)}`);
+      setVoiceWarning(`Recording failed: ${getErrorMessage(err)}`);
     }
-  }, [selectedVoiceModelId, voiceRecorder]);
+  }, [finishRecording]);
 
   const formatVoiceDraft = useCallback(async () => {
     const transcript = voiceEditableInstruction.trim();
@@ -845,8 +861,6 @@ export function TerminalPane({
   }, [draftParam]);
 
   // An unsent draft stays with its pane across restarts, whichever link opened the pane.
-  const draftPane = worker ? voiceDraftPane(worker) : '';
-  const [draftHydratedPane, setDraftHydratedPane] = useState('');
   useEffect(() => {
     if (!draftPane) return;
     let disposed = false;
@@ -1034,6 +1048,7 @@ export function TerminalPane({
               onVoiceComposerLayout(event);
             }}
           >
+            <VoiceClipList {...voiceClipCells} />
             {voiceContext ? (
               <Text
                 testID="worker-voice-context"

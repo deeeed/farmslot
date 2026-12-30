@@ -56,6 +56,8 @@ export interface UseNativeConversationTranscriptOptions {
   selected: boolean;
   cardSessionScope: string;
   displayMode: NativeDisplayMode;
+  /** Undelivered recordings of this conversation, joined by commas. */
+  voiceClipIds: string;
   onSelect: (session: NativeSessionInfo) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
@@ -333,6 +335,7 @@ export function useNativeConversationTranscript(
     expandedQuietTurns,
     thinkingOverrides,
     watchedToolsRef,
+    voiceClipIds: options.voiceClipIds,
     onNavigateCard: options.onNavigateCard,
     onOpenMediaItem: options.onOpenMediaItem,
     gatewayUrl: options.gatewayUrl,

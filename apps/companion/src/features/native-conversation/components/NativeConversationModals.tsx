@@ -7,6 +7,7 @@ import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
 import type { UniversalImageTarget } from '../../../lib/universal-visual-feedback';
 import type { SlotLiveScreenshotBridge } from '../../slot-workspace/use-slot-live-screenshot';
+import type { AnnotatorDelivery } from '../../visual-review/annotator-delivery';
 import {
   ImageAnnotatorModal,
   type ImageAnnotatorModalResult,
@@ -54,10 +55,10 @@ export interface NativeConversationModalsProps {
   attachmentSlotsFull: boolean;
   liveCaptureSendDisabledReason: string | null | undefined;
   recipeFrameSendDisabledReason: string | null | undefined;
-  onSendLiveCapture: (result: ImageAnnotatorModalResult) => Promise<void> | void;
-  onSendRecipeFrameFeedback: (result: ImageAnnotatorModalResult) => Promise<void> | void;
-  onApplyVisualFeedback: (result: ImageAnnotatorModalResult) => Promise<void> | void;
-  onAddLiveCaptureToDraft: (result: ImageAnnotatorModalResult) => Promise<void> | void;
+  onSendLiveCapture: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
+  onSendRecipeFrameFeedback: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
+  onApplyVisualFeedback: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
+  onAddLiveCaptureToDraft: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
   onCloseAnnotator: () => void;
 }
 

@@ -73,6 +73,8 @@ export interface UseTranscriptDerivedStateParams {
   expandedQuietTurns: ReadonlySet<string>;
   thinkingOverrides: Record<string, boolean>;
   watchedToolsRef: RefObject<Set<number>>;
+  /** Undelivered recordings of this conversation, joined by commas. */
+  voiceClipIds: string;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   gatewayUrl?: string;
@@ -397,5 +399,17 @@ export function useTranscriptDerivedState(params: UseTranscriptDerivedStateParam
     signatures,
   });
 
-  return { items: derived.items, openFolds: derived.openFolds, listExtraData, renderState };
+  const { voiceClipIds } = params;
+  const items = useMemo<NativeTranscriptItem[]>(
+    () =>
+      voiceClipIds
+        ? [
+            ...derived.items,
+            ...voiceClipIds.split(',').map((clipId) => ({ kind: 'voice' as const, clipId })),
+          ]
+        : derived.items,
+    [derived.items, voiceClipIds],
+  );
+
+  return { items, openFolds: derived.openFolds, listExtraData, renderState };
 }

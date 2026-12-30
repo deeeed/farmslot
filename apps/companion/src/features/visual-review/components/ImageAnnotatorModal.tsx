@@ -29,6 +29,8 @@ import { VISUAL_REVIEW_PALETTE } from '../../../lib/visual-review';
 import { useConnectionStore } from '../../../store/connection';
 import { NativeVoiceDictationBar } from '../../native-conversation/components/NativeVoiceDictationBar';
 import { useLocalVoiceDictation } from '../../native-conversation/use-local-voice-dictation';
+import { VoiceClipList } from '../../voice-clips/components/VoiceClipList';
+import type { AnnotatorDelivery } from '../annotator-delivery';
 import { visualReviewStyles } from '../styles/visual-review.styles';
 import {
   buildUniversalAnnotatorResult,
@@ -38,6 +40,11 @@ import {
   type UniversalAnnotatorResult,
   universalAnnotatorSelectedAnnotation,
 } from '../universal-annotator-state';
+import {
+  ANNOTATOR_CLIP_SCOPE,
+  annotatorClipField,
+  useAnnotatorVoiceClips,
+} from '../use-annotator-voice-clips';
 
 import { AnnotationCanvas } from './AnnotationCanvas';
 import { AnnotationInspector } from './AnnotationInspector';
@@ -48,9 +55,9 @@ export interface ImageAnnotatorModalProps {
   visible: boolean;
   target: UniversalImageTarget | null;
   primaryActionLabel?: string;
-  onSubmit?: (result: ImageAnnotatorModalResult) => Promise<void> | void;
+  onSubmit?: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
   secondaryActionLabel?: string;
-  onSecondaryAction?: (result: ImageAnnotatorModalResult) => Promise<void> | void;
+  onSecondaryAction?: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
   showCopyAction?: boolean;
   primaryActionDisabledReason?: string | null;
   onClose: () => void;
@@ -68,30 +75,27 @@ const NOOP = () => undefined;
 
 function AnnotatorVoiceDictationControl({
   sessionScope,
-  draft,
+  field,
   label,
   disabled,
   compact = false,
-  onApplyDraft,
 }: {
   sessionScope: string;
-  draft: string;
+  field: string;
   label: string;
   disabled: boolean;
   compact?: boolean;
-  onApplyDraft: (nextDraft: string) => void;
 }) {
   const voice = useLocalVoiceDictation({
     sessionScope,
-    draft,
+    clipScope: ANNOTATOR_CLIP_SCOPE,
+    clipField: field,
     editable: !disabled,
     composerVisible: true,
     canSendInput: false,
     hasUploadingAttachments: false,
     attachModalOpen: false,
     focused: true,
-    onApplyDraft,
-    onAutoSendDraft: NOOP,
   });
 
   return (
@@ -136,7 +140,7 @@ function AnnotatorVoiceDictationControl({
               {voice.micButton.active
                 ? 'Stop dictation'
                 : voice.micButton.busy
-                  ? 'Transcribing…'
+                  ? 'Please wait…'
                   : `Dictate ${label}`}
             </Text>
           ) : null}
@@ -232,6 +236,15 @@ export function ImageAnnotatorModal({
     setErrorMessage(null);
   }, [visible, targetIdentity, target?.width, target?.height]);
 
+  // After the effect above, which clears the notes when an image opens.
+  const { cells: voiceNotes, deliverSpoken } = useAnnotatorVoiceClips({
+    visible,
+    targetIdentity,
+    state,
+    busy: Boolean(busyAction),
+    dispatch,
+  });
+
   const verifiedImage = useArtifactImageSource(target?.uri ?? '', target?.headers, {
     path: target?.artifactPath ?? target?.label ?? '',
     sha256: target?.sha256,
@@ -300,7 +313,7 @@ export function ImageAnnotatorModal({
     setBusyAction('primary');
     setStatusMessage(null);
     try {
-      await onSubmit(result);
+      await deliverSpoken(() => onSubmit(result));
     } catch (cause) {
       if (mountedRef.current) {
         setErrorMessage(cause instanceof Error ? cause.message : String(cause));
@@ -309,7 +322,7 @@ export function ImageAnnotatorModal({
       busyRef.current = false;
       if (mountedRef.current) setBusyAction(null);
     }
-  }, [onSubmit, primaryActionDisabledReason, buildResultOrWarn]);
+  }, [onSubmit, primaryActionDisabledReason, buildResultOrWarn, deliverSpoken]);
 
   const handleSecondary = useCallback(async () => {
     if (!onSecondaryAction || busyRef.current) return;
@@ -319,7 +332,7 @@ export function ImageAnnotatorModal({
     setBusyAction('secondary');
     setStatusMessage(null);
     try {
-      await onSecondaryAction(result);
+      await deliverSpoken(() => onSecondaryAction(result));
     } catch (cause) {
       if (mountedRef.current) {
         setErrorMessage(cause instanceof Error ? cause.message : String(cause));
@@ -328,13 +341,13 @@ export function ImageAnnotatorModal({
       busyRef.current = false;
       if (mountedRef.current) setBusyAction(null);
     }
-  }, [onSecondaryAction, buildResultOrWarn]);
+  }, [onSecondaryAction, buildResultOrWarn, deliverSpoken]);
 
   const handleCopy = useCallback(async () => {
     const result = buildResultOrWarn();
     if (!result) return;
     try {
-      await Clipboard.setStringAsync(result.markdown);
+      await deliverSpoken(() => Clipboard.setStringAsync(result.markdown));
       if (mountedRef.current) {
         setStatusMessage('Copied structured visual feedback to clipboard.');
       }
@@ -343,7 +356,7 @@ export function ImageAnnotatorModal({
         setErrorMessage(cause instanceof Error ? cause.message : String(cause));
       }
     }
-  }, [buildResultOrWarn]);
+  }, [buildResultOrWarn, deliverSpoken]);
 
   const handleRequestClose = useCallback(() => {
     if (busyAction) return;
@@ -621,18 +634,9 @@ export function ImageAnnotatorModal({
                       voiceDictationAvailable && selectedAnnotation ? (
                         <AnnotatorVoiceDictationControl
                           sessionScope={`universal-annotator:${targetIdentity}:${selectedAnnotation.id}`}
-                          draft={selectedAnnotation.body}
+                          field={annotatorClipField(targetIdentity, selectedAnnotation.id)}
                           label="comment"
                           disabled={Boolean(busyAction)}
-                          onApplyDraft={(nextDraft) => {
-                            if (busyRef.current) return;
-                            setErrorMessage(null);
-                            dispatch({
-                              type: 'update-annotation',
-                              annotationId: selectedAnnotation.id,
-                              patch: { body: nextDraft },
-                            });
-                          }}
                         />
                       ) : null
                     }
@@ -725,18 +729,14 @@ export function ImageAnnotatorModal({
                     dispatch({ type: 'set-overall-note', body });
                   }}
                 />
+                <VoiceClipList {...voiceNotes} />
                 {voiceDictationAvailable && !selectedAnnotation ? (
                   <AnnotatorVoiceDictationControl
                     sessionScope={`universal-annotator:${targetIdentity}:overall`}
-                    draft={overallNote}
+                    field={annotatorClipField(targetIdentity)}
                     label="overall note"
                     disabled={Boolean(busyAction)}
                     compact
-                    onApplyDraft={(nextDraft) => {
-                      if (busyRef.current) return;
-                      setErrorMessage(null);
-                      dispatch({ type: 'set-overall-note', body: nextDraft });
-                    }}
                   />
                 ) : null}
               </View>

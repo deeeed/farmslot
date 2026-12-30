@@ -18,6 +18,7 @@ import {
   runCardSend,
   runComposerSend,
 } from './native-conversation-outbox';
+import { voiceActions } from './native-conversation-voice';
 import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
 import { useNativeConversationLifecycle } from './use-native-conversation-lifecycle';
@@ -269,6 +270,7 @@ export function useNativeConversationActions(input: UseNativeConversationActions
   return {
     ...lifecycle,
     send,
+    ...voiceActions(ctx),
     sendText,
     sendTextRef,
     retry,

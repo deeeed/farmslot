@@ -18,6 +18,10 @@ import {
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
+import { VOICE_MESSAGE_SLOT, type VoiceClip } from '../voice-clips/voice-clip';
+import { TEST_RECORDING } from '../voice-clips/voice-clips.fixtures';
+
+import type { VoiceSendOutcome } from './voice-send-outcome';
 
 let connectionStatus: 'connected' | 'disconnected' = 'connected';
 let hasClient = true;
@@ -27,6 +31,8 @@ const createRequests: unknown[] = [];
 let uploadGate: Promise<void> | undefined;
 /** Holds or fails one message's delivery, by its text. */
 const deliveries = new Map<unknown, Promise<void>>();
+/** What the host's receipt says about a message, when a test cares. */
+let sendReceipt: object = {};
 let resumedSession: NativeSessionReadResult['session'] | undefined;
 
 const mockClient = {
@@ -45,7 +51,12 @@ const mockClient = {
       return { ...params, kind: 'document', receivedBytes: params.byteLength, complete: true };
     }
     if (method === Methods.NATIVE_SESSION_SEND) await deliveries.get(params.text);
-    return { commandId: String(params.commandId ?? 'cmd-1'), submitted: true, queued: false };
+    return {
+      commandId: String(params.commandId ?? 'cmd-1'),
+      submitted: true,
+      queued: false,
+      ...sendReceipt,
+    };
   },
 };
 
@@ -508,6 +519,7 @@ async function withMountedController(
     );
   } finally {
     deliveries.clear();
+    sendReceipt = {};
     await act(async () => root.unmount());
     dom.restore();
   }
@@ -640,5 +652,192 @@ test('an unconfirmed card reply holds its card until it is dismissed', async () 
     });
     await act(async () => current().actions.dismiss(commandId));
     assert.equal(current().viewModel.cardReceipts[card], undefined);
+  });
+});
+
+const spokenClip = (sessionId: string, change: Partial<VoiceClip> = {}): VoiceClip => ({
+  ...TEST_RECORDING,
+  scope: `local:${sessionId}`,
+  gatewayKey: 'profile-1',
+  principalId: 'owner-1',
+  id: 'clip',
+  createdAt: 1,
+  commandId: 'mobile-voice-clip',
+  field: null,
+  held: null,
+  stage: 'sending',
+  transcript: 'and run the tests',
+  error: null,
+  modelMissing: false,
+  downloadProgress: null,
+  unsaved: false,
+  outboxKeys: [],
+  textAdded: false,
+  ...change,
+});
+
+const ACCEPTED = { state: 'accepted', accepted: true };
+
+test('a voice message takes what the composer held, and leaves what is typed next alone', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    await act(async () => {
+      // An earlier test here left a paste in this conversation's saved draft.
+      for (const { id } of current().viewModel.pastes) current().actions.removePaste(id);
+      current().actions.collapsePaste('a wall of logs', 'Review PR 42');
+    });
+    let held!: ReturnType<ReturnType<typeof current>['actions']['holdForVoice']>;
+    await act(async () => {
+      held = current().actions.holdForVoice();
+    });
+    assert.equal(held.draft, 'Review PR 42');
+    assert.deepEqual([current().viewModel.draft, current().viewModel.pastes], ['', []]);
+    await act(async () => current().actions.setDraft('the next message'));
+
+    let outcome: unknown;
+    sendReceipt = ACCEPTED;
+    await act(async () => {
+      const wrapper = `Screen: run A\n\n${VOICE_MESSAGE_SLOT}`;
+      outcome = await current().actions.sendVoice(
+        spokenClip('copilot-session', { held: { ...held, wrapper } }),
+      );
+    });
+    assert.deepEqual(outcome, { status: 'sent' });
+    assert.deepEqual(sentTexts(), [
+      'Screen: run A\n\na wall of logs\n\nReview PR 42 and run the tests',
+    ]);
+    assert.equal(current().viewModel.draft, 'the next message');
+
+    await act(async () => current().actions.restoreFromVoice(held));
+    assert.equal(current().viewModel.draft, 'Review PR 42\n\nthe next message');
+    assert.equal(current().viewModel.pastes.length, 1);
+  });
+});
+
+test('an unconfirmed voice message is retried with the same command and leaves no outbox row', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const send = async () => {
+      let outcome!: VoiceSendOutcome;
+      await act(async () => {
+        outcome = await current().actions.sendVoice(spokenClip('copilot-session'));
+      });
+      return outcome;
+    };
+    deliveries.set('and run the tests', Promise.reject(new Error('Connection closed')));
+    assert.deepEqual(await send(), {
+      status: 'failed',
+      error: 'Not confirmed as sent: Connection closed',
+      rejected: false,
+    });
+    assert.deepEqual(current().viewModel.outbox, []);
+    assert.deepEqual(savedOutbox('copilot-session'), []);
+    deliveries.clear();
+    sendReceipt = ACCEPTED;
+    assert.deepEqual(await send(), { status: 'sent' });
+    assert.deepEqual(
+      sentRequests
+        .filter((req) => req.method === Methods.NATIVE_SESSION_SEND)
+        .map((req) => req.params.commandId),
+      ['mobile-voice-clip', 'mobile-voice-clip'],
+    );
+  });
+});
+
+test('an answer without acceptance is no delivery, and a settled failure is told apart', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const send = async (receipt: object) => {
+      sendReceipt = receipt;
+      let outcome!: VoiceSendOutcome;
+      await act(async () => {
+        outcome = await current().actions.sendVoice(
+          spokenClip('copilot-session', { commandId: `voice-${JSON.stringify(receipt)}` }),
+        );
+      });
+      return outcome.status === 'failed' ? `failed:${outcome.rejected}` : outcome.status;
+    };
+    assert.equal(await send({ state: 'pending', accepted: false }), 'unconfirmed');
+    assert.equal(await send({ state: 'unknown', accepted: false }), 'unconfirmed');
+    assert.equal(
+      await send({ state: 'pending', submitted: false, queued: true }),
+      'unconfirmed',
+      'the host can still drop a queued message',
+    );
+    assert.equal(
+      await send({ state: 'failed', accepted: true }),
+      'sent',
+      'its turn failed, but the agent had it',
+    );
+    assert.equal(await send({ state: 'failed', submitted: false, accepted: false }), 'failed:true');
+  });
+});
+
+test('text a failed save left in the draft is not added twice', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const clip = spokenClip('copilot-session', { transcript: 'run the tests' });
+    await act(async () => {
+      current().actions.setDraft('typed');
+      current().actions.addVoiceText(clip);
+    });
+    assert.equal(current().viewModel.draft, 'typed run the tests');
+    await act(async () => current().actions.addVoiceText({ ...clip, textAdded: true }));
+    assert.equal(current().viewModel.draft, 'typed run the tests');
+    await act(async () => {
+      current().actions.setDraft('typed');
+      current().actions.addVoiceText({ ...clip, textAdded: true });
+    });
+    assert.equal(current().viewModel.draft, 'typed run the tests', 'gone from the draft: added');
+  });
+});
+
+test('the saved draft is cleared only once the clip is saved, and only if it has not changed', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const savedDraft = () =>
+      (JSON.parse(storageMap.get(STORAGE_KEY) ?? '{}') as { draft?: string }).draft;
+    await act(async () => {
+      current().actions.setDraft('typed first');
+      await current().actions.saveDraft();
+    });
+    let held!: ReturnType<ReturnType<typeof current>['actions']['holdForVoice']>;
+    await act(async () => {
+      held = current().actions.holdForVoice();
+    });
+    assert.deepEqual([current().viewModel.draft, savedDraft()], ['', 'typed first']);
+    await current().actions.clearHeldDraft(held);
+    assert.equal(savedDraft(), '');
+    await act(async () => {
+      current().actions.setDraft('typed next');
+      await current().actions.saveDraft();
+    });
+    await current().actions.clearHeldDraft(held);
+    assert.equal(savedDraft(), 'typed next');
+  });
+});
+
+test('Discard also takes the message out of the outbox of another route to the session', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const otherRoute = 'other-route-outbox';
+    const clip = spokenClip('copilot-session', { outboxKeys: [otherRoute] });
+    const other = { commandId: 'typed-message', text: 'stays' };
+    storageMap.set(
+      otherRoute,
+      JSON.stringify({
+        draft: 'its draft',
+        outbox: [{ commandId: clip.commandId, text: 'goes' }, other],
+      }),
+    );
+    await act(async () => current().actions.dropVoiceCommand(clip));
+    assert.deepEqual(JSON.parse(storageMap.get(otherRoute)!), {
+      draft: 'its draft',
+      outbox: [other],
+    });
+  });
+});
+
+test('a voice message never goes to another conversation, nor out on a dropped connection', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const status = async (clip: VoiceClip) => (await current().actions.sendVoice(clip)).status;
+    assert.equal(await status(spokenClip('another-session')), 'not-now');
+    connectionStatus = 'disconnected';
+    assert.equal(await status(spokenClip('copilot-session')), 'not-now');
+    assert.deepEqual(sentTexts(), []);
   });
 });
