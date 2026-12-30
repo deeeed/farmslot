@@ -273,6 +273,28 @@ export async function commitInitialPtySize(
   }
 }
 
+/** Asks for a PTY size and remembers it, so that the same size is not asked for again. */
+async function requestPtySize(
+  host: TerminalViewHost,
+  cols: number,
+  rows: number,
+): Promise<boolean> {
+  const attachment = host._attachment;
+  if (attachment) Object.assign(attachment, { cols, rows });
+  try {
+    await gateway.request(
+      host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE,
+      { ...host._targetParams(), cols, rows },
+    );
+    return true;
+  } catch (err) {
+    host._warn('terminal resize', err);
+    // The PTY may have another size now, so the next layout change asks again.
+    if (attachment?.cols === cols && attachment.rows === rows) attachment.cols = undefined;
+    return false;
+  }
+}
+
 async function runCommitInitialPtySize(
   host: TerminalViewHost,
   subscribeSeq: number,
@@ -293,19 +315,7 @@ async function runCommitInitialPtySize(
   const sizeChanged = cols !== host._attachment?.cols || rows !== host._attachment?.rows;
   const drawnBefore = host._earlyOutput?.length ?? 0;
   // Sent for an unchanged size too: a PTY another viewer opened may have a different one.
-  const resized = gateway
-    .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
-      ...host._targetParams(),
-      cols,
-      rows,
-    })
-    .then(
-      () => true,
-      (err) => {
-        host._warn('terminal resize', err);
-        return false;
-      },
-    );
+  const resized = requestPtySize(host, cols, rows);
   // tmux redraws everything for a new size, so output drawn for the old one is not needed.
   if (sizeChanged && (await resized)) host._earlyOutput?.splice(0, drawnBefore);
   if (subscribeSeq !== host._subscribeSeq || !host._terminal) return;
@@ -359,12 +369,10 @@ export function sendTerminalResize(host: TerminalViewHost): void {
     void commitInitialPtySize(host, host._subscribeSeq);
     return;
   }
-  host._log('resize', `cols=${host._terminal.cols} rows=${host._terminal.rows}`);
-  gateway
-    .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
-      ...host._targetParams(),
-      cols: host._terminal.cols,
-      rows: host._terminal.rows,
-    })
-    .catch((err) => host._warn('terminal resize', err));
+  const { cols, rows } = host._terminal;
+  // The container also changes by less than a text row or column. Asking for the same size again
+  // would redraw the screen of every viewer when another one sized the shared PTY differently.
+  if (cols === host._attachment?.cols && rows === host._attachment.rows) return;
+  host._log('resize', `cols=${cols} rows=${rows}`);
+  void requestPtySize(host, cols, rows);
 }

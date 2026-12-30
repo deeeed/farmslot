@@ -7,7 +7,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../../gateway-client.js';
-import type { TmuxActionMethod } from '../terminal-view-renderers.js';
+import type { TmuxActionMethod, TmuxWindowSummary } from '../terminal-view-renderers.js';
 
 import { copyToClipboard } from './clipboard-and-attachments.js';
 import { type TerminalViewHost, TMUX_LIST_ERROR_BACKOFF_MS, TMUX_LIST_POLL_MS } from './types.js';
@@ -99,6 +99,18 @@ export async function tmuxAction(
   }
 }
 
+/** The parts this view keeps. The reply also has the pane title, which agents change all the time. */
+function windowTabs(windows: TmuxWindowSummary[]): string {
+  return JSON.stringify(
+    windows.map(({ index, name, active, panes }) => [
+      index,
+      name,
+      active,
+      panes.map((pane) => [pane.index, pane.active]),
+    ]),
+  );
+}
+
 export async function refreshTmuxList(
   host: TerminalViewHost,
   opts: { force?: boolean } = {},
@@ -112,7 +124,8 @@ export async function refreshTmuxList(
     const result = await listSlotTmuxWindows(host.slotId, (method, params) =>
       gateway.request<TmuxListResult>(method, params),
     );
-    host._tmuxWindows = result.windows;
+    if (windowTabs(result.windows) !== windowTabs(host._tmuxWindows))
+      host._tmuxWindows = result.windows;
     host._tmuxListBackoffUntil = 0;
   } catch (err) {
     host._tmuxListBackoffUntil = Date.now() + TMUX_LIST_ERROR_BACKOFF_MS;
@@ -154,6 +167,27 @@ export function sendRawKeys(host: TerminalViewHost, data: string): void {
   host._terminal?.focus();
 }
 
+/** Undoes its shrink on the terminal it shrank, also when the view has closed or shows another. */
+function bouncePtySize(host: TerminalViewHost, { cols, rows }: { cols: number; rows: number }) {
+  const attachment = host._attachment;
+  const method = host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE;
+  const target = host._targetParams();
+  const restore = () => {
+    const shown = JSON.stringify(host._targetParams()) === JSON.stringify(target);
+    const size = (shown && host._terminal) || { cols, rows };
+    // Either request may fail or cross a layout change, so the next one asks for its size again.
+    if (attachment) attachment.cols = undefined;
+    gateway
+      .request(method, { ...target, cols: size.cols, rows: size.rows })
+      .catch((err) => host._warn('resize restore', err));
+  };
+  gateway
+    .request(method, { ...target, cols: cols - 1, rows })
+    // It may have reached tmux all the same, so it is undone too.
+    .catch((err) => host._warn('resize shrink', err))
+    .then(() => setTimeout(restore, 50));
+}
+
 export function toggleSelectMode(host: TerminalViewHost): void {
   host._selectMode = !host._selectMode;
   if (!host._terminal) return;
@@ -177,26 +211,7 @@ export function toggleSelectMode(host: TerminalViewHost): void {
     clearTimeout(host._selectionCopyTimer);
     // Re-enable: bounce the PTY size so tmux does a full redraw and re-sends mouse mode.
     // A same-size resize is a no-op, so shrink by 1 col then restore.
-    const cols = host._terminal.cols;
-    const rows = host._terminal.rows;
-    gateway
-      .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
-        ...host._targetParams(),
-        cols: cols - 1,
-        rows,
-      })
-      .then(() => {
-        setTimeout(() => {
-          gateway
-            .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
-              ...host._targetParams(),
-              cols,
-              rows,
-            })
-            .catch((err) => host._warn('resize restore', err));
-        }, 50);
-      })
-      .catch((err) => host._warn('resize shrink', err));
+    bouncePtySize(host, host._terminal);
   }
   host._terminal.focus();
 }

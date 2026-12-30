@@ -338,7 +338,7 @@ export async function startBenchRuntime(
         GATEWAY_URL: nodeUrl,
         MACHINE_NAME: machine,
         FARMSLOT_NODE_TOKEN: nodeCred.secret,
-        FARMSLOT_SCREEN_CONTROL_SOCKET: path.join(state.root, 'screen-control.sock'),
+        SCREEN_CONTROL_SOCKET: path.join(state.root, 'screen-control.sock'),
         NODE_ENV: 'test',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -350,7 +350,7 @@ export async function startBenchRuntime(
   nodeChild.stderr?.on('data', (c: Buffer) => (nodeOutput += c.toString('utf8')));
   nodeChild.once('exit', (code) => (childExited = code ?? 1));
 
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + 90_000; // Loading the node from source is slow on a busy host.
   let connectedNode: ReturnType<typeof getNode>;
   while (Date.now() < deadline) {
     if (childExited !== null) throw new Error(`Node exited (${childExited}):\n${nodeOutput}`);

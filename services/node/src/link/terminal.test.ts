@@ -77,3 +77,41 @@ test('stalled PTY consumer cannot prevent cancellation and confirmed closeout', 
   controller.abort();
   assert.equal((await terminal.result).exitCode, 130);
 });
+
+test('a cleared screen travels with what replaces it, and alone when nothing does', async (t) => {
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const clear = '\\x1b[?2026h\\x1b[1;39r\\x1b[39S\\x1b[1;1H\\x1b[?2026l';
+  const updates: string[] = [];
+  let alone!: () => void;
+  const clearedAlone = new Promise<void>((resolve) => (alone = resolve));
+  const terminal = await openNodeLinkTerminal(
+    {
+      argv: [
+        process.execPath,
+        '-e',
+        `const w=(s)=>process.stdout.write(s);w("OLD");setTimeout(()=>{w("${clear}");setTimeout(()=>{w("NEW");setTimeout(()=>{w("\\x1b[1;39r\\x1b[1S");setTimeout(()=>{w("NEXT");setTimeout(()=>w("${clear}"),100)},15)},100)},10)},100);setInterval(()=>{},1000)`,
+      ],
+      cwd: tmpdir(),
+      timeoutMs: 5000,
+      maxOutputBytes: 64 * 1024,
+      terminal: { cols: 80, rows: 24 },
+    },
+    controller.signal,
+    async (update) => {
+      if (update.kind === 'started') return;
+      updates.push(update.text);
+      if (updates.join('').split('\x1b[39S').length === 3) alone();
+    },
+  );
+  void terminal.result;
+  await clearedAlone;
+  assert.ok(
+    updates.some((text) => text.includes('\x1b[39S') && text.includes('NEW')),
+    JSON.stringify(updates),
+  );
+  assert.ok(
+    updates.some((text) => text.includes('\x1b[1S') && !text.includes('NEXT')),
+    `a scroll by one line is not held: ${JSON.stringify(updates)}`,
+  );
+});

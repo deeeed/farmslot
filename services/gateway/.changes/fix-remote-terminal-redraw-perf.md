@@ -1,0 +1,1 @@
+- Terminal performance checks now measure half-drawn repaints, redundant resizes, and keystroke echo on a slot session.
