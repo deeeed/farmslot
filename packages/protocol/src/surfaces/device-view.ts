@@ -57,10 +57,13 @@ export const UNMANAGED_DEVICE_NOTICE =
 export const deviceNeedsTakeOverConsent = (device: FleetDevice): boolean =>
   device.lease !== undefined || device.activeRuns === undefined || device.activeRuns.length > 0;
 
-/** `simctl` can start this one, and nothing uses it. */
+/** A simulator `simctl` can start. */
+export const isSimulatorOff = ({ platform, state }: FleetDevice): boolean =>
+  platform === 'ios' && state === 'Shutdown';
+
+/** It can be started right away: nothing uses it. */
 export const canBootSimulator = (device: FleetDevice): boolean =>
-  device.platform === 'ios' &&
-  device.state === 'Shutdown' &&
+  isSimulatorOff(device) &&
   deviceBinding(device) !== null &&
   deviceControlBlock(device) === null &&
   !deviceNeedsTakeOverConsent(device);
@@ -129,10 +132,16 @@ export function deviceLeaseBadge(device: FleetDevice): DeviceLeaseBadge {
 const PHYSICAL_IOS_BLOCK =
   'Live video and control work with simulators and Android devices, not with a physical iPhone or iPad.';
 
+/** A run can be sent to a device no slot configures; it is that run's until it ends. */
+const unboundReason = (device: FleetDevice): string =>
+  device.activeRuns?.length
+    ? 'A run uses this device now. It can be opened again when the run is done with it.'
+    : 'No slot uses this device, and it has no address to use yet.';
+
 /** Why Take control cannot even be asked for; null when the gateway should decide. */
 export function deviceControlBlock(device: FleetDevice): string | null {
   if (isPhysicalIos(device)) return PHYSICAL_IOS_BLOCK;
-  if (!deviceBinding(device)) return 'No slot uses this device, and it has no address to use yet.';
+  if (!deviceBinding(device)) return unboundReason(device);
   if (isDeviceQuarantined(device)) return 'Quarantined. Clean it first.';
   if (isDeviceForeignHeld(device)) return 'Held by another principal.';
   if (device.control)
@@ -150,7 +159,7 @@ export function deviceControlBlock(device: FleetDevice): string | null {
 export function deviceStreamBlock(device: FleetDevice): string | null {
   if (isPhysicalIos(device)) return PHYSICAL_IOS_BLOCK;
   if (!device.running) return `Not running${device.state ? ` (${device.state})` : ''}.`;
-  if (!deviceBinding(device)) return 'No slot uses this device, and it has no address to use yet.';
+  if (!deviceBinding(device)) return unboundReason(device);
   if (isDeviceForeignHeld(device)) return 'In use by another principal. Its screen stays private.';
   return null;
 }

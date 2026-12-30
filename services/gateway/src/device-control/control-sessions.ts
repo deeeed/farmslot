@@ -3,12 +3,12 @@ import {
   type DeviceControlChangedPayload,
   DeviceControlRefusal,
   type DeviceControlSession,
-  directDeviceMachine,
+  type DeviceInventoryEntry,
   Events,
   type Principal,
 } from '@farmslot/protocol';
 
-import { readDirectDeviceOwners } from '../fleet/device-fleet-inventory.js';
+import { directUseEnded } from '../fleet/device-fleet-inventory.js';
 import type { ConnectedNode } from '../fleet/machine-registry.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
@@ -36,6 +36,8 @@ export interface HeldControl {
   caller: ControlCaller;
   device: ResolvedDeviceTarget['device'];
   node: ConnectedNode;
+  /** The device as its machine listed it, when no slot has it. */
+  direct?: DeviceInventoryEntry;
   /** Its worker was stopped, and its proofs are now human-tainted. */
   runId?: string;
   interventionId?: string;
@@ -150,22 +152,11 @@ export function requireControl(
   return control;
 }
 
-/** A slot that now configures the device ends direct control: its runs have to be fenced. */
-async function directStaleReason({ device }: HeldControl): Promise<string | null> {
-  try {
-    const { slotIds } = await readDirectDeviceOwners(device, false);
-    return slotIds.length ? `the device now belongs to ${slotIds.join(', ')}.` : null;
-  } catch (error) {
-    // An unreadable list names no new owner; a device that is gone refuses the input itself.
-    if (error instanceof DeviceControlRefusal && error.code === 'INPUT_UNAVAILABLE') return null;
-    throw error;
-  }
-}
-
 async function staleReason(control: HeldControl, withSlotEpoch: boolean): Promise<string | null> {
   const { target } = control.session;
-  if (directDeviceMachine(target.slotId) !== undefined) {
-    return withSlotEpoch ? directStaleReason(control) : null;
+  // A slot or a run that now uses the device ends direct control: its automation must be fenced.
+  if (control.direct) {
+    return withSlotEpoch ? directUseEnded(control.device, control.direct) : null;
   }
   if (withSlotEpoch && (await currentSlotEpoch(target.slotId)) !== target.slotEpoch) {
     return `${target.slotId} was given to another run.`;

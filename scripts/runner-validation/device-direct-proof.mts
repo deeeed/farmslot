@@ -67,6 +67,7 @@ test(
       assert.ok(shot.image?.width);
       if (out)
         await writeFile(path.join(out, `${name}.png`), Buffer.from(shot.image.data, 'base64'));
+      return shot.image.data;
     };
     /** A busy host can be too slow to list its processes in 5 s, which rightly refuses control. */
     const takeAlias = async (tries = 4): Promise<DeviceControlTakeOverResult> => {
@@ -102,13 +103,13 @@ test(
         const decoded = last && decodeStreamFrameV2(last);
         return decoded?.geometryTrusted ? decoded : undefined;
       }, 'a trusted frame');
-      // The first app in the dock.
-      const tap = { ...TAP, u: 0.17, v: 0.93 };
-      await save('before-tap');
+      // Safari, the first of the two apps in a new simulator’s dock.
+      const tap = { ...TAP, u: 0.39, v: 0.92 };
+      const before = await save('before-tap');
       await owner.input(held.session, frame, tap);
       await owner.input(held.session, frame, { ...tap, phase: 'up' });
       await new Promise((resolve) => setTimeout(resolve, 3_000));
-      await save('after-tap');
+      assert.notEqual(await save('after-tap'), before, 'the tap opened an app');
       await owner.client.call(Methods.STREAM_UNSUBSCRIBE, DIRECT);
       return { width: frame.width, height: frame.height, frames: owner.client.frames.length };
     });
@@ -138,8 +139,22 @@ test(
       await owner.release(taken.session.controlId);
     });
 
-    await step('a slot that starts to use the device ends direct control', async () => {
+    await step('a finished run is not asked about, and keeps its proofs', async () => {
+      stack.updateRun(stack.runs[SLOT.alias]!, { status: 'done' });
+      const records = async () => (await owner.run(SLOT.alias)).humanInterventions?.length;
+      const before = await records();
+      const taken = await owner.takeOver({ ...ALIAS, expectIdle: true });
+      assert.equal(taken.quiescedRunId, undefined);
+      assert.equal(await records(), before);
+      await owner.release(taken.session.controlId);
+    });
+
+    await step('a slot that starts to use the device ends direct control and video', async () => {
       const again = await owner.takeOver(DIRECT);
+      const watch = { ...DIRECT, protocolVersion: 2 };
+      const seen = owner.client.frames.length;
+      await owner.client.call(Methods.STREAM_SUBSCRIBE, watch);
+      await until(() => owner.client.frames.length > seen || undefined, 'a frame');
       await stack.adoptSimulator(SLOT.android, free);
       // Any slot change makes the gateway look; a tool call asks as well.
       await refuses(
@@ -148,6 +163,10 @@ test(
       );
       await ended(owner, 'stale-target');
       await refuses(owner.takeOver(DIRECT), 'STALE_CONTROL_EPOCH');
+      await assert.rejects(owner.client.call(Methods.STREAM_SUBSCRIBE, watch), /belongs to proof-/);
+      const last = owner.client.frames.length;
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      assert.equal(owner.client.frames.length, last, 'no picture after the slot took it');
     });
   },
 );

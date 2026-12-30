@@ -12,11 +12,11 @@ import {
 import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { isPathInside } from '../core/path.js';
-import { clearDeviceInventoryCache } from '../fleet/device-inventory.js';
-import { resourceRevisions } from '../resources/revisions.js';
+import { relistDevices } from '../fleet/device-fleet-inventory.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 
 import {
+  announce,
   assertStillBound,
   type ControlCaller,
   endControl,
@@ -211,11 +211,14 @@ export async function runHostTool(
   const control = requireControl(controlId, caller.clientId, caller.principal);
   await assertStillBound(control);
   const result = await runHostAction(control, action);
-  // A boot or shutdown also reaches the cached device list every client shows.
-  if (action.tool !== 'install-build') {
-    clearDeviceInventoryCache();
-    resourceRevisions.advance({ family: 'capabilities' });
+  try {
+    if (result.ok) await reattach(control);
+  } finally {
+    // A boot or shutdown also reaches the device list every client shows.
+    if (action.tool !== 'install-build') {
+      await relistDevices(control.device);
+      announce(caller.broadcast, control.session.target, { held: true });
+    }
   }
-  if (result.ok) await reattach(control);
   return { ...result, session: control.session };
 }

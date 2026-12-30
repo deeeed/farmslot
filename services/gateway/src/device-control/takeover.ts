@@ -138,10 +138,10 @@ export async function takeOverDevice(
       ...(current.runId ? { quiescedRunId: current.runId } : {}),
     };
   }
-  const { deviceKey, slotIds } = await readDeviceReach(device);
+  const { deviceKey, slotIds, direct } = await readDeviceReach(device);
   const controlId = randomUUID();
   const takenAt = new Date().toISOString();
-  raiseDeviceFence({ controlId, deviceKey, slotIds });
+  raiseDeviceFence({ controlId, deviceKey, slotIds, ...(direct ? { direct } : {}) });
   // Undone last to first: the engine resumes only after the fence that would refuse it is gone.
   const undo: Undo = [];
   let paused: string | undefined;
@@ -151,7 +151,7 @@ export async function takeOverDevice(
     await claimWindow(resolved, controlId, reason, takenAt, caller, undo);
     for (const other of slotIds) if (other !== slotId) await assertSlotQuiet(other);
     // A device no slot owns has nothing automated to stop; its fence still keeps others out.
-    const runId = slotIds.length
+    const quiesced = slotIds.length
       ? await quiesceSlot(slotId, {
           broadcast: caller.broadcast,
           paused: (id) => {
@@ -159,6 +159,8 @@ export async function takeOverDevice(
           },
         })
       : undefined;
+    // Nothing was running, so nothing was stopped: a finished run keeps the proofs it has.
+    const runId = params.expectIdle ? undefined : quiesced;
     await assertUnchanged(resolved, caller);
     undo.push(['input on the node', () => stopNodeControl(node, controlId)]);
     const grant = await startNodeControl(node, controlId, device);
@@ -187,6 +189,7 @@ export async function takeOverDevice(
       caller,
       device,
       node,
+      ...(direct ? { direct: direct.entry } : {}),
       ...(runId ? { runId } : {}),
       ...(interventionId ? { interventionId } : {}),
     });

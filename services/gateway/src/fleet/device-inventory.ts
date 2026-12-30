@@ -75,6 +75,8 @@ interface CacheEntry {
  * whole TTL.
  */
 const cache = new Map<string, CacheEntry>();
+/** Replaced on every clear: a read that began before it may not fill the cache after it. */
+let cacheEra = {};
 
 function cacheKey(machine: string, cwd: string): string {
   return `${machine}\u0000${cwd}`;
@@ -83,6 +85,7 @@ function cacheKey(machine: string, cwd: string): string {
 /** Drop every cached machine. Used by the tests, and by a pool/config reload. */
 export function clearDeviceInventoryCache(): void {
   cache.clear();
+  cacheEra = {};
 }
 
 // ─── Parsers ───
@@ -268,7 +271,8 @@ const TOOL_RUNS: ToolRun[] = [
   { tool: 'simctl', cmd: 'xcrun simctl list devices -j', parse: parseSimctlDevices },
   {
     tool: 'devicectl',
-    cmd: 'xcrun devicectl list devices --json-output -',
+    // Without --quiet it also prints a table to stderr, which would become the reason of a failure.
+    cmd: 'xcrun devicectl list devices --quiet --json-output -',
     parse: parseDevicectlDevices,
   },
   { tool: 'adb', cmd: 'adb devices -l', parse: parseAdbDevices },
@@ -381,6 +385,7 @@ export async function readDeviceInventory(
     };
   }
 
+  const era = cacheEra;
   // In parallel, so the whole read is bounded by one tool's timeout rather than
   // the sum of three. Routed through the resource exec path, so a slot on
   // another machine has its own node answer. A missing tool exits non-zero here
@@ -428,12 +433,13 @@ export async function readDeviceInventory(
   labelled.sort((a, b) => a.key.localeCompare(b.key) || a.identity.localeCompare(b.identity));
 
   const collectedAt = new Date(deps.now()).toISOString();
-  cache.set(key, {
+  const read: CacheEntry = {
     collectedAt,
     expiresAt: deps.now() + DEVICE_INVENTORY_TTL_MS,
     devices: labelled,
     sources,
-  });
+  };
+  if (era === cacheEra) cache.set(key, read);
   return { machine, slotId, devices: labelled, sources, collectedAt, cached: false };
 }
 

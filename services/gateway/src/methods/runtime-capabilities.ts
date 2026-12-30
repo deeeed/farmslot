@@ -24,6 +24,7 @@ import { isLocal } from '../core/exec.js';
 import { expandTemplate } from '../core/hooks.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { slotFileExists, slotReadFile } from '../core/slot-io.js';
+import { directFenceConflict } from '../device-control/direct-fence.js';
 import { probeResourceProcess } from '../fleet/resource-process.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { capabilityResourceChanges } from '../resources/capability-changes.js';
@@ -426,7 +427,10 @@ export async function assertDeviceTargetAvailable(
       control: true,
     });
   }
-  return crossSlotTargetConflict(effective, holders, machine);
+  return (
+    directFenceConflict(machine, input.slotId, effective) ??
+    crossSlotTargetConflict(effective, holders, machine)
+  );
 }
 
 async function pressureFor(

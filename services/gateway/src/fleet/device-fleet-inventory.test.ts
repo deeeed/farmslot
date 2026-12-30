@@ -54,6 +54,8 @@ delete process.env.ANDROID_SDK_ROOT;
 const { readDeviceReach, readMachine } = await import('./device-fleet-inventory.js');
 const { directSlotDevice } = await import('../device-control/slot-devices.js');
 const { readDeviceInventory } = await import('./device-inventory.js');
+// The production registry; its store is a file of this test process, and holds no lease.
+await import('../methods/runtime-capabilities.js');
 after(() => rmSync(root, { recursive: true, force: true }));
 
 function install(binary: string, script: string): void {
@@ -189,10 +191,8 @@ test('a slot keeps its fence over its device; only a free one is reached directl
   installXcrun(`echo '${JSON.stringify({ devices: { runtime: simulators } })}'`);
   const direct = (udid: string) =>
     directSlotDevice({ slotId: 'direct@fixture', resourceId: `udid=${udid}` })!;
-  assert.deepEqual(await readDeviceReach(direct('FREE')), {
-    deviceKey: 'fixture:FREE',
-    slotIds: [],
-  });
+  const reach = await readDeviceReach(direct('FREE'));
+  assert.deepEqual([reach.deviceKey, reach.slotIds], ['fixture:FREE', []]);
   await assert.rejects(readDeviceReach(direct('OWNED')), /STALE_CONTROL_EPOCH: .*belongs to ios/);
   await assert.rejects(
     readDeviceReach(direct('GONE')),

@@ -9,6 +9,7 @@ import {
   deviceStreamBlock,
   type FleetDevice,
   isDeviceUnmanaged,
+  isSimulatorOff,
   UNMANAGED_DEVICE_NOTICE,
 } from '@farmslot/protocol';
 
@@ -66,13 +67,24 @@ function ControlBar({
     <>
       <View style={styles.row}>
         {session ? (
-          <DeviceButton
-            testID="device-release"
-            label="Release control"
-            primary
-            disabled={busy}
-            onPress={() => void control.release()}
-          />
+          <>
+            {isSimulatorOff(device) ? (
+              <DeviceButton
+                testID="device-boot"
+                label={busy ? 'Working…' : 'Boot simulator'}
+                primary
+                disabled={busy}
+                onPress={() => void control.boot()}
+              />
+            ) : null}
+            <DeviceButton
+              testID="device-release"
+              label="Release control"
+              primary
+              disabled={busy}
+              onPress={() => void control.release()}
+            />
+          </>
         ) : blocked ? (
           <Text testID="device-control-blocked" style={[styles.text, { flexShrink: 1 }]}>
             {blocked}

@@ -1,5 +1,6 @@
 import {
   DeviceControlRefusal,
+  type DeviceInventoryEntry,
   type DeviceInventoryFleetParams,
   type DeviceInventoryFleetResult,
   type DeviceInventorySource,
@@ -22,16 +23,19 @@ import { slotAutomation } from '../device-control/slot-automation.js';
 import {
   type AddressedDevice,
   directSlotDevice,
+  leaseDevices,
   type SlotDevice,
   slotDevices,
 } from '../device-control/slot-devices.js';
 import { getCachedRunWithArchived, getRun } from '../runs/store.js';
+import { runsProvider } from '../runtime-capabilities/registry/lease-predicates.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 import { resolveWorkbenchPrincipalScope } from '../workbench/principal-scope.js';
 
 import {
   buildFleetDevices,
+  claimsDevice,
   type DeviceReach,
   deviceReach,
   directBinding,
@@ -39,7 +43,11 @@ import {
   type LeaseViewer,
   sharedLeaseView,
 } from './device-fleet-model.js';
-import { isEmulatorTransport, readDeviceInventory } from './device-inventory.js';
+import {
+  clearDeviceInventoryCache,
+  isEmulatorTransport,
+  readDeviceInventory,
+} from './device-inventory.js';
 import { readMachinePoolSnapshot } from './machine-pool-snapshot.js';
 import { getNode } from './machine-registry.js';
 import { loadFleetStatus } from './state.js';
@@ -48,6 +56,8 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 interface MachineDevices {
   machine: FleetDeviceMachine;
+  /** What each slot's live lease drives, which need not be the device it configures. */
+  leased: SlotDevice[];
   devices: ReturnType<typeof buildFleetDevices>;
 }
 
@@ -63,6 +73,26 @@ async function configuredDevices(slotIds: readonly string[]) {
     }
   }
   return { devices, problems };
+}
+
+/** Every device a live lease names on a machine: a run can be sent to one no slot configures. */
+async function leasedDevices(machine: string, slotIds: readonly string[]): Promise<SlotDevice[]> {
+  const { leases } = await getRuntimeCapabilityRegistry().snapshot();
+  return leases
+    .filter((lease) => runsProvider(lease) && slotIds.includes(lease.slotId))
+    .flatMap(({ id, slotId, parameters }) =>
+      leaseDevices({ slotId, machine, resourceId: `lease:${id}` }, parameters),
+    );
+}
+
+/** What stands between a person and a device: every slot's configuration, and every live lease. */
+async function machineClaims(machine: string) {
+  const slotIds = poolSlotIds(machine);
+  const [{ devices: configured, problems }, leased] = await Promise.all([
+    configuredDevices(slotIds),
+    leasedDevices(machine, slotIds),
+  ]);
+  return { claims: [...configured, ...leased], leased, problems };
 }
 
 const NEEDS_TOOL: Record<DeviceInventoryTool, (device: SlotDevice) => boolean> = {
@@ -94,12 +124,20 @@ export async function readMachine(
 ): Promise<MachineDevices> {
   const { devices: configured, problems } = await configuredDevices(slotIds);
   const online = Boolean(getNode(machine));
-  const unlisted = await configuredDevices(
-    poolSlotIds(machine).filter((slotId) => !slotIds.includes(slotId)),
-  );
+  const { claims, leased, problems: unread } = await machineClaims(machine);
   try {
     const inventory = await readDeviceInventory(slotIds[0]!, { refresh });
+    // A slot that could not be read may be the one that owns a device.
+    const offered = new Map(
+      problems.length || unread.length
+        ? []
+        : buildFleetDevices(machine, inventory.devices, claims).map(({ device }) => [
+            device.id,
+            directBinding(device, claims),
+          ]),
+    );
     return {
+      leased,
       machine: {
         machine,
         online,
@@ -108,17 +146,14 @@ export async function readMachine(
         ...(problems.length ? { detail: problems.join('; ') } : {}),
       },
       devices: buildFleetDevices(machine, inventory.devices, configured).map((entry) => {
-        // A slot that could not be read may be the one that owns it.
-        const direct =
-          problems.length || unlisted.problems.length
-            ? undefined
-            : directBinding(entry.device, [...configured, ...unlisted.devices]);
+        const direct = offered.get(entry.device.id);
         return direct ? { ...entry, device: { ...entry.device, direct } } : entry;
       }),
     };
   } catch (error) {
     // Its configured devices still show, without a state: the machine is what cannot be read.
     return {
+      leased,
       machine: {
         machine,
         online,
@@ -133,18 +168,36 @@ export async function readMachine(
 
 const PLATFORM_TOOL = { ios: 'simctl', android: 'adb' } as const;
 
+const RELIST_TRIES = 3;
+
+/**
+ * Lists a machine's devices anew after one was started or stopped. While a simulator boots,
+ * `simctl` can be too slow to answer, and a client that asked then would be left without it.
+ */
+export async function relistDevices({ machine, platform }: SlotDevice): Promise<void> {
+  clearDeviceInventoryCache();
+  const { slots } = await loadFleetStatus(false, false);
+  const asking = slots.find((row) => row.machine === machine)?.slot;
+  for (let tries = 0; asking && tries < RELIST_TRIES; tries++) {
+    const { sources } = await readDeviceInventory(asking, { refresh: true });
+    if (sources.find(({ tool }) => tool === PLATFORM_TOOL[platform])?.ok) return;
+  }
+}
+
 /**
  * The physical device behind a slot's configured name, and every slot that can reach it, read
  * from the machine now. Refuses when the machine cannot say: an alias would slip past the fence.
  */
-export async function readDeviceReach(target: SlotDevice): Promise<DeviceReach> {
+export async function readDeviceReach(
+  target: SlotDevice,
+): Promise<DeviceReach & { direct?: { machine: string; entry: DeviceInventoryEntry } }> {
   if (directDeviceMachine(target.slotId) === undefined) {
     const { inventory, configured } = await readTargetMachine(target, true);
     return deviceReach(target, inventory.devices, configured);
   }
-  const { device, slotIds } = await readDirectDeviceOwners(target, true);
+  const { device, entry, slotIds } = await readDirectDeviceOwners(target, true);
   assertUnassigned(target, slotIds);
-  return { deviceKey: device.id, slotIds: [] };
+  return { deviceKey: device.id, slotIds: [], direct: { machine: target.machine, entry } };
 }
 
 function assertUnassigned({ physicalId }: SlotDevice, slotIds: readonly string[]): void {
@@ -156,19 +209,39 @@ function assertUnassigned({ physicalId }: SlotDevice, slotIds: readonly string[]
 }
 
 /** Refuses a direct target that is not listed, or that a slot has or may have a claim on. */
-export async function assertDirectDevice(target: AddressedDevice): Promise<void> {
-  assertUnassigned(target, (await readDirectDeviceOwners(target, false)).slotIds);
+export async function assertDirectDevice(target: AddressedDevice): Promise<DeviceInventoryEntry> {
+  const { entry, slotIds } = await readDirectDeviceOwners(target, false);
+  assertUnassigned(target, slotIds);
+  return entry;
+}
+
+const unreadableSlot = (machine: string, problems: readonly string[]) =>
+  `a slot on ${machine} could not be read, so nobody can tell whether the device is free: ${problems.join('; ')}`;
+
+/**
+ * Why a device in direct use may no longer be, or null. It asks no tool: the device is the one
+ * listed when the use began, so only slots and leases can have changed. Unreadable counts as taken.
+ */
+export async function directUseEnded(
+  target: SlotDevice,
+  entry: DeviceInventoryEntry,
+): Promise<string | null> {
+  try {
+    const { claims, problems } = await machineClaims(target.machine);
+    if (problems.length) return unreadableSlot(target.machine, problems);
+    const slotIds = directDeviceOwners(target, [entry], claims)?.slotIds ?? [];
+    return slotIds.length ? `the device now belongs to ${slotIds.join(', ')}.` : null;
+  } catch (error) {
+    return `nobody can tell whether the device is still free: ${errorText(error)}`;
+  }
 }
 
 /** Slot configuration is read now; the machine's device list may be the cached one. */
-export async function readDirectDeviceOwners(target: SlotDevice, refresh: boolean) {
+async function readDirectDeviceOwners(target: SlotDevice, refresh: boolean) {
   const read = async (fresh: boolean) => {
     const { inventory, configured, problems } = await readTargetMachine(target, fresh);
     if (problems.length) {
-      throw new DeviceControlRefusal(
-        'INPUT_UNAVAILABLE',
-        `a slot on ${target.machine} could not be read, so nobody can tell whether the device is free: ${problems.join('; ')}`,
-      );
+      throw new DeviceControlRefusal('INPUT_UNAVAILABLE', unreadableSlot(target.machine, problems));
     }
     return {
       cached: inventory.cached,
@@ -191,19 +264,28 @@ function poolSlotIds(machine: string): string[] {
   return entries.flatMap(({ pool }) => (pool.slots ?? []).map(({ id }) => id));
 }
 
-async function readTargetMachine(target: SlotDevice, refresh: boolean) {
+async function statusRowDevices(machine: string) {
   const { slots } = await loadFleetStatus(false, false);
+  const { devices: configured, problems } = await configuredDevices(
+    slots.filter((row) => row.machine === machine).map(({ slot }) => slot),
+  );
+  return { configured, problems };
+}
+
+async function readTargetMachine(target: SlotDevice, refresh: boolean) {
   const direct = directDeviceMachine(target.slotId) !== undefined;
-  const slotIds = direct
-    ? poolSlotIds(target.machine)
-    : slots.filter((s) => s.machine === target.machine).map(({ slot }) => slot);
   // The tools answer for the host, so any of its slots can ask about a device no slot has.
-  const asking = direct ? slotIds[0] : target.slotId;
+  const asking = direct ? poolSlotIds(target.machine)[0] : target.slotId;
   if (!asking) {
     throw new DeviceControlRefusal('INPUT_UNAVAILABLE', `${target.machine} has no slots.`);
   }
-  const [{ devices: configured, problems }, inventory] = await Promise.all([
-    configuredDevices(slotIds),
+  const [{ configured, problems }, inventory] = await Promise.all([
+    direct
+      ? machineClaims(target.machine).then(({ claims, ...rest }) => ({
+          ...rest,
+          configured: claims,
+        }))
+      : statusRowDevices(target.machine),
     readDeviceInventory(asking, { refresh }),
   ]);
   const source = inventory.sources.find(({ tool }) => tool === PLATFORM_TOOL[target.platform]);
@@ -268,9 +350,15 @@ function withLiveState(
   principal: Principal | undefined,
   owned: ReadonlySet<string> | undefined,
   activeRuns: ReadonlyMap<string, FleetDeviceHolder>,
+  leased: readonly SlotDevice[],
 ): FleetDevice {
   const lease = device.shared && sharedLeaseView(snapshot, device.shared.physicalId, viewer);
-  const slotIds = new Set(device.slots.map(({ slotId }) => slotId));
+  // A run sent here from its own slot's device uses this one, although no slot configures it.
+  const slotIds = new Set(
+    [...device.slots, ...leased.filter((claim) => claimsDevice(claim, device))].map(
+      ({ slotId }) => slotId,
+    ),
+  );
   const own = device.direct && directSlotDevice(device.direct)?.physicalId;
   const control = [...physicalIds, ...(own ? [own] : [])]
     .map(controlOfDevice)
@@ -321,9 +409,9 @@ export async function deviceInventoryFleet(
   const viewer = leaseViewer(ownedPrincipalIds);
   const activeRuns = readActiveRuns(fleet.slots, ownedPrincipalIds);
   return {
-    devices: machines.flatMap(({ devices }) =>
+    devices: machines.flatMap(({ devices, leased }) =>
       devices.map((entry) =>
-        withLiveState(entry, snapshot, viewer, principal, ownedPrincipalIds, activeRuns),
+        withLiveState(entry, snapshot, viewer, principal, ownedPrincipalIds, activeRuns, leased),
       ),
     ),
     machines: machines.map(({ machine }) => machine),

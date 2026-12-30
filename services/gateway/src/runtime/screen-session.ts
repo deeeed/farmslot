@@ -22,6 +22,11 @@ import { onResourceRelaunched } from '../fleet/resource-manager.js';
 import { slotMachine } from '../fleet/slot-storage.js';
 import { getCachedFleet } from '../fleet/state.js';
 
+import {
+  admitDirectCapture,
+  guardDirectCapture,
+  releaseDirectCapture,
+} from './direct-capture-guard.js';
 import { GopCache } from './screen-gop-cache.js';
 import {
   BROWSER_RESOURCE_ID,
@@ -330,6 +335,7 @@ export interface ScreenSubscription {
 /** Attach a viewer. Frames stay gated until `admitScreenSubscription` (after the response). */
 export async function subscribeScreen(req: ScreenSubscribeRequest): Promise<ScreenSubscription> {
   const requestedTier = req.tier ?? 'grid';
+  const direct = await admitDirectCapture(req.slotId, req.resourceId);
   const ss = await sessionFor(req.slotId, req.resourceId, req.platform, requestedTier);
   const sub = createScreenSubscriber(
     {
@@ -346,6 +352,7 @@ export async function subscribeScreen(req: ScreenSubscribeRequest): Promise<Scre
   );
   ss.subscribers.set(sub.handler, sub);
   handlerSessions.set(sub.handler, ss.sessionKey);
+  if (direct) guardDirectCapture(ss.sessionKey, direct, () => killSession(ss.sessionKey));
   log('subscribe', ss.sessionKey, `v${sub.protocolVersion} tier=${requestedTier}`);
   return applyViewerTier(ss, sub, requestedTier);
 }
@@ -478,6 +485,7 @@ function killSession(key: string): void {
   if (!ss) return;
   log('kill', key);
   sessions.delete(key);
+  releaseDirectCapture(key);
   ss.keyframes.dispose();
   for (const handler of [...ss.subscribers.keys()]) removeSubscriber(ss, handler);
   const node = getNode(ss.machine);

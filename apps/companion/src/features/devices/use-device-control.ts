@@ -263,6 +263,9 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
         await perform(client, { slotId, resourceId }, chosen, painted);
     });
 
+  /** Starts a simulator that is already under control: one whose run was stopped first. */
+  const boot = () => runTool(BOOT, undefined);
+
   return {
     session,
     busy,
@@ -271,6 +274,7 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
     image,
     gesture,
     takeOver,
+    boot,
     release,
     runTool,
     closeImage: () => setImage(undefined),

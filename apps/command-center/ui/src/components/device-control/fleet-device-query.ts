@@ -32,10 +32,13 @@ export class FleetDeviceController implements ReactiveController {
 
   readonly reread = (): void => void this.query.retry();
 
+  /** A read already on its way may predate the change. */
+  private readonly rereadAfterChange = (): void => void this.query.retryAfterWrite();
+
   hostConnected(): void {
     this.stop = gateway.subscribe<DeviceControlChangedPayload>(
       Events.DEVICE_CONTROL_CHANGED,
-      this.reread,
+      this.rereadAfterChange,
     );
   }
 

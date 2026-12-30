@@ -121,6 +121,15 @@ function mayNameDevice(slotDevice: SlotDevice, device: FleetDevice): boolean {
   return isEmulatorTransport(device.canonicalId);
 }
 
+/** Whether a slot or a lease names this device, or may mean it. */
+export const claimsDevice = (claim: SlotDevice, device: FleetDevice): boolean =>
+  claim.machine === device.machine &&
+  (claim.identity?.value === device.canonicalId || mayNameDevice(claim, device));
+
+/** Whether a run sent to `claim` would reach a listed device. */
+export const reachesEntry = (claim: SlotDevice, entry: DeviceInventoryEntry): boolean =>
+  draftsOf(claim.machine, [entry]).some((device) => claimsDevice(claim, device));
+
 /** How the node addresses a listed device: an AVD that is off has no address, nor has a phone it cannot drive. */
 function directIdentity(device: FleetDevice): DeviceIdentity | undefined {
   if (device.state === null || device.state === 'available' || isPhysicalIos(device)) return;
@@ -143,16 +152,21 @@ export function directDeviceOwners(
   target: SlotDevice,
   entries: readonly DeviceInventoryEntry[],
   configured: readonly SlotDevice[],
-): { device: FleetDevice; slotIds: string[] } | undefined {
+): { entry: DeviceInventoryEntry; device: FleetDevice; slotIds: string[] } | undefined {
   const device = buildFleetDevices(target.machine, entries, [...configured, target])
     .map((entry) => entry.device)
     .find(({ slots }) => slots.some(({ slotId }) => slotId === target.slotId));
-  if (!device || !directIdentity(device)) return undefined;
+  const entry = entries.find(({ identity }) => identity === device?.canonicalId);
+  if (!device || !entry || !directIdentity(device)) return undefined;
   const slotIds = [
     ...device.slots.map(({ slotId }) => slotId),
-    ...configured.filter((entry) => mayNameDevice(entry, device)).map(({ slotId }) => slotId),
+    ...configured.filter((claim) => mayNameDevice(claim, device)).map(({ slotId }) => slotId),
   ];
-  return { device, slotIds: [...new Set(slotIds)].filter((slotId) => slotId !== target.slotId) };
+  return {
+    entry,
+    device,
+    slotIds: [...new Set(slotIds)].filter((slotId) => slotId !== target.slotId),
+  };
 }
 
 export interface DeviceReach {
