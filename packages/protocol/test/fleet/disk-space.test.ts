@@ -20,18 +20,6 @@ test('disk alert thresholds: warn under 100 GB, critical under 50 GB', () => {
   assert.equal(diskAlertLevel(0), 'critical');
 });
 
-test('a small volume is judged by share, every other one by free bytes', () => {
-  // A 995 GB macOS volume keeps the absolute limits.
-  assert.equal(diskAlertLevel(51 * GB, 995 * GB), 'warn');
-  assert.equal(diskAlertLevel(45 * GB, 995 * GB), 'critical');
-  // Any volume that could hold the byte limits keeps them, matching the dispatch floor.
-  assert.equal(diskAlertLevel(40 * GB, 150 * GB), 'critical');
-  // A 42 GB Linux root is judged by its own size.
-  assert.equal(diskAlertLevel(16 * GB, 42 * GB), 'ok');
-  assert.equal(diskAlertLevel(9 * GB, 42 * GB), 'warn');
-  assert.equal(diskAlertLevel(4 * GB, 42 * GB), 'critical');
-});
-
 test('disk status picks the volume that matters, not the one with the fewest bytes', () => {
   const volume = (path: string, freeGb: number, totalGb: number) => ({
     path,
@@ -54,6 +42,20 @@ test('disk status picks the volume that matters, not the one with the fewest byt
   const fullRoot = host([volume('/', 2, 42), volume('/home', 196, 230)]);
   assert.equal(machineDiskStatus(fullRoot)?.level, 'critical');
   assert.equal(machineDiskStatus(fullRoot)?.path, '/');
+  assert.equal(
+    machineDiskStatus(host([volume('/', 9, 42), volume('/home', 196, 230)]))?.level,
+    'warn',
+  );
+
+  // Only that root is judged by share: a small workload volume keeps the byte limits, which
+  // match the dispatch floor, and so does a small root that holds everything.
+  const smallHome = host([volume('/home', 40, 90), volume('/', 400, 500)]);
+  assert.equal(machineDiskStatus(smallHome)?.level, 'critical');
+  assert.equal(machineDiskStatus(smallHome)?.path, '/home');
+  assert.equal(machineDiskStatus(host([volume('/', 40, 90)]))?.level, 'critical');
+  // The macOS volume that prompted the split of the two cases: 95% used.
+  assert.equal(machineDiskStatus(host([volume('/', 51, 995)]))?.level, 'warn');
+  assert.equal(machineDiskStatus(host([volume('/', 45, 995)]))?.level, 'critical');
 });
 
 function machine(name: string, freeGb: number | undefined, online = true): MachineHealth {

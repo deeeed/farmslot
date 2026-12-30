@@ -9,27 +9,36 @@ export const DISK_GB = 1e9;
 export const DISK_WARN_FREE_BYTES = 100 * DISK_GB;
 /** Free space under which a node shows a critical disk alert. */
 export const DISK_CRITICAL_FREE_BYTES = 50 * DISK_GB;
-/**
- * Limits for a volume too small to ever reach the byte limits, like a separate Linux root
- * partition: the free share of its own size.
- */
-export const SMALL_DISK_WARN_FREE_RATIO = 0.25;
-export const SMALL_DISK_CRITICAL_FREE_RATIO = 0.15;
+/** Limits for a small root partition beside the workload volumes: the free share of its size. */
+export const SMALL_ROOT_WARN_FREE_RATIO = 0.25;
+export const SMALL_ROOT_CRITICAL_FREE_RATIO = 0.15;
 /** Free space a node keeps before it takes a new dispatch, unless the gateway configures another floor. */
 export const DISPATCH_DISK_FLOOR_DEFAULT_GB = 50;
 
 export type DiskAlertLevel = 'ok' | 'warn' | 'critical';
 
-const isSmallVolume = (totalBytes: number) => totalBytes < DISK_WARN_FREE_BYTES;
-
-/** Without a volume size the byte limits apply. */
-export function diskAlertLevel(freeBytes: number, totalBytes = Infinity): DiskAlertLevel {
-  const [warn, critical] = isSmallVolume(totalBytes)
-    ? [totalBytes * SMALL_DISK_WARN_FREE_RATIO, totalBytes * SMALL_DISK_CRITICAL_FREE_RATIO]
-    : [DISK_WARN_FREE_BYTES, DISK_CRITICAL_FREE_BYTES];
-  if (freeBytes < critical) return 'critical';
-  if (freeBytes < warn) return 'warn';
+export function diskAlertLevel(freeBytes: number): DiskAlertLevel {
+  if (freeBytes < DISK_CRITICAL_FREE_BYTES) return 'critical';
+  if (freeBytes < DISK_WARN_FREE_BYTES) return 'warn';
   return 'ok';
+}
+
+/**
+ * A root partition too small to ever clear the byte limits, on a host whose home or stores sit on
+ * another volume. A volume that holds the workload keeps the byte limits at any size.
+ */
+function isSmallRoot(volume: NodeDiskVolume, volumes: readonly NodeDiskVolume[]): boolean {
+  return volume.path === '/' && volumes.length > 1 && volume.totalBytes < DISK_WARN_FREE_BYTES;
+}
+
+function volumeAlertLevel(
+  volume: NodeDiskVolume,
+  volumes: readonly NodeDiskVolume[],
+): DiskAlertLevel {
+  if (!isSmallRoot(volume, volumes)) return diskAlertLevel(volume.freeBytes);
+  const freeRatio = volume.freeBytes / volume.totalBytes;
+  if (freeRatio < SMALL_ROOT_CRITICAL_FREE_RATIO) return 'critical';
+  return freeRatio < SMALL_ROOT_WARN_FREE_RATIO ? 'warn' : 'ok';
 }
 
 export function formatDiskBytes(bytes: number): string {
@@ -49,15 +58,14 @@ const LEVEL_RANK = { ok: 0, warn: 1, critical: 2 } as const;
 
 /**
  * The volume a machine's disk status describes: the worst alert first. At the same level a
- * workload-sized volume comes before a small system partition, then the least free one.
+ * workload volume comes before a small root partition, then the least free one.
  */
 function reportedVolume(volumes: readonly NodeDiskVolume[]): NodeDiskVolume | undefined {
-  const rank = (volume: NodeDiskVolume) =>
-    LEVEL_RANK[diskAlertLevel(volume.freeBytes, volume.totalBytes)];
+  const rank = (volume: NodeDiskVolume) => LEVEL_RANK[volumeAlertLevel(volume, volumes)];
   return [...volumes].sort(
     (a, b) =>
       rank(b) - rank(a) ||
-      Number(isSmallVolume(a.totalBytes)) - Number(isSmallVolume(b.totalBytes)) ||
+      Number(isSmallRoot(a, volumes)) - Number(isSmallRoot(b, volumes)) ||
       a.freeBytes - b.freeBytes,
   )[0];
 }
@@ -66,10 +74,11 @@ function reportedVolume(volumes: readonly NodeDiskVolume[]): NodeDiskVolume | un
 export function machineDiskStatus(machine: MachineHealth | undefined): MachineDiskStatus | null {
   const system = machine?.online ? machine.system : undefined;
   if (system?.diskFreeBytes === undefined || system.diskTotalBytes === undefined) return null;
-  const volume = reportedVolume(system.diskVolumes ?? []);
+  const volumes = system.diskVolumes ?? [];
+  const volume = reportedVolume(volumes);
   if (volume)
     return {
-      level: diskAlertLevel(volume.freeBytes, volume.totalBytes),
+      level: volumeAlertLevel(volume, volumes),
       freeBytes: volume.freeBytes,
       totalBytes: volume.totalBytes,
       usedPercent: volume.usedPercent,
@@ -77,7 +86,7 @@ export function machineDiskStatus(machine: MachineHealth | undefined): MachineDi
     };
   // An older node reports only its tightest volume.
   return {
-    level: diskAlertLevel(system.diskFreeBytes, system.diskTotalBytes),
+    level: diskAlertLevel(system.diskFreeBytes),
     freeBytes: system.diskFreeBytes,
     totalBytes: system.diskTotalBytes,
     usedPercent: system.diskUsedPercent ?? system.diskPercent,
