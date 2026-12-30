@@ -43,6 +43,9 @@ const CLEAR_HOLD_MS = 50;
 const MAX_CLEAR_CHARS = 256;
 const MAX_WRITTEN_STREAMS = 16;
 
+/** Erases everything, erases from the top left, or scrolls a region that starts at the top away. */
+const FULL_CLEAR_RE = /\x1b\[2J|\x1b\[(?:1;1)?H\x1b\[0?J|\x1b\[1;(\d+)r\x1b\[\1S/u;
+
 /**
  * True for output that clears the screen and draws nothing. tmux forwards a program's clear at once
  * and the new screen when the program has finished it, so a viewer would show a blank screen between.
@@ -50,7 +53,7 @@ const MAX_WRITTEN_STREAMS = 16;
 function onlyClearsScreen(text: string): boolean {
   return (
     text.length <= MAX_CLEAR_CHARS &&
-    /\x1b\[\d*[JS]/u.test(text) &&
+    FULL_CLEAR_RE.test(text) &&
     text.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, '') === ''
   );
 }

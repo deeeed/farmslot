@@ -23,7 +23,7 @@ function watchRepaints(bench, element, ms, rows) {
   return new Promise((resolve) => {
     let previous = '';
     const look = () => {
-      const shown = [...bench.screen().matchAll(/frame (\d+)/g)].map((match) => match[1]);
+      const shown = [...bench.screen().matchAll(/frame (\d+) x{70}/g)].map((match) => match[1]);
       const state = shown.join();
       if (state !== previous) {
         previous = state;

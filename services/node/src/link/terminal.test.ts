@@ -90,7 +90,7 @@ test('a cleared screen travels with what replaces it, and alone when nothing doe
       argv: [
         process.execPath,
         '-e',
-        `const w=(s)=>process.stdout.write(s);w("OLD");setTimeout(()=>{w("${clear}");setTimeout(()=>{w("NEW");setTimeout(()=>w("${clear}"),100)},10)},100);setInterval(()=>{},1000)`,
+        `const w=(s)=>process.stdout.write(s);w("OLD");setTimeout(()=>{w("${clear}");setTimeout(()=>{w("NEW");setTimeout(()=>{w("\\x1b[1;39r\\x1b[1S");setTimeout(()=>{w("NEXT");setTimeout(()=>w("${clear}"),100)},15)},100)},10)},100);setInterval(()=>{},1000)`,
       ],
       cwd: tmpdir(),
       timeoutMs: 5000,
@@ -109,5 +109,9 @@ test('a cleared screen travels with what replaces it, and alone when nothing doe
   assert.ok(
     updates.some((text) => text.includes('\x1b[39S') && text.includes('NEW')),
     JSON.stringify(updates),
+  );
+  assert.ok(
+    updates.some((text) => text.includes('\x1b[1S') && !text.includes('NEXT')),
+    `a scroll by one line is not held: ${JSON.stringify(updates)}`,
   );
 });
