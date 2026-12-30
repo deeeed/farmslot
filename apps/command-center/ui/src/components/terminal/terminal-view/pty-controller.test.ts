@@ -140,13 +140,14 @@ test('a layout change asks for a PTY size only when the size changed or the last
 });
 
 test('leaving select mode undoes its resize on the terminal it shrank, whatever the view shows', async () => {
-  const leaveSelectMode = async (during: (host: TerminalViewHost) => void) => {
+  const leaveSelectMode = async (during: (host: TerminalViewHost) => void, refuse = false) => {
     const { host } = attachedHost(120);
     host._terminal = Object.assign(host._terminal!, { focus: () => undefined });
     host._selectMode = true;
     resized = () => {
       resized = () => undefined;
       queueMicrotask(() => during(host));
+      if (refuse) throw new Error('refused');
     };
     sizes.length = targets.length = 0;
     toggleSelectMode(host);
@@ -169,10 +170,8 @@ test('leaving select mode undoes its resize on the terminal it shrank, whatever 
     Object.assign(host._terminal!, { cols: 90 });
   });
   assert.deepEqual(switched.sizes, restored);
-  const refused = await leaveSelectMode(() => {
-    resized = () => {
-      throw new Error('refused');
-    };
-  });
-  assert.equal(refused.attachment?.cols, undefined, 'a refused restore is asked for again');
+  const refused = await leaveSelectMode(() => undefined, true);
+  assert.deepEqual(refused.sizes, restored, 'a shrink that failed may still have happened');
+  for (const { attachment } of [wider, refused])
+    assert.equal(attachment?.cols, undefined, 'the next layout change asks for its size again');
 });

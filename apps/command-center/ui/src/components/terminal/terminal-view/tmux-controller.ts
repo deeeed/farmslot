@@ -175,16 +175,17 @@ function bouncePtySize(host: TerminalViewHost, { cols, rows }: { cols: number; r
   const restore = () => {
     const shown = JSON.stringify(host._targetParams()) === JSON.stringify(target);
     const size = (shown && host._terminal) || { cols, rows };
-    gateway.request(method, { ...target, cols: size.cols, rows: size.rows }).catch((err) => {
-      host._warn('resize restore', err);
-      // The PTY kept another size, so the next layout change asks again.
-      if (attachment) attachment.cols = undefined;
-    });
+    // Either request may fail or cross a layout change, so the next one asks for its size again.
+    if (attachment) attachment.cols = undefined;
+    gateway
+      .request(method, { ...target, cols: size.cols, rows: size.rows })
+      .catch((err) => host._warn('resize restore', err));
   };
   gateway
     .request(method, { ...target, cols: cols - 1, rows })
-    .then(() => setTimeout(restore, 50))
-    .catch((err) => host._warn('resize shrink', err));
+    // It may have reached tmux all the same, so it is undone too.
+    .catch((err) => host._warn('resize shrink', err))
+    .then(() => setTimeout(restore, 50));
 }
 
 export function toggleSelectMode(host: TerminalViewHost): void {
