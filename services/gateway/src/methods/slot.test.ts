@@ -160,9 +160,10 @@ test('ensureSlotReachable probes and reports a reachable remote slot', async () 
     },
   );
 
+  // No pool file names gohan, so its slots do not use the link.
   assert.deepEqual(steps, [
     ['node-link', 'Checking node gohan...'],
-    ['node-link', 'Connected via node-link to gohan'],
+    ['node-link', 'Connected to gohan, but node-link is off for it'],
   ]);
   assert.deepEqual(probeCalls, ['echo ok']);
 });

@@ -312,6 +312,6 @@ test('a connected node with its link turned off fails the program probe', async 
   await writeFile(poolFile, JSON.stringify({ ...pool, env: { FARMSLOT_NODE_LINK_ENABLED: '0' } }));
   const { checks } = await withoutSsh(() => slotCheck({ slotId: SLOT }, emit));
   assert.equal(checks[0]!.status, 'pass');
-  assert.equal(checks[0]!.detail, `Connected to ${MACHINE}, but its pool file turns node-link off`);
+  assert.equal(checks[0]!.detail, `Connected to ${MACHINE}, but node-link is off for it`);
   await withoutSsh(() => assert.rejects(probeRemotePath(SLOT), { code: 'NODE_LINK_DISABLED' }));
 });

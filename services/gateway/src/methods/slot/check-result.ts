@@ -1,7 +1,7 @@
 import type { SlotCheckResult, SlotHealth, SlotStatus } from '@farmslot/protocol';
 
 import type { SlotVars } from '../../core/index.js';
-import { nodeLinkTurnedOff } from '../../fleet/node-link-policy.js';
+import { usesNodeLink } from '../../fleet/node-link-policy.js';
 import {
   isNodeRequestNotAcceptedError,
   isNodeTransportUnavailableError,
@@ -22,9 +22,9 @@ const LIVE_HEALTH_FIELD: Readonly<Record<string, keyof SlotHealth>> = {
 
 /** How a node that ran the probe was reached, for slot check and prepare. */
 export function nodeConnectedDetail(machine: string): string {
-  return nodeLinkTurnedOff(machine)
-    ? `Connected to ${machine}, but its pool file turns node-link off`
-    : `Connected via node-link to ${machine}`;
+  return usesNodeLink(machine)
+    ? `Connected via node-link to ${machine}`
+    : `Connected to ${machine}, but node-link is off for it`;
 }
 
 /** Only a missing or lost connection is offline: a slow or draining node still has one. */

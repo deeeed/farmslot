@@ -8,6 +8,7 @@ import {
   nodeLinkOffline,
   NodeRequestNotAcceptedError,
   NodeRpcTimeoutError,
+  NodeTransportUnavailableError,
 } from '../../fleet/node-transport-errors.js';
 
 import { nodeProbeFailureDetail, slotCheckResult } from './check-result.js';
@@ -113,6 +114,7 @@ test('only a node without a connection is reported offline', () => {
   for (const error of [
     new NodeRpcTimeoutError('m', 5_000),
     new NodeRequestNotAcceptedError('m', 'draining'),
+    new NodeTransportUnavailableError('m', 'connection-replaced', 'replaced'),
     new Error('refused'),
   ])
     assert.equal(detail(error), `Node check failed on m: ${error.message}`);
