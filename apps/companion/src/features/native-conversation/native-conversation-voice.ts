@@ -45,7 +45,7 @@ async function editSaved(
 }
 
 /** Moves what the composer holds into a voice message, so the next message can be written. */
-export function holdComposer(ctx: ActionExecutionContext): VoiceClipHeldDraft {
+function holdComposer(ctx: ActionExecutionContext): VoiceClipHeldDraft {
   const { drafts, attachments } = ctx;
   const held: VoiceClipHeldDraft = {
     draft: drafts.draftRef.current,
@@ -65,7 +65,7 @@ export function holdComposer(ctx: ActionExecutionContext): VoiceClipHeldDraft {
 }
 
 /** Clears what a voice message took from its conversation's saved draft, unless that has changed. */
-export async function clearHeldDraft({ storageKey, draft }: VoiceClipHeldDraft): Promise<void> {
+async function clearHeldDraft({ storageKey, draft }: VoiceClipHeldDraft): Promise<void> {
   if (storageKey === undefined) return;
   await editSaved(storageKey, (saved) =>
     (saved.draft ?? '') === draft ? { ...saved, draft: '', pastes: undefined } : saved,
@@ -73,7 +73,7 @@ export async function clearHeldDraft({ storageKey, draft }: VoiceClipHeldDraft):
 }
 
 /** Gives a discarded voice message's typed text and files back, before what was typed since. */
-export function restoreComposer(ctx: ActionExecutionContext, held: VoiceClipHeldDraft): void {
+function restoreComposer(ctx: ActionExecutionContext, held: VoiceClipHeldDraft): void {
   const { drafts, attachments } = ctx;
   drafts.setPastes([...held.pastes, ...drafts.pastesRef.current]);
   drafts.setReply(drafts.replyRef.current ?? held.reply);
@@ -85,14 +85,14 @@ export function restoreComposer(ctx: ActionExecutionContext, held: VoiceClipHeld
 }
 
 /** Adds a clip's text after what is typed. Call `saveDraft` next: this save is not awaited. */
-export function addToDraft({ drafts }: ActionExecutionContext, clip: VoiceClip): void {
+function addToDraft({ drafts }: ActionExecutionContext, clip: VoiceClip): void {
   const draft = drafts.draftRef.current;
   if (!draftLacksVoiceText(clip, draft)) return;
   drafts.setDraftAction(mergeDictatedTranscript(draft, clip.transcript ?? ''));
 }
 
 /** Rejects when the draft is not on disk, unlike the save the composer runs while typing. */
-export function saveDraft({ drafts }: ActionExecutionContext): Promise<void> {
+function saveDraft({ drafts }: ActionExecutionContext): Promise<void> {
   return drafts.persist(drafts.draftRef.current, drafts.responsesRef.current);
 }
 
@@ -136,10 +136,10 @@ async function buildVoiceCommand(
  * The clip shows and retries its own failure, so no outbox lists the message as well: neither this
  * conversation's, nor one saved under another route to the same session.
  */
-export async function leaveOutboxes(
+async function leaveOutboxes(
   ctx: ActionExecutionContext,
   commandId: string,
-  outboxKeys: readonly string[] = [ctx.storageKey],
+  outboxKeys: readonly string[],
 ): Promise<void> {
   const { drafts, storageKey } = ctx;
   const others = (items: PendingCommand[] = []) =>
@@ -164,7 +164,7 @@ export async function leaveOutboxes(
  * Sends a transcribed clip with what the composer held for it, leaving the composer alone. Every
  * attempt repeats one command, which the host accepts once.
  */
-export async function runVoiceSend(
+async function runVoiceSend(
   ctx: ActionExecutionContext,
   clip: VoiceClip,
 ): Promise<VoiceSendOutcome> {
@@ -203,4 +203,20 @@ export async function runVoiceSend(
     await leaveOutboxes(ctx, clip.commandId, clip.outboxKeys);
     return { status: 'failed', error: `Could not send: ${errorMessage(cause)}`, rejected: false };
   }
+}
+
+/** What a conversation does for its voice clips. */
+export function voiceActions(ctx: ActionExecutionContext) {
+  return {
+    /** Sends a transcribed recording; the composer keeps what is being typed. */
+    sendVoice: (clip: VoiceClip) => runVoiceSend(ctx, clip),
+    holdForVoice: () => holdComposer(ctx),
+    restoreFromVoice: (held: VoiceClipHeldDraft) => restoreComposer(ctx, held),
+    clearHeldDraft,
+    addVoiceText: (clip: VoiceClip) => addToDraft(ctx, clip),
+    saveVoiceText: () => saveDraft(ctx),
+    dropVoiceCommand: ({ commandId, outboxKeys }: VoiceClip) =>
+      leaveOutboxes(ctx, commandId, outboxKeys),
+    voiceOutboxKey: () => ctx.storageKey,
+  };
 }
