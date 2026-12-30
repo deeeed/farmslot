@@ -172,7 +172,7 @@ export function buildDictationWaveformBars(
 }
 
 /**
- * Evaluate whether on-device Sherpa ASR runtime and model are ready for 1-tap dictation.
+ * Evaluate whether the on-device ASR runtime and model are ready for 1-tap dictation.
  */
 export function resolveLocalVoiceReadiness(input: LocalVoiceReadinessInput): LocalVoiceReadiness {
   if (input.runtimeReady === false) {

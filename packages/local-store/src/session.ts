@@ -25,6 +25,8 @@ export interface StoredResourceCacheOptions {
   contentBudgetBytes?: number;
   maxInactiveEntries?: number;
   runListRowView?: RunListViewMode;
+  /** Reads full rows from a gateway whose summary rows are older than this revision. */
+  runListSummaryRevision?: number;
   /** Bundled with the client, or loaded with the views that read conversations. */
   conversationRuntime: NativeConversationRuntimeSource;
   client: ResourceClientConnection;
@@ -49,6 +51,7 @@ function cacheSizeOptions(options: StoredResourceCacheOptions) {
     contentBudgetBytes: options.contentBudgetBytes,
     maxInactiveEntries: options.maxInactiveEntries,
     runListRowView: options.runListRowView,
+    runListSummaryRevision: options.runListSummaryRevision,
     conversationRuntime: options.conversationRuntime,
   };
 }

@@ -1,0 +1,3 @@
+- Added TinyASR as an on-device speech-to-text model for dictation and voice instructions: a 34 MB download that takes 38.6 MB on the phone. It is the recommended model and the default when you have not chosen one; a Whisper, Qwen3 or Gateway choice you saved is kept.
+- Dictation can now be cancelled while it is being transcribed. With TinyASR this also stops the transcription instead of letting it finish in the background.
+- Voice model settings no longer let you switch or reset a model while a test is running, so a result always belongs to the model shown.

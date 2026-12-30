@@ -22,6 +22,7 @@ import {
   type QueryEntry,
   queryError,
   type ReadReply,
+  runListRowView,
   stampCovers,
 } from './types.js';
 
@@ -129,7 +130,7 @@ async function readRunListViewImpl(
   }
   // A view whose summaries the version reply cannot answer keeps its own full read.
   const requestParams =
-    state.options.runListRowView === 'summary' && params.view === undefined
+    runListRowView(state) === 'summary' && params.view === undefined
       ? { ...params, view: 'summary' as const }
       : params;
   return metrics.request<RunListResult>(Methods.RUN_LIST, requestParams, signal);
@@ -229,7 +230,10 @@ export function createRunListController(
       );
     },
     maxBodyBytes: resourceQuery(Methods.RUN_LIST).maxBytes,
-    rowView: state.options.runListRowView,
+    // Read each time: it follows the connected gateway.
+    get rowView() {
+      return runListRowView(state);
+    },
   });
 
   let runListLoad: { store: ResourceStore; promise: Promise<void> } | undefined;

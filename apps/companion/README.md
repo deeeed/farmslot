@@ -71,7 +71,7 @@ The source must sit in the run's task-dir `artifacts/` outside dot-directories, 
 does not list. When Companion is paired with a gateway other than the slot sandbox, set
 `FARMSLOT_GATEWAY` and `FARMSLOT_GATEWAY_PROFILE` so the recipe reads the run back from that gateway.
 
-Workspace installs skip Sherpa's native-binary download. Native Expo prebuild, local `yarn ios` / `yarn android`, and EAS native builds fetch and validate those prebuilts explicitly, before CocoaPods or compilation. A download outage stops that native build, while install, Metro, OTA and quality checks do not invoke the downloader.
+Workspace installs skip Sherpa's native-binary download. Native Expo prebuild, local `yarn ios` / `yarn android`, and EAS native builds fetch and validate those prebuilts explicitly, before CocoaPods or compilation. A download outage stops that native build, while install, Metro, OTA and quality checks do not invoke the downloader. TinyASR's native library is downloaded by its own podspec and Gradle module during a native build, pinned by checksum.
 
 ## Scripts
 

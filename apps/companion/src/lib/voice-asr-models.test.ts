@@ -16,11 +16,18 @@ import {
   getVoiceAsrStorageRequirementLabel,
   normalizeVoiceAsrTextForMatch,
   resolveVoiceAsrModelPreference,
+  type SherpaVoiceAsrModel,
   voiceAsrTranscriptMatchesExpected,
 } from './voice-asr-models';
 
+function getSherpaModel(id: string): SherpaVoiceAsrModel {
+  const model = getVoiceAsrModel(id);
+  assert.ok(model.engine === 'sherpa');
+  return model;
+}
+
 test('Whisper ASR model requires encoder decoder and tokens files', () => {
-  const model = getVoiceAsrModel('whisper-tiny-en');
+  const model = getSherpaModel('whisper-tiny-en');
 
   assert.deepEqual(getVoiceAsrRequiredRelativePaths(model), [
     'tiny.en-encoder.int8.onnx',
@@ -31,7 +38,7 @@ test('Whisper ASR model requires encoder decoder and tokens files', () => {
 });
 
 test('Qwen3 ASR model requires tokenizer contents, not only tokenizer directory', () => {
-  const model = getVoiceAsrModel('qwen3-asr-0.6B-int8-2026-03-25');
+  const model = getSherpaModel('qwen3-asr-0.6B-int8-2026-03-25');
 
   assert.deepEqual(getVoiceAsrRequiredRelativePaths(model), [
     'encoder.int8.onnx',
@@ -55,7 +62,8 @@ test('formatVoiceAsrModelSize keeps compact mobile labels', () => {
 });
 
 test('voice ASR model badges distinguish quick setup from quality download', () => {
-  assert.equal(getVoiceAsrModelBadge(getVoiceAsrModel('whisper-tiny-en')), 'Quick default');
+  assert.equal(getVoiceAsrModelBadge(getVoiceAsrModel('whisper-tiny-en')), 'Quick setup');
+  assert.equal(getVoiceAsrModelBadge(getVoiceAsrModel('tinyasr-en-ru-uk')), 'Recommended');
   assert.equal(
     getVoiceAsrModelBadge(getVoiceAsrModel('qwen3-asr-0.6B-int8-2026-03-25')),
     'Quality heavy',
@@ -134,6 +142,14 @@ test('voice ASR preference resolver uses configured, stored, current, then defau
   );
   assert.equal(
     resolveVoiceAsrModelPreference({ currentModelId: 'unknown' }).modelId,
+    'tinyasr-en-ru-uk',
+  );
+  assert.equal(resolveVoiceAsrModelPreference({}).modelId, 'tinyasr-en-ru-uk');
+  assert.equal(
+    resolveVoiceAsrModelPreference({
+      storedModelId: 'whisper-tiny-en',
+      currentModelId: 'tinyasr-en-ru-uk',
+    }).modelId,
     'whisper-tiny-en',
   );
 });
@@ -147,6 +163,10 @@ test('voice ASR downloads reserve space for archive and extraction', () => {
 });
 
 test('voice ASR storage labels include download and free-space requirements', () => {
+  assert.equal(
+    getVoiceAsrStorageRequirementLabel(getVoiceAsrModel('tinyasr-en-ru-uk')),
+    '34 MB download · 101 MB free required',
+  );
   assert.equal(
     getVoiceAsrStorageRequirementLabel(getVoiceAsrModel('whisper-tiny-en')),
     '113 MB download · 339 MB free required',

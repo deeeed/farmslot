@@ -4,6 +4,7 @@
 // Every full `Run` satisfies `RunListRow`, so old cached fat rows and new slim rows are
 // both valid `RunListRow` values.
 import type { AgentContext } from '../contracts/agents.js';
+import type { HarnessProfile } from '../contracts/harness-profile.js';
 import type { ReviewWorkspaceSubject } from '../contracts/review-workspace.js';
 import type {
   ReadyGatePayload,
@@ -13,6 +14,7 @@ import type {
   RunDecision,
   RunDecisionPayload,
   RunEngineState,
+  RunGrade,
   RunMetrics,
   RunReviewResult,
   RunTicketData,
@@ -23,6 +25,13 @@ import type { RunEvidenceSummary } from './evidence-summary.js';
 
 /** Projection depth for list RPCs (`full` preserves standard list rows; `summary` sheds detail-only bloat). */
 export type RunListViewMode = 'full' | 'summary';
+
+/**
+ * Raise when a summary row starts to carry something a client needs. It is part of every row's
+ * version, so rows kept from an earlier gateway are read again, and gateways advertise it in
+ * `resourceChanges.summaryRows`. 2: eval trial identity, harness profile and worker effort.
+ */
+export const RUN_LIST_SUMMARY_REVISION = 2;
 
 // ─── Decisions and engine state ──────────────────────────────────────────────
 //
@@ -72,11 +81,15 @@ export interface EvalFixRounds {
   state: 'waiting' | 'running' | 'pass' | 'issues';
 }
 
+type StoredEvalExperiment = NonNullable<RunEngineState['evalExperiment']>;
+
 /**
- * An eval trial link on a list row; a summary row keeps only the operator's display metadata, the
- * setup its full record holds and, for a trial that opted in to them, its fix round count.
+ * An eval trial link on a list row; a summary row keeps only what eval screens match and group
+ * trials by, the operator's display metadata, the setup its full record holds and, for a trial
+ * that opted in to them, its fix round count.
  */
-export type RunListEvalExperiment = Partial<NonNullable<RunEngineState['evalExperiment']>> & {
+export type RunListEvalExperiment = Partial<Omit<StoredEvalExperiment, 'blind'>> & {
+  blind?: Partial<NonNullable<StoredEvalExperiment['blind']>>;
   fixRounds?: EvalFixRounds;
   setup?: EvalTrialSetup;
 };
@@ -161,7 +174,13 @@ export type RunListRow = Omit<
   | 'ticketData'
   | 'reviewResult'
   | 'reviewWorkspaceSubject'
+  | 'harnessProfile'
+  | 'grade'
 > & {
+  /** A finished run's summary row leaves the grade's rationale out. */
+  grade?: Omit<RunGrade, 'rationale'> & Partial<RunGrade>;
+  /** A summary row names the profile by its id alone. */
+  harnessProfile?: Pick<HarnessProfile, 'id'> & Partial<HarnessProfile>;
   decisions: RunListDecision[];
   engineState?: RunListEngineState;
   agentContexts?: RunListAgentContext[];

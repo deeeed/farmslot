@@ -24,6 +24,7 @@ import {
   type PairingExchangeParams,
   type RequestFrame,
   ReviewQaConfigurationError,
+  RUN_LIST_SUMMARY_REVISION,
 } from '@farmslot/protocol';
 import {
   entitySyncRead,
@@ -856,6 +857,7 @@ async function dispatchMessage(
           version: 1,
           epoch: resourceRevisions.epoch,
           versionLists: true,
+          summaryRows: RUN_LIST_SUMMARY_REVISION,
           entitySync: true,
           observedReads: 1,
           workspaceReads: 1,

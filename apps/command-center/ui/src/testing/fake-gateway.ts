@@ -30,6 +30,8 @@ export interface FakeGateway {
   resourceEpoch?: string;
   /** The `resourceChanges.versionLists` capability the next `auth.connect` reply advertises. */
   versionLists?: boolean;
+  /** The `resourceChanges.summaryRows` revision it advertises; an older gateway names none. */
+  summaryRows?: number;
   responseForRequest?: (request: FakeGatewayRequest) => FakeGatewayResponse | undefined;
   beforeRestore?: () => void | Promise<void>;
   /** Every socket the client opened, oldest first. */
@@ -47,6 +49,16 @@ export interface FakeGateway {
   /** Close the newest socket the way a gateway restart does. */
   restart(): void;
 }
+
+/** The resource capability of the `auth.connect` reply, once the test names an epoch. */
+const resourceChanges = ({
+  resourceEpoch: epoch,
+  versionLists = false,
+  summaryRows,
+}: FakeGateway) =>
+  epoch
+    ? { resourceChanges: { version: 1, epoch, versionLists, summaryRows, observedReads: 1 } }
+    : {};
 
 const GLOBAL_KEYS = [
   'window',
@@ -124,16 +136,7 @@ export function installFakeGateway(t: AfterHookHost, principalId = 'operator'): 
                 ...(fake.resourceEpoch ? { authMode: 'token' } : {}),
                 capabilities: {
                   workspaceAccess: 'farm',
-                  ...(fake.resourceEpoch
-                    ? {
-                        resourceChanges: {
-                          version: 1,
-                          epoch: fake.resourceEpoch,
-                          versionLists: fake.versionLists ?? false,
-                          observedReads: 1,
-                        },
-                      }
-                    : {}),
+                  ...resourceChanges(fake),
                 },
                 principal: {
                   id: fake.principalId,

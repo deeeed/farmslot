@@ -10,7 +10,11 @@ import {
   type DraftStore,
   openIndexedDbDraftStorage,
 } from '@farmslot/local-store/drafts';
-import type { GatewayWorkspaceAccess, Run } from '@farmslot/protocol';
+import {
+  type GatewayWorkspaceAccess,
+  type Run,
+  RUN_LIST_SUMMARY_REVISION,
+} from '@farmslot/protocol';
 import {
   type ContentPrefetchTarget,
   createResourceCacheTransport,
@@ -45,6 +49,8 @@ function reportCloseError(error: unknown): void {
 }
 const owner = new ResourceCacheOwner({
   contentBudgetBytes: 2 * 1024 * 1024 * 1024,
+  runListRowView: 'summary',
+  runListSummaryRevision: RUN_LIST_SUMMARY_REVISION,
   conversationRuntime: lazyConversationRuntime,
   identities(gatewayUrl, profileId) {
     const key = resourceIdentityStorageKey(gatewayUrl, profileId);

@@ -21,6 +21,7 @@ export interface VoiceSettingsSheetBodyProps {
   voiceModelStatusColor: string;
   voiceModelSelectionLocked: boolean;
   voiceRuntimePending: boolean;
+  voiceModelBusy: boolean;
   voiceModelActionBlocked: boolean;
   isDownloadingVoiceModel: boolean;
   isResettingVoiceModel: boolean;
@@ -48,6 +49,78 @@ export interface VoiceSettingsSheetBodyProps {
   onResetVoiceModel: () => void;
 }
 
+function VoiceModelChoices({
+  selectedModelId,
+  selectionLocked,
+  disabled,
+  onSelect,
+}: {
+  selectedModelId: string;
+  selectionLocked: boolean;
+  disabled: boolean;
+  onSelect: (modelId: string) => void;
+}) {
+  return (
+    <View style={styles.modelChoices}>
+      {VOICE_ASR_MODELS.map((model) => {
+        const selected = model.id === selectedModelId;
+        return (
+          <Pressable
+            key={model.id}
+            testID={`voice-model-${model.id}`}
+            style={[
+              styles.modelChoice,
+              selected && styles.modelChoiceActive,
+              selectionLocked && styles.disabledButton,
+            ]}
+            onPress={() => onSelect(model.id)}
+            disabled={disabled}
+          >
+            <Text style={[styles.modelName, selected && styles.modelNameActive]} numberOfLines={1}>
+              {model.name}
+            </Text>
+            <Text style={styles.modelMeta} numberOfLines={2}>
+              {getVoiceAsrModelBadge(model)} · {getVoiceAsrStorageRequirementLabel(model)}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function VoiceModelStatusDetail({
+  state,
+  message,
+  failed,
+  runtimeState,
+}: {
+  state: VoiceAsrModelState;
+  message: string | null;
+  failed: boolean;
+  runtimeState: VoiceCopilotRuntimeState | null;
+}) {
+  return (
+    <View style={styles.statusDetailCard}>
+      <Text style={styles.statusDetailTitle}>
+        {state.model.name} · {getVoiceAsrModelSourceLabel(state.source)}
+      </Text>
+      <Text
+        testID="voice-model-message"
+        style={[styles.statusMessage, failed ? styles.statusError : styles.statusOk]}
+      >
+        {message ?? state.message}
+      </Text>
+      {state.progress != null && state.status !== 'ready' ? (
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressFill, { width: `${Math.round(state.progress * 100)}%` }]} />
+        </View>
+      ) : null}
+      {runtimeState ? <Text style={styles.runtimeText}>{runtimeState.message}</Text> : null}
+    </View>
+  );
+}
+
 export function VoiceSettingsSheetBody({
   selectedVoiceModel,
   selectedVoiceModelId,
@@ -57,6 +130,7 @@ export function VoiceSettingsSheetBody({
   voiceModelStatusColor,
   voiceModelSelectionLocked,
   voiceRuntimePending,
+  voiceModelBusy,
   voiceModelActionBlocked,
   isDownloadingVoiceModel,
   isResettingVoiceModel,
@@ -168,7 +242,7 @@ export function VoiceSettingsSheetBody({
       <View style={styles.sectionCard}>
         <View style={styles.headerRow}>
           <View style={styles.headerCopy}>
-            <Text style={styles.cardTitle}>On-Device Sherpa ASR</Text>
+            <Text style={styles.cardTitle}>On-Device Transcription</Text>
             <Text style={styles.helperText} numberOfLines={1}>
               {selectedVoiceModel.name} · {getVoiceAsrModelBadge(selectedVoiceModel)}
             </Text>
@@ -181,68 +255,26 @@ export function VoiceSettingsSheetBody({
           </View>
         </View>
 
-        <View style={styles.modelChoices}>
-          {VOICE_ASR_MODELS.map((model) => {
-            const selected = model.id === selectedVoiceModelId;
-            return (
-              <Pressable
-                key={model.id}
-                style={[
-                  styles.modelChoice,
-                  selected && styles.modelChoiceActive,
-                  voiceModelSelectionLocked && styles.disabledButton,
-                ]}
-                onPress={() => onSelectVoiceModel(model.id)}
-                disabled={
-                  voiceModelSelectionLocked || isDownloadingVoiceModel || isResettingVoiceModel
-                }
-              >
-                <Text
-                  style={[styles.modelName, selected && styles.modelNameActive]}
-                  numberOfLines={1}
-                >
-                  {model.name}
-                </Text>
-                <Text style={styles.modelMeta} numberOfLines={2}>
-                  {getVoiceAsrModelBadge(model)} · {getVoiceAsrStorageRequirementLabel(model)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <VoiceModelChoices
+          selectedModelId={selectedVoiceModelId}
+          selectionLocked={voiceModelSelectionLocked}
+          disabled={voiceModelSelectionLocked || voiceModelBusy}
+          onSelect={onSelectVoiceModel}
+        />
 
         {showVoiceModelStatusDetail && voiceModelState ? (
-          <View style={styles.statusDetailCard}>
-            <Text style={styles.statusDetailTitle}>
-              {voiceModelState.model.name} · {getVoiceAsrModelSourceLabel(voiceModelState.source)}
-            </Text>
-            <Text
-              style={[
-                styles.statusMessage,
-                voiceModelMessageFailed ? styles.statusError : styles.statusOk,
-              ]}
-            >
-              {voiceModelMessage ?? voiceModelState.message}
-            </Text>
-            {voiceModelState.progress != null && voiceModelState.status !== 'ready' ? (
-              <View style={styles.progressTrack}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    { width: `${Math.round(voiceModelState.progress * 100)}%` },
-                  ]}
-                />
-              </View>
-            ) : null}
-            {voiceRuntimeState ? (
-              <Text style={styles.runtimeText}>{voiceRuntimeState.message}</Text>
-            ) : null}
-          </View>
+          <VoiceModelStatusDetail
+            state={voiceModelState}
+            message={voiceModelMessage}
+            failed={voiceModelMessageFailed}
+            runtimeState={voiceRuntimeState}
+          />
         ) : null}
 
         <View style={styles.buttonRow}>
           {voiceModelState?.status !== 'ready' && voiceModelState?.source !== 'configured' ? (
             <Pressable
+              testID="voice-model-download"
               style={[
                 styles.button,
                 styles.compactButton,
@@ -262,6 +294,7 @@ export function VoiceSettingsSheetBody({
           ) : null}
           {voiceModelState?.status === 'ready' ? (
             <Pressable
+              testID="voice-model-test"
               style={[
                 styles.button,
                 styles.secondaryButton,
@@ -279,14 +312,15 @@ export function VoiceSettingsSheetBody({
           {voiceModelState?.status !== 'not_downloaded' &&
           voiceModelState?.source !== 'configured' ? (
             <Pressable
+              testID="voice-model-reset"
               style={[
                 styles.button,
                 styles.dangerButton,
                 styles.compactButton,
-                isResettingVoiceModel && styles.disabledButton,
+                voiceModelBusy && styles.disabledButton,
               ]}
               onPress={onResetVoiceModel}
-              disabled={isDownloadingVoiceModel || isResettingVoiceModel}
+              disabled={voiceModelBusy}
             >
               <Text style={styles.buttonText}>
                 {isResettingVoiceModel ? 'Resetting…' : 'Reset Model'}

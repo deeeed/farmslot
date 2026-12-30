@@ -16,6 +16,7 @@ export interface EvalPackageSnapshot {
 export interface EvalSuiteCellsSyncInput {
   cells: readonly EvalLaunchCell[];
   runs: readonly RunListRow[];
+  /** The loaded packages, by run id: a list row does not say where a run keeps its own. */
   packageSnapshots: ReadonlyMap<string, EvalPackageSnapshot>;
 }
 
@@ -67,13 +68,12 @@ export function syncEvalSuiteCellsFromRuns(
   const cells = input.cells.map((cell) => {
     const run = input.runs.find((candidate) => evalRunMatchesLaunchCell(candidate, cell));
     if (!run) return cell;
-    const packagePath = run.engineState?.evalExperiment?.packagePath;
-    const cached = packagePath ? input.packageSnapshots.get(packagePath) : undefined;
+    const cached = input.packageSnapshots.get(run.id);
     return {
       ...cell,
       status: evalRunStatusForLaunchCell(run, cached?.pkg),
       runId: run.id,
-      packagePath: packagePath ?? cell.packagePath,
+      packagePath: cached?.packagePath ?? cell.packagePath,
       ...(cached?.pkg ? cellPatchFromPackage(cached.pkg) : {}),
     };
   });

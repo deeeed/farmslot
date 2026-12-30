@@ -1,0 +1,1 @@
+- Clients can name the oldest summary row revision they accept, and read full rows from a gateway that serves older ones.

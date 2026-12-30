@@ -124,6 +124,8 @@ export interface GatewayResourceCacheOptions {
   entityPersistDebounceMs?: number;
   /** Optional `run.list` wire projection mode (`'summary'` reduces payload bytes on mobile clients). */
   runListRowView?: RunListViewMode;
+  /** Reads full rows from a connected gateway whose summary rows are older than this revision. */
+  runListSummaryRevision?: number;
 }
 
 export interface ResourceCacheCoreOptions extends GatewayResourceCacheOptions {

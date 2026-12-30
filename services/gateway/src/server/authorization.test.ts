@@ -20,6 +20,7 @@ import {
   type ProjectConfig,
   type RequestFrame,
   type ResponseFrame,
+  RUN_LIST_SUMMARY_REVISION,
 } from '@farmslot/protocol';
 
 await import('../runtime/mock-pty.test-support.js');
@@ -889,6 +890,7 @@ test('resource capabilities and principal generations reach farm, node and nativ
         version: 1,
         epoch: resourceRevisions.epoch,
         versionLists: true,
+        summaryRows: RUN_LIST_SUMMARY_REVISION,
         entitySync: true,
         observedReads: 1,
         workspaceReads: 1,

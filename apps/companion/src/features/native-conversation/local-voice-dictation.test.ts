@@ -949,3 +949,50 @@ test('gateway compressed mode records AAC without Sherpa model, transcribes via 
     false,
   );
 });
+
+test('cancelling while transcribing aborts the transcription and deletes the recording', async () => {
+  const finished = createDeferred<DictationTranscriptResult>();
+  let signal: AbortSignal | undefined;
+  const h = createHarness({
+    deps: {
+      transcribe: async (_recording, _modelId, abortSignal) => {
+        signal = abortSignal;
+        return finished.promise;
+      },
+    },
+  });
+  await h.session.initialize();
+  await h.session.start();
+  const stopped = h.session.stop(false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.session.getState().phase, 'transcribing');
+  assert.equal(signal?.aborted, false);
+
+  await h.session.cancel();
+  assert.equal(signal?.aborted, true);
+  assert.equal(h.session.getState().phase, 'idle');
+  finished.resolve({ status: 'error', transcript: '', message: 'cancelled' });
+  await stopped;
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.deepEqual(h.appliedDrafts, []);
+  assert.equal(h.deletedFiles.length, 1);
+});
+
+test('dictation checks the runtime of the model selected now, not the one selected at mount', async () => {
+  let selected = 'whisper-tiny-en';
+  const h = createHarness({
+    deps: {
+      resolveSelectedModelId: async () => selected,
+      getRuntimeState: async (modelId) => ({
+        available: modelId === 'whisper-tiny-en',
+        message: `${modelId} runtime`,
+      }),
+    },
+  });
+  await h.session.initialize();
+  selected = 'tinyasr-en-ru-uk';
+  await h.session.start();
+  assert.equal(h.session.getState().phase, 'error');
+  assert.equal(h.session.getState().statusMessage, 'tinyasr-en-ru-uk runtime');
+  assert.equal(h.startedConfigs.length, 0);
+});

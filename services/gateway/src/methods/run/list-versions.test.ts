@@ -16,6 +16,7 @@ import {
   type RequestFrame,
   type ResponseFrame,
   type Run,
+  RUN_LIST_SUMMARY_REVISION,
   type RunListParams,
   type RunListRow,
   runListRow,
@@ -48,13 +49,16 @@ function fixtureRun(t: TestContext, ticketOrPr: string, summary?: string): Run {
   return getRun(run.id)!;
 }
 
-const rowVersion = (row: Run | RunListRow) =>
+const rowVersion = (row: (Run | RunListRow) & { summaryRows?: number }) =>
   createHash('sha256').update(canonicalResourceJson(row)).digest('hex');
-// The contract: version = sha256 of trimRunForList(run), unchanged from before slim rows;
+// The contract: version = sha256 of trimRunForList(run) with the summary row revision;
 // row = runListRow(run), the slim row with the run's evidence summary.
 const servedVersion = (id: string): RunListVersion => ({
   id,
-  version: rowVersion(trimRunForList(getRun(id)!)),
+  version: rowVersion({
+    ...trimRunForList(getRun(id)!),
+    summaryRows: RUN_LIST_SUMMARY_REVISION,
+  }),
 });
 const servedRow = (id: string): RunListRow => runListRow(getRun(id)!);
 
@@ -267,10 +271,19 @@ test(
     live.summary = 'unpublished in-place write';
     const listed = (await runList({ versions: true })).versions!.find(({ id }) => id === run.id);
     const page = await runList({ ids: [run.id] });
+    const compact = await runList({ view: 'summary' });
     live.summary = 'changed before the warm-up';
     assert.deepEqual(listed, expected);
-    // The warm-up derived the served row as well, not only its version.
+    // The warm-up derived the served rows as well, not only their version.
     assert.equal(page.runs[0]?.summary, 'changed before the warm-up');
+    assert.equal(
+      compact.runs.find(({ id }) => id === run.id)?.summary,
+      'changed before the warm-up',
+    );
+    // The next change derives the compact row again.
+    updateRun(run.id, { summary: 'after a published write' });
+    const later = await runList({ view: 'summary' });
+    assert.equal(later.runs.find(({ id }) => id === run.id)?.summary, 'after a published write');
   },
 );
 
