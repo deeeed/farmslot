@@ -1,9 +1,11 @@
 import {
   type DeviceInventoryFleetResult,
+  deviceSlotSummary,
   type FleetDevice,
   type FleetDeviceLease,
   type FleetDeviceMachine,
   isDeviceQuarantined,
+  isDeviceUnmanaged,
   Methods,
   type ScreenStreamTier,
 } from '@farmslot/protocol';
@@ -60,7 +62,7 @@ export function holderLabel({ holder }: FleetDeviceLease): string {
   return holder.redacted ? holder.label : `${holder.label} · ${holder.slotId}`;
 }
 
-/** Pills for who has a device, why it cannot be used and which other slots may use it. */
+/** Pills for who has a device, why it cannot be used, and how many slots may use it. */
 export function deviceBadges(device: FleetDevice): DeviceBadge[] {
   const { lease, control } = device;
   const badges: DeviceBadge[] = [];
@@ -78,10 +80,18 @@ export function deviceBadges(device: FleetDevice): DeviceBadge[] {
     });
     if (lease.waiters > 0) badges.push({ label: `${lease.waiters} waiting`, tone: 'warn' });
   }
+  const { slots, runs } = deviceSlotSummary(device);
+  const [run] = runs;
+  if (run)
+    badges.push({ label: runs.length > 1 ? `${runs.length} active runs` : run, tone: 'warn' });
   const holder = lease && !lease.holder.redacted ? lease.holder.slotId : undefined;
-  for (const slotId of new Set(device.slots.map((slot) => slot.slotId)))
-    if (slotId !== holder && slotId !== device.name)
-      badges.push({ label: `Slot ${slotId}`, tone: 'info' });
+  const several = new Set(device.slots.map(({ slotId }) => slotId)).size > 1;
+  const idle = !lease && !control && device.activeRuns?.length === 0;
+  if (several) badges.push({ label: `${slots}${idle ? ' · idle' : ''}`, tone: 'info' });
+  else if (slots && slots !== holder && slots !== device.name)
+    badges.push({ label: `Slot ${slots}`, tone: 'info' });
+  if (isDeviceUnmanaged(device) && device.running)
+    badges.push({ label: 'Unmanaged', tone: 'info' });
   return badges;
 }
 

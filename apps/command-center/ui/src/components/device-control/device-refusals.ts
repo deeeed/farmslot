@@ -23,9 +23,11 @@ const REFUSAL_TEXT: Readonly<Record<DeviceControlRefusalCode, string>> = {
   INPUT_INVALID: 'The device refused that input.',
   TOOL_UNSUPPORTED: 'This device does not support that tool.',
   SEALED_ARTIFACT_REQUIRED:
-    'A shared device only installs a build pinned by its SHA-256. Add the hash and try again.',
+    'A shared or unmanaged device only installs a build pinned by its SHA-256. Add the hash and try again.',
   AMBIGUOUS_SIMULATOR_WINDOW:
     'Two Simulator windows look the same, so the right one cannot be chosen. Close one of them.',
+  DEVICE_IN_USE:
+    'A run started using this device. Take control again to choose whether to pause it.',
 };
 
 export interface DeviceRefusal {

@@ -2,16 +2,22 @@ import { useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 
 import {
+  canBootSimulator,
   DEVICE_TIER_FIELD,
   deviceControlBlock,
+  deviceNeedsTakeOverConsent,
   deviceStreamBlock,
   type FleetDevice,
+  isDeviceUnmanaged,
+  isSimulatorOff,
+  UNMANAGED_DEVICE_NOTICE,
 } from '@farmslot/protocol';
 
 import { showConfirm } from '../../../lib/feedback';
 import { colors } from '../../../lib/theme';
 import { quarantineReason } from '../device-fleet-model';
 import { deviceStyles as styles } from '../styles/device-styles';
+import { BOOT_SIMULATOR } from '../use-device-control';
 import type { DevicesScreenModel } from '../use-devices-controller';
 
 import { DeviceButton } from './DeviceButton';
@@ -28,6 +34,7 @@ const TIERS = [
   label: string;
 }[];
 const DEFAULT_REASON = 'Manual check from Companion';
+const BOOT_REASON = 'Boot from Companion';
 
 function ControlBar({
   screen: { control },
@@ -39,7 +46,12 @@ function ControlBar({
   const [reason, setReason] = useState('');
   const { session, busy, notice } = control;
   const blocked = session ? null : deviceControlBlock(device);
-  const confirm = () =>
+  const asks = control.inUse || deviceNeedsTakeOverConsent(device);
+  const take = () => {
+    if (!asks) {
+      void control.takeOver(DEFAULT_REASON, false);
+      return;
+    }
     showConfirm(
       'Take control?',
       'A run using this device is stopped, and its device proofs need a full replay afterwards.',
@@ -47,43 +59,67 @@ function ControlBar({
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Take control',
-          onPress: () => void control.takeOver(reason.trim() || DEFAULT_REASON),
+          onPress: () => void control.takeOver(reason.trim() || DEFAULT_REASON, true),
         },
       ],
     );
+  };
   return (
     <>
       <View style={styles.row}>
         {session ? (
-          <DeviceButton
-            testID="device-release"
-            label="Release control"
-            primary
-            disabled={busy}
-            onPress={() => void control.release()}
-          />
+          <>
+            {isSimulatorOff(device) ? (
+              <DeviceButton
+                testID="device-boot"
+                label={busy ? 'Working…' : 'Boot simulator'}
+                primary
+                disabled={busy}
+                onPress={() => void control.runTool(BOOT_SIMULATOR, undefined)}
+              />
+            ) : null}
+            <DeviceButton
+              testID="device-release"
+              label="Release control"
+              primary
+              disabled={busy}
+              onPress={() => void control.release()}
+            />
+          </>
         ) : blocked ? (
           <Text testID="device-control-blocked" style={[styles.text, { flexShrink: 1 }]}>
             {blocked}
           </Text>
         ) : (
           <>
-            <TextInput
-              testID="device-control-reason"
-              accessibilityLabel="Reason for taking control"
-              placeholder={`Reason (${DEFAULT_REASON})`}
-              placeholderTextColor={colors.textMuted}
-              value={reason}
-              onChangeText={setReason}
-              style={styles.input}
-            />
-            <DeviceButton
-              testID="device-take-control"
-              label={busy ? 'Working…' : 'Take control'}
-              primary
-              disabled={busy}
-              onPress={confirm}
-            />
+            {asks ? (
+              <TextInput
+                testID="device-control-reason"
+                accessibilityLabel="Reason for taking control"
+                placeholder={`Reason (${DEFAULT_REASON})`}
+                placeholderTextColor={colors.textMuted}
+                value={reason}
+                onChangeText={setReason}
+                style={styles.input}
+              />
+            ) : null}
+            {canBootSimulator(device) && !control.inUse ? (
+              <DeviceButton
+                testID="device-boot"
+                label={busy ? 'Working…' : 'Boot simulator'}
+                primary
+                disabled={busy}
+                onPress={() => void control.takeOver(BOOT_REASON, false, true)}
+              />
+            ) : (
+              <DeviceButton
+                testID="device-take-control"
+                label={busy ? 'Working…' : 'Take control'}
+                primary
+                disabled={busy}
+                onPress={take}
+              />
+            )}
           </>
         )}
       </View>
@@ -107,6 +143,9 @@ export function DevicePanel({
   const { state, control, video, actions } = screen;
   const snapshots = video.live.phase === 'snapshot';
   const unseen = deviceStreamBlock(device);
+  // Without a picture there is no quality to choose, and nothing to use the tools on.
+  const streams = Boolean(state.target) && state.connected && unseen === null;
+  const slotIds = [...new Set(device.slots.map(({ slotId }) => slotId))];
   // A drag on the live stage belongs to the device, so the panel holds still until it ends.
   const [touching, setTouching] = useState(false);
   return (
@@ -122,7 +161,7 @@ export function DevicePanel({
       <View style={styles.bar}>
         <View style={styles.row}>
           <DeviceButton testID="device-back" label="All devices" onPress={actions.closeDevice} />
-          {snapshots ? (
+          {!streams ? null : snapshots ? (
             <DeviceButton label="Retry live video" onPress={video.retryLive} />
           ) : (
             TIERS.map(({ value, label }) => (
@@ -134,12 +173,14 @@ export function DevicePanel({
               />
             ))
           )}
-          <DeviceButton
-            testID="device-tools-toggle"
-            label="Tools"
-            primary={state.toolsOpen}
-            onPress={actions.toggleTools}
-          />
+          {streams ? (
+            <DeviceButton
+              testID="device-tools-toggle"
+              label="Tools"
+              primary={state.toolsOpen}
+              onPress={actions.toggleTools}
+            />
+          ) : null}
         </View>
         {quarantineReason(device) ? (
           <DeviceCard
@@ -148,14 +189,17 @@ export function DevicePanel({
             onRetryClean={actions.confirmRetryClean}
           />
         ) : (
-          <Text style={styles.text}>
-            {device.name} · {device.machine}
-          </Text>
+          <Text style={styles.text}>{[device.name, device.machine, ...slotIds].join(' · ')}</Text>
         )}
+        {isDeviceUnmanaged(device) ? (
+          <Text testID="device-unmanaged" style={styles.text}>
+            {UNMANAGED_DEVICE_NOTICE}
+          </Text>
+        ) : null}
       </View>
       {!state.target ? (
         <Text style={[styles.warn, styles.message]}>
-          No slot names this device, so there is nothing to stream or control it through.
+          {unseen ?? 'No slot uses this device, and it has no address to use yet.'}
         </Text>
       ) : !state.connected ? (
         <Text style={[styles.warn, styles.message]}>Reconnect to the gateway to see it live.</Text>
@@ -171,7 +215,7 @@ export function DevicePanel({
           <View style={styles.bar}>
             <ControlBar screen={screen} device={device} />
           </View>
-          {state.toolsOpen ? (
+          {streams && state.toolsOpen ? (
             <DeviceTools device={device} control={control} painted={video.live.painted} />
           ) : null}
         </>

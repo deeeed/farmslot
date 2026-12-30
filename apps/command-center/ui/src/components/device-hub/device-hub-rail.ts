@@ -4,6 +4,8 @@ import { html, nothing } from 'lit';
 import {
   type DeviceInventorySource,
   deviceLeaseBadge,
+  deviceSlotSummary,
+  deviceStateText,
   type FleetDevice,
   type FleetDeviceMachine,
   isDeviceQuarantined,
@@ -34,6 +36,8 @@ function sourceProblem({ tool, detail, notInstalled }: DeviceInventorySource): s
 function renderDevice(device: FleetDevice, props: DeviceHubRailProps) {
   const badge = deviceLeaseBadge(device);
   const waiters = device.lease?.waiters ?? 0;
+  const { slots, runs } = deviceSlotSummary(device);
+  const slotIds = device.slots.map(({ slotId }) => slotId).join(', ');
   const dot = isDeviceQuarantined(device) ? 'error' : device.running ? 'running' : 'off';
   return html`<button
     type="button"
@@ -50,9 +54,13 @@ function renderDevice(device: FleetDevice, props: DeviceHubRailProps) {
     </span>
     <span class="line">
       <span class="pill" data-tone=${badge.tone}>${badge.text}</span>
+      ${slots
+        ? html`<span class="pill" data-testid="device-slots" title=${slotIds}>${slots}</span>`
+        : nothing}
+      ${runs.length > 1 ? html`<span class="pill">${runs.length} active runs</span>` : nothing}
       ${waiters > 0 ? html`<span class="pill">${waiters} waiting</span>` : nothing}
       <span class="spacer"></span>
-      <span class="muted">${device.state ?? 'not reported'}</span>
+      <span class="muted">${deviceStateText(device)}</span>
     </span>
   </button>`;
 }

@@ -2,7 +2,6 @@ import {
   type CanonicalDeviceTarget,
   canonicalPrincipalGeneration,
   DeviceControlRefusal,
-  type DeviceIdentity,
   ISOLATION_BINDING_FIELDS,
   type IsolationLeg,
   type Principal,
@@ -11,6 +10,7 @@ import {
 } from '@farmslot/protocol';
 
 import { resolveSlot } from '../core/index.js';
+import { assertDirectDevice } from '../fleet/device-fleet-inventory.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import {
@@ -22,7 +22,12 @@ import { currentSlotEpoch } from '../runtime-capabilities/shared-devices/gateway
 import { latestHandoff, openWindows } from '../runtime-capabilities/shared-devices/windows.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 
-import { type SlotDevice, slotDevices } from './slot-devices.js';
+import {
+  type AddressedDevice,
+  directSlotDevice,
+  type SlotDevice,
+  slotDevices,
+} from './slot-devices.js';
 
 /** Who asks. `currentGeneration` answers from the live credential store. */
 export interface TargetCaller {
@@ -108,7 +113,7 @@ export function bindSharedWindow(
 
 export interface ResolvedDeviceTarget {
   target: CanonicalDeviceTarget;
-  device: SlotDevice & { identity: DeviceIdentity };
+  device: AddressedDevice;
   window?: RuntimeCapabilityWindow;
   node: ConnectedNode;
 }
@@ -132,12 +137,42 @@ function connectedNode(machine: string): ConnectedNode {
   throw new DeviceControlRefusal('INPUT_UNAVAILABLE', `the node on ${machine} is not connected.`);
 }
 
+/** ADR-081 §4.1 for a device no slot owns: there is no window, epoch or run to bind to. */
+async function resolveDirectTarget(
+  device: AddressedDevice,
+  { principal }: TargetCaller,
+): Promise<ResolvedDeviceTarget> {
+  await assertDirectDevice(device);
+  const { machine, platform, physicalId, identity, slotId, resourceId } = device;
+  return {
+    target: {
+      machine,
+      platform,
+      physicalId,
+      deviceIdentity: identity,
+      slotId,
+      slotEpoch: 0,
+      resourceId,
+      shared: false,
+      handoffEpoch: 0,
+      authority: {
+        principalId: principal.id,
+        principalGeneration: canonicalPrincipalGeneration(principal.generation),
+      },
+    },
+    device,
+    node: connectedNode(machine),
+  };
+}
+
 /** The one place a control session's device, window and node are decided. */
 export async function resolveDeviceTarget(
   slotId: string,
   resourceId: string,
   caller: TargetCaller,
 ): Promise<ResolvedDeviceTarget> {
+  const direct = directSlotDevice({ slotId, resourceId });
+  if (direct) return resolveDirectTarget(direct, caller);
   const device = await configuredDevice(slotId, resourceId);
   const slotEpoch = await currentSlotEpoch(slotId);
   const window = device.shared

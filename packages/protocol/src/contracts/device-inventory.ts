@@ -31,7 +31,7 @@ export type DeviceInventoryKey = Exclude<RuntimeCapabilityTargetKey, 'platform'>
  * knows, which is what makes a partial read usable: `simctl` being absent says
  * nothing about whether an `avd` exists.
  */
-export const DEVICE_INVENTORY_TOOLS = ['simctl', 'adb', 'emulator'] as const;
+export const DEVICE_INVENTORY_TOOLS = ['simctl', 'devicectl', 'adb', 'emulator'] as const;
 export type DeviceInventoryTool = (typeof DEVICE_INVENTORY_TOOLS)[number];
 
 /** Which tool answers for a given identity key. */
@@ -105,6 +105,8 @@ export interface DeviceInventoryResult {
   machine: string;
   slotId: string;
   devices: DeviceInventoryEntry[];
+  /** Physical iPhones and iPads: shown to people, but never a device a run can be sent to. */
+  phones?: DeviceInventoryEntry[];
   sources: DeviceInventorySource[];
   /** When this inventory was collected. A cached read repeats the original time. */
   collectedAt: string;
@@ -119,7 +121,8 @@ export interface DeviceInventoryResult {
  * instead of reprinting a sentence.
  */
 export interface DeviceInventoryRefusal {
-  code: 'device-not-in-inventory';
+  /** The second one exists, but a person holds it without a slot. */
+  code: 'device-not-in-inventory' | 'device-controlled-by-person';
   machine: string;
   key: DeviceInventoryKey;
   identity: string;

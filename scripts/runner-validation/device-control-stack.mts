@@ -263,10 +263,8 @@ export async function startDeviceStack(options: DeviceStackOptions) {
   };
   await mkdir(at('tmux'), { recursive: true });
   await write('projects/proof/project.json', projectConfig(options.iosApp));
-  await write(
-    `pool/${MACHINE}.json`,
-    poolConfig(root, options.udid, simulator.name, options.serial),
-  );
+  const pool = poolConfig(root, options.udid, simulator.name, options.serial);
+  await write(`pool/${MACHINE}.json`, pool);
   for (const id of Object.values(SLOT)) {
     const repo = at(`repos/${id}`);
     await mkdir(repo, { recursive: true });
@@ -403,6 +401,16 @@ export async function startDeviceStack(options: DeviceStackOptions) {
     setSlotRun: (slotId: string, runId: string | null) =>
       updateSlotStatus(slotId, { current_run_id: runId }),
     nodeLog: () => nodeLog,
+    /** An operator edits the pool so that this slot uses the simulator. */
+    adoptSimulator: (slotId: string, udid: string) =>
+      write(`pool/${MACHINE}.json`, {
+        ...pool,
+        slots: pool.slots.map((slot) =>
+          slot.id === slotId
+            ? { ...slot, resources: { ...slot.resources, 'ios-sim': { udid } } }
+            : slot,
+        ),
+      }),
     async restartNode(signal: NodeJS.Signals) {
       const gone = getNode(MACHINE);
       await stopNode(signal);

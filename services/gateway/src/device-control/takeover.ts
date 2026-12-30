@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  type CanonicalDeviceTarget,
   canonicalPrincipalGeneration,
   DeviceControlRefusal,
   type DeviceControlTakeOverParams,
@@ -8,6 +9,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { readSlotRow } from '../core/state.js';
 import { readDeviceReach } from '../fleet/device-fleet-inventory.js';
 import { runResume } from '../methods/run/lifecycle-control.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
@@ -22,7 +24,8 @@ import {
 import { liftDeviceFence, raiseDeviceFence } from './fence.js';
 import { endIntervention, recordIntervention } from './human-interventions.js';
 import { startNodeControl, stopNodeControl } from './node-control.js';
-import { assertSlotQuiet, quiesceSlot } from './quiesce.js';
+import { assertSlotQuiet, quiesceSlot, slotBusyReason } from './quiesce.js';
+import { slotAutomation } from './slot-automation.js';
 import { type ResolvedDeviceTarget, resolveDeviceTarget } from './target.js';
 
 const REASON_MAX = 500;
@@ -88,6 +91,18 @@ async function claimWindow(
   undo.push(['the window override', () => registry.endControlOverride(windowId, controlId)]);
 }
 
+/** The person agreed to stop nothing: a run that started since they looked is asked about first. */
+async function assertNoAutomation({ slotId, windowId }: CanonicalDeviceTarget): Promise<void> {
+  const row = await readSlotRow(slotId);
+  const runId = typeof row?.current_run_id === 'string' ? row.current_run_id : undefined;
+  if (windowId || slotAutomation(slotId, runId, String(row?.agent))) {
+    throw new DeviceControlRefusal('DEVICE_IN_USE', `a run on ${slotId} uses this device.`);
+  }
+  // A finished run can still have a worker or a command at work.
+  const busy = await slotBusyReason(slotId);
+  if (busy) throw new DeviceControlRefusal('DEVICE_IN_USE', `${slotId} is not idle: ${busy}.`);
+}
+
 /** Between the first check and the grant the world moved for seconds: look again. */
 async function assertUnchanged(
   before: ResolvedDeviceTarget,
@@ -127,22 +142,29 @@ export async function takeOverDevice(
       ...(current.runId ? { quiescedRunId: current.runId } : {}),
     };
   }
-  const { deviceKey, slotIds } = await readDeviceReach(device);
+  const { deviceKey, slotIds, direct } = await readDeviceReach(device);
   const controlId = randomUUID();
   const takenAt = new Date().toISOString();
-  raiseDeviceFence({ controlId, deviceKey, slotIds });
+  raiseDeviceFence({ controlId, deviceKey, slotIds, ...(direct ? { direct } : {}) });
   // Undone last to first: the engine resumes only after the fence that would refuse it is gone.
   const undo: Undo = [];
   let paused: string | undefined;
   try {
+    // Under the fence, so nothing can start between this answer and the quiesce.
+    if (params.expectIdle && slotIds.length) await assertNoAutomation(resolved.target);
     await claimWindow(resolved, controlId, reason, takenAt, caller, undo);
     for (const other of slotIds) if (other !== slotId) await assertSlotQuiet(other);
-    const runId = await quiesceSlot(slotId, {
-      broadcast: caller.broadcast,
-      paused: (id) => {
-        paused = id;
-      },
-    });
+    // A device no slot owns has nothing automated to stop, nor has a slot that was found idle:
+    // the fence keeps others out, and a finished run keeps the proofs it has.
+    const runId =
+      slotIds.length && !params.expectIdle
+        ? await quiesceSlot(slotId, {
+            broadcast: caller.broadcast,
+            paused: (id) => {
+              paused = id;
+            },
+          })
+        : undefined;
     await assertUnchanged(resolved, caller);
     undo.push(['input on the node', () => stopNodeControl(node, controlId)]);
     const grant = await startNodeControl(node, controlId, device);
@@ -171,6 +193,7 @@ export async function takeOverDevice(
       caller,
       device,
       node,
+      ...(direct ? { direct: direct.entry } : {}),
       ...(runId ? { runId } : {}),
       ...(interventionId ? { interventionId } : {}),
     });

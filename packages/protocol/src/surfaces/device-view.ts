@@ -17,16 +17,84 @@ export interface DeviceSlotBinding {
   resourceId: string;
 }
 
-/** The holder's slot when it may be named, else the first slot that configures the device. */
+const IPHONE_UDID = /^([0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})$/i;
+
+/** An iPhone or iPad, not a simulator: their identifiers have different shapes. */
+export const isPhysicalIos = (device: Pick<FleetDevice, 'platform' | 'canonicalId'>): boolean =>
+  device.platform === 'ios' && IPHONE_UDID.test(device.canonicalId);
+
+const STATE_TEXT: Readonly<Record<string, string>> = {
+  Shutdown: 'Shut down',
+  available: 'Available',
+  disconnected: 'Not connected',
+  unavailable: 'Offline',
+  offline: 'Offline',
+  unauthorized: 'Not authorized',
+};
+
+/** A phone is online or not; only a simulator or an emulator is something this fleet runs. */
+export function deviceStateText(
+  device: Pick<FleetDevice, 'platform' | 'canonicalId' | 'running' | 'state'>,
+): string {
+  const { platform, canonicalId, running, state } = device;
+  const phone =
+    isPhysicalIos(device) || (platform === 'android' && !/^emulator-\d+$/.test(canonicalId));
+  if (running) return phone ? 'Online' : 'Running';
+  return state === null ? 'Not detected' : (STATE_TEXT[state] ?? state);
+}
+
+/** Streamed and controlled by its own identity: no slot, run or fence is involved. */
+export const isDeviceUnmanaged = (device: FleetDevice): boolean =>
+  device.slots.length === 0 && device.direct !== undefined;
+
+export const UNMANAGED_DEVICE_NOTICE =
+  'Unmanaged device: no slot uses it, so no run is paused and nothing cleans it up afterwards.';
+
+/**
+ * Whether a take-over could stop a run or taint its proofs, so the person has to agree first.
+ * A gateway that does not report runs leaves it unknown, and then they are asked.
+ */
+export const deviceNeedsTakeOverConsent = (device: FleetDevice): boolean =>
+  device.lease !== undefined || device.activeRuns === undefined || device.activeRuns.length > 0;
+
+/** A simulator `simctl` can start. */
+export const isSimulatorOff = ({ platform, state }: FleetDevice): boolean =>
+  platform === 'ios' && state === 'Shutdown';
+
+/** It can be started right away: nothing uses it. */
+export const canBootSimulator = (device: FleetDevice): boolean =>
+  isSimulatorOff(device) &&
+  deviceBinding(device) !== null &&
+  deviceControlBlock(device) === null &&
+  !deviceNeedsTakeOverConsent(device);
+
+/** Its slots as one short label, and the runs on them by the name the caller may read. */
+export function deviceSlotSummary(device: FleetDevice): { slots: string | null; runs: string[] } {
+  const slotIds = [...new Set(device.slots.map(({ slotId }) => slotId))];
+  const holder = device.lease?.holder;
+  const held = holder && !holder.redacted ? holder.runId : undefined;
+  const runs = (device.activeRuns ?? [])
+    .filter((run) => run.redacted || run.runId === '' || run.runId !== held)
+    .map((run) => (run.redacted ? run.label : `${run.label} · ${run.slotId}`));
+  const slots = slotIds.length > 1 ? `${slotIds.length} slots` : (slotIds[0] ?? null);
+  return { slots, runs: [...new Set(runs)] };
+}
+
+/** The holder's slot when it may be named, else the first slot, else the device itself. */
 export function deviceBinding(device: FleetDevice): DeviceSlotBinding | null {
   const holder = device.lease?.holder;
   const holderSlot = holder && !holder.redacted ? holder.slotId : undefined;
-  return device.slots.find((slot) => slot.slotId === holderSlot) ?? device.slots[0] ?? null;
+  return (
+    device.slots.find((slot) => slot.slotId === holderSlot) ??
+    device.slots[0] ??
+    device.direct ??
+    null
+  );
 }
 
 /** The run a take-over would pause, by the name its badge shows. */
 export function deviceHolderRun(device: FleetDevice): string | null {
-  const holder = device.lease?.holder;
+  const holder = device.lease?.holder ?? device.activeRuns?.find((run) => !run.redacted);
   return holder && !holder.redacted ? holder.label : null;
 }
 
@@ -49,7 +117,11 @@ export function deviceLeaseBadge(device: FleetDevice): DeviceLeaseBadge {
       text: device.control.mine ? 'you control it' : `controlled by ${device.control.label}`,
     };
   const lease = device.lease;
-  if (!lease) return { tone: 'idle', text: 'free' };
+  if (!lease) {
+    const run = device.activeRuns?.find(({ redacted }) => !redacted) ?? device.activeRuns?.[0];
+    if (run) return { tone: run.redacted ? 'foreign' : 'run', text: run.label };
+    return { tone: 'idle', text: isDeviceUnmanaged(device) ? 'unmanaged' : 'free' };
+  }
   const state = lease.state === 'ready' ? '' : ` · ${lease.state}`;
   return {
     tone: lease.holder.redacted ? 'foreign' : 'run',
@@ -57,9 +129,19 @@ export function deviceLeaseBadge(device: FleetDevice): DeviceLeaseBadge {
   };
 }
 
+const PHYSICAL_IOS_BLOCK =
+  'Live video and control work with simulators and Android devices, not with a physical iPhone or iPad.';
+
+/** A run can be sent to a device no slot configures; it is that run's until it ends. */
+const unboundReason = (device: FleetDevice): string =>
+  device.activeRuns?.length
+    ? 'A run uses this device now. It can be opened again when the run is done with it.'
+    : 'No slot uses this device, and it has no address to use yet.';
+
 /** Why Take control cannot even be asked for; null when the gateway should decide. */
 export function deviceControlBlock(device: FleetDevice): string | null {
-  if (device.slots.length === 0) return 'No slot is configured to use this device.';
+  if (isPhysicalIos(device)) return PHYSICAL_IOS_BLOCK;
+  if (!deviceBinding(device)) return unboundReason(device);
   if (isDeviceQuarantined(device)) return 'Quarantined. Clean it first.';
   if (isDeviceForeignHeld(device)) return 'Held by another principal.';
   if (device.control)
@@ -75,8 +157,9 @@ export function deviceControlBlock(device: FleetDevice): string | null {
 
 /** Why there is no live picture; null when the feed should subscribe. */
 export function deviceStreamBlock(device: FleetDevice): string | null {
+  if (isPhysicalIos(device)) return PHYSICAL_IOS_BLOCK;
   if (!device.running) return `Not running${device.state ? ` (${device.state})` : ''}.`;
-  if (device.slots.length === 0) return 'No slot is configured to stream this device.';
+  if (!deviceBinding(device)) return unboundReason(device);
   if (isDeviceForeignHeld(device)) return 'In use by another principal. Its screen stays private.';
   return null;
 }
@@ -129,13 +212,15 @@ export type ToolActionResult<T> = { action: T } | { problem: string };
 export function installBuildAction(
   buildPath: string,
   buildSha256: string,
-  shared: boolean,
+  /** A shared or an unmanaged device: no checkout vouches for the build. */
+  mustPin: boolean,
 ): ToolActionResult<DeviceHostToolAction> {
   const path = buildPath.trim();
   const sha256 = buildSha256.trim().toLowerCase();
   if (!path.startsWith('/'))
     return { problem: 'Enter the absolute path of the build on the device machine.' };
-  if (!sha256 && shared) return { problem: 'A shared device needs the SHA-256 of the build.' };
+  if (!sha256 && mustPin)
+    return { problem: 'A shared or unmanaged device needs the SHA-256 of the build.' };
   if (sha256 && !/^[0-9a-f]{64}$/.test(sha256))
     return { problem: 'The SHA-256 must be 64 hexadecimal characters.' };
   return { action: { tool: 'install-build', path, ...(sha256 ? { sha256 } : {}) } };

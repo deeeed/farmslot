@@ -3,6 +3,8 @@
 
 import {
   type BrowserContextParams,
+  directDeviceMachine,
+  parseDirectDevice,
   SCREEN_STREAM_PROTOCOL_VERSION,
   SCREEN_STREAM_TIER_PROFILES,
   type ScreenStreamTier,
@@ -142,12 +144,14 @@ export async function resolveScreenCaptureTarget(
   resourceId: string | undefined,
   platformOverride: string | undefined,
 ): Promise<ScreenCaptureTarget> {
-  const platform = resolveCapturePlatform(slotPlatform(slotId), platformOverride, resourceId);
+  const platform =
+    parseDirectDevice(slotId, resourceId)?.platform ??
+    resolveCapturePlatform(slotPlatform(slotId), platformOverride, resourceId);
   const key = screenSessionKey(slotId, resourceId, platformOverride);
-  let machine: string | undefined;
+  let machine = directDeviceMachine(slotId);
   let localityError = '';
   try {
-    machine = (await getSlotLocality(slotId)).machine;
+    machine ??= (await getSlotLocality(slotId)).machine;
   } catch (err) {
     localityError = `: ${errorText(err)}`;
   }
@@ -175,6 +179,12 @@ export async function buildNodeScreenParams(
   platform: string,
   frameKey: string,
 ): Promise<NodeScreenSubscribeRequest> {
+  const direct = parseDirectDevice(slotId, resourceId);
+  if (direct) {
+    const { value } = direct.identity;
+    const named = platform === 'ios' ? { iosWindowName: value } : { androidSerial: value };
+    return { slotId, resourceId, frameKey, platform, ...named, browserPid: null };
+  }
   const devInfo = await resolveSlotStreamAsync(slotId, resourceId);
   let ctx: BrowserContextParams = { browserPid: null };
   let browserPid: number | null;

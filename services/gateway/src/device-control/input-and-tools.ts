@@ -6,18 +6,23 @@ import {
   type DeviceToolsHostParams,
   type DeviceToolsHostResult,
   type DeviceToolsUiParams,
+  directDeviceMachine,
 } from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { isPathInside } from '../core/path.js';
+import { relistDevices } from '../fleet/device-fleet-inventory.js';
+import { resourceRevisions } from '../resources/revisions.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 
 import {
+  announce,
   assertStillBound,
   type ControlCaller,
   endControl,
   type HeldControl,
+  isHeld,
   requireControl,
 } from './control-sessions.js';
 import { runNodeTool, sendNodeInput, startNodeControl, stopNodeControl } from './node-control.js';
@@ -92,11 +97,21 @@ export async function runUiTool(
   return runNodeTool(control.node, control.device, action);
 }
 
+function assertHeld(control: HeldControl): void {
+  if (isHeld(control)) return;
+  throw new DeviceControlRefusal('CONTROL_NOT_HELD', 'control ended while the tool was running.');
+}
+
 /** Booting or reinstalling replaces what input was attached to, so it is attached again. */
 async function reattach(control: HeldControl): Promise<void> {
   const { controlId } = control.session;
+  // It took a while, and the person may have let go: someone else can hold the device by now.
+  assertHeld(control);
   await stopNodeControl(control.node, controlId);
+  assertHeld(control);
   const grant = await startNodeControl(control.node, controlId, control.device);
+  if (!isHeld(control)) await stopNodeControl(control.node, controlId);
+  assertHeld(control);
   control.session = {
     ...control.session,
     inputCapability: grant.inputCapability,
@@ -117,10 +132,10 @@ async function pinnedArtifact(
     throw new DeviceControlRefusal('SEALED_ARTIFACT_REQUIRED', 'sha256 must be 64 hex digits.');
   }
   const { target } = control.session;
-  if (!sha256 && target.shared) {
+  if (!sha256 && (target.shared || directDeviceMachine(target.slotId) !== undefined)) {
     throw new DeviceControlRefusal(
       'SEALED_ARTIFACT_REQUIRED',
-      'a shared device installs only a build pinned by its sha256.',
+      'a shared or unmanaged device installs only a build pinned by its sha256.',
     );
   }
   if (!sha256 && !isPathInside((await loadSlotVars(target.slotId)).remoteRepo, path)) {
@@ -208,6 +223,17 @@ export async function runHostTool(
   const control = requireControl(controlId, caller.clientId, caller.principal);
   await assertStillBound(control);
   const result = await runHostAction(control, action);
-  if (result.ok) await reattach(control);
+  const switched = action.tool !== 'install-build';
+  // First, because it waits for a machine that is still busy booting to answer again.
+  if (switched) await relistDevices(control.device);
+  try {
+    if (result.ok) await reattach(control);
+  } finally {
+    // A boot or shutdown also reaches the device list every client shows.
+    if (switched) {
+      if (isHeld(control)) announce(caller.broadcast, control.session.target, { held: true });
+      else resourceRevisions.advance({ family: 'capabilities' });
+    }
+  }
   return { ...result, session: control.session };
 }

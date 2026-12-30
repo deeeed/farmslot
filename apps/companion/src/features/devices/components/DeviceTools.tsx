@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Image, ScrollView, Text, TextInput, View } from 'react-native';
 
-import { deviceStreamBlock, type FleetDevice } from '@farmslot/protocol';
+import { deviceStreamBlock, type FleetDevice, isDeviceUnmanaged } from '@farmslot/protocol';
 
 import { showConfirm } from '../../../lib/feedback';
 import { colors } from '../../../lib/theme';
@@ -21,12 +21,12 @@ import { DeviceButton } from './DeviceButton';
 
 function ToolForm({
   form,
-  shared,
+  mustPin,
   disabled,
   onRun,
 }: {
   form: DeviceToolForm;
-  shared: boolean;
+  mustPin: boolean;
   disabled: boolean;
   onRun: (action: DeviceAction) => void;
 }) {
@@ -34,7 +34,7 @@ function ToolForm({
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
     try {
-      onRun(form.build(values, shared));
+      onRun(form.build(values, mustPin));
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -119,7 +119,7 @@ export function DeviceTools({
         <ToolForm
           key={form.id}
           form={form}
-          shared={Boolean(device.shared)}
+          mustPin={Boolean(device.shared) || isDeviceUnmanaged(device)}
           disabled={disabled}
           onRun={run}
         />

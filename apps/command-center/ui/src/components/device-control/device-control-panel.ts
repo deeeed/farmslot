@@ -9,12 +9,14 @@ import {
   deviceInputBlock,
   type DeviceInputEvent,
   deviceLeaseBadge,
-  type DeviceNamedKey,
+  deviceNeedsTakeOverConsent,
   type DeviceSlotBinding,
   deviceStreamBlock,
   type FleetDevice,
   isDeviceQuarantined,
+  isDeviceUnmanaged,
   pointerToVideoFraction,
+  UNMANAGED_DEVICE_NOTICE,
 } from '@farmslot/protocol';
 
 import '../stream-feed/stream-feed.js';
@@ -35,8 +37,8 @@ import {
 } from './device-input.js';
 import {
   type DeviceHud,
-  renderDeviceHud,
-  renderHardwareKeys,
+  renderBoot,
+  renderDeviceFoot,
   renderTakeControlDialog,
 } from './device-panel-parts.js';
 import { devicePip } from './device-pip-store.js';
@@ -317,11 +319,18 @@ export class DeviceControlPanel extends LitElement {
       type="button"
       class="primary"
       data-testid="device-take-control"
-      title=${blocked ?? 'Pauses the run that holds the device'}
+      title=${blocked ?? (this._asks(device) ? 'Pauses the run that holds the device' : '')}
       ?disabled=${phase === 'taking' || blocked !== null}
-      @click=${() => this._dialog?.showModal()}
+      @click=${() =>
+        this._asks(device)
+          ? this._dialog?.showModal()
+          : this._takeControl(device, 'Manual check from Command Center', false)}
     >
-      ${phase === 'taking' ? 'Pausing the run…' : 'Take control'}
+      ${phase !== 'taking'
+        ? 'Take control'
+        : this._asks(device)
+          ? 'Pausing the run…'
+          : 'Taking control…'}
     </button>`;
   }
 
@@ -370,6 +379,7 @@ export class DeviceControlPanel extends LitElement {
     // The node's own answer says more than the block it explains.
     const explained = painted?.geometryTrusted === false && this._inputNotice !== '';
     const lines = [
+      isDeviceUnmanaged(device) ? UNMANAGED_DEVICE_NOTICE : '',
       notice,
       session && this._streams && !explained ? deviceInputBlock(session, painted) : '',
       unverified,
@@ -396,7 +406,9 @@ export class DeviceControlPanel extends LitElement {
     const blocked = deviceStreamBlock(device);
     const binding = this._binding;
     if (blocked || !binding)
-      return html`<div class="empty" data-testid="device-no-picture">${blocked}</div>`;
+      return html`<div class="empty" data-testid="device-no-picture">
+        ${blocked} ${renderBoot(device, binding, this._control)}
+      </div>`;
     return html`<stream-feed
       chromeless
       .slotId=${binding.slotId}
@@ -405,19 +417,6 @@ export class DeviceControlPanel extends LitElement {
       .tier=${this._focusStream.granted ? 'focus' : 'grid'}
       @stream-painted-change=${this._paintedChanged}
     ></stream-feed>`;
-  }
-
-  private _renderFoot(device: FleetDevice, canInput: boolean) {
-    const press = (key: DeviceNamedKey) => this._push({ type: 'key', key });
-    return html`<div class="bar foot">
-      ${this._control.session ? renderHardwareKeys(device.platform, !canInput, press) : nothing}
-      <div class="hud">
-        ${renderDeviceHud(this._hud)}
-        ${canInput
-          ? html`<span class="muted">Click the screen to type. Shift+Tab leaves it.</span>`
-          : nothing}
-      </div>
-    </div>`;
   }
 
   render() {
@@ -447,7 +446,12 @@ export class DeviceControlPanel extends LitElement {
         >
           ${this._renderPicture(device)}
         </div>
-        ${this._renderFoot(device, canInput)}
+        ${renderDeviceFoot(
+          device.platform,
+          this._hud,
+          { held: Boolean(this._control.session), canInput },
+          (key) => this._push({ type: 'key', key }),
+        )}
       </div>
       ${this.toolsOpen
         ? html`<device-tools-drawer
@@ -459,17 +463,22 @@ export class DeviceControlPanel extends LitElement {
       <dialog aria-labelledby="take-control-title">
         ${renderTakeControlDialog(
           device,
-          (reason) => this._takeControl(device, reason),
+          (reason) => this._takeControl(device, reason, true),
           () => this._dialog?.close(),
         )}
       </dialog>
     </div>`;
   }
 
-  private _takeControl(device: FleetDevice, reason: string) {
+  /** Whether a run could be stopped, so the person has to agree first. */
+  private _asks(device: FleetDevice): boolean {
+    return this._control.inUse === true || deviceNeedsTakeOverConsent(device);
+  }
+
+  private _takeControl(device: FleetDevice, reason: string, consent: boolean) {
     const binding = this._binding;
     this._dialog?.close();
-    if (binding) void deviceControl.take(device, binding, reason);
+    if (binding) void deviceControl.take(device, binding, reason, consent);
   }
 }
 

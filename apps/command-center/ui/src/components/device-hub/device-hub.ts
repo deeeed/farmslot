@@ -1,5 +1,5 @@
 // <device-hub>: the `#devices` fleet hub (ADR-081 §5). Grid wall or one focused device panel.
-import { html, LitElement } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
@@ -7,6 +7,7 @@ import {
   DEVICE_MODE_FIELD,
   DEVICE_TIER_FIELD,
   DEVICE_TOOLS_FIELD,
+  deviceStreamBlock,
   type FleetDevice,
   focusedDevice,
   viewChoiceField,
@@ -195,26 +196,30 @@ export class DeviceHub extends LitElement {
                 )}
               </select>
             </label>`
-        : html`<label
-            >Quality
-            <select
-              @change=${(event: Event) => {
-                const { value } = event.currentTarget as HTMLSelectElement;
-                this._tier = value === '15' || value === '60' ? value : 'auto';
-              }}
-            >
-              ${(
-                [
-                  ['auto', 'Auto'],
-                  ['15', '15 FPS'],
-                  ['60', '60 FPS'],
-                ] as const
-              ).map(
-                ([value, label]) =>
-                  html`<option value=${value} ?selected=${this._tier === value}>${label}</option>`,
-              )}
-            </select>
-          </label>`}
+        : focused && deviceStreamBlock(focused) !== null
+          ? nothing
+          : html`<label
+              >Quality
+              <select
+                @change=${(event: Event) => {
+                  const { value } = event.currentTarget as HTMLSelectElement;
+                  this._tier = value === '15' || value === '60' ? value : 'auto';
+                }}
+              >
+                ${(
+                  [
+                    ['auto', 'Auto'],
+                    ['15', '15 FPS'],
+                    ['60', '60 FPS'],
+                  ] as const
+                ).map(
+                  ([value, label]) =>
+                    html`<option value=${value} ?selected=${this._tier === value}>
+                      ${label}
+                    </option>`,
+                )}
+              </select>
+            </label>`}
     </div>`;
   }
 

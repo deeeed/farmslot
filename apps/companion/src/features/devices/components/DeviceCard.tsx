@@ -2,11 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { memo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import type { FleetDevice } from '@farmslot/protocol';
+import { deviceStateText, type FleetDevice } from '@farmslot/protocol';
 
 import { colors } from '../../../lib/theme';
 import { deviceBadges, PLATFORM_LABELS, quarantineReason } from '../device-fleet-model';
-import { type DeviceKind, deviceKind, deviceStateLabel, shortDeviceId } from '../device-list-model';
+import { type DeviceKind, deviceKind, shortDeviceId } from '../device-list-model';
 import { deviceStyles as styles, TONE_COLORS } from '../styles/device-styles';
 
 import { DeviceButton } from './DeviceButton';
@@ -68,7 +68,7 @@ export const DeviceCard = memo(function DeviceCard({
           <View style={[styles.dot, { backgroundColor: dot }]} />
           {/* Wraps as far as it needs: the id at its end tells same-name simulators apart. */}
           <Text style={styles.cardDetails}>
-            <Text style={styles.cardState}>{deviceStateLabel(device)}</Text>
+            <Text style={styles.cardState}>{deviceStateText(device)}</Text>
             {` · ${deviceDetails(device, !onOpen)}`}
           </Text>
         </View>

@@ -10,8 +10,10 @@ import {
   countProjectActiveSlotsOnMachine,
   hasQueuedSameProjectWork,
 } from '../backlog/dispatch-queue.js';
+import { directFenceRefusal } from '../device-control/direct-fence.js';
 import { assertTargetInInventory } from '../fleet/device-inventory.js';
 import { readMachinePressure } from '../fleet/pressure-read.js';
+import { slotMachine } from '../fleet/slot-storage.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { machineParkingService } from '../machine-parking/service.js';
 import { getRun, updateRun } from '../runs/store.js';
@@ -34,11 +36,17 @@ const reconciler = new RunResourcePostureReconciler({
   acquireCapabilities: (params) => getRuntimeCapabilityRegistry().acquireBatch(params),
   enqueueScopedClaimWaiter: (params) =>
     getRuntimeCapabilityRegistry().enqueueScopedClaimWaiter(params),
-  assertTargetInInventory: (slotId, parameters) =>
-    assertTargetInInventory(slotId, parameters, {
-      onUnreadable: (reason) =>
-        console.warn(`[runtime-posture] re-target for ${slotId} not pre-checked: ${reason}`),
-    }),
+  assertTargetInInventory: async (slotId, parameters) => {
+    // Before the run lets go of its device: the acquire would refuse this one as well.
+    const machine = slotMachine(slotId);
+    return (
+      (machine ? directFenceRefusal(machine, slotId, parameters) : null) ??
+      assertTargetInInventory(slotId, parameters, {
+        onUnreadable: (reason) =>
+          console.warn(`[runtime-posture] re-target for ${slotId} not pre-checked: ${reason}`),
+      })
+    );
+  },
   releaseForPosture: (slotId, dispositions) =>
     getRuntimeCapabilityRegistry().releaseForPosture(slotId, dispositions),
   stopWarmProviders: (slotId, capabilityIds, ownerRunId) =>

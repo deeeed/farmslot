@@ -24,6 +24,7 @@ import { isLocal } from '../core/exec.js';
 import { expandTemplate } from '../core/hooks.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { slotFileExists, slotReadFile } from '../core/slot-io.js';
+import { directFenceRefusal } from '../device-control/direct-fence.js';
 import { probeResourceProcess } from '../fleet/resource-process.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { capabilityResourceChanges } from '../resources/capability-changes.js';
@@ -426,8 +427,18 @@ export async function assertDeviceTargetAvailable(
       control: true,
     });
   }
-  return crossSlotTargetConflict(effective, holders, machine);
+  return deviceConflict(effective, holders, machine, input.slotId);
 }
+
+/** Held by a person without a slot, or by another slot's run. */
+const deviceConflict = (
+  target: Record<string, unknown>,
+  holders: readonly DeviceHolder[],
+  machine: string,
+  slotId: string,
+): string | null =>
+  directFenceRefusal(machine, slotId, target)?.reason ??
+  crossSlotTargetConflict(target, holders, machine);
 
 async function pressureFor(
   slotId: string,

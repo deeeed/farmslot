@@ -1,0 +1,3 @@
+- Stream and control devices that no slot uses, with a notice that they are unmanaged.
+- Boot an idle simulator from the device view, and take control without a warning when no run would stop.
+- Show how many slots share a device and plain device states.

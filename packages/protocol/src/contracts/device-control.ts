@@ -21,6 +21,7 @@ export const DEVICE_CONTROL_REFUSAL_CODES = [
   'TOOL_UNSUPPORTED',
   'SEALED_ARTIFACT_REQUIRED',
   'AMBIGUOUS_SIMULATOR_WINDOW',
+  'DEVICE_IN_USE',
 ] as const;
 export type DeviceControlRefusalCode = (typeof DEVICE_CONTROL_REFUSAL_CODES)[number];
 
@@ -233,6 +234,10 @@ export interface FleetDevice {
   running: boolean;
   /** Slots that can stream or control this device, with the resource that names it. */
   slots: Array<{ slotId: string; resourceId: string }>;
+  /** How to stream and control a device no slot configures; absent when it cannot be addressed. */
+  direct?: { slotId: string; resourceId: string };
+  /** Unfinished runs and working agents on its slots. Absent from a gateway that does not say. */
+  activeRuns?: FleetDeviceHolder[];
   shared?: { sharedId: string; physicalId: string; dedicated: boolean };
   lease?: FleetDeviceLease;
   /** Present while a person holds interactive control. */

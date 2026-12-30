@@ -3,10 +3,12 @@ import {
   type DeviceControlChangedPayload,
   DeviceControlRefusal,
   type DeviceControlSession,
+  type DeviceInventoryEntry,
   Events,
   type Principal,
 } from '@farmslot/protocol';
 
+import { directUseEnded } from '../fleet/device-fleet-inventory.js';
 import type { ConnectedNode } from '../fleet/machine-registry.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
@@ -34,6 +36,8 @@ export interface HeldControl {
   caller: ControlCaller;
   device: ResolvedDeviceTarget['device'];
   node: ConnectedNode;
+  /** The device as its machine listed it, when no slot has it. */
+  direct?: DeviceInventoryEntry;
   /** Its worker was stopped, and its proofs are now human-tainted. */
   runId?: string;
   interventionId?: string;
@@ -120,6 +124,9 @@ export async function endControl(control: HeldControl, endedBy?: EndedBy): Promi
   return true;
 }
 
+export const isHeld = (control: HeldControl): boolean =>
+  held.get(control.session.controlId) === control;
+
 function endSoon(control: HeldControl, endedBy: EndedBy): void {
   endControl(control, endedBy).catch((error: unknown) => {
     console.error(`[device-control] ending control failed: ${errorText(error)}`);
@@ -150,6 +157,10 @@ export function requireControl(
 
 async function staleReason(control: HeldControl, withSlotEpoch: boolean): Promise<string | null> {
   const { target } = control.session;
+  // A slot or a run that now uses the device ends direct control: its automation must be fenced.
+  if (control.direct) {
+    return withSlotEpoch ? directUseEnded(control.device, control.direct) : null;
+  }
   if (withSlotEpoch && (await currentSlotEpoch(target.slotId)) !== target.slotEpoch) {
     return `${target.slotId} was given to another run.`;
   }

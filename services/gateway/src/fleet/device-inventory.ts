@@ -43,6 +43,7 @@ import {
 
 import { loadSlotVars } from '../core/config.js';
 
+import { parseDevicectlDevices, parseSimctlDevices } from './apple-device-inventory.js';
 import { execResourceCommand, type ResourceCommandExec } from './resource-exec.js';
 import { loadFleetStatus } from './state.js';
 
@@ -61,6 +62,7 @@ interface CacheEntry {
   collectedAt: string;
   expiresAt: number;
   devices: DeviceInventoryEntry[];
+  phones: DeviceInventoryEntry[];
   sources: DeviceInventorySource[];
 }
 
@@ -74,6 +76,8 @@ interface CacheEntry {
  * whole TTL.
  */
 const cache = new Map<string, CacheEntry>();
+/** Replaced on every clear: a read that began before it may not fill the cache after it. */
+let cacheEra = {};
 
 function cacheKey(machine: string, cwd: string): string {
   return `${machine}\u0000${cwd}`;
@@ -82,50 +86,10 @@ function cacheKey(machine: string, cwd: string): string {
 /** Drop every cached machine. Used by the tests, and by a pool/config reload. */
 export function clearDeviceInventoryCache(): void {
   cache.clear();
+  cacheEra = {};
 }
 
 // ─── Parsers ───
-
-/**
- * `xcrun simctl list devices -j`.
- *
- * Each simulator yields TWO entries: one under `simulator` (its name, which is
- * what pool JSON and `{{simulator}}` carry) and one under `udid`. Both are legal
- * re-target identities for the same device, and an operator picking from the
- * list must be able to send either.
- *
- * Unavailable runtimes are dropped: `isAvailable: false` means the runtime is
- * not installed, so booting it would fail — offering it as a target would
- * reproduce exactly the failure this inventory exists to prevent.
- */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function parseSimctlDevices(stdout: string): DeviceInventoryEntry[] {
-  const parsed: unknown = JSON.parse(stdout);
-  const byRuntime = isRecord(parsed) ? parsed.devices : undefined;
-  if (!isRecord(byRuntime)) return [];
-  const entries: DeviceInventoryEntry[] = [];
-  for (const devices of Object.values(byRuntime)) {
-    if (!Array.isArray(devices)) continue;
-    for (const record of devices) {
-      if (!isRecord(record)) continue;
-      if (record.isAvailable === false) continue;
-      const udid = typeof record.udid === 'string' ? record.udid : '';
-      const name = typeof record.name === 'string' ? record.name : '';
-      const state = typeof record.state === 'string' ? record.state : 'unknown';
-      if (!udid || !name) continue;
-      if (isRuntimeCapabilityTargetValue(name)) {
-        entries.push({ platform: 'ios', key: 'simulator', identity: name, name, state });
-      }
-      if (isRuntimeCapabilityTargetValue(udid)) {
-        entries.push({ platform: 'ios', key: 'udid', identity: udid, name, state });
-      }
-    }
-  }
-  return entries;
-}
 
 /**
  * `adb devices -l`.
@@ -182,7 +146,8 @@ export function parseAdbDevices(stdout: string): DeviceInventoryEntry[] {
       platform: 'android',
       key: 'adb_serial',
       identity: serial,
-      name: tokens.get('model') ?? tokens.get('device') ?? serial,
+      // adb writes every space of the model as an underscore.
+      name: (tokens.get('model') ?? tokens.get('device'))?.replaceAll('_', ' ') ?? serial,
       state,
     });
   }
@@ -305,6 +270,12 @@ interface ToolRun {
 
 const TOOL_RUNS: ToolRun[] = [
   { tool: 'simctl', cmd: 'xcrun simctl list devices -j', parse: parseSimctlDevices },
+  {
+    tool: 'devicectl',
+    // Without --quiet it also prints a table to stderr, which would become the reason of a failure.
+    cmd: 'xcrun devicectl list devices --quiet --json-output -',
+    parse: parseDevicectlDevices,
+  },
   { tool: 'adb', cmd: 'adb devices -l', parse: parseAdbDevices },
   { tool: 'emulator', cmd: 'emulator -list-avds', parse: parseEmulatorAvds },
 ];
@@ -409,12 +380,14 @@ export async function readDeviceInventory(
       machine,
       slotId,
       devices: cached.devices,
+      phones: cached.phones,
       sources: cached.sources,
       collectedAt: cached.collectedAt,
       cached: true,
     };
   }
 
+  const era = cacheEra;
   // In parallel, so the whole read is bounded by one tool's timeout rather than
   // the sum of three. Routed through the resource exec path, so a slot on
   // another machine has its own node answer. A missing tool exits non-zero here
@@ -447,7 +420,12 @@ export async function readDeviceInventory(
     }),
   );
   const sources = answers.map((answer) => answer.source);
-  const devices = answers.flatMap((answer) => answer.devices);
+  const listedBy = (phones: boolean) =>
+    answers
+      .filter(({ source }) => (source.tool === 'devicectl') === phones)
+      .flatMap((answer) => answer.devices);
+  const devices = listedBy(false);
+  const phones = listedBy(true);
 
   const owners = await configuredSlots(machine, deps);
   const labelled = devices.map((device) => {
@@ -462,13 +440,15 @@ export async function readDeviceInventory(
   labelled.sort((a, b) => a.key.localeCompare(b.key) || a.identity.localeCompare(b.identity));
 
   const collectedAt = new Date(deps.now()).toISOString();
-  cache.set(key, {
+  const read: CacheEntry = {
     collectedAt,
     expiresAt: deps.now() + DEVICE_INVENTORY_TTL_MS,
     devices: labelled,
+    phones,
     sources,
-  });
-  return { machine, slotId, devices: labelled, sources, collectedAt, cached: false };
+  };
+  if (era === cacheEra) cache.set(key, read);
+  return { machine, slotId, devices: labelled, phones, sources, collectedAt, cached: false };
 }
 
 /**

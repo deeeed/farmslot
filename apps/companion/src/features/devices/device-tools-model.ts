@@ -63,7 +63,7 @@ export interface DeviceToolForm {
   label: string;
   fields: readonly { name: string; placeholder: string; maxLength?: number }[];
   /** Throws with a message for the operator when a value is not usable. */
-  build(values: Readonly<Record<string, string>>, shared: boolean): DeviceAction;
+  build(values: Readonly<Record<string, string>>, mustPin: boolean): DeviceAction;
 }
 
 function unwrap<T>(result: ToolActionResult<T>): T {
@@ -126,11 +126,11 @@ export const DEVICE_TOOL_FORMS: readonly DeviceToolForm[] = [
     label: 'Install build',
     fields: [
       { name: 'path', placeholder: 'Absolute path on the device’s host' },
-      { name: 'sha256', placeholder: 'SHA-256 (needed for a shared device)' },
+      { name: 'sha256', placeholder: 'SHA-256 (needed for a shared or unmanaged device)' },
     ],
-    build: (values, shared) => ({
+    build: (values, mustPin) => ({
       via: 'host',
-      action: unwrap(installBuildAction(values.path ?? '', values.sha256 ?? '', shared)),
+      action: unwrap(installBuildAction(values.path ?? '', values.sha256 ?? '', mustPin)),
     }),
   },
 ];

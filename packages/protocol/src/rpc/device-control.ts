@@ -40,6 +40,8 @@ export interface DeviceControlTakeOverParams {
   slotId: string;
   resourceId: string;
   reason: string;
+  /** The person was told no run uses the device: refuse with `DEVICE_IN_USE` if one does by now. */
+  expectIdle?: boolean;
 }
 
 export interface DeviceControlTakeOverResult {
