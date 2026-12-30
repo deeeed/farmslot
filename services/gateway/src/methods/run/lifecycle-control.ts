@@ -435,7 +435,6 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
   const { reconcileSlotSnapshotWriteFences } = await import('../../review/snapshot-write-fence.js');
   await reconcileSlotSnapshotWriteFences(slotId);
   const {
-    clearCheckoutRetainedNote,
     recordSlotTeardownBlocker,
     recordSlotTeardownSkipped,
     fenceRunSlotCleanup,
@@ -531,25 +530,22 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     }
     fence = await fenceRunSlotCleanup(run, blocker);
     const { broadcastEvent } = await import('../../server.js');
-    const released = await timePhase('ownership', () =>
+    let released = await timePhase('ownership', () =>
       releaseRunSlotOwnership(run, fence, blocker, {
         collectRecipes: returnsToIdle && !checkoutHasLocalWork,
         unconfirmedStops: workerBlocker ? undefined : unconfirmedStops,
       }),
     );
     if (released && returnsToIdle && !checkoutHasLocalWork) {
-      const { reuseSafeIdleSlot } = await import('../../run-lifecycle/safe-idle-slot.js');
-      const result = await timePhase('idleReset', () =>
-        reuseSafeIdleSlot(slotId, broadcastEvent, {
-          epoch: Number(fence.before?.slot_epoch) || 0,
-          runId: null,
-          recordRunId: run.id,
-          retainedCandidate,
-        }),
+      const { returnCheckoutAfterRelease } =
+        await import('../../run-lifecycle/checkout-after-release.js');
+      const held = await timePhase('idleReset', () =>
+        returnCheckoutAfterRelease(run, fence.before, broadcastEvent, retainedCandidate),
       );
-      // The first attempt's note is stale once the checkout is back at idle.
-      if (result.kind === 'ready') await clearCheckoutRetainedNote(run);
-      else await recordSlotTeardownSkipped(run, `Checkout retained: ${result.reason}`);
+      if (held) {
+        blocker = held;
+        released = false;
+      }
     }
     const { loadFleetStatus } = await import('../../fleet/state.js');
     broadcastEvent(Events.FLEET_UPDATED, {

@@ -15,7 +15,10 @@ const pending = new NodeSupportPendingError(
 );
 
 /** Launch a remote reviewer whose first `pendingReads` account reads find the bundle in delivery. */
-async function launchReviewer(pendingReads: number) {
+async function launchReviewer(
+  pendingReads: number,
+  account: { prepareAccount: boolean; accountLabel?: string } = { prepareAccount: true },
+) {
   let reads = 0;
   const launch = withSlotCommandExecutor(
     async (_vars, command) => {
@@ -41,7 +44,7 @@ async function launchReviewer(pendingReads: number) {
         taskDir: '/task',
         leaseId: 'lease',
         sessionId: 'session',
-        prepareAccount: true,
+        ...account,
       }),
   );
   const settled = await launch.then(
@@ -69,8 +72,16 @@ test('a review launch waits for a finalizing support bundle, a bounded number of
   assert.equal('value' in recovered.settled && recovered.settled.value.accountLabel, 'work');
   assert.equal(recovered.reads, 2);
 
+  // A resumed reviewer keeps its recorded account and reads it by name.
+  const resumed = await launchReviewer(1, { prepareAccount: false, accountLabel: 'work' });
+  assert.equal(
+    'value' in resumed.settled && resumed.settled.value.launch.environment.set.CLAUDE_CONFIG_DIR,
+    '/seat',
+  );
+  assert.equal(resumed.reads, 2);
+
   const stuck = await launchReviewer(Infinity);
   assert.equal('error' in stuck.settled && stuck.settled.error, pending);
   assert.equal(stuck.reads, 3);
-  assert.deepEqual(waits, [2_000, 2_000, 5_000]);
+  assert.deepEqual(waits, [2_000, 2_000, 2_000, 5_000]);
 });

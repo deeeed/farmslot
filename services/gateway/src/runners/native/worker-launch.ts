@@ -103,12 +103,14 @@ async function applyClaudeAccountEnvironment(options: {
   const claudeAccount =
     resolvedAccount ??
     (accountLabel && accountLabel !== AMBIENT_ACCOUNT_LABEL
-      ? await hostResolveProviderAccount({
-          vars,
-          slotId: vars.slotId,
-          provider: 'claude',
-          forcedLabel: accountLabel,
-        })
+      ? await retryPendingNodeSupport(() =>
+          hostResolveProviderAccount({
+            vars,
+            slotId: vars.slotId,
+            provider: 'claude',
+            forcedLabel: accountLabel,
+          }),
+        )
       : undefined);
   if (!claudeAccount || claudeAccount.ambient || !claudeAccount.authPath) return;
   environment.set.CLAUDE_CONFIG_DIR = claudeAccount.authPath;

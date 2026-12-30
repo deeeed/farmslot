@@ -2358,10 +2358,18 @@ test('the retry of a cancelled blind trial gives the slot up before returning it
     idleReturnResult =
       slotRow?.current_run_id === RUN_ID
         ? { kind: 'unavailable', reason: 'Use the owner-bound cancelled-run release action' }
-        : { kind: 'ready' };
+        : idleReturnCalls === 1
+          ? { kind: 'unavailable', reason: 'fetch failed' }
+          : { kind: 'ready' };
   };
+  // A failed return takes the hold back, so the dirty checkout is not left on a ready slot.
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), false);
+  assert.equal(slotRow?.lifecycle, 'held');
+  assert.equal(slotRow?.cleanup_run_id, RUN_ID);
+  assert.match(String(slotRow?.held_reason), /checkout return failed: fetch failed/);
+
   assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
-  assert.equal(idleReturnCalls, 1);
+  assert.equal(idleReturnCalls, 2);
   assert.equal(slotRow?.lifecycle, 'ready');
   assert.equal(slotRow?.current_run_id, null);
   assert.equal(slotRow?.cleanup_run_id ?? null, null);
