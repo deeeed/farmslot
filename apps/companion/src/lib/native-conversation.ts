@@ -65,7 +65,9 @@ export type NativeTranscriptItem =
   | NativeTimelineRow
   | NativeQuietTurnItem
   | { kind: 'pending'; commandId: string }
-  | { kind: 'request'; event: NativeSessionEvent };
+  | { kind: 'request'; event: NativeSessionEvent }
+  /** A recording made here that is not delivered yet. */
+  | { kind: 'voice'; clipId: string };
 
 export interface NativeTranscriptList {
   items: NativeTranscriptItem[];
@@ -143,6 +145,8 @@ export function nativeTranscriptItemKey(item: NativeTranscriptItem): string {
       return item.commandId;
     case 'request':
       return `${item.event.generation}:${item.event.request?.id}`;
+    case 'voice':
+      return `voice:${item.clipId}`;
   }
 }
 

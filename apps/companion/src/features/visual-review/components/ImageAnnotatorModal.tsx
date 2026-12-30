@@ -41,6 +41,11 @@ import {
 
 import { AnnotationCanvas } from './AnnotationCanvas';
 import { AnnotationInspector } from './AnnotationInspector';
+import {
+  ANNOTATOR_CLIP_SCOPE,
+  annotatorClipField,
+  AnnotatorVoiceClips,
+} from './AnnotatorVoiceClips';
 
 export type ImageAnnotatorModalResult = UniversalAnnotatorResult;
 
@@ -65,33 +70,32 @@ function extractHttpHeaders(value: unknown): ArtifactHttpHeaders | undefined {
 }
 
 const NOOP = () => undefined;
+const HOLD_NOTHING = () => ({ draft: '', pastes: [], files: [] });
 
 function AnnotatorVoiceDictationControl({
   sessionScope,
-  draft,
+  field,
   label,
   disabled,
   compact = false,
-  onApplyDraft,
 }: {
   sessionScope: string;
-  draft: string;
+  field?: string;
   label: string;
   disabled: boolean;
   compact?: boolean;
-  onApplyDraft: (nextDraft: string) => void;
 }) {
   const voice = useLocalVoiceDictation({
     sessionScope,
-    draft,
+    clipScope: ANNOTATOR_CLIP_SCOPE,
+    clipField: field,
     editable: !disabled,
     composerVisible: true,
     canSendInput: false,
     hasUploadingAttachments: false,
     attachModalOpen: false,
     focused: true,
-    onApplyDraft,
-    onAutoSendDraft: NOOP,
+    onHoldComposer: HOLD_NOTHING,
   });
 
   return (
@@ -136,7 +140,7 @@ function AnnotatorVoiceDictationControl({
               {voice.micButton.active
                 ? 'Stop dictation'
                 : voice.micButton.busy
-                  ? 'Transcribing…'
+                  ? 'Please wait…'
                   : `Dictate ${label}`}
             </Text>
           ) : null}
@@ -621,18 +625,9 @@ export function ImageAnnotatorModal({
                       voiceDictationAvailable && selectedAnnotation ? (
                         <AnnotatorVoiceDictationControl
                           sessionScope={`universal-annotator:${targetIdentity}:${selectedAnnotation.id}`}
-                          draft={selectedAnnotation.body}
+                          field={annotatorClipField(targetIdentity, selectedAnnotation.id)}
                           label="comment"
                           disabled={Boolean(busyAction)}
-                          onApplyDraft={(nextDraft) => {
-                            if (busyRef.current) return;
-                            setErrorMessage(null);
-                            dispatch({
-                              type: 'update-annotation',
-                              annotationId: selectedAnnotation.id,
-                              patch: { body: nextDraft },
-                            });
-                          }}
                         />
                       ) : null
                     }
@@ -725,18 +720,18 @@ export function ImageAnnotatorModal({
                     dispatch({ type: 'set-overall-note', body });
                   }}
                 />
+                <AnnotatorVoiceClips
+                  targetIdentity={targetIdentity}
+                  state={state}
+                  disabled={Boolean(busyAction)}
+                  dispatch={dispatch}
+                />
                 {voiceDictationAvailable && !selectedAnnotation ? (
                   <AnnotatorVoiceDictationControl
                     sessionScope={`universal-annotator:${targetIdentity}:overall`}
-                    draft={overallNote}
                     label="overall note"
                     disabled={Boolean(busyAction)}
                     compact
-                    onApplyDraft={(nextDraft) => {
-                      if (busyRef.current) return;
-                      setErrorMessage(null);
-                      dispatch({ type: 'set-overall-note', body: nextDraft });
-                    }}
                   />
                 ) : null}
               </View>

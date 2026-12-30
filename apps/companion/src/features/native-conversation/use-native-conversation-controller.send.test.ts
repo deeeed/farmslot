@@ -18,6 +18,10 @@ import {
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
+import type { VoiceClip } from '../voice-clips/voice-clip';
+import { TEST_RECORDING } from '../voice-clips/voice-clips.fixtures';
+
+import type { VoiceSendOutcome } from './native-conversation-voice';
 
 let connectionStatus: 'connected' | 'disconnected' = 'connected';
 let hasClient = true;
@@ -640,5 +644,90 @@ test('an unconfirmed card reply holds its card until it is dismissed', async () 
     });
     await act(async () => current().actions.dismiss(commandId));
     assert.equal(current().viewModel.cardReceipts[card], undefined);
+  });
+});
+
+const spokenClip = (sessionId: string, change: Partial<VoiceClip> = {}): VoiceClip => ({
+  ...TEST_RECORDING,
+  scope: `local:${sessionId}`,
+  gatewayKey: 'profile-1',
+  principalId: 'owner-1',
+  id: 'clip',
+  createdAt: 1,
+  commandId: 'mobile-voice-clip',
+  field: null,
+  held: null,
+  stage: 'sending',
+  transcript: 'and run the tests',
+  error: null,
+  modelMissing: false,
+  downloadProgress: null,
+  unsaved: false,
+  ...change,
+});
+
+test('a voice message takes what the composer held, and leaves what is typed next alone', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    await act(async () => {
+      // An earlier test here left a paste in this conversation's saved draft.
+      for (const { id } of current().viewModel.pastes) current().actions.removePaste(id);
+      current().actions.collapsePaste('a wall of logs', 'Review PR 42');
+    });
+    let held!: ReturnType<ReturnType<typeof current>['actions']['holdForVoice']>;
+    await act(async () => {
+      held = current().actions.holdForVoice();
+    });
+    assert.equal(held.draft, 'Review PR 42');
+    assert.deepEqual([current().viewModel.draft, current().viewModel.pastes], ['', []]);
+    await act(async () => current().actions.setDraft('the next message'));
+
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await current().actions.sendVoice(spokenClip('copilot-session', { held }));
+    });
+    assert.deepEqual(outcome, { status: 'sent' });
+    assert.deepEqual(sentTexts(), ['a wall of logs\n\nReview PR 42 and run the tests']);
+    assert.equal(current().viewModel.draft, 'the next message');
+
+    await act(async () => current().actions.restoreFromVoice(held));
+    assert.equal(current().viewModel.draft, 'Review PR 42\n\nthe next message');
+    assert.equal(current().viewModel.pastes.length, 1);
+  });
+});
+
+test('an unconfirmed voice message is retried with the same command and leaves no outbox row', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const send = async () => {
+      let outcome!: VoiceSendOutcome;
+      await act(async () => {
+        outcome = await current().actions.sendVoice(spokenClip('copilot-session'));
+      });
+      return outcome;
+    };
+    deliveries.set('and run the tests', Promise.reject(new Error('Connection closed')));
+    assert.deepEqual(await send(), {
+      status: 'failed',
+      error: 'Not confirmed as sent: Connection closed',
+    });
+    assert.deepEqual(current().viewModel.outbox, []);
+    assert.deepEqual(savedOutbox('copilot-session'), []);
+    deliveries.clear();
+    assert.deepEqual(await send(), { status: 'sent' });
+    assert.deepEqual(
+      sentRequests
+        .filter((req) => req.method === Methods.NATIVE_SESSION_SEND)
+        .map((req) => req.params.commandId),
+      ['mobile-voice-clip', 'mobile-voice-clip'],
+    );
+  });
+});
+
+test('a voice message never goes to another conversation, nor out on a dropped connection', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const status = async (clip: VoiceClip) => (await current().actions.sendVoice(clip)).status;
+    assert.equal(await status(spokenClip('another-session')), 'not-now');
+    connectionStatus = 'disconnected';
+    assert.equal(await status(spokenClip('copilot-session')), 'not-now');
+    assert.deepEqual(sentTexts(), []);
   });
 });

@@ -1,0 +1,149 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { trimAudio } from '@siteed/audio-studio';
+import * as FileSystem from 'expo-file-system/legacy';
+
+import {
+  downloadVoiceAsrModel,
+  getConfiguredSherpaAsrModelId,
+  getPreferredVoiceAsrModelId,
+  resolveVoiceAsrModelPreference,
+  transcribeVoiceInstructionFile,
+  VOICE_MODEL_STORAGE_KEY,
+} from '../../lib/voice-copilot';
+import { useConnectionStore } from '../../store/connection';
+import {
+  type BinaryUploadResult,
+  GatewayUploadTimeoutError,
+  transcribeAudioViaGateway,
+} from '../native-conversation/gateway-voice-dictation';
+
+import { type VoiceClip, voiceClipSameAccount } from './voice-clip';
+import { normalizeFileUri, VOICE_CLIP_WAV_PREFIX } from './voice-clip-records';
+import type { VoiceClipStoreDeps } from './voice-clip-store';
+
+/** Longer than the gateway gives its own speech provider (60 s). */
+const UPLOAD_TIMEOUT_MS = 90_000;
+
+export function currentVoiceClipAccount() {
+  const { activeProfileId, gatewayUrl, principalId } = useConnectionStore.getState();
+  return { gatewayKey: activeProfileId || gatewayUrl, principalId };
+}
+
+async function selectedModelId(): Promise<string> {
+  return resolveVoiceAsrModelPreference({
+    configuredModelId: getConfiguredSherpaAsrModelId(),
+    storedModelId: await AsyncStorage.getItem(VOICE_MODEL_STORAGE_KEY),
+    currentModelId: getPreferredVoiceAsrModelId(),
+  }).modelId;
+}
+
+async function uploadClip(
+  url: string,
+  fileUri: string,
+  headers: Record<string, string>,
+  { signal, onUploaded }: { signal: AbortSignal; onUploaded: () => void },
+): Promise<BinaryUploadResult> {
+  const task = FileSystem.createUploadTask(
+    url,
+    fileUri,
+    {
+      httpMethod: 'POST',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      headers,
+    },
+    ({ totalBytesSent, totalBytesExpectedToSend }) => {
+      if (totalBytesExpectedToSend > 0 && totalBytesSent >= totalBytesExpectedToSend) onUploaded();
+    },
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: () => void = () => undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    stop = () => reject(new Error('The upload was cancelled.'));
+    signal.addEventListener('abort', stop);
+    timer = setTimeout(
+      () => reject(new GatewayUploadTimeoutError('The gateway did not answer in time.')),
+      UPLOAD_TIMEOUT_MS,
+    );
+  });
+  try {
+    if (signal.aborted) throw new Error('The upload was cancelled.');
+    const response = await Promise.race([task.uploadAsync(), stopped]);
+    if (!response) throw new Error('The upload was cancelled.');
+    return { status: response.status, body: response.body };
+  } catch (cause) {
+    // Ends a request that is still open; one that already failed has nothing left to cancel.
+    await task.cancelAsync().catch((failure) => {
+      console.warn('[voice-clips] Could not cancel an upload:', failure);
+    });
+    throw cause;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+export const transcribeClipOnGateway: VoiceClipStoreDeps['transcribeOnGateway'] = async (
+  clip,
+  options,
+) => {
+  // Read for each attempt: a reconnect may have refreshed the sign-in.
+  const connection = useConnectionStore.getState();
+  if (!voiceClipSameAccount(clip, currentVoiceClipAccount())) {
+    return {
+      status: 'error',
+      transcript: '',
+      message: 'Switch back to the gateway this was recorded for, then retry.',
+    };
+  }
+  const file = await FileSystem.getInfoAsync(clip.fileUri);
+  if (!file.exists) {
+    return {
+      status: 'error',
+      transcript: '',
+      message: 'The recording file is missing from this device.',
+    };
+  }
+  return transcribeAudioViaGateway({
+    recording: { fileUri: clip.fileUri, mimeType: clip.mimeType, size: file.size },
+    gatewayWsUrl: connection.gatewayUrl,
+    authHeaders: connection.activeProfileHttpAuthHeaders,
+    capability: connection.gatewayVoiceStt,
+    uploadBinary: (url, fileUri, headers) => uploadClip(url, fileUri, headers, options),
+  });
+};
+
+/** Runs `use` with a 16 kHz mono WAV of the clip, the only audio the on-device engines read. */
+async function withWavFile<T>(clip: VoiceClip, use: (fileUri: string) => Promise<T>): Promise<T> {
+  if (clip.fileUri.toLowerCase().endsWith('.wav')) return use(clip.fileUri);
+  const converted = await trimAudio({
+    fileUri: clip.fileUri,
+    mode: 'single',
+    startTimeMs: 0,
+    // A little past the end, which both platforms clamp: the reported duration is approximate.
+    endTimeMs: Math.ceil(clip.durationMs) + 1_000,
+    outputFileName: `${VOICE_CLIP_WAV_PREFIX}${clip.id}`,
+    outputFormat: { format: 'wav', sampleRate: 16_000, channels: 1, bitDepth: 16 },
+  });
+  const wavUri = normalizeFileUri(converted.uri);
+  try {
+    return await use(wavUri);
+  } finally {
+    await FileSystem.deleteAsync(wavUri, { idempotent: true }).catch((cause) => {
+      console.warn('[voice-clips] Could not delete a converted recording:', cause);
+    });
+  }
+}
+
+export const transcribeClipOnDevice: VoiceClipStoreDeps['transcribeOnDevice'] = async (
+  clip,
+  { modelId, signal },
+) => {
+  const model = modelId ?? (await selectedModelId());
+  return withWavFile(clip, (fileUri) => transcribeVoiceInstructionFile(fileUri, model, signal));
+};
+
+export const downloadSelectedVoiceModel: VoiceClipStoreDeps['downloadModel'] = async (
+  onProgress,
+) => {
+  await downloadVoiceAsrModel(await selectedModelId(), (state) => onProgress(state.progress));
+};

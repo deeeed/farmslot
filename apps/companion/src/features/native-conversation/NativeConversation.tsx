@@ -313,6 +313,8 @@ export function NativeConversation({
               const { send, formatOutgoingMessage: format } = latestSendContextRef.current;
               return send(delivery, overrideText, formatText ?? format);
             },
+            sendVoice: (clip: Parameters<typeof screen.actions.sendVoice>[0]) =>
+              screen.actions.sendVoice(clip, latestSendContextRef.current.formatOutgoingMessage),
           }
         : screen.actions,
     [formatOutgoingMessage, screen.actions],

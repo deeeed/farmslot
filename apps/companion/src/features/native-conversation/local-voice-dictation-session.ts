@@ -1,6 +1,7 @@
 import type { StartRecordingErrorCode } from '@siteed/audio-studio';
 
 import type { VoiceAsrModelSource, VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
+import type { VoiceClipOwner } from '../voice-clips/voice-clip';
 
 import {
   buildGatewayDictationRecordingConfig,
@@ -16,7 +17,6 @@ import {
   isMissingFileError,
   isVoiceDictationActive,
   type LocalVoiceDictationPhase,
-  mergeDictatedTranscript,
   resolveLocalVoiceReadiness,
 } from './local-voice-dictation';
 
@@ -29,6 +29,22 @@ const liveDictationFilenames = new Set<string>();
 
 export interface DictationRecordingResult extends GatewayRecordingResultLike {
   fileUri?: string;
+  durationMs?: number;
+}
+
+/** A finished recording, handed over to be kept until its text is delivered. */
+export interface FinishedDictation {
+  recording: DictationRecordingResult;
+  durationMs: number;
+  mode: ResolvedVoiceDictationMode;
+  modelId: string | null;
+  autoSend: boolean;
+  owner: VoiceClipOwner;
+  field?: string;
+  /** The composer on screen is still the one it was spoken into. */
+  composerCurrent: boolean;
+  /** Why it ended, when the user did not end it. */
+  interruption?: string;
 }
 
 export interface DictationRecorderAdapter {
@@ -72,12 +88,6 @@ export interface DictationPermissionResult {
   message?: string;
 }
 
-export interface DictationTranscriptResult {
-  status: 'transcript_ready' | 'model_unavailable' | 'error';
-  transcript: string;
-  message: string;
-}
-
 export interface LocalVoiceDictationSessionState {
   phase: LocalVoiceDictationPhase;
   statusMessage: string | null;
@@ -91,7 +101,10 @@ export type DictationAppState = 'active' | 'inactive' | 'background';
 
 export interface LocalVoiceDictationContext {
   sessionScope: string;
-  draft: string;
+  /** Whose recording one started now is. */
+  clipOwner: VoiceClipOwner;
+  /** The text field dictated into, on a screen with several. */
+  clipField?: string;
   editable: boolean;
   composerVisible: boolean;
   focused: boolean;
@@ -102,8 +115,6 @@ export interface LocalVoiceDictationContext {
   voiceEngineMode?: ResolvedVoiceDictationMode;
   gatewayUnavailableReason?: string | null;
   gatewayMaxDurationSec?: number | null;
-  onApplyDraft: (nextDraft: string, originSessionScope: string) => void;
-  onAutoSendDraft: (nextDraft: string, originSessionScope: string) => Promise<void> | void;
 }
 
 export interface LocalVoiceDictationSessionDeps {
@@ -118,14 +129,10 @@ export interface LocalVoiceDictationSessionDeps {
     onState: (state: DictationModelSnapshot) => void,
   ) => Promise<DictationModelSnapshot>;
   ensurePermission: () => Promise<DictationPermissionResult>;
-  transcribe: (
-    recording: DictationRecordingResult | null | undefined,
-    modelId: string,
-    signal: AbortSignal,
-  ) => Promise<DictationTranscriptResult>;
-  transcribeGateway?: (
-    recording: DictationRecordingResult | null | undefined,
-  ) => Promise<DictationTranscriptResult>;
+  /** Takes over the recording. Resolves once its record is written. */
+  keepRecording: (dictation: FinishedDictation) => Promise<unknown>;
+  /** Whether a file is a kept recording, which the sweep must leave alone. */
+  ownsRecording: (filename: string) => Promise<boolean>;
   getTempDirectory: () => string | null;
   listDirectory: (dirUri: string) => Promise<string[]>;
   deleteFile: (fileUri: string) => Promise<void>;
@@ -186,11 +193,13 @@ export function createLocalVoiceDictationSession(
   let currentModelId = deps.initialModelId;
   let activeRecordingMode: ResolvedVoiceDictationMode = 'device';
   let activeRecordingModelId: string | null = null;
-  let activeRecordingSessionScope: string | null = null;
+  let activeRecordingOwner: VoiceClipOwner | null = null;
+  let activeRecordingField: string | undefined;
+  let recordingStartedAt = 0;
   let activeRecordingFilename: string | null = null;
   let inFlightStartAttempt: Promise<void> | null = null;
   let pendingRecorderCleanup: Promise<void> | null = null;
-  let transcriptionAbort: AbortController | null = null;
+  let finishing: Promise<void> | null = null;
 
   function readLiveSessionScope(): string {
     return deps.getCurrentSessionScope ? deps.getCurrentSessionScope() : context.sessionScope;
@@ -308,22 +317,24 @@ export function createLocalVoiceDictationSession(
     for (const entry of entries) {
       if (liveDictationFilenames.has(entry)) continue;
       if (!isAbandonedDictationAudioFile(entry, activeRecordingFilename)) continue;
+      if (await deps.ownsRecording(entry)) continue;
       await safeDeleteTempFile(joinDirUri(tempDir, entry));
       removedCount += 1;
     }
     return removedCount;
   }
 
+  /** Drops what is being recorded or prepared. A finished recording is no longer this session's. */
   async function discardActive(): Promise<void> {
+    if (finishing) return finishing;
     operationId += 1;
-    transcriptionAbort?.abort();
     busy = false;
     const wasRecording = recording;
     const inFlightStart = inFlightStartAttempt;
     const filenameToClean = activeRecordingFilename;
     recording = false;
     activeRecordingModelId = null;
-    activeRecordingSessionScope = null;
+    activeRecordingOwner = null;
     if (!disposed && !downloading) {
       setState({
         phase: 'idle',
@@ -367,6 +378,8 @@ export function createLocalVoiceDictationSession(
 
     const opId = ++operationId;
     const originSessionScope = readLiveSessionScope();
+    const originOwner = context.clipOwner;
+    const originField = context.clipField;
     const selectedMode: ResolvedVoiceDictationMode =
       context.voiceEngineMode === 'gateway' ? 'gateway' : 'device';
     busy = true;
@@ -453,7 +466,7 @@ export function createLocalVoiceDictationSession(
               maxDurationSec: context.gatewayMaxDurationSec,
               onRecordingStopped: (stoppedRecording, reason) => {
                 if (reason === 'maxDuration') {
-                  void finishRecording(false, stoppedRecording);
+                  void finishRecording({ autoSend: false, stopped: stoppedRecording });
                 }
               },
             })
@@ -503,7 +516,7 @@ export function createLocalVoiceDictationSession(
       if (startFailure !== null) {
         releaseLiveFilename(startedFilename);
         activeRecordingModelId = null;
-        activeRecordingSessionScope = null;
+        activeRecordingOwner = null;
         if (opId === operationId && !disposed) {
           const errorCode: StartRecordingErrorCode = deps.classifyStartRecordingError
             ? deps.classifyStartRecordingError(startFailure)
@@ -523,7 +536,9 @@ export function createLocalVoiceDictationSession(
       recording = true;
       activeRecordingMode = selectedMode;
       activeRecordingModelId = resolvedDeviceModelId;
-      activeRecordingSessionScope = originSessionScope;
+      activeRecordingOwner = originOwner;
+      activeRecordingField = originField;
+      recordingStartedAt = deps.now();
       safeTriggerHaptic();
       setState({
         phase: 'recording',
@@ -532,7 +547,7 @@ export function createLocalVoiceDictationSession(
     } catch (cause) {
       releaseLiveFilename(startedFilename);
       activeRecordingModelId = null;
-      activeRecordingSessionScope = null;
+      activeRecordingOwner = null;
       if (opId === operationId && !disposed) {
         setState({
           phase: 'error',
@@ -546,112 +561,100 @@ export function createLocalVoiceDictationSession(
     }
   }
 
-  async function transcribeWithGateway(
-    result: DictationRecordingResult | null | undefined,
-  ): Promise<DictationTranscriptResult> {
-    if (deps.transcribeGateway) return deps.transcribeGateway(result);
-    return {
-      status: 'error',
-      transcript: '',
-      message: 'Gateway voice transcription is unavailable.',
-    };
+  /** What the recorder wrote, read from disk when the OS ended the recording before we did. */
+  async function findRecordingFile(
+    baseFilename: string | null,
+  ): Promise<DictationRecordingResult | null> {
+    const directory = deps.getTempDirectory();
+    if (!baseFilename || !directory) return null;
+    const entry = (await deps.listDirectory(directory)).find((name) =>
+      DICTATION_TEMP_FILE_EXTENSIONS.some((ext) => name === `${baseFilename}${ext}`),
+    );
+    return entry ? { fileUri: joinDirUri(directory, entry) } : null;
   }
 
-  async function finishRecording(
-    autoSend: boolean,
-    preStoppedRecording?: DictationRecordingResult | null,
-  ): Promise<void> {
-    if (!recording || busy || disposed) return;
+  async function stopRecorder(baseFilename: string | null): Promise<DictationRecordingResult> {
+    let failure: unknown = null;
+    try {
+      const result = await deps.getRecorder().stopRecording();
+      if (result?.fileUri || result?.compression?.compressedFileUri) return result;
+    } catch (cause) {
+      // The file may still be complete: a call or another app can end a recording before us.
+      failure = cause;
+    }
+    const found = await findRecordingFile(baseFilename);
+    if (found) return found;
+    throw failure ?? new Error('Recording stopped without producing an audio file.');
+  }
+
+  interface FinishOptions {
+    autoSend: boolean;
+    stopped?: DictationRecordingResult;
+    interruption?: string;
+  }
+
+  async function runFinish(options: FinishOptions): Promise<void> {
     const opId = ++operationId;
+    const sessionScope = readLiveSessionScope();
+    const baseFilename = activeRecordingFilename;
+    const owner = activeRecordingOwner ?? context.clipOwner;
+    const field = activeRecordingField;
+    const mode = activeRecordingMode;
+    const modelId = activeRecordingModelId;
+    const elapsedMs = Math.max(0, deps.now() - recordingStartedAt);
     busy = true;
     recording = false;
-    const pinnedMode = activeRecordingMode;
-    const pinnedModelId = activeRecordingModelId ?? currentModelId;
-    const originSessionScope = activeRecordingSessionScope ?? readLiveSessionScope();
-    const filenameToRelease = activeRecordingFilename;
     activeRecordingModelId = null;
-    activeRecordingSessionScope = null;
-
-    setState({
-      phase: 'transcribing',
-      statusMessage: autoSend
-        ? 'Transcribing & sending…'
-        : pinnedMode === 'gateway'
-          ? 'Transcribing via gateway…'
-          : 'Transcribing locally…',
-    });
+    activeRecordingOwner = null;
+    setState({ phase: 'saving', statusMessage: 'Saving recording…' });
     safeTriggerHaptic();
-
-    let resultRecording: DictationRecordingResult | null | undefined = preStoppedRecording;
-    const abort = new AbortController();
-    transcriptionAbort = abort;
     try {
-      if (preStoppedRecording === undefined) {
-        resultRecording = await deps.getRecorder().stopRecording();
-      }
-      if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
-        if (opId === operationId && !disposed) {
-          setState({ phase: 'idle', statusMessage: null, permissionBlocked: false });
-        }
-        return;
-      }
-
-      const result =
-        pinnedMode === 'gateway'
-          ? await transcribeWithGateway(resultRecording)
-          : await deps.transcribe(resultRecording, pinnedModelId, abort.signal);
-      if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
-        if (opId === operationId && !disposed) {
-          setState({ phase: 'idle', statusMessage: null, permissionBlocked: false });
-        }
-        return;
-      }
-
-      if (result.status === 'transcript_ready' && result.transcript.trim()) {
-        const merged = mergeDictatedTranscript(context.draft, result.transcript);
-        setState({
-          phase: 'idle',
-          statusMessage: null,
-          permissionBlocked: false,
-        });
-        if (autoSend && context.canSendInput && !context.hasUploadingAttachments) {
-          await context.onAutoSendDraft(merged, originSessionScope);
-        } else {
-          context.onApplyDraft(merged, originSessionScope);
-        }
-        return;
-      }
-
-      if (result.status === 'model_unavailable') {
-        setState({
-          phase: 'model_unavailable',
-          statusMessage: result.message,
-        });
-        return;
-      }
-
+      const result = options.stopped ?? (await stopRecorder(baseFilename));
+      const saved = deps.keepRecording({
+        recording: result,
+        durationMs: result.durationMs || elapsedMs,
+        mode,
+        modelId,
+        autoSend: options.autoSend,
+        owner,
+        field,
+        composerCurrent: readLiveSessionScope() === sessionScope,
+        ...(options.interruption ? { interruption: options.interruption } : {}),
+      });
+      // The clip is shown and owned elsewhere now: the composer need not wait for the disk.
+      finishing = null;
+      if (opId === operationId) busy = false;
+      setState({ phase: 'idle', statusMessage: null, permissionBlocked: false });
+      await saved;
+    } catch (cause) {
       setState({
         phase: 'error',
-        statusMessage: result.message || 'No speech detected. Try again.',
+        statusMessage: `Could not save the recording: ${getErrorMessage(cause)}`,
       });
-    } catch (cause) {
-      if (opId === operationId && !disposed && readLiveSessionScope() === originSessionScope) {
-        setState({
-          phase: 'error',
-          statusMessage: `Transcription failed: ${getErrorMessage(cause)}`,
-        });
-      }
     } finally {
-      await safeDeleteRecordingFiles(resultRecording);
-      releaseLiveFilename(filenameToRelease);
-      if (opId === operationId) {
-        busy = false;
-      }
+      releaseLiveFilename(baseFilename);
+      if (opId === operationId) busy = false;
     }
   }
 
+  function finishRecording(options: FinishOptions): Promise<void> {
+    if (!recording || busy) return Promise.resolve();
+    const run = runFinish(options);
+    finishing = run;
+    return run.finally(() => {
+      if (finishing === run) finishing = null;
+    });
+  }
+
+  /** The user did not end this recording, so what they said is kept instead of dropped. */
+  function interruptActive(reason: string): Promise<void> {
+    return recording
+      ? finishRecording({ autoSend: false, interruption: `${reason} Your recording is safe.` })
+      : discardActive();
+  }
+
   async function stop(autoSend: boolean): Promise<void> {
-    await finishRecording(autoSend);
+    await finishRecording({ autoSend });
   }
 
   async function downloadModel(): Promise<void> {
@@ -711,14 +714,14 @@ export function createLocalVoiceDictationSession(
     const hasActiveDictation = recording || busy || isVoiceDictationActive(state.phase);
     if (!hasActiveDictation) return;
     if (nextAppState === 'background') {
-      void discardActive();
+      void interruptActive('Recording stopped when the app left the screen.');
       return;
     }
     // On iOS, the system microphone permission alert briefly moves AppState to 'inactive'
     // while phase === 'preparing' is awaiting ensurePermission(). Keep that flow alive so
     // tapping Allow proceeds into recording, while still canceling active/starting recordings.
     if (nextAppState === 'inactive' && (recording || inFlightStartAttempt !== null)) {
-      void discardActive();
+      void interruptActive('Recording stopped when the app left the screen.');
     }
   }
 
@@ -733,13 +736,13 @@ export function createLocalVoiceDictationSession(
 
     if (sessionChanged) {
       if (hasActiveDictation || (state.phase !== 'idle' && state.phase !== 'downloading')) {
-        void discardActive();
+        void interruptActive('Recording stopped when you left the conversation.');
       }
       return;
     }
 
     if ((lostVisibilityOrFocus || modalOpened) && hasActiveDictation) {
-      void discardActive();
+      void interruptActive('Recording stopped when the composer closed.');
       return;
     }
 
@@ -766,8 +769,9 @@ export function createLocalVoiceDictationSession(
   }
 
   async function dispose(): Promise<void> {
+    const ended = interruptActive('Recording stopped when you left the conversation.');
     disposed = true;
-    await discardActive();
+    await ended;
   }
 
   return {

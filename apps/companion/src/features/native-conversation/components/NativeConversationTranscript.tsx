@@ -23,6 +23,7 @@ import {
   nativeTranscriptItemType,
 } from '../../../lib/native-conversation';
 import { resolveThinkingOpenForMode } from '../../../lib/native-display-mode';
+import { VoiceClipCell } from '../../voice-clips/components/VoiceClipCell';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import { outlineStyles } from '../styles/native-outline.styles';
 import type {
@@ -210,6 +211,9 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
           return renderPendingCell(item, current, cellActions);
         case 'request':
           return renderRequestCell(item, current, cellActions);
+        case 'voice':
+          // Keyed: a recycled cell never keeps another recording's sound.
+          return <VoiceClipCell key={item.clipId} clipId={item.clipId} />;
       }
     },
     [

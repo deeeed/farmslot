@@ -78,7 +78,7 @@ export function deliverCommand(
   );
 }
 
-const isShown = ({ refs, storageKey }: ActionExecutionContext) =>
+export const isShown = ({ refs, storageKey }: ActionExecutionContext) =>
   refs.alive.current && refs.currentStorageKey.current === storageKey;
 
 /** Queued here with no request out yet, by command, and the connection each was meant for. */
@@ -142,7 +142,7 @@ async function restoreUnsentMessages(
  * came from change before this returns, so the next message can be written and sent at once.
  * Undefined when the message was not delivered: its row, or the restored draft, says why.
  */
-async function sendCommand(
+export async function sendCommand(
   ctx: ActionExecutionContext,
   command: PendingCommand,
   unsent?: UnsentMessage,

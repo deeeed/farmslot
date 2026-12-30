@@ -17,6 +17,9 @@ import {
 } from '@farmslot/protocol';
 import { interactiveCardKeys, nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
+import { VoiceClipPlayback } from '../voice-clips/voice-clip-playback';
+import { createTestVoiceClips } from '../voice-clips/voice-clips.fixtures';
+
 import type { NativeConversationScreen } from './NativeConversationScreen';
 
 interface PrimitiveProps {
@@ -321,6 +324,16 @@ mock.module('./use-local-voice-dictation', {
   },
 });
 
+const voiceClipStore = createTestVoiceClips();
+mock.module('../voice-clips/voice-clips', { namedExports: { voiceClips: voiceClipStore.store } });
+mock.module('../voice-clips/voice-clip-player', {
+  namedExports: {
+    voiceClipPlayer: new VoiceClipPlayback(() => {
+      throw new Error('No test here plays a recording.');
+    }),
+  },
+});
+
 let capturedModalsProps:
   | import('./components/NativeConversationModals').NativeConversationModalsProps
   | null = null;
@@ -544,6 +557,9 @@ async function renderConversation(
     refresh: noAsyncAction,
     retryRun: noAsyncAction,
     send: noAsyncAction,
+    sendVoice: async () => ({ status: 'sent' as const }),
+    holdForVoice: () => ({ draft: '', pastes: [], files: [] }),
+    restoreFromVoice: noAction,
     sendText: async () => ({ status: 'submitted' as const }),
     submitCard: async () => ({ status: 'submitted' as const }),
     dismissCard: noAction,
@@ -756,9 +772,8 @@ test('inline local voice dictation bar renders recording controls, inline downlo
     await renderConversation('closed');
     assert.equal(lastVoiceDictationOptions?.composerVisible, false);
 
-    // Active conversation wires composerVisible=true and single-dispatch Stop & Send.
-    const sentCalls: Array<{ delivery?: 'steer'; overrideText?: string }> = [];
-    const setDraftCalls: string[] = [];
+    // Active conversation wires composerVisible=true, and what Stop & Send takes along.
+    const holdForVoice = () => ({ draft: 'typed', pastes: [], files: [] });
     voiceDictationOverride = {
       phase: 'recording',
       active: true,
@@ -778,21 +793,12 @@ test('inline local voice dictation bar renders recording controls, inline downlo
       'idle',
       { canSendInput: true, focused: true },
       {
-        actions: {
-          setDraft: (value) => setDraftCalls.push(value),
-          send: async (delivery, overrideText) => {
-            sentCalls.push({ delivery, overrideText });
-          },
-        },
+        actions: { holdForVoice },
       },
     );
     assert.equal(lastVoiceDictationOptions?.composerVisible, true);
     assert.equal(lastVoiceDictationOptions?.focused, true);
-    await lastVoiceDictationOptions?.onAutoSendDraft('Existing draft dictated tail');
-    assert.deepEqual(sentCalls, [
-      { delivery: undefined, overrideText: 'Existing draft dictated tail' },
-    ]);
-    assert.deepEqual(setDraftCalls, []);
+    assert.equal(lastVoiceDictationOptions?.onHoldComposer, holdForVoice);
 
     assert.match(recordingMarkup, /companion-native-voice-bar/);
     assert.match(recordingMarkup, /companion-native-voice-timer[^>]*>0:12/);
@@ -845,29 +851,29 @@ test('inline local voice dictation bar renders recording controls, inline downlo
     assert.match(downloadingMarkup, /companion-native-voice-download-progress/);
     assert.match(downloadingMarkup, /45%/);
 
-    // Transcribing disables Send and Steer buttons so tapping Send cannot race Stop & Send.
+    // Saving disables Send and Steer, so tapping Send cannot race what Stop & Send takes along.
     voiceDictationOverride = {
-      phase: 'transcribing',
-      statusMessage: 'Transcribing locally…',
+      phase: 'saving',
+      statusMessage: 'Saving recording…',
       active: true,
       showBar: true,
       canStopAndSend: false,
     };
-    const transcribingIdleMarkup = await renderConversation('idle', {
+    const savingIdleMarkup = await renderConversation('idle', {
       draft: 'Existing prompt',
       canSend: true,
     });
-    assert.match(transcribingIdleMarkup, /data-testid="companion-native-send"[^>]*disabled/);
+    assert.match(savingIdleMarkup, /data-testid="companion-native-send"[^>]*disabled/);
 
-    const transcribingSteerMarkup = await renderConversation('running', {
+    const savingSteerMarkup = await renderConversation('running', {
       draft: 'Existing prompt',
       steerable: true,
       canSend: true,
       canSteer: true,
       canStop: true,
     });
-    assert.match(transcribingSteerMarkup, /data-testid="companion-native-steer"[^>]*disabled/);
-    assert.match(transcribingSteerMarkup, /data-testid="companion-native-send"[^>]*disabled/);
+    assert.match(savingSteerMarkup, /data-testid="companion-native-steer"[^>]*disabled/);
+    assert.match(savingSteerMarkup, /data-testid="companion-native-send"[^>]*disabled/);
   } finally {
     voiceDictationOverride = {};
     lastVoiceDictationOptions = undefined;

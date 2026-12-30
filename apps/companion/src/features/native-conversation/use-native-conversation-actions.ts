@@ -3,6 +3,8 @@ import { useRef } from 'react';
 import { Methods, type NativeSessionResponse } from '@farmslot/protocol';
 import { nativeMessageCancelable } from '@farmslot/protocol/client-cache';
 
+import type { VoiceClip, VoiceClipHeldDraft } from '../voice-clips/voice-clip';
+
 import {
   type AssertControlsFn,
   type ConversationConnectionContext,
@@ -18,6 +20,7 @@ import {
   runCardSend,
   runComposerSend,
 } from './native-conversation-outbox';
+import { holdComposer, restoreComposer, runVoiceSend } from './native-conversation-voice';
 import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
 import { useNativeConversationLifecycle } from './use-native-conversation-lifecycle';
@@ -231,6 +234,11 @@ export function useNativeConversationActions(input: UseNativeConversationActions
   /** `steer`: the message joins the running turn when the host can take it there. */
   const send = (delivery?: 'steer', overrideText?: string, format?: (t: string) => string) =>
     runComposerSend(ctx, delivery, overrideText, format);
+  /** Sends a transcribed recording; the composer keeps what is being typed. */
+  const sendVoice = (clip: VoiceClip, format?: (t: string) => string) =>
+    runVoiceSend(ctx, clip, format);
+  const holdForVoice = () => holdComposer(ctx);
+  const restoreFromVoice = (held: VoiceClipHeldDraft) => restoreComposer(ctx, held);
   const sendText = (text: string) => runCardSend(ctx, text);
   const sendTextRef = useRef(sendText);
   sendTextRef.current = sendText;
@@ -269,6 +277,9 @@ export function useNativeConversationActions(input: UseNativeConversationActions
   return {
     ...lifecycle,
     send,
+    sendVoice,
+    holdForVoice,
+    restoreFromVoice,
     sendText,
     sendTextRef,
     retry,

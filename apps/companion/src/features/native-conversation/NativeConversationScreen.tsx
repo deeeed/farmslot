@@ -3,18 +3,21 @@ import { KeyboardAvoidingView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ConversationArtifactItem } from '../../lib/native-artifacts';
+import { VoiceClipCellsProvider } from '../voice-clips/components/VoiceClipCell';
 
 import { LivePlanCardsProvider } from './components/live-plan-cards-context';
 import { NativeConversationBody } from './components/NativeConversationBody';
 import { NativeSessionInfoSheet } from './components/NativeHeaderIdentity';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
 import type { RecentRecipeFrame } from './live-capture-sources-model';
+import { nativeSessionScope } from './native-conversation-controller-helpers';
 import type { NativeConversationScreenProps } from './native-conversation-screen.types';
 import { useNativeConversationCapture } from './use-native-conversation-capture';
 import { useNativeConversationComposer } from './use-native-conversation-composer';
 import { useConversationScreenMeta } from './use-native-conversation-screen-meta';
 import { useNativeConversationTranscript } from './use-native-conversation-transcript';
 import { useNativeDisplayMode } from './use-native-display-mode';
+import { useNativeVoiceClips } from './use-native-voice-clips';
 
 export type { NativeConversationScreenProps } from './native-conversation-screen.types';
 
@@ -26,7 +29,7 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
   const recentRecipeFrames = props.recentRecipeFrames ?? EMPTY_RECIPE_FRAMES;
   const insets = useSafeAreaInsets();
   const displayModeController = useNativeDisplayMode();
-  const cardSessionScope = `${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`;
+  const cardSessionScope = nativeSessionScope(vm.session);
   const hasUploadingAttachments = Boolean(
     vm.attachments?.some((item) => item.status === 'uploading'),
   );
@@ -38,12 +41,14 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
     cardSessionScope,
     onNewSessionHere: props.onNewSessionHere,
   });
+  const voice = useNativeVoiceClips({ vm, actions, sessionScope: cardSessionScope, selected });
   const transcript = useNativeConversationTranscript({
     vm,
     actions,
     selected,
     cardSessionScope,
     displayMode: displayModeController.mode,
+    voiceClipIds: voice.clipIds,
     onSelect,
     onNavigateCard,
     onOpenMediaItem,
@@ -112,23 +117,25 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
       {props.details ? (
         <NativeSessionInfoSheet {...props.details} analytics={meta.sessionAnalytics} />
       ) : null}
-      <LivePlanCardsProvider cards={meta.artifacts} onSelect={handleSelectArtifact}>
-        <NativeConversationBody
-          screenProps={props}
-          displayMode={displayModeController.mode}
-          onCycleDisplayMode={displayModeController.cycleMode}
-          meta={meta}
-          transcript={transcript}
-          capture={capture}
-          composerState={composerState}
-          recentRecipeFrames={recentRecipeFrames}
-          onSelectArtifact={handleSelectArtifact}
-          onLoadEarlier={handleLoadEarlier}
-          onLoadOmitted={handleLoadOmitted}
-          onRefresh={handleRefresh}
-          onRetryRun={handleRetryRun}
-        />
-      </LivePlanCardsProvider>
+      <VoiceClipCellsProvider value={voice.cells}>
+        <LivePlanCardsProvider cards={meta.artifacts} onSelect={handleSelectArtifact}>
+          <NativeConversationBody
+            screenProps={props}
+            displayMode={displayModeController.mode}
+            onCycleDisplayMode={displayModeController.cycleMode}
+            meta={meta}
+            transcript={transcript}
+            capture={capture}
+            composerState={composerState}
+            recentRecipeFrames={recentRecipeFrames}
+            onSelectArtifact={handleSelectArtifact}
+            onLoadEarlier={handleLoadEarlier}
+            onLoadOmitted={handleLoadOmitted}
+            onRefresh={handleRefresh}
+            onRetryRun={handleRetryRun}
+          />
+        </LivePlanCardsProvider>
+      </VoiceClipCellsProvider>
     </KeyboardAvoidingView>
   );
 }

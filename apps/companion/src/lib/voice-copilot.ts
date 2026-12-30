@@ -1,4 +1,3 @@
-import type { AudioRecording } from '@siteed/audio-studio';
 import SherpaOnnx, { ASR } from '@siteed/sherpa-onnx.rn';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -373,22 +372,6 @@ export async function resetVoiceAsrModel(modelId?: string | null): Promise<Voice
     await SherpaOnnx.Archive.deleteModel('asr', getVoiceAsrArchiveFileName(model));
   }
   return getManagedVoiceAsrModelState(model);
-}
-
-export async function transcribeVoiceInstruction(
-  recording: AudioRecording | null,
-  modelId?: string | null,
-): Promise<VoiceTranscriptResult> {
-  if (!recording) {
-    return {
-      status: 'error',
-      transcript: '',
-      confidence: null,
-      recordingUri: null,
-      message: 'Recording stopped without producing an audio file.',
-    };
-  }
-  return transcribeVoiceInstructionFile(recording.fileUri, modelId);
 }
 
 export async function smokeTestVoiceAsrModelFile(
