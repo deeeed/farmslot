@@ -9,14 +9,16 @@ import { createHost } from './terminal-view-host.test-support.js';
 import type { TerminalViewHost } from './types.js';
 
 const sizes: string[] = [];
+const targets: string[] = [];
 let resized: () => void = () => undefined;
 
 mock.module('../../../gateway-client.js', {
   namedExports: {
     gateway: {
       connectionState: 'connected',
-      request: async (method: string, params: { cols: number; rows: number }) => {
+      request: async (method: string, params: { slotId: string; cols: number; rows: number }) => {
         assert.equal(method, Methods.TERMINAL_RESIZE);
+        targets.push(params.slotId);
         sizes.push(`${params.cols}x${params.rows}`);
         resized();
       },
@@ -137,26 +139,40 @@ test('a layout change asks for a PTY size only when the size changed or the last
   assert.deepEqual(sizes.slice(3), ['90x40', '90x40'], 'a refused size is asked for again');
 });
 
-test('leaving select mode restores the current size, and only of the terminal it shrank', async () => {
+test('leaving select mode undoes its resize on the terminal it shrank, whatever the view shows', async () => {
   const leaveSelectMode = async (during: (host: TerminalViewHost) => void) => {
     const { host } = attachedHost(120);
     host._terminal = Object.assign(host._terminal!, { focus: () => undefined });
     host._selectMode = true;
     resized = () => {
       resized = () => undefined;
-      during(host);
+      queueMicrotask(() => during(host));
     };
-    sizes.length = 0;
+    sizes.length = targets.length = 0;
     toggleSelectMode(host);
     await new Promise((resolve) => setTimeout(resolve, 80));
-    return [...sizes];
+    assert.deepEqual(targets, ['slot-1', 'slot-1']);
+    return { sizes: [...sizes], attachment: host._attachment };
   };
-  assert.deepEqual(await leaveSelectMode(() => undefined), ['119x40', '120x40']);
-  assert.deepEqual(await leaveSelectMode((host) => Object.assign(host._terminal!, { cols: 100 })), [
-    '119x40',
-    '100x40',
-  ]);
-  assert.deepEqual(await leaveSelectMode((host) => (host._attachment = { ...host._attachment! })), [
-    '119x40',
-  ]);
+  const restored = ['119x40', '120x40'];
+  assert.deepEqual((await leaveSelectMode(() => undefined)).sizes, restored);
+  const wider = await leaveSelectMode((host) => Object.assign(host._terminal!, { cols: 130 }));
+  assert.deepEqual(wider.sizes, ['119x40', '130x40'], 'a layout change meanwhile wins');
+  const closed = await leaveSelectMode((host) => {
+    host._attachment = undefined;
+    host._terminal = undefined;
+  });
+  assert.deepEqual(closed.sizes, restored, 'other viewers of the PTY get their size back');
+  // The new target is set 50 ms before the view attaches to it.
+  const switched = await leaveSelectMode((host) => {
+    host.slotId = 'slot-2';
+    Object.assign(host._terminal!, { cols: 90 });
+  });
+  assert.deepEqual(switched.sizes, restored);
+  const refused = await leaveSelectMode(() => {
+    resized = () => {
+      throw new Error('refused');
+    };
+  });
+  assert.equal(refused.attachment?.cols, undefined, 'a refused restore is asked for again');
 });

@@ -10,7 +10,6 @@ import { gateway } from '../../../gateway-client.js';
 import type { TmuxActionMethod, TmuxWindowSummary } from '../terminal-view-renderers.js';
 
 import { copyToClipboard } from './clipboard-and-attachments.js';
-import { requestPtySize } from './pty-controller.js';
 import { type TerminalViewHost, TMUX_LIST_ERROR_BACKOFF_MS, TMUX_LIST_POLL_MS } from './types.js';
 
 export function handleSendInput(host: TerminalViewHost): void {
@@ -168,6 +167,26 @@ export function sendRawKeys(host: TerminalViewHost, data: string): void {
   host._terminal?.focus();
 }
 
+/** Undoes its shrink on the terminal it shrank, also when the view has closed or shows another. */
+function bouncePtySize(host: TerminalViewHost, { cols, rows }: { cols: number; rows: number }) {
+  const attachment = host._attachment;
+  const method = host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE;
+  const target = host._targetParams();
+  const restore = () => {
+    const shown = JSON.stringify(host._targetParams()) === JSON.stringify(target);
+    const size = (shown && host._terminal) || { cols, rows };
+    gateway.request(method, { ...target, cols: size.cols, rows: size.rows }).catch((err) => {
+      host._warn('resize restore', err);
+      // The PTY kept another size, so the next layout change asks again.
+      if (attachment) attachment.cols = undefined;
+    });
+  };
+  gateway
+    .request(method, { ...target, cols: cols - 1, rows })
+    .then(() => setTimeout(restore, 50))
+    .catch((err) => host._warn('resize shrink', err));
+}
+
 export function toggleSelectMode(host: TerminalViewHost): void {
   host._selectMode = !host._selectMode;
   if (!host._terminal) return;
@@ -191,16 +210,7 @@ export function toggleSelectMode(host: TerminalViewHost): void {
     clearTimeout(host._selectionCopyTimer);
     // Re-enable: bounce the PTY size so tmux does a full redraw and re-sends mouse mode.
     // A same-size resize is a no-op, so shrink by 1 col then restore.
-    const { cols, rows } = host._terminal;
-    const attachment = host._attachment;
-    void requestPtySize(host, cols - 1, rows).then((shrunk) => {
-      if (!shrunk) return;
-      setTimeout(() => {
-        // The view may show another terminal by now, or have another size.
-        if (host._attachment !== attachment || !host._terminal) return;
-        void requestPtySize(host, host._terminal.cols, host._terminal.rows);
-      }, 50);
-    });
+    bouncePtySize(host, host._terminal);
   }
   host._terminal.focus();
 }

@@ -274,7 +274,7 @@ export async function commitInitialPtySize(
 }
 
 /** Asks for a PTY size and remembers it, so that the same size is not asked for again. */
-export async function requestPtySize(
+async function requestPtySize(
   host: TerminalViewHost,
   cols: number,
   rows: number,
