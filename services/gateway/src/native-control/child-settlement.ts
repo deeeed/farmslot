@@ -263,6 +263,8 @@ export class ChildSettlementTracker {
   private async send(parent: SessionRef, owner: string, wake: SettlementWake): Promise<boolean> {
     try {
       const { commandId, text } = wake;
+      // The parent may be somebody's child too.
+      this.noteInput(parent);
       const receipt = await this.ports.sendToSession(owner, { ...parent, commandId, text });
       // Not taken, by the host's own word. Any other receipt is this command's lasting one.
       return !(

@@ -207,7 +207,7 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
   assert.match(text, /feat\/x @ a1b2c3d.*\+30.*−10.*src\/a\.ts.*modified.*and 2 more/);
   assert.match(
     text,
-    /acme\/app#7.*data-ci=pass.*acme\/app#8.*CI not monitored.*acme\/app#7.*CI not monitored/,
+    /acme\/app#8.*CI not monitored.*acme\/app#7.*data-ci=pass.*acme\/app#7.*CI not monitored/,
   );
   assert.equal(text.match(/data-ci=pass/g)?.length, 1, 'not lent to the same number elsewhere');
 });

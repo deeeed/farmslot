@@ -65,6 +65,19 @@ function untilResumed(
   };
 }
 
+/** What a resumed session keeps of its earlier turns. */
+function carriedTurnFacts({
+  lastTurnStartedAt,
+  lastTurnEndedAt,
+  createdPrs,
+}: Partial<NativeSessionInfo> = {}): Partial<NativeSessionInfo> {
+  return {
+    ...(lastTurnStartedAt ? { lastTurnStartedAt } : {}),
+    ...(lastTurnEndedAt ? { lastTurnEndedAt } : {}),
+    ...(createdPrs ? { createdPrs } : {}),
+  };
+}
+
 export function buildInitialSessionInfo(options: {
   state: ManagerState;
   ownerPrincipalId: string;
@@ -108,11 +121,7 @@ export function buildInitialSessionInfo(options: {
     previous.info.nativeSessionId === params.resumeSessionId
       ? { contextCompactions: structuredClone(previous.info.contextCompactions) }
       : {}),
-    ...(previous?.info.lastTurnStartedAt
-      ? { lastTurnStartedAt: previous.info.lastTurnStartedAt }
-      : {}),
-    ...(previous?.info.lastTurnEndedAt ? { lastTurnEndedAt: previous.info.lastTurnEndedAt } : {}),
-    ...(previous?.info.createdPrs ? { createdPrs: previous.info.createdPrs } : {}),
+    ...carriedTurnFacts(previous?.info),
     id: previous?.info.id ?? reservedId ?? randomUUID(),
     ...(sessionName ? { name: sessionName } : {}),
     generation: randomUUID(),
