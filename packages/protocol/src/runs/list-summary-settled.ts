@@ -369,7 +369,6 @@ export function settledSummaryRow(row: RunListRow): RunListRow {
     reviewRoundAdmissions,
     reviewRoundOwners,
     reviewWorkspaceCleanupError,
-    safetyTier,
     slotTeardownSkipped,
     startRef,
     worktreeHeadAtDispatch,

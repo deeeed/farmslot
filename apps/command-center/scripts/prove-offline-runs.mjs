@@ -4749,11 +4749,7 @@ if (phase === 'query-stamps') {
     const reads = [
       [
         'run.list',
-        {
-          limit: Number.MAX_SAFE_INTEGER,
-          includeFamilySummaries: true,
-          includeProjectAnalytics: true,
-        },
+        { limit: 1000, includeFamilySummaries: true, includeProjectAnalytics: true },
         ['runs'],
       ],
       ['run.get', { runId: fixture.runId }, ['run', 'runs']],
