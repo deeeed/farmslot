@@ -91,13 +91,14 @@ export interface SessionPrEvidence {
 
 /** Branches a PR never comes from in its own repository: such a head is a fork's. */
 const SHARED_BRANCHES = new Set(['main', 'master', 'develop', 'trunk']);
-/** GitHub's clock is not the host's. */
-const CLOCK_SLACK_MS = 60_000;
 
-/** Whether the session was at work at `at`: another chat may use the same checkout later. */
+/**
+ * Whether the session was at work at `at`: another chat may use the same checkout later. A host too
+ * old to say when a turn ended has proof only while one runs.
+ */
 function workedAt(session: SessionPrEvidence, at: number): boolean {
   const { startedAt, turnStartedAt, lastTurnEndedAt } = session;
-  const end = turnStartedAt ? Infinity : Date.parse(lastTurnEndedAt ?? '') + CLOCK_SLACK_MS;
+  const end = turnStartedAt ? Infinity : Date.parse(lastTurnEndedAt ?? '');
   return at >= Date.parse(startedAt ?? '') && at <= end;
 }
 

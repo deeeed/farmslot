@@ -11,6 +11,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 
+import { type ChildReport, notifiesParent, UNREAD_TURN } from './child-settlement.js';
 import { sessionLinks, takeClaim, verifySessionClaim } from './session-links.js';
 import type { SessionLinksRecord } from './session-links-store.js';
 
@@ -51,27 +52,50 @@ export function resolveParentSend(
   return { params: { ...params, ...parent }, target: { ...parent, ...(title ? { title } : {}) } };
 }
 
-const REPORTED = () => {};
+const REPORTS_MAX = 20;
+/** Answers that prove the parent's host did not take the message. Any other failure may be late. */
+const REFUSED = new Set([
+  'INVALID_PARAMS',
+  'AUTH_FORBIDDEN',
+  'NOT_FOUND',
+  'NATIVE_SESSION_BUSY',
+  'NATIVE_HOST_VERSION_SKEW',
+  'ALREADY_CONSUMED',
+]);
+
+export type ReportOutcome = 'sent' | 'refused' | 'unknown';
+
+export function reportOutcomeOf(result: unknown): ReportOutcome {
+  const { state, admitted } = (result ?? {}) as { state?: unknown; admitted?: unknown };
+  return state === 'failed' || admitted === false ? 'refused' : 'sent';
+}
+
+export const failedReportOutcome = (error: unknown): ReportOutcome =>
+  error instanceof GatewayMethodError && REFUSED.has(error.code) ? 'refused' : 'unknown';
 
 /**
- * Marks the sender's current turn as reported when its message goes to its own parent. Called
- * before the send, so a gateway that stops in between never tells the parent as well; the returned
- * function takes the mark back when the message did not go out. The turn is read from the sender's
- * host, which names turns; its clock is not the gateway's.
+ * Saves the sender's message to its own parent before it goes out, so the parent does not also hear
+ * that this turn ended. The returned function says how the send went: a refused message no longer
+ * counts, and one with an unknown fate is sent again, as the same command, when the turn ends. The
+ * turn is read from the sender's host, which names turns; its clock is not the gateway's.
  */
-export async function markParentReport(
+export async function saveParentReport(
   claim: NativeSessionAttributionClaim,
-  sent: { sessionId?: unknown; executionNodeId?: unknown },
-): Promise<() => void> {
+  sent: Readonly<Record<string, unknown>>,
+): Promise<((outcome: ReportOutcome) => void) | undefined> {
   const record = sessionLinks().store.get(claim);
   const parent = record && parentOf(record);
+  const { commandId, text, attachments } = sent;
   if (
     !parent ||
+    !notifiesParent(record) ||
     parent.sessionId !== sent.sessionId ||
-    parent.executionNodeId !== (sent.executionNodeId ?? 'local')
+    parent.executionNodeId !== (sent.executionNodeId ?? 'local') ||
+    typeof commandId !== 'string' ||
+    typeof text !== 'string'
   )
-    return REPORTED;
-  let turn = record.settlement?.openTurn;
+    return undefined;
+  let turn: string | undefined;
   try {
     const { session } = (await routeNativeExecution(
       record.ownerPrincipalId,
@@ -80,19 +104,26 @@ export async function markParentReport(
     )) as NativeSessionReadResult;
     turn = session.turnStartedAt ?? session.lastTurnStartedAt;
   } catch (error) {
-    // The report still goes out, under the turn the last sweep saw running.
+    // The report still goes out, and counts for whichever turn ends next.
     console.warn(`[child-settlement] could not read the turn of ${claim.sessionId}:`, error);
   }
-  if (!turn) return REPORTED;
-  const mark = (from: string | undefined, to: string | undefined) => {
+  // The host tells a repeated command by its text and attachments; only text is kept here.
+  const plain = !Array.isArray(attachments) || !attachments.length;
+  const report: ChildReport = { commandId, turn: turn ?? UNREAD_TURN, ...(plain ? { text } : {}) };
+  const replace = (next: ChildReport[]) => {
     const latest = sessionLinks().store.get(claim);
-    if (latest && latest.settlement?.reportedTurn === from)
-      sessionLinks().store.put({
-        ...latest,
-        settlement: { ...latest.settlement, reportedTurn: to },
-      });
+    if (!latest) return;
+    const others = (latest.settlement?.reports ?? []).filter((one) => one.commandId !== commandId);
+    const reports = [...others, ...next].slice(-REPORTS_MAX);
+    sessionLinks().store.put({ ...latest, settlement: { ...latest.settlement, reports } });
   };
-  const before = record.settlement?.reportedTurn;
-  mark(before, turn);
-  return () => mark(turn, before);
+  replace([report]);
+  return (outcome) => {
+    const saved = sessionLinks()
+      .store.get(claim)
+      ?.settlement?.reports?.some((one) => one.commandId === commandId);
+    // Its turn is already settled, and took the report along.
+    if (!saved || outcome === 'unknown') return;
+    replace(outcome === 'sent' ? [{ commandId, turn: report.turn }] : []);
+  };
 }

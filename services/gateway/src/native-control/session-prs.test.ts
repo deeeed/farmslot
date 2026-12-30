@@ -71,6 +71,8 @@ test('a session opened the open PRs of its branch that are younger than it, and 
   // Another chat opened it in the same checkout after this one's last turn.
   const over = { ...session, lastTurnEndedAt: '2026-12-30T10:30:00.000Z' };
   assert.deepEqual(numbers(createdSessionPrs(over, facts)), []);
+  const oldHost = { ...session, lastTurnEndedAt: undefined };
+  assert.deepEqual(numbers(createdSessionPrs(oldHost, facts)), []);
   const running = { ...over, turnStartedAt: '2026-12-30T10:40:00.000Z' };
   assert.deepEqual(numbers(createdSessionPrs(running, facts)), [1]);
   // A PR from a shared branch is a fork's.

@@ -15,6 +15,8 @@ test('a PR counts only as the URL line that a successful `gh pr create` printed'
     '/bin/zsh -lc "unset GH_TOKEN; keys-run T=K -- gh pr create --fill"',
     'gh -R acme/app pr create --fill',
     'gh --repo=acme/app pr create',
+    'gh pr list --head x; git push -q && gh pr create --fill 2>&1',
+    `gh pr create --title "a; b" \\\n  --body "$(cat <<'EOF'\nIt's "done"; see x | y\nEOF\n)"`,
   ])
     assert.deepEqual(opened(command), PR, command);
   assert.deepEqual(opened('gh pr create', [{ type: 'text', text: `${URL}\n` }]), PR);
@@ -27,7 +29,10 @@ test('a PR counts only as the URL line that a successful `gh pr create` printed'
   // The URL may be that of a PR which is already open.
   for (const command of [
     'gh pr create --fill || gh pr view --json url --jq .url',
-    'gh pr list --head x\ngh pr create --fill',
+    'gh pr create --fill 2>/dev/null || cat cached-pr-url',
+    'gh pr create --fill | tail -1',
+    'gh pr create --fill\ncat cached-pr-url',
+    'echo "gh pr create --fill"',
     'gh pr create --fill; gh api repos/acme/app/pulls/42 --jq .html_url',
   ])
     assert.equal(opened(command), undefined, command);

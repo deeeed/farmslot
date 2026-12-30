@@ -34,9 +34,18 @@ import {
   verifySessionClaim,
 } from './session-links.js';
 import { withVisibleLinks } from './session-links-projection.js';
-import { markParentReport, resolveParentSend } from './session-parent-send.js';
+import {
+  failedReportOutcome,
+  reportOutcomeOf,
+  resolveParentSend,
+  saveParentReport,
+} from './session-parent-send.js';
 import { withSessionProjects } from './session-projects.js';
-import { noteChildSessionInput, notifyWaitingEscalationNode } from './waiting-escalation.js';
+import {
+  noteChildSessionInput,
+  noteChildSessionReport,
+  notifyWaitingEscalationNode,
+} from './waiting-escalation.js';
 
 type Emit = (event: string, payload: unknown) => void;
 const UPDATE_KEYS = new Set(['sessionId', 'executionNodeId', 'add', 'remove']);
@@ -86,9 +95,9 @@ async function launchWithLinks(
     if (hierarchy.value) {
       const created =
         method === Methods.NATIVE_SESSION_CREATE && params.resumeSessionId === undefined;
-      noteChildSessionInput(
+      await noteChildSessionInput(
         { executionNodeId: session.executionNodeId, sessionId: session.id },
-        created,
+        created ? {} : session,
       );
       notifyWaitingEscalationNode(session.executionNodeId, session.ownerPrincipalId);
     }
@@ -161,14 +170,14 @@ async function sendWithLinks(
     executionNodeId: node,
     sessionId: params.sessionId,
   };
-  const unmark = claim && (await markParentReport(claim, params));
-  if (
-    ref &&
-    sessionLinks().store.get(ref)?.ownerPrincipalId === nativeRouteOwner(actingPrincipal, node)
-  )
-    noteChildSessionInput(ref);
+  const reported = claim && (await saveParentReport(claim, objectParams(forwarded)));
   let result: unknown;
   try {
+    if (
+      ref &&
+      sessionLinks().store.get(ref)?.ownerPrincipalId === nativeRouteOwner(actingPrincipal, node)
+    )
+      await noteChildSessionInput(ref);
     result = await nativeSessionRoute(
       Methods.NATIVE_SESSION_SEND,
       forwarded,
@@ -176,13 +185,13 @@ async function sendWithLinks(
       emit,
     );
   } catch (error) {
-    unmark?.();
+    reported?.(failedReportOutcome(error));
+    if (claim) noteChildSessionReport(claim);
     throw error;
   }
+  reported?.(reportOutcomeOf(result));
   // The send succeeded under this owner, so only that owner's record takes the snippet.
   if (ref) noteOpeningPrompt(ref, nativeRouteOwner(actingPrincipal, node), params.text);
-  if (result && typeof result === 'object' && 'state' in result && result.state === 'failed')
-    unmark?.();
   return target && result && typeof result === 'object' ? { ...result, target } : result;
 }
 

@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { emptyNativeSessionWorkLinks, type NativeSessionInfo } from '@farmslot/protocol';
+
 import {
+  type ChildReport,
+  type ChildSettlement,
+  ChildSettlementTracker,
   formatSettlementMessage,
   notifiesParent,
   settlementCommandId,
+  UNREAD_TURN,
 } from './child-settlement.js';
+import type { SessionLinksRecord } from './session-links-store.js';
 
 const CHILD = '22222222-2222-4222-8222-222222222222';
 const PARENT = '11111111-1111-4111-8111-111111111111';
@@ -60,4 +67,98 @@ test('only a session with a parent of its own, and no opt-out, is reported', () 
   assert.equal(notifiesParent(record({ parentSessionId: CHILD })), false);
   assert.equal(notifiesParent(record()), false);
   assert.equal(notifiesParent(undefined), false);
+});
+
+/** The tracker over an in-memory record, with a child whose host state the test sets. */
+function followed(settlement?: ChildSettlement) {
+  const child: NativeSessionInfo = {
+    ...{ id: CHILD, generation: 'g', hostPid: 1, runner: 'scripted', nativeSessionId: 'n' },
+    ...{ ownerPrincipalId: 'alice', executionNodeId: 'local', accountContextId: 'a' },
+    ...{ cwd: '/w', executable: 'x', version: '1', mode: 'default', accountMode: 'native' },
+    ...{ name: 'lane', state: 'idle', startedAt: TURN },
+    capabilities: {
+      ...{ modes: ['default'], streaming: true, tools: true, approvals: true, questions: true },
+      ...{ interrupt: true, resume: true },
+    },
+  };
+  let saved: SessionLinksRecord = {
+    ...{ version: 1, sessionId: CHILD, executionNodeId: 'local', ownerPrincipalId: 'alice' },
+    hierarchy: { parentSessionId: PARENT },
+    ...{ workLinks: emptyNativeSessionWorkLinks(), autoOverflow: emptyNativeSessionWorkLinks() },
+    ...{ dismissedAutoLinks: [], updatedAt: TURN },
+    ...(settlement ? { settlement } : {}),
+  };
+  const sent: { commandId: string; text: string }[] = [];
+  const tracker = new ChildSettlementTracker({
+    getRecords: () => [saved],
+    getRecord: ({ sessionId }) => (sessionId === CHILD ? saved : undefined),
+    putRecord: (record) => (saved = record),
+    readSession: async (_owner, _node, id) => ({
+      session: id === CHILD ? child : { ...child, id },
+    }),
+    sendToSession: async (_owner, { commandId, text }) => sent.push({ commandId, text }),
+  });
+  const ref = { executionNodeId: 'local', sessionId: CHILD };
+  const sweep = () => tracker.settle('local', 'alice', [], () => true);
+  return { child, ref, sent, sweep, tracker };
+}
+
+test('a turn that ended before new input is told, although no sweep saw it idle', async () => {
+  const { child, ref, sent, sweep, tracker } = followed({ settledTurn: '', openTurn: 'A' });
+  child.lastTurnStartedAt = 'A';
+  await tracker.noteInput(ref);
+  child.lastTurnStartedAt = 'B';
+  await sweep();
+  assert.deepEqual(
+    sent.map(({ commandId }) => commandId),
+    ['A', 'B'].map((turn) => settlementCommandId(ref, turn)),
+  );
+});
+
+test('a child first seen at its input has its old turn as baseline, and its next one told', async () => {
+  const { child, ref, sent, sweep, tracker } = followed();
+  child.lastTurnStartedAt = 'old';
+  await tracker.noteInput(ref);
+  await sweep();
+  assert.deepEqual(sent, [], 'its old turn is no news');
+  child.lastTurnStartedAt = 'new';
+  await sweep();
+  assert.deepEqual(
+    sent.map(({ commandId }) => commandId),
+    [settlementCommandId(ref, 'new')],
+  );
+});
+
+test('a report keeps its turn silent, and goes out again only while unconfirmed', async () => {
+  const cases: [ChildReport, string[]][] = [
+    [{ commandId: 'r', turn: 'A' }, []],
+    [{ commandId: 'r', turn: 'A', text: 'done' }, ['r']],
+    [{ commandId: 'r', turn: UNREAD_TURN }, []],
+  ];
+  for (const [report, expected] of cases) {
+    const { child, sent, sweep, tracker } = followed({ openTurn: 'A', reports: [report] });
+    tracker.restore();
+    child.lastTurnStartedAt = 'A';
+    await sweep();
+    await sweep();
+    assert.deepEqual(
+      sent.map(({ commandId }) => commandId),
+      expected,
+    );
+  }
+});
+
+test('a child first seen at work is followed, and a launch names the turn before', async () => {
+  const { child, ref, sent, sweep, tracker } = followed();
+  Object.assign(child, { state: 'running', turnStartedAt: 'A', lastTurnStartedAt: 'A' });
+  await tracker.noteInput(ref);
+  Object.assign(child, { state: 'idle', turnStartedAt: undefined });
+  await sweep();
+  assert.equal(sent.length, 1);
+
+  const fast = followed();
+  fast.child.lastTurnStartedAt = 'first';
+  await fast.tracker.noteInput(fast.ref, {});
+  await fast.sweep();
+  assert.equal(fast.sent.length, 1, 'its first turn ended before the first look');
 });

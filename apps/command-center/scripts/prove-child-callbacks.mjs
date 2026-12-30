@@ -194,7 +194,11 @@ async function proveWakes({ parent, child, results, seedPrList }) {
     writeFileSync(linksFile(id), JSON.stringify({ ...linksOf(id), settlement }));
   put(silent.id, { settledTurn, wakes: [wake(commandIdOf(silent.id, settledTurn), first)] });
   put(unsent.id, {
-    wakes: ['one', 'two'].map((n) => wake(`child-settled-${n}`, `[from: unsent | idle] turn ${n}`)),
+    settledTurn: '',
+    openTurn: 'unread by any gateway',
+    wakes: [wake('child-settled-one', '[from: unsent | idle] turn one')],
+    // Its own report, forwarded but never confirmed: the last turn is reported, not silent.
+    reports: [{ commandId: 'report-two', turn: 'unread', text: '[from: unsent | report] two' }],
   });
   seedPrList();
   await startGateway();
@@ -285,10 +289,10 @@ async function provePills({ call, page, drive, results }, restart) {
     add: { prs: [{ host: 'github.com', repo: 'acme/app', number: 90, url: PR(90) }] },
   });
   await pills('a PR that is only named comes after', '#101', '#90');
+  branchPrOpenedAt = new Date().toISOString();
   await openPr(102);
   await pills('the newest one is first', '#102', '#101', '#90');
   assert.equal(await page.evaluate('window.__sameDocument'), true, 'never reloaded');
-  branchPrOpenedAt = new Date().toISOString();
   const stored = linksOf(session.id).workLinks.prs;
   assert.deepEqual(
     stored.map(({ number, role, source }) => [number, role ?? null, source]),

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 
 import type { NativeSessionWait } from '@farmslot/agent-runtime/native/supervision';
 import type {
+  NativeSessionInfo,
   NativeSessionObservableWork,
   NativeSessionReadResult,
   NativeSessionSummary,
@@ -21,13 +22,23 @@ export interface ChildSettlement {
   openTurn?: string;
   /** The last turn handled: told to the parent, reported by the child, or not worth telling. */
   settledTurn?: string;
-  /** The last turn in which the child messaged its parent itself. */
-  reportedTurn?: string;
+  /** The child's own messages to its parent since the last settled turn. */
+  reports?: ChildReport[];
   /** Input on its way to the child, and the turn known before it, until a later turn is seen. */
   input?: { at: string; after?: string };
   /** Written before they are sent, oldest first, each removed once the parent's host has it. */
   wakes?: SettlementWake[];
 }
+
+/** Saved before it is sent. */
+export interface ChildReport {
+  commandId: string;
+  /** The turn it was sent in, or `UNREAD_TURN` when the child's host did not say. */
+  turn: string;
+  /** Kept until the parent's host confirms the message, to send it again if it never does. */
+  text?: string;
+}
+export const UNREAD_TURN = 'unread';
 
 interface SettlementWake {
   commandId: string;
@@ -59,6 +70,8 @@ export interface SettlementPorts {
   now?: () => number;
 }
 
+export type SessionTurns = Pick<NativeSessionInfo, 'turnStartedAt' | 'lastTurnStartedAt'>;
+
 const GONE_CODES = new Set(['NATIVE_SESSION_NOT_FOUND', 'NOT_FOUND']);
 const LIVE_PARENT = new Set(['idle', 'running', 'waiting']);
 const ENDED_PARENT = new Set(['closed', 'closing', 'failed']);
@@ -69,6 +82,8 @@ const WAKE_TTL_MS = 24 * 60 * 60_000;
 const WAKES_MAX = 20;
 /** Input its host has taken starts a turn, or shows as queued, well within this. */
 const INPUT_TTL_MS = 2 * 60_000;
+
+const NOTHING_OPEN = { openTurn: undefined, input: undefined, reports: undefined };
 
 const groupKey = (node: string, owner: string) => `${node}\u0000${owner}`;
 
@@ -117,11 +132,15 @@ export function formatSettlementMessage(
   return childSessionMessage(child, outcome, body.filter(Boolean).join('. '));
 }
 
+/** Whether the end of a turn, or of a report nobody confirmed, is still to be read. */
+function hasOpenTurn(record: SessionLinksRecord | undefined): boolean {
+  const { openTurn, input, reports } = record?.settlement ?? {};
+  return Boolean(openTurn || input || reports?.some(({ text }) => text));
+}
+
 /** Whether there is a turn to follow or a message to send. */
 const isOpen = (record: SessionLinksRecord | undefined): boolean =>
-  Boolean(
-    record?.settlement?.openTurn || record?.settlement?.input || record?.settlement?.wakes?.length,
-  );
+  hasOpenTurn(record) || Boolean(record?.settlement?.wakes?.length);
 
 /** Whether the gateway speaks to this session's parent when its turn ends. */
 export function notifiesParent(record: SessionLinksRecord | undefined): boolean {
@@ -150,16 +169,34 @@ export class ChildSettlementTracker {
 
   /**
    * Called before input goes to this child: its turn may end between two sweeps, or while the
-   * gateway is down. A `created` child has no earlier turn; of any other, an unknown one may exist.
+   * gateway is down. The turn before it is settled first, or it would pass for one with the next.
+   * `launched` is the host's answer to a launch: what it names, or nothing for a new child, is the
+   * turn before the one to tell. Of any other child not seen before, a read finds that turn.
    */
-  noteInput(ref: SessionRef, created = false): void {
+  async noteInput(ref: SessionRef, launched?: SessionTurns): Promise<void> {
     const record = this.ports.getRecord(ref);
     if (!record || !notifiesParent(record)) return;
-    const { openTurn, settledTurn = created ? '' : undefined } = record.settlement ?? {};
+    const unseen = record.settlement?.settledTurn === undefined;
+    if (launched && unseen && !hasOpenTurn(record))
+      this.save(
+        ref,
+        launched.turnStartedAt
+          ? { openTurn: launched.turnStartedAt }
+          : { settledTurn: launched.lastTurnStartedAt ?? '' },
+      );
+    else if (unseen || hasOpenTurn(record))
+      await this.observeEnd(ref, record.ownerPrincipalId, () => true);
+    const { openTurn, settledTurn } = this.ports.getRecord(ref)?.settlement ?? {};
     const after = openTurn ?? settledTurn;
     const at = new Date(this.now()).toISOString();
-    this.save(ref, { settledTurn, input: { at, ...(after === undefined ? {} : { after }) } });
+    this.save(ref, { input: { at, ...(after === undefined ? {} : { after }) } });
     this.follow(record);
+  }
+
+  /** The child has a message to its parent that may not have arrived. */
+  noteReport(ref: SessionRef): void {
+    const record = this.ports.getRecord(ref);
+    if (record && isOpen(record)) this.follow(record);
   }
 
   /** Without `waits` the children's host is out of reach: only saved messages go out. */
@@ -182,8 +219,7 @@ export class ChildSettlementTracker {
     for (const sessionId of [...(this.followed.get(groupKey(node, owner)) ?? [])]) {
       if (!current()) return;
       const ref = { executionNodeId: node, sessionId };
-      const { openTurn, input } = this.ports.getRecord(ref)?.settlement ?? {};
-      if (waits && !running.has(sessionId) && (openTurn || input))
+      if (waits && !running.has(sessionId) && hasOpenTurn(this.ports.getRecord(ref)))
         await this.observeEnd(ref, owner, current);
       if (current()) await this.deliver(ref, owner, current);
       if (!isOpen(this.ports.getRecord(ref)))
@@ -206,27 +242,38 @@ export class ChildSettlementTracker {
 
   private async observeEnd(ref: SessionRef, owner: string, current: () => boolean): Promise<void> {
     if (!notifiesParent(this.ports.getRecord(ref)))
-      return this.save(ref, { openTurn: undefined, input: undefined, wakes: undefined });
+      return this.save(ref, { ...NOTHING_OPEN, wakes: undefined });
     let child: NativeSessionReadResult['session'];
     try {
       child = (await this.ports.readSession(owner, ref.executionNodeId, ref.sessionId)).session;
     } catch (error) {
       // An unreachable host is asked again by the next sweep.
-      if (isGone(error)) this.save(ref, { openTurn: undefined, input: undefined });
+      if (isGone(error)) this.save(ref, { ...NOTHING_OPEN, wakes: this.unsent(ref) });
       return;
     }
     const outcome = childOutcome(child);
     // Read again: the child may have reported, or been opted out, while its host answered.
     const record = this.ports.getRecord(ref);
-    if (!current() || !record || !outcome) return;
-    const { openTurn, input, settledTurn, reportedTurn, wakes = [] } = record.settlement ?? {};
+    if (!current() || !record) return;
+    if (!outcome) {
+      if (child.turnStartedAt) this.save(ref, { openTurn: child.turnStartedAt, input: undefined });
+      return;
+    }
+    const { openTurn, input, settledTurn, reports = [] } = record.settlement ?? {};
     const turn = child.lastTurnStartedAt ?? openTurn ?? settledTurn;
     // The input has not started a turn yet: its host may still be taking it.
     const early = input?.after === turn && this.now() - Date.parse(input?.at ?? '') < INPUT_TTL_MS;
-    const seen = { openTurn: undefined, input: early ? input : undefined, settledTurn: turn };
+    const wakes = this.unsent(ref);
+    const seen = {
+      ...NOTHING_OPEN,
+      input: early ? input : undefined,
+      settledTurn: turn ?? '',
+      wakes,
+    };
+    const reported = reports.some((report) => [turn, UNREAD_TURN].includes(report.turn));
     // A turn from before this gateway followed the child is not news.
     const known = openTurn !== undefined || settledTurn !== undefined;
-    if (!turn || !known || turn === settledTurn || turn === reportedTurn || child.workerManaged)
+    if (!turn || !known || turn === settledTurn || reported || child.workerManaged)
       return this.save(ref, seen);
     const urls = visibleSessionPrs(record).map(({ url }) => url);
     const wake = {
@@ -235,6 +282,14 @@ export class ChildSettlementTracker {
       at: new Date(this.now()).toISOString(),
     };
     this.save(ref, { ...seen, wakes: [...wakes, wake].slice(-WAKES_MAX) });
+  }
+
+  /** The saved messages, and each report nobody confirmed, to go out again as the same command. */
+  private unsent(ref: SessionRef): SettlementWake[] {
+    const { reports = [], wakes = [] } = this.ports.getRecord(ref)?.settlement ?? {};
+    const at = new Date(this.now()).toISOString();
+    const resent = reports.flatMap(({ commandId, text }) => (text ? { commandId, text, at } : []));
+    return [...wakes, ...resent].slice(-WAKES_MAX);
   }
 
   private now(): number {
@@ -264,7 +319,7 @@ export class ChildSettlementTracker {
     try {
       const { commandId, text } = wake;
       // The parent may be somebody's child too.
-      this.noteInput(parent);
+      await this.noteInput(parent);
       const receipt = await this.ports.sendToSession(owner, { ...parent, commandId, text });
       // Not taken, by the host's own word. Any other receipt is this command's lasting one.
       return !(

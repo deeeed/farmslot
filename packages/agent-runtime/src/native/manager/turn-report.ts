@@ -16,15 +16,30 @@ export const LAST_TURN_TEXT_MAX = 280;
 const CREATED_PRS_MAX = 20;
 /** `gh`, its flags, then `pr create`, where a shell starts a command or a wrapper runs one. */
 const PR_CREATE_RE =
-  /(?:^|[\s;&|(/])gh(?:\s+-{1,2}[\w-]+(?:[= ][^\s-]\S*)?)*\s+pr\s+create(?=\s|$)/m;
-
-/** Another `gh` call that may print the URL of a PR this one did not open. */
-const OTHER_GH_RE = /(?:^|[\s;&|(/"'`])gh\s(?![^;&|\n]*\bpr\s+create(?:\s|$|["']))/m;
+  /(?:^|[\s;&|(/])gh(?:\s+-{1,2}[\w-]+(?:[= ][^\s-]\S*)?)*\s+pr\s+create(?=\s|\)|$)/m;
+/** `zsh -lc '<script>'`, as a runner reports the shell it ran a command in. */
+const SHELL_RE = /^\s*\S*sh\s+-\w*c\s+(['"])([\s\S]*)\1\s*$/;
+const HEREDOC_RE = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\b/g;
+const QUOTED_RE = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g;
 /** What `gh pr create` prints above the URL of the PR its branch already has. */
 const ALREADY_OPEN_RE = /already exists/i;
 
-const opensPr = (command: string | undefined) =>
-  Boolean(command && PR_CREATE_RE.test(command) && !OTHER_GH_RE.test(command));
+/**
+ * Whether the command's own success and output are those of `gh pr create`: it is the last command
+ * of the script, with no pipe or fallback. Text in quotes and here-documents runs nothing.
+ */
+function opensPr(command: string | undefined): boolean {
+  if (!command) return false;
+  const script = (SHELL_RE.exec(command)?.[2] ?? command)
+    .replace(HEREDOC_RE, '')
+    .replace(QUOTED_RE, '""')
+    .replace(/\\\n/g, ' ')
+    .trim();
+  const create = PR_CREATE_RE.exec(script);
+  if (!create) return false;
+  const rest = script.slice(create.index + create[0].length).replace(/\d?>&\d/g, '');
+  return !/[;&|\n]/.test(rest);
+}
 
 /** The text of a tool result: a string, or the text parts of a content list. */
 function outputText(output: unknown): string {
