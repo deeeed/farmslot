@@ -11,12 +11,12 @@ import { after, mock, test, type TestContext } from 'node:test';
 import { NATIVE_WORKER_ENSURE, NATIVE_WORKER_TRANSFER } from '@farmslot/agent-runtime/native';
 import { type FlowType, Methods, primaryRoleForFlow } from '@farmslot/protocol';
 
+import '../../core/hermetic-git.test-support.js';
+
 import {
   retainTaskExecution,
   verifyTaskExecutionProvenanceAsync,
 } from '../../../../../packages/agent-runtime/src/task-init/execution-provenance.js';
-
-import '../../core/hermetic-git.test-support.js';
 
 await import('../../runtime/mock-pty.test-support.js');
 const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'reserved-task-')));
