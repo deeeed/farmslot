@@ -114,6 +114,19 @@ export function linkAction(value, origin, connection, developmentUrl = null) {
   return 'external';
 }
 
+const TRUSTED_PERMISSIONS = [
+  'clipboard-read',
+  'clipboard-sanitized-write',
+  'deprecated-sync-clipboard-read',
+  'notifications',
+];
+
+/** The microphone alone: Electron lists the types of a request, and names the one of a check. */
+function isAudioOnly({ mediaTypes, mediaType }) {
+  if (mediaTypes) return mediaTypes.length === 1 && mediaTypes[0] === 'audio';
+  return mediaType === 'audio';
+}
+
 export function allowsPermission(
   window,
   contents,
@@ -128,11 +141,6 @@ export function allowsPermission(
     contents === window.webContents &&
     details.isMainFrame &&
     isAppPage(details.requestingUrl, origin, developmentUrl) &&
-    [
-      'clipboard-read',
-      'clipboard-sanitized-write',
-      'deprecated-sync-clipboard-read',
-      'notifications',
-    ].includes(permission),
+    (TRUSTED_PERMISSIONS.includes(permission) || (permission === 'media' && isAudioOnly(details))),
   );
 }
