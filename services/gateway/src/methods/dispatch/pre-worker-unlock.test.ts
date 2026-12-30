@@ -159,6 +159,11 @@ mock.module('../../runners/native/worker.js', {
     },
   },
 });
+// The reserved run has no task on the slot; reserved-task-verification.test.ts covers that check.
+const retainedTask = await import('./retained-task.js');
+mock.module('./retained-task.js', {
+  namedExports: { ...retainedTask, admitReservedTask: async () => undefined },
+});
 // Already loaded with the real boundaries by the imports above; load both again with the mocks.
 const unlockModule: string = './pre-worker-unlock.js?unlock-order';
 mock.module('./pre-worker-unlock.js', {

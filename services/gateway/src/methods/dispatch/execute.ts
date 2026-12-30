@@ -1575,12 +1575,8 @@ export async function dispatchExecute(
   }
   const retainedReceipt = `${workerTaskAbs}/artifacts/harness-provenance.json`;
   if (await slotFileExists(vars, retainedReceipt)) {
-    verifyTask = await admitRetainedTask(
-      vars,
-      workerTaskAbs,
-      transport === 'native' && Boolean(currentRun),
-      step,
-    );
+    const verifiedAtLaunch = transport === 'native' && Boolean(currentRun);
+    verifyTask = await admitRetainedTask(vars, workerTaskAbs, verifiedAtLaunch, step);
   } else {
     if (
       existsSync(path.join(taskDir, 'artifacts/harness-provenance.json')) ||
