@@ -3,12 +3,12 @@
 // minutes on a monitor_interactive_handoff nobody answers. A blind trial's lost worker fails it.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { mock, type TestContext } from 'node:test';
 
-import { NATIVE_RUN_WATCH_DEFAULT_STATES } from '@farmslot/protocol';
+import { NATIVE_RUN_WATCH_DEFAULT_STATES, type Run } from '@farmslot/protocol';
 
 import '../core/private-pool.test-support.js';
 import '../runtime/mock-pty.test-support.js';
@@ -16,7 +16,9 @@ import '../runtime/mock-pty.test-support.js';
 import { loadSlotVars, poolDirectory } from '../core/config.js';
 import { farmslotRoot } from '../fleet/state.js';
 import { runReason } from '../native-control/session-watch-triggers.js';
-import { createRun, getRun, updateRun } from '../runs/store.js';
+import { createRun, getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { normalizePersistedRun } from '../runs/store/normalize.js';
+import { runsDirectory } from '../runs/store/paths.js';
 import { observeRun } from '../runs/store/run-observers.js';
 
 import type { PostDispatchStepContext } from './post-dispatch-steps.js';
@@ -183,7 +185,7 @@ test(
         waits.push(structuredClone(getRun(f.run.id)));
         if (waits.length === 4) worker = 'resumed';
         // The resume lands between the probe that missed the worker and this read.
-        return worker === 'resumed' ? 'alive' : { stoppedAt };
+        return worker === 'resumed' ? 'working' : { stoppedAt };
       },
       violations: async () => {
         assert.equal(worker, 'resumed', 'a stopped worker is not nudged');
@@ -229,19 +231,25 @@ for (const gone of ['its worker', 'its host stop', 'its signal'] as const)
       t.after(() => {
         transportDown = false;
       });
-      // The window a previous gateway opened, just about to end.
-      const stoppedAt = new Date(Date.now() - 15 * 60_000 + 150).toISOString();
-      updateRun(f.run.id, {
-        waitingForOperator: {
-          who: 'operator',
-          reason: 'Native host stopped.',
-          since: stoppedAt,
-          contextId: 'worker',
-          attemptId: 'attempt',
-          cause: 'native-host-stopped',
-          resumeBy: new Date(Date.parse(stoppedAt) + 15 * 60_000).toISOString(),
-        },
+      const stoppedAt = new Date(Date.now() - 15 * 60_000 + 700).toISOString();
+      const loss = { stoppedAt };
+      // A gateway holds the run, then goes away.
+      const before = new AbortController();
+      const held = monitorRun(f.run.id, f.slotId, before.signal, {
+        ...lostWorker('startup', 'idle'),
+        hostLoss: async () => loss,
       });
+      while (!getRun(f.run.id)!.waitingForOperator)
+        await new Promise((done) => setTimeout(done, 5));
+      await persistRunNow(getRun(f.run.id)!, 'test');
+      const stored = await readFile(path.join(runsDirectory(), `${f.run.id}.json`), 'utf8');
+      before.abort();
+      await held;
+      // The next one reads it back as the store loads it: a live wait is dropped.
+      const loaded = JSON.parse(stored) as Run;
+      normalizePersistedRun(loaded);
+      assert.equal(loaded.waitingForOperator, undefined);
+      updateRun(f.run.id, { waitingForOperator: undefined, monitorState: loaded.monitorState });
       transportDown = gone === 'its signal';
       const status = async () => (gone === 'its worker' ? 'unknown' : 'idle');
       const result = await f.watch({
@@ -250,7 +258,7 @@ for (const gone of ['its worker', 'its host stop', 'its signal'] as const)
         violations: async () => [],
         hostLoss: async () => {
           if (gone === 'its host stop') throw new Error('node unreachable');
-          return { stoppedAt };
+          return loss;
         },
       });
       assert.equal(result.exitReason, 'error');
@@ -259,6 +267,30 @@ for (const gone of ['its worker', 'its host stop', 'its signal'] as const)
       assert.ok(Date.now() >= Date.parse(stoppedAt) + 15 * 60_000, 'never early');
     },
   );
+
+test('a confirmed resume ends the window, also when the host is lost from view next', async (t) => {
+  const f = await fixture(t, true);
+  const stoppedAt = new Date(Date.now() - 15 * 60_000 + 200).toISOString();
+  const finished = Symbol('finished');
+  let reads = 0;
+  let polls = 0;
+  const result = await f
+    .watch({
+      workerStatus: async () => {
+        if (reads < 2) return 'idle';
+        // Unanswered until well past the old deadline, then seen at work.
+        if (Date.now() < Date.parse(stoppedAt) + 15 * 60_000 + 100) return 'unknown';
+        if (++polls === 1) return 'working';
+        throw finished;
+      },
+      waitForWorker: async () => 'idle',
+      violations: async () => [],
+      hostLoss: async () => (++reads === 1 ? { stoppedAt } : 'working'),
+    })
+    .catch((error: unknown) => error);
+  assert.equal(result, finished, 'the trial went on');
+  assert.equal(getRun(f.run.id)!.monitorState?.hostLoss, undefined);
+});
 
 test('a run that may finish without a signal still asks its operator after a host stop', async (t) => {
   const f = await fixture(t, false, { requireSignal: false });

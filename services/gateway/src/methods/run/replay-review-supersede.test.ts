@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type { AgentContext, Principal, Run } from '@farmslot/protocol';
+import type { AgentContext, Principal, ReviewStatus, Run } from '@farmslot/protocol';
 
 import '../../core/private-pool.test-support.js';
 
@@ -476,7 +476,7 @@ test('an unconfirmed reviewer is taken over by its recorded name and lease only'
   assert.equal(adopts({}), undefined, 'either could be meant');
 });
 
-test('a fresh re-review starts from the lineage it continues, not from a publication review', async (t) => {
+test('a pipeline review goes on with its own lineage, whatever a publication review did since', async (t) => {
   const run = setupUncertainReReview(t);
   const prior = { ...reviewer(run.id, 'review-prior')!, deliveryBaselineRef: 'a'.repeat(40) };
   const baseline = (...later: Partial<AgentContext>[]) =>
@@ -486,5 +486,85 @@ test('a fresh re-review starts from the lineage it continues, not from a publica
   assert.equal(baseline(), 'review-prior');
   assert.equal(baseline({ deliveryBaselineRef: undefined }), 'review-prior', 'the last known head');
   assert.equal(baseline({ reviewId: 'other', deliveryBaselineRef: undefined }), undefined);
-  assert.equal(baseline({ reviewId: 'gate', artifactScope: 'gate' }), undefined);
+
+  // The same reviewer then reviewed for publication, and both sessions are gone.
+  const publication = {
+    ...prior,
+    id: 'review-publication',
+    reviewId: 'gate',
+    artifactScope: 'gate',
+    deliveryBaselineRef: 'b'.repeat(40),
+  };
+  const next = reviewer(run.id, 'review-next')!;
+  const closed = { ...next.nativeSession!, closedAt: new Date().toISOString() };
+  updateRun(run.id, {
+    agentContexts: [
+      ...run.agentContexts!.filter((context) => context.role !== 'review'),
+      prior,
+      publication,
+      { ...next, nativeSession: closed },
+    ],
+  });
+  await runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, {
+    startEngine: async () => {},
+  });
+  const inputs = reviewInputs(run.id);
+  assert.equal(inputs.rereviewOfContextId, 'review-prior');
+  assert.equal((inputs.reviewSelection as { mode?: string }).mode, 'warm');
+});
+
+test('a re-review starts from its own round, not an older one of the same session', async (t) => {
+  const run = setupUncertainReReview(t);
+  const [older, newer] = ['a'.repeat(40), 'b'.repeat(40)];
+  const prior = {
+    ...reviewer(run.id, 'review-prior')!,
+    runnerSessionId: 'shared-session',
+    reviewLoopNumber: 2,
+  };
+  const gateRow: ReviewStatus = {
+    id: 'gate-row',
+    runner: 'claude',
+    model: 'opus',
+    mode: 'cold',
+    verdict: 'issues',
+    unresolvedCount: 1,
+    issues: [{ file: 'a.ts', line: 1, description: 'older finding' }],
+    loopNumber: 1,
+    reviewedHeadSha: older,
+    reviewerSessionId: 'shared-session',
+    session: {
+      mode: 'cold',
+      reviewId: 'lineage',
+      continuity: 'fresh',
+      sessionId: 'shared-session',
+    },
+  };
+  const head = (context: AgentContext) =>
+    lastReviewedBaseline({
+      agentContexts: [context],
+      engineState: { publishGate: { reviews: [gateRow] } },
+    })?.headSha;
+  assert.equal(head({ ...prior, deliveryBaselineRef: newer }), newer);
+  // Without a head of its own it takes the record of its own round only.
+  assert.equal(head(prior), undefined);
+  assert.equal(head({ ...prior, reviewLoopNumber: 1 }), older);
+});
+
+test('a replay asks before it discards reviewers when the record names none', async (t) => {
+  const run = setupUncertainReReview(t);
+  const next = reviewer(run.id, 'review-next')!;
+  updateRun(run.id, {
+    agentContexts: [
+      ...run.agentContexts!,
+      { ...next, id: 'review-other', nativeSession: liveReviewer('review-other').nativeSession! },
+    ],
+  });
+  const replay = (model?: string) =>
+    runReplayStep({ runId: run.id, stepName: 'review', ...(model ? { model } : {}) }, () => {}, {
+      startEngine: async () => {},
+    });
+  await assert.rejects(replay(), /review-next, review-other.*with a runner or model named/);
+  assert.equal(stops.length, 0);
+  await replay('sonnet');
+  assert.deepEqual(stops.map((stop) => stop.contextId).sort(), ['review-next', 'review-other']);
 });

@@ -18,7 +18,10 @@ import {
 import { lastReviewedBaseline } from '../../../review/replay-continuation.js';
 import { WarmReviewRefusal } from '../../../review/session-mode.js';
 import { getReviewConfig } from '../../../review/templates.js';
-import { uncertainReviewerToAdopt } from '../../../review/uncertain-reviewer.js';
+import {
+  assertUncertainReviewerKnown,
+  uncertainReviewerToAdopt,
+} from '../../../review/uncertain-reviewer.js';
 import { assertRunNotArchiving } from '../../../run-lifecycle/archive-fence.js';
 import { cancelledSlotReplayRefusal } from '../../../run-lifecycle/cancelled-slot-reclaim.js';
 import {
@@ -177,8 +180,9 @@ export async function resolveReplayInputAndOverrides(
   const triggeredBy = params.triggeredBy ?? 'operator';
   // An operator replays a review that is under way to replace its reviewer.
   const replacesReviewer = triggeredBy === 'operator' && existing.status === 'reviewing';
-  const adoptedReviewer =
-    continuesReview && !replacesReviewer ? uncertainReviewerToAdopt(existing) : undefined;
+  const adopts = continuesReview && !replacesReviewer;
+  if (adopts) assertUncertainReviewerKnown(existing);
+  const adoptedReviewer = adopts ? uncertainReviewerToAdopt(existing) : undefined;
   const {
     replaySession,
     fallback: reviewFallback,

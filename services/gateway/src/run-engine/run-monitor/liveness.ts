@@ -128,8 +128,8 @@ export async function checkAgentLive(
   }
 }
 
-/** The host stop that ended a worker; `alive` when it is back since the probe that missed it. */
-export type NativeHostLoss = { stoppedAt: string } | 'alive' | null;
+/** The host stop that ended a worker; its live status when that changed since it was found gone. */
+export type NativeHostLoss = { stoppedAt: string } | 'working' | 'unknown' | null;
 
 /** Whether the host's stop ended this run's worker. */
 export async function readNativeHostLoss(
@@ -142,7 +142,8 @@ export async function readNativeHostLoss(
     const snapshot = await readNativeWorkerSnapshot(runId, role, contextId, {
       failurePolicy: 'observe',
     });
-    if (nativeWorkerLiveStatus(snapshot) !== 'idle') return 'alive';
+    const status = nativeWorkerLiveStatus(snapshot);
+    if (status !== 'idle') return status;
     const stoppedAt = snapshot.session.hostStoppedAt;
     return stoppedAt ? { stoppedAt } : null;
   } catch (error) {

@@ -81,15 +81,18 @@ export function resolveReviewMaxRetries(opts: {
   return Math.max((opts.priorRetryCount ?? 0) + 1, base);
 }
 
-/** The last validated round by the selected reviewer. */
+/**
+ * The last validated round by the selected reviewer. REVIEW's own rounds have no artifact scope and
+ * come before a publication review's, however late that one ran.
+ */
 export function replayedReviewContext(
   run: Pick<Run, 'agentContexts'>,
   selection?: ReviewSelection,
   lineageId?: string,
 ): AgentContext | undefined {
-  return [...(run.agentContexts ?? [])]
+  const rounds = [...(run.agentContexts ?? [])]
     .reverse()
-    .find(
+    .filter(
       (candidate) =>
         candidate.role === 'review' &&
         (!lineageId || candidate.reviewId === lineageId) &&
@@ -98,6 +101,7 @@ export function replayedReviewContext(
             (!selection.model || candidate.model === selection.model))) &&
         (candidate.reviewResultValidatedAt || candidate.status === 'complete'),
     );
+  return rounds.find((candidate) => !candidate.artifactScope) ?? rounds[0];
 }
 
 /** A replay continues the last validated round, never the project's first-pass default. */

@@ -6,7 +6,7 @@ import { loadTerminalContractForRun } from '../../tasks/worker-terminal-contract
 
 import { runBudgetGuardPollStep } from './budget-guard.js';
 import { loadMonitorConfig } from './config.js';
-import { unobservedHostLossExpiry } from './host-loss.js';
+import { restoreHostLossWait, unobservedHostLossExpiry } from './host-loss.js';
 import {
   armSignalPromise,
   createMonitorLoopContext,
@@ -207,6 +207,7 @@ export async function monitorRun(
     gateWaitMs,
     observations,
   });
+  restoreHostLossWait(ctx);
   const unsubSignal = subscribeToMonitorPushSignals(ctx);
 
   console.log(

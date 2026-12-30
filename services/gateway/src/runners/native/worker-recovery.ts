@@ -38,6 +38,7 @@ import { normalizeWorkerSignal } from '../../tasks/worker-signals.js';
 import { ensureWorkerContinuationReady } from '../continuation-ready.js';
 import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../launch-command.js';
 
+import { assertHostLossResumable } from './host-loss-resume.js';
 import {
   callRecoveryLegacyEnsure,
   callRecoveryResume,
@@ -69,14 +70,6 @@ function findActiveNativeFixContext(
 
 function isResumeOnlyPurpose(purpose: ResumeNativeWorkerOptions['purpose'] | undefined): boolean {
   return purpose === 'review-fix' || purpose === 'ci-fix' || purpose === 'handoff';
-}
-
-function assertHostLossResumable(run: Run | undefined): void {
-  const wait = run?.waitingForOperator;
-  if (run?.status !== 'monitoring' || wait?.cause !== 'native-host-stopped')
-    throw new Error('Native worker recovery requires a run waiting after its native host stopped');
-  if (wait.resumeBy && !(Date.now() < Date.parse(wait.resumeBy)))
-    throw new Error(`The native worker could be resumed only until ${wait.resumeBy}`);
 }
 
 /** Run Resume preserves a live worker; a stopped worker resumes its exact saved conversation. */
@@ -474,12 +467,12 @@ async function resumeNativeWorkerExclusive(
   const change = await prepareAccountSwitch(binding, prepared.launch, launchInput);
   const launch = change?.launch ?? prepared.launch;
   if (
-    intent.accountSwitch &&
+    (intent.accountSwitch || options?.purpose === 'host-loss') &&
     snapshot.session.processStopped &&
     snapshot.session.generation !== intent.fromGeneration &&
     !snapshot.commands.some(({ commandId }) => commandId === intent.commandId)
   ) {
-    // The host moved the worker, but its process ended before the continuation: start it again.
+    // Its new process ended before it was sent the continuation: start it again.
     if (change) recordRunAccount(runId, change);
     await save({
       generation: snapshot.session.generation,

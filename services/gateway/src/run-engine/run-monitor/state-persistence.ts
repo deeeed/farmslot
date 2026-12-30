@@ -212,6 +212,7 @@ export function buildInitialMonitorState(
     startedAt: new Date(persisted.startedAt).getTime(),
     operatorWaitMs: persisted.operatorWaitMs ?? 0,
     operatorResumedAt: persisted.operatorResumedAt ? Date.parse(persisted.operatorResumedAt) : 0,
+    hostLoss: persisted.hostLoss,
     budgetWindowId,
     delivery: restoreBudgetDeliveryForWindow(persisted, budgetWindowId),
     budgetUsage: restoredBudgetUsage,
@@ -261,6 +262,7 @@ export function persistMonitorStateSnapshot(
       ...(state.operatorResumedAt
         ? { operatorResumedAt: new Date(state.operatorResumedAt).toISOString() }
         : {}),
+      ...(state.hostLoss ? { hostLoss: state.hostLoss } : {}),
       ...(prev?.budgetDelivery
         ? {
             budgetDelivery: prev.budgetDelivery,

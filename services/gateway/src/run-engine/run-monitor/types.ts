@@ -40,6 +40,8 @@ export interface MonitorState {
   startedAt: number;
   operatorWaitMs: number;
   operatorResumedAt: number;
+  /** See RunMonitorState.hostLoss. */
+  hostLoss?: RunMonitorState['hostLoss'];
   /** Stable across monitor takeover and timeout extensions. */
   budgetWindowId: string;
   /** The soft-budget guard's delivery state — see budget-delivery-state.ts. */

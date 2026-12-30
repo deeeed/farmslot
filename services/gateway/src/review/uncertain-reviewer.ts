@@ -52,6 +52,21 @@ export function uncertainReviewStart(run: Pick<Run, 'steps'>): UncertainStart | 
     : undefined;
 }
 
+const openReviewers = (run: Pick<Run, 'agentContexts'>) =>
+  (run.agentContexts ?? []).filter(
+    (context) => context.role === 'review' && holdsOpenLease(context),
+  );
+
+/** A replay may not discard reviewers when the record does not say which one was starting. */
+export function assertUncertainReviewerKnown(run: Pick<Run, 'agentContexts' | 'steps'>): void {
+  const start = uncertainReviewStart(run);
+  const open = openReviewers(run);
+  if (!start || start.contextId || open.length < 2) return;
+  throw new Error(
+    `More than one reviewer may still be running (${open.map(({ id }) => id).join(', ')}), and the run does not record which one was starting. Replay review with a runner or model named to stop them all and start a new one`,
+  );
+}
+
 const isReviewer = (context: AgentContext, { contextId, leaseId }: UncertainStart) =>
   context.id === contextId && (!leaseId || context.nativeSession?.leaseId === leaseId);
 
@@ -64,9 +79,7 @@ export function uncertainReviewerToAdopt(
 ): (AgentContext & { runner: string }) | undefined {
   const start = uncertainReviewStart(run);
   if (!start) return undefined;
-  const open = (run.agentContexts ?? []).filter(
-    (context) => context.role === 'review' && holdsOpenLease(context),
-  );
+  const open = openReviewers(run);
   const reviewer = start.contextId
     ? open.find((context) => isReviewer(context, start))
     : open.length === 1

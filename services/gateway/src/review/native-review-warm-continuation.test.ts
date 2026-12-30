@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
 
 import {
@@ -1613,6 +1616,13 @@ test('a replay whose session is gone reviews the delta since the last verdict in
   resetWarmReviewerSessionsForTest();
   currentHead = 'b'.repeat(40);
   feedbackPass = true;
+  // The earlier findings are read from real files in the slot's checkout.
+  const { remoteRepo } = vars;
+  vars.remoteRepo = await mkdtemp(path.join(os.tmpdir(), 'replayed-findings-'));
+  t.after(async () => {
+    await rm(vars.remoteRepo, { recursive: true, force: true });
+    vars.remoteRepo = remoteRepo;
+  });
   const replay = () =>
     executeReview(run.id, vars.slotId, {
       reviewRunner: 'claude',
@@ -1620,14 +1630,20 @@ test('a replay whose session is gone reviews the delta since the last verdict in
       mode: 'warm',
       validationDepth: 'static-code',
     });
-  // Its result file is gone from the slot, and nothing else kept the findings yet.
+  // Its result file is gone from the slot, and no copy of it is left either.
   await assert.rejects(replay(), /findings of review .* are gone.* COLD review/);
-  updateRun(run.id, {
-    engineState: {
-      ...getRun(run.id)!.engineState,
-      openReviewFindings: [{ file: 'a.ts', line: 3, description: 'kept finding' }],
-    },
-  });
+  // The copy its validated round left with that round's artifacts is still there.
+  const artifacts = path.join(vars.remoteRepo, 'tasks/review/artifacts/pipeline-review-loop-1');
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(
+    path.join(artifacts, 'review-result.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      verdict: 'issues',
+      recommendation: 'REQUEST_CHANGES',
+      issues: [{ file: 'a.ts', line: 3, description: 'kept finding', severity: 'major' }],
+    }),
+  );
   const result = await replay();
   assert.match(reviewerTask(run.id, reviewers(run.id).at(-1)!.id), /kept finding/);
   assert.equal(result.reviewId, first.reviewId, 'the lineage continues');

@@ -6,6 +6,7 @@ import {
   type ReviewSelection,
   type Run,
 } from '@farmslot/protocol';
+import { reviewArtifactDir } from '@farmslot/review-dispatch';
 
 import type { loadSlotVars } from '../core/config.js';
 
@@ -26,18 +27,27 @@ export interface ReviewedBaseline {
   headSha: string;
 }
 
-/** The recorded result of the round this context reviewed. */
+/**
+ * The recorded result of the round this context reviewed. WARM rounds share a session, and the
+ * record can be older than the context: the loop and the reviewed head must be its own too.
+ */
 function recordedResult(run: Reviews, context: AgentContext) {
   const reviews = run.engineState?.publishGate?.reviews ?? [];
   const result = lastValidatedReview(latestReviewOfLineage(reviews, context.reviewId ?? ''));
-  return result?.sessionId && result.sessionId === context.runnerSessionId ? result : undefined;
+  return result?.sessionId &&
+    result.sessionId === context.runnerSessionId &&
+    result.loopNumber === (context.reviewLoopNumber ?? result.loopNumber) &&
+    result.headSha === (validatedHead(context) ?? result.headSha)
+    ? result
+    : undefined;
 }
+
+const validatedHead = (context: AgentContext) =>
+  context.reviewResultValidatedAt ? context.deliveryBaselineRef?.trim() || undefined : undefined;
 
 /** A publication review has its own artifacts and its own re-review, so it is no baseline here. */
 function baselineOf(run: Reviews, context: AgentContext): ReviewedBaseline | undefined {
-  const headSha =
-    recordedResult(run, context)?.headSha ??
-    (context.reviewResultValidatedAt ? context.deliveryBaselineRef?.trim() : undefined);
+  const headSha = validatedHead(context) ?? recordedResult(run, context)?.headSha;
   return context.role === 'review' &&
     !context.artifactScope &&
     context.reviewId &&
@@ -78,8 +88,14 @@ async function findingsOf(
 ): Promise<ReviewIssue[] | undefined> {
   const recorded = recordedResult(run, context);
   if (recorded) return recorded.issues;
-  const feedback = await readReviewFeedback(vars, taskDir, undefined, context.reviewResultFile);
-  return feedback.incomplete ? run.engineState?.openReviewFindings : feedback.issues;
+  if (!context.reviewResultFile) return undefined;
+  // The reviewer's own file, then the copy its validated round left with that round's artifacts.
+  const copy = `${reviewArtifactDir(context.reviewLoopNumber ?? 1, context.artifactScope)}/review-result.json`;
+  for (const file of [context.reviewResultFile, copy]) {
+    const feedback = await readReviewFeedback(vars, taskDir, undefined, file);
+    if (!feedback.incomplete) return feedback.issues;
+  }
+  return undefined;
 }
 
 /**

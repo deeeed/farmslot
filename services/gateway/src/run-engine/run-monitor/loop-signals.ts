@@ -109,6 +109,7 @@ export function recordOperatorWait(ctx: MonitorLoopContext, alive: boolean): boo
   if (alive) {
     ctx.hostLossWait = undefined;
     ctx.hostLossPolledAt = undefined;
+    ctx.state.hostLoss = undefined;
   }
   const ownedSignal = resolveOwnedWaitSignal(ctx, current, context);
   const policyWait =
