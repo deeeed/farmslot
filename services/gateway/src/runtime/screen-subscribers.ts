@@ -9,6 +9,8 @@ import {
   type StreamTierChangedPayload,
 } from '@farmslot/protocol';
 
+import { UNCOMPRESSED } from '../server/wire-secrets.js';
+
 export const WS_OPEN = 1;
 /** Hop 3 ceiling on `ws.bufferedAmount`, sized by the bitrate of the stream the viewer receives. */
 export const HOP3_CEILING_BYTES: Readonly<Record<ScreenStreamTier, number>> = {
@@ -23,7 +25,7 @@ export const BROWSER_IDR_MIN_INTERVAL_MS = 1_000;
 export interface ScreenSocket {
   readonly readyState: number;
   readonly bufferedAmount: number;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array, options?: { compress?: boolean }): void;
 }
 
 /** One encoded access unit with the v2 header fields (v1 node frames are lifted by the session). */
@@ -145,7 +147,8 @@ export function deliverScreenFrame(
     sub.awaitingKeyframe = false;
     if (sub.droppedFrames > 0) outgoing = { ...frame, discontinuity: true };
   }
-  sub.ws.send(encodeForSubscriber(sub, outgoing));
+  // H.264 is already entropy coded: deflating it costs CPU per frame and saves no bytes.
+  sub.ws.send(encodeForSubscriber(sub, outgoing), UNCOMPRESSED);
 }
 
 export function disposeScreenSubscriber(sub: ScreenSubscriber): void {

@@ -63,7 +63,8 @@ export async function openMeteredSocket(url: string, remote = true) {
       frameReader((frame) => frames.push(frame)),
     );
   });
-  ws.on('message', (raw: Buffer) => {
+  ws.on('message', (raw: Buffer, isBinary: boolean) => {
+    if (isBinary) return; // Video; `frames` has it.
     json += raw.length;
     const frame = JSON.parse(raw.toString()) as
       | ResponseFrame

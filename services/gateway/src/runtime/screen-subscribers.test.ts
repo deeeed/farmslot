@@ -19,8 +19,10 @@ class FakeSocket {
   readyState = 1;
   bufferedAmount = 0;
   readonly sent: Uint8Array[] = [];
-  send(data: Uint8Array): void {
+  readonly options: Array<{ compress?: boolean } | undefined> = [];
+  send(data: Uint8Array, options?: { compress?: boolean }): void {
     this.sent.push(data);
+    this.options.push(options);
   }
 }
 
@@ -120,6 +122,24 @@ test('late join: no frame before admission, then deltas wait for the first keyfr
     [3, 4],
   );
   assert.equal(decodeStreamFrameV2(ws.sent[0]!).discontinuity, true, 'gap is flagged');
+});
+
+test('v1 and v2 video frames opt out of permessage-deflate', () => {
+  for (const [version, magic] of [
+    [1, 0xdf],
+    [2, 0xde],
+  ] as const) {
+    const ws = new FakeSocket();
+    const { sub } = viewer(ws, version);
+    admitScreenSubscriber(sub);
+    sub.handler(frame(true, 1));
+    sub.handler(frame(false, 2));
+    assert.deepEqual(
+      ws.sent.map((bytes) => bytes[0]),
+      [magic, magic],
+    );
+    assert.deepEqual(ws.options, [{ compress: false }, { compress: false }]);
+  }
 });
 
 test('Hop 3: a slow viewer drops P and K frames alone, recovers with one IDR request', (t) => {

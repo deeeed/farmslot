@@ -1,0 +1,1 @@
+- Send device video to remote viewers without recompressing it. H.264 did not shrink, so the gateway spent CPU on every frame for nothing.
