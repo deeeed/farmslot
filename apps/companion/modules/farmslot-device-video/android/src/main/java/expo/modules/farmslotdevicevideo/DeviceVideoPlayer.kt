@@ -67,12 +67,12 @@ internal class DeviceVideoPlayer(appContext: AppContext, context: Context, sourc
 private class ThermalWatch(context: Context, private val report: (String) -> Unit) {
   private val power = context.getSystemService(PowerManager::class.java)
   private var last = "nominal"
-  private var stop: () -> Unit = {}
+  private var stop: (() -> Unit)? = null
 
   /** Android calls a new listener with the current state. */
   @Synchronized
   fun start() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || stop != null) return
     val listener = PowerManager.OnThermalStatusChangedListener(::changed)
     power.addThermalStatusListener(listener)
     stop = { power.removeThermalStatusListener(listener) }
@@ -80,8 +80,8 @@ private class ThermalWatch(context: Context, private val report: (String) -> Uni
 
   @Synchronized
   fun stop() {
-    stop.invoke()
-    stop = {}
+    stop?.invoke()
+    stop = null
   }
 
   private fun changed(status: Int) {

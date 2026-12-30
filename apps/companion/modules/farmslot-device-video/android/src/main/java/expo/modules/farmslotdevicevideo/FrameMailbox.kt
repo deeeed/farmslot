@@ -9,7 +9,7 @@ internal class QueuedFrame(
   /** A replay, or a live frame stuck behind one: decoded in full, outside the backlog count. */
   val exempt: Boolean,
 ) {
-  val cost get() = frame.payload.limit() + StreamFrame.HEADER_BYTES
+  val cost get() = frame.messageBytes
 }
 
 /**
@@ -23,6 +23,14 @@ internal class FrameMailbox {
   var dropped = 0
     @Synchronized get
     private set
+  /** Keyframes that start a new source, and breaks in the gateway's numbering. */
+  var discontinuities = 0
+    @Synchronized get
+    private set
+  var seqGaps = 0
+    @Synchronized get
+    private set
+  private var lastSeq: Int? = null
   var bytes = 0
     @Synchronized get
     private set
@@ -41,15 +49,19 @@ internal class FrameMailbox {
   /** Something was lost, so waiting quietly will not bring the picture back. */
   private var starved = false
 
-  /** True once the decoder has caught up: a keyframe asked for earlier would only queue again. */
+  /**
+   * True once the decoder has caught up: a keyframe asked for earlier would only queue again. Until
+   * `arm` there is no subscription to ask through.
+   */
   val shouldAskKeyframe: Boolean
-    @Synchronized get() = needsKey && starved && queue.isEmpty() && decoding == 0
+    @Synchronized
+    get() = resourceIndex != null && needsKey && starved && queue.isEmpty() && decoding == 0
 
   @Synchronized
   fun receive(frame: StreamFrame, now: Long) {
     val armed = resourceIndex ?: return park(frame, now)
     if (frame.resourceIndex != armed) return
-    received++
+    count(frame)
     admit(frame, now, frame.catchUp)
   }
 
@@ -63,10 +75,16 @@ internal class FrameMailbox {
     bytes = 0
     for (item in early) {
       if (item.frame.resourceIndex != index) continue
-      received++
+      count(item.frame)
       admit(item.frame, item.receivedAt, true)
     }
   }
+
+  /** The next frame, which stays here until the decoder can have it: a keyframe may replace it. */
+  @Synchronized fun peek(): QueuedFrame? = queue.firstOrNull()
+
+  /** False when [item] is no longer next. */
+  @Synchronized fun take(item: QueuedFrame) = queue.firstOrNull() === item && take() != null
 
   @Synchronized
   fun take(): QueuedFrame? {
@@ -83,10 +101,10 @@ internal class FrameMailbox {
     if (!item.exempt) decoding = maxOf(0, decoding - 1)
   }
 
-  /** A new decoder holds nothing yet, except the keyframe that made it. */
+  /** A new decoder holds nothing yet; the keyframe that made it is still here. */
   @Synchronized
-  fun decoderReplaced(item: QueuedFrame) {
-    decoding = if (item.exempt) 0 else 1
+  fun decoderReplaced() {
+    decoding = 0
   }
 
   /** The decoder is gone, and with it every frame it held. A waiting keyframe can start the next. */
@@ -104,6 +122,15 @@ internal class FrameMailbox {
     bytes = 0
     exempt = 0
     replays = 0
+  }
+
+  /** For diagnostics only: TCP keeps the order, and a replay repeats old numbers. */
+  private fun count(frame: StreamFrame) {
+    received++
+    if (frame.discontinuity) discontinuities++
+    if (frame.catchUp) return
+    if (lastSeq?.let { frame.seq != (it + 1 and 0xFFFF) } == true) seqGaps++
+    lastSeq = frame.seq
   }
 
   private fun admit(frame: StreamFrame, now: Long, replay: Boolean) {

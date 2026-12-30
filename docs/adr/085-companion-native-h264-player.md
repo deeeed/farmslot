@@ -98,7 +98,7 @@ A truncated `0xDE` message is a protocol error and ends the attempt. The wire fo
 Both parsers split on `00 00 01`, accept three- and four-byte start codes, strip trailing zero bytes, and bounds-check every read. They keep the last SPS and the last PPS of the access unit, as both current players do. Other NAL units stay in order.
 
 - **iOS** writes each remaining NAL unit into one `CMBlockBuffer` behind a four-byte big-endian length. That is the only payload copy the module makes. SPS and PPS go to `CMVideoFormatDescriptionCreateFromH264ParameterSets` with `nalUnitHeaderLength: 4`, which replaces the hand-built `avcC` record.
-- **Android needs no AVCC.** [MediaCodec takes `csd-0` (SPS) and `csd-1` (PPS) with `00 00 00 01` start codes][codec], and access units stay in Annex B. The payload is copied once, into the codec's input buffer.
+- **Android needs no AVCC.** [MediaCodec takes `csd-0` (SPS) and `csd-1` (PPS) with `00 00 00 01` start codes][codec], and access units stay in Annex B. The payload is copied once, into the codec's input buffer, without the parameter sets: only the checked pair in `csd-0` and `csd-1` configures the codec.
 
 The decoder is rebuilt only when a keyframe carries both parameter sets and either one changed. A coded size outside 2 to 8192 pixels is rejected.
 
@@ -150,6 +150,9 @@ interface PlayerStats {
   decoded: number;
   painted: number;
   dropped: number;
+  /** New sources, and breaks in the gateway's numbering. */
+  discontinuities: number;
+  seqGaps: number;
   fps: number;
   decodeP95Ms: number;
   receiveToPresentP95Ms: number;
@@ -190,8 +193,8 @@ Text messages, including the gateway's farm broadcasts, still reach JavaScript a
 - **One serial decode queue owns all decoder state.** The socket thread only appends to a bounded mailbox. View events are posted to that queue.
 - **Every decoder has an epoch.** A callback from an older epoch is discarded.
 - **Skip display, not decoding.** Compressed deltas depend on each other, so dropping one costs a keyframe round trip. When several decoded frames are ready for one refresh, only the newest stays on screen.
-- **Backlog limit: eight frames** waiting or in the decoder, about 133 ms at 60 fps. Beyond it, the player drops unsubmitted deltas, waits for a keyframe and emits `needKeyframe`. Catch-up and parked frames are exempt from the count.
-- **Byte limit: 8 MiB** for everything in the mailbox, with no exemption. The gateway's GOP cache is capped at 4 MiB.
+- **Backlog limit: eight frames** waiting or in the decoder, about 133 ms at 60 fps. Beyond it, the player drops unsubmitted deltas, waits for a keyframe and emits `needKeyframe`. Catch-up and parked frames are exempt from the count. So are live frames queued behind them until the last of them reaches the decoder: a source that cannot produce a keyframe answers each request with another replay, so dropping those frames would replay forever.
+- **Byte limit: 8 MiB** for everything in the mailbox, with no exemption. Whole messages count, because a payload keeps its message in memory. The gateway's GOP cache is capped at 4 MiB.
 - **A new keyframe discards** unsubmitted frames ahead of it.
 - **No jitter buffer.** Control latency matters more than even pacing.
 
@@ -368,6 +371,12 @@ Arthur approved these on 2026-12-30:
 2. **iOS 17.4 as the native player's minimum.** Earlier versions keep the WebView player, because they cannot confirm that a new picture is ready.
 3. **Phase 0 as a kill gate.** The phone baseline comes before any player code ships. If it shows no worthwhile gain, the project stops there. It passed.
 4. **The two iOS amendments after Phase 0.** Enqueue on decode, and confirm a new layer by notification.
+
+Three details came up while building Phase 2. They are for Arthur to confirm in its review:
+
+- Live frames queued behind a replay are exempt from the backlog count, not only the replay itself.
+- `PlayerStats` also reports `discontinuities` and `seqGaps`.
+- Android's codec gets access units without their in-band parameter sets.
 
 [codec]: https://developer.android.com/reference/android/media/MediaCodec
 [rendered]: https://developer.android.com/reference/android/media/MediaCodec.OnFrameRenderedListener

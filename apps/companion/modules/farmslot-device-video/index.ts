@@ -19,6 +19,9 @@ export interface PlayerStats {
   decoded: number;
   painted: number;
   dropped: number;
+  /** New sources, and breaks in the gateway's numbering. */
+  discontinuities: number;
+  seqGaps: number;
   fps: number;
   decodeP95Ms: number;
   receiveToPresentP95Ms: number;

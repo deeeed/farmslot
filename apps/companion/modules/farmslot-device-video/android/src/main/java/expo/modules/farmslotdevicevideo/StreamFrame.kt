@@ -22,6 +22,8 @@ internal class StreamFrame(
   val capturePtsUs: Long,
   /** One Annex B access unit, from index 0 to its limit; shares the message's storage. */
   val payload: ByteBuffer,
+  /** What [payload] keeps in memory: the message can carry more than the frame. */
+  val messageBytes: Int,
 ) {
   class Truncated : Exception("The gateway sent a truncated video frame")
 
@@ -36,7 +38,8 @@ internal class StreamFrame(
       if (raw.limit() < HEADER_BYTES) throw Truncated()
       val flags = raw.u8(1)
       val payloadBytes = raw.getInt(20).toLong() and 0xFFFFFFFFL
-      if (payloadBytes > raw.limit() - HEADER_BYTES) throw Truncated()
+      val messageBytes = raw.limit()
+      if (payloadBytes > messageBytes - HEADER_BYTES) throw Truncated()
       raw.position(HEADER_BYTES)
       raw.limit(HEADER_BYTES + payloadBytes.toInt())
       return StreamFrame(
@@ -53,6 +56,7 @@ internal class StreamFrame(
         height = raw.u16(10),
         capturePtsUs = raw.getLong(12),
         payload = raw.slice(),
+        messageBytes = messageBytes,
       )
     }
 

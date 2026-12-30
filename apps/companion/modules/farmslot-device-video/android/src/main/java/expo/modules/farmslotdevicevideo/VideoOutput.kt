@@ -28,6 +28,7 @@ internal class VideoOutput(private val onCodecLost: (MediaCodec) -> Unit) {
 
   /** Tests make the codec hang here, inside the lock. */
   var beforeMove: () -> Unit = {}
+  var beforeRelease: (MediaCodec) -> Unit = {}
 
   fun surfaceCreated(surface: Surface) {
     wanted = surface
@@ -98,8 +99,10 @@ internal class VideoOutput(private val onCodecLost: (MediaCodec) -> Unit) {
 
   fun release(old: MediaCodec) {
     synchronized(lock) {
-      if (codec === old) codec = null
+      // Known to the watchdog until it is gone. A second release waits for the first one.
+      beforeRelease(old)
       old.release()
+      if (codec === old) codec = null
     }
   }
 

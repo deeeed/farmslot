@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 
 /** The NAL units of one Annex B payload, as ranges into it. */
 internal class AccessUnit(private val bytes: ByteBuffer) {
-  /** The last ones in the payload. */
+  /** The last ones in the payload. They configure the decoder and are not decoded in band. */
   var sps: IntRange? = null
     private set
   var pps: IntRange? = null
@@ -32,6 +32,19 @@ internal class AccessUnit(private val bytes: ByteBuffer) {
     if (start >= 0) add(start, bytes.limit())
   }
 
+  /** Size of [writeUnits]'s output. */
+  val unitBytes get() = units.sumOf { START_CODE.size + it.last - it.first + 1 }
+
+  /** Annex B again, without the parameter sets. */
+  fun writeUnits(out: ByteBuffer) {
+    val source = bytes.duplicate()
+    for (unit in units) {
+      out.put(START_CODE)
+      source.limit(unit.last + 1).position(unit.first)
+      out.put(source)
+    }
+  }
+
   fun copy(range: IntRange) = ByteArray(range.last - range.first + 1) { bytes.get(range.first + it) }
 
   private fun add(start: Int, limit: Int) {
@@ -43,5 +56,9 @@ internal class AccessUnit(private val bytes: ByteBuffer) {
       8 -> pps = start until end
       else -> units += start until end
     }
+  }
+
+  companion object {
+    val START_CODE = byteArrayOf(0, 0, 0, 1)
   }
 }

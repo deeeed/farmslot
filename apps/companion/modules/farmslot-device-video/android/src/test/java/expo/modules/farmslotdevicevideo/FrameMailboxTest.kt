@@ -17,12 +17,14 @@ class FrameMailboxTest {
     catchUp: Boolean = false,
     resource: Int = 0,
     bytes: Int = 100,
+    trailing: Int = 0,
+    discontinuity: Boolean = false,
   ) {
     seq++
     mailbox.receive(
       StreamFrame(
         keyFrame = key,
-        discontinuity = false,
+        discontinuity = discontinuity,
         geometryTrusted = true,
         catchUp = catchUp,
         focusTier = false,
@@ -34,6 +36,7 @@ class FrameMailboxTest {
         height = 0,
         capturePtsUs = 0,
         payload = ByteBuffer.allocate(bytes),
+        messageBytes = StreamFrame.HEADER_BYTES + bytes + trailing,
       ),
       0,
     )
@@ -147,6 +150,44 @@ class FrameMailboxTest {
     }
     assertEquals(listOf<Int>(), takeAll())
     assertTrue(mailbox.shouldAskKeyframe)
+  }
+
+  @Test
+  fun bytesBehindTheFrameCountBecauseTheyStayInMemory() {
+    send(key = true, trailing = FrameMailbox.PARK_LIMIT)
+    assertEquals(0, mailbox.bytes)
+    mailbox.arm(0)
+    send(key = true, trailing = FrameMailbox.BYTE_LIMIT)
+    assertEquals(listOf<Int>(), takeAll())
+  }
+
+  @Test
+  fun nothingIsAskedForBeforeArm() {
+    send()
+    assertFalse(mailbox.shouldAskKeyframe)
+    mailbox.arm(0)
+    assertTrue(mailbox.shouldAskKeyframe)
+  }
+
+  @Test
+  fun countsNewSourcesAndBreaksInTheNumbering() {
+    mailbox.arm(0)
+    send(key = true)
+    send()
+    seq++
+    send(key = true, discontinuity = true)
+    assertEquals(listOf(1, 1), listOf(mailbox.seqGaps, mailbox.discontinuities))
+  }
+
+  @Test
+  fun aPeekedFrameGivesWayToAKeyframe() {
+    mailbox.arm(0)
+    send(key = true)
+    val old = mailbox.peek()!!
+    send(key = true)
+    assertFalse(mailbox.take(old))
+    assertTrue(mailbox.take(mailbox.peek()!!))
+    assertNull(mailbox.peek())
   }
 
   @Test

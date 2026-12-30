@@ -186,7 +186,12 @@ export class DeviceLiveSession {
   }
 
   private startNative(native: Exclude<NativeVideo, { unavailable: string }>): void {
-    const socket = native.openSocket(this.options.url);
+    let socket: VideoSocket | null;
+    try {
+      socket = native.openSocket(this.options.url);
+    } catch (error) {
+      return this.fallBack(errorMessage(error));
+    }
     if (!socket) return this.useWebView('this build has no native video socket');
     socket.onblocked = () =>
       this.useWebView('iOS lets only the web player reach this gateway address');
@@ -261,20 +266,24 @@ export class DeviceLiveSession {
 
   private start(video?: VideoSocket, onResource?: (resourceIndex: number) => void): void {
     const { url, target } = this.options;
-    this.socket = new DeviceStreamSocket(
-      url,
-      target,
-      {
-        onFrame: (frame) => this.forward(frame),
-        onResource,
-        onTier: (effectiveTier) => {
-          this.thermal?.setEffective(effectiveTier);
-          this.update({ effectiveTier });
+    try {
+      this.socket = new DeviceStreamSocket(
+        url,
+        target,
+        {
+          onFrame: (frame) => this.forward(frame),
+          onResource,
+          onTier: (effectiveTier) => {
+            this.thermal?.setEffective(effectiveTier);
+            this.update({ effectiveTier });
+          },
+          onClosed: () => this.fallBack('The video connection closed'),
         },
-        onClosed: () => this.fallBack('The video connection closed'),
-      },
-      video,
-    );
+        video,
+      );
+    } catch (error) {
+      return this.fallBack(errorMessage(error));
+    }
     this.send((socket) => this.subscribe(socket));
   }
 

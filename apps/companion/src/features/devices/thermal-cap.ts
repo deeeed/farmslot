@@ -35,8 +35,9 @@ export class ThermalCap {
     if (state === 'critical') return this.options.onTooHot('this phone is too hot for live video');
     clearTimeout(this.timer);
     if (state === 'serious') this.want(true);
-    else if (this.wanted)
-      this.timer = setTimeout(() => this.want(false), this.options.coolMs ?? COOL_MS);
+    // It cooled before the finger lifted, so there is no cap to remove later.
+    else if (!this.applied) this.wanted = false;
+    else this.timer = setTimeout(() => this.want(false), this.options.coolMs ?? COOL_MS);
   }
 
   setTouching(touching: boolean): void {

@@ -23,6 +23,8 @@ struct StreamFrame {
   let capturePtsUs: UInt64
   /// One Annex B access unit; shares the message's storage.
   let payload: Data
+  /// What `payload` keeps in memory: the message can carry more than the frame.
+  let messageBytes: Int
 
   /// Nil for a message that is not `0xDE`, which is ignored. Throws when bytes are missing.
   static func parse(_ message: Data) throws -> StreamFrame? {
@@ -47,7 +49,7 @@ struct StreamFrame {
         width: u16(8),
         height: u16(10),
         capturePtsUs: (12..<20).reduce(0) { $0 << 8 | UInt64(raw[$1]) },
-        payload: message[start..<start + payloadBytes])
+        payload: message[start..<start + payloadBytes], messageBytes: message.count)
     }
   }
 }

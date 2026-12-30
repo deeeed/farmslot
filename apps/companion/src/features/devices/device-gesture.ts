@@ -21,14 +21,23 @@ export function inputPacket(painted: PaintedFrame, event: DeviceInputEvent): Dev
   };
 }
 
+const samePicture = (a: PaintedFrame, b: PaintedFrame) =>
+  a.captureGen === b.captureGen &&
+  a.geomGen === b.geomGen &&
+  a.width === b.width &&
+  a.height === b.height;
+
 /**
- * One finger, sent in order with one request in flight. Moves that wait collapse into the latest
- * one. A refusal ends the gesture: what follows is ignored until the next `down`.
+ * One finger on one picture, sent in order with one request in flight. Moves that wait collapse
+ * into the latest one. A refusal or a new picture ends the gesture: what follows is ignored until
+ * the next `down`.
  */
 export class DeviceGesture {
   private queue: DeviceInputPacket[] = [];
   private sending = false;
   private last: Point | null = null;
+  /** The picture the finger came down on. Every packet of the gesture names it. */
+  private touched: PaintedFrame | null = null;
 
   constructor(
     private readonly send: (packet: DeviceInputPacket) => Promise<unknown>,
@@ -38,36 +47,45 @@ export class DeviceGesture {
   down(painted: PaintedFrame, point: Point | null): void {
     // A touch that starts on a letterbox bar is not on the device.
     if (!point) return;
-    this.cancel(painted);
+    this.cancel();
     this.last = point;
-    this.push(painted, 'down');
+    this.touched = painted;
+    this.push('down');
   }
 
   /** Outside the video the finger stays where it left it. */
   move(painted: PaintedFrame, point: Point | null): void {
-    if (!this.last || !point) return;
+    if (!this.follows(painted) || !point) return;
     this.last = point;
-    this.push(painted, 'move');
+    this.push('move');
   }
 
   up(painted: PaintedFrame, point: Point | null): void {
-    this.finish(painted, 'up', point);
+    if (this.follows(painted)) this.finish('up', point);
   }
 
-  cancel(painted: PaintedFrame): void {
-    this.finish(painted, 'cancel', null);
+  /** The finger lifts from the picture it touched, whatever is on screen by now. */
+  cancel(): void {
+    this.finish('cancel', null);
   }
 
-  private finish(painted: PaintedFrame, phase: 'up' | 'cancel', point: Point | null): void {
+  /** React can skip the render between two pictures, so the gesture checks for itself. */
+  private follows(painted: PaintedFrame): boolean {
+    if (this.touched && !samePicture(this.touched, painted)) this.cancel();
+    return this.touched !== null;
+  }
+
+  private finish(phase: 'up' | 'cancel', point: Point | null): void {
     if (!this.last) return;
     this.last = point ?? this.last;
-    this.push(painted, phase);
+    this.push(phase);
     this.last = null;
+    this.touched = null;
   }
 
-  private push(painted: PaintedFrame, phase: DeviceTouchPhase): void {
-    if (!this.last) return;
-    const packet = inputPacket(painted, { type: 'touch', phase, pointerId: 0, ...this.last });
+  private push(phase: DeviceTouchPhase): void {
+    if (!this.last || !this.touched) return;
+    const packet = inputPacket(this.touched, { type: 'touch', phase, pointerId: 0, ...this.last });
     const waiting = this.queue.at(-1)?.event;
     if (phase === 'move' && waiting?.type === 'touch' && waiting.phase === 'move') this.queue.pop();
     this.queue.push(packet);
@@ -82,6 +100,7 @@ export class DeviceGesture {
       } catch (error) {
         this.queue = [];
         this.last = null;
+        this.touched = null;
         this.onRefused(error);
       }
     }

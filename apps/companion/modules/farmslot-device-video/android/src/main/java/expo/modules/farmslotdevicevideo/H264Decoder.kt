@@ -20,7 +20,6 @@ private constructor(val codec: MediaCodec, private val sps: ByteArray, private v
   companion object {
     private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
     private const val SMALLEST_INPUT = 64 * 1024
-    private val START_CODE = byteArrayOf(0, 0, 0, 1)
 
     /** The placeholder surface needs API 26. */
     val supported by lazy {
@@ -75,8 +74,8 @@ private constructor(val codec: MediaCodec, private val sps: ByteArray, private v
       val width = size.codedWidth.toInt()
       val height = size.codedHeight.toInt()
       return MediaFormat.createVideoFormat(MIME, width, height).apply {
-        setByteBuffer("csd-0", ByteBuffer.wrap(START_CODE + sps))
-        setByteBuffer("csd-1", ByteBuffer.wrap(START_CODE + pps))
+        setByteBuffer("csd-0", ByteBuffer.wrap(AccessUnit.START_CODE + sps))
+        setByteBuffer("csd-1", ByteBuffer.wrap(AccessUnit.START_CODE + pps))
         setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(width * height * 3 / 2, SMALLEST_INPUT))
         if (!tuned) return@apply
         setInteger(MediaFormat.KEY_PRIORITY, 0)

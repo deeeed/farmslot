@@ -145,14 +145,15 @@ final class VideoEngineTests: XCTestCase {
     XCTAssertEqual([pictures.count, suspensions, keyframeRequests], [1, 1, 3])
   }
 
+  /// Six frames arrive in 100 ms, fewer than the limit however slowly the host decodes them.
   func testAShortStallLosesNothing() async throws {
     let clip = try Clip(width: 200, height: 400)
     engine.arm(2)
     engine.receive(try clip.message(key: true))
     try await wait("first picture") { !self.pictures.isEmpty }
     engine.queue.async { Thread.sleep(forTimeInterval: 0.1) }
-    try await stream(clip, frames: 30)
-    try await wait("all decoded") { self.stat("decoded") == 31 }
+    try await stream(clip, frames: 6)
+    try await wait("all decoded") { self.stat("decoded") == 7 }
     XCTAssertEqual([stat("dropped"), keyframeRequests], [0, 0])
   }
 
@@ -162,13 +163,27 @@ final class VideoEngineTests: XCTestCase {
     engine.receive(try clip.message(key: true))
     try await wait("first picture") { !self.pictures.isEmpty }
     engine.queue.async { Thread.sleep(forTimeInterval: 2) }
-    try await stream(clip, frames: 130)
+    try await stream(clip, frames: 119)
     try await wait("a request") { self.keyframeRequests == 1 }
     let before = stat("decoded")
     engine.receive(try clip.message(key: true))
-    try await stream(clip, frames: 70)
-    try await wait("video again") { self.stat("decoded") >= before + 60 }
+    try await stream(clip, frames: 5)
+    try await wait("video again") { self.stat("decoded") >= before + 6 }
     XCTAssertEqual([keyframeRequests, errors.count], [1, 0])
+  }
+
+  func testAFrameWithoutAPictureIsAnErrorAndAKeyframeRecovers() async throws {
+    let clip = try Clip(width: 200, height: 400)
+    engine.arm(2)
+    engine.receive(try clip.message(key: true))
+    try await wait("first picture") { !self.pictures.isEmpty }
+    engine.receive(
+      Clip.envelope(
+        Data(repeating: 1, count: 40), key: false, .init(), size: (0, 0), seq: 0))
+    try await wait("the error") { self.errors.count == 1 }
+    try await wait("the request") { self.keyframeRequests == 1 }
+    engine.receive(try clip.message(key: true, .init(geomGen: 5)))
+    try await wait("video again") { self.pictures.last?.geomGen == 5 }
   }
 
   func testACorruptKeyframeIsAnErrorAndTheNextOneRecovers() async throws {

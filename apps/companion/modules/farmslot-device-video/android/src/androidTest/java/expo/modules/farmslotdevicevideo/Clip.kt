@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecCapabilities
 import android.media.MediaFormat
 import android.os.Bundle
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import okio.ByteString
@@ -32,13 +33,23 @@ internal class Clip(private val width: Int, private val height: Int, frames: Int
       setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 600)
     }
     val codec = MediaCodec.createEncoderByType("video/avc")
-    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-    codec.start()
+    return try {
+      codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      codec.start()
+      encode(codec, frames, keyAt)
+    } finally {
+      codec.release()
+    }
+  }
+
+  private fun encode(codec: MediaCodec, frames: Int, keyAt: Set<Int>): List<Unit> {
+    val deadline = SystemClock.uptimeMillis() + 30_000
     val out = mutableListOf<Unit>()
     var sets = ByteArray(0)
     var sent = 0
     val info = MediaCodec.BufferInfo()
     while (out.size < frames) {
+      check(SystemClock.uptimeMillis() < deadline) { "The encoder stopped at ${out.size}" }
       // One frame at a time, so that a requested keyframe lands on the frame meant for it.
       if (sent <= frames && sent == out.size) {
         val input = codec.dequeueInputBuffer(10_000)
@@ -60,8 +71,6 @@ internal class Clip(private val width: Int, private val height: Int, frames: Int
       if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) sets = bytes
       else out += Unit(if (key) sets + bytes else bytes, key)
     }
-    codec.stop()
-    codec.release()
     return out
   }
 
@@ -87,6 +96,7 @@ internal class Clip(private val width: Int, private val height: Int, frames: Int
       catchUp: Boolean = false,
       width: Int = 0,
       height: Int = 0,
+      ptsUs: Long = System.nanoTime() / 1000,
     ): ByteString {
       val flags =
         (if (key) 1 else 0) or (if (trusted) 4 else 0) or (RESOURCE shl 3) or
@@ -100,7 +110,7 @@ internal class Clip(private val width: Int, private val height: Int, frames: Int
         .putShort(0)
         .putShort(width.toShort())
         .putShort(height.toShort())
-        .putLong(System.nanoTime() / 1000)
+        .putLong(ptsUs)
         .putInt(payload.size)
         .put(payload)
         .array()

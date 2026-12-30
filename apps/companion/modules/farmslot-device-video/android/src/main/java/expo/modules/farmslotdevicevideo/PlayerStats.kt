@@ -32,18 +32,20 @@ internal class PlayerStats(private var reportedAt: Long) {
     painted++
   }
 
-  /** When the system says the frame reached the display. A replayed frame's wait says nothing. */
-  fun presented(item: QueuedFrame, atNs: Long) {
-    if (!item.replay) presentMs += (atNs - item.receivedAt) / 1e6
+  /** When the system says the frame reached the display. Null for a replayed frame, whose wait says nothing. */
+  fun presented(receivedAt: Long?, atNs: Long) {
+    if (receivedAt != null) presentMs += (atNs - receivedAt) / 1e6
   }
 
-  fun report(now: Long, received: Int, dropped: Int): Map<String, Any> {
+  fun report(now: Long, mailbox: FrameMailbox): Map<String, Any> {
     val elapsed = maxOf(now - reportedAt, 1_000_000L) / 1e9
     val report = mapOf(
-      "received" to received,
+      "received" to mailbox.received,
       "decoded" to decoded,
       "painted" to painted,
-      "dropped" to dropped,
+      "dropped" to mailbox.dropped,
+      "discontinuities" to mailbox.discontinuities,
+      "seqGaps" to mailbox.seqGaps,
       "fps" to ((painted - paintedBefore) / elapsed).roundToInt(),
       "decodeP95Ms" to p95(decodeMs),
       "receiveToPresentP95Ms" to p95(presentMs),

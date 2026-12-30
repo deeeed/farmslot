@@ -201,6 +201,27 @@ test('without a native player or socket the WebView starts at once and says why'
   assert.match(socketless.now().nativeRefused ?? '', /no native video socket/);
 });
 
+test('a socket that cannot be made ends in snapshots, not in an exception', async (t) => {
+  const throws = () => {
+    throw new Error('bad address');
+  };
+  const native = await begin(t, { native: { openSocket: throws, createPlayer: throws } });
+  assert.equal(native.now().phase, 'snapshot');
+  assert.equal(native.now().reason, 'bad address');
+
+  const states: DeviceLiveState[] = [];
+  const web = new DeviceLiveSession({
+    url: 'not a url',
+    headers,
+    target,
+    tier: 'grid',
+    inject: () => {},
+    onChange: (state) => states.push(state),
+  });
+  web.playerMessage(JSON.stringify({ type: 'ready', supported: true }));
+  assert.equal(states.at(-1)?.phase, 'snapshot');
+});
+
 test('snapshots follow when another decoder would not help', async (t) => {
   const ends = async (fail: (attempt: Attempt) => void, reason: RegExp) => {
     const attempt = await begin(t);
@@ -232,6 +253,7 @@ test('a hot phone asks for grid through the live stream, and the choice survives
   attempt.session.setTier('grid');
   attempt.session.setTier('focus');
   assert.deepEqual(attempt.tiers(), ['focus', 'grid']);
+  assert.deepEqual(attempt.player.armed, [4], 'a new tier does not arm the player again');
   assert.equal(attempt.now().phase, 'live');
 });
 
@@ -245,6 +267,11 @@ test('the thermal cap waits for the finger, gives up on a held focus, and lifts 
   });
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   cap.setEffective('focus');
+  cap.setTouching(true);
+  cap.thermal('serious');
+  cap.thermal('nominal');
+  cap.setTouching(false);
+  assert.deepEqual(seen, [], 'cool again before the finger lifted');
   cap.setTouching(true);
   cap.thermal('serious');
   await pause(30);

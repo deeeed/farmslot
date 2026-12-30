@@ -6,13 +6,17 @@ final class FrameMailboxTests: XCTestCase {
   private var mailbox = FrameMailbox()
   private var seq = 0
 
-  private func send(key: Bool = false, catchUp: Bool = false, resource: Int = 0, bytes: Int = 100) {
+  private func send(
+    key: Bool = false, catchUp: Bool = false, resource: Int = 0, bytes: Int = 100,
+    trailing: Int = 0, discontinuity: Bool = false
+  ) {
     seq += 1
     mailbox.receive(
       StreamFrame(
-        keyFrame: key, discontinuity: false, geometryTrusted: true, catchUp: catchUp,
+        keyFrame: key, discontinuity: discontinuity, geometryTrusted: true, catchUp: catchUp,
         focusTier: false, resourceIndex: resource, captureGen: 1, geomGen: 1, seq: seq, width: 0,
-        height: 0, capturePtsUs: 0, payload: Data(count: bytes)), at: 0)
+        height: 0, capturePtsUs: 0, payload: Data(count: bytes),
+        messageBytes: StreamFrame.headerBytes + bytes + trailing), at: 0)
   }
 
   private func takeAll() -> [Int] {
@@ -118,6 +122,30 @@ final class FrameMailboxTests: XCTestCase {
     }
     XCTAssertEqual(takeAll(), [])
     XCTAssertTrue(mailbox.shouldAskKeyframe)
+  }
+
+  func testBytesBehindTheFrameCountBecauseTheyStayInMemory() {
+    send(key: true, trailing: FrameMailbox.parkLimit)
+    XCTAssertEqual(mailbox.bytes, 0)
+    mailbox.arm(0)
+    send(key: true, trailing: FrameMailbox.byteLimit)
+    XCTAssertEqual(takeAll(), [])
+  }
+
+  func testNothingIsAskedForBeforeArm() {
+    send()
+    XCTAssertFalse(mailbox.shouldAskKeyframe)
+    mailbox.arm(0)
+    XCTAssertTrue(mailbox.shouldAskKeyframe)
+  }
+
+  func testCountsNewSourcesAndBreaksInTheNumbering() {
+    mailbox.arm(0)
+    send(key: true)
+    send()
+    seq += 1
+    send(key: true, discontinuity: true)
+    XCTAssertEqual([mailbox.seqGaps, mailbox.discontinuities], [1, 1])
   }
 
   func testAKeyframeReplacesWhatWaitsAheadOfIt() {

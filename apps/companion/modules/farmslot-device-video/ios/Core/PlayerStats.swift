@@ -34,7 +34,7 @@ struct PlayerStats {
     if let seconds { presentMs.append(seconds * 1000) }
   }
 
-  mutating func report(at now: TimeInterval, received: Int, dropped: Int) -> [String: Any] {
+  mutating func report(at now: TimeInterval, _ mailbox: FrameMailbox) -> [String: Any] {
     let elapsed = max(now - reportedAt, 0.001)
     defer {
       reportedAt = now
@@ -44,10 +44,12 @@ struct PlayerStats {
       delayMs = []
     }
     return [
-      "received": received,
+      "received": mailbox.received,
       "decoded": decoded,
       "painted": painted,
-      "dropped": dropped,
+      "dropped": mailbox.dropped,
+      "discontinuities": mailbox.discontinuities,
+      "seqGaps": mailbox.seqGaps,
       "fps": Int((Double(painted - paintedBefore) / elapsed).rounded()),
       "decodeP95Ms": Self.p95(decodeMs),
       "receiveToPresentP95Ms": Self.p95(presentMs),

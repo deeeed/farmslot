@@ -11,10 +11,12 @@ extension VideoEngine: SocketBinarySink {
 public final class DeviceVideoPlayer: SharedObject {
   /// A `VideoEngine`: a stored property cannot be limited to newer systems.
   private var storage: AnyObject?
+  /// JavaScript releases the player on its own thread while the view reads `engine` on the main one.
+  private let lock = NSLock()
   private var observers: [NSObjectProtocol] = []
 
   @available(iOS 17.4, *)
-  var engine: VideoEngine? { storage as? VideoEngine }
+  var engine: VideoEngine? { lock.withLock { storage } as? VideoEngine }
 
   @available(iOS 17.4, *)
   init(sourceId: Int) {
@@ -46,7 +48,7 @@ public final class DeviceVideoPlayer: SharedObject {
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
     if #available(iOS 17.4, *) { engine?.stop() }
-    storage = nil
+    lock.withLock { storage = nil }
   }
 
   private func observe(_ name: Notification.Name, _ handle: @escaping () -> Void) {

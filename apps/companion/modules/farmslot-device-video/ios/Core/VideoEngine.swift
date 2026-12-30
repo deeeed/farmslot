@@ -147,7 +147,13 @@ final class VideoEngine: @unchecked Sendable {
     do {
       if item.frame.keyFrame { try configure(for: item, unit, payload) }
       guard let decoder else { return lock.withLock { mailbox.decoderLost() } }
-      guard !unit.units.isEmpty else { return lock.withLock { mailbox.finished(item) } }
+      guard !unit.units.isEmpty else {
+        // Later frames may need the picture this message should have had.
+        guard unit.sps != nil || unit.pps != nil else {
+          throw DecoderError(message: "A video frame has no picture", code: 0)
+        }
+        return lock.withLock { mailbox.finished(item) }
+      }
       if item.frame.keyFrame, unshownSince == nil { unshownSince = now() }
       let mine = epoch
       let submittedAt = now()
@@ -331,8 +337,7 @@ final class VideoEngine: @unchecked Sendable {
   }
 
   private func tick() {
-    let counts = lock.withLock { (mailbox.received, mailbox.dropped) }
-    emit(.progress(stats.report(at: now(), received: counts.0, dropped: counts.1)))
+    emit(.progress(lock.withLock { stats.report(at: now(), mailbox) }))
     guard active, hosted else { return }
     askIfStarved()
     if let unshownSince, now() - unshownSince >= Self.paintDeadline {

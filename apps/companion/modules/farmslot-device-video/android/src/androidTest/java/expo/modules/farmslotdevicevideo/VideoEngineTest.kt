@@ -1,6 +1,7 @@
 package expo.modules.farmslotdevicevideo
 
 import android.content.Intent
+import android.media.MediaCodec
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -8,8 +9,11 @@ import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Collections
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,18 +69,15 @@ class VideoEngineTest {
     }
   }
 
-  /** Sends at about 60 fps. */
   /**
-   * Paced by the clock, since an emulator's sleep can take twice as long as asked.
+   * 60 frames a second by the clock, since an emulator's sleep can take twice as long as asked.
    * `catchUp` frames are never dropped, for tests that must not depend on the host's speed.
-   * The stall tests go at 30 a second, because an emulator's decoder pauses by itself for longer
-   * than eight frames take at 60. FrameMailboxTest covers the limit itself.
    */
-  private fun stream(clip: Clip, frames: IntRange, fps: Int = 60, catchUp: Boolean = false) {
+  private fun stream(clip: Clip, frames: IntRange, catchUp: Boolean = false) {
     val start = SystemClock.uptimeMillis()
     for (index in frames) {
       engine.receive(clip.message(index, catchUp = catchUp))
-      val next = start + (index - frames.first + 1) * 1_000L / fps
+      val next = start + (index - frames.first + 1) * 1_000L / 60
       SystemClock.sleep(maxOf(0, next - SystemClock.uptimeMillis()))
     }
   }
@@ -150,26 +151,27 @@ class VideoEngineTest {
     assertEquals(listOf(1, 1, 3), listOf(pictures.size, suspensions, requests))
   }
 
+  /** Six frames arrive in 100 ms, fewer than the limit however slowly the host decodes them. */
   @Test
   fun aShortStallLosesNothing() {
-    val clip = Clip(176, 320, 31)
+    val clip = Clip(176, 320, 7)
     begin(clip)
     engine.handler.post { SystemClock.sleep(100) }
-    stream(clip, 1..30, fps = 30)
-    await("all decoded") { stat("decoded") == 31 }
+    stream(clip, 1..6)
+    await("all decoded") { stat("decoded") == 7 }
     assertEquals(listOf(0, 0), listOf(stat("dropped"), requests))
   }
 
   @Test
   fun aLongStallAsksOnceAndRecovers() {
-    val clip = Clip(176, 320, 141, keyAt = setOf(70))
+    val clip = Clip(176, 320, 126, keyAt = setOf(120))
     begin(clip)
     engine.handler.post { SystemClock.sleep(2_000) }
-    stream(clip, 1..69, fps = 30)
+    stream(clip, 1..119)
     await("a request") { requests == 1 }
     val before = stat("decoded")
-    stream(clip, 70..140, fps = 30)
-    await("video again") { stat("decoded") >= before + 50 }
+    stream(clip, 120..125)
+    await("video again") { stat("decoded") >= before + 6 }
     assertEquals(0, errors.size)
   }
 
@@ -251,6 +253,62 @@ class VideoEngineTest {
     SystemClock.sleep(1_600)
     engine.receive(clip.message(0, geomGen = 3))
     await("a new decoder") { pictures.last().geomGen == 3 }
+  }
+
+  /** The decoder thread is already letting the codec go, slowly, when the surface goes. */
+  @Test
+  fun aSurfaceWaitsForAReleaseThatAlreadyRuns() {
+    begin(Clip(176, 320, 1))
+    val releasing = CompletableFuture<MediaCodec>()
+    engine.output.beforeRelease = { codec ->
+      releasing.complete(codec)
+      SystemClock.sleep(1_500)
+    }
+    engine.setActive(false)
+    val codec = releasing.get(5, TimeUnit.SECONDS)
+    onMain { stage.surface.engine = null }
+    // A released codec refuses every call.
+    assertThrows(IllegalStateException::class.java) { codec.name }
+  }
+
+  /** The source is still, so only a keyframe request brings the picture to a new surface. */
+  @Test
+  fun aSurfaceThatComesBackTwiceIsFilled() {
+    val clip = Clip(176, 320, 1)
+    begin(clip)
+    repeat(2) { round ->
+      val before = requests
+      onMain { stage.surface.engine = null }
+      onMain { stage.surface.engine = engine }
+      await("request ${round + 1}") { requests > before }
+      if (round == 0) {
+        engine.receive(clip.message(0))
+        await("the picture again") { pictures.size == 2 }
+      }
+    }
+  }
+
+  @Test
+  fun timesThatRepeatDoNotMixPictures() {
+    val clip = Clip(176, 320, 1)
+    engine.arm(Clip.RESOURCE)
+    val bytes = clip.units[0].bytes
+    for (gen in 1..3) {
+      engine.receive(Clip.envelope(bytes, key = true, geomGen = gen, ptsUs = Long.MAX_VALUE))
+      await("picture $gen") { pictures.lastOrNull()?.geomGen == gen }
+    }
+    assertEquals(listOf(1, 2, 3), pictures.map { it.geomGen })
+  }
+
+  @Test
+  fun aFrameWithoutAPictureIsAnErrorAndAKeyframeRecovers() {
+    val clip = Clip(176, 320, 1)
+    begin(clip)
+    engine.receive(Clip.envelope(ByteArray(40) { 1 }, key = false))
+    await("the error") { errors.size == 1 }
+    await("the request") { requests == 1 }
+    engine.receive(clip.message(0, geomGen = 5))
+    await("video again") { pictures.last().geomGen == 5 }
   }
 
   @Test

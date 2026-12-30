@@ -27,7 +27,7 @@ export interface StreamTarget {
 export interface DeviceStreamHandlers {
   /** Never called for a socket whose binary frames go to the native player. */
   onFrame(frame: StreamFrameV2): void;
-  /** The gateway named the stream; its first frame can already be here. */
+  /** The gateway named the stream, once; its first frame can already be here. */
   onResource?(resourceIndex: number): void;
   onTier(effective: ScreenStreamTier): void;
   /** Called once when the socket ends for any reason other than `close()`. */
@@ -107,7 +107,7 @@ export class DeviceStreamSocket {
       // Set while the response is handled: the first keyframe can be the very next message.
       ({ resourceIndex }) => {
         this.resourceIndex = resourceIndex ?? null;
-        if (resourceIndex !== undefined) this.handlers.onResource?.(resourceIndex);
+        if (resourceIndex !== undefined && !retier) this.handlers.onResource?.(resourceIndex);
       },
     );
     if (result.effectiveTier) this.handlers.onTier(result.effectiveTier);

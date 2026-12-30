@@ -9,7 +9,7 @@ struct QueuedFrame {
   /// A replay, or a live frame stuck behind one: decoded in full, outside the backlog count.
   let exempt: Bool
 
-  var cost: Int { frame.payload.count + StreamFrame.headerBytes }
+  var cost: Int { frame.messageBytes }
 }
 
 /// What waits between the socket and the decoder. It never drops a delta that later ones need and
@@ -21,6 +21,10 @@ struct FrameMailbox {
 
   private(set) var received = 0
   private(set) var dropped = 0
+  /// Keyframes that start a new source, and breaks in the gateway's numbering.
+  private(set) var discontinuities = 0
+  private(set) var seqGaps = 0
+  private var lastSeq: Int?
   private(set) var bytes = 0
   private var queue: [QueuedFrame] = []
   private var parked: [QueuedFrame] = []
@@ -35,12 +39,15 @@ struct FrameMailbox {
   private var starved = false
 
   /// True once the decoder has caught up: a keyframe asked for earlier would only queue again.
-  var shouldAskKeyframe: Bool { needsKey && starved && queue.isEmpty && decoding == 0 }
+  /// Until `arm` there is no subscription to ask through.
+  var shouldAskKeyframe: Bool {
+    resourceIndex != nil && needsKey && starved && queue.isEmpty && decoding == 0
+  }
 
   mutating func receive(_ frame: StreamFrame, at now: TimeInterval) {
     guard let resourceIndex else { return park(frame, at: now) }
     guard frame.resourceIndex == resourceIndex else { return }
-    received += 1
+    count(frame)
     admit(frame, at: now, replay: frame.catchUp)
   }
 
@@ -52,7 +59,7 @@ struct FrameMailbox {
     parked = []
     bytes = 0
     for item in early where item.frame.resourceIndex == index {
-      received += 1
+      count(item.frame)
       admit(item.frame, at: item.receivedAt, replay: true)
     }
   }
@@ -89,6 +96,15 @@ struct FrameMailbox {
     bytes = 0
     exempt = 0
     replays = 0
+  }
+
+  /// For diagnostics only: TCP keeps the order, and a replay repeats old numbers.
+  private mutating func count(_ frame: StreamFrame) {
+    received += 1
+    if frame.discontinuity { discontinuities += 1 }
+    if frame.catchUp { return }
+    if let lastSeq, frame.seq != (lastSeq + 1) & 0xFFFF { seqGaps += 1 }
+    lastSeq = frame.seq
   }
 
   private mutating func admit(_ frame: StreamFrame, at now: TimeInterval, replay: Bool) {

@@ -20,7 +20,7 @@ internal interface Viewport {
  * socket's thread only fills the mailbox, and [VideoOutput] guards the surface.
  */
 internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
-  /** A frame taken from the mailbox that still waits for an input buffer. */
+  /** The mailbox's next frame, or one the codec asked to have again. */
   private class Input(val item: QueuedFrame) {
     val unit = AccessUnit(item.frame.payload)
   }
@@ -34,7 +34,8 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     val identity: PictureIdentity,
   )
 
-  private class Rendered(val item: QueuedFrame, val switchId: Int)
+  /** `receivedAt` is null for a replayed frame. The frame itself can be large, so it is not kept. */
+  private class Rendered(val receivedAt: Long?, val switchId: Int)
 
   private val thread = HandlerThread(THREAD_NAME, Process.THREAD_PRIORITY_DISPLAY).apply { start() }
   val handler = Handler(thread.looper)
@@ -54,7 +55,10 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   private var askedAt = System.nanoTime() - KEYFRAME_INTERVAL_MS * NS_PER_MS
 
   private var decoder: H264Decoder? = null
-  private var waiting: Input? = null
+  private var next: Input? = null
+  /** Taken from the mailbox, refused by the codec for now, and due again after a pause. */
+  private var again: Input? = null
+  private var pausedForRetry = false
   private val inputs = ArrayDeque<Int>()
   private val decoding = sortedMapOf<Long, Decoding>()
   private val ready = ArrayDeque<Picture>()
@@ -73,6 +77,8 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   private var confirmed = false
   private var suspended = true
   private var everDecoded = false
+  /** A new surface is empty and nothing is on its way to fill it. */
+  private var blank = false
   /** The first keyframe decoded since a picture was last shown; 0 for none. */
   private var unshownSince = 0L
 
@@ -147,30 +153,60 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
 
   private fun drain() {
     drainQueued.set(false)
-    while (active && !ended) {
-      val next = waiting ?: Input(mailbox.take()?.also(stats::arrived) ?: break)
-      waiting = next
-      if (!prepare(next)) {
-        waiting = null
+    while (active && !ended && !pausedForRetry) {
+      val refused = again
+      if (refused != null) {
+        val index = inputs.removeFirstOrNull() ?: break
+        again = null
+        if (!submit(refused, index)) break
         continue
       }
-      val index = inputs.removeFirstOrNull() ?: break
-      waiting = null
-      if (!submit(next, index)) break
+      val item = mailbox.peek() ?: break
+      val input = next?.takeIf { it.item === item } ?: Input(item)
+      next = input
+      if (!prepare(input)) continue
+      if (inputs.isEmpty()) break
+      if (!take(input)) continue
+      if (!submit(input, inputs.removeFirst())) break
     }
     askIfStarved()
   }
 
-  /** False when the frame cannot be decoded. */
+  /** False when a keyframe replaced it since. */
+  private fun take(input: Input): Boolean {
+    next = null
+    return mailbox.take(input.item).also { if (it) stats.arrived(input.item) }
+  }
+
+  /** False when the frame cannot be decoded; it has then left the mailbox. */
   private fun prepare(input: Input): Boolean {
     val item = input.item
-    if (item.frame.keyFrame && guarded { configure(input) } == null) return false
+    val unit = input.unit
+    val error =
+      try {
+        if (item.frame.keyFrame) configure(input)
+        // Later frames may need the picture this message should have had.
+        if (unit.units.isEmpty() && unit.sps == null && unit.pps == null)
+          throw DecoderException("A video frame has no picture")
+        null
+      } catch (error: RuntimeException) {
+        error
+      } catch (error: DecoderException) {
+        error
+      } catch (error: java.io.IOException) {
+        error
+      }
+    if (error != null) {
+      take(input)
+      decodeFailed(error)
+      return false
+    }
     if (decoder == null) {
       mailbox.decoderLost()
       return false
     }
-    if (input.unit.units.isEmpty()) {
-      mailbox.finished(item)
+    if (unit.units.isEmpty()) {
+      if (take(input)) mailbox.finished(item)
       return false
     }
     return true
@@ -185,28 +221,28 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     releaseCodec()
     decoder = H264Decoder.start(sps, pps, output, Callback(), handler)
     decoder?.codec?.setOnFrameRenderedListener(::frameRendered, handler)
-    mailbox.decoderReplaced(input.item)
+    mailbox.decoderReplaced()
   }
 
   /** False when the codec took nothing and the loop must stop. */
   private fun submit(input: Input, index: Int): Boolean {
     val codec = decoder?.codec ?: return false
     val frame = input.item.frame
-    // Identifies the frame in later callbacks, so it must be new even when a replay goes back.
-    val ptsUs = maxOf(frame.capturePtsUs, lastPtsUs + 1)
+    // Identifies the frame in later callbacks, so it is ours: the sender's time can repeat or wrap.
+    val ptsUs = maxOf(System.nanoTime() / 1_000, lastPtsUs + 1)
     try {
       val buffer = codec.getInputBuffer(index) ?: throw DecoderException("The decoder lost a buffer")
-      val size = frame.payload.limit()
+      val size = input.unit.unitBytes
       if (size > buffer.capacity())
         throw DecoderException("A $size byte frame does not fit the decoder")
       buffer.clear()
-      buffer.put(frame.payload.duplicate())
+      input.unit.writeUnits(buffer)
       val flags = if (frame.keyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
       codec.queueInputBuffer(index, 0, size, ptsUs, flags)
     } catch (error: MediaCodec.CodecException) {
       if (!error.isTransient || retriedTransient) return failed(error)
       inputs.addFirst(index)
-      waiting = input
+      again = input
       retryTransient()
       return false
     } catch (error: IllegalStateException) {
@@ -227,8 +263,18 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   }
 
   private fun retryTransient() {
+    val codec = decoder?.codec ?: return
     retriedTransient = true
-    handler.postDelayed({ if (!ended) drain() }, TRANSIENT_RETRY_MS)
+    pausedForRetry = true
+    handler.postDelayed(
+      {
+        if (!ended && isCurrent(codec)) {
+          pausedForRetry = false
+          drain()
+        }
+      },
+      TRANSIENT_RETRY_MS,
+    )
   }
 
   private fun decodeFailed(error: Exception) {
@@ -241,7 +287,8 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
         else -> 0
       }
     emit(VideoEvent.DecodeError(error.message ?: error.javaClass.simpleName, code))
-    askIfStarved()
+    // A keyframe that already waits starts the next decoder.
+    onHandler { drain() }
   }
 
   /** Runs a codec call; a failure becomes a decode error and null. */
@@ -263,7 +310,6 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
 
   private fun lostCodec() {
     releaseCodec()
-    waiting = null
     mailbox.decoderLost()
   }
 
@@ -275,6 +321,10 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     ready.clear()
     rendered.clear()
     held = null
+    next = null
+    again = null
+    pausedForRetry = false
+    retriedTransient = false
   }
 
   private inner class Callback : MediaCodec.Callback() {
@@ -329,7 +379,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   }
 
   private fun askIfStarved() {
-    if (active && !ended && mailbox.shouldAskKeyframe) askKeyframe()
+    if (active && !ended && (blank || mailbox.shouldAskKeyframe)) askKeyframe()
   }
 
   /** The gateway answers one request a second; the tick repeats one that came too early. */
@@ -369,6 +419,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   /** Touches stop before the new picture can appear, and resume when the system confirms it. */
   private fun beginSwitch(picture: Picture) {
     suspendInput()
+    blank = false
     identity = picture.identity
     confirmed = false
     fitting = true
@@ -381,8 +432,15 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
 
   private fun render(picture: Picture) {
     val codec = decoder?.codec ?: return
-    rendered[picture.ptsUs] = Rendered(picture.item, switchId)
-    if (guarded { output.render(codec, picture.index) } != true) return
+    // Before the render, whose callback can come at once.
+    rendered[picture.ptsUs] =
+      Rendered(picture.item.receivedAt.takeUnless { picture.item.replay }, switchId)
+    if (guarded { output.render(codec, picture.index) } != true) {
+      rendered.remove(picture.ptsUs)
+      return
+    }
+    // Android can leave callbacks out for good.
+    if (rendered.size > RENDERED_LIMIT) rendered.remove(rendered.firstKey())
     unshownSince = 0
     stats.painted()
   }
@@ -392,7 +450,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     if (ended || withholdsRendered || !isCurrent(codec)) return
     val frame = rendered[ptsUs] ?: return
     rendered.headMap(ptsUs + 1).clear()
-    stats.presented(frame.item, atNs)
+    stats.presented(frame.receivedAt, atNs)
     if (confirmed || frame.switchId != switchId) return
     confirmed = true
     suspended = false
@@ -420,13 +478,17 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     identity = null
     fitting = false
     unshownSince = 0
+    blank = false
     suspendInput()
     val picture = held
     when {
       !hosted -> Unit
       picture != null -> beginSwitch(picture.also { held = null })
       // The last picture went with the old surface, and a still screen sends no other.
-      everDecoded -> askKeyframe()
+      everDecoded -> {
+        blank = true
+        askIfStarved()
+      }
     }
   }
 
@@ -441,7 +503,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   private fun tick() {
     if (ended) return
     val now = System.nanoTime()
-    emit(VideoEvent.Progress(stats.report(now, mailbox.received, mailbox.dropped)))
+    emit(VideoEvent.Progress(stats.report(now, mailbox)))
     handler.postDelayed(::tick, TICK_MS)
     if (!active || !hosted) return
     askIfStarved()
@@ -466,6 +528,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     const val PAINT_LIMIT_MS = 3_000L
     const val TRANSIENT_RETRY_MS = 100L
     const val FIT_LIMIT_MS = 100L
+    const val RENDERED_LIMIT = 60
     const val CONFIRMATION_TRIES = 3
   }
 }
