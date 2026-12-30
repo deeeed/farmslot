@@ -1,0 +1,1 @@
+- `prove-local-dictation.mjs` follows the single microphone button of the composer and chooses the engine in Settings.

@@ -216,8 +216,7 @@ async function gatewaySpeech(context) {
     source: `window.addEventListener('storage',e=>{if(window.deaf)e.stopImmediatePropagation();})`,
   });
   await reload(context);
-  await drive.reach((s) => s.engines.length === 2 && !s.micDisabled, 'both engines', 60_000);
-  assert.deepEqual((await drive.state()).engines, ['local', 'gateway*'], 'the gateway stays first');
+  await drive.reach((s) => s.engine === 'gateway' && !s.micDisabled, 'the gateway first', 60_000);
   const gateway = await dictate(context, /The gateway wrote this\./);
   assert.ok(provider.received > 1_000, 'the gateway sent the recording on');
   await drive.shot('6-both-engines');
@@ -228,16 +227,22 @@ async function gatewaySpeech(context) {
     source: `delete window.DecompressionStream;localStorage.setItem('farmslot.cc.voiceEngine','local')`,
   });
   await reload(context);
-  const stuck = await drive.reach((s) => s.engines.length === 2, 'a choice to make', 60_000);
-  assert.deepEqual([stuck.mic, stuck.engines], [null, ['local*', 'gateway']]);
+  await drive.reach((s) => s.engine === 'none' && !s.micDisabled, 'no engine to use', 60_000);
+  context.uploads.length = 0;
+  await drive.click(MIC);
+  const stuck = await drive.reach((s) => s.problem, 'the reason');
+  assert.deepEqual([stuck.problem, stuck.recording], ['engine-unavailable', false]);
+  assert.deepEqual(context.uploads, [], 'nothing is sent unasked');
   await page.session.call('Page.removeScriptToEvaluateOnNewDocument', without);
   await page.evaluate("localStorage.removeItem('farmslot.cc.voiceEngine')");
   await reload(context);
-  await drive.reach((s) => s.engines[1] === 'gateway*' && !s.micDisabled, 'both engines', 60_000);
-  await drive.click(ID('native-voice-dictate-engine-local'));
-  await drive.reach((s) => s.engines[0] === 'local*', 'the on-device engine');
+  await drive.reach((s) => s.engine === 'gateway' && !s.micDisabled, 'the gateway', 60_000);
+  await page.evaluate(`void (location.hash='#config/settings?section=chat-composer')`);
+  await drive.click(ID('cc-voice-engine-local'));
+  await page.evaluate(`void (location.hash=${JSON.stringify(chat)})`);
+  await drive.reach((s) => s.engine === 'local', 'the on-device engine', 30_000);
   await reload(context);
-  await drive.reach((s) => s.engines[0] === 'local*' && !s.micDisabled, 'the kept choice', 60_000);
+  await drive.reach((s) => s.engine === 'local' && !s.micDisabled, 'the kept choice', 60_000);
   context.uploads.length = 0;
   const local = await dictate(context, HEARD);
   assert.deepEqual(context.uploads, [], 'on-device audio is not sent');
@@ -250,7 +255,7 @@ async function gatewaySpeech(context) {
   await drive.shot('8-gateway-model');
   await drive.click(ID('cc-voice-engine-gateway'));
   await page.evaluate(`void (location.hash=${JSON.stringify(chat)})`);
-  await drive.reach((s) => s.engines[1] === 'gateway*', 'the choice made in Settings', 30_000);
+  await drive.reach((s) => s.engine === 'gateway', 'the choice made in Settings', 30_000);
   return { gateway: gateway.draft, local: local.draft, switched };
 }
 
@@ -291,7 +296,7 @@ async function prove({ create, token }) {
     await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'the app', 60_000);
     await drive.click("named('BUTTON','Got it')");
     const first = await drive.reach((s) => s.mic && !s.micDisabled, 'the Voice button', 60_000);
-    assert.deepEqual(first.engines, [], 'one engine needs no choice');
+    assert.equal(first.engine, 'local', 'the only engine');
     const results = {};
     results.refused = await step('refused downloads', refusedDownloads);
     results.download = await step('download', download);
