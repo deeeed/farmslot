@@ -398,12 +398,14 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
     return workspaceAccess === 'farm';
   }
   get voiceSttCapability(): GatewayVoiceSttCapability | undefined {
-    const statusVoiceStt =
+    // The live connection first: a saved status can be from before the gateway was set up again.
+    return (
+      gateway.authenticatedConnection?.capabilities?.voiceStt ??
       this.gatewayStatus?.voiceStt ??
       (this.gatewayStatusQuery.belongsToWorkspace
         ? this.gatewayStatusQuery.state.data?.voiceStt
-        : undefined);
-    return statusVoiceStt ?? gateway.authenticatedConnection?.capabilities?.voiceStt;
+        : undefined)
+    );
   }
   get canChangeApprovalMode() {
     // Wait for the ordered stream before issuing a second mutation. The RPC and stream

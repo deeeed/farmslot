@@ -105,7 +105,11 @@ test('the capability names the model, never its path, address or a secret', () =
 
 test('a caller that asks for nothing gets one JSON document, with the names corrected', async (t) => {
   const { forms, send } = await gatewayWith(t, 'parakeet-tdt-0.6b-v3', answerJson);
-  for (const accept of [undefined, 'application/json, */*']) {
+  for (const accept of [
+    undefined,
+    'application/json, */*',
+    'application/json, text/event-stream;q=0',
+  ]) {
     const response = await send(accept);
     assert.equal(response.headers.get('content-type'), 'application/json');
     const result = (await response.json()) as Record<string, unknown>;
@@ -154,16 +158,57 @@ test('partial text of the engine reaches a caller that asked for events', async 
 test('server-sent events carry the same, and a failure after they began is an event', async (t) => {
   const { send } = await gatewayWith(t, 'whisper-1', (_req, res) => {
     res.statusCode = 500;
-    res.end('out of memory');
+    res.end('no access for key s3cret');
   });
   const response = await send('text/event-stream');
   assert.equal(response.status, 200);
   assert.match(
     await response.text(),
-    /^event: progress\ndata: .*\n\nevent: error\ndata: {"type":"error","status":502,"error":"VOICE_STT_UPSTREAM_ERROR",.*out of memory"}\n\n$/,
+    /^event: progress\ndata: .*\n\nevent: error\ndata: {"type":"error","status":502,"error":"VOICE_STT_UPSTREAM_ERROR","message":"Voice transcription provider returned HTTP 500\."}\n\n$/,
   );
   const plain = await send();
   assert.equal(plain.status, 502);
+  assert.doesNotMatch(await plain.text(), /s3cret/);
+});
+
+test('a provider that stops half way gives no transcript', async (t) => {
+  const { send } = await gatewayWith(t, 'gpt-4o-mini-transcribe', (_req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.end('data: {"type":"transcript.text.delta","delta":"Delete the branch"}\n\n');
+  });
+  const last = (await eventsOf(await send(VOICE_EVENTS_MIME_TYPE))).at(-1);
+  assert.equal(last?.type === 'error' && last.status, 502);
+});
+
+test('segments of a faster-whisper server need no closing event', async (t) => {
+  const { send } = await gatewayWith(t, 'Systran/faster-whisper-large-v3', (_req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.end('data: {"text":"Delete the branch"}\n\ndata: {"text":" after the backup."}\n\n');
+  });
+  const last = (await eventsOf(await send(VOICE_EVENTS_MIME_TYPE))).at(-1);
+  assert.equal(last?.type === 'result' && last.result.text, 'Delete the branch after the backup.');
+});
+
+test('a caller never sees the command that failed', async (t) => {
+  const url = await serve(t, (req, res) =>
+    handleVoiceTranscribeHttpRequest(req, res, {
+      env: {
+        FARMSLOT_VOICE_STT_ENABLED: '1',
+        FARMSLOT_VOICE_STT_PROVIDER: 'whisper-cli',
+        FARMSLOT_VOICE_STT_COMMAND: 'whisper --token s3cret {file}',
+      },
+      execFileImpl: async (file, args) => {
+        throw new Error(`Command failed: ${file} ${args.join(' ')}`);
+      },
+    }),
+  );
+  const response = await fetch(`${url}/api/voice/transcribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'audio/webm' },
+    body: 'x',
+  });
+  assert.equal(response.status, 502);
+  assert.doesNotMatch(await response.text(), /s3cret|token/);
 });
 
 test('a refusal before the audio is read keeps its status for a streaming caller', async (t) => {

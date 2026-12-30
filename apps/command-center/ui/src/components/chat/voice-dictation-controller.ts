@@ -209,10 +209,12 @@ export class VoiceDictationController<
     recorder.ondataavailable = ({ data }) => {
       if (data.size > 0) chunks.push(data);
     };
-    recorder.onerror = ({ error }) =>
-      void this.finish(`Recording stopped: ${error?.message || 'the recorder failed'}.`);
-    // The browser stops it when the microphone is unplugged.
-    recorder.onstop = () => void this.finish('Recording stopped because the microphone went away.');
+    // Its last sound comes after the error and before the stop, so the stop ends the recording.
+    let ended = 'Recording stopped because the microphone went away.';
+    recorder.onerror = ({ error }) => {
+      ended = `Recording stopped: ${error?.message || 'the recorder failed'}.`;
+    };
+    recorder.onstop = () => void this.finish(ended);
     try {
       recorder.start(250);
     } catch (cause) {
@@ -257,6 +259,7 @@ export class VoiceDictationController<
     const durationMs = (this.deps.now ?? Date.now)() - recording.startedAtMs;
     const failure = await stopRecorder(recorder);
     stopMediaStream(recording.stream);
+    if (op !== this.opId) return; // Cancelled while the recorder wrote its last sound.
     const audio = new Blob(chunks, { type: recording.mimeType });
     if (audio.size > 0) {
       const tooLarge =
@@ -269,7 +272,6 @@ export class VoiceDictationController<
         interruption: interruption ?? failure ?? tooLarge,
       });
     }
-    if (op !== this.opId) return;
     if (audio.size > 0) this.settle('idle');
     else this.settle('error', recorderProblem(failure ?? 'No audio was recorded. Try again.'));
   }
@@ -300,7 +302,6 @@ async function stopRecorder(recorder: MediaRecorderLike): Promise<string | undef
       recorder.onstop = resolve;
       recorder.onerror = ({ error }) => {
         failure = `Could not finish the recording: ${error?.message || 'the recorder failed'}.`;
-        resolve();
       };
       try {
         recorder.stop();

@@ -38,8 +38,9 @@ import { loadEarlierNearTop } from './native-session-view-paging.js';
 import { scrollStreamingTails } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
-  deliverVoiceClips,
   followVoiceClips,
+  openVoiceClips,
+  settleVoiceDraft,
   voiceClipScope,
 } from './native-session-view-voice-effects.js';
 
@@ -51,8 +52,8 @@ export function handleWillUpdate(host: NativeSessionViewState): void {
         'Recording stopped when you left the conversation. Your recording is safe.',
       );
     host.lastVoiceComposerScope = nextVoiceScope;
-    deliverVoiceClips(host);
-  }
+    openVoiceClips(host);
+  } else settleVoiceDraft(host);
   if (!host.connected || host.pollError || host.inventoryError || host.catalogError) {
     host.readUnavailableSince ??= Date.now();
   } else if (

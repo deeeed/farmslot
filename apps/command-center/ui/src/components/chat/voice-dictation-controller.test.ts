@@ -208,6 +208,70 @@ test('leaving the conversation keeps the recording; cancelling does not', async 
   assert.equal(harness.getStoppedTracks(), 3);
 });
 
+/** A recorder whose end the test plays by hand. */
+function manualRecorder() {
+  const harness = createFakeRecorderHarness();
+  let recorder: MediaRecorderLike | undefined;
+  let state = 'inactive';
+  const recorderFactory: VoiceRecorderFactory<MediaStreamLike> = {
+    isTypeSupported: () => true,
+    create: () =>
+      (recorder = {
+        get state() {
+          return state;
+        },
+        mimeType: 'audio/webm',
+        ondataavailable: null,
+        onstop: null,
+        onerror: null,
+        start: () => void (state = 'recording'),
+        stop: () => void (state = 'inactive'),
+      }),
+  };
+  return {
+    deps: { getUserMedia: harness.getUserMedia, recorderFactory },
+    fail: (message: string) => {
+      state = 'inactive';
+      recorder?.onerror?.({ error: new DOMException(message) });
+    },
+    end: async () => {
+      recorder?.ondataavailable?.({ data: new Blob(['last words'], { type: 'audio/webm' }) });
+      recorder?.onstop?.();
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+test('Cancel while the recorder writes its last sound keeps and sends nothing', async () => {
+  const { deps, end } = manualRecorder();
+  const controller = new VoiceDictationController<MediaStreamLike>(createHost(), deps);
+  const kept: RecordedVoice[] = [];
+  await controller.start(gatewayVoiceEngine(ENABLED_CAPABILITY, transcribe), 'draft', (voice) =>
+    kept.push(voice),
+  );
+  const stopped = controller.stop();
+  assert.equal(controller.phase, 'stopping');
+  controller.cancel();
+  await end();
+  await stopped;
+  assert.deepEqual(kept, []);
+  assert.equal(controller.phase, 'idle');
+});
+
+test('a recorder that fails still gives its last sound', async () => {
+  const { deps, end, fail } = manualRecorder();
+  const controller = new VoiceDictationController<MediaStreamLike>(createHost(), deps);
+  const kept: RecordedVoice[] = [];
+  await controller.start(gatewayVoiceEngine(ENABLED_CAPABILITY, transcribe), 'draft', (voice) =>
+    kept.push(voice),
+  );
+  fail('encoder broke');
+  await end();
+  assert.equal(kept.length, 1);
+  assert.equal(await kept[0]?.audio.text(), 'last words');
+  assert.equal(kept[0]?.interruption, 'Recording stopped: encoder broke.');
+});
+
 test('a refused microphone says why, can be tried again and dismissed', async () => {
   const harness = createFakeRecorderHarness();
   let refuse = true;

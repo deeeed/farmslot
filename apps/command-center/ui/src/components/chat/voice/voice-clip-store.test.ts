@@ -24,7 +24,7 @@ function world(overrides: Partial<VoiceClipStoreDeps> = {}) {
   let ids = 0;
   const deps: VoiceClipStoreDeps = {
     records: {
-      load: async () => [...disk.values()],
+      load: async (scope) => [...disk.values()].filter((record) => record.scope === scope),
       save: async (record) => void disk.set(record.id, record),
       remove: async (id) => void disk.delete(id),
     },
@@ -78,7 +78,7 @@ test('an upload that fails to connect loses nothing: playable, retryable, transc
   const sent: string[] = [];
   store.transcribeLocally(id);
   await until('ready');
-  store.deliver(OWNER.scope, (text) => sent.push(text));
+  store.deliver(OWNER.scope, (text) => sent.push(text) > 0);
   assert.deepEqual(sent, ['from this device']);
   assert.equal(store.snapshot.length, 0);
   await store.settled();
@@ -87,7 +87,7 @@ test('an upload that fails to connect loses nothing: playable, retryable, transc
   gateway = async () => ({ text: 'mac work is back' });
   store.add(recording());
   await until('ready', 'clip-2');
-  store.deliver(OWNER.scope, (text) => sent.push(text));
+  store.deliver(OWNER.scope, (text) => sent.push(text) > 0);
   assert.equal(sent[1], 'macwork is back', 'the glossary of the session is applied');
 });
 
@@ -136,7 +136,9 @@ test('a page that closed gives its recordings back, and sends none of them unask
       return { text: 'later' };
     },
   });
-  await second.store.restore();
+  await second.store.restore('draft:other');
+  assert.equal(second.store.snapshot.length, 0, 'left for a tab that shows its conversation');
+  await second.store.restore(OWNER.scope);
   const clip = second.store.get('clip-1');
   assert.equal(clip?.stage, 'failed');
   assert.match(clip?.error ?? '', /Interrupted when the page closed/);
@@ -174,7 +176,7 @@ test('texts join the draft of their own composer, in the order they were spoken'
   for (const name of ['first', 'second']) store.add({ ...recording(), audio: new Blob([name]) });
   await new Promise((resolve) => setImmediate(resolve));
   const sent: string[] = [];
-  const deliver = (scope = OWNER.scope) => store.deliver(scope, (text) => sent.push(text));
+  const deliver = (scope = OWNER.scope) => store.deliver(scope, (text) => sent.push(text) > 0);
 
   answers.get('second')?.('two');
   await until('ready', 'clip-2');
@@ -229,4 +231,47 @@ test('a browser that cannot save says so and keeps the recording on the page', a
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(store.get('clip-1')?.unsaved, true);
   assert.equal(await store.get('clip-1')?.audio.text(), 'spoken words');
+});
+
+test('a view that delivers on every change gets each text once, in order', async () => {
+  const answers: ((text: string) => void)[] = [];
+  const { store, until } = world({
+    gateway: () => new Promise((resolve) => answers.push((text) => resolve({ text }))),
+  });
+  const sent: string[] = [];
+  store.subscribe(() => store.deliver(OWNER.scope, (text) => sent.push(text) > 0));
+  store.add(recording());
+  store.add(recording());
+  answers[1]?.('B');
+  await until('ready', 'clip-2');
+  assert.deepEqual(sent, []);
+  answers[0]?.('A');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent, ['A', 'B']);
+});
+
+test('a text whose draft could not be saved keeps its recording until the draft is safe', async () => {
+  const { store, disk, until, deps } = world();
+  store.add(recording());
+  await until('ready');
+  const sent: string[] = [];
+  store.deliver(OWNER.scope, (text) => sent.push(text) < 0);
+  await store.settled();
+  assert.equal(store.snapshot.length, 0, 'its text is in the message');
+  assert.equal(disk.get('clip-1')?.transcript, 'from the gateway');
+  assert.equal(store.hasUnsavedDraft(OWNER.scope), true);
+
+  // The page closed before the draft was saved: the text comes back.
+  const next = world({ records: deps.records });
+  await next.store.restore(OWNER.scope);
+  assert.equal(next.store.get('clip-1')?.stage, 'ready');
+
+  // Or the user came back to the conversation, where the old draft is shown again.
+  await store.restore(OWNER.scope);
+  assert.equal(store.get('clip-1')?.stage, 'ready');
+  store.deliver(OWNER.scope, (text) => sent.push(text) < 0);
+  store.draftSaved(OWNER.scope);
+  await store.settled();
+  assert.equal(disk.size, 0);
+  assert.equal(store.hasUnsavedDraft(OWNER.scope), false);
 });

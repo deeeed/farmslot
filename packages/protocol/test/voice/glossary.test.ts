@@ -79,6 +79,18 @@ test('the glossary takes under a millisecond for two minutes of speech and a ful
   assert.ok(fastest < 1, `${fastest.toFixed(3)} ms`);
 });
 
+test('preparing and applying the glossary of an ordinary message takes under a millisecond', () => {
+  const keywords = Array.from({ length: 20 }, (_, index) => `runner-browser-${index}`);
+  const text = 'please open farm slot on mac work and check runner browser one again '.repeat(3);
+  let fastest = Infinity;
+  for (let run = 0; run < 200; run += 1) {
+    const since = performance.now();
+    applyVoiceGlossary(text, { keywords });
+    fastest = Math.min(fastest, performance.now() - since);
+  }
+  assert.ok(fastest < 1, `${fastest.toFixed(3)} ms`);
+});
+
 test('a context survives the query, and a broken or oversized one is only dropped', () => {
   const encoded = encodeVoiceTranscriptionContext(SESSION);
   assert.deepEqual(decodeVoiceTranscriptionContext(decodeURIComponent(encoded)), SESSION);

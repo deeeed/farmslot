@@ -136,13 +136,17 @@ async function transcribeRequest(
 
 function asHttpError(err: unknown): VoiceSttHttpError {
   if (err instanceof VoiceSttHttpError) return err;
-  const message = err instanceof Error ? err.message : String(err);
   return new VoiceSttHttpError(
     500,
     'VOICE_STT_INTERNAL_ERROR',
-    `Voice transcription failed: ${message}`,
+    'Voice transcription failed on the gateway.',
+    undefined,
+    err instanceof Error ? err.message : String(err),
   );
 }
+
+const withoutKey = ({ detail = '' }: VoiceSttHttpError, { apiKey }: GatewayVoiceSttConfig) =>
+  apiKey ? detail.replaceAll(apiKey, '[api key]') : detail;
 
 /**
  * Authenticated HTTP handler for `POST /api/voice/transcribe`.
@@ -202,7 +206,9 @@ export async function handleVoiceTranscribeHttpRequest(
       ...(model ? { model } : {}),
     });
   } catch (err) {
-    responder.fail(asHttpError(err));
+    const error = asHttpError(err);
+    if (error.detail) console.error(`[voice-stt] ${error.message} ${withoutKey(error, config)}`);
+    responder.fail(error);
   } finally {
     responder.close();
     res.off('close', onResponseClose);

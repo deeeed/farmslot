@@ -56,7 +56,8 @@ export class VoiceClipStore {
   private readonly running = new Map<string, AbortController>();
   /** Writes run one after another, so a late one never revives a deleted clip. */
   private writes: Promise<void> = Promise.resolve();
-  private restoring: Promise<void> | null = null;
+  /** Put in a draft that this browser could not save: their records stay until it is. */
+  private readonly unsavedDrafts = new Map<string, VoiceClip>();
 
   constructor(private readonly deps: VoiceClipStoreDeps) {}
 
@@ -73,13 +74,20 @@ export class VoiceClipStore {
     return this.clips.find((clip) => clip.id === id);
   }
 
-  /** Reads what an earlier page left. Nothing is sent until the user asks for it. */
-  restore(): Promise<void> {
-    this.restoring ??= this.readRecords().catch((cause: unknown) => {
-      this.restoring = null;
+  /** Reads what other pages left for one composer. Nothing is sent until the user asks for it. */
+  async restore(scope: string): Promise<void> {
+    for (const [id, clip] of this.unsavedDrafts) {
+      if (clip.scope !== scope) continue;
+      // Its text went with the draft that was left.
+      this.unsavedDrafts.delete(id);
+      this.show([clip]);
+    }
+    try {
+      const records = await this.deps.records.load(scope, (record) => this.showRecords([record]));
+      this.showRecords(records);
+    } catch (cause) {
       this.deps.warn('[voice] Could not read saved recordings:', cause);
-    });
-    return this.restoring;
+    }
   }
 
   /** Shows the recording at once, saves it and starts to transcribe it. */
@@ -116,6 +124,10 @@ export class VoiceClipStore {
   discard(id: string): void {
     this.running.get(id)?.abort();
     this.publish(this.clips.filter((clip) => clip.id !== id));
+    this.forget(id);
+  }
+
+  private forget(id: string): void {
     void this.write(() => this.deps.records.remove(id)).catch((cause: unknown) =>
       this.deps.warn('[voice] Could not delete a finished recording:', cause),
     );
@@ -123,16 +135,33 @@ export class VoiceClipStore {
 
   /**
    * Gives the texts that are ready for one composer to `put`, oldest first, so they join in the
-   * order they were spoken. A recording is deleted only once `put` has its text.
+   * order they were spoken. `put` returns whether the draft is saved: only then is a recording
+   * deleted.
    */
-  deliver(scope: string, put: (text: string) => void): void {
-    for (const clip of this.clips.filter((item) => item.scope === scope)) {
-      if (clip.stage === 'failed') continue;
-      if (clip.stage !== 'ready' || !clip.transcript) return;
-      // Taken before `put`, whose own change must not deliver it again.
-      this.publish(this.clips.filter((item) => item.id !== clip.id));
-      put(clip.transcript);
-      this.discard(clip.id);
+  deliver(scope: string, put: (text: string) => boolean): void {
+    const waiting = this.clips.filter((clip) => clip.scope === scope && clip.stage !== 'failed');
+    const unfinished = waiting.findIndex((clip) => clip.stage !== 'ready');
+    const ready = unfinished < 0 ? waiting : waiting.slice(0, unfinished);
+    if (!ready.length) return;
+    // All taken at once, before a listener hears of it and asks for the same texts again.
+    this.publish(this.clips.filter((clip) => !ready.includes(clip)));
+    for (const clip of ready) {
+      if (put(clip.transcript ?? '')) this.forget(clip.id);
+      else this.unsavedDrafts.set(clip.id, clip);
+    }
+  }
+
+  /** True while a draft of this composer holds text that only its recording still backs up. */
+  hasUnsavedDraft(scope: string): boolean {
+    return [...this.unsavedDrafts.values()].some((clip) => clip.scope === scope);
+  }
+
+  /** The draft is saved after all, or was sent. */
+  draftSaved(scope: string): void {
+    for (const [id, clip] of this.unsavedDrafts) {
+      if (clip.scope !== scope) continue;
+      this.unsavedDrafts.delete(id);
+      this.forget(id);
     }
   }
 
@@ -151,24 +180,24 @@ export class VoiceClipStore {
     return this.writes;
   }
 
-  private async readRecords(): Promise<void> {
-    const saved = await this.deps.records.load();
-    const known = new Set(this.clips.map((clip) => clip.id));
-    const restored = saved
-      .filter((record) => !known.has(record.id))
-      .map(
-        (record): VoiceClip => ({
-          ...record,
-          engine: 'gateway',
-          partial: '',
-          progress: null,
-          stage: record.transcript ? 'ready' : 'failed',
-          error: record.error ?? INTERRUPTED,
-          unsaved: false,
-        }),
-      );
-    if (!restored.length) return;
-    this.publish([...restored, ...this.clips].sort((a, b) => a.createdAt - b.createdAt));
+  private showRecords(records: readonly VoiceClipRecord[]): void {
+    this.show(
+      records.map((record) => ({
+        ...record,
+        engine: 'gateway',
+        partial: '',
+        progress: null,
+        stage: record.transcript ? 'ready' : 'failed',
+        error: record.error ?? INTERRUPTED,
+        unsaved: false,
+      })),
+    );
+  }
+
+  private show(clips: readonly VoiceClip[]): void {
+    const added = clips.filter(({ id }) => !this.get(id));
+    if (!added.length) return;
+    this.publish([...added, ...this.clips].sort((a, b) => a.createdAt - b.createdAt));
   }
 
   private async transcribe(
@@ -276,7 +305,7 @@ export class VoiceClipStore {
   private async save(id: string): Promise<void> {
     try {
       await this.write(async () => {
-        const clip = this.get(id);
+        const clip = this.get(id) ?? this.unsavedDrafts.get(id);
         if (!clip) return;
         const { audio, scope, account, durationMs, createdAt, context, transcript, error } = clip;
         const record: VoiceClipRecord = {

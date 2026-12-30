@@ -2,7 +2,7 @@
 import { voiceContextForConversation } from '@farmslot/protocol/voice';
 
 import { getState } from '../../../state.js';
-import { safeLsSet } from '../../../utils/storage.js';
+import { safeLsGet, safeLsSet } from '../../../utils/storage.js';
 import { voiceClips } from '../voice/voice-clips.js';
 import type { VoiceEngine } from '../voice/voice-engine.js';
 import { mergeDictatedText, type VoiceDictationTarget } from '../voice-dictation-controller.js';
@@ -41,14 +41,29 @@ export function deliverVoiceClips(host: NativeSessionViewState): void {
   if (!host.storageScope) return;
   const scope = voiceClipScope(host);
   voiceClips.deliver(scope, (text) => {
-    if (host.selectedId && !host.creating) {
-      host.draft = mergeDictatedText(host.draft, text);
-      safeLsSet(scope, host.draft);
-    } else {
-      host.prompt = mergeDictatedText(host.prompt, text);
-      safeLsSet(scope, host.prompt);
-    }
+    const draft = mergeDictatedText(composerText(host), text);
+    if (host.selectedId && !host.creating) host.draft = draft;
+    else host.prompt = draft;
+    return safeLsSet(scope, draft);
   });
+}
+
+const composerText = (host: NativeSessionViewState): string =>
+  host.selectedId && !host.creating ? host.draft : host.prompt;
+
+/** Lets go of recordings whose draft could not be saved, once it is saved or sent. */
+export function settleVoiceDraft(host: NativeSessionViewState): void {
+  if (!host.storageScope) return;
+  const scope = voiceClipScope(host);
+  if (voiceClips.hasUnsavedDraft(scope) && (safeLsGet(scope) ?? '') === composerText(host))
+    voiceClips.draftSaved(scope);
+}
+
+/** The view shows this composer from now on. */
+export function openVoiceClips(host: NativeSessionViewState): void {
+  if (!host.storageScope) return;
+  deliverVoiceClips(host);
+  void voiceClips.restore(voiceClipScope(host));
 }
 
 export function followVoiceClips(host: NativeSessionViewState): () => void {
@@ -58,6 +73,6 @@ export function followVoiceClips(host: NativeSessionViewState): () => void {
   };
   const stop = voiceClips.subscribe(show);
   show();
-  void voiceClips.restore();
+  openVoiceClips(host);
   return stop;
 }

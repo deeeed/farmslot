@@ -102,12 +102,22 @@ export async function gatewayDown(context) {
   await drive.reach((s) => s.clips[0]?.stage === 'failed', 'a second failed upload');
   await startGateway();
   context.uploads.length = 0;
-  await reload(context);
-  const restored = await drive.reach(
-    (s) => s.clips[0]?.stage === 'failed' && !s.micDisabled,
-    'the recording after a reload',
-    60_000,
-  );
+  const restored = await withOtherTab(context, async (other) => {
+    // The other tab is next in line for the recording, and has it once this page reloads.
+    await other.evaluate(`void navigator.locks.query().then(({held})=>{
+      const {name}=held.find(l=>l.name.startsWith('farmslot-voice-clips:'));
+      return navigator.locks.request(name,()=>new Promise(r=>window.closeTab=r));})`);
+    await until(
+      () => other.evaluate('navigator.locks.query().then(({pending})=>pending.length>0)'),
+      'the other tab in line',
+    );
+    await reload(context);
+    await until(() => other.evaluate('!!window.closeTab'), 'the other tab holds the recording');
+    await drive.reach((s) => s.mic && !s.micDisabled, 'the Voice button', 60_000);
+    assert.deepEqual((await drive.state()).clips, [], 'one tab at a time has a recording');
+    await other.evaluate('void window.closeTab()');
+    return drive.reach((s) => s.clips[0]?.stage === 'failed', 'the recording of the other tab');
+  });
   assert.deepEqual(context.uploads, []);
   await drive.click(ID('voice-clip-retry'));
   const text = await drive.reach((s) => !s.clips.length && s.draft !== restored.draft, 'its text');

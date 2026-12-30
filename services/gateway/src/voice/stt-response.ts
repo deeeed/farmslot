@@ -38,7 +38,11 @@ const refusalOf = (error: VoiceSttHttpError) => ({
 });
 
 function streamType(accept: string | undefined): string | null {
-  const types = (accept ?? '').split(',').map((type) => type.split(';', 1)[0]!.trim());
+  const types = (accept ?? '').split(',').flatMap((range) => {
+    const [type, ...parameters] = range.split(';').map((part) => part.trim().toLowerCase());
+    // A quality of zero means: not this one.
+    return parameters.some((parameter) => /^q=0(?:\.0*)?$/.test(parameter)) ? [] : [type];
+  });
   return [VOICE_EVENTS_MIME_TYPE, SSE_MIME_TYPE].find((type) => types.includes(type)) ?? null;
 }
 
