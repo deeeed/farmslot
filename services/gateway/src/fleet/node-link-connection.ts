@@ -125,6 +125,9 @@ export function bindNodeLinkStdin(
   return { ...request, input: { ...request.input, stdin: digest } };
 }
 
+/** What one request may carry; the rest of the frame is for its command and authority. */
+const REQUEST_MAX_BYTES = NODE_LINK_LIMITS.frameBytes - 16 * 1024;
+
 /** Serialized size of a request with the private stdin its frame also carries. */
 export function nodeLinkRequestBytes(
   request: NodeLinkOperationRequest,
@@ -133,9 +136,22 @@ export function nodeLinkRequestBytes(
   const bytes =
     Buffer.byteLength(JSON.stringify(request)) +
     (stdin === undefined ? 0 : Buffer.byteLength(JSON.stringify(stdin)));
-  if (bytes > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
+  if (bytes > REQUEST_MAX_BYTES)
     throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
   return bytes;
+}
+
+/**
+ * Whether the command's envelope stays inside one frame with its grant, which names the input of a
+ * process or task again. A larger command is authorized in a request of its own.
+ */
+export function inlineGrantFits(
+  request: NodeLinkOperationRequest,
+  stdin: string | undefined,
+): boolean {
+  const repeats = request.operation === 'process.run' || request.operation === 'task.runtime';
+  const repeated = repeats ? Buffer.byteLength(JSON.stringify(request)) : 0;
+  return nodeLinkRequestBytes(request, stdin) + repeated <= REQUEST_MAX_BYTES;
 }
 
 /** `node.link.command` parameters: older nodes accept only what they advertise. */

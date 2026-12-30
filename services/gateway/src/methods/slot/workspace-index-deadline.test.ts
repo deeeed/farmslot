@@ -28,6 +28,8 @@ for (const [machine, host] of [
     path.join(root, `pool/${machine}.json`),
     JSON.stringify({
       machine,
+      // The fake node answers only the older exec RPC.
+      env: { FARMSLOT_NODE_LINK_ENABLED: '0' },
       host,
       ssh_user: 'fixture',
       platform: 'cli',

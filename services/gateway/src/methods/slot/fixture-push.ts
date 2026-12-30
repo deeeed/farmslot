@@ -18,6 +18,7 @@ import {
 
 import { farmslotRoot, loadProjectVars, type SlotVars } from '../../core/index.js';
 import { execThroughNodeLink, writeFilesThroughNodeLink } from '../../fleet/node-link-process.js';
+import { NodeExecUnconfirmedError } from '../../fleet/node-transport-errors.js';
 import { processStart, runFixturePacker } from '../../host-services/fixture-pack.js';
 
 /** Base64 of this many full parts, with their envelope, stays below the node's 1 MiB frame. */
@@ -77,6 +78,7 @@ async function packFixtures(
   installer: string,
   stage: string,
   entries: readonly StagedFixture[],
+  signal: AbortSignal,
 ): Promise<Buffer> {
   const manifest = path.join(stage, 'manifest');
   await writeFile(
@@ -88,7 +90,9 @@ async function packFixtures(
       )
       .join(''),
   );
-  return gzipSync(await runFixturePacker(installer, manifest, MAX_ARCHIVE_BYTES));
+  return gzipSync(
+    await runFixturePacker(installer, manifest, { maxBuffer: MAX_ARCHIVE_BYTES, signal }),
+  );
 }
 
 function* partBatches(archive: Buffer, directory: string) {
@@ -127,6 +131,7 @@ export async function pushFixtures(
   const stage = await mkdtemp(path.join(os.tmpdir(), 'farmslot-fixtures-'));
   try {
     return await withFixtureSyncLock(options.slotId, async () => {
+      signal.throwIfAborted();
       const projectVars = await loadProjectVars(vars.projectName);
       const { entries, logs, directories } = await stageFixtures({
         ...{ slotVars: vars, projectVars, domain, stage },
@@ -137,6 +142,7 @@ export async function pushFixtures(
           app: options.selectedApp,
         }),
       });
+      signal.throwIfAborted();
       lines.push(...logs.map(({ level, message }) => `  [${level}] ${message}`));
       const generation = randomUUID();
       const record = (state: FixtureSyncRecord['state']) => {
@@ -153,7 +159,7 @@ export async function pushFixtures(
       if (entries.length === 0) await record('applying');
       else {
         const installer = path.join(farmslotRoot(), 'scripts/lib/fixture-install.py');
-        const archive = await packFixtures(installer, stage, entries);
+        const archive = await packFixtures(installer, stage, entries, signal);
         const parts = `${projectVars.runtimeDir || '.agent'}/fixture-sync/${generation}`;
         for (const files of partBatches(archive, parts))
           await writeFilesThroughNodeLink(vars, files, { signal, timeout: options.timeoutMs });
@@ -174,8 +180,9 @@ export async function pushFixtures(
       return { ...installed, stdout: `${lines.join('\n')}\n${installed.stdout}` };
     });
   } catch (error) {
-    // A cancelled or overdue sync ends the way the local script's process does.
-    if (!signal.aborted) throw error;
+    // A cancelled or overdue sync ends the way the local script's process does, unless the node
+    // never confirmed that the installer stopped: that stays an unconfirmed command.
+    if (!signal.aborted || error instanceof NodeExecUnconfirmedError) throw error;
     const [exitCode, cause] = options.signal?.aborted ? [130, 'cancelled'] : [124, 'timed out'];
     const detail = error instanceof Error ? error.message : String(error);
     return { exitCode, stdout: lines.join('\n'), stderr: `Fixture push ${cause}: ${detail}` };

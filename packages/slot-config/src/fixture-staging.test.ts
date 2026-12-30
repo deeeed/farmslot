@@ -5,8 +5,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import type { ProjectVars, SlotVars } from './config.js';
+import type { RawProjectJson, SlotVars } from './config.js';
 import { stageFixtures } from './fixture-staging.js';
+
+const SLOT: SlotVars = {
+  ...{ slotId: 'demo-1', machine: 'demo', host: 'demo.invalid', sshUser: 'x', osType: 'linux' },
+  ...{ sshTarget: 'x@demo.invalid', platform: 'cli', projectName: 'demo', session: 'demo-1' },
+  ...{ claudePath: '', codexPath: '', opencodePath: '', cursorPath: '', grokPath: '' },
+  ...{ dispatchCmd: '', recycleCmd: '', repo: '/slot/repo', remoteRepo: '/slot/repo' },
+  ...{ slotMode: 'dispatch', slotEnabled: true, resourceVars: {} },
+};
 
 function pack(t: { after(fn: () => void): void }, files: readonly string[]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-staging-'));
@@ -17,19 +25,20 @@ function pack(t: { after(fn: () => void): void }, files: readonly string[]) {
     fs.writeFileSync(path.join(fixtures, 'kit', file), `${file} on {{slot_id}}\n`);
   }
   let run = 0;
-  const stage = async (fixtureConfig: object) => {
+  const stage = async (fixtureConfig: RawProjectJson['fixtures']) => {
     const directory = path.join(root, `stage-${++run}`);
     fs.mkdirSync(directory);
     return stageFixtures({
-      slotVars: {
-        ...{ slotId: 'demo-1', machine: 'demo', host: 'demo.invalid', platform: 'cli' },
-        ...{ projectName: 'demo', remoteRepo: '/slot/repo', session: 'demo-1', resourceVars: {} },
-      } as unknown as SlotVars,
+      slotVars: SLOT,
       projectVars: {
-        ...{ projectName: 'demo', projectFixturesDir: fixtures, runtimeDir: '.agent' },
+        projectName: 'demo',
         projectConfig: path.join(root, 'project.json'),
+        projectFixturesDir: fixtures,
+        projectTemplatesDir: path.join(root, 'templates'),
         projectJson: { name: 'demo', fixtures: fixtureConfig },
-      } as unknown as ProjectVars,
+        runtimeDir: '.agent',
+        artifactDir: '.task',
+      },
       selectionVars: {},
       stage: directory,
     });
@@ -67,6 +76,17 @@ test('a directory fixture leaves out what rsync --exclude leaves out', async (t)
       exclude.join(' '),
     );
   }
+});
+
+test('a copied directory keeps its mode and stays open to its owner', async (t) => {
+  const { kit, stage } = pack(t, ['private/a.md', 'closed/b.md']);
+  fs.chmodSync(path.join(kit, 'private'), 0o700);
+  fs.chmodSync(path.join(kit, 'closed'), 0o555);
+  const { entries } = await stage({ directories: [{ src: 'kit', dst: 'kit' }] });
+  fs.chmodSync(path.join(kit, 'closed'), 0o755);
+  const mode = (dst: string) =>
+    fs.statSync(entries.find((entry) => entry.dst === dst)!.staged).mode & 0o777;
+  assert.deepEqual([mode('kit/private'), mode('kit/closed')], [0o700, 0o755]);
 });
 
 test('directory entries come before templates, and both are rendered for the slot', async (t) => {

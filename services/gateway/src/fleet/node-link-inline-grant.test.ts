@@ -134,6 +134,29 @@ test('a mutation sends its grant with the command and still keeps both durable r
   await assert.rejects(readFile(path.join(root, 'made.txt')), { code: 'ENOENT' });
 });
 
+test('a command too large to carry its input twice is authorized on its own', async (t) => {
+  const { node, invoke } = await linked(t);
+  // Several arguments: Linux limits the size of one.
+  const run = (kib: number): NodeLinkOperationRequest => ({
+    operation: 'process.run',
+    input: {
+      argv: ['/usr/bin/true', ...Array.from({ length: kib / 60 }, () => 'x'.repeat(60 * 1024))],
+      ...{ cwd: '/', timeoutMs: 30_000, maxOutputBytes: 1024, environment: 'service' },
+    },
+  });
+  for (const [kib, separate] of [
+    [420, false],
+    [600, true],
+  ] as const) {
+    node.frames.length = 0;
+    assert.equal((await invoke(run(kib))).state, 'completed');
+    const methods = node.frames.map(({ method }) => method);
+    assert.equal(methods.includes('node.link.authorize'), separate, `${kib} KiB`);
+    for (const { params } of node.frames)
+      assert.ok(JSON.stringify(params).length < NODE_LINK_LIMITS.frameBytes, `${kib} KiB`);
+  }
+});
+
 test('a node without room for the grant is asked again with a separate authorize', async (t) => {
   const { root, node, shared, invoke } = await linked(t);
   const expiresAt = Date.now() + 60_000;

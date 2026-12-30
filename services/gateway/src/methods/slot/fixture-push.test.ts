@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   chmod,
   mkdir,
@@ -189,6 +190,57 @@ test('a destination that leaves the checkout changes nothing and stays unapplied
   assert.equal(await readFile(path.join(repo, 'GUIDE.md'), 'utf8'), 'upstream\n');
   assert.deepEqual(await readdir(outside), []);
   assert.equal((await record()).kind, 'applying');
+});
+
+test('a cancelled sync whose installer may still run stays unconfirmed', async (t) => {
+  const { repo, slotId, node, sync, record } = await remoteSlot(t);
+  // Holds the installer at its lock until this test lets go.
+  const holder = spawn(
+    'python3',
+    [
+      ...['-I', '-c'],
+      'import fcntl,os,sys; fcntl.flock(os.open(sys.argv[1], 0), fcntl.LOCK_EX); print("held", flush=True); sys.stdin.read()',
+      repo,
+    ],
+    { stdio: ['pipe', 'pipe', 'inherit'] },
+  );
+  t.after(() => holder.kill('SIGKILL'));
+  await once(holder.stdout, 'data');
+  const cancel = new AbortController();
+  const outcome = sync({ signal: cancel.signal }).then(
+    () => assert.fail('the sync was cancelled'),
+    (error: Error & { failedLogPath?: string }) => error,
+  );
+  const installing = () =>
+    node!.frames.some(
+      ({ method, params }) =>
+        method === 'node.link.command' &&
+        (params as NodeLinkCommandEnvelope).command.operation === 'process.run',
+    );
+  while (!installing()) await new Promise((resolve) => setTimeout(resolve, 10));
+  // The connection drops without the node saying what became of the installer.
+  const { getNode, unregisterByWs } = await import('../../fleet/machine-registry.js');
+  const { failRequestsBoundTo } = await import('../../fleet/node-rpc.js');
+  const { ws } = getNode(slotId.replace(/-slot$/u, ''))!;
+  unregisterByWs(ws);
+  failRequestsBoundTo(ws);
+  cancel.abort();
+  const error = await outcome;
+  assert.equal(error.name, 'NodeExecUnconfirmedError', String(error));
+  assert.equal(error.failedLogPath, logPath);
+  assert.equal((await record()).kind, 'applying');
+});
+
+test('a sync cancelled before it starts leaves the last record, even with nothing to install', async (t) => {
+  const { sync, record } = await remoteSlot(t);
+  await sync({ domain: 'blue' });
+  const before = await record();
+  const config = path.join(pack, 'project.json');
+  const declared = await readFile(config, 'utf8');
+  await writeFile(config, JSON.stringify({ name: 'demo', repo: 'example/demo', fixtures: {} }));
+  t.after(() => writeFile(config, declared));
+  await assert.rejects(sync({ signal: AbortSignal.abort() }), /failed \(exit 130\)/u);
+  assert.deepEqual(await record(), before);
 });
 
 test('a cancelled sync ends as cancelled, and one sync runs per slot at a time', async (t) => {

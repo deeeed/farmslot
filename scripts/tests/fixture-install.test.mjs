@@ -1,10 +1,12 @@
 // lib/fixture-install.py: the batched install sync-fixtures.sh runs on the slot's machine.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
@@ -183,6 +185,8 @@ test('installs a pushed directory with its modes and links, then removes the par
   for (const dir of [old, recent]) fs.mkdirSync(dir, { recursive: true });
   fs.utimesSync(old, 1, 1);
 
+  // The directory's own mode is set even where one already stands.
+  fs.chmodSync(f.kit, 0o700);
   const result = f.push([
     ['kit', f.kit, 'directory'],
     ['kit/run.sh', path.join(f.kit, 'run.sh'), 'directory'],
@@ -191,6 +195,7 @@ test('installs a pushed directory with its modes and links, then removes the par
   assert.equal(result.status, 0, result.stderr);
   assert.equal(f.read('kit/run.sh'), 'echo');
   assert.equal(f.mode('kit/run.sh'), 0o755);
+  assert.equal(f.mode('kit'), 0o700);
   assert.equal(fs.readlinkSync(path.join(f.repo, 'kit/link')), 'run.sh');
   assert.equal(fs.readFileSync(path.join(f.outside, 'victim'), 'utf8'), 'untouched');
   assert.deepEqual(fs.readdirSync(f.staging), ['recent'], 'another sync may still need its parts');
@@ -208,4 +213,26 @@ test('refuses a pushed file below a link the same push installs, and still remov
   assert.notEqual(result.status, 0);
   assert.deepEqual(fs.readdirSync(f.outside), []);
   assert.equal(fs.existsSync(f.staging), false);
+});
+
+test('waits for an earlier installer that may still be writing', async (t) => {
+  const f = fixture(t);
+  const lock =
+    'import fcntl,os,sys; fcntl.flock(os.open(sys.argv[1], 0), fcntl.LOCK_EX); print("held", flush=True); sys.stdin.read()';
+  const holder = spawn('python3', ['-I', '-c', lock, f.repo], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  t.after(() => holder.kill('SIGKILL'));
+  await once(holder.stdout, 'data');
+  const later = spawn('python3', ['-I', installer, 'install', f.repo, '1'], {
+    stdio: ['pipe', 'ignore', 'inherit'],
+  });
+  t.after(() => later.kill('SIGKILL'));
+  const exited = once(later, 'exit');
+  later.stdin.end(f.pack([{ dst: 'new.md' }]));
+  assert.equal(await Promise.race([exited, delay(400, 'waiting')]), 'waiting');
+  assert.equal(fs.existsSync(path.join(f.repo, 'new.md')), false);
+  holder.stdin.end();
+  assert.deepEqual(await exited, [0, null]);
+  assert.equal(f.read('new.md'), 'new.md');
 });

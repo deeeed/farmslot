@@ -88,6 +88,9 @@ async function copyFixtureDirectory(
         await utimes(to, atime, mtime);
       }
     }
+    // Its owner must still be able to render, list and remove what is staged here.
+    const { mode } = await stat(path.join(source, relDir));
+    await chmod(path.join(target, relDir), (mode & 0o777) | 0o700);
   };
   await walk('');
 }

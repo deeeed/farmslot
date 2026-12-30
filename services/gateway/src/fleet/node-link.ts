@@ -30,6 +30,7 @@ import {
   assertInvocationCurrent,
   awaitNodeLinkReady,
   bindNodeLinkStdin,
+  inlineGrantFits,
   materializeStreamedResult,
   nodeLinkCommandParams,
   type NodeLinkLane,
@@ -70,6 +71,7 @@ import {
   retireBoundNodeRequest,
   sendNodeRequest,
 } from './node-rpc.js';
+import { nodeLinkOffline } from './node-transport-errors.js';
 
 export {
   NODE_LINK_GATEWAY_CONCURRENCY,
@@ -141,7 +143,10 @@ async function invokeUnqueued(
   let intentSent = Boolean(preloadedIntent?.sent);
   const node = requireInvocationNode(operation, invocation, !intentSent);
   // The grant travels with the command, which saves a request and the unsent intent's write.
-  const inlineGrant = allowInlineGrant && node.nodeLink?.inlineGrant === 1;
+  const inlineGrant =
+    allowInlineGrant &&
+    node.nodeLink?.inlineGrant === 1 &&
+    inlineGrantFits(request, invocation.stdin);
   const assertCurrent = () => assertInvocationCurrent(node, invocation, !intentSent);
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();
@@ -700,7 +705,8 @@ export async function inspectNodeLinkPrograms(
   programs: string[],
 ): Promise<{ paths: Record<string, string | null> }> {
   const node = getNode(machine);
-  if (!node?.nodePrincipal)
+  if (!node) throw nodeLinkOffline(machine, false, { admitted: false });
+  if (!node.nodePrincipal)
     throw new NodeLinkFailure(
       'UNSUPPORTED_OPERATION',
       'Node identity is unavailable for inventory.',

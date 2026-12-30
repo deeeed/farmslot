@@ -622,6 +622,10 @@ export function isolatesFarmRoot(source) {
 // accessors above must be serial, which is why the guard matches the accessor
 // rather than the write.
 const SHARED_STATE_READ_ONLY = {
+  'src/fleet/node-link-inline-grant.test.ts':
+    'pool, projects, runs, home and status are private mkdtemp paths set before gateway imports',
+  'src/methods/slot/fixture-push.test.ts':
+    'pool, projects, runs, home and status are private mkdtemp paths set before gateway imports; the real root only supplies the installer script',
   'src/projects/repo-root.test.ts': 'asserts resolved paths only; never writes',
   'src/runtime/session-usage-script.test.ts': 'declares its own temp poolDir under a mkdtemp root',
   'src/methods/run/blocked-worker-resume.test.ts':

@@ -14,6 +14,7 @@ replaces the destination and is never readable by others, not even while it is w
 written the way `cp` does: an existing file keeps its mode, and a `.sh` becomes executable.
 """
 
+import fcntl
 import io
 import os
 import shutil
@@ -181,6 +182,9 @@ def install(root, count, label, parts):
     if not os.path.isdir(root):
         fail(f"Slot checkout {root} does not exist")
     repo = os.path.realpath(root)
+    # An installer whose gateway lost sight of it may still be writing: wait for it to end.
+    # The lock goes with this process.
+    fcntl.flock(os.open(repo, os.O_RDONLY), fcntl.LOCK_EX)
     for dst, _, _, directory in fixtures:
         assert_inside(repo, root, dst, replaces=directory and not directory.isdir())
     for dst, mode, content, directory in fixtures:
@@ -190,6 +194,10 @@ def install(root, count, label, parts):
             write_directory_entry(f"{root}/{dst}", directory, content)
         else:
             write(f"{root}/{dst}", mode, content)
+    # Last, so that no directory is closed to the entries below it.
+    for dst, mode, _, directory in reversed(fixtures):
+        if directory and directory.isdir():
+            os.chmod(f"{root}/{dst}", mode & 0o777)
     templates = [dst for dst, _, _, directory in fixtures if not directory]
     where = f" on {label}" if label else ""
     for dst in mark_tracked(root, templates):

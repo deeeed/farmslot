@@ -18,11 +18,11 @@ export function processStart(): Promise<string> {
 export async function runFixturePacker(
   installer: string,
   manifest: string,
-  maxBuffer: number,
+  options: { maxBuffer: number; signal: AbortSignal },
 ): Promise<Buffer> {
   const { stdout } = await execFile('python3', ['-I', installer, 'pack', manifest], {
     encoding: 'buffer',
-    maxBuffer,
+    ...options,
   });
   return stdout;
 }
