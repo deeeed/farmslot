@@ -44,6 +44,7 @@ function buildCommand(
     command: { commandId, ...request, authority, target, expiresAt },
     grant: {
       ...{ authority, target, expiresAt, operations: [request.operation] },
+      ...(invocation.root ? { root: invocation.root } : {}),
       ...(request.operation === 'process.run' ? { process: request.input } : {}),
     },
   };

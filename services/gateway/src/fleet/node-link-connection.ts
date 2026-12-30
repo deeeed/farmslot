@@ -7,7 +7,6 @@ import {
   type NodeLinkCommand,
   type NodeLinkCommandEnvelope,
   NodeLinkFailure,
-  type NodeLinkGrant,
   type NodeLinkOperation,
   type NodeLinkOperationRequest,
   type NodeLinkReceipt,
@@ -19,6 +18,7 @@ import { type ConnectedNode, getNode } from './machine-registry.js';
 import { usesNodeLink } from './node-link-policy.js';
 import type { NodeLinkInvocation, PendingInvocation } from './node-link-stream.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from './node-rpc.js';
+import { nodeLinkOffline } from './node-transport-errors.js';
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -72,17 +72,12 @@ export function requireInvocationNode(
   if (!usesNodeLink(nodeId))
     throw new NodeLinkFailure(
       'NODE_LINK_DISABLED',
-      'Node-link pilot is disabled for this machine.',
+      'The pool file of this machine turns its node link off (FARMSLOT_NODE_LINK_ENABLED=0).',
     );
   const refused = neverSent ? ({ admitted: false } as const) : undefined;
   const node = getNode(nodeId);
   if (!node || !node.observationAuthority?.())
-    throw new NodeTransportUnavailableError(
-      nodeId,
-      !node ? 'not-connected' : 'disconnected',
-      'Configured node link is offline.',
-      refused,
-    );
+    throw nodeLinkOffline(nodeId, Boolean(node), refused);
   const { nodeLink, nodePrincipal } = node;
   if (nodeLink?.commands !== 1 || !nodeLink.operations?.includes(operation) || !nodePrincipal)
     throw new NodeLinkFailure(
@@ -130,6 +125,9 @@ export function bindNodeLinkStdin(
   return { ...request, input: { ...request.input, stdin: digest } };
 }
 
+/** What one request may carry; the rest of the frame is for its command and authority. */
+const REQUEST_MAX_BYTES = NODE_LINK_LIMITS.frameBytes - 16 * 1024;
+
 /** Serialized size of a request with the private stdin its frame also carries. */
 export function nodeLinkRequestBytes(
   request: NodeLinkOperationRequest,
@@ -138,9 +136,23 @@ export function nodeLinkRequestBytes(
   const bytes =
     Buffer.byteLength(JSON.stringify(request)) +
     (stdin === undefined ? 0 : Buffer.byteLength(JSON.stringify(stdin)));
-  if (bytes > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
+  if (bytes > REQUEST_MAX_BYTES)
     throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
   return bytes;
+}
+
+/**
+ * Whether the command's envelope stays inside one frame with its grant, which names its
+ * identity, and the input of a process or task, again. A larger command is authorized in a request of its own.
+ */
+export function inlineGrantFits(
+  request: NodeLinkOperationRequest,
+  { authority, target, commandId, root, stdin }: NodeLinkInvocation,
+): boolean {
+  const repeats = request.operation === 'process.run' || request.operation === 'task.runtime';
+  const repeated = repeats ? Buffer.byteLength(JSON.stringify(request)) : 0;
+  const identity = Buffer.byteLength(JSON.stringify({ authority, target, commandId, root }));
+  return nodeLinkRequestBytes(request, stdin) + repeated + 2 * identity <= REQUEST_MAX_BYTES;
 }
 
 /** `node.link.command` parameters: older nodes accept only what they advertise. */
@@ -148,13 +160,14 @@ export function nodeLinkCommandParams(
   node: ConnectedNode,
   command: NodeLinkCommand,
   lane: NodeLinkLane,
-  { grant, stdin }: { grant?: NodeLinkGrant; stdin?: string },
+  { grant, durable, stdin }: Pick<NodeLinkCommandEnvelope, 'grant' | 'durable' | 'stdin'>,
 ): NodeLinkCommand | NodeLinkCommandEnvelope {
   const streams = command.operation === 'process.run' || command.operation === 'task.runtime';
   const envelope: NodeLinkCommandEnvelope = {
     command,
     ...(lane === 'control' && node.nodeLink?.priority === 1 ? { priority: 'control' } : {}),
     ...(grant ? { grant } : {}),
+    ...(grant && durable ? { durable } : {}),
     ...(streams && node.nodeLink?.streamWindow === 1
       ? { streamWindow: NODE_LINK_LIMITS.streamWindowMaxBytes }
       : {}),

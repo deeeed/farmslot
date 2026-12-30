@@ -147,6 +147,8 @@ async function fixRound(t: TestContext) {
       project: 'review-fix-drain-fixture',
       platform: 'browser',
       os: 'darwin',
+      // The fake node answers only the older exec RPC.
+      env: { FARMSLOT_NODE_LINK_ENABLED: '0' },
       host: `${machine}.invalid`,
       ssh_user: 'test',
       slots: [{ id: slotId, repo, session: slotId }],

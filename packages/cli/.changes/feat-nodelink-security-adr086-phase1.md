@@ -1,0 +1,1 @@
+- Make `farmslot doctor` warn when the gateway accepts unencrypted connections on every network interface, with the command that binds one address instead.

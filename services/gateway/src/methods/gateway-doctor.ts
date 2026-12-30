@@ -25,7 +25,7 @@ import {
 
 import { listOrphanedBacklogQueueItems } from '../backlog/store.js';
 import { isLocal } from '../core/exec.js';
-import { getGatewayListenSnapshot, remotePairingBlockedHint } from '../core/listen-address.js';
+import { getGatewayListenSnapshot } from '../core/listen-address.js';
 import { gatewayStorageVolumeErrors, storageVolumeError } from '../core/storage-volume.js';
 import { shellQuote } from '../core/tmux.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
@@ -44,6 +44,7 @@ import { activeAdminCredentialCount } from '../security/credential-store.js';
 
 import { passiveWorkspaceVersions } from './slot/workspace-metadata.js';
 import { androidSection, type DoctorCommandResult } from './gateway-doctor-adb.js';
+import { gatewayListenChecks } from './gateway-doctor-listen.js';
 import { nodeParitySection } from './gateway-doctor-parity.js';
 import { DOCTOR_SECTION_DEFINITIONS } from './gateway-doctor-sections.js';
 import { gatewayStatus } from './gateway-status.js';
@@ -167,18 +168,7 @@ async function gatewaySection(
   });
   const listen = status.listen ?? getGatewayListenSnapshot();
   if (listen) {
-    checks.push({
-      id: 'gateway-listen',
-      label: 'Companion LAN pairing',
-      ok: listen.remotePairingAllowed,
-      warn: !listen.remotePairingAllowed,
-      detail: listen.remotePairingAllowed
-        ? `listening on ${listen.host}:${listen.port} (remote devices can connect)`
-        : remotePairingBlockedHint(listen.host, listen.port),
-      hint: listen.remotePairingAllowed
-        ? undefined
-        : 'Restart with GATEWAY_HOST=0.0.0.0 (yarn farmdev with an activated credential store) or run farmslot up.',
-    });
+    checks.push(...gatewayListenChecks(listen));
   }
   checks.push({
     id: 'gateway-update',

@@ -1,5 +1,5 @@
 // slot-io.ts — Transport abstraction for local/remote slot file operations.
-// Local: Node fs. Remote: agent RPC or SSH.
+// Local: Node fs. Remote: node link or node RPC.
 // All functions accept a SlotLocality context (SlotVars satisfies this).
 
 import { randomUUID } from 'node:crypto';

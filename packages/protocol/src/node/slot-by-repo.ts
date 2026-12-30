@@ -324,10 +324,9 @@ export function configuredNodeLinkMode(machine: string, poolDirectory: string): 
   return hasNoSshTarget(pool) ? 'no-ssh' : 'unset';
 }
 
-/** The `user@host` a machine's pool gives for SSH, or undefined when it gives none. */
-export function configuredSshTarget(machine: string, poolDirectory: string): string | undefined {
+/** The host a machine's pool gives for SSH, or undefined when it gives none. */
+export function configuredSshHost(machine: string, poolDirectory: string): string | undefined {
   const pool = readCachedPoolFile(path.join(poolDirectory, `${machine}.json`))?.pool;
   if (!pool || typeof pool !== 'object' || hasNoSshTarget(pool)) return undefined;
-  const { host, ssh_user: user } = pool as { host?: unknown; ssh_user?: unknown };
-  return `${String(user)}@${String(host)}`;
+  return 'host' in pool ? String(pool.host) : undefined;
 }

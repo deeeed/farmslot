@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import {
   Events,
+  type ExecResult,
   type SlotFixtureRefreshParams,
   type SlotFixtureRefreshResult,
 } from '@farmslot/protocol';
@@ -13,6 +14,7 @@ import { shellQuote } from '../../core/tmux.js';
 import { pendingDeliveryErrorOptions } from '../../node-support/delivery-wait.js';
 import { ensureNodeSupportBundle, loadProjectVarsIfAny } from '../../node-support/ensure.js';
 
+import { pushFixtures } from './fixture-push.js';
 import type { EventEmitter, PrepareCommandError } from './shared.js';
 
 // Backstops against a hung sync-fixtures.sh — not a pacing budget. A real local
@@ -85,9 +87,8 @@ export function buildFixtureSyncCommand(
 async function runFixtureSyncInline(
   syncCmd: string,
   logPath: string,
-  timeout: number,
+  sync: (signal: AbortSignal) => Promise<ExecResult>,
   signal?: AbortSignal,
-  env?: Record<string, string>,
 ): Promise<{ exitCode: number }> {
   await mkdir(path.dirname(logPath), { recursive: true });
   const startedAt = Date.now();
@@ -98,11 +99,10 @@ async function runFixtureSyncInline(
     else signal.addEventListener('abort', onAbort, { once: true });
   }
   try {
-    const result = await execLocal(syncCmd, {
-      cwd: farmslotRoot(),
-      timeout,
-      signal: controller.signal,
-      ...(env && Object.keys(env).length > 0 ? { env } : {}),
+    let failure: unknown;
+    const result = await sync(controller.signal).catch((error: unknown): ExecResult => {
+      failure = error;
+      return { exitCode: 1, stdout: '', stderr: String(error) };
     });
     const payload = [
       `[fixture-sync] gateway sync`,
@@ -116,6 +116,9 @@ async function runFixtureSyncInline(
       '',
     ].join('\n');
     await appendFile(logPath, payload, 'utf-8');
+    if (failure instanceof Error)
+      Object.assign(failure, { failedCommand: syncCmd, failedLogPath: logPath });
+    if (failure) throw failure;
     return { exitCode: result.exitCode };
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
@@ -138,24 +141,33 @@ export async function runFixtureSync(
     env?: Record<string, string>;
   },
 ): Promise<void> {
-  const syncCmd = buildFixtureSyncCommand(
-    opts.slotId,
-    opts.flowType,
-    opts.selectedApp,
-    opts.domain,
-    opts.nodeSupportDir,
-  );
+  const remote = !isLocal(vars.host, vars.machine);
+  const syncCmd = remote
+    ? `farmslot slot fixtures ${opts.slotId}`
+    : buildFixtureSyncCommand(
+        opts.slotId,
+        opts.flowType,
+        opts.selectedApp,
+        opts.domain,
+        opts.nodeSupportDir,
+      );
   const timeout = resolveFixtureSyncTimeoutMs(vars);
   const startedAt = Date.now();
-  // The gateway owns sync-fixtures.sh for both local and remote slots; the
-  // script transfers files itself. It needs no PTY. A tmux setup timeout must
-  // not prevent the sync from starting or masquerade as its command backstop.
+  // Neither path needs a PTY. A tmux setup timeout must not prevent the sync
+  // from starting or masquerade as its command backstop.
   const syncResult = await runFixtureSyncInline(
     syncCmd,
     opts.logPath,
-    timeout,
+    (startedSignal) =>
+      remote
+        ? pushFixtures(vars, { ...opts, signal: startedSignal, timeoutMs: timeout })
+        : execLocal(syncCmd, {
+            cwd: farmslotRoot(),
+            timeout,
+            signal: startedSignal,
+            ...(opts.env && Object.keys(opts.env).length > 0 ? { env: opts.env } : {}),
+          }),
     opts.signal,
-    opts.env,
   );
   if (syncResult.exitCode === 0) return;
 

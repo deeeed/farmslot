@@ -74,6 +74,11 @@ export async function authorizeNodeLinkGrantWithBackoff<TGrant>(
   }
 }
 
+/** The grant as sent: it outlives the command's admission deadline, which stays fixed. */
+export function renewedIntentGrant(intent: { grant: NodeLinkGrant }): NodeLinkGrant {
+  return { ...intent.grant, expiresAt: Math.max(intent.grant.expiresAt, Date.now() + 60_000) };
+}
+
 /**
  * Renew and authorize an unsent intent's execution grant with bounded pre-admission
  * capacity backoff while keeping the command's fixed admission deadline intact.
@@ -86,7 +91,7 @@ export function authorizeNodeLinkIntentGrant(
 ): Promise<void> {
   return authorizeNodeLinkGrantWithBackoff(
     (nextGrant) => call('node.link.authorize', nextGrant),
-    () => ({ ...intent.grant, expiresAt: Math.max(intent.grant.expiresAt, Date.now() + 60_000) }),
+    () => renewedIntentGrant(intent),
     { deadlineMs: intent.command.expiresAt, signal, assertCurrent },
   );
 }

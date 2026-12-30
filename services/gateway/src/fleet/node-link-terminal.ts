@@ -12,7 +12,8 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 import { getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { forgetNodeLinkTmux, nodeLinkTmuxBinary } from './node-link-tmux.js';
-import { NodeTransportUnavailableError, sendNodeRequest } from './node-rpc.js';
+import { sendNodeRequest } from './node-rpc.js';
+import { nodeLinkOffline } from './node-transport-errors.js';
 
 export interface LinkedPtyOptions {
   nodeId: string;
@@ -136,12 +137,7 @@ function buildLinkedTmuxArgv(binary: string, options: LinkedPtyOptions): string[
 export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPty> {
   const node = getNode(options.nodeId);
   if (!node || !node.observationAuthority?.())
-    throw new NodeTransportUnavailableError(
-      options.nodeId,
-      !node ? 'not-connected' : 'disconnected',
-      'Configured node link is offline.',
-      { admitted: false },
-    );
+    throw nodeLinkOffline(options.nodeId, Boolean(node), { admitted: false });
   if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node execution identity is unavailable.');
   if (!node.terminalInputSequence)

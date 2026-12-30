@@ -18,6 +18,7 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 import { getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from './node-rpc.js';
+import { nodeLinkOffline } from './node-transport-errors.js';
 
 const slotFence = (row: Readonly<Record<string, unknown>> | null) =>
   JSON.stringify([
@@ -50,12 +51,7 @@ export async function writeSnapshotFileThroughNodeLink(
   assertCleanupCurrent();
   const node = getNode(vars.machine);
   if (!node || !node.observationAuthority?.()) {
-    throw new NodeTransportUnavailableError(
-      vars.machine,
-      !node ? 'not-connected' : 'disconnected',
-      'Configured node link is offline.',
-      { admitted: false },
-    );
+    throw nodeLinkOffline(vars.machine, Boolean(node), { admitted: false });
   }
   if (
     node.nodeLink?.commands !== 1 ||

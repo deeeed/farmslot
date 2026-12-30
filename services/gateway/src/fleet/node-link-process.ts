@@ -5,18 +5,22 @@ import {
   NodeLinkFailure,
   type NodeLinkLease,
   type NodeLinkOperationRequest,
+  type NodeLinkReceipt,
+  type NodeLinkWriteFilesInput,
 } from '@farmslot/protocol';
 
 import { assertCleanupCurrent, cleanupSignal, trackCleanupCommand } from '../core/cleanup-scope.js';
 import type { SlotVars } from '../core/config.js';
 import type { ExecOnSlotOptions } from '../core/exec.js';
 import { readSlotRow } from '../core/state.js';
+import { tmuxSessionProbeTarget } from '../core/tmux-snippet.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { getNode } from './machine-registry.js';
 import { assertNodeTakesStdin } from './node-exec-options.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
-import { NodeTransportUnavailableError } from './node-rpc.js';
+import { forgetNodeLinkTmux, knownNodeLinkTmux } from './node-link-tmux.js';
+import { nodeLinkOffline } from './node-transport-errors.js';
 
 /** Extra admission/queueing headroom under transient CPU load for long-running commands. */
 export const NODE_LINK_ADMISSION_GRACE_MS = 30_000;
@@ -80,6 +84,35 @@ export async function execThroughNodeLink(
   );
 }
 
+/**
+ * Runs shell text on the slot's node. Text that only asks tmux about a session goes as exact argv:
+ * a read needs no durable receipt, and so no disk writes on either side.
+ */
+export async function execShellThroughNodeLink(
+  vars: SlotVars,
+  script: string,
+  options: ExecOnSlotOptions,
+): Promise<ExecResult> {
+  const target = tmuxSessionProbeTarget(script);
+  const tmux = target === undefined ? undefined : knownNodeLinkTmux(vars.machine);
+  if (target !== undefined && tmux) {
+    const probe = await execThroughNodeLink(
+      vars,
+      [tmux, 'has-session', '-t', target],
+      { ...options, nodeLinkMode: 'ephemeral' },
+      'login',
+    );
+    if (probe.spawnErrorCode === undefined) return probe;
+    // Tmux moved since the node reported it. The shell text looks it up again.
+    forgetNodeLinkTmux(vars.machine);
+  }
+  const argv =
+    vars.osType === 'darwin' || vars.osType === 'macos'
+      ? ['/bin/zsh', '-f', '-c', script]
+      : ['/bin/bash', '--noprofile', '--norc', '-c', script];
+  return execThroughNodeLink(vars, argv, options, 'login');
+}
+
 export async function taskRuntimeThroughNodeLink(
   vars: SlotVars,
   input: import('@farmslot/slot-config/task-runtime').TaskRuntimeRequest,
@@ -105,21 +138,26 @@ export async function probeSlotAdmission(vars: SlotVars): Promise<void> {
   );
 }
 
-async function executeThroughNodeLink(
+/** Writes files into the slot's checkout, under the same lease and ownership checks as commands. */
+export async function writeFilesThroughNodeLink(
+  vars: SlotVars,
+  files: NodeLinkWriteFilesInput['files'],
+  options: ExecOnSlotOptions,
+): Promise<void> {
+  const input = { root: vars.remoteRepo, relPath: '.', files };
+  await runThroughNodeLink(vars, { operation: 'file.write-files', input }, options);
+}
+
+async function runThroughNodeLink(
   vars: SlotVars,
   request: NodeLinkOperationRequest,
   options: ExecOnSlotOptions,
   probeLease?: NodeLinkLease,
-): Promise<ExecResult> {
+): Promise<NodeLinkReceipt> {
   assertCleanupCurrent();
   const node = getNode(vars.machine);
   if (!node || !node.observationAuthority?.())
-    throw new NodeTransportUnavailableError(
-      vars.machine,
-      !node ? 'not-connected' : 'disconnected',
-      'Configured node link is offline.',
-      { admitted: false },
-    );
+    throw nodeLinkOffline(vars.machine, Boolean(node), { admitted: false });
   if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.');
   assertNodeTakesStdin(node, options.stdin, node.nodeLink?.stdin === 1);
@@ -148,6 +186,7 @@ async function executeThroughNodeLink(
         approval: 'framework',
         ...(probeLease ? { lease: probeLease } : slotLease(vars.slotId, row)),
       },
+      ...(request.operation.startsWith('file.') ? { root: vars.remoteRepo } : {}),
       timeoutMs: admissionTimeoutMs,
       signal,
       stdin: options.stdin,
@@ -184,7 +223,13 @@ async function executeThroughNodeLink(
       receipt.error?.code ?? 'EXECUTION_FAILED',
       receipt.error?.message ?? 'Node execution did not complete.',
     );
-  const result = receipt.result;
+  return receipt;
+}
+
+async function executeThroughNodeLink(
+  ...args: Parameters<typeof runThroughNodeLink>
+): Promise<ExecResult> {
+  const { result } = await runThroughNodeLink(...args);
   if (
     !result ||
     typeof result !== 'object' ||
@@ -196,5 +241,10 @@ async function executeThroughNodeLink(
     typeof result.stderr !== 'string'
   )
     throw new NodeLinkFailure('INVALID_RECEIPT', 'Node returned an invalid process outcome.');
-  return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+  const { exitCode, stdout, stderr } = result;
+  const spawnErrorCode = 'spawnErrorCode' in result ? result.spawnErrorCode : undefined;
+  return {
+    ...{ exitCode, stdout, stderr },
+    ...(typeof spawnErrorCode === 'string' ? { spawnErrorCode } : {}),
+  };
 }

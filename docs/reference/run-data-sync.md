@@ -64,8 +64,8 @@ worker runs.
 | Artifacts, screenshots, video, task directory, git diff           | Not synced while the worker runs     | n/a                                     | Moved only at the checkpoints below                             | n/a                                                                                                                     |
 
 Remote nodes hold one outbound authenticated WebSocket to the gateway; commands
-travel as request and response frames on it. With the typed node link enabled
-(`FARMSLOT_NODE_LINK_ENABLED`, off by default), file and process operations carry
+travel as request and response frames on it. Over the typed node link (the default;
+`FARMSLOT_NODE_LINK_ENABLED="0"` in a pool turns it off), file and process operations carry
 durable receipts and the frame, chunk and connection ceilings in
 [Bounds and scheduling](node-link-protocol.md#bounds-and-scheduling).
 

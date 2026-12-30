@@ -1,0 +1,1 @@
+- Add `stageFixtures` and `buildFixtureSelectionVars`, which render everything a fixture sync installs before the checkout changes.

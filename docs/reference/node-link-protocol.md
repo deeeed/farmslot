@@ -93,6 +93,8 @@ Negotiate finite limits during registration. Each sender enforces the lower acce
 
 The pilot uses the fixed version-1 ceilings below on both peers. Per-peer limit negotiation is not advertised by `commands: 1` or `streams: 1`; it requires its own capability before use. The ceilings are one MiB per wire frame, 64 KiB per bulk chunk, eight MiB queued per connection, 32 admitted in-flight operations, and 256 KiB queued per stream. Reserve eight operation slots for control and interactive work. These are ceilings, not permission to buffer an entire artifact. Apply smaller existing operation limits where required. Report refusals and dropped/resync counters without private payloads.
 
+A node that advertises `inlineGrant: 1` takes the grant inside `node.link.command`, so a durable command needs no separate `node.link.authorize`: the envelope is `{command, grant, durable: true}`. The node applies the same checks to it: the exact pre-authorized argument vector, confined roots, requester and executor authority, and the slot lease. The command, its receipt and its cancellation are as durable as before; only the write that recorded a not-yet-sent intent is gone. A node without that capability, and a command the node refuses for lack of room, use `node.link.authorize`. Read-only probes (`system.which`, `file.inspect`, a tmux session check) carry the grant without `durable`, keep no receipt and are asked again after a lost connection.
+
 Schedule cancellation, acknowledgments and control ahead of bulk. Yield between bulk chunks. A slow consumer exhausts its own credit, then receives an explicit reset or backpressure refusal; it cannot grow an unbounded queue or stall unrelated controls. Bound output from processes and capture producers too.
 
 One TCP connection still has head-of-line blocking. Measure interactive latency while a large transfer is active. Priority queues cannot retract a frame already written to the socket. Do not claim isolation without that measurement.
@@ -109,11 +111,11 @@ SSH is only for bootstrap/upgrade or an explicit audited operator fallback. A fa
 
 ## Pilot and conformance
 
-`env.FARMSLOT_NODE_LINK_ENABLED` in a machine's canonical `pool/<machine>.json` decides: `"1"` uses the link and `"0"` turns it off. When it is omitted, the gateway uses the link for a machine whose pool names no `host`. For a machine with an SSH host, it tries that host once before opening a slot terminal and uses the link if SSH fails. That choice lasts until the gateway restarts. A node with an issued identity offers the link unless its own pool says `"0"`.
+`env.FARMSLOT_NODE_LINK_ENABLED` in a machine's canonical `pool/<machine>.json` decides: `"1"` uses the link and `"0"` turns it off. When it is omitted, the gateway uses the link for every remote machine, whether or not its pool names an SSH `host`. It never tries SSH first and never falls back to it: while the node is offline, requests for its slots fail and name the node to start. A node with an issued identity offers the link unless its own pool says `"0"`.
 
 Both ends ping the connection every 10 seconds (`FARMSLOT_NODE_HEARTBEAT_MS`) and close it after two silent intervals, which detects a silent drop within 40 seconds. Received bytes and draining output count as an answer.
 
-The gateway and node read the same setting. Persist the gateway's routing policy independently of socket liveness, so an offline pilot cannot silently revert to SSH. `"0"` preserves the existing supported transport; it does not change tmux defaults. Rollback requires a fresh drain and explicit operator decision while retaining uncertain receipts and journals.
+The gateway and node read the same setting. Persist the gateway's routing policy independently of socket liveness, so an offline node cannot silently revert to SSH. `"0"` keeps the older transport for terminals and task copies; fixture sync to a remote slot needs the link and refuses without it. It does not change tmux defaults. Rollback requires a fresh drain and explicit operator decision while retaining uncertain receipts and journals.
 
 Before enabling an operation, its real adapter must pass:
 

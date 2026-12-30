@@ -51,8 +51,8 @@ import { initCopilotObserver, routeEventToObserver } from './chat/copilot-observ
 import { initCIMonitor } from './ci-monitor/service.js';
 import { initCopilotRuntime } from './copilot-runtime/controller.js';
 import { loadGatewayEnvFiles } from './core/env-loader.js';
+import { startGatewayListeners } from './core/gateway-listeners.js';
 import { beginGatewayShutdown, isGatewayShuttingDown } from './core/gateway-shutdown.js';
-import { startGatewayTlsListener } from './core/gateway-tls-listener.js';
 import { isGatewayTestProcess } from './core/isolated-test-path.js';
 import { setGatewayListenAddress } from './core/listen-address.js';
 import { hydrateEvalRunDisplays } from './evals/run-display.js';
@@ -1008,26 +1008,13 @@ async function main(): Promise<void> {
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
-    httpServer.once('error', reject);
-    httpServer.listen(PORT, host, () => {
-      httpServer.off('error', reject);
-      resolve();
-    });
-  });
-  const boundHttpAddress = httpServer.address();
-  if (boundHttpAddress && typeof boundHttpAddress === 'object') {
-    setGatewayListenAddress(boundHttpAddress.address, boundHttpAddress.port);
-  }
-  console.log(`Gateway daemon listening on ws://${host ?? '0.0.0.0'}:${PORT}`);
-  console.log(`Health check: http://localhost:${PORT}/health`);
-
-  // Optional wss:// listener (see core/gateway-tls-listener.ts); ws:// only when no cert.
-  await startGatewayTlsListener(
+  await startGatewayListeners({
+    httpServer,
     requestHandler,
-    (server) => createWebSocketServer(server, gatewayAuthRuntime),
+    attachWebSocket: (server) => createWebSocketServer(server, gatewayAuthRuntime),
     host,
-  );
+    port: PORT,
+  });
 
   // Resume improvement analyses interrupted by the restart — the persisted
   // `analyzing` placeholder is the durable job state, so re-run it (bounded

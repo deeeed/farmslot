@@ -126,11 +126,11 @@ export class NodeLinkAgent {
       throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid node link command.');
     if (method === 'node.link.command') {
       const request = parseNodeLinkCommandRequest(value);
-      const { command, grant } = request;
+      const { command, grant, durable } = request;
       this.pruneStreams(grant !== undefined);
-      const inline = grant !== undefined && !this.pending.has(command.commandId);
+      const inline = grant && !this.pending.has(command.commandId);
       if (inline) this.bindInline(grant);
-      const store = grant ? this.executor.ephemeral : this.executor.commands;
+      const store = grant && !durable ? this.executor.ephemeral : this.executor.commands;
       try {
         this.executor.authorize(command);
       } catch (error) {
@@ -205,8 +205,8 @@ export class NodeLinkAgent {
       } finally {
         this.streamWindows.delete(command.commandId);
         this.executor.stdin.delete(command.commandId);
-        // An inline grant authorizes its one command; no release request follows for it.
-        if (grant) this.executor.release(command, boundGrantRevision);
+        // No release request has to follow an ephemeral command.
+        if (grant && !durable) this.executor.release(command, boundGrantRevision);
         if (this.pending.get(command.commandId) === pending) this.pending.delete(command.commandId);
       }
 

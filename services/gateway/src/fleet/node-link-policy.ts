@@ -1,19 +1,19 @@
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
-import { configuredNodeLinkMode, configuredSshTarget } from '@farmslot/protocol/node/slot-by-repo';
+import { configuredNodeLinkMode, configuredSshHost } from '@farmslot/protocol/node/slot-by-repo';
 
 import { isLocal } from '../core/locality.js';
 
-import { sshFoundUnreachable } from './ssh-reachability.js';
-
 /**
- * Routing policy survives a disconnected socket; offline linked machines never silently select SSH.
- * The pool's own setting wins. Without one, the link is the default for a machine that has no SSH
- * host, or whose SSH host this gateway could not reach.
+ * Whether the gateway reaches this machine's slots over its node link. The pool's own setting wins;
+ * without one, every remote machine uses the link. The answer never depends on the connection, so
+ * an offline node fails its requests instead of moving them to SSH.
  */
 export function usesNodeLink(machine: string): boolean {
   const pools = currentFarmPaths('gateway').pool;
   const mode = configuredNodeLinkMode(machine, pools);
   if (mode === 'no-ssh') return !isLocal(undefined, machine);
   if (mode !== 'unset') return mode === 'on';
-  return sshFoundUnreachable(machine, configuredSshTarget(machine, pools));
+  // A machine without a pool file has no slots, and no SSH host to reach instead.
+  const host = configuredSshHost(machine, pools);
+  return host !== undefined && !isLocal(host, machine);
 }
