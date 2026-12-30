@@ -54,7 +54,9 @@ export async function retryRunDetailReads({
  * decisions, engine state, output, agent contexts, the ticket, the review result and the review
  * subject stay the held detail's until run.get's reread lands, because a run.list row leaves
  * their detail out (step outputs, decision payloads such as `prPackage`, the output manifest,
- * the review text, the ticket description).
+ * the review text, the ticket description, the harness profile beyond its id, the grade's rationale). A finished run's row
+ * leaves keys out of its metrics, review workspace and publication, so those are laid over key by
+ * key.
  */
 export function heldDetailWithNewerRow(detail: Run, row: RunListRow): Run {
   const {
@@ -69,10 +71,24 @@ export function heldDetailWithNewerRow(detail: Run, row: RunListRow): Run {
     reviewResult,
     reviewWorkspaceSubject,
     repeatReviewContext,
+    harnessProfile,
+    grade,
     detailTrimmed,
     /* eslint-enable @typescript-eslint/no-unused-vars */
     metrics,
+    reviewWorkspace,
+    reviewPublication,
     ...rowFacts
   } = row;
-  return { ...detail, ...rowFacts, metrics: { ...detail.metrics, ...metrics } };
+  return {
+    ...detail,
+    ...rowFacts,
+    metrics: { ...detail.metrics, ...metrics },
+    ...(reviewWorkspace
+      ? { reviewWorkspace: { ...detail.reviewWorkspace, ...reviewWorkspace } }
+      : {}),
+    ...(reviewPublication
+      ? { reviewPublication: { ...detail.reviewPublication, ...reviewPublication } }
+      : {}),
+  };
 }

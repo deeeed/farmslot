@@ -25,6 +25,7 @@ import {
   type PRStatus,
   type QueueItem,
   type Run,
+  RUN_LIST_UNLIMITED,
   type RunFamilyReadinessSummary,
   type RunListResult,
   type RunListRow,
@@ -414,8 +415,10 @@ function notify(): void {
   fireNotify();
 }
 
+// Every live run, so the shared row collection answers it. A limit below the farm's run count would
+// need family summaries of that page alone, which only a full list read has.
 export const runHistoryQuery = resourceQuery<RunListResult>(Methods.RUN_LIST, {
-  limit: 1000,
+  limit: RUN_LIST_UNLIMITED,
   includeFamilySummaries: true,
   includeProjectAnalytics: true,
 });

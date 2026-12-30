@@ -86,6 +86,7 @@ export abstract class EvalCockpitState extends LitElement {
   _suiteRevision = 0;
   @state() _slots: NonNullable<AppState['fleet']>['slots'] = [];
   @state() _globalProjectFilters: string[] = [];
+  /** Loaded packages by run id. */
   readonly _evalPackageSnapshots = new Map<
     string,
     { revision: string; pkg: ResultPackageManifest; packagePath: string }

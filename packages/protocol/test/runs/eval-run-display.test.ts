@@ -215,9 +215,13 @@ test('run titles use the source for an eval trial and stay as they are for other
   assert.equal(runDisplayTitle(productRun, 120, 'summary').title, 'Fix the cart');
 });
 
-test('a summary row keeps the display and sheds blind inputs and host paths', () => {
+test('a summary row keeps the display and trial keys and sheds blind inputs and host paths', () => {
   const row = runListSummaryRow(evalRun);
-  assert.deepEqual(row.engineState?.evalExperiment, { display });
+  assert.deepEqual(row.engineState?.evalExperiment, {
+    trialId: 'trial-1',
+    blind: { baseSha: 'a'.repeat(40) },
+    display,
+  });
   assert.doesNotMatch(JSON.stringify(row), /forbiddenInputs|\/host\/|referenceCommits/);
   assert.equal(row.ticketOrPr, 'EVAL-0123456789AB');
   assert.equal(runListSummaryRow(productRun).engineState?.evalExperiment, undefined);

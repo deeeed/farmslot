@@ -45,6 +45,7 @@ function reportCloseError(error: unknown): void {
 }
 const owner = new ResourceCacheOwner({
   contentBudgetBytes: 2 * 1024 * 1024 * 1024,
+  runListRowView: 'summary',
   conversationRuntime: lazyConversationRuntime,
   identities(gatewayUrl, profileId) {
     const key = resourceIdentityStorageKey(gatewayUrl, profileId);

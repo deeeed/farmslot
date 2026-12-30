@@ -12,7 +12,8 @@ import {
 } from '../../../services/gateway/src/runs/store.js';
 
 const CASES = 48;
-const TRIALS = 600;
+/** prove-run-list-delta.mjs asks for more live runs than one list page used to hold. */
+const TRIALS = Number(process.env.EVALS_PROOF_TRIALS ?? 600);
 const START = Date.parse('2026-11-01T08:00:00.000Z');
 const AREAS = ['cart total', 'refund receipt', 'login redirect', 'search paging', 'price chart'];
 /** What each wave changed over the one before it. */

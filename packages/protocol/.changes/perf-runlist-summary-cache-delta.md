@@ -1,0 +1,2 @@
+- `run.list` summary rows of done and cancelled runs keep what lists show and drop the rest, about a third of their earlier size. `run.get` still returns the whole run.
+- Summary rows carry what Evals and Runs need for a trial: its trial id, review runner and model, base commit, harness profile, GitHub issue and worker effort.

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { Methods, type Run, type RunListParams, type RunListResult } from '@farmslot/protocol';
+import {
+  Events,
+  Methods,
+  type Run,
+  type RunListParams,
+  type RunListResult,
+} from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { installFakeGateway } from './testing/fake-gateway.js';
@@ -35,6 +41,7 @@ async function connectWithRuns(t: import('node:test').TestContext) {
   const fakeGateway = installFakeGateway(t, 'operator-a');
   fakeGateway.resourceEpoch = 'run-versions-epoch';
   fakeGateway.versionLists = true;
+  // More live runs than any page a client used to ask for.
   const runs = [
     makeRun({ id: 'run-1', tags: ['nightly'] }),
     makeRun({
@@ -43,23 +50,39 @@ async function connectWithRuns(t: import('node:test').TestContext) {
       familyId: 'family-2',
       createdAt: '2026-10-19T00:00:00.000Z',
     }),
+    ...Array.from({ length: 1_147 }, (_, index) =>
+      makeRun({ id: `older-${index}`, status: 'done', createdAt: '2026-10-18T00:00:00.000Z' }),
+    ),
   ];
   const runsState = {
     epoch: fakeGateway.resourceEpoch,
     dependencies: [{ key: { family: 'runs', scope: 'farm' }, revision: 0 }],
   };
-  const version = (run: Run) => ({ id: run.id, version: `${run.id}@1` });
+  const version = (run: Run) => ({ id: run.id, version: `${run.id}@${run.updatedAt}` });
   fakeGateway.responseForRequest = ({ method, params }) => {
     if (method === 'run.list') {
       const list = (params ?? {}) as RunListParams;
       if (list.versions)
         return {
-          payload: { runs: [], totalCount: runs.length, versions: runs.map(version) },
+          payload: {
+            runs: [],
+            totalCount: runs.length,
+            versions: runs.map(version),
+            ...(list.includeFamilySummaries
+              ? { summaryMeta: { scope: 'returned-runs', isTruncated: false }, familySummaries: [] }
+              : {}),
+            ...(list.includeProjectAnalytics ? { projectAnalytics: [] } : {}),
+          },
           resourceState: runsState,
         };
       const served = list.ids ? runs.filter(({ id }) => list.ids?.includes(id)) : runs;
       return {
-        payload: { runs: served, totalCount: runs.length, versions: served.map(version) },
+        payload: {
+          runs: served,
+          totalCount: runs.length,
+          versions: served.map(version),
+          ...(list.view ? { view: list.view } : {}),
+        },
         resourceState: runsState,
       };
     }
@@ -96,19 +119,37 @@ async function connectWithRuns(t: import('node:test').TestContext) {
     resourceQuery<RunListResult>(Methods.RUN_LIST, { familyId: 'family-2' }),
   );
   await flush();
-  const sent = fakeGateway.requests
-    .filter(({ method }) => method === Methods.RUN_LIST)
-    .map(({ params }) => (params ?? {}) as Record<string, unknown>);
-  return { getState, tagged, family, sent };
+  const sentSince = (start: number) =>
+    fakeGateway.requests
+      .slice(start)
+      .filter(({ method }) => method === Methods.RUN_LIST)
+      .map(({ params }) => (params ?? {}) as Record<string, unknown>);
+  /** What the Evals and Runs refresh buttons do, after the gateway announced a run change. */
+  const refresh = async () => {
+    const start = fakeGateway.requests.length;
+    runsState.dependencies[0].revision += 1;
+    fakeGateway.sockets.at(-1)!.event(Events.RESOURCE_CHANGED, {
+      version: 1,
+      epoch: fakeGateway.resourceEpoch,
+      changes: runsState.dependencies,
+    });
+    await Promise.all([cache.retry(activeRunsQuery), cache.retry(runHistoryQuery)]);
+    await flush();
+    return sentSince(start);
+  };
+  return { runs, getState, tagged, family, sent: sentSince(0), refresh };
 }
 
 test('with version lists, the run collection and its filtered views read no filtered run.list', async (t) => {
-  const { getState, tagged, family, sent } = await connectWithRuns(t);
+  const { runs, getState, tagged, family, sent, refresh } = await connectWithRuns(t);
   assert.deepEqual(
-    getState().runs.map(({ id }) => id),
+    getState()
+      .runs.slice(0, 2)
+      .map(({ id }) => id),
     ['run-1', 'run-2'],
   );
-  assert.equal(getState().runsObservation.data?.totalCount, 2);
+  assert.equal(getState().runs.length, runs.length, 'every live run is listed');
+  assert.equal(getState().runsObservation.data?.totalCount, runs.length);
   assert.deepEqual(
     tagged.data?.runs.map(({ id }) => id),
     ['run-1'],
@@ -125,4 +166,22 @@ test('with version lists, the run collection and its filtered views read no filt
   for (const params of sent)
     for (const filter of FILTERS)
       assert.equal(params[filter], undefined, `no run.list on the wire carries ${filter}`);
+
+  const whole = (params: Record<string, unknown>) => !params.versions && !params.ids;
+  assert.deepEqual(sent.filter(whole), [], 'a cold load reads no whole list');
+  assert.ok(
+    sent.filter(({ ids }) => ids).every(({ view }) => view === 'summary'),
+    'catch-up pages ask for summary rows',
+  );
+
+  const changed = runs.findIndex(({ id }) => id === 'older-700');
+  runs[changed] = { ...runs[changed], summary: 'Renamed', updatedAt: '2026-10-21T00:00:00.000Z' };
+  const refreshed = await refresh();
+  assert.deepEqual(refreshed.filter(whole), [], 'a refresh reads no whole list');
+  assert.deepEqual(
+    refreshed.flatMap(({ ids }) => ids ?? []),
+    ['older-700'],
+    'only the changed row is read again',
+  );
+  assert.equal(getState().runs.find(({ id }) => id === 'older-700')?.summary, 'Renamed');
 });

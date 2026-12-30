@@ -17,6 +17,7 @@ import {
   runLinkedTicketRefs,
   runListRow,
   runListSummaryRow,
+  runWorkerEffort,
   summarizeRunEvidence,
 } from '../../src/index.js';
 
@@ -322,6 +323,143 @@ test('runListSummaryRow shrinks payload by >80% while preserving list-surface da
   assert.equal(summary.decisions[0]?.description, '');
   assert.equal(summary.decisions[1]?.id, 'dec-open');
   assert.equal((summary.decisions[1]?.description.length ?? 0) <= 240, true);
+});
+
+test('a finished run keeps what lists show and sheds the rest', () => {
+  const session = {
+    mode: 'cold' as const,
+    continuity: 'fresh' as const,
+    reviewId: 'lineage-1',
+    sessionId: 'review-session',
+    lastReviewedHeadSha: 'b'.repeat(40),
+    repository: 'example/farmslot',
+    prNumber: 500,
+  };
+  const binding = {
+    sessionId: 'worker-session',
+    executionNodeId: 'node-1',
+    ownerPrincipalId: 'owner-1',
+    leaseId: 'lease-1',
+    commandId: 'command-1',
+    generation: 'generation-1',
+    closedAt: '2026-12-09T01:00:00.000Z',
+  };
+  const rich = makeRichRun();
+  const live: Run = {
+    ...rich,
+    startedAt: rich.createdAt,
+    completedAt: '2026-12-09T01:00:00.000Z',
+    harnessProfile: {
+      id: 'pi-stock',
+      runner: 'pi',
+      label: 'Pi',
+      capabilities: {} as NonNullable<Run['harnessProfile']>['capabilities'],
+    },
+    grade: { difficulty: 'high', rationale: 'r'.repeat(400), modelRecommendation: 'opus' },
+    agentContexts: [
+      {
+        id: 'dev-1',
+        role: 'dev',
+        label: 'Worker',
+        status: 'complete',
+        slotId: 'slot-1',
+        runId: rich.id,
+        runner: 'codex',
+        model: 'gpt-5',
+        effort: 'high',
+        nativeSession: binding,
+      },
+      {
+        id: 'review-1',
+        role: 'review',
+        label: 'Reviewer',
+        status: 'failed',
+        slotId: 'slot-1',
+        runId: rich.id,
+        reviewId: 'lineage-1',
+        reviewLoopNumber: 1,
+        startedAt: '2026-12-09T00:10:00.000Z',
+        error: 'Reviewer lost its account',
+      },
+      {
+        id: 'review-2',
+        role: 'review',
+        label: 'Reviewer',
+        status: 'complete',
+        slotId: 'slot-1',
+        runId: rich.id,
+        reviewId: 'lineage-1',
+        reviewLoopNumber: 1,
+        startedAt: '2026-12-09T00:20:00.000Z',
+      },
+    ],
+    engineState: {
+      publishGate: {
+        reviews: [
+          {
+            id: 'review-2',
+            mode: 'cold',
+            loopNumber: 1,
+            verdict: 'pass',
+            unresolvedCount: 0,
+            runner: 'codex',
+            attempts: [
+              { attempt: 1, session } as NonNullable<
+                NonNullable<
+                  NonNullable<NonNullable<Run['engineState']>['publishGate']>['reviews']
+                >[number]['attempts']
+              >[number],
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const row = runListSummaryRow({ ...live, status: 'done' });
+
+  // The steps still say how each one ended and how long it took.
+  assert.deepEqual(
+    row.steps.map(({ name, status, durationMs }) => [name, status, durationMs]),
+    live.steps.map(({ name, status, durationMs }) => [name, status, durationMs]),
+  );
+  assert.equal(row.steps[0]?.startedAt, undefined);
+  assert.equal(runHasTrimmedDetail(row), true, 'a view that needs more reads the run');
+  assert.deepEqual(row.evidenceSummary, summarizeRunEvidence(live));
+  assert.equal(resolveRunSlotId(row), 'slot-1');
+  assert.equal(row.harnessProfile?.id, 'pi-stock');
+  assert.deepEqual(row.grade, { difficulty: 'high', modelRecommendation: 'opus' });
+  assert.equal(runWorkerEffort(row), 'high');
+
+  const worker = row.agentContexts?.find(({ id }) => id === 'dev-1');
+  assert.equal(worker?.nativeSession?.sessionId, 'worker-session', 'its conversation still opens');
+  assert.equal(
+    row.agentContexts?.find(({ id }) => id === 'review-1')?.error,
+    'Reviewer lost its account',
+  );
+  const [review] = row.engineState?.publishGate?.reviews ?? [];
+  assert.deepEqual(review?.session, session, 'a later review can continue this one');
+  assert.equal(review?.attempts, undefined);
+
+  // Without a failed attempt to explain, a finished run lists no reviewers.
+  const passed = runListSummaryRow({
+    ...live,
+    status: 'done',
+    agentContexts: live.agentContexts?.filter(({ id }) => id !== 'review-1'),
+  });
+  assert.deepEqual(
+    passed.agentContexts?.map(({ id }) => id),
+    ['dev-1'],
+  );
+
+  // A failed run is still explained and recovered from its row, so it keeps the whole form.
+  const failed = runListSummaryRow({ ...live, status: 'failed' });
+  assert.equal(failed.steps[0]?.startedAt, live.steps[0]?.startedAt);
+  assert.equal(failed.agentContexts?.length, 3);
+  // A cancelled run is replayed from the last step that started.
+  assert.equal(
+    runListSummaryRow({ ...live, status: 'cancelled' }).steps[1]?.startedAt,
+    live.steps[1]?.startedAt,
+  );
 });
 
 test('decisionListSummaryItem strips heavy payloads and checkSnapshot while keeping inbox fields', () => {

@@ -25,10 +25,12 @@ import {
   type RunListDecision,
   type RunListDecisionPayload,
   type RunListEngineState,
+  type RunListEvalExperiment,
   type RunListRow,
   type RunListTicketData,
   stripDetailOnlyRunFields,
 } from './list-row.js';
+import { isSettledListStatus, settledSummaryRow } from './list-summary-settled.js';
 import {
   capText,
   keptArtifacts,
@@ -74,6 +76,9 @@ const SUMMARY_STEP_OUTPUT_KEYS = new Set([
   'failedChecks',
   'fixProgress',
   'diffStat',
+  'workerSignal',
+  'reviewerContextId',
+  'contextId',
 ]);
 
 function summaryStepOutputs(
@@ -167,6 +172,20 @@ function summaryRunDecision(stored: RunDecision): RunListDecision {
   };
 }
 
+function summaryExperimentLink(
+  experiment: NonNullable<NonNullable<Run['engineState']>['evalExperiment']>,
+): RunListEvalExperiment {
+  const { trialId, capGroupId, suiteId, reviewRunner, reviewModel, blind } = experiment;
+  return {
+    trialId,
+    ...(capGroupId !== undefined ? { capGroupId } : {}),
+    ...(suiteId !== undefined ? { suiteId } : {}),
+    ...(reviewRunner !== undefined ? { reviewRunner } : {}),
+    ...(reviewModel !== undefined ? { reviewModel } : {}),
+    ...(blind?.baseSha !== undefined ? { blind: { baseSha: blind.baseSha } } : {}),
+  };
+}
+
 function summaryEngineState(run: Run): RunListEngineState | undefined {
   const { engineState } = run;
   if (!engineState) return undefined;
@@ -181,17 +200,19 @@ function summaryEngineState(run: Run): RunListEngineState | undefined {
     ...rest
   } = engineState;
   /* eslint-enable @typescript-eslint/no-unused-vars */
-  // Only the operator's display metadata, setup and round count: the link also holds blind inputs
-  // and host paths.
+  // What the eval screens match, group and count trials by. The rest of the link is the trial's own
+  // record: frozen outputs, fix attempts, judge
+  // inputs and host paths.
   const display = evalExperiment?.display;
   const fixRounds = evalFixRounds(evalExperiment);
-  const setup = display ? evalTrialSetup(run) : null;
+  const setup = evalExperiment ? evalTrialSetup(run) : null;
   const kept = {
     ...rest,
-    ...(display
+    ...(evalExperiment
       ? {
           evalExperiment: {
-            display,
+            ...summaryExperimentLink(evalExperiment),
+            ...(display ? { display } : {}),
             ...(fixRounds ? { fixRounds } : {}),
             ...(setup ? { setup } : {}),
           },
@@ -232,6 +253,7 @@ function summaryTicketData(ticketData: Run['ticketData']): RunListTicketData | u
     screenshots: [],
     labels: ticketData.labels,
     ...(ticketData.jiraKey !== undefined ? { jiraKey: ticketData.jiraKey } : {}),
+    ...(ticketData.githubIssue !== undefined ? { githubIssue: ticketData.githubIssue } : {}),
     ...(ticketData.linkedTickets
       ? {
           linkedTickets: ticketData.linkedTickets.map(({ description: _desc, ...linked }) => ({
@@ -246,23 +268,19 @@ function summaryTicketData(ticketData: Run['ticketData']): RunListTicketData | u
 function summaryAgentContexts(
   agentContexts: Run['agentContexts'],
 ): RunListAgentContext[] | undefined {
-  if (!agentContexts) return undefined;
-  return agentContexts.map((ctx) => ({
-    id: ctx.id,
-    label: ctx.label,
-    role: ctx.role,
-    status: ctx.status,
-    slotId: ctx.slotId,
-    runId: ctx.runId,
-    runner: ctx.runner,
-    ...(ctx.model !== undefined ? { model: ctx.model } : {}),
-    taskFile: ctx.taskFile,
-    ...(ctx.reviewId !== undefined ? { reviewId: ctx.reviewId } : {}),
-    ...(ctx.reviewLoopNumber !== undefined ? { reviewLoopNumber: ctx.reviewLoopNumber } : {}),
-    ...(ctx.startedAt !== undefined ? { startedAt: ctx.startedAt } : {}),
-    ...(ctx.completedAt !== undefined ? { completedAt: ctx.completedAt } : {}),
-    ...(ctx.nativeSession !== undefined ? { nativeSession: ctx.nativeSession } : {}),
-  }));
+  /* eslint-disable @typescript-eslint/no-unused-vars -- each names what a summary row leaves out */
+  return agentContexts?.map(
+    ({
+      pipelineVisualReviewInput,
+      pipelineVisualReviewResult,
+      runnerSessionArchive,
+      runnerSessionArchives,
+      usage,
+      nativeCommandText,
+      ...context
+    }) => context,
+  );
+  /* eslint-enable @typescript-eslint/no-unused-vars */
 }
 
 function summaryRunOutputWithPair(
@@ -297,6 +315,7 @@ function summaryPrWork(prWork: Run['prWork']): Run['prWork'] {
     pr: prWork.pr,
     headSha: prWork.headSha,
     ...(prWork.publication ? { publication: prWork.publication } : {}),
+    ...(prWork.review ? { review: prWork.review } : {}),
   };
 }
 
@@ -314,11 +333,7 @@ export function runListSummaryRow(run: Run): RunListRow {
     reviewQaContract,
     harnessProfile,
     executionTemplate,
-    workflowExecution,
     qaAfterReview,
-    pressureOverride,
-    recoveryAttempts,
-    recoveryProposal,
     prWork,
     prPublications,
     ciWatchState,
@@ -359,7 +374,10 @@ export function runListSummaryRow(run: Run): RunListRow {
   const ticketData = summaryTicketData(run.ticketData);
   const agentContexts = summaryAgentContexts(run.agentContexts);
   const reviewResult = run.reviewResult
-    ? { recommendation: run.reviewResult.recommendation }
+    ? {
+        recommendation: run.reviewResult.recommendation,
+        ...(run.reviewResult.session ? { session: run.reviewResult.session } : {}),
+      }
     : undefined;
   const reviewWorkspaceSubject = run.reviewWorkspaceSubject
     ? {
@@ -382,8 +400,9 @@ export function runListSummaryRow(run: Run): RunListRow {
       }))
     : undefined;
 
-  return {
+  const row: RunListRow = {
     ...slimRest,
+    ...(harnessProfile ? { harnessProfile: { id: harnessProfile.id } } : {}),
     ...(slimPrWork ? { prWork: slimPrWork } : {}),
     ...(slimPrPublications ? { prPublications: slimPrPublications } : {}),
     ...(ciWatchState?.lastProgressAt
@@ -422,6 +441,7 @@ export function runListSummaryRow(run: Run): RunListRow {
     detailTrimmed: true,
     evidenceSummary: summarizeRunEvidence(run),
   };
+  return isSettledListStatus(run.status) ? settledSummaryRow(row) : row;
 }
 
 /**

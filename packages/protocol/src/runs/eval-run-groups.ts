@@ -12,7 +12,11 @@ type StoredExperiment = NonNullable<RunEngineState['evalExperiment']>;
 
 /** The worker fix rounds of a trial that opted in to them; null for one that did not. */
 export function evalFixRounds(
-  experiment: Partial<StoredExperiment> | undefined,
+  experiment:
+    | (Pick<Partial<StoredExperiment>, 'reviewMaxRetries'> & {
+        blind?: Partial<NonNullable<StoredExperiment['blind']>>;
+      })
+    | undefined,
 ): EvalFixRounds | null {
   const max = experiment?.reviewMaxRetries;
   if (!max) return null;

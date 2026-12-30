@@ -1,0 +1,1 @@
+- An open run keeps its harness profile, grade and review details when a newer compact list row arrives.
