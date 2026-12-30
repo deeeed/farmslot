@@ -110,4 +110,5 @@ farmslot work put <id> --if-seq <seq> --review owner/repo#12 --revision <sha> --
 - Prove with `work prove <id> --if-seq <seq> -- <test command>` after you commit.
 - On exit 3, read the unit again before writing.
 - Finish with `--state done`, `failed` or `cancelled`. Say "verified" only when `work verify` does.
+- Report to the session that started you with `farmslot chat send --parent --queue --message-file -`, never with a runner-local `SendMessage`.
 ```

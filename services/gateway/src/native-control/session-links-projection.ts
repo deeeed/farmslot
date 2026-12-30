@@ -11,10 +11,13 @@ import {
 
 import { dropRanks } from '../methods/clip.js';
 
+import { visibleSessionPrs } from './session-prs.js';
+
 type RecordLike = {
+  ownerPrincipalId?: string;
   workLinks: NativeSessionWorkLinks;
   autoOverflow?: {
-    prs?: readonly Pick<NativeSessionPrLink, 'repo'>[];
+    prs?: readonly NativeSessionPrLink[];
     dropIds?: readonly string[];
   };
 };
@@ -112,7 +115,7 @@ function currentDropRanks(): ReadonlyMap<string, number> | undefined {
  * attached of the evicted ones. The record keeps every link, listed and parked, so search and
  * dismissal see them all. Oldest first, like the stored list. Computed once per record and drop list.
  */
-export function withVisibleDrops(record: RecordLike): NativeSessionWorkLinks {
+function withVisibleDrops(record: RecordLike): NativeSessionWorkLinks {
   const { workLinks } = record;
   const parked = record.autoOverflow?.dropIds;
   const ranks = parked?.length ? currentDropRanks() : undefined;
@@ -133,6 +136,12 @@ export function withVisibleDrops(record: RecordLike): NativeSessionWorkLinks {
   return projected;
 }
 
+/** What clients show of a record: its newest drops, and its PRs in pill order. */
+export function withVisibleLinks(record: RecordLike): NativeSessionWorkLinks {
+  const links = withVisibleDrops(record);
+  return links.prs.length ? { ...links, prs: visibleSessionPrs(record) } : links;
+}
+
 const SCALAR_FIELDS = [
   'project',
   'repo',
@@ -145,8 +154,8 @@ const SCALAR_FIELDS = [
 const LIST_FIELDS = ['prs', 'tickets', 'runIds', 'dropIds'] as const;
 
 /**
- * O(1) change check for `mergeNativeSessionAutoLinks`: auto merges only fill unset scalars or
- * append to `workLinks` / `autoOverflow` lists without removing or mutating existing items.
+ * O(1) change check for `mergeNativeSessionAutoLinks`: auto merges only fill unset scalars,
+ * append to `workLinks` / `autoOverflow` lists, or mark a listed PR as opened by the session.
  */
 export function autoLinksChanged(
   before: Pick<NativeSessionLinksState, 'workLinks' | 'autoOverflow'>,
@@ -159,5 +168,7 @@ export function autoLinksChanged(
     if (before.workLinks[key].length !== after.workLinks[key].length) return true;
     if (before.autoOverflow[key].length !== after.autoOverflow[key].length) return true;
   }
-  return false;
+  return (['workLinks', 'autoOverflow'] as const).some((list) =>
+    before[list].prs.some(({ role }, at) => role !== after[list].prs[at]?.role),
+  );
 }

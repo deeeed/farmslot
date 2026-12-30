@@ -19,7 +19,7 @@ type PrCi = NonNullable<ReturnType<typeof monitoredPRCi>>;
 
 const MARKS: Readonly<Record<PrCi, string>> = { pass: '✓', fail: '✕', pending: '●' };
 
-/** A chat's latest PR with the CI the farm's PR monitor last saw. Every pill shares one read. */
+/** A chat's first PR in pill order, open and newest, with the CI the farm's PR monitor last saw. Every pill shares one read. */
 @customElement('work-pr-pill')
 export class WorkPrPill extends LitElement {
   @property({ attribute: false }) prs: readonly WorkPrPillTarget[] = [];
@@ -56,7 +56,7 @@ export class WorkPrPill extends LitElement {
   }
 
   render() {
-    const pr = this.prs.at(-1);
+    const pr = this.prs[0];
     if (!pr) return nothing;
     const ci = this.ci(pr);
     const more = this.prs.length - 1;

@@ -33,9 +33,19 @@ import {
   takeClaim,
   verifySessionClaim,
 } from './session-links.js';
-import { withVisibleDrops } from './session-links-projection.js';
+import { withVisibleLinks } from './session-links-projection.js';
+import {
+  failedReportOutcome,
+  reportOutcomeOf,
+  resolveParentSend,
+  saveParentReport,
+} from './session-parent-send.js';
 import { withSessionProjects } from './session-projects.js';
-import { notifyWaitingEscalationNode } from './waiting-escalation.js';
+import {
+  noteChildSessionInput,
+  noteChildSessionReport,
+  notifyWaitingEscalationNode,
+} from './waiting-escalation.js';
 
 type Emit = (event: string, payload: unknown) => void;
 const UPDATE_KEYS = new Set(['sessionId', 'executionNodeId', 'add', 'remove']);
@@ -83,6 +93,12 @@ async function launchWithLinks(
       requestedByPrincipalId: actingPrincipal.id,
     });
     if (hierarchy.value) {
+      const created =
+        method === Methods.NATIVE_SESSION_CREATE && params.resumeSessionId === undefined;
+      await noteChildSessionInput(
+        { executionNodeId: session.executionNodeId, sessionId: session.id },
+        created ? {} : session,
+      );
       notifyWaitingEscalationNode(session.executionNodeId, session.ownerPrincipalId);
     }
   }
@@ -114,7 +130,7 @@ async function updateNativeSessionLinks(
     sessionId,
     executionNodeId: node,
     ...(record.hierarchy ? { hierarchy: record.hierarchy } : {}),
-    workLinks: withVisibleDrops(applied.value),
+    workLinks: withVisibleLinks({ ...record, ...applied.value }),
   };
 }
 
@@ -140,6 +156,45 @@ export function prepareNativeSendWithSender(value: unknown, actingPrincipal: Pri
   return params;
 }
 
+async function sendWithLinks(
+  value: unknown,
+  actingPrincipal: Principal,
+  emit: Emit,
+): Promise<unknown> {
+  const { params: addressed, target } = resolveParentSend(value, actingPrincipal);
+  const { claim } = takeClaim(addressed);
+  const forwarded = prepareNativeSendWithSender(addressed, actingPrincipal);
+  const params = forwarded as { sessionId?: unknown; executionNodeId?: unknown; text?: unknown };
+  const node = typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';
+  const ref = typeof params.sessionId === 'string' && {
+    executionNodeId: node,
+    sessionId: params.sessionId,
+  };
+  const reported = claim && (await saveParentReport(claim, objectParams(forwarded)));
+  let result: unknown;
+  try {
+    if (
+      ref &&
+      sessionLinks().store.get(ref)?.ownerPrincipalId === nativeRouteOwner(actingPrincipal, node)
+    )
+      await noteChildSessionInput(ref);
+    result = await nativeSessionRoute(
+      Methods.NATIVE_SESSION_SEND,
+      forwarded,
+      actingPrincipal,
+      emit,
+    );
+  } catch (error) {
+    reported?.(failedReportOutcome(error));
+    if (claim) noteChildSessionReport(claim);
+    throw error;
+  }
+  reported?.(reportOutcomeOf(result));
+  // The send succeeded under this owner, so only that owner's record takes the snippet.
+  if (ref) noteOpeningPrompt(ref, nativeRouteOwner(actingPrincipal, node), params.text);
+  return target && result && typeof result === 'object' ? { ...result, target } : result;
+}
+
 export async function nativeSessionLinksRoute(
   method: string,
   value: unknown,
@@ -150,18 +205,8 @@ export async function nativeSessionLinksRoute(
     return updateNativeSessionLinks(value, actingPrincipal, emit);
   if (method === Methods.NATIVE_SESSION_CREATE || method === Methods.NATIVE_SESSION_ENSURE)
     return launchWithLinks(method, value, actingPrincipal, emit);
-  const forwarded =
-    method === Methods.NATIVE_SESSION_SEND
-      ? prepareNativeSendWithSender(value, actingPrincipal)
-      : value;
-  const result = await nativeSessionRoute(method, forwarded, actingPrincipal, emit);
-  const params = forwarded as { sessionId?: unknown; executionNodeId?: unknown; text?: unknown };
-  if (method === Methods.NATIVE_SESSION_SEND && typeof params.sessionId === 'string') {
-    // The send succeeded under this owner, so only that owner's record takes the snippet.
-    const node = typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';
-    const ref = { executionNodeId: node, sessionId: params.sessionId };
-    noteOpeningPrompt(ref, nativeRouteOwner(actingPrincipal, node), params.text);
-  }
+  if (method === Methods.NATIVE_SESSION_SEND) return sendWithLinks(value, actingPrincipal, emit);
+  const result = await nativeSessionRoute(method, value, actingPrincipal, emit);
   const renamed = (result as { session?: NativeSessionInfo }).session;
   if (method === Methods.NATIVE_SESSION_RENAME && renamed) noteSessionTitle(renamed);
   const decorated = decorateNativeResult(result);

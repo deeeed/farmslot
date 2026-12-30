@@ -24,11 +24,9 @@ const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const { ensureSessionLinksRecord, setSessionLinksDirForTests } = await import('./session-links.js');
 const { prepareNativeSendWithSender } = await import('./session-links-route.js');
-const {
-  formatWaitingEscalationMessage,
-  initNativeWaitingEscalation,
-  NativeWaitingEscalationMonitor,
-} = await import('./waiting-escalation.js');
+const { formatWaitingEscalationMessage } = await import('./child-session-message.js');
+const { initNativeWaitingEscalation, NativeWaitingEscalationMonitor } =
+  await import('./waiting-escalation.js');
 
 const auth = createGatewayAuthRuntime({ FARMSLOT_HOME: process.env.FARMSLOT_HOME });
 const ownerA = auth.writer.createPrincipal(

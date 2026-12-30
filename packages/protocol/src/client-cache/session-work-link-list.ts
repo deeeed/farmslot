@@ -35,8 +35,8 @@ export interface SessionWorkLinkList<T extends SessionWorkLinkItem> {
 }
 
 /**
- * Links are stored in the order they were attached, so each kind is reversed. Listed drops then
- * sort by the revision their row shows the age of.
+ * Links are stored in the order they were attached, so each kind is reversed, except PRs, which
+ * come in pill order. Listed drops then sort by the revision their row shows the age of.
  */
 function newestFirst<T extends SessionWorkLinkItem>(
   items: readonly T[],
@@ -47,7 +47,9 @@ function newestFirst<T extends SessionWorkLinkItem>(
     return (drop && Date.parse(drop.updatedAt ?? drop.createdAt)) || 0;
   };
   return KIND_LABELS.flatMap(([kind]) => {
-    const rows = items.filter((item) => item.kind === kind).reverse();
+    const rows = items.filter((item) => item.kind === kind);
+    if (kind === 'pr') return rows;
+    rows.reverse();
     return kind === 'drop' ? rows.sort((a, b) => revisedAt(b) - revisedAt(a)) : rows;
   });
 }

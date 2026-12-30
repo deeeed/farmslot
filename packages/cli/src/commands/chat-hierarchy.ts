@@ -21,6 +21,8 @@ export interface ChatHierarchyOptions {
   laneLabel?: string;
   /** Set by `--no-parent` regardless of flag order. */
   noParent?: boolean;
+  /** `false` with `--no-parent-notify`: the gateway stays silent when this session's turn ends. */
+  parentNotify?: boolean;
   /** `--observable-work` / `--no-observable-work`; undefined when neither was given. */
   observableWork?: boolean;
 }
@@ -33,7 +35,8 @@ export function hierarchyFlags(cmd: Command): Command {
     .option('--parent <target>', 'Link under a parent session (UUID, name, or unique prefix)')
     .option('--parent-node <nodeId>', 'Execution node of the --parent session')
     .option('--lane-label <label>', 'Lane label shown for this session in the parent tree')
-    .option('--no-parent', 'Do not link to a parent session, even one inherited from the env');
+    .option('--no-parent', 'Do not link to a parent session, even one inherited from the env')
+    .option('--no-parent-notify', 'Do not tell the parent session when a turn of this one ends');
   cmd.option(
     '--observable-work',
     'Ask the agent to report progress with `farmslot work` (default for a session with a parent)',
@@ -131,6 +134,7 @@ export async function chatHierarchy(
       parentExecutionNodeId: parent.executionNodeId,
       spawnedBy: 'cli',
       ...(laneLabel ? { laneLabel } : {}),
+      ...(options.parentNotify === false ? { parentNotify: false } : {}),
     },
   };
 }

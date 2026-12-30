@@ -5,28 +5,22 @@ import {
   NATIVE_SESSION_LIST_WAITS,
   type NativeSessionWait,
 } from '@farmslot/agent-runtime/native/supervision';
-import {
-  Methods,
-  type NativeSessionEvent,
-  type NativeSessionReadResult,
-  type NativeSessionSummary,
-} from '@farmslot/protocol';
-import { viewLinkFromRoute } from '@farmslot/protocol/surfaces/view-links';
+import { Methods, type NativeSessionReadResult } from '@farmslot/protocol';
 
 import { getNode } from '../fleet/machine-registry.js';
 import { onNativeSessionChange } from '../resources/native-session-changes.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 
-import { sessionLinks } from './session-links.js';
+import {
+  extractOpenPendingRequests,
+  formatWaitingEscalationMessage,
+} from './child-session-message.js';
+import { ChildSettlementTracker, type SessionTurns } from './child-settlement.js';
+import { decorateNativeResult, sessionLinks } from './session-links.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 
 const SWEEP_INTERVAL_MS = 15_000;
-const SUMMARY_MAX_CHARS = 180;
 const LIVE_PARENT_STATES = new Set(['idle', 'running', 'waiting']);
-
-export type OpenPendingRequestEvent = NativeSessionEvent & {
-  request: NonNullable<NativeSessionEvent['request']>;
-};
 
 export interface WaitingEscalationPorts {
   getRecords: () => readonly SessionLinksRecord[];
@@ -41,6 +35,8 @@ export interface WaitingEscalationPorts {
     owner: string,
     params: { executionNodeId: string; sessionId: string; commandId: string; text: string },
   ) => Promise<unknown>;
+  /** Stores a child's turn bookkeeping, which no projection or index reads. */
+  putRecord?: (record: SessionLinksRecord) => void;
   subscribeChanges?: (nodeId: string, ownerId: string, changed: () => void) => () => void;
 }
 
@@ -54,43 +50,6 @@ function isConfirmedNonAdmitted(receipt: unknown): boolean {
   return r.admitted === false || (r.state === 'failed' && !r.queued && !r.submitted && !r.accepted);
 }
 
-function summarizePendingRequest({ request }: OpenPendingRequestEvent): string {
-  const prompt = request.questions?.[0]?.prompt?.trim();
-  const title = request.title?.trim();
-  const detail = request.detail?.trim();
-  const toolText = request.tool?.command?.trim() || request.tool?.name?.trim();
-  const raw =
-    prompt ||
-    (title && detail && detail !== title ? `${title}: ${detail}` : title || detail || toolText) ||
-    'operator input required';
-  const compact = raw.replace(/\s+/gu, ' ').trim();
-  return compact.length <= SUMMARY_MAX_CHARS
-    ? compact
-    : `${compact.slice(0, SUMMARY_MAX_CHARS - 3)}...`;
-}
-
-export function extractOpenPendingRequests(
-  pendingRequests: readonly NativeSessionEvent[],
-): OpenPendingRequestEvent[] {
-  return pendingRequests.filter(
-    (e): e is OpenPendingRequestEvent =>
-      (e.type === 'approval.requested' || e.type === 'question.requested') &&
-      Boolean(e.request?.id) &&
-      !e.responseState,
-  );
-}
-
-export function formatWaitingEscalationMessage(
-  child: Pick<NativeSessionSummary, 'id' | 'executionNodeId' | 'name'>,
-  event: OpenPendingRequestEvent,
-): string {
-  const label = child.name?.trim() || child.id.slice(0, 8);
-  const kind = event.type === 'question.requested' ? 'question' : 'approval';
-  const route = `#native?sessionId=${encodeURIComponent(child.id)}&executionNodeId=${encodeURIComponent(child.executionNodeId)}`;
-  const href = viewLinkFromRoute(route) ?? route;
-  return `[from: ${label} | waiting] ${label} (${child.id.slice(0, 8)} on ${child.executionNodeId}) is waiting on ${kind} ${event.request.id}: ${summarizePendingRequest(event)}. Open: ${href}`;
-}
-
 const DEFAULT_PORTS: WaitingEscalationPorts = {
   getRecords: () => sessionLinks().store.all(),
   getRecord: (ref) => sessionLinks().store.get(ref),
@@ -100,14 +59,16 @@ const DEFAULT_PORTS: WaitingEscalationPorts = {
     const raw = await routeNativeExecution(owner, NATIVE_SESSION_LIST_WAITS, { executionNodeId });
     return decodeNativeSessionWaits(raw, owner, executionNodeId);
   },
-  readSession: async (owner, executionNodeId, sessionId) =>
-    (await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, {
-      executionNodeId,
-      sessionId,
-      limit: 1,
-    })) as NativeSessionReadResult,
+  readSession: async (owner, executionNodeId, sessionId) => {
+    const params = { executionNodeId, sessionId, limit: 1 };
+    const read = await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, params);
+    // Links what the row shows first, so a message about a turn names the PR it opened.
+    decorateNativeResult(read);
+    return read as NativeSessionReadResult;
+  },
   sendToSession: (owner, params) =>
     routeNativeExecution(owner, Methods.NATIVE_SESSION_SEND, params),
+  putRecord: (record) => sessionLinks().store.put(record),
   subscribeChanges: onNativeSessionChange,
 };
 
@@ -122,11 +83,17 @@ export class NativeWaitingEscalationMonitor {
   private active = false;
   private epoch = 0;
 
-  constructor(private readonly ports: WaitingEscalationPorts = DEFAULT_PORTS) {}
+  private readonly settlement?: ChildSettlementTracker;
+
+  constructor(private readonly ports: WaitingEscalationPorts = DEFAULT_PORTS) {
+    const { putRecord } = ports;
+    if (putRecord) this.settlement = new ChildSettlementTracker({ ...ports, putRecord });
+  }
 
   start(): void {
     if (this.sweepTimer) return;
     this.active = true;
+    this.settlement?.restore();
     this.syncSubscriptions();
     this.sweepTimer = setInterval(() => this.triggerSweep(), SWEEP_INTERVAL_MS);
     this.sweepTimer.unref();
@@ -170,6 +137,14 @@ export class NativeWaitingEscalationMonitor {
       this.ensureSubscription(executionNodeId, owner);
       this.triggerGroupSweep(executionNodeId, owner);
     }
+  }
+
+  async noteChildInput(ref: SessionRef, launched?: SessionTurns): Promise<void> {
+    if (this.active) await this.settlement?.noteInput(ref, launched);
+  }
+
+  noteChildReport(ref: SessionRef): void {
+    if (this.active) this.settlement?.noteReport(ref);
   }
 
   trackedRequestCount(executionNodeId: string, sessionId: string): number {
@@ -265,6 +240,7 @@ export class NativeWaitingEscalationMonitor {
         // Keep dedup entries intact while node is unreachable so reconnects do not drop state.
         console.warn(`[waiting-escalation] listWaits failed for ${node}:`, error);
       }
+      await this.settlement?.settle(node, owner, undefined, () => epoch === this.epoch);
       return;
     }
     if (epoch !== this.epoch) return;
@@ -291,6 +267,7 @@ export class NativeWaitingEscalationMonitor {
       if (!record?.hierarchy?.parentSessionId || record.ownerPrincipalId !== owner) continue;
       await this.evaluateWaitingChild(record, groupKey, pairKey(node, record.sessionId), epoch);
     }
+    await this.settlement?.settle(node, owner, waits, () => epoch === this.epoch);
   }
 
   private async resolveLiveParent(
@@ -488,4 +465,17 @@ export function initNativeWaitingEscalation(enabled: boolean): void {
 
 export function notifyWaitingEscalationNode(node: string, owner?: string): void {
   activeMonitor?.notifyNode(node, owner);
+}
+
+/** Input goes to a session: if it is a linked child, its coming turn is followed to its end. */
+export async function noteChildSessionInput(
+  ref: SessionRef,
+  launched?: SessionTurns,
+): Promise<void> {
+  await activeMonitor?.noteChildInput(ref, launched);
+}
+
+/** A session's message to its parent may not have arrived. */
+export function noteChildSessionReport(ref: SessionRef): void {
+  activeMonitor?.noteChildReport(ref);
 }

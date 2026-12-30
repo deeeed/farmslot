@@ -58,11 +58,19 @@ const listed = (session: NativeSessionSummary) =>
   (links.decorateNativeResult({ sessions: [session] }) as { sessions: NativeSessionSummary[] })
     .sessions[0];
 const project = (session: NativeSessionSummary, caller: string) =>
-  buildNativeItem(undefined, session, false, 'r', new Map(), undefined, {
-    callerPrincipalId: caller,
-    ownedPrincipalIds: new Set([caller]),
-    callerAuthorized: true,
-  }).record;
+  buildNativeItem(
+    undefined,
+    session,
+    false,
+    'r',
+    { prCiByKey: new Map(), prBranchByKey: new Map() },
+    undefined,
+    {
+      callerPrincipalId: caller,
+      ownedPrincipalIds: new Set([caller]),
+      callerAuthorized: true,
+    },
+  ).record;
 
 test('a list and a read pass a node unit through, stripped to its contract', () => {
   const noisy = wire({

@@ -23,7 +23,9 @@ import {
   effectiveWorkLinks,
   type SessionLinksRecord,
 } from '../native-control/session-links-store.js';
+import { hiddenSessionPrs } from '../native-control/session-prs.js';
 
+import { withPrBranches } from './pr-branches.js';
 import {
   clampWorkbenchText,
   EMPTY_WORKBENCH_LINKS,
@@ -34,6 +36,7 @@ import {
   type WorkbenchPrincipalScope,
   type WorkbenchProjectedItem,
   type WorkbenchProjectionInputs,
+  type WorkbenchProjectionSnapshot,
 } from './types.js';
 
 function nativeExecutionState(state: string | undefined): WorkbenchExecutionState {
@@ -229,7 +232,7 @@ export function buildNativeItem(
   live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
   isCopilot: boolean,
   revision: string,
-  prCiByKey: ReadonlyMap<string, WorkbenchPrPreview['ci']>,
+  { prCiByKey, prBranchByKey }: Pick<WorkbenchProjectionSnapshot, 'prCiByKey' | 'prBranchByKey'>,
   workGraphInfo: { workGraphId: string; afkEnvelopeId?: string } | undefined,
   scope: WorkbenchPrincipalScope,
   autoTmuxLinks: readonly SessionTmuxLink[] = [],
@@ -240,8 +243,8 @@ export function buildNativeItem(
   const ownerPrincipalId = live?.ownerPrincipalId ?? linkRecord?.ownerPrincipalId;
   const foreign = isForeignPrincipal(ownerPrincipalId, scope);
   const ownedRecord = ownedLinkRecord(linkRecord, live);
-  const workLinks = effectiveWorkLinks(ownedRecord, live);
-  const extraPrs = ownedRecord?.autoOverflow.prs;
+  const workLinks = withPrBranches(effectiveWorkLinks(ownedRecord, live), prBranchByKey);
+  const extraPrs = hiddenSessionPrs(ownedRecord);
   const { secondaryRepos, secondaryRepoCount, prCount } = projectRecordRepos(
     ownedRecord,
     workLinks,

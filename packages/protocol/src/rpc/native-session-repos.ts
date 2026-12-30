@@ -28,6 +28,31 @@ export interface NativeSessionPrLink {
   attachedAt: string;
 }
 
+type SortablePrLink = Pick<NativeSessionPrLink, 'number' | 'finished' | 'role' | 'attachedAt'>;
+
+function comparePrLinks(a: SortablePrLink, b: SortablePrLink): number {
+  const finished = Number(a.finished ?? false) - Number(b.finished ?? false);
+  const created = Number(b.role === 'created') - Number(a.role === 'created');
+  const newest = a.attachedAt < b.attachedAt ? 1 : a.attachedAt > b.attachedAt ? -1 : 0;
+  return finished || created || newest || b.number - a.number;
+}
+
+/**
+ * The order PR pills show in: open PRs before finished ones, then the PRs the session opened, then
+ * the newest link. Stored links keep the order they were attached in.
+ */
+export function sortNativeSessionPrs<T extends SortablePrLink>(prs: readonly T[]): T[] {
+  return [...prs].sort(comparePrLinks);
+}
+
+/** Proof that the session opened a PR outranks an earlier automatic link that only named it. */
+export function markCreated(prs: unknown[], at: number, proof: unknown): void {
+  const existing = prs[at] as NativeSessionPrLink;
+  const weaker = existing.source === 'auto' && (existing.role ?? 'linked') === 'linked';
+  if (weaker && (proof as NativeSessionPrLink).role === 'created')
+    prs[at] = { ...existing, role: 'created' };
+}
+
 /** The configured project a session works on, resolved by the gateway and never stored. */
 export interface NativeSessionProject {
   id: string;

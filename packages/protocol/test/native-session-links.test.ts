@@ -6,10 +6,12 @@ import {
   emptyNativeSessionWorkLinks,
   mergeNativeSessionAutoLinks,
   NATIVE_SESSION_LINK_CAPS,
+  type NativeSessionPrLink,
   normalizeNativeSessionEnv,
   normalizeNativeSessionHierarchy,
   normalizeNativeSessionWorkLinks,
   parseNativeSessionAttributionClaim,
+  sortNativeSessionPrs,
 } from '../src/index.js';
 
 const AT = '2026-12-17T00:00:00.000Z';
@@ -167,4 +169,74 @@ test('launch env cannot override the server-injected session identity', () => {
     assert.equal(result.ok, false);
     assert.match(result.ok ? '' : result.error, /reserved and cannot be overridden/);
   }
+});
+
+test('PR pills put open PRs first, then the ones the session opened, then the newest', () => {
+  const pr = (number: number, day: number, extra: Partial<NativeSessionPrLink> = {}) => ({
+    host: 'github.com',
+    repo: 'deeeed/farmslot',
+    number,
+    url: `https://github.com/deeeed/farmslot/pull/${number}`,
+    source: 'auto' as const,
+    attachedAt: `2026-12-${String(day).padStart(2, '0')}T00:00:00.000Z`,
+    ...extra,
+  });
+  const stored = [
+    pr(1, 1, { role: 'created' }),
+    pr(2, 9, { role: 'linked' }),
+    pr(3, 5, { role: 'created' }),
+    pr(4, 8, { role: 'created', finished: true }),
+    pr(5, 5, { role: 'created' }),
+    pr(6, 2),
+  ];
+  assert.deepEqual(
+    sortNativeSessionPrs(stored).map(({ number }) => number),
+    [5, 3, 1, 2, 6, 4],
+  );
+  // Stored links keep the order they were attached in.
+  assert.deepEqual(
+    stored.map(({ number }) => number),
+    [1, 2, 3, 4, 5, 6],
+  );
+});
+
+test('proof that the session opened a PR upgrades an automatic link and nothing else', () => {
+  const add = (role: 'created' | 'linked') => ({
+    prs: [
+      { host: 'github.com', repo: 'a/b', number: 7, url: 'https://github.com/a/b/pull/7', role },
+    ],
+  });
+  const empty = { workLinks: emptyNativeSessionWorkLinks(), dismissedAutoLinks: [] };
+  const linked = mergeNativeSessionAutoLinks(empty, add('linked'), AT);
+  const created = mergeNativeSessionAutoLinks(linked, add('created'), AT);
+  assert.deepEqual(
+    created.workLinks.prs.map(({ role }) => role),
+    ['created'],
+  );
+  assert.equal(
+    mergeNativeSessionAutoLinks(created, add('linked'), AT).workLinks.prs[0]?.role,
+    'created',
+  );
+  // Also past the cap, where links are parked.
+  const parked = { ...empty, autoOverflow: linked.workLinks };
+  const upgraded = mergeNativeSessionAutoLinks(parked, add('created'), AT);
+  assert.equal(upgraded.autoOverflow.prs[0]?.role, 'created');
+  // A person's own link keeps what they said about it.
+  const manual = applyNativeSessionLinksUpdate(empty, { add: add('linked') }, AT);
+  assert.ok(manual.ok);
+  assert.equal(
+    mergeNativeSessionAutoLinks(manual.value, add('created'), AT).workLinks.prs[0]?.role,
+    'linked',
+  );
+});
+
+test('a hierarchy keeps only an explicit parentNotify opt-out', () => {
+  const read = (parentNotify?: unknown) =>
+    normalizeNativeSessionHierarchy({ parentSessionId: SESSION, parentNotify });
+  assert.deepEqual(read(false), {
+    ok: true,
+    value: { parentSessionId: SESSION, parentNotify: false },
+  });
+  assert.deepEqual(read(true), { ok: true, value: { parentSessionId: SESSION } });
+  assert.equal(read('no').ok, false);
 });

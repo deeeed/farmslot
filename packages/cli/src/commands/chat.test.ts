@@ -1722,13 +1722,16 @@ test('sendChatMessage attaches [from: ...] and nativeSession claim inside FARMSL
     executionNodeId: 'local',
   });
 
-  // Steer delivery stays untagged.
+  // Steer delivery stays untagged, and still names its sender.
   await sendChatMessage(client, 'lead', 'Redirect now', {
     delivery: 'steer',
     env: { FARMSLOT_NATIVE_SESSION_ID: child.id },
   });
   assert.equal(sendCalls()[2]!.params.text, 'Redirect now');
-  assert.equal(sendCalls()[2]!.params.nativeSession, undefined);
+  assert.deepEqual(sendCalls()[2]!.params.nativeSession, {
+    sessionId: child.id,
+    executionNodeId: 'local',
+  });
 
   // Existing [from: prefix is never double-tagged, and --no-sender-tag opts out cleanly.
   await sendChatMessage(client, 'lead', '[from: custom] Ready', {
