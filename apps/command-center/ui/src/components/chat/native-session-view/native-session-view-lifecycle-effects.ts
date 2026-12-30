@@ -40,7 +40,6 @@ import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
   followVoiceClips,
   openVoiceClips,
-  settleVoiceDraft,
   voiceClipScope,
 } from './native-session-view-voice-effects.js';
 
@@ -53,7 +52,7 @@ export function handleWillUpdate(host: NativeSessionViewState): void {
       );
     host.lastVoiceComposerScope = nextVoiceScope;
     openVoiceClips(host);
-  } else settleVoiceDraft(host);
+  }
   if (!host.connected || host.pollError || host.inventoryError || host.catalogError) {
     host.readUnavailableSince ??= Date.now();
   } else if (

@@ -171,13 +171,21 @@ test('server-sent events carry the same, and a failure after they began is an ev
   assert.doesNotMatch(await plain.text(), /s3cret/);
 });
 
-test('a provider that stops half way gives no transcript', async (t) => {
-  const { send } = await gatewayWith(t, 'gpt-4o-mini-transcribe', (_req, res) => {
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.end('data: {"type":"transcript.text.delta","delta":"Delete the branch"}\n\n');
-  });
-  const last = (await eventsOf(await send(VOICE_EVENTS_MIME_TYPE))).at(-1);
-  assert.equal(last?.type === 'error' && last.status, 502);
+test('a provider that stops or fails half way gives no transcript', async (t) => {
+  const delta = 'data: {"type":"transcript.text.delta","delta":"Delete the branch"}\n\n';
+  for (const end of [
+    '',
+    'data: [DONE]\n\n',
+    'event: error\ndata: {"message":"encoder failed"}\n\ndata: [DONE]\n\n',
+    'data: {"type":"error","message":"encoder failed"}\n\n',
+  ]) {
+    const { send } = await gatewayWith(t, 'gpt-4o-mini-transcribe', (_req, res) => {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.end(delta + end);
+    });
+    const last = (await eventsOf(await send(VOICE_EVENTS_MIME_TYPE))).at(-1);
+    assert.equal(last?.type === 'error' && last.status, 502, end);
+  }
 });
 
 test('segments of a faster-whisper server need no closing event', async (t) => {
@@ -189,7 +197,8 @@ test('segments of a faster-whisper server need no closing event', async (t) => {
   assert.equal(last?.type === 'result' && last.result.text, 'Delete the branch after the backup.');
 });
 
-test('a caller never sees the command that failed', async (t) => {
+test('neither a caller nor the log sees the command that failed', async (t) => {
+  const logged = t.mock.method(console, 'error', () => undefined);
   const url = await serve(t, (req, res) =>
     handleVoiceTranscribeHttpRequest(req, res, {
       env: {
@@ -198,7 +207,10 @@ test('a caller never sees the command that failed', async (t) => {
         FARMSLOT_VOICE_STT_COMMAND: 'whisper --token s3cret {file}',
       },
       execFileImpl: async (file, args) => {
-        throw new Error(`Command failed: ${file} ${args.join(' ')}`);
+        throw Object.assign(new Error(`Command failed: ${file} ${args.join(' ')}`), {
+          code: 2,
+          stderr: `unknown option ${args.join(' ')}`,
+        });
       },
     }),
   );
@@ -209,6 +221,10 @@ test('a caller never sees the command that failed', async (t) => {
   });
   assert.equal(response.status, 502);
   assert.doesNotMatch(await response.text(), /s3cret|token/);
+  assert.deepEqual(
+    logged.mock.calls.map((call) => call.arguments),
+    [['[voice-stt] whisper-cli could not transcribe the recording. (Error 2)']],
+  );
 });
 
 test('a refusal before the audio is read keeps its status for a streaming caller', async (t) => {

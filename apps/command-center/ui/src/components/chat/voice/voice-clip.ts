@@ -40,6 +40,8 @@ export interface VoiceClip extends VoiceClipRecord {
   partial: string;
   /** Not in the browser's storage, so it lasts only as long as this page. */
   unsaved: boolean;
+  /** Its text joins the draft although this browser cannot save that. */
+  addUnsaved: boolean;
 }
 
 const percent = (label: string, progress: number | null) =>

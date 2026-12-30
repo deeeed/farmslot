@@ -4,9 +4,14 @@ import type { VoiceClipRecord } from './voice-clip.js';
 export interface VoiceClipRecords {
   /**
    * The recordings of one composer that no open tab holds. This tab holds them from now on.
-   * `onReleased` gets one that another tab holds, if that tab closes without delivering it.
+   * Until `signal` aborts, `onReleased` gets one that another tab holds, if that tab closes
+   * without delivering it.
    */
-  load(scope: string, onReleased: (record: VoiceClipRecord) => void): Promise<VoiceClipRecord[]>;
+  load(
+    scope: string,
+    onReleased: (record: VoiceClipRecord) => void,
+    signal: AbortSignal,
+  ): Promise<VoiceClipRecord[]>;
   save(record: VoiceClipRecord): Promise<void>;
   remove(id: string): Promise<void>;
 }
@@ -50,12 +55,15 @@ function release(id: string): void {
   held.delete(id);
 }
 
-/** Holds a recording for this tab until it closes. Unless it may `wait`, false while another tab has it. */
-function hold(id: string, { wait = false } = {}): Promise<boolean> {
+/**
+ * Holds a recording for this tab until it closes. While another tab has it, waits until `signal`
+ * aborts, or is false without one.
+ */
+function hold(id: string, signal?: AbortSignal): Promise<boolean> {
   if (held.has(id)) return Promise.resolve(true);
   return new Promise((resolve, reject) => {
     navigator.locks
-      .request(lockName(id), { ifAvailable: !wait }, (lock) => {
+      .request(lockName(id), signal ? { signal } : { ifAvailable: true }, (lock) => {
         if (!lock) return resolve(false);
         return new Promise<void>((release) => {
           held.set(id, release);
@@ -73,33 +81,31 @@ async function readHeld(id: string): Promise<VoiceClipRecord | undefined> {
   return record;
 }
 
-const awaited = new Set<string>();
-
 async function awaitRelease(
   id: string,
   onReleased: (record: VoiceClipRecord) => void,
+  signal: AbortSignal,
 ): Promise<void> {
-  if (awaited.has(id)) return;
-  awaited.add(id);
   try {
-    await hold(id, { wait: true });
+    await hold(id, signal);
+    // The user went elsewhere: leave it to a tab that shows its conversation.
+    if (signal.aborted) return release(id);
     const record = await readHeld(id);
     if (record) onReleased(record);
   } catch (cause) {
-    console.warn('[voice] Could not take over a recording of another tab:', cause);
-  } finally {
-    awaited.delete(id);
+    if (!signal.aborted)
+      console.warn('[voice] Could not take over a recording of another tab:', cause);
   }
 }
 
 export const voiceClipRecords: VoiceClipRecords = {
-  async load(scope, onReleased) {
+  async load(scope, onReleased, signal) {
     const saved = await run<VoiceClipRecord[]>('readonly', (store) => store.getAll());
     const records: VoiceClipRecord[] = [];
     for (const { id } of saved.filter((record) => record.scope === scope)) {
       if (held.has(id)) continue;
       if (!(await hold(id))) {
-        void awaitRelease(id, onReleased);
+        void awaitRelease(id, onReleased, signal);
         continue;
       }
       const record = await readHeld(id);

@@ -51,6 +51,31 @@ export async function uploadProgress(context, answer) {
   return seen;
 }
 
+/** With the browser's storage full, a text waits in its recording until the user takes it. */
+export async function fullStorage({ page, drive, chat }, answer) {
+  const before = (await drive.state()).draft;
+  await speak({ drive });
+  await page.evaluate(`void (()=>{for(let size=4<<20,n=0;size;)
+    try{localStorage.setItem('proof-filler-'+n,'x'.repeat(size));n++;}catch{size>>=1;}})()`);
+  await press(page, 'native-voice-stop');
+  const waits = (s) => s.clips[0]?.stage === 'failed';
+  const held = await drive.reach(waits, 'a text that waits');
+  assert.match(held.clips[0].label, /could not save the text in your draft/);
+  assert.deepEqual(held.clips[0].buttons, ['Play', 'Add to message', 'Discard']);
+  assert.equal(held.draft, before);
+  await drive.shot('14-storage-full');
+  await page.evaluate("void (location.hash='#fleet')");
+  await drive.reach((s) => !s.mic, 'another view');
+  await page.evaluate(`void (location.hash=${JSON.stringify(chat)})`);
+  await drive.reach((s) => waits(s) && s.mic, 'the text after coming back', 60_000);
+  await drive.click(ID('voice-clip-add'));
+  const { draft } = await drive.reach((s) => !s.clips.length && s.draft !== before, 'the text');
+  assert.ok(draft.endsWith(answer), draft);
+  await page.evaluate(`void Object.keys(localStorage).filter(k=>k.startsWith('proof-filler-'))
+    .forEach(k=>localStorage.removeItem(k))`);
+  return held.clips[0].label;
+}
+
 /** The gateway goes away while the user speaks: the recording stays, plays, and has three ways on. */
 export async function gatewayDown(context) {
   const { page, drive, errors } = context;

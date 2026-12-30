@@ -69,7 +69,9 @@ export class VoiceClipBubble extends LitElement {
   }
 
   private renderRecovery() {
-    const { id } = this.clip;
+    const { id, transcript } = this.clip;
+    if (transcript)
+      return this.button('voice-clip-add', 'Add to message', () => voiceClips.addUnsaved(id), true);
     const download = this.model.state.status !== 'ready';
     const gateway = readVoiceEngineChoice() !== 'local';
     return html`${gateway
@@ -87,11 +89,12 @@ export class VoiceClipBubble extends LitElement {
 
   protected override render() {
     const { clip } = this;
+    const words = clip.transcript ?? clip.partial;
     const failed = clip.stage === 'failed';
     const measured = clip.stage === 'uploading' || clip.stage === 'downloading';
     return html`${this.renderReplay()}
-      ${clip.partial
-        ? html`<p class="voice-clip-partial" data-testid="voice-clip-partial">${clip.partial}</p>`
+      ${words
+        ? html`<p class="voice-clip-partial" data-testid="voice-clip-partial">${words}</p>`
         : nothing}
       <span
         class=${failed ? 'voice-clip-error' : ''}

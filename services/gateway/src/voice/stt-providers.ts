@@ -10,7 +10,7 @@ import {
 
 import { parseVoiceSttCommandTemplate } from './stt-command.js';
 import { type GatewayVoiceSttConfig, resolveHttpProviderUrl, voiceSttModel } from './stt-config.js';
-import { VoiceSttHttpError } from './stt-error.js';
+import { failureCode, VoiceSttHttpError } from './stt-error.js';
 
 const MAX_CLI_STDOUT_BYTES = 2 * 1024 * 1024;
 
@@ -99,27 +99,27 @@ function parseProviderPayload(rawBody: string): VoiceTranscription {
 const clientLeft = () =>
   new VoiceSttHttpError(499, 'CLIENT_CLOSED_REQUEST', 'Client disconnected during transcription.');
 
-const upstreamFailed = (message: string, detail?: string) =>
-  new VoiceSttHttpError(502, 'VOICE_STT_UPSTREAM_ERROR', message, undefined, detail?.slice(0, 400));
+const upstreamFailed = (message: string, failure?: string) =>
+  new VoiceSttHttpError(502, 'VOICE_STT_UPSTREAM_ERROR', message, undefined, failure);
 
 interface HeardSoFar {
   text: string;
-  /** Words came as they were heard, so more must follow until the provider says it is done. */
+  /** Words came as they were heard, and only `transcript.text.done` says that they are all. */
   open: boolean;
 }
 
+const providerError = () => upstreamFailed('The voice transcription provider reported an error.');
+
 /** Adds one streamed event of a provider to the text so far. */
 function addProviderEvent({ text, open }: HeardSoFar, data: string): HeardSoFar {
-  if (!data) return { text, open };
-  if (data === '[DONE]') return { text, open: false };
+  if (!data || data === '[DONE]') return { text, open };
   const event = JSON.parse(data) as {
     type?: string;
     delta?: string;
     text?: string;
     error?: { message?: string };
   };
-  if (event.error || event.type === 'error')
-    throw upstreamFailed('The voice transcription provider reported an error.', data);
+  if (event.error || event.type === 'error') throw providerError();
   if (event.type === 'transcript.text.delta')
     return { text: text + (event.delta ?? ''), open: true };
   if (event.type === 'transcript.text.done') return { text: event.text ?? text, open: false };
@@ -137,6 +137,7 @@ async function readProviderEvents(
   let heard: HeardSoFar = { text: '', open: false };
   const read = (lines: string[]) => {
     for (const line of lines) {
+      if (/^event:\s*error\s*$/u.test(line)) throw providerError();
       if (!line.startsWith('data:')) continue;
       const next = addProviderEvent(heard, line.slice('data:'.length).trim());
       if (next.text !== heard.text) onText(next.text);
@@ -152,11 +153,6 @@ async function readProviderEvents(
   // Half an instruction can mean something else.
   if (heard.open) throw upstreamFailed('The voice transcription provider stopped half way.');
   return heard.text.trim();
-}
-
-function failureDetail(cause: unknown): string {
-  if (!(cause instanceof Error)) return String(cause);
-  return cause.cause ? `${cause.message}: ${failureDetail(cause.cause)}` : cause.message;
 }
 
 function multipartForm(
@@ -196,10 +192,8 @@ function multipartTranscriber(
         signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]),
       });
       if (!response.ok) {
-        throw upstreamFailed(
-          `Voice transcription provider returned HTTP ${response.status}.`,
-          (await response.text()).trim(),
-        );
+        await response.body?.cancel();
+        throw upstreamFailed(`Voice transcription provider returned HTTP ${response.status}.`);
       }
       if (response.body && response.headers.get('content-type')?.includes('text/event-stream'))
         return {
@@ -214,7 +208,7 @@ function multipartTranscriber(
       const late = err instanceof Error && err.name === 'TimeoutError';
       throw upstreamFailed(
         `The voice transcription provider ${late ? 'did not answer in time' : 'could not be reached'}.`,
-        failureDetail(err),
+        failureCode(err),
       );
     }
   };
@@ -247,12 +241,7 @@ function whisperCliTranscriber(
       return parseProviderPayload(stdout);
     } catch (err) {
       if (signal?.aborted) throw clientLeft();
-      // The message of a failed command repeats it with its arguments; its code does not.
-      const { stderr, code } = err as { stderr?: string; code?: string | number };
-      throw upstreamFailed(
-        'whisper-cli could not transcribe the recording.',
-        stderr?.trim() || `It ended with ${code ?? 'no code'}.`,
-      );
+      throw upstreamFailed('whisper-cli could not transcribe the recording.', failureCode(err));
     }
   };
 }

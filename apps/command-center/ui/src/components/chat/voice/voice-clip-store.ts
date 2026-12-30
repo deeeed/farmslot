@@ -10,6 +10,8 @@ import type { VoiceClipRecords } from './voice-clip-records.js';
 import type { VoiceEngineId } from './voice-engine.js';
 
 const INTERRUPTED = 'Interrupted when the page closed. Your recording is safe.';
+const DRAFT_UNSAVED =
+  'This browser could not save the text in your draft. Free some browser storage, or add it and send it before you leave.';
 export const CHOSE_ON_DEVICE =
   'Not sent to the gateway, because On device is chosen. Transcribe it locally.';
 
@@ -56,8 +58,6 @@ export class VoiceClipStore {
   private readonly running = new Map<string, AbortController>();
   /** Writes run one after another, so a late one never revives a deleted clip. */
   private writes: Promise<void> = Promise.resolve();
-  /** Put in a draft that this browser could not save: their records stay until it is. */
-  private readonly unsavedDrafts = new Map<string, VoiceClip>();
 
   constructor(private readonly deps: VoiceClipStoreDeps) {}
 
@@ -74,17 +74,14 @@ export class VoiceClipStore {
     return this.clips.find((clip) => clip.id === id);
   }
 
-  /** Reads what other pages left for one composer. Nothing is sent until the user asks for it. */
-  async restore(scope: string): Promise<void> {
-    for (const [id, clip] of this.unsavedDrafts) {
-      if (clip.scope !== scope) continue;
-      // Its text went with the draft that was left.
-      this.unsavedDrafts.delete(id);
-      this.show([clip]);
-    }
+  /**
+   * Reads what other pages left for one composer, and what an open one leaves until `signal`
+   * aborts. Nothing is sent until the user asks for it.
+   */
+  async restore(scope: string, signal: AbortSignal): Promise<void> {
     try {
-      const records = await this.deps.records.load(scope, (record) => this.showRecords([record]));
-      this.showRecords(records);
+      const show = (records: readonly VoiceClipRecord[]) => this.showRecords(records);
+      show(await this.deps.records.load(scope, (record) => show([record]), signal));
     } catch (cause) {
       this.deps.warn('[voice] Could not read saved recordings:', cause);
     }
@@ -105,6 +102,7 @@ export class VoiceClipStore {
         stage: interruption ? 'failed' : 'transcribing',
         error: interruption ?? null,
         unsaved: false,
+        addUnsaved: false,
       },
     ]);
     void this.save(id);
@@ -112,13 +110,19 @@ export class VoiceClipStore {
     return id;
   }
 
+  /** Failed, and without a text that only waits for its draft. */
+  private canTranscribe(id: string): boolean {
+    const clip = this.get(id);
+    return clip?.stage === 'failed' && !clip.transcript;
+  }
+
   retryGateway(id: string): void {
-    if (this.get(id)?.stage === 'failed') void this.transcribe(id, 'gateway');
+    if (this.canTranscribe(id)) void this.transcribe(id, 'gateway');
   }
 
   /** Downloads the model first when `download` is set. */
   transcribeLocally(id: string, { download = false } = {}): void {
-    if (this.get(id)?.stage === 'failed') void this.transcribe(id, 'local', { download });
+    if (this.canTranscribe(id)) void this.transcribe(id, 'local', { download });
   }
 
   discard(id: string): void {
@@ -135,34 +139,24 @@ export class VoiceClipStore {
 
   /**
    * Gives the texts that are ready for one composer to `put`, oldest first, so they join in the
-   * order they were spoken. `put` returns whether the draft is saved: only then is a recording
-   * deleted.
+   * order they were spoken. `put` returns whether it took the text, which it does only when the
+   * draft is saved or the user added it `unsaved`. Only then is a recording deleted.
    */
-  deliver(scope: string, put: (text: string) => boolean): void {
+  deliver(scope: string, put: (text: string, unsaved: boolean) => boolean): void {
     const waiting = this.clips.filter((clip) => clip.scope === scope && clip.stage !== 'failed');
     const unfinished = waiting.findIndex((clip) => clip.stage !== 'ready');
     const ready = unfinished < 0 ? waiting : waiting.slice(0, unfinished);
     if (!ready.length) return;
     // All taken at once, before a listener hears of it and asks for the same texts again.
     this.publish(this.clips.filter((clip) => !ready.includes(clip)));
-    for (const clip of ready) {
-      if (put(clip.transcript ?? '')) this.forget(clip.id);
-      else this.unsavedDrafts.set(clip.id, clip);
-    }
+    const refused = ready.filter((clip) => !put(clip.transcript ?? '', clip.addUnsaved));
+    for (const clip of ready) if (!refused.includes(clip)) this.forget(clip.id);
+    this.show(refused.map((clip) => ({ ...clip, stage: 'failed', error: DRAFT_UNSAVED })));
   }
 
-  /** True while a draft of this composer holds text that only its recording still backs up. */
-  hasUnsavedDraft(scope: string): boolean {
-    return [...this.unsavedDrafts.values()].some((clip) => clip.scope === scope);
-  }
-
-  /** The draft is saved after all, or was sent. */
-  draftSaved(scope: string): void {
-    for (const [id, clip] of this.unsavedDrafts) {
-      if (clip.scope !== scope) continue;
-      this.unsavedDrafts.delete(id);
-      this.forget(id);
-    }
+  /** The user takes a text whose draft this browser cannot save. */
+  addUnsaved(id: string): void {
+    if (this.get(id)?.transcript) this.patch(id, { stage: 'ready', addUnsaved: true });
   }
 
   /** On device was chosen: nothing that is not sent yet may go to the gateway. */
@@ -190,6 +184,7 @@ export class VoiceClipStore {
         stage: record.transcript ? 'ready' : 'failed',
         error: record.error ?? INTERRUPTED,
         unsaved: false,
+        addUnsaved: false,
       })),
     );
   }
@@ -305,7 +300,7 @@ export class VoiceClipStore {
   private async save(id: string): Promise<void> {
     try {
       await this.write(async () => {
-        const clip = this.get(id) ?? this.unsavedDrafts.get(id);
+        const clip = this.get(id);
         if (!clip) return;
         const { audio, scope, account, durationMs, createdAt, context, transcript, error } = clip;
         const record: VoiceClipRecord = {

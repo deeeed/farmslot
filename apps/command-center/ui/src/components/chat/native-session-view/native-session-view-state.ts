@@ -128,6 +128,8 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
   /** Every recording on this page whose text is not in a message yet. */
   @state() voiceClips: readonly VoiceClip[] = [];
   voiceClipsStop?: () => void;
+  /** Aborts when the view shows another composer. */
+  voiceClipsShown?: AbortController;
   lastVoiceComposerScope = '';
   readonly copilotQuery = new ResourceQueryController<CopilotStatusResult>(this, (state) => {
     this.copilotSession = this.copilotQuery.belongsToWorkspace

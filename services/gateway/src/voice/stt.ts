@@ -20,7 +20,7 @@ import {
   VOICE_STT_PROVIDERS,
   voiceSttModelLabel,
 } from './stt-config.js';
-import { VoiceSttHttpError } from './stt-error.js';
+import { failureCode, VoiceSttHttpError } from './stt-error.js';
 import {
   gatewayVoiceTranscriber,
   type StagedAudio,
@@ -141,12 +141,9 @@ function asHttpError(err: unknown): VoiceSttHttpError {
     'VOICE_STT_INTERNAL_ERROR',
     'Voice transcription failed on the gateway.',
     undefined,
-    err instanceof Error ? err.message : String(err),
+    failureCode(err),
   );
 }
-
-const withoutKey = ({ detail = '' }: VoiceSttHttpError, { apiKey }: GatewayVoiceSttConfig) =>
-  apiKey ? detail.replaceAll(apiKey, '[api key]') : detail;
 
 /**
  * Authenticated HTTP handler for `POST /api/voice/transcribe`.
@@ -207,7 +204,7 @@ export async function handleVoiceTranscribeHttpRequest(
     });
   } catch (err) {
     const error = asHttpError(err);
-    if (error.detail) console.error(`[voice-stt] ${error.message} ${withoutKey(error, config)}`);
+    if (error.failure) console.error(`[voice-stt] ${error.message} (${error.failure})`);
     responder.fail(error);
   } finally {
     responder.close();

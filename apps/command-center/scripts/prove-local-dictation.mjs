@@ -39,7 +39,7 @@ const {
   withOtherTab,
 } = await import('./lib/dictation-page.mjs');
 const { choiceInOtherTab, modelInOtherTabs } = await import('./lib/dictation-other-tabs.mjs');
-const { gatewayDown, insecurePage, refusedMicrophone, uploadProgress } =
+const { fullStorage, gatewayDown, insecurePage, refusedMicrophone, uploadProgress } =
   await import('./lib/dictation-recovery.mjs');
 const { env, log, resize, runProof, startGateway, stopGateway, until } =
   await import('./lib/sessions-proof-stack.mjs');
@@ -328,6 +328,7 @@ async function prove({ create, token }) {
     results.gateway = await step('gateway speech', gatewaySpeech);
     assert.deepEqual(downloads, [], 'the model is never downloaded again');
     results.progress = await step('upload progress', (c) => uploadProgress(c, FROM_GATEWAY));
+    results.fullStorage = await step('full storage', (c) => fullStorage(c, FROM_GATEWAY));
     results.gatewayDown = await step('gateway down', gatewayDown);
     results.insecure = await step('plain HTTP', (c) => insecurePage(c, token));
     results.settings = await step('settings', settings);

@@ -2,7 +2,7 @@
 import { voiceContextForConversation } from '@farmslot/protocol/voice';
 
 import { getState } from '../../../state.js';
-import { safeLsGet, safeLsSet } from '../../../utils/storage.js';
+import { safeLsSet } from '../../../utils/storage.js';
 import { voiceClips } from '../voice/voice-clips.js';
 import type { VoiceEngine } from '../voice/voice-engine.js';
 import { mergeDictatedText, type VoiceDictationTarget } from '../voice-dictation-controller.js';
@@ -40,30 +40,25 @@ export function deliverVoiceClips(host: NativeSessionViewState): void {
   // Before it connects the view does not know whose drafts these are.
   if (!host.storageScope) return;
   const scope = voiceClipScope(host);
-  voiceClips.deliver(scope, (text) => {
+  voiceClips.deliver(scope, (text, unsaved) => {
     const draft = mergeDictatedText(composerText(host), text);
+    if (!safeLsSet(scope, draft) && !unsaved) return false;
     if (host.selectedId && !host.creating) host.draft = draft;
     else host.prompt = draft;
-    return safeLsSet(scope, draft);
+    return true;
   });
 }
 
 const composerText = (host: NativeSessionViewState): string =>
   host.selectedId && !host.creating ? host.draft : host.prompt;
 
-/** Lets go of recordings whose draft could not be saved, once it is saved or sent. */
-export function settleVoiceDraft(host: NativeSessionViewState): void {
-  if (!host.storageScope) return;
-  const scope = voiceClipScope(host);
-  if (voiceClips.hasUnsavedDraft(scope) && (safeLsGet(scope) ?? '') === composerText(host))
-    voiceClips.draftSaved(scope);
-}
-
 /** The view shows this composer from now on. */
 export function openVoiceClips(host: NativeSessionViewState): void {
+  host.voiceClipsShown?.abort();
   if (!host.storageScope) return;
+  host.voiceClipsShown = new AbortController();
   deliverVoiceClips(host);
-  void voiceClips.restore(voiceClipScope(host));
+  void voiceClips.restore(voiceClipScope(host), host.voiceClipsShown.signal);
 }
 
 export function followVoiceClips(host: NativeSessionViewState): () => void {
@@ -74,5 +69,8 @@ export function followVoiceClips(host: NativeSessionViewState): () => void {
   const stop = voiceClips.subscribe(show);
   show();
   openVoiceClips(host);
-  return stop;
+  return () => {
+    stop();
+    host.voiceClipsShown?.abort();
+  };
 }
