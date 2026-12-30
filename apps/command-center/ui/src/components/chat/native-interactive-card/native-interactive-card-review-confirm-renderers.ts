@@ -8,6 +8,7 @@ import {
   resolveConfirmCardLabels,
 } from '@farmslot/protocol';
 
+import { submitOnEnter } from './native-interactive-card-keyboard.js';
 import { renderMediaLightbox, renderMediaStrip } from './native-interactive-card-media-renderer.js';
 import {
   renderCardLinks,
@@ -111,6 +112,7 @@ export function renderReviewGateCard(
   card: InteractiveReviewGateCard,
 ) {
   const openTarget = resolveReviewGateOpenTarget(card);
+  const primaryAction = card.actions.find((action) => action.tone === 'primary');
   return html`<section
     class="card"
     data-testid="native-interactive-card"
@@ -160,6 +162,9 @@ export function renderReviewGateCard(
         host.gateNote = (event.target as HTMLInputElement).value;
         host.error = '';
       }}
+      @keydown=${primaryAction
+        ? submitOnEnter(host, () => host.submitReviewGateAction(card, primaryAction))
+        : nothing}
     />
 
     ${renderCardLinks(host, card, card.links)}
@@ -224,6 +229,7 @@ export function renderConfirmCard(host: NativeInteractiveCardHost, card: Interac
             host.confirmNote = (event.target as HTMLInputElement).value;
             host.error = '';
           }}
+          @keydown=${submitOnEnter(host, () => host.submitConfirm(card, 'confirm'))}
         />`
       : nothing}
     ${renderCardLinks(host, card, card.links)}
