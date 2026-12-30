@@ -9,25 +9,19 @@ import { acceptanceCriteriaFromMarkdown } from '../../external/ticket-markdown.j
 
 const HEADING = /^\s{0,3}#{1,6}(?:\s+(.*))?$/;
 
-/** The problem's lines without an opening paragraph of isolation rules, unless that is all it has. */
-function taskLines(problem: string): string[] {
-  const lines = problem.split(/\r?\n/);
+/** The lines without an opening paragraph of isolation rules. */
+function taskLines(lines: string[]): string[] {
   const start = lines.findIndex((line) => line.trim() && !HEADING.test(line));
   if (start < 0 || !BLIND_EVAL_ISOLATION_OPENING.test(lines[start].trim())) return lines;
   const length = lines.slice(start).findIndex((line) => !line.trim() || HEADING.test(line));
-  const task = length < 0 ? lines.slice(0, start) : lines.toSpliced(start, length);
-  return task.some((line) => line.trim()) ? task : lines;
+  return [...lines.slice(0, start), ...(length < 0 ? [] : lines.slice(start + length))];
 }
 
-/**
- * The criterion of a problem that lists none: its opening headings and first paragraph as
- * authored, past any isolation rules, so the ledger and the episode name this case instead of a
- * generic sentence.
- */
-function problemStatement(problem: string): string {
+/** The opening headings and first paragraph as authored. */
+function openingText(lines: string[]): string {
   const statement: string[] = [];
   let inParagraph = false;
-  for (const line of taskLines(problem)) {
+  for (const line of lines) {
     const heading = line.match(HEADING);
     if (inParagraph && (heading || !line.trim())) break;
     inParagraph ||= !heading && line.trim() !== '';
@@ -35,6 +29,16 @@ function problemStatement(problem: string): string {
     if (text) statement.push(text);
   }
   return statement.join('\n');
+}
+
+/**
+ * The criterion of a problem that lists none: its opening text past any isolation rules, so the
+ * ledger and the episode name this case instead of a generic sentence. A problem that has nothing
+ * but those rules keeps them.
+ */
+function problemStatement(problem: string): string {
+  const lines = problem.split(/\r?\n/);
+  return openingText(taskLines(lines)) || openingText(lines);
 }
 
 export function buildBlindTicketData(

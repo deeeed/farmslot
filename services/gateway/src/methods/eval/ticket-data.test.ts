@@ -86,6 +86,7 @@ test('a problem without criteria is named by its task, not its isolation rules',
   ]);
   // Nothing else to name the case by: a criterion is never empty.
   assert.deepEqual(criteria(ISOLATION), [ISOLATION]);
+  assert.deepEqual(criteria(`${ISOLATION}\n\n##\n`), [ISOLATION]);
 });
 
 test('frozen proof criteria take precedence and are copied', () => {

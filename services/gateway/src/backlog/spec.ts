@@ -24,6 +24,23 @@ export function stripCriterionLabel(criterion: string): string {
   return criterion.replace(AC_ID_LABEL, '$1$3');
 }
 
+/** Which lines are fenced code, fence lines included, also when a list item's own line opens it. */
+export function codeLines(lines: string[]): boolean[] {
+  let fence: { marker: string; itemIndent: number } | null = null;
+  return lines.map((line) => {
+    if (fence !== null) {
+      const closed = FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
+      const itemEnded = line.trim() !== '' && line.search(/\S/) <= fence.itemIndent;
+      if (closed || itemEnded) fence = null;
+      if (closed || !itemEnded) return true;
+    }
+    const opening = FENCE_OPEN.exec(line);
+    if (!opening) return false;
+    fence = { marker: opening[3], itemIndent: opening[2] ? opening[1].length : -1 };
+    return true;
+  });
+}
+
 interface AcceptanceCriteriaSection {
   start: number;
   end: number;
@@ -42,19 +59,9 @@ interface AcceptanceCriteriaSection {
 function acceptanceCriteriaSections(lines: string[]): AcceptanceCriteriaSection[] {
   const sections: AcceptanceCriteriaSection[] = [];
   let open: AcceptanceCriteriaSection | null = null;
-  let fence: { marker: string; itemIndent: number } | null = null;
+  const code = codeLines(lines);
   for (const [i, line] of lines.entries()) {
-    if (fence !== null) {
-      const closed = FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
-      const itemEnded = line.trim() !== '' && line.search(/\S/) <= fence.itemIndent;
-      if (closed || itemEnded) fence = null;
-      if (closed || !itemEnded) continue;
-    }
-    const opening = FENCE_OPEN.exec(line);
-    if (opening) {
-      fence = { marker: opening[3], itemIndent: opening[2] ? opening[1].length : -1 };
-      continue;
-    }
+    if (code[i]) continue;
     if (!/^#{1,2}\s+\S/.test(line) && !/^Backlog (?:notes|source):/i.test(line)) {
       open?.body.push(line);
       continue;
