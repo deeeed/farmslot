@@ -10,6 +10,7 @@ export type MicrophoneProblemKind =
   | 'desktop-outdated'
   | 'missing'
   | 'busy'
+  | 'engine-unavailable'
   | 'unknown';
 
 export interface MicrophoneProblem {
@@ -29,6 +30,13 @@ export interface MicrophoneSurroundings {
   /** What the browser has stored for this site. */
   sitePermission?: PermissionState;
 }
+
+/** On device was chosen, so the gateway may not be used without asking. */
+export const ENGINE_UNAVAILABLE: MicrophoneProblem = {
+  kind: 'engine-unavailable',
+  message:
+    'On device is chosen for voice dictation, and it does not run here. Choose Gateway in Settings → Chat composer to send recordings there.',
+};
 
 const SYSTEM_SETTINGS = 'System Settings → Privacy & Security → Microphone';
 

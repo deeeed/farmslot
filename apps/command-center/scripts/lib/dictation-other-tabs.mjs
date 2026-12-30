@@ -71,7 +71,7 @@ export async function modelInOtherTabs(context, other) {
 export async function choiceInOtherTab(context, other) {
   const { page, drive, uploads } = context;
   const choose = (id) => other.evaluate(`localStorage.setItem('farmslot.cc.voiceEngine','${id}')`);
-  const chosen = (id) => drive.reach((s) => s.engines.includes(`${id}*`), `${id} chosen`);
+  const chosen = (id) => drive.reach((s) => s.engine === id, `${id} chosen`);
   const back = async () => {
     await chosen('local');
     await choose('gateway');

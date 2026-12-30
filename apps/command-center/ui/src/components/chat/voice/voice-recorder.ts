@@ -1,4 +1,5 @@
 // Microphone capture for voice dictation: the browser's MediaRecorder behind small interfaces.
+import { readMicrophoneChoice } from './microphone-input.js';
 
 export const VOICE_RECORDING_MIME_CANDIDATES = [
   'audio/webm;codecs=opus',
@@ -36,6 +37,8 @@ export interface VoiceRecorderFactory<TStream extends MediaStreamLike = MediaStr
 export interface VoiceCaptureDeps<TStream extends MediaStreamLike = MediaStream> {
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<TStream>;
   recorderFactory?: VoiceRecorderFactory<TStream> | null;
+  /** The chosen device, or `''` for the system default. */
+  microphoneChoice?: () => string;
 }
 
 /** A microphone paired with a recorder that accepts its stream. */
@@ -48,9 +51,15 @@ export interface VoiceCapture {
   ): Promise<{ stream: MediaStreamLike; recorder: MediaRecorderLike } | null>;
 }
 
-const MIC_CONSTRAINTS: MediaStreamConstraints = {
-  audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+const MIC_AUDIO: MediaTrackConstraints = {
+  channelCount: 1,
+  echoCancellation: true,
+  noiseSuppression: true,
 };
+
+/** What `getUserMedia` throws when the device asked for is not connected. */
+const isMissingDevice = (cause: unknown) =>
+  cause instanceof Error && ['OverconstrainedError', 'NotFoundError'].includes(cause.name);
 
 function baseMimeType(mime: string): string {
   return mime.split(';', 1)[0]?.trim().toLowerCase() ?? '';
@@ -137,11 +146,26 @@ export function selectSupportedVoiceMimeType(
 function pairCapture<TStream extends MediaStreamLike>(
   getUserMedia: (constraints: MediaStreamConstraints) => Promise<TStream>,
   recorderFactory: VoiceRecorderFactory<TStream>,
+  microphoneChoice: () => string = readMicrophoneChoice,
 ): VoiceCapture {
+  /** The chosen microphone, or the system default while that one is not connected. */
+  const openMicrophone = async (isCurrent: () => boolean): Promise<TStream | null> => {
+    const chosen = microphoneChoice();
+    if (chosen) {
+      try {
+        return await getUserMedia({ audio: { ...MIC_AUDIO, deviceId: { exact: chosen } } });
+      } catch (cause) {
+        if (!isMissingDevice(cause)) throw cause;
+        if (!isCurrent()) return null;
+      }
+    }
+    return getUserMedia({ audio: MIC_AUDIO });
+  };
   return {
     selectMimeType: (accepted) => selectSupportedVoiceMimeType(accepted, recorderFactory),
     async open(mimeType, isCurrent) {
-      const stream = await getUserMedia(MIC_CONSTRAINTS);
+      const stream = await openMicrophone(isCurrent);
+      if (!stream) return null;
       if (!isCurrent()) {
         stopMediaStream(stream);
         return null;
@@ -170,7 +194,7 @@ export function resolveVoiceCapture<TStream extends MediaStreamLike = MediaStrea
 ): VoiceCapture | null {
   if ('getUserMedia' in deps || 'recorderFactory' in deps)
     return deps.getUserMedia && deps.recorderFactory
-      ? pairCapture(deps.getUserMedia, deps.recorderFactory)
+      ? pairCapture(deps.getUserMedia, deps.recorderFactory, deps.microphoneChoice)
       : null;
   const recorderFactory = defaultVoiceRecorderFactory();
   if (

@@ -41,10 +41,11 @@ export async function openPage() {
   return { browser, page, errors, downloads, uploads, drive, state: STATE };
 }
 
-const STATE = `const composer=id('native-message');
+const STATE = `const composer=id('native-message'),mic=id('native-voice-dictate');
   return {
-    mic:id('native-voice-dictate')?.textContent.trim()??null,
-    micDisabled:Boolean(id('native-voice-dictate')?.disabled),
+    mic:mic?(mic.getAttribute('aria-pressed')==='true'?'Stop':'Voice'):null,
+    micDisabled:Boolean(mic?.disabled),
+    engine:mic?.dataset.engine??null,
     bar:text(id('native-voice-bar')),
     problem:id('native-voice-bar')?.dataset.problem??null,
     actions:all.filter(e=>e.tagName==='BUTTON'&&e.closest?.('[data-testid="native-voice-bar"]')&&shown(e)
@@ -57,8 +58,6 @@ const STATE = `const composer=id('native-message');
       buttons:[...c.querySelectorAll('button')].filter(shown).map(text)})),
     gatewayModel:text(id('cc-voice-gateway-model')),
     draft:composer?(composer.value??composer.textContent):null,
-    engines:all.filter(e=>e.dataset?.choiceValue&&e.dataset.testid?.startsWith('native-voice-dictate-engine')&&shown(e))
-      .map(e=>e.dataset.choiceValue+(e.getAttribute('aria-pressed')==='true'?'*':'')),
     model:id('local-voice-ready')?'ready':id('local-voice-progress')?'downloading':id('local-voice-download')?'missing':null,
     received:id('local-voice-progress')?.value??null,
     modelError:text(id('local-voice-error')),

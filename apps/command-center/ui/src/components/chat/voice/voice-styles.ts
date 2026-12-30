@@ -4,8 +4,17 @@ import { colors, fonts } from '../../../styles/theme-tokens.js';
 
 /** The Voice button's bar, and the recordings that are not in the message yet. */
 export const voiceStyles = css`
-  .voice-btn--recording {
+  .voice-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    min-height: 26px;
+    padding: 4px 8px;
+  }
+  button.voice-btn--recording[aria-pressed='true'] {
     border-color: rgba(239, 68, 68, 0.7);
+    background: rgba(239, 68, 68, 0.18);
     color: #fca5a5;
   }
   .voice-bar {

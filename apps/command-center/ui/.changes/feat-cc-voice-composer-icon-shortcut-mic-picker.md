@@ -1,0 +1,3 @@
+- The chat composer has one microphone button for voice dictation. Its tooltip names the engine and the shortcut, and it turns into Stop while recording. Choose On device or Gateway in Settings → Chat composer.
+- Start and stop voice dictation with `Cmd+Option+V` (`Ctrl+Alt+V` elsewhere), also while typing. Rebind it in Settings → Keyboard Shortcuts.
+- Choose the microphone for voice dictation in Settings → Chat composer. While the chosen one is not connected, the system default records.
