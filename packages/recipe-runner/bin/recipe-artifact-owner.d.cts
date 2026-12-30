@@ -35,7 +35,8 @@ export function recordRecipeArtifactOwner(
 ): Promise<RecipeArtifactOwner | null>;
 export function parseRecipeArtifactOwner(value: unknown): RecipeArtifactOwner | null;
 export function parseRecipeArtifactSnapshots(value: unknown): RecipeArtifactSnapshot[];
-export function buildRecipeArtifactCommand(input: RecipeArtifactOperation): string;
+/** `node` is the shell word that runs the operation; a bare `node` can be a version-manager shim. */
+export function buildRecipeArtifactCommand(input: RecipeArtifactOperation, node?: string): string;
 export function recipeArtifactOperation(
   input: RecipeArtifactOperation,
 ): Promise<RecipeArtifactSnapshot[] | { removed: string[] }>;

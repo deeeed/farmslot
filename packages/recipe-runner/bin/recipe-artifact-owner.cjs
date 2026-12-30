@@ -302,13 +302,13 @@ async function recipeArtifactOperation(input) {
 }
 
 let operationSource;
-function buildRecipeArtifactCommand(input) {
+function buildRecipeArtifactCommand(input, node = 'node') {
   operationSource ??= readFileSync(
     require.resolve('@farmslot/recipe-runner/runtime/artifact-owner'),
     'utf8',
   );
   return [
-    "node --input-type=commonjs <<'FARMSLOT_RECIPE_ARTIFACTS'",
+    node + " --input-type=commonjs <<'FARMSLOT_RECIPE_ARTIFACTS'",
     operationSource,
     'recipeArtifactOperation(' + JSON.stringify(input) + ').then((result) => {',
     "process.stdout.write(JSON.stringify(result) + '\\n');",

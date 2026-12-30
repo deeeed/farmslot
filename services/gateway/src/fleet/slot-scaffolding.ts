@@ -7,6 +7,7 @@ import { FARM_INSTANCE_CLAIM } from '@farmslot/protocol/node/farm-paths';
 import {
   buildRecipeArtifactCommand,
   parseRecipeArtifactSnapshots,
+  type RecipeArtifactOperation,
   type RecipeArtifactSnapshot,
 } from '@farmslot/recipe-runner/runtime/artifact-owner';
 import { parseProjectOwnedPaths } from '@farmslot/slot-config';
@@ -15,6 +16,7 @@ import { runnerRuntimeDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import {
   execOnSlot,
+  farmNodeResolveSnippet,
   type RawProjectJson,
   resolveProjectRuntimeDirName,
   resolveProjectTaskDirName,
@@ -222,6 +224,14 @@ function listKeptText(roots: string[], prune: string[], list: string): string {
   return `find ${roots.map(shellQuote).join(' ')} ${pruned}-type f \\( ${names} \\) -size -${SCAFFOLDING_TEXT_MAX_FILE_BYTES + 1}c -print0 > ${shellQuote(list)}`;
 }
 
+/**
+ * The checkout's own Node pin may name a version this host never installed (an old base's
+ * `.nvmrc`), which stops an asdf shim before it runs anything. The farm's Node does not read it.
+ */
+function recipeArtifactCommand(vars: SlotVars, operation: RecipeArtifactOperation): string {
+  return `${farmNodeResolveSnippet(vars)}\n${buildRecipeArtifactCommand(operation, '"$_fs_node"')}`;
+}
+
 const collectionsInFlight = new Set<string>();
 
 /**
@@ -354,7 +364,7 @@ async function collectSlotScaffolding(
       : `: > ${shellQuote(list)}`;
     const maxArchiveBytes = options.maxArchiveBytes ?? SCAFFOLDING_ARCHIVE_MAX_BYTES;
     const inventory = options.recipeOwnerRunId
-      ? buildRecipeArtifactCommand({
+      ? recipeArtifactCommand(vars, {
           kind: 'inventory',
           repo: vars.remoteRepo,
           runId: options.recipeOwnerRunId,
@@ -425,7 +435,7 @@ async function collectSlotScaffolding(
       await options.beforeRemove();
       const removed = await execOnSlot(
         vars,
-        buildRecipeArtifactCommand({
+        recipeArtifactCommand(vars, {
           kind: 'remove',
           repo: vars.remoteRepo,
           runId: options.recipeOwnerRunId,

@@ -1103,6 +1103,41 @@ test('release archive retains and removes only its recipe call/run buckets', asy
   assert.equal(readFileSync(path.join(unknown, 'notes.txt'), 'utf8'), 'unknown ownership');
 });
 
+test('release collects recipe buckets from a checkout whose .nvmrc names a missing Node', async (t) => {
+  const f = fixture(t);
+  const call = await recipeBucket(f.repo, 'finished-owner', 'calls', 'owned-call');
+  writeFileSync(path.join(f.repo, '.nvmrc'), 'v24.13\n');
+  // Slot commands resolve `node` through this directory first, as they do through asdf's shims.
+  const shim = path.join(dfStub, 'node');
+  const log = path.join(f.root, 'shim.log');
+  writeFileSync(
+    shim,
+    `#!/bin/sh\necho "$PWD" >> '${log}'\necho "No version is set for command node: $(cat .nvmrc)" >&2\nexit 126\n`,
+    { mode: 0o755 },
+  );
+  t.after(() => rmSync(shim, { force: true }));
+  const result = await archiveSlotScaffolding(
+    f.vars,
+    {},
+    {
+      destination: f.destination,
+      taskRelativeDir: 'fix/finished-owner',
+      recipeOwnerRunId: 'finished-owner',
+      beforeRemove: async () => {},
+    },
+  );
+  assert.equal(existsSync(log), false, 'the checkout-resolved shim never runs');
+  assert.equal(existsSync(call.bucket), false);
+  assert.deepEqual(
+    execFileSync('tar', [
+      '-xOf',
+      path.join(result.directory, 'scaffolding.tar'),
+      path.posix.join(path.relative(f.repo, call.bucket), 'evidence.png'),
+    ]),
+    call.bytes,
+  );
+});
+
 test('recipe cleanup keeps every source when the release fence changes', async (t) => {
   const f = fixture(t);
   const owned = await recipeBucket(f.repo, 'finished-owner', 'calls', 'owned-call');
