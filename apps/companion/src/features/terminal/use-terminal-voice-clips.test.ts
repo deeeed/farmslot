@@ -10,6 +10,9 @@ import { createTestVoiceClips, flush, TEST_CLIP_OWNER } from '../voice-clips/voi
 
 import type { TerminalVoiceClips, TerminalVoiceDraft } from './use-terminal-voice-clips';
 
+const PANE = 'macpro:%1';
+const RECORDING = 'file:///docs/terminal.wav';
+
 Object.assign(globalThis, { __DEV__: false, IS_REACT_ACT_ENVIRONMENT: true });
 
 const connection = {
@@ -33,7 +36,12 @@ mock.module('@react-native-async-storage/async-storage', {
     },
   },
 });
-mock.module('expo-file-system/legacy', { namedExports: { documentDirectory: 'file:///docs/' } });
+mock.module('expo-file-system/legacy', {
+  namedExports: {
+    documentDirectory: 'file:///docs/',
+    getInfoAsync: async (uri: string) => ({ exists: uri === RECORDING }),
+  },
+});
 mock.module('../voice-clips/components/VoiceClipCell', { namedExports: {} });
 let deviceAnswers: string[] = [];
 const { store, removed } = createTestVoiceClips({
@@ -46,21 +54,24 @@ const { store, removed } = createTestVoiceClips({
 });
 mock.module('../voice-clips/voice-clips', { namedExports: { voiceClips: store } });
 
-const PANE = 'macpro:%1';
-const RECORDING = 'file:///docs/terminal.wav';
-
 test('a terminal recording outlives a failed transcription and a closed pane', async () => {
   const { useTerminalVoiceClips } = await import('./use-terminal-voice-clips');
   let voice!: TerminalVoiceClips;
+  let stopFails = false;
+  let draftBusy = false;
   let shown: TerminalVoiceDraft = { transcript: '', draft: '' };
   const Pane = ({ pane }: { pane: string }) => {
     voice = useTerminalVoiceClips({
       pane,
       recorder: {
-        stopRecording: async () => ({ fileUri: 'file:/docs/terminal.wav', durationMs: 4_000 }),
+        stopRecording: async () => {
+          if (stopFails) throw new Error('Not recording');
+          return { fileUri: 'file:/docs/terminal.wav', durationMs: 4_000 };
+        },
       },
       modelId: 'tinyasr-en-ru-uk',
-      draftReady: true,
+      hydratedPane: pane,
+      draftBusy: [draftBusy],
       current: shown,
       onDraft: (next) => (shown = next),
     });
@@ -75,7 +86,7 @@ test('a terminal recording outlives a failed transcription and a closed pane', a
     });
   const record = () =>
     act(async () => {
-      voice.recordingStarted();
+      voice.recordingStarted('file:/docs/terminal.wav');
       await voice.finishRecording();
       await flush();
     });
@@ -103,8 +114,8 @@ test('a terminal recording outlives a failed transcription and a closed pane', a
     assert.match(store.get(failed!.id)?.error ?? '', /could not be saved: disk full/);
     assert.deepEqual(removed, []);
 
+    assert.equal(shown.transcript, 'typed and spoken');
     storageFails = false;
-    shown = { transcript: 'typed', draft: '' };
     await act(async () => {
       store.retry(failed!.id);
       await flush();
@@ -113,16 +124,42 @@ test('a terminal recording outlives a failed transcription and a closed pane', a
     assert.match(storage.get(voiceDraftStorageKey(PANE)) ?? '', /typed and spoken/);
     assert.deepEqual([store.getSnapshot(), removed], [[], [RECORDING]]);
 
+    // A Send is on its way and will clear the draft: the text waits for that.
+    draftBusy = true;
+    shown = { transcript: 'being sent', draft: '' };
+    await show(PANE);
+    deviceAnswers = ['said meanwhile'];
+    await record();
+    assert.equal(shown.transcript, 'being sent');
+    draftBusy = false;
+    shown = { transcript: '', draft: '' };
+    await show(PANE);
+    assert.equal(shown.transcript, 'said meanwhile');
+    assert.deepEqual(store.getSnapshot(), []);
+
+    // The recorder had already stopped by itself: its file is kept all the same.
+    stopFails = true;
+    await record();
+    assert.equal(store.getSnapshot()[0]?.fileUri, RECORDING);
+    store.discard(store.getSnapshot()[0]!.id);
+    stopFails = false;
+
     // Leaving while the microphone is open keeps what was said.
     await act(async () => {
-      voice.recordingStarted();
+      voice.recordingStarted('file:/docs/terminal.wav');
       root.unmount();
       await flush();
     });
     assert.match(store.getSnapshot()[0]?.error ?? '', /when you left the terminal/);
+    // The microphone opened only after the pane had closed.
+    await act(async () => {
+      voice.recordingStarted('file:/docs/terminal.wav');
+      await flush();
+    });
+    assert.equal(store.getSnapshot().length, 2);
     root = createRoot(dom.container);
     await show(PANE);
-    assert.equal(voice.cells.clips.length, 1);
+    assert.equal(voice.cells.clips.length, 2);
   } finally {
     await act(async () => root.unmount());
     dom.restore();

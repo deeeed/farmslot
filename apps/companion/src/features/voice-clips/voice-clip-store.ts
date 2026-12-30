@@ -22,7 +22,8 @@ export interface VoiceClipTranscription {
 }
 
 export interface VoiceClipRecords {
-  load(): Promise<VoiceClip[]>;
+  /** `damaged`: records that name a recording but cannot be read any more. */
+  load(): Promise<{ clips: VoiceClip[]; damaged: number }>;
   save(clip: VoiceClip): Promise<void>;
   /** Deletes the recording and its record. */
   remove(clip: VoiceClip): Promise<void>;
@@ -78,6 +79,7 @@ export class VoiceClipStore {
   /** Record writes, one after another per clip, so a late one never revives a deleted clip. */
   private readonly writes = new Map<string, Promise<void>>();
   private restoring: Promise<void> | null = null;
+  private damagedRecords = 0;
 
   constructor(private readonly deps: VoiceClipStoreDeps) {}
 
@@ -101,8 +103,12 @@ export class VoiceClipStore {
     return this.restoring;
   }
 
-  /** Whether a file in the recordings directory belongs to a clip and must be kept. */
+  /**
+   * Whether a file in the recordings directory must be kept. With a damaged record, any file may be
+   * the one it named, so all of them are.
+   */
   ownsFile(name: string): boolean {
+    if (this.damagedRecords > 0) return true;
     return this.clips.some((clip) => baseName(clip.fileUri) === name);
   }
 
@@ -171,10 +177,23 @@ export class VoiceClipStore {
     if (this.get(id)?.stage === 'sending') this.patch(id, { stage: 'ready' });
   }
 
-  failDelivery(id: string, error: string): void {
-    if (this.get(id)?.stage !== 'sending') return;
-    this.patch(id, { stage: 'failed', error });
+  /**
+   * `rejected`: the host settled this command as failed and answers it that way from now on, so
+   * the next attempt needs another one.
+   */
+  failDelivery(id: string, error: string, rejected = false): void {
+    if (!this.awaitsDelivery(id)) return;
+    this.patch(id, {
+      stage: 'failed',
+      error,
+      ...(rejected ? { commandId: `mobile-voice-${this.deps.createId()}` } : {}),
+    });
     void this.save(id);
+  }
+
+  /** Went out without an answer from the agent: kept until one is seen. */
+  awaitConfirmation(id: string): void {
+    if (this.get(id)?.stage === 'sending') this.patch(id, { stage: 'unconfirmed' });
   }
 
   /** The text reached its conversation: only now is the recording deleted. */
@@ -188,8 +207,14 @@ export class VoiceClipStore {
     await Promise.all(this.writes.values());
   }
 
+  private awaitsDelivery(id: string): boolean {
+    const stage = this.get(id)?.stage;
+    return stage === 'sending' || stage === 'unconfirmed';
+  }
+
   private async readRecords(): Promise<void> {
-    const saved = await this.deps.records.load();
+    const { clips: saved, damaged } = await this.deps.records.load();
+    this.damagedRecords = damaged;
     const known = new Set(this.clips.map((clip) => clip.id));
     const restored: VoiceClip[] = [];
     for (const clip of saved) {

@@ -66,8 +66,8 @@ export interface UseLocalVoiceDictationOptions {
   hasUploadingAttachments: boolean;
   attachModalOpen: boolean;
   focused?: boolean;
-  /** Takes what the composer holds, to go out with a recording that is sent. */
-  onHoldComposer: () => VoiceClipHeldDraft;
+  /** Takes what the composer holds, for Stop & Send. Not needed where that is not offered. */
+  onHoldComposer?: () => VoiceClipHeldDraft;
 }
 
 export interface LocalVoiceDictationController {
@@ -92,25 +92,27 @@ export interface LocalVoiceDictationController {
 }
 
 /** Hands a finished recording to the app's clip store, which outlives this screen. */
-function keepDictation(
-  dictation: FinishedDictation,
-  holdComposer: () => VoiceClipHeldDraft,
-): Promise<string> {
-  const asset = extractRecordedAudioAsset(dictation.recording);
-  if (!asset) throw new Error('Recording stopped without producing an audio file.');
+function keepDictation(dictation: FinishedDictation): Promise<string> {
+  const { recording, held } = dictation;
+  const asset = extractRecordedAudioAsset(recording);
+  if (!asset && !held) throw new Error('Recording stopped without producing an audio file.');
   return voiceClips.add({
     owner: dictation.owner,
     intent: dictation.autoSend ? 'send' : 'draft',
     engine: dictation.mode,
     modelId: dictation.modelId,
-    fileUri: normalizeFileUri(asset.fileUri),
-    mimeType: asset.mimeType,
+    fileUri: asset ? normalizeFileUri(asset.fileUri) : '',
+    mimeType: asset?.mimeType ?? '',
     durationMs: dictation.durationMs,
     field: dictation.field,
-    held: dictation.autoSend && dictation.composerCurrent ? holdComposer() : null,
-    interruption: dictation.interruption,
+    held,
+    interruption: asset
+      ? dictation.interruption
+      : (dictation.interruption ?? 'The recording could not be saved.'),
   });
 }
+
+const holdNothing = (): VoiceClipHeldDraft => ({ draft: '', pastes: [], files: [] });
 
 const INITIAL_SESSION_STATE: LocalVoiceDictationSessionState = {
   phase: 'idle',
@@ -131,7 +133,7 @@ export function useLocalVoiceDictation({
   hasUploadingAttachments,
   attachModalOpen,
   focused = true,
-  onHoldComposer,
+  onHoldComposer = holdNothing,
 }: UseLocalVoiceDictationOptions): LocalVoiceDictationController {
   const audioRecorder = useAudioRecorder();
   const audioRecorderRef = useRef(audioRecorder);
@@ -249,11 +251,16 @@ export function useLocalVoiceDictation({
       getModelState: (modelId) => getVoiceAsrModelState(modelId),
       downloadModel: (modelId, onState) => downloadVoiceAsrModel(modelId, onState),
       ensurePermission: ensureMicrophonePermission,
-      keepRecording: async (dictation) =>
-        keepDictation(dictation, () => onHoldComposerRef.current()),
+      holdComposer: () => onHoldComposerRef.current(),
+      keepRecording: async (dictation) => keepDictation(dictation),
       ownsRecording: async (filename) => {
-        await voiceClips.restore();
-        return voiceClips.ownsFile(filename);
+        try {
+          await voiceClips.restore();
+          return voiceClips.ownsFile(filename);
+        } catch (cause) {
+          console.warn('[voice-dictation] Kept a recording whose owner is unknown:', cause);
+          return true;
+        }
       },
       getTempDirectory: () => FileSystem.documentDirectory,
       listDirectory: (dirUri) => FileSystem.readDirectoryAsync(dirUri),

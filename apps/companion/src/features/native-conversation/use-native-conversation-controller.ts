@@ -206,6 +206,9 @@ function useStableControllerActions(inputs: {
       holdForVoice: () => ref.current.actions.holdForVoice(),
       restoreFromVoice: (...args: Parameters<typeof inputs.actions.restoreFromVoice>) =>
         ref.current.actions.restoreFromVoice(...args),
+      addVoiceText: (transcript: string) => ref.current.actions.addVoiceText(transcript),
+      saveVoiceText: () => ref.current.actions.saveVoiceText(),
+      dropVoiceCommand: (commandId: string) => ref.current.actions.dropVoiceCommand(commandId),
       sendText: (...args: Parameters<typeof inputs.actions.sendText>) =>
         ref.current.actions.sendText(...args),
       submitCard: (...args: Parameters<typeof inputs.cards.submitCard>) =>

@@ -304,7 +304,8 @@ export function TerminalPane({
     pane: draftPane,
     recorder: voiceRecorder,
     modelId: selectedVoiceModelId,
-    draftReady: draftHydratedPane === draftPane,
+    hydratedPane: draftHydratedPane,
+    draftBusy: [isSending, isFormattingVoice, isPreparingVoiceRecorder],
     current: { transcript: voiceTranscript, draft: voiceDraft },
     onDraft: showVoiceDraft,
   });
@@ -743,8 +744,8 @@ export function TerminalPane({
       }
       await voiceRecorder.prepareRecording(VOICE_RECORDING_CONFIG);
       setVoiceMessage('Recording worker nudge. Tap stop when finished.');
-      await voiceRecorder.startRecording(VOICE_RECORDING_CONFIG);
-      recordingStarted();
+      const started = await voiceRecorder.startRecording(VOICE_RECORDING_CONFIG);
+      recordingStarted(started.fileUri);
       setVoiceTranscript('');
       setVoiceDraft('');
       setVoiceStatus('recording');

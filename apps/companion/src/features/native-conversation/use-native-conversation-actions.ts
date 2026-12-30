@@ -20,7 +20,14 @@ import {
   runCardSend,
   runComposerSend,
 } from './native-conversation-outbox';
-import { holdComposer, restoreComposer, runVoiceSend } from './native-conversation-voice';
+import {
+  addToDraft,
+  holdComposer,
+  leaveOutbox,
+  restoreComposer,
+  runVoiceSend,
+  saveDraft,
+} from './native-conversation-voice';
 import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
 import { useNativeConversationLifecycle } from './use-native-conversation-lifecycle';
@@ -235,8 +242,10 @@ export function useNativeConversationActions(input: UseNativeConversationActions
   const send = (delivery?: 'steer', overrideText?: string, format?: (t: string) => string) =>
     runComposerSend(ctx, delivery, overrideText, format);
   /** Sends a transcribed recording; the composer keeps what is being typed. */
-  const sendVoice = (clip: VoiceClip, format?: (t: string) => string) =>
-    runVoiceSend(ctx, clip, format);
+  const sendVoice = (clip: VoiceClip) => runVoiceSend(ctx, clip);
+  const addVoiceText = (transcript: string) => addToDraft(ctx, transcript);
+  const saveVoiceText = () => saveDraft(ctx);
+  const dropVoiceCommand = (commandId: string) => leaveOutbox(ctx, commandId);
   const holdForVoice = () => holdComposer(ctx);
   const restoreFromVoice = (held: VoiceClipHeldDraft) => restoreComposer(ctx, held);
   const sendText = (text: string) => runCardSend(ctx, text);
@@ -280,6 +289,9 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     sendVoice,
     holdForVoice,
     restoreFromVoice,
+    addVoiceText,
+    saveVoiceText,
+    dropVoiceCommand,
     sendText,
     sendTextRef,
     retry,

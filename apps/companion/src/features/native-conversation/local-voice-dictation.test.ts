@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { DictationRecordingConfig } from './device-dictation-config';
 import type { GatewayCompressedRecordingConfig } from './gateway-voice-dictation';
 import {
   buildDictationTempFilename,
@@ -22,7 +23,6 @@ import {
 import {
   createLocalVoiceDictationSession,
   type DictationModelSnapshot,
-  type DictationRecordingConfig,
   type DictationRecordingResult,
   type FinishedDictation,
   type LocalVoiceDictationContext,
@@ -93,6 +93,7 @@ function createHarness(overrides?: {
       permissionCalls += 1;
       return { granted: true };
     },
+    holdComposer: () => ({ draft: 'typed first', pastes: [], files: [] }),
     keepRecording: async (dictation) => {
       kept.push(dictation);
     },
@@ -449,12 +450,14 @@ test('a recording the user did not end is kept, and only Cancel deletes it', asy
   assert.equal(cancelled.deletedFiles.length, 1);
 });
 
-test('a conversation switch while the recorder stops does not take the next composer', async () => {
+test('Stop & Send takes the composer at the press, before another conversation can open', async () => {
   let live = 'local:session-1';
+  let composer = 'typed for the first';
   const stopGate = createDeferred<DictationRecordingResult>();
   const h = createHarness({
     deps: {
       getCurrentSessionScope: () => live,
+      holdComposer: () => ({ draft: composer, pastes: [], files: [] }),
       getRecorder: () => ({
         startRecording: async () => undefined,
         stopRecording: () => stopGate.promise,
@@ -465,12 +468,32 @@ test('a conversation switch while the recorder stops does not take the next comp
   await h.session.start();
   const stopped = h.session.stop(true);
   live = 'local:session-2';
+  composer = 'typed for the second';
   h.session.updateContext({ ...h.context, sessionScope: live });
   stopGate.resolve({ fileUri: 'file:///docs/a.wav' });
   await stopped;
   assert.equal(h.kept.length, 1);
   assert.equal(h.kept[0]!.owner.scope, 'local:session-1');
-  assert.equal(h.kept[0]!.composerCurrent, false);
+  assert.equal(h.kept[0]!.held?.draft, 'typed for the first');
+});
+
+test('a recorder that fails at Stop & Send still keeps what the composer held', async () => {
+  const h = createHarness({
+    deps: {
+      getRecorder: () => ({
+        startRecording: async () => undefined,
+        stopRecording: async () => {
+          throw new Error('disk full');
+        },
+      }),
+    },
+  });
+  await h.session.initialize();
+  await h.session.start();
+  await h.session.stop(true);
+  assert.equal(h.kept[0]?.recording, null);
+  assert.equal(h.kept[0]?.held?.draft, 'typed first');
+  assert.match(h.kept[0]?.interruption ?? '', /could not be saved: disk full/);
 });
 
 test('a recording the OS ended first is found on disk by its name', async () => {
@@ -489,7 +512,7 @@ test('a recording the OS ended first is found on disk by its name', async () => 
   });
   await h.session.start();
   await h.session.stop(false);
-  assert.equal(h.kept[0]?.recording.fileUri, `file:///docs/${h.startedConfigs[0]!.filename}.m4a`);
+  assert.equal(h.kept[0]?.recording?.fileUri, `file:///docs/${h.startedConfigs[0]!.filename}.m4a`);
 });
 
 test('cancelling or blurring while startRecording is in flight immediately stops and deletes the newly started recording', async () => {
@@ -897,7 +920,7 @@ test('gateway compressed mode records AAC without Sherpa model, and hands the cl
   await gatewayHarness.session.stop(false);
   assert.equal(gatewayHarness.session.getState().phase, 'idle');
   assert.equal(gatewayHarness.kept[0]?.mode, 'gateway');
-  assert.match(gatewayHarness.kept[0]?.recording.compression?.compressedFileUri ?? '', /\.m4a$/);
+  assert.match(gatewayHarness.kept[0]?.recording?.compression?.compressedFileUri ?? '', /\.m4a$/);
   assert.deepEqual(gatewayHarness.deletedFiles, []);
 
   // Unavailable gateway reason fails cleanly before opening microphone

@@ -8,6 +8,7 @@ export interface VoiceClipCells {
   clips: readonly VoiceClip[];
   gatewayAllowed: boolean;
   onDiscard: (clipId: string) => void;
+  onUse?: (clipId: string) => void;
 }
 
 const VoiceClipCellsContext = createContext<VoiceClipCells | null>(null);

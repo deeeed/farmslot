@@ -5,6 +5,8 @@ import type {
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
 
+export const VOICE_MESSAGE_SLOT = '\uE000voice-message\uE000';
+
 export type VoiceClipEngine = 'gateway' | 'device';
 
 /** `send`: goes out as a message once transcribed. `draft`: its text joins the composer. */
@@ -18,6 +20,8 @@ export type VoiceClipStage =
   /** Transcribed: waits for its conversation to take the text. */
   | 'ready'
   | 'sending'
+  /** The host took it, but the agent has not said it has it. */
+  | 'unconfirmed'
   | 'failed';
 
 /** Whose recording it is: it is only shown to, and uploaded for, the same gateway and person. */
@@ -35,6 +39,11 @@ export interface VoiceClipHeldDraft {
   pastes: ComposerPaste[];
   reply?: ComposerReplyTarget;
   files: CompanionDraftAttachment[];
+  /**
+   * What Co-Pilot wraps around the message, with `VOICE_MESSAGE_SLOT` in its place: the screen the
+   * user spoke on, not the one that is open when the message goes out.
+   */
+  wrapper?: string;
 }
 
 export interface VoiceClip extends VoiceClipOwner {
@@ -45,6 +54,7 @@ export interface VoiceClip extends VoiceClipOwner {
   engine: VoiceClipEngine;
   /** The on-device model checked when recording began. */
   modelId: string | null;
+  /** Empty when the recorder failed and only the typed part could be kept. */
   fileUri: string;
   mimeType: string;
   durationMs: number;
@@ -62,24 +72,33 @@ export interface VoiceClip extends VoiceClipOwner {
   unsaved: boolean;
 }
 
+/**
+ * Whether to show a clip to this owner. One recorded before the gateway said who is signed in
+ * belongs to the profile; it is shown, but `voiceClipMayUpload` keeps it on this device.
+ */
 export function voiceClipOwnedBy(clip: VoiceClipOwner, owner: VoiceClipOwner): boolean {
-  return clip.scope === owner.scope && voiceClipSameAccount(clip, owner);
-}
-
-export function voiceClipSameAccount(
-  clip: Pick<VoiceClipOwner, 'gatewayKey' | 'principalId'>,
-  owner: Pick<VoiceClipOwner, 'gatewayKey' | 'principalId'>,
-): boolean {
   return (
+    clip.scope === owner.scope &&
     clip.gatewayKey === owner.gatewayKey &&
-    (clip.principalId === null ||
-      owner.principalId === null ||
-      clip.principalId === owner.principalId)
+    (clip.principalId === null || clip.principalId === owner.principalId)
   );
 }
 
+/** A recording goes only to the gateway and the person it was made for, both known. */
+export function voiceClipMayUpload(
+  clip: Pick<VoiceClipOwner, 'gatewayKey' | 'principalId'>,
+  account: Pick<VoiceClipOwner, 'gatewayKey' | 'principalId'>,
+): boolean {
+  return clip.gatewayKey === account.gatewayKey && clip.principalId === account.principalId;
+}
+
+export function voiceClipHasRecording(clip: Pick<VoiceClip, 'fileUri'>): boolean {
+  return clip.fileUri !== '';
+}
+
+/** Still moving on its own. */
 export function voiceClipInProgress(clip: Pick<VoiceClip, 'stage'>): boolean {
-  return clip.stage !== 'failed';
+  return clip.stage !== 'failed' && clip.stage !== 'unconfirmed';
 }
 
 /**
@@ -107,6 +126,8 @@ export function voiceClipStageLabel(clip: VoiceClip): string {
       return clip.intent === 'send' ? 'Waiting to send…' : 'Adding to your draft…';
     case 'sending':
       return 'Sending…';
+    case 'unconfirmed':
+      return 'Sent. Waiting for the agent to confirm it…';
     case 'failed':
       return clip.error ?? 'Voice message failed.';
   }

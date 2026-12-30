@@ -13,8 +13,8 @@ import {
   TEST_RECORDING,
 } from '../voice-clips/voice-clips.fixtures';
 
-import type { VoiceSendOutcome } from './native-conversation-voice';
 import type { useNativeVoiceClips } from './use-native-voice-clips';
+import type { VoiceSendOutcome } from './voice-send-outcome';
 
 Object.assign(globalThis, { __DEV__: false, IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -53,6 +53,8 @@ async function withConversation(
     sent: VoiceClip[];
     drafts: string[];
     restored: unknown[];
+    dropped: string[];
+    failSaves: (fail: boolean) => void;
     answerSend: (outcome: VoiceSendOutcome) => void;
   }) => Promise<void>,
 ) {
@@ -62,6 +64,8 @@ async function withConversation(
   const sent: VoiceClip[] = [];
   const drafts: string[] = [];
   const restored: unknown[] = [];
+  const dropped: string[] = [];
+  let saveFails = false;
   let outcome: VoiceSendOutcome = { status: 'sent' };
   let result!: ReturnType<typeof useNativeVoiceClips>;
   const actions: Params['actions'] = {
@@ -69,8 +73,11 @@ async function withConversation(
       sent.push(clip);
       return outcome;
     },
-    setDraft: (value: string) => void drafts.push(value),
-    saveDraft: async () => undefined,
+    addVoiceText: (transcript: string) => void drafts.push(transcript),
+    saveVoiceText: async () => {
+      if (saveFails) throw new Error('disk full');
+    },
+    dropVoiceCommand: async (commandId: string) => void dropped.push(commandId),
     restoreFromVoice: (held: unknown) => void restored.push(held),
   };
   const Host = ({ scope, vm }: { scope: string; vm: Params['vm'] }) => {
@@ -85,7 +92,6 @@ async function withConversation(
             React.createElement(Host, {
               scope,
               vm: {
-                draft: '',
                 events: [],
                 commands: [],
                 writable: true,
@@ -101,12 +107,15 @@ async function withConversation(
       sent,
       drafts,
       restored,
+      dropped,
+      failSaves: (fail) => (saveFails = fail),
       answerSend: (next) => (outcome = next),
     });
   } finally {
     await act(async () => root.unmount());
     dom.restore();
     for (const clip of store.getSnapshot()) store.discard(clip.id);
+    await store.settled();
     removed.length = 0;
     answers = [];
   }
@@ -122,7 +131,7 @@ test('a transcribed clip is sent once, and its recording deleted only after the 
   await withConversation(async ({ show, current, sent, answerSend }) => {
     await show(HERE);
     answers = ['ship it'];
-    answerSend({ status: 'failed', error: 'Not confirmed' });
+    answerSend({ status: 'failed', error: 'Not confirmed', rejected: false });
     await add();
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.transcript, 'ship it');
@@ -184,27 +193,74 @@ test('clips go out in the order they were spoken, and a failed one holds up none
   });
 });
 
-test('a clip for the draft joins what was typed meanwhile', async () => {
-  await withConversation(async ({ show, sent, drafts }) => {
-    await show(HERE, { draft: 'typed meanwhile' });
+test('text for the draft is added once, and its recording kept until the draft is saved', async () => {
+  await withConversation(async ({ show, sent, drafts, failSaves }) => {
+    await show(HERE);
     answers = ['and spoken'];
+    failSaves(true);
     await add({ intent: 'draft' });
-    assert.deepEqual([sent.length, drafts], [0, ['typed meanwhile and spoken']]);
-    assert.deepEqual(store.getSnapshot(), []);
+    const [clip] = store.getSnapshot();
+    assert.match(clip?.error ?? '', /could not be saved: disk full/);
+    assert.deepEqual(removed, []);
+    failSaves(false);
+    await act(async () => {
+      store.retry(clip!.id);
+      await flush();
+    });
+    assert.deepEqual([sent.length, drafts], [0, ['and spoken']]);
+    assert.deepEqual([store.getSnapshot(), removed], [[], [TEST_RECORDING.fileUri]]);
+  });
+});
+
+test('only proof that the agent has the message ends its clip', async () => {
+  await withConversation(async ({ show, current, sent, answerSend }) => {
+    await show(HERE);
+    const receipt = (commandId: string, change: object) => ({
+      commandId,
+      generation: 'g',
+      state: 'pending' as const,
+      submitted: true,
+      accepted: false,
+      ...change,
+    });
+    answers = ['first', 'second'];
+    answerSend({ status: 'unconfirmed' });
+    await add();
+    const first = store.getSnapshot()[0]!;
+    assert.equal(first.stage, 'unconfirmed');
+    await show(HERE, { commands: [receipt(first.commandId, {})] });
+    assert.deepEqual(removed, [], 'submitted is not accepted');
+
+    // The agent refused it: the clip can go out again, as a new command.
+    await show(HERE, { commands: [receipt(first.commandId, { state: 'failed' })] });
+    const refused = store.getSnapshot()[0]!;
+    assert.equal(refused.stage, 'failed');
+    assert.notEqual(refused.commandId, first.commandId);
+    assert.deepEqual(removed, []);
+    await act(async () => {
+      store.retry(refused.id);
+      await flush();
+    });
+    assert.equal(sent.at(-1)?.commandId, refused.commandId);
+    await show(HERE, { commands: [receipt(refused.commandId, { accepted: true })] });
+    assert.equal(current().clipIds, '');
+    assert.deepEqual(removed, [TEST_RECORDING.fileUri]);
   });
 });
 
 test('Discard gives back what the composer held; a message that did arrive ends its clip', async () => {
-  await withConversation(async ({ show, current, restored, answerSend }) => {
+  await withConversation(async ({ show, current, restored, dropped, answerSend }) => {
     const held = { draft: 'typed first', pastes: [], files: [] };
     await show(HERE);
     await add({ held });
-    await act(async () => current().cells.onDiscard(store.getSnapshot()[0]!.id));
+    const discarded = store.getSnapshot()[0]!;
+    await act(async () => current().cells.onDiscard(discarded.id));
     assert.deepEqual(restored, [held]);
+    assert.deepEqual(dropped, [discarded.commandId], 'and its copy in the saved outbox');
     assert.deepEqual(store.getSnapshot(), []);
 
     answers = ['arrived'];
-    answerSend({ status: 'failed', error: 'No answer' });
+    answerSend({ status: 'failed', error: 'No answer', rejected: false });
     await add();
     const { commandId } = store.getSnapshot()[0]!;
     const receipt = {

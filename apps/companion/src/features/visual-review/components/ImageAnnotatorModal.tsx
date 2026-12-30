@@ -29,6 +29,7 @@ import { VISUAL_REVIEW_PALETTE } from '../../../lib/visual-review';
 import { useConnectionStore } from '../../../store/connection';
 import { NativeVoiceDictationBar } from '../../native-conversation/components/NativeVoiceDictationBar';
 import { useLocalVoiceDictation } from '../../native-conversation/use-local-voice-dictation';
+import { VoiceClipList } from '../../voice-clips/components/VoiceClipList';
 import { visualReviewStyles } from '../styles/visual-review.styles';
 import {
   buildUniversalAnnotatorResult,
@@ -38,14 +39,14 @@ import {
   type UniversalAnnotatorResult,
   universalAnnotatorSelectedAnnotation,
 } from '../universal-annotator-state';
-
-import { AnnotationCanvas } from './AnnotationCanvas';
-import { AnnotationInspector } from './AnnotationInspector';
 import {
   ANNOTATOR_CLIP_SCOPE,
   annotatorClipField,
-  AnnotatorVoiceClips,
-} from './AnnotatorVoiceClips';
+  useAnnotatorVoiceClips,
+} from '../use-annotator-voice-clips';
+
+import { AnnotationCanvas } from './AnnotationCanvas';
+import { AnnotationInspector } from './AnnotationInspector';
 
 export type ImageAnnotatorModalResult = UniversalAnnotatorResult;
 
@@ -70,7 +71,6 @@ function extractHttpHeaders(value: unknown): ArtifactHttpHeaders | undefined {
 }
 
 const NOOP = () => undefined;
-const HOLD_NOTHING = () => ({ draft: '', pastes: [], files: [] });
 
 function AnnotatorVoiceDictationControl({
   sessionScope,
@@ -80,7 +80,7 @@ function AnnotatorVoiceDictationControl({
   compact = false,
 }: {
   sessionScope: string;
-  field?: string;
+  field: string;
   label: string;
   disabled: boolean;
   compact?: boolean;
@@ -95,7 +95,6 @@ function AnnotatorVoiceDictationControl({
     hasUploadingAttachments: false,
     attachModalOpen: false,
     focused: true,
-    onHoldComposer: HOLD_NOTHING,
   });
 
   return (
@@ -236,6 +235,16 @@ export function ImageAnnotatorModal({
     setErrorMessage(null);
   }, [visible, targetIdentity, target?.width, target?.height]);
 
+  // After the effect above, which clears the notes when an image opens.
+  const voiceNotes = useAnnotatorVoiceClips({
+    visible,
+    targetIdentity,
+    state,
+    busy: Boolean(busyAction),
+    dispatch,
+  });
+  const { deliverSpoken } = voiceNotes;
+
   const verifiedImage = useArtifactImageSource(target?.uri ?? '', target?.headers, {
     path: target?.artifactPath ?? target?.label ?? '',
     sha256: target?.sha256,
@@ -304,7 +313,7 @@ export function ImageAnnotatorModal({
     setBusyAction('primary');
     setStatusMessage(null);
     try {
-      await onSubmit(result);
+      await deliverSpoken(() => onSubmit(result));
     } catch (cause) {
       if (mountedRef.current) {
         setErrorMessage(cause instanceof Error ? cause.message : String(cause));
@@ -313,7 +322,7 @@ export function ImageAnnotatorModal({
       busyRef.current = false;
       if (mountedRef.current) setBusyAction(null);
     }
-  }, [onSubmit, primaryActionDisabledReason, buildResultOrWarn]);
+  }, [onSubmit, primaryActionDisabledReason, buildResultOrWarn, deliverSpoken]);
 
   const handleSecondary = useCallback(async () => {
     if (!onSecondaryAction || busyRef.current) return;
@@ -323,7 +332,7 @@ export function ImageAnnotatorModal({
     setBusyAction('secondary');
     setStatusMessage(null);
     try {
-      await onSecondaryAction(result);
+      await deliverSpoken(() => onSecondaryAction(result));
     } catch (cause) {
       if (mountedRef.current) {
         setErrorMessage(cause instanceof Error ? cause.message : String(cause));
@@ -332,13 +341,13 @@ export function ImageAnnotatorModal({
       busyRef.current = false;
       if (mountedRef.current) setBusyAction(null);
     }
-  }, [onSecondaryAction, buildResultOrWarn]);
+  }, [onSecondaryAction, buildResultOrWarn, deliverSpoken]);
 
   const handleCopy = useCallback(async () => {
     const result = buildResultOrWarn();
     if (!result) return;
     try {
-      await Clipboard.setStringAsync(result.markdown);
+      await deliverSpoken(() => Clipboard.setStringAsync(result.markdown));
       if (mountedRef.current) {
         setStatusMessage('Copied structured visual feedback to clipboard.');
       }
@@ -347,7 +356,7 @@ export function ImageAnnotatorModal({
         setErrorMessage(cause instanceof Error ? cause.message : String(cause));
       }
     }
-  }, [buildResultOrWarn]);
+  }, [buildResultOrWarn, deliverSpoken]);
 
   const handleRequestClose = useCallback(() => {
     if (busyAction) return;
@@ -720,15 +729,11 @@ export function ImageAnnotatorModal({
                     dispatch({ type: 'set-overall-note', body });
                   }}
                 />
-                <AnnotatorVoiceClips
-                  targetIdentity={targetIdentity}
-                  state={state}
-                  disabled={Boolean(busyAction)}
-                  dispatch={dispatch}
-                />
+                <VoiceClipList {...voiceNotes.cells} />
                 {voiceDictationAvailable && !selectedAnnotation ? (
                   <AnnotatorVoiceDictationControl
                     sessionScope={`universal-annotator:${targetIdentity}:overall`}
+                    field={annotatorClipField(targetIdentity)}
                     label="overall note"
                     disabled={Boolean(busyAction)}
                     compact

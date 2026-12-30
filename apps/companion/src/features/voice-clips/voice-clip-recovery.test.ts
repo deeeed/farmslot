@@ -8,6 +8,7 @@ import path from 'node:path';
 import test, { after, beforeEach, mock } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import type { VoiceClipOwner } from './voice-clip';
 import type { VoiceClipStoreDeps } from './voice-clip-store';
 import { flush, TEST_CLIP_OWNER, TEST_RECORDING } from './voice-clips.fixtures';
 
@@ -88,8 +89,11 @@ mock.module('../../lib/voice-copilot', {
   },
 });
 mock.module('@react-native-async-storage/async-storage', {
-  defaultExport: { getItem: async () => null },
+  defaultExport: {
+    getItem: async (key: string) => (key.includes('engine') ? enginePreference : null),
+  },
 });
+let enginePreference: string | null = null;
 const connection = {
   activeProfileId: TEST_CLIP_OWNER.gatewayKey,
   principalId: TEST_CLIP_OWNER.principalId as string | null,
@@ -186,6 +190,7 @@ beforeEach(async () => {
   rmSync(documents, { recursive: true, force: true });
   await fs.mkdir(documents);
   uploads.length = 0;
+  enginePreference = null;
   conversions.length = 0;
   localRequests.length = 0;
   localResult = { status: 'transcript_ready', transcript: 'said on the device', message: '' };
@@ -336,9 +341,9 @@ test('Discard stops a retry that is waiting and deletes the recording', async ()
   assert.equal(uploads.length, 0);
 });
 
-test('a recording is never uploaded to another gateway or person', async () => {
+test('a recording is never uploaded to another gateway or person, nor before both are known', async () => {
   await startGateway();
-  for (const change of [{ activeProfileId: 'profile-2' }, { principalId: 'owner-2' }]) {
+  const refused = async (change: object, clipOwner = TEST_CLIP_OWNER as VoiceClipOwner) => {
     Object.assign(connection, {
       activeProfileId: TEST_CLIP_OWNER.gatewayKey,
       principalId: TEST_CLIP_OWNER.principalId,
@@ -346,11 +351,32 @@ test('a recording is never uploaded to another gateway or person', async () => {
     });
     const store = await createStore();
     const failed = stagesUntil(store, 'failed');
-    const id = await store.add(record());
+    const id = await store.add({ ...record(), owner: clipOwner });
     await failed;
-    assert.match(store.get(id)?.error ?? '', /Switch back to the gateway/);
     assert.equal(audioFiles().length, 1);
-  }
+    return store.get(id)?.error ?? '';
+  };
+  assert.match(await refused({ activeProfileId: 'profile-2' }), /Switch back to the gateway/);
+  assert.match(await refused({ principalId: 'owner-2' }), /another person/);
+  assert.match(await refused({ principalId: null }), /Not signed in/);
+  assert.match(
+    await refused({}, { ...TEST_CLIP_OWNER, principalId: null }),
+    /before sign-in was confirmed/,
+  );
+  assert.equal(uploads.length, 0);
+});
+
+test('choosing on-device only stops the retries of an upload that failed', async () => {
+  const store = await createStore({
+    wait: async () => {
+      enginePreference = 'device';
+      if (!server) await startGateway();
+    },
+  });
+  const failed = stagesUntil(store, 'failed');
+  await store.add(record());
+  await failed;
+  assert.match(store.getSnapshot()[0]?.error ?? '', /on-device only/);
   assert.equal(uploads.length, 0);
 });
 
@@ -375,14 +401,36 @@ test('an update that moved the app’s directory does not lose the recording', a
   const saved = JSON.parse(await fs.readFile(file, 'utf8')) as { fileUri: string };
   saved.fileUri = 'file:///old-container/Documents/farmslot-voice-dictation-1-1.m4a';
   await fs.writeFile(file, JSON.stringify(saved));
-  await fs.writeFile(path.join(documents, 'voice-clips', 'broken.json'), '{');
-  const warn = mock.method(console, 'warn', () => undefined);
   const reopened = await createStore();
   await reopened.restore();
-  warn.mock.restore();
-  assert.equal(warn.mock.callCount(), 1, 'the unreadable record is reported');
   assert.equal(
     reopened.getSnapshot()[0]?.fileUri,
     `${documentUri}farmslot-voice-dictation-1-1.m4a`,
   );
+});
+
+test('a record cut off while it was written costs neither the clip nor any recording', async () => {
+  const store = await createStore();
+  const failed = stagesUntil(store, 'failed');
+  await store.add(record());
+  await failed;
+  await store.settled();
+  const [name] = recordFiles();
+  const [, id, revision] = /^(.+)\.(\d+)\.json$/.exec(name!)!;
+  const records = path.join(documents, 'voice-clips');
+  // The app died while it wrote the next revision.
+  await fs.writeFile(path.join(records, `${id}.${Number(revision) + 1}.json`), '{"id":');
+  const warn = mock.method(console, 'warn', () => undefined);
+  const reopened = await createStore();
+  await reopened.restore();
+  assert.equal(reopened.getSnapshot()[0]?.id, id);
+  assert.equal(reopened.ownsFile('farmslot-voice-dictation-9-9.wav'), false);
+
+  // No whole revision is left: any file may be the one it named, so the sweep takes none.
+  await fs.rm(path.join(records, name!));
+  const damaged = await createStore();
+  await damaged.restore();
+  warn.mock.restore();
+  assert.deepEqual(damaged.getSnapshot(), []);
+  assert.equal(damaged.ownsFile('farmslot-voice-dictation-1-1.m4a'), true);
 });

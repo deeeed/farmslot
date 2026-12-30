@@ -14,10 +14,12 @@ import { useConnectionStore } from '../../store/connection';
 import {
   type BinaryUploadResult,
   GatewayUploadTimeoutError,
+  normalizeVoiceDictationEngine,
   transcribeAudioViaGateway,
+  VOICE_DICTATION_ENGINE_STORAGE_KEY,
 } from '../native-conversation/gateway-voice-dictation';
 
-import { type VoiceClip, voiceClipSameAccount } from './voice-clip';
+import { type VoiceClip, voiceClipMayUpload } from './voice-clip';
 import { normalizeFileUri, VOICE_CLIP_WAV_PREFIX } from './voice-clip-records';
 import type { VoiceClipStoreDeps } from './voice-clip-store';
 
@@ -82,27 +84,41 @@ async function uploadClip(
   }
 }
 
+const refusal = (message: string, retryable = false) => ({
+  status: 'error' as const,
+  transcript: '',
+  message,
+  retryable,
+});
+
+/** Why this clip may not leave the device now, checked again before every attempt. */
+async function uploadRefusal(clip: VoiceClip) {
+  const engine = await AsyncStorage.getItem(VOICE_DICTATION_ENGINE_STORAGE_KEY);
+  if (normalizeVoiceDictationEngine(engine) === 'device')
+    return refusal('Voice is set to on-device only in Settings. Transcribe this one locally.');
+  const account = currentVoiceClipAccount();
+  if (voiceClipMayUpload(clip, account)) return null;
+  if (clip.gatewayKey !== account.gatewayKey)
+    return refusal('Switch back to the gateway this was recorded for, then retry.');
+  if (clip.principalId === null)
+    return refusal('Recorded before sign-in was confirmed. Transcribe this one locally.');
+  // Signing in again takes a moment after a gateway restart.
+  if (account.principalId === null) return refusal('Not signed in to the gateway.', true);
+  return refusal('This was recorded by another person. Sign in as them to send it.');
+}
+
 export const transcribeClipOnGateway: VoiceClipStoreDeps['transcribeOnGateway'] = async (
   clip,
   options,
 ) => {
-  // Read for each attempt: a reconnect may have refreshed the sign-in.
-  const connection = useConnectionStore.getState();
-  if (!voiceClipSameAccount(clip, currentVoiceClipAccount())) {
-    return {
-      status: 'error',
-      transcript: '',
-      message: 'Switch back to the gateway this was recorded for, then retry.',
-    };
-  }
+  const refused = await uploadRefusal(clip);
+  if (refused) return refused;
   const file = await FileSystem.getInfoAsync(clip.fileUri);
-  if (!file.exists) {
-    return {
-      status: 'error',
-      transcript: '',
-      message: 'The recording file is missing from this device.',
-    };
-  }
+  if (!file.exists) return refusal('The recording file is missing from this device.');
+  // Read last, right before the request, and for each attempt: a reconnect refreshes the sign-in.
+  const connection = useConnectionStore.getState();
+  if (!voiceClipMayUpload(clip, currentVoiceClipAccount()))
+    return refusal('The gateway or sign-in changed. Retry when it is back.');
   return transcribeAudioViaGateway({
     recording: { fileUri: clip.fileUri, mimeType: clip.mimeType, size: file.size },
     gatewayWsUrl: connection.gatewayUrl,

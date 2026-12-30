@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { useConnectionStore } from '../../store/connection';
 import {
@@ -8,19 +8,20 @@ import {
   VOICE_DICTATION_ENGINE_STORAGE_KEY,
 } from '../native-conversation/gateway-voice-dictation';
 
-import type { VoiceClipCells } from './components/VoiceClipCell';
-import {
-  nextVoiceClipToDeliver,
-  type VoiceClip,
-  voiceClipOwnedBy,
-  type VoiceClipOwner,
-} from './voice-clip';
+import { type VoiceClip, voiceClipOwnedBy, type VoiceClipOwner } from './voice-clip';
 import { voiceClips } from './voice-clips';
 
 /** Who a recording made in this conversation or pane belongs to. */
 export function useVoiceClipOwner(scope: string): VoiceClipOwner {
   const gatewayKey = useConnectionStore((state) => state.activeProfileId || state.gatewayUrl);
-  const principalId = useConnectionStore((state) => state.principalId);
+  // Before the gateway answers, the person whose saved login this app starts with.
+  const principalId = useConnectionStore((state) => {
+    const { startupWorkspace: start, activeProfileId } = state;
+    return (
+      state.principalId ??
+      (start?.profileId && start.profileId === activeProfileId ? start.principalId : null)
+    );
+  });
   return useMemo(() => ({ scope, gatewayKey, principalId }), [scope, gatewayKey, principalId]);
 }
 
@@ -61,34 +62,4 @@ export function useGatewayTranscriptionAllowed(): boolean {
     };
   }, []);
   return allowed;
-}
-
-/**
- * The recordings of a screen whose dictation only fills text fields. A transcribed one is handed
- * to `onText`, and deleted once that resolves.
- */
-export function useVoiceClipText(
-  owner: VoiceClipOwner,
-  ready: boolean,
-  onText: (transcript: string, clip: VoiceClip) => Promise<void> | void,
-): VoiceClipCells {
-  const clips = useVoiceClips(owner);
-  const gatewayAllowed = useGatewayTranscriptionAllowed();
-  const onTextRef = useRef(onText);
-  onTextRef.current = onText;
-  const next = ready ? nextVoiceClipToDeliver(clips) : undefined;
-  useEffect(() => {
-    if (!next || !voiceClips.beginDelivery(next.id)) return;
-    void (async () => {
-      try {
-        await onTextRef.current(next.transcript ?? '', next);
-        voiceClips.complete(next.id);
-      } catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        voiceClips.failDelivery(next.id, `Its text could not be saved: ${message}`);
-      }
-    })();
-  }, [next]);
-  const onDiscard = useCallback((clipId: string) => void voiceClips.discard(clipId), []);
-  return useMemo(() => ({ clips, gatewayAllowed, onDiscard }), [clips, gatewayAllowed, onDiscard]);
 }

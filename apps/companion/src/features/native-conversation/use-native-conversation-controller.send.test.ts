@@ -18,10 +18,10 @@ import {
   createNativeConversationStorage,
   nativeConversationStorageKey,
 } from '../../lib/native-conversation-storage';
-import type { VoiceClip } from '../voice-clips/voice-clip';
+import { VOICE_MESSAGE_SLOT, type VoiceClip } from '../voice-clips/voice-clip';
 import { TEST_RECORDING } from '../voice-clips/voice-clips.fixtures';
 
-import type { VoiceSendOutcome } from './native-conversation-voice';
+import type { VoiceSendOutcome } from './voice-send-outcome';
 
 let connectionStatus: 'connected' | 'disconnected' = 'connected';
 let hasClient = true;
@@ -31,6 +31,8 @@ const createRequests: unknown[] = [];
 let uploadGate: Promise<void> | undefined;
 /** Holds or fails one message's delivery, by its text. */
 const deliveries = new Map<unknown, Promise<void>>();
+/** What the host's receipt says about a message, when a test cares. */
+let sendReceipt: object = {};
 let resumedSession: NativeSessionReadResult['session'] | undefined;
 
 const mockClient = {
@@ -49,7 +51,12 @@ const mockClient = {
       return { ...params, kind: 'document', receivedBytes: params.byteLength, complete: true };
     }
     if (method === Methods.NATIVE_SESSION_SEND) await deliveries.get(params.text);
-    return { commandId: String(params.commandId ?? 'cmd-1'), submitted: true, queued: false };
+    return {
+      commandId: String(params.commandId ?? 'cmd-1'),
+      submitted: true,
+      queued: false,
+      ...sendReceipt,
+    };
   },
 };
 
@@ -512,6 +519,7 @@ async function withMountedController(
     );
   } finally {
     deliveries.clear();
+    sendReceipt = {};
     await act(async () => root.unmount());
     dom.restore();
   }
@@ -666,6 +674,8 @@ const spokenClip = (sessionId: string, change: Partial<VoiceClip> = {}): VoiceCl
   ...change,
 });
 
+const ACCEPTED = { state: 'accepted', accepted: true };
+
 test('a voice message takes what the composer held, and leaves what is typed next alone', async () => {
   await withMountedController('copilot-session', async (current) => {
     await act(async () => {
@@ -682,11 +692,17 @@ test('a voice message takes what the composer held, and leaves what is typed nex
     await act(async () => current().actions.setDraft('the next message'));
 
     let outcome: unknown;
+    sendReceipt = ACCEPTED;
     await act(async () => {
-      outcome = await current().actions.sendVoice(spokenClip('copilot-session', { held }));
+      const wrapper = `Screen: run A\n\n${VOICE_MESSAGE_SLOT}`;
+      outcome = await current().actions.sendVoice(
+        spokenClip('copilot-session', { held: { ...held, wrapper } }),
+      );
     });
     assert.deepEqual(outcome, { status: 'sent' });
-    assert.deepEqual(sentTexts(), ['a wall of logs\n\nReview PR 42 and run the tests']);
+    assert.deepEqual(sentTexts(), [
+      'Screen: run A\n\na wall of logs\n\nReview PR 42 and run the tests',
+    ]);
     assert.equal(current().viewModel.draft, 'the next message');
 
     await act(async () => current().actions.restoreFromVoice(held));
@@ -708,10 +724,12 @@ test('an unconfirmed voice message is retried with the same command and leaves n
     assert.deepEqual(await send(), {
       status: 'failed',
       error: 'Not confirmed as sent: Connection closed',
+      rejected: false,
     });
     assert.deepEqual(current().viewModel.outbox, []);
     assert.deepEqual(savedOutbox('copilot-session'), []);
     deliveries.clear();
+    sendReceipt = ACCEPTED;
     assert.deepEqual(await send(), { status: 'sent' });
     assert.deepEqual(
       sentRequests
@@ -719,6 +737,25 @@ test('an unconfirmed voice message is retried with the same command and leaves n
         .map((req) => req.params.commandId),
       ['mobile-voice-clip', 'mobile-voice-clip'],
     );
+  });
+});
+
+test('an answer without acceptance is no delivery, and a settled failure is told apart', async () => {
+  await withMountedController('copilot-session', async (current) => {
+    const send = async (receipt: object) => {
+      sendReceipt = receipt;
+      let outcome!: VoiceSendOutcome;
+      await act(async () => {
+        outcome = await current().actions.sendVoice(
+          spokenClip('copilot-session', { commandId: `voice-${JSON.stringify(receipt)}` }),
+        );
+      });
+      return outcome.status === 'failed' ? `failed:${outcome.rejected}` : outcome.status;
+    };
+    assert.equal(await send({ state: 'pending', accepted: false }), 'unconfirmed');
+    assert.equal(await send({ state: 'unknown', accepted: false }), 'unconfirmed');
+    assert.equal(await send({ state: 'pending', submitted: false, queued: true }), 'sent');
+    assert.equal(await send({ state: 'failed', submitted: false, accepted: false }), 'failed:true');
   });
 });
 

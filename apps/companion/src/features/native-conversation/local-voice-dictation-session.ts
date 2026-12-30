@@ -1,8 +1,12 @@
 import type { StartRecordingErrorCode } from '@siteed/audio-studio';
 
 import type { VoiceAsrModelSource, VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
-import type { VoiceClipOwner } from '../voice-clips/voice-clip';
+import type { VoiceClipHeldDraft, VoiceClipOwner } from '../voice-clips/voice-clip';
 
+import {
+  buildDeviceDictationRecordingConfig,
+  type DictationRecordingConfig,
+} from './device-dictation-config';
 import {
   buildGatewayDictationRecordingConfig,
   type GatewayCompressedRecordingConfig,
@@ -34,15 +38,16 @@ export interface DictationRecordingResult extends GatewayRecordingResultLike {
 
 /** A finished recording, handed over to be kept until its text is delivered. */
 export interface FinishedDictation {
-  recording: DictationRecordingResult;
+  /** Null when the recorder failed: then only `held` is left to keep. */
+  recording: DictationRecordingResult | null;
   durationMs: number;
   mode: ResolvedVoiceDictationMode;
   modelId: string | null;
   autoSend: boolean;
   owner: VoiceClipOwner;
   field?: string;
-  /** The composer on screen is still the one it was spoken into. */
-  composerCurrent: boolean;
+  /** What the composer held when Stop & Send was pressed. */
+  held: VoiceClipHeldDraft | null;
   /** Why it ended, when the user did not end it. */
   interruption?: string;
 }
@@ -52,21 +57,6 @@ export interface DictationRecorderAdapter {
     config: DictationRecordingConfig | GatewayCompressedRecordingConfig,
   ) => Promise<unknown>;
   stopRecording: () => Promise<DictationRecordingResult | null | undefined>;
-}
-
-export interface DictationRecordingConfig {
-  sampleRate: 16000;
-  channels: 1;
-  encoding: 'pcm_16bit';
-  intervalAnalysis: 100;
-  segmentDurationMs: 100;
-  keepAwake: false;
-  showNotification: false;
-  enableProcessing: true;
-  keepFullAnalysis: false;
-  filename: string;
-  android: { audioSource: 'voiceRecognition' };
-  output: { primary: { enabled: true } };
 }
 
 export interface DictationModelSnapshot {
@@ -129,6 +119,8 @@ export interface LocalVoiceDictationSessionDeps {
     onState: (state: DictationModelSnapshot) => void,
   ) => Promise<DictationModelSnapshot>;
   ensurePermission: () => Promise<DictationPermissionResult>;
+  /** Takes what the composer on screen holds, to go out with the recording. */
+  holdComposer: () => VoiceClipHeldDraft;
   /** Takes over the recording. Resolves once its record is written. */
   keepRecording: (dictation: FinishedDictation) => Promise<unknown>;
   /** Whether a file is a kept recording, which the sweep must leave alone. */
@@ -470,20 +462,7 @@ export function createLocalVoiceDictationSession(
                 }
               },
             })
-          : {
-              sampleRate: 16000,
-              channels: 1,
-              encoding: 'pcm_16bit',
-              intervalAnalysis: 100,
-              segmentDurationMs: 100,
-              keepAwake: false,
-              showNotification: false,
-              enableProcessing: true,
-              keepFullAnalysis: false,
-              filename,
-              android: { audioSource: 'voiceRecognition' },
-              output: { primary: { enabled: true } },
-            };
+          : buildDeviceDictationRecordingConfig(filename);
 
       // Start directly without a separate prepareRecording() call so cancellation never leaves
       // native audio hardware prepared with stale config. Track the start+late-stop promise so a
@@ -595,7 +574,8 @@ export function createLocalVoiceDictationSession(
 
   async function runFinish(options: FinishOptions): Promise<void> {
     const opId = ++operationId;
-    const sessionScope = readLiveSessionScope();
+    // Now, not after the recorder stopped: by then another conversation's composer may be open.
+    const held = options.autoSend ? deps.holdComposer() : null;
     const baseFilename = activeRecordingFilename;
     const owner = activeRecordingOwner ?? context.clipOwner;
     const field = activeRecordingField;
@@ -609,17 +589,24 @@ export function createLocalVoiceDictationSession(
     setState({ phase: 'saving', statusMessage: 'Saving recording…' });
     safeTriggerHaptic();
     try {
-      const result = options.stopped ?? (await stopRecorder(baseFilename));
+      let result = options.stopped ?? null;
+      let interruption = options.interruption;
+      try {
+        result ??= await stopRecorder(baseFilename);
+      } catch (cause) {
+        if (!held) throw cause;
+        interruption = `The recording could not be saved: ${getErrorMessage(cause)}`;
+      }
       const saved = deps.keepRecording({
         recording: result,
-        durationMs: result.durationMs || elapsedMs,
+        durationMs: result?.durationMs || elapsedMs,
         mode,
         modelId,
         autoSend: options.autoSend,
         owner,
         field,
-        composerCurrent: readLiveSessionScope() === sessionScope,
-        ...(options.interruption ? { interruption: options.interruption } : {}),
+        held,
+        ...(interruption ? { interruption } : {}),
       });
       // The clip is shown and owned elsewhere now: the composer need not wait for the disk.
       finishing = null;

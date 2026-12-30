@@ -3,7 +3,11 @@ import { nativeSendLabel } from '@farmslot/protocol/client-cache';
 import { composeComposerMessage } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { uploadCompanionAttachment } from '../../lib/native-attachments';
-import type { VoiceClip, VoiceClipHeldDraft } from '../voice-clips/voice-clip';
+import {
+  VOICE_MESSAGE_SLOT,
+  type VoiceClip,
+  type VoiceClipHeldDraft,
+} from '../voice-clips/voice-clip';
 
 import { mergeDictatedTranscript } from './local-voice-dictation';
 import { errorMessage, type PendingCommand } from './native-conversation-controller.types';
@@ -16,12 +20,7 @@ import {
 } from './native-conversation-outbox';
 import { nativeSends } from './native-conversation-sends';
 import { uploadAttachmentsForSend } from './use-native-conversation-attachments';
-
-export type VoiceSendOutcome =
-  | { status: 'sent' }
-  /** Nothing left this device: the same clip can go out as soon as the controls are current. */
-  | { status: 'not-now'; reason: string }
-  | { status: 'failed'; error: string };
+import { voiceReceiptOutcome, type VoiceSendOutcome } from './voice-send-outcome';
 
 const HELD_NOTHING: VoiceClipHeldDraft = { draft: '', pastes: [], files: [] };
 
@@ -55,6 +54,16 @@ export function restoreComposer(ctx: ActionExecutionContext, held: VoiceClipHeld
   );
 }
 
+/** Adds dictated text after what is typed. Call `saveDraft` next: this one's save is not awaited. */
+export function addToDraft({ drafts }: ActionExecutionContext, transcript: string): void {
+  drafts.setDraftAction(mergeDictatedTranscript(drafts.draftRef.current, transcript));
+}
+
+/** Rejects when the draft is not on disk, unlike the save the composer runs while typing. */
+export function saveDraft({ drafts }: ActionExecutionContext): Promise<void> {
+  return drafts.persist(drafts.draftRef.current, drafts.responsesRef.current);
+}
+
 /** Why a voice message cannot start now, without showing it as the conversation's error. */
 function blockedReason(ctx: ActionExecutionContext): string | undefined {
   if (!ctx.conn.client || !ctx.writable) return 'This conversation cannot take a message now.';
@@ -71,7 +80,6 @@ async function buildVoiceCommand(
   ctx: ActionExecutionContext,
   clip: VoiceClip,
   generation: string,
-  format?: (text: string) => string,
 ): Promise<PendingCommand> {
   const client = ctx.conn.client!;
   const held = clip.held ?? HELD_NOTHING;
@@ -83,16 +91,20 @@ async function buildVoiceCommand(
     ...held,
     text: mergeDictatedTranscript(held.draft, clip.transcript ?? ''),
   });
+  // A function, so that `$` in the message is not read as a replacement pattern.
+  const text = held.wrapper?.replace(VOICE_MESSAGE_SLOT, () => composed) ?? composed;
   return {
-    ...createPendingCommand(ctx.target, generation, format ? format(composed) : composed, refs),
+    ...createPendingCommand(ctx.target, generation, text, refs),
     commandId: clip.commandId,
   };
 }
 
 /** The clip shows and retries its own failure, so the outbox does not list the message as well. */
-async function leaveOutbox(ctx: ActionExecutionContext, commandId: string): Promise<void> {
-  if (!isShown(ctx)) return;
+export async function leaveOutbox(ctx: ActionExecutionContext, commandId: string): Promise<void> {
   const { drafts } = ctx;
+  // Left meanwhile: its saved outbox keeps the command until the clip is sent or discarded there.
+  if (!isShown(ctx) || !drafts.pendingRef.current.some((item) => item.commandId === commandId))
+    return;
   drafts.setPending(drafts.pendingRef.current.filter((item) => item.commandId !== commandId));
   nativeSends.forget(commandId);
   await drafts.persist(drafts.draftRef.current, drafts.responsesRef.current);
@@ -105,7 +117,6 @@ async function leaveOutbox(ctx: ActionExecutionContext, commandId: string): Prom
 export async function runVoiceSend(
   ctx: ActionExecutionContext,
   clip: VoiceClip,
-  format?: (text: string) => string,
 ): Promise<VoiceSendOutcome> {
   const { streaming, drafts, attachments, storageKey } = ctx;
   const blocked = blockedReason(ctx);
@@ -123,19 +134,23 @@ export async function runVoiceSend(
     if (kept) {
       result = await deliverCommand(ctx.conn.client!, storageKey, kept);
     } else {
-      const command = await buildVoiceCommand(ctx, clip, session.generation, format);
+      const command = await buildVoiceCommand(ctx, clip, session.generation);
       if (!isShown(ctx)) return { status: 'not-now', reason: 'The conversation was left.' };
       if (clip.held?.files.length) attachments.recordSentAttachmentPreviews(clip.held.files);
       result = await sendCommand(ctx, command);
     }
-    if (result) return { status: 'sent' };
+    if (result) {
+      const outcome = voiceReceiptOutcome(result);
+      if (outcome.status === 'failed') await leaveOutbox(ctx, clip.commandId);
+      return outcome;
+    }
     const send = nativeSends.state(clip.commandId);
     if (!send) return { status: 'not-now', reason: 'The connection changed before it was sent.' };
     const error = send.phase === 'failed' ? send.error : 'No answer from the gateway.';
     await leaveOutbox(ctx, clip.commandId);
-    return { status: 'failed', error: `Not confirmed as sent: ${error}` };
+    return { status: 'failed', error: `Not confirmed as sent: ${error}`, rejected: false };
   } catch (cause) {
     await leaveOutbox(ctx, clip.commandId);
-    return { status: 'failed', error: `Could not send: ${errorMessage(cause)}` };
+    return { status: 'failed', error: `Could not send: ${errorMessage(cause)}`, rejected: false };
   }
 }

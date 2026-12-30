@@ -4,7 +4,12 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 import { formatDictationElapsed } from '../../native-conversation/local-voice-dictation';
-import { type VoiceClip, voiceClipInProgress, voiceClipStageLabel } from '../voice-clip';
+import {
+  type VoiceClip,
+  voiceClipHasRecording,
+  voiceClipInProgress,
+  voiceClipStageLabel,
+} from '../voice-clip';
 import { voiceClipPlayer } from '../voice-clip-player';
 import { voiceClips } from '../voice-clips';
 
@@ -13,6 +18,8 @@ export interface VoiceClipBubbleProps {
   /** Offers the gateway: false where the user chose on-device transcription only. */
   gatewayAllowed: boolean;
   onDiscard: (clipId: string) => void;
+  /** Puts a transcribed clip into the open text field, where that takes the user's word. */
+  onUse?: (clipId: string) => void;
 }
 
 function ClipAction({
@@ -79,6 +86,7 @@ function FailedClipActions({
   clip,
   gatewayAllowed,
 }: Pick<VoiceClipBubbleProps, 'clip' | 'gatewayAllowed'>) {
+  if (clip.transcript === null && !voiceClipHasRecording(clip)) return null;
   if (clip.transcript !== null) {
     return (
       <ClipAction
@@ -92,7 +100,7 @@ function FailedClipActions({
   }
   return (
     <>
-      {gatewayAllowed || clip.engine === 'gateway' ? (
+      {gatewayAllowed ? (
         <ClipAction
           testID="companion-voice-clip-retry"
           label="Retry Gateway"
@@ -116,13 +124,14 @@ function FailedClipActions({
 }
 
 /** A recording that is not delivered yet: its stage, its sound, and what to do when it failed. */
-export function VoiceClipBubble({ clip, gatewayAllowed, onDiscard }: VoiceClipBubbleProps) {
-  const failed = !voiceClipInProgress(clip);
+export function VoiceClipBubble({ clip, gatewayAllowed, onDiscard, onUse }: VoiceClipBubbleProps) {
+  const failed = clip.stage === 'failed';
+  const usable = onUse && clip.stage === 'ready';
   const text = [clip.held?.draft.trim(), clip.transcript].filter(Boolean).join(' ');
   const fileCount = clip.held?.files.length ?? 0;
   return (
     <View testID="companion-voice-clip" style={[styles.bubble, failed && styles.failedBubble]}>
-      <ClipReplay clip={clip} />
+      {voiceClipHasRecording(clip) ? <ClipReplay clip={clip} /> : null}
       {text ? <Text style={styles.text}>{text}</Text> : null}
       {fileCount ? (
         <Text style={styles.note}>
@@ -132,7 +141,7 @@ export function VoiceClipBubble({ clip, gatewayAllowed, onDiscard }: VoiceClipBu
       <View style={styles.row} accessibilityLiveRegion="polite">
         {failed ? (
           <Ionicons name="alert-circle-outline" size={14} color={colors.statusFail} />
-        ) : (
+        ) : usable || !voiceClipInProgress(clip) ? null : (
           <ActivityIndicator size="small" color={colors.accent} />
         )}
         <Text
@@ -140,7 +149,7 @@ export function VoiceClipBubble({ clip, gatewayAllowed, onDiscard }: VoiceClipBu
           style={[styles.stage, failed && styles.error]}
           selectable={failed}
         >
-          {voiceClipStageLabel(clip)}
+          {usable ? 'Spoken for another image.' : voiceClipStageLabel(clip)}
         </Text>
       </View>
       {clip.unsaved ? (
@@ -151,6 +160,15 @@ export function VoiceClipBubble({ clip, gatewayAllowed, onDiscard }: VoiceClipBu
       {clip.stage === 'sending' ? null : (
         <View style={styles.actions}>
           {failed ? <FailedClipActions clip={clip} gatewayAllowed={gatewayAllowed} /> : null}
+          {usable ? (
+            <ClipAction
+              testID="companion-voice-clip-use"
+              label="Add to this note"
+              accessibilityLabel="Add this text to the open note"
+              primary
+              onPress={() => onUse(clip.id)}
+            />
+          ) : null}
           <ClipAction
             testID="companion-voice-clip-discard"
             label="Discard"

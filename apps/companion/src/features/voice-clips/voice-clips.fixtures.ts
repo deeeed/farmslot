@@ -10,7 +10,7 @@ export function createTestVoiceClips(overrides: Partial<VoiceClipStoreDeps> = {}
   let ids = 0;
   const store = new VoiceClipStore({
     records: {
-      load: async () => [...saved.values()],
+      load: async () => ({ clips: [...saved.values()], damaged: 0 }),
       save: async (clip) => void saved.set(clip.id, clip),
       remove: async (clip) => {
         saved.delete(clip.id);

@@ -1,12 +1,13 @@
 import * as FileSystem from 'expo-file-system/legacy';
 
-import type { VoiceClip } from './voice-clip';
+import { type VoiceClip, voiceClipHasRecording } from './voice-clip';
 import type { VoiceClipRecords } from './voice-clip-store';
 
 /** On-device recognizers read WAV only; a gateway clip is converted to a file with this name. */
 export const VOICE_CLIP_WAV_PREFIX = 'farmslot-voice-asr-';
 
-const RECORD_SUFFIX = '.json';
+/** `<clip id>.<revision>.json` */
+const RECORD_NAME = /^(.+)\.(\d+)\.json$/;
 
 /** Android recordings come as `file:/data/…`; the file APIs and players want `file:///data/…`. */
 export function normalizeFileUri(uri: string): string {
@@ -20,7 +21,32 @@ function documentDirectory(): string {
 }
 
 const recordsDirectory = () => `${documentDirectory()}voice-clips/`;
-const recordUri = (id: string) => `${recordsDirectory()}${id}${RECORD_SUFFIX}`;
+const recordUri = (id: string, revision: number) => `${recordsDirectory()}${id}.${revision}.json`;
+
+async function recordNames(): Promise<string[]> {
+  if (!(await FileSystem.getInfoAsync(recordsDirectory())).exists) return [];
+  return FileSystem.readDirectoryAsync(recordsDirectory());
+}
+
+/** The revisions of one clip's record on disk, newest first. */
+function revisionsOf(names: readonly string[], id: string): number[] {
+  return names
+    .flatMap((name) => {
+      const match = RECORD_NAME.exec(name);
+      return match?.[1] === id ? [Number(match[2])] : [];
+    })
+    .sort((a, b) => b - a);
+}
+
+async function readRecord(uri: string): Promise<VoiceClip | null> {
+  try {
+    return parseRecord(await FileSystem.readAsStringAsync(uri));
+  } catch (cause) {
+    // Cut off while it was written: the revision before it is still there.
+    console.warn('[voice-clips] Unreadable record:', uri, cause);
+    return null;
+  }
+}
 
 function parseRecord(raw: string): VoiceClip | null {
   const parsed: unknown = JSON.parse(raw);
@@ -45,39 +71,49 @@ async function deleteLeftoverConversions(): Promise<void> {
 }
 
 /**
- * One JSON record per clip. The recording itself stays where the recorder wrote it, so there is no
- * moment at which a crash leaves neither the old file nor the new one.
+ * One JSON record per clip. A change writes a new revision before the old one is deleted, so a
+ * crash in between leaves a whole one. The recording itself stays where the recorder wrote it.
  */
 export const voiceClipRecords: VoiceClipRecords = {
   async load() {
     await deleteLeftoverConversions();
-    if (!(await FileSystem.getInfoAsync(recordsDirectory())).exists) return [];
+    const names = await recordNames();
+    const ids = new Set(names.map((name) => RECORD_NAME.exec(name)?.[1] ?? name));
     const clips: VoiceClip[] = [];
-    for (const name of await FileSystem.readDirectoryAsync(recordsDirectory())) {
-      if (!name.endsWith(RECORD_SUFFIX)) continue;
-      try {
-        const clip = parseRecord(
-          await FileSystem.readAsStringAsync(`${recordsDirectory()}${name}`),
-        );
-        if (clip) clips.push(clip);
-        else console.warn('[voice-clips] Skipped an incomplete record:', name);
-      } catch (cause) {
-        // One unreadable record must not hide the other clips. The file stays for inspection.
-        console.warn('[voice-clips] Skipped an unreadable record:', name, cause);
+    let damaged = 0;
+    for (const id of ids) {
+      let clip: VoiceClip | null = null;
+      for (const revision of revisionsOf(names, id)) {
+        clip = await readRecord(recordUri(id, revision));
+        if (clip) break;
       }
+      if (clip) clips.push(clip);
+      else damaged += 1;
     }
-    return clips;
+    return { clips, damaged };
   },
   async save(clip) {
     await FileSystem.makeDirectoryAsync(recordsDirectory(), { intermediates: true });
-    await FileSystem.writeAsStringAsync(recordUri(clip.id), JSON.stringify(clip));
+    const old = revisionsOf(await recordNames(), clip.id);
+    await FileSystem.writeAsStringAsync(
+      recordUri(clip.id, (old[0] ?? 0) + 1),
+      JSON.stringify(clip),
+    );
+    for (const revision of old) {
+      await FileSystem.deleteAsync(recordUri(clip.id, revision), { idempotent: true });
+    }
   },
   async remove(clip) {
     // The record goes first: a recording without one is swept later, never shown again.
-    await FileSystem.deleteAsync(recordUri(clip.id), { idempotent: true });
-    await FileSystem.deleteAsync(clip.fileUri, { idempotent: true });
+    for (const revision of revisionsOf(await recordNames(), clip.id)) {
+      await FileSystem.deleteAsync(recordUri(clip.id, revision), { idempotent: true });
+    }
+    if (voiceClipHasRecording(clip)) {
+      await FileSystem.deleteAsync(clip.fileUri, { idempotent: true });
+    }
   },
   async locate(clip) {
+    if (!voiceClipHasRecording(clip)) return null;
     const name = clip.fileUri.slice(clip.fileUri.lastIndexOf('/') + 1);
     for (const uri of [clip.fileUri, `${documentDirectory()}${name}`]) {
       if ((await FileSystem.getInfoAsync(uri)).exists) return uri;
