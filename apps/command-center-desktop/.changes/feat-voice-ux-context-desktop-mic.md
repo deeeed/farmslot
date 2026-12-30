@@ -1,0 +1,1 @@
+- Dictate in Farmslot Desktop, through the gateway or on this Mac. macOS asks for the microphone the first time you press Voice; the camera stays blocked.

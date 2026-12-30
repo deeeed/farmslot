@@ -5,5 +5,8 @@
     <!-- V8 compiles JavaScript at run time. ScreenCaptureKit is gated by TCC and needs no entitlement. -->
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
+    <!-- Voice dictation. The hardened runtime refuses the microphone without it. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
   </dict>
 </plist>

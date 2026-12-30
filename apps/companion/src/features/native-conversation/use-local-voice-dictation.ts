@@ -5,6 +5,8 @@ import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
+import type { VoiceTranscriptionContext } from '@farmslot/protocol/voice';
+
 import { ensureMicrophonePermission } from '../../lib/audio-permissions';
 import {
   downloadVoiceAsrModel,
@@ -70,6 +72,8 @@ export interface UseLocalVoiceDictationOptions {
   onHoldComposer?: () => VoiceClipHeldDraft;
   /** What was taken is saved with the recording now. */
   onComposerKept?: (held: VoiceClipHeldDraft) => Promise<void>;
+  /** What the speaker is likely to say, read when a recording starts. */
+  voiceContext?: () => VoiceTranscriptionContext;
 }
 
 export interface LocalVoiceDictationController {
@@ -122,6 +126,7 @@ async function keepDictation(
 
 const holdNothing = (): VoiceClipHeldDraft => ({ draft: '', pastes: [], files: [] });
 const keptNothing = async () => undefined;
+const noContext = (): VoiceTranscriptionContext => ({});
 
 const INITIAL_SESSION_STATE: LocalVoiceDictationSessionState = {
   phase: 'idle',
@@ -144,6 +149,7 @@ export function useLocalVoiceDictation({
   focused = true,
   onHoldComposer = holdNothing,
   onComposerKept = keptNothing,
+  voiceContext = noContext,
 }: UseLocalVoiceDictationOptions): LocalVoiceDictationController {
   const audioRecorder = useAudioRecorder();
   const audioRecorderRef = useRef(audioRecorder);
@@ -200,6 +206,8 @@ export function useLocalVoiceDictation({
   onHoldComposerRef.current = onHoldComposer;
   const onComposerKeptRef = useRef(onComposerKept);
   onComposerKeptRef.current = onComposerKept;
+  const voiceContextRef = useRef(voiceContext);
+  voiceContextRef.current = voiceContext;
 
   const [sessionState, setSessionState] =
     useState<LocalVoiceDictationSessionState>(INITIAL_SESSION_STATE);
@@ -271,6 +279,7 @@ export function useLocalVoiceDictation({
           field,
           modelId,
           engine: mode,
+          context: voiceContextRef.current(),
           fileUri: `${FileSystem.documentDirectory ?? ''}${id}`,
         }),
       dropClaim: (id) => voiceClips.dropClaim(id),

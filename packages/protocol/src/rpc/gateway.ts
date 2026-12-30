@@ -106,6 +106,8 @@ export interface GatewayVoiceSttCapability {
   maxBytes: number;
   acceptedMimeTypes: string[];
   provider?: string;
+  /** Name of the speech model, for display. Never a path, an address or a credential. */
+  model?: string;
 }
 
 /** Response payload returned by `POST /api/voice/transcribe`. */
@@ -115,6 +117,7 @@ export interface VoiceTranscribeResult {
   durationMs?: number;
   latencyMs: number;
   provider: string;
+  model?: string;
 }
 
 export interface GatewayStatusResult {

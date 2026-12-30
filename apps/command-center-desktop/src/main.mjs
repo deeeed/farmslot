@@ -17,6 +17,7 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
 } from 'electron';
 
@@ -27,6 +28,7 @@ import { registerConnectionIpc } from './connection-ipc.mjs';
 import { createConnectionStore } from './connection-profiles.mjs';
 import { routeFromProfileLink } from './deep-links.mjs';
 import { menuAccelerators, parseMenuShortcuts } from './menu-shortcuts.mjs';
+import { createMicrophone } from './microphone.mjs';
 import { attachHistoryNavigation, buildHistoryMenuItem } from './navigation-history.mjs';
 import {
   attentionBadge,
@@ -1056,9 +1058,9 @@ if (!app.requestSingleInstanceLock()) {
         assertTrustedSender(event, window, server.origin, developmentUrl());
         return applyPendingUiUpdate();
       });
-      appUpdates.registerIpc(ipcMain, (event) =>
-        assertTrustedSender(event, window, server.origin, developmentUrl()),
-      );
+      const assertTrusted = (event) =>
+        assertTrustedSender(event, window, server.origin, developmentUrl());
+      appUpdates.registerIpc(ipcMain, assertTrusted);
       clientSession.webRequest.onHeadersReceived((details, callback) => {
         if (
           details.resourceType !== 'mainFrame' ||
@@ -1077,12 +1079,9 @@ if (!app.requestSingleInstanceLock()) {
         headers['Content-Security-Policy'] = [csp];
         callback({ responseHeaders: headers });
       });
-      clientSession.setPermissionRequestHandler((contents, permission, callback, details) =>
-        callback(
-          allowsPermission(window, contents, permission, details, server.origin, developmentUrl()),
-        ),
-      );
-      clientSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+      const microphone = createMicrophone({ systemPreferences, shell, reportError });
+      microphone.registerIpc(ipcMain, assertTrusted);
+      microphone.guard(clientSession, (contents, permission, details) =>
         allowsPermission(window, contents, permission, details, server.origin, developmentUrl()),
       );
       clientSession.on('will-download', (event, item, contents) => {

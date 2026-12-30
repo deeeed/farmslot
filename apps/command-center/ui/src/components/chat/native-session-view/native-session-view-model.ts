@@ -260,10 +260,6 @@ export function computeRunStripModel(host: NativeSessionViewState): NativeRunStr
   return model;
 }
 
-export function currentVoiceComposerScope(host: NativeSessionViewState): string {
-  return host.creating ? 'new-prompt' : `${host.selectedNodeId}:${host.selectedId}`;
-}
-
 export function resolvedCopilotTarget(
   host: NativeSessionViewState,
 ): NativeSessionCopilotTarget | undefined {

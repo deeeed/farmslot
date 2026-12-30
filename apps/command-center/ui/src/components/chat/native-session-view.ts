@@ -137,6 +137,7 @@ import {
   syncWorkspaceWithUrl,
 } from './native-session-view/native-workspace-open.js';
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
+import { voiceStyles } from './voice/voice-styles.js';
 import {
   canPreviewDrop,
   type ChatOpenDropDetail,
@@ -193,6 +194,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeLaunchChoiceStyles,
     nativeSessionCockpitHostStyles,
     nativeWorkInspectorHostStyles,
+    voiceStyles,
   ];
 
   readonly workbench = createSessionWorkbench(this, {

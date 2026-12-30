@@ -7,6 +7,7 @@ import {
   splitPastedDraft,
 } from '@farmslot/protocol/native-session-models/composer-extras';
 import type { NativeQueuedFollowUp } from '@farmslot/protocol/native-session-models/queued-followups';
+import { voiceContextForConversation } from '@farmslot/protocol/voice';
 
 import { triggerImpactLight, triggerSelectionHaptic } from '../../lib/haptics';
 import { type NativeComposerState, resolveNativeComposerState } from '../../lib/native-composer';
@@ -17,6 +18,7 @@ import {
   resolveCompanionSlashSend,
   selectSessionSlashCommand,
 } from '../../lib/native-slash-commands';
+import { useFleetStore } from '../../store/fleet';
 import { useQuickAsksStore } from '../../store/quick-asks';
 
 import { buildQuickSteerChips, type QuickSteerChip } from './native-quick-steer-model';
@@ -171,6 +173,8 @@ function useComposerVoiceControls(params: {
     focused: vm.focused,
     onHoldComposer: actions.holdForVoice,
     onComposerKept: actions.clearHeldDraft,
+    voiceContext: () =>
+      voiceContextForConversation(vm.session, useFleetStore.getState().fleet?.slots),
   });
 
   const handleVoiceMicPress = useCallback(() => {

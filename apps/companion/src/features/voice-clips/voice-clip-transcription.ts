@@ -2,6 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { trimAudio } from '@siteed/audio-studio';
 import * as FileSystem from 'expo-file-system/legacy';
 
+import type { VoiceTranscriptionProgress } from '@farmslot/protocol/voice';
+
 import {
   downloadVoiceAsrModel,
   getConfiguredSherpaAsrModelId,
@@ -49,7 +51,8 @@ async function uploadClip(
   url: string,
   fileUri: string,
   headers: Record<string, string>,
-  { signal, onUploaded }: { signal: AbortSignal; onUploaded: () => void },
+  onProgress: (progress: VoiceTranscriptionProgress) => void,
+  signal: AbortSignal,
 ): Promise<BinaryUploadResult> {
   const task = FileSystem.createUploadTask(
     url,
@@ -60,7 +63,9 @@ async function uploadClip(
       headers,
     },
     ({ totalBytesSent, totalBytesExpectedToSend }) => {
-      if (totalBytesExpectedToSend > 0 && totalBytesSent >= totalBytesExpectedToSend) onUploaded();
+      if (totalBytesExpectedToSend <= 0) onProgress({ stage: 'uploading', fraction: null });
+      else if (totalBytesSent >= totalBytesExpectedToSend) onProgress({ stage: 'transcribing' });
+      else onProgress({ stage: 'uploading', fraction: totalBytesSent / totalBytesExpectedToSend });
     },
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -92,7 +97,7 @@ async function uploadClip(
 
 const refusal = (message: string, retryable = false) => ({
   status: 'error' as const,
-  transcript: '',
+  text: '',
   message,
   retryable,
 });
@@ -115,7 +120,9 @@ async function uploadRefusal(clip: VoiceClip) {
 
 export const transcribeClipOnGateway: VoiceClipStoreDeps['transcribeOnGateway'] = async (
   clip,
-  options,
+  context,
+  onProgress = () => undefined,
+  signal = new AbortController().signal,
 ) => {
   const refused = await uploadRefusal(clip);
   if (refused) return refused;
@@ -125,7 +132,7 @@ export const transcribeClipOnGateway: VoiceClipStoreDeps['transcribeOnGateway'] 
   const connection = useConnectionStore.getState();
   if (!voiceClipMayUpload(clip, currentVoiceClipAccount()))
     return refusal('The gateway or sign-in changed. Retry when it is back.');
-  return transcribeAudioViaGateway({
+  const { transcript: text, ...outcome } = await transcribeAudioViaGateway({
     recording: {
       fileUri: clip.fileUri,
       mimeType: clip.mimeType || undefined,
@@ -134,8 +141,10 @@ export const transcribeClipOnGateway: VoiceClipStoreDeps['transcribeOnGateway'] 
     gatewayWsUrl: connection.gatewayUrl,
     authHeaders: connection.activeProfileHttpAuthHeaders,
     capability: connection.gatewayVoiceStt,
-    uploadBinary: (url, fileUri, headers) => uploadClip(url, fileUri, headers, options),
+    context,
+    uploadBinary: (url, fileUri, headers) => uploadClip(url, fileUri, headers, onProgress, signal),
   });
+  return { ...outcome, text };
 };
 
 /** Runs `use` with a 16 kHz mono WAV of the clip, the only audio the on-device engines read. */
@@ -163,10 +172,15 @@ async function withWavFile<T>(clip: VoiceClip, use: (fileUri: string) => Promise
 
 export const transcribeClipOnDevice: VoiceClipStoreDeps['transcribeOnDevice'] = async (
   clip,
-  { modelId, signal },
+  context,
+  _onProgress,
+  signal,
 ) => {
-  const model = modelId ?? (await selectedModelId());
-  return withWavFile(clip, (fileUri) => transcribeVoiceInstructionFile(fileUri, model, signal));
+  const model = clip.modelId ?? (await selectedModelId());
+  return withWavFile(clip, async (fileUri) => {
+    const result = await transcribeVoiceInstructionFile(fileUri, model, signal, context);
+    return { text: result.transcript, status: result.status, message: result.message };
+  });
 };
 
 export const downloadSelectedVoiceModel: VoiceClipStoreDeps['downloadModel'] = async (

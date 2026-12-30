@@ -21,12 +21,12 @@ export function createTestVoiceClips(overrides: Partial<VoiceClipStoreDeps> = {}
     },
     transcribeOnGateway: async () => ({
       status: 'transcript_ready',
-      transcript: 'from the gateway',
+      text: 'from the gateway',
       message: '',
     }),
     transcribeOnDevice: async () => ({
       status: 'transcript_ready',
-      transcript: 'from the device',
+      text: 'from the device',
       message: '',
     }),
     downloadModel: async () => undefined,

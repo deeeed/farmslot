@@ -48,8 +48,8 @@ const { store, removed } = createTestVoiceClips({
   transcribeOnDevice: async () => {
     const transcript = deviceAnswers.shift();
     return transcript
-      ? { status: 'transcript_ready', transcript, message: '' }
-      : { status: 'error', transcript: '', message: 'Transcription failed: no memory' };
+      ? { status: 'transcript_ready', text: transcript, message: '' }
+      : { status: 'error', text: '', message: 'Transcription failed: no memory' };
   },
 });
 mock.module('../voice-clips/voice-clips', { namedExports: { voiceClips: store } });

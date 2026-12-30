@@ -10,7 +10,7 @@
       "complexity": 33
     },
     "apps/command-center-desktop/src/main.mjs::cb:then": {
-      "lines": 266,
+      "lines": 232,
       "complexity": 20
     },
     "apps/command-center-desktop/src/server.mjs::startUiServer": {
@@ -1062,7 +1062,7 @@
       "complexity": 13
     },
     "apps/companion/src/features/native-conversation/use-local-voice-dictation.ts::useLocalVoiceDictation": {
-      "lines": 303,
+      "lines": 275,
       "complexity": 4
     },
     "apps/companion/src/features/native-conversation/use-native-profile-selection.ts::useNativeProfileSelection": {
@@ -4756,10 +4756,6 @@
     "services/gateway/src/tasks/writer.ts::writeTaskFile": {
       "lines": 814,
       "complexity": 173
-    },
-    "services/gateway/src/voice/stt.ts::handleVoiceTranscribeHttpRequest": {
-      "lines": 173,
-      "complexity": 28
     },
     "services/gateway/src/work-graph/attach-run.ts::readAttachmentSource": {
       "lines": 111,

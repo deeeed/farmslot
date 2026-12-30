@@ -10,19 +10,18 @@ import { test } from 'node:test';
 
 import { authorizeHttpRequest, createGatewayAuthRuntime } from '../security/auth.js';
 
+import { handleVoiceTranscribeHttpRequest, type VoiceSttHandlerDeps } from './stt.js';
+import { parseVoiceSttCommandTemplate } from './stt-command.js';
 import {
   getGatewayVoiceSttCapability,
-  handleVoiceTranscribeHttpRequest,
   normalizeAudioContentType,
-  parseVoiceSttCommandTemplate,
   resolveGatewayVoiceSttConfig,
   VOICE_STT_ACCEPTED_MIME_TYPES,
   VOICE_STT_MAX_BYTES,
   VOICE_STT_MAX_DURATION_SEC,
   VOICE_STT_MIN_BYTES,
   VOICE_STT_MIN_DURATION_SEC,
-  type VoiceSttHandlerDeps,
-} from './stt.js';
+} from './stt-config.js';
 
 type OpenCallback = (error: NodeJS.ErrnoException | null, fd: number) => void;
 
@@ -71,7 +70,7 @@ test('voice STT is disabled by default and clamps configured limits without leak
   const serialized = JSON.stringify(clampedLow);
   assert.equal(serialized.includes('super-secret-token'), false);
   assert.equal(serialized.includes('secret-path'), false);
-  assert.equal(serialized.includes('whisper-large'), false);
+  assert.equal(clampedLow.model, 'whisper-large');
 
   const clampedHigh = resolveGatewayVoiceSttConfig({
     FARMSLOT_VOICE_STT_ENABLED: '1',

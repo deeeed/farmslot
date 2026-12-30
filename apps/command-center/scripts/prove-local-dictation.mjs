@@ -1,6 +1,7 @@
 // Dictation without a gateway speech service: the English TinyASR model is downloaded, checked and
 // kept by the browser, and the composer gets the words spoken into Chrome's fake microphone. Then
-// the same gateway gets a speech service, and both engines work side by side.
+// the same gateway gets a speech service, and both engines work side by side. A recording that the
+// gateway cannot take stays in the composer, and a microphone that does not open says why.
 // End to end: a private gateway serving the built UI with its own headers, and a headless Chrome
 // this script starts, which cannot reach the engine's default CDN. Needs the network for the model.
 // Run: node scripts/build-ui-atomic.mjs, then
@@ -19,6 +20,7 @@ const longWav = process.env.DICTATION_LONG_WAV;
 const here = import.meta.dirname;
 const clip = path.join(here, '../ui/src/assets/voice-test.wav');
 const FROM_GATEWAY = 'The gateway wrote this.';
+const MODEL = 'gpt-4o-mini-transcribe';
 
 // First: it names the port of Chrome before the stack reads it.
 const {
@@ -37,6 +39,8 @@ const {
   withOtherTab,
 } = await import('./lib/dictation-page.mjs');
 const { choiceInOtherTab, modelInOtherTabs } = await import('./lib/dictation-other-tabs.mjs');
+const { fullStorage, gatewayDown, insecurePage, refusedMicrophone, uploadProgress } =
+  await import('./lib/dictation-recovery.mjs');
 const { env, log, resize, runProof, startGateway, stopGateway, until } =
   await import('./lib/sessions-proof-stack.mjs');
 
@@ -61,7 +65,7 @@ const chrome = spawn(
     `--use-file-for-fake-audio-capture=${microphone}%noloop`,
     // Chrome's sandboxed audio process cannot read that file and would record silence.
     '--disable-features=AudioServiceSandbox,AudioServiceOutOfProcess',
-    '--host-resolver-rules=MAP cdn.jsdelivr.net ~NOTFOUND',
+    '--host-resolver-rules=MAP cdn.jsdelivr.net ~NOTFOUND, MAP farm.test 127.0.0.1',
     'about:blank',
   ],
   { stdio: 'ignore' },
@@ -73,8 +77,17 @@ const provider = createServer((request, response) => {
   request.on('data', (chunk) => chunks.push(chunk));
   request.on('end', () => {
     provider.received = Buffer.concat(chunks).length;
-    response.setHeader('Content-Type', 'application/json');
-    response.end(JSON.stringify({ text: FROM_GATEWAY }));
+    // As a model that streams does: the words one after another.
+    response.setHeader('Content-Type', 'text/event-stream');
+    const send = (event) => response.write(`data: ${JSON.stringify(event)}\n\n`);
+    void (async () => {
+      for (const delta of FROM_GATEWAY.split(/(?= )/)) {
+        send({ type: 'transcript.text.delta', delta });
+        await delay(150);
+      }
+      send({ type: 'transcript.text.done', text: FROM_GATEWAY });
+      response.end();
+    })();
   });
 });
 await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
@@ -136,26 +149,20 @@ async function download({ page, drive, downloads }) {
 }
 
 async function cancelAndErrors(context) {
-  const { browser, page, drive } = context;
+  const { page, drive } = context;
   const before = (await drive.state()).draft;
   await speak(context);
   await press(page, 'native-voice-cancel');
-  await drive.reach((s) => !s.bar && s.mic === 'Mic', 'a cancelled recording');
+  await drive.reach((s) => !s.bar && s.mic === 'Voice', 'a cancelled recording');
   await speak(context);
   await press(page, 'native-voice-stop');
-  await drive.reach((s) => /Transcribing/.test(s.bar), 'transcribing');
-  await press(page, 'native-voice-cancel');
-  await drive.reach((s) => !s.bar && s.mic === 'Mic', 'a cancelled transcription');
+  await drive.reach((s) => s.clips[0]?.stage === 'transcribing', 'transcribing');
+  await press(page, 'voice-clip-discard');
+  await drive.reach((s) => !s.clips.length && s.mic === 'Voice', 'a discarded transcription');
   await delay(1_500);
-  assert.equal((await drive.state()).draft, before, 'a cancelled dictation writes nothing');
-  await grant(browser, 'denied');
-  await drive.click(MIC);
-  const denied = await drive.reach((s) => /denied/.test(s.bar), 'a refused microphone');
-  await drive.shot('5-denied');
-  const heldMb = await modelIsReleased(context, 'after a refused microphone');
-  await drive.click(ID('native-voice-dismiss'));
-  await grant(browser, 'granted');
-  return { denied: denied.bar, heldMb };
+  assert.equal((await drive.state()).draft, before, 'a discarded dictation writes nothing');
+  const denied = await refusedMicrophone(context, grant);
+  return { denied, heldMb: await modelIsReleased(context, 'after a refused microphone') };
 }
 
 /** Calls the page's own engine module on a long clip. */
@@ -199,6 +206,8 @@ async function gatewaySpeech(context) {
   Object.assign(env, {
     FARMSLOT_VOICE_STT_ENABLED: '1',
     FARMSLOT_VOICE_STT_URL: `http://127.0.0.1:${provider.address().port}`,
+    FARMSLOT_VOICE_STT_MODEL: MODEL,
+    FARMSLOT_GATEWAY_ALLOWED_ORIGINS: origin.replace('127.0.0.1', 'farm.test'),
   });
   await startGateway();
   context.errors.length = 0; // The page's socket failed while the gateway was away.
@@ -236,6 +245,9 @@ async function gatewaySpeech(context) {
   await drive.shot('7-both-engines-390');
   await resize(page, 1440, 900, false);
   await page.evaluate(`void (location.hash='#config/settings?section=chat-composer')`);
+  const { gatewayModel } = await drive.reach((s) => s.gatewayModel, 'the model of the gateway');
+  assert.match(gatewayModel, new RegExp(`: ${MODEL} `));
+  await drive.shot('8-gateway-model');
   await drive.click(ID('cc-voice-engine-gateway'));
   await page.evaluate(`void (location.hash=${JSON.stringify(chat)})`);
   await drive.reach((s) => s.engines[1] === 'gateway*', 'the choice made in Settings', 30_000);
@@ -278,7 +290,7 @@ async function prove({ create, token }) {
     await page.click('.auth-submit');
     await until(() => page.evaluate("!!document.querySelector('.fa-main')"), 'the app', 60_000);
     await drive.click("named('BUTTON','Got it')");
-    const first = await drive.reach((s) => s.mic && !s.micDisabled, 'the Mic button', 60_000);
+    const first = await drive.reach((s) => s.mic && !s.micDisabled, 'the Voice button', 60_000);
     assert.deepEqual(first.engines, [], 'one engine needs no choice');
     const results = {};
     results.refused = await step('refused downloads', refusedDownloads);
@@ -290,7 +302,7 @@ async function prove({ create, token }) {
     await reload(context);
     await until(() => page.evaluate('!!navigator.serviceWorker.controller'), 'the shell worker');
     await reload(context);
-    await drive.reach((s) => s.mic && !s.micDisabled, 'the Mic button', 60_000);
+    await drive.reach((s) => s.mic && !s.micDisabled, 'the Voice button', 60_000);
     results.afterReload = await step('dictation after two reloads', (c) => dictate(c, HEARD));
     results.heldMb = await modelIsReleased(context, 'after a dictation');
     results.caches = Object.fromEntries(
@@ -315,6 +327,10 @@ async function prove({ create, token }) {
     downloads.length = 0; // The repaired model.
     results.gateway = await step('gateway speech', gatewaySpeech);
     assert.deepEqual(downloads, [], 'the model is never downloaded again');
+    results.progress = await step('upload progress', (c) => uploadProgress(c, FROM_GATEWAY));
+    results.fullStorage = await step('full storage', (c) => fullStorage(c, FROM_GATEWAY));
+    results.gatewayDown = await step('gateway down', gatewayDown);
+    results.insecure = await step('plain HTTP', (c) => insecurePage(c, token));
     results.settings = await step('settings', settings);
     return results;
   } finally {

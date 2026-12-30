@@ -74,6 +74,7 @@ import { nativeWorkerViewControl, type NativeWorkerViewTarget } from '../native-
 import type { NativeSessionApi } from '../native-workspace.js';
 import type { SessionOutlineChoices } from '../session-outline/native-session-outline.js';
 import type { VirtualTimelineHandle } from '../virtual-timeline/virtual-timeline.js';
+import type { VoiceClip } from '../voice/voice-clip.js';
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
 import type { ManualSlotClosePromptState } from './native-session-manual-slot-close.js';
@@ -124,6 +125,9 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
   readonly voiceDictation = new VoiceDictationController(this);
   /** The selected session's active watches, for the Activity pill and drawer. */
   readonly sessionWatches = new NativeSessionWatchesController(this);
+  /** Every recording on this page whose text is not in a message yet. */
+  @state() voiceClips: readonly VoiceClip[] = [];
+  voiceClipsStop?: () => void;
   lastVoiceComposerScope = '';
   readonly copilotQuery = new ResourceQueryController<CopilotStatusResult>(this, (state) => {
     this.copilotSession = this.copilotQuery.belongsToWorkspace
@@ -394,12 +398,14 @@ export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost 
     return workspaceAccess === 'farm';
   }
   get voiceSttCapability(): GatewayVoiceSttCapability | undefined {
-    const statusVoiceStt =
+    // The live connection first: a saved status can be from before the gateway was set up again.
+    return (
+      gateway.authenticatedConnection?.capabilities?.voiceStt ??
       this.gatewayStatus?.voiceStt ??
       (this.gatewayStatusQuery.belongsToWorkspace
         ? this.gatewayStatusQuery.state.data?.voiceStt
-        : undefined);
-    return statusVoiceStt ?? gateway.authenticatedConnection?.capabilities?.voiceStt;
+        : undefined)
+    );
   }
   get canChangeApprovalMode() {
     // Wait for the ordered stream before issuing a second mutation. The RPC and stream

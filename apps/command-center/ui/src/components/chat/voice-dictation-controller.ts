@@ -1,16 +1,27 @@
+// Opens the microphone and hands over what it records. Transcribing is the clip store's work.
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
+import type { VoiceTranscriber } from '@farmslot/protocol/voice';
+
+import {
+  diagnoseMicrophone,
+  type MicrophoneProblem,
+  type MicrophoneSurroundings,
+  readMicrophoneSurroundings,
+} from './voice/microphone-problem.js';
+import { CHOSE_ON_DEVICE } from './voice/voice-clip-store.js';
 import {
   readVoiceEngineChoice,
   subscribeVoiceEngineChoice,
-  type TranscribeVoice,
   type VoiceEngine,
+  type VoiceEngineId,
 } from './voice/voice-engine.js';
 import {
   type MediaRecorderLike,
   type MediaStreamLike,
   resolveVoiceCapture,
   stopMediaStream,
+  type VoiceCapture,
   type VoiceCaptureDeps,
 } from './voice/voice-recorder.js';
 
@@ -20,10 +31,23 @@ export type VoiceDictationPhase =
   | 'needs_model'
   | 'requesting_mic'
   | 'recording'
-  | 'transcribing'
+  | 'stopping'
   | 'error';
 
 export type VoiceDictationTarget = 'draft' | 'new-prompt';
+
+/** A finished recording, for whoever keeps it. */
+export interface RecordedVoice {
+  audio: Blob;
+  durationMs: number;
+  engine: VoiceEngineId;
+  /** The engine as it was made ready before the microphone opened. */
+  transcribe: VoiceTranscriber<Blob>;
+  /** Why it ended without the user asking. */
+  interruption?: string;
+}
+
+export type KeepRecording = (recording: RecordedVoice) => void;
 
 export interface VoiceDictationRuntimeDeps<
   TStream extends MediaStreamLike = MediaStream,
@@ -31,6 +55,7 @@ export interface VoiceDictationRuntimeDeps<
   now?: () => number;
   setTimeoutImpl?: typeof setTimeout;
   clearTimeoutImpl?: typeof clearTimeout;
+  surroundings?: () => Promise<MicrophoneSurroundings>;
 }
 
 /** Merge a dictated transcript into an existing composer draft with clean spacing. */
@@ -47,32 +72,41 @@ function formatByteLimit(maxBytes: number): string {
   return `${Math.round(maxBytes / 1024)} KB`;
 }
 
+interface ActiveRecording {
+  engine: VoiceEngine;
+  transcribe: VoiceTranscriber<Blob>;
+  keep: KeepRecording;
+  stream: MediaStreamLike;
+  recorder: MediaRecorderLike;
+  mimeType: string;
+  chunks: Blob[];
+  startedAtMs: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+const recorderProblem = (message: string): MicrophoneProblem => ({ kind: 'unknown', message });
+
 export class VoiceDictationController<
   TStream extends MediaStreamLike = MediaStream,
 > implements ReactiveController {
   phase: VoiceDictationPhase = 'idle';
   startedAtMs = 0;
   maxDurationSec = 120;
-  error: string | null = null;
+  problem: MicrophoneProblem | null = null;
   target: VoiceDictationTarget | null = null;
 
-  private readonly host: ReactiveControllerHost;
-  private readonly deps: VoiceDictationRuntimeDeps<TStream>;
   private opId = 0;
-  private stream: MediaStreamLike | null = null;
-  private recorder: MediaRecorderLike | null = null;
-  private chunks: Blob[] = [];
-  private activeMimeType = 'audio/webm';
-  private activeEngine: VoiceEngine | null = null;
-  private transcribe: TranscribeVoice | null = null;
+  private recording: ActiveRecording | null = null;
+  private lastStart: Parameters<VoiceDictationController['start']> | null = null;
+  private engine: VoiceEngineId | null = null;
   private stopChoice?: () => void;
-  private activeOnTranscript: ((text: string) => void) | null = null;
-  private maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
-  private abortController: AbortController | null = null;
 
-  constructor(host: ReactiveControllerHost, deps: VoiceDictationRuntimeDeps<TStream> = {}) {
-    this.host = host;
-    this.deps = deps;
+  constructor(
+    private readonly host: ReactiveControllerHost,
+    private readonly deps: VoiceDictationRuntimeDeps<TStream> = {},
+  ) {
     host.addController(this);
   }
 
@@ -80,293 +114,205 @@ export class VoiceDictationController<
     this.stopChoice = subscribeVoiceEngineChoice(() => {
       // The request for a model belongs to the engine that was chosen before.
       if (this.phase === 'needs_model') this.cancel();
-      this.stopUnwantedUpload();
-      this.updateHost();
+      if (this.gatewayUnwanted()) this.leave(CHOSE_ON_DEVICE);
+      this.host.requestUpdate();
     });
-  }
-
-  /** On device was chosen, here or in another tab, after this dictation began with the gateway. */
-  private stopUnwantedUpload(): boolean {
-    if (this.engineId !== 'gateway' || readVoiceEngineChoice() !== 'local') return false;
-    const { target } = this;
-    this.cancel();
-    this.target = target;
-    this.fail('Dictation stopped because On device was chosen. Press Mic to start again.');
-    return true;
   }
 
   hostDisconnected(): void {
     this.stopChoice?.();
-    this.cancel();
+    this.leave('Recording stopped when you left the conversation. Your recording is safe.');
   }
 
   get active(): boolean {
     return (
-      this.phase === 'requesting_mic' || this.phase === 'recording' || this.phase === 'transcribing'
+      this.phase === 'requesting_mic' || this.phase === 'recording' || this.phase === 'stopping'
     );
   }
 
-  /** The engine of the running dictation. */
-  get engineId(): VoiceEngine['id'] | null {
-    return this.active ? (this.activeEngine?.id ?? null) : null;
+  /** On device was chosen, here or in another tab, after this dictation began with the gateway. */
+  private gatewayUnwanted(): boolean {
+    return this.active && this.engine === 'gateway' && readVoiceEngineChoice() === 'local';
   }
 
   /** Draws the engine that is chosen now. */
   showChoice(): void {
-    this.updateHost();
-  }
-
-  private updateHost(): void {
     this.host.requestUpdate();
   }
 
-  private clearTimers(): void {
-    const clearTo = this.deps.clearTimeoutImpl ?? clearTimeout;
-    if (this.maxDurationTimer !== null) {
-      clearTo(this.maxDurationTimer);
-      this.maxDurationTimer = null;
-    }
-  }
-
-  private releaseRecordingHardware(): void {
-    this.clearTimers();
-    const rec = this.recorder;
-    this.recorder = null;
-    if (rec) {
-      rec.ondataavailable = null;
-      rec.onstop = null;
-      rec.onerror = null;
-      if (rec.state !== 'inactive') {
-        try {
-          rec.stop();
-        } catch {
-          // Recorder already stopped.
-        }
-      }
-    }
-    stopMediaStream(this.stream);
-    this.stream = null;
-  }
-
-  private fail(message: string): void {
-    this.transcribe = null; // It holds the on-device model.
-    this.phase = 'error';
-    this.error = message;
-    this.updateHost();
+  private settle(
+    phase: 'idle' | 'needs_model' | 'error',
+    problem: MicrophoneProblem | null = null,
+  ): void {
+    this.phase = phase;
+    this.problem = problem;
+    this.startedAtMs = 0;
+    if (phase === 'idle') this.target = null;
+    this.host.requestUpdate();
   }
 
   async start(
     engine: VoiceEngine,
     target: VoiceDictationTarget,
-    onTranscript: (text: string) => void,
+    keep: KeepRecording,
   ): Promise<void> {
     if (this.active) return;
+    const op = ++this.opId;
+    this.lastStart = [engine, target, keep];
     this.target = target;
+    this.engine = engine.id;
+    this.problem = null;
+    this.maxDurationSec = engine.maxDurationSec;
+    this.phase = 'requesting_mic';
+    this.host.requestUpdate();
+
     const capture = resolveVoiceCapture(this.deps);
     const mimeType = capture?.selectMimeType(engine.acceptedMimeTypes);
-    if (!capture || !mimeType) {
-      this.fail('Voice recording is not supported in this browser.');
-      return;
-    }
-
-    const currentOp = ++this.opId;
-    this.phase = 'requesting_mic';
-    this.error = null;
-    this.startedAtMs = 0;
-    this.maxDurationSec = engine.maxDurationSec;
-    this.activeEngine = engine;
-    this.activeOnTranscript = onTranscript;
-    this.chunks = [];
-    this.updateHost();
-
-    let transcribe: TranscribeVoice | null;
+    if (!capture || !mimeType) return this.explain(op, null);
     try {
-      transcribe = await engine.prepare();
-    } catch (err) {
-      if (currentOp !== this.opId) return;
-      this.fail(`Could not start dictation: ${err instanceof Error ? err.message : String(err)}`);
-      return;
+      const transcribe = await engine.prepare();
+      if (op !== this.opId) return;
+      if (!transcribe) return this.settle('needs_model');
+      await this.record(op, capture, mimeType, { engine, transcribe, keep });
+    } catch (cause) {
+      if (op === this.opId)
+        this.settle('error', recorderProblem(`Could not start dictation: ${messageOf(cause)}`));
     }
-    if (currentOp !== this.opId) return;
-    if (!transcribe) {
-      this.phase = 'needs_model';
-      this.updateHost();
-      return;
-    }
-    this.transcribe = transcribe;
+  }
 
-    let opened: Awaited<ReturnType<typeof capture.open>>;
+  /** Repeats the attempt that failed. */
+  retry(): void {
+    if (this.phase === 'error' && this.lastStart) void this.start(...this.lastStart);
+  }
+
+  private async explain(op: number, cause: unknown): Promise<void> {
+    const around = await (this.deps.surroundings ?? readMicrophoneSurroundings)();
+    if (op === this.opId) this.settle('error', diagnoseMicrophone(cause, around));
+  }
+
+  private async record(
+    op: number,
+    capture: VoiceCapture,
+    mimeType: string,
+    wanted: Pick<ActiveRecording, 'engine' | 'transcribe' | 'keep'>,
+  ): Promise<void> {
+    let opened: Awaited<ReturnType<VoiceCapture['open']>>;
     try {
-      opened = await capture.open(mimeType, () => currentOp === this.opId);
-    } catch (err) {
-      if (currentOp !== this.opId) return;
-      const message = err instanceof Error ? err.message : String(err);
-      this.fail(
-        /denied|notallowed/i.test(message)
-          ? 'Microphone permission was denied.'
-          : `Could not access microphone: ${message}`,
-      );
+      opened = await capture.open(mimeType, () => op === this.opId);
+    } catch (cause) {
+      if (op === this.opId) await this.explain(op, cause);
       return;
     }
     if (!opened) return;
     const { stream, recorder } = opened;
-    this.stream = stream;
-    this.recorder = recorder;
-    this.activeMimeType = recorder.mimeType || mimeType;
-
-    recorder.ondataavailable = (event) => {
-      if (currentOp !== this.opId) return;
-      if (event.data && event.data.size > 0) {
-        this.chunks.push(event.data);
-      }
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = ({ data }) => {
+      if (data.size > 0) chunks.push(data);
     };
-
-    recorder.onerror = (event) => {
-      if (currentOp !== this.opId) return;
-      this.releaseRecordingHardware();
-      this.fail(`Voice recording error: ${event.error?.message || 'Recording failed.'}`);
+    // Its last sound comes after the error and before the stop, so the stop ends the recording.
+    let ended = 'Recording stopped because the microphone went away.';
+    recorder.onerror = ({ error }) => {
+      ended = `Recording stopped: ${error?.message || 'the recorder failed'}.`;
     };
-
-    const now = this.deps.now ?? Date.now;
-    this.startedAtMs = now();
-    const setTo = this.deps.setTimeoutImpl ?? setTimeout;
-
-    const maxDurationMs = Math.max(1000, engine.maxDurationSec * 1000);
-    this.maxDurationTimer = setTo(() => {
-      if (currentOp !== this.opId || this.phase !== 'recording') return;
-      void this.stop();
-    }, maxDurationMs);
-
+    recorder.onstop = () => void this.finish(ended);
     try {
       recorder.start(250);
-    } catch (err) {
-      this.releaseRecordingHardware();
-      const message = err instanceof Error ? err.message : String(err);
-      this.fail(`Could not start voice recorder: ${message}`);
-      return;
+    } catch (cause) {
+      stopMediaStream(stream);
+      throw cause;
     }
-
+    const startedAtMs = (this.deps.now ?? Date.now)();
+    const timer = (this.deps.setTimeoutImpl ?? setTimeout)(
+      () => void this.stop(),
+      Math.max(1_000, wanted.engine.maxDurationSec * 1_000),
+    );
+    this.recording = {
+      ...wanted,
+      ...{ stream, recorder, chunks, startedAtMs, timer },
+      mimeType: recorder.mimeType || mimeType,
+    };
+    this.startedAtMs = startedAtMs;
     this.phase = 'recording';
-    this.updateHost();
+    this.host.requestUpdate();
   }
 
-  async stop(): Promise<void> {
-    const { transcribe, activeEngine: engine } = this;
-    if (this.phase !== 'recording' || !this.recorder || !engine || !transcribe) return;
+  /** Ends the recording and hands it over; the composer is free again at once. */
+  stop(): Promise<void> {
+    return this.finish(this.gatewayUnwanted() ? CHOSE_ON_DEVICE : undefined);
+  }
 
-    const currentOp = this.opId;
-    const recorder = this.recorder;
-    const stream = this.stream;
-    const onTranscript = this.activeOnTranscript;
+  /** The view goes elsewhere: what is recorded is kept, and waits for the user's choice. */
+  leave(interruption: string): void {
+    if (this.recording) void this.finish(interruption);
+    else if (this.phase !== 'stopping') this.cancel();
+  }
 
-    this.clearTimers();
-    this.phase = 'transcribing';
-    this.error = null;
-    this.updateHost();
-
-    try {
-      await new Promise<void>((resolveStop, rejectStop) => {
-        recorder.onstop = () => resolveStop();
-        recorder.onerror = (event) =>
-          rejectStop(new Error(event.error?.message || 'Recorder stop failed.'));
-        try {
-          if (recorder.state !== 'inactive') {
-            recorder.stop();
-          } else {
-            resolveStop();
-          }
-        } catch (err) {
-          rejectStop(err instanceof Error ? err : new Error(String(err)));
-        }
+  private async finish(interruption?: string): Promise<void> {
+    const { recording } = this;
+    if (!recording) return;
+    this.recording = null;
+    (this.deps.clearTimeoutImpl ?? clearTimeout)(recording.timer);
+    const op = ++this.opId;
+    this.phase = 'stopping';
+    this.host.requestUpdate();
+    const { recorder, engine, transcribe, chunks } = recording;
+    const durationMs = (this.deps.now ?? Date.now)() - recording.startedAtMs;
+    const failure = await stopRecorder(recorder);
+    stopMediaStream(recording.stream);
+    if (op !== this.opId) return; // Cancelled while the recorder wrote its last sound.
+    const audio = new Blob(chunks, { type: recording.mimeType });
+    if (audio.size > 0) {
+      const tooLarge =
+        engine.maxBytes !== undefined && audio.size > engine.maxBytes
+          ? `Too large for the gateway, which takes ${formatByteLimit(engine.maxBytes)}. Transcribe it locally.`
+          : undefined;
+      recording.keep({
+        ...{ audio, durationMs, transcribe },
+        engine: engine.id,
+        interruption: interruption ?? failure ?? tooLarge,
       });
-    } catch (err) {
-      stopMediaStream(stream);
-      this.stream = null;
-      this.recorder = null;
-      if (currentOp !== this.opId) return;
-      this.fail(`Could not finish recording: ${err instanceof Error ? err.message : String(err)}`);
-      return;
-    } finally {
-      recorder.ondataavailable = null;
-      recorder.onstop = null;
-      recorder.onerror = null;
-      stopMediaStream(stream);
-      this.stream = null;
-      this.recorder = null;
     }
-
-    if (currentOp !== this.opId) return;
-
-    const mimeType = this.activeMimeType || 'audio/webm';
-    const blob = new Blob(this.chunks, { type: mimeType });
-    this.chunks = [];
-
-    if (blob.size === 0) {
-      this.fail('No audio was recorded. Try again.');
-      return;
-    }
-
-    if (engine.maxBytes !== undefined && blob.size > engine.maxBytes) {
-      this.fail(
-        `Recording exceeds the ${formatByteLimit(engine.maxBytes)} gateway limit. Try a shorter dictation.`,
-      );
-      return;
-    }
-
-    if (this.stopUnwantedUpload()) return;
-
-    const abortController = new AbortController();
-    this.abortController = abortController;
-    try {
-      const text = (await transcribe(blob, abortController.signal)).trim();
-      if (currentOp !== this.opId) return;
-      if (!text) {
-        this.fail('No speech detected. Try again.');
-        return;
-      }
-      this.transcribe = null;
-      this.phase = 'idle';
-      this.startedAtMs = 0;
-      this.target = null;
-      this.updateHost();
-      onTranscript?.(text);
-    } catch (err) {
-      // Cancelling moves on to the next operation, so its own abort never shows as an error.
-      if (currentOp !== this.opId) return;
-      this.fail(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (this.abortController === abortController) {
-        this.abortController = null;
-      }
-    }
+    if (audio.size > 0) this.settle('idle');
+    else this.settle('error', recorderProblem(failure ?? 'No audio was recorded. Try again.'));
   }
 
+  /** The user gives up: nothing is kept. */
   cancel(): void {
     this.opId += 1;
-    this.abortController?.abort();
-    this.abortController = null;
-    this.releaseRecordingHardware();
-    this.chunks = [];
-    this.activeOnTranscript = null;
-    this.activeEngine = null;
-    this.transcribe = null;
-    const changed =
-      this.phase !== 'idle' ||
-      this.error !== null ||
-      this.startedAtMs !== 0 ||
-      this.target !== null;
-    this.phase = 'idle';
-    this.error = null;
-    this.startedAtMs = 0;
-    this.target = null;
-    if (changed) this.updateHost();
+    const { recording } = this;
+    this.recording = null;
+    if (recording) {
+      (this.deps.clearTimeoutImpl ?? clearTimeout)(recording.timer);
+      void stopRecorder(recording.recorder);
+      stopMediaStream(recording.stream);
+    }
+    if (this.phase !== 'idle') this.settle('idle');
   }
 
   dismissError(): void {
-    if (this.phase !== 'error') return;
-    this.phase = 'idle';
-    this.error = null;
-    this.target = null;
-    this.updateHost();
+    if (this.phase === 'error') this.settle('idle');
   }
+}
+
+/** Resolves once the recorder has given its last data, with what went wrong if anything did. */
+async function stopRecorder(recorder: MediaRecorderLike): Promise<string | undefined> {
+  let failure: string | undefined;
+  if (recorder.state !== 'inactive') {
+    await new Promise<void>((resolve) => {
+      recorder.onstop = resolve;
+      recorder.onerror = ({ error }) => {
+        failure = `Could not finish the recording: ${error?.message || 'the recorder failed'}.`;
+      };
+      try {
+        recorder.stop();
+      } catch (cause) {
+        failure = `Could not finish the recording: ${messageOf(cause)}`;
+        resolve();
+      }
+    });
+  }
+  recorder.ondataavailable = null;
+  recorder.onstop = null;
+  recorder.onerror = null;
+  return failure;
 }

@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('farmslotDesktop', {
   openReleaseUrl: () => ipcRenderer.invoke('desktop:open-release-url'),
   // Downloads and verifies the update, or restarts into one that is ready.
   installAppUpdate: () => ipcRenderer.invoke('desktop:install-app-update'),
+  // What macOS says of the microphone, and the settings page where the user changes it.
+  microphoneAccess: () => ipcRenderer.invoke('desktop:microphone-access'),
+  openMicrophoneSettings: () => ipcRenderer.invoke('desktop:open-microphone-settings'),
   onAppUpdateState: (listener) => {
     const handler = (_event, state) => listener(state);
     ipcRenderer.on('desktop:app-update-state', handler);

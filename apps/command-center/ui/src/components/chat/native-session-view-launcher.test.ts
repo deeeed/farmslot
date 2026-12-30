@@ -104,6 +104,7 @@ function makeHost(overrides: Partial<NativeSessionViewState> = {}): NativeSessio
     newSessionAttachments: [],
     voiceDictation: { state: 'idle', target: null, transcript: '', error: '' },
     voiceSttCapability: undefined,
+    voiceClips: [],
     key: (suffix: string) => suffix,
     syncLaunchUrl: () => undefined,
     renderApprovalMode: () => '',

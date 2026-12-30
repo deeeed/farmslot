@@ -212,7 +212,29 @@ test('existing notifications and clipboard permissions require the app main fram
       false,
     );
   }
-  assert.equal(allowsPermission(window, contents, 'media', details, origin), false);
+});
+
+test('the app main frame may use the microphone, and never the camera', async () => {
+  const { allowsPermission } = await import('../src/security.mjs');
+  const contents = {};
+  const window = { webContents: contents, isDestroyed: () => false };
+  const page = { isMainFrame: true, requestingUrl: `${origin}/cc/` };
+  const allows = (details, from = contents) =>
+    allowsPermission(window, from, 'media', { ...page, ...details }, origin);
+  assert.equal(allows({ mediaTypes: ['audio'] }), true);
+  assert.equal(allows({ mediaType: 'audio' }), true);
+  for (const details of [
+    {},
+    { mediaTypes: [] },
+    { mediaTypes: ['video'] },
+    { mediaTypes: ['audio', 'video'] },
+    { mediaType: 'video' },
+    { mediaType: 'unknown' },
+    { mediaTypes: ['audio'], isMainFrame: false },
+    { mediaTypes: ['audio'], requestingUrl: 'https://attacker.example/cc/' },
+  ])
+    assert.equal(allows(details), false, JSON.stringify(details));
+  assert.equal(allows({ mediaTypes: ['audio'] }, {}), false);
 });
 
 test('preload navigation changes only a Command Center fragment', async () => {

@@ -38,8 +38,8 @@ const { store, removed } = createTestVoiceClips({
   transcribeOnGateway: async () => {
     const transcript = answers.shift();
     return transcript
-      ? { status: 'transcript_ready', transcript, message: '' }
-      : { status: 'error', transcript: '', message: 'Failed to connect' };
+      ? { status: 'transcript_ready', text: transcript, message: '' }
+      : { status: 'error', text: '', message: 'Failed to connect' };
   },
 });
 mock.module('../voice-clips/voice-clips', { namedExports: { voiceClips: store } });

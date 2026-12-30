@@ -1,4 +1,4 @@
-// The Mic button, engine buttons and status bar of the chat composers.
+// The Voice button, engine buttons and status bar of the chat composers.
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
@@ -10,6 +10,7 @@ import type {
   VoiceDictationTarget,
 } from '../voice-dictation-controller.js';
 
+import { openMicrophoneSettings } from './microphone-problem.js';
 import {
   saveVoiceEngineChoice,
   selectVoiceEngine,
@@ -110,7 +111,7 @@ export function renderVoiceDictationButton(
   const isRecording = isTarget && params.controller.phase === 'recording';
   const isBusy =
     params.controller.phase === 'requesting_mic' ||
-    params.controller.phase === 'transcribing' ||
+    params.controller.phase === 'stopping' ||
     (params.controller.phase === 'recording' && !isTarget);
 
   const button = html`<button
@@ -138,11 +139,7 @@ export function renderVoiceDictationButton(
       }
     }}
   >
-    ${isRecording
-      ? 'Stop Mic'
-      : params.controller.phase === 'transcribing' && isTarget
-        ? 'Transcribing…'
-        : 'Mic'}
+    ${isRecording ? 'Stop voice' : 'Voice'}
   </button>`;
   if (params.engines.length < 2 || params.controller.active) return button;
   return html`${button}${renderEngineButtons(params, engine.id)}`;
@@ -198,7 +195,7 @@ export function renderVoiceDictationBar(params: {
     </div>`;
   }
 
-  if (controller.phase === 'requesting_mic' || controller.phase === 'transcribing') {
+  if (controller.phase === 'requesting_mic' || controller.phase === 'stopping') {
     return html`<div
       class="voice-bar"
       data-testid="native-voice-bar"
@@ -206,9 +203,7 @@ export function renderVoiceDictationBar(params: {
       aria-live="polite"
     >
       <span class="voice-status">
-        ${controller.phase === 'requesting_mic'
-          ? 'Requesting microphone…'
-          : 'Transcribing voice clip…'}
+        ${controller.phase === 'requesting_mic' ? 'Requesting microphone…' : 'Finishing recording…'}
       </span>
       <div class="voice-bar-actions">
         <button type="button" data-testid="native-voice-cancel" @click=${() => controller.cancel()}>
@@ -218,11 +213,34 @@ export function renderVoiceDictationBar(params: {
     </div>`;
   }
 
-  return html`<div class="voice-bar voice-bar--error" data-testid="native-voice-bar" role="alert">
+  const { problem } = controller;
+  return html`<div
+    class="voice-bar voice-bar--error"
+    data-testid="native-voice-bar"
+    data-problem=${problem?.kind ?? 'unknown'}
+    role="alert"
+  >
     <span class="voice-error" data-testid="native-voice-error">
-      ${controller.error ?? 'Voice dictation failed.'}
+      ${problem?.message ?? 'Voice dictation failed.'}
     </span>
     <div class="voice-bar-actions">
+      ${problem?.opensSettings
+        ? html`<button
+            type="button"
+            data-testid="native-voice-open-settings"
+            @click=${openMicrophoneSettings}
+          >
+            Open System Settings
+          </button>`
+        : nothing}
+      <button
+        type="button"
+        class="primary"
+        data-testid="native-voice-try-again"
+        @click=${() => controller.retry()}
+      >
+        Try again
+      </button>
       <button
         type="button"
         data-testid="native-voice-dismiss"

@@ -66,6 +66,7 @@
       "sign": "./build/sign-mac.cjs",
       "extendInfo": {
         "NSScreenCaptureDescription": "Farmslot captures the windows, simulators and emulators you select to stream them and record evidence.",
+        "NSMicrophoneUsageDescription": "Farmslot records your voice while you dictate a message.",
         "NSAccessibilityUsageDescription": "Farmslot reads window positions to crop simulator captures to the device screen."
       },
       "minimumSystemVersion": "13.0.0",

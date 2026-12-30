@@ -2,7 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
+import { voiceContextForConversation } from '@farmslot/protocol/voice';
+
 import { buildPersistedVoiceDraft, voiceDraftStorageKey } from '../../lib/voice-draft-storage';
+import { useFleetStore } from '../../store/fleet';
 import {
   extractRecordedAudioAsset,
   type GatewayRecordingResultLike,
@@ -177,7 +180,13 @@ export function useTerminalVoiceClips({
       const claim = { owner: latest.current.owner, modelId: latest.current.modelId };
       const id = `farmslot-voice-terminal-${Date.now()}`;
       const directory = FileSystem.documentDirectory ?? '';
-      await voiceClips.claim({ ...claim, id, engine: 'device', fileUri: `${directory}${id}` });
+      await voiceClips.claim({
+        ...claim,
+        id,
+        engine: 'device',
+        context: voiceContextForConversation(undefined, useFleetStore.getState().fleet?.slots),
+        fileUri: `${directory}${id}`,
+      });
       try {
         const { fileUri } = await start(id);
         recording.current = {
