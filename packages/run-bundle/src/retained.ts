@@ -34,6 +34,7 @@ export {
   DEFAULT_RUN_RETENTION_DAYS,
   type MaterializedRunBundle,
   type MaterializeRunBundleRequest,
+  MissingRetainedBundleError,
   OPTIONAL_RECEIPT_UNAVAILABLE,
   parseRunBundleMissingData,
   type ResolvedRunBundleEntry,

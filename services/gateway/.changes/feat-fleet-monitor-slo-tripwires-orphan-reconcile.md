@@ -1,0 +1,3 @@
+- The gateway warns once when RPC responses pass 8 MiB, reads stay over 5 seconds, the event loop stalls or requests pile up waiting for a node, and when a disk is falling fast enough to fill within an hour. A tripwire that alerted stays quiet for an hour.
+- A node reconnect no longer stops the orphaned-slot pass with "Native worker belongs to another principal". The pass acts for the gateway instead of the node that connected, and a slot whose worker belongs to another principal is left to its owner while the other slots are still cleaned up.
+- Task debriefs whose retained bundle is no longer stored are listed in one line after a restart instead of one warning each.

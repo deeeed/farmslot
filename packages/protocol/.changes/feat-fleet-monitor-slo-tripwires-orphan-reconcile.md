@@ -1,0 +1,1 @@
+- Disk alerts judge a root partition under 100 GB by its free share (a warning under 25%, critical under 15%) when the host keeps its home or stores on another volume. It no longer marks the host critical while `/home` has room, and no longer hides a full `/home`. Every other volume keeps the 100 GB and 50 GB limits.

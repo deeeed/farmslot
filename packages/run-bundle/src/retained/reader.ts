@@ -25,6 +25,7 @@ import {
   bundleDirectory,
   CorruptRetainedManifestError,
   hasCode,
+  MissingRetainedBundleError,
   parseRunBundleMissingData,
   type ResolvedRunBundleEntry,
   type RetainedEntryOptions,
@@ -170,7 +171,12 @@ export async function readRetainedRunBundle(
   await assertStorePairing(store);
   if (store.id !== ref.storeId) throw new Error('Retained bundle belongs to another Run store.');
   assertSafeBundleSegment(ref.taskKey, 'task key');
-  const { directory, manifest, owners } = await readRetainedManifest(store, ref.bundleDigest);
+  const { directory, manifest, owners } = await readRetainedManifest(store, ref.bundleDigest).catch(
+    (error: unknown) => {
+      if (!hasCode(error, 'ENOENT')) throw error;
+      throw new MissingRetainedBundleError(ref.bundleDigest, { cause: error });
+    },
+  );
   if (!owners.get(runId)?.has(ref.taskKey))
     throw new Error('Retained bundle does not belong to this run.');
   const retainedManifest = manifest;

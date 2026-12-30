@@ -1,0 +1,1 @@
+- Reading a retained bundle that is no longer in its store throws `MissingRetainedBundleError` (code `ENOENT`) with the bundle digest.

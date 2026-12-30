@@ -15,7 +15,6 @@ import type {
 
 import { reportGatewayWarning } from '../chat/copilot-observer.js';
 import { projectTaskRoots } from '../core/config.js';
-import { gatewayStorageVolumeErrors } from '../core/storage-volume.js';
 import { farmslotRoot } from '../fleet/state.js';
 import { backgroundHost, BackgroundHostError } from '../host-services/background/client.js';
 import { BACKGROUND_OPERATIONS } from '../host-services/background/protocol.js';
@@ -23,11 +22,14 @@ import { fleetMonitorStatus } from '../methods/fleet.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { getRun } from '../runs/store.js';
 
+import { gatewayPerformance } from './performance.js';
 import {
   publicationGateIsOverdue,
   publicationGateStallReason,
   type ReadReviewerLiveness,
 } from './publication-gate-stall.js';
+import { SloTripwires } from './slo-tripwires.js';
+import { createStorageAlert } from './storage-alert.js';
 
 const MONITOR_STATE_FILE = path.join(farmslotRoot(), '.monitor_state.json');
 
@@ -114,14 +116,9 @@ async function saveMonitorState(): Promise<void> {
 export function startMonitor(eventHandler: MonitorEventHandler): void {
   handler = eventHandler;
 
-  let lastStorageError = '';
-  const checkStorage = () => {
-    const error = gatewayStorageVolumeErrors().join('\n');
-    if (error && error !== lastStorageError)
-      reportGatewayWarning('storage.unavailable', error, 'error');
-    lastStorageError = error;
-  };
+  const checkStorage = createStorageAlert();
   checkStorage();
+  const tripwires = new SloTripwires(gatewayPerformance, reportGatewayWarning);
 
   // Restore persisted state before starting loops
   loadMonitorState();
@@ -129,14 +126,16 @@ export function startMonitor(eventHandler: MonitorEventHandler): void {
   // Fleet refresh loop. The read starts the refresh that keeps the fleet fresh, so a slow
   // violation scan skips later scans, never later reads.
   fleetTimer = setInterval(async () => {
-    // Storage must still alert while a slower fleet read remains in flight.
+    // Storage and RPC limits must still alert while a slower fleet read remains in flight.
     checkStorage();
+    tripwires.checkRpc();
     if (fleetPollInFlight) return;
     fleetPollInFlight = true;
     let fleet: FleetStatus;
     try {
       ({ fleet } = await fleetMonitorStatus());
       handler?.onFleetUpdated(fleet);
+      tripwires.checkDisks(fleet.machines);
     } catch {
       // The next turn reads again; a failed read publishes nothing.
       return;
