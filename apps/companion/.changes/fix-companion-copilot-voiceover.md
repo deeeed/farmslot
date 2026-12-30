@@ -1,1 +1,0 @@
-- Fixed bottom sheets on iOS, including Co-Pilot and Lead Mode, that sometimes opened with nothing for VoiceOver to read.

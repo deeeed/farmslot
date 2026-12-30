@@ -1,4 +1,0 @@
-- Fixed voice recordings being lost when the gateway could not be reached. A recording is now kept on the phone, through failed uploads, conversation switches and app restarts, until its message is delivered or you tap Discard. This covers conversations, the terminal's voice composer and dictation in the image annotator.
-- Stop & Send now shows the voice message in the conversation at once and frees the composer. The message shows its progress and can be played back.
-- A gateway that restarts during an upload is retried automatically after 1 and 2.5 seconds. If it stays unreachable, the message offers Retry Gateway, Transcribe Locally and Discard. A phone set to on-device voice never uploads a waiting recording.
-- A recording that ends because you leave the screen or the app is kept instead of deleted, and waits for you to transcribe or discard it.

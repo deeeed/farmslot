@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.2.5 - 2026-12-30
+
+### New in this version
+
+- Dictate in Farmslot Desktop, through the gateway or on this Mac. macOS asks for the microphone the first time you press Voice; the camera stays blocked.
+- A dictated recording is kept until its text is in your message. If the gateway cannot be reached, play it, retry, transcribe it on this Mac or discard it, also after a reload.
+- On-device dictation uses TinyASR, in English, after one 35 MB download. Choose On device or Gateway beside Voice or in Settings → Chat composer.
+- Send any number of messages in a row. Each goes out in order, and one whose delivery is unconfirmed has its own Retry and Dismiss.
+- Press Enter in a chat card's text field to send the card's main action.
+- Evals lists every stored case once and groups live trials by case, with what changed on each relaunch. Launch can skip the LLM judge.
+- Runs and Evals list every live run and no longer time out past 1,000 of them.
+- Upcoming Work keeps its rows in place while items are retried, and remote terminals no longer flash.
+
+### Needs an updated gateway
+
+- Streaming and controlling devices that no slot uses, and booting an idle simulator.
+- Upload progress, live text and correct repository, branch and slot names while you dictate through the gateway.
+- Pausing eval groups, and adopting a published PR from the publish gate.
+
 ## 0.2.4 - 2026-12-29
 
 ### New in this version
