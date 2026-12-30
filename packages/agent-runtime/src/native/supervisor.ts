@@ -137,7 +137,7 @@ let tree: NativeProcessTree | undefined;
 const runnerCleanupTrees: NativeProcessTree[] = [];
 let stopObservingTree: (() => void) | undefined;
 let hostReleased = false;
-/** Leave room for descendant cleanup and confirmation inside the 10 s client deadline. */
+/** Leave room for descendant cleanup and confirmation inside the 15 s client deadline. */
 const HOST_STOP_GRACE_MS = 3_000;
 let stopping = false;
 let settled = false;

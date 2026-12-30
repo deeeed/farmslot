@@ -322,8 +322,8 @@ test('an acknowledged upgrade fence refuses late admission through host IPC and 
 // A guard on the budget's arithmetic only: no test host is slow enough to show whether
 // stopIdleSessionsNativeHost passes it the live runner count.
 test('the idle-stop cleanup budget grows with each live runner', () => {
-  assert.equal(nativeIdleStopCleanupMs(0), 10_000);
-  assert.equal(nativeIdleStopCleanupMs(3), 55_000);
+  assert.equal(nativeIdleStopCleanupMs(0), 15_000);
+  assert.equal(nativeIdleStopCleanupMs(3), 75_000);
 });
 
 test('runtimeEnvFingerprint tracks provider and GUI session env without storing values', () => {
