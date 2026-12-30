@@ -13,6 +13,8 @@ import {
 import { type ConnectedNode, getNode } from '../../fleet/machine-registry.js';
 import { sendNodeRequest } from '../../fleet/node-rpc.js';
 
+import { type IndexedSlotScreenshotSource, screenshotSource } from './screenshot-source.js';
+
 const DEFAULT_MAX_WIDTH = 1280;
 const MAX_ALLOWED_WIDTH = 2400;
 const MAX_INLINE_IMAGE_BYTES = 650 * 1024;
@@ -20,15 +22,6 @@ const MAX_GATEWAY_BASE64_BYTES = NODE_LINK_LIMITS.frameBytes - 64 * 1024;
 const NODE_CAPTURE_BUDGET_MS = 14_000;
 const GATEWAY_RPC_TIMEOUT_MS = 18_000;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-export interface IndexedSlotScreenshotSource {
-  slotId: string;
-  machine: string;
-  platform: string;
-  projectName: string;
-  repo: string;
-  resources: Record<string, Record<string, unknown>>;
-}
 
 export type ResolvedSlotScreenshotTarget =
   | {
@@ -113,29 +106,6 @@ function extractCdpConfig(cfg: Record<string, unknown> | undefined): {
   return {
     ...(cdpPort !== undefined ? { cdpPort } : {}),
     ...(browserDebugUrl ? { browserDebugUrl } : {}),
-  };
-}
-
-function lookupIndexedSlot(
-  snapshot: Pick<MachinePoolSnapshot, 'poolBySlot'>,
-  slotId: string,
-): IndexedSlotScreenshotSource | null {
-  const entries = snapshot.poolBySlot.get(slotId);
-  const pool = entries?.[0]?.pool;
-  if (!pool) return null;
-  const poolSlot = pool.slots?.find((slot) => slot.id === slotId);
-  if (!poolSlot) return null;
-  const resources =
-    poolSlot.resources && typeof poolSlot.resources === 'object'
-      ? (poolSlot.resources as Record<string, Record<string, unknown>>)
-      : {};
-  return {
-    slotId,
-    machine: trimNonEmpty(pool.machine),
-    platform: trimNonEmpty(poolSlot.platform ?? pool.platform),
-    projectName: trimNonEmpty(poolSlot.project ?? pool.project),
-    repo: trimNonEmpty(poolSlot.repo),
-    resources,
   };
 }
 
@@ -442,7 +412,7 @@ export async function slotCaptureScreenshot(
 
   // Read slot metadata and owning machine atomically from one indexed pool snapshot.
   const snapshot = deps.readMachinePoolSnapshot();
-  const slot = lookupIndexedSlot(snapshot, slotId);
+  const slot = await screenshotSource(snapshot, slotId, resourceId);
   if (!slot) {
     throw new GatewayMethodError('SLOT_NOT_FOUND', `Slot ${slotId} not found in machine pools`);
   }

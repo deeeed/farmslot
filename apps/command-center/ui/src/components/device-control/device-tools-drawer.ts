@@ -15,6 +15,7 @@ import {
   type DeviceUiToolAction,
   type FleetDevice,
   installBuildAction,
+  isDeviceUnmanaged,
   locationAction,
   permissionAction,
   type ToolActionResult,
@@ -236,17 +237,18 @@ export class DeviceToolsDrawer extends LitElement {
   }
 
   private _renderForms() {
-    const shared = Boolean(this.device?.shared);
+    const { device } = this;
+    const mustPin = Boolean(device && (device.shared || isDeviceUnmanaged(device)));
     const permission = (op: 'grant' | 'revoke') =>
       this._submit(permissionAction(op, this._form.permissionService, this._form.permissionApp));
     return html`<section>
         <h3>Install build</h3>
         ${this._field('buildPath', 'Build path on the device machine')}
-        ${this._field('buildSha256', shared ? 'SHA-256 (required)' : 'SHA-256 (optional)')}
+        ${this._field('buildSha256', mustPin ? 'SHA-256 (required)' : 'SHA-256 (optional)')}
         ${this._button(
           'Install',
           () =>
-            this._submit(installBuildAction(this._form.buildPath, this._form.buildSha256, shared)),
+            this._submit(installBuildAction(this._form.buildPath, this._form.buildSha256, mustPin)),
           'install-build',
         )}
       </section>

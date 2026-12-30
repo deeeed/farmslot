@@ -3,14 +3,20 @@ import test from 'node:test';
 
 import type { DeviceInventoryEntry } from '@farmslot/protocol';
 
-import type { SlotDevice } from '../device-control/slot-devices.js';
+import { directSlotDevice, type SlotDevice } from '../device-control/slot-devices.js';
 import {
   acquireShared,
   DEVICE,
   sharedFixture,
 } from '../runtime-capabilities/shared-devices/fixture.test-support.js';
 
-import { buildFleetDevices, deviceReach, sharedLeaseView } from './device-fleet-model.js';
+import {
+  buildFleetDevices,
+  deviceReach,
+  directBinding,
+  directDeviceOwners,
+  sharedLeaseView,
+} from './device-fleet-model.js';
 
 const row = (
   platform: 'ios' | 'android',
@@ -98,6 +104,46 @@ test('a person holds the device itself, whatever name each slot gives it', () =>
   assert.deepEqual(reach(twin), { deviceKey: 'm:UDID-3', slotIds: ['s3', 's4'] });
   // The shared window already keeps the other borrowers waiting; only private names are fenced.
   assert.deepEqual(reach(borrower).slotIds, ['s5', 's1', 's2']);
+});
+
+test('only a device no slot can mean is offered and accepted directly', () => {
+  const entries = [
+    row('ios', 'udid', 'OWNED', 'iPhone A', 'Booted'),
+    row('ios', 'udid', 'FREE', 'Spare', 'Shutdown'),
+    row('ios', 'udid', 'TWIN-1', 'Twin', 'Shutdown'),
+    row('ios', 'udid', 'TWIN-2', 'Twin', 'Shutdown'),
+    row('ios', 'udid', '00008130-001A2B3C4D5E6F70', 'Real phone', 'connected'),
+    row('android', 'adb_serial', '1A2B3C4D', 'Pixel 9', 'device'),
+    row('android', 'adb_serial', 'emulator-5556', 'sdk', 'device'),
+    row('android', 'avd', 'spare-avd', 'spare-avd', 'available'),
+  ];
+  const configured = [
+    device('s1', 'ios', { identity: { key: 'simulator', value: 'iPhone A' } }),
+    // Neither twin runs, so this slot may mean either of them.
+    device('s2', 'ios', { identity: { key: 'simulator', value: 'Twin' } }),
+    // Nothing says which running emulator this AVD is.
+    device('s3', 'android', { avd: 'pixel-avd' }),
+  ];
+  const offered = buildFleetDevices('m', entries, configured).flatMap(({ device: listed }) => {
+    const direct = directBinding(listed, configured);
+    return direct ? [[listed.name, direct.slotId, direct.resourceId]] : [];
+  });
+  assert.deepEqual(offered, [
+    ['Pixel 9', 'direct@m', 'adb_serial=1A2B3C4D'],
+    ['Spare', 'direct@m', 'udid=FREE'],
+  ]);
+
+  const owners = (resourceId: string) =>
+    directDeviceOwners(directSlotDevice({ slotId: 'direct@m', resourceId })!, entries, configured)
+      ?.slotIds;
+  assert.deepEqual(owners('udid=FREE'), []);
+  assert.deepEqual(owners('simulator=Spare'), []);
+  assert.deepEqual(owners('udid=OWNED'), ['s1']);
+  assert.deepEqual(owners('simulator=iPhone A'), ['s1']);
+  assert.deepEqual(owners('udid=TWIN-1'), ['s2']);
+  assert.deepEqual(owners('adb_serial=emulator-5556'), ['s3']);
+  assert.equal(owners('udid=GONE'), undefined);
+  assert.equal(owners('udid=00008130-001A2B3C4D5E6F70'), undefined);
 });
 
 test('a lease names its holder only to a caller who may read it', async (t) => {

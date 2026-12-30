@@ -14,6 +14,7 @@ export * from './config.js';
 export * from './device-control.js';
 export * from './device-inventory.js';
 export * from './diff-view.js';
+export * from './direct-device.js';
 export * from './dispatch.js';
 export * from './eval-bench.js';
 export * from './eval-datasets.js';

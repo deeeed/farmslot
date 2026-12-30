@@ -179,3 +179,15 @@ test('a slot offers its browser, and nothing the inventory already lists', () =>
     { key: 'webapp-1:browser', label: 'webapp-1 / browser', status: 'running' },
   ]);
 });
+
+test('a device no slot has gets a pane of its own that finds it again', () => {
+  const direct = { slotId: 'direct@m', resourceId: 'adb_serial=10.0.0.5:5555' };
+  const spare = device('spare', { slots: [], direct });
+  const none = { panes: [], paused: [] };
+  const wall = streamAllPanes(none, [spare]);
+  assert.deepEqual(wall.panes, ['direct@m:adb_serial=10.0.0.5:5555']);
+  const [tile] = wallTiles(wall, [spare], 'auto');
+  assert.equal(tile?.device, spare);
+  assert.deepEqual([tile?.slotId, tile?.resourceId], [direct.slotId, direct.resourceId]);
+  assert.deepEqual(streamAllPanes(wall, [spare]).panes, wall.panes);
+});

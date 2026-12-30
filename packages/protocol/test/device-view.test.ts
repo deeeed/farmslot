@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  canBootSimulator,
   deepLinkAction,
   deviceBinding,
   deviceControlBlock,
@@ -9,12 +10,16 @@ import {
   deviceHolderRun,
   deviceInputBlock,
   deviceLeaseBadge,
+  deviceNeedsTakeOverConsent,
+  deviceStateText,
   deviceStreamBlock,
+  directDeviceBinding,
   type FleetDevice,
   type FleetDeviceLease,
   focusedDevice,
   installBuildAction,
   locationAction,
+  parseDirectDevice,
   permissionAction,
   untrustedGeometryText,
 } from '../src/index.js';
@@ -175,4 +180,49 @@ test('links, app ids and coordinates are checked before anything is sent', () =>
   });
   assert.ok('problem' in locationAction('', '1'));
   assert.ok('problem' in locationAction('91', '1'));
+});
+
+test('a device no slot has is used through its own binding, when the gateway gives one', () => {
+  const direct = directDeviceBinding('node-a', { key: 'adb_serial', value: '10.0.0.5:5555' });
+  assert.deepEqual(parseDirectDevice(direct.slotId, direct.resourceId), {
+    machine: 'node-a',
+    platform: 'android',
+    identity: { key: 'adb_serial', value: '10.0.0.5:5555' },
+  });
+  assert.equal(parseDirectDevice('slot-1', 'udid=A'), null);
+  assert.equal(parseDirectDevice(direct.slotId, 'avd=pixel'), null);
+  const free = device({ slots: [], shared: undefined, direct, activeRuns: [] });
+  assert.deepEqual(deviceBinding(free), direct);
+  assert.equal(deviceStreamBlock(free), null);
+  assert.equal(deviceControlBlock(free), null);
+  assert.equal(deviceLeaseBadge(free).text, 'unmanaged');
+  const unaddressed = device({ slots: [], shared: undefined });
+  assert.match(deviceStreamBlock(unaddressed) ?? '', /No slot uses/);
+  assert.match(deviceControlBlock(unaddressed) ?? '', /No slot uses/);
+});
+
+test('taking control asks first unless the gateway says nothing runs there', () => {
+  const run = { label: 'Fix it', runId: 'r-1', slotId: 'slot-1' };
+  const idle = device({ shared: undefined, activeRuns: [] });
+  assert.equal(deviceNeedsTakeOverConsent(idle), false);
+  assert.equal(deviceNeedsTakeOverConsent(device({ activeRuns: [run] })), true);
+  assert.equal(deviceNeedsTakeOverConsent(device({ activeRuns: [], lease: runLease })), true);
+  assert.equal(deviceNeedsTakeOverConsent(device({ activeRuns: undefined })), true);
+  assert.equal(deviceHolderRun(device({ activeRuns: [run] })), 'Fix it');
+
+  const off = { ...idle, running: false, state: 'Shutdown' };
+  assert.equal(canBootSimulator(off), true);
+  assert.equal(canBootSimulator({ ...off, activeRuns: [run] }), false);
+  assert.equal(canBootSimulator({ ...off, slots: [] }), false);
+  assert.equal(canBootSimulator(idle), false);
+});
+
+test('a physical iPhone shows whether it is online and says why it has no picture', () => {
+  const canonicalId = '00008130-001A2B3C4D5E6F70';
+  const phone = device({ canonicalId, state: 'connected', shared: undefined, activeRuns: [] });
+  assert.equal(deviceStateText(phone), 'Online');
+  assert.equal(deviceStateText({ ...phone, running: false, state: 'unavailable' }), 'Offline');
+  assert.equal(deviceStateText({ ...phone, running: false, state: null }), 'Not detected');
+  assert.match(deviceStreamBlock(phone) ?? '', /not with a physical iPhone/);
+  assert.match(deviceControlBlock(phone) ?? '', /not with a physical iPhone/);
 });

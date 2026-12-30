@@ -1,0 +1,2 @@
+- Stream and control simulators and Android devices that no slot uses. Devices a slot uses keep their run fence.
+- Show the real name and connection state of paired iPhones and iPads.

@@ -9,6 +9,7 @@ import {
   type DeviceInputParams,
   DeviceMethods,
   type DeviceSlotBinding,
+  type DeviceToolsHostResult,
   Events,
   type FleetDevice,
 } from '@farmslot/protocol';
@@ -20,11 +21,16 @@ import { deviceRefusal } from './device-refusals.js';
 
 /** Quiescing a worker takes up to 5 s and the input backend then has to start. */
 const TAKE_OVER_TIMEOUT_MS = 45_000;
+/** The node waits up to two minutes for a cold boot. */
+const BOOT_TIMEOUT_MS = 150_000;
 
 export interface DeviceControlState {
   phase: 'idle' | 'taking' | 'held' | 'releasing';
   session?: DeviceControlSession;
   quiescedRunId?: string;
+  booting?: boolean;
+  /** Refused because a run started after the fleet said there was none: ask before stopping it. */
+  inUse?: boolean;
   /** Why control was refused or ended. */
   notice?: string;
 }
@@ -74,20 +80,50 @@ class DeviceControlClient {
     };
   }
 
-  async take(device: FleetDevice, binding: DeviceSlotBinding, reason: string): Promise<void> {
+  /** Without `consent` to stop a run, the gateway refuses instead of stopping one. */
+  async take(
+    device: FleetDevice,
+    binding: DeviceSlotBinding,
+    reason: string,
+    consent: boolean,
+  ): Promise<void> {
     if (this.state(device.id).phase !== 'idle') return;
     this.set(device.id, { phase: 'taking' });
     try {
       const { session, quiescedRunId } = await gateway.request<DeviceControlTakeOverResult>(
         DeviceMethods.takeOver,
-        { ...binding, reason },
+        { ...binding, reason, ...(consent ? {} : { expectIdle: true }) },
         TAKE_OVER_TIMEOUT_MS,
       );
       this.set(device.id, { phase: 'held', session, quiescedRunId });
       if (!this.viewers.get(device.id)?.size) await this.release(device.id);
     } catch (error) {
-      this.end(device.id, deviceRefusal(error).message);
+      const { code, message } = deviceRefusal(error);
+      this.set(device.id, { phase: 'idle', notice: message, inUse: code === 'DEVICE_IN_USE' });
     }
+  }
+
+  /** Takes control of a simulator nobody uses and starts it; its picture follows on its own. */
+  async boot(device: FleetDevice, binding: DeviceSlotBinding): Promise<void> {
+    await this.take(device, binding, 'Boot from Command Center', false);
+    const { phase, session } = this.state(device.id);
+    if (phase !== 'held' || !session) return;
+    this.set(device.id, { ...this.state(device.id), booting: true });
+    let notice: string | undefined;
+    try {
+      const result = await gateway.request<DeviceToolsHostResult>(
+        DeviceMethods.hostTool,
+        { controlId: session.controlId, action: { tool: 'boot' } },
+        BOOT_TIMEOUT_MS,
+      );
+      if (result.session) this.refresh(device.id, result.session);
+      if (!result.ok) notice = result.detail ?? 'The simulator did not boot.';
+    } catch (error) {
+      notice = deviceRefusal(error).message;
+    }
+    const state = this.state(device.id);
+    if (state.session?.controlId === session.controlId)
+      this.set(device.id, { ...state, booting: false, notice });
   }
 
   async release(deviceId: string): Promise<void> {

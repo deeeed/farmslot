@@ -1,6 +1,10 @@
 // methods/stream-feed.ts — stream.subscribe / unsubscribe handlers
 
-import type { StreamSubscribeParams, StreamTierChangedPayload } from '@farmslot/protocol';
+import {
+  directDeviceMachine,
+  type StreamSubscribeParams,
+  type StreamTierChangedPayload,
+} from '@farmslot/protocol';
 
 import {
   clearResourceStreamState,
@@ -75,7 +79,7 @@ export async function streamSubscribe(
   let resolvedResourceId: string | undefined;
 
   // Run resource health hook before streaming (fail fast if device unavailable)
-  if (platform || requestedResourceId) {
+  if (directDeviceMachine(slotId) === undefined && (platform || requestedResourceId)) {
     const resources = await resolveSlotResources(slotId);
     const resource = requestedResourceId
       ? resources.find((r) => r.id === requestedResourceId)

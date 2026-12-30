@@ -3,6 +3,7 @@
 // node frames, and hands each viewer its own keyframe-gated, backpressured feed (§3.4).
 
 import {
+  directDeviceMachine,
   maxScreenStreamTier,
   Methods,
   type NodeFrameV2,
@@ -250,6 +251,9 @@ async function startSession(
   return ss;
 }
 
+/** A device no slot owns stays on its own machine; a slot is where the pools place it. */
+const captureMachine = (slotId: string) => directDeviceMachine(slotId) ?? slotMachine(slotId);
+
 async function sessionFor(
   slotId: string,
   resourceId: string | undefined,
@@ -269,7 +273,7 @@ async function sessionFor(
   } finally {
     if (startingSessions.get(key) === pending) startingSessions.delete(key);
   }
-  if (retried || slotMachine(slotId) === ss.machine) return ss;
+  if (retried || captureMachine(slotId) === ss.machine) return ss;
   // The pools moved the slot, perhaps while the session started: its new machine needs its own.
   if (sessions.get(key) === ss) killSession(key);
   return sessionFor(slotId, resourceId, platformOverride, tier, true);
@@ -509,7 +513,7 @@ export function hasScreenSession(key: string): boolean {
 /** True when `source` is the socket of the node registered for the session's machine, and the pools
  *  still place the slot there. */
 function fromOwningNode(ss: ScreenSession, source: unknown, envelope: string): boolean {
-  if (getNode(ss.machine)?.ws === source && slotMachine(ss.slotId) === ss.machine) return true;
+  if (getNode(ss.machine)?.ws === source && captureMachine(ss.slotId) === ss.machine) return true;
   const now = Date.now();
   if (now - (identityWarnedAt.get(ss.sessionKey) ?? 0) > IDENTITY_WARN_INTERVAL_MS) {
     identityWarnedAt.set(ss.sessionKey, now);

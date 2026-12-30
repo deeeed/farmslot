@@ -1,8 +1,11 @@
-import type {
-  DeviceInventoryEntry,
-  FleetDevice,
-  FleetDeviceLease,
-  RuntimeCapabilityWindow,
+import {
+  type DeviceIdentity,
+  type DeviceInventoryEntry,
+  directDeviceBinding,
+  type FleetDevice,
+  type FleetDeviceLease,
+  isPhysicalIos,
+  type RuntimeCapabilityWindow,
 } from '@farmslot/protocol';
 
 import type { SlotDevice } from '../device-control/slot-devices.js';
@@ -10,9 +13,11 @@ import { scopedWaitOf } from '../runtime-capabilities/registry/lease-predicates.
 import { latestHandoff } from '../runtime-capabilities/shared-devices/windows.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 
+import { isEmulatorTransport } from './device-inventory.js';
+
 /** ADR-081 §5.1, pure: one record per physical device, whatever number of rows or slots name it. */
 
-const RUNNING = new Set(['Booted', 'device']);
+const RUNNING = new Set(['Booted', 'device', 'connected']);
 
 type Draft = FleetDevice & { aliases: Set<string> };
 
@@ -40,7 +45,9 @@ function draftFor(drafts: Draft[], device: SlotDevice): Draft {
     .find((draft) => draft !== undefined);
   if (exact) return exact;
   // A title names a simulator the way the node resolves it: the only one, or the only booted one.
-  const titled = drafts.filter((draft) => draft.platform === 'ios' && named.includes(draft.name));
+  const titled = drafts.filter(
+    (draft) => draft.platform === 'ios' && !isPhysicalIos(draft) && named.includes(draft.name),
+  );
   const booted = titled.filter((draft) => draft.running);
   if (titled.length === 1) return titled[0]!;
   if (booted.length === 1) return booted[0]!;
@@ -100,6 +107,52 @@ export function buildFleetDevices(
         a.device.name.localeCompare(b.device.name) ||
         a.device.id.localeCompare(b.device.id),
     );
+}
+
+/**
+ * Slots whose configuration may mean this device although it does not say which: a simulator
+ * title several share, or an AVD without the serial it runs as. Such a device is not unassigned.
+ */
+function mayNameDevice(slotDevice: SlotDevice, device: FleetDevice): boolean {
+  if (slotDevice.platform !== device.platform) return false;
+  if (slotDevice.identity) {
+    return slotDevice.identity.key === 'simulator' && slotDevice.identity.value === device.name;
+  }
+  return isEmulatorTransport(device.canonicalId);
+}
+
+/** How the node addresses a listed device: an AVD that is off has no address, nor has a phone it cannot drive. */
+function directIdentity(device: FleetDevice): DeviceIdentity | undefined {
+  if (device.state === null || device.state === 'available' || isPhysicalIos(device)) return;
+  return { key: device.platform === 'ios' ? 'udid' : 'adb_serial', value: device.canonicalId };
+}
+
+/** The device's own binding when no slot has, or may have, a claim on it. */
+export function directBinding(
+  device: FleetDevice,
+  configured: readonly SlotDevice[],
+): FleetDevice['direct'] {
+  const identity = directIdentity(device);
+  if (!identity || device.slots.length > 0) return undefined;
+  if (configured.some((slotDevice) => mayNameDevice(slotDevice, device))) return undefined;
+  return directDeviceBinding(device.machine, identity);
+}
+
+/** The listed device a direct binding names, and the slots that have or may have a claim on it. */
+export function directDeviceOwners(
+  target: SlotDevice,
+  entries: readonly DeviceInventoryEntry[],
+  configured: readonly SlotDevice[],
+): { device: FleetDevice; slotIds: string[] } | undefined {
+  const device = buildFleetDevices(target.machine, entries, [...configured, target])
+    .map((entry) => entry.device)
+    .find(({ slots }) => slots.some(({ slotId }) => slotId === target.slotId));
+  if (!device || !directIdentity(device)) return undefined;
+  const slotIds = [
+    ...device.slots.map(({ slotId }) => slotId),
+    ...configured.filter((entry) => mayNameDevice(entry, device)).map(({ slotId }) => slotId),
+  ];
+  return { device, slotIds: [...new Set(slotIds)].filter((slotId) => slotId !== target.slotId) };
 }
 
 export interface DeviceReach {

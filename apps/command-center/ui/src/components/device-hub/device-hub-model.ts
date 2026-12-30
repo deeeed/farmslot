@@ -33,6 +33,10 @@ export interface WallTile {
 const bindingKey = (slot: { slotId: string; resourceId: string }) =>
   `${slot.slotId}:${slot.resourceId}`;
 
+/** Every pane that shows this device: one per slot, or its own when no slot has it. */
+const bindingsOf = (device: FleetDevice) =>
+  device.slots.length === 0 && device.direct ? [device.direct] : device.slots;
+
 export function parsePaneKey(key: string): { slotId: string; resourceId: string } | null {
   const at = key.indexOf(':');
   return at > 0 && at < key.length - 1
@@ -77,7 +81,7 @@ export function streamAllPanes(state: WallPanes, devices: readonly FleetDevice[]
   const opened = new Set(state.panes);
   const added = devices.flatMap((device) => {
     const binding = deviceBinding(device);
-    const shown = device.slots.some((slot) => opened.has(bindingKey(slot)));
+    const shown = bindingsOf(device).some((slot) => opened.has(bindingKey(slot)));
     return binding && !shown && deviceStreamBlock(device) === null && !isOut(device)
       ? [bindingKey(binding)]
       : [];
@@ -114,7 +118,7 @@ export function wallTiles(
     const binding = parsePaneKey(key);
     if (!binding) return [];
     const device = devices.find((candidate) =>
-      candidate.slots.some((slot) => bindingKey(slot) === key),
+      bindingsOf(candidate).some((slot) => bindingKey(slot) === key),
     );
     return [{ key, ...binding, device, state: live.includes(key) ? 'live' : 'paused' }];
   });

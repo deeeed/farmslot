@@ -1,6 +1,7 @@
 import {
   type DeviceIdentity,
   type DeviceInventoryPlatform,
+  parseDirectDevice,
   sharedDevicePhysicalId,
   type SlotSharedDevice,
 } from '@farmslot/protocol';
@@ -18,6 +19,23 @@ export interface SlotDevice {
   identity?: DeviceIdentity;
   avd?: string;
   shared?: SlotSharedDevice;
+}
+
+export type AddressedDevice = SlotDevice & { identity: DeviceIdentity };
+
+const PHYSICAL_CLASS = { ios: 'ios-simulator', android: 'android-serial' } as const;
+
+/** The device a direct binding names, in the shape of a slot's; undefined for a slot's own. */
+export function directSlotDevice(binding: {
+  slotId: string;
+  resourceId?: string;
+}): AddressedDevice | undefined {
+  const { slotId, resourceId = '' } = binding;
+  const direct = parseDirectDevice(slotId, resourceId);
+  if (!direct) return undefined;
+  const { machine, platform, identity } = direct;
+  const physicalId = sharedDevicePhysicalId(machine, PHYSICAL_CLASS[platform], identity.value);
+  return { slotId, machine, resourceId, platform, physicalId, identity };
 }
 
 const textField = (value: unknown) => (typeof value === 'string' && value ? value : undefined);

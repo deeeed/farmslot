@@ -31,12 +31,13 @@ export type DeviceInventoryKey = Exclude<RuntimeCapabilityTargetKey, 'platform'>
  * knows, which is what makes a partial read usable: `simctl` being absent says
  * nothing about whether an `avd` exists.
  */
-export const DEVICE_INVENTORY_TOOLS = ['simctl', 'adb', 'emulator'] as const;
+export const DEVICE_INVENTORY_TOOLS = ['simctl', 'devicectl', 'adb', 'emulator'] as const;
 export type DeviceInventoryTool = (typeof DEVICE_INVENTORY_TOOLS)[number];
 
 /** Which tool answers for a given identity key. */
 export const DEVICE_INVENTORY_KEY_TOOL: Record<DeviceInventoryKey, DeviceInventoryTool> = {
   simulator: 'simctl',
+  // `devicectl` lists phones by udid too, but only those this host was paired with.
   udid: 'simctl',
   avd: 'emulator',
   adb_serial: 'adb',

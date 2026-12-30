@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { deviceInventoryCovers } from '@farmslot/protocol';
 
+import { parseSimctlDevices } from './apple-device-inventory.js';
 import {
   assertTargetInInventory,
   clearDeviceInventoryCache,
@@ -14,7 +15,6 @@ import {
   nearestIdentities,
   parseAdbDevices,
   parseEmulatorAvds,
-  parseSimctlDevices,
   readDeviceInventory,
 } from './device-inventory.js';
 import { deviceIdentityForControl, reconcileFailedDeviceControl } from './resource-manager.js';
@@ -89,7 +89,7 @@ test('adb device lines are read as serial, state, and its own key:value tokens',
       platform: 'android',
       key: 'adb_serial',
       identity: 'emulator-5554',
-      name: 'Pixel_7',
+      name: 'Pixel 7',
       state: 'device',
     },
     {

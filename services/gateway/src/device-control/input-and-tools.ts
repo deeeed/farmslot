@@ -6,11 +6,14 @@ import {
   type DeviceToolsHostParams,
   type DeviceToolsHostResult,
   type DeviceToolsUiParams,
+  directDeviceMachine,
 } from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { isPathInside } from '../core/path.js';
+import { clearDeviceInventoryCache } from '../fleet/device-inventory.js';
+import { resourceRevisions } from '../resources/revisions.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 
 import {
@@ -117,10 +120,10 @@ async function pinnedArtifact(
     throw new DeviceControlRefusal('SEALED_ARTIFACT_REQUIRED', 'sha256 must be 64 hex digits.');
   }
   const { target } = control.session;
-  if (!sha256 && target.shared) {
+  if (!sha256 && (target.shared || directDeviceMachine(target.slotId) !== undefined)) {
     throw new DeviceControlRefusal(
       'SEALED_ARTIFACT_REQUIRED',
-      'a shared device installs only a build pinned by its sha256.',
+      'a shared or unmanaged device installs only a build pinned by its sha256.',
     );
   }
   if (!sha256 && !isPathInside((await loadSlotVars(target.slotId)).remoteRepo, path)) {
@@ -208,6 +211,11 @@ export async function runHostTool(
   const control = requireControl(controlId, caller.clientId, caller.principal);
   await assertStillBound(control);
   const result = await runHostAction(control, action);
+  // A boot or shutdown also reaches the cached device list every client shows.
+  if (action.tool !== 'install-build') {
+    clearDeviceInventoryCache();
+    resourceRevisions.advance({ family: 'capabilities' });
+  }
   if (result.ok) await reattach(control);
   return { ...result, session: control.session };
 }

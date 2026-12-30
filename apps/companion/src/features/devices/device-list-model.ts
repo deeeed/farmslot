@@ -1,7 +1,9 @@
 import {
+  deviceStateText,
   type FleetDevice,
   type FleetDeviceMachine,
   isDeviceQuarantined,
+  isPhysicalIos,
   viewChoiceField,
   viewListField,
   viewTextField,
@@ -36,7 +38,6 @@ export const hostFoldId = (machine: string): string => `device-host:${machine}`;
 export const idleFoldId = (machine: string): string => `device-idle:${machine}`;
 
 const SIMCTL_UDID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const IPHONE_UDID = /^([0-9a-f]{8}-[0-9a-f]{16}|[0-9a-f]{40})$/i;
 /** A USB serial (one case, unlike an AVD named `Pixel9Pro`), `host:port`, or adb's own name for a phone paired over Wi-Fi. */
 const PHONE_SERIAL = /^((?=.*\d)([0-9A-Z]{8,}|[0-9a-f]{8,})|[\w.-]+:\d+|adb-.+\._tcp\.?)$/;
 
@@ -45,8 +46,9 @@ const PHONE_SERIAL = /^((?=.*\d)([0-9A-Z]{8,}|[0-9a-f]{8,})|[\w.-]+:\d+|adb-.+\.
  * simulators, `emulator -list-avds` says `available`, and adb calls an emulator `emulator-<port>`.
  * Null when an Android device no tool lists has a name that could be a serial or an AVD.
  */
-export function deviceKind({ platform, canonicalId, state }: FleetDevice): DeviceKind | null {
-  if (platform === 'ios') return IPHONE_UDID.test(canonicalId) ? 'physical' : 'simulator';
+export function deviceKind(device: FleetDevice): DeviceKind | null {
+  const { platform, canonicalId, state } = device;
+  if (platform === 'ios') return isPhysicalIos(device) ? 'physical' : 'simulator';
   if (/^emulator-\d+$/.test(canonicalId) || state === 'available') return 'simulator';
   // Any other adb state belongs to a phone; unlisted, only the configured name is left to read.
   return state !== null || PHONE_SERIAL.test(canonicalId) ? 'physical' : null;
@@ -66,16 +68,10 @@ export const isIdleSimulator = (device: FleetDevice): boolean =>
   !device.control &&
   (device.state === SIMCTL_OFF || device.state === AVD_LISTED);
 
-export function deviceStateLabel({ running, state }: FleetDevice): string {
-  if (running) return 'Running';
-  if (state === null) return 'State unknown';
-  if (state === AVD_LISTED) return 'Available';
-  return state === SIMCTL_OFF ? 'Shut down' : state;
-}
-
 /** A simulator's UDID is long and its name often repeated; the tail tells two apart. */
-export function shortDeviceId({ canonicalId }: FleetDevice): string {
-  return SIMCTL_UDID.test(canonicalId) || IPHONE_UDID.test(canonicalId)
+export function shortDeviceId(device: FleetDevice): string {
+  const { canonicalId } = device;
+  return SIMCTL_UDID.test(canonicalId) || isPhysicalIos(device)
     ? `…${canonicalId.slice(-6)}`
     : canonicalId;
 }
@@ -111,7 +107,7 @@ function searchText(device: FleetDevice): string {
     device.canonicalId,
     PLATFORM_LABELS[device.platform],
     deviceKind(device) ?? '',
-    deviceStateLabel(device),
+    deviceStateText(device),
     device.lease ? holderLabel(device.lease) : '',
     device.control?.label ?? '',
     ...device.slots.map(({ slotId }) => slotId),

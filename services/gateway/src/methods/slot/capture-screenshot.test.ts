@@ -5,11 +5,11 @@ import type { ProjectVars, RawPoolJson } from '../../core/index.js';
 import type { ConnectedNode } from '../../fleet/machine-registry.js';
 
 import {
-  type IndexedSlotScreenshotSource,
   resolveSlotScreenshotTarget,
   slotCaptureScreenshot,
   type SlotCaptureScreenshotDeps,
 } from './capture-screenshot.js';
+import type { IndexedSlotScreenshotSource } from './screenshot-source.js';
 
 function makePngBase64(width: number, height: number): string {
   const buf = Buffer.alloc(24);

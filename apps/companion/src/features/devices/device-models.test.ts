@@ -5,6 +5,7 @@ import {
   DEVICE_FOCUS_FIELD,
   DEVICE_MODE_FIELD,
   type DeviceInventoryFleetResult,
+  deviceStateText,
   type DeviceTouchPhase,
   type FleetDevice,
   type FleetDeviceMachine,
@@ -29,7 +30,6 @@ import {
   type DeviceFilters,
   deviceKind,
   type DeviceListItem,
-  deviceStateLabel,
   hostFoldId,
   idleFoldId,
   sortDevices,
@@ -120,7 +120,7 @@ test('a foreign holder is only "another principal"; a visible one names its slot
   assert.equal(holderLabel(foreign.lease), 'another principal');
   assert.deepEqual(
     deviceBadges(foreign).map(({ label }) => label),
-    ['Quarantined', 'Held by another principal', '2 waiting', 'Slot app-1', 'Slot app-2'],
+    ['Quarantined', 'Held by another principal', '2 waiting', '2 slots'],
   );
   assert.equal(quarantineReason(foreign), 'The gateway gave no reason.');
 
@@ -136,12 +136,12 @@ test('a foreign holder is only "another principal"; a visible one names its slot
   assert.equal(holderLabel(visible.lease), 'Arthur · app-2');
   assert.deepEqual(
     deviceBadges(visible).map(({ label }) => label),
-    ['Held by Arthur · app-2', '2 waiting', 'Slot app-1'],
+    ['Held by Arthur · app-2', '2 waiting', '2 slots'],
   );
   assert.equal(quarantineReason(visible), null);
   assert.deepEqual(
-    deviceBadges({ ...device, name: 'app-1' }).map(({ label }) => label),
-    ['Slot app-2'],
+    deviceBadges({ ...device, name: 'app-1', slots: device.slots.slice(0, 1) }),
+    [],
     'a device named after its slot does not repeat it',
   );
   assert.deepEqual(deviceBadges({ ...device, slots: [] }), []);
@@ -173,6 +173,25 @@ test('only an authorization refusal is shown as one', () => {
   const error = { code: 'AUTH_FORBIDDEN', message: 'Denied: device.inventory.fleet' };
   assert.match(deviceRefusal({ status: 'error', error }) ?? '', /administrator.*Denied/);
   assert.equal(deviceRefusal({ status: 'error', error: { ...error, code: 'TIMEOUT' } }), null);
+});
+
+test('many slots are one count with the run on them, not one pill each', () => {
+  const pixel6: FleetDevice = {
+    ...device,
+    slots: ['a', 'b', 'c', 'd'].map((slotId) => ({ slotId, resourceId: 'android' })),
+    activeRuns: [],
+  };
+  const labels = (over: Partial<FleetDevice>) =>
+    deviceBadges({ ...pixel6, ...over }).map(({ label }) => label);
+  const run = (slotId: string) => ({ label: `Fix ${slotId}`, runId: `run-${slotId}`, slotId });
+  assert.deepEqual(labels({}), ['4 slots · idle']);
+  assert.deepEqual(labels({ activeRuns: [run('b')] }), ['Fix b · b', '4 slots']);
+  assert.deepEqual(labels({ activeRuns: [run('b'), run('c')] }), ['2 active runs', '4 slots']);
+  assert.deepEqual(labels({ activeRuns: undefined }), ['4 slots'], 'an older gateway says nothing');
+  assert.deepEqual(
+    labels({ slots: [], direct: { slotId: 'direct@mini', resourceId: 'udid=A1' } }),
+    ['Unmanaged'],
+  );
 });
 
 function phases(packets: DeviceInputPacket[]): Array<[DeviceTouchPhase, number]> {
@@ -423,7 +442,7 @@ test('shut-down simulators fold behind one row per host, phones never do', () =>
     '# away',
   ]);
   const unknown = fleetDevice('biggy', 'gone', { state: null });
-  assert.equal(deviceStateLabel(unknown), 'State unknown');
+  assert.equal(deviceStateText(unknown), 'Not detected');
   const [section] = listSections();
   assert.ok(section);
   assert.deepEqual(buildDeviceList([{ ...section, data: [unknown] }], ALL, {}).items.map(row), [
@@ -434,8 +453,8 @@ test('shut-down simulators fold behind one row per host, phones never do', () =>
 
 test('a listed AVD is available, not shut down, since its tool cannot say whether it runs', () => {
   const avd = fleetDevice('biggy', 'Pixel_8_API_35', { platform: 'android', state: 'available' });
-  assert.equal(deviceStateLabel(avd), 'Available');
-  assert.equal(deviceStateLabel(iPadA), 'Shut down');
+  assert.equal(deviceStateText(avd), 'Available');
+  assert.equal(deviceStateText(iPadA), 'Shut down');
   const [section] = listSections();
   assert.ok(section);
   const list = buildDeviceList([{ ...section, data: [iPadA, avd] }], ALL, {});

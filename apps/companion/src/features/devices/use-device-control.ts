@@ -33,6 +33,9 @@ const HOST_TOOL_TIMEOUT_MS = 10 * 60_000;
 /** The session is gone. Every other ending arrives as an event, so nothing stays held unseen. */
 const SESSION_OVER: DeviceControlRefusalCode = 'CONTROL_NOT_HELD';
 
+/** A run started after the fleet said there was none: the person has to agree to stop it. */
+const DEVICE_IN_USE: DeviceControlRefusalCode = 'DEVICE_IN_USE';
+
 const ENDED_BY: Record<NonNullable<DeviceControlChangedPayload['endedBy']>, string> = {
   disconnect: 'Control ended: the connection dropped.',
   revoked: 'Control ended: your access was revoked.',
@@ -85,6 +88,52 @@ async function sendRelease(client: GatewayClient, controlId: string): Promise<vo
   await client.request(Methods.DEVICE_CONTROL_RELEASE, params);
 }
 
+const BOOT: DeviceAction = { via: 'host', action: { tool: 'boot' } };
+
+/** Without `consent` to stop a run, the gateway refuses instead of stopping one. */
+function sendTakeOver(
+  client: GatewayClient,
+  target: StreamTarget,
+  reason: string,
+  consent: boolean,
+): Promise<DeviceControlTakeOverResult> {
+  const params: DeviceControlTakeOverParams = {
+    ...target,
+    reason,
+    ...(consent ? {} : { expectIdle: true }),
+  };
+  return client.request(Methods.DEVICE_CONTROL_TAKE_OVER, params, TAKE_OVER_TIMEOUT_MS);
+}
+
+/** The session, as a value to render and as a ref for work that outlives a render. */
+function useHeldSession() {
+  const [session, setSession] = useState<DeviceControlSession | null>(null);
+  const held = useRef<DeviceControlSession | null>(null);
+  const hold = useCallback((next: DeviceControlSession | null) => {
+    held.current = next;
+    setSession(next);
+  }, []);
+  return { session, held, hold };
+}
+
+const RUN_PAUSED = 'The run that used it is paused. Its device proofs need a full replay.';
+
+const unconfirmedRelease = (error: unknown) =>
+  `Release not confirmed (${errorText(error)}). The gateway ends control when this connection closes.`;
+
+/** Calls back when the gateway ends the session that is held at that moment. */
+function watchEnding(
+  client: GatewayClient,
+  held: { readonly current: DeviceControlSession | null },
+  ended: (by: DeviceControlChangedPayload['endedBy']) => void,
+): () => void {
+  return client.subscribe(Events.DEVICE_CONTROL_CHANGED, (payload) => {
+    const change = payload as DeviceControlChangedPayload;
+    if (change.held || change.physicalId !== held.current?.target.physicalId) return;
+    ended(change.endedBy);
+  });
+}
+
 /** Reports the outcome only while the visit that started the work is still on screen. */
 async function whileCurrent(
   visit: { readonly current: object },
@@ -110,21 +159,17 @@ async function whileCurrent(
 export function useDeviceControl(client: GatewayClient | null, target: StreamTarget | undefined) {
   const slotId = target?.slotId;
   const resourceId = target?.resourceId;
-  const [session, setSession] = useState<DeviceControlSession | null>(null);
+  const { session, held, hold } = useHeldSession();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [inUse, setInUse] = useState(false);
   const [image, setImage] = useState<DeviceToolResult['image']>();
-  const held = useRef<DeviceControlSession | null>(null);
   const current = useRef({});
-
-  const hold = useCallback((next: DeviceControlSession | null) => {
-    held.current = next;
-    setSession(next);
-  }, []);
 
   const refused = useCallback(
     (error: unknown) => {
       if (errorCode(error) === SESSION_OVER) hold(null);
+      if (errorCode(error) === DEVICE_IN_USE) setInUse(true);
       setNotice(controlRefusalText(error));
     },
     [hold],
@@ -132,11 +177,7 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
 
   /** Release with nobody at the controls any more. */
   const leave = useCallback((from: GatewayClient, controlId: string) => {
-    sendRelease(from, controlId).catch((error: unknown) =>
-      setNotice(
-        `Release not confirmed (${errorText(error)}). The gateway ends control when this connection closes.`,
-      ),
-    );
+    sendRelease(from, controlId).catch((error: unknown) => setNotice(unconfirmedRelease(error)));
   }, []);
 
   useEffect(() => {
@@ -144,13 +185,12 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
     current.current = visit;
     setNotice(null);
     setImage(undefined);
+    setInUse(false);
     setBusy(false);
     if (!client || !slotId || !resourceId) return;
-    const unsubscribe = client.subscribe(Events.DEVICE_CONTROL_CHANGED, (payload) => {
-      const change = payload as DeviceControlChangedPayload;
-      if (change.held || change.physicalId !== held.current?.target.physicalId) return;
+    const unsubscribe = watchEnding(client, held, (endedBy) => {
       hold(null);
-      if (change.endedBy) setNotice(ENDED_BY[change.endedBy]);
+      if (endedBy) setNotice(ENDED_BY[endedBy]);
     });
     return () => {
       current.current = {};
@@ -158,7 +198,7 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
       if (held.current) leave(client, held.current.controlId);
       hold(null);
     };
-  }, [client, slotId, resourceId, hold, leave]);
+  }, [client, slotId, resourceId, held, hold, leave]);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -166,24 +206,40 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
     await whileCurrent(current, work, refused, () => setBusy(false));
   };
 
-  const takeOver = (reason: string) =>
+  /** Runs one action and shows what came of it, unless the visit ended meanwhile. */
+  const perform = async (
+    from: GatewayClient,
+    on: StreamTarget,
+    chosen: DeviceAction,
+    painted: PaintedFrame | undefined,
+  ) => {
+    const visit = current.current;
+    const result = await sendAction(from, on, held.current, chosen, painted);
+    if (!result || current.current !== visit) return;
+    // A boot or an install can change the session's input and epoch.
+    if (result.session && result.session.controlId === held.current?.controlId)
+      hold(result.session);
+    setImage(result.image);
+    setNotice(result.detail ?? (result.ok ? null : 'The tool failed without a reason.'));
+  };
+
+  const takeOver = (reason: string, consent: boolean, boot = false) =>
     run(async () => {
       if (!client || !slotId || !resourceId) return;
       const visit = current.current;
-      const params: DeviceControlTakeOverParams = { slotId, resourceId, reason };
-      const result = await client.request<DeviceControlTakeOverResult>(
-        Methods.DEVICE_CONTROL_TAKE_OVER,
-        params,
-        TAKE_OVER_TIMEOUT_MS,
-      );
+      const on = { slotId, resourceId };
+      const result = await sendTakeOver(client, on, reason, consent);
       // The operator left while the run was being stopped: nobody is here to hold the device.
       if (current.current !== visit) {
         leave(client, result.session.controlId);
         return;
       }
       hold(result.session);
-      if (result.quiescedRunId)
-        setNotice('The run that used it is paused. Its device proofs need a full replay.');
+      setInUse(false);
+      if (result.quiescedRunId) setNotice(RUN_PAUSED);
+      if (!boot) return;
+      setNotice('Booting the simulator…');
+      await perform(client, on, BOOT, undefined);
     });
 
   const release = () =>
@@ -198,26 +254,19 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
       new DeviceGesture(async (packet) => {
         if (client && held.current) await sendInput(client, held.current, packet);
       }, refused),
-    [client, refused],
+    [client, held, refused],
   );
 
   const runTool = (chosen: DeviceAction, painted: PaintedFrame | undefined) =>
     run(async () => {
-      if (!client || !slotId || !resourceId) return;
-      const visit = current.current;
-      const target = { slotId, resourceId };
-      const result = await sendAction(client, target, held.current, chosen, painted);
-      if (!result || current.current !== visit) return;
-      // A boot or an install can change the session's input and epoch.
-      if (result.session && result.session.controlId === held.current?.controlId)
-        hold(result.session);
-      setImage(result.image);
-      setNotice(result.detail ?? (result.ok ? null : 'The tool failed without a reason.'));
+      if (client && slotId && resourceId)
+        await perform(client, { slotId, resourceId }, chosen, painted);
     });
 
   return {
     session,
     busy,
+    inUse,
     notice,
     image,
     gesture,

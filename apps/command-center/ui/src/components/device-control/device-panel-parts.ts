@@ -1,9 +1,17 @@
 // Stateless pieces of `<device-control-panel>`: the HUD, the hardware keys and the dialog text.
 import { html, nothing } from 'lit';
 
-import { deviceHolderRun, type DeviceNamedKey, type FleetDevice } from '@farmslot/protocol';
+import {
+  canBootSimulator,
+  deviceHolderRun,
+  type DeviceNamedKey,
+  type DeviceSlotBinding,
+  type FleetDevice,
+} from '@farmslot/protocol';
 
 import type { StreamFeedStats } from '../stream-feed/stream-feed.js';
+
+import { deviceControl, type DeviceControlState } from './device-control-client.js';
 
 export interface DeviceHud {
   stats: StreamFeedStats;
@@ -18,7 +26,7 @@ const duration = (ms: number) =>
 
 const TIER_TEXT = { grid: 'Grid 15', focus: 'Focus 60' } as const;
 
-export function renderDeviceHud(hud: DeviceHud | null) {
+function renderDeviceHud(hud: DeviceHud | null) {
   if (!hud || hud.stats.presentedFrames === 0) return nothing;
   const { stats, frameAgeMs, inputMs } = hud;
   return html`<span class="pill" data-hud="fps" title="Frames painted in the last second"
@@ -57,7 +65,7 @@ const HARDWARE_KEYS: Readonly<
   ],
 };
 
-export function renderHardwareKeys(
+function renderHardwareKeys(
   platform: FleetDevice['platform'],
   disabled: boolean,
   press: (key: DeviceNamedKey) => void,
@@ -68,6 +76,41 @@ export function renderHardwareKeys(
         ${label}
       </button>`,
   );
+}
+
+export function renderDeviceFoot(
+  platform: FleetDevice['platform'],
+  hud: DeviceHud | null,
+  { held, canInput }: { held: boolean; canInput: boolean },
+  press: (key: DeviceNamedKey) => void,
+) {
+  return html`<div class="bar foot">
+    ${held ? renderHardwareKeys(platform, !canInput, press) : nothing}
+    <div class="hud">
+      ${renderDeviceHud(hud)}
+      ${canInput
+        ? html`<span class="muted">Click the screen to type. Shift+Tab leaves it.</span>`
+        : nothing}
+    </div>
+  </div>`;
+}
+
+/** Starts a simulator nobody uses, where its picture would be. */
+export function renderBoot(
+  device: FleetDevice,
+  binding: DeviceSlotBinding | null,
+  { phase, booting, inUse }: DeviceControlState,
+) {
+  if (booting) return html`<br />Booting…`;
+  if (!binding || phase !== 'idle' || inUse || !canBootSimulator(device)) return nothing;
+  return html`<br /><button
+      type="button"
+      class="primary"
+      data-testid="device-boot"
+      @click=${() => void deviceControl.boot(device, binding)}
+    >
+      Boot simulator
+    </button>`;
 }
 
 export function renderTakeControlDialog(

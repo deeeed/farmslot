@@ -43,6 +43,7 @@ import {
 
 import { loadSlotVars } from '../core/config.js';
 
+import { parseDevicectlDevices, parseSimctlDevices } from './apple-device-inventory.js';
 import { execResourceCommand, type ResourceCommandExec } from './resource-exec.js';
 import { loadFleetStatus } from './state.js';
 
@@ -85,47 +86,6 @@ export function clearDeviceInventoryCache(): void {
 }
 
 // ─── Parsers ───
-
-/**
- * `xcrun simctl list devices -j`.
- *
- * Each simulator yields TWO entries: one under `simulator` (its name, which is
- * what pool JSON and `{{simulator}}` carry) and one under `udid`. Both are legal
- * re-target identities for the same device, and an operator picking from the
- * list must be able to send either.
- *
- * Unavailable runtimes are dropped: `isAvailable: false` means the runtime is
- * not installed, so booting it would fail — offering it as a target would
- * reproduce exactly the failure this inventory exists to prevent.
- */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function parseSimctlDevices(stdout: string): DeviceInventoryEntry[] {
-  const parsed: unknown = JSON.parse(stdout);
-  const byRuntime = isRecord(parsed) ? parsed.devices : undefined;
-  if (!isRecord(byRuntime)) return [];
-  const entries: DeviceInventoryEntry[] = [];
-  for (const devices of Object.values(byRuntime)) {
-    if (!Array.isArray(devices)) continue;
-    for (const record of devices) {
-      if (!isRecord(record)) continue;
-      if (record.isAvailable === false) continue;
-      const udid = typeof record.udid === 'string' ? record.udid : '';
-      const name = typeof record.name === 'string' ? record.name : '';
-      const state = typeof record.state === 'string' ? record.state : 'unknown';
-      if (!udid || !name) continue;
-      if (isRuntimeCapabilityTargetValue(name)) {
-        entries.push({ platform: 'ios', key: 'simulator', identity: name, name, state });
-      }
-      if (isRuntimeCapabilityTargetValue(udid)) {
-        entries.push({ platform: 'ios', key: 'udid', identity: udid, name, state });
-      }
-    }
-  }
-  return entries;
-}
 
 /**
  * `adb devices -l`.
@@ -182,7 +142,8 @@ export function parseAdbDevices(stdout: string): DeviceInventoryEntry[] {
       platform: 'android',
       key: 'adb_serial',
       identity: serial,
-      name: tokens.get('model') ?? tokens.get('device') ?? serial,
+      // adb writes every space of the model as an underscore.
+      name: (tokens.get('model') ?? tokens.get('device'))?.replaceAll('_', ' ') ?? serial,
       state,
     });
   }
@@ -305,6 +266,11 @@ interface ToolRun {
 
 const TOOL_RUNS: ToolRun[] = [
   { tool: 'simctl', cmd: 'xcrun simctl list devices -j', parse: parseSimctlDevices },
+  {
+    tool: 'devicectl',
+    cmd: 'xcrun devicectl list devices --json-output -',
+    parse: parseDevicectlDevices,
+  },
   { tool: 'adb', cmd: 'adb devices -l', parse: parseAdbDevices },
   { tool: 'emulator', cmd: 'emulator -list-avds', parse: parseEmulatorAvds },
 ];

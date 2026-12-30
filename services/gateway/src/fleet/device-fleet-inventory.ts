@@ -4,9 +4,13 @@ import {
   type DeviceInventoryFleetResult,
   type DeviceInventorySource,
   type DeviceInventoryTool,
+  directDeviceMachine,
   type FleetDevice,
+  type FleetDeviceHolder,
   type FleetDeviceMachine,
+  isPhysicalIos,
   type Principal,
+  type Run,
   type RuntimeCapabilityWindow,
   taskTitleText,
 } from '@farmslot/protocol';
@@ -14,7 +18,13 @@ import {
 import { resolveSlot } from '../core/index.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { controlOfDevice } from '../device-control/control-sessions.js';
-import { type SlotDevice, slotDevices } from '../device-control/slot-devices.js';
+import { slotAutomation } from '../device-control/slot-automation.js';
+import {
+  type AddressedDevice,
+  directSlotDevice,
+  type SlotDevice,
+  slotDevices,
+} from '../device-control/slot-devices.js';
 import { getCachedRunWithArchived, getRun } from '../runs/store.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
@@ -24,10 +34,13 @@ import {
   buildFleetDevices,
   type DeviceReach,
   deviceReach,
+  directBinding,
+  directDeviceOwners,
   type LeaseViewer,
   sharedLeaseView,
 } from './device-fleet-model.js';
 import { isEmulatorTransport, readDeviceInventory } from './device-inventory.js';
+import { readMachinePoolSnapshot } from './machine-pool-snapshot.js';
 import { getNode } from './machine-registry.js';
 import { loadFleetStatus } from './state.js';
 
@@ -54,6 +67,8 @@ async function configuredDevices(slotIds: readonly string[]) {
 
 const NEEDS_TOOL: Record<DeviceInventoryTool, (device: SlotDevice) => boolean> = {
   simctl: ({ platform }) => platform === 'ios',
+  devicectl: ({ platform, identity }) =>
+    platform === 'ios' && isPhysicalIos({ platform, canonicalId: identity?.value ?? '' }),
   adb: ({ platform }) => platform === 'android',
   emulator: ({ platform, avd, identity }) =>
     platform === 'android' && Boolean(avd || (identity && isEmulatorTransport(identity.value))),
@@ -79,6 +94,9 @@ export async function readMachine(
 ): Promise<MachineDevices> {
   const { devices: configured, problems } = await configuredDevices(slotIds);
   const online = Boolean(getNode(machine));
+  const unlisted = await configuredDevices(
+    poolSlotIds(machine).filter((slotId) => !slotIds.includes(slotId)),
+  );
   try {
     const inventory = await readDeviceInventory(slotIds[0]!, { refresh });
     return {
@@ -89,7 +107,14 @@ export async function readMachine(
         sources: machineSources(inventory.sources, configured),
         ...(problems.length ? { detail: problems.join('; ') } : {}),
       },
-      devices: buildFleetDevices(machine, inventory.devices, configured),
+      devices: buildFleetDevices(machine, inventory.devices, configured).map((entry) => {
+        // A slot that could not be read may be the one that owns it.
+        const direct =
+          problems.length || unlisted.problems.length
+            ? undefined
+            : directBinding(entry.device, [...configured, ...unlisted.devices]);
+        return direct ? { ...entry, device: { ...entry.device, direct } } : entry;
+      }),
     };
   } catch (error) {
     // Its configured devices still show, without a state: the machine is what cannot be read.
@@ -113,11 +138,73 @@ const PLATFORM_TOOL = { ios: 'simctl', android: 'adb' } as const;
  * from the machine now. Refuses when the machine cannot say: an alias would slip past the fence.
  */
 export async function readDeviceReach(target: SlotDevice): Promise<DeviceReach> {
+  if (directDeviceMachine(target.slotId) === undefined) {
+    const { inventory, configured } = await readTargetMachine(target, true);
+    return deviceReach(target, inventory.devices, configured);
+  }
+  const { device, slotIds } = await readDirectDeviceOwners(target, true);
+  assertUnassigned(target, slotIds);
+  return { deviceKey: device.id, slotIds: [] };
+}
+
+function assertUnassigned({ physicalId }: SlotDevice, slotIds: readonly string[]): void {
+  if (slotIds.length === 0) return;
+  throw new DeviceControlRefusal(
+    'STALE_CONTROL_EPOCH',
+    `${physicalId} belongs to ${slotIds.join(', ')}; open it through that slot.`,
+  );
+}
+
+/** Refuses a direct target that is not listed, or that a slot has or may have a claim on. */
+export async function assertDirectDevice(target: AddressedDevice): Promise<void> {
+  assertUnassigned(target, (await readDirectDeviceOwners(target, false)).slotIds);
+}
+
+/** Slot configuration is read now; the machine's device list may be the cached one. */
+export async function readDirectDeviceOwners(target: SlotDevice, refresh: boolean) {
+  const read = async (fresh: boolean) => {
+    const { inventory, configured, problems } = await readTargetMachine(target, fresh);
+    if (problems.length) {
+      throw new DeviceControlRefusal(
+        'INPUT_UNAVAILABLE',
+        `a slot on ${target.machine} could not be read, so nobody can tell whether the device is free: ${problems.join('; ')}`,
+      );
+    }
+    return {
+      cached: inventory.cached,
+      found: directDeviceOwners(target, inventory.devices, configured),
+    };
+  };
+  let { cached, found } = await read(refresh);
+  // It may have been plugged in or created since.
+  if (!found && cached) ({ found } = await read(true));
+  if (found) return found;
+  throw new DeviceControlRefusal(
+    'INPUT_UNAVAILABLE',
+    `${target.machine} lists no device ${target.identity?.value ?? target.physicalId} that can be controlled.`,
+  );
+}
+
+/** Every slot the pools give a machine: one without a status row yet still owns its devices. */
+function poolSlotIds(machine: string): string[] {
+  const entries = readMachinePoolSnapshot().entriesByMachine.get(machine) ?? [];
+  return entries.flatMap(({ pool }) => (pool.slots ?? []).map(({ id }) => id));
+}
+
+async function readTargetMachine(target: SlotDevice, refresh: boolean) {
   const { slots } = await loadFleetStatus(false, false);
-  const slotIds = slots.filter((s) => s.machine === target.machine).map(({ slot }) => slot);
-  const [{ devices: configured }, inventory] = await Promise.all([
+  const direct = directDeviceMachine(target.slotId) !== undefined;
+  const slotIds = direct
+    ? poolSlotIds(target.machine)
+    : slots.filter((s) => s.machine === target.machine).map(({ slot }) => slot);
+  // The tools answer for the host, so any of its slots can ask about a device no slot has.
+  const asking = direct ? slotIds[0] : target.slotId;
+  if (!asking) {
+    throw new DeviceControlRefusal('INPUT_UNAVAILABLE', `${target.machine} has no slots.`);
+  }
+  const [{ devices: configured, problems }, inventory] = await Promise.all([
     configuredDevices(slotIds),
-    readDeviceInventory(target.slotId, { refresh: true }),
+    readDeviceInventory(asking, { refresh }),
   ]);
   const source = inventory.sources.find(({ tool }) => tool === PLATFORM_TOOL[target.platform]);
   if (!source?.ok) {
@@ -126,7 +213,7 @@ export async function readDeviceReach(target: SlotDevice): Promise<DeviceReach> 
       `${target.machine} cannot list its devices: ${source?.detail ?? 'no answer'}.`,
     );
   }
-  return deviceReach(target, inventory.devices, configured);
+  return { inventory, configured, problems };
 }
 
 function leaseViewer(owned: ReadonlySet<string> | undefined): LeaseViewer {
@@ -144,10 +231,34 @@ function leaseViewer(owned: ReadonlySet<string> | undefined): LeaseViewer {
     },
     runLabel: (runId) => {
       const run = recorded(runId);
-      if (!run) return undefined;
-      return (run.summary ? taskTitleText(run.summary) : '') || run.ticketOrPr || undefined;
+      return run && (runTitle(run) || undefined);
     },
   };
+}
+
+const runTitle = (run: Run) =>
+  (run.summary ? taskTitleText(run.summary) : '') || run.ticketOrPr || '';
+const runLabel = (run: Run) => runTitle(run) || `run:${run.id.slice(0, 8)}`;
+
+/** Each slot's unfinished run or working agent, named only to a caller who may read it. */
+function readActiveRuns(
+  slots: Awaited<ReturnType<typeof loadFleetStatus>>['slots'],
+  owned: ReadonlySet<string> | undefined,
+): Map<string, FleetDeviceHolder> {
+  const active = new Map<string, FleetDeviceHolder>();
+  for (const { slot: slotId, currentRunId, agent } of slots) {
+    const found = slotAutomation(slotId, currentRunId, agent);
+    if (!found) continue;
+    const { run } = found;
+    const owner = run?.createdByPrincipalId ?? run?.nativeOwnerPrincipalId;
+    active.set(
+      slotId,
+      !owned || (owner !== undefined && owned.has(owner))
+        ? { label: run ? runLabel(run) : 'working agent', runId: run?.id ?? '', slotId }
+        : { redacted: true, label: 'another principal' },
+    );
+  }
+  return active;
 }
 
 function withLiveState(
@@ -156,12 +267,18 @@ function withLiveState(
   viewer: LeaseViewer,
   principal: Principal | undefined,
   owned: ReadonlySet<string> | undefined,
+  activeRuns: ReadonlyMap<string, FleetDeviceHolder>,
 ): FleetDevice {
   const lease = device.shared && sharedLeaseView(snapshot, device.shared.physicalId, viewer);
-  const control = [...physicalIds].map(controlOfDevice).find((held) => held !== undefined);
+  const slotIds = new Set(device.slots.map(({ slotId }) => slotId));
+  const own = device.direct && directSlotDevice(device.direct)?.physicalId;
+  const control = [...physicalIds, ...(own ? [own] : [])]
+    .map(controlOfDevice)
+    .find((held) => held !== undefined);
   const holder = control?.caller.principal;
   return {
     ...device,
+    activeRuns: [...slotIds].flatMap((slotId) => activeRuns.get(slotId) ?? []),
     ...(lease ? { lease } : {}),
     ...(control && holder
       ? {
@@ -202,9 +319,12 @@ export async function deviceInventoryFleet(
   const { ownedPrincipalIds } = resolveWorkbenchPrincipalScope(principal);
   const snapshot = await getRuntimeCapabilityRegistry().snapshot();
   const viewer = leaseViewer(ownedPrincipalIds);
+  const activeRuns = readActiveRuns(fleet.slots, ownedPrincipalIds);
   return {
     devices: machines.flatMap(({ devices }) =>
-      devices.map((entry) => withLiveState(entry, snapshot, viewer, principal, ownedPrincipalIds)),
+      devices.map((entry) =>
+        withLiveState(entry, snapshot, viewer, principal, ownedPrincipalIds, activeRuns),
+      ),
     ),
     machines: machines.map(({ machine }) => machine),
     generatedAt: new Date().toISOString(),
