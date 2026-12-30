@@ -359,6 +359,7 @@ export function reconcileSentCommands(input: {
       changed = true;
       if (
         command.origin !== 'card' &&
+        !command.voiceClip &&
         (nativeMessageDropped(receipt) || unsent?.(command.commandId))
       )
         returned.push(command.editedText ?? command.text);

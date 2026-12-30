@@ -68,6 +68,7 @@ export function deliverCommand(
     attachmentRefs: _refs,
     origin: _origin,
     editedText: _edited,
+    voiceClip: _voiceClip,
     ...request
   } = command;
   return nativeSends.run(
@@ -196,14 +197,21 @@ async function keepDraft(ctx: ActionExecutionContext, overrideText?: string): Pr
   });
 }
 
+const hostHas = (result: NativeSessionSendResult | undefined) =>
+  result !== undefined && result.state !== 'failed';
+
+/** True once the host has the message. Until then its text is in the saved outbox or the draft. */
 export async function runComposerSend(
   ctx: ActionExecutionContext,
   delivery?: 'steer',
   overrideText?: string,
   format?: (t: string) => string,
-): Promise<void> {
+): Promise<boolean> {
   const { storageKey, target, streaming, drafts, attachments, refs } = ctx;
-  if (!canStartSend(ctx)) return keepDraft(ctx, overrideText);
+  if (!canStartSend(ctx)) {
+    await keepDraft(ctx, overrideText);
+    return false;
+  }
   const { session } = streaming;
   const draft = (overrideText ?? drafts.draftRef.current).trim();
   const unsent: UnsentMessage = {
@@ -216,8 +224,10 @@ export async function runComposerSend(
     !session ||
     !nativeSendLabel(session.state) ||
     (!draft && !unsent.files.length && !unsent.pastes.length)
-  )
-    return keepDraft(ctx, overrideText);
+  ) {
+    await keepDraft(ctx, overrideText);
+    return false;
+  }
 
   const submit = (refsForSend: Awaited<ReturnType<typeof uploadAttachmentsForSend>>) => {
     const composed = composeComposerMessage({ text: draft, ...unsent });
@@ -239,15 +249,14 @@ export async function runComposerSend(
     return sendCommand(ctx, command, unsent);
   };
   if (!unsent.files.length) {
-    await submit([]);
-    return;
+    return hostHas(await submit([]));
   }
 
   // Uploads hold the composer: the draft stays there until every file is on the host.
   const outbox = drafts.pendingRef.current;
   const queued = drafts.queuedRef.current;
   const responses = drafts.responsesRef.current;
-  let sent: Promise<unknown> | undefined;
+  let sent: ReturnType<typeof submit> | undefined;
   let left = false;
   await ctx.mutate(async () => {
     const uploaded = await uploadAttachmentsForSend(unsent.files, attachments.uploadOneAttachment);
@@ -261,7 +270,7 @@ export async function runComposerSend(
     sent = submit(uploaded);
   }, 'current');
   if (!sent && !left) await keepDraft(ctx, overrideText);
-  await sent;
+  return hostHas(await sent);
 }
 
 export async function runCardSend(

@@ -9,6 +9,7 @@ import {
 /** A gateway that restarts drops connections for a moment: these waits usually outlast it. */
 export const VOICE_CLIP_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_500];
 
+const RECORDING_MESSAGE = 'The app closed while this was recorded.';
 const INTERRUPTED_MESSAGE = 'Interrupted when the app closed. Your recording is safe.';
 const UNSENT_MESSAGE = 'Transcribed, but not sent before the app closed.';
 const MISSING_FILE_MESSAGE = 'The recording file is missing from this device.';
@@ -25,6 +26,8 @@ export interface VoiceClipRecords {
   /** `damaged`: records that name a recording but cannot be read any more. */
   load(): Promise<{ clips: VoiceClip[]; damaged: number }>;
   save(clip: VoiceClip): Promise<void>;
+  /** Deletes the record alone. */
+  removeRecord(id: string): Promise<void>;
   /** Deletes the recording and its record. */
   remove(clip: VoiceClip): Promise<void>;
   /** Where the recording is now: the app's directory moves with an update. */
@@ -50,7 +53,15 @@ export interface VoiceClipStoreDeps {
   warn: (message: string, cause: unknown) => void;
 }
 
+/** A recording about to start. `id` is its file name without the extension. */
+export type VoiceClipClaim = Pick<
+  NewVoiceClip,
+  'owner' | 'engine' | 'modelId' | 'field' | 'fileUri'
+> & { id: string };
+
 export interface NewVoiceClip {
+  /** The claim this recording was started with. */
+  id?: string;
   owner: VoiceClipOwner;
   intent: VoiceClipIntent;
   engine: VoiceClipEngine;
@@ -66,7 +77,8 @@ export interface NewVoiceClip {
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
-const baseName = (uri: string) => uri.slice(uri.lastIndexOf('/') + 1);
+/** The file name without its extension, which a claim does not know yet. */
+const fileStem = (uri: string) => uri.slice(uri.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '');
 
 /**
  * Owns every recording from the moment it stops until its text is delivered or the user discards
@@ -80,6 +92,7 @@ export class VoiceClipStore {
   private readonly writes = new Map<string, Promise<void>>();
   private restoring: Promise<void> | null = null;
   private damagedRecords = 0;
+  private readonly claims = new Set<string>();
 
   constructor(private readonly deps: VoiceClipStoreDeps) {}
 
@@ -109,35 +122,43 @@ export class VoiceClipStore {
    */
   ownsFile(name: string): boolean {
     if (this.damagedRecords > 0) return true;
-    return this.clips.some((clip) => baseName(clip.fileUri) === name);
+    const stem = fileStem(name);
+    return this.claims.has(stem) || this.clips.some((clip) => fileStem(clip.fileUri) === stem);
+  }
+
+  /**
+   * Records whose recording this will be, before the microphone opens. If the app dies before `add`,
+   * the next launch finds the file by it. Rejects when it cannot be written: do not record then.
+   */
+  async claim({ id, owner, field, ...recording }: VoiceClipClaim): Promise<void> {
+    this.claims.add(id);
+    const clip = this.newClip(id, { owner, field, ...recording, mimeType: '', durationMs: 0 });
+    try {
+      await this.enqueueWrite(id, () =>
+        this.deps.records.save({ ...clip, intent: 'draft', stage: 'recording' }),
+      );
+    } catch (cause) {
+      this.claims.delete(id);
+      throw cause;
+    }
+  }
+
+  /** The recording never started, or the user cancelled it. */
+  async dropClaim(id: string): Promise<void> {
+    if (!this.claims.delete(id)) return;
+    await this.enqueueWrite(id, () => this.deps.records.removeRecord(id)).catch((cause) =>
+      this.deps.warn('[voice-clips] Could not drop a cancelled recording’s claim:', cause),
+    );
   }
 
   /** Shows the clip at once, writes its record, then starts transcribing. */
   async add(input: NewVoiceClip): Promise<string> {
-    const { owner, held, field, interruption, ...recording } = input;
-    const id = this.deps.createId();
-    const clip: VoiceClip = {
-      ...owner,
-      ...recording,
-      id,
-      createdAt: this.deps.now(),
-      commandId: `mobile-voice-${id}`,
-      held: held ?? null,
-      field: field ?? null,
-      stage: interruption
-        ? 'failed'
-        : recording.engine === 'gateway'
-          ? 'uploading'
-          : 'transcribing',
-      transcript: null,
-      error: interruption ?? null,
-      modelMissing: false,
-      downloadProgress: null,
-      unsaved: false,
-    };
+    const id = input.id ?? this.deps.createId();
+    const clip = this.newClip(id, input);
+    this.claims.delete(id);
     this.publish([...this.clips, clip]);
     await this.save(id);
-    if (!interruption) void this.transcribe(id, clip.engine, clip.modelId);
+    if (!input.interruption) void this.transcribe(id, clip.engine, clip.modelId);
     return id;
   }
 
@@ -166,10 +187,21 @@ export class VoiceClipStore {
   }
 
   /** Claims a transcribed clip, so that two mounted views of one conversation send it once. */
-  beginDelivery(id: string): boolean {
-    if (this.get(id)?.stage !== 'ready') return false;
+  beginDelivery(id: string, outboxKey?: string): boolean {
+    const clip = this.get(id);
+    if (clip?.stage !== 'ready') return false;
     this.patch(id, { stage: 'sending', error: null });
+    if (outboxKey !== undefined && !clip.outboxKeys.includes(outboxKey)) {
+      this.patch(id, { outboxKeys: [...clip.outboxKeys, outboxKey] });
+      void this.save(id);
+    }
     return true;
+  }
+
+  /** Call before its text goes into a draft, so that a repeat can tell. */
+  noteTextAdded(id: string): void {
+    this.patch(id, { textAdded: true });
+    void this.save(id);
   }
 
   /** Nothing went out: whichever view shows the conversation next may take the clip again. */
@@ -207,6 +239,41 @@ export class VoiceClipStore {
     await Promise.all(this.writes.values());
   }
 
+  private newClip(
+    id: string,
+    {
+      owner,
+      held,
+      field,
+      interruption,
+      intent,
+      ...recording
+    }: Omit<NewVoiceClip, 'intent' | 'id'> & Partial<Pick<NewVoiceClip, 'intent' | 'id'>>,
+  ): VoiceClip {
+    return {
+      ...owner,
+      ...recording,
+      id,
+      intent: intent ?? 'draft',
+      createdAt: this.deps.now(),
+      commandId: `mobile-voice-${id}`,
+      held: held ?? null,
+      field: field ?? null,
+      outboxKeys: [],
+      textAdded: false,
+      stage: interruption
+        ? 'failed'
+        : recording.engine === 'gateway'
+          ? 'uploading'
+          : 'transcribing',
+      transcript: null,
+      error: interruption ?? null,
+      modelMissing: false,
+      downloadProgress: null,
+      unsaved: false,
+    };
+  }
+
   private awaitsDelivery(id: string): boolean {
     const stage = this.get(id)?.stage;
     return stage === 'sending' || stage === 'unconfirmed';
@@ -218,8 +285,13 @@ export class VoiceClipStore {
     const known = new Set(this.clips.map((clip) => clip.id));
     const restored: VoiceClip[] = [];
     for (const clip of saved) {
-      if (known.has(clip.id)) continue;
+      if (known.has(clip.id) || this.claims.has(clip.id)) continue;
       const fileUri = await this.deps.records.locate(clip);
+      if (clip.stage === 'recording' && !fileUri) {
+        // The microphone never opened, or a cancelled file is gone already.
+        await this.deps.records.removeRecord(clip.id);
+        continue;
+      }
       restored.push(restoredClip(clip, fileUri));
     }
     if (!restored.length) return;
@@ -361,5 +433,6 @@ function restoredClip(clip: VoiceClip, fileUri: string | null): VoiceClip {
     return { ...base, stage: 'failed', error: clip.error ?? UNSENT_MESSAGE };
   }
   if (!fileUri) return { ...base, stage: 'failed', error: MISSING_FILE_MESSAGE };
-  return { ...base, stage: 'failed', error: clip.error ?? INTERRUPTED_MESSAGE };
+  const message = clip.stage === 'recording' ? RECORDING_MESSAGE : INTERRUPTED_MESSAGE;
+  return { ...base, stage: 'failed', error: clip.error ?? message };
 }

@@ -38,6 +38,8 @@ export interface DictationRecordingResult extends GatewayRecordingResultLike {
 
 /** A finished recording, handed over to be kept until its text is delivered. */
 export interface FinishedDictation {
+  /** Its claim, and its file name without the extension. */
+  id: string | null;
   /** Null when the recorder failed: then only `held` is left to keep. */
   recording: DictationRecordingResult | null;
   durationMs: number;
@@ -119,6 +121,11 @@ export interface LocalVoiceDictationSessionDeps {
     onState: (state: DictationModelSnapshot) => void,
   ) => Promise<DictationModelSnapshot>;
   ensurePermission: () => Promise<DictationPermissionResult>;
+  /** Writes down whose recording this will be. Rejects when that is not possible. */
+  claimRecording: (
+    claim: Pick<FinishedDictation, 'mode' | 'modelId' | 'owner' | 'field'> & { id: string },
+  ) => Promise<void>;
+  dropClaim: (id: string) => Promise<void>;
   /** Takes what the composer on screen holds, to go out with the recording. */
   holdComposer: () => VoiceClipHeldDraft;
   /** Takes over the recording. Resolves once its record is written. */
@@ -264,6 +271,7 @@ export function createLocalVoiceDictationSession(
       deps.warn('[voice-dictation] Failed to stop active recording during cleanup:', cause);
     } finally {
       releaseLiveFilename(baseFilename);
+      if (baseFilename) await deps.dropClaim(baseFilename);
     }
   }
 
@@ -470,14 +478,24 @@ export function createLocalVoiceDictationSession(
       let startFailure: unknown = null;
       let startedAndKept = false;
       const attempt = (async () => {
+        const abandoned = () =>
+          opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope;
         try {
-          await deps.getRecorder().startRecording(config);
+          await deps.claimRecording({
+            id: filename,
+            mode: selectedMode,
+            modelId: resolvedDeviceModelId,
+            owner: originOwner,
+            field: originField,
+          });
+          if (!abandoned()) await deps.getRecorder().startRecording(config);
         } catch (cause) {
           startFailure = cause;
           releaseLiveFilename(filename);
+          await deps.dropClaim(filename);
           return;
         }
-        if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
+        if (abandoned()) {
           await safeStopAndDeleteRecorder(filename);
           return;
         }
@@ -598,6 +616,7 @@ export function createLocalVoiceDictationSession(
         interruption = `The recording could not be saved: ${getErrorMessage(cause)}`;
       }
       const saved = deps.keepRecording({
+        id: baseFilename,
         recording: result,
         durationMs: result?.durationMs || elapsedMs,
         mode,

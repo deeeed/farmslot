@@ -73,11 +73,12 @@ async function withConversation(
       sent.push(clip);
       return outcome;
     },
-    addVoiceText: (transcript: string) => void drafts.push(transcript),
+    addVoiceText: (clip: VoiceClip) => void drafts.push(clip.transcript ?? ''),
+    voiceOutboxKey: () => 'this-route',
     saveVoiceText: async () => {
       if (saveFails) throw new Error('disk full');
     },
-    dropVoiceCommand: async (commandId: string) => void dropped.push(commandId),
+    dropVoiceCommand: async (clip: VoiceClip) => void dropped.push(clip.commandId),
     restoreFromVoice: (held: unknown) => void restored.push(held),
   };
   const Host = ({ scope, vm }: { scope: string; vm: Params['vm'] }) => {
@@ -135,6 +136,7 @@ test('a transcribed clip is sent once, and its recording deleted only after the 
     await add();
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.transcript, 'ship it');
+    assert.deepEqual(sent[0]!.outboxKeys, ['this-route']);
     const [clip] = store.getSnapshot();
     assert.deepEqual([clip?.stage, clip?.error], ['failed', 'Not confirmed']);
     assert.equal(current().clipIds, clip!.id);
@@ -193,7 +195,7 @@ test('clips go out in the order they were spoken, and a failed one holds up none
   });
 });
 
-test('text for the draft is added once, and its recording kept until the draft is saved', async () => {
+test('a recording for the draft is kept until the draft is saved', async () => {
   await withConversation(async ({ show, sent, drafts, failSaves }) => {
     await show(HERE);
     answers = ['and spoken'];
@@ -201,13 +203,14 @@ test('text for the draft is added once, and its recording kept until the draft i
     await add({ intent: 'draft' });
     const [clip] = store.getSnapshot();
     assert.match(clip?.error ?? '', /could not be saved: disk full/);
+    assert.equal(clip?.textAdded, true, 'so the draft can tell a repeat');
     assert.deepEqual(removed, []);
     failSaves(false);
     await act(async () => {
       store.retry(clip!.id);
       await flush();
     });
-    assert.deepEqual([sent.length, drafts], [0, ['and spoken']]);
+    assert.deepEqual([sent.length, drafts], [0, ['and spoken', 'and spoken']]);
     assert.deepEqual([store.getSnapshot(), removed], [[], [TEST_RECORDING.fileUri]]);
   });
 });

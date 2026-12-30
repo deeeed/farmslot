@@ -86,7 +86,7 @@ test('a terminal recording outlives a failed transcription and a closed pane', a
     });
   const record = () =>
     act(async () => {
-      voice.recordingStarted('file:/docs/terminal.wav');
+      await voice.openRecording(async () => ({ fileUri: 'file:/docs/terminal.wav' }));
       await voice.finishRecording();
       await flush();
     });
@@ -146,20 +146,28 @@ test('a terminal recording outlives a failed transcription and a closed pane', a
 
     // Leaving while the microphone is open keeps what was said.
     await act(async () => {
-      voice.recordingStarted('file:/docs/terminal.wav');
+      await voice.openRecording(async () => ({ fileUri: 'file:/docs/terminal.wav' }));
       root.unmount();
       await flush();
     });
     assert.match(store.getSnapshot()[0]?.error ?? '', /when you left the terminal/);
     // The microphone opened only after the pane had closed.
     await act(async () => {
-      voice.recordingStarted('file:/docs/terminal.wav');
+      await voice.openRecording(async () => ({ fileUri: 'file:/docs/terminal.wav' }));
       await flush();
     });
     assert.equal(store.getSnapshot().length, 2);
     root = createRoot(dom.container);
     await show(PANE);
     assert.equal(voice.cells.clips.length, 2);
+    // A microphone that does not open leaves nothing behind.
+    await act(async () => {
+      await assert.rejects(
+        voice.openRecording(() => Promise.reject(new Error('busy'))),
+        /busy/,
+      );
+    });
+    assert.equal(store.getSnapshot().length, 2);
   } finally {
     await act(async () => root.unmount());
     dom.restore();

@@ -97,7 +97,11 @@ test('speech joins only the image it was spoken for, and is kept until the notes
     await act(async () => voice.cells.onUse?.(id));
     assert.equal(note(), 'from the gateway');
     let answer!: () => void;
-    const delivered = voice.deliverSpoken(() => new Promise<void>((done) => (answer = done)));
+    await act(async () => voice.deliverSpoken(() => undefined));
+    assert.deepEqual(removed, [], 'handing the notes on proves nothing');
+    const delivered = voice.deliverSpoken(
+      () => new Promise<boolean>((done) => (answer = () => done(true))),
+    );
     await show('image-b', false);
     assert.deepEqual(removed, [], 'not answered yet');
     await act(async () => {

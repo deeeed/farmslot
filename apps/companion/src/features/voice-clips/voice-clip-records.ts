@@ -1,5 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 
+import { DICTATION_TEMP_FILE_EXTENSIONS } from '../native-conversation/local-voice-dictation';
+
 import { type VoiceClip, voiceClipHasRecording } from './voice-clip';
 import type { VoiceClipRecords } from './voice-clip-store';
 
@@ -103,11 +105,14 @@ export const voiceClipRecords: VoiceClipRecords = {
       await FileSystem.deleteAsync(recordUri(clip.id, revision), { idempotent: true });
     }
   },
+  async removeRecord(id) {
+    for (const revision of revisionsOf(await recordNames(), id)) {
+      await FileSystem.deleteAsync(recordUri(id, revision), { idempotent: true });
+    }
+  },
   async remove(clip) {
     // The record goes first: a recording without one is swept later, never shown again.
-    for (const revision of revisionsOf(await recordNames(), clip.id)) {
-      await FileSystem.deleteAsync(recordUri(clip.id, revision), { idempotent: true });
-    }
+    await voiceClipRecords.removeRecord(clip.id);
     if (voiceClipHasRecording(clip)) {
       await FileSystem.deleteAsync(clip.fileUri, { idempotent: true });
     }
@@ -115,7 +120,12 @@ export const voiceClipRecords: VoiceClipRecords = {
   async locate(clip) {
     if (!voiceClipHasRecording(clip)) return null;
     const name = clip.fileUri.slice(clip.fileUri.lastIndexOf('/') + 1);
-    for (const uri of [clip.fileUri, `${documentDirectory()}${name}`]) {
+    // A claim is written before the recorder picks the extension.
+    const names = name.includes('.')
+      ? [name]
+      : DICTATION_TEMP_FILE_EXTENSIONS.map((extension) => `${name}${extension}`);
+    const uris = [clip.fileUri, ...names.map((file) => `${documentDirectory()}${file}`)];
+    for (const uri of uris) {
       if ((await FileSystem.getInfoAsync(uri)).exists) return uri;
     }
     return null;

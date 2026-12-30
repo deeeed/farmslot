@@ -59,7 +59,8 @@ function ClipReplay({ clip }: { clip: VoiceClip }) {
   useEffect(() => () => voiceClipPlayer.stop(clip.id), [clip.id]);
   const loaded = playback.clipId === clip.id;
   const playing = loaded && playback.playing;
-  const duration = formatDictationElapsed(clip.durationMs);
+  // Unknown for a recording found after the app closed.
+  const duration = clip.durationMs > 0 ? formatDictationElapsed(clip.durationMs) : '–:––';
   return (
     <View style={styles.row}>
       <Pressable

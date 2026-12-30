@@ -8,7 +8,7 @@ import path from 'node:path';
 import test, { after, beforeEach, mock } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import type { VoiceClipOwner } from './voice-clip';
+import { NO_SIGN_IN, type VoiceClipOwner } from './voice-clip';
 import type { VoiceClipStoreDeps } from './voice-clip-store';
 import { flush, TEST_CLIP_OWNER, TEST_RECORDING } from './voice-clips.fixtures';
 
@@ -98,6 +98,7 @@ const connection = {
   activeProfileId: TEST_CLIP_OWNER.gatewayKey,
   principalId: TEST_CLIP_OWNER.principalId as string | null,
   gatewayUrl: '',
+  activeProfileAuthMode: 'token',
   activeProfileHttpAuthHeaders: { Authorization: 'Bearer token' },
   gatewayVoiceStt: null,
 };
@@ -196,6 +197,7 @@ beforeEach(async () => {
   localResult = { status: 'transcript_ready', transcript: 'said on the device', message: '' };
   connection.activeProfileId = TEST_CLIP_OWNER.gatewayKey;
   connection.principalId = TEST_CLIP_OWNER.principalId;
+  connection.activeProfileAuthMode = 'token';
   // Learns a free port, then leaves it refusing connections.
   await startGateway();
   await stopGateway();
@@ -363,7 +365,59 @@ test('a recording is never uploaded to another gateway or person, nor before bot
     await refused({}, { ...TEST_CLIP_OWNER, principalId: null }),
     /before sign-in was confirmed/,
   );
+  assert.match(
+    await refused({ principalId: null }, { ...TEST_CLIP_OWNER, principalId: null }),
+    /before sign-in was confirmed/,
+    'two unknowns are no match',
+  );
   assert.equal(uploads.length, 0);
+});
+
+test('a profile without sign-in can use its gateway', async () => {
+  await startGateway();
+  Object.assign(connection, { principalId: null, activeProfileAuthMode: 'none' });
+  const store = await createStore();
+  const ready = stagesUntil(store, 'ready');
+  await store.add({ ...record(), owner: { ...TEST_CLIP_OWNER, principalId: NO_SIGN_IN } });
+  await ready;
+  assert.equal(uploads.length, 1);
+});
+
+test('a recording the app died during is found again by its claim', async () => {
+  const store = await createStore();
+  const id = 'farmslot-voice-dictation-1-1';
+  await store.claim({
+    id,
+    owner: TEST_CLIP_OWNER,
+    engine: 'device',
+    modelId: null,
+    fileUri: `${documentUri}${id}`,
+  });
+  assert.equal(store.ownsFile(`${id}.m4a`), true);
+  assert.deepEqual(store.getSnapshot(), []);
+  record();
+
+  const reopened = await createStore();
+  await reopened.restore();
+  const [clip] = reopened.getSnapshot();
+  assert.deepEqual([clip?.id, clip?.stage, clip?.intent], [id, 'failed', 'draft']);
+  assert.match(clip?.error ?? '', /closed while this was recorded/);
+  assert.equal(clip?.fileUri, `${documentUri}${id}.m4a`);
+  assert.equal(clip?.scope, TEST_CLIP_OWNER.scope);
+
+  // A claim whose microphone never opened leaves nothing to show.
+  reopened.discard(id);
+  await reopened.settled();
+  await store.claim({
+    id: 'farmslot-voice-dictation-2-2',
+    owner: TEST_CLIP_OWNER,
+    engine: 'device',
+    modelId: null,
+    fileUri: `${documentUri}farmslot-voice-dictation-2-2`,
+  });
+  const again = await createStore();
+  await again.restore();
+  assert.deepEqual([again.getSnapshot(), recordFiles()], [[], []]);
 });
 
 test('choosing on-device only stops the retries of an upload that failed', async () => {

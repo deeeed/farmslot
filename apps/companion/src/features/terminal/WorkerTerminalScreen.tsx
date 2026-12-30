@@ -298,7 +298,7 @@ export function TerminalPane({
   }, []);
   const {
     cells: voiceClipCells,
-    recordingStarted,
+    openRecording,
     finishRecording,
   } = useTerminalVoiceClips({
     pane: draftPane,
@@ -742,12 +742,13 @@ export function TerminalPane({
         if (permissionGate.blocked) promptOpenMicrophoneSettings(permissionGate.message);
         return;
       }
-      await voiceRecorder.prepareRecording(VOICE_RECORDING_CONFIG);
-      setVoiceMessage('Recording worker nudge. Tap stop when finished.');
-      const started = await voiceRecorder.startRecording(VOICE_RECORDING_CONFIG);
-      recordingStarted(started.fileUri);
-      setVoiceTranscript('');
-      setVoiceDraft('');
+      // What is in the field already stays: the new words join it.
+      await openRecording(async (filename) => {
+        const config = { ...VOICE_RECORDING_CONFIG, filename };
+        await voiceRecorder.prepareRecording(config);
+        setVoiceMessage('Recording worker nudge. Tap stop when finished.');
+        return voiceRecorder.startRecording(config);
+      });
       setVoiceStatus('recording');
     } catch (err) {
       setVoiceStatus('error');
@@ -759,7 +760,7 @@ export function TerminalPane({
   }, [
     isPreparingVoiceRecorder,
     promptOpenMicrophoneSettings,
-    recordingStarted,
+    openRecording,
     showModelWarning,
     voiceModelNeedsSetup,
     voiceRecorder,

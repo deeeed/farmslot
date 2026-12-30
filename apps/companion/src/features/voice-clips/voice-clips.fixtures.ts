@@ -12,6 +12,7 @@ export function createTestVoiceClips(overrides: Partial<VoiceClipStoreDeps> = {}
     records: {
       load: async () => ({ clips: [...saved.values()], damaged: 0 }),
       save: async (clip) => void saved.set(clip.id, clip),
+      removeRecord: async (id) => void saved.delete(id),
       remove: async (clip) => {
         saved.delete(clip.id);
         removed.push(clip.fileUri);

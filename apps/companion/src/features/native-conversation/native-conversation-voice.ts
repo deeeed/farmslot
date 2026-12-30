@@ -3,14 +3,20 @@ import { nativeSendLabel } from '@farmslot/protocol/client-cache';
 import { composeComposerMessage } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { uploadCompanionAttachment } from '../../lib/native-attachments';
+import type { SavedConversationControls } from '../../lib/native-conversation';
 import {
+  draftLacksVoiceText,
   VOICE_MESSAGE_SLOT,
   type VoiceClip,
   type VoiceClipHeldDraft,
 } from '../voice-clips/voice-clip';
 
 import { mergeDictatedTranscript } from './local-voice-dictation';
-import { errorMessage, type PendingCommand } from './native-conversation-controller.types';
+import {
+  conversationStorage,
+  errorMessage,
+  type PendingCommand,
+} from './native-conversation-controller.types';
 import { createPendingCommand, nativeSessionScope } from './native-conversation-controller-helpers';
 import {
   type ActionExecutionContext,
@@ -24,6 +30,20 @@ import { voiceReceiptOutcome, type VoiceSendOutcome } from './voice-send-outcome
 
 const HELD_NOTHING: VoiceClipHeldDraft = { draft: '', pastes: [], files: [] };
 
+type SavedControls = SavedConversationControls<PendingCommand>;
+
+/** Changes a conversation's saved controls while no screen has them loaded. */
+async function editSaved(
+  storageKey: string,
+  edit: (saved: SavedControls) => SavedControls,
+): Promise<void> {
+  const raw = await conversationStorage.read(storageKey);
+  if (!raw) return;
+  const saved = JSON.parse(raw) as SavedControls;
+  const next = edit(saved);
+  if (next !== saved) await conversationStorage.write(storageKey, JSON.stringify(next));
+}
+
 /** Moves what the composer holds into a voice message, so the next message can be written. */
 export function holdComposer(ctx: ActionExecutionContext): VoiceClipHeldDraft {
   const { drafts, attachments } = ctx;
@@ -32,14 +52,24 @@ export function holdComposer(ctx: ActionExecutionContext): VoiceClipHeldDraft {
     pastes: drafts.pastesRef.current,
     reply: drafts.replyRef.current,
     files: attachments.attachmentsRef.current,
+    storageKey: ctx.storageKey,
   };
   drafts.setPastes([]);
   drafts.setReply(undefined);
   attachments.attachmentsRef.current = [];
   attachments.setAttachments([]);
-  // Saves too, a moment later: the clip's own record is written first.
-  drafts.setDraftAction('');
+  // Not saved here: `clearHeldDraft` does that once the clip's own record is on disk.
+  drafts.draftRef.current = '';
+  drafts.setDraft('');
   return held;
+}
+
+/** Clears what a voice message took from its conversation's saved draft, unless that has changed. */
+export async function clearHeldDraft({ storageKey, draft }: VoiceClipHeldDraft): Promise<void> {
+  if (storageKey === undefined) return;
+  await editSaved(storageKey, (saved) =>
+    (saved.draft ?? '') === draft ? { ...saved, draft: '', pastes: undefined } : saved,
+  );
 }
 
 /** Gives a discarded voice message's typed text and files back, before what was typed since. */
@@ -54,9 +84,11 @@ export function restoreComposer(ctx: ActionExecutionContext, held: VoiceClipHeld
   );
 }
 
-/** Adds dictated text after what is typed. Call `saveDraft` next: this one's save is not awaited. */
-export function addToDraft({ drafts }: ActionExecutionContext, transcript: string): void {
-  drafts.setDraftAction(mergeDictatedTranscript(drafts.draftRef.current, transcript));
+/** Adds a clip's text after what is typed. Call `saveDraft` next: this save is not awaited. */
+export function addToDraft({ drafts }: ActionExecutionContext, clip: VoiceClip): void {
+  const draft = drafts.draftRef.current;
+  if (!draftLacksVoiceText(clip, draft)) return;
+  drafts.setDraftAction(mergeDictatedTranscript(draft, clip.transcript ?? ''));
 }
 
 /** Rejects when the draft is not on disk, unlike the save the composer runs while typing. */
@@ -96,18 +128,36 @@ async function buildVoiceCommand(
   return {
     ...createPendingCommand(ctx.target, generation, text, refs),
     commandId: clip.commandId,
+    voiceClip: true,
   };
 }
 
-/** The clip shows and retries its own failure, so the outbox does not list the message as well. */
-export async function leaveOutbox(ctx: ActionExecutionContext, commandId: string): Promise<void> {
-  const { drafts } = ctx;
-  // Left meanwhile: its saved outbox keeps the command until the clip is sent or discarded there.
-  if (!isShown(ctx) || !drafts.pendingRef.current.some((item) => item.commandId === commandId))
-    return;
-  drafts.setPending(drafts.pendingRef.current.filter((item) => item.commandId !== commandId));
+/**
+ * The clip shows and retries its own failure, so no outbox lists the message as well: neither this
+ * conversation's, nor one saved under another route to the same session.
+ */
+export async function leaveOutboxes(
+  ctx: ActionExecutionContext,
+  commandId: string,
+  outboxKeys: readonly string[] = [ctx.storageKey],
+): Promise<void> {
+  const { drafts, storageKey } = ctx;
+  const others = (items: PendingCommand[] = []) =>
+    items.filter((item) => item.commandId !== commandId);
   nativeSends.forget(commandId);
-  await drafts.persist(drafts.draftRef.current, drafts.responsesRef.current);
+  for (const key of new Set([storageKey, ...outboxKeys])) {
+    if (key === storageKey && isShown(ctx)) {
+      if (others(drafts.pendingRef.current).length === drafts.pendingRef.current.length) continue;
+      drafts.setPending(others(drafts.pendingRef.current));
+      await drafts.persist(drafts.draftRef.current, drafts.responsesRef.current);
+    } else {
+      await editSaved(key, (saved) =>
+        saved.outbox?.some((item) => item.commandId === commandId)
+          ? { ...saved, outbox: others(saved.outbox) }
+          : saved,
+      );
+    }
+  }
 }
 
 /**
@@ -141,16 +191,16 @@ export async function runVoiceSend(
     }
     if (result) {
       const outcome = voiceReceiptOutcome(result);
-      if (outcome.status === 'failed') await leaveOutbox(ctx, clip.commandId);
+      if (outcome.status === 'failed') await leaveOutboxes(ctx, clip.commandId, clip.outboxKeys);
       return outcome;
     }
     const send = nativeSends.state(clip.commandId);
     if (!send) return { status: 'not-now', reason: 'The connection changed before it was sent.' };
     const error = send.phase === 'failed' ? send.error : 'No answer from the gateway.';
-    await leaveOutbox(ctx, clip.commandId);
+    await leaveOutboxes(ctx, clip.commandId, clip.outboxKeys);
     return { status: 'failed', error: `Not confirmed as sent: ${error}`, rejected: false };
   } catch (cause) {
-    await leaveOutbox(ctx, clip.commandId);
+    await leaveOutboxes(ctx, clip.commandId, clip.outboxKeys);
     return { status: 'failed', error: `Could not send: ${errorMessage(cause)}`, rejected: false };
   }
 }

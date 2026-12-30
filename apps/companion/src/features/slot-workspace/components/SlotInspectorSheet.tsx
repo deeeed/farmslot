@@ -55,6 +55,7 @@ import {
 } from '../../../lib/workspace-navigation';
 import { useConnectionStore } from '../../../store/connection';
 import { RunCostCard } from '../../run-detail/components/RunCostCard';
+import { deliverThen } from '../../visual-review/annotator-delivery';
 import {
   ImageAnnotatorModal,
   useEvidenceAnnotator,
@@ -232,17 +233,9 @@ export function SlotInspectorSheet({
         base.onClose();
         clearAfter();
       },
-      onSubmit: base.onSubmit
-        ? async (result: Parameters<NonNullable<typeof base.onSubmit>>[0]) => {
-            await base.onSubmit!(result);
-            clearAfter();
-          }
-        : undefined,
+      onSubmit: base.onSubmit ? deliverThen(base.onSubmit, clearAfter) : undefined,
       onSecondaryAction: base.onSecondaryAction
-        ? async (result: Parameters<NonNullable<typeof base.onSecondaryAction>>[0]) => {
-            await base.onSecondaryAction!(result);
-            clearAfter();
-          }
+        ? deliverThen(base.onSecondaryAction, clearAfter)
         : undefined,
     };
   }, [annotator.modalProps, liveCapture, terminalLiveSlotCapture]);

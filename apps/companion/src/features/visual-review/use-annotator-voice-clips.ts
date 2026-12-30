@@ -10,6 +10,7 @@ import {
 import type { VoiceClip } from '../voice-clips/voice-clip';
 import { voiceClips } from '../voice-clips/voice-clips';
 
+import type { AnnotatorDelivery } from './annotator-delivery';
 import {
   type UniversalAnnotatorAction,
   universalAnnotatorOverallNote,
@@ -62,8 +63,8 @@ export function useAnnotatorVoiceClips({
   dispatch: Dispatch<UniversalAnnotatorAction>;
 }): {
   cells: VoiceClipCells;
-  /** Sends the notes out with `send`; the recordings in them end once that has succeeded. */
-  deliverSpoken: (send: () => unknown) => Promise<void>;
+  /** Sends the notes out with `send`. Only its `true` ends the recordings in them. */
+  deliverSpoken: (send: () => AnnotatorDelivery) => Promise<void>;
 } {
   const clips = useVoiceClips(useVoiceClipOwner(ANNOTATOR_CLIP_SCOPE));
   const gatewayAllowed = useGatewayTranscriptionAllowed();
@@ -97,10 +98,10 @@ export function useAnnotatorVoiceClips({
     if (next) add(next, next.field?.slice(imagePrefix.length) ?? null);
   }, [add, imagePrefix, next]);
 
-  const deliverSpoken = useCallback(async (send: () => unknown) => {
+  const deliverSpoken = useCallback(async (send: () => AnnotatorDelivery) => {
     // Sending may close the annotator, which gives its clips back before the answer is here.
     const spoken = [...added.current];
-    await send();
+    if ((await send()) !== true) return;
     for (const id of spoken) voiceClips.complete(id);
     added.current = added.current.filter((id) => !spoken.includes(id));
   }, []);

@@ -15,7 +15,11 @@ import {
   useVoiceClipOwner,
   useVoiceClips,
 } from '../voice-clips/use-voice-clips';
-import { nextVoiceClipToDeliver, type VoiceClipOwner } from '../voice-clips/voice-clip';
+import {
+  draftLacksVoiceText,
+  nextVoiceClipToDeliver,
+  type VoiceClipOwner,
+} from '../voice-clips/voice-clip';
 import { normalizeFileUri } from '../voice-clips/voice-clip-records';
 import { voiceClips } from '../voice-clips/voice-clips';
 
@@ -32,13 +36,17 @@ export interface TerminalVoiceDraft {
 
 export interface TerminalVoiceClips {
   cells: VoiceClipCells;
-  /** Call once the microphone is recording, with its file: this pane owns what is said. */
-  recordingStarted: (fileUri: string) => void;
+  /**
+   * Opens the microphone with `start`, which gets the name to record to. This pane owns what is
+   * said from then on, also when the app dies before the recording is stopped.
+   */
+  openRecording: (start: (filename: string) => Promise<{ fileUri: string }>) => Promise<void>;
   /** Stops the recorder and keeps the recording; its text joins the pane's draft when ready. */
   finishRecording: () => Promise<void>;
 }
 
 interface ActiveRecording {
+  id: string;
   owner: VoiceClipOwner;
   modelId: string;
   fileUri: string;
@@ -112,8 +120,6 @@ export function useTerminalVoiceClips({
   latest.current = { owner, recorder, modelId, current, onDraft };
   const recording = useRef<ActiveRecording | null>(null);
   const mounted = useRef(true);
-  /** Clips whose text is in the draft while its save has failed: a retry only saves again. */
-  const added = useRef(new Set<string>());
 
   const finish = useCallback(async (interruption?: string) => {
     const started = recording.current;
@@ -122,6 +128,7 @@ export function useTerminalVoiceClips({
     const file = await stopTerminalRecorder(latest.current.recorder, started);
     await voiceClips.add({
       ...file,
+      id: started.id,
       owner: started.owner,
       modelId: started.modelId,
       intent: 'draft',
@@ -139,7 +146,6 @@ export function useTerminalVoiceClips({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      added.current.clear();
       leave();
     };
   }, [leave, pane]);
@@ -150,12 +156,13 @@ export function useTerminalVoiceClips({
     if (!next || !voiceClips.beginDelivery(next.id)) return;
     const { id, transcript } = next;
     let draft = latest.current.current;
-    if (!added.current.has(id)) {
-      const field = draft.draft.trim() ? 'draft' : 'transcript';
+    const field = draft.draft.trim() ? 'draft' : 'transcript';
+    // Noted first: an app that closes in between finds the text and does not add it twice.
+    voiceClips.noteTextAdded(id);
+    if (draftLacksVoiceText(next, draft[field])) {
       draft = { ...draft, [field]: mergeDictatedTranscript(draft[field], transcript ?? '') };
       // Shown before it is saved, so a Send tapped now takes it along.
       latest.current.onDraft(draft);
-      added.current.add(id);
     }
     // The recording goes only once its text is on disk.
     savePaneDraft(pane, draft).then(
@@ -165,15 +172,24 @@ export function useTerminalVoiceClips({
     );
   }, [next, pane]);
 
-  const recordingStarted = useCallback(
-    (fileUri: string) => {
-      const { owner: startedBy, modelId: startedWith } = latest.current;
-      recording.current = {
-        owner: startedBy,
-        modelId: startedWith,
-        fileUri: normalizeFileUri(fileUri),
-        startedAt: Date.now(),
-      };
+  const openRecording = useCallback(
+    async (start: (filename: string) => Promise<{ fileUri: string }>) => {
+      const claim = { owner: latest.current.owner, modelId: latest.current.modelId };
+      const id = `farmslot-voice-terminal-${Date.now()}`;
+      const directory = FileSystem.documentDirectory ?? '';
+      await voiceClips.claim({ ...claim, id, engine: 'device', fileUri: `${directory}${id}` });
+      try {
+        const { fileUri } = await start(id);
+        recording.current = {
+          ...claim,
+          id,
+          fileUri: normalizeFileUri(fileUri),
+          startedAt: Date.now(),
+        };
+      } catch (cause) {
+        await voiceClips.dropClaim(id);
+        throw cause;
+      }
       // The pane closed while the microphone was opening: nobody is left to stop it.
       if (!mounted.current) leave();
     },
@@ -185,5 +201,5 @@ export function useTerminalVoiceClips({
     [clips, gatewayAllowed, onDiscard],
   );
   const finishRecording = useCallback(() => finish(), [finish]);
-  return { cells, recordingStarted, finishRecording };
+  return { cells, openRecording, finishRecording };
 }

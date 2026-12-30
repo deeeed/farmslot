@@ -57,6 +57,7 @@ function createHarness(overrides?: {
   let permissionCalls = 0;
   const deletedFiles: string[] = [];
   const kept: FinishedDictation[] = [];
+  const claims = new Set<string>();
   const warnings: unknown[][] = [];
   const states: LocalVoiceDictationSessionState[] = [];
 
@@ -94,6 +95,8 @@ function createHarness(overrides?: {
       return { granted: true };
     },
     holdComposer: () => ({ draft: 'typed first', pastes: [], files: [] }),
+    claimRecording: async (claim) => void claims.add(claim.id),
+    dropClaim: async (id) => void claims.delete(id),
     keepRecording: async (dictation) => {
       kept.push(dictation);
     },
@@ -124,6 +127,7 @@ function createHarness(overrides?: {
     getPermissionCalls: () => permissionCalls,
     deletedFiles,
     kept,
+    claims,
     warnings,
     states,
     readyModel,
@@ -475,6 +479,27 @@ test('Stop & Send takes the composer at the press, before another conversation c
   assert.equal(h.kept.length, 1);
   assert.equal(h.kept[0]!.owner.scope, 'local:session-1');
   assert.equal(h.kept[0]!.held?.draft, 'typed for the first');
+});
+
+test('a recording is claimed before the microphone opens, and never opened without a claim', async () => {
+  const h = createHarness();
+  await h.session.initialize();
+  await h.session.start();
+  const { filename } = h.startedConfigs[0]!;
+  assert.deepEqual([...h.claims], [filename]);
+  await h.session.stop(true);
+  assert.equal(h.kept[0]?.id, filename, 'the clip takes the claim over');
+
+  await h.session.start();
+  await h.session.cancel();
+  assert.deepEqual([...h.claims], [filename], 'a cancelled one leaves no claim');
+
+  const full = createHarness({
+    deps: { claimRecording: () => Promise.reject(new Error('disk full')) },
+  });
+  await full.session.start();
+  assert.equal(full.startedConfigs.length, 0);
+  assert.match(full.session.getState().statusMessage ?? '', /disk full/);
 });
 
 test('a recorder that fails at Stop & Send still keeps what the composer held', async () => {

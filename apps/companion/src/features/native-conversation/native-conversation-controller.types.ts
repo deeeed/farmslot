@@ -47,6 +47,8 @@ export type PendingCommand = NativeSessionSendParams & {
   generation: string;
   attachmentRefs?: NativeChatAttachmentRef[];
   origin?: 'composer' | 'card';
+  /** A voice clip holds this text and sends it again, so a dropped one does not join the draft. */
+  voiceClip?: true;
   /** What another client changed the queued text to. Settled receipts no longer carry it. */
   editedText?: string;
 };

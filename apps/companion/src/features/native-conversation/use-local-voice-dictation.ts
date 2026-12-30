@@ -68,6 +68,8 @@ export interface UseLocalVoiceDictationOptions {
   focused?: boolean;
   /** Takes what the composer holds, for Stop & Send. Not needed where that is not offered. */
   onHoldComposer?: () => VoiceClipHeldDraft;
+  /** What was taken is saved with the recording now. */
+  onComposerKept?: (held: VoiceClipHeldDraft) => Promise<void>;
 }
 
 export interface LocalVoiceDictationController {
@@ -92,11 +94,15 @@ export interface LocalVoiceDictationController {
 }
 
 /** Hands a finished recording to the app's clip store, which outlives this screen. */
-function keepDictation(dictation: FinishedDictation): Promise<string> {
+async function keepDictation(
+  dictation: FinishedDictation,
+  onComposerKept: (held: VoiceClipHeldDraft) => Promise<void>,
+): Promise<void> {
   const { recording, held } = dictation;
   const asset = extractRecordedAudioAsset(recording);
   if (!asset && !held) throw new Error('Recording stopped without producing an audio file.');
-  return voiceClips.add({
+  const id = await voiceClips.add({
+    id: dictation.id ?? undefined,
     owner: dictation.owner,
     intent: dictation.autoSend ? 'send' : 'draft',
     engine: dictation.mode,
@@ -110,9 +116,12 @@ function keepDictation(dictation: FinishedDictation): Promise<string> {
       ? dictation.interruption
       : (dictation.interruption ?? 'The recording could not be saved.'),
   });
+  // Its saved draft goes only once the clip's record holds it.
+  if (held && !voiceClips.get(id)?.unsaved) await onComposerKept(held);
 }
 
 const holdNothing = (): VoiceClipHeldDraft => ({ draft: '', pastes: [], files: [] });
+const keptNothing = async () => undefined;
 
 const INITIAL_SESSION_STATE: LocalVoiceDictationSessionState = {
   phase: 'idle',
@@ -134,6 +143,7 @@ export function useLocalVoiceDictation({
   attachModalOpen,
   focused = true,
   onHoldComposer = holdNothing,
+  onComposerKept = keptNothing,
 }: UseLocalVoiceDictationOptions): LocalVoiceDictationController {
   const audioRecorder = useAudioRecorder();
   const audioRecorderRef = useRef(audioRecorder);
@@ -188,6 +198,8 @@ export function useLocalVoiceDictation({
   sessionScopeRef.current = boundSessionScope;
   const onHoldComposerRef = useRef(onHoldComposer);
   onHoldComposerRef.current = onHoldComposer;
+  const onComposerKeptRef = useRef(onComposerKept);
+  onComposerKeptRef.current = onComposerKept;
 
   const [sessionState, setSessionState] =
     useState<LocalVoiceDictationSessionState>(INITIAL_SESSION_STATE);
@@ -252,7 +264,18 @@ export function useLocalVoiceDictation({
       downloadModel: (modelId, onState) => downloadVoiceAsrModel(modelId, onState),
       ensurePermission: ensureMicrophonePermission,
       holdComposer: () => onHoldComposerRef.current(),
-      keepRecording: async (dictation) => keepDictation(dictation),
+      claimRecording: ({ id, mode, modelId, owner, field }) =>
+        voiceClips.claim({
+          id,
+          owner,
+          field,
+          modelId,
+          engine: mode,
+          fileUri: `${FileSystem.documentDirectory ?? ''}${id}`,
+        }),
+      dropClaim: (id) => voiceClips.dropClaim(id),
+      keepRecording: (dictation) =>
+        keepDictation(dictation, (held) => onComposerKeptRef.current(held)),
       ownsRecording: async (filename) => {
         try {
           await voiceClips.restore();

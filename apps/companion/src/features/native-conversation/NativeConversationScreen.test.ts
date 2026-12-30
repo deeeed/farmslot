@@ -556,13 +556,15 @@ async function renderConversation(
     loadOmitted: noAsyncAction,
     refresh: noAsyncAction,
     retryRun: noAsyncAction,
-    send: noAsyncAction,
+    send: async () => true,
     sendVoice: async () => ({ status: 'sent' as const }),
     holdForVoice: () => ({ draft: '', pastes: [], files: [] }),
     restoreFromVoice: noAction,
     addVoiceText: noAction,
     saveVoiceText: noAsyncAction,
     dropVoiceCommand: noAsyncAction,
+    voiceOutboxKey: () => 'outbox',
+    clearHeldDraft: noAsyncAction,
     sendText: async () => ({ status: 'submitted' as const }),
     submitCard: async () => ({ status: 'submitted' as const }),
     dismissCard: noAction,
@@ -1344,6 +1346,7 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
         },
         send: async (delivery?: 'steer', overrideText?: string) => {
           sentMessages.push({ delivery, text: overrideText });
+          return true;
         },
       },
     },
@@ -1475,6 +1478,7 @@ test('composer renders quick-steer chips and live activity pill contextually and
       actions: {
         send: async (_delivery, overrideText) => {
           if (overrideText) sentPrompts.push(overrideText);
+          return true;
         },
         setDraft: (value) => drafts.push(value),
       },

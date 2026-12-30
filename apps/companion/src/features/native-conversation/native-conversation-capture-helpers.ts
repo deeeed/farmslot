@@ -147,10 +147,12 @@ export function useRecipeFrameFeedbackHandlers(params: {
   } = params;
 
   const handleApplyVisualFeedback = useCallback(
-    (result: ImageAnnotatorModalResult) => {
+    async (result: ImageAnnotatorModalResult) => {
       if (slashNotice) setSlashNotice('');
       actions.setDraft(appendVisualFeedbackToDraft(draft, result.markdown));
       clearAnnotating();
+      await actions.saveVoiceText();
+      return true;
     },
     [actions, clearAnnotating, draft, setSlashNotice, slashNotice],
   );
@@ -170,8 +172,9 @@ export function useRecipeFrameFeedbackHandlers(params: {
       }
       const nextDraft = appendVisualFeedbackToDraft(draft, result.markdown);
       clearAnnotatingRecipeFrame();
-      await actions.send(undefined, nextDraft);
+      const sent = await actions.send(undefined, nextDraft);
       if (attachWarning) setSlashNotice(attachWarning);
+      return sent;
     },
     [
       actions,
@@ -211,8 +214,8 @@ export function useLiveCaptureAnnotatorHandlers(params: {
   } = params;
 
   const handleAddLiveCaptureToDraft = useCallback(
-    (result: ImageAnnotatorModalResult) => {
-      if (!activeLiveCapture || !liveSlotCapture) return;
+    async (result: ImageAnnotatorModalResult) => {
+      if (!activeLiveCapture || !liveSlotCapture) return false;
       if (attachmentSlotsFull) {
         throw new Error(
           `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`,
@@ -227,6 +230,8 @@ export function useLiveCaptureAnnotatorHandlers(params: {
         liveSlotCapture.cancelCapture();
       }
       actions.setDraft(appendVisualFeedbackToDraft(draft, result.markdown));
+      await actions.saveVoiceText();
+      return true;
     },
     [
       actions,
@@ -242,7 +247,7 @@ export function useLiveCaptureAnnotatorHandlers(params: {
 
   const handleSendLiveCapture = useCallback(
     async (result: ImageAnnotatorModalResult) => {
-      if (!activeLiveCapture || !liveSlotCapture) return;
+      if (!activeLiveCapture || !liveSlotCapture) return false;
       if (attachmentSlotsFull) {
         throw new Error(
           `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`,
@@ -259,7 +264,7 @@ export function useLiveCaptureAnnotatorHandlers(params: {
         liveSlotCapture.cancelCapture();
       }
       const nextDraft = appendVisualFeedbackToDraft(draft, result.markdown);
-      await actions.send(undefined, nextDraft);
+      return actions.send(undefined, nextDraft);
     },
     [
       actions,

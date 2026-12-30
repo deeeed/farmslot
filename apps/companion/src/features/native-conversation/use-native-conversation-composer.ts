@@ -170,6 +170,7 @@ function useComposerVoiceControls(params: {
     attachModalOpen,
     focused: vm.focused,
     onHoldComposer: actions.holdForVoice,
+    onComposerKept: actions.clearHeldDraft,
   });
 
   const handleVoiceMicPress = useCallback(() => {

@@ -22,8 +22,9 @@ import {
 } from './native-conversation-outbox';
 import {
   addToDraft,
+  clearHeldDraft,
   holdComposer,
-  leaveOutbox,
+  leaveOutboxes,
   restoreComposer,
   runVoiceSend,
   saveDraft,
@@ -243,9 +244,11 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     runComposerSend(ctx, delivery, overrideText, format);
   /** Sends a transcribed recording; the composer keeps what is being typed. */
   const sendVoice = (clip: VoiceClip) => runVoiceSend(ctx, clip);
-  const addVoiceText = (transcript: string) => addToDraft(ctx, transcript);
+  const addVoiceText = (clip: VoiceClip) => addToDraft(ctx, clip);
   const saveVoiceText = () => saveDraft(ctx);
-  const dropVoiceCommand = (commandId: string) => leaveOutbox(ctx, commandId);
+  const dropVoiceCommand = ({ commandId, outboxKeys }: VoiceClip) =>
+    leaveOutboxes(ctx, commandId, outboxKeys);
+  const voiceOutboxKey = () => storageKey;
   const holdForVoice = () => holdComposer(ctx);
   const restoreFromVoice = (held: VoiceClipHeldDraft) => restoreComposer(ctx, held);
   const sendText = (text: string) => runCardSend(ctx, text);
@@ -292,6 +295,8 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     addVoiceText,
     saveVoiceText,
     dropVoiceCommand,
+    voiceOutboxKey,
+    clearHeldDraft,
     sendText,
     sendTextRef,
     retry,

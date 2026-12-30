@@ -19,16 +19,22 @@ import {
   VOICE_DICTATION_ENGINE_STORAGE_KEY,
 } from '../native-conversation/gateway-voice-dictation';
 
-import { type VoiceClip, voiceClipMayUpload } from './voice-clip';
+import { NO_SIGN_IN, type VoiceClip, voiceClipMayUpload } from './voice-clip';
 import { normalizeFileUri, VOICE_CLIP_WAV_PREFIX } from './voice-clip-records';
 import type { VoiceClipStoreDeps } from './voice-clip-store';
 
 /** Longer than the gateway gives its own speech provider (60 s). */
 const UPLOAD_TIMEOUT_MS = 90_000;
 
+const LONGEST_CLIP_MS = 60 * 60_000;
+
 export function currentVoiceClipAccount() {
-  const { activeProfileId, gatewayUrl, principalId } = useConnectionStore.getState();
-  return { gatewayKey: activeProfileId || gatewayUrl, principalId };
+  const { activeProfileId, gatewayUrl, principalId, activeProfileAuthMode } =
+    useConnectionStore.getState();
+  return {
+    gatewayKey: activeProfileId || gatewayUrl,
+    principalId: principalId ?? (activeProfileAuthMode === 'none' ? NO_SIGN_IN : null),
+  };
 }
 
 async function selectedModelId(): Promise<string> {
@@ -100,7 +106,7 @@ async function uploadRefusal(clip: VoiceClip) {
   if (voiceClipMayUpload(clip, account)) return null;
   if (clip.gatewayKey !== account.gatewayKey)
     return refusal('Switch back to the gateway this was recorded for, then retry.');
-  if (clip.principalId === null)
+  if (clip.principalId === null || clip.principalId === NO_SIGN_IN)
     return refusal('Recorded before sign-in was confirmed. Transcribe this one locally.');
   // Signing in again takes a moment after a gateway restart.
   if (account.principalId === null) return refusal('Not signed in to the gateway.', true);
@@ -120,7 +126,11 @@ export const transcribeClipOnGateway: VoiceClipStoreDeps['transcribeOnGateway'] 
   if (!voiceClipMayUpload(clip, currentVoiceClipAccount()))
     return refusal('The gateway or sign-in changed. Retry when it is back.');
   return transcribeAudioViaGateway({
-    recording: { fileUri: clip.fileUri, mimeType: clip.mimeType, size: file.size },
+    recording: {
+      fileUri: clip.fileUri,
+      mimeType: clip.mimeType || undefined,
+      size: file.size,
+    },
     gatewayWsUrl: connection.gatewayUrl,
     authHeaders: connection.activeProfileHttpAuthHeaders,
     capability: connection.gatewayVoiceStt,
@@ -135,8 +145,9 @@ async function withWavFile<T>(clip: VoiceClip, use: (fileUri: string) => Promise
     fileUri: clip.fileUri,
     mode: 'single',
     startTimeMs: 0,
-    // A little past the end, which both platforms clamp: the reported duration is approximate.
-    endTimeMs: Math.ceil(clip.durationMs) + 1_000,
+    // Past the end, which both platforms clamp: the duration is approximate, or unknown (0) for a
+    // recording found after the app closed.
+    endTimeMs: clip.durationMs > 0 ? Math.ceil(clip.durationMs) + 1_000 : LONGEST_CLIP_MS,
     outputFileName: `${VOICE_CLIP_WAV_PREFIX}${clip.id}`,
     outputFormat: { format: 'wav', sampleRate: 16_000, channels: 1, bitDepth: 16 },
   });

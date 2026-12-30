@@ -85,7 +85,12 @@ export function useNativeVoiceClips(params: {
   vm: VoiceClipConversation;
   actions: Pick<
     Controller['actions'],
-    'sendVoice' | 'addVoiceText' | 'saveVoiceText' | 'restoreFromVoice' | 'dropVoiceCommand'
+    | 'sendVoice'
+    | 'addVoiceText'
+    | 'saveVoiceText'
+    | 'restoreFromVoice'
+    | 'dropVoiceCommand'
+    | 'voiceOutboxKey'
   >;
   sessionScope: string;
   selected: boolean;
@@ -97,23 +102,23 @@ export function useNativeVoiceClips(params: {
   const online = useConnectionStore((state) => state.status === 'connected');
   const latest = useRef(actions);
   latest.current = actions;
-  /** Clips whose text is in the composer while its save has failed: a retry only saves again. */
-  const added = useRef(new Set<string>());
-  useEffect(() => () => added.current.clear(), [sessionScope]);
 
   const next = selected ? nextVoiceClipToDeliver(clips) : undefined;
   const deliverable =
     next && (next.intent === 'send' ? online && vm.canSendInput : vm.writable && !vm.busy);
   useEffect(() => {
-    if (!next || !deliverable || !voiceClips.beginDelivery(next.id)) return;
+    if (!next || !deliverable) return;
     const current = latest.current;
-    const { id, intent, transcript } = next;
+    const { id, intent } = next;
     if (intent === 'send') {
-      void sendClip(next, current.sendVoice);
+      if (!voiceClips.beginDelivery(id, current.voiceOutboxKey())) return;
+      void sendClip(voiceClips.get(id) ?? next, current.sendVoice);
       return;
     }
-    if (!added.current.has(id)) current.addVoiceText(transcript ?? '');
-    added.current.add(id);
+    if (!voiceClips.beginDelivery(id)) return;
+    // Noted first: an app that closes in between finds the text and does not add it twice.
+    voiceClips.noteTextAdded(id);
+    current.addVoiceText(next);
     current.saveVoiceText().then(
       () => voiceClips.complete(id),
       (cause: unknown) =>
@@ -137,7 +142,7 @@ export function useNativeVoiceClips(params: {
     if (discarded.held && discarded.stage !== 'unconfirmed')
       latest.current.restoreFromVoice(discarded.held);
     // An attempt whose conversation was left meanwhile may still be in the saved outbox.
-    void latest.current.dropVoiceCommand(discarded.commandId).catch((cause: unknown) => {
+    void latest.current.dropVoiceCommand(discarded).catch((cause: unknown) => {
       console.warn('[voice-clips] Could not drop a discarded message:', cause);
     });
   }, []);

@@ -8,7 +8,7 @@ import {
   VOICE_DICTATION_ENGINE_STORAGE_KEY,
 } from '../native-conversation/gateway-voice-dictation';
 
-import { type VoiceClip, voiceClipOwnedBy, type VoiceClipOwner } from './voice-clip';
+import { NO_SIGN_IN, type VoiceClip, voiceClipOwnedBy, type VoiceClipOwner } from './voice-clip';
 import { voiceClips } from './voice-clips';
 
 /** Who a recording made in this conversation or pane belongs to. */
@@ -16,11 +16,10 @@ export function useVoiceClipOwner(scope: string): VoiceClipOwner {
   const gatewayKey = useConnectionStore((state) => state.activeProfileId || state.gatewayUrl);
   // Before the gateway answers, the person whose saved login this app starts with.
   const principalId = useConnectionStore((state) => {
-    const { startupWorkspace: start, activeProfileId } = state;
-    return (
-      state.principalId ??
-      (start?.profileId && start.profileId === activeProfileId ? start.principalId : null)
-    );
+    if (state.principalId) return state.principalId;
+    if (state.activeProfileAuthMode === 'none') return NO_SIGN_IN;
+    const start = state.startupWorkspace;
+    return start?.profileId && start.profileId === state.activeProfileId ? start.principalId : null;
   });
   return useMemo(() => ({ scope, gatewayKey, principalId }), [scope, gatewayKey, principalId]);
 }

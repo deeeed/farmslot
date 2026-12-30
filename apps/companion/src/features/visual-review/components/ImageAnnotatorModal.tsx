@@ -30,6 +30,7 @@ import { useConnectionStore } from '../../../store/connection';
 import { NativeVoiceDictationBar } from '../../native-conversation/components/NativeVoiceDictationBar';
 import { useLocalVoiceDictation } from '../../native-conversation/use-local-voice-dictation';
 import { VoiceClipList } from '../../voice-clips/components/VoiceClipList';
+import type { AnnotatorDelivery } from '../annotator-delivery';
 import { visualReviewStyles } from '../styles/visual-review.styles';
 import {
   buildUniversalAnnotatorResult,
@@ -54,9 +55,9 @@ export interface ImageAnnotatorModalProps {
   visible: boolean;
   target: UniversalImageTarget | null;
   primaryActionLabel?: string;
-  onSubmit?: (result: ImageAnnotatorModalResult) => Promise<void> | void;
+  onSubmit?: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
   secondaryActionLabel?: string;
-  onSecondaryAction?: (result: ImageAnnotatorModalResult) => Promise<void> | void;
+  onSecondaryAction?: (result: ImageAnnotatorModalResult) => AnnotatorDelivery;
   showCopyAction?: boolean;
   primaryActionDisabledReason?: string | null;
   onClose: () => void;
@@ -236,14 +237,13 @@ export function ImageAnnotatorModal({
   }, [visible, targetIdentity, target?.width, target?.height]);
 
   // After the effect above, which clears the notes when an image opens.
-  const voiceNotes = useAnnotatorVoiceClips({
+  const { cells: voiceNotes, deliverSpoken } = useAnnotatorVoiceClips({
     visible,
     targetIdentity,
     state,
     busy: Boolean(busyAction),
     dispatch,
   });
-  const { deliverSpoken } = voiceNotes;
 
   const verifiedImage = useArtifactImageSource(target?.uri ?? '', target?.headers, {
     path: target?.artifactPath ?? target?.label ?? '',
@@ -729,7 +729,7 @@ export function ImageAnnotatorModal({
                     dispatch({ type: 'set-overall-note', body });
                   }}
                 />
-                <VoiceClipList {...voiceNotes.cells} />
+                <VoiceClipList {...voiceNotes} />
                 {voiceDictationAvailable && !selectedAnnotation ? (
                   <AnnotatorVoiceDictationControl
                     sessionScope={`universal-annotator:${targetIdentity}:overall`}

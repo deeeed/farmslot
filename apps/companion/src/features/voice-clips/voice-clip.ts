@@ -13,6 +13,8 @@ export type VoiceClipEngine = 'gateway' | 'device';
 export type VoiceClipIntent = 'send' | 'draft';
 
 export type VoiceClipStage =
+  /** On disk only: names the owner of a recording that is still running. */
+  | 'recording'
   | 'uploading'
   | 'retrying'
   | 'downloading'
@@ -23,6 +25,9 @@ export type VoiceClipStage =
   /** The host took it, but the agent has not said it has it. */
   | 'unconfirmed'
   | 'failed';
+
+/** The person of a profile without sign-in, told apart from one who is not known yet. */
+export const NO_SIGN_IN = 'no-sign-in';
 
 /** Whose recording it is: it is only shown to, and uploaded for, the same gateway and person. */
 export interface VoiceClipOwner {
@@ -44,6 +49,8 @@ export interface VoiceClipHeldDraft {
    * user spoke on, not the one that is open when the message goes out.
    */
   wrapper?: string;
+  /** Where the composer was saved, to clear it there once this is saved instead. */
+  storageKey?: string;
 }
 
 export interface VoiceClip extends VoiceClipOwner {
@@ -51,6 +58,10 @@ export interface VoiceClip extends VoiceClipOwner {
   intent: VoiceClipIntent;
   /** The text field it was spoken into, on a screen with several. */
   field: string | null;
+  /** The saved outboxes a send attempt may have left its command in. */
+  outboxKeys: string[];
+  /** Its text went into a draft whose save then failed, so the draft may hold it already. */
+  textAdded: boolean;
   engine: VoiceClipEngine;
   /** The on-device model checked when recording began. */
   modelId: string | null;
@@ -80,7 +91,9 @@ export function voiceClipOwnedBy(clip: VoiceClipOwner, owner: VoiceClipOwner): b
   return (
     clip.scope === owner.scope &&
     clip.gatewayKey === owner.gatewayKey &&
-    (clip.principalId === null || clip.principalId === owner.principalId)
+    (clip.principalId === null ||
+      clip.principalId === NO_SIGN_IN ||
+      clip.principalId === owner.principalId)
   );
 }
 
@@ -89,11 +102,23 @@ export function voiceClipMayUpload(
   clip: Pick<VoiceClipOwner, 'gatewayKey' | 'principalId'>,
   account: Pick<VoiceClipOwner, 'gatewayKey' | 'principalId'>,
 ): boolean {
-  return clip.gatewayKey === account.gatewayKey && clip.principalId === account.principalId;
+  return (
+    clip.gatewayKey === account.gatewayKey &&
+    clip.principalId !== null &&
+    clip.principalId === account.principalId
+  );
 }
 
 export function voiceClipHasRecording(clip: Pick<VoiceClip, 'fileUri'>): boolean {
   return clip.fileUri !== '';
+}
+
+/** Whether the draft lacks the clip's text. It can hold it already after a failed save. */
+export function draftLacksVoiceText(
+  clip: Pick<VoiceClip, 'textAdded' | 'transcript'>,
+  draft: string,
+): boolean {
+  return !(clip.textAdded && draft.includes((clip.transcript ?? '').trim()));
 }
 
 /** Still moving on its own. */
@@ -112,6 +137,8 @@ export function nextVoiceClipToDeliver(clips: readonly VoiceClip[]): VoiceClip |
 
 export function voiceClipStageLabel(clip: VoiceClip): string {
   switch (clip.stage) {
+    case 'recording':
+      return 'Recording…';
     case 'uploading':
       return 'Uploading…';
     case 'retrying':
@@ -127,7 +154,7 @@ export function voiceClipStageLabel(clip: VoiceClip): string {
     case 'sending':
       return 'Sending…';
     case 'unconfirmed':
-      return 'Sent. Waiting for the agent to confirm it…';
+      return 'Waiting for the agent to take it…';
     case 'failed':
       return clip.error ?? 'Voice message failed.';
   }

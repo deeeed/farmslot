@@ -164,14 +164,13 @@ export function useEvidenceAnnotator({
           assertCurrent,
         });
       } catch (cause) {
-        if (!retrySafe && sendKey) {
-          unconfirmedSendKeyRef.current = sendKey;
-        }
+        if (!retrySafe && sendKey) unconfirmedSendKeyRef.current = sendKey;
         throw cause;
       }
       retryMessageRef.current = null;
       unconfirmedSendKeyRef.current = null;
       setTarget(null);
+      return true;
     },
     [assertCurrent, client, run],
   );
