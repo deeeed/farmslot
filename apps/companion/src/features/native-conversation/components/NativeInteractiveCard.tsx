@@ -29,6 +29,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { ArtifactImage } from '../../../components/ArtifactImage';
+import { screenDim } from '../../../components/screen-dim';
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
@@ -1859,7 +1860,7 @@ const cardStyles = StyleSheet.create({
     fontWeight: '700',
   },
   modalBackdrop: {
-    flex: 1,
+    ...screenDim,
     backgroundColor: 'rgba(6, 6, 12, 0.85)',
     justifyContent: 'center',
     padding: spacing.md,

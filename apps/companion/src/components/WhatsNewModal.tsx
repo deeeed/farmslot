@@ -5,6 +5,8 @@ import { QuickActionsModal as Modal } from '../features/quick-actions/QuickActio
 import { formatShortUpdateId, type WhatsNewDisplayPayload } from '../lib/release-notes';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
+import { screenDim } from './screen-dim';
+
 interface WhatsNewModalProps {
   visible: boolean;
   notes: WhatsNewDisplayPayload;
@@ -71,7 +73,7 @@ export function WhatsNewModal({ visible, notes, onDismiss }: WhatsNewModalProps)
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    ...screenDim,
     backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'center',
     padding: spacing.xl,
