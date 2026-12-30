@@ -49,6 +49,11 @@
       "import": "./dist/format.js",
       "default": "./dist/format.js"
     },
+    "./voice": {
+      "types": "./dist/voice/index.d.ts",
+      "import": "./dist/voice/index.js",
+      "default": "./dist/voice/index.js"
+    },
     "./workspace-files": {
       "types": "./dist/workspace-files/index.d.ts",
       "import": "./dist/workspace-files/index.js",
