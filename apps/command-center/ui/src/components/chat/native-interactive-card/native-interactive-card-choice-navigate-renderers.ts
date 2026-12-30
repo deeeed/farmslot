@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import { resolveChoiceAnswers } from './native-interactive-card-choice-model.js';
+import { submitOnEnter } from './native-interactive-card-keyboard.js';
 import { renderCardLinks } from './native-interactive-card-shared-renderers.js';
 import type { NativeInteractiveCardHost } from './native-interactive-card-types.js';
 
@@ -46,6 +47,7 @@ export function renderNavigateCard(host: NativeInteractiveCardHost, card: Intera
 
 function renderChoiceQuestion(
   host: NativeInteractiveCardHost,
+  card: InteractiveChoiceCard,
   question: InteractiveChoiceQuestion,
 ) {
   const picked = host.selectedOptions.get(question.id) ?? [];
@@ -102,6 +104,11 @@ function renderChoiceQuestion(
           ?disabled=${host.locked}
           @input=${(event: Event) =>
             host.updateCustomInput(question, (event.target as HTMLInputElement).value)}
+          @keydown=${submitOnEnter(
+            host,
+            () => host.submitChoice(card),
+            () => host.canSubmitChoice(card),
+          )}
         />`
       : nothing}
   </div>`;
@@ -131,7 +138,7 @@ export function renderChoiceCard(host: NativeInteractiveCardHost, card: Interact
         ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
       </div>
     </div>
-    ${card.questions.map((question) => renderChoiceQuestion(host, question))}
+    ${card.questions.map((question) => renderChoiceQuestion(host, card, question))}
     ${renderCardLinks(host, card, card.links)}
     ${host.error ? html`<div class="error" role="alert">${host.error}</div>` : nothing}
     <div class="footer">

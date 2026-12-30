@@ -1,0 +1,1 @@
+- Press Enter, Cmd+Enter or Ctrl+Enter in a chat card's text field to send the card's main action.

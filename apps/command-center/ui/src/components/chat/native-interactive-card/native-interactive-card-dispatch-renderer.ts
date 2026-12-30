@@ -17,6 +17,7 @@ import {
   shouldClearSlotForMachine,
   shouldClearSlotForProject,
 } from './native-interactive-card-dispatch-model.js';
+import { submitOnEnter } from './native-interactive-card-keyboard.js';
 import { renderCardLinks } from './native-interactive-card-shared-renderers.js';
 import type {
   DispatchCardEvaluation,
@@ -129,6 +130,7 @@ function renderDispatchFields(host: NativeInteractiveCardHost, card: Interactive
           host.task = (event.target as HTMLInputElement).value;
           host.error = '';
         }}
+        @keydown=${submitOnEnter(host, () => host.confirmDispatchInChat(card))}
       />
     </label>
     <label class="field">
