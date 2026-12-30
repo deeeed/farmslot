@@ -127,13 +127,26 @@ resolve_remote_repo() {
 }
 
 # ── is_local <host> <machine> ──────────────────────────────────────
-LOCAL_HOSTNAME=$(hostname)
+# macOS `hostname` may return `<short>.local`, so both sides are compared
+# lowercase, without a trailing dot, and by short name.
+normalize_hostname() {
+  local name
+  name=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  printf '%s' "${name%.}"
+}
+
+LOCAL_HOSTNAME=$(normalize_hostname "$(hostname)")
+LOCAL_HOSTNAME_SHORT=$(normalize_hostname "$(hostname -s 2>/dev/null || hostname)")
+LOCAL_HOSTNAME_SHORT="${LOCAL_HOSTNAME_SHORT%.local}"
 
 is_local() {
-  local host="$1" machine="$2"
-  [[ "$host" == "localhost" || "$host" == "127.0.0.1" ]] && return 0
-  [[ "$machine" == "$LOCAL_HOSTNAME" ]] && return 0
-  [[ "$host" == "${LOCAL_HOSTNAME}.local" ]] && return 0
+  local host machine
+  host=$(normalize_hostname "$1")
+  machine=$(normalize_hostname "$2")
+  case "$host" in localhost | 127.0.0.1 | ::1) return 0 ;; esac
+  [[ -n "$LOCAL_HOSTNAME_SHORT" ]] || return 1
+  [[ "${machine%.local}" == "$LOCAL_HOSTNAME_SHORT" ]] && return 0
+  [[ "${host%.local}" == "$LOCAL_HOSTNAME_SHORT" || "$host" == "$LOCAL_HOSTNAME" ]] && return 0
   return 1
 }
 
