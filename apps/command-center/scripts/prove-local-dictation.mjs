@@ -15,19 +15,30 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const cdpPort = Number((process.env.FARMSLOT_CDP_PORT ??= '9391'));
 const longWav = process.env.DICTATION_LONG_WAV;
 const here = import.meta.dirname;
 const clip = path.join(here, '../ui/src/assets/voice-test.wav');
-/** Said twice, so the text cannot come from the clip that Settings tests with. */
-const HEARD = /please report current status\W+please report current status/i;
 const FROM_GATEWAY = 'The gateway wrote this.';
 
-const { CdpSession, CdpWebPage } =
-  await import('../../../packages/recipe-runner/src/runtime/cdp.ts');
-const { driver, env, inPage, log, resize, runProof, startGateway, stopGateway, until, url } =
+// First: it names the port of Chrome before the stack reads it.
+const {
+  cached,
+  cdpPort,
+  dictate,
+  HEARD,
+  ID,
+  MIC,
+  modelIsReleased,
+  openPage,
+  origin,
+  press,
+  reload,
+  speak,
+  withOtherTab,
+} = await import('./lib/dictation-page.mjs');
+const { choiceInOtherTab, modelInOtherTabs } = await import('./lib/dictation-other-tabs.mjs');
+const { env, log, resize, runProof, startGateway, stopGateway, until } =
   await import('./lib/sessions-proof-stack.mjs');
-const origin = url.replace('ws:', 'http:');
 
 const profile = mkdtempSync(path.join(tmpdir(), 'dictation-chrome-'));
 const microphone = path.join(profile, 'microphone.wav');
@@ -68,109 +79,8 @@ const provider = createServer((request, response) => {
 });
 await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
 
-async function openPage() {
-  const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
-  const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
-  const { targetId } = await browser.call('Target.createTarget', { url: 'about:blank' });
-  const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-  const page = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
-  const errors = [];
-  const downloads = [];
-  const uploads = [];
-  for (const domain of ['Runtime', 'Log', 'Network', 'Page'])
-    await page.session.call(`${domain}.enable`);
-  await page.session.call('Emulation.setFocusEmulationEnabled', { enabled: true });
-  page.session.on('Runtime.exceptionThrown', (event) =>
-    errors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text),
-  );
-  page.session.on('Runtime.consoleAPICalled', (event) => {
-    if (event.type === 'error')
-      errors.push(event.args.map((a) => a.value ?? a.description).join(' '));
-  });
-  page.session.on('Log.entryAdded', ({ entry }) => {
-    if (entry.level === 'error') errors.push(`${entry.text} ${entry.url ?? ''}`);
-  });
-  page.session.on('Network.requestWillBeSent', ({ request }) => {
-    if (request.url.includes('huggingface.co')) downloads.push(request.url);
-    if (request.url.includes('/api/voice/')) uploads.push(request.url);
-  });
-  return { browser, page, errors, downloads, uploads, drive: driver(page, STATE) };
-}
-
-const STATE = `const composer=id('native-message');
-  return {
-    mic:id('native-voice-dictate')?.textContent.trim()??null,
-    micDisabled:Boolean(id('native-voice-dictate')?.disabled),
-    bar:text(id('native-voice-bar')),
-    recording:Boolean(id('native-voice-stop')),
-    draft:composer?(composer.value??composer.textContent):null,
-    engines:all.filter(e=>e.dataset?.choiceValue&&e.dataset.testid?.startsWith('native-voice-dictate-engine')&&shown(e))
-      .map(e=>e.dataset.choiceValue+(e.getAttribute('aria-pressed')==='true'?'*':'')),
-    model:id('local-voice-ready')?'ready':id('local-voice-progress')?'downloading':id('local-voice-download')?'missing':null,
-    received:id('local-voice-progress')?.value??null,
-    modelError:text(id('local-voice-error')),
-    test:text(id('local-voice-test-result')),
-  };`;
-const ID = (name) => `id('${name}')`;
-const MIC = ID('native-voice-dictate');
-
 const grant = (browser, setting) =>
   browser.call('Browser.setPermission', { origin, permission: { name: 'microphone' }, setting });
-
-const cached = (page) =>
-  page.evaluate(`(async()=>{const found={};for(const name of await caches.keys())
-    found[name]=(await (await caches.open(name)).keys()).map(r=>r.url.split('/').slice(-2).join('/'));
-    return found;})()`);
-
-/** Presses on an element the moment it exists: a transcription can end within half a second. */
-async function press(page, name) {
-  const point = await until(
-    () =>
-      page.evaluate(
-        inPage(`const e=${ID(name)};if(!e)return null;const b=e.getBoundingClientRect();
-          return {x:b.left+b.width/2,y:b.top+b.height/2};`),
-      ),
-    name,
-  );
-  for (const type of ['mousePressed', 'mouseReleased'])
-    await page.session.call('Input.dispatchMouseEvent', {
-      type,
-      ...point,
-      button: 'left',
-      clickCount: 1,
-    });
-}
-
-/** Speaks the clip into the composer and returns once the recording holds all of it. */
-async function speak({ drive }) {
-  await drive.click(MIC);
-  await drive.reach((s) => s.recording, 'recording');
-  await delay(4_300);
-}
-
-async function dictate(context, wanted) {
-  const before = (await context.drive.state()).draft;
-  await speak(context);
-  const since = Date.now();
-  await press(context.page, 'native-voice-stop');
-  const { draft } = await context.drive.reach(
-    (s) => s.draft !== before && !s.bar,
-    'the transcript',
-  );
-  assert.match(draft.slice(before.length), wanted);
-  return { draft, stopToTextMs: Date.now() - since };
-}
-
-async function reload({ page }) {
-  await page.evaluate('window.proofOld=true');
-  await page.session.call('Page.reload');
-  await until(
-    () =>
-      page.evaluate("!window.proofOld&&!!document.querySelector('.fa-main')").catch(() => false),
-    'a new page',
-    60_000,
-  );
-}
 
 /** Answers the model's address instead of Hugging Face. */
 async function withFakeDownload({ page }, reply, work) {
@@ -246,139 +156,6 @@ async function cancelAndErrors(context) {
   await drive.click(ID('native-voice-dismiss'));
   await grant(browser, 'granted');
   return { denied: denied.bar, heldMb };
-}
-
-/** The bytes of the model that the page still holds: far less than its 35 MB once it is done. */
-async function modelIsReleased({ page }, when) {
-  await page.session.call('HeapProfiler.collectGarbage');
-  const { backingStorageSize } = await page.session.call('Runtime.getHeapUsage');
-  assert.ok(backingStorageSize < 25e6, `${when}, ${backingStorageSize} bytes are still held`);
-  return Math.round(backingStorageSize / 1e6);
-}
-
-/** Works with a second tab of the same browser, which shares the storage and the locks. */
-async function withOtherTab({ browser }, work) {
-  const { targetId } = await browser.call('Target.createTarget', { url: `${origin}/health` });
-  const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-  const other = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
-  try {
-    await until(
-      () => other.evaluate('location.pathname==="/health"').catch(() => false),
-      'the other tab',
-    );
-    return await work(other);
-  } finally {
-    other.session.close();
-    await browser.call('Target.closeTarget', { targetId });
-  }
-}
-
-const MODEL = 'farmslot-voice-model';
-
-/** Another tab holds the lock when this one has downloaded the model and wants to save it. */
-async function heldDownload({ drive }, other) {
-  await drive.click(ID('local-voice-download'));
-  await drive.reach((s) => s.received > 0, 'progress');
-  await other.evaluate(
-    `void navigator.locks.request('${MODEL}',()=>new Promise(r=>window.free=r))`,
-  );
-  await drive.reach((s) => s.received === 35_337_796, 'a download that waits', 180_000);
-}
-
-async function modelInOtherTabs(context, other) {
-  const { page, drive } = context;
-  const before = (await drive.state()).draft;
-  await other.evaluate(`(async()=>{const c=await caches.open('${MODEL}');
-      window.copy=await Promise.all((await c.keys()).map(async k=>[k.url,await (await c.match(k)).blob()]));return true;})()`);
-  await speak(context);
-  const deleted = `navigator.locks.request('${MODEL}',()=>caches.delete('${MODEL}'))`;
-  assert.equal(await other.evaluate(deleted), true);
-  await press(page, 'native-voice-stop');
-  const kept = await drive.reach((s) => s.draft !== before && !s.bar, 'the held recording');
-  assert.match(kept.draft.slice(before.length), HEARD);
-  await drive.click(MIC);
-  await drive.reach((s) => s.model === 'missing', 'the model request again');
-  await heldDownload(context, other);
-  await drive.click(ID('local-voice-download-cancel'));
-  await drive.reach((s) => s.model === 'missing', 'a stopped download');
-  await other.evaluate('window.free()');
-  await delay(1_000);
-  assert.equal((await drive.state()).model, 'missing', 'a stopped download stays stopped');
-  assert.deepEqual((await cached(page))[MODEL] ?? [], []);
-  // The other tab saves the model first, and this one has no room for a second copy.
-  await heldDownload(context, other);
-  await page.evaluate(
-    "Cache.prototype.put=async()=>{throw new DOMException('full','QuotaExceededError')}",
-  );
-  await other.evaluate(`(async()=>{const c=await caches.open('${MODEL}');
-      for(const [url,blob] of window.copy)await c.put(url,new Response(blob));window.free();return true;})()`);
-  await drive.reach((s) => s.model === 'ready', 'the model of the other tab');
-  assert.equal((await cached(page))[MODEL].length, 2, 'the other copy is kept');
-  await reload(context); // Brings the real put() back.
-  await drive.reach((s) => s.mic && !s.micDisabled, 'the Mic button', 60_000);
-  await drive.click(MIC);
-  await drive.reach((s) => s.recording, 'recording');
-  await press(page, 'native-voice-cancel');
-  await drive.reach((s) => !s.bar && s.mic === 'Mic', 'a cancelled recording');
-  // Damage the saved model: it is refused and removed, not loaded.
-  await other.evaluate(`(async()=>{const c=await caches.open('${MODEL}');
-      const [k]=await c.keys();await c.put(k,new Response(new Uint8Array(33400935)));return true;})()`);
-  await drive.click(MIC);
-  const damaged = await drive.reach((s) => s.modelError, 'a damaged model');
-  assert.match(damaged.modelError, /damaged/);
-  await drive.click(ID('local-voice-download'));
-  await drive.reach((s) => s.model === 'ready', 'the repaired model', 180_000);
-  await drive.click(ID('native-voice-model-close'));
-  return { deletedWhileRecording: 'kept', damaged: damaged.modelError };
-}
-
-/** On device is chosen in another tab while this one is about to use, or uses, the gateway. */
-async function choiceInOtherTab(context, other) {
-  const { page, drive, uploads } = context;
-  const choose = (id) => other.evaluate(`localStorage.setItem('farmslot.cc.voiceEngine','${id}')`);
-  const chosen = (id) => drive.reach((s) => s.engines.includes(`${id}*`), `${id} chosen`);
-  const stopped = async (when) => {
-    const { bar } = await drive.reach((s) => /On device was chosen/.test(s.bar), when);
-    await delay(500);
-    assert.equal((await drive.state()).recording, false, when);
-    assert.deepEqual(uploads, [], `${when}: nothing is sent`);
-    await drive.click(ID('native-voice-dismiss'));
-    await chosen('local');
-    await choose('gateway');
-    await chosen('gateway');
-    return bar;
-  };
-  uploads.length = 0;
-  await page.evaluate(`void (()=>{const media=navigator.mediaDevices,open=media.getUserMedia.bind(media);
-    window.realOpen=open;media.getUserMedia=async(c)=>{await new Promise(r=>window.allow=r);return open(c);};
-  })()`);
-  await drive.click(MIC);
-  await until(() => page.evaluate('!!window.allow'), 'the permission request');
-  await choose('local');
-  await drive.reach((s) => /On device was chosen/.test(s.bar), 'a stopped request');
-  await page.evaluate('void window.allow()');
-  const message = await stopped('waiting for permission');
-  await page.evaluate('void (navigator.mediaDevices.getUserMedia=window.realOpen)');
-  await speak(context);
-  await choose('local');
-  await stopped('recording');
-  // The event of the other tab can arrive late, so Stop and Mic look at the choice themselves.
-  await speak(context);
-  await page.evaluate('void (window.deaf=true)');
-  await choose('local');
-  await press(page, 'native-voice-stop');
-  await drive.reach((s) => /On device was chosen/.test(s.bar), 'a recording that is not sent');
-  await page.evaluate('void (window.deaf=false)');
-  await stopped('before the event');
-  await page.evaluate('void (window.deaf=true)');
-  await choose('local');
-  await chosen('gateway');
-  await drive.click(MIC);
-  const { bar } = await chosen('local');
-  assert.equal(bar || null, null, 'Mic only shows the new choice');
-  await page.evaluate('void (window.deaf=false)');
-  assert.deepEqual(uploads, [], 'nothing is sent');
-  return message;
 }
 
 /** Calls the page's own engine module on a long clip. */
