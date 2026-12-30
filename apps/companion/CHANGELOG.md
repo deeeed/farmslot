@@ -6,6 +6,29 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.20.0 - 2026-12-30
+
+- Add a native H.264 player for device video on iOS 17.4 and later and on Android 8 and later. It is off in this version, so device video still plays in the web player.
+- Show which player runs the live video on the device stage, and why when it is a fallback.
+- Fixed voice recordings being lost when the gateway could not be reached. A recording is now kept on the phone, through failed uploads, conversation switches and app restarts, until its message is delivered or you tap Discard. This covers conversations, the terminal's voice composer and dictation in the image annotator.
+- Stop & Send now shows the voice message in the conversation at once and frees the composer. The message shows its progress and can be played back.
+- A gateway that restarts during an upload is retried automatically after 1 and 2.5 seconds. If it stays unreachable, the message offers Retry Gateway, Transcribe Locally and Discard. A phone set to on-device voice never uploads a waiting recording.
+- A recording that ends because you leave the screen or the app is kept instead of deleted, and waits for you to transcribe or discard it.
+- Added TinyASR as an on-device speech-to-text model for dictation and voice instructions: a 34 MB download that takes 38.6 MB on the phone. It is the recommended model and the default when you have not chosen one; a Whisper, Qwen3 or Gateway choice you saved is kept.
+- Dictation can now be cancelled while it is being transcribed. With TinyASR this also stops the transcription instead of letting it finish in the background.
+- Voice model settings no longer let you switch or reset a model while a test is running, so a result always belongs to the model shown.
+- Stream and control devices that no slot uses, with a notice that they are unmanaged.
+- Boot an idle simulator from the device view, and take control without a warning when no run would stop.
+- Show how many slots share a device and plain device states.
+- Hide quality and tool buttons for a device that has no live picture.
+- Show a session's open and newest PR first in pills and linked work.
+- Voice recordings show their upload percentage, and dictation spells the names of your repositories, branches, nodes and slots.
+- Voice settings show the speech-to-text model of the gateway.
+- Fixed the floating Co-Pilot button on iOS: tapping it opens its sheet again instead of showing nothing and blocking every touch.
+- The floating button now hides while an iOS filter or backlog form sheet is open, where its own sheet cannot open.
+- Fixed bottom sheets on iOS, including Co-Pilot and Lead Mode, that sometimes opened with nothing for VoiceOver to read.
+- An open run keeps its harness profile, grade and review workspace details when a newer compact list row arrives.
+
 ## 0.19.0 - 2026-12-29
 
 - Your own chat messages stand out with an accent fill, border and `You` badge. Messages from other sessions and watches move to the left with a `From <sender>` or `Watch · <kind>` badge instead of `You`.

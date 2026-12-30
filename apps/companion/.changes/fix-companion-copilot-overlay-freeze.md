@@ -1,2 +1,0 @@
-- Fixed the floating Co-Pilot button on iOS: tapping it opens its sheet again instead of showing nothing and blocking every touch.
-- The floating button now hides while an iOS filter or backlog form sheet is open, where its own sheet cannot open.

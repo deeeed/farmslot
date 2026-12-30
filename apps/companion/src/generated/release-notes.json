@@ -1,11 +1,11 @@
 {
-  "version": "0.19.0",
-  "date": "2026-12-29",
+  "version": "0.20.0",
+  "date": "2026-12-30",
   "items": [
-    "Your own chat messages stand out with an accent fill, border and `You` badge. Messages from other sessions and watches move to the left with a `From <sender>` or `Watch · <kind>` badge instead of `You`",
-    "Assistant replies in session chat read as plain text, without a box around them",
-    "When a newer Farmslot release is out for your phone, a small banner says so and opens the store. Dismiss it and it stays away until the next release",
-    "Settings shows whether a newer app version is available next to the OTA update controls, and Check Now looks for both",
-    "First launch opens a short intro with a guided gateway connection: scan the QR, paste a pairing link, or enter an address and test it. The camera now opens only when you ask for it"
+    "Voice recordings are no longer lost when the gateway cannot be reached. They stay on the phone until the message is delivered or you discard it",
+    "Stop & Send shows the voice message in the conversation at once, with its progress and playback",
+    "TinyASR is a new on-device speech-to-text model for dictation: a 34 MB download, and the default if you have not chosen a model",
+    "The floating Co-Pilot button on iOS opens its sheet again instead of blocking every touch",
+    "Watch and control devices that no slot uses, and boot an idle simulator from the device view"
   ]
 }
