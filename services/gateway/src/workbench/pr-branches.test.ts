@@ -29,12 +29,18 @@ test('a watched PR gives its link the head branch, unless it is finished or from
     runIds: [],
     dropIds: [],
   };
+  // Newest first, with the finished one last.
   assert.deepEqual(
-    withPrBranches(links, index)?.prs.map(({ branch }) => branch),
-    ['feat/x', undefined, 'own', undefined],
-  );
-  assert.deepEqual(
-    withPrBranches(links, index)?.prs.map(({ finished }) => finished),
-    [undefined, undefined, undefined, true],
+    withPrBranches(links, index)?.prs.map(({ number, branch, finished }) => [
+      number,
+      branch,
+      finished,
+    ]),
+    [
+      [9, 'own', undefined],
+      [8, undefined, undefined],
+      [7, 'feat/x', undefined],
+      [10, undefined, true],
+    ],
   );
 });

@@ -5,6 +5,7 @@ import {
   type NativeSessionWorkLinks,
   type PRMonitor,
   type PRMonitorObservation,
+  sortNativeSessionPrs,
 } from '@farmslot/protocol';
 
 export type MonitoredPrLink = Pick<NativeSessionPrLink, 'branch' | 'finished'>;
@@ -40,5 +41,5 @@ export function withPrBranches(
 ): NativeSessionWorkLinks | undefined {
   if (!links) return undefined;
   const prs = links.prs.map((pr) => ({ ...branches.get(nativeSessionPrKey(pr)), ...pr }));
-  return { ...links, prs };
+  return { ...links, prs: sortNativeSessionPrs(prs) };
 }

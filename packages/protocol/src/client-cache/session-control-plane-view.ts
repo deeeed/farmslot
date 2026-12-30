@@ -9,6 +9,7 @@ import {
   type NativeSessionWorkLinksInput,
   type NativeSessionWorkLinksRemoval,
   resolveNativeSessionRepos,
+  sortNativeSessionPrs,
 } from '../rpc/native-session-links.js';
 import {
   type NativeSessionSearchQuery,
@@ -403,7 +404,7 @@ export function sessionWorkLinkItems(
 ): SessionWorkLinkItem[] {
   if (!links) return [];
   return [
-    ...links.prs.map(({ host, repo, number, url, source }) => ({
+    ...sortNativeSessionPrs(links.prs).map(({ host, repo, number, url, source }) => ({
       kind: 'pr' as const,
       id: nativeSessionPrKey({ host, repo, number }),
       label: `${repo}#${number}`,

@@ -141,8 +141,8 @@ test('links ride the real gateway: hierarchy, edits, owner scope, and run to PR'
   assert.deepEqual(
     links?.prs.map((pr) => [pr.number, pr.role ?? null, pr.source]),
     [
-      [3027, null, 'manual'],
       [3100, 'created', 'auto'],
+      [3027, null, 'manual'],
     ],
   );
 

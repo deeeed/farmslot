@@ -1,24 +1,21 @@
 // ADR-079 session hierarchy and work links: bounded contracts, canonical identity, and caps.
+import type {
+  NativeSessionAttributionClaim,
+  NativeSessionHierarchy,
+} from './native-session-hierarchy.js';
 import type { NativeSessionObservableWork } from './native-session-observable-work.js';
 import {
+  markCreated,
   type NativeSessionPrLink,
   type NativeSessionProject,
   resolveNativeSessionRepos,
 } from './native-session-repos.js';
 
+export type * from './native-session-hierarchy.js';
 export * from './native-session-repos.js';
 
 export type NativeSessionLinkSource = 'auto' | 'manual';
 export type NativeSessionPrRole = 'created' | 'pushed' | 'reviewed' | 'linked';
-
-export interface NativeSessionHierarchy {
-  parentSessionId: string;
-  /** Omitted means the gateway host (`local`). */
-  parentExecutionNodeId?: string;
-  /** Short identifier of the spawning surface, such as `copilot` or `lane`. */
-  spawnedBy?: string;
-  laneLabel?: string;
-}
 
 export interface NativeSessionTicketLink {
   /** Tracker family, such as `jira` or `github`. */
@@ -82,12 +79,6 @@ export interface NativeSessionLinksUpdateResult {
   executionNodeId: string;
   hierarchy?: NativeSessionHierarchy;
   workLinks: NativeSessionWorkLinks;
-}
-
-/** A process's advisory claim of the session it runs in, read from its server-injected env. */
-export interface NativeSessionAttributionClaim {
-  sessionId: string;
-  executionNodeId: string;
 }
 
 export const NATIVE_SESSION_LINK_CAPS = { prs: 20, tickets: 20, runIds: 50, dropIds: 50 } as const;
@@ -376,7 +367,11 @@ function mergeLinks(
     const added: unknown[] = additions[kind];
     for (const item of added) {
       const identity = nativeSessionLinkIdentity(kind, id(item));
-      if (list.some((existing) => id(existing) === id(item))) continue;
+      const listed = list.findIndex((existing) => id(existing) === id(item));
+      if (listed >= 0) {
+        if (kind === 'prs' && source === 'auto') markCreated(list, listed, item);
+        continue;
+      }
       const parked = overflow.findIndex((existing) => id(existing) === id(item));
       if (source === 'auto' && (parked >= 0 || dismissed.has(identity))) continue;
       if (parked >= 0) overflow.splice(parked, 1);
@@ -432,11 +427,15 @@ export function normalizeNativeSessionHierarchy(
     const spawnedBy =
       input.spawnedBy === undefined ? undefined : token(input.spawnedBy, 'hierarchy.spawnedBy');
     const laneLabel = text(input.laneLabel, 'hierarchy.laneLabel');
+    const { parentNotify } = input;
+    if (parentNotify !== undefined && typeof parentNotify !== 'boolean')
+      fail('hierarchy.parentNotify must be true or false');
     return {
       parentSessionId: input.parentSessionId,
       ...(parentExecutionNodeId ? { parentExecutionNodeId } : {}),
       ...(spawnedBy ? { spawnedBy } : {}),
       ...(laneLabel ? { laneLabel } : {}),
+      ...(parentNotify === false ? { parentNotify } : {}),
     };
   });
 }

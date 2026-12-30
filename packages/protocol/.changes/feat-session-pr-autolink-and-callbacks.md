@@ -1,0 +1,2 @@
+- Order session PRs open first, then created by the session, then newest, in every shared PR list.
+- Add `toParent` to `native.session.send`, `parentNotify` to the session hierarchy, and `lastTurnText` and `createdPrs` to session reads.

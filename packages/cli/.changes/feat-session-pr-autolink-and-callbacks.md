@@ -1,0 +1,2 @@
+- Add `farmslot chat send --parent`, which queues a message to the session that started this one.
+- Add `farmslot chat new --no-parent-notify` to keep the parent from hearing when the child's turns end.

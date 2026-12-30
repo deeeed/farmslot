@@ -76,7 +76,12 @@ import {
   summarizePendingRequests,
 } from './chat-model.js';
 import { registerChatSearch } from './chat-search.js';
-import { buildNativeSendPayload, type ChatSendOptions } from './chat-sender.js';
+import {
+  assertSendTarget,
+  buildNativeSendPayload,
+  type ChatSendOptions,
+  sendToParent,
+} from './chat-sender.js';
 import { registerChatWatch } from './chat-watch.js';
 export type { ChatSendOptions };
 import { summarizeQueuedMessages } from './chat-summary.js';
@@ -1039,7 +1044,8 @@ function registerChatSendCommand(chat: Command): void {
   chat
     .command('send')
     .description('Deliver a prompt atomically to a Farmslot Chat session')
-    .argument('<target>', 'Session name, UUID, or unique UUID prefix')
+    .argument('[target]', 'Session name, UUID, or unique UUID prefix')
+    .option('--parent', 'Queue it to the parent of this chat session, in place of a target')
     .option('--message <text>', 'Prompt text to send')
     .option('--message-file <path>', 'Read prompt text from file (or - for stdin)')
     .option('--wait', 'Wait over native.conversation.subscribe until the turn settles or blocks')
@@ -1051,8 +1057,9 @@ function registerChatSendCommand(chat: Command): void {
     .option('--no-sender-tag', 'Do not prepend [from: ...] when run inside a native session')
     .action(
       async (
-        target: string,
+        target: string | undefined,
         opts: {
+          parent?: boolean;
           message?: string;
           messageFile?: string;
           wait?: boolean;
@@ -1069,7 +1076,18 @@ function registerChatSendCommand(chat: Command): void {
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
         try {
+          assertSendTarget(target, { ...opts, node: selectedNodeOption(cmd) });
           const text = resolveMessageInput(opts);
+          if (target === undefined) {
+            const sent = await sendToParent(ctx.client, text);
+            if (emit.machine) emit.ok(sent);
+            else
+              writeLine(
+                ctx.output,
+                `${green('Sent')} command ${dim(sent.commandId.slice(0, 8))} to parent ${bold(sent.target.title ?? sent.target.sessionId.slice(0, 8))} (${describeSendReceipt(sent.receipt)})`,
+              );
+            return;
+          }
           const timeoutSec = parsePositiveIntOption(
             opts.waitTimeout,
             '--wait-timeout',

@@ -14,7 +14,8 @@ export const OBSERVABLE_WORK_RULE = `## Observable work
 - For a decision, use \`work put --ask\` with \`--choice key=label\`, then \`work wait <id>\`.
 - Prove with \`work prove <id> --if-seq <seq> -- <test command>\` after you commit.
 - On exit 3, read the unit again before writing.
-- Finish with \`--state done\`, \`failed\` or \`cancelled\`. Say "verified" only when \`work verify\` does.`;
+- Finish with \`--state done\`, \`failed\` or \`cancelled\`. Say "verified" only when \`work verify\` does.
+- Report to the session that started you with \`farmslot chat send --parent --queue --message-file -\`, never with a runner-local \`SendMessage\`.`;
 
 /** A resumed chat keeps the rule it was launched with unless the request says otherwise. */
 export function observableWorkGuidance(

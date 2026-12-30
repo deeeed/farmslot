@@ -92,6 +92,7 @@ export function buildWorkbenchProjection(
   inputs: WorkbenchProjectionInputs,
 ): WorkbenchProjectionSnapshot {
   const prCiByKey = buildPrCiIndex(inputs.prMonitors);
+  const prBranchByKey = prBranchIndex(inputs.prMonitors);
   const leasesByRunId = indexLeasesByRun(inputs.capabilitySnapshot.leases);
   const slots = new Map(inputs.slots.map((slot) => [slot.slot, slot]));
   const runIndexes = {
@@ -151,7 +152,7 @@ export function buildWorkbenchProjection(
           undefined,
           true,
           inputs.revision,
-          prCiByKey,
+          { prCiByKey, prBranchByKey },
           inputs.workGraphBySessionKey?.get(sessionKey),
           inputs.scope,
         );
@@ -165,7 +166,7 @@ export function buildWorkbenchProjection(
       live,
       sessionKey === copilotKey,
       inputs.revision,
-      prCiByKey,
+      { prCiByKey, prBranchByKey },
       inputs.workGraphBySessionKey?.get(sessionKey),
       inputs.scope,
       autoTmuxLinks.get(sessionKey),
@@ -191,6 +192,6 @@ export function buildWorkbenchProjection(
     byKey,
     leasesByRunId,
     prCiByKey,
-    prBranchByKey: prBranchIndex(inputs.prMonitors),
+    prBranchByKey,
   };
 }

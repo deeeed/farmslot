@@ -229,11 +229,14 @@ function buildNativeDetail(
   const linkRecord = lookup.linkRecordBySession?.(executionNodeId, sessionId);
   const live = lookup.liveSessionByKey?.(executionNodeId, sessionId);
   const workLinks = withPrBranches(effectiveWorkLinks(linkRecord, live), snapshot.prBranchByKey);
-  const extraPrs =
-    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === linkRecord?.ownerPrincipalId
-      ? linkRecord?.autoOverflow.prs
-      : undefined;
-  const { secondaryRepos } = resolveNativeSessionRepos(workLinks, undefined, extraPrs);
+  const owned =
+    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === linkRecord?.ownerPrincipalId;
+  // Repos keep the order they were linked in, as on the list row.
+  const { secondaryRepos } = resolveNativeSessionRepos(
+    { ...workLinks, prs: owned ? linkRecord?.workLinks.prs : workLinks?.prs },
+    undefined,
+    owned ? linkRecord?.autoOverflow.prs : undefined,
+  );
   const prs: WorkbenchPrDetail[] = (workLinks?.prs ?? []).map((pr) => {
     const ci = snapshot.prCiByKey.get(nativeSessionPrKey(pr));
     return {

@@ -1,0 +1,1 @@
+- Show a session's open and newest PR first in pills and linked work.

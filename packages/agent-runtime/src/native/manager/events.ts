@@ -27,6 +27,7 @@ import { eventCount, retainEvent } from './event-window.js';
 import { persistRecord } from './journal.js';
 import { hydrateRecord } from './journal-replay.js';
 import { stopSessionTaskWatch } from './session-task-watch.js';
+import { noteTurnReport } from './turn-report.js';
 import {
   type ManagerState,
   markClosed,
@@ -375,6 +376,7 @@ function writeSessionEvent(
     record.analytics = nextAnalytics;
   }
   applyEventTransition(state, record, event, enriched, structuredResult);
+  noteTurnReport(record, enriched);
   persistRecord(state, record, enriched, activeSubagentsChanged(analyticsBefore, record));
   if (event.type === 'turn.completed') {
     const start = takeTurnStart(record, event);

@@ -12,4 +12,5 @@ Use `farmslot drop --file report.html --label "Report" --slug report --json` to 
 Use `farmslot://view/#...` for other shareable app views. Keep `FARMSLOT_SESSION_LABEL` intact for source attribution. If it is absent, use `--source` with a known session name or let the CLI detect the source.
 
 To message another Farmslot session, including one on another host, run `farmslot chat send <session-id> --queue --message-file -` with the text on stdin, and check that it exits 0.
+To report to the session that started you, use `--parent` in place of the id: `farmslot chat send --parent --queue --message-file -`.
 Never use a runner-local tool such as `SendMessage`, or end with plain text only: neither reaches the other session.

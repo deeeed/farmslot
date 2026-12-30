@@ -367,7 +367,15 @@ test('fallback order, secondaryRepos projection, workbench detail, and repo: sea
   // Workbench projection + query + detail expose secondaryRepos and match repo: queries.
   const scope = { callerPrincipalId: 'alice', callerAuthorized: true };
   const items = [S1, S2, S3, S4].map((id) =>
-    buildNativeItem(getRecord(id), undefined, false, 'rev1', new Map(), undefined, scope),
+    buildNativeItem(
+      getRecord(id),
+      undefined,
+      false,
+      'rev1',
+      { prCiByKey: new Map(), prBranchByKey: new Map() },
+      undefined,
+      scope,
+    ),
   );
   const snapshot = {
     revision: 'rev1',
@@ -600,7 +608,7 @@ test('mismatched owner stored workLinks never leak into effectiveWorkLinks or wo
     },
     false,
     'rev1',
-    new Map(),
+    { prCiByKey: new Map(), prBranchByKey: new Map() },
     undefined,
     { callerPrincipalId: 'bob', callerAuthorized: true },
   );
@@ -650,10 +658,18 @@ test('overflow PRs keep bounded secondaryRepos preview on list rows, exact prCou
   assert.equal(decorated.prCount, 25);
 
   const stored = links.sessionLinks().store.get({ executionNodeId: 'local', sessionId: S1 })!;
-  const wbItem = buildNativeItem(stored, undefined, false, 'rev1', new Map(), undefined, {
-    callerPrincipalId: 'alice',
-    callerAuthorized: true,
-  });
+  const wbItem = buildNativeItem(
+    stored,
+    undefined,
+    false,
+    'rev1',
+    { prCiByKey: new Map(), prBranchByKey: new Map() },
+    undefined,
+    {
+      callerPrincipalId: 'alice',
+      callerAuthorized: true,
+    },
+  );
   assert.equal(wbItem.record.workspace?.secondaryRepos?.length, 10);
   assert.equal(wbItem.record.workspace?.secondaryRepoCount, 24);
   assert.equal(wbItem.record.links.prCount, 25);

@@ -28,25 +28,49 @@ export interface NativeSessionActiveSubagents {
   activeSubagents?: NativeSessionActiveSubagent[];
 }
 
+/** A PR a tool call of this session opened, read by its host from that call's own result. */
+export interface NativeSessionCreatedPr {
+  repo: string;
+  number: number;
+}
+
+/** What the session's turns produced, kept by the host. Absent on older hosts. */
+export interface NativeSessionTurnReport {
+  /** Start of the last assistant message of the last finished turn. Not in list rows. */
+  lastTurnText?: string;
+  /** The PRs this session opened with `gh pr create`, oldest first. */
+  createdPrs?: NativeSessionCreatedPr[];
+}
+
 /** What the host adds to a session when it reports it. */
-export interface NativeSessionHostReport extends NativeSessionGrowth, NativeSessionActiveSubagents {
+export interface NativeSessionHostReport
+  extends NativeSessionGrowth, NativeSessionActiveSubagents, NativeSessionTurnReport {
   /** Started with operator-given environment values, which the host never reports. */
   customEnvironment?: true;
 }
 
 /**
  * A native.session.list row. The slash-command catalog and instruction metadata are detail-only:
- * the catalog alone averages ~15 KB a session, so list rows omit both, and read, inspect and
- * subscribe pages carry them for the open session.
+ * the catalog alone averages ~15 KB a session, so list rows omit both and the last turn's text, and
+ * read, inspect and subscribe pages carry them for the open session.
  */
-export type NativeSessionSummary = Omit<NativeSessionInfo, 'availableCommands' | 'instructions'>;
+export type NativeSessionSummary = Omit<
+  NativeSessionInfo,
+  'availableCommands' | 'instructions' | 'lastTurnText'
+>;
 
 export function nativeSessionSummary(session: NativeSessionInfo): NativeSessionSummary {
   // A current host or node already sends summaries; pass them through without a copy.
-  if (!('availableCommands' in session) && !('instructions' in session)) return session;
+  if (
+    !('availableCommands' in session) &&
+    !('instructions' in session) &&
+    !('lastTurnText' in session)
+  )
+    return session;
   const {
     availableCommands: _availableCommands,
     instructions: _instructions,
+    lastTurnText: _lastTurnText,
     ...summary
   } = session;
   return summary;

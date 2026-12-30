@@ -9,7 +9,6 @@ import {
   type MonitoredPRIdentity,
   NATIVE_SESSION_OPENING_PROMPT_SNIPPET_MAX,
   type NativeSessionAttributionClaim,
-  type NativeSessionCwdGit,
   type NativeSessionHierarchy,
   type NativeSessionInfo,
   type NativeSessionLinkProjection,
@@ -44,6 +43,7 @@ import {
   withCheckedHostFields,
 } from './session-links-store.js';
 import { boundListedSessions } from './session-list-bounds.js';
+import { newSessionPrs, type SessionPrEvidence } from './session-prs.js';
 
 interface SessionLinksRuntime {
   dir: string;
@@ -161,7 +161,7 @@ export function ensureSessionLinksRecord(
   return record;
 }
 
-export type SessionRow = {
+export type SessionRow = SessionPrEvidence & {
   id: string;
   executionNodeId?: string;
   ownerPrincipalId?: string;
@@ -169,7 +169,6 @@ export type SessionRow = {
   generation?: string;
   name?: string;
   workerManaged?: boolean;
-  cwdGit?: NativeSessionCwdGit;
 };
 
 /** The record for a session row, only when the row's node and owner both match it. */
@@ -213,6 +212,7 @@ export function decorateNativeSession<T extends SessionRow>(
  */
 export function noteSessionState(session: SessionRow): void {
   noteDetectedGit(session);
+  noteCreatedPrs(session);
   if (!session.state && !session.generation) return;
   if (session.state) observeWorkGraphSessionState(session);
   const record = rowRecord(session);
@@ -234,14 +234,16 @@ export function noteSessionState(session: SessionRow): void {
  */
 function noteDetectedGit(session: SessionRow): void {
   const detected = session.cwdGit;
-  if (!detected) return;
-  const record = rowRecord(session);
-  if (
-    !record ||
-    (record.detectedGit?.repo === detected.repo && record.detectedGit?.branch === detected.branch)
-  )
-    return;
+  const record = detected && rowRecord(session);
+  const { repo, branch } = record?.detectedGit ?? {};
+  if (!record || (repo === detected.repo && branch === detected.branch)) return;
   saveSessionLinks({ ...record, detectedGit: detected });
+}
+
+function noteCreatedPrs(session: SessionRow): void {
+  const record = rowRecord(session);
+  const prs = newSessionPrs(record, session);
+  if (record && prs.length) attachAutoLinks(record, { prs });
 }
 
 /** A close the caller's native host confirmed for this owner's local session. */

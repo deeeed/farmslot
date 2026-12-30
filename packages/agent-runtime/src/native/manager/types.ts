@@ -193,6 +193,10 @@ export interface SessionRecord {
   turnEnd?: { done: Promise<void>; abandon(reason: string): void };
   /** Tracks a 413 (`context-too-large`) error observed mid-turn until the turn settles. */
   turnContextTooLarge?: { detail: string };
+  /** Start of the running turn's current assistant message; see `turn-report.ts`. */
+  turnText?: string;
+  /** Commands of the turn's running `gh pr create` calls, by the runner's tool call id. */
+  prCreateCalls?: Map<string, string>;
 }
 
 export interface PersistedSessionState {

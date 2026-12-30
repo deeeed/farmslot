@@ -38,7 +38,8 @@ import {
   withDetectedGitLinks,
 } from '@farmslot/protocol';
 
-import { recordSolePrRepoHints, withVisibleDrops } from './session-links-projection.js';
+import type { ChildSettlement } from './child-settlement.js';
+import { recordSolePrRepoHints, withVisibleLinks } from './session-links-projection.js';
 
 /** A native session id is minted per execution node, so only the pair names a session. */
 export interface SessionRef {
@@ -73,6 +74,8 @@ export interface SessionLinksRecord extends SessionRef {
   cardReceipts?: SessionCardReceipts;
   /** Last progress the execution node reported for the attached task (ADR-080 A4.1). */
   task?: NativeSessionTaskProgress;
+  /** Turn bookkeeping for telling the parent; never projected. */
+  settlement?: ChildSettlement;
   updatedAt: string;
 }
 
@@ -96,7 +99,7 @@ export function effectiveWorkLinks(
     live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId;
   const owned = sameOwner ? record : undefined;
   const stored = owned?.detectedGit;
-  const storedLinks = owned && withVisibleDrops(owned);
+  const storedLinks = owned && withVisibleLinks(owned);
   const prHints = recordSolePrRepoHints(owned);
   // Host rows and stored records are both re-checked: a malformed value never reaches a link.
   const detected =
