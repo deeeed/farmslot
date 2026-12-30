@@ -15,7 +15,8 @@ import { Events, Methods } from '@farmslot/protocol';
  * - `server.ts` `sendEvent`, `broadcast`, `deliverResourceChanges`: only the event below.
  * - `fleet/node-rpc.ts`: requests to a node carry process environments, file contents and commands, so
  *   none of them are compressed. `node-connect-helpers.ts` sends two constant requests.
- * - `runtime/screen-subscribers.ts`: H.264 frames, no credential.
+ * - `runtime/screen-subscribers.ts`: H.264 frames, no credential. They skip deflate because they do
+ *   not shrink, which also keeps them from pushing JSON out of the window.
  * What a signed-in reader opens (a file, a terminal) is content, not a credential of the connection.
  */
 const SECRET_RESULTS: ReadonlySet<string> = new Set([
@@ -34,7 +35,7 @@ const SECRET_EVENTS: ReadonlySet<string> = new Set([
   Events.LLM_AUTH_LOGIN_PROGRESS, // provider sign-in URL with its one-use state
 ]);
 
-/** `ws.send` options for a frame that carries a credential. */
+/** `ws.send` options for a frame that carries a credential, or that is already compressed. */
 export const UNCOMPRESSED = { compress: false } as const;
 
 export function resultSendOptions(method: string): { compress?: boolean } {

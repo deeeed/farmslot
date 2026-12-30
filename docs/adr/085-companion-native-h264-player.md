@@ -1,10 +1,10 @@
 # ADR-085: Native H.264 player for Companion device video
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-30
 **Owner:** Arthur / Farmslot
-**Approval:** Arthur's approval is required before implementation. None is recorded.
-**Delivery:** Design only, targeting Companion `0.20.0`. This record changes no code, config or package.
+**Approval:** Arthur approved all three questions on 2026-12-30. See [Approval](#approval).
+**Delivery:** Targets Companion `0.20.0`. Phase 0 runs first and can cancel the project. No player code exists yet.
 **Extends:** [ADR-012](012-device-screen-streaming.md), which owns H.264 capture and binary WebSocket delivery
 **Supports:** [Mobile Companion PRD](../PRD-mobile-companion-canonical.md)
 
@@ -62,7 +62,7 @@ What the numbers say:
 1. **Base64 arithmetic is not the main cost for an average frame.** Keyframes are the exception. The larger costs are thread and process hops, frame-callback waits and exposure to a busy JavaScript thread.
 2. **The two-frame decode queue is fragile.** The page painted 106 of 600 `focus` frames. The harness never answered keyframe requests, so each time the queue passed two, the picture froze until the next scheduled keyframe. This count is not a frame rate, but it shows the price of dropping one compressed delta.
 3. **Reorder metadata matters.** A test clip whose SPS did not declare zero reordering made WebCodecs hold about eight frames: 143 ms at 60 fps and 552 ms at 15 fps. Capture-helper's hardware encoder declares `max_num_reorder_frames = 0`. The scrcpy encoders on Android devices are unchecked.
-4. **The gateway compresses video for nothing.** `ws-limits.ts` sets deflate level 6 with threshold 0, and `deliverScreenFrame` does not opt out. H.264 came out at 0.999 times its size for about 0.22 ms of CPU a frame.
+4. **The gateway compressed video for nothing.** `ws-limits.ts` sets deflate level 6 with threshold 0, and `deliverScreenFrame` did not opt out until the change that accepted this ADR. H.264 came out at 0.999 times its size for about 0.22 ms of CPU a frame.
 
 ## Wire contract
 
@@ -295,7 +295,7 @@ Queued data makes it worse. The gateway starts dropping a viewer's frames above 
 
 **Phase 0: baseline and spike.** Measure the current player in a release build on one iPhone and one Android phone, on LAN and cellular. Record p50 and p95 latency, CPU, energy and frame rate over 60 seconds at each tier. Capture the SPS from a simulator, an emulator and a physical Android device. Prove the layer switch and `isReadyForDisplay` on an iPhone and the simulator, and frame confirmation on Android before and after 14. Stop here if the baseline shows no worthwhile gain.
 
-**Phase 1: transport.** Add the binary sink and `openVideoSocket`. Send `0xDE` frames with `{ compress: false }` from the gateway. That second change is needed because `farmslot-websocket` negotiates compression on iOS, where the current video socket has none.
+**Phase 1: transport.** Add the binary sink and `openVideoSocket`. The gateway half is done: `0xDE` and `0xDF` frames go out with `{ compress: false }`. It matters here because `farmslot-websocket` negotiates compression on iOS, where the current video socket has none.
 
 **Phase 2: players.** Build iOS and Android behind the same contract, off by default. Pass every test below.
 
@@ -341,11 +341,13 @@ The device recipe keeps using `device-player`, `device-touch-layer` and `device-
 
 **Security.** Native code now parses gateway bytes that a sandboxed page used to parse. Swift and Kotlin bounds checks, size limits and fuzzing cover the parsers. The platform decoders run on the same kind of input as today. The credential stays in the `auth.connect` message, and the player never sees it.
 
-## Approval questions
+## Approval
 
-1. **Approve the local native module?** Companion allows no new native dependency without Arthur's approval. This one adds a `link:` entry and uses platform frameworks only. Recommended: yes.
-2. **Approve iOS 17.4 as the native player's minimum?** Earlier versions keep the WebView player, because they cannot confirm that a new picture is ready. Recommended: yes.
-3. **Is Phase 0 allowed to cancel the project?** Recommended: yes. No phone measurement exists yet.
+Arthur approved these on 2026-12-30:
+
+1. **The local native module.** `farmslot-device-video` is a local Expo module, added to Companion as a `link:` entry. It uses platform frameworks only. The approval covers no other native dependency.
+2. **iOS 17.4 as the native player's minimum.** Earlier versions keep the WebView player, because they cannot confirm that a new picture is ready.
+3. **Phase 0 as a kill gate.** The phone baseline comes before any player code ships. If it shows no worthwhile gain, the project stops there.
 
 [codec]: https://developer.android.com/reference/android/media/MediaCodec
 [rendered]: https://developer.android.com/reference/android/media/MediaCodec.OnFrameRenderedListener
