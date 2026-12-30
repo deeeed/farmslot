@@ -1608,10 +1608,19 @@ test('an EnvironmentFile token is read as systemd reads it', (t) => {
   // A wildcard names every match, the last by name winning, ahead of an older inline token.
   assert.equal(read(`EnvironmentFile=%h/*.env\n${inline}`, files), 'b');
   // A path this cannot resolve stops the lookup: the inline token may be a rotated-out one.
-  assert.throws(
-    () => read(`EnvironmentFile=/run/%U/node.env\n${inline}`, files),
-    (error) => /cannot resolve the specifier/.test(String(error.stderr)) && !error.stdout,
-  );
+  for (const [file, reason] of [
+    ['/run/%U/node.env', /cannot resolve EnvironmentFile=/],
+    ['%h/[[:alpha:]].env', /cannot resolve EnvironmentFile=/],
+    ['%h/none-*.env', /is missing; pass --node-token-file/],
+  ])
+    assert.throws(
+      () => read(`EnvironmentFile=${file}\n${inline}`, files),
+      (error) => reason.test(String(error.stderr)) && !error.stdout,
+      file,
+    );
+  // A directive that a later empty one cancels is never resolved.
+  const reset = 'EnvironmentFile=/run/%U/node.env\nEnvironmentFile=\nEnvironmentFile=%h/a.env';
+  assert.equal(read(`${reset}\n${inline}`, files), 'a');
 });
 
 test('a remote update refuses a blank token in the existing service definition', (t) => {

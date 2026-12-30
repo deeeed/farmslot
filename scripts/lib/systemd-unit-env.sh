@@ -4,8 +4,9 @@
 # [Service] Environment= key (last assignment wins, an empty Environment= resets; spacing
 # around =, single or double quoting, backslash escapes, continuations and %% as systemd reads them). A key set in an
 # EnvironmentFile= wins over Environment=, and a later file over an earlier one, as in systemd.exec(5). Nothing else in
-# the unit crosses SSH or argv. A missing unit or environment file prints nothing; an unreadable one fails, and so does
+# the unit crosses SSH or argv. A missing unit prints nothing; an unreadable one fails, and so does
 # an EnvironmentFile= path this cannot resolve, rather than answering with a value systemd does not use.
+# A missing required file fails only the token lookup, so a deploy that brings a token can still replace it.
 SYSTEMD_UNIT_ENV_READER='import glob, os, re, sys
 key = sys.argv[1] + "="
 path = sys.argv[2]
@@ -124,12 +125,7 @@ for line in lines:
     if name.strip() == "EnvironmentFile":
         # An empty assignment resets the list; a leading - marks the file optional.
         if rest:
-            pattern = rest[1:] if rest.startswith("-") else rest
-            if re.search("%[^%h]|%$", pattern.replace("%%", "")):
-                print("cannot resolve the specifier in EnvironmentFile=" + rest, file=sys.stderr)
-                sys.exit(1)
-            home = glob.escape(os.path.expanduser("~"))
-            env_files.append(re.sub("%[%h]", lambda m: "%" if m[0] == "%%" else home, pattern))
+            env_files.append(rest)
         else:
             env_files = []
         continue
@@ -140,8 +136,19 @@ for line in lines:
         if token.startswith(key):
             effective = token[len(key):]
 # Each path may be a wildcard, whose files systemd reads in name order.
-for pattern in env_files:
-    for env_file in sorted(glob.glob(pattern)):
+home = glob.escape(os.path.expanduser("~"))
+for entry in env_files:
+    pattern = entry[1:] if entry.startswith("-") else entry
+    # Bracket and backslash patterns differ between this glob and the C one systemd uses.
+    if re.search("%[^%h]|%$", pattern.replace("%%", "")) or re.search(r"[\[\\]", pattern):
+        print("cannot resolve EnvironmentFile=" + entry, file=sys.stderr)
+        sys.exit(1)
+    matches = sorted(glob.glob(re.sub("%[%h]", lambda m: "%" if m[0] == "%%" else home, pattern)))
+    # systemd does not start the unit without a required file, so an inline token is no answer.
+    if not matches and pattern == entry and key == "FARMSLOT_NODE_TOKEN=":
+        print("EnvironmentFile=" + entry + " is missing; pass --node-token-file", file=sys.stderr)
+        sys.exit(1)
+    for env_file in matches:
         with open(env_file, encoding="utf-8", errors="replace") as fh:
             effective = (file_values(fh.read()) or [effective])[-1]
 if effective:
