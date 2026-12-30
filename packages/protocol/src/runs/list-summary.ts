@@ -21,7 +21,6 @@ import {
   summarizeRunEvidence,
 } from './evidence-summary.js';
 import {
-  type RunListAgentContext,
   type RunListDecision,
   type RunListDecisionPayload,
   type RunListEngineState,
@@ -30,6 +29,7 @@ import {
   type RunListTicketData,
   stripDetailOnlyRunFields,
 } from './list-row.js';
+import { summaryAgentContexts } from './list-summary-contexts.js';
 import { isSettledListStatus, settledSummaryRow } from './list-summary-settled.js';
 import {
   capText,
@@ -263,24 +263,6 @@ function summaryTicketData(ticketData: Run['ticketData']): RunListTicketData | u
         }
       : {}),
   };
-}
-
-function summaryAgentContexts(
-  agentContexts: Run['agentContexts'],
-): RunListAgentContext[] | undefined {
-  /* eslint-disable @typescript-eslint/no-unused-vars -- each names what a summary row leaves out */
-  return agentContexts?.map(
-    ({
-      pipelineVisualReviewInput,
-      pipelineVisualReviewResult,
-      runnerSessionArchive,
-      runnerSessionArchives,
-      usage,
-      nativeCommandText,
-      ...context
-    }) => context,
-  );
-  /* eslint-enable @typescript-eslint/no-unused-vars */
 }
 
 function summaryRunOutputWithPair(

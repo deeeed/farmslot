@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runListVersion, trimRunForList } from '@farmslot/protocol';
-
+import { runListVersion } from '../../runs/list-version.js';
 import { createRun, deleteRun, getRun, updateRun } from '../../runs/store.js';
 
 import {
@@ -199,7 +198,7 @@ test('ordinary details carry the stored list version before display enrichment',
     updateRun(run.id, { status: 'failed', completedAt: new Date().toISOString() });
     await deleteRun(run.id);
   });
-  const expected = runListVersion(trimRunForList(run));
+  const expected = runListVersion(run);
   const snapshot = await runGet({ runId: run.id, view: 'snapshot' });
   const result = await runGet({ runId: run.id });
   assert.ok(snapshot.run.costAccountingRevision);

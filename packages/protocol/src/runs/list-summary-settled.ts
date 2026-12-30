@@ -3,7 +3,7 @@
 // Almost every run in a long list is over. Nothing about it is timed, waited on, retried or
 // recovered any more, so its row keeps what identifies it, how each step ended and what it links
 // to. A failed or blocked run keeps the whole summary row: lists explain and recover those.
-import { primaryRoleForFlow, workerRoleForFlow } from '../agents/roles.js';
+import { workerRoleForFlow } from '../agents/roles.js';
 import type { AgentContextStatus, NativeWorkerSessionBinding } from '../contracts/agents.js';
 import {
   PipelineSteps,
@@ -217,14 +217,14 @@ function settledAgentContexts(
   contexts: readonly RunListAgentContext[],
   explainsFailure: boolean,
 ): RunListAgentContext[] {
-  const opened = primaryRoleForFlow(run.flowType);
+  // A flow this build does not know has no worker role of its own.
   const worker = workerRoleForFlow(run.flowType);
   const owners = new Set(contexts.map(({ nativeSessionOwner }) => nativeSessionOwner?.contextId));
   return contexts.flatMap((context) => {
     const { nativeSession, nativeSessionOwner, reviewFallback } = context;
     const leftOpen = !ENDED_CONTEXT_STATUSES.has(context.status);
     const opens =
-      leftOpen || context.role === opened || context.role === 'primary' || owners.has(context.id);
+      leftOpen || context.role === worker || context.role === 'primary' || owners.has(context.id);
     const explains = leftOpen || (explainsFailure && context.role === 'review');
     if (!opens && !explains) return [];
     return {
@@ -350,7 +350,6 @@ export function settledSummaryRow(row: RunListRow): RunListRow {
     grade,
     liveSessionUsage,
     mergeSha,
-    mergedAt,
     monitorState,
     pipelineReview,
     prHead,
@@ -365,9 +364,6 @@ export function settledSummaryRow(row: RunListRow): RunListRow {
     requestedByPrincipalId,
     requestedSlotId,
     reviewAutoFinish,
-    reviewBudgetExtensions,
-    reviewRoundAdmissions,
-    reviewRoundOwners,
     reviewWorkspaceCleanupError,
     slotTeardownSkipped,
     startRef,
@@ -380,7 +376,7 @@ export function settledSummaryRow(row: RunListRow): RunListRow {
     ...kept
   } = row;
   /* eslint-enable @typescript-eslint/no-unused-vars */
-  // Only a failed reviewer attempt is explained by the round it was admitted to.
+  // The rounds tell why a reviewer attempt failed, and the live plan counts them (`round 1/5`).
   const explainsFailure = Boolean(
     row.agentContexts?.some(({ role, status }) => role === 'review' && status === 'failed'),
   );
@@ -396,7 +392,9 @@ export function settledSummaryRow(row: RunListRow): RunListRow {
       : {}),
     // Eval trials are matched by the base they started from.
     ...(startRef && experiment && !experiment.blind?.baseSha ? { startRef } : {}),
-    ...(reviewRoundSettlements && explainsFailure ? { reviewRoundSettlements } : {}),
+    ...(reviewRoundSettlements && (explainsFailure || row.reviewRoundAdmissions?.length)
+      ? { reviewRoundSettlements }
+      : {}),
     // Its evidence summary counts the files; only a before/after pair is previewed from the output.
     ...(output && (row.error || output.artifactManifest.length) ? { output } : {}),
     ...(repeatReviewContext

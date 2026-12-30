@@ -5,6 +5,7 @@ import {
   Events,
   Methods,
   type Run,
+  RUN_LIST_SUMMARY_REVISION,
   type RunListParams,
   type RunListResult,
 } from '@farmslot/protocol';
@@ -41,6 +42,7 @@ async function connectWithRuns(t: import('node:test').TestContext) {
   const fakeGateway = installFakeGateway(t, 'operator-a');
   fakeGateway.resourceEpoch = 'run-versions-epoch';
   fakeGateway.versionLists = true;
+  fakeGateway.summaryRows = RUN_LIST_SUMMARY_REVISION;
   // More live runs than any page a client used to ask for.
   const runs = [
     makeRun({ id: 'run-1', tags: ['nightly'] }),

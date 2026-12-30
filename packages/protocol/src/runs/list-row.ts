@@ -26,6 +26,13 @@ import type { RunEvidenceSummary } from './evidence-summary.js';
 /** Projection depth for list RPCs (`full` preserves standard list rows; `summary` sheds detail-only bloat). */
 export type RunListViewMode = 'full' | 'summary';
 
+/**
+ * Raise when a summary row starts to carry something a client needs. It is part of every row's
+ * version, so rows kept from an earlier gateway are read again, and gateways advertise it in
+ * `resourceChanges.summaryRows`. 2: eval trial identity, harness profile and worker effort.
+ */
+export const RUN_LIST_SUMMARY_REVISION = 2;
+
 // ─── Decisions and engine state ──────────────────────────────────────────────
 //
 // A decision is served as `trimRunForList` serves it (a payload value over

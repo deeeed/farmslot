@@ -14,6 +14,7 @@ process.env.EVALS_PROOF_TRIALS ??= '1152';
 const { checked, test } = await import('./lib/evals-dataset-reads-proof.mjs');
 const { log, open, resize, runProof, ui, until } = await import('./lib/sessions-proof-stack.mjs');
 
+const CHANGED_TAG = 'proof-changed';
 const LIVE = '#evals?view=results&evalMode=live';
 const STATE = `const list=all.find(e=>e.matches?.('.eval-scroll')&&shown(e));
   return {trials:Number(id('eval-live-controls')?.dataset.total??0),cards:ids('eval-live-trial').length,
@@ -23,7 +24,7 @@ const STATE = `const list=all.find(e=>e.matches?.('.eval-scroll')&&shown(e));
     bar:text(id('eval-compare-bar')),bench:Boolean(id('eval-compare-workbench')),
     compared:all.filter(e=>e.tagName==='TH'&&e.dataset.trial&&shown(e)).length,
     runs:Number(/(\\d+) total/.exec(all.filter(e=>e.matches?.('.count')&&shown(e)).map(text).join(' '))?.[1]??0),
-    rows:ids('runs-ref').length,alerts:all.filter(e=>e.getAttribute?.('role')==='alert'&&shown(e)).map(text),
+    rows:ids('runs-ref').length,tags:text(id('runs-quick-tags')),alerts:all.filter(e=>e.getAttribute?.('role')==='alert'&&shown(e)).map(text),
     wide:all.filter(e=>shown(e)&&e.closest?.('.evals-page,.eval-scroll')&&!e.closest('.table-scroll,.matrix,pre,.diff')
       &&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.tagName+'.'+e.className),
     sideways:list&&list.scrollWidth>list.clientWidth+1?1:0};`;
@@ -108,22 +109,21 @@ async function proveReads(context) {
     await drive.reach(listed, 'every trial again', 90_000);
   });
   const changed = runs.ids[0];
-  await call('run.tags.set', { runId: changed, tags: ['proof-changed'] });
-  const refresh = await measure('Refresh runs after a change', () =>
-    drive.click("named('BUTTON','Refresh runs')"),
-  );
+  // The gateway announces the change, and the button asks again: together they read it once.
+  const refresh = await measure('Refresh runs after a change', async () => {
+    await call('run.tags.set', { runId: changed, tags: [CHANGED_TAG] });
+    await drive.click("named('BUTTON','Refresh runs')");
+  });
   const measured = { cold, reload, refresh };
   if (measureOnly) return measured;
   assertDelta(cold, 'cold load');
   assertDelta(reload, 'warm load');
   assert.equal(cold.rows, runs.total, 'a cold load reads each row once');
   assert.equal(reload.rows, 0, 'a warm load reads no row again');
-  assert.ok(
-    refresh.seen.every(({ kind }) => kind !== 'whole'),
-    'a refresh reads no whole list',
-  );
-  assert.ok(
-    refresh.seen.flatMap(({ asked }) => asked ?? []).every((id) => id === changed),
+  assertDelta(refresh, 'refresh');
+  assert.deepEqual(
+    refresh.seen.flatMap(({ asked }) => asked ?? []),
+    [changed],
     'only the changed row is read again',
   );
   return measured;
@@ -159,6 +159,7 @@ async function provePages(context, size) {
   await drive.click(test('runs-view-all'));
   const list = await drive.reach((s) => s.runs === runs.total && s.rows > 9, 'every run listed');
   assert.deepEqual(list.alerts, []);
+  assert.ok(list.tags.includes(CHANGED_TAG), 'the changed run shows its new tag');
   await drive.shot(`${size}-runs`);
   log(`${size}-runs`, `${list.runs} runs`);
 }

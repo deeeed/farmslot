@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  buildLivePlanSections,
+  type LivePlanInput,
+} from '../../src/client-cache/live-plan-panel.js';
+import {
   applyConversationDeltaEvents,
   conversationJsonBytes,
 } from '../../src/client-cache/native-conversation-events.js';
@@ -15,6 +19,7 @@ import {
   type Run,
   runHasTrimmedDetail,
   runLinkedTicketRefs,
+  type RunListRow,
   runListRow,
   runListSummaryRow,
   runWorkerEffort,
@@ -323,6 +328,56 @@ test('runListSummaryRow shrinks payload by >80% while preserving list-surface da
   assert.equal(summary.decisions[0]?.description, '');
   assert.equal(summary.decisions[1]?.id, 'dec-open');
   assert.equal((summary.decisions[1]?.description.length ?? 0) <= 240, true);
+});
+
+test('a finished run of a flow this build does not know still gets a row', () => {
+  const run = Object.assign(makeRichRun(), { flowType: 'future-flow', agentContexts: [] });
+  assert.equal(runListSummaryRow({ ...run, status: 'done' }).id, run.id);
+});
+
+test('agent contexts leave host paths and prompts out of a summary row', () => {
+  const context = {
+    id: 'ci-fix',
+    role: 'ci-fix' as const,
+    label: 'CI fix',
+    status: 'working' as const,
+    slotId: 'slot-1',
+    runId: 'run-1',
+    effort: 'high',
+    signalFile: '/host/SIGNAL.json',
+    runnerSessionPath: '/host/session.jsonl',
+    ciFixPrompt: 'Fix the failing check',
+    executionLocation: { machine: 'node-1', checkoutPath: '/host/checkout' },
+  };
+  const row = runListSummaryRow({ ...makeRichRun(), agentContexts: [context] });
+  assert.equal(row.agentContexts?.[0]?.effort, 'high');
+  assert.doesNotMatch(JSON.stringify(row.agentContexts), /\/host\/|Fix the failing/);
+});
+
+test('finished work reads the same in the live plan from its summary row', () => {
+  const at = '2026-12-09T09:00:00.000Z';
+  const verdict = { kind: 'verdict' as const, reason: '', at };
+  const done: Run = {
+    ...makeRichRun(),
+    status: 'done',
+    workGraphId: 'plan',
+    reviewRoundAdmissions: ['round-1'],
+    reviewRoundSettlements: { 'round-1': verdict },
+  };
+  const plan = (run: Run | RunListRow) =>
+    buildLivePlanSections({
+      sessions: [{ sessionId: 'lead', executionNodeId: 'n', workLinks: { runIds: [run.id] } }],
+      runs: [run],
+      startOfDayMs: Date.parse('2026-12-09T00:00:00.000Z'),
+    } as LivePlanInput);
+
+  const awaiting = plan(done);
+  assert.match(awaiting.inFlight[0]?.detail ?? '', /review round 1\/5/);
+  assert.deepEqual(plan(runListSummaryRow(done)), awaiting);
+
+  const merged = { ...done, mergedAt: at };
+  assert.equal(plan(merged).shippedToday.count, 1);
+  assert.deepEqual(plan(runListSummaryRow(merged)), plan(merged));
 });
 
 test('a finished run keeps what lists show and sheds the rest', () => {

@@ -16,6 +16,7 @@ import {
   type RequestFrame,
   type ResponseFrame,
   type Run,
+  RUN_LIST_SUMMARY_REVISION,
   type RunListParams,
   type RunListRow,
   runListRow,
@@ -48,13 +49,16 @@ function fixtureRun(t: TestContext, ticketOrPr: string, summary?: string): Run {
   return getRun(run.id)!;
 }
 
-const rowVersion = (row: Run | RunListRow) =>
+const rowVersion = (row: (Run | RunListRow) & { summaryRows?: number }) =>
   createHash('sha256').update(canonicalResourceJson(row)).digest('hex');
-// The contract: version = sha256 of trimRunForList(run), unchanged from before slim rows;
+// The contract: version = sha256 of trimRunForList(run) with the summary row revision;
 // row = runListRow(run), the slim row with the run's evidence summary.
 const servedVersion = (id: string): RunListVersion => ({
   id,
-  version: rowVersion(trimRunForList(getRun(id)!)),
+  version: rowVersion({
+    ...trimRunForList(getRun(id)!),
+    summaryRows: RUN_LIST_SUMMARY_REVISION,
+  }),
 });
 const servedRow = (id: string): RunListRow => runListRow(getRun(id)!);
 

@@ -5,6 +5,7 @@ import {
   evalTrialSetup,
   operatorRunView,
   type Run,
+  RUN_LIST_SUMMARY_REVISION,
   type RunListRow,
   runListRow,
   runListSummaryRow,
@@ -51,14 +52,20 @@ interface ListedRun {
 const listed = new Map<string, ListedRun>();
 
 /**
- * sha256 of the row's canonical JSON: the same digest as the protocol's `runListVersion`, but for an
- * eval trial. Its version covers the setup its row carries, so a row kept from before is read again.
+ * sha256 of the trimmed run's canonical JSON with the revision of its summary row, so a row kept
+ * from before either changed is read again. An eval trial's also covers the setup its row carries.
  */
 function rowVersion(run: Run): string {
   const row = trimRunForList(run);
   const setup = run.engineState?.evalExperiment && evalTrialSetup(run);
   return createHash('sha256')
-    .update(canonicalResourceJson(setup ? { ...row, evalSetup: setup } : row))
+    .update(
+      canonicalResourceJson({
+        ...row,
+        ...(setup ? { evalSetup: setup } : {}),
+        summaryRows: RUN_LIST_SUMMARY_REVISION,
+      }),
+    )
     .digest('hex');
 }
 

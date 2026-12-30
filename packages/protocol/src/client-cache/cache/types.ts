@@ -1,4 +1,5 @@
 import { Methods } from '../../rpc/registry.js';
+import type { RunListViewMode } from '../../runs/list-row.js';
 import { ResourceCollectorAdmission } from '../collector-admission.js';
 import {
   canonicalResourceJson,
@@ -152,6 +153,13 @@ export function profileId(connection: ResourceCacheConnection): string {
     gatewayUrl: connection.scope.gatewayUrl,
     profileId: connection.scope.profileId,
   });
+}
+
+/** The row view this client asks for. Offline, its saved rows are read as the view it prefers. */
+export function runListRowView({ options, connection }: CacheState): RunListViewMode | undefined {
+  const served = connection.capabilities?.resourceChanges;
+  const tooOld = served && (served.summaryRows ?? 1) < (options.runListSummaryRevision ?? 1);
+  return tooOld ? 'full' : options.runListRowView;
 }
 
 export function isRunListView(query: ResourceQuery): boolean {

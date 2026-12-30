@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import {
   operatorRunView,
   type Run,
+  RUN_LIST_SUMMARY_REVISION,
   runListVersion as protocolRunListVersion,
   type RunStatus,
   trimRunForList,
@@ -81,10 +82,11 @@ test('a finished run holds its large values compressed and reads the same as its
   assert.ok(isCold(run.decisions[0].payload, 'reviewMd'));
   assert.equal(isCold(run.steps[0].outputs, 'exitCode'), false);
 
-  assert.equal(
-    runListVersion(run),
-    protocolRunListVersion(trimRunForList(operatorRunView(record))),
-  );
+  const listed = {
+    ...trimRunForList(operatorRunView(record)),
+    summaryRows: RUN_LIST_SUMMARY_REVISION,
+  };
+  assert.equal(runListVersion(run), protocolRunListVersion(listed));
   await persistRunNow(run);
   assert.ok(isCold(run, 'error'), 'deriving the list row and writing the record keep it cold');
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), record);
