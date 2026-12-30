@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { nothing, type ReactiveControllerHost } from 'lit';
 
-import { litText } from '../../../testing/lit-text.js';
+import { litBinding, litText } from '../../../testing/lit-text.js';
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
 import { renderVoiceDictationBar, renderVoiceDictationButton } from './voice-dictation-view.js';
@@ -26,7 +26,7 @@ const gateway = gatewayVoiceEngine({
   provider: 'openai-compatible',
 });
 
-function composer(engines: readonly VoiceEngine[]) {
+function composer(engines: readonly VoiceEngine[], disabled = false) {
   const host: ReactiveControllerHost = {
     addController() {},
     removeController() {},
@@ -40,7 +40,7 @@ function composer(engines: readonly VoiceEngine[]) {
       engines,
       controller,
       target: 'draft',
-      disabled: false,
+      disabled,
       testId: 'mic',
       onStart: ({ id }) => started.push(id),
     });
@@ -69,12 +69,14 @@ test('the composer has one microphone button and no engine buttons', () => {
 
 test('while it records, the button is a pressed Stop', () => {
   stored.clear();
-  const { button, controller } = composer([gateway]);
+  const { button, controller } = composer([gateway], true);
+  assert.equal(litBinding(button(), '?disabled='), true);
   controller.target = 'draft';
   controller.phase = 'recording';
   const text = litText(button());
   assert.match(text, /voice-btn--recording/);
   assert.match(text, /aria-pressed=true/);
+  assert.equal(litBinding(button(), '?disabled='), false, 'Stop works while offline');
   assert.match(text, /Stop recording and transcribe \(Ctrl\+Alt\+V\)/);
 });
 

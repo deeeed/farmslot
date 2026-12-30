@@ -16,7 +16,7 @@ const cdpPort = Number((process.env.FARMSLOT_CDP_PORT ??= '9371'));
 process.env.WORKBENCH_PROOF_GATEWAY_PORT ??= '8871';
 process.env.WORKBENCH_PROOF_UI_PORT ??= '5871';
 // First: it names the ports before the stack reads them.
-const { env, log, resize, runProof, ui, until } =
+const { env, log, resize, runProof, stopGateway, ui, until } =
   await import('../../scripts/lib/sessions-proof-stack.mjs');
 const { CdpSession } = await import('../../../../packages/recipe-runner/src/runtime/cdp.ts');
 
@@ -40,6 +40,8 @@ const STATE = `const composer=id('native-message'),mic=${MIC},keys=id('shortcut-
     recording:Boolean(id('native-voice-stop')),
     bar:text(id('native-voice-bar')),
     clips:ids('voice-clip').length,
+    clipButtons:ids('voice-clip').flatMap(c=>[...c.querySelectorAll('button')].filter(shown).map(text)),
+    dialog:all.some(e=>e.matches('[aria-modal="true"],dialog[open]')&&shown(e)),
     engines:['local','gateway'].filter(e=>id('cc-voice-engine-'+e)),
     engineRows:new Set(['local','gateway'].map(e=>id('cc-voice-engine-'+e)?.getBoundingClientRect().top)).size,
     microphones:ids('cc-voice-microphone').map(e=>text(e)+(e.getAttribute('aria-pressed')==='true'?'*':'')),
@@ -190,9 +192,44 @@ async function rebind(context) {
   return keys;
 }
 
+/** Behind a dialog nothing starts. Without the gateway the chord still stops, and keeps the clip. */
+async function interrupted({ page, drive }) {
+  await drive.click(`named('BUTTON','Session details')`);
+  await drive.reach((s) => s.dialog, 'the dialog');
+  await press(page, REBOUND);
+  await delay(300);
+  assert.equal((await drive.state()).recording, false, 'nothing records behind a dialog');
+  await page.session.call('Input.dispatchKeyEvent', {
+    type: 'rawKeyDown',
+    key: 'Escape',
+    code: 'Escape',
+    windowsVirtualKeyCode: 27,
+  });
+  await page.session.call('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Escape',
+    code: 'Escape',
+    windowsVirtualKeyCode: 27,
+  });
+  await drive.reach((s) => !s.dialog, 'the closed dialog');
+  await press(page, REBOUND);
+  await drive.reach((s) => s.recording, 'a recording');
+  await stopGateway();
+  await delay(1_000);
+  await press(page, REBOUND);
+  const { clipButtons, recording } = await drive.reach(
+    (s) => s.clipButtons.includes('Play') && !s.recording,
+    'the kept recording',
+  );
+  assert.equal(recording, false);
+  await drive.shot('8-kept-offline');
+  return clipButtons;
+}
+
 /** On device was chosen and cannot run: the button says so and never uses the gateway. */
-async function unavailable({ page, drive }) {
-  await page.session.call('Page.addScriptToEvaluateOnNewDocument', {
+async function unavailable(context) {
+  const { page, drive } = context;
+  const script = await page.session.call('Page.addScriptToEvaluateOnNewDocument', {
     source: `delete window.DecompressionStream;localStorage.setItem('farmslot.cc.voiceEngine','local')`,
   });
   await page.evaluate('window.proofOld=true');
@@ -205,7 +242,10 @@ async function unavailable({ page, drive }) {
   assert.equal(recording, false);
   await drive.shot('7-engine-unavailable');
   await drive.click(ID('native-voice-engine-settings'));
-  await drive.reach((s) => s.engines.length === 2, 'the engine choice');
+  await drive.click(ID('cc-voice-engine-gateway'));
+  await page.session.call('Page.removeScriptToEvaluateOnNewDocument', script);
+  await go(context, context.chat);
+  await drive.reach((s) => ready(s) && !s.bar, 'the microphone', 30_000);
   return bar;
 }
 
@@ -229,7 +269,7 @@ async function prove({ create, page, drive }) {
     await grant('granted');
     await resize(page, 1440, 900, false);
     await go(context, chat);
-    for (const step of [composer, shortcut, microphones, rebind, unavailable]) {
+    for (const step of [composer, shortcut, microphones, rebind, unavailable, interrupted]) {
       results[step.name] = await step(context);
       log(step.name, JSON.stringify(results[step.name]));
     }

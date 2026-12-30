@@ -87,6 +87,19 @@ interface ActiveRecording {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** The one dictation under way on this page: every chat has its own controller. */
+let current: Pick<VoiceDictationController, 'active' | 'stop' | 'leave'> | null = null;
+
+export function activeDictation(): typeof current {
+  return current?.active ? current : null;
+}
+
+/** Ends and keeps the dictation of another chat before this one begins. */
+function takeOver(dictation: NonNullable<typeof current>): void {
+  activeDictation()?.leave('Recording stopped when another chat began one. It is safe.');
+  current = dictation;
+}
+
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 const recorderProblem = (message: string): MicrophoneProblem => ({ kind: 'unknown', message });
@@ -163,6 +176,7 @@ export class VoiceDictationController<
     this.phase = phase;
     this.problem = problem;
     this.startedAtMs = 0;
+    if (current === this) current = null;
     if (phase === 'idle') this.target = null;
     this.host.requestUpdate();
   }
@@ -173,6 +187,7 @@ export class VoiceDictationController<
     keep: KeepRecording,
   ): Promise<void> {
     if (this.active) return;
+    takeOver(this);
     const op = ++this.opId;
     this.lastStart = [engine, target, keep];
     this.target = target;

@@ -62,7 +62,10 @@ async function microphonePermission(): Promise<PermissionWatch | null> {
  * which shows or hides their names.
  */
 export function watchMicrophones(
-  onList: (list: MicrophoneList) => void,
+  {
+    onList,
+    onError,
+  }: { onList: (list: MicrophoneList) => void; onError: (cause: unknown) => void },
   devices: MicrophoneDevices,
   permission: () => Promise<PermissionWatch | null> = microphonePermission,
 ): { refresh: () => Promise<void>; stop: () => void } {
@@ -71,15 +74,20 @@ export function watchMicrophones(
   let watched: PermissionWatch | null = null;
   const refresh = async () => {
     const read = ++latest;
-    const list = await listMicrophones(devices);
-    if (!stopped && read === latest) onList(list);
+    try {
+      const list = await listMicrophones(devices);
+      if (!stopped && read === latest) onList(list);
+    } catch (cause) {
+      if (!stopped && read === latest) onError(cause);
+    }
   };
   const changed = () => void refresh();
   devices.addEventListener('devicechange', changed);
   void permission().then((status) => {
-    if (stopped) return;
+    if (stopped || !status) return;
     watched = status;
-    watched?.addEventListener('change', changed);
+    watched.addEventListener('change', changed);
+    changed(); // It may have changed while the browser answered.
   });
   changed();
   return {

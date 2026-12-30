@@ -4,7 +4,12 @@ import { customElement, state } from 'lit/decorators.js';
 import '../chat/voice/local-voice-model.js';
 
 import { gateway } from '../../gateway-client.js';
-import { APPLE_PLATFORM, formatChord } from '../../utils/keyboard-chord.js';
+import {
+  APPLE_PLATFORM,
+  formatChord,
+  isCommandChord,
+  parseChord,
+} from '../../utils/keyboard-chord.js';
 import { shortcutChord, subscribeShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import {
   type MicrophoneList,
@@ -42,11 +47,15 @@ function missingChoice({ microphones, named }: MicrophoneList, chosen: string) {
 export class VoiceDictationSettings extends LitElement {
   @state() private error = '';
   @state() private microphoneError = '';
+  @state() private listError = '';
+  @state() private asking = false;
   @state() private list: MicrophoneList = { microphones: [], named: true };
   private stopConnection?: () => void;
   private stopChoice?: () => void;
   private stopBindings?: () => void;
   private microphones?: ReturnType<typeof watchMicrophones>;
+  /** Open only while the browser is asked for the names. */
+  private askingStream: MediaStream | null = null;
 
   // Light DOM so the config panel styles apply.
   protected override createRenderRoot() {
@@ -61,9 +70,18 @@ export class VoiceDictationSettings extends LitElement {
     this.stopBindings = subscribeShortcutBindings(() => this.requestUpdate());
     // Browsers hide their microphones from a page without HTTPS.
     if (navigator.mediaDevices)
-      this.microphones = watchMicrophones((list) => {
-        this.list = list;
-      }, navigator.mediaDevices);
+      this.microphones = watchMicrophones(
+        {
+          onList: (list) => {
+            this.list = list;
+            this.listError = '';
+          },
+          onError: (cause) => {
+            this.listError = `Could not list the microphones: ${cause instanceof Error ? cause.message : String(cause)}`;
+          },
+        },
+        navigator.mediaDevices,
+      );
   }
 
   override disconnectedCallback(): void {
@@ -73,6 +91,12 @@ export class VoiceDictationSettings extends LitElement {
     this.stopBindings?.();
     this.microphones?.stop();
     this.microphones = undefined;
+    this.releaseStream();
+  }
+
+  private releaseStream(): void {
+    stopMediaStream(this.askingStream);
+    this.askingStream = null;
   }
 
   private choose(id: VoiceEngineId): void {
@@ -86,23 +110,26 @@ export class VoiceDictationSettings extends LitElement {
 
   /** Browsers name microphones only once this page may use one. */
   private async askForNames(): Promise<void> {
+    if (this.asking) return;
+    this.asking = true;
     this.microphoneError = '';
-    let stream: MediaStream | null = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Some browsers keep the names only while a microphone is open.
-      await this.microphones?.refresh();
+      this.askingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Some browsers keep the names only while a microphone is open. Leaving Settings closes it.
+      if (this.isConnected) await this.microphones?.refresh();
     } catch (cause) {
       const around = await readMicrophoneSurroundings();
       this.microphoneError = diagnoseMicrophone(cause, around).message;
     } finally {
-      stopMediaStream(stream);
+      this.releaseStream();
+      this.asking = false;
     }
   }
 
   private renderMicrophones() {
     const chosen = readMicrophoneChoice();
     const { microphones, named } = this.list;
+    const problem = this.microphoneError || this.listError;
     const options = [
       { deviceId: '', label: 'System default' },
       ...microphones,
@@ -123,15 +150,14 @@ export class VoiceDictationSettings extends LitElement {
                 type="button"
                 class="cp-btn-sm"
                 data-testid="cc-voice-microphone-names"
+                ?disabled=${this.asking}
                 @click=${() => void this.askForNames()}
               >
                 Allow access
               </button>
             </div>`}
-        ${this.microphoneError
-          ? html`<div role="alert" data-testid="cc-voice-microphone-error">
-              ${this.microphoneError}
-            </div>`
+        ${problem
+          ? html`<div role="alert" data-testid="cc-voice-microphone-error">${problem}</div>`
           : nothing}
       </div>
       <div class="dp-segment voice-microphones" role="group" aria-label="Microphone input">
@@ -153,11 +179,17 @@ export class VoiceDictationSettings extends LitElement {
 
   private renderShortcut() {
     const chord = shortcutChord('chat.voiceRecord');
+    const parsed = chord ? parseChord(chord) : null;
+    // Text fields keep Option and Alt chords, which type characters.
+    const whileTyping = !parsed || isCommandChord(parsed);
     return html`<div class="cp-auto-card-head cp-feature-row">
       <div>
         <div class="cp-auto-title">Voice record shortcut</div>
         <div class="cp-auto-subtitle">
-          Starts and stops voice dictation in the open chat, also while you type.
+          Starts and stops voice dictation in the open
+          chat${whileTyping
+            ? ', also while you type.'
+            : ', but not while you type: that needs a shortcut with Cmd or Ctrl.'}
           <a href="#config/shortcuts">Change it in Keyboard Shortcuts</a>.
         </div>
       </div>

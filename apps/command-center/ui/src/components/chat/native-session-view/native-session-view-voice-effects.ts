@@ -19,20 +19,11 @@ export function voiceClipScope(
     : host.sessionKey(`draft:${host.selectedId}`);
 }
 
-let lastDictating: WeakRef<NativeSessionViewState> | undefined;
-
-/** The view whose dictation is under way, if any. */
-export function dictatingView(): NativeSessionViewState | undefined {
-  const view = lastDictating?.deref();
-  return view?.voiceDictation.active ? view : undefined;
-}
-
 export function startVoiceDictation(
   host: NativeSessionViewState,
   target: VoiceDictationTarget,
   engine: VoiceEngine,
 ): void {
-  lastDictating = new WeakRef(host);
   // Read now: the view can show another conversation by the time the recording ends.
   const owner = { scope: voiceClipScope(host, target), account: host.storageScope };
   const context = voiceContextForConversation(

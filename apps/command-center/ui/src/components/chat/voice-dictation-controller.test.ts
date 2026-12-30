@@ -19,6 +19,7 @@ import {
   type VoiceRecorderFactory,
 } from './voice/voice-recorder.js';
 import {
+  activeDictation,
   mergeDictatedText,
   type RecordedVoice,
   VoiceDictationController,
@@ -206,6 +207,24 @@ test('leaving the conversation keeps the recording; cancelling does not', async 
   assert.equal(controller.phase, 'idle');
   assert.equal(kept.length, 2);
   assert.equal(harness.getStoppedTracks(), 3);
+});
+
+test('one chat dictates at a time: a second one ends and keeps the first recording', async () => {
+  const [first, second] = [createFakeRecorderHarness(), createFakeRecorderHarness()];
+  const one = new VoiceDictationController<MediaStreamLike>(createHost(), first);
+  const two = new VoiceDictationController<MediaStreamLike>(createHost(), second);
+  const engine = gatewayVoiceEngine(ENABLED_CAPABILITY, transcribe);
+  const kept: RecordedVoice[] = [];
+  await one.start(engine, 'draft', (voice) => kept.push(voice));
+  assert.equal(activeDictation(), one);
+  await two.start(engine, 'draft', () => {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([one.phase, two.phase], ['idle', 'recording']);
+  assert.equal(first.getStoppedTracks(), 1, 'the first microphone is closed');
+  assert.match(kept[0]?.interruption ?? '', /another chat/);
+  assert.equal(activeDictation(), two, 'the end of the first does not hide the second');
+  two.cancel();
+  assert.equal(activeDictation(), null);
 });
 
 /** A recorder whose end the test plays by hand. */

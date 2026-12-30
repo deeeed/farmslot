@@ -36,8 +36,9 @@ test('microphones are listed again when allowed, plugged in or removed, until th
   const devices = new FakeDevices();
   const permission = new CountingTarget();
   const lists: MicrophoneList[] = [];
+  const errors: unknown[] = [];
   const watch = watchMicrophones(
-    (list) => lists.push(list),
+    { onList: (list) => lists.push(list), onError: (cause) => errors.push(cause) },
     devices,
     async () => permission,
   );
@@ -63,6 +64,14 @@ test('microphones are listed again when allowed, plugged in or removed, until th
     ['a1'],
   );
 
+  devices.enumerateDevices = async () => {
+    throw new DOMException('not active', 'InvalidStateError');
+  };
+  devices.dispatchEvent(new Event('devicechange'));
+  await settled();
+  assert.equal(errors.length, 1, 'a list that cannot be read is reported');
+  devices.enumerateDevices = async () => devices.devices;
+
   const seen = lists.length;
   devices.dispatchEvent(new Event('devicechange'));
   watch.stop();
@@ -71,10 +80,29 @@ test('microphones are listed again when allowed, plugged in or removed, until th
   assert.deepEqual([devices.listeners, permission.listeners], [0, 0]);
 });
 
+test('a permission given while the browser is asked about it is not missed', async () => {
+  const devices = new FakeDevices();
+  const lists: MicrophoneList[] = [];
+  const watch = watchMicrophones(
+    { onList: (list) => lists.push(list), onError: () => assert.fail('listed without an error') },
+    devices,
+    async () => {
+      await settled();
+      devices.devices = NAMED;
+      return new CountingTarget();
+    },
+  );
+  await settled();
+  await settled();
+  await settled();
+  assert.equal(lists.at(-1)?.named, true);
+  watch.stop();
+});
+
 test('leaving before the permission answers adds no listener', async () => {
   const permission = new CountingTarget();
   watchMicrophones(
-    () => {},
+    { onList: () => {}, onError: () => assert.fail('listed without an error') },
     new FakeDevices(),
     async () => permission,
   ).stop();

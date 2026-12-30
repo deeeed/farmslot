@@ -111,7 +111,7 @@ export function renderVoiceDictationButton(
     aria-label="Voice dictation"
     aria-pressed=${String(isRecording)}
     data-tooltip=${buttonTooltip(engine, isRecording)}
-    ?disabled=${params.disabled || isBusy}
+    ?disabled=${isBusy || (params.disabled && !isRecording)}
     @click=${press}
   >
     ${isRecording ? renderStopGlyph() : renderMicrophoneGlyph()}
