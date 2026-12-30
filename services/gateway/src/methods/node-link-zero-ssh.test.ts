@@ -302,3 +302,16 @@ test('teardown', async () => {
   const result = await withoutSsh(() => slotRelease({ slotId: SLOT }, emit));
   assert.deepEqual(result, { released: true });
 });
+
+// Last: the link stays off for this machine.
+test('a connected node with its link turned off fails the program probe', async () => {
+  const { slotCheck } = await import('./slot/check.js');
+  const { probeRemotePath } = await import('../run-engine/remote-probes.js');
+  const poolFile = path.join(root, 'pool', `${MACHINE}.json`);
+  const pool = JSON.parse(await readFile(poolFile, 'utf8'));
+  await writeFile(poolFile, JSON.stringify({ ...pool, env: { FARMSLOT_NODE_LINK_ENABLED: '0' } }));
+  const { checks } = await withoutSsh(() => slotCheck({ slotId: SLOT }, emit));
+  assert.equal(checks[0]!.status, 'pass');
+  assert.equal(checks[0]!.detail, `Connected to ${MACHINE}, but its pool file turns node-link off`);
+  await withoutSsh(() => assert.rejects(probeRemotePath(SLOT), { code: 'NODE_LINK_DISABLED' }));
+});

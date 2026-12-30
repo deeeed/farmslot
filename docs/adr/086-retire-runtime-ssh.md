@@ -33,7 +33,7 @@ ADR-008 chose a WebSocket that the node opens to the gateway. SSH remained besid
 
 ## Consequences
 
-- A pool that sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"` can no longer dispatch workers, because the program check needs the link. Until Phase 3, the setting still selects the older terminal and task-copy transport.
+- A pool that sets `FARMSLOT_NODE_LINK_ENABLED` to `"0"` can no longer prepare a slot for a run, because the program check before that step needs the link. Runs that skip prepare don't make the check. Until Phase 3, the setting still selects the older terminal and task-copy transport.
 - The connection step in `slot.check` and `slot.prepare` is named `node-link`. The health field stays `health.ssh`, with the values `LOCAL`, `OK`, `FAIL` and `-`. Companion 0.20.0 reads that key to tell local slots from remote ones, and Command Center and the CLI read it too. Renaming it needs a protocol change with a compatibility window.
 - Operator scripts such as `scripts/audit-remote-path.sh` and `scripts/preflight-slot.sh` still use SSH. They are run by hand and are not part of a live operation.
 

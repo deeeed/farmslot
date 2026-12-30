@@ -38,7 +38,6 @@ import {
 } from '../../core/index.js';
 import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
 import { isOptionalFixtureAbsence } from '../../fleet/fixture-absence.js';
-import { isNodeTransportUnavailableError } from '../../fleet/node-transport-errors.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { slotFilesReadInProcess } from '../../host-services/slot-files.js';
 import { createSlotSession } from '../../host-services/slot-session.js';
@@ -51,7 +50,7 @@ import {
 import { normalizeRunner } from '../../runners/registry.js';
 import { withSlotSources } from '../../sources/runtime.js';
 
-import { slotCheckResult } from './check-result.js';
+import { nodeConnectedDetail, nodeProbeFailureDetail, slotCheckResult } from './check-result.js';
 import { ignoreFixtureMatches, skillsFixtureMatches } from './fixture-content.js';
 import { checkCommitSigning, loadGitIdentity } from './git-identity.js';
 import { checkProjectPrerequisites } from './prerequisites.js';
@@ -235,7 +234,7 @@ async function checkNodeLink(vars: SlotVars): Promise<CheckStep> {
   try {
     const result = await execOnSlot(vars, 'echo ok');
     if (result.exitCode === 0 && result.stdout.trim() === 'ok') {
-      return { name, status: 'pass', detail: `Connected via node-link to ${vars.machine}` };
+      return { name, status: 'pass', detail: nodeConnectedDetail(vars.machine) };
     }
     return {
       name,
@@ -243,14 +242,7 @@ async function checkNodeLink(vars: SlotVars): Promise<CheckStep> {
       detail: `Node ${vars.machine} answered but could not run a command (exit ${result.exitCode})`,
     };
   } catch (err) {
-    const { message } = err as Error;
-    return {
-      name,
-      status: 'fail',
-      detail: isNodeTransportUnavailableError(err)
-        ? `Node offline: ${message}`
-        : `node-link check failed on ${vars.machine}: ${message}`,
-    };
+    return { name, status: 'fail', detail: nodeProbeFailureDetail(vars.machine, err) };
   }
 }
 

@@ -35,6 +35,7 @@ import {
 } from '../../prepare/prepare-scope-reap.js';
 import { resolveWorkspaceRoot } from '../../projects/repo-root.js';
 
+import { nodeConnectedDetail } from './check-result.js';
 import { recoverPrepareSentinel } from './prepare-sentinel-recovery.js';
 import { DEFAULT_GATEWAY_PORT, type PrepareCommandError, sanitizePhaseName } from './shared.js';
 
@@ -257,15 +258,15 @@ export async function ensureSlotReachable(
     step('connect', `Local slot on ${vars.machine}`);
     return;
   }
-  step('node-link', `Checking node-link to ${vars.machine}...`);
+  step('node-link', `Checking node ${vars.machine}...`);
   const r = await probe(vars, 'echo ok');
   if (r.exitCode !== 0) {
     throw new Error(
-      `Node ${vars.machine} could not run a command over node-link (exit ${r.exitCode}). Next: confirm its node is healthy, ` +
+      `Node ${vars.machine} could not run a command (exit ${r.exitCode}). Next: confirm its node is healthy, ` +
         `or point the slot at a local/reachable machine, and rerun prepare.`,
     );
   }
-  step('node-link', `Connected via node-link to ${vars.machine}`);
+  step('node-link', nodeConnectedDetail(vars.machine));
 }
 
 function prepareEnsureSessionSnippet(sessionName: string, cwd: string): string {

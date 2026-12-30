@@ -161,7 +161,7 @@ test('ensureSlotReachable probes and reports a reachable remote slot', async () 
   );
 
   assert.deepEqual(steps, [
-    ['node-link', 'Checking node-link to gohan...'],
+    ['node-link', 'Checking node gohan...'],
     ['node-link', 'Connected via node-link to gohan'],
   ]);
   assert.deepEqual(probeCalls, ['echo ok']);
@@ -181,10 +181,10 @@ test('ensureSlotReachable names the machine when a remote slot is unreachable', 
       (name, detail) => steps.push([name, detail]),
       async () => ({ exitCode: 255 }),
     ),
-    /Node gohan could not run a command over node-link \(exit 255\)\. Next: .*rerun prepare/,
+    /Node gohan could not run a command \(exit 255\)\. Next: .*rerun prepare/,
   );
 
-  assert.deepEqual(steps, [['node-link', 'Checking node-link to gohan...']]);
+  assert.deepEqual(steps, [['node-link', 'Checking node gohan...']]);
 });
 
 test('buildPreparePlaceholderCommand avoids GNU-only sleep infinity', () => {

@@ -1,0 +1,1 @@
+- Label the node connection column `LINK` instead of `SSH` in `farmslot fleet status`.

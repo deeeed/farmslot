@@ -1,6 +1,11 @@
 import type { SlotCheckResult, SlotHealth, SlotStatus } from '@farmslot/protocol';
 
 import type { SlotVars } from '../../core/index.js';
+import { nodeLinkTurnedOff } from '../../fleet/node-link-policy.js';
+import {
+  isNodeRequestNotAcceptedError,
+  isNodeTransportUnavailableError,
+} from '../../fleet/node-transport-errors.js';
 
 import type { CheckStep } from './shared.js';
 
@@ -14,6 +19,23 @@ const LIVE_HEALTH_FIELD: Readonly<Record<string, keyof SlotHealth>> = {
   devserver: 'devserver',
   health: 'cdp',
 };
+
+/** How a node that ran the probe was reached, for slot check and prepare. */
+export function nodeConnectedDetail(machine: string): string {
+  return nodeLinkTurnedOff(machine)
+    ? `Connected to ${machine}, but its pool file turns node-link off`
+    : `Connected via node-link to ${machine}`;
+}
+
+/** Only a missing or lost connection is offline: a slow or draining node still has one. */
+export function nodeProbeFailureDetail(machine: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const offline =
+    isNodeTransportUnavailableError(error) &&
+    (error.reason === 'not-connected' || error.reason === 'disconnected') &&
+    !isNodeRequestNotAcceptedError(error);
+  return offline ? `Node offline: ${message}` : `Node check failed on ${machine}: ${message}`;
+}
 
 /**
  * The `slot.check` result for the probes it just ran. The fleet snapshot can be minutes old, so a
