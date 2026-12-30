@@ -21,6 +21,7 @@ const MACHINE = os.hostname().split('.')[0]!.toLowerCase();
 os.hostname = () => 'gateway.invalid';
 syncBuiltinESMExports();
 const SLOT = 'trap-slot';
+const OFFLINE = { machine: 'offline-node', slot: 'offline-slot' };
 const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'fs-zero-ssh-')));
 // The gateway's modules read their paths when they load, so these come before every import.
 const statusPath = path.join(root, 'farm-status.json');
@@ -173,18 +174,23 @@ before(async () => {
       fixtures: { templates: [{ src: 'note.md', dst: '.agent/note.md' }] },
     }),
   );
-  await writeFile(
-    path.join(root, 'pool', `${MACHINE}.json`),
-    JSON.stringify({
-      machine: MACHINE,
-      host: 'node.invalid',
-      ssh_user: 'nobody',
-      project: 'demo',
-      platform: 'cli',
-      os: process.platform === 'darwin' ? 'darwin' : 'linux',
-      slots: [{ id: SLOT, enabled: true, mode: 'dispatch', repo, session: SLOT }],
-    }),
-  );
+  // No node ever connects for the second machine.
+  for (const [machine, id] of [
+    [MACHINE, SLOT],
+    [OFFLINE.machine, OFFLINE.slot],
+  ])
+    await writeFile(
+      path.join(root, 'pool', `${machine}.json`),
+      JSON.stringify({
+        machine,
+        host: 'node.invalid',
+        ssh_user: 'nobody',
+        project: 'demo',
+        platform: 'cli',
+        os: process.platform === 'darwin' ? 'darwin' : 'linux',
+        slots: [{ id, enabled: true, mode: 'dispatch', repo, session: id }],
+      }),
+    );
   await writeFile(
     statusPath,
     JSON.stringify({
@@ -229,8 +235,29 @@ test('the stand-ins catch a call from the gateway and from the node', async () =
 test('slot check', async () => {
   const { slotCheck } = await import('./slot/check.js');
   const { checks } = await withoutSsh(() => slotCheck({ slotId: SLOT }, emit));
-  for (const name of ['ssh', 'repo'])
+  for (const name of ['node-link', 'repo'])
     assert.equal(checks.find((check) => check.name === name)?.status, 'pass', recent());
+  assert.equal(checks[0]!.detail, `Connected via node-link to ${MACHINE}`);
+});
+
+test('program probe', async () => {
+  const { probeRemotePath } = await import('../run-engine/remote-probes.js');
+  assert.deepEqual(await withoutSsh(() => probeRemotePath(SLOT, 'native')), { ok: true });
+});
+
+test('an offline node fails its slot check and program probe', async () => {
+  const { slotCheck } = await import('./slot/check.js');
+  const { probeRemotePath } = await import('../run-engine/remote-probes.js');
+  const { checks, slot } = await withoutSsh(() => slotCheck({ slotId: OFFLINE.slot }, emit));
+  assert.deepEqual(
+    checks.map(({ name, status }) => [name, status]),
+    [['node-link', 'fail']],
+  );
+  assert.match(checks[0]!.detail ?? '', /^Node offline: .*deploy-node\.sh offline-node/u);
+  assert.equal(slot.health.ssh, 'FAIL');
+  await withoutSsh(() =>
+    assert.rejects(probeRemotePath(OFFLINE.slot), { code: 'NODE_TRANSPORT_UNAVAILABLE' }),
+  );
 });
 
 // Prepare waits on its tmux windows, so each phase is a test.
@@ -274,4 +301,17 @@ test('teardown', async () => {
   const { slotRelease } = await import('./slot/release.js');
   const result = await withoutSsh(() => slotRelease({ slotId: SLOT }, emit));
   assert.deepEqual(result, { released: true });
+});
+
+// Last: the link stays off for this machine.
+test('a connected node with its link turned off fails the program probe', async () => {
+  const { slotCheck } = await import('./slot/check.js');
+  const { probeRemotePath } = await import('../run-engine/remote-probes.js');
+  const poolFile = path.join(root, 'pool', `${MACHINE}.json`);
+  const pool = JSON.parse(await readFile(poolFile, 'utf8'));
+  await writeFile(poolFile, JSON.stringify({ ...pool, env: { FARMSLOT_NODE_LINK_ENABLED: '0' } }));
+  const { checks } = await withoutSsh(() => slotCheck({ slotId: SLOT }, emit));
+  assert.equal(checks[0]!.status, 'pass');
+  assert.equal(checks[0]!.detail, `Connected to ${MACHINE}, but node-link is off for it`);
+  await withoutSsh(() => assert.rejects(probeRemotePath(SLOT), { code: 'NODE_LINK_DISABLED' }));
 });

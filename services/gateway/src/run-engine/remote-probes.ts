@@ -2,17 +2,20 @@
 
 import type { WorkerTransport } from '@farmslot/protocol';
 
-import { getNode } from '../fleet/machine-registry.js';
 import { inspectNodeLinkPrograms } from '../fleet/node-link.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
-import { getSlotLocality, sendNodeRequest } from '../fleet/node-rpc.js';
+import { getSlotLocality } from '../fleet/node-rpc.js';
 
 const REMOTE_PATH_CRITICAL = ['tmux', 'lsof', 'node'] as const;
 
+/**
+ * Whether a remote slot's node has the programs its worker needs, asked over the node link only.
+ * An offline node, or one whose link is turned off, throws the transport's own error.
+ */
 export async function probeRemotePath(
   slotId: string,
   transport: WorkerTransport = 'tmux',
-): Promise<{ ok: true } | { ok: false; missing: string[]; machine: string; detail?: string }> {
+): Promise<{ ok: true } | { ok: false; missing: string[]; machine: string }> {
   let locality: Awaited<ReturnType<typeof getSlotLocality>>;
   try {
     locality = await getSlotLocality(slotId);
@@ -22,50 +25,10 @@ export async function probeRemotePath(
     );
     return { ok: true };
   }
-  if (locality.isLocal && !usesNodeLink(locality.machine)) return { ok: true };
   const { machine } = locality;
+  if (locality.isLocal && !usesNodeLink(machine)) return { ok: true };
   const critical = transport === 'native' ? ['node', 'ps'] : REMOTE_PATH_CRITICAL;
-  if (usesNodeLink(machine)) {
-    const inventory = await inspectNodeLinkPrograms(machine, [...critical]);
-    const missing = critical.filter((program) => !inventory.paths[program]);
-    return missing.length ? { ok: false, missing: [...missing], machine } : { ok: true };
-  }
-  const cmd = critical
-    .map((b) => `printf '%s=%s\\n' '${b}' "$(command -v '${b}' 2>/dev/null || echo MISSING)"`)
-    .join('; ');
-  let stdout = '';
-  const node = getNode(machine);
-  if (node) {
-    try {
-      const response = await sendNodeRequest(node, 'exec', { cmd, timeout: 5_000 });
-      if (
-        response &&
-        typeof response === 'object' &&
-        'stdout' in response &&
-        typeof response.stdout === 'string'
-      ) {
-        stdout = response.stdout;
-      }
-    } catch (err) {
-      console.warn(
-        `[run-engine] remote PATH probe via node failed machine=${machine}: ${(err as Error).message.slice(0, 200)}`,
-      );
-    }
-  }
-  if (!stdout) {
-    return {
-      ok: false,
-      missing: [...critical],
-      machine,
-      detail: 'no output from remote probe (node offline)',
-    };
-  }
-  const missing: string[] = [];
-  for (const line of stdout.split('\n')) {
-    const [bin, resolved] = line.split('=');
-    if (!bin) continue;
-    if (!resolved || resolved.trim() === 'MISSING') missing.push(bin.trim());
-  }
-  if (missing.length === 0) return { ok: true };
-  return { ok: false, missing, machine };
+  const inventory = await inspectNodeLinkPrograms(machine, [...critical]);
+  const missing = critical.filter((program) => !inventory.paths[program]);
+  return missing.length ? { ok: false, missing, machine } : { ok: true };
 }
