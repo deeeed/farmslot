@@ -310,6 +310,13 @@ The optional fields ship in `@farmslot/protocol` 0.71.1. The gateway writes and 
   Changes that came only from the base branch are left out.
 - Operator and person WARM re-reviews MUST use the same delta fallback. An
   unavailable session MUST NOT turn a re-review into a full-diff review.
+- `run.replayStep("review")` MUST NOT refuse because the prior session is
+  unavailable. It uses the same delta fallback from the last validated round;
+  only a run whose rounds recorded no reviewed head starts over COLD. When that
+  round's findings are recorded nowhere, the review stops and asks for a COLD
+  one instead of reviewing without them. A reviewer whose start stayed
+  unconfirmed and whose lease is open is reattached instead, and its verdict
+  taken. Naming another runner or model stops it first.
 - Legacy completed contexts MAY establish the retained baseline through the
   validated verdict, reviewed head, matching provider session, owner, family and
   artifact scope. A missing newer validation timestamp or an older runtime

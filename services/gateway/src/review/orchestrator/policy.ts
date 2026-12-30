@@ -81,15 +81,18 @@ export function resolveReviewMaxRetries(opts: {
   return Math.max((opts.priorRetryCount ?? 0) + 1, base);
 }
 
-/** A replay continues the last validated round, never the project's first-pass default. */
-export function reviewSessionForReplay(
-  run: Run,
+/**
+ * The last validated round by the selected reviewer. REVIEW's own rounds have no artifact scope and
+ * come before a publication review's, however late that one ran.
+ */
+export function replayedReviewContext(
+  run: Pick<Run, 'agentContexts'>,
   selection?: ReviewSelection,
   lineageId?: string,
-): WarmReviewerSession | undefined {
-  const context = [...(run.agentContexts ?? [])]
+): AgentContext | undefined {
+  const rounds = [...(run.agentContexts ?? [])]
     .reverse()
-    .find(
+    .filter(
       (candidate) =>
         candidate.role === 'review' &&
         (!lineageId || candidate.reviewId === lineageId) &&
@@ -98,6 +101,16 @@ export function reviewSessionForReplay(
             (!selection.model || candidate.model === selection.model))) &&
         (candidate.reviewResultValidatedAt || candidate.status === 'complete'),
     );
+  return rounds.find((candidate) => !candidate.artifactScope) ?? rounds[0];
+}
+
+/** A replay continues the last validated round, never the project's first-pass default. */
+export function reviewSessionForReplay(
+  run: Run,
+  selection?: ReviewSelection,
+  lineageId?: string,
+): WarmReviewerSession | undefined {
+  const context = replayedReviewContext(run, selection, lineageId);
   if (!context) return undefined;
   if (!context.reviewId || !context.taskFile || !context.runner)
     throw new WarmReviewRefusal('missing-session', 'the prior review round has no lineage binding');

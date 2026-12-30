@@ -323,6 +323,8 @@ export interface NativeSessionInfo
   errorCode?: string;
   errorUserAction?: string;
   recovery?: string;
+  /** When a new host found that its predecessor's stop had ended this session; absent once resumed. */
+  hostStoppedAt?: string;
   /** Its host's stop cut it off and it has not run since: once ended, the next message resumes it. */
   resumesOnInput?: true;
   runner: string;

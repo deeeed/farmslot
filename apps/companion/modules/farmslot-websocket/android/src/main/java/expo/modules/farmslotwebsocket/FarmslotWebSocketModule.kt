@@ -9,6 +9,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 
 /**
  * OkHttp offers permessage-deflate (RFC 7692) on every WebSocket. React Native's own module keeps
@@ -34,10 +35,13 @@ class FarmslotWebSocketModule : Module() {
 
     Events(EVENT_OPEN, EVENT_MESSAGE, EVENT_CLOSE)
 
+    Constant("binarySinks") { true }
+
     Function("connect") { id: Int, url: String ->
       val request = Request.Builder().url(url).build()
       val connection = Connection(id)
       sockets[id] = connection
+      VideoSockets.add(id, connection)
       connection.socket = client.newWebSocket(request, connection)
     }
 
@@ -54,10 +58,16 @@ class FarmslotWebSocketModule : Module() {
     }
   }
 
-  private inner class Connection(private val id: Int) : WebSocketListener() {
+  private inner class Connection(private val id: Int) : WebSocketListener(), SinkHost {
     /** Set by `connect`; callbacks can run first, so they use their own argument. */
     lateinit var socket: WebSocket
     private var closed = false
+    private var sink: SocketBinarySink? = null
+
+    @Synchronized
+    override fun attach(sink: SocketBinarySink) {
+      if (closed) sink.ended() else this.sink = sink
+    }
 
     /** False when the frame will never leave: OkHttp's queue is full, or the socket is closing. */
     fun send(text: String): Boolean {
@@ -78,6 +88,11 @@ class FarmslotWebSocketModule : Module() {
 
     override fun onMessage(webSocket: WebSocket, text: String) {
       emit(EVENT_MESSAGE, "data" to text)
+    }
+
+    /** Only a video socket has a sink; a binary frame carries nothing for any other. */
+    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+      synchronized(this) { sink }?.receive(bytes)
     }
 
     /** The peer's close frame, with its exact code: 1008 tells the client its access ended. */
@@ -102,6 +117,9 @@ class FarmslotWebSocketModule : Module() {
       if (closed) return
       closed = true
       sockets.remove(id)
+      VideoSockets.remove(id, this)
+      sink?.ended()
+      sink = null
       sendEvent(
         EVENT_CLOSE,
         mapOf(

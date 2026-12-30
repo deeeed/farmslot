@@ -40,6 +40,7 @@ const launch: NativeWorkerLaunch = {
 let snapshot: NativeSessionReadResult;
 let loseReply: 'resume' | 'send' | undefined;
 let afterRead: (() => Promise<void>) | undefined;
+let onLaunchAdmission: (() => void) | undefined;
 let preparedLaunch: NativeWorkerLaunch = launch;
 let hostLaunch: NativeWorkerLaunch = launch;
 const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -63,7 +64,19 @@ mock.module('../../security/native-worker-owner.js', {
   namedExports: { ...owner, assertNativeRunOwner: () => {} },
 });
 mock.module('../../methods/dispatch/execute.js', {
-  namedExports: { enforceDispatchPressureGate: async () => {} },
+  namedExports: {
+    enforceDispatchPressureGate: async () => {},
+    dispatchExecute: async () => assert.fail('nothing is dispatched'),
+    ensureWorkerRoleTarget: async () => assert.fail('nothing is dispatched'),
+    isRunnerAliveInAnyPane: async () => assert.fail('nothing is dispatched'),
+  },
+});
+// The provider and pool probes of a primary worker's launch; reviewers launch without them.
+mock.module('../../run-engine/worker-launch-preflight.js', {
+  namedExports: {
+    WorkerLaunchInputsChangedError: class extends Error {},
+    admitWorkerLaunch: async () => async () => onLaunchAdmission?.(),
+  },
 });
 mock.module('./node.js', {
   namedExports: {
@@ -113,6 +126,7 @@ mock.module('./node.js', {
   },
 });
 const { resumeNativeWorker } = await import('./worker-recovery.js');
+const { runResumeTransitionLocked } = await import('../../methods/run/lifecycle-control.js');
 const strictControlModule: string = './worker-control.js?operator-recovery-probe';
 const strictControls: typeof import('./worker-control.js') = await import(strictControlModule);
 mock.module('./worker-control.js', { namedExports: { ...strictControls } });
@@ -124,6 +138,7 @@ const { deliverOperatorInstruction }: typeof import('../operator-instruction.js'
 async function fixture(t: TestContext, stopped: boolean) {
   calls.length = 0;
   loseReply = undefined;
+  onLaunchAdmission = undefined;
   afterRead = undefined;
   preparedLaunch = launch;
   hostLaunch = launch;
@@ -460,4 +475,70 @@ test('an unsent reviewer without explicit empty evidence keeps the accepted-comm
     ),
     false,
   );
+});
+
+/** A monitored run held for its worker's stopped host. */
+async function heldForHost(t: TestContext) {
+  const { run, context } = await fixture(t, true);
+  const hold = (resumeBy: number) =>
+    updateRun(run.id, {
+      waitingForOperator: {
+        who: 'operator',
+        reason: 'Native host stopped.',
+        since: new Date(resumeBy - 15 * 60_000).toISOString(),
+        contextId: context.id,
+        attemptId: 'attempt',
+        cause: 'native-host-stopped',
+        resumeBy: new Date(resumeBy).toISOString(),
+      },
+    });
+  updateRun(run.id, {
+    status: 'monitoring',
+    agentContexts: [{ ...context, role: 'dev', taskFile: 'tasks/review/TASK.md' }],
+  });
+  return {
+    run,
+    hold,
+    resume: () => runResumeTransitionLocked({ runId: run.id }, () => {}),
+    count: (method: string) => calls.filter((call) => call.method === method).length,
+    binding: () => getRun(run.id)!.agentContexts![0]!.nativeSession!,
+  };
+}
+
+test('run resume restarts a worker its stopped host left, inside the window only', async (t) => {
+  const { hold, resume, count, binding } = await heldForHost(t);
+  await assert.rejects(resume(), /monitoring/);
+  hold(Date.now() - 1);
+  await assert.rejects(resume(), /could be resumed only until/);
+  assert.equal(count(NATIVE_WORKER_RESUME), 0);
+
+  hold(Date.now() + 60_000);
+  const ack = await resume();
+  assert.equal(count(NATIVE_WORKER_RESUME), 1);
+  assert.equal(count(NATIVE_WORKER_SEND), 1);
+  assert.equal(binding().generation, 'resumed');
+  assert.equal(binding().recovery, undefined);
+  assert.equal(ack.status, 'monitoring');
+  assert.equal(ack.generation, ack.previousGeneration, 'its running monitor is kept');
+});
+
+test('a resume the host died in is retried, and a window that closed meanwhile starts nothing', async (t) => {
+  const { hold, resume, count, binding } = await heldForHost(t);
+  hold(Date.now() + 60_000);
+  loseReply = 'resume';
+  await assert.rejects(resume(), NodeRpcTimeoutError);
+  assert.ok(binding().recovery);
+  // The next host finds the new process stopped; nothing was sent to it.
+  snapshot.session = { ...snapshot.session, state: 'failed', processStopped: true };
+  onLaunchAdmission = () => hold(Date.now() - 1);
+  await assert.rejects(resume(), /could be resumed only until/);
+  assert.equal(count(NATIVE_WORKER_RESUME), 1);
+
+  onLaunchAdmission = undefined;
+  hold(Date.now() + 60_000);
+  await resume();
+  assert.equal(count(NATIVE_WORKER_RESUME), 2);
+  assert.equal(count(NATIVE_WORKER_SEND), 1);
+  assert.equal(binding().generation, 'resumed-again');
+  assert.equal(binding().recovery, undefined);
 });

@@ -20,6 +20,7 @@ export function workerLeftRunningDecision(
   stepName: string,
   reason: string,
   running: readonly string[],
+  adoptsReviewer = false,
 ): RunDecision {
   return {
     id: randomUUID(),
@@ -35,7 +36,9 @@ export function workerLeftRunningDecision(
         description:
           stepName === PipelineSteps.MONITOR
             ? 'Watch the running agents again. They are kept.'
-            : `Run ${stepName} again. It may restart the running agents.`,
+            : adoptsReviewer
+              ? 'Reattach to this reviewer and take its result, finished or not. It is not restarted.'
+              : `Run ${stepName} again. It may restart the running agents.`,
       },
       {
         id: CANCEL_RUN_ACTION,
@@ -66,7 +69,13 @@ export function holdRunOnWorkerLeftRunningCard(
   running: readonly string[],
   stepOutputs?: Record<string, unknown>,
 ): void {
-  const decision = workerLeftRunningDecision(run, stepName, reason, running);
+  const decision = workerLeftRunningDecision(
+    run,
+    stepName,
+    reason,
+    running,
+    stepName === PipelineSteps.REVIEW && Boolean(stepOutputs?.nativeWorkerOperationUncertain),
+  );
   deps.updateRunStep(run.id, stepName, {
     status: 'failed',
     detail: reason,

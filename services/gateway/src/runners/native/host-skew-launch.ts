@@ -24,6 +24,7 @@ import { getRun, updateRun } from '../../runs/store.js';
 import { PromptDeliveryUncertainError } from '../registry.js';
 
 import { classifyRunnerAuthRequiredError } from './auth-preflight.js';
+import { assertHostLossResumable } from './host-loss-resume.js';
 import {
   formatNativeHostSkewWaitDetail,
   type NativeHostSkewWaitProgress,
@@ -312,6 +313,8 @@ export type ResumeNativeWorkerOptions = (
       assertCurrent: () => void;
     }
   | { purpose: 'blocked-worker'; commandId: string; assertCurrent: () => void }
+  /** The worker of a monitored run, before the resume window its host stop opened ends. */
+  | { purpose: 'host-loss'; assertCurrent?: () => void }
   | {
       /** Continue on another account after `failedCommandId` ran out of quota. */
       purpose: 'account-switch';
@@ -416,6 +419,11 @@ export async function callRecoveryResume(input: {
   assertCurrent: () => Promise<void>;
 }): Promise<{ session: NativeSessionInfo }> {
   await assertAccountSwitchStillAllowed(input.runId, input.binding);
+  // Admission and host waits take time: the window must still be open when the process starts.
+  const assertWindowOpen = () => {
+    if (input.options?.purpose === 'host-loss') assertHostLossResumable(getRun(input.runId));
+  };
+  assertWindowOpen();
   try {
     return await resumeNativeWorkerCallWithSkewWait({
       runId: input.runId,
@@ -426,7 +434,10 @@ export async function callRecoveryResume(input: {
       budgetMs: input.options?.hostSkewWaitBudgetMs,
       signal: input.options?.signal,
       checkCancel: input.checkCancel,
-      assertCurrent: input.assertCurrent,
+      assertCurrent: async () => {
+        await input.assertCurrent();
+        assertWindowOpen();
+      },
     });
   } catch (error) {
     if (input.completion && isNodeTransportUnavailableError(error))

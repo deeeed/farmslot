@@ -8,10 +8,11 @@ import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 import { captureLiveSlotScreenshot } from '../../lib/slot-live-screenshot';
 
 import { DeviceLiveSession, type DeviceLiveState } from './device-live-session';
+import { nativeVideo } from './device-player';
 import type { StreamTarget } from './device-stream-socket';
 import { runSnapshotLoop } from './snapshot-loop';
 
-const STARTING: DeviceLiveState = { phase: 'starting', fps: 0 };
+const STARTING: DeviceLiveState = { phase: 'starting', player: 'webview', fps: 0 };
 const SNAPSHOT_MAX_WIDTH = 720;
 
 export interface DeviceSnapshot {
@@ -51,6 +52,7 @@ export function useDeviceVideo(
       url: client.gatewayUrl,
       ...latest.current,
       target: { slotId, resourceId },
+      native: nativeVideo(),
       inject: (script) => webView.current?.injectJavaScript(script),
       onChange: setLive,
     });
@@ -95,6 +97,9 @@ export function useDeviceVideo(
     snapshot,
     webView,
     page,
+    /** The frame a touch or key may name; none while the picture is changing. */
+    inputFrame: live.inputSuspended ? undefined : live.painted,
+    setTouching: useCallback((touching: boolean) => session.current?.setTouching(touching), []),
     onPlayerMessage: useCallback((from: number, raw: string) => {
       if (from === pages.current) session.current?.playerMessage(raw);
     }, []),

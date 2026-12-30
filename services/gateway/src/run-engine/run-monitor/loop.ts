@@ -6,6 +6,7 @@ import { loadTerminalContractForRun } from '../../tasks/worker-terminal-contract
 
 import { runBudgetGuardPollStep } from './budget-guard.js';
 import { loadMonitorConfig } from './config.js';
+import { restoreHostLossWait, unobservedHostLossExpiry } from './host-loss.js';
 import {
   armSignalPromise,
   createMonitorLoopContext,
@@ -105,6 +106,10 @@ async function runPollIteration(ctx: MonitorLoopContext): Promise<MonitorResult 
   }
 
   if (ctx.signal.aborted) return null;
+  if (agentStatus === 'unknown') {
+    const failureReason = unobservedHostLossExpiry(ctx);
+    if (failureReason) return { ...makeMonitorResult(ctx, 'error'), failureReason };
+  }
   const waitingForOperator = recordOperatorWait(ctx, agentStatus === 'working');
 
   // 2. Capture pane + detect violations
@@ -202,6 +207,7 @@ export async function monitorRun(
     gateWaitMs,
     observations,
   });
+  restoreHostLossWait(ctx);
   const unsubSignal = subscribeToMonitorPushSignals(ctx);
 
   console.log(

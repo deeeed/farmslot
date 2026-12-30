@@ -8,6 +8,7 @@ import { getRun, updateRun } from '../../runs/store.js';
 import { workerQuestionHandoffDescription } from '../worker-question.js';
 
 import { waitForMonitorDecision } from './decisions.js';
+import { holdForHostLoss, HOST_LOSS_EXPIRED } from './host-loss.js';
 import { workerQuestionProbe } from './liveness.js';
 import {
   createMonitorDecision,
@@ -62,10 +63,13 @@ function blindWorkerLoss(
   ctx: MonitorLoopContext,
   run: Run,
   status: 'idle' | 'no-tmux',
+  resumeExpired: boolean,
 ): MonitorResult | 'recheck' | null {
   if (!run.engineState?.evalExperiment?.blind) return null;
-  if (ctx.signalUnreadable) return 'recheck';
-  const failureReason = `Blind trial worker exited without a terminal signal (${status})`;
+  if (ctx.signalUnreadable && !resumeExpired) return 'recheck';
+  const failureReason = resumeExpired
+    ? HOST_LOSS_EXPIRED
+    : `Blind trial worker exited without a terminal signal (${status})`;
   console.log(`[run-monitor] run ${ctx.runId.slice(0, 8)} — ${failureReason}; failing the run`);
   return { ...makeMonitorResult(ctx, 'error'), failureReason };
 }
@@ -111,10 +115,14 @@ export async function runStartupCheck(ctx: MonitorLoopContext): Promise<MonitorR
     console.log(
       `[run-monitor] run ${ctx.runId.slice(0, 8)} — worker already done on start (agent=${startupAgent})`,
     );
-    const loss = blindWorkerLoss(ctx, ctx.initialRun, startupAgent);
+    const hostLoss = await holdForHostLoss(ctx, ctx.initialRun);
+    if (hostLoss === 'held') return null;
+    const loss = blindWorkerLoss(ctx, ctx.initialRun, startupAgent, hostLoss === 'expired');
     if (loss === 'recheck') return null;
     if (loss) return loss;
-    if (holdIfMissingSignal(ctx, ctx.initialRun)) {
+    // A host that stopped under its worker is no sign that the task finished.
+    const hold = hostLoss === 'operator' || holdIfMissingSignal(ctx, ctx.initialRun);
+    if (hold) {
       const actionId = await createMonitorDecision(
         ctx,
         ctx.runId,
@@ -125,7 +133,7 @@ export async function runStartupCheck(ctx: MonitorLoopContext): Promise<MonitorR
       const postDecisionSignal = await checkSignalFile(ctx);
       if (postDecisionSignal) return makeMonitorResult(ctx, 'worker-done', postDecisionSignal);
     }
-    if (!holdIfMissingSignal(ctx, ctx.initialRun)) {
+    if (!hold) {
       return makeMonitorResult(ctx, 'worker-done');
     }
   }
@@ -171,10 +179,12 @@ export async function handleIdleOrExitedWorker(
   console.log(
     `[run-monitor] run ${ctx.runId.slice(0, 8)} — worker done (agent=${agentStatus}, confirmed=${recoveredStatus})`,
   );
-  const loss = blindWorkerLoss(ctx, currentRun, recoveredStatus);
+  const hostLoss = await holdForHostLoss(ctx, currentRun);
+  if (hostLoss === 'held') return { kind: 'next-poll' };
+  const loss = blindWorkerLoss(ctx, currentRun, recoveredStatus, hostLoss === 'expired');
   if (loss === 'recheck') return { kind: 'next-poll' };
   if (loss) return { kind: 'return', result: loss };
-  if (holdIfMissingSignal(ctx, currentRun)) {
+  if (hostLoss === 'operator' || holdIfMissingSignal(ctx, currentRun)) {
     ctx.snapshots.push({ timestamp: new Date().toISOString(), trigger: 'decision' });
     const actionId = await createMonitorDecision(
       ctx,

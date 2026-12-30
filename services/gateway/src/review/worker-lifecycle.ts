@@ -10,6 +10,7 @@ import {
   firstWindowTarget,
   shellQuote,
   splitTmuxFields,
+  TMUX_SERVER_CWD,
   tmuxFieldFormat,
   tmuxShellSnippet,
 } from '../core/tmux.js';
@@ -102,6 +103,7 @@ export async function ensureTmuxTargetReadyForRelaunch(
       tmuxShellSnippet(
         `new-session -d -s ${shellQuote(session)} -c ${shellQuote(vars.remoteRepo)} 2>/dev/null`,
       ),
+      { cwd: TMUX_SERVER_CWD },
     );
     if (created.exitCode !== 0) {
       throw new Error(

@@ -93,7 +93,7 @@ export function reviewWorkspaceShellSession(run: Run): string {
 const script = String.raw`
 const fs=require('node:fs'),cp=require('node:child_process');
 const input=JSON.parse(process.argv[1]),target=input.session;
-const tmux=(args)=>cp.spawnSync('tmux',args,{encoding:'utf8'});
+const tmux=(args)=>cp.spawnSync('tmux',args,{cwd:'/',encoding:'utf8'});
 const checked=(result)=>{if(result.status!==0)throw Error(result.stderr||result.error?.message||'tmux operation failed');return result.stdout.trim();};
 const found=tmux(['has-session','-t','='+target]);
 if(input.action==='stop'&&found.error&&found.error.code==='ENOENT'){process.stdout.write('[]');process.exit(0);}

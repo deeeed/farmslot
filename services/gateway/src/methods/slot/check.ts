@@ -40,6 +40,7 @@ import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmu
 import { isOptionalFixtureAbsence } from '../../fleet/fixture-absence.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { slotFilesReadInProcess } from '../../host-services/slot-files.js';
+import { createSlotSession } from '../../host-services/slot-session.js';
 import { fixtureCheckVars } from '../../node-support/ensure.js';
 import {
   resolveClaudeBinary,
@@ -1005,12 +1006,7 @@ async function checkTmux(vars: SlotVars): Promise<CheckStep> {
       return { name: 'tmux', status: 'pass', detail: `tmux session ${session} exists` };
     }
     // Create it
-    await execOnSlot(
-      vars,
-      tmuxShellSnippet(
-        `new-session -d -s ${shellQuote(session)} -c ${shellQuote(vars.remoteRepo)}`,
-      ),
-    );
+    await createSlotSession(vars, session);
     return { name: 'tmux', status: 'pass', detail: `tmux session ${session} created` };
   } catch {
     return {

@@ -9,7 +9,12 @@ import { withFarmGitConfig } from '../../core/farm-git.js';
 import { execLocal, execOnSlot, farmslotRoot, isLocal, type SlotVars } from '../../core/index.js';
 import { PREPARE_PREFLIGHT_TIMEOUT_MS } from '../../core/project-timeouts.js';
 import { ORCHESTRATOR_LOCALITY, slotWriteFiles } from '../../core/slot-io.js';
-import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
+import {
+  resolveTmuxSession,
+  shellQuote,
+  TMUX_SERVER_CWD,
+  tmuxShellSnippet,
+} from '../../core/tmux.js';
 import { commandIncludesFarmPath, farmPathsForSlot } from '../../fleet/farm-paths.js';
 import { withoutNodeReconnectWait } from '../../fleet/node-rpc.js';
 import {
@@ -711,7 +716,7 @@ export async function runPrepareCommand(
     return pending ? recordPendingDeliveryError(failed, pending) : failed;
   };
 
-  const ensureR = await exec(ensureSessionCmd, { cwd: opts?.cwd, timeout: 15_000 });
+  const ensureR = await exec(ensureSessionCmd, { cwd: TMUX_SERVER_CWD, timeout: 15_000 });
   if (ensureR.exitCode !== 0) {
     return failSetup('tmux ensure-session', ensureR);
   }
@@ -804,7 +809,7 @@ export async function runPrepareCommand(
       mode: 0o600,
     },
   ]);
-  const launchR = await exec(newWindowCmd, { cwd: opts?.cwd, timeout: 30_000 });
+  const launchR = await exec(newWindowCmd, { cwd: TMUX_SERVER_CWD, timeout: 30_000 });
   if (launchR.exitCode !== 0) {
     return failSetup('tmux new-window', launchR);
   }

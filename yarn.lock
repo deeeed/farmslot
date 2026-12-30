@@ -5272,6 +5272,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@farmslot/mobile-device-video@link:./modules/farmslot-device-video::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion":
+  version: 0.0.0-use.local
+  resolution: "@farmslot/mobile-device-video@link:./modules/farmslot-device-video::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion"
+  languageName: node
+  linkType: soft
+
 "@farmslot/mobile-share-intake@link:./modules/farmslot-share-intake::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion":
   version: 0.0.0-use.local
   resolution: "@farmslot/mobile-share-intake@link:./modules/farmslot-share-intake::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion"
@@ -5295,6 +5301,7 @@ __metadata:
     "@farmslot/adapter-rn": "workspace:*"
     "@farmslot/adapter-sdk": "workspace:*"
     "@farmslot/local-store": "workspace:*"
+    "@farmslot/mobile-device-video": "link:./modules/farmslot-device-video"
     "@farmslot/mobile-share-intake": "link:./modules/farmslot-share-intake"
     "@farmslot/mobile-websocket": "link:./modules/farmslot-websocket"
     "@farmslot/protocol": "workspace:*"

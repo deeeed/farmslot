@@ -253,7 +253,8 @@ if remote "tmux has-session -t '${SESSION}' 2>/dev/null"; then
   pass "tmux session ${SESSION} exists"
 else
   warn "tmux session ${SESSION} not found — creating"
-  remote "tmux new-session -d -s '${SESSION}' -c '${REMOTE_REPO}'"
+  # The server keeps the directory it starts in; a checkout there would look occupied.
+  remote "cd / && tmux new-session -d -s '${SESSION}' -c '${REMOTE_REPO}'"
   pass "tmux session ${SESSION} created"
 fi
 

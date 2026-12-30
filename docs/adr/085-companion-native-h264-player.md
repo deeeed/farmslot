@@ -3,8 +3,9 @@
 **Status:** Accepted
 **Date:** 2026-12-30
 **Owner:** Arthur / Farmslot
-**Approval:** Arthur approved all three questions on 2026-12-30. See [Approval](#approval).
-**Delivery:** Targets Companion `0.20.0`. Phase 0 runs first and can cancel the project. No player code exists yet.
+**Approval:** Arthur approved all three questions, then the two amendments and three Phase 2 details, on 2026-12-30. See [Approval](#approval).
+**Amended:** 2026-12-30, after Phase 0. Arthur approved two iOS changes. See [Phase 0 result](#phase-0-result).
+**Delivery:** Targets Companion `0.20.0`. Phase 0 passed. Phases 1 and 2 are built, with the player off by default. Phase 3 turns it on.
 **Extends:** [ADR-012](012-device-screen-streaming.md), which owns H.264 capture and binary WebSocket delivery
 **Supports:** [Mobile Companion PRD](../PRD-mobile-companion-canonical.md)
 
@@ -40,7 +41,7 @@ Steps 2 and 3 share a thread with the rest of the app. A 100 ms JavaScript task 
 
 ### Measurements
 
-No phone was measured. These numbers come from an Apple M5 Max under heavy load (load average 17 to 25), so they show relative cost, not phone latency. Phase 0 produces the phone baseline.
+These numbers predate Phase 0, which measured phones. They come from an Apple M5 Max under heavy load (load average 17 to 25), so they show relative cost, not phone latency. [Phase 0](#phase-0-result) has the phone numbers.
 
 The input was ten seconds of a synthetic scrolling list, encoded with capture-helper's own `VideoEncoderSetup.swift`: 498×1080 at 60 fps and 3 Mbps (`focus`), and 332×720 at 15 fps and 800 kbps (`grid`). The mean `focus` frame was 4,771 bytes and the mean keyframe 93,991 bytes. The unmodified player script ran in headless Chrome, with DevTools `Runtime.evaluate` standing in for `injectJavaScript`.
 
@@ -61,7 +62,7 @@ What the numbers say:
 
 1. **Base64 arithmetic is not the main cost for an average frame.** Keyframes are the exception. The larger costs are thread and process hops, frame-callback waits and exposure to a busy JavaScript thread.
 2. **The two-frame decode queue is fragile.** The page painted 106 of 600 `focus` frames. The harness never answered keyframe requests, so each time the queue passed two, the picture froze until the next scheduled keyframe. This count is not a frame rate, but it shows the price of dropping one compressed delta.
-3. **Reorder metadata matters.** A test clip whose SPS did not declare zero reordering made WebCodecs hold about eight frames: 143 ms at 60 fps and 552 ms at 15 fps. Capture-helper's hardware encoder declares `max_num_reorder_frames = 0`. The scrcpy encoders on Android devices are unchecked.
+3. **Reorder metadata matters.** A test clip whose SPS did not declare zero reordering made WebCodecs hold about eight frames: 143 ms at 60 fps and 552 ms at 15 fps. Capture-helper's hardware encoder declares `max_num_reorder_frames = 0`. So did every SPS that Phase 0 captured, including scrcpy's on Android devices.
 4. **The gateway compressed video for nothing.** `ws-limits.ts` sets deflate level 6 with threshold 0, and `deliverScreenFrame` did not opt out until the change that accepted this ADR. H.264 came out at 0.999 times its size for about 0.22 ms of CPU a frame.
 
 ## Wire contract
@@ -97,7 +98,7 @@ A truncated `0xDE` message is a protocol error and ends the attempt. The wire fo
 Both parsers split on `00 00 01`, accept three- and four-byte start codes, strip trailing zero bytes, and bounds-check every read. They keep the last SPS and the last PPS of the access unit, as both current players do. Other NAL units stay in order.
 
 - **iOS** writes each remaining NAL unit into one `CMBlockBuffer` behind a four-byte big-endian length. That is the only payload copy the module makes. SPS and PPS go to `CMVideoFormatDescriptionCreateFromH264ParameterSets` with `nalUnitHeaderLength: 4`, which replaces the hand-built `avcC` record.
-- **Android needs no AVCC.** [MediaCodec takes `csd-0` (SPS) and `csd-1` (PPS) with `00 00 00 01` start codes][codec], and access units stay in Annex B. The payload is copied once, into the codec's input buffer.
+- **Android needs no AVCC.** [MediaCodec takes `csd-0` (SPS) and `csd-1` (PPS) with `00 00 00 01` start codes][codec], and access units stay in Annex B. The payload is copied once, into the codec's input buffer, without the parameter sets: only the checked pair in `csd-0` and `csd-1` configures the codec.
 
 The decoder is rebuilt only when a keyframe carries both parameter sets and either one changed. A coded size outside 2 to 8192 pixels is rejected.
 
@@ -149,6 +150,9 @@ interface PlayerStats {
   decoded: number;
   painted: number;
   dropped: number;
+  /** New sources, and breaks in the gateway's numbering. */
+  discontinuities: number;
+  seqGaps: number;
   fps: number;
   decodeP95Ms: number;
   receiveToPresentP95Ms: number;
@@ -188,9 +192,9 @@ Text messages, including the gateway's farm broadcasts, still reach JavaScript a
 
 - **One serial decode queue owns all decoder state.** The socket thread only appends to a bounded mailbox. View events are posted to that queue.
 - **Every decoder has an epoch.** A callback from an older epoch is discarded.
-- **Skip display, not decoding.** Compressed deltas depend on each other, so dropping one costs a keyframe round trip. When several decoded frames are ready for one refresh, only the newest is shown.
-- **Backlog limit: eight frames** waiting or in the decoder, about 133 ms at 60 fps. Beyond it, the player drops unsubmitted deltas, waits for a keyframe and emits `needKeyframe`. Catch-up and parked frames are exempt from the count.
-- **Byte limit: 8 MiB** for everything in the mailbox, with no exemption. The gateway's GOP cache is capped at 4 MiB.
+- **Skip display, not decoding.** Compressed deltas depend on each other, so dropping one costs a keyframe round trip. When several decoded frames are ready for one refresh, only the newest stays on screen.
+- **Backlog limit: eight frames** waiting or in the decoder, about 133 ms at 60 fps. Beyond it, the player drops unsubmitted deltas, waits for a keyframe and emits `needKeyframe`. Catch-up and parked frames are exempt from the count. So are live frames queued behind them until the last of them reaches the decoder: a source that cannot produce a keyframe answers each request with another replay, so dropping those frames would replay forever.
+- **Byte limit: 8 MiB** for everything in the mailbox, with no exemption. Whole messages count, because a payload keeps its message in memory. The gateway's GOP cache is capped at 4 MiB.
 - **A new keyframe discards** unsubmitted frames ahead of it.
 - **No jitter buffer.** Control latency matters more than even pacing.
 
@@ -221,8 +225,8 @@ Details:
 - Request IOSurface-backed NV12 video-range buffers, matching the capture format. Pixels are not copied on the CPU.
 - Wrap each `CVPixelBuffer` in a sample buffer marked [`DisplayImmediately`][immediate] and set `videoGravity = .resizeAspect`.
 - Enqueue through `sampleBufferRenderer`. The layer's own `enqueue` is deprecated from iOS 18.
-- A `CADisplayLink` takes the newest decoded frame at each refresh and enqueues it. The link pauses when nothing is pending.
-- **Use a new display layer for each such change.** Remove the old layer and add the new one in one `CATransaction`, so the old picture cannot outlive the switch. Emit `painted` when the new layer's [`isReadyForDisplay`][ready] becomes true. That property needs iOS 17.4, which sets the native minimum. Companion itself still supports iOS 16.4.
+- **Enqueue each decoded frame from the decode callback.** There is no `CADisplayLink`. Waiting for the next refresh was slower than the WebView in Phase 0. When several frames decode before one refresh, the layer shows the last one enqueued.
+- **Use a new display layer for each such change.** Remove the old layer and add the new one in one `CATransaction`, so the old picture cannot outlive the switch. Emit `painted` when the new layer posts [`AVSampleBufferDisplayLayerReadyForDisplayDidChange`][ready] and `isReadyForDisplay` reads true. Do not observe the property with KVO, which never fired in Phase 0. The notification needs iOS 17.4, which sets the native minimum. Companion itself still supports iOS 16.4.
 - When `requiresFlushToResumeDecoding` is set or the status is failed, flush, rebuild the session and wait for a keyframe.
 
 ### Android
@@ -237,7 +241,7 @@ Details:
 
 `SurfaceView` beats `TextureView` here because it skips an extra GPU copy and can use a hardware overlay. The label and touch layer still draw above it. It cannot follow arbitrary view transforms, which this screen does not use.
 
-Phase 0 must check the SPS that scrcpy's encoder sends. If it lacks `max_num_reorder_frames = 0` and the decoder holds frames, fix the source or rewrite the SPS in the node. Do not patch it on the phone.
+Phase 0 found `max_num_reorder_frames = 0` in every SPS, including scrcpy's. If a future encoder lacks it and the decoder holds frames, fix the source or rewrite the SPS in the node. Do not patch it on the phone.
 
 ## Recovery and lifecycle
 
@@ -267,6 +271,24 @@ JavaScript owns the thermal policy, because quality is already its decision. A r
 
 Each attempt moves down only. The operator's existing retry action starts again at the top. The stage label names the player and the reason, so a silent fallback cannot look like native success.
 
+## Phase 0 result
+
+**Go**, on 2026-12-30. The full report is the Farmslot Drop `adr085-phase0-baseline-20261230`.
+
+| Check                                       | WebView, p50 / p95 | Native, p50 / p95                                            |
+| ------------------------------------------- | ------------------ | ------------------------------------------------------------ |
+| Pixel, receive to display                   | 21.5 / 28.5 ms     | 9.9 / 12.8 ms                                                |
+| Pixel, whole-phone CPU                      | baseline           | 52% lower                                                    |
+| iPhone 12, receive to display               | 4.3 / 11.1 ms      | 3.4 / 3.8 ms enqueued on decode, 12.2 / 19.1 ms display link |
+| iOS new-layer confirmation, KVO             | not applicable     | 0 of 20                                                      |
+| iOS new-layer confirmation, by notification | not applicable     | 20 of 20, on the iPhone and the simulator                    |
+
+All 8 captured SPS records declare `max_num_reorder_frames = 0`, so no source fix is needed.
+
+The spike changed two iOS decisions, both amended in [iOS](#ios): frames are enqueued on decode instead of on a display link, and a new layer is confirmed by notification instead of KVO.
+
+**Still open before Phase 3 turns the player on:** cellular and energy runs on a full Companion release build, and frame confirmation on a phone older than Android 14.
+
 ## Expected gains
 
 These are estimates and release gates, not results.
@@ -293,13 +315,13 @@ Queued data makes it worse. The gateway starts dropping a viewer's frames above 
 
 ## Rollout
 
-**Phase 0: baseline and spike.** Measure the current player in a release build on one iPhone and one Android phone, on LAN and cellular. Record p50 and p95 latency, CPU, energy and frame rate over 60 seconds at each tier. Capture the SPS from a simulator, an emulator and a physical Android device. Prove the layer switch and `isReadyForDisplay` on an iPhone and the simulator, and frame confirmation on Android before and after 14. Stop here if the baseline shows no worthwhile gain.
+**Phase 0: baseline and spike.** Done; see [Phase 0 result](#phase-0-result). Measure the current player in a release build on one iPhone and one Android phone, on LAN and cellular. Record p50 and p95 latency, CPU, energy and frame rate over 60 seconds at each tier. Capture the SPS from a simulator, an emulator and a physical Android device. Prove the layer switch and its ready signal on an iPhone and the simulator, and frame confirmation on Android before and after 14. Stop here if the baseline shows no worthwhile gain.
 
 **Phase 1: transport.** Add the binary sink and `openVideoSocket`. The gateway half is done: `0xDE` and `0xDF` frames go out with `{ compress: false }`. It matters here because `farmslot-websocket` negotiates compression on iOS, where the current video socket has none.
 
 **Phase 2: players.** Build iOS and Android behind the same contract, off by default. Pass every test below.
 
-**Phase 3: release `0.20.0`.** Turn native on by default if the gates pass. One JavaScript constant selects the player. Companion's `runtimeVersion` equals its app version, so an over-the-air update to `0.20.0` can switch everyone back to the WebView without a store release.
+**Phase 3: release `0.20.0`.** Turn native on by default if the gates pass, including the open Phase 0 checks: release-build cellular and energy, and confirmation before Android 14. One JavaScript constant selects the player. Companion's `runtimeVersion` equals its app version, so an over-the-air update to `0.20.0` can switch everyone back to the WebView without a store release.
 
 **Phase 4: cleanup.** After one release with no unexplained native fallback, decide separately whether to delete the WebView player. iOS cleartext gateways still depend on it.
 
@@ -347,9 +369,16 @@ Arthur approved these on 2026-12-30:
 
 1. **The local native module.** `farmslot-device-video` is a local Expo module, added to Companion as a `link:` entry. It uses platform frameworks only. The approval covers no other native dependency.
 2. **iOS 17.4 as the native player's minimum.** Earlier versions keep the WebView player, because they cannot confirm that a new picture is ready.
-3. **Phase 0 as a kill gate.** The phone baseline comes before any player code ships. If it shows no worthwhile gain, the project stops there.
+3. **Phase 0 as a kill gate.** The phone baseline comes before any player code ships. If it shows no worthwhile gain, the project stops there. It passed.
+4. **The two iOS amendments after Phase 0.** Enqueue on decode, and confirm a new layer by notification.
+
+Arthur approved three details from building Phase 2 on the same day:
+
+5. **Live frames queued behind a replay are exempt from the backlog count**, not only the replay itself. The 8 MiB byte limit still bounds them.
+6. **`PlayerStats` also reports `discontinuities` and `seqGaps`.**
+7. **Android's codec gets access units without their in-band parameter sets.**
 
 [codec]: https://developer.android.com/reference/android/media/MediaCodec
 [rendered]: https://developer.android.com/reference/android/media/MediaCodec.OnFrameRenderedListener
-[ready]: https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayer/isreadyfordisplay
+[ready]: https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayerreadyfordisplaydidchangenotification
 [immediate]: https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_displayimmediately

@@ -74,6 +74,46 @@ export function isTmuxProcess(command: string): boolean {
   return name === 'tmux' || name === 'tmux:';
 }
 
+const programOf = (row: ProcessCensusRow) => row.command.split(/\s/, 1)[0].split('/').at(-1);
+
+/** `cat` without arguments: it reads its input and nothing of the checkout. */
+const BARE_CAT = /^(?:\S*\/)?cat$/;
+/** The log is one shell word, quoted or not: what follows it would be a file `cat` reads. */
+const LOG_PIPE_SHELL =
+  /^(?:\S*\/)?(?:sh|bash|dash) -c cat >> (?:'[^']*'|\\'|[^\s'"\\;&|<>()$`*?#])+$/;
+
+/** The programs tmux servers run directly that may be a log pipe; their arguments decide. */
+function logPipeCandidates(rows: readonly ProcessCensusRow[]): ProcessCensusRow[] {
+  const servers = new Set(rows.filter((row) => isTmuxProcess(row.command)).map((row) => row.pid));
+  return rows.filter(
+    (row) => servers.has(row.parent) && /^(?:sh|bash|dash|cat)$/.test(programOf(row) ?? ''),
+  );
+}
+
+const childrenOf = (rows: readonly ProcessCensusRow[], parent: ProcessCensusRow) =>
+  rows.filter((row) => row.parent === parent.pid);
+
+/**
+ * The `cat >> <log>` commands tmux servers run for `pipe-pane`: `sh -c` with its `cat`, or that
+ * `cat` alone where the shell execs it. They keep the directory the server was started in,
+ * whichever pane they log, and end with that pane.
+ */
+export function tmuxLogPipePids(
+  rows: readonly ProcessCensusRow[],
+  argsOf: (row: ProcessCensusRow) => string = (row) => row.command,
+): Set<string> {
+  const pipes = new Set<string>();
+  for (const row of logPipeCandidates(rows)) {
+    const args = argsOf(row).trim();
+    if (BARE_CAT.test(args)) pipes.add(row.pid);
+    if (!LOG_PIPE_SHELL.test(args)) continue;
+    const children = childrenOf(rows, row);
+    if (children.some((child) => !BARE_CAT.test(argsOf(child).trim()))) continue;
+    for (const member of [row, ...children]) pipes.add(member.pid);
+  }
+  return pipes;
+}
+
 /** A process whose directory says nothing about the checkout it is in. */
 export function occupiesNoCheckout(row: ProcessCensusRow, args: string): boolean {
   return isTmuxProcess(args) || isSharedHostDaemon(row, args);
@@ -88,18 +128,30 @@ export async function checkoutlessPids(
   readArgs: (pids: string[]) => Promise<string>,
 ): Promise<Set<string>> {
   // A process that retitles itself shows the title as its `comm` on macOS, and `ssh` on Linux.
-  const candidates = rows.filter(
-    (row) => leadsDetachedGroup(row) && /(?:^|\/)(?:adb|watchman|ssh)$/.test(row.command),
-  );
+  const candidates = [
+    ...rows.filter(
+      (row) => leadsDetachedGroup(row) && /(?:^|\/)(?:adb|watchman|ssh)$/.test(row.command),
+    ),
+    ...logPipeCandidates(rows).flatMap((row) => [row, ...childrenOf(rows, row)]),
+  ];
   const args = new Map<string, string>();
   if (candidates.length)
     for (const line of (await readArgs(candidates.map((row) => row.pid))).split('\n')) {
       const match = /^\s*(\d+)\s+(.+)$/.exec(line);
       if (match) args.set(match[1], match[2]);
     }
-  return new Set(
-    rows
+  return new Set([
+    ...tmuxLogPipePids(rows, (row) => args.get(row.pid) ?? ''),
+    ...rows
       .filter((row) => occupiesNoCheckout(row, args.get(row.pid) ?? row.command))
       .map((row) => row.pid),
-  );
+  ]);
+}
+
+/** The same over an `args=` census, which names every process in full. */
+export function checkoutlessArgsPids(rows: readonly ProcessCensusRow[]): Set<string> {
+  return new Set([
+    ...tmuxLogPipePids(rows),
+    ...rows.filter((row) => occupiesNoCheckout(row, row.command)).map((row) => row.pid),
+  ]);
 }

@@ -38,6 +38,7 @@ import { normalizeWorkerSignal } from '../../tasks/worker-signals.js';
 import { ensureWorkerContinuationReady } from '../continuation-ready.js';
 import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../launch-command.js';
 
+import { assertHostLossResumable } from './host-loss-resume.js';
 import {
   callRecoveryLegacyEnsure,
   callRecoveryResume,
@@ -81,6 +82,7 @@ export async function resumeNativeWorker(
   await ensureWorkerContinuationReady(slotId, runId);
   const release = acquireNativeWorkerRecovery(slotId);
   try {
+    if (options?.purpose === 'host-loss') assertHostLossResumable(getRun(runId));
     await resumeNativeWorkerExclusive(runId, options);
   } finally {
     release();
@@ -465,12 +467,12 @@ async function resumeNativeWorkerExclusive(
   const change = await prepareAccountSwitch(binding, prepared.launch, launchInput);
   const launch = change?.launch ?? prepared.launch;
   if (
-    intent.accountSwitch &&
+    (intent.accountSwitch || options?.purpose === 'host-loss') &&
     snapshot.session.processStopped &&
     snapshot.session.generation !== intent.fromGeneration &&
     !snapshot.commands.some(({ commandId }) => commandId === intent.commandId)
   ) {
-    // The host moved the worker, but its process ended before the continuation: start it again.
+    // Its new process ended before it was sent the continuation: start it again.
     if (change) recordRunAccount(runId, change);
     await save({
       generation: snapshot.session.generation,

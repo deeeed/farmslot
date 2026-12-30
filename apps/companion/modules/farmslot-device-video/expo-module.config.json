@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["DeviceVideoModule"],
+    "podspecPath": "FarmslotDeviceVideo.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.farmslotdevicevideo.DeviceVideoModule"]
+  }
+}

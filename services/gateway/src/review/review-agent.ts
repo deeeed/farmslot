@@ -101,6 +101,7 @@ import {
   TerminalReviewArtifactError,
   terminalReviewArtifactErrorForCompletion,
 } from './terminal-result.js';
+import { isAdoptedReviewer } from './uncertain-reviewer.js';
 
 /** Progress mark writes status "running"; only terminal worker signals count as done. */
 export function parseTerminalReviewSignal(raw: string) {
@@ -406,15 +407,16 @@ export function liveNativeReviewer(
     (context): context is AgentContext & { reviewLoopNumber: number; reviewId: string } =>
       typeof context.reviewLoopNumber === 'number' &&
       typeof context.reviewId === 'string' &&
-      isLiveNativeReviewer(
-        context,
-        nativeReviewerContextPrefix({
-          ...params,
-          runId: run.id,
-          generation,
-          loopNumber: context.reviewLoopNumber,
-        }),
-      ),
+      (isAdoptedReviewer(run, context) ||
+        isLiveNativeReviewer(
+          context,
+          nativeReviewerContextPrefix({
+            ...params,
+            runId: run.id,
+            generation,
+            loopNumber: context.reviewLoopNumber,
+          }),
+        )),
   );
 }
 
