@@ -13,11 +13,11 @@ const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 // A heading stays one when it is indented or sits on a list item's line (`- ### Library`).
 const AC_STRUCTURE_LINE =
   /^(?:\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?#{2,6}\s+.*| {0,3}([-*_])\s*(?:\1\s*){2,})$/;
-// An authored `AC-1:`, `AC1:`, `AC-1.`, `AC-1 -` or bold `**AC-1:**` label. Criteria are numbered by
-// position, so keeping it renders `AC-2 AC-1: …`. A separator is required: `AC-1 and AC-2 agree`
-// is prose. A list number before the label and bold that continues past it are kept.
+// An authored `AC-1:`, `AC1:`, `AC-1.`, `AC-1)`, `AC-1 -` or bold `**AC-1:**` label. Criteria are
+// numbered by position, so keeping it renders `AC-2 AC-1: …`. A separator is required: `AC-1 and
+// AC-2 agree` is prose. A list number before the label and bold that continues past it are kept.
 const AC_ID_LABEL =
-  /^((?:\d+[.)]\s+)?)(?:(\*\*|__)AC-?\d+(?:(?::|\.|\s+[-–—])\s*\2|\2(?::|(?:\.|\s+[-–—])(?=\s|$)))|(\*\*|__)?AC-?\d+(?::|(?:\.|\s+[-–—])(?=\s|$)))\s*/i;
+  /^((?:\d+[.)]\s+)?)(?:(\*\*|__)AC-?\d+(?:(?::|[.)]|\s+[-–—])\s*\2|\2(?::|(?:[.)]|\s+[-–—])(?=\s|$)))|(\*\*|__)?AC-?\d+(?::|(?:[.)]|\s+[-–—])(?=\s|$)))\s*/i;
 
 /** A criterion without its authored `AC-N` label. */
 export function stripCriterionLabel(criterion: string): string {

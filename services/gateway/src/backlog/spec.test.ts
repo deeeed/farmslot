@@ -225,6 +225,8 @@ test('only a leading AC label is stripped; prose and other markers are kept', ()
     ['- **AC12:** Text', 'Text'],
     ['ac-1. Text', 'Text'],
     ['AC-1 - Text', 'Text'],
+    ['AC-1) Text', 'Text'],
+    ['**AC-1)** Text', 'Text'],
     ['AC-12 – Text', 'Text'],
     ['- [ ] AC-1: Text', 'Text'],
     ['* **AC-1:** Text', 'Text'],

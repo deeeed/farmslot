@@ -129,6 +129,7 @@ test('grouped criteria with authored AC labels parse to the criteria alone', () 
 test('AC label and structure stripping agrees with the gateway', () => {
   for (const [line, expected] of [
     ['- [ ] **AC-1:** A', 'A'],
+    ['- AC-1) A', 'A'],
     ['* __AC-1__: A', 'A'],
     ['ac-2. A', 'A'],
     ['AC-3 — A', 'A'],

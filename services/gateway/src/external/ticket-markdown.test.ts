@@ -643,6 +643,35 @@ test('labeled AC paragraphs preserve authored order and stop before unrelated pr
   );
 });
 
+test('labeled AC lines accept a colon, period, parenthesis or spaced dash', () => {
+  for (const separator of [':', '.', ')', ' -', ' –', ' —'])
+    assert.deepEqual(
+      acceptanceCriteriaFromMarkdown(
+        `Fix the row.\n\nAC-1${separator} Show the token.\nStack the price.\nAC2${separator} Show the balance.`,
+      ),
+      ['Show the token.\nStack the price.', 'Show the balance.'],
+      separator,
+    );
+  assert.deepEqual(acceptanceCriteriaFromMarkdown('## Acceptance criteria\n- AC-1) Works.'), [
+    'Works.',
+  ]);
+});
+
+test('prose that mentions an AC number is not a criterion', () => {
+  for (const prose of [
+    'AC-1 says the row stacks.',
+    'AC-1 is covered.',
+    'AC-1, AC-2 and AC-3 agree.',
+    'AC-1 - AC-3 are covered.',
+    'AC-12 - AC-14 are covered.',
+    'AC-1.5 is a draft.',
+    'AC-1-style rows stack.',
+    'The row follows AC-1. Then it stacks.',
+    '```text\nAC-1. A code example.\nAC-2) Another.\n```',
+  ])
+    assert.deepEqual(acceptanceCriteriaFromMarkdown(prose), [], prose);
+});
+
 test('an explicit acceptance section wins over other labeled paragraphs', () => {
   assert.deepEqual(
     acceptanceCriteriaFromMarkdown(
