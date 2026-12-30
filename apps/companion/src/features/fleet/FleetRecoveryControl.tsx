@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { SlotStatus } from '@farmslot/protocol';
 import { fleetRecoverySummary, fleetWorkspaceRow } from '@farmslot/review-dispatch';
 
+import { screenDim } from '../../components/screen-dim';
 import { colors, spacing } from '../../lib/theme';
 import { useConnectionStore } from '../../store/connection';
 import { QuickActionsModal as Modal } from '../quick-actions/QuickActionsModal';
@@ -227,7 +228,12 @@ export function FleetRecoveryControl({
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: '#000a', justifyContent: 'center', padding: spacing.lg },
+  overlay: {
+    ...screenDim,
+    backgroundColor: '#000a',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
   dialog: {
     backgroundColor: colors.bgSurface,
     borderRadius: 12,

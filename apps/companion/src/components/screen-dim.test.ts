@@ -88,6 +88,7 @@ function heightOnScreen(testID: string): number {
 test('the sheet backdrop covers the screen without matching its size', async () => {
   const { BottomSheet } = await import('./BottomSheet');
   for (const backdropStyle of [undefined, { backgroundColor: 'rgba(4, 6, 12, 0.30)' }]) {
+    styles.clear();
     renderToStaticMarkup(
       React.createElement(BottomSheet, {
         visible: true,
