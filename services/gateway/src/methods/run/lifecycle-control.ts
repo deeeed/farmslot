@@ -72,6 +72,7 @@ import { getRun, timeRunSlotRelease, updateRun } from '../../runs/store.js';
 
 import { forceCompleteRefusal, interactiveCompletionHint } from './interactive-completion-hint.js';
 import type { BlockedRunResumeCheck } from './replay-step.js';
+import { resumeNativeWorkerInPlace } from './resume-native-in-place.js';
 
 type Emit = (event: string, payload: unknown) => void;
 
@@ -766,54 +767,9 @@ export async function runResumeTransitionLocked(
     };
   }
   if (existing.status !== 'paused') {
-    const { NATIVE_WORKER_RESUME_ACTION, runRecoveryHints } = await import('@farmslot/protocol');
-    const recovery =
-      existing.status === 'blocked' && existing.transport === 'native'
-        ? existing.decisions.filter(
-            (decision) =>
-              !decision.resolvedAt &&
-              decision.type === 'monitor_interactive_handoff' &&
-              decision.actions.some((action) => action.id === NATIVE_WORKER_RESUME_ACTION),
-          )
-        : [];
-    if (recovery.length === 1) {
-      const previousGeneration = existing.engineState?.generation ?? 0;
-      try {
-        if (params.confirmStopped === true) {
-          const { confirmNativeWorkerStopped } =
-            await import('../../runners/native/worker-control.js');
-          await confirmNativeWorkerStopped(existing.id);
-        }
-        if (deps.resumeBlockedDecision)
-          await deps.resumeBlockedDecision(existing.id, recovery[0].id, emit);
-        else {
-          const { resolveRunDecision } = await import('../run.js');
-          await resolveRunDecision(
-            {
-              runId: existing.id,
-              decisionId: recovery[0].id,
-              actionId: NATIVE_WORKER_RESUME_ACTION,
-            },
-            emit,
-          );
-        }
-      } catch (error) {
-        throw new Error(
-          `${(error as Error).message}. ${runRecoveryHints(getRun(existing.id)!).join(' ')}`,
-          { cause: error },
-        );
-      }
-      const current = getRun(existing.id)!;
-      const generation = current.engineState?.generation ?? 0;
-      return {
-        run: current,
-        previousGeneration,
-        generation,
-        stepName: 'monitor',
-        status: current.status,
-        acknowledgedAt: new Date().toISOString(),
-      };
-    }
+    const { runRecoveryHints } = await import('@farmslot/protocol');
+    const resumed = await resumeNativeWorkerInPlace(existing, params, emit, deps);
+    if (resumed) return resumed;
     // A worker that marked blocked and then finished (a later attempt, or the
     // same one without `./mark start`) left a signal the run never read:
     // replay the monitor on it, through the normal artifact checks.

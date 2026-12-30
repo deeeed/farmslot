@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
 
 import {
@@ -1533,4 +1536,118 @@ test('transient snapshot failure before claiming retained warm session preserves
   assert.equal(resumedResult.mode, 'warm');
   assert.equal(resumedResult.reviewerSessionId, first.reviewerSessionId);
   assert.equal(resumedResult.session?.continuity, 'resumed');
+});
+
+test('a replayed review takes the verdict of the reviewer whose start stayed unconfirmed', async (t) => {
+  const run = await prePublishRun(t);
+  const first = await review(run.id);
+  resumeFailure = 'delivery';
+  await assert.rejects(reReview(run.id), (error: unknown) => {
+    // The step records this name, and its replay reattaches to it alone.
+    const named = reviewers(run.id).at(-1)!;
+    assert.ok(error instanceof NativeWorkerOperationUncertainError);
+    assert.equal(error.contextId, named.id);
+    assert.equal(error.leaseId, named.nativeSession!.leaseId);
+    return true;
+  });
+  resumeFailure = null;
+  const reviewer = reviewers(run.id).at(-1)!;
+  const priorReviewers = reviewers(run.id).map((context) => context.id);
+  // What the replay commits: a new generation, and the reviewer it reattaches to.
+  updateRun(run.id, {
+    engineState: {
+      ...getRun(run.id)!.engineState,
+      generation: (getRun(run.id)!.engineState?.generation ?? 0) + 1,
+    },
+    steps: getRun(run.id)!.steps.map((step) =>
+      step.name === 'review'
+        ? { ...step, inputs: { ...step.inputs, adoptReviewerContextId: reviewer.id } }
+        : step,
+    ),
+  });
+  resetWarmReviewerSessionsForTest();
+
+  feedbackPass = true;
+  const result = await reReview(run.id);
+  assert.equal(result.verdict, 'pass');
+  assert.equal(result.reviewerSessionId, first.reviewerSessionId);
+  // The host dedupes a delivery by its lease and command: both are the reviewer's own.
+  assert.equal(dispatches.at(-1)!.contextId, reviewer.id);
+  assert.equal(
+    reviewers(run.id).at(-1)!.nativeSession!.commandId,
+    reviewer.nativeSession!.commandId,
+  );
+  assert.deepEqual(
+    reviewers(run.id).map((context) => context.id),
+    priorReviewers,
+    'no second reviewer',
+  );
+  assert.equal(reviewers(run.id).at(-1)!.status, 'complete');
+});
+
+test('a replay whose session is gone reviews the delta since the last verdict in a fresh one', async (t) => {
+  const run = await prePublishRun(t);
+  const first = await review(run.id);
+  const [prior] = reviewers(run.id);
+  assert.equal(prior!.deliveryBaselineRef, head);
+  // What the replay commits after an interrupted handoff released that session.
+  updateRun(run.id, {
+    agentContexts: getRun(run.id)!.agentContexts!.map((context) =>
+      context.id === prior!.id
+        ? {
+            ...context,
+            nativeSession: { ...context.nativeSession!, releasedAt: new Date().toISOString() },
+          }
+        : context,
+    ),
+    steps: getRun(run.id)!.steps.map((step) =>
+      step.name === 'review'
+        ? {
+            ...step,
+            inputs: {
+              ...step.inputs,
+              rereviewOfContextId: prior!.id,
+              freshSessionReason: 'the prior review round cannot be continued',
+            },
+          }
+        : step,
+    ),
+  });
+  resetWarmReviewerSessionsForTest();
+  currentHead = 'b'.repeat(40);
+  feedbackPass = true;
+  // The earlier findings are read from real files in the slot's checkout.
+  const { remoteRepo } = vars;
+  vars.remoteRepo = await mkdtemp(path.join(os.tmpdir(), 'replayed-findings-'));
+  t.after(async () => {
+    await rm(vars.remoteRepo, { recursive: true, force: true });
+    vars.remoteRepo = remoteRepo;
+  });
+  const replay = () =>
+    executeReview(run.id, vars.slotId, {
+      reviewRunner: 'claude',
+      model: 'opus',
+      mode: 'warm',
+      validationDepth: 'static-code',
+    });
+  // Its result file is gone from the slot, and no copy of it is left either.
+  await assert.rejects(replay(), /findings of review .* are gone.* COLD review/);
+  // The copy its validated round left with that round's artifacts is still there.
+  const artifacts = path.join(vars.remoteRepo, 'tasks/review/artifacts/pipeline-review-loop-1');
+  await mkdir(artifacts, { recursive: true });
+  await writeFile(
+    path.join(artifacts, 'review-result.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      verdict: 'issues',
+      recommendation: 'REQUEST_CHANGES',
+      issues: [{ file: 'a.ts', line: 3, description: 'kept finding', severity: 'major' }],
+    }),
+  );
+  const result = await replay();
+  assert.match(reviewerTask(run.id, reviewers(run.id).at(-1)!.id), /kept finding/);
+  assert.equal(result.reviewId, first.reviewId, 'the lineage continues');
+  assert.notEqual(result.reviewerSessionId, first.reviewerSessionId);
+  assert.ok(result.session?.fallback, 'the trace says why a fresh session reviewed');
+  assert.deepEqual(result.session.fallback.comparedRanges, [`${head}..${currentHead}`]);
 });

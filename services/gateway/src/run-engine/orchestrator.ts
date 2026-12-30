@@ -56,6 +56,7 @@ import {
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
 } from '../review/terminal-result.js';
+import { uncertainReviewerToAdopt } from '../review/uncertain-reviewer.js';
 import { isWorkspaceExecutionRun } from '../review-workspaces/admission.js';
 import {
   executeReviewWorkspaceStep,
@@ -192,6 +193,7 @@ import {
   isTerminalTeardownInFlight,
 } from './terminal-teardown-registry.js';
 import { runManagedStepWithTransientRetry } from './transient-step-retry.js';
+import { uncertainOperationOutputs } from './uncertain-operation.js';
 import { agentsWithoutExitEvidence } from './worker-exit-evidence.js';
 import { holdRunOnWorkerLeftRunningCard } from './worker-left-running.js';
 type BroadcastFn = (event: string, payload: unknown) => void;
@@ -955,43 +957,38 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
       }
 
       if (uncertainOperation) {
-        const nativeOperation =
+        const native =
           uncertainOperation instanceof NativeWorkerOperationUncertainError
-            ? uncertainOperation.operation
+            ? uncertainOperation
             : undefined;
-        const uncertainContextId =
-          uncertainOperation instanceof NativeWorkerOperationUncertainError
-            ? uncertainOperation.contextId
-            : undefined;
-        const uncertainLeaseId =
-          uncertainOperation instanceof NativeWorkerOperationUncertainError
-            ? uncertainOperation.leaseId
-            : undefined;
+        const nativeOperation = native?.operation;
         console.warn(
           `[run-engine] run ${runId.slice(0, 8)} step ${stepName} has uncertain ${nativeOperation ?? 'prompt delivery'}; preserving the claimed slot and runner`,
         );
         const partialIO = stepPartialIO.get(runId);
         stepPartialIO.delete(runId);
+        const outputs = { ...partialIO?.outputs, ...uncertainOperationOutputs(native) };
         updateRunStep(runId, stepName, {
           status: 'failed',
           detail: msg,
           inputs: partialIO?.inputs,
-          // Structured marker for recovery: replay must not have to read the
-          // runner layer's failure prose to know the prompt may be executing.
-          outputs: {
-            ...(partialIO?.outputs ?? {}),
-            ...(nativeOperation ? { nativeWorkerOperationUncertain: nativeOperation } : {}),
-            ...(uncertainContextId
-              ? { nativeWorkerOperationUncertainContextId: uncertainContextId }
-              : {}),
-            ...(uncertainLeaseId
-              ? { nativeWorkerOperationUncertainLeaseId: uncertainLeaseId }
-              : {}),
-            ...(!nativeOperation || nativeOperation === 'delivery'
-              ? { promptDeliveryUncertain: true }
-              : {}),
-          },
+          outputs,
         });
+        // Nothing watches a reviewer whose start stayed unconfirmed. Ask the operator, whose
+        // replay reattaches to it and takes its result.
+        const unconfirmedReviewer =
+          stepName === S.REVIEW ? uncertainReviewerToAdopt(getRun(runId)!) : undefined;
+        if (unconfirmedReviewer) {
+          holdRunOnWorkerLeftRunningCard(
+            { updateRunStep, updateRun, getRun, broadcast: broadcastFn },
+            getRun(runId)!,
+            stepName,
+            msg,
+            [unconfirmedReviewer.id],
+            outputs,
+          );
+          return;
+        }
         for (let j = i + 1; j < steps.length; j++) {
           updateRunStep(runId, steps[j], { status: 'skipped' });
         }

@@ -34,6 +34,7 @@ import {
 } from '../core/tmux.js';
 import { blindTrialWorkerBoundary } from '../evals/blind-git.js';
 import { relaunchShellPrefix } from '../evals/trial-recipe-libraries.js';
+import { createSlotSession } from '../host-services/slot-session.js';
 import { canonicalAgentContextTarget } from '../methods/dispatch/role-target.js';
 import { resolveDispatchSafetyTier } from '../methods/dispatch/safety-tier.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
@@ -531,12 +532,7 @@ async function ensureRestoredWindow(run: Run, ctx: AgentContext): Promise<TmuxWo
   const session =
     ctx.target?.session || (await resolveTmuxSession(run.slotId, vars, { strict: true }));
   if (!(await tmuxSessionExists(vars, session))) {
-    const created = await execOnSlot(
-      vars,
-      tmuxShellSnippet(
-        `new-session -d -s ${shellQuote(session)} -c ${shellQuote(vars.remoteRepo)}`,
-      ),
-    );
+    const created = await createSlotSession(vars, session);
     if (created.exitCode !== 0) {
       throw new Error(
         `Failed to recreate tmux session ${session}: ${created.stderr || created.stdout || `exit ${created.exitCode}`}`,

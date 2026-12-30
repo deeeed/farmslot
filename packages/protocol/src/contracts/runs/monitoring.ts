@@ -58,6 +58,10 @@ export interface RunBudgetDeliveryState {
 export interface RunOperatorWait extends WorkerOperatorWait {
   contextId: string;
   attemptId: string;
+  /** Set when the wait is for a resume of the worker its native host's stop ended. */
+  cause?: 'native-host-stopped';
+  /** The run fails when that worker is not resumed by then. */
+  resumeBy?: string;
 }
 
 export interface RunMonitorState {
@@ -102,6 +106,11 @@ export interface RunMonitorState {
   gateWaitDecisionId?: string;
   /** Inactivity grace after explicit resume; this is not worker progress. */
   operatorResumedAt?: string;
+  /**
+   * The native host stop the run waits to be resumed after, and the worker process it ended. The
+   * live wait is never read back from disk, so a restarted monitor takes the deadline from this.
+   */
+  hostLoss?: { stoppedAt: string; generation: string };
   /** A fresh transcript baseline gets a new ID, independent of the timeout clock. */
   budgetWindowId?: string;
   /** ID of the accounting window that produced the persisted delivery state. */

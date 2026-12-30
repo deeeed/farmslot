@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type { AgentContext, Principal, Run } from '@farmslot/protocol';
+import type { AgentContext, Principal, ReviewStatus, Run } from '@farmslot/protocol';
 
 import '../../core/private-pool.test-support.js';
 
@@ -44,6 +44,8 @@ mock.module('../../runners/native/worker.js', {
 const { createRun, deleteRun, getRun, updateRun } = await import('../../runs/store.js');
 const { runPause } = await import('./lifecycle-control.js');
 const { runReplayStep } = await import('./replay-step.js');
+const { lastReviewedBaseline } = await import('../../review/replay-continuation.js');
+const { uncertainReviewerToAdopt } = await import('../../review/uncertain-reviewer.js');
 const { runWithSessionOriginator } = await import('../../security/work-originator.js');
 
 const service: Principal = {
@@ -97,11 +99,11 @@ function reviewer(runId: string, id: string): AgentContext | undefined {
   return getRun(runId)?.agentContexts?.find((ctx) => ctx.id === id);
 }
 
-function setupFailedReview(): Run {
+function setupFailedReview(project = 'example-mobile-farm'): Run {
   const run = runWithSessionOriginator(service, () =>
     createRun({
       flowType: 'fix-bug',
-      project: 'example-mobile-farm',
+      project,
       ticketOrPr: 'PROJ-5145',
       transport: 'native',
     }),
@@ -298,4 +300,271 @@ test('run.pause refuses a live review and names the replay that replaces it', as
     /cannot be paused in status: reviewing; replay the review step to replace its reviewer/,
   );
   assert.deepEqual(getRun(run.id), before);
+});
+
+/** A warm re-review whose start the gateway could not confirm: the prior session is handed over. */
+function setupUncertainReReview(t: { after(fn: () => unknown): void }, reviewerState = {}): Run {
+  withEngineStartDisabled(t);
+  stops.length = 0;
+  hostConfirmsStop = true;
+  // A committed project: naming a reviewer reads its review config.
+  const run = setupFailedReview('farmslot-farm');
+  t.after(() => evict(run.id));
+  const now = new Date().toISOString();
+  const [prior, next] = [liveReviewer('review-prior'), liveReviewer('review-next')];
+  const identity = {
+    runner: 'claude',
+    model: 'opus',
+    effort: 'high' as const,
+    runId: run.id,
+    reviewId: 'lineage',
+    taskFile: 'tasks/t/REVIEW.md',
+  };
+  updateRun(run.id, {
+    status: 'reconciling',
+    steps: run.steps.map((step) =>
+      step.name === 'review'
+        ? {
+            ...step,
+            status: 'failed',
+            inputs: {
+              reviewSelection: { runner: 'claude', model: 'opus', effort: 'high', mode: 'warm' },
+            },
+            outputs: { nativeWorkerOperationUncertain: 'delivery', promptDeliveryUncertain: true },
+          }
+        : step,
+    ),
+    agentContexts: [
+      ...run.agentContexts!,
+      {
+        ...prior,
+        ...identity,
+        status: 'complete',
+        reviewLoopNumber: 1,
+        reviewResultValidatedAt: now,
+        nativeSession: { ...prior.nativeSession!, releasedAt: now },
+      },
+      {
+        ...next,
+        ...identity,
+        // The review attempt gave up on it; its lease stays open.
+        status: 'failed',
+        reviewLoopNumber: 2,
+        nativeSession: { ...next.nativeSession!, acceptedAt: undefined },
+        ...reviewerState,
+      },
+    ],
+  });
+  return getRun(run.id)!;
+}
+
+const reviewInputs = (runId: string) =>
+  getRun(runId)!.steps.find((step) => step.name === 'review')!.inputs!;
+
+test('a review replay reattaches to the reviewer whose start stayed unconfirmed', async (t) => {
+  const run = setupUncertainReReview(t);
+  let started = 0;
+  await runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, {
+    startEngine: async () => {
+      started += 1;
+    },
+  });
+  assert.equal(started, 1);
+  assert.equal(reviewInputs(run.id).adoptReviewerContextId, 'review-next');
+  assert.deepEqual(stops, [], 'its result is still wanted');
+  assert.equal(reviewer(run.id, 'review-next')?.nativeSession?.closedAt, undefined);
+});
+
+test('naming another reviewer stops the unconfirmed one instead', async (t) => {
+  const run = setupUncertainReReview(t);
+  await runReplayStep({ runId: run.id, stepName: 'review', model: 'sonnet' }, () => {}, {
+    startEngine: async () => {},
+  });
+  assert.equal(reviewInputs(run.id).adoptReviewerContextId, undefined);
+  assert.deepEqual(
+    stops.map((stop) => stop.contextId),
+    ['review-next'],
+  );
+});
+
+for (const reviewedHead of ['a'.repeat(40), undefined])
+  test(`a review replay without a session left ${reviewedHead ? 're-reviews from the last reviewed head' : 'and without a reviewed head starts over COLD'}`, async (t) => {
+    const gone = liveReviewer('review-next').nativeSession!;
+    const run = setupUncertainReReview(t, {
+      nativeSession: { ...gone, closedAt: new Date().toISOString() },
+    });
+    updateRun(run.id, {
+      agentContexts: run.agentContexts!.map((context) =>
+        context.id === 'review-prior' ? { ...context, deliveryBaselineRef: reviewedHead } : context,
+      ),
+    });
+    await runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, {
+      startEngine: async () => {},
+    });
+    const inputs = reviewInputs(run.id);
+    assert.equal(inputs.adoptReviewerContextId, undefined);
+    assert.ok(inputs.freshSessionReason);
+    assert.equal(inputs.rereviewOfContextId, reviewedHead && 'review-prior');
+    assert.deepEqual(inputs.reviewSelection, {
+      runner: 'claude',
+      model: 'opus',
+      effort: 'high',
+      mode: reviewedHead ? 'warm' : 'cold',
+    });
+  });
+
+test('a second replay reattaches to the same reviewer and stops any other still open', async (t) => {
+  const run = setupUncertainReReview(t);
+  const replay = () =>
+    runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, { startEngine: async () => {} });
+  await replay();
+  // It failed again before it confirmed anything, beside a reviewer it had started.
+  const later = {
+    ...reviewer(run.id, 'review-next')!,
+    id: 'review-later',
+    nativeSession: liveReviewer('review-later').nativeSession!,
+  };
+  updateRun(run.id, {
+    status: 'failed',
+    agentContexts: [...getRun(run.id)!.agentContexts!, later],
+  });
+  await replay();
+  assert.equal(reviewInputs(run.id).adoptReviewerContextId, 'review-next');
+  assert.deepEqual(
+    stops.map((stop) => stop.contextId),
+    ['review-later'],
+  );
+  // While that review runs, a replay replaces it as it does any other.
+  updateRun(run.id, { status: 'reviewing' });
+  await replay();
+  assert.equal(reviewInputs(run.id).adoptReviewerContextId, undefined);
+  assert.deepEqual(
+    stops.map((stop) => stop.contextId),
+    ['review-later', 'review-next'],
+  );
+});
+
+test('an unconfirmed reviewer is taken over by its recorded name and lease only', async (t) => {
+  const run = setupUncertainReReview(t);
+  const next = reviewer(run.id, 'review-next')!;
+  const other = {
+    ...next,
+    id: 'review-other',
+    nativeSession: liveReviewer('review-other').nativeSession!,
+  };
+  const contexts = [...run.agentContexts!, other];
+  const adopts = (outputs: Record<string, unknown>) =>
+    uncertainReviewerToAdopt({
+      agentContexts: contexts,
+      steps: run.steps.map((step) =>
+        step.name === 'review'
+          ? { ...step, outputs: { nativeWorkerOperationUncertain: 'delivery', ...outputs } }
+          : step,
+      ),
+    })?.id;
+  const named = { nativeWorkerOperationUncertainContextId: 'review-next' };
+  assert.equal(adopts(named), 'review-next');
+  assert.equal(
+    adopts({ ...named, nativeWorkerOperationUncertainLeaseId: 'lease-review-next' }),
+    'review-next',
+  );
+  assert.equal(
+    adopts({ ...named, nativeWorkerOperationUncertainLeaseId: 'earlier' }),
+    undefined,
+    'the context was bound again since',
+  );
+  assert.equal(adopts({}), undefined, 'either could be meant');
+});
+
+test('a pipeline review goes on with its own lineage, whatever a publication review did since', async (t) => {
+  const run = setupUncertainReReview(t);
+  const prior = { ...reviewer(run.id, 'review-prior')!, deliveryBaselineRef: 'a'.repeat(40) };
+  const baseline = (...later: Partial<AgentContext>[]) =>
+    lastReviewedBaseline({
+      agentContexts: [prior, ...later.map((patch) => ({ ...prior, id: 'later', ...patch }))],
+    })?.contextId;
+  assert.equal(baseline(), 'review-prior');
+  assert.equal(baseline({ deliveryBaselineRef: undefined }), 'review-prior', 'the last known head');
+  assert.equal(baseline({ reviewId: 'other', deliveryBaselineRef: undefined }), undefined);
+
+  // The same reviewer then reviewed for publication, and both sessions are gone.
+  const publication = {
+    ...prior,
+    id: 'review-publication',
+    reviewId: 'gate',
+    artifactScope: 'gate',
+    deliveryBaselineRef: 'b'.repeat(40),
+  };
+  const next = reviewer(run.id, 'review-next')!;
+  const closed = { ...next.nativeSession!, closedAt: new Date().toISOString() };
+  updateRun(run.id, {
+    agentContexts: [
+      ...run.agentContexts!.filter((context) => context.role !== 'review'),
+      prior,
+      publication,
+      { ...next, nativeSession: closed },
+    ],
+  });
+  await runReplayStep({ runId: run.id, stepName: 'review' }, () => {}, {
+    startEngine: async () => {},
+  });
+  const inputs = reviewInputs(run.id);
+  assert.equal(inputs.rereviewOfContextId, 'review-prior');
+  assert.equal((inputs.reviewSelection as { mode?: string }).mode, 'warm');
+});
+
+test('a re-review starts from its own round, not an older one of the same session', async (t) => {
+  const run = setupUncertainReReview(t);
+  const [older, newer] = ['a'.repeat(40), 'b'.repeat(40)];
+  const prior = {
+    ...reviewer(run.id, 'review-prior')!,
+    runnerSessionId: 'shared-session',
+    reviewLoopNumber: 2,
+  };
+  const gateRow: ReviewStatus = {
+    id: 'gate-row',
+    runner: 'claude',
+    model: 'opus',
+    mode: 'cold',
+    verdict: 'issues',
+    unresolvedCount: 1,
+    issues: [{ file: 'a.ts', line: 1, description: 'older finding' }],
+    loopNumber: 1,
+    reviewedHeadSha: older,
+    reviewerSessionId: 'shared-session',
+    session: {
+      mode: 'cold',
+      reviewId: 'lineage',
+      continuity: 'fresh',
+      sessionId: 'shared-session',
+    },
+  };
+  const head = (context: AgentContext) =>
+    lastReviewedBaseline({
+      agentContexts: [context],
+      engineState: { publishGate: { reviews: [gateRow] } },
+    })?.headSha;
+  assert.equal(head({ ...prior, deliveryBaselineRef: newer }), newer);
+  // Without a head of its own it takes the record of its own round only.
+  assert.equal(head(prior), undefined);
+  assert.equal(head({ ...prior, reviewLoopNumber: 1 }), older);
+});
+
+test('a replay asks before it discards reviewers when the record names none', async (t) => {
+  const run = setupUncertainReReview(t);
+  const next = reviewer(run.id, 'review-next')!;
+  updateRun(run.id, {
+    agentContexts: [
+      ...run.agentContexts!,
+      { ...next, id: 'review-other', nativeSession: liveReviewer('review-other').nativeSession! },
+    ],
+  });
+  const replay = (model?: string) =>
+    runReplayStep({ runId: run.id, stepName: 'review', ...(model ? { model } : {}) }, () => {}, {
+      startEngine: async () => {},
+    });
+  await assert.rejects(replay(), /review-next, review-other.*with a runner or model named/);
+  assert.equal(stops.length, 0);
+  await replay('sonnet');
+  assert.deepEqual(stops.map((stop) => stop.contextId).sort(), ['review-next', 'review-other']);
 });

@@ -163,6 +163,7 @@ import {
   TerminalReviewArtifactError,
   terminalReviewArtifactErrorForCompletion,
 } from './terminal-result.js';
+import { isAdoptedReviewer, nameUncertainReviewer } from './uncertain-reviewer.js';
 import { UncommittedReviewFixError } from './uncommitted-fix-error.js';
 import { settleWorkerBeforeReview } from './worker-settle.js';
 
@@ -336,7 +337,11 @@ async function runNativeReviewAttempt(
   let context =
     [...(original.agentContexts ?? [])]
       .reverse()
-      .find((candidate) => isLiveNativeReviewer(candidate, contextPrefix)) ?? retry;
+      .find(
+        (candidate) =>
+          isLiveNativeReviewer(candidate, contextPrefix) ||
+          (candidate.reviewLoopNumber === loopNumber && isAdoptedReviewer(original, candidate)),
+      ) ?? retry;
   const contextId = context?.id ?? `${contextPrefix}-${randomUUID().slice(0, 8)}`;
   const recovering = Boolean(context?.nativeSession);
   const identity = reviewPRIdentity(original);
@@ -1332,7 +1337,7 @@ async function runNativeReviewAttempt(
             admit();
             return readNativeWorkerSnapshot(runId, 'review', contextId);
           });
-    primaryFailure = failure;
+    primaryFailure = nameUncertainReviewer(failure, context);
     const preserveUntouchedRetained =
       !claimedRetained &&
       !recovering &&

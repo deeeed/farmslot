@@ -281,7 +281,21 @@ test('a host crash closes cleanly idle standalone sessions and fails interrupted
     for (const id of ['running', 'waiting', 'queued', 'worker']) {
       assert.equal(after(id).state, 'failed', id);
       assert.match(after(id).recovery!, /Native host stopped\. Verify/, id);
+      assert.ok(Date.parse(after(id).hostStoppedAt!) <= Date.now(), id);
     }
+    // A host that dies before the resume succeeded leaves the time of the first stop.
+    const first = '2026-12-17T00:00:00.000Z';
+    const resuming = leftRunning('resuming', {
+      state: 'running',
+      workerManaged: true,
+      workerLeaseId: 'lease-2',
+      hostStoppedAt: first,
+    });
+    persistRecord(next, resuming);
+    const later = makeState(state.root);
+    const again = new HostStoppedSessions(later);
+    loadPersistedSessions(later, (record) => again.add(record, undefined));
+    assert.equal(later.sessions.get('resuming')!.info.hostStoppedAt, first);
   } finally {
     rmSync(state.root, { recursive: true, force: true });
   }

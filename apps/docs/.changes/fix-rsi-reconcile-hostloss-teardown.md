@@ -1,0 +1,1 @@
+- The review modes reference says what replaying a review does when the earlier session, its findings or the start of its reviewer is lost.

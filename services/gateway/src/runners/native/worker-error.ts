@@ -9,8 +9,8 @@ export interface NativeWorkerUncertainTarget {
 
 export class NativeWorkerOperationUncertainError extends Error {
   override name = 'NativeWorkerOperationUncertainError';
-  readonly contextId?: string;
-  readonly leaseId?: string;
+  contextId?: string;
+  leaseId?: string;
   constructor(
     readonly operation: 'launch' | 'delivery' | 'handoff' | 'observation' | 'stop',
     message: string,

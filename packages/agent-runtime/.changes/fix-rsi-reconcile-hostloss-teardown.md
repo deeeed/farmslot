@@ -1,0 +1,1 @@
+- A native session records when its host stopped under it, until it is resumed. Review terminals no longer start the tmux server inside a checkout.

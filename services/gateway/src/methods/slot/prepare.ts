@@ -54,6 +54,7 @@ import {
   type RunSkillsSourceOverride,
   skillsOverrideEnv,
 } from '../../host-services/skills-source-override.js';
+import { createSlotSession } from '../../host-services/slot-session.js';
 import { readTrackedFiles } from '../../host-services/tracked-files-ops.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
@@ -1883,12 +1884,7 @@ async function slotPrepareInner(
     if (tmuxR.exitCode === 0) {
       step('tmux', `tmux session ${session} exists`);
     } else {
-      await execOnSlot(
-        vars,
-        tmuxShellSnippet(
-          `new-session -d -s ${shellQuote(session)} -c ${shellQuote(vars.remoteRepo)}`,
-        ),
-      );
+      await createSlotSession(vars, session);
       step('tmux', `Created tmux session ${session}`);
     }
   }

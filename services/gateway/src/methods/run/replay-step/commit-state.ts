@@ -105,6 +105,21 @@ function applyReviewWorkspaceReplayOutputs(
   }
 }
 
+function replayStepInputs(plan: ReplayPlan, stepName: string): Record<string, unknown> | undefined {
+  if (stepName !== PS.REVIEW || !plan.replayReviewSelection) return undefined;
+  return {
+    reviewSelection: plan.replayReviewSelection,
+    ...(plan.adoptedReviewer
+      ? {
+          adoptReviewerContextId: plan.adoptedReviewer.id,
+          adoptReviewerLeaseId: plan.adoptedReviewer.nativeSession?.leaseId,
+        }
+      : {}),
+    ...(plan.reviewFallback ? { freshSessionReason: plan.reviewFallback.reason } : {}),
+    ...(plan.rereviewOfContextId ? { rereviewOfContextId: plan.rereviewOfContextId } : {}),
+  };
+}
+
 /**
  * Reset target and subsequent steps, partition decisions, reset metrics and
  * agent contexts, record replayed failures and usage receipts, and apply the
@@ -159,10 +174,7 @@ export function commitReplayState(input: CommitReplayStateInput): void {
       startedAt: undefined,
       completedAt: undefined,
       durationMs: undefined,
-      inputs:
-        existing.steps[i].name === PS.REVIEW && plan.replayReviewSelection
-          ? { reviewSelection: plan.replayReviewSelection }
-          : undefined,
+      inputs: replayStepInputs(plan, existing.steps[i].name),
       outputs: retainedMaintenanceStepOutputs(existing.steps[i].name, existing.steps[i].outputs),
       detail: undefined,
     });

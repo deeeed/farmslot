@@ -13,7 +13,7 @@ import {
 import type { ExecOnSlotOptions, ExecResult } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readSlotRow } from '../core/state.js';
-import { tmuxSessionCandidates } from '../core/tmux.js';
+import { TMUX_SERVER_CWD, tmuxSessionCandidates } from '../core/tmux.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { forgetNodeLinkTmux, nodeLinkTmuxBinary } from '../fleet/node-link-tmux.js';
 import { loadPoolConfigs } from '../fleet/state.js';
@@ -191,7 +191,7 @@ export async function ensureLinkedTmuxSession(
     }
   }
   const created = await execArgv(vars, [binary, 'new-session', '-d', '-s', session, '-c', cwd], {
-    ...linkedTmuxOptions(cwd),
+    ...linkedTmuxOptions(TMUX_SERVER_CWD),
     nodeLinkMode: 'durable',
   });
   // Another subscribe may have created it since the probe.

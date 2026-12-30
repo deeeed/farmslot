@@ -16,6 +16,7 @@ import { loadSlotVars } from '../../core/config.js';
 import { EVAL_REVIEW_SCOPE } from '../../evals/fix-turn.js';
 import { normalizeRunner } from '../../runners/registry.js';
 import { getRun } from '../../runs/store.js';
+import { replayedRereview } from '../replay-continuation.js';
 import {
   refundedNativeReviewer,
   type ReReviewContinuation,
@@ -58,6 +59,7 @@ export interface ReviewExecutionPlan {
   reviewTimeoutMs: number;
   retryOf: ReReviewContinuation | undefined;
   refunded: AgentContext | undefined;
+  rereview: ReReviewContinuation | undefined;
 }
 
 function resolveEffortAndReviewId(opts: {
@@ -198,7 +200,7 @@ export async function prepareReviewExecutionPlan(
   const mode = evalJudge
     ? 'cold'
     : resolveReviewMode({ explicitMode: options.mode, defaultMode: config.mode });
-  const { effort, reviewId } = resolveEffortAndReviewId({
+  const { effort, reviewId: requestedReviewId } = resolveEffortAndReviewId({
     run,
     runId,
     evalJudge,
@@ -217,6 +219,11 @@ export async function prepareReviewExecutionPlan(
     debugReviewLog(`[review] run ${runId.slice(0, 8)} — no task dir found`);
     return { skipped: { skipped: true, reason: 'no-task-dir', retryCount: 0 } };
   }
+
+  const { reviewId, rereview } = (await replayedRereview(run, vars, taskDir, {
+    ...options,
+    mode,
+  })) ?? { reviewId: requestedReviewId, rereview: options.rereview };
 
   const { retryOf, refunded } = findRefundedReviewerForPlan({
     run,
@@ -249,6 +256,7 @@ export async function prepareReviewExecutionPlan(
       artifactScope,
       mode,
       reviewId,
+      rereview,
       reviewTimeoutMs,
       retryOf,
       refunded,

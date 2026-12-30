@@ -1,0 +1,3 @@
+- A review whose native reviewer could not be confirmed as started now asks what to do. Replay reattaches to that reviewer and takes its verdict instead of refusing with `session-unavailable`; when the earlier review session cannot be continued, a fresh one reviews the changes since that round, or says when that round's findings are gone and a COLD review is needed.
+- A blind trial whose native host stops now waits 15 minutes for `farmslot run resume` instead of failing within a minute, and shows the deadline. Other runs go straight to their operator.
+- A tmux log pipe left in one slot's checkout no longer blocks that slot's cleanup, and gateway-started tmux servers no longer run inside a checkout.

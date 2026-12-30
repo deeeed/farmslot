@@ -100,6 +100,11 @@ export interface PriorSlotReleaseRequest {
   expectedRunId: string;
 }
 
+export interface ReplayReviewFallback {
+  reason: string;
+  selection: ReturnType<typeof parseReviewSelection> | undefined;
+}
+
 export interface ResolvedReplayInput {
   initialNativeStatus: RunStatus | undefined;
   hasWorkerRunnerOverride: boolean;
@@ -108,6 +113,12 @@ export interface ResolvedReplayInput {
   clearReplayEffort: boolean;
   replaySession: ReturnType<typeof reviewSessionForReplay>;
   recoveredFix: AgentContext | undefined;
+  /** A reviewer whose start stayed unconfirmed; the replay takes its result over. */
+  adoptedReviewer: AgentContext | undefined;
+  /** The prior round's session is gone; a fresh one reviews instead. */
+  reviewFallback: ReplayReviewFallback | undefined;
+  /** The round whose reviewed head and findings a fresh session starts from. */
+  rereviewOfContextId: string | undefined;
   replayReviewSelection: ReturnType<typeof parseReviewSelection> | undefined;
   startedFromDone: boolean;
   triggeredBy: 'auto-recovery' | 'operator';
