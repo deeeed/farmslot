@@ -1,6 +1,6 @@
 // A real tmux server started in a checkout, logging another slot's pane, read with the real census.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,20 +23,34 @@ const read = (command: string, ...args: string[]) =>
   execFileSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const cwdOf = (pid: string) => read('lsof', '-a', '-d', 'cwd', '-Fpn', '-p', pid);
 
-const sandbox = process.env.FARMSLOT_TMUX_SANDBOX;
-const skip = !sandbox && 'needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)';
+const tmuxSandbox = process.env.FARMSLOT_TMUX_SANDBOX;
+const skip = !tmuxSandbox && 'needs the test runner tmux sandbox (FARMSLOT_TMUX_SANDBOX)';
+
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** A checkout, and commands to this file's own tmux server run from inside it. */
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmux-log-pipe-')));
   const repo = path.join(root, 'slot');
   mkdirSync(repo);
-  t.after(() => {
-    spawnSync('tmux', ['-S', sandbox!, 'kill-server'], { stdio: 'ignore' });
-    rmSync(root, { recursive: true, force: true });
-  });
   const tmux = (...args: string[]) =>
-    execFileSync('tmux', ['-S', sandbox!, ...args], { cwd: repo, encoding: 'utf8' }).trim();
+    execFileSync('tmux', ['-S', tmuxSandbox!, ...args], { cwd: repo, encoding: 'utf8' }).trim();
+  t.after(async () => {
+    // The server ends with its last session. The next test starts its own, somewhere else.
+    const server = Number(tmux('display-message', '-p', '#{pid}'));
+    for (const session of tmux('list-sessions', '-F', '#{session_name}').split('\n'))
+      tmux('kill-session', '-t', session);
+    for (let i = 0; i < 100 && running(server); i += 1) await delay(20);
+    rmSync(root, { recursive: true, force: true });
+    assert.equal(running(server), false, 'the tmux server ended');
+  });
   return { root, repo, tmux };
 }
 
