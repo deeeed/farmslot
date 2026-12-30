@@ -1,6 +1,6 @@
 # Sourced by deploy-node.sh, never run on its own. Where an update finds the node
 # token when no --node-token-file was given. Needs the deploy's `run`, REMOTE_OS,
-# REMOTE_HOME, REMOTE_DIR, PLIST_NAME and UNIT_NAME. A token is only ever captured
+# REMOTE_HOME, REMOTE_DIR, TARGET_HOME, PLIST_NAME and UNIT_NAME. A token is only ever captured
 # into a variable, never printed by these functions.
 source "$(dirname "${BASH_SOURCE[0]}")/systemd-unit-env.sh"
 
@@ -54,7 +54,8 @@ node_env_token_file() {
 }
 
 # The FARMSLOT_NODE_TOKEN the target's existing service definition carries, if any:
-# the launchd plist on macOS, the systemd unit elsewhere (its effective assignment).
+# the launchd plist on macOS, elsewhere the systemd unit (its effective assignment, whether in
+# its EnvironmentFile= or inline as older deploys wrote it).
 service_definition_node_token() {
   if [[ "$REMOTE_OS" == Darwin ]]; then
     local plist key
@@ -66,4 +67,19 @@ service_definition_node_token() {
   else
     systemd_unit_env_value "$REMOTE_HOME/.config/systemd/user/${UNIT_NAME}.service" FARMSLOT_NODE_TOKEN
   fi
+}
+
+# The private file a systemd unit reads the token from. `systemctl cat` and `systemctl show`
+# print a unit's Environment= lines, so the token never goes into the unit itself.
+systemd_node_token_file() { printf '%s/node-token.env' "$TARGET_HOME"; }
+
+# write_systemd_node_token_file <token>: writes that file, 0600 from its first byte, replacing it atomically.
+write_systemd_node_token_file() {
+  local file dir
+  file=$(printf '%q' "$(systemd_node_token_file)")
+  dir=$(printf '%q' "$TARGET_HOME")
+  # Quoted for an environment file: only these four characters are escaped, and % is literal.
+  # The token crosses on stdin, never in an argument list.
+  printf 'FARMSLOT_NODE_TOKEN="%s"\n' "$(printf '%s' "$1" | sed 's/[\\"`$]/\\&/g')" |
+    run "(umask 077; mkdir -p $dir && private_tmp=\$(mktemp $file.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" $file && trap - EXIT)"
 }

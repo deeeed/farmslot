@@ -199,6 +199,8 @@ EOF
   chmod +x "$LEGACY_LINK_DIR/capture-helper"
   ln -sf "$LEGACY_LINK_DIR/capture-helper" "$LOCAL_DEPLOY_HOME/.local/bin/legacy-capture-link"
   /usr/bin/plutil -replace EnvironmentVariables.CAPTURE_HELPER_PATH -string "$LOCAL_DEPLOY_HOME/.local/bin/legacy-capture-link" "$LOCAL_PLIST"
+  # The plist carries the node token: a redeploy closes a mode someone opened and prints no token.
+  chmod 644 "$LOCAL_PLIST"
   HOME="$LOCAL_DEPLOY_HOME" \
   PATH="$STUB_REPO/bin:$NODE_DIR:$PATH" \
   LAUNCHCTL_STATE_FILE="$WORK/launchctl-loaded" \
@@ -209,7 +211,10 @@ EOF
   FARMSLOT_PROJECTS_DIR="$WORK/projects" \
   FARMSLOT_NODE_PATH="$FAKE_LOCAL_NODE" \
   FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="" \
-  bash "$STUB_REPO/scripts/deploy-node.sh" "$(hostname -s)" 127.0.0.1 --no-node-token </dev/null >/dev/null 2>&1
+  bash "$STUB_REPO/scripts/deploy-node.sh" "$(hostname -s)" 127.0.0.1 --node-token-file "$WORK/node-token" </dev/null >"$WORK/local-redeploy.log" 2>&1
+  [ "$(stat -f %Lp "$LOCAL_PLIST")" = 600 ] || fail "local plist mode is $(stat -f %Lp "$LOCAL_PLIST"), expected 600"
+  grep -q '<string>fixture-token</string>' "$LOCAL_PLIST" || fail "local plist does not carry the node token"
+  if grep -q fixture-token "$WORK/local-redeploy.log"; then fail "the deploy printed the node token"; fi
   migrated_helper="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["CAPTURE_HELPER_PATH"])' "$LOCAL_PLIST")"
   expected_helper="$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@farmslot/capture-helper/native/capture-helper"
   [ "$migrated_helper" = "$expected_helper" ] || fail "legacy symlink did not migrate: got '$migrated_helper', expected '$expected_helper'"

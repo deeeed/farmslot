@@ -1265,8 +1265,17 @@ test('deploy-node leaves the CLI as is on a local deploy by default', (t) => {
 // with no token. launchd kept the loaded job until its next bootstrap, then the
 // node failed gateway authentication with token_missing (macwork, Nov 22 -> 24).
 const unitPath = (fixture) => path.join(fixture.home, '.config/systemd/user/farmslot-node.service');
-const unitToken = (fixture) =>
-  /^Environment="FARMSLOT_NODE_TOKEN=(.*)"$/m.exec(fs.readFileSync(unitPath(fixture), 'utf8'))?.[1];
+const tokenFilePath = (fixture) => path.join(fixture.home, '.farmslot/node-token.env');
+/** The token a deployed unit gives the node: only ever through its private EnvironmentFile. */
+const unitToken = (fixture) => {
+  const unit = fs.readFileSync(unitPath(fixture), 'utf8');
+  assert.doesNotMatch(unit, /FARMSLOT_NODE_TOKEN/, 'the unit never holds the token');
+  const file = /^EnvironmentFile=(.*)$/m.exec(unit)?.[1];
+  if (file === undefined) return undefined;
+  assert.equal(file, tokenFilePath(fixture));
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  return /^FARMSLOT_NODE_TOKEN="(.*)"\n$/.exec(fs.readFileSync(file, 'utf8'))?.[1];
+};
 
 test('a local deploy keeps the node token the existing service definition carries', (t) => {
   const fixture = cliFixture(t);
@@ -1310,8 +1319,13 @@ test("a member's node installs and leaves beside the nodes already on the machin
   assert.doesNotMatch(output, /fixture-member-secret/);
   const [unit] = fs.readdirSync(units).filter((name) => !before.includes(name));
   const definition = fs.readFileSync(path.join(units, unit), 'utf8');
-  for (const value of ['sam-mbp', 'wss://farm.example', 'gh-1', 'fixture-member-secret'])
+  for (const value of ['sam-mbp', 'wss://farm.example', 'gh-1'])
     assert.ok(definition.includes(value), value);
+  assert.ok(!definition.includes('fixture-member-secret'));
+  const tokenFile = path.join(memberHome, 'node-token.env');
+  assert.ok(definition.includes(`\nEnvironmentFile=${tokenFile}\n`));
+  assert.equal(fs.readFileSync(tokenFile, 'utf8'), 'FARMSLOT_NODE_TOKEN="fixture-member-secret"\n');
+  assert.equal(fs.statSync(tokenFile).mode & 0o777, 0o600);
 
   const operatorHome = path.join(fixture.home, 'operator');
   fixture.write('home/operator/config/instance.json', '{"layout":2,"name":"ops"}');
@@ -1320,6 +1334,7 @@ test("a member's node installs and leaves beside the nodes already on the machin
   assert.ok(fs.existsSync(path.join(units, unit)), 'a dry run removes nothing');
   deploy(memberHome, '--remove-service');
   assert.deepEqual(fs.readdirSync(units), before);
+  assert.equal(fs.existsSync(tokenFile), false, 'the credential leaves with the service');
   for (const name of kept)
     assert.equal(
       fs.readFileSync(path.join(fixture.home, name), 'utf8'),
@@ -1471,8 +1486,8 @@ test('a remote update reads the token systemd uses, whatever valid assignment fo
     ].join('\n'),
   );
   const output = fixture.deploy({ nodeTokenFile: false });
-  // Written back with its literal % escaped, so systemd reads the same token again.
-  assert.equal(unitToken(fixture), 'fixture%%current');
+  // An environment file has no specifiers: the % is written as it is.
+  assert.equal(unitToken(fixture), 'fixture%current');
   assert.doesNotMatch(output, /fixture-rotated-out|fixture-also-out|fixture%%?current/);
   const reread = sourceNodeToken('service_definition_node_token', {
     REMOTE_OS: 'Linux',
@@ -1480,6 +1495,75 @@ test('a remote update reads the token systemd uses, whatever valid assignment fo
     UNIT_NAME: 'farmslot-node',
   });
   assert.equal(reread.trimEnd(), 'fixture%current');
+});
+
+// systemctl cat and show print a unit's Environment= lines to whoever asks.
+test('an update moves an inline systemd token into a private EnvironmentFile and keeps it there', (t) => {
+  const fixture = cliFixture(t);
+  const token = 'fix\\tu"re$to%ken`';
+  fixture.write(
+    'home/.config/systemd/user/farmslot-node.service',
+    '[Service]\nEnvironment="FARMSLOT_NODE_TOKEN=fix\\\\tu\\"re$to%%ken`"\n',
+  );
+  const carried = () =>
+    sourceNodeToken('service_definition_node_token', {
+      REMOTE_OS: 'Linux',
+      REMOTE_HOME: fixture.home,
+      UNIT_NAME: 'farmslot-node',
+    });
+  assert.equal(carried(), token);
+  const migrated = fixture.deploy({ nodeTokenFile: false });
+  assert.equal(unitToken(fixture), 'fix\\\\tu\\"re\\$to%ken\\`');
+  assert.equal(carried(), token);
+
+  // The next update finds it in that file, and closes a mode someone opened.
+  fs.chmodSync(tokenFilePath(fixture), 0o644);
+  const kept = fixture.deploy({ nodeTokenFile: false });
+  assert.equal(unitToken(fixture), 'fix\\\\tu\\"re\\$to%ken\\`');
+  assert.equal(carried(), token);
+  for (const output of [migrated, kept]) {
+    assert.match(output, /keeping the node token the existing service definition carries/);
+    assert.ok(!output.includes('re$to'), 'the token is never printed');
+  }
+  assert.deepEqual(
+    fs.readdirSync(path.dirname(tokenFilePath(fixture))).filter((name) => /token/.test(name)),
+    ['node-token.env'],
+    'no temporary copy stays behind',
+  );
+});
+
+test('an EnvironmentFile token is read as systemd reads it', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'node-token-envfile-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const units = path.join(home, '.config/systemd/user');
+  fs.mkdirSync(units, { recursive: true });
+  const inline = 'Environment="FARMSLOT_NODE_TOKEN=inline"';
+  const read = (unit, files) => {
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(home, name), text);
+    fs.writeFileSync(path.join(units, 'farmslot-node.service'), `[Service]\n${unit}\n`);
+    return sourceNodeToken('service_definition_node_token', {
+      HOME: home,
+      REMOTE_OS: 'Linux',
+      REMOTE_HOME: home,
+      UNIT_NAME: 'farmslot-node',
+    });
+  };
+  const from = (text) => read(`EnvironmentFile=${home}/a.env`, { 'a.env': text });
+  for (const [text, token] of [
+    ['FARMSLOT_NODE_TOKEN=plain\n', 'plain'],
+    ['# note \n; note\nOTHER=1\nFARMSLOT_NODE_TOKEN = spaced%h \nLAST=2', 'spaced%h'],
+    ["FARMSLOT_NODE_TOKEN='sin\\gle\"'", 'sin\\gle"'],
+    ['FARMSLOT_NODE_TOKEN="dou\\ble\\""', 'dou\\ble"'],
+    ['FARMSLOT_NODE_TOKEN=old\nFARMSLOT_NODE_TOKEN=new\n', 'new'],
+    ['export FARMSLOT_NODE_TOKEN=not-a-name-systemd-takes\n', ''],
+  ])
+    assert.equal(from(text), token, JSON.stringify(text));
+  const files = { 'a.env': 'FARMSLOT_NODE_TOKEN=a\n', 'b.env': 'FARMSLOT_NODE_TOKEN=b\n' };
+  // A file wins over an inline value wherever it stands; the last file wins.
+  assert.equal(read(`EnvironmentFile=%h/a.env\n${inline}`, files), 'a');
+  assert.equal(read(`EnvironmentFile=%h/a.env\nEnvironmentFile=-%h/b.env`, files), 'b');
+  assert.equal(read(`EnvironmentFile=%h/a.env\nEnvironmentFile=\n${inline}`, files), 'inline');
+  assert.equal(read(`EnvironmentFile=-%h/missing.env\n${inline}`, files), 'inline');
 });
 
 test('a remote update refuses a blank token in the existing service definition', (t) => {
@@ -1498,7 +1582,12 @@ test('a remote update refuses a blank token in the existing service definition',
       return true;
     },
   );
-  assert.equal(unitToken(fixture), '  ', 'the service definition is untouched');
+  assert.equal(
+    fs.readFileSync(unitPath(fixture), 'utf8'),
+    '[Service]\nEnvironment="FARMSLOT_NODE_TOKEN=  "\n',
+    'the service definition is untouched',
+  );
+  assert.equal(fs.existsSync(tokenFilePath(fixture)), false);
 });
 
 test('a .env the node cannot read stops the token lookup instead of reading as no token', (t) => {

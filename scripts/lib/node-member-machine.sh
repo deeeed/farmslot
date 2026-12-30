@@ -38,7 +38,7 @@ refuse_registered_machine() {
   fi
 }
 
-# Stops the selected home's service and removes its definition, which carries the credential.
+# Stops the selected home's service and removes its definition and the credential it carries.
 remove_node_service() {
   if [[ "$TARGET_IS_LOCAL" != true ]]; then
     echo '[deploy] ERROR: --remove-service works on this machine only' >&2
@@ -65,6 +65,7 @@ remove_node_service() {
       rm -f "$unit"
       systemctl --user daemon-reload
     fi
+    rm -f "$TARGET_HOME/node-token.env"
   fi
   echo "[deploy] removed the node service of $TARGET_HOME"
 }
