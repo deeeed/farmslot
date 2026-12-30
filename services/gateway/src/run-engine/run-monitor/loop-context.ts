@@ -99,6 +99,8 @@ export interface MonitorLoopContext {
   warnedNoSignalPath: boolean;
   lastArtifactContractMessage: string | null;
   artifactContractNotice: ArtifactContractNotice;
+  /** The last stall was held because the slot's host has no outbound network. */
+  heldForHostEgress?: boolean;
 }
 
 export function armSignalPromise(ctx: MonitorLoopContext): void {

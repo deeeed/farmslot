@@ -9,6 +9,7 @@ import type {
   NodeProcessSample,
 } from '@farmslot/protocol';
 import { collectDiskMetrics, farmDiskPaths } from '@farmslot/protocol/node/disk-volumes';
+import { readEgressHealth } from '@farmslot/protocol/node/egress-probe';
 import { collectTcpMetrics } from '@farmslot/protocol/node/tcp-metrics';
 
 import { getProviderCliHealth } from './provider-cli-health.js';
@@ -447,6 +448,7 @@ export async function collectMetrics(
     thermalPressure,
     resourceWatches: getResourceWatchRuntimeStats(),
     tcp,
+    egress: readEgressHealth(),
     collectedAt: new Date().toISOString(),
   };
 }

@@ -314,6 +314,21 @@ export interface NodeDiskVolume {
   usedPercent: number;
 }
 
+/** One outbound reachability probe; a failure names the stage it stopped at and an error code. */
+export interface NodeEgressTarget {
+  target: string;
+  ok: boolean;
+  stage?: 'dns' | 'connect' | 'tls';
+  error?: string;
+}
+
+/** Outbound network health of a host: `down` when no probe target answered. */
+export interface NodeEgressHealth {
+  status: 'ok' | 'degraded' | 'down';
+  targets: NodeEgressTarget[];
+  checkedAt: string;
+}
+
 export interface NodeSystemMetrics {
   cpuPercent: number; // 0-100
   memoryPercent: number; // 0-100
@@ -335,6 +350,8 @@ export interface NodeSystemMetrics {
   thermalPressure?: ThermalPressure; // macOS only
   resourceWatches?: ResourceWatchRuntimeStats;
   tcp?: NodeTcpMetrics;
+  /** Outbound network canary; absent when it is off or has not finished its first check. */
+  egress?: NodeEgressHealth;
   collectedAt: string;
 }
 

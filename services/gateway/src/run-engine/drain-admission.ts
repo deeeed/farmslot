@@ -8,6 +8,7 @@ import { admitDisruptiveStep, isDisruptiveStep } from '../core/gateway-drain.js'
 import { isGatewayShuttingDown } from '../core/gateway-shutdown.js';
 import { getRun, updateRunStep } from '../runs/store.js';
 
+import { holdForHostEgress } from './host-egress-hold.js';
 import { runSupersededSince } from './run-generation.js';
 
 const releaseNothing = () => {};
@@ -63,6 +64,14 @@ export async function withStepDrainAdmission<T>(
 ): Promise<T> {
   if (!isDisruptiveStep(step)) return work();
   const machine = await runMachine(runId);
+  // Before the census, so an outage never keeps a drain from finishing.
+  if (
+    step === S.DISPATCH &&
+    !(await holdForHostEgress(runId, step, machine, broadcast, () =>
+      stepStillWanted(runId, generation),
+    ))
+  )
+    return abandoned;
   const release = await admitOnMachine(runId, step, machine, generation, broadcast);
   if (!release) return abandoned;
   const admission: StepAdmission = {

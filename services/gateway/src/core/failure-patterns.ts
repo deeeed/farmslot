@@ -20,6 +20,13 @@ const PATTERNS: FailurePattern[] = [
     re: /Dispatch refused \(infra\):.*dispatch disk floor/,
   },
   {
+    // The gateway's own refusal before a claim, or prepare's (prepare/prepare-device.ts).
+    id: 'slot-device-missing',
+    category: 'infra',
+    confidence: 'high',
+    re: /(?:Simulator|AVD) '[^']+' (?:not found|unavailable) on .*Slot \S+ declares it/,
+  },
+  {
     id: 'devserver-crashed',
     category: 'infra',
     confidence: 'high',

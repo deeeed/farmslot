@@ -1,10 +1,19 @@
 // Phase and event handlers for the run-monitor polling loop.
-import { Events, type MonitorViolation, type Run, type WorkerSignal } from '@farmslot/protocol';
+import {
+  Events,
+  type MonitorViolation,
+  PipelineSteps,
+  type Run,
+  type WorkerSignal,
+} from '@farmslot/protocol';
 
+import { reportGatewayWarning } from '../../chat/copilot-observer.js';
 import { loadSlotVars } from '../../core/config.js';
+import { hostEgressBlocker } from '../../fleet/egress-gate.js';
+import { getCachedFleet } from '../../fleet/state.js';
 import { isArtifactOnlyRun } from '../../run-completion/orchestrator.js';
 import { runnerTmuxNudgeUnsupportedDescription } from '../../runners/registry.js';
-import { getRun, updateRun } from '../../runs/store.js';
+import { getRun, updateRun, updateRunStep } from '../../runs/store.js';
 import { workerQuestionHandoffDescription } from '../worker-question.js';
 
 import { waitForMonitorDecision } from './decisions.js';
@@ -281,6 +290,28 @@ async function handleInteractivePrCompleteViolation(
   return null;
 }
 
+/**
+ * A worker on a host without outbound network is stalled by the host: a nudge would only start a
+ * turn whose API calls fail, and would disqualify a trial. Records the hold once per outage.
+ */
+function heldForHostEgress(ctx: MonitorLoopContext, v: MonitorViolation): boolean {
+  const machine = getCachedFleet()?.slots.find((slot) => slot.slot === ctx.slotId)?.machine;
+  const reason = machine ? hostEgressBlocker(machine) : null;
+  const first = reason !== null && !ctx.heldForHostEgress;
+  ctx.heldForHostEgress = reason !== null;
+  if (first) {
+    const warning = `Run ${ctx.runId.slice(0, 8)} on ${ctx.slotId}: ${v.type} nudge held, ${reason}`;
+    reportGatewayWarning('run.host-egress', warning);
+    const step = getRun(ctx.runId)?.steps.find(({ name }) => name === PipelineSteps.MONITOR);
+    if (step)
+      updateRunStep(ctx.runId, PipelineSteps.MONITOR, {
+        outputs: { ...step.outputs, hostEgressWarning: `${v.timestamp} ${warning}` },
+      });
+    broadcastMonitorEvent(Events.RUN_UPDATED, { run: getRun(ctx.runId) });
+  }
+  return reason !== null;
+}
+
 async function handleStallViolation(
   ctx: MonitorLoopContext,
   v: MonitorViolation,
@@ -298,6 +329,8 @@ async function handleStallViolation(
     );
     return null;
   }
+  // Before the nudge budget: an outage must not end a trial or raise a max-nudges card either.
+  if (heldForHostEgress(ctx, v)) return null;
   if (
     latestRun.engineState?.evalExperiment?.blind &&
     isArtifactOnlyRun(latestRun) &&

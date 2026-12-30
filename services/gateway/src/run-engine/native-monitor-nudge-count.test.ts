@@ -71,7 +71,15 @@ mock.module('../runners/native/node.js', {
 const { freezeEvalFirstOutputPackage, finalizeEvalResultPackageForRun } =
   await import('../evals/package-store.js');
 const { firstOutputFixture } = await import('../evals/first-output.test-support.js');
-const { createRun, getRun, runsDirectory, updateRun } = await import('../runs/store.js');
+const { createRun, getRun, runsDirectory, updateRun, updateRunStep } =
+  await import('../runs/store.js');
+const { getRecentEvents } = await import('../chat/copilot-observer.js');
+const { updateMachineMetrics } = await import('../fleet/node-health.js');
+const { loadFleetStatus } = await import('../fleet/state.js');
+const { resolveMonitorConfig } = await import('./run-monitor/config.js');
+const { createMonitorLoopContext } = await import('./run-monitor/loop-context.js');
+const { handleSingleViolation } = await import('./run-monitor/loop-handlers.js');
+const { buildInitialMonitorState } = await import('./run-monitor/state-persistence.js');
 const { NodeRequestNotAcceptedError } = await import('../fleet/node-transport-errors.js');
 const { sendNudge } = await import('./run-monitor/nudges.js');
 const { initRunMonitor } = await import('./run-monitor/runtime.js');
@@ -293,4 +301,71 @@ test('a native nudge that was not attempted is not counted and leaves the trial 
   assert.equal(violation.nudgeSent, null);
   assert.deepEqual(broadcasts, []);
   assert.equal((await eligibility(runId))?.status, 'eligible');
+});
+
+test('a host without outbound network holds stuck nudges, even past the budget, until it recovers', async (t) => {
+  const runId = monitoredRun(t);
+  updateRunStep(runId, 'monitor', { status: 'running' });
+  writeFileSync(
+    statusFile,
+    JSON.stringify({ slots: [{ slot: SLOT, machine: 'nudge-host', current_run_id: runId }] }),
+  );
+  await loadFleetStatus(true);
+  const report = (status: 'ok' | 'down') =>
+    updateMachineMetrics('nudge-host', {
+      cpuPercent: 5,
+      memoryPercent: 5,
+      memoryUsedGb: 1,
+      memoryTotalGb: 16,
+      diskPercent: 5,
+      loadAvg1: 0,
+      loadAvg5: 0,
+      collectedAt: new Date().toISOString(),
+      egress: {
+        status,
+        checkedAt: new Date().toISOString(),
+        targets: [
+          status === 'ok'
+            ? { target: 'api.example:443', ok: true }
+            : { target: 'api.example:443', ok: false, stage: 'dns', error: 'ENOTFOUND' },
+        ],
+      },
+    });
+  snapshot = workerSnapshot('idle');
+  reply = { state: 'accepted', submitted: true, accepted: true };
+  const config = resolveMonitorConfig(undefined, 'nudge-count');
+  const ctx = createMonitorLoopContext({
+    runId,
+    slotId: SLOT,
+    signal: new AbortController().signal,
+    initialRun: getRun(runId)!,
+    config,
+    terminalContract: null,
+    state: buildInitialMonitorState(undefined, Date.now()),
+    gateWaitMs: 0,
+    observations: {},
+  });
+  const stall = () => handleSingleViolation(ctx, stuck(), 'idle');
+  const held = () => getRecentEvents(200).filter((event) => event.type === 'run.host-egress');
+
+  report('down');
+  assert.equal(await stall(), null);
+  assert.equal(await stall(), null);
+  updateRun(runId, { metrics: { ...getRun(runId)!.metrics, nudgeCount: config.maxNudges } });
+  assert.equal(await stall(), null, 'no max-nudges card while the host is down');
+  assert.equal(getRun(runId)?.decisions.length, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(held().length, 1, 'one warning per outage');
+  assert.match(
+    String(
+      getRun(runId)?.steps.find((step) => step.name === 'monitor')?.outputs?.hostEgressWarning,
+    ),
+    /stuck nudge held, host nudge-host has no outbound network \(api\.example:443 dns ENOTFOUND\)/,
+  );
+
+  updateRun(runId, { metrics: { ...getRun(runId)!.metrics, nudgeCount: 0 } });
+  report('ok');
+  assert.equal(await stall(), null);
+  assert.equal(sent.length, 1);
+  assert.equal(getRun(runId)?.metrics.nudgeCount, 1);
 });

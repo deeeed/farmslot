@@ -65,6 +65,7 @@ import {
   resolveSandboxPorts,
   siblingPortsFromDevServer,
 } from '../../prepare/farmslot-port-provisioning.js';
+import { checkPrepareDevice } from '../../prepare/prepare-device.js';
 import { BLIND_REVIEW_PROFILE } from '../../prepare/prepare-profile-config.js';
 import { createMissingReplayBranch } from '../../prepare/replay-missing-branch.js';
 import { projectPinsPrepare } from '../../projects/pinned-prepare-policy.js';
@@ -131,7 +132,6 @@ import {
   prepareSilenceNotice,
   runPrepareCommand,
 } from './prepare-command.js';
-import { checkPrepareDevice } from './prepare-device.js';
 import { openDevServerLogTailWindow, resolveDevServerLogPath } from './prepare-devserver-log.js';
 import { createPrepareGitMutations } from './prepare-git-mutations.js';
 import { createPrepareGitTimer } from './prepare-git-timing.js';

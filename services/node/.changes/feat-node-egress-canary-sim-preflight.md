@@ -1,0 +1,1 @@
+- Nodes check their outbound network about once a minute: DNS, TCP and a TLS handshake to `github.com` and `api.anthropic.com`, with nothing sent. Set `FARMSLOT_EGRESS_TARGETS` (up to three `host[:port]`, comma-separated) to check other hosts, or `FARMSLOT_EGRESS_CANARY=0` to turn it off.
