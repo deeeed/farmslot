@@ -15,6 +15,12 @@ import kotlin.concurrent.thread
 internal class VideoOutput(private val onCodecLost: (MediaCodec) -> Unit) {
   private val lock = Any()
 
+  /**
+   * Held for the whole of a codec's release. A second `MediaCodec.release()` returns at once while
+   * the first still runs, so only this lock shows that the codec is gone. Taken after [lock].
+   */
+  private val releaseLock = Any()
+
   /** The view's surface, from the moment it exists until the moment it starts to go. */
   @Volatile private var wanted: Surface? = null
 
@@ -26,7 +32,7 @@ internal class VideoOutput(private val onCodecLost: (MediaCodec) -> Unit) {
   private var placeholderTexture: SurfaceTexture? = null
   private var placeholder: Surface? = null
 
-  /** Tests make the codec hang here, inside the lock. */
+  /** Tests make the codec hang here, inside the locks. */
   var beforeMove: () -> Unit = {}
   var beforeRelease: (MediaCodec) -> Unit = {}
 
@@ -57,7 +63,7 @@ internal class VideoOutput(private val onCodecLost: (MediaCodec) -> Unit) {
     if (safe.await(DETACH_LIMIT_MS, TimeUnit.MILLISECONDS)) return
     val stuck = codec
     thread(name = "farmslot-video-watchdog") {
-      stuck?.release()
+      stuck?.let(::letGo)
       safe.countDown()
       stuck?.let(onCodecLost)
     }
@@ -74,7 +80,7 @@ internal class VideoOutput(private val onCodecLost: (MediaCodec) -> Unit) {
       moving.setOutputSurface(placeholder())
     } catch (_: RuntimeException) {
       // The codec failed, was released or cannot use the placeholder. Without it nothing renders, and the engine starts another.
-      moving.release()
+      letGo(moving)
       onCodecLost(moving)
     }
   }
@@ -99,12 +105,18 @@ internal class VideoOutput(private val onCodecLost: (MediaCodec) -> Unit) {
 
   fun release(old: MediaCodec) {
     synchronized(lock) {
-      // Known to the watchdog until it is gone. A second release waits for the first one.
-      beforeRelease(old)
-      old.release()
+      // Known to the watchdog until it is gone.
+      letGo(old)
       if (codec === old) codec = null
     }
   }
+
+  /** Returns once the codec is gone, whoever began its release. */
+  private fun letGo(old: MediaCodec) =
+    synchronized(releaseLock) {
+      beforeRelease(old)
+      old.release()
+    }
 
   /** After the last codec is released. */
   fun close() {

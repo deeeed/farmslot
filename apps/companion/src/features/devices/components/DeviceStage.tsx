@@ -67,15 +67,14 @@ function TouchLayer({ video, control, onTouching }: DeviceStageProps) {
   const { gesture } = control;
   const painted = video.inputFrame;
   const size = useRef({ width: 0, height: 0 });
-  const { captureGen, geomGen } = painted ?? {};
 
-  // A rotation under the finger, losing live video or leaving the screen lifts it.
+  // Another picture under the finger, losing live video or leaving the screen lifts it.
   useEffect(
     () => () => {
       gesture.cancel();
       onTouching(false);
     },
-    [gesture, captureGen, geomGen, onTouching],
+    [gesture, painted, onTouching],
   );
 
   if (!painted) return null;

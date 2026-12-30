@@ -24,6 +24,7 @@ export function inputPacket(painted: PaintedFrame, event: DeviceInputEvent): Dev
 const samePicture = (a: PaintedFrame, b: PaintedFrame) =>
   a.captureGen === b.captureGen &&
   a.geomGen === b.geomGen &&
+  a.geometryTrusted === b.geometryTrusted &&
   a.width === b.width &&
   a.height === b.height;
 

@@ -23,6 +23,8 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   /** The mailbox's next frame, or one the codec asked to have again. */
   private class Input(val item: QueuedFrame) {
     val unit = AccessUnit(item.frame.payload)
+    /** The codec refused it once; a second refusal is an error. */
+    var retried = false
   }
 
   private class Decoding(val item: QueuedFrame, val submittedAt: Long)
@@ -45,6 +47,9 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   /** Tests drop the confirmation the platform would give. */
   @Volatile var withholdsRendered = false
 
+  /** Tests refuse a frame here, as the codec can. */
+  @Volatile var beforeSubmit: (StreamFrame) -> Unit = {}
+
   private val mailbox = FrameMailbox()
   private val drainQueued = AtomicBoolean()
   private val stats = PlayerStats(System.nanoTime())
@@ -66,6 +71,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   private var size = 0 to 0
   private var lastPtsUs = 0L
   private var presentQueued = false
+  /** The codec itself reported a transient error and has produced nothing since. */
   private var retriedTransient = false
 
   private var hosted = false
@@ -156,6 +162,12 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     while (active && !ended && !pausedForRetry) {
       val refused = again
       if (refused != null) {
+        if (mailbox.peek()?.frame?.keyFrame == true) {
+          // A keyframe replaces what the codec never took.
+          again = null
+          mailbox.finished(refused.item)
+          continue
+        }
         val index = inputs.removeFirstOrNull() ?: break
         again = null
         if (!submit(refused, index)) break
@@ -202,6 +214,8 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
       return false
     }
     if (decoder == null) {
+      // First out of the mailbox, which would keep a waiting keyframe and offer it forever.
+      take(input)
       mailbox.decoderLost()
       return false
     }
@@ -231,6 +245,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     // Identifies the frame in later callbacks, so it is ours: the sender's time can repeat or wrap.
     val ptsUs = maxOf(System.nanoTime() / 1_000, lastPtsUs + 1)
     try {
+      beforeSubmit(frame)
       val buffer = codec.getInputBuffer(index) ?: throw DecoderException("The decoder lost a buffer")
       val size = input.unit.unitBytes
       if (size > buffer.capacity())
@@ -240,10 +255,11 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
       val flags = if (frame.keyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
       codec.queueInputBuffer(index, 0, size, ptsUs, flags)
     } catch (error: MediaCodec.CodecException) {
-      if (!error.isTransient || retriedTransient) return failed(error)
+      if (!error.isTransient || input.retried) return failed(error)
+      input.retried = true
       inputs.addFirst(index)
       again = input
-      retryTransient()
+      pauseForRetry()
       return false
     } catch (error: IllegalStateException) {
       return failed(error)
@@ -262,9 +278,8 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     return false
   }
 
-  private fun retryTransient() {
+  private fun pauseForRetry() {
     val codec = decoder?.codec ?: return
-    retriedTransient = true
     pausedForRetry = true
     handler.postDelayed(
       {
@@ -348,7 +363,9 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
 
     override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) {
       if (!isCurrent(codec)) return
-      if (error.isTransient && !retriedTransient) retryTransient() else decodeFailed(error)
+      if (!error.isTransient || retriedTransient) return decodeFailed(error)
+      retriedTransient = true
+      pauseForRetry()
     }
   }
 

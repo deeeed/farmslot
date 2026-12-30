@@ -8,12 +8,14 @@ import android.os.SystemClock
 import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.nio.ByteBuffer
 import java.util.Collections
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -255,20 +257,95 @@ class VideoEngineTest {
     await("a new decoder") { pictures.last().geomGen == 3 }
   }
 
-  /** The decoder thread is already letting the codec go, slowly, when the surface goes. */
+  /**
+   * The decoder thread is inside a slow release when the surface goes. The first call to `release`
+   * already forgets the codec, so a second one returns at once and proves nothing.
+   */
   @Test
   fun aSurfaceWaitsForAReleaseThatAlreadyRuns() {
     begin(Clip(176, 320, 1))
-    val releasing = CompletableFuture<MediaCodec>()
+    val releasing = CountDownLatch(1)
+    val finished = AtomicBoolean()
     engine.output.beforeRelease = { codec ->
-      releasing.complete(codec)
-      SystemClock.sleep(1_500)
+      if (releasing.count > 0) {
+        codec.release()
+        releasing.countDown()
+        SystemClock.sleep(1_500)
+        finished.set(true)
+      }
     }
     engine.setActive(false)
-    val codec = releasing.get(5, TimeUnit.SECONDS)
+    assertTrue(releasing.await(5, TimeUnit.SECONDS))
     onMain { stage.surface.engine = null }
-    // A released codec refuses every call.
-    assertThrows(IllegalStateException::class.java) { codec.name }
+    assertTrue("the surface went during the release", finished.get())
+  }
+
+  @Test
+  fun aKeyframeWithoutItsPpsAsksForAnother() {
+    val clip = Clip(176, 320, 1)
+    val bytes = clip.units[0].bytes
+    val unit = AccessUnit(ByteBuffer.wrap(bytes))
+    val withoutPps =
+      listOf(unit.sps!!, unit.units.last()).fold(ByteArray(0)) { all, range ->
+        all + AccessUnit.START_CODE + unit.copy(range)
+      }
+    engine.arm(Clip.RESOURCE)
+    engine.receive(Clip.envelope(withoutPps, key = true))
+    await("a request") { requests == 1 }
+    engine.receive(clip.message(0))
+    await("the picture") { pictures.size == 1 }
+    assertEquals(0, errors.size)
+  }
+
+  /** The constructor is hidden: run with `am instrument --no-hidden-api-checks`. */
+  private fun transientError() =
+    MediaCodec.CodecException::class
+      .java
+      .getDeclaredConstructor(Int::class.java, Int::class.java, String::class.java)
+      .apply { isAccessible = true }
+      .newInstance(-1, 1, "busy")
+      .also { assertTrue(it.isTransient) }
+
+  @Test
+  fun aKeyframeReplacesAFrameTheCodecRefused() {
+    val clip = Clip(176, 320, 2)
+    begin(clip)
+    val busy = transientError()
+    val offered = Collections.synchronizedList(mutableListOf<Boolean>())
+    engine.beforeSubmit = { frame ->
+      offered += frame.keyFrame
+      if (!frame.keyFrame) {
+        // Arrives during the pause.
+        engine.receive(clip.message(0, geomGen = 4))
+        throw busy
+      }
+    }
+    engine.receive(clip.message(1))
+    await("the new picture") { pictures.last().geomGen == 4 }
+    assertEquals(listOf(false, true), offered.toList())
+    assertEquals(0, errors.size)
+  }
+
+  @Test
+  fun aFrameIsRetriedOnceWhateverOthersProduce() {
+    val clip = Clip(176, 320, 3)
+    begin(clip)
+    val busy = transientError()
+    val before = stat("decoded")
+    val offered = AtomicInteger()
+    engine.beforeSubmit = { frame -> 
+      if (frame.geomGen == 2) {
+        offered.incrementAndGet()
+        throw busy
+      }
+    }
+    // Both are waiting when the decoder looks, so the first one's output comes in the second's pause.
+    engine.handler.post { SystemClock.sleep(50) }
+    engine.receive(clip.message(1))
+    engine.receive(clip.message(2, geomGen = 2))
+    await("the error") { errors.size == 1 }
+    assertEquals(2, offered.get())
+    await("the first one's output") { stat("decoded") > before }
   }
 
   /** The source is still, so only a keyframe request brings the picture to a new surface. */
