@@ -111,13 +111,18 @@ export async function dictate(context, wanted) {
   return { draft, stopToTextMs: Date.now() - since };
 }
 
-/** Every text the recordings show from now on: some stages last a few milliseconds. */
+/** Every text the recordings show from now on: some stages last less than a frame. */
 export async function watchClips({ page }) {
-  await page.evaluate(`void (()=>{window.clipTexts=[];cancelAnimationFrame(window.clipFrame);
-    const note=()=>{const found=(()=>{const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);
-        return walk(document).filter(e=>/^voice-clip-(stage|partial)$/.test(e.dataset?.testid));})();
-      for(const e of found){const t=e.textContent.trim();if(!window.clipTexts.includes(t))window.clipTexts.push(t);}
-      window.clipFrame=requestAnimationFrame(note);};note();})()`);
+  await page.evaluate(
+    inPage(`window.clipTexts=[];window.clipWatcher?.disconnect();
+      const root=id('native-message').getRootNode();
+      window.clipWatcher=new MutationObserver(()=>{
+        for(const e of root.querySelectorAll('[data-testid=voice-clip-stage],[data-testid=voice-clip-partial]')){
+          const t=e.textContent.trim();
+          if(!window.clipTexts.includes(t))window.clipTexts.push(t);
+        }});
+      window.clipWatcher.observe(root,{subtree:true,childList:true,characterData:true});`),
+  );
   return () => page.evaluate('window.clipTexts');
 }
 
