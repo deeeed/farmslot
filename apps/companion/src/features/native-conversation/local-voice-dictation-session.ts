@@ -110,7 +110,7 @@ export interface LocalVoiceDictationSessionDeps {
   getRecorder: () => DictationRecorderAdapter;
   getCurrentSessionScope?: () => string;
   classifyStartRecordingError?: (error: unknown) => StartRecordingErrorCode;
-  getRuntimeState: () => Promise<DictationRuntimeSnapshot>;
+  getRuntimeState: (modelId: string) => Promise<DictationRuntimeSnapshot>;
   resolveSelectedModelId: (currentModelId: string) => Promise<string>;
   getModelState: (modelId: string) => Promise<DictationModelSnapshot>;
   downloadModel: (
@@ -121,6 +121,7 @@ export interface LocalVoiceDictationSessionDeps {
   transcribe: (
     recording: DictationRecordingResult | null | undefined,
     modelId: string,
+    signal: AbortSignal,
   ) => Promise<DictationTranscriptResult>;
   transcribeGateway?: (
     recording: DictationRecordingResult | null | undefined,
@@ -189,6 +190,7 @@ export function createLocalVoiceDictationSession(
   let activeRecordingFilename: string | null = null;
   let inFlightStartAttempt: Promise<void> | null = null;
   let pendingRecorderCleanup: Promise<void> | null = null;
+  let transcriptionAbort: AbortController | null = null;
 
   function readLiveSessionScope(): string {
     return deps.getCurrentSessionScope ? deps.getCurrentSessionScope() : context.sessionScope;
@@ -273,6 +275,9 @@ export function createLocalVoiceDictationSession(
 
   async function refreshModelState(): Promise<DictationModelSnapshot> {
     const resolvedModelId = await deps.resolveSelectedModelId(currentModelId);
+    // Each engine has its own native library, so the runtime state follows the selected model.
+    const runtimeState = await deps.getRuntimeState(resolvedModelId);
+    if (!disposed) setState({ runtimeState });
     const nextModelState = await deps.getModelState(resolvedModelId);
     currentModelId = nextModelState.model.id;
     if (!disposed) {
@@ -311,6 +316,7 @@ export function createLocalVoiceDictationSession(
 
   async function discardActive(): Promise<void> {
     operationId += 1;
+    transcriptionAbort?.abort();
     busy = false;
     const wasRecording = recording;
     const inFlightStart = inFlightStartAttempt;
@@ -339,21 +345,6 @@ export function createLocalVoiceDictationSession(
   }
 
   async function initialize(): Promise<void> {
-    try {
-      const nextRuntime = await deps.getRuntimeState();
-      if (!disposed) {
-        setState({ runtimeState: nextRuntime });
-      }
-    } catch (cause) {
-      if (!disposed) {
-        setState({
-          runtimeState: {
-            available: false,
-            message: `Sherpa native runtime check failed: ${getErrorMessage(cause)}.`,
-          },
-        });
-      }
-    }
     try {
       await refreshModelState();
     } catch (cause) {
@@ -397,15 +388,6 @@ export function createLocalVoiceDictationSession(
           return;
         }
       } else {
-        let currentRuntime = state.runtimeState;
-        if (!currentRuntime) {
-          currentRuntime = await deps.getRuntimeState();
-          if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
-            return;
-          }
-          setState({ runtimeState: currentRuntime });
-        }
-
         // Always verify live model availability on disk before opening the microphone so a model
         // deleted or switched in Settings is never treated as stale-ready.
         const freshModelState = await refreshModelState();
@@ -414,8 +396,8 @@ export function createLocalVoiceDictationSession(
         }
 
         const readiness = resolveLocalVoiceReadiness({
-          runtimeReady: currentRuntime.available,
-          runtimeMessage: currentRuntime.message,
+          runtimeReady: state.runtimeState?.available ?? null,
+          runtimeMessage: state.runtimeState?.message,
           modelStatus: freshModelState.status,
           modelName: freshModelState.model.name,
           modelMessage: freshModelState.message,
@@ -590,6 +572,8 @@ export function createLocalVoiceDictationSession(
     safeTriggerHaptic();
 
     let resultRecording: DictationRecordingResult | null | undefined = preStoppedRecording;
+    const abort = new AbortController();
+    transcriptionAbort = abort;
     try {
       if (preStoppedRecording === undefined) {
         resultRecording = await deps.getRecorder().stopRecording();
@@ -610,7 +594,7 @@ export function createLocalVoiceDictationSession(
                 transcript: '',
                 message: 'Gateway voice transcription is unavailable.',
               }
-          : await deps.transcribe(resultRecording, pinnedModelId);
+          : await deps.transcribe(resultRecording, pinnedModelId, abort.signal);
       if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
         if (opId === operationId && !disposed) {
           setState({ phase: 'idle', statusMessage: null, permissionBlocked: false });

@@ -131,7 +131,7 @@ const STATIC_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: 'voice-models',
     title: 'Voice Models & Setup',
-    keywords: 'sherpa asr model download speech',
+    keywords: 'tinyasr sherpa asr model download speech',
     anchor: 'voice-models',
   },
   {

@@ -54,7 +54,7 @@ export function VoiceModelsRow({
         icon="hardware-chip-outline"
         iconColor={colors.lifecycleReleasing}
         title="Voice Models & Setup"
-        subtitle="Sherpa on-device ASR & microphone check"
+        subtitle="On-device transcription & microphone check"
         value={voiceAsrRowSummary}
         valueTone={voiceSummaryTone}
         onPress={onOpenVoiceSheet}

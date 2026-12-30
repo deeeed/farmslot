@@ -365,7 +365,7 @@ export function TerminalPane({
 
   useEffect(() => {
     let disposed = false;
-    getVoiceCopilotRuntimeState()
+    getVoiceCopilotRuntimeState(selectedVoiceModelId)
       .then((state) => {
         if (disposed) return;
         setVoiceRuntimeReady(state.available);
@@ -377,13 +377,13 @@ export function TerminalPane({
       .catch((err: Error) => {
         if (disposed) return;
         setVoiceRuntimeReady(false);
-        setVoiceWarning(`Sherpa native runtime check failed: ${err.message}`);
-        setVoiceMessage('Sherpa native runtime check failed. Rebuild the development app.');
+        setVoiceWarning(`Voice runtime check failed: ${err.message}`);
+        setVoiceMessage('Voice runtime check failed. Rebuild the development app.');
       });
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [selectedVoiceModelId]);
 
   useFocusEffect(
     useCallback(() => {

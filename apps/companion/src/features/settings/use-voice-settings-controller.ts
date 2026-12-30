@@ -1,5 +1,5 @@
 import { Asset } from 'expo-asset';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { GatewayVoiceSttCapability } from '@farmslot/protocol';
 
@@ -136,23 +136,6 @@ export function useVoiceSettingsController({
     ],
   );
 
-  const refreshVoiceModelState = useCallback(
-    async (modelId = selectedVoiceModelId) => {
-      try {
-        const state = await getVoiceAsrModelState(modelId);
-        setVoiceModelState(state);
-        setVoiceModelMessage(state.message);
-        setVoiceModelMessageFailed(state.status !== 'ready');
-      } catch (error) {
-        setVoiceModelMessage(
-          `Failed to inspect transcription model: ${formatSettingsError(error)}`,
-        );
-        setVoiceModelMessageFailed(true);
-      }
-    },
-    [selectedVoiceModelId],
-  );
-
   useEffect(() => {
     let active = true;
     void readVoiceDictationEnginePreference()
@@ -191,7 +174,9 @@ export function useVoiceSettingsController({
 
   useEffect(() => {
     let disposed = false;
-    getVoiceCopilotRuntimeState()
+    // Each engine has its own native library.
+    setVoiceRuntimeState(null);
+    getVoiceCopilotRuntimeState(selectedVoiceModelId)
       .then((state) => {
         if (!disposed) setVoiceRuntimeState(state);
       })
@@ -206,7 +191,7 @@ export function useVoiceSettingsController({
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [selectedVoiceModelId]);
 
   useEffect(() => {
     let disposed = false;
@@ -240,8 +225,26 @@ export function useVoiceSettingsController({
   }, [configuredVoiceModelId]);
 
   useEffect(() => {
-    void refreshVoiceModelState(selectedVoiceModelId);
-  }, [refreshVoiceModelState, selectedVoiceModelId]);
+    // The stored preference can replace the default while its state is still loading.
+    let disposed = false;
+    getVoiceAsrModelState(selectedVoiceModelId)
+      .then((state) => {
+        if (disposed) return;
+        setVoiceModelState(state);
+        setVoiceModelMessage(state.message);
+        setVoiceModelMessageFailed(state.status !== 'ready');
+      })
+      .catch((error: unknown) => {
+        if (disposed) return;
+        setVoiceModelMessage(
+          `Failed to inspect transcription model: ${formatSettingsError(error)}`,
+        );
+        setVoiceModelMessageFailed(true);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [selectedVoiceModelId]);
 
   const handleSelectVoiceModel = async (modelId: string) => {
     if (voiceModelSelectionLocked || isDownloadingVoiceModel || isResettingVoiceModel) return;
@@ -259,7 +262,7 @@ export function useVoiceSettingsController({
   const handleDownloadVoiceModel = async () => {
     if (isDownloadingVoiceModel || isResettingVoiceModel) return;
     if (!voiceRuntimeState) {
-      setVoiceModelMessage('Checking Sherpa native runtime before downloading.');
+      setVoiceModelMessage('Checking the voice runtime before downloading.');
       setVoiceModelMessageFailed(true);
       return;
     }
@@ -308,7 +311,7 @@ export function useVoiceSettingsController({
   const handleTestVoiceModel = async () => {
     if (isTestingVoiceAsr || isDownloadingVoiceModel || isResettingVoiceModel) return;
     if (!voiceRuntimeState) {
-      setVoiceModelMessage('Checking Sherpa native runtime before testing.');
+      setVoiceModelMessage('Checking the voice runtime before testing.');
       setVoiceModelMessageFailed(true);
       return;
     }

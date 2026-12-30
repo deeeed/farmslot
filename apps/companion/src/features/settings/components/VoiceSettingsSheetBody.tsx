@@ -168,7 +168,7 @@ export function VoiceSettingsSheetBody({
       <View style={styles.sectionCard}>
         <View style={styles.headerRow}>
           <View style={styles.headerCopy}>
-            <Text style={styles.cardTitle}>On-Device Sherpa ASR</Text>
+            <Text style={styles.cardTitle}>On-Device Transcription</Text>
             <Text style={styles.helperText} numberOfLines={1}>
               {selectedVoiceModel.name} · {getVoiceAsrModelBadge(selectedVoiceModel)}
             </Text>
@@ -187,6 +187,7 @@ export function VoiceSettingsSheetBody({
             return (
               <Pressable
                 key={model.id}
+                testID={`voice-model-${model.id}`}
                 style={[
                   styles.modelChoice,
                   selected && styles.modelChoiceActive,
@@ -217,6 +218,7 @@ export function VoiceSettingsSheetBody({
               {voiceModelState.model.name} · {getVoiceAsrModelSourceLabel(voiceModelState.source)}
             </Text>
             <Text
+              testID="voice-model-message"
               style={[
                 styles.statusMessage,
                 voiceModelMessageFailed ? styles.statusError : styles.statusOk,
@@ -243,6 +245,7 @@ export function VoiceSettingsSheetBody({
         <View style={styles.buttonRow}>
           {voiceModelState?.status !== 'ready' && voiceModelState?.source !== 'configured' ? (
             <Pressable
+              testID="voice-model-download"
               style={[
                 styles.button,
                 styles.compactButton,
@@ -262,6 +265,7 @@ export function VoiceSettingsSheetBody({
           ) : null}
           {voiceModelState?.status === 'ready' ? (
             <Pressable
+              testID="voice-model-test"
               style={[
                 styles.button,
                 styles.secondaryButton,
@@ -279,6 +283,7 @@ export function VoiceSettingsSheetBody({
           {voiceModelState?.status !== 'not_downloaded' &&
           voiceModelState?.source !== 'configured' ? (
             <Pressable
+              testID="voice-model-reset"
               style={[
                 styles.button,
                 styles.dangerButton,
