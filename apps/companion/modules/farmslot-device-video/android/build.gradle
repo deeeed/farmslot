@@ -1,0 +1,34 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'net.siteed.farmslot.devicevideo'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.farmslotdevicevideo'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+    testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation project(':farmslot-mobile-websocket')
+  // React Native's version: this module adds no library to the app.
+  implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.json:json:20240303'
+  androidTestImplementation 'androidx.test:runner:1.6.2'
+  androidTestImplementation 'androidx.test:rules:1.6.1'
+  androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+// Tests read the vectors the Swift parser reads too.
+android.testOptions.unitTests.all {
+  systemProperty 'farmslot.vectors', file('../test-vectors/stream-frames.json').path
+  systemProperty 'farmslot.fuzzSeconds', providers.gradleProperty('fuzzSeconds').getOrElse('2')
+}

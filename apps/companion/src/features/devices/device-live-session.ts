@@ -1,9 +1,13 @@
+import { type DeviceVideoPlayer, NativePlayerFailure } from '@farmslot/mobile-device-video';
+import type { VideoSocket } from '@farmslot/mobile-websocket';
 import type { ScreenStreamTier, StreamFrameV2 } from '@farmslot/protocol';
 
 import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 
+import type { NativeVideo, PlayerKind } from './device-player';
 import { type PaintedFrame, parsePlayerMessage, playerFrameScript } from './device-player-html';
 import { DeviceStreamSocket, type StreamTarget } from './device-stream-socket';
+import { ThermalCap } from './thermal-cap';
 
 /** Covers loading the page, starting the capture and the first painted frame. */
 export const FIRST_FRAME_TIMEOUT_MS = 20_000;
@@ -13,9 +17,16 @@ const DECODE_ERROR_WINDOW_MS = 10_000;
 
 export interface DeviceLiveState {
   phase: 'starting' | 'live' | 'snapshot';
+  player: PlayerKind;
+  /** Why the WebView stands in for the native player. */
+  nativeRefused?: string;
+  /** What the native view shows; set while `player` is `native`. */
+  nativePlayer?: DeviceVideoPlayer;
   /** Why live video is not shown; set with `snapshot`. */
   reason?: string;
   painted?: PaintedFrame;
+  /** The picture is changing: no touch or key may name `painted` any more. */
+  inputSuspended?: boolean;
   fps: number;
   effectiveTier?: ScreenStreamTier;
 }
@@ -51,19 +62,27 @@ export interface DeviceLiveOptions {
   headers: GatewayHttpAuthHeaders;
   target: StreamTarget;
   tier: ScreenStreamTier;
+  /** Tried first; undefined while the feature is off. */
+  native?: NativeVideo;
   inject(script: string): void;
   onChange(state: DeviceLiveState): void;
   firstFrameTimeoutMs?: number;
 }
 
-/** One attempt at live video. It ends in `snapshot` with a reason and is never reused after that. */
+/**
+ * One attempt at live video: the native player if there is one, then the WebView, then `snapshot`
+ * with a reason. It only moves down, and is never reused after the last step.
+ */
 export class DeviceLiveSession {
-  private state: DeviceLiveState = { phase: 'starting', fps: 0 };
+  private state: DeviceLiveState = { phase: 'starting', player: 'webview', fps: 0 };
   private socket: DeviceStreamSocket | null = null;
+  private player: DeviceVideoPlayer | null = null;
+  private thermal: ThermalCap | null = null;
   private readonly gate = new FrameGate();
-  private readonly deadline: ReturnType<typeof setTimeout>;
+  private deadline: ReturnType<typeof setTimeout> | undefined;
   private errors: number[] = [];
   private keyframeAskedAt = 0;
+  private sentTier: ScreenStreamTier | undefined;
   private subscribed = false;
   private ended = false;
 
@@ -71,89 +90,226 @@ export class DeviceLiveSession {
 
   constructor(options: DeviceLiveOptions) {
     this.options = { ...options };
-    const timeout = options.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS;
-    this.deadline = setTimeout(
-      () => this.fallBack(`No video frame arrived in ${timeout / 1000} s`),
-      timeout,
-    );
+    this.awaitFirstFrame();
+    const { native } = options;
+    if (!native) return;
+    if ('unavailable' in native) this.useWebView(native.unavailable);
+    else this.startNative(native);
   }
 
+  /** A message from the WebView's page. */
   playerMessage(raw: string): void {
-    if (this.ended) return;
+    if (this.ended || this.state.player !== 'webview') return;
     const message = parsePlayerMessage(raw);
     if (message.type === 'ready') this.playerReady(message.supported);
     else if (message.type === 'progress') {
       this.gate.acknowledge(message.received);
-      if (message.fps !== this.state.fps) this.update({ fps: message.fps });
+      this.showFps(message.fps);
     } else if (message.type === 'painted') {
-      clearTimeout(this.deadline);
       const { type: _type, ...painted } = message;
-      this.update({ phase: 'live', painted });
+      this.showPainted(painted);
     } else if (message.type === 'needKeyframe') this.askKeyframe();
     else this.decodeFailed(message.message);
   }
 
   setTier(tier: ScreenStreamTier): void {
-    if (tier === this.options.tier) return;
     this.options.tier = tier;
-    // Before the first subscribe resolves, `start` compares the tiers itself.
-    if (this.subscribed) this.socket?.subscribe(tier, true).catch(this.failed);
+    this.retier();
+  }
+
+  /** Whether a finger is on the stage; a hot phone's tier change waits for it to lift. */
+  setTouching(touching: boolean): void {
+    this.thermal?.setTouching(touching);
   }
 
   /** The app refreshed its access token; the stream socket must present the new one. */
   setHeaders(headers: GatewayHttpAuthHeaders): void {
     if (headers.Authorization === this.options.headers.Authorization) return;
     this.options.headers = headers;
-    this.socket?.authenticate(headers).catch(this.failed);
+    this.send((socket) => socket.authenticate(headers));
   }
 
   fallBack(reason: string): void {
     if (this.ended) return;
     this.close();
-    this.state = { phase: 'snapshot', reason, fps: 0 };
+    const { player, nativeRefused } = this.state;
+    this.state = { phase: 'snapshot', player, nativeRefused, reason, fps: 0 };
     this.options.onChange(this.state);
   }
 
   close(): void {
     this.ended = true;
-    clearTimeout(this.deadline);
-    this.socket?.close();
-    this.socket = null;
+    this.closePlayer();
   }
 
-  private readonly failed = (error: unknown): void => {
-    this.fallBack(error instanceof Error ? error.message : String(error));
-  };
+  private closePlayer(): void {
+    clearTimeout(this.deadline);
+    this.thermal?.stop();
+    this.thermal = null;
+    this.socket?.close();
+    this.socket = null;
+    this.player?.release();
+    this.player = null;
+    this.subscribed = false;
+  }
+
+  private awaitFirstFrame(): void {
+    const timeout = this.options.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS;
+    this.deadline = setTimeout(
+      () => this.fallBack(`No video frame arrived in ${timeout / 1000} s`),
+      timeout,
+    );
+  }
 
   private update(change: Partial<DeviceLiveState>): void {
     this.state = { ...this.state, ...change };
     this.options.onChange(this.state);
   }
 
+  private showFps(fps: number): void {
+    if (fps !== this.state.fps) this.update({ fps });
+  }
+
+  private showPainted(painted: PaintedFrame): void {
+    clearTimeout(this.deadline);
+    this.update({ phase: 'live', painted, inputSuspended: false });
+  }
+
+  /** The native player cannot go on, but the video may still work in the page. */
+  private useWebView(nativeRefused: string): void {
+    if (this.ended) return;
+    this.closePlayer();
+    this.errors = [];
+    this.state = { phase: 'starting', player: 'webview', nativeRefused, fps: 0 };
+    this.awaitFirstFrame();
+    this.options.onChange(this.state);
+  }
+
+  private startNative(native: Exclude<NativeVideo, { unavailable: string }>): void {
+    const socket = native.openSocket(this.options.url);
+    if (!socket) return this.useWebView('this build has no native video socket');
+    socket.onblocked = () =>
+      this.useWebView('iOS lets only the web player reach this gateway address');
+    let player: DeviceVideoPlayer;
+    try {
+      player = native.createPlayer(socket.sourceId);
+    } catch (error) {
+      socket.close();
+      return this.useWebView(errorMessage(error));
+    }
+    this.player = player;
+    this.thermal = new ThermalCap({
+      onChange: () => this.retier(),
+      onTooHot: (reason) => this.fallBack(reason),
+    });
+    this.listen(player, this.thermal);
+    this.update({ player: 'native', nativePlayer: player });
+    this.start(socket, (resourceIndex) => player.arm(resourceIndex));
+  }
+
+  private listen(player: DeviceVideoPlayer, thermal: ThermalCap): void {
+    // Events already on their way when the player was released are not this attempt's any more.
+    const current =
+      <Args extends unknown[]>(handle: (...args: Args) => void) =>
+      (...args: Args) => {
+        if (this.player === player) handle(...args);
+      };
+    player.addListener(
+      'painted',
+      current((painted) => this.showPainted(painted)),
+    );
+    player.addListener(
+      'inputSuspended',
+      current(() => this.update({ inputSuspended: true })),
+    );
+    player.addListener(
+      'progress',
+      current(({ fps }) => this.showFps(fps)),
+    );
+    // The player spaces its own requests.
+    player.addListener(
+      'needKeyframe',
+      current(() => this.send((socket) => socket.requestKeyframe())),
+    );
+    player.addListener(
+      'decodeError',
+      current(({ message, code }) => this.nativeFailed(message, code)),
+    );
+    player.addListener(
+      'thermal',
+      current((state) => thermal.thermal(state)),
+    );
+  }
+
+  private nativeFailed(message: string, code: number): void {
+    // The page would read the same broken stream.
+    if (code === NativePlayerFailure.truncatedMessage) this.fallBack(message);
+    else if (
+      code === NativePlayerFailure.nothingPainted ||
+      code === NativePlayerFailure.unconfirmedPicture
+    )
+      this.useWebView(message);
+    else this.decodeFailed(message);
+  }
+
   private playerReady(supported: boolean): void {
     if (!supported) this.fallBack('This phone’s WebView cannot decode live video');
     // A reloaded page lost its decoder; the attempt cannot continue from here.
     else if (this.socket) this.fallBack('The video player restarted');
-    else this.start().catch(this.failed);
+    else this.start();
   }
 
-  private async start(): Promise<void> {
-    const socket = new DeviceStreamSocket(this.options.url, this.options.target, {
-      onFrame: (frame) => this.forward(frame),
-      onTier: (effectiveTier) => this.update({ effectiveTier }),
-      onClosed: () => this.fallBack('The video connection closed'),
-    });
-    this.socket = socket;
+  private start(video?: VideoSocket, onResource?: (resourceIndex: number) => void): void {
+    const { url, target } = this.options;
+    this.socket = new DeviceStreamSocket(
+      url,
+      target,
+      {
+        onFrame: (frame) => this.forward(frame),
+        onResource,
+        onTier: (effectiveTier) => {
+          this.thermal?.setEffective(effectiveTier);
+          this.update({ effectiveTier });
+        },
+        onClosed: () => this.fallBack('The video connection closed'),
+      },
+      video,
+    );
+    this.send((socket) => this.subscribe(socket));
+  }
+
+  private async subscribe(socket: DeviceStreamSocket): Promise<void> {
     await socket.authenticate(this.options.headers);
-    const tier = this.options.tier;
-    const result = await socket.subscribe(tier);
-    if (this.ended) return;
+    this.sentTier = this.wantedTier();
+    const result = await socket.subscribe(this.sentTier);
+    if (this.socket !== socket) return;
     if (result.protocolVersion !== 2) {
       this.fallBack('This device’s node sends an older video format; update its node agent');
       return;
     }
     this.subscribed = true;
-    if (this.options.tier !== tier) await socket.subscribe(this.options.tier, true);
+    this.retier();
+  }
+
+  /** Runs a request; its failure ends the attempt unless a later player has taken over. */
+  private send(work: (socket: DeviceStreamSocket) => Promise<unknown>): void {
+    const { socket } = this;
+    if (!socket) return;
+    work(socket).catch((error: unknown) => {
+      if (this.socket === socket) this.fallBack(errorMessage(error));
+    });
+  }
+
+  private wantedTier(): ScreenStreamTier {
+    return this.thermal?.limit(this.options.tier) ?? this.options.tier;
+  }
+
+  /** Before the first subscribe resolves, `subscribe` compares the tiers itself. */
+  private retier(): void {
+    const tier = this.wantedTier();
+    if (!this.subscribed || tier === this.sentTier) return;
+    this.sentTier = tier;
+    this.send((socket) => socket.subscribe(tier, true));
   }
 
   private forward(frame: StreamFrameV2): void {
@@ -166,13 +322,16 @@ export class DeviceLiveSession {
   private askKeyframe(): void {
     if (Date.now() - this.keyframeAskedAt < 1_000) return;
     this.keyframeAskedAt = Date.now();
-    this.socket?.requestKeyframe().catch(this.failed);
+    this.send((socket) => socket.requestKeyframe());
   }
 
   private decodeFailed(message: string): void {
     const now = Date.now();
     this.errors = [...this.errors.filter((at) => now - at < DECODE_ERROR_WINDOW_MS), now];
-    if (this.errors.length >= DECODE_ERROR_LIMIT)
-      this.fallBack(`Video decoding failed: ${message}`);
+    if (this.errors.length < DECODE_ERROR_LIMIT) return;
+    if (this.player) this.useWebView(message);
+    else this.fallBack(`Video decoding failed: ${message}`);
   }
 }
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));

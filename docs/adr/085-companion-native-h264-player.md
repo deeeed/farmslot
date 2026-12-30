@@ -3,8 +3,9 @@
 **Status:** Accepted
 **Date:** 2026-12-30
 **Owner:** Arthur / Farmslot
-**Approval:** Arthur approved all three questions on 2026-12-30. See [Approval](#approval).
-**Delivery:** Targets Companion `0.20.0`. Phase 0 runs first and can cancel the project. No player code exists yet.
+**Approval:** Arthur approved all three questions, and later the two amendments, on 2026-12-30. See [Approval](#approval).
+**Amended:** 2026-12-30, after Phase 0. Arthur approved two iOS changes. See [Phase 0 result](#phase-0-result).
+**Delivery:** Targets Companion `0.20.0`. Phase 0 passed. Phases 1 and 2 are built, with the player off by default. Phase 3 turns it on.
 **Extends:** [ADR-012](012-device-screen-streaming.md), which owns H.264 capture and binary WebSocket delivery
 **Supports:** [Mobile Companion PRD](../PRD-mobile-companion-canonical.md)
 
@@ -40,7 +41,7 @@ Steps 2 and 3 share a thread with the rest of the app. A 100 ms JavaScript task 
 
 ### Measurements
 
-No phone was measured. These numbers come from an Apple M5 Max under heavy load (load average 17 to 25), so they show relative cost, not phone latency. Phase 0 produces the phone baseline.
+These numbers predate Phase 0, which measured phones. They come from an Apple M5 Max under heavy load (load average 17 to 25), so they show relative cost, not phone latency. [Phase 0](#phase-0-result) has the phone numbers.
 
 The input was ten seconds of a synthetic scrolling list, encoded with capture-helper's own `VideoEncoderSetup.swift`: 498×1080 at 60 fps and 3 Mbps (`focus`), and 332×720 at 15 fps and 800 kbps (`grid`). The mean `focus` frame was 4,771 bytes and the mean keyframe 93,991 bytes. The unmodified player script ran in headless Chrome, with DevTools `Runtime.evaluate` standing in for `injectJavaScript`.
 
@@ -188,7 +189,7 @@ Text messages, including the gateway's farm broadcasts, still reach JavaScript a
 
 - **One serial decode queue owns all decoder state.** The socket thread only appends to a bounded mailbox. View events are posted to that queue.
 - **Every decoder has an epoch.** A callback from an older epoch is discarded.
-- **Skip display, not decoding.** Compressed deltas depend on each other, so dropping one costs a keyframe round trip. When several decoded frames are ready for one refresh, only the newest is shown.
+- **Skip display, not decoding.** Compressed deltas depend on each other, so dropping one costs a keyframe round trip. When several decoded frames are ready for one refresh, only the newest stays on screen.
 - **Backlog limit: eight frames** waiting or in the decoder, about 133 ms at 60 fps. Beyond it, the player drops unsubmitted deltas, waits for a keyframe and emits `needKeyframe`. Catch-up and parked frames are exempt from the count.
 - **Byte limit: 8 MiB** for everything in the mailbox, with no exemption. The gateway's GOP cache is capped at 4 MiB.
 - **A new keyframe discards** unsubmitted frames ahead of it.
@@ -221,8 +222,8 @@ Details:
 - Request IOSurface-backed NV12 video-range buffers, matching the capture format. Pixels are not copied on the CPU.
 - Wrap each `CVPixelBuffer` in a sample buffer marked [`DisplayImmediately`][immediate] and set `videoGravity = .resizeAspect`.
 - Enqueue through `sampleBufferRenderer`. The layer's own `enqueue` is deprecated from iOS 18.
-- A `CADisplayLink` takes the newest decoded frame at each refresh and enqueues it. The link pauses when nothing is pending.
-- **Use a new display layer for each such change.** Remove the old layer and add the new one in one `CATransaction`, so the old picture cannot outlive the switch. Emit `painted` when the new layer's [`isReadyForDisplay`][ready] becomes true. That property needs iOS 17.4, which sets the native minimum. Companion itself still supports iOS 16.4.
+- **Enqueue each decoded frame from the decode callback.** There is no `CADisplayLink`. Waiting for the next refresh was slower than the WebView in Phase 0. When several frames decode before one refresh, the layer shows the last one enqueued.
+- **Use a new display layer for each such change.** Remove the old layer and add the new one in one `CATransaction`, so the old picture cannot outlive the switch. Emit `painted` when the new layer posts [`AVSampleBufferDisplayLayerReadyForDisplayDidChange`][ready] and `isReadyForDisplay` reads true. Do not observe the property with KVO, which never fired in Phase 0. The notification needs iOS 17.4, which sets the native minimum. Companion itself still supports iOS 16.4.
 - When `requiresFlushToResumeDecoding` is set or the status is failed, flush, rebuild the session and wait for a keyframe.
 
 ### Android
@@ -237,7 +238,7 @@ Details:
 
 `SurfaceView` beats `TextureView` here because it skips an extra GPU copy and can use a hardware overlay. The label and touch layer still draw above it. It cannot follow arbitrary view transforms, which this screen does not use.
 
-Phase 0 must check the SPS that scrcpy's encoder sends. If it lacks `max_num_reorder_frames = 0` and the decoder holds frames, fix the source or rewrite the SPS in the node. Do not patch it on the phone.
+Phase 0 found `max_num_reorder_frames = 0` in every SPS, including scrcpy's. If a future encoder lacks it and the decoder holds frames, fix the source or rewrite the SPS in the node. Do not patch it on the phone.
 
 ## Recovery and lifecycle
 
@@ -267,6 +268,24 @@ JavaScript owns the thermal policy, because quality is already its decision. A r
 
 Each attempt moves down only. The operator's existing retry action starts again at the top. The stage label names the player and the reason, so a silent fallback cannot look like native success.
 
+## Phase 0 result
+
+**Go**, on 2026-12-30. The full report is the Farmslot Drop `adr085-phase0-baseline-20261230`.
+
+| Check                                       | WebView, p50 / p95 | Native, p50 / p95                                            |
+| ------------------------------------------- | ------------------ | ------------------------------------------------------------ |
+| Pixel, receive to display                   | 21.5 / 28.5 ms     | 9.9 / 12.8 ms                                                |
+| Pixel, whole-phone CPU                      | baseline           | 52% lower                                                    |
+| iPhone 12, receive to display               | 4.3 / 11.1 ms      | 3.4 / 3.8 ms enqueued on decode, 12.2 / 19.1 ms display link |
+| iOS new-layer confirmation, KVO             | not applicable     | 0 of 20                                                      |
+| iOS new-layer confirmation, by notification | not applicable     | 20 of 20, on the iPhone and the simulator                    |
+
+All 8 captured SPS records declare `max_num_reorder_frames = 0`, so no source fix is needed.
+
+The spike changed two iOS decisions, both amended in [iOS](#ios): frames are enqueued on decode instead of on a display link, and a new layer is confirmed by notification instead of KVO.
+
+**Still open before Phase 3 turns the player on:** cellular and energy runs on a full Companion release build, and frame confirmation on a phone older than Android 14.
+
 ## Expected gains
 
 These are estimates and release gates, not results.
@@ -293,13 +312,13 @@ Queued data makes it worse. The gateway starts dropping a viewer's frames above 
 
 ## Rollout
 
-**Phase 0: baseline and spike.** Measure the current player in a release build on one iPhone and one Android phone, on LAN and cellular. Record p50 and p95 latency, CPU, energy and frame rate over 60 seconds at each tier. Capture the SPS from a simulator, an emulator and a physical Android device. Prove the layer switch and `isReadyForDisplay` on an iPhone and the simulator, and frame confirmation on Android before and after 14. Stop here if the baseline shows no worthwhile gain.
+**Phase 0: baseline and spike.** Done; see [Phase 0 result](#phase-0-result). Measure the current player in a release build on one iPhone and one Android phone, on LAN and cellular. Record p50 and p95 latency, CPU, energy and frame rate over 60 seconds at each tier. Capture the SPS from a simulator, an emulator and a physical Android device. Prove the layer switch and its ready signal on an iPhone and the simulator, and frame confirmation on Android before and after 14. Stop here if the baseline shows no worthwhile gain.
 
 **Phase 1: transport.** Add the binary sink and `openVideoSocket`. The gateway half is done: `0xDE` and `0xDF` frames go out with `{ compress: false }`. It matters here because `farmslot-websocket` negotiates compression on iOS, where the current video socket has none.
 
 **Phase 2: players.** Build iOS and Android behind the same contract, off by default. Pass every test below.
 
-**Phase 3: release `0.20.0`.** Turn native on by default if the gates pass. One JavaScript constant selects the player. Companion's `runtimeVersion` equals its app version, so an over-the-air update to `0.20.0` can switch everyone back to the WebView without a store release.
+**Phase 3: release `0.20.0`.** Turn native on by default if the gates pass, including the open Phase 0 checks: release-build cellular and energy, and confirmation before Android 14. One JavaScript constant selects the player. Companion's `runtimeVersion` equals its app version, so an over-the-air update to `0.20.0` can switch everyone back to the WebView without a store release.
 
 **Phase 4: cleanup.** After one release with no unexplained native fallback, decide separately whether to delete the WebView player. iOS cleartext gateways still depend on it.
 
@@ -347,9 +366,10 @@ Arthur approved these on 2026-12-30:
 
 1. **The local native module.** `farmslot-device-video` is a local Expo module, added to Companion as a `link:` entry. It uses platform frameworks only. The approval covers no other native dependency.
 2. **iOS 17.4 as the native player's minimum.** Earlier versions keep the WebView player, because they cannot confirm that a new picture is ready.
-3. **Phase 0 as a kill gate.** The phone baseline comes before any player code ships. If it shows no worthwhile gain, the project stops there.
+3. **Phase 0 as a kill gate.** The phone baseline comes before any player code ships. If it shows no worthwhile gain, the project stops there. It passed.
+4. **The two iOS amendments after Phase 0.** Enqueue on decode, and confirm a new layer by notification.
 
 [codec]: https://developer.android.com/reference/android/media/MediaCodec
 [rendered]: https://developer.android.com/reference/android/media/MediaCodec.OnFrameRenderedListener
-[ready]: https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayer/isreadyfordisplay
+[ready]: https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayerreadyfordisplaydidchangenotification
 [immediate]: https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_displayimmediately

@@ -146,3 +146,28 @@ test('a URL App Transport Security blocks falls back to the standard socket', as
   assert.equal(standard!.readyState, 3);
   assert.deepEqual(seen, ['open']);
 });
+
+test('a video socket needs native sinks, names itself, and never switches sockets', async (t) => {
+  const { openVideoSocket } = await load(t, 'ReactNative', true);
+  assert.equal(openVideoSocket('wss://gateway/ws'), null);
+  Object.assign(nativeModule, { binarySinks: true });
+  t.after(() => Object.assign(nativeModule, { binarySinks: undefined }));
+  const seen: string[] = [];
+  const socket = openVideoSocket('ws://named-host/ws');
+  assert.ok(socket);
+  assert.equal(calls[0]?.[1], socket.sourceId);
+  socket.onblocked = () => seen.push('blocked');
+  socket.onclose = () => seen.push('closed');
+  socket.onerror = () => seen.push('error');
+  emit('onClose', { id: socket.sourceId, code: 1006, reason: '', error: 'ATS', blocked: true });
+  assert.deepEqual(seen, ['blocked']);
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(StandardSocket.made, []);
+
+  const open = openVideoSocket('wss://gateway/ws');
+  assert.ok(open);
+  open.onmessage = ({ data }) => seen.push(data);
+  emit('onOpen', { id: open.sourceId, extensions: '' });
+  emit('onMessage', { id: open.sourceId, data: 'text' });
+  assert.deepEqual(seen, ['blocked', 'text']);
+});

@@ -7,6 +7,8 @@ interface NativeEvents {
 }
 
 interface FarmslotWebSocketNativeModule {
+  /** Missing in a build whose sockets drop binary frames. */
+  readonly binarySinks?: boolean;
   connect(id: number, url: string): void;
   /** False when the socket can no longer send it. */
   send(id: number, text: string): boolean;
@@ -31,6 +33,14 @@ export interface GatewaySocket {
   close(code?: number, reason?: string): void;
   /** The negotiated `Sec-WebSocket-Extensions`; React Native's own socket does not report it. */
   readonly extensions?: string;
+}
+
+/** A gateway socket whose binary frames go to a native sink. Text still arrives here. */
+export interface VideoSocket extends GatewaySocket {
+  /** Names this socket to the native player. */
+  readonly sourceId: number;
+  /** App Transport Security refused the URL; only React Native's socket can reach it. */
+  onblocked: (() => void) | null;
 }
 
 const CONNECTING = 0;
@@ -62,8 +72,8 @@ class CompressedWebSocket implements GatewaySocket {
   onerror: GatewaySocket['onerror'] = null;
   onmessage: GatewaySocket['onmessage'] = null;
   extensions = '';
-  private readonly id = ++nextId;
-  private state: number = CONNECTING;
+  protected readonly id = ++nextId;
+  protected state: number = CONNECTING;
   private fallback?: GatewaySocket;
 
   constructor(
@@ -114,19 +124,33 @@ class CompressedWebSocket implements GatewaySocket {
     sockets.delete(this.id);
     // App Transport Security covers URLSession but not React Native's own socket, which already
     // reaches such a gateway (cleartext ws:// to a named host).
-    if (blocked && this.state === CONNECTING) return this.useStandardSocket();
+    if (blocked && this.state === CONNECTING) return this.refused();
     this.state = CLOSED;
     if (error) this.onerror?.({ message: error });
     this.onclose?.({ code, reason });
   }
 
-  private useStandardSocket(): void {
+  protected refused(): void {
     const socket: GatewaySocket = new WebSocket(this.url);
     this.fallback = socket;
     socket.onopen = (event) => this.onopen?.(event);
     socket.onmessage = (event) => this.onmessage?.(event);
     socket.onerror = (event) => this.onerror?.(event);
     socket.onclose = (event) => this.onclose?.(event);
+  }
+}
+
+/** Never switches sockets: the native player would wait on one that carries nothing. */
+class NativeVideoSocket extends CompressedWebSocket implements VideoSocket {
+  onblocked: VideoSocket['onblocked'] = null;
+
+  get sourceId(): number {
+    return this.id;
+  }
+
+  protected override refused(): void {
+    this.state = CLOSED;
+    this.onblocked?.();
   }
 }
 
@@ -142,4 +166,10 @@ export function isCompressedWebSocketAvailable(): boolean {
 export function openGatewaySocket(url: string): GatewaySocket {
   const module = nativeModule();
   return module ? new CompressedWebSocket(module, url) : new WebSocket(url);
+}
+
+/** Null when this build has no native binary support. */
+export function openVideoSocket(url: string): VideoSocket | null {
+  const module = nativeModule();
+  return module?.binarySinks ? new NativeVideoSocket(module, url) : null;
 }

@@ -1,3 +1,4 @@
+import type { GatewaySocket } from '@farmslot/mobile-websocket';
 import {
   decodeStreamFrameV2,
   type EventFrame,
@@ -24,7 +25,10 @@ export interface StreamTarget {
 }
 
 export interface DeviceStreamHandlers {
+  /** Never called for a socket whose binary frames go to the native player. */
   onFrame(frame: StreamFrameV2): void;
+  /** The gateway named the stream; its first frame can already be here. */
+  onResource?(resourceIndex: number): void;
   onTier(effective: ScreenStreamTier): void;
   /** Called once when the socket ends for any reason other than `close()`. */
   onClosed(): void;
@@ -34,6 +38,12 @@ interface Waiting {
   resolve(payload: unknown): void;
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+function binarySocket(url: string): GatewaySocket {
+  const socket = new WebSocket(url);
+  socket.binaryType = 'arraybuffer';
+  return socket;
 }
 
 /** The `auth.connect` fields for the credential the app's own socket uses. */
@@ -54,7 +64,7 @@ export function streamAuthParams(headers: GatewayHttpAuthHeaders): {
  * The credential goes out in the `auth.connect` frame and nowhere else.
  */
 export class DeviceStreamSocket {
-  private readonly socket: WebSocket;
+  private readonly socket: GatewaySocket;
   private readonly opened: Promise<void>;
   private readonly waiting = new Map<string, Waiting>();
   private requestId = 0;
@@ -65,10 +75,9 @@ export class DeviceStreamSocket {
     url: string,
     private readonly target: StreamTarget,
     private readonly handlers: DeviceStreamHandlers,
+    socket: GatewaySocket = binarySocket(url),
   ) {
-    const socket = new WebSocket(url);
     this.socket = socket;
-    socket.binaryType = 'arraybuffer';
     // Settles on a failed connection too: `request` then refuses with the reason.
     this.opened = new Promise((resolve) => {
       socket.onopen = () => resolve();
@@ -96,7 +105,10 @@ export class DeviceStreamSocket {
       { ...this.target, protocolVersion: 2, tier, ...(retier ? { retier } : {}) },
       SUBSCRIBE_TIMEOUT_MS,
       // Set while the response is handled: the first keyframe can be the very next message.
-      ({ resourceIndex }) => (this.resourceIndex = resourceIndex ?? null),
+      ({ resourceIndex }) => {
+        this.resourceIndex = resourceIndex ?? null;
+        if (resourceIndex !== undefined) this.handlers.onResource?.(resourceIndex);
+      },
     );
     if (result.effectiveTier) this.handlers.onTier(result.effectiveTier);
     return result;
