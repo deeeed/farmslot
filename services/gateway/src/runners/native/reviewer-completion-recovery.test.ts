@@ -63,7 +63,19 @@ mock.module('../../security/native-worker-owner.js', {
   namedExports: { ...owner, assertNativeRunOwner: () => {} },
 });
 mock.module('../../methods/dispatch/execute.js', {
-  namedExports: { enforceDispatchPressureGate: async () => {} },
+  namedExports: {
+    enforceDispatchPressureGate: async () => {},
+    dispatchExecute: async () => assert.fail('nothing is dispatched'),
+    ensureWorkerRoleTarget: async () => assert.fail('nothing is dispatched'),
+    isRunnerAliveInAnyPane: async () => assert.fail('nothing is dispatched'),
+  },
+});
+// The provider and pool probes of a primary worker's launch; reviewers launch without them.
+mock.module('../../run-engine/worker-launch-preflight.js', {
+  namedExports: {
+    WorkerLaunchInputsChangedError: class extends Error {},
+    admitWorkerLaunch: async () => async () => {},
+  },
 });
 mock.module('./node.js', {
   namedExports: {
@@ -113,6 +125,7 @@ mock.module('./node.js', {
   },
 });
 const { resumeNativeWorker } = await import('./worker-recovery.js');
+const { runResumeTransitionLocked } = await import('../../methods/run/lifecycle-control.js');
 const strictControlModule: string = './worker-control.js?operator-recovery-probe';
 const strictControls: typeof import('./worker-control.js') = await import(strictControlModule);
 mock.module('./worker-control.js', { namedExports: { ...strictControls } });
@@ -460,4 +473,37 @@ test('an unsent reviewer without explicit empty evidence keeps the accepted-comm
     ),
     false,
   );
+});
+
+test('run resume restarts a worker its stopped host left, inside the window only', async (t) => {
+  const { run, context } = await fixture(t, true);
+  const resume = () => runResumeTransitionLocked({ runId: run.id }, () => {});
+  const resumes = () => calls.filter((call) => call.method === NATIVE_WORKER_RESUME).length;
+  const wait = (resumeBy: number) => ({
+    who: 'operator' as const,
+    reason: 'Native host stopped.',
+    since: new Date(resumeBy - 15 * 60_000).toISOString(),
+    contextId: context.id,
+    attemptId: 'attempt',
+    cause: 'native-host-stopped' as const,
+    resumeBy: new Date(resumeBy).toISOString(),
+  });
+  updateRun(run.id, {
+    status: 'monitoring',
+    agentContexts: [{ ...context, role: 'dev', taskFile: 'tasks/review/TASK.md' }],
+  });
+  await assert.rejects(resume(), /monitoring/);
+  updateRun(run.id, { waitingForOperator: wait(Date.now() - 1) });
+  await assert.rejects(resume(), /could be resumed only until/);
+  assert.equal(resumes(), 0);
+
+  updateRun(run.id, { waitingForOperator: wait(Date.now() + 60_000) });
+  const ack = await resume();
+  assert.equal(resumes(), 1);
+  assert.equal(calls.filter((call) => call.method === NATIVE_WORKER_SEND).length, 1);
+  const worker = getRun(run.id)!.agentContexts![0]!.nativeSession!;
+  assert.equal(worker.generation, 'resumed');
+  assert.equal(worker.recovery, undefined);
+  assert.equal(ack.status, 'monitoring');
+  assert.equal(ack.generation, ack.previousGeneration, 'its running monitor is kept');
 });

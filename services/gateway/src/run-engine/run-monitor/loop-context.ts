@@ -159,7 +159,11 @@ export function createMonitorLoopContext(options: {
     latestSignal: undefined,
     signalUnreadable: false,
     projectedWait: undefined,
-    hostLossWait: undefined,
+    // The window an earlier monitor opened goes on across a gateway restart.
+    hostLossWait:
+      initialRun.waitingForOperator?.cause === 'native-host-stopped'
+        ? initialRun.waitingForOperator
+        : undefined,
     hostLossPolledAt: undefined,
     signalResolve: undefined,
     signalPromise: Promise.resolve(),

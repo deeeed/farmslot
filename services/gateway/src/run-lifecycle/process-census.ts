@@ -76,6 +76,12 @@ export function isTmuxProcess(command: string): boolean {
 
 const programOf = (row: ProcessCensusRow) => row.command.split(/\s/, 1)[0].split('/').at(-1);
 
+/** `cat` without arguments: it reads its input and nothing of the checkout. */
+const BARE_CAT = /^(?:\S*\/)?cat$/;
+/** The log is one shell word, quoted or not: what follows it would be a file `cat` reads. */
+const LOG_PIPE_SHELL =
+  /^(?:\S*\/)?(?:sh|bash|dash) -c cat >> (?:'[^']*'|\\'|[^\s'"\\;&|<>()$`*?#])+$/;
+
 /** The programs tmux servers run directly that may be a log pipe; their arguments decide. */
 function logPipeCandidates(rows: readonly ProcessCensusRow[]): ProcessCensusRow[] {
   const servers = new Set(rows.filter((row) => isTmuxProcess(row.command)).map((row) => row.pid));
@@ -84,11 +90,13 @@ function logPipeCandidates(rows: readonly ProcessCensusRow[]): ProcessCensusRow[
   );
 }
 
+const childrenOf = (rows: readonly ProcessCensusRow[], parent: ProcessCensusRow) =>
+  rows.filter((row) => row.parent === parent.pid);
+
 /**
  * The `cat >> <log>` commands tmux servers run for `pipe-pane`: `sh -c` with its `cat`, or that
  * `cat` alone where the shell execs it. They keep the directory the server was started in,
- * whichever pane they log, and end with that pane. A `cat` without arguments reads its input and
- * nothing of the checkout; one that names a file does not qualify.
+ * whichever pane they log, and end with that pane.
  */
 export function tmuxLogPipePids(
   rows: readonly ProcessCensusRow[],
@@ -97,10 +105,10 @@ export function tmuxLogPipePids(
   const pipes = new Set<string>();
   for (const row of logPipeCandidates(rows)) {
     const args = argsOf(row).trim();
-    if (/^(?:\S*\/)?cat$/.test(args)) pipes.add(row.pid);
-    if (!/^(?:\S*\/)?(?:sh|bash|dash) -c cat >> [^;&|<>]+$/.test(args)) continue;
-    const children = rows.filter((child) => child.parent === row.pid);
-    if (children.some((child) => programOf(child) !== 'cat')) continue;
+    if (BARE_CAT.test(args)) pipes.add(row.pid);
+    if (!LOG_PIPE_SHELL.test(args)) continue;
+    const children = childrenOf(rows, row);
+    if (children.some((child) => !BARE_CAT.test(argsOf(child).trim()))) continue;
     for (const member of [row, ...children]) pipes.add(member.pid);
   }
   return pipes;
@@ -124,7 +132,7 @@ export async function checkoutlessPids(
     ...rows.filter(
       (row) => leadsDetachedGroup(row) && /(?:^|\/)(?:adb|watchman|ssh)$/.test(row.command),
     ),
-    ...logPipeCandidates(rows),
+    ...logPipeCandidates(rows).flatMap((row) => [row, ...childrenOf(rows, row)]),
   ];
   const args = new Map<string, string>();
   if (candidates.length)

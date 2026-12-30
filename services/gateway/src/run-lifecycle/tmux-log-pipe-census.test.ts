@@ -11,7 +11,12 @@ import { ensureTmuxWindow } from '../core/tmux.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
 import { processInSlotRepoReason } from './cleanup-hold.js';
-import { checkoutlessPids, parseLsofNames, parseProcessCensus } from './process-census.js';
+import {
+  checkoutlessArgsPids,
+  checkoutlessPids,
+  parseLsofNames,
+  parseProcessCensus,
+} from './process-census.js';
 import { runlessCensusOccupant } from './slot-teardown.js';
 
 const read = (command: string, ...args: string[]) =>
@@ -98,3 +103,36 @@ test(
     assert.equal(tmux('display-message', '-p', '-t', 'slot', '#{session_path}'), repo);
   },
 );
+
+test('a tmux command that reads a file beside its log still occupies its checkout', async () => {
+  const at = 'Mon Dec 28 10:00:00 2026';
+  const census = async (shell: string, cat: string) => {
+    const args = new Map([
+      ['10', 'tmux new-session -d'],
+      ['11', shell],
+      ['12', cat],
+    ]);
+    const rows = (command: (pid: string) => string) =>
+      parseProcessCensus(
+        [
+          `10 1 10 ${at} ${command('10')}`,
+          `11 10 11 ${at} ${command('11')}`,
+          `12 11 11 ${at} ${command('12')}`,
+        ].join('\n'),
+      );
+    const full = checkoutlessArgsPids(rows((pid) => args.get(pid)!));
+    const comm = await checkoutlessPids(
+      rows((pid) => args.get(pid)!.split(' ')[0]!),
+      async (pids) => pids.map((pid) => `${pid} ${args.get(pid)}`).join('\n'),
+    );
+    assert.deepEqual([...comm].sort(), [...full].sort(), 'both censuses agree');
+    return full.has('11') || full.has('12');
+  };
+  const quoted = `sh -c cat >> '/logs/it'\\''s here/prepare.log'`;
+  assert.equal(await census(quoted, 'cat'), true);
+  assert.equal(await census('sh -c cat >> /logs/prepare.log', '/bin/cat'), true);
+  assert.equal(await census('sh -c cat >> output.txt input.fifo', 'cat input.fifo'), false);
+  assert.equal(await census(`sh -c cat >> 'output.txt' 'input.fifo'`, 'cat input.fifo'), false);
+  assert.equal(await census('sh -c cat >> output.txt', 'cat input.fifo'), false);
+  assert.equal(await census('sh -c cat >> "$(make)"', 'cat'), false);
+});

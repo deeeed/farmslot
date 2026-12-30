@@ -81,13 +81,13 @@ export function resolveReviewMaxRetries(opts: {
   return Math.max((opts.priorRetryCount ?? 0) + 1, base);
 }
 
-/** A replay continues the last validated round, never the project's first-pass default. */
-export function reviewSessionForReplay(
-  run: Run,
+/** The last validated round by the selected reviewer. */
+export function replayedReviewContext(
+  run: Pick<Run, 'agentContexts'>,
   selection?: ReviewSelection,
   lineageId?: string,
-): WarmReviewerSession | undefined {
-  const context = [...(run.agentContexts ?? [])]
+): AgentContext | undefined {
+  return [...(run.agentContexts ?? [])]
     .reverse()
     .find(
       (candidate) =>
@@ -98,6 +98,15 @@ export function reviewSessionForReplay(
             (!selection.model || candidate.model === selection.model))) &&
         (candidate.reviewResultValidatedAt || candidate.status === 'complete'),
     );
+}
+
+/** A replay continues the last validated round, never the project's first-pass default. */
+export function reviewSessionForReplay(
+  run: Run,
+  selection?: ReviewSelection,
+  lineageId?: string,
+): WarmReviewerSession | undefined {
+  const context = replayedReviewContext(run, selection, lineageId);
   if (!context) return undefined;
   if (!context.reviewId || !context.taskFile || !context.runner)
     throw new WarmReviewRefusal('missing-session', 'the prior review round has no lineage binding');

@@ -65,6 +65,7 @@ function assertReplayRunEligible(existing: Run, params: RunReplayStepParams): vo
 interface ReplayReviewSession {
   replaySession?: ReturnType<typeof reviewSessionForReplay>;
   fallback?: ReplayReviewFallback;
+  rereviewOfContextId?: string;
 }
 
 /**
@@ -76,20 +77,22 @@ function replayReviewSession(
   existing: Run,
   prior: ReviewSelection | undefined,
 ): ReplayReviewSession {
+  const baseline = lastReviewedBaseline(existing, prior);
+  // Kept beside a valid session too: that can still turn out to be gone when the reviewer starts.
+  const rereviewOfContextId = baseline?.contextId;
   try {
-    return { replaySession: reviewSessionForReplay(existing, prior) };
+    return { replaySession: reviewSessionForReplay(existing, prior), rereviewOfContextId };
   } catch (error) {
     if (!(error instanceof WarmReviewRefusal) || error.reason !== 'session-unavailable')
       throw error;
-    const baseline = lastReviewedBaseline(existing, prior);
     const reviewer = baseline ?? prior;
     console.warn(
       `[run] replay of ${existing.id.slice(0, 8)} reviews in a fresh session: ${error.detail}`,
     );
     return {
+      rereviewOfContextId,
       fallback: {
         reason: error.detail,
-        rereviewOfContextId: baseline?.contextId,
         selection:
           reviewer &&
           parseReviewSelection({
@@ -171,11 +174,18 @@ export async function resolveReplayInputAndOverrides(
     existing.effort,
   );
   const continuesReview = params.stepName === PS.REVIEW && !hasReviewerOverride;
-  const adoptedReviewer = continuesReview ? uncertainReviewerToAdopt(existing) : undefined;
-  const { replaySession, fallback: reviewFallback } =
-    continuesReview && !adoptedReviewer
-      ? replayReviewSession(existing, priorReviewSelection)
-      : ({} as ReplayReviewSession);
+  const triggeredBy = params.triggeredBy ?? 'operator';
+  // An operator replays a review that is under way to replace its reviewer.
+  const replacesReviewer = triggeredBy === 'operator' && existing.status === 'reviewing';
+  const adoptedReviewer =
+    continuesReview && !replacesReviewer ? uncertainReviewerToAdopt(existing) : undefined;
+  const {
+    replaySession,
+    fallback: reviewFallback,
+    rereviewOfContextId,
+  } = continuesReview && !adoptedReviewer
+    ? replayReviewSession(existing, priorReviewSelection)
+    : ({} as ReplayReviewSession);
   const recoveredFix = replaySession
     ? existing.agentContexts?.find((context) =>
         canRecoverReviewFixPass(context, replaySession.taskDir, replaySession.artifactScope, true),
@@ -211,8 +221,6 @@ export async function resolveReplayInputAndOverrides(
   // claim before the run goes live, so a dispatcher that loses the claim stops
   // before createRun rather than racing a revived run. No entry-time refuse on
   // `dispatching` — claims replaced that weaker status-flag guard.
-  const triggeredBy = params.triggeredBy ?? 'operator';
-
   return {
     existing,
     input: {
@@ -225,6 +233,7 @@ export async function resolveReplayInputAndOverrides(
       recoveredFix,
       adoptedReviewer,
       reviewFallback,
+      rereviewOfContextId,
       replayReviewSelection,
       startedFromDone,
       triggeredBy,

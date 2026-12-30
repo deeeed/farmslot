@@ -109,13 +109,14 @@ function replayStepInputs(plan: ReplayPlan, stepName: string): Record<string, un
   if (stepName !== PS.REVIEW || !plan.replayReviewSelection) return undefined;
   return {
     reviewSelection: plan.replayReviewSelection,
-    ...(plan.adoptedReviewer ? { adoptReviewerContextId: plan.adoptedReviewer.id } : {}),
-    ...(plan.reviewFallback
+    ...(plan.adoptedReviewer
       ? {
-          freshSessionReason: plan.reviewFallback.reason,
-          rereviewOfContextId: plan.reviewFallback.rereviewOfContextId,
+          adoptReviewerContextId: plan.adoptedReviewer.id,
+          adoptReviewerLeaseId: plan.adoptedReviewer.nativeSession?.leaseId,
         }
       : {}),
+    ...(plan.reviewFallback ? { freshSessionReason: plan.reviewFallback.reason } : {}),
+    ...(plan.rereviewOfContextId ? { rereviewOfContextId: plan.rereviewOfContextId } : {}),
   };
 }
 

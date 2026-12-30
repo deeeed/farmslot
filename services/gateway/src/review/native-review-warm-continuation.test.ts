@@ -1539,7 +1539,14 @@ test('a replayed review takes the verdict of the reviewer whose start stayed unc
   const run = await prePublishRun(t);
   const first = await review(run.id);
   resumeFailure = 'delivery';
-  await assert.rejects(reReview(run.id), NativeWorkerOperationUncertainError);
+  await assert.rejects(reReview(run.id), (error: unknown) => {
+    // The step records this name, and its replay reattaches to it alone.
+    const named = reviewers(run.id).at(-1)!;
+    assert.ok(error instanceof NativeWorkerOperationUncertainError);
+    assert.equal(error.contextId, named.id);
+    assert.equal(error.leaseId, named.nativeSession!.leaseId);
+    return true;
+  });
   resumeFailure = null;
   const reviewer = reviewers(run.id).at(-1)!;
   const priorReviewers = reviewers(run.id).map((context) => context.id);
@@ -1592,19 +1599,37 @@ test('a replay whose session is gone reviews the delta since the last verdict in
     ),
     steps: getRun(run.id)!.steps.map((step) =>
       step.name === 'review'
-        ? { ...step, inputs: { ...step.inputs, rereviewOfContextId: prior!.id } }
+        ? {
+            ...step,
+            inputs: {
+              ...step.inputs,
+              rereviewOfContextId: prior!.id,
+              freshSessionReason: 'the prior review round cannot be continued',
+            },
+          }
         : step,
     ),
   });
   resetWarmReviewerSessionsForTest();
   currentHead = 'b'.repeat(40);
   feedbackPass = true;
-  const result = await executeReview(run.id, vars.slotId, {
-    reviewRunner: 'claude',
-    model: 'opus',
-    mode: 'warm',
-    validationDepth: 'static-code',
+  const replay = () =>
+    executeReview(run.id, vars.slotId, {
+      reviewRunner: 'claude',
+      model: 'opus',
+      mode: 'warm',
+      validationDepth: 'static-code',
+    });
+  // Its result file is gone from the slot, and nothing else kept the findings yet.
+  await assert.rejects(replay(), /findings of review .* are gone.* COLD review/);
+  updateRun(run.id, {
+    engineState: {
+      ...getRun(run.id)!.engineState,
+      openReviewFindings: [{ file: 'a.ts', line: 3, description: 'kept finding' }],
+    },
   });
+  const result = await replay();
+  assert.match(reviewerTask(run.id, reviewers(run.id).at(-1)!.id), /kept finding/);
   assert.equal(result.reviewId, first.reviewId, 'the lineage continues');
   assert.notEqual(result.reviewerSessionId, first.reviewerSessionId);
   assert.ok(result.session?.fallback, 'the trace says why a fresh session reviewed');

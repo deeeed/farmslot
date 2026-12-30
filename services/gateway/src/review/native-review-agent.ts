@@ -163,7 +163,7 @@ import {
   TerminalReviewArtifactError,
   terminalReviewArtifactErrorForCompletion,
 } from './terminal-result.js';
-import { isAdoptedReviewer } from './uncertain-reviewer.js';
+import { isAdoptedReviewer, nameUncertainReviewer } from './uncertain-reviewer.js';
 import { UncommittedReviewFixError } from './uncommitted-fix-error.js';
 import { settleWorkerBeforeReview } from './worker-settle.js';
 
@@ -1337,7 +1337,7 @@ async function runNativeReviewAttempt(
             admit();
             return readNativeWorkerSnapshot(runId, 'review', contextId);
           });
-    primaryFailure = failure;
+    primaryFailure = nameUncertainReviewer(failure, context);
     const preserveUntouchedRetained =
       !claimedRetained &&
       !recovering &&

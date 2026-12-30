@@ -312,6 +312,8 @@ export type ResumeNativeWorkerOptions = (
       assertCurrent: () => void;
     }
   | { purpose: 'blocked-worker'; commandId: string; assertCurrent: () => void }
+  /** The worker of a monitored run, before the resume window its host stop opened ends. */
+  | { purpose: 'host-loss'; assertCurrent?: () => void }
   | {
       /** Continue on another account after `failedCommandId` ran out of quota. */
       purpose: 'account-switch';

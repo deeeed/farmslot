@@ -15,14 +15,15 @@ export async function resumeNativeWorkerInPlace(
   existing: Run,
   params: RunResumeParams,
   emit: Emit,
-  deps: Pick<RunResumeTransitionDependencies, 'nudgeMonitor' | 'resumeBlockedDecision'>,
+  deps: Pick<RunResumeTransitionDependencies, 'resumeBlockedDecision'>,
 ): Promise<RunResumeAcknowledgement | null> {
   if (
     existing.status === 'monitoring' &&
     existing.waitingForOperator?.cause === 'native-host-stopped'
   ) {
     // Its monitor still runs and picks the resumed worker up, so nothing is redriven.
-    await deps.nudgeMonitor(existing, emit);
+    const { resumeNativeWorker } = await import('../../runners/native/worker-recovery.js');
+    await resumeNativeWorker(existing.id, { purpose: 'host-loss' });
     const resumed = getRun(params.runId)!;
     const generation = resumed.engineState?.generation ?? 0;
     return {

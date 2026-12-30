@@ -182,7 +182,8 @@ test(
         // The wait published by the polls before this one.
         waits.push(structuredClone(getRun(f.run.id)));
         if (waits.length === 4) worker = 'resumed';
-        return stoppedAt;
+        // The resume lands between the probe that missed the worker and this read.
+        return worker === 'resumed' ? 'alive' : { stoppedAt };
       },
       violations: async () => {
         assert.equal(worker, 'resumed', 'a stopped worker is not nudged');
@@ -211,7 +212,7 @@ test('a blind trial nobody resumed after its host stopped fails and says so', as
   const f = await fixture(t, true);
   const result = await f.watch({
     ...lostWorker('later', 'idle'),
-    hostLoss: async () => new Date(Date.now() - 16 * 60_000).toISOString(),
+    hostLoss: async () => ({ stoppedAt: new Date(Date.now() - 16 * 60_000).toISOString() }),
   });
   assert.equal(
     result.failureReason,
@@ -219,11 +220,51 @@ test('a blind trial nobody resumed after its host stopped fails and says so', as
   );
 });
 
+for (const gone of ['its worker', 'its host stop', 'its signal'] as const)
+  test(
+    `the resume window ends on time when ${gone} cannot be read`,
+    { timeout: 4000 },
+    async (t) => {
+      const f = await fixture(t, true);
+      t.after(() => {
+        transportDown = false;
+      });
+      // The window a previous gateway opened, just about to end.
+      const stoppedAt = new Date(Date.now() - 15 * 60_000 + 150).toISOString();
+      updateRun(f.run.id, {
+        waitingForOperator: {
+          who: 'operator',
+          reason: 'Native host stopped.',
+          since: stoppedAt,
+          contextId: 'worker',
+          attemptId: 'attempt',
+          cause: 'native-host-stopped',
+          resumeBy: new Date(Date.parse(stoppedAt) + 15 * 60_000).toISOString(),
+        },
+      });
+      transportDown = gone === 'its signal';
+      const status = async () => (gone === 'its worker' ? 'unknown' : 'idle');
+      const result = await f.watch({
+        workerStatus: status,
+        waitForWorker: status,
+        violations: async () => [],
+        hostLoss: async () => {
+          if (gone === 'its host stop') throw new Error('node unreachable');
+          return { stoppedAt };
+        },
+      });
+      assert.equal(result.exitReason, 'error');
+      assert.match(result.failureReason ?? '', /was not resumed within 15 minutes/);
+      assert.equal(/state is unconfirmed/.test(result.failureReason!), gone === 'its worker');
+      assert.ok(Date.now() >= Date.parse(stoppedAt) + 15 * 60_000, 'never early');
+    },
+  );
+
 test('a run that may finish without a signal still asks its operator after a host stop', async (t) => {
   const f = await fixture(t, false, { requireSignal: false });
   const monitoring = f.watch({
     ...lostWorker('startup', 'idle'),
-    hostLoss: async () => new Date().toISOString(),
+    hostLoss: async () => ({ stoppedAt: new Date().toISOString() }),
   });
   while (!getRun(f.run.id)!.decisions.length) await new Promise((done) => setTimeout(done, 5));
   const [decision] = getRun(f.run.id)!.decisions;

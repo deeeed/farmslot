@@ -71,6 +71,14 @@ function isResumeOnlyPurpose(purpose: ResumeNativeWorkerOptions['purpose'] | und
   return purpose === 'review-fix' || purpose === 'ci-fix' || purpose === 'handoff';
 }
 
+function assertHostLossResumable(run: Run | undefined): void {
+  const wait = run?.waitingForOperator;
+  if (run?.status !== 'monitoring' || wait?.cause !== 'native-host-stopped')
+    throw new Error('Native worker recovery requires a run waiting after its native host stopped');
+  if (wait.resumeBy && !(Date.now() < Date.parse(wait.resumeBy)))
+    throw new Error(`The native worker could be resumed only until ${wait.resumeBy}`);
+}
+
 /** Run Resume preserves a live worker; a stopped worker resumes its exact saved conversation. */
 export async function resumeNativeWorker(
   runId: string,
@@ -81,6 +89,7 @@ export async function resumeNativeWorker(
   await ensureWorkerContinuationReady(slotId, runId);
   const release = acquireNativeWorkerRecovery(slotId);
   try {
+    if (options?.purpose === 'host-loss') assertHostLossResumable(getRun(runId));
     await resumeNativeWorkerExclusive(runId, options);
   } finally {
     release();

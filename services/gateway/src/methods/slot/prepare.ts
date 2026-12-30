@@ -37,12 +37,7 @@ import {
 } from '../../core/index.js';
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { slotReadFileIfExists } from '../../core/slot-io.js';
-import {
-  resolveTmuxSession,
-  shellQuote,
-  TMUX_SERVER_CWD,
-  tmuxShellSnippet,
-} from '../../core/tmux.js';
+import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
 import { releaseIdleSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { assertSlotMounted } from '../../fleet/slot-storage.js';
@@ -59,6 +54,7 @@ import {
   type RunSkillsSourceOverride,
   skillsOverrideEnv,
 } from '../../host-services/skills-source-override.js';
+import { createSlotSession } from '../../host-services/slot-session.js';
 import { readTrackedFiles } from '../../host-services/tracked-files-ops.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import {
@@ -1888,13 +1884,7 @@ async function slotPrepareInner(
     if (tmuxR.exitCode === 0) {
       step('tmux', `tmux session ${session} exists`);
     } else {
-      await execOnSlot(
-        vars,
-        tmuxShellSnippet(
-          `new-session -d -s ${shellQuote(session)} -c ${shellQuote(vars.remoteRepo)}`,
-        ),
-        { cwd: TMUX_SERVER_CWD },
-      );
+      await createSlotSession(vars, session);
       step('tmux', `Created tmux session ${session}`);
     }
   }

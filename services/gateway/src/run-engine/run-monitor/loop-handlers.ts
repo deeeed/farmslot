@@ -8,7 +8,7 @@ import { getRun, updateRun } from '../../runs/store.js';
 import { workerQuestionHandoffDescription } from '../worker-question.js';
 
 import { waitForMonitorDecision } from './decisions.js';
-import { holdForHostLoss, HOST_LOSS_RESUME_GRACE_MS } from './host-loss.js';
+import { holdForHostLoss, HOST_LOSS_EXPIRED } from './host-loss.js';
 import { workerQuestionProbe } from './liveness.js';
 import {
   createMonitorDecision,
@@ -66,9 +66,9 @@ function blindWorkerLoss(
   resumeExpired: boolean,
 ): MonitorResult | 'recheck' | null {
   if (!run.engineState?.evalExperiment?.blind) return null;
-  if (ctx.signalUnreadable) return 'recheck';
+  if (ctx.signalUnreadable && !resumeExpired) return 'recheck';
   const failureReason = resumeExpired
-    ? `Blind trial worker was not resumed within ${HOST_LOSS_RESUME_GRACE_MS / 60_000} minutes of its native host stopping`
+    ? HOST_LOSS_EXPIRED
     : `Blind trial worker exited without a terminal signal (${status})`;
   console.log(`[run-monitor] run ${ctx.runId.slice(0, 8)} — ${failureReason}; failing the run`);
   return { ...makeMonitorResult(ctx, 'error'), failureReason };

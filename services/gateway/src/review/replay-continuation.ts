@@ -2,15 +2,20 @@
 import {
   type AgentContext,
   PipelineSteps,
+  type ReviewIssue,
   type ReviewSelection,
   type Run,
 } from '@farmslot/protocol';
 
 import type { loadSlotVars } from '../core/config.js';
 
+import { replayedReviewContext } from './orchestrator/policy.js';
 import type { ReviewOptions } from './orchestrator/types.js';
 import { readReviewFeedback } from './feedback.js';
 import type { ReReviewContinuation } from './review-agent.js';
+import { lastValidatedReview, latestReviewOfLineage } from './session-mode.js';
+
+type Reviews = Pick<Run, 'agentContexts' | 'engineState'>;
 
 export interface ReviewedBaseline {
   contextId: string;
@@ -21,10 +26,20 @@ export interface ReviewedBaseline {
   headSha: string;
 }
 
-function baselineOf(context: AgentContext): ReviewedBaseline | undefined {
-  const headSha = context.deliveryBaselineRef?.trim();
+/** The recorded result of the round this context reviewed. */
+function recordedResult(run: Reviews, context: AgentContext) {
+  const reviews = run.engineState?.publishGate?.reviews ?? [];
+  const result = lastValidatedReview(latestReviewOfLineage(reviews, context.reviewId ?? ''));
+  return result?.sessionId && result.sessionId === context.runnerSessionId ? result : undefined;
+}
+
+/** A publication review has its own artifacts and its own re-review, so it is no baseline here. */
+function baselineOf(run: Reviews, context: AgentContext): ReviewedBaseline | undefined {
+  const headSha =
+    recordedResult(run, context)?.headSha ??
+    (context.reviewResultValidatedAt ? context.deliveryBaselineRef?.trim() : undefined);
   return context.role === 'review' &&
-    context.reviewResultValidatedAt &&
+    !context.artifactScope &&
     context.reviewId &&
     context.runner &&
     headSha &&
@@ -40,21 +55,31 @@ function baselineOf(context: AgentContext): ReviewedBaseline | undefined {
     : undefined;
 }
 
-/** The run's last validated round by the selected reviewer that recorded the head it reviewed. */
+/** The last round, with the head it reviewed, of the lineage a replay continues. */
 export function lastReviewedBaseline(
-  run: Pick<Run, 'agentContexts'>,
+  run: Reviews,
   selection?: ReviewSelection,
 ): ReviewedBaseline | undefined {
+  const requested = replayedReviewContext(run, selection);
+  if (!requested?.reviewId || requested.artifactScope) return undefined;
   return (run.agentContexts ?? [])
-    .map(baselineOf)
-    .filter(
-      (baseline) =>
-        baseline &&
-        (!selection ||
-          (baseline.runner === selection.runner &&
-            (!selection.model || baseline.model === selection.model))),
-    )
+    .filter((context) => context.reviewId === requested.reviewId)
+    .map((context) => baselineOf(run, context))
+    .filter((baseline) => baseline !== undefined)
     .at(-1);
+}
+
+/** That round's findings, or undefined when no record of them is left. */
+async function findingsOf(
+  run: Run,
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  taskDir: string,
+  context: AgentContext,
+): Promise<ReviewIssue[] | undefined> {
+  const recorded = recordedResult(run, context);
+  if (recorded) return recorded.issues;
+  const feedback = await readReviewFeedback(vars, taskDir, undefined, context.reviewResultFile);
+  return feedback.incomplete ? run.engineState?.openReviewFindings : feedback.issues;
 }
 
 /**
@@ -69,14 +94,22 @@ export async function replayedRereview(
 ): Promise<{ reviewId: string; rereview: ReReviewContinuation } | undefined> {
   if (options.mode !== 'warm' || options.publicationReview || options.resumeFromResult)
     return undefined;
-  const contextId = run.steps.find((step) => step.name === PipelineSteps.REVIEW)?.inputs
-    ?.rereviewOfContextId;
-  const context = run.agentContexts?.find((candidate) => candidate.id === contextId);
-  const baseline = context && baselineOf(context);
+  const inputs = run.steps.find((step) => step.name === PipelineSteps.REVIEW)?.inputs;
+  const context = run.agentContexts?.find(
+    (candidate) => candidate.id === inputs?.rereviewOfContextId,
+  );
+  const baseline = context && baselineOf(run, context);
   if (!baseline) return undefined;
-  const feedback = await readReviewFeedback(vars, taskDir, undefined, context.reviewResultFile);
+  const priorIssues = await findingsOf(run, vars, taskDir, context);
+  if (!priorIssues) {
+    // A session that is still there remembers its findings; a fresh one must be given them.
+    if (!inputs?.freshSessionReason) return undefined;
+    throw new Error(
+      `The findings of review ${baseline.reviewId} are gone, and so is its session: a re-review would miss them. Replay review with a runner or model named to start a COLD review`,
+    );
+  }
   return {
     reviewId: baseline.reviewId,
-    rereview: { lastReviewedHeadSha: baseline.headSha, priorIssues: feedback.issues },
+    rereview: { lastReviewedHeadSha: baseline.headSha, priorIssues },
   };
 }
