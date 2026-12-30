@@ -1,0 +1,3 @@
+- Dictate in English without a gateway speech service: TinyASR transcribes in the browser after one 35 MB model download, which is checked against a pinned SHA-256 and kept across reloads.
+- When the gateway also has speech-to-text, choose On device or Gateway beside Mic or in Settings. The choice is saved in the browser, and Gateway stays first until you choose.
+- Download, test and delete the English model in Settings → Chat composer.

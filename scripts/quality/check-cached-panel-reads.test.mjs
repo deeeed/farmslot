@@ -217,6 +217,18 @@ test('typed uncached command helpers cannot exhaust the depth bound; open method
   );
 });
 
+test("the browser's own request() is no transport, and a read inside it still counts", () => {
+  const result = analyzeCachedPanelReads({
+    repoRoot: root,
+    files: [fixture('browser-request.ts')],
+  });
+  assert.deepEqual(result.unresolvedTransports, []);
+  assert.deepEqual(
+    result.findings.map(({ method }) => method),
+    ['run.list'],
+  );
+});
+
 test('shared unused object fields do not expand while classifying the selected read', () => {
   const result = spawnSync(
     process.execPath,

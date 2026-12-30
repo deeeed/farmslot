@@ -13,6 +13,7 @@ import {
 import { ChapterModelChoice } from '@farmslot/review-dispatch';
 
 import '../shared/review-dispatch-picker.js';
+import './voice-dictation-settings.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
@@ -184,6 +185,7 @@ export class DispatchPreferencesSection extends LitElement {
             this._preferences['chat.composer.delivery'],
             (delivery) => this._save({ 'chat.composer.delivery': delivery }),
           )}
+          <voice-dictation-settings></voice-dictation-settings>
           ${this.composerOnly ? nothing : this._renderQuotaResumePreference()}
           ${this.composerOnly ? nothing : this._renderChapterPreferences()}
           ${this._renderPreferenceError()}
@@ -315,6 +317,22 @@ export class DispatchPreferencesSection extends LitElement {
           background: ${colors.accent}22;
           color: ${configText.accent};
           font-weight: 600;
+        }
+        dispatch-preferences-section voice-dictation-settings {
+          display: block;
+        }
+        dispatch-preferences-section local-voice-model {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px 10px;
+          margin-bottom: 12px;
+          font-size: ${fonts.sizeXs};
+          color: ${colors.textSecondary};
+        }
+        dispatch-preferences-section local-voice-model progress {
+          width: 160px;
+          accent-color: ${colors.accent};
         }
         dispatch-preferences-section .dp-model {
           width: 260px;

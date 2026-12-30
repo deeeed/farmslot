@@ -81,14 +81,6 @@
       "lines": 128,
       "complexity": 21
     },
-    "apps/command-center/ui/src/components/chat/voice-dictation-controller.ts::VoiceDictationController.start": {
-      "lines": 149,
-      "complexity": 35
-    },
-    "apps/command-center/ui/src/components/chat/voice-dictation-controller.ts::VoiceDictationController.stop": {
-      "lines": 124,
-      "complexity": 25
-    },
     "apps/command-center/ui/src/components/config/config-panel-styles.ts::renderConfigPanelStyles": {
       "lines": 741,
       "complexity": 1

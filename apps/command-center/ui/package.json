@@ -16,6 +16,7 @@
     "@farmslot/review-dispatch": "workspace:*",
     "@farmslot/theme": "workspace:*",
     "@pierre/diffs": "1.6.2",
+    "@siteed/tinyasr.rn": "0.1.0",
     "@types/qrcode": "^1.5.6",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",

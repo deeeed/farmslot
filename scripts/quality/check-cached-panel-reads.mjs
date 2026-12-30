@@ -705,10 +705,19 @@ export function analyzeCachedPanelReads({ repoRoot = defaultRoot, files } = {}) 
       return declaration.initializer ? callable(declaration.initializer, next) : [];
     });
   }
+  // The browser's own request(), such as LockManager.request, never reaches the gateway.
+  function browserRequest(node) {
+    const declarations = symbol(node.name)?.declarations ?? [];
+    return (
+      declarations.length > 0 &&
+      declarations.every((item) => program.isSourceFileDefaultLibrary(item.getSourceFile()))
+    );
+  }
   function sink(node, seen = new Set()) {
     node = unwrap(node);
     if (!node) return false;
-    if (ts.isPropertyAccessExpression(node) && requestNames.has(node.name.text)) return true;
+    if (ts.isPropertyAccessExpression(node) && requestNames.has(node.name.text))
+      return !browserRequest(node);
     if (ts.isPropertyAccessExpression(node) && ['call', 'apply'].includes(node.name.text))
       return sink(node.expression, seen);
     if (
