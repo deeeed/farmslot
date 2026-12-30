@@ -1,11 +1,16 @@
 // A host whose supervisor was killed. Clients can't use it, and it blocks the next supervisor.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { readLastJournalInfoSync } from './journal-tail.js';
-import { journalProcesses, type ProcessJournalEntry } from './process-journal.js';
+import { JournalProcesses, type ProcessJournalEntry } from './process-journal.js';
 import { NativeProcessTree } from './process-tree.js';
-import { readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
+import {
+  forEachJournalLineReadOnlySync,
+  readJson,
+  type RecordedProcess,
+  recordedProcessAlive,
+} from './storage.js';
 
 const STOP_WAIT_MS = 5_000;
 
@@ -17,11 +22,14 @@ function recordedRunners(root: string, hostPid: number): RecordedProcess[] {
     .filter((name) => name.endsWith('.journal'))
     .flatMap((name) => {
       const path = join(sessions, name);
-      const info = readLastJournalInfoSync(path);
-      if (info?.hostPid !== hostPid || !info.processPid || info.processStopped) return [];
       // Read only: whoever takes the home over next drops an incomplete last line.
-      const lines = readFileSync(path, 'utf8').split('\n').slice(0, -1).filter(Boolean);
-      return journalProcesses(lines.map((line) => JSON.parse(line) as ProcessJournalEntry)) ?? [];
+      const info = readLastJournalInfoSync(path, { truncateIncompleteTail: false });
+      if (info?.hostPid !== hostPid || !info.processPid || info.processStopped) return [];
+      const processes = new JournalProcesses();
+      forEachJournalLineReadOnlySync(path, (line) =>
+        processes.add(JSON.parse(line) as ProcessJournalEntry),
+      );
+      return processes.current() ?? [];
     });
 }
 

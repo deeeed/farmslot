@@ -79,9 +79,46 @@ function flushJournalLine(
 }
 
 /**
- * Drop only an incomplete final write and stream every non-empty JSONL line in order using bounded
- * chunk reads, avoiding materializing large journals into a single string/array. Starts at byte
- * `from`, the start of a line; the visitor also gets the offset after each line's newline.
+ * Stream the non-empty JSONL lines in bytes `from` to `end` of an open journal in bounded chunk
+ * reads, and return how many there were. The visitor also gets the offset after each line's
+ * newline. Bytes after the last newline are never visited; `onChunk` sees every byte read.
+ */
+export function scanJournalLinesSync(
+  fd: number,
+  from: number,
+  end: number,
+  visitor: (line: string, end: number) => void,
+  onChunk?: (chunk: Buffer) => void,
+): number {
+  const chunk = Buffer.allocUnsafe(Math.min(JOURNAL_SCAN_CHUNK_BYTES, end));
+  const carry: Buffer[] = [];
+  let offset = from;
+  let count = 0;
+  while (offset < end) {
+    const chunkStart = offset;
+    const bytesRead = readSync(fd, chunk, 0, Math.min(chunk.length, end - offset), offset);
+    if (bytesRead <= 0) break;
+    offset += bytesRead;
+    onChunk?.(chunk.subarray(0, bytesRead));
+    let start = 0;
+    while (start < bytesRead) {
+      const newline = chunk.indexOf(NEWLINE_BYTE, start);
+      if (newline === -1 || newline >= bytesRead) {
+        carry.push(Buffer.from(chunk.subarray(start, bytesRead)));
+        break;
+      }
+      const segment = chunk.subarray(start, newline);
+      start = newline + 1;
+      count += flushJournalLine(carry, segment, chunkStart + start, visitor);
+    }
+  }
+  return count;
+}
+
+/**
+ * Drop only an incomplete final write and stream every non-empty JSONL line in order, avoiding
+ * materializing large journals into a single string/array. Starts at byte `from`, the start of a
+ * line; the visitor also gets the offset after each line's newline.
  */
 export function forEachJournalLineSync(
   path: string,
@@ -91,29 +128,20 @@ export function forEachJournalLineSync(
   const fd = openSync(path, 'r+');
   try {
     const validEnd = truncateIncompleteJournalTailSync(fd, fstatSync(fd).size);
-    if (validEnd === 0) return 0;
-    const chunk = Buffer.allocUnsafe(Math.min(JOURNAL_SCAN_CHUNK_BYTES, validEnd));
-    const carry: Buffer[] = [];
-    let offset = from;
-    let count = 0;
-    while (offset < validEnd) {
-      const chunkStart = offset;
-      const bytesRead = readSync(fd, chunk, 0, Math.min(chunk.length, validEnd - offset), offset);
-      if (bytesRead <= 0) break;
-      offset += bytesRead;
-      let start = 0;
-      while (start < bytesRead) {
-        const newline = chunk.indexOf(NEWLINE_BYTE, start);
-        if (newline === -1 || newline >= bytesRead) {
-          carry.push(Buffer.from(chunk.subarray(start, bytesRead)));
-          break;
-        }
-        const segment = chunk.subarray(start, newline);
-        start = newline + 1;
-        count += flushJournalLine(carry, segment, chunkStart + start, visitor);
-      }
-    }
-    return count;
+    return scanJournalLinesSync(fd, from, validEnd, visitor);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Stream the complete lines of a journal another process may own, without changing the file. */
+export function forEachJournalLineReadOnlySync(
+  path: string,
+  visitor: (line: string) => void,
+): number {
+  const fd = openSync(path, 'r');
+  try {
+    return scanJournalLinesSync(fd, 0, fstatSync(fd).size, visitor);
   } finally {
     closeSync(fd);
   }
@@ -121,18 +149,9 @@ export function forEachJournalLineSync(
 
 /** Drop only an incomplete final write before any recovery reader or writer proceeds. */
 export function readJournal(path: string): string[] {
-  const fd = openSync(path, 'r+');
-  try {
-    const bytes = readFileSync(fd);
-    const end = bytes.lastIndexOf(10) + 1;
-    if (end < bytes.length) {
-      ftruncateSync(fd, end);
-      fsyncSync(fd);
-    }
-    return bytes.subarray(0, end).toString().split('\n').filter(Boolean);
-  } finally {
-    closeSync(fd);
-  }
+  const lines: string[] = [];
+  forEachJournalLineSync(path, (line) => lines.push(line));
+  return lines;
 }
 
 export function privateDirectory(path: string): void {

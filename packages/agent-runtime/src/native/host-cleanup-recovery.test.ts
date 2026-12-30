@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
+import fs, {
+  appendFileSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -251,6 +254,27 @@ for (const changed of ['cleanup', 'owner', 'host', 'journal'] as const) {
     assert.equal(existsSync(join(f.root, 'cleanup-recoveries')), false);
   });
 }
+
+test('refuses a journal that grows while its final digest is computed', (t) => {
+  const f = fixture(t);
+  const path = join(f.root, 'sessions/session.journal');
+  const { readSync } = fs;
+  let grow = false;
+  let grown = false;
+  f.beforeCensus(() => (grow = true));
+  t.mock.method(fs, 'readSync', (...args: Parameters<typeof readSync>) => {
+    const read = readSync(...args);
+    if (grow && !grown && fstatSync(args[0]).ino === statSync(path).ino) {
+      grown = true;
+      appendFileSync(path, '{}\n');
+    }
+    return read;
+  });
+  syncBuiltinESMExports();
+  assert.throws(() => recoverStoppedNativeHost(f.root, supervisor, host), /changed during/);
+  assert.equal(grown, true);
+  assert.equal(existsSync(join(f.root, 'cleanup-recoveries')), false);
+});
 
 test('a census without the inspector cannot prove absence', (t) => {
   const f = fixture(t);
