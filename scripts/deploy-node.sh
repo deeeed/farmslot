@@ -810,8 +810,8 @@ if [[ "$DRY_RUN" != true && -z "${FARMSLOT_NODE_TOKEN:-}" && -z "$NODE_ENV_TOKEN
   exit 1
 fi
 
-# The token the service definition carries as FARMSLOT_NODE_TOKEN, and that the
-# shadowed-token check compares against.
+# The token the service gets as FARMSLOT_NODE_TOKEN (from the plist, or the systemd unit's
+# EnvironmentFile), and that the shadowed-token check compares against.
 DEPLOYED_NODE_TOKEN="${FARMSLOT_NODE_TOKEN:-}"
 
 launchd_auth_env_xml() {
@@ -824,8 +824,8 @@ launchd_auth_env_xml() {
 
 systemd_auth_env_lines() {
   if [[ -n "$DEPLOYED_NODE_TOKEN" ]]; then
-    printf 'Environment="FARMSLOT_NODE_TOKEN=%s"
-' "$(printf '%s' "$DEPLOYED_NODE_TOKEN" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
+    # The whole value is the path: systemd takes no quotes here, and expands only %.
+    printf 'EnvironmentFile=%s\n' "$(systemd_node_token_file | sed 's/%/%%/g')"
   fi
 }
 
@@ -1201,6 +1201,10 @@ elif [[ "$REMOTE_OS" == "Linux" ]]; then
   UNIT_DIR=".config/systemd/user"
 
   echo "[deploy] installing systemd user service..."
+  # Before the unit that names it: systemd refuses to start a service whose file is missing.
+  if [[ -n "$DEPLOYED_NODE_TOKEN" ]]; then
+    write_systemd_node_token_file "$DEPLOYED_NODE_TOKEN"
+  fi
   # A subshell: a local run evals here, and the temp file's EXIT trap would drop the undrain trap.
   run "(umask 077; mkdir -p ~/$UNIT_DIR && private_tmp=\$(mktemp ~/$UNIT_DIR/${UNIT_NAME}.service.tmp.XXXXXX) && trap 'rm -f \"\$private_tmp\"' EXIT && cat > \"\$private_tmp\" && chmod 600 \"\$private_tmp\" && mv \"\$private_tmp\" ~/$UNIT_DIR/${UNIT_NAME}.service && trap - EXIT)" << UNIT
 [Unit]
@@ -1228,6 +1232,8 @@ StandardError=append:${REMOTE_DIR}/node.log
 WantedBy=default.target
 UNIT
   run "chmod 600 ~/$UNIT_DIR/${UNIT_NAME}.service"
+  # The new unit no longer names the file an earlier deploy wrote; do not leave its credential.
+  if [[ "$NO_NODE_TOKEN" == true ]]; then run "rm -f $(printf '%q' "$(systemd_node_token_file)")"; fi
 
   echo "[deploy] reloading systemd service..."
   run "$(systemd_restart_script "$UNIT_NAME" "$REMOTE_DIR/node.log")"

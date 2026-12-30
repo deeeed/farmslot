@@ -49,6 +49,8 @@ For a new machine, add `--subject node --machine <machine>` to the credential co
 
 A routine update can omit `--node-token-file`: it keeps the token the target's service definition or `.env` already carries, and never takes a `FARMSLOT_NODE_TOKEN` from the deploying shell. It also keeps the gateway URL the installed node dials when `[gateway-ip]` is omitted, so a Tailscale MagicDNS address is not replaced with `<host>.local`; an installed URL it cannot keep is refused rather than switched.
 
+On Linux the token lives in `<farm home>/node-token.env` (mode 0600), which the systemd unit names with `EnvironmentFile=`, so `systemctl --user cat` never shows it. An update moves a token an older deploy wrote inline into that file. On macOS the token is in the launchd plist, which is written with mode 0600.
+
 ## Internal Areas
 
 - `lib/` contains shared implementation helpers used by public scripts.

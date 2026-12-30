@@ -1,0 +1,1 @@
+- `buildRecipeArtifactCommand` takes an optional shell word for the Node that runs the operation, so a caller can avoid a version-manager shim.

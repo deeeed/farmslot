@@ -1,0 +1,1 @@
+- Export `isSmallRoot`, the rule that judges a small root partition beside the workload volumes by its free share.
