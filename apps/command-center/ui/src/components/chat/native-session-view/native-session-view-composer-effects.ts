@@ -32,8 +32,6 @@ import {
   type NativeSlashCommandSpec,
   selectSlashCommandItem,
 } from '../native-slash-commands.js';
-import type { VoiceEngine } from '../voice/voice-engine.js';
-import { mergeDictatedText } from '../voice-dictation-controller.js';
 
 import { runSessionAction } from './native-session-view-action-effects.js';
 import { uploadDraftAttachment } from './native-session-view-card-attachment-effects.js';
@@ -41,7 +39,6 @@ import { composerField } from './native-session-view-composer-field.js';
 import {
   applyMessageContextPrefix,
   computeCanResumeSend,
-  currentVoiceComposerScope,
   isLaunchReady,
 } from './native-session-view-model.js';
 import { trackPendingCommand } from './native-session-view-outbox.js';
@@ -88,24 +85,6 @@ export function handleSelectSlashCommand(
   host.slashActiveIndex = 0;
   host.slashDismissedDraft = '';
   composerField(host, false)?.focus();
-}
-
-export function startVoiceDictation(
-  host: NativeSessionViewState,
-  target: 'draft' | 'new-prompt',
-  engine: VoiceEngine,
-): void {
-  const originScope = currentVoiceComposerScope(host);
-  void host.voiceDictation.start(engine, target, (text) => {
-    if (currentVoiceComposerScope(host) !== originScope) return;
-    if (target === 'new-prompt') {
-      host.prompt = mergeDictatedText(host.prompt, text);
-      safeLsSet(host.key('new-prompt'), host.prompt);
-      return;
-    }
-    host.draft = mergeDictatedText(host.draft, text);
-    safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
-  });
 }
 
 export function openQuickAsksSettings(): void {

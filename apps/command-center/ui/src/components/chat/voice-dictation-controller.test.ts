@@ -18,7 +18,11 @@ import {
   selectSupportedVoiceMimeType,
   type VoiceRecorderFactory,
 } from './voice/voice-recorder.js';
-import { mergeDictatedText, VoiceDictationController } from './voice-dictation-controller.js';
+import {
+  mergeDictatedText,
+  type RecordedVoice,
+  VoiceDictationController,
+} from './voice-dictation-controller.js';
 
 function createHost(): ReactiveControllerHost & { updates: number } {
   const controllers: ReactiveController[] = [];
@@ -124,57 +128,45 @@ test('mergeDictatedText and formatVoiceElapsed handle spacing and duration forma
   assert.equal(formatVoiceElapsed(65_000), '1:05');
 });
 
-test('VoiceDictationController records, uploads to /api/voice/transcribe, and delivers transcript', async () => {
-  const host = createHost();
+const transcribe = async () => ({ text: 'ship it' });
+const aroundBlockedSite = async () => ({
+  secure: true,
+  origin: 'https://farm.test',
+  desktop: false,
+  mac: true,
+  sitePermission: 'denied' as const,
+});
+
+test('a stopped recording is handed over at once, and the composer is free', async () => {
   const harness = createFakeRecorderHarness(['audio/webm;codecs=opus']);
-  let fetchedUrl = '';
-  let fetchedMethod = '';
-  let fetchedContentType = '';
-  let receivedTranscript = '';
-
-  const controller = new VoiceDictationController<MediaStreamLike>(host, {
-    getUserMedia: harness.getUserMedia,
-    recorderFactory: harness.recorderFactory,
+  let now = 1_000;
+  const controller = new VoiceDictationController<MediaStreamLike>(createHost(), {
+    ...harness,
+    now: () => now,
   });
-  const engine = gatewayVoiceEngine(ENABLED_CAPABILITY, async (url, init) => {
-    fetchedUrl = url;
-    fetchedMethod = init?.method ?? '';
-    fetchedContentType = new Headers(init?.headers).get('Content-Type') ?? '';
-    return new Response(
-      JSON.stringify({
-        text: 'ship it to staging',
-        latencyMs: 120,
-        provider: 'openai-compatible',
-      }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } },
-    );
-  });
-
-  await controller.start(engine, 'draft', (text) => {
-    receivedTranscript = text;
-  });
+  const kept: RecordedVoice[] = [];
+  await controller.start(gatewayVoiceEngine(ENABLED_CAPABILITY, transcribe), 'draft', (voice) =>
+    kept.push(voice),
+  );
   assert.equal(controller.phase, 'recording');
   assert.equal(controller.target, 'draft');
-
+  now += 2_400;
   await controller.stop();
   assert.equal(controller.phase, 'idle');
-  assert.equal(receivedTranscript, 'ship it to staging');
-  assert.equal(fetchedUrl, '/api/voice/transcribe');
-  assert.equal(fetchedMethod, 'POST');
-  assert.equal(fetchedContentType, 'audio/webm;codecs=opus');
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0]?.durationMs, 2_400);
+  assert.equal(kept[0]?.audio.type, 'audio/webm;codecs=opus');
+  assert.equal(await kept[0]?.audio.text(), 'fake-opus-audio');
+  assert.equal(kept[0]?.transcribe, transcribe);
+  assert.equal(kept[0]?.interruption, undefined);
   assert.equal(harness.getStoppedTracks(), 1);
 });
 
-test('VoiceDictationController auto-stops when maxDurationSec expires and transcribes', async () => {
-  const host = createHost();
-  const harness = createFakeRecorderHarness(['audio/webm']);
+test('the longest recording of the engine ends by itself and is kept', async () => {
   let timeoutCallback: (() => void) | undefined;
   let scheduledMs = 0;
-  let receivedTranscript = '';
-
-  const controller = new VoiceDictationController<MediaStreamLike>(host, {
-    getUserMedia: harness.getUserMedia,
-    recorderFactory: harness.recorderFactory,
+  const controller = new VoiceDictationController<MediaStreamLike>(createHost(), {
+    ...createFakeRecorderHarness(['audio/webm']),
     setTimeoutImpl: ((fn: () => void, ms: number) => {
       timeoutCallback = fn;
       scheduledMs = ms;
@@ -182,70 +174,66 @@ test('VoiceDictationController auto-stops when maxDurationSec expires and transc
     }) as typeof setTimeout,
     clearTimeoutImpl: (() => {}) as typeof clearTimeout,
   });
-  const engine = gatewayVoiceEngine(
-    { ...ENABLED_CAPABILITY, maxDurationSec: 15 },
-    async () =>
-      new Response(
-        JSON.stringify({ text: 'auto stopped clip', latencyMs: 50, provider: 'whisper-cli' }),
-        {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      ),
-  );
-
-  await controller.start(engine, 'new-prompt', (text) => {
-    receivedTranscript = text;
+  const capability = { ...ENABLED_CAPABILITY, maxDurationSec: 15 };
+  const kept = new Promise<RecordedVoice>((resolve) => {
+    void controller
+      .start(gatewayVoiceEngine(capability, transcribe), 'new-prompt', resolve)
+      .then(() => timeoutCallback?.());
   });
+  assert.equal((await kept).interruption, undefined);
   assert.equal(scheduledMs, 15_000);
-  const triggerTimeout = timeoutCallback as (() => void) | undefined;
-  assert.ok(triggerTimeout);
-  triggerTimeout();
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(controller.phase, 'idle');
-  assert.equal(receivedTranscript, 'auto stopped clip');
 });
 
-test('VoiceDictationController surfaces gateway errors cleanly and cancel stops hardware', async () => {
-  const host = createHost();
-  const harness = createFakeRecorderHarness(['audio/mp4']);
-  let called = false;
+test('leaving the conversation keeps the recording; cancelling does not', async () => {
+  const harness = createFakeRecorderHarness();
+  const controller = new VoiceDictationController<MediaStreamLike>(createHost(), harness);
+  const engine = gatewayVoiceEngine({ ...ENABLED_CAPABILITY, maxBytes: 4 }, transcribe);
+  const kept: RecordedVoice[] = [];
+  const keep = (voice: RecordedVoice) => void kept.push(voice);
 
-  const controller = new VoiceDictationController<MediaStreamLike>(host, {
-    getUserMedia: harness.getUserMedia,
-    recorderFactory: harness.recorderFactory,
-  });
-  const engine = gatewayVoiceEngine(
-    ENABLED_CAPABILITY,
-    async () =>
-      new Response(
-        JSON.stringify({
-          error: 'VOICE_STT_DISABLED',
-          message: 'Gateway voice dictation is disabled.',
-        }),
-        { status: 503, headers: { 'Content-Type': 'application/json' } },
-      ),
-  );
+  await controller.start(engine, 'draft', keep);
+  controller.leave('You left.');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(kept[0]?.interruption, 'You left.');
 
-  await controller.start(engine, 'draft', () => {
-    called = true;
-  });
+  await controller.start(engine, 'draft', keep);
   await controller.stop();
+  assert.match(kept[1]?.interruption ?? '', /^Too large for the gateway/, 'kept although too big');
+
+  await controller.start(engine, 'draft', keep);
+  controller.cancel();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.phase, 'idle');
+  assert.equal(kept.length, 2);
+  assert.equal(harness.getStoppedTracks(), 3);
+});
+
+test('a refused microphone says why, can be tried again and dismissed', async () => {
+  const harness = createFakeRecorderHarness();
+  let refuse = true;
+  const controller = new VoiceDictationController<MediaStreamLike>(createHost(), {
+    recorderFactory: harness.recorderFactory,
+    surroundings: aroundBlockedSite,
+    getUserMedia: async () => {
+      if (refuse) throw new DOMException('Permission denied', 'NotAllowedError');
+      return harness.getUserMedia();
+    },
+  });
+  await controller.start(gatewayVoiceEngine(ENABLED_CAPABILITY, transcribe), 'draft', () => {});
   assert.equal(controller.phase, 'error');
-  assert.equal(controller.error, 'Gateway voice dictation is disabled.');
-  assert.equal(called, false);
+  assert.equal(controller.problem?.kind, 'site-blocked');
+  assert.match(controller.problem?.message ?? '', /https:\/\/farm\.test/);
 
   controller.dismissError();
   assert.equal(controller.phase, 'idle');
-  assert.equal(controller.error, null);
+  assert.equal(controller.problem, null);
 
-  await controller.start(engine, 'draft', () => {
-    called = true;
-  });
+  await controller.start(gatewayVoiceEngine(ENABLED_CAPABILITY, transcribe), 'draft', () => {});
+  refuse = false;
+  controller.retry();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controller.phase, 'recording');
   controller.cancel();
-  assert.equal(controller.phase, 'idle');
-  assert.equal(harness.getStoppedTracks(), 2);
 });
 
 test('an on-device choice never falls back to the gateway; no choice keeps the gateway', () => {

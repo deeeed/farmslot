@@ -103,6 +103,7 @@ function makeHost(overrides: Partial<NativeSessionViewState> = {}): NativeSessio
     composerShortcut: 'default',
     quickAskConfig: { version: 1, prompts: [] },
     voiceSttCapability: { enabled: false },
+    voiceClips: [],
     voiceDictation: { phase: 'idle', active: false, target: null },
     manualSlotClosePrompt: null,
     selectedId: 'sess-1',

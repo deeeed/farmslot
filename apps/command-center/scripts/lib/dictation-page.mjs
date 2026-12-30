@@ -37,7 +37,8 @@ export async function openPage() {
     if (request.url.includes('huggingface.co')) downloads.push(request.url);
     if (request.url.includes('/api/voice/')) uploads.push(request.url);
   });
-  return { browser, page, errors, downloads, uploads, drive: driver(page, STATE) };
+  const drive = driver(page, STATE);
+  return { browser, page, errors, downloads, uploads, drive, state: STATE };
 }
 
 const STATE = `const composer=id('native-message');
@@ -45,7 +46,16 @@ const STATE = `const composer=id('native-message');
     mic:id('native-voice-dictate')?.textContent.trim()??null,
     micDisabled:Boolean(id('native-voice-dictate')?.disabled),
     bar:text(id('native-voice-bar')),
+    problem:id('native-voice-bar')?.dataset.problem??null,
+    actions:all.filter(e=>e.tagName==='BUTTON'&&e.closest?.('[data-testid="native-voice-bar"]')&&shown(e)
+      &&!hit(e.getBoundingClientRect().x+4,e.getBoundingClientRect().y+4,e)
+      &&e.getBoundingClientRect().right<=innerWidth).map(text),
     recording:Boolean(id('native-voice-stop')),
+    clips:ids('voice-clip').map(c=>({stage:c.dataset.stage,
+      label:text(c.querySelector('[data-testid=voice-clip-stage]')),
+      duration:text(c.querySelector('[data-testid=voice-clip-duration]')),
+      buttons:[...c.querySelectorAll('button')].filter(shown).map(text)})),
+    gatewayModel:text(id('cc-voice-gateway-model')),
     draft:composer?(composer.value??composer.textContent):null,
     engines:all.filter(e=>e.dataset?.choiceValue&&e.dataset.testid?.startsWith('native-voice-dictate-engine')&&shown(e))
       .map(e=>e.dataset.choiceValue+(e.getAttribute('aria-pressed')==='true'?'*':'')),
@@ -94,11 +104,21 @@ export async function dictate(context, wanted) {
   const since = Date.now();
   await press(context.page, 'native-voice-stop');
   const { draft } = await context.drive.reach(
-    (s) => s.draft !== before && !s.bar,
+    (s) => s.draft !== before && !s.bar && !s.clips.length,
     'the transcript',
   );
   assert.match(draft.slice(before.length), wanted);
   return { draft, stopToTextMs: Date.now() - since };
+}
+
+/** Every text the recordings show from now on: some stages last a few milliseconds. */
+export async function watchClips({ page }) {
+  await page.evaluate(`void (()=>{window.clipTexts=[];cancelAnimationFrame(window.clipFrame);
+    const note=()=>{const found=(()=>{const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?[e,...walk(e.shadowRoot)]:[e]);
+        return walk(document).filter(e=>/^voice-clip-(stage|partial)$/.test(e.dataset?.testid));})();
+      for(const e of found){const t=e.textContent.trim();if(!window.clipTexts.includes(t))window.clipTexts.push(t);}
+      window.clipFrame=requestAnimationFrame(note);};note();})()`);
+  return () => page.evaluate('window.clipTexts');
 }
 
 export async function reload({ page }) {

@@ -17,7 +17,7 @@ const words = (text: string): string =>
     .replace(/[^a-z\s]/g, '')
     .trim();
 
-/** Download, test and delete the English model. The Mic bar shows only the download. */
+/** Download, test and delete the English model. The Voice bar shows only the download. */
 @customElement('local-voice-model')
 export class LocalVoiceModelElement extends LitElement {
   @property({ type: Boolean }) compact = false;
@@ -72,7 +72,7 @@ export class LocalVoiceModelElement extends LitElement {
   private renderReady() {
     if (this.compact)
       return html`<span role="status" data-testid="local-voice-ready"
-        >English model ready. Press Mic to dictate.</span
+        >English model ready. Press Voice to dictate.</span
       >`;
     return html`<span data-testid="local-voice-ready"
         >English model ready, ${TINYASR_ENGLISH_SIZE} in this browser.</span

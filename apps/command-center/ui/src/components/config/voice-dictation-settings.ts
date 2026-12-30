@@ -48,7 +48,8 @@ export class VoiceDictationSettings extends LitElement {
   }
 
   protected override render() {
-    const engines = availableVoiceEngines(gateway.authenticatedConnection?.capabilities?.voiceStt);
+    const speech = gateway.authenticatedConnection?.capabilities?.voiceStt;
+    const engines = availableVoiceEngines(speech);
     const active = selectVoiceEngine(engines)?.id;
     const local = isLocalVoiceSupported();
     return html`<div class="cp-auto-card-head cp-feature-row">
@@ -58,11 +59,17 @@ export class VoiceDictationSettings extends LitElement {
             On device understands English only and keeps audio in this browser. Gateway sends the
             recording to the speech-to-text service set up on the gateway. Saved in this browser.
           </div>
+          ${speech?.enabled
+            ? html`<div class="cp-auto-subtitle" data-testid="cc-voice-gateway-model">
+                Gateway model: ${speech.model ?? 'not named by this gateway'}
+                ${speech.provider ? html`(${speech.provider})` : nothing}
+              </div>`
+            : nothing}
           ${local
             ? nothing
             : html`<div class="cp-auto-subtitle" data-testid="cc-voice-local-unsupported">
                 On device is not available here. It needs a microphone, WebAssembly and an HTTPS or
-                localhost address, and does not run in Farmslot Desktop.
+                localhost address. Farmslot Desktop needs its latest version.
               </div>`}
           ${this.error ? html`<div role="alert">${this.error}</div>` : nothing}
         </div>

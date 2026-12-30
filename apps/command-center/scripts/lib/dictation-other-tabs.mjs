@@ -26,7 +26,10 @@ export async function modelInOtherTabs(context, other) {
   const deleted = `navigator.locks.request('${MODEL}',()=>caches.delete('${MODEL}'))`;
   assert.equal(await other.evaluate(deleted), true);
   await press(page, 'native-voice-stop');
-  const kept = await drive.reach((s) => s.draft !== before && !s.bar, 'the held recording');
+  const kept = await drive.reach(
+    (s) => s.draft !== before && !s.clips.length,
+    'the held recording',
+  );
   assert.match(kept.draft.slice(before.length), HEARD);
   await drive.click(MIC);
   await drive.reach((s) => s.model === 'missing', 'the model request again');
@@ -47,11 +50,11 @@ export async function modelInOtherTabs(context, other) {
   await drive.reach((s) => s.model === 'ready', 'the model of the other tab');
   assert.equal((await cached(page))[MODEL].length, 2, 'the other copy is kept');
   await reload(context); // Brings the real put() back.
-  await drive.reach((s) => s.mic && !s.micDisabled, 'the Mic button', 60_000);
+  await drive.reach((s) => s.mic && !s.micDisabled, 'the Voice button', 60_000);
   await drive.click(MIC);
   await drive.reach((s) => s.recording, 'recording');
   await press(page, 'native-voice-cancel');
-  await drive.reach((s) => !s.bar && s.mic === 'Mic', 'a cancelled recording');
+  await drive.reach((s) => !s.bar && s.mic === 'Voice', 'a cancelled recording');
   // Damage the saved model: it is refused and removed, not loaded.
   await other.evaluate(`(async()=>{const c=await caches.open('${MODEL}');
       const [k]=await c.keys();await c.put(k,new Response(new Uint8Array(33400935)));return true;})()`);
@@ -69,16 +72,22 @@ export async function choiceInOtherTab(context, other) {
   const { page, drive, uploads } = context;
   const choose = (id) => other.evaluate(`localStorage.setItem('farmslot.cc.voiceEngine','${id}')`);
   const chosen = (id) => drive.reach((s) => s.engines.includes(`${id}*`), `${id} chosen`);
-  const stopped = async (when) => {
-    const { bar } = await drive.reach((s) => /On device was chosen/.test(s.bar), when);
-    await delay(500);
-    assert.equal((await drive.state()).recording, false, when);
-    assert.deepEqual(uploads, [], `${when}: nothing is sent`);
-    await drive.click(ID('native-voice-dismiss'));
+  const back = async () => {
     await chosen('local');
     await choose('gateway');
     await chosen('gateway');
-    return bar;
+  };
+  /** The recording is not sent. It stays, and can still be transcribed here. */
+  const kept = async (when) => {
+    const { clips, recording } = await drive.reach((s) => s.clips[0]?.stage === 'failed', when);
+    assert.match(clips[0].label, /On device is chosen/, when);
+    assert.deepEqual(clips[0].buttons, ['Play', 'Transcribe Locally', 'Discard'], when);
+    assert.equal(recording, false, when);
+    await delay(500);
+    assert.deepEqual(uploads, [], `${when}: nothing is sent`);
+    await drive.click(ID('voice-clip-discard'));
+    await drive.reach((s) => !s.clips.length, `${when}: a discarded recording`);
+    return clips[0].label;
   };
   uploads.length = 0;
   await page.evaluate(`void (()=>{const media=navigator.mediaDevices,open=media.getUserMedia.bind(media);
@@ -87,27 +96,32 @@ export async function choiceInOtherTab(context, other) {
   await drive.click(MIC);
   await until(() => page.evaluate('!!window.allow'), 'the permission request');
   await choose('local');
-  await drive.reach((s) => /On device was chosen/.test(s.bar), 'a stopped request');
+  await drive.reach((s) => !s.bar && s.mic === 'Voice', 'a stopped request');
   await page.evaluate('void window.allow()');
-  const message = await stopped('waiting for permission');
+  await delay(500);
+  const stopped = await drive.state();
+  assert.deepEqual([stopped.recording, stopped.clips, uploads], [false, [], []]);
+  await back();
   await page.evaluate('void (navigator.mediaDevices.getUserMedia=window.realOpen)');
   await speak(context);
   await choose('local');
-  await stopped('recording');
-  // The event of the other tab can arrive late, so Stop and Mic look at the choice themselves.
+  const message = await kept('recording');
+  await back();
+  // The event of the other tab can arrive late, so Stop and Voice look at the choice themselves.
   await speak(context);
   await page.evaluate('void (window.deaf=true)');
   await choose('local');
   await press(page, 'native-voice-stop');
-  await drive.reach((s) => /On device was chosen/.test(s.bar), 'a recording that is not sent');
+  // Its event never came, so this tab still shows the gateway until it draws again.
+  await kept('before the event');
   await page.evaluate('void (window.deaf=false)');
-  await stopped('before the event');
+  await back();
   await page.evaluate('void (window.deaf=true)');
   await choose('local');
   await chosen('gateway');
   await drive.click(MIC);
   const { bar } = await chosen('local');
-  assert.equal(bar || null, null, 'Mic only shows the new choice');
+  assert.equal(bar || null, null, 'Voice only shows the new choice');
   await page.evaluate('void (window.deaf=false)');
   assert.deepEqual(uploads, [], 'nothing is sent');
   return message;

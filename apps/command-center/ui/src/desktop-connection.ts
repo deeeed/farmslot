@@ -30,6 +30,9 @@ export interface FarmslotDesktopBridge {
   deleteProfile?(id: string): Promise<void>;
   copyCurrentLink?(): Promise<string>;
   updateAttention?(value: { connected: boolean; ready: boolean; decisions: number }): Promise<void>;
+  /** What macOS allows. Absent in Desktop builds older than microphone access. */
+  microphoneAccess?(): Promise<string>;
+  openMicrophoneSettings?(): Promise<void>;
   onResume(callback: () => void): () => void;
   /** The Edit menu's Find items. Absent in Desktop builds older than the find bar. */
   onFind?(callback: (find: FindShortcut) => void): () => void;

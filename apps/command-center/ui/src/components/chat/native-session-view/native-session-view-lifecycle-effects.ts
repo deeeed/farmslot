@@ -34,21 +34,25 @@ import { nativeWorkerViewKey, type NativeWorkerViewTarget } from '../native-work
 
 import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
 import { retryUnnamedLaunch } from './native-session-view-launch-memory.js';
-import { currentVoiceComposerScope } from './native-session-view-model.js';
 import { loadEarlierNearTop } from './native-session-view-paging.js';
 import { scrollStreamingTails } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
+import {
+  deliverVoiceClips,
+  followVoiceClips,
+  voiceClipScope,
+} from './native-session-view-voice-effects.js';
 
 export function handleWillUpdate(host: NativeSessionViewState): void {
-  const nextVoiceScope = currentVoiceComposerScope(host);
-  if (
-    host.lastVoiceComposerScope &&
-    host.lastVoiceComposerScope !== nextVoiceScope &&
-    host.voiceDictation.active
-  ) {
-    host.voiceDictation.cancel();
+  const nextVoiceScope = voiceClipScope(host);
+  if (host.lastVoiceComposerScope !== nextVoiceScope) {
+    if (host.lastVoiceComposerScope)
+      host.voiceDictation.leave(
+        'Recording stopped when you left the conversation. Your recording is safe.',
+      );
+    host.lastVoiceComposerScope = nextVoiceScope;
+    deliverVoiceClips(host);
   }
-  host.lastVoiceComposerScope = nextVoiceScope;
   if (!host.connected || host.pollError || host.inventoryError || host.catalogError) {
     host.readUnavailableSince ??= Date.now();
   } else if (
@@ -267,6 +271,7 @@ export function connectNativeSessionView(
     window.addEventListener('popstate', listeners.restoreDrop);
     window.addEventListener(QUICK_ASKS_CHANGED, listeners.onQuickAsksChanged as EventListener);
   }
+  host.voiceClipsStop = followVoiceClips(host);
   host.connected = Boolean(host.fixture) || gateway.connectionState === 'connected';
   if (host.fixture) {
     void host.connect();
@@ -283,8 +288,6 @@ export function connectNativeSessionView(
       host.caughtUp = false;
       clearTimeout(host.timer);
       host.inventoryRevision++;
-      // On-device dictation needs no gateway, so a dropped connection does not lose it.
-      if (host.voiceDictation.engineId === 'gateway') host.voiceDictation.cancel();
     }
   });
   if (host.connected) void host.connect();
@@ -320,6 +323,7 @@ export function disconnectNativeSessionView(
   clearTimeout(host.timer);
   host.globalStop?.();
   host.unsubscribe?.();
+  host.voiceClipsStop?.();
   host.historyStop?.();
   host.ownerStop?.();
   host.stopRunProgressObservation();

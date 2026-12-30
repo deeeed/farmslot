@@ -144,31 +144,49 @@ export function gatewayProxiedFetchUrl(
   return sameOriginGatewayHttpUrl(gatewayAuthenticatedUrl(pathOrUrl), locationLike);
 }
 
+/**
+ * Runs `send` with the address and sign-in of a gateway /api/* endpoint. An address elsewhere gets
+ * the headers as they are, without the gateway's credentials.
+ */
+export function withGatewayHttpRequest<T extends { status: number }>(
+  pathOrUrl: string,
+  initHeaders: HeadersInit | undefined,
+  send: (url: string, headers: Headers) => Promise<T>,
+  locationLike: GatewayHttpLocation | null = readGatewayHttpLocation(),
+): Promise<T> {
+  const gatewayOrigin = gatewayHttpOrigin();
+  const absolute = absoluteGatewayUrl(pathOrUrl, gatewayOrigin);
+  const url = sameOriginGatewayHttpUrl(absolute.toString(), locationLike, gatewayOrigin);
+  if (absolute.origin !== gatewayOrigin) return send(url, new Headers(initHeaders));
+  return withGatewayHttpAccess(async (auth) => {
+    const headers = new Headers(initHeaders);
+    if (!headers.has('Authorization')) {
+      const token = auth.token?.trim();
+      const password = auth.password?.trim();
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+      else if (password) headers.set('Authorization', `Basic ${encodeBasicPassword(password)}`);
+    }
+    const response = await send(url, headers);
+    if (response.status === 401 && auth.token && parsePersonSessionToken(auth.token, 'fsa')) {
+      if (response instanceof Response) await response.body?.cancel();
+      throw Object.assign(new Error('Device access has expired.'), { code: 'AUTH_SESSION_ENDED' });
+    }
+    return response;
+  });
+}
+
 /** fetch() wrapper for gateway /api/* endpoints with auth + dev proxy shaping. */
 export function gatewayHttpFetch(
   pathOrUrl: string,
   init?: RequestInit,
   locationLike: GatewayHttpLocation | null = readGatewayHttpLocation(),
 ): Promise<Response> {
-  const gatewayOrigin = gatewayHttpOrigin();
-  const absolute = absoluteGatewayUrl(pathOrUrl, gatewayOrigin);
-  const url = sameOriginGatewayHttpUrl(absolute.toString(), locationLike, gatewayOrigin);
-  if (absolute.origin !== gatewayOrigin) return fetch(url, init);
-  return withGatewayHttpAccess(async (auth) => {
-    const headers = new Headers(init?.headers);
-    if (absolute.origin === gatewayOrigin && !headers.has('Authorization')) {
-      const token = auth.token?.trim();
-      const password = auth.password?.trim();
-      if (token) headers.set('Authorization', `Bearer ${token}`);
-      else if (password) headers.set('Authorization', `Basic ${encodeBasicPassword(password)}`);
-    }
-    const response = await fetch(url, { ...init, headers });
-    if (response.status === 401 && auth.token && parsePersonSessionToken(auth.token, 'fsa')) {
-      await response.body?.cancel();
-      throw Object.assign(new Error('Device access has expired.'), { code: 'AUTH_SESSION_ENDED' });
-    }
-    return response;
-  });
+  return withGatewayHttpRequest(
+    pathOrUrl,
+    init?.headers,
+    (url, headers) => fetch(url, { ...init, headers }),
+    locationLike,
+  );
 }
 
 /** Mint a short-lived signed playback URL for header-incapable media tags (`<img>`/`<audio>`/`<video>`). */

@@ -38,6 +38,7 @@ import { renderSteerWaitingNote } from '../native-queued-controls-ui.js';
 import { renderNativeSessionRequest } from '../native-session-request.js';
 import { buildNativeSessionSteerChips } from '../native-session-steer-model.js';
 import { type NativeSlashCommandSpec, renderSlashCommandMenu } from '../native-slash-commands.js';
+import { renderVoiceClips } from '../voice/voice-clip-bubble.js';
 import {
   renderVoiceDictationBar,
   renderVoiceDictationButton,
@@ -62,7 +63,6 @@ import {
 import {
   applyQuickSteerChip,
   openQuickAsksSettings,
-  startVoiceDictation,
 } from './native-session-view-composer-effects.js';
 import { cancelReplyOnEscape, renderReplyBanner } from './native-session-view-composer-extras.js';
 import {
@@ -83,6 +83,7 @@ import {
 } from './native-session-view-model.js';
 import { renderSessionQueue } from './native-session-view-queued-renderers.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
+import { startVoiceDictation, voiceClipScope } from './native-session-view-voice-effects.js';
 import { sessionFiles, sessionMentionList } from './native-workspace-files.js';
 
 type CommandCenterComposerState = ReturnType<typeof resolveCommandCenterComposerState>;
@@ -458,6 +459,7 @@ export function renderSessionComposer(
         </p>`
       : nothing}
     ${renderVoiceDictationBar({ controller: host.voiceDictation, target: 'draft' })}
+    ${renderVoiceClips(host.voiceClips, voiceClipScope(host, 'draft'))}
     ${renderQuickSteerBar(host, session, contextFill)} ${renderReplyBanner(host)}
     ${renderComposerField(host, composerState, slashMatches)}
     ${renderComposerActions(host, session, composerState, lastReceipt, outbox, canResume)}

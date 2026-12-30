@@ -33,6 +33,7 @@ import { splitDraftItems } from '../native-pasted-text.js';
 import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
 import type { SessionListStatus } from '../native-workspace-picker-farms.js';
+import { renderVoiceClips } from '../voice/voice-clip-bubble.js';
 import {
   renderVoiceDictationBar,
   renderVoiceDictationButton,
@@ -47,10 +48,7 @@ import {
   handleComposerPaste,
   triggerFilePicker,
 } from './native-session-view-card-attachment-effects.js';
-import {
-  openQuickAsksSettings,
-  startVoiceDictation,
-} from './native-session-view-composer-effects.js';
+import { openQuickAsksSettings } from './native-session-view-composer-effects.js';
 import {
   composerDraft,
   handleTokenAction,
@@ -71,6 +69,7 @@ import {
   resolveLaunchSelectionKey,
 } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
+import { startVoiceDictation, voiceClipScope } from './native-session-view-voice-effects.js';
 
 function renderLaunchSummaryText(host: NativeSessionViewState) {
   const choices = resolveLaunchChoices(host);
@@ -400,6 +399,7 @@ export function renderNewSessionView(host: NativeSessionViewState) {
     <div class="launch-prompt">
       <span id="launch-prompt-label">What would you like to work on?</span>
       ${renderVoiceDictationBar({ controller: host.voiceDictation, target: 'new-prompt' })}
+      ${renderVoiceClips(host.voiceClips, voiceClipScope(host, 'new-prompt'))}
       ${renderLaunchQuickAsks(host)}
       <inline-token-composer
         data-testid="native-prompt"
