@@ -1238,7 +1238,7 @@ export async function dispatchExecute(
       projectDefaultRaw: projectJson.default_safety_tier,
     }) ?? runnerDefaultSafetyTier(runner);
   const startRuntime = (runId: string) =>
-    ensureRunRuntimeReady(params.slotId, runId, runPressureGate, options.assertCurrent);
+    ensureRunRuntimeReady(params.slotId, runId, runPressureGate, options.assertCurrent, { step });
   let verifyTask: (() => Promise<void>) | undefined;
   const launchNative = async () => {
     if (!currentRun) throw new Error('Native dispatch requires a persisted run');

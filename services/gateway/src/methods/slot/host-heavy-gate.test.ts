@@ -57,7 +57,7 @@ test('heavy phases on one host run one at a time, whatever the platform, in arri
   assert.deepEqual(first.steps, []);
   assert.match(
     second.steps[0]!,
-    /^Waiting to run preflight on fifo .*ext-1 busy, limit 1, .* 1 of 1$/,
+    /^Waiting to run preflight on fifo .*ext-1 running preflight, limit 1, .* 1 of 1$/,
   );
   assert.match(third.steps[0]!, /queue position 2 of 2$/);
   while (second.steps.length < 2) await turn();
@@ -67,7 +67,10 @@ test('heavy phases on one host run one at a time, whatever the platform, in arri
   const releaseSecond = await second.permit;
   await turn();
   assert.equal(third.granted, false, 'a repeated release frees one permit only');
-  assert.match(second.steps.at(-1)!, /^Permit to run preflight acquired on fifo/);
+  assert.match(
+    second.steps.at(-1)!,
+    /^Acquired fifo for preflight after \d+s; queued behind ext-1 running preflight$/,
+  );
   const reported = second.steps.length;
   releaseSecond();
   (await third.permit)();
@@ -160,7 +163,7 @@ test('a wait or grant whose progress step throws gives its place back', async ()
   const release = await prepare('ext-1', { machine }).permit;
   const unqueued = prepare('ext-2', { machine, failOn: /^Waiting/ });
   await assert.rejects(unqueued.permit, /run is gone/);
-  const later = prepare('ext-3', { machine, failOn: /\([1-9]\d*s\)|acquired/, progressMs: 5 });
+  const later = prepare('ext-3', { machine, failOn: /\([1-9]\d*s\)|Acquired/, progressMs: 5 });
   const last = prepare('ext-4', { machine });
   release();
   await assert.rejects(later.permit, /run is gone/);

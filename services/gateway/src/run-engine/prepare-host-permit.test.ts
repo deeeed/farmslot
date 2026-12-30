@@ -88,14 +88,14 @@ test(
     const cli = start(slots[2]!);
     await until('the CLI install runs beside it', () => running.has('cli deps'));
     await until('the browser install queues', () => browser.waits().length > 0);
-    assert.match(browser.waits()[0]!, /Waiting to run deps .*permit-ios.* busy, limit 1/);
+    assert.match(browser.waits()[0]!, /Waiting to run deps .*permit-ios.* running deps, limit 1/);
     assert.equal(running.has('web deps'), false);
     assert.ok(browser.steps.length > 1, 'its Git steps ran while the host was busy');
 
     end('ios deps');
     await until('the browser install runs', () => running.has('web deps'));
     await until('the mobile launch queues', () => mobile.waits().length > 0);
-    assert.match(mobile.waits()[0]!, /Waiting to run preflight .*permit-web.* busy/);
+    assert.match(mobile.waits()[0]!, /Waiting to run preflight .*permit-web.* running deps/);
     assert.equal(running.has('ios preflight'), false);
 
     end('web deps');

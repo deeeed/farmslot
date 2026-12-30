@@ -15,6 +15,7 @@ interface Waiter {
 /** One grant. A slot may hold one per phase, so a grant is not the slot id. */
 interface Holder {
   slotId: string;
+  phase: string;
 }
 interface HostPermits {
   holders: Set<Holder>;
@@ -62,7 +63,7 @@ export async function acquireHostHeavyPermit(input: HeavyPermitRequest): Promise
   const limit = maxConcurrentHeavyPrepare(vars);
   const host = hosts.get(machine) ?? { holders: new Set(), waiting: [] };
   hosts.set(machine, host);
-  const holder: Holder = { slotId };
+  const holder: Holder = { slotId, phase };
   const release = () => {
     if (host.holders.delete(holder)) grantNext(machine, host);
   };
@@ -73,6 +74,10 @@ export async function acquireHostHeavyPermit(input: HeavyPermitRequest): Promise
 
   const startedAt = Date.now();
   const waited = () => `${Math.round((Date.now() - startedAt) / 1000)}s`;
+  const running = () =>
+    [...host.holders].map((held) => `${held.slotId} running ${held.phase}`).join(', ');
+  // The last line is the one a finished step keeps, so it repeats what held the host.
+  const blockedBy = running();
   await new Promise<void>((resolve, reject) => {
     const settle = () => {
       clearInterval(progress);
@@ -97,7 +102,7 @@ export async function acquireHostHeavyPermit(input: HeavyPermitRequest): Promise
     const report = () => {
       try {
         onStep(
-          `Waiting to run ${phase} on ${machine} (${waited()}): ${[...host.holders].map((held) => held.slotId).join(', ')} busy, limit ${limit}, queue position ${host.waiting.indexOf(waiter) + 1} of ${host.waiting.length}`,
+          `Waiting to run ${phase} on ${machine} (${waited()}): ${running()}, limit ${limit}, queue position ${host.waiting.indexOf(waiter) + 1} of ${host.waiting.length}`,
         );
       } catch (error) {
         leave(error);
@@ -109,7 +114,7 @@ export async function acquireHostHeavyPermit(input: HeavyPermitRequest): Promise
     report();
   });
   try {
-    onStep(`Permit to run ${phase} acquired on ${machine} after ${waited()}`);
+    onStep(`Acquired ${machine} for ${phase} after ${waited()}; queued behind ${blockedBy}`);
   } catch (error) {
     release();
     throw error;

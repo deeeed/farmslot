@@ -133,6 +133,7 @@ mock.module('./resource-manager.js', {
   },
 });
 const { ensureRunRuntimeReady } = await import('./runtime-ready.js');
+const { createSubStepCollector } = await import('../run-engine/sub-step-collector.js');
 const { acquireHostHeavyPermit } = await import('../methods/slot/host-heavy-gate.js');
 function resource(id: string, type: SlotResource['definition']['type']): SlotResource {
   return {
@@ -441,7 +442,7 @@ const holdHost = () =>
 const queued = async () => {
   for (
     const end = Date.now() + 2_000;
-    !details.some((detail) => detail?.includes('other busy'));
+    !details.some((detail) => detail?.includes('other running preflight'));
   ) {
     if (Date.now() > end) assert.fail('the launch did not queue');
     await new Promise((resolve) => setTimeout(resolve, 1));
@@ -465,6 +466,28 @@ test('a boot queues for its host, and a runtime that came up meanwhile is not bo
   ]);
   (await holdHost())();
 });
+test('a queued boot is its own substep that says what held the host', async () => {
+  const release = await holdHost();
+  const collector = createSubStepCollector();
+  const step = (name: string, detail: string) => collector.emit('dispatch.step', { name, detail });
+  step('runtime', 'Starting the run runtime...');
+  const launch = ensureRunRuntimeReady('slot', 'run', async () => {}, undefined, {
+    pollMs: 1,
+    step,
+  });
+  await queued();
+  release();
+  await launch;
+  const substeps = collector.finish();
+  assert.deepEqual(
+    substeps.map(({ name }) => name),
+    ['runtime', 'host-permit', 'runtime'],
+  );
+  assert.match(
+    substeps[1]!.detail!,
+    /^Acquired boot-host .*queued behind other running preflight$/,
+  );
+});
 test('a healthy runtime, and a blind review, never wait for the host', async () => {
   const release = await holdHost();
   states = { browser: ['running'], server: ['running'] };
@@ -473,7 +496,7 @@ test('a healthy runtime, and a blind review, never wait for the host', async () 
   await ready();
   release();
   assert.equal(
-    details.some((detail) => detail?.includes('busy')),
+    details.some((detail) => detail?.includes('Waiting to run')),
     false,
   );
 });

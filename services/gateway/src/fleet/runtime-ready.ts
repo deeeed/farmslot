@@ -28,7 +28,7 @@ export async function ensureRunRuntimeReady(
   runId: string,
   beforeBoot: () => Promise<void>,
   assertCurrent?: () => void,
-  options: { pollMs?: number } = {},
+  options: { pollMs?: number; step?: (name: string, detail: string) => void } = {},
 ): Promise<void> {
   return withSlotSources(slotId, async () => {
     const initial = await readSlotRow(slotId);
@@ -107,10 +107,13 @@ export async function ensureRunRuntimeReady(
       const onStep = (detail: string) => {
         waited = true;
         showDetail(detail);
+        options.step?.('host-permit', detail);
       };
       releasePermit ??= await whileOwned(assertOwner, (signal) =>
         acquireHostHeavyPermit({ vars, phase: 'runtime boot', signal, onStep }),
       );
+      // The wait is its own substep; the boot after it counts as the runtime's again.
+      if (waited) options.step?.('runtime', 'Starting the run runtime...');
       return waited;
     };
     try {
