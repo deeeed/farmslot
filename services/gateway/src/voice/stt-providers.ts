@@ -89,8 +89,9 @@ function parseProviderPayload(rawBody: string): VoiceTranscription {
         ...(durationMs !== undefined ? { durationMs } : {}),
       };
     }
-  } catch {
-    // Non-JSON plain-text response (e.g., whisper-cli stdout or text/plain endpoint).
+  } catch (error) {
+    // Plain text, as whisper-cli and text/plain endpoints answer.
+    if (!(error instanceof SyntaxError)) throw error;
   }
   return { text: trimmed };
 }

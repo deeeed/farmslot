@@ -160,7 +160,10 @@ export function voiceSttModelLabel(config: GatewayVoiceSttConfig): string | unde
   const isModelFile = /\.(?:bin|gguf|onnx|pt)$/iu.test(model);
   const isPath = isModelFile || /^[/~.]|\\/u.test(model) || model.split('/').length > 2;
   const label = isPath
-    ? model.split(/[/\\]/u).pop()?.replace(/\.(?:bin|gguf|onnx|pt)$/iu, '')
+    ? model
+        .split(/[/\\]/u)
+        .pop()
+        ?.replace(/\.(?:bin|gguf|onnx|pt)$/iu, '')
     : model;
   return label && MODEL_ID.test(label) ? label : undefined;
 }

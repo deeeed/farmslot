@@ -1,3 +1,6 @@
+import type { SlotStatus } from '../contracts/slots.js';
+import type { NativeSessionInfo } from '../rpc/native-session.js';
+
 import type { VoiceReplacement, VoiceTranscriptionContext } from './transcription.js';
 
 export const VOICE_CONTEXT_MAX_KEYWORDS = 100;
@@ -11,7 +14,7 @@ const LANGUAGE_TAG = /^[a-z]{2,8}(?:-[a-z0-9]{2,8})?$/i;
 function phrase(value: unknown, maxChars = MAX_PHRASE_CHARS): string {
   if (typeof value !== 'string') return '';
   // Control characters would end a line in a provider's prompt.
-  // eslint-disable-next-line no-control-regex
+
   const text = value.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
   return text.length <= maxChars ? text : '';
 }
@@ -109,5 +112,28 @@ export function voiceContextForSession(facts: VoiceSessionFacts): VoiceTranscrip
       ...(facts.slots ?? []),
     ],
     contextHint: about.length ? `Instructions for a coding agent, ${about.join(', ')}.` : '',
+  });
+}
+
+type ConversationSession = Pick<
+  NativeSessionInfo,
+  'name' | 'workLinks' | 'cwdGit' | 'secondaryRepos' | 'executionNodeId'
+>;
+
+/** What Companion and Command Center know of a conversation, or of one that is about to start. */
+export function voiceContextForConversation(
+  session: ConversationSession | undefined,
+  slots: readonly Pick<SlotStatus, 'slot' | 'machine'>[] = [],
+): VoiceTranscriptionContext {
+  const links = session?.workLinks;
+  // The conversation's own node first: a long list is cut at its end.
+  return voiceContextForSession({
+    repos: [links?.repo ?? session?.cwdGit?.repo, ...(session?.secondaryRepos ?? [])],
+    branch: links?.branch ?? session?.cwdGit?.branch,
+    name: session?.name,
+    project: links?.project,
+    prNumbers: links?.prs.map((pr) => pr.number),
+    nodes: [session?.executionNodeId, ...slots.map(({ machine }) => machine)],
+    slots: slots.map(({ slot }) => slot),
   });
 }

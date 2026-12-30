@@ -126,7 +126,8 @@ export function compileVoiceGlossary(context: VoiceTranscriptionContext = {}): V
 
   const soundsLike = (plain: string, sound: string): Name | undefined => {
     const name = sounds.get(sound);
-    return name && name.plain[0] === plain[0] &&
+    return name &&
+      name.plain[0] === plain[0] &&
       withinEdits(plain, name.plain, plain.length < 10 ? 1 : 2)
       ? name
       : undefined;
