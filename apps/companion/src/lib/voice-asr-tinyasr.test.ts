@@ -172,6 +172,14 @@ test('a failed download or unpack rejects and leaves nothing behind', async () =
   }
 });
 
+test('downloading again keeps a model that is already installed', async () => {
+  const { downloadVoiceAsrModel } = await voice;
+  installFiles();
+  downloadStatus = 503;
+  assert.equal((await downloadVoiceAsrModel('tinyasr-en-ru-uk')).status, 'ready');
+  assert.equal(files.size, 2);
+});
+
 test('a truncated model file is incomplete, and deleting the model removes it', async () => {
   const { getVoiceAsrModelState, resetVoiceAsrModel } = await voice;
   installFiles();

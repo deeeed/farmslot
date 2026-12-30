@@ -72,12 +72,14 @@ function loadTinyAsrModel(
 
 /**
  * Downloads the pinned model files and loads them once, so a model is only reported ready after
- * the engine has unpacked and read it. A failed install leaves nothing behind.
+ * the engine has unpacked and read it. A failed install leaves nothing behind. Another screen may
+ * have installed the model already, and a retry must not delete files that work.
  */
 export async function installTinyAsrModel(
   model: TinyVoiceAsrModel,
   { onProgress, onUnpacking }: TinyAsrInstallHandlers,
 ): Promise<void> {
+  if ((await getMissingTinyAsrFiles(model)).length === 0) return;
   const modelDir = getTinyAsrModelDir(model);
   const files = Object.values(getTinyAsrFiles(model));
   const totalBytes = files.reduce((total, file) => total + file.packedBytes, 0);

@@ -21,6 +21,7 @@ export interface VoiceSettingsSheetBodyProps {
   voiceModelStatusColor: string;
   voiceModelSelectionLocked: boolean;
   voiceRuntimePending: boolean;
+  voiceModelBusy: boolean;
   voiceModelActionBlocked: boolean;
   isDownloadingVoiceModel: boolean;
   isResettingVoiceModel: boolean;
@@ -129,6 +130,7 @@ export function VoiceSettingsSheetBody({
   voiceModelStatusColor,
   voiceModelSelectionLocked,
   voiceRuntimePending,
+  voiceModelBusy,
   voiceModelActionBlocked,
   isDownloadingVoiceModel,
   isResettingVoiceModel,
@@ -256,7 +258,7 @@ export function VoiceSettingsSheetBody({
         <VoiceModelChoices
           selectedModelId={selectedVoiceModelId}
           selectionLocked={voiceModelSelectionLocked}
-          disabled={voiceModelSelectionLocked || isDownloadingVoiceModel || isResettingVoiceModel}
+          disabled={voiceModelSelectionLocked || voiceModelBusy}
           onSelect={onSelectVoiceModel}
         />
 
@@ -315,10 +317,10 @@ export function VoiceSettingsSheetBody({
                 styles.button,
                 styles.dangerButton,
                 styles.compactButton,
-                isResettingVoiceModel && styles.disabledButton,
+                voiceModelBusy && styles.disabledButton,
               ]}
               onPress={onResetVoiceModel}
-              disabled={isDownloadingVoiceModel || isResettingVoiceModel}
+              disabled={voiceModelBusy}
             >
               <Text style={styles.buttonText}>
                 {isResettingVoiceModel ? 'Resetting…' : 'Reset Model'}

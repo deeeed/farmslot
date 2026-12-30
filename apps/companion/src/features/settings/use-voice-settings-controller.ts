@@ -79,6 +79,22 @@ function useVoiceRuntimeState(modelId: string): VoiceCopilotRuntimeState | null 
   return runtimeState;
 }
 
+/** A failed setup may have removed files, so the last progress snapshot no longer holds. */
+async function inspectFailedSetup(
+  modelId: string,
+  error: unknown,
+): Promise<{ state: VoiceAsrModelState | null; message: string }> {
+  const message = `Model setup failed: ${formatSettingsError(error)}`;
+  try {
+    return { state: await getVoiceAsrModelState(modelId), message };
+  } catch (inspectError) {
+    return {
+      state: null,
+      message: `${message} The model could not be checked: ${formatSettingsError(inspectError)}`,
+    };
+  }
+}
+
 export interface UseVoiceSettingsControllerInput {
   connected: boolean;
   gatewayVoiceStt: GatewayVoiceSttCapability | null;
@@ -107,12 +123,9 @@ export function useVoiceSettingsController({
 
   const voiceRuntimePending = !voiceRuntimeState;
   const voiceRuntimeUnavailable = voiceRuntimeState?.available === false;
-  const voiceModelActionBlocked =
-    isDownloadingVoiceModel ||
-    isResettingVoiceModel ||
-    isTestingVoiceAsr ||
-    voiceRuntimePending ||
-    voiceRuntimeUnavailable;
+  // One action at a time, on one model: its result must not land on another model's status.
+  const voiceModelBusy = isDownloadingVoiceModel || isResettingVoiceModel || isTestingVoiceAsr;
+  const voiceModelActionBlocked = voiceModelBusy || voiceRuntimePending || voiceRuntimeUnavailable;
   const selectedVoiceModel =
     voiceModelState?.model ??
     VOICE_ASR_MODELS.find((model) => model.id === selectedVoiceModelId) ??
@@ -139,9 +152,7 @@ export function useVoiceSettingsController({
   const showVoiceModelStatusDetail = Boolean(
     voiceModelState &&
     (hasVoiceModelNews(voiceModelState, voiceModelMessage, voiceModelMessageFailed) ||
-      isDownloadingVoiceModel ||
-      isResettingVoiceModel ||
-      isTestingVoiceAsr),
+      voiceModelBusy),
   );
 
   const gatewayVoiceSttStatus = useMemo(
@@ -259,7 +270,7 @@ export function useVoiceSettingsController({
   }, [selectedVoiceModelId]);
 
   const handleSelectVoiceModel = async (modelId: string) => {
-    if (voiceModelSelectionLocked || isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (voiceModelSelectionLocked || voiceModelBusy) return;
     try {
       await saveStoredVoiceModelId(modelId);
       setSelectedVoiceModelId(modelId);
@@ -272,7 +283,7 @@ export function useVoiceSettingsController({
   };
 
   const handleDownloadVoiceModel = async () => {
-    if (isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (voiceModelBusy) return;
     if (!voiceRuntimeState) {
       setVoiceModelMessage('Checking the voice runtime before downloading.');
       setVoiceModelMessageFailed(true);
@@ -296,7 +307,9 @@ export function useVoiceSettingsController({
       setVoiceModelMessage(`Download OK. Test ${smokeTestSummary}`);
       setVoiceModelMessageFailed(false);
     } catch (error) {
-      setVoiceModelMessage(`Model setup failed: ${formatSettingsError(error)}`);
+      const failure = await inspectFailedSetup(selectedVoiceModelId, error);
+      if (failure.state) setVoiceModelState(failure.state);
+      setVoiceModelMessage(failure.message);
       setVoiceModelMessageFailed(true);
     } finally {
       setIsDownloadingVoiceModel(false);
@@ -304,7 +317,7 @@ export function useVoiceSettingsController({
   };
 
   const handleResetVoiceModel = async () => {
-    if (isDownloadingVoiceModel || isResettingVoiceModel || !voiceModelState) return;
+    if (voiceModelBusy || !voiceModelState) return;
     setIsResettingVoiceModel(true);
     setVoiceModelMessageFailed(false);
     try {
@@ -321,7 +334,7 @@ export function useVoiceSettingsController({
   };
 
   const handleTestVoiceModel = async () => {
-    if (isTestingVoiceAsr || isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (voiceModelBusy) return;
     if (!voiceRuntimeState) {
       setVoiceModelMessage('Checking the voice runtime before testing.');
       setVoiceModelMessageFailed(true);
@@ -356,6 +369,7 @@ export function useVoiceSettingsController({
     voiceModelStatusColor,
     voiceModelSelectionLocked,
     voiceRuntimePending,
+    voiceModelBusy,
     voiceModelActionBlocked,
     isDownloadingVoiceModel,
     isResettingVoiceModel,

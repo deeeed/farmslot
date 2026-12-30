@@ -29,6 +29,22 @@ export interface NativeVoiceDictationBarProps {
   onOpenVoiceSettings?: () => void;
 }
 
+function CancelDictationButton({ onCancel }: { onCancel: () => void }) {
+  return (
+    <ScalePressable
+      testID="companion-native-voice-cancel"
+      accessibilityRole="button"
+      accessibilityLabel="Cancel voice dictation"
+      haptic="selection"
+      scaleTo={0.96}
+      style={styles.secondaryAction}
+      onPress={onCancel}
+    >
+      <Text style={styles.secondaryActionText}>Cancel</Text>
+    </ScalePressable>
+  );
+}
+
 export function NativeVoiceDictationBar({
   phase,
   statusMessage,
@@ -89,17 +105,7 @@ export function NativeVoiceDictationBar({
           </View>
         </View>
         <View style={styles.recordingActions}>
-          <ScalePressable
-            testID="companion-native-voice-cancel"
-            accessibilityRole="button"
-            accessibilityLabel="Cancel voice dictation"
-            haptic="selection"
-            scaleTo={0.96}
-            style={styles.secondaryAction}
-            onPress={onCancel}
-          >
-            <Text style={styles.secondaryActionText}>Cancel</Text>
-          </ScalePressable>
+          <CancelDictationButton onCancel={onCancel} />
           <View style={styles.recordingRightActions}>
             <ScalePressable
               testID="companion-native-voice-stop"
@@ -140,6 +146,7 @@ export function NativeVoiceDictationBar({
             {statusMessage ||
               (phase === 'preparing' ? 'Preparing microphone…' : 'Transcribing locally…')}
           </Text>
+          <CancelDictationButton onCancel={onCancel} />
         </View>
       </View>
     );
