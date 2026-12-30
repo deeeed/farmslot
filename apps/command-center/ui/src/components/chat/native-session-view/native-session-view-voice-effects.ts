@@ -52,13 +52,17 @@ export function deliverVoiceClips(host: NativeSessionViewState): void {
 const composerText = (host: NativeSessionViewState): string =>
   host.selectedId && !host.creating ? host.draft : host.prompt;
 
+/** Aborts when a view shows another composer. */
+const shown = new WeakMap<NativeSessionViewState, AbortController>();
+
 /** The view shows this composer from now on. */
 export function openVoiceClips(host: NativeSessionViewState): void {
-  host.voiceClipsShown?.abort();
+  shown.get(host)?.abort();
   if (!host.storageScope) return;
-  host.voiceClipsShown = new AbortController();
+  const leaving = new AbortController();
+  shown.set(host, leaving);
   deliverVoiceClips(host);
-  void voiceClips.restore(voiceClipScope(host), host.voiceClipsShown.signal);
+  void voiceClips.restore(voiceClipScope(host), leaving.signal);
 }
 
 export function followVoiceClips(host: NativeSessionViewState): () => void {
@@ -71,6 +75,6 @@ export function followVoiceClips(host: NativeSessionViewState): () => void {
   openVoiceClips(host);
   return () => {
     stop();
-    host.voiceClipsShown?.abort();
+    shown.get(host)?.abort();
   };
 }
