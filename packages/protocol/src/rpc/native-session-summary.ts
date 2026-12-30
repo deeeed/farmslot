@@ -38,6 +38,10 @@ export interface NativeSessionCreatedPr {
 export interface NativeSessionTurnReport {
   /** Start of the last assistant message of the last finished turn. Not in list rows. */
   lastTurnText?: string;
+  /** When the last turn ended. */
+  lastTurnEndedAt?: string;
+  /** The last turn ended in an error; the session itself may still take input. */
+  lastTurnFailed?: true;
   /** The PRs this session opened with `gh pr create`, oldest first. */
   createdPrs?: NativeSessionCreatedPr[];
 }

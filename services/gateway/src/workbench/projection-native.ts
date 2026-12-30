@@ -244,7 +244,7 @@ export function buildNativeItem(
   const foreign = isForeignPrincipal(ownerPrincipalId, scope);
   const ownedRecord = ownedLinkRecord(linkRecord, live);
   const workLinks = withPrBranches(effectiveWorkLinks(ownedRecord, live), prBranchByKey);
-  const extraPrs = hiddenSessionPrs(ownedRecord, workLinks?.prs);
+  const extraPrs = hiddenSessionPrs(ownedRecord);
   const { secondaryRepos, secondaryRepoCount, prCount } = projectRecordRepos(
     ownedRecord,
     workLinks,

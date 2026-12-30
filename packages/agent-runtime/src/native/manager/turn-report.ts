@@ -18,7 +18,13 @@ const CREATED_PRS_MAX = 20;
 const PR_CREATE_RE =
   /(?:^|[\s;&|(/])gh(?:\s+-{1,2}[\w-]+(?:[= ][^\s-]\S*)?)*\s+pr\s+create(?=\s|$)/m;
 
-const opensPr = (command: string | undefined) => Boolean(command && PR_CREATE_RE.test(command));
+/** Another `gh` call that may print the URL of a PR this one did not open. */
+const OTHER_GH_RE = /(?:^|[\s;&|(/"'`])gh\s(?![^;&|\n]*\bpr\s+create(?:\s|$|["']))/m;
+/** What `gh pr create` prints above the URL of the PR its branch already has. */
+const ALREADY_OPEN_RE = /already exists/i;
+
+const opensPr = (command: string | undefined) =>
+  Boolean(command && PR_CREATE_RE.test(command) && !OTHER_GH_RE.test(command));
 
 /** The text of a tool result: a string, or the text parts of a content list. */
 function outputText(output: unknown): string {
@@ -42,7 +48,9 @@ export function createdPrOf(
   command = '',
 ): NativeSessionCreatedPr | undefined {
   if (!tool || tool.status === 'failed' || !opensPr(command)) return undefined;
-  for (const line of outputText(tool.output).split('\n').reverse()) {
+  const output = outputText(tool.output);
+  if (ALREADY_OPEN_RE.test(output)) return undefined;
+  for (const line of output.split('\n').reverse()) {
     const pr = parseGitHubPrWorkLinkFromUrl(line);
     if (pr) return { repo: pr.repo, number: pr.number };
   }
@@ -61,10 +69,14 @@ function noteCreatedPr(record: SessionRecord, { tool, nativeId }: NativeEventInp
 }
 
 /** Notes one event on the record. Only a turn's bounds and a new PR change the session's info. */
-export function noteTurnReport(record: SessionRecord, event: NativeEventInput): void {
+export function noteTurnReport(
+  record: SessionRecord,
+  event: NativeEventInput & { at: string },
+): void {
   if (record.info.workerManaged) return;
   if (event.type === 'turn.started') {
     delete record.info.lastTurnText;
+    delete record.info.lastTurnFailed;
     record.turnText = undefined;
     record.prCreateCalls = undefined;
   } else if (event.type === 'text.delta' && event.text) {
@@ -80,13 +92,21 @@ export function noteTurnReport(record: SessionRecord, event: NativeEventInput): 
   } else if (event.type === 'tool.completed') {
     record.turnText = undefined;
     noteCreatedPr(record, event);
-  } else if (event.type === 'turn.completed' || event.type === 'session.closed') {
-    const text = record.turnText?.replace(/\s+/gu, ' ').trim();
-    record.turnText = undefined;
-    if (event.type === 'session.closed' && !text) return;
-    if (text) record.info.lastTurnText = clip(text);
-    else delete record.info.lastTurnText;
+  } else if (event.type === 'turn.completed') {
+    record.info.lastTurnEndedAt = event.at;
+    if (event.status === 'failed') record.info.lastTurnFailed = true;
+    keepTurnText(record);
+  } else if (event.type === 'session.closed' && record.turnText) {
+    record.info.lastTurnEndedAt = event.at;
+    keepTurnText(record);
   }
+}
+
+function keepTurnText(record: SessionRecord): void {
+  const text = record.turnText?.replace(/\s+/gu, ' ').trim();
+  record.turnText = undefined;
+  if (text) record.info.lastTurnText = clip(text);
+  else delete record.info.lastTurnText;
 }
 
 function clip(text: string): string {

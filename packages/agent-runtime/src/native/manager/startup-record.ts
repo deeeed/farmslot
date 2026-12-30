@@ -111,6 +111,7 @@ export function buildInitialSessionInfo(options: {
     ...(previous?.info.lastTurnStartedAt
       ? { lastTurnStartedAt: previous.info.lastTurnStartedAt }
       : {}),
+    ...(previous?.info.lastTurnEndedAt ? { lastTurnEndedAt: previous.info.lastTurnEndedAt } : {}),
     ...(previous?.info.createdPrs ? { createdPrs: previous.info.createdPrs } : {}),
     id: previous?.info.id ?? reservedId ?? randomUUID(),
     ...(sessionName ? { name: sessionName } : {}),

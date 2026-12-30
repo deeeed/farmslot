@@ -2,7 +2,9 @@
 import { type EventFrame, providerAccountsChangedKeys } from '@farmslot/protocol';
 
 import type { GatewayAuthRuntime } from '../security/auth.js';
+import { ownerAdminAuthority } from '../security/authorization.js';
 
+import { setPrListReaders } from './session-prs.js';
 import { watchNativeSessionTasks } from './session-task.js';
 import { noteAccountSample, startNativeSessionWatches } from './session-watches-route.js';
 
@@ -14,6 +16,9 @@ export function startNativeControl(
   startNativeSessionWatches(runtime, undefined, (event, payload, ownerId) =>
     broadcast({ type: 'event', event, payload }, ownerId, 0),
   );
+  // As for a member's board: only an administrator reads every repository's PRs.
+  const readsEverything = ownerAdminAuthority(runtime);
+  setPrListReaders((ownerId) => readsEverything(ownerId, 0));
   watchNativeSessionTasks();
 }
 

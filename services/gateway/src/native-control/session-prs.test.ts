@@ -3,7 +3,15 @@ import test from 'node:test';
 
 import type { NativeSessionPrLink, PRStatus } from '@farmslot/protocol';
 
-import { createdSessionPrs, prFactsOf, unlinkedPrs, visibleSessionPrs } from './session-prs.js';
+import {
+  cachedPrFacts,
+  createdSessionPrs,
+  hiddenSessionPrs,
+  prFactsOf,
+  setPrListReaders,
+  unlinkedPrs,
+  visibleSessionPrs,
+} from './session-prs.js';
 
 const STARTED = '2026-12-30T10:00:00.000Z';
 const status = (pr: number, extra: Partial<PRStatus> = {}): PRStatus => ({
@@ -40,7 +48,11 @@ const link = (number: number, extra: Partial<NativeSessionPrLink> = {}): NativeS
   attachedAt: STARTED,
   ...extra,
 });
-const session = { cwdGit: { repo: 'acme/app', branch: 'feat/x' }, startedAt: STARTED };
+const session = {
+  cwdGit: { repo: 'acme/app', branch: 'feat/x' },
+  startedAt: STARTED,
+  lastTurnEndedAt: '2026-12-30T12:00:00.000Z',
+};
 const numbers = (prs: readonly { number: number }[]) => prs.map(({ number }) => number);
 
 test('a session opened the open PRs of its branch that are younger than it, and those its host saw', () => {
@@ -56,6 +68,17 @@ test('a session opened the open PRs of its branch that are younger than it, and 
   assert.deepEqual(numbers(found), [1]);
   assert.deepEqual([found[0]?.role, found[0]?.branch], ['created', 'feat/x']);
   assert.deepEqual(numbers(createdSessionPrs({ cwdGit: session.cwdGit }, facts)), []);
+  // Another chat opened it in the same checkout after this one's last turn.
+  const over = { ...session, lastTurnEndedAt: '2026-12-30T10:30:00.000Z' };
+  assert.deepEqual(numbers(createdSessionPrs(over, facts)), []);
+  const running = { ...over, turnStartedAt: '2026-12-30T10:40:00.000Z' };
+  assert.deepEqual(numbers(createdSessionPrs(running, facts)), [1]);
+  // A PR from a shared branch is a fork's.
+  const main = { ...session, cwdGit: { repo: 'acme/app', branch: 'main' } };
+  assert.deepEqual(
+    numbers(createdSessionPrs(main, prFactsOf([status(7, { headRef: 'main' })]))),
+    [],
+  );
   const seen = createdSessionPrs(
     {
       ...session,
@@ -78,11 +101,11 @@ test('an automatic link never returns once dismissed, and only upgrades an autom
         link(3, { source: 'manual' }),
       ],
     },
-    autoOverflow: { prs: [link(4)] },
+    autoOverflow: { prs: [link(4), link(7, { role: 'created' })] },
     dismissedAutoLinks: ['prs:github.com/acme/app#5'],
   };
-  const wanted = [1, 2, 3, 4, 5, 6].map((number) => link(number, { role: 'created' }));
-  assert.deepEqual(numbers(unlinkedPrs(record, wanted)), [2, 6]);
+  const wanted = [1, 2, 3, 4, 5, 6, 7].map((number) => link(number, { role: 'created' }));
+  assert.deepEqual(numbers(unlinkedPrs(record, wanted)), [2, 4, 6]);
 });
 
 test('pills pick the newest PRs from the listed and the parked ones', () => {
@@ -95,5 +118,24 @@ test('pills pick the newest PRs from the listed and the parked ones', () => {
     numbers(shown),
     [22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3],
   );
-  assert.equal(visibleSessionPrs(record, facts), shown, 'computed once per record and PR list');
+  assert.deepEqual(numbers(hiddenSessionPrs(record)), [3, 2, 1]);
+  visibleSessionPrs(record, facts);
+  assert.equal(
+    visibleSessionPrs(record, facts),
+    visibleSessionPrs(record, facts),
+    'computed once per record and PR list',
+  );
+});
+
+test('only an owner who may read every repository gets facts from the farm PR list', () => {
+  const asked: string[] = [];
+  setPrListReaders((owner) => {
+    asked.push(owner);
+    return false;
+  });
+  const none = cachedPrFacts(undefined);
+  assert.equal(cachedPrFacts('member'), none);
+  assert.equal(cachedPrFacts('member'), none);
+  assert.deepEqual(asked, ['member'], 'asked once for all rows of one answer');
+  setPrListReaders(() => false);
 });

@@ -217,6 +217,10 @@ test('proof that the session opened a PR upgrades an automatic link and nothing 
     mergeNativeSessionAutoLinks(created, add('linked'), AT).workLinks.prs[0]?.role,
     'created',
   );
+  // Also past the cap, where links are parked.
+  const parked = { ...empty, autoOverflow: linked.workLinks };
+  const upgraded = mergeNativeSessionAutoLinks(parked, add('created'), AT);
+  assert.equal(upgraded.autoOverflow.prs[0]?.role, 'created');
   // A person's own link keeps what they said about it.
   const manual = applyNativeSessionLinksUpdate(empty, { add: add('linked') }, AT);
   assert.ok(manual.ok);

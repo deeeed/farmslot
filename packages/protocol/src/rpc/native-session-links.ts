@@ -373,6 +373,7 @@ function mergeLinks(
         continue;
       }
       const parked = overflow.findIndex((existing) => id(existing) === id(item));
+      if (kind === 'prs' && source === 'auto' && parked >= 0) markCreated(overflow, parked, item);
       if (source === 'auto' && (parked >= 0 || dismissed.has(identity))) continue;
       if (parked >= 0) overflow.splice(parked, 1);
       dismissed.delete(identity);

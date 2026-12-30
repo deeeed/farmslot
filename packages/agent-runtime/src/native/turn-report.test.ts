@@ -24,5 +24,14 @@ test('a PR counts only as the URL line that a successful `gh pr create` printed'
   // An existing PR is named inside a sentence, and an issue is not a PR.
   assert.equal(opened('gh pr create', `a pull request already exists: ${URL}`), undefined);
   assert.equal(opened('gh pr create', 'https://github.com/acme/app/issues/42'), undefined);
+  // The URL may be that of a PR which is already open.
+  for (const command of [
+    'gh pr create --fill || gh pr view --json url --jq .url',
+    'gh pr list --head x\ngh pr create --fill',
+    'gh pr create --fill; gh api repos/acme/app/pulls/42 --jq .html_url',
+  ])
+    assert.equal(opened(command), undefined, command);
+  const exists = `a pull request for branch "x" into branch "main" already exists:\n${URL}`;
+  assert.equal(opened('gh pr create --fill || true', exists), undefined);
   assert.equal(createdPrOf({ output: URL, status: 'failed' }, 'gh pr create'), undefined);
 });

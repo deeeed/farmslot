@@ -56,7 +56,9 @@ writeFileSync(
     // A held turn ends once its `release` file exists: after a report, or while the gateway is down.
     .replace(
       ENDS,
-      `} else if(text.startsWith('held')) {
+      `} else if(text==='break it') {
+   child.kill(); send({method:'turn/completed',params:{threadId:thread,turn:{id:turn,status:'failed',error:{message:'fixture failure'}}}});
+  } else if(text.startsWith('held')) {
    timer=setInterval(()=>{if(!fs.existsSync('release-'+text))return;clearInterval(timer);complete();},20);
   ${ENDS}`,
     ),
@@ -133,9 +135,19 @@ async function proveWakes({ parent, child, results, seedPrList }) {
   assert.match(first, /^\[from: silent \| idle\] silent \(/);
   assert.match(first, /Last message: "x{20,}/);
   assert.ok(first.includes('farmslot://view/#native?sessionId='), first);
-  await until(() => !linksOf(silent.id).settlement.wake, 'the sent message is forgotten');
+  await until(() => !linksOf(silent.id).settlement.wakes, 'the sent message is forgotten');
   results.wake = first;
   log('silent child', first.slice(0, 120));
+
+  // A failed turn leaves the chat ready for input, and a PR opened in the turn is named.
+  const broken = await child('broken');
+  await cli(['chat', 'send', broken.id, '--message', 'break it']);
+  const opener = await child('opener');
+  await cli(['chat', 'send', opener.id, '--message', `open-pr ${PR(201)}`]);
+  await until(() => wakes('broken').length && wakes('opener').length, 'both are told');
+  assert.match(wakes('broken')[0], /^\[from: broken \| failed\]/);
+  assert.ok(wakes('opener')[0].includes(`PRs: ${PR(201)}`), wakes('opener')[0]);
+  log('failed turn, opened PR', 'both named');
 
   // 2. It reports itself: the gateway finds the parent and stays silent.
   const reporter = await child('reporter');
@@ -169,7 +181,8 @@ async function proveWakes({ parent, child, results, seedPrList }) {
   const across = await child('across');
   const unsent = await child('unsent');
   await cli(['chat', 'send', across.id, '--message', 'held restart']);
-  await until(() => linksOf(across.id).settlement?.openTurn, 'the running turn is recorded');
+  // No sweep has to see the turn run: the input was noted before it went out.
+  assert.ok(linksOf(across.id).settlement.input ?? linksOf(across.id).settlement.openTurn);
   await stopGateway();
   release('held restart');
   await until(() => received('effects').includes('held restart'), 'the turn ends meanwhile');
@@ -179,23 +192,26 @@ async function proveWakes({ parent, child, results, seedPrList }) {
   const wake = (commandId, text) => ({ commandId, text, at: new Date().toISOString() });
   const put = (id, settlement) =>
     writeFileSync(linksFile(id), JSON.stringify({ ...linksOf(id), settlement }));
-  put(silent.id, { settledTurn, wake: wake(commandIdOf(silent.id, settledTurn), first) });
-  put(unsent.id, { wake: wake('child-settled-unsent', '[from: unsent | idle] kept on disk') });
+  put(silent.id, { settledTurn, wakes: [wake(commandIdOf(silent.id, settledTurn), first)] });
+  put(unsent.id, {
+    wakes: ['one', 'two'].map((n) => wake(`child-settled-${n}`, `[from: unsent | idle] turn ${n}`)),
+  });
   seedPrList();
   await startGateway();
   await until(() => wakes('across').length, 'the turn that ended meanwhile is told', 60_000);
-  await until(() => wakes('unsent').length, 'an unsent message goes out', 60_000);
-  await until(() => !linksOf(silent.id).settlement.wake, 'the repeated send is settled', 60_000);
+  await until(() => wakes('unsent').length === 2, 'unsent messages go out', 60_000);
+  await until(() => !linksOf(silent.id).settlement.wakes, 'the repeated send is settled', 60_000);
   await settled();
   assert.deepEqual(
     [wakes('across').length, wakes('unsent').length, wakes('silent').length],
-    [1, 1, 1],
+    [1, 2, 1],
     'nothing dropped, nothing doubled',
   );
   results.restart = { across: wakes('across'), silent: wakes('silent').length };
   log('gateway restart', 'one message each');
 }
 
+let branchPrOpenedAt;
 const PR = (number) => `https://github.com/acme/app/pull/${number}`;
 
 /** The farm's PR list as the gateway last collected it: one PR of the chat's branch, one merged. */
@@ -206,7 +222,7 @@ function seedPrList() {
     ...{ project: 'app', slot: null, session: null, checks: [], botComments: [] },
     ...{ checkSummary: { passed: 0, failed: 0, pending: 0, skipped: 0, total: 0 } },
     ...{ allPassed: true, anyFailed: false, failedNames: [], actionableBotComments: [] },
-    ...{ prState: 'OPEN', merged: false, createdAt: at, ...extra },
+    ...{ prState: 'OPEN', merged: false, createdAt: branchPrOpenedAt, ...extra },
   });
   const prs = [
     row(103),
@@ -272,6 +288,7 @@ async function provePills({ call, page, drive, results }, restart) {
   await openPr(102);
   await pills('the newest one is first', '#102', '#101', '#90');
   assert.equal(await page.evaluate('window.__sameDocument'), true, 'never reloaded');
+  branchPrOpenedAt = new Date().toISOString();
   const stored = linksOf(session.id).workLinks.prs;
   assert.deepEqual(
     stored.map(({ number, role, source }) => [number, role ?? null, source]),

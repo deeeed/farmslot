@@ -51,36 +51,48 @@ export function resolveParentSend(
   return { params: { ...params, ...parent }, target: { ...parent, ...(title ? { title } : {}) } };
 }
 
+const REPORTED = () => {};
+
 /**
- * Marks the sender's current turn as reported when its message went to its own parent. The turn is
- * read from the sender's host, which names turns; its clock is not the gateway's.
+ * Marks the sender's current turn as reported when its message goes to its own parent. Called
+ * before the send, so a gateway that stops in between never tells the parent as well; the returned
+ * function takes the mark back when the message did not go out. The turn is read from the sender's
+ * host, which names turns; its clock is not the gateway's.
  */
-export async function noteParentReport(
+export async function markParentReport(
   claim: NativeSessionAttributionClaim,
   sent: { sessionId?: unknown; executionNodeId?: unknown },
-  receipt: unknown,
-): Promise<void> {
+): Promise<() => void> {
   const record = sessionLinks().store.get(claim);
   const parent = record && parentOf(record);
   if (
     !parent ||
     parent.sessionId !== sent.sessionId ||
-    parent.executionNodeId !== (sent.executionNodeId ?? 'local') ||
-    (receipt && typeof receipt === 'object' && 'state' in receipt && receipt.state === 'failed')
+    parent.executionNodeId !== (sent.executionNodeId ?? 'local')
   )
-    return;
+    return REPORTED;
+  let turn = record.settlement?.openTurn;
   try {
     const { session } = (await routeNativeExecution(
       record.ownerPrincipalId,
       Methods.NATIVE_SESSION_READ,
       { ...claim, limit: 1 },
     )) as NativeSessionReadResult;
-    const reportedTurn = session.turnStartedAt ?? session.lastTurnStartedAt;
-    const latest = sessionLinks().store.get(claim);
-    if (latest && reportedTurn)
-      sessionLinks().store.put({ ...latest, settlement: { ...latest.settlement, reportedTurn } });
+    turn = session.turnStartedAt ?? session.lastTurnStartedAt;
   } catch (error) {
-    // The parent has the message. At worst it also hears that the turn ended.
-    console.warn(`[child-settlement] could not note a report of ${claim.sessionId}:`, error);
+    // The report still goes out, under the turn the last sweep saw running.
+    console.warn(`[child-settlement] could not read the turn of ${claim.sessionId}:`, error);
   }
+  if (!turn) return REPORTED;
+  const mark = (from: string | undefined, to: string | undefined) => {
+    const latest = sessionLinks().store.get(claim);
+    if (latest && latest.settlement?.reportedTurn === from)
+      sessionLinks().store.put({
+        ...latest,
+        settlement: { ...latest.settlement, reportedTurn: to },
+      });
+  };
+  const before = record.settlement?.reportedTurn;
+  mark(before, turn);
+  return () => mark(turn, before);
 }

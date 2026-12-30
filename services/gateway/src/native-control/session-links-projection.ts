@@ -14,6 +14,7 @@ import { dropRanks } from '../methods/clip.js';
 import { visibleSessionPrs } from './session-prs.js';
 
 type RecordLike = {
+  ownerPrincipalId?: string;
   workLinks: NativeSessionWorkLinks;
   autoOverflow?: {
     prs?: readonly NativeSessionPrLink[];
@@ -167,5 +168,7 @@ export function autoLinksChanged(
     if (before.workLinks[key].length !== after.workLinks[key].length) return true;
     if (before.autoOverflow[key].length !== after.autoOverflow[key].length) return true;
   }
-  return before.workLinks.prs.some(({ role }, at) => role !== after.workLinks.prs[at]?.role);
+  return (['workLinks', 'autoOverflow'] as const).some((list) =>
+    before[list].prs.some(({ role }, at) => role !== after[list].prs[at]?.role),
+  );
 }

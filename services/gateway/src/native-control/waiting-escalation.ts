@@ -16,7 +16,7 @@ import {
   formatWaitingEscalationMessage,
 } from './child-session-message.js';
 import { ChildSettlementTracker } from './child-settlement.js';
-import { sessionLinks } from './session-links.js';
+import { decorateNativeResult, sessionLinks } from './session-links.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 
 const SWEEP_INTERVAL_MS = 15_000;
@@ -59,12 +59,13 @@ const DEFAULT_PORTS: WaitingEscalationPorts = {
     const raw = await routeNativeExecution(owner, NATIVE_SESSION_LIST_WAITS, { executionNodeId });
     return decodeNativeSessionWaits(raw, owner, executionNodeId);
   },
-  readSession: async (owner, executionNodeId, sessionId) =>
-    (await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, {
-      executionNodeId,
-      sessionId,
-      limit: 1,
-    })) as NativeSessionReadResult,
+  readSession: async (owner, executionNodeId, sessionId) => {
+    const params = { executionNodeId, sessionId, limit: 1 };
+    const read = await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, params);
+    // Links what the row shows first, so a message about a turn names the PR it opened.
+    decorateNativeResult(read);
+    return read as NativeSessionReadResult;
+  },
   sendToSession: (owner, params) =>
     routeNativeExecution(owner, Methods.NATIVE_SESSION_SEND, params),
   putRecord: (record) => sessionLinks().store.put(record),
@@ -138,8 +139,8 @@ export class NativeWaitingEscalationMonitor {
     }
   }
 
-  noteChildInput(ref: SessionRef): void {
-    if (this.active) this.settlement?.noteInput(ref);
+  noteChildInput(ref: SessionRef, created?: boolean): void {
+    if (this.active) this.settlement?.noteInput(ref, created);
   }
 
   trackedRequestCount(executionNodeId: string, sessionId: string): number {
@@ -235,6 +236,7 @@ export class NativeWaitingEscalationMonitor {
         // Keep dedup entries intact while node is unreachable so reconnects do not drop state.
         console.warn(`[waiting-escalation] listWaits failed for ${node}:`, error);
       }
+      await this.settlement?.settle(node, owner, undefined, () => epoch === this.epoch);
       return;
     }
     if (epoch !== this.epoch) return;
@@ -461,7 +463,7 @@ export function notifyWaitingEscalationNode(node: string, owner?: string): void 
   activeMonitor?.notifyNode(node, owner);
 }
 
-/** Input reached a session: if it is a linked child, its coming turn is followed to its end. */
-export function noteChildSessionInput(ref: SessionRef): void {
-  activeMonitor?.noteChildInput(ref);
+/** Input goes to a session: if it is a linked child, its coming turn is followed to its end. */
+export function noteChildSessionInput(ref: SessionRef, created?: boolean): void {
+  activeMonitor?.noteChildInput(ref, created);
 }

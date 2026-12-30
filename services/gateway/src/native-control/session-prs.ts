@@ -49,8 +49,30 @@ export function prFactsOf(prs: readonly PRStatus[]): PrFacts {
 
 let listQueryId: string | undefined;
 
-/** The farm's PR list as last collected. Reading it never starts a collection. */
-export function cachedPrFacts(): PrFacts {
+let readsPrList: (ownerId: string) => boolean = () => false;
+let listFacts: Map<string, PrFacts> | undefined;
+
+/** Who sees the farm's whole PR list. Everybody else has a filtered board, and no facts from it. */
+export function setPrListReaders(allowed: (ownerId: string) => boolean): void {
+  readsPrList = allowed;
+}
+
+/** The farm's PR list as last collected, for a session owner. Reading it never collects it. */
+export function cachedPrFacts(ownerId: string | undefined): PrFacts {
+  if (!ownerId) return NO_FACTS;
+  // One authority check per owner for all the rows of an answer.
+  if (!listFacts) {
+    listFacts = new Map();
+    queueMicrotask(() => (listFacts = undefined));
+  }
+  const known = listFacts.get(ownerId);
+  if (known) return known;
+  const facts = readsPrList(ownerId) ? collectedPrFacts() : NO_FACTS;
+  listFacts.set(ownerId, facts);
+  return facts;
+}
+
+function collectedPrFacts(): PrFacts {
   if (!listQueryId) {
     const key = prListResourceKey();
     listQueryId = 'queryId' in key ? key.queryId : undefined;
@@ -63,17 +85,32 @@ export interface SessionPrEvidence {
   createdPrs?: readonly NativeSessionCreatedPr[];
   cwdGit?: NativeSessionCwdGit;
   startedAt?: string;
+  turnStartedAt?: string;
+  lastTurnEndedAt?: string;
+}
+
+/** Branches a PR never comes from in its own repository: such a head is a fork's. */
+const SHARED_BRANCHES = new Set(['main', 'master', 'develop', 'trunk']);
+/** GitHub's clock is not the host's. */
+const CLOCK_SLACK_MS = 60_000;
+
+/** Whether the session was at work at `at`: another chat may use the same checkout later. */
+function workedAt(session: SessionPrEvidence, at: number): boolean {
+  const { startedAt, turnStartedAt, lastTurnEndedAt } = session;
+  const end = turnStartedAt ? Infinity : Date.parse(lastTurnEndedAt ?? '') + CLOCK_SLACK_MS;
+  return at >= Date.parse(startedAt ?? '') && at <= end;
 }
 
 /**
  * The PRs a session opened: those its host saw it create, and the open PRs of the branch it works on
- * that were opened after it started. A PR older than the session is somebody else's work, such as
- * one a reviewer was sent to look at.
+ * that were opened between its start and the end of its last turn. A PR older than the session is
+ * somebody else's work, such as one a reviewer was sent to look at.
  */
 export function createdSessionPrs(
-  { createdPrs, cwdGit, startedAt }: SessionPrEvidence,
-  facts: PrFacts = cachedPrFacts(),
+  session: SessionPrEvidence,
+  facts: PrFacts,
 ): NativeSessionPrLinkInput[] {
+  const { createdPrs, cwdGit } = session;
   const found = new Map<string, NativeSessionPrLinkInput>();
   // A host row crosses a trust boundary: only a well-formed GitHub PR becomes a link.
   for (const ref of Array.isArray(createdPrs) ? createdPrs : []) {
@@ -81,10 +118,9 @@ export function createdSessionPrs(
     if (pr) found.set(nativeSessionPrKey(pr), { ...pr, role: 'created' });
   }
   const { repo, branch } = cwdGit ?? {};
-  const started = Date.parse(startedAt ?? '');
-  if (repo && branch)
+  if (repo && branch && !SHARED_BRANCHES.has(branch))
     for (const pr of facts.openByBranch.get(branchKey(repo, branch)) ?? []) {
-      if (!(Date.parse(pr.createdAt ?? '') >= started)) continue;
+      if (!workedAt(session, Date.parse(pr.createdAt ?? ''))) continue;
       const link = parseGitHubPrWorkLinkFromUrl(githubPullUrl({ repo: pr.repo, number: pr.pr }));
       if (link) found.set(nativeSessionPrKey(link), { ...link, branch, role: 'created' });
     }
@@ -94,65 +130,88 @@ export function createdSessionPrs(
 interface PrRecord {
   workLinks: { prs: readonly NativeSessionPrLink[] };
   autoOverflow?: { prs?: readonly NativeSessionPrLink[] };
-  dismissedAutoLinks: readonly string[];
 }
+type OwnedPrRecord = PrRecord & { ownerPrincipalId?: string };
+type DismissiblePrRecord = PrRecord & { dismissedAutoLinks: readonly string[] };
+
+/** Read once per record, which a change replaces as a whole: rows ask again on every refresh. */
+function oncePerRecord<R extends object, T>(read: (record: R) => T): (record: R) => T {
+  const known = new WeakMap<R, T>();
+  return (record) => {
+    const value = known.get(record) ?? read(record);
+    known.set(record, value);
+    return value;
+  };
+}
+
+const linkedPrs = oncePerRecord(({ workLinks, autoOverflow }: PrRecord) => [
+  ...workLinks.prs,
+  ...(autoOverflow?.prs ?? []),
+]);
+const linkedByKey = oncePerRecord(
+  (record: PrRecord) => new Map(linkedPrs(record).map((pr) => [nativeSessionPrKey(pr), pr])),
+);
+const dismissedLinks = oncePerRecord(
+  ({ dismissedAutoLinks }: DismissiblePrRecord) => new Set(dismissedAutoLinks),
+);
 
 /** Those of `prs` an automatic link would still add to the record, or would mark as opened by it. */
 export function unlinkedPrs(
-  record: PrRecord,
+  record: DismissiblePrRecord,
   prs: readonly NativeSessionPrLinkInput[],
 ): NativeSessionPrLinkInput[] {
-  if (!prs.length) return [];
-  const listed = new Map(record.workLinks.prs.map((pr) => [nativeSessionPrKey(pr), pr]));
-  const parked = new Set((record.autoOverflow?.prs ?? []).map(nativeSessionPrKey));
   return prs.filter((pr) => {
     const key = nativeSessionPrKey(pr);
-    const known = listed.get(key);
+    const known = linkedByKey(record).get(key);
     if (known) return known.source === 'auto' && (known.role ?? 'linked') === 'linked';
-    return (
-      !parked.has(key) && !record.dismissedAutoLinks.includes(nativeSessionLinkIdentity('prs', key))
-    );
+    return !dismissedLinks(record).has(nativeSessionLinkIdentity('prs', key));
   });
 }
 
 /** The PRs a list row shows this chat opened and its record does not have yet. */
 export function newSessionPrs(
-  record: PrRecord | undefined,
+  record: (OwnedPrRecord & DismissiblePrRecord) | undefined,
   session: SessionPrEvidence & { workerManaged?: boolean },
 ): NativeSessionPrLinkInput[] {
   // A worker's PRs are linked by its run's publication.
-  return record && !session.workerManaged ? unlinkedPrs(record, createdSessionPrs(session)) : [];
+  if (!record || session.workerManaged) return [];
+  return unlinkedPrs(record, createdSessionPrs(session, cachedPrFacts(record.ownerPrincipalId)));
 }
 
-const visiblePrs = new WeakMap<object, { facts: PrFacts; prs: NativeSessionPrLink[] }>();
+interface OrderedPrs {
+  facts: PrFacts;
+  visible: NativeSessionPrLink[];
+  hidden: NativeSessionPrLink[];
+}
+const orderedPrs = new WeakMap<object, OrderedPrs>();
 
-/**
- * The record's PRs in pill order. The record lists the first ones attached and parks the rest, so
- * the newest ones are picked from both. Computed once per record and collected PR list.
- */
-export function visibleSessionPrs(
-  record: Pick<PrRecord, 'workLinks' | 'autoOverflow'>,
-  facts: PrFacts = cachedPrFacts(),
-): NativeSessionPrLink[] {
-  const cached = visiblePrs.get(record);
-  if (cached?.facts === facts) return cached.prs;
-  const linked = [...record.workLinks.prs, ...(record.autoOverflow?.prs ?? [])];
-  const known = linked.map(
+/** Computed once per record and collected PR list. */
+function orderedSessionPrs(record: OwnedPrRecord, facts: PrFacts): OrderedPrs {
+  const cached = orderedPrs.get(record);
+  if (cached?.facts === facts) return cached;
+  const known = linkedPrs(record).map(
     (pr): NativeSessionPrLink =>
       facts.finished.has(nativeSessionPrKey(pr)) ? { ...pr, finished: true } : pr,
   );
-  const prs = sortNativeSessionPrs(known).slice(0, NATIVE_SESSION_LINK_CAPS.prs);
-  visiblePrs.set(record, { facts, prs });
-  return prs;
+  const sorted = sortNativeSessionPrs(known);
+  const cap = NATIVE_SESSION_LINK_CAPS.prs;
+  const ordered = { facts, visible: sorted.slice(0, cap), hidden: sorted.slice(cap) };
+  orderedPrs.set(record, ordered);
+  return ordered;
 }
 
-/** The record's PRs that `visible` leaves out, which search and repo counts still cover. */
-export function hiddenSessionPrs(
-  record: Pick<PrRecord, 'workLinks' | 'autoOverflow'> | undefined,
-  visible: readonly NativeSessionPrLink[] = [],
+/**
+ * The record's PRs in pill order. The record lists the first ones attached and parks the rest, so
+ * the newest ones are picked from both.
+ */
+export function visibleSessionPrs(
+  record: OwnedPrRecord,
+  facts: PrFacts = cachedPrFacts(record.ownerPrincipalId),
 ): NativeSessionPrLink[] {
-  const parked = record?.autoOverflow?.prs;
-  if (!record || !parked?.length) return [];
-  const shown = new Set(visible.map(nativeSessionPrKey));
-  return [...record.workLinks.prs, ...parked].filter((pr) => !shown.has(nativeSessionPrKey(pr)));
+  return orderedSessionPrs(record, facts).visible;
+}
+
+/** The record's PRs past the ones a list shows, which search and repo counts still cover. */
+export function hiddenSessionPrs(record: OwnedPrRecord | undefined): NativeSessionPrLink[] {
+  return record ? orderedSessionPrs(record, cachedPrFacts(record.ownerPrincipalId)).hidden : [];
 }
