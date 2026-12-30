@@ -123,11 +123,12 @@ test('journal readers join lines and characters that cross a chunk boundary', as
     const bytes = `${first}\n${long}\n${last}`;
     const torn = '{"processes":[{"pid"';
     writeFileSync(journal, bytes + torn, { mode: 0o600 });
+    await stopOrphanedHost(root, assert.fail);
+    assert.deepEqual(await runnerExit, [null, 'SIGKILL']);
+    assert.equal(readFileSync(journal, 'utf8'), bytes + torn, 'orphan cleanup only reads');
+
     assert.deepEqual(readJournal(journal), [first.trimEnd(), long, last.trimEnd()]);
     assert.equal(readFileSync(journal, 'utf8'), bytes, 'the incomplete last line is dropped');
-
-    await stopOrphanedHost(root, assert.fail);
-    await runnerExit;
     recoverStoppedNativeHost(root, supervisor, host);
     assert.equal(recoveredSha256(root), createHash('sha256').update(bytes).digest('hex'));
   });

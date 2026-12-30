@@ -307,7 +307,9 @@ export function readLastJournalInfoEntrySync(
   let found: { info: NativeSessionInfo; sameAvailableCommands?: true } | undefined;
   forEachJournalLineReverseSync(
     path,
-    (line) => {
+    (line, { trailingFragment }) => {
+      // Only a caller that leaves the file as it is gets to see an incomplete last write.
+      if (trailingFragment) return true;
       const entry = JSON.parse(line) as { info?: NativeSessionInfo; sameAvailableCommands?: true };
       if (!entry.info) return true;
       if (!found) found = { info: entry.info };

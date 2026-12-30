@@ -73,7 +73,9 @@ function scanPrivateJournal(file: string, visitor: (line: string) => void = () =
       hash.update(chunk);
       hashed += chunk.length;
     });
-    if (hashed !== stat.size)
+    // A write during the scan can leave the scanned bytes, and so their digest, as they were.
+    const after = fstatSync(fd);
+    if (hashed !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
       throw new Error('Native session journal changed during cleanup recovery');
     return hash.digest('hex');
   } finally {
