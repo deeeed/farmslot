@@ -30,7 +30,7 @@ process.env.FARMSLOT_TEST_STATUS_FILE = statusFile;
 process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = OWNER;
 after(() => rmSync(root, { recursive: true, force: true }));
 
-await import('../core/private-pool.test-support.js');
+const { privatePool } = await import('../core/private-pool.test-support.js');
 
 // Only the execution host is replaced. Its replies use the shapes the native manager returns; the
 // run store, worker control, monitor nudge and eval package code are the production modules.
@@ -76,6 +76,7 @@ const { createRun, getRun, runsDirectory, updateRun, updateRunStep } =
 const { getRecentEvents } = await import('../chat/copilot-observer.js');
 const { updateMachineMetrics } = await import('../fleet/node-health.js');
 const { loadFleetStatus } = await import('../fleet/state.js');
+const { updateSlotStatus } = await import('../core/index.js');
 const { resolveMonitorConfig } = await import('./run-monitor/config.js');
 const { createMonitorLoopContext } = await import('./run-monitor/loop-context.js');
 const { handleSingleViolation } = await import('./run-monitor/loop-handlers.js');
@@ -310,6 +311,13 @@ test('a host without outbound network holds stuck nudges, even past the budget, 
     statusFile,
     JSON.stringify({ slots: [{ slot: SLOT, machine: 'nudge-host', current_run_id: runId }] }),
   );
+  writeFileSync(
+    path.join(privatePool, 'nudge-host.json'),
+    JSON.stringify({
+      ...{ machine: 'nudge-host', host: 'localhost', project: 'demo', platform: 'cli' },
+      slots: [{ id: SLOT, enabled: true, repo: root }],
+    }),
+  );
   await loadFleetStatus(true);
   const report = (status: 'ok' | 'down') =>
     updateMachineMetrics('nudge-host', {
@@ -350,6 +358,8 @@ test('a host without outbound network holds stuck nudges, even past the budget, 
 
   report('down');
   assert.equal(await stall(), null);
+  // Any slot's status write drops the cached fleet; the hold must not depend on it.
+  await updateSlotStatus(SLOT, { phase: 'working' });
   assert.equal(await stall(), null);
   updateRun(runId, { metrics: { ...getRun(runId)!.metrics, nudgeCount: config.maxNudges } });
   assert.equal(await stall(), null, 'no max-nudges card while the host is down');

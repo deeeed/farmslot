@@ -65,7 +65,6 @@ import {
   resolveSandboxPorts,
   siblingPortsFromDevServer,
 } from '../../prepare/farmslot-port-provisioning.js';
-import { checkPrepareDevice } from '../../prepare/prepare-device.js';
 import { BLIND_REVIEW_PROFILE } from '../../prepare/prepare-profile-config.js';
 import { createMissingReplayBranch } from '../../prepare/replay-missing-branch.js';
 import { projectPinsPrepare } from '../../projects/pinned-prepare-policy.js';
@@ -819,14 +818,6 @@ async function slotPrepareInner(
     'profile',
     `Prepare profile '${prepareProfile.name}' — phases: ${[...prepareProfile.phases].join(', ')}`,
   );
-
-  // 1c. Device inventory errors must retain their cause, not look like missing devices.
-  const device = vars.resourceVars.simulator || vars.resourceVars.avd;
-  if (!blindReview && device && (vars.platform === 'ios' || vars.platform === 'android')) {
-    step('device', `Checking device ${device}...`);
-    const detail = await checkPrepareDevice(vars);
-    if (detail) step('device', detail);
-  }
 
   let fixturesSynced = false;
   // Fixtures are framework file materialization (template render + copy), not a

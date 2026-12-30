@@ -220,8 +220,8 @@ function isCandidateSlotEligible(
     return false;
   if (slotModelNodeBlocker(s, selected)) return false;
   if (selected.pressureRejectedMachines?.has(s.machine)) return false;
-  // A draining node, or one without outbound network, takes no new runs; the picker waits or chooses another machine.
-  if (isMachineDraining(s.machine) || hostEgressBlocker(s.machine)) return false;
+  // A draining node takes no new runs; the picker waits or chooses another machine.
+  if (isMachineDraining(s.machine)) return false;
   if (
     slotBranchCheckoutBlocker(s, slots, selected.targetBranch, selected.releasableBranchHolderIds)
   ) {

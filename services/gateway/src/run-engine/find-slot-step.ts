@@ -480,10 +480,8 @@ async function claimSelectedSlot(
     const slotRunner = (await readSlotRow(slotId))?.runner;
     assertNativeRunForSlot(run, typeof slotRunner === 'string' ? slotRunner : undefined);
   }
-  if (phase === 'preparing') {
-    await assertSlotDevice(run, slotId);
-    await waitForPrepareGuard(runId, generation, slotId);
-  }
+  await assertSlotDevice(run, slotId);
+  if (phase === 'preparing') await waitForPrepareGuard(runId, generation, slotId);
   // The gate for every claim, before source admission and the claim itself. Paths
   // that may change a slot before claiming it (safe reuse, takeovers, picks) asked
   // already and replay here; a clean scored pick, affinity, the skip-prepare preview
@@ -1010,6 +1008,16 @@ function slotClaimConflict(
 }
 
 const SLOT_CLAIM_CONFLICT_POLL_MS = 5_000;
+
+/** A plan carries its own allowlist into the preview, so a slot selection dropped loses its plan. */
+function plansOfSlots<Plan>(
+  plans: ReadonlyMap<string, Plan> | undefined,
+  slotIds: readonly string[] | undefined,
+): ReadonlyMap<string, Plan> | undefined {
+  return plans && slotIds
+    ? new Map([...plans].filter(([slotId]) => slotIds.includes(slotId)))
+    : plans;
+}
 
 /** The attempt lost the run (cancel, pause, replay); it never owned the slot. */
 function runChangedError(runId: string, slotId: string): Error {
@@ -1973,7 +1981,10 @@ async function findSlotAttempt(
       const busyMatching = selectBranchAffinityRefreshSlots(automaticProjectSlots);
       if (busyMatching.length > 0) await refreshBranches(busyMatching, { force: true });
       const nudgeCandidates = await collectBranchAffinityNudgeCandidates(
-        fleet.slots.filter((slot) => !automaticSlotLoadBlocker(slot, selectionOptions)),
+        fleet.slots.filter(
+          (slot) =>
+            !missingDevices.has(slot.slot) && !automaticSlotLoadBlocker(slot, selectionOptions),
+        ),
         run.project,
         run.ticketOrPr,
         {
@@ -2575,7 +2586,7 @@ async function findSlotAttempt(
             candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
             skillsSourceOverride: run.skillsSourceOverride,
             automaticLoadPinned,
-            sourcePlans,
+            sourcePlans: plansOfSlots(sourcePlans, previewSlots),
             ...capabilitySelection,
           },
         ),

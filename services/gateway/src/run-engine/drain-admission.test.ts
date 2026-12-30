@@ -17,6 +17,7 @@ import {
   isDisruptiveStep,
   machineDrainBlockers,
 } from '../core/gateway-drain.js';
+import { updateMachineMetrics } from '../fleet/node-health.js';
 import { createRun, getRun, updateRun } from '../runs/store.js';
 
 import { deleteTestRunIfPresent } from './test-fixtures.js';
@@ -239,5 +240,41 @@ test(
     );
     await finish([review], [drive]);
     assert.deepEqual(machineDrainBlockers('mini'), []);
+  },
+);
+
+test(
+  'a host that loses its network during a drain holds the launch after the drain ends',
+  { timeout: 5000 },
+  async (t) => {
+    const report = (status: 'ok' | 'down') =>
+      updateMachineMetrics('drain-net', {
+        ...{ cpuPercent: 5, memoryPercent: 5, memoryUsedGb: 1, memoryTotalGb: 16, diskPercent: 5 },
+        ...{ loadAvg1: 0, loadAvg5: 0, collectedAt: new Date().toISOString() },
+        egress: {
+          status,
+          checkedAt: new Date().toISOString(),
+          targets: [{ target: 'a:443', ok: status === 'ok' }],
+        },
+      });
+    const run = runFrom(t, S.DISPATCH);
+    updateRun(run.id, { reviewWorkspaceTarget: { machine: 'drain-net' } });
+    report('ok');
+    beginMachineDrain('drain-net', { reason: 'deploy' }, undefined);
+    const drive = startRun(run.id);
+    await until(() => /node drain-net draining/.test(detail(run, S.DISPATCH)));
+
+    report('down');
+    cancelMachineDrain('drain-net');
+    await until(() => /Held until the network recovers/.test(detail(run, S.DISPATCH)));
+    assert.equal(gates.has(`${run.id}:dispatch`), false);
+    assert.deepEqual(machineDrainBlockers('drain-net'), [], 'the hold is outside the census');
+
+    report('ok');
+    // The end of any drain wakes the hold before its next poll.
+    beginGatewayDrain({ reason: 'wake' });
+    cancelGatewayDrain();
+    await until(() => gates.has(`${run.id}:dispatch`));
+    await finish([run], [drive]);
   },
 );

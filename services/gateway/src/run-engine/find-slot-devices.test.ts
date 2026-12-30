@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { after, afterEach, beforeEach, test } from 'node:test';
+import { after, afterEach, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { PipelineSteps, type Run } from '@farmslot/protocol';
@@ -74,6 +74,26 @@ for (const [platform, slots] of Object.entries(POOLS)) {
   );
 }
 
+// Source planning needs a source authority. Plans are replaced; what selection does with them is not.
+const sources = await import('../sources/runtime.js');
+let plannedSlots: string[] | undefined;
+mock.module('../sources/runtime.js', {
+  namedExports: {
+    ...sources,
+    planRunSourceSlots: async (run: Run) =>
+      plannedSlots &&
+      new Map(
+        plannedSlots.map((slot) => [
+          slot,
+          {
+            run,
+            params: { project: run.project, flowType: 'dev', allowedSlots: run.allowedSlots },
+            projectConfigs: {},
+          },
+        ]),
+      ),
+  },
+});
 const { createRun, deleteRun, getRun, updateRun, updateRunStep } = await import('../runs/store.js');
 const { createEngineDecision, setEngineDecisionRuntime } = await import('./engine-decisions.js');
 const { executeFindSlotStep } = await import('./find-slot-step.js');
@@ -81,6 +101,8 @@ const policy = await import('./dispatch-policy.js');
 const { STEP_TO_STATUS } = await import('../run-lifecycle/step-status.js');
 const { classifyFailureText } = await import('../core/failure-patterns.js');
 const { loadFleetStatus, statusFile } = await import('../fleet/state.js');
+const { loadSlotVars } = await import('../core/config.js');
+const { admitSlotPrepare } = await import('../methods/slot/prepare-admission.js');
 
 const runIds: string[] = [];
 
@@ -122,6 +144,7 @@ const claimedSlots = async () =>
   (await loadFleetStatus(true)).slots.filter((slot) => slot.currentRunId).map((slot) => slot.slot);
 
 beforeEach(async () => {
+  plannedSlots = undefined;
   setEngineDecisionRuntime({ broadcast: () => {}, stepToStatus: STEP_TO_STATUS });
   await writeFile(xcrunLog, '');
   await writeFile(statusFile, JSON.stringify({ checkedAt: new Date().toISOString(), slots: rows }));
@@ -156,6 +179,38 @@ test('automatic selection takes the healthy sibling, by name or by udid', async 
     (await findSlot('ios', { allowedSlots: ['ios-broken', 'ios-udid'] })).slotId,
     'ios-udid',
   );
+});
+
+test('source-planned selection skips the broken slot too', { timeout: 5_000 }, async () => {
+  await inventory('real-sim');
+  plannedSlots = ['ios-broken', 'ios-good'];
+  assert.equal((await findSlot('ios', { allowedSlots: plannedSlots })).slotId, 'ios-good');
+});
+
+test('a warm handoff to a slot whose simulator is gone fails before its claim', async () => {
+  await inventory('real-sim');
+  await assert.rejects(
+    findSlot('ios', {
+      slotId: 'ios-broken',
+      engineState: { generation: 0, flags: { warmSessionReuse: true } },
+    }),
+    missing,
+  );
+  assert.deepEqual(await claimedSlots(), []);
+});
+
+test('prepare refuses a missing simulator at admission, except when it only binds a run', async () => {
+  await inventory('real-sim');
+  const vars = await loadSlotVars('ios-broken');
+  const admit = (params: { bindRunId?: string; bindOnly?: boolean } = {}) =>
+    admitSlotPrepare({
+      params: { slotId: 'ios-broken', ...params },
+      vars,
+      signal: new AbortController().signal,
+      stream: { step: () => {} },
+    });
+  await assert.rejects(admit(), missing);
+  await admit({ bindRunId: 'some-run', bindOnly: true });
 });
 
 test('a queue pick inside a wider allowlist selects again instead of failing', async () => {

@@ -15,12 +15,23 @@ const TIMEOUT_MS = 5_000;
 const CONFIRM_DELAY_MS = 2_000;
 const CADENCE_MS = 60_000;
 
-/** `FARMSLOT_EGRESS_TARGETS` (host[:port], comma-separated), or the defaults. */
+const TARGET = /^([\w.-]+)(?::(\d{1,5}))?$/;
+
+function parseTarget(target: string): { host: string; port: number } | undefined {
+  const match = TARGET.exec(target);
+  const port = Number(match?.[2] ?? 443);
+  return match && port > 0 && port < 65_536 ? { host: match[1], port } : undefined;
+}
+
+/**
+ * `FARMSLOT_EGRESS_TARGETS` (host[:port], comma-separated), or the defaults. A malformed entry is
+ * left out: a typo is not an outage.
+ */
 export function egressTargets(env: NodeJS.ProcessEnv = process.env): string[] {
   const configured = (env.FARMSLOT_EGRESS_TARGETS ?? '')
     .split(',')
     .map((target) => target.trim())
-    .filter(Boolean);
+    .filter((target) => parseTarget(target));
   return (configured.length ? configured : DEFAULT_TARGETS).slice(0, MAX_TARGETS);
 }
 
@@ -30,21 +41,25 @@ export function egressCanaryEnabled(env: NodeJS.ProcessEnv = process.env): boole
   return setting === '1' || (setting !== '0' && !env.NODE_TEST_CONTEXT);
 }
 
-const pendingLookups = new Map<string, Promise<LookupAddress[]>>();
+type LookupWaiter = (error: Error | null, addresses: LookupAddress[]) => void;
+const pendingLookups = new Map<string, Set<LookupWaiter>>();
 
-/** getaddrinfo, as workers use it. It cannot be cancelled, so a hung one is shared, not repeated. */
-function resolveHost(host: string): Promise<LookupAddress[]> {
+/**
+ * getaddrinfo, as workers use it. It cannot be cancelled, so a hung one is shared, not repeated;
+ * the returned function drops this waiter from it.
+ */
+function resolveHost(host: string, waiter: LookupWaiter): () => void {
   const pending = pendingLookups.get(host);
-  if (pending) return pending;
-  const lookup = new Promise<LookupAddress[]>((resolve, reject) => {
+  const waiters = pending ?? new Set<LookupWaiter>();
+  waiters.add(waiter);
+  if (!pending) {
+    pendingLookups.set(host, waiters);
     dnsLookup(host, { all: true }, (error, addresses) => {
       pendingLookups.delete(host);
-      if (error) reject(error);
-      else resolve(addresses);
+      for (const waiting of waiters) waiting(error, addresses);
     });
-  });
-  pendingLookups.set(host, lookup);
-  return lookup;
+  }
+  return () => waiters.delete(waiter);
 }
 
 /** Probe one `host[:port]`. Never rejects; a failure carries only the stage and an error code. */
@@ -52,10 +67,12 @@ export function probeEgressTarget(
   target: string,
   timeoutMs = TIMEOUT_MS,
 ): Promise<NodeEgressTarget> {
-  const [, host, port] = /^(.*?)(?::(\d+))?$/.exec(target)!;
+  const parsed = parseTarget(target);
+  if (!parsed) return Promise.resolve({ target, ok: false, stage: 'dns', error: 'INVALID_TARGET' });
+  const { host, port } = parsed;
   return new Promise((resolve) => {
     let stage: NonNullable<NodeEgressTarget['stage']> = 'dns';
-    let close = () => {};
+    let close: () => void = () => {};
     let settled = false;
     const settle = (error?: string) => {
       if (settled) return;
@@ -66,12 +83,12 @@ export function probeEgressTarget(
     };
     const fail = (error: NodeJS.ErrnoException) => settle(error.code ?? 'ERROR');
     const timer = setTimeout(() => settle('TIMEOUT'), timeoutMs);
-    resolveHost(host).then((addresses) => {
-      if (settled) return;
+    close = resolveHost(host, (error, addresses) => {
+      if (error) return fail(error);
       stage = 'connect';
       const socket = netConnect({
         host,
-        port: Number(port ?? 443),
+        port,
         lookup: (_host, options, callback) =>
           options.all
             ? callback(null, addresses)
@@ -94,7 +111,7 @@ export function probeEgressTarget(
         tls.once('secureConnect', () => settle());
         tls.once('close', () => settle('CLOSED'));
       });
-    }, fail);
+    });
   });
 }
 

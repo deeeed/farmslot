@@ -10,7 +10,7 @@ import {
 import { reportGatewayWarning } from '../../chat/copilot-observer.js';
 import { loadSlotVars } from '../../core/config.js';
 import { hostEgressBlocker } from '../../fleet/egress-gate.js';
-import { getCachedFleet } from '../../fleet/state.js';
+import { slotMachine } from '../../fleet/slot-storage.js';
 import { isArtifactOnlyRun } from '../../run-completion/orchestrator.js';
 import { runnerTmuxNudgeUnsupportedDescription } from '../../runners/registry.js';
 import { getRun, updateRun, updateRunStep } from '../../runs/store.js';
@@ -295,7 +295,7 @@ async function handleInteractivePrCompleteViolation(
  * turn whose API calls fail, and would disqualify a trial. Records the hold once per outage.
  */
 function heldForHostEgress(ctx: MonitorLoopContext, v: MonitorViolation): boolean {
-  const machine = getCachedFleet()?.slots.find((slot) => slot.slot === ctx.slotId)?.machine;
+  const machine = slotMachine(ctx.slotId);
   const reason = machine ? hostEgressBlocker(machine) : null;
   const first = reason !== null && !ctx.heldForHostEgress;
   ctx.heldForHostEgress = reason !== null;
