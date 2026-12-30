@@ -68,7 +68,8 @@ test('a lookup failure and a silent peer name the stage they stopped at', async 
   const dns = await probeEgressTarget('no-such-host.invalid');
   assert.equal(dns.ok, false);
   assert.equal(dns.stage, 'dns');
-  assert.equal((await probeEgressTarget('localhost:65536')).error, 'INVALID_TARGET');
+  for (const target of ['localhost:65536', 'api..example:443'])
+    assert.equal((await probeEgressTarget(target)).error, 'INVALID_TARGET');
 
   // A blackholing VPN: the connection opens and nothing ever comes back.
   const silent = await listen(
@@ -114,7 +115,7 @@ test('the canary is configurable, bounded, and off in test processes', () => {
     'b:8443',
     'c',
   ]);
-  const typos = 'localhost:65536,https://a.example,b:0,:443';
+  const typos = 'localhost:65536,https://a.example,b:0,:443,api..example:443,.example';
   assert.deepEqual(egressTargets({ FARMSLOT_EGRESS_TARGETS: `${typos},ok.example` }), [
     'ok.example',
   ]);

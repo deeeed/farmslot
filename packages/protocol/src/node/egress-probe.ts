@@ -15,7 +15,8 @@ const TIMEOUT_MS = 5_000;
 const CONFIRM_DELAY_MS = 2_000;
 const CADENCE_MS = 60_000;
 
-const TARGET = /^([\w.-]+)(?::(\d{1,5}))?$/;
+/** Dot-separated labels, none of them empty; a name that cannot resolve would read as an outage. */
+const TARGET = /^((?:[\w-]+\.)*[\w-]+\.?)(?::(\d{1,5}))?$/;
 
 function parseTarget(target: string): { host: string; port: number } | undefined {
   const match = TARGET.exec(target);
