@@ -37,7 +37,12 @@ import {
 } from '../../core/index.js';
 import { assertNoNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { slotReadFileIfExists } from '../../core/slot-io.js';
-import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
+import {
+  resolveTmuxSession,
+  shellQuote,
+  TMUX_SERVER_CWD,
+  tmuxShellSnippet,
+} from '../../core/tmux.js';
 import { releaseIdleSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
 import { excludeSlotScaffolding } from '../../fleet/slot-scaffolding.js';
 import { assertSlotMounted } from '../../fleet/slot-storage.js';
@@ -1888,6 +1893,7 @@ async function slotPrepareInner(
         tmuxShellSnippet(
           `new-session -d -s ${shellQuote(session)} -c ${shellQuote(vars.remoteRepo)}`,
         ),
+        { cwd: TMUX_SERVER_CWD },
       );
       step('tmux', `Created tmux session ${session}`);
     }

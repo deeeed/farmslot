@@ -13,7 +13,7 @@ const rawInput = process.argv[2] || fs.readFileSync(0, 'utf8');
 if (!rawInput.trim()) throw new Error('Review terminal input is missing');
 const input = JSON.parse(rawInput);
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
-const tmux = (args) => cp.spawnSync('tmux', args, { encoding: 'utf8' });
+const tmux = (args) => cp.spawnSync('tmux', args, { cwd: '/', encoding: 'utf8' });
 const check = (result) => {
   if (result.status !== 0)
     throw Error(result.stderr || result.error?.message || 'Terminal operation failed');

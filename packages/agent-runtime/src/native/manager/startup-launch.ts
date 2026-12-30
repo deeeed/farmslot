@@ -340,6 +340,7 @@ export async function launchAdapter(options: {
       };
     if (info.state === 'starting') info.state = 'idle';
     delete info.resumesOnInput;
+    delete info.hostStoppedAt;
     delete info.error;
     delete info.errorCode;
     delete info.errorUserAction;

@@ -80,6 +80,7 @@ function settle(
   if (idle) markClosed(record.info);
   else markFailed(record.info);
   record.info.recovery = idle ? (clean ? IDLE_RECOVERY : CRASHED_IDLE_RECOVERY) : STOPPED_RECOVERY;
+  record.info.hostStoppedAt = new Date().toISOString();
   if (resumes) record.info.resumesOnInput = true;
   const event: NativeEventInput = { type: 'session.closed', text: record.info.recovery };
   appendSessionEvent(state, record, idle ? event : { ...event, status: 'failed' });

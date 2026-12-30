@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { ExecResult } from '@farmslot/protocol';
@@ -11,6 +10,7 @@ import { loadSlotVars } from './config.js';
 import { execOnSlot } from './exec.js';
 import { splitTmuxFields, tmuxFieldFormat } from './tmux-fields.js';
 import { resolveRemoteLaunchCommand, writeTmuxLaunchScript } from './tmux-launch-script.js';
+import { TMUX_SERVER_CWD, tmuxShellSnippet } from './tmux-snippet.js';
 
 // Remote node RPC under load often exceeds 3s. Discovery is runner-agnostic
 // (Claude/Codex/Grok/Cursor all call resolveTmuxSession). A timeout must miss
@@ -23,6 +23,7 @@ export const DEVSERVER_LOG_WINDOW_NAME = 'devserver-log';
 // The field contract lives in a leaf module so a test fixture can reach for the
 // separator without loading this module (and its exec import) ahead of its mock.
 export { splitTmuxFields, TMUX_FIELD_SEPARATOR, tmuxFieldFormat } from './tmux-fields.js';
+export { TMUX_SERVER_CWD, tmuxShellScript, tmuxShellSnippet } from './tmux-snippet.js';
 
 export function tmuxDiscoveryFailedResult(err: unknown): ExecResult | null {
   const message = err instanceof Error ? err.message : String(err);
@@ -108,33 +109,6 @@ export function tmuxVerifiedWorkerAttachArgs(target: string, paneId: string): st
     `attach-session -t ${shellQuote(target)}`,
     "display-message -p 'Worker pane changed before attachment'",
   ];
-}
-
-/**
- * Sets TMUX_BIN from PATH or the usual install locations, empty when tmux is
- * absent. The text lives verbatim in scripts/lib/tmux-bin.sh, so deploy-node.sh
- * finds the node user's tmux exactly as gateway commands do.
- */
-const TMUX_BIN_LOOKUP = readFileSync(
-  new URL('../../../../scripts/lib/tmux-bin.sh', import.meta.url),
-  'utf8',
-).trim();
-
-export function tmuxShellSnippet(snippet: string): string {
-  const trimmed = snippet.trim();
-  return [
-    TMUX_BIN_LOOKUP,
-    '[ -n "$TMUX_BIN" ] || { echo "tmux not found" >&2; exit 127; }',
-    `"$TMUX_BIN" ${trimmed}`,
-  ].join('\n');
-}
-
-export function tmuxShellScript(lines: string[]): string {
-  return [
-    TMUX_BIN_LOOKUP,
-    '[ -n "$TMUX_BIN" ] || { echo "tmux not found" >&2; exit 127; }',
-    ...lines,
-  ].join('\n');
 }
 
 /** Names must match exactly: dev must never resolve to devserver-log. */
@@ -571,14 +545,16 @@ export async function ensureTmuxWindow(
   const newWindow = tmuxShellSnippet(
     `new-window -t ${shellQuote(`=${session}`)} -n ${shellQuote(windowName)} -d 2>&1`,
   );
-  let created = await execOnSlot(
-    vars,
+  let created =
     probe.exitCode === 0
-      ? newWindow
-      : tmuxShellSnippet(
-          `new-session -d -s ${shellQuote(session)} -n ${shellQuote(windowName)} -c ${shellQuote(vars.remoteRepo)} 2>&1`,
-        ),
-  );
+      ? await execOnSlot(vars, newWindow)
+      : await execOnSlot(
+          vars,
+          tmuxShellSnippet(
+            `new-session -d -s ${shellQuote(session)} -n ${shellQuote(windowName)} -c ${shellQuote(vars.remoteRepo)} 2>&1`,
+          ),
+          { cwd: TMUX_SERVER_CWD },
+        );
   // The probe and the create are not atomic: another caller recreating its own
   // window after the same reboot can create the session first. Add this window
   // to the session it made. If that fails too, the session create's own error

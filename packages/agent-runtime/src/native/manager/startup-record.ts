@@ -54,6 +54,17 @@ function resolveRequesterFields(
   return {};
 }
 
+/** Kept until the resume has started: one that fails is tried again, also by a later host. */
+function untilResumed(
+  previous: SessionRecord | undefined,
+): Pick<NativeSessionInfo, 'resumesOnInput' | 'hostStoppedAt'> {
+  const { resumesOnInput, hostStoppedAt } = previous?.info ?? {};
+  return {
+    ...(resumesOnInput ? { resumesOnInput: true as const } : {}),
+    ...(hostStoppedAt ? { hostStoppedAt } : {}),
+  };
+}
+
 export function buildInitialSessionInfo(options: {
   state: ManagerState;
   ownerPrincipalId: string;
@@ -138,8 +149,7 @@ export function buildInitialSessionInfo(options: {
         }
       : guidance),
     state: 'starting',
-    // Until it has started: a resume that fails is tried again, also by a later host.
-    ...(previous?.info.resumesOnInput ? { resumesOnInput: true as const } : {}),
+    ...untilResumed(previous),
     ...(discoveredSkills.length
       ? { availableCommands: mergeAdvertisedCommands(discoveredSkills) }
       : {}),

@@ -128,6 +128,27 @@ export async function checkAgentLive(
   }
 }
 
+/** When the host's stop ended this run's worker, or null when it did not. */
+export async function readNativeHostLoss(
+  runId: string,
+  role?: AgentRole,
+  contextId?: string,
+): Promise<string | null> {
+  if (getRun(runId)?.transport !== 'native') return null;
+  try {
+    const snapshot = await readNativeWorkerSnapshot(runId, role, contextId, {
+      failurePolicy: 'observe',
+    });
+    return nativeWorkerLiveStatus(snapshot) === 'idle'
+      ? (snapshot.session.hostStoppedAt ?? null)
+      : null;
+  } catch (error) {
+    // No session was ever bound, so no host can have lost one.
+    if (error instanceof NativeWorkerUnboundError) return null;
+    throw error;
+  }
+}
+
 export async function waitForWorkerStart(
   slotId: string,
   runner?: string | null,

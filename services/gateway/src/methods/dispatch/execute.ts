@@ -72,6 +72,7 @@ import { verifyBlindTrialWorkerForDispatch } from '../../evals/blind-trial-brows
 import { usesNodeLink } from '../../fleet/node-link-policy.js';
 import { ensureRunRuntimeReady } from '../../fleet/runtime-ready.js';
 import { releaseSlotDeviceClaims } from '../../fleet/slot-device-claims.js';
+import { createRoleSession } from '../../host-services/slot-session.js';
 import {
   invalidateArtifactTextCache,
   invalidateLiveRecipeContextMemo,
@@ -616,13 +617,7 @@ export async function ensureWorkerRoleTarget(
       .exitCode === 0;
   if (!sessionExists) {
     const initialWindow = windowName ?? 'worker';
-    const created = await execOnSlot(
-      vars,
-      tmuxShellSnippet(
-        `new-session -d -s ${shellQuote(session)} -n ${shellQuote(initialWindow)} -c ${shellQuote(vars.remoteRepo)} ` +
-          `${shellQuote(buildDispatchRoleShellCommand(vars.remoteRepo))} 2>/dev/null`,
-      ),
-    );
+    const created = await createRoleSession(vars, session, initialWindow);
     if (created.exitCode !== 0) {
       throw new Error(
         `Failed to recreate tmux session ${session}: ${created.stderr || created.stdout || `exit ${created.exitCode}`}`,
@@ -642,13 +637,11 @@ export async function ensureWorkerRoleTarget(
   ).stdout.trim();
   if (!windowList) {
     const initialWindow = windowName ?? 'worker';
-    const recreated = await execOnSlot(
+    const recreated = await createRoleSession(
       vars,
-      tmuxShellSnippet(
-        `kill-session -t ${shellQuote(session)} 2>/dev/null; ` +
-          `new-session -d -s ${shellQuote(session)} -n ${shellQuote(initialWindow)} -c ${shellQuote(vars.remoteRepo)} ` +
-          `${shellQuote(buildDispatchRoleShellCommand(vars.remoteRepo))} 2>/dev/null`,
-      ),
+      session,
+      initialWindow,
+      `kill-session -t ${shellQuote(session)} 2>/dev/null; `,
     );
     if (recreated.exitCode !== 0) {
       throw new Error(

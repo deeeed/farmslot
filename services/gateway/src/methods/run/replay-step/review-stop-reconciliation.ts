@@ -1,5 +1,6 @@
 import { PipelineSteps as PS, type Run } from '@farmslot/protocol';
 
+import { uncertainReviewerToAdopt } from '../../../review/uncertain-reviewer.js';
 import { getRun } from '../../../runs/store.js';
 
 import type { ReplayPlan } from './types.js';
@@ -7,7 +8,10 @@ import type { ReplayPlan } from './types.js';
 export interface ReconcileReviewStopsInput {
   runId: string;
   existing: Run;
-  plan: Pick<ReplayPlan, 'targetIdx' | 'reselectsSlot' | 'nativeFreshRestart' | 'triggeredBy'>;
+  plan: Pick<
+    ReplayPlan,
+    'targetIdx' | 'reselectsSlot' | 'nativeFreshRestart' | 'triggeredBy' | 'adoptedReviewer'
+  >;
   machineTransitionHeld: boolean;
   assertNativeReplayCurrent: () => void;
 }
@@ -15,7 +19,8 @@ export interface ReconcileReviewStopsInput {
 const LIVE_REVIEWER_STATUSES: ReadonlySet<string> = new Set(['launching', 'working', 'waiting']);
 
 /**
- * An operator replay of a `reviewing` run replaces its reviewer. Each live unclosed reviewer gets a
+ * An operator replay of a `reviewing` run, or of one whose reviewer start stayed unconfirmed,
+ * replaces its reviewer unless it adopts that one. Each live unclosed reviewer gets a
  * durable stop intent first, so the stop below either confirms and retires it, or fails closed with
  * the marker kept and the lease protected until reconciled. Otherwise the replay's new generation
  * would launch a second reviewer beside the old, possibly hung, one.
@@ -24,9 +29,11 @@ async function markLiveReviewersForStop(
   { runId, existing, plan, assertNativeReplayCurrent }: ReconcileReviewStopsInput,
   reviewStepIdx: number,
 ): Promise<void> {
+  const unconfirmedId = uncertainReviewerToAdopt(existing)?.id;
   if (
     plan.triggeredBy !== 'operator' ||
-    existing.status !== 'reviewing' ||
+    plan.adoptedReviewer ||
+    (existing.status !== 'reviewing' && !unconfirmedId) ||
     reviewStepIdx < 0 ||
     plan.targetIdx < 0 ||
     plan.targetIdx > reviewStepIdx
@@ -37,7 +44,7 @@ async function markLiveReviewersForStop(
   const live = (getRun(runId)?.agentContexts ?? []).filter(
     (ctx) =>
       ctx.role === 'review' &&
-      LIVE_REVIEWER_STATUSES.has(ctx.status) &&
+      (LIVE_REVIEWER_STATUSES.has(ctx.status) || ctx.id === unconfirmedId) &&
       ctx.nativeSession &&
       !ctx.nativeSession.closedAt &&
       !ctx.nativeSession.releasedAt &&

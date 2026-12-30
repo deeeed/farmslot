@@ -34,6 +34,7 @@ mock.module('../../core/tmux.js', {
   namedExports: {
     resolveTmuxSession: async () => 'prepare-fixture',
     shellQuote: (text: string) => JSON.stringify(text),
+    TMUX_SERVER_CWD: '/',
     tmuxShellSnippet: (command: string) => `tmux ${command}`,
   },
 });

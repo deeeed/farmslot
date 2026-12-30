@@ -199,7 +199,7 @@ async function runFirstReviewPass(
     mode,
     effort,
     live?.reviewId ?? reviewId,
-    refunded && retryOf ? { ...retryOf, retryContextId: refunded.id } : options.rereview,
+    refunded && retryOf ? { ...retryOf, retryContextId: refunded.id } : plan.rereview,
   );
   const attempts = [...priorAttempts, reviewAttemptFromResult(result, firstLoopNumber)];
 

@@ -11,6 +11,7 @@ import {
   primaryRoleForFlow,
   type Run,
   type RunDecision,
+  type RunOperatorWait,
   type WorkerSignal,
   type WorkerTerminalContractDocument,
 } from '@farmslot/protocol';
@@ -32,7 +33,12 @@ import {
   switchExhaustedAccount,
 } from './account-failover.js';
 import { type BlockedDecisionOptions, createBlockedDecision } from './decisions.js';
-import { checkAgentLive, readOpenWorkerQuestion, waitForWorkerStart } from './liveness.js';
+import {
+  checkAgentLive,
+  readNativeHostLoss,
+  readOpenWorkerQuestion,
+  waitForWorkerStart,
+} from './liveness.js';
 import { buildNudgeMessage, sendOneShotWorkerInstruction } from './nudges.js';
 import { broadcastMonitorEvent } from './runtime.js';
 import { shouldHoldForMissingTerminalSignal } from './signal-freshness.js';
@@ -54,6 +60,7 @@ export interface MonitorObservations {
   waitForWorker?: typeof waitForWorkerStart;
   violations?: typeof detectViolations;
   question?: typeof readOpenWorkerQuestion;
+  hostLoss?: typeof readNativeHostLoss;
   /** Test seam for the resume that follows a cleared runner failure. */
   deliverResume?: typeof sendOneShotWorkerInstruction;
 }
@@ -70,6 +77,7 @@ export interface MonitorLoopContext {
   readonly waitForWorker: typeof waitForWorkerStart;
   readonly observeViolations: typeof detectViolations;
   readonly observeQuestion: typeof readOpenWorkerQuestion;
+  readonly observeHostLoss: typeof readNativeHostLoss;
   readonly deliverInstruction: typeof sendOneShotWorkerInstruction;
   readonly state: MonitorState;
   readonly gateWait: { ms: number };
@@ -83,6 +91,9 @@ export interface MonitorLoopContext {
   /** The last signal check could not read the slot, so it proves nothing about the worker. */
   signalUnreadable: boolean;
   projectedWait: Run['waitingForOperator'];
+  /** The worker's native host stopped and its saved session may still be resumed. */
+  hostLossWait: Omit<RunOperatorWait, 'contextId' | 'attemptId'> | undefined;
+  hostLossPolledAt: number | undefined;
   signalResolve: (() => void) | undefined;
   signalPromise: Promise<void>;
   warnedNoSignalPath: boolean;
@@ -130,6 +141,7 @@ export function createMonitorLoopContext(options: {
     waitForWorker: observations.waitForWorker ?? waitForWorkerStart,
     observeViolations: observations.violations ?? detectViolations,
     observeQuestion: observations.question ?? readOpenWorkerQuestion,
+    observeHostLoss: observations.hostLoss ?? readNativeHostLoss,
     deliverInstruction: observations.deliverResume ?? sendOneShotWorkerInstruction,
     state,
     gateWait: { ms: gateWaitMs },
@@ -147,6 +159,8 @@ export function createMonitorLoopContext(options: {
     latestSignal: undefined,
     signalUnreadable: false,
     projectedWait: undefined,
+    hostLossWait: undefined,
+    hostLossPolledAt: undefined,
     signalResolve: undefined,
     signalPromise: Promise.resolve(),
     warnedNoSignalPath: false,

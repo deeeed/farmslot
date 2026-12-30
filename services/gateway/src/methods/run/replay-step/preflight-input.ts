@@ -1,5 +1,6 @@
 import {
   PipelineSteps as PS,
+  type ReviewSelection,
   type Run,
   type RunReplayStepParams,
   staticReviewReplayBlock,
@@ -14,7 +15,10 @@ import {
   resolveReviewRunnerModel,
   reviewSessionForReplay,
 } from '../../../review/orchestrator.js';
+import { lastReviewedBaseline } from '../../../review/replay-continuation.js';
+import { WarmReviewRefusal } from '../../../review/session-mode.js';
 import { getReviewConfig } from '../../../review/templates.js';
+import { uncertainReviewerToAdopt } from '../../../review/uncertain-reviewer.js';
 import { assertRunNotArchiving } from '../../../run-lifecycle/archive-fence.js';
 import { cancelledSlotReplayRefusal } from '../../../run-lifecycle/cancelled-slot-reclaim.js';
 import {
@@ -27,7 +31,11 @@ import { getRun } from '../../../runs/store.js';
 import { assertNativeRunOwner } from '../../../security/native-worker-owner.js';
 import { assertWorkerReplayCompatibility } from '../runner-compat-validation.js';
 
-import { assertReplayOutsideTerminalCleanup, type ResolvedReplayInput } from './types.js';
+import {
+  assertReplayOutsideTerminalCleanup,
+  type ReplayReviewFallback,
+  type ResolvedReplayInput,
+} from './types.js';
 
 function assertReplayRunEligible(existing: Run, params: RunReplayStepParams): void {
   if (existing.output?.closedAt)
@@ -51,6 +59,47 @@ function assertReplayRunEligible(existing: Run, params: RunReplayStepParams): vo
     if (existing.transport !== 'native' && !existing.engineState?.flags?.warmSessionReuse) {
       throw new Error('freshDispatch requires a retained-session handoff run');
     }
+  }
+}
+
+interface ReplayReviewSession {
+  replaySession?: ReturnType<typeof reviewSessionForReplay>;
+  fallback?: ReplayReviewFallback;
+}
+
+/**
+ * The prior round's session or, when it cannot be continued, a fresh one: an interrupted handoff
+ * releases the prior reviewer's session, and no later replay gets it back. The fresh session
+ * reviews what changed since that round; only a run without a reviewed head starts over COLD.
+ */
+function replayReviewSession(
+  existing: Run,
+  prior: ReviewSelection | undefined,
+): ReplayReviewSession {
+  try {
+    return { replaySession: reviewSessionForReplay(existing, prior) };
+  } catch (error) {
+    if (!(error instanceof WarmReviewRefusal) || error.reason !== 'session-unavailable')
+      throw error;
+    const baseline = lastReviewedBaseline(existing, prior);
+    const reviewer = baseline ?? prior;
+    console.warn(
+      `[run] replay of ${existing.id.slice(0, 8)} reviews in a fresh session: ${error.detail}`,
+    );
+    return {
+      fallback: {
+        reason: error.detail,
+        rereviewOfContextId: baseline?.contextId,
+        selection:
+          reviewer &&
+          parseReviewSelection({
+            runner: reviewer.runner,
+            model: reviewer.model,
+            effort: reviewer.effort,
+            mode: baseline ? 'warm' : 'cold',
+          }),
+      },
+    };
   }
 }
 
@@ -121,10 +170,12 @@ export async function resolveReplayInputAndOverrides(
     replayModel,
     existing.effort,
   );
-  const replaySession =
-    params.stepName === PS.REVIEW && !hasReviewerOverride
-      ? reviewSessionForReplay(existing, priorReviewSelection)
-      : undefined;
+  const continuesReview = params.stepName === PS.REVIEW && !hasReviewerOverride;
+  const adoptedReviewer = continuesReview ? uncertainReviewerToAdopt(existing) : undefined;
+  const { replaySession, fallback: reviewFallback } =
+    continuesReview && !adoptedReviewer
+      ? replayReviewSession(existing, priorReviewSelection)
+      : ({} as ReplayReviewSession);
   const recoveredFix = replaySession
     ? existing.agentContexts?.find((context) =>
         canRecoverReviewFixPass(context, replaySession.taskDir, replaySession.artifactScope, true),
@@ -144,7 +195,14 @@ export async function resolveReplayInputAndOverrides(
           effort: replaySession.effort,
           mode: 'warm',
         })
-      : priorReviewSelection;
+      : adoptedReviewer
+        ? parseReviewSelection({
+            runner: adoptedReviewer.runner,
+            model: adoptedReviewer.model ?? null,
+            effort: adoptedReviewer.effort ?? null,
+            mode: adoptedReviewer.nativeSession?.handoffFrom ? 'warm' : 'cold',
+          })
+        : (reviewFallback?.selection ?? priorReviewSelection);
   const startedFromDone = existing.status === 'done';
   assertReplayRunEligible(existing, params);
   // Replaying a cancelled run is supported (e.g. resuming ci-watch on an
@@ -165,6 +223,8 @@ export async function resolveReplayInputAndOverrides(
       clearReplayEffort,
       replaySession,
       recoveredFix,
+      adoptedReviewer,
+      reviewFallback,
       replayReviewSelection,
       startedFromDone,
       triggeredBy,

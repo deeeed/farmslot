@@ -75,9 +75,9 @@ import {
   UNREADABLE_CENSUS_REASON,
 } from './cleanup-hold.js';
 import {
+  checkoutlessArgsPids,
   checkoutlessPids,
   isWithinPath,
-  occupiesNoCheckout,
   parseLsofNames,
   parseProcessCensus,
   type ProcessCensusRow,
@@ -654,9 +654,7 @@ export function runlessCensusOccupant(census: RunlessCensus): string | null {
       return `Pane ${paneId} in the checkout is not an idle shell; cleanup deferred`;
     idleShells.add(panePid);
   }
-  const residents = new Set(
-    [...rows.values()].filter((row) => occupiesNoCheckout(row, row.command)).map((row) => row.pid),
-  );
+  const residents = checkoutlessArgsPids([...rows.values()]);
   const residentGroups = new Set(census.residentPids);
   for (const pid of census.residentPids) residents.add(String(pid));
   for (const [pid, cwd] of parsedCwds.entries) {

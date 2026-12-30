@@ -58,6 +58,10 @@ export interface RunBudgetDeliveryState {
 export interface RunOperatorWait extends WorkerOperatorWait {
   contextId: string;
   attemptId: string;
+  /** Set when the wait is for a resume of the worker its native host's stop ended. */
+  cause?: 'native-host-stopped';
+  /** The run fails when that worker is not resumed by then. */
+  resumeBy?: string;
 }
 
 export interface RunMonitorState {

@@ -165,6 +165,73 @@ for (const phase of ['startup', 'later'] as const)
       },
     );
 
+test(
+  'a blind trial whose native host stopped waits for its resume, then goes on',
+  { timeout: 4000 },
+  async (t) => {
+    const f = await fixture(t, true);
+    let worker: 'stopped' | 'resumed' | 'gone' = 'stopped';
+    const status = async () => (worker === 'resumed' ? 'working' : 'idle');
+    const stoppedAt = new Date(Date.now() - 60_000).toISOString();
+    const waits: Array<ReturnType<typeof getRun>> = [];
+    const result = await f.watch({
+      workerStatus: status,
+      waitForWorker: status,
+      hostLoss: async () => {
+        if (worker === 'gone') return null;
+        // The wait published by the polls before this one.
+        waits.push(structuredClone(getRun(f.run.id)));
+        if (waits.length === 4) worker = 'resumed';
+        return stoppedAt;
+      },
+      violations: async () => {
+        assert.equal(worker, 'resumed', 'a stopped worker is not nudged');
+        assert.equal(getRun(f.run.id)!.waitingForOperator, undefined, 'the resume ends the wait');
+        worker = 'gone';
+        return [];
+      },
+    });
+    // A later loss of its own is judged as one, not against the earlier host stop.
+    assert.equal(
+      result.failureReason,
+      'Blind trial worker exited without a terminal signal (idle)',
+    );
+    const held = waits.at(-1)!;
+    assert.equal(held!.status, 'monitoring');
+    assert.equal(held!.waitingForOperator?.cause, 'native-host-stopped');
+    assert.equal(
+      Date.parse(held!.waitingForOperator!.resumeBy!) - Date.parse(stoppedAt),
+      15 * 60_000,
+    );
+    assert.deepEqual(getRun(f.run.id)!.decisions, []);
+  },
+);
+
+test('a blind trial nobody resumed after its host stopped fails and says so', async (t) => {
+  const f = await fixture(t, true);
+  const result = await f.watch({
+    ...lostWorker('later', 'idle'),
+    hostLoss: async () => new Date(Date.now() - 16 * 60_000).toISOString(),
+  });
+  assert.equal(
+    result.failureReason,
+    'Blind trial worker was not resumed within 15 minutes of its native host stopping',
+  );
+});
+
+test('a run that may finish without a signal still asks its operator after a host stop', async (t) => {
+  const f = await fixture(t, false, { requireSignal: false });
+  const monitoring = f.watch({
+    ...lostWorker('startup', 'idle'),
+    hostLoss: async () => new Date().toISOString(),
+  });
+  while (!getRun(f.run.id)!.decisions.length) await new Promise((done) => setTimeout(done, 5));
+  const [decision] = getRun(f.run.id)!.decisions;
+  assert.equal(decision!.type, 'monitor_interactive_handoff');
+  resolveMonitorDecision(decision!.id, 'abort');
+  assert.equal((await monitoring).exitReason, 'aborted');
+});
+
 test('a present signal file that cannot be read is unreadable, not missing', async (t) => {
   const f = await fixture(t, true);
   await chmod(f.signalFile, 0o000);

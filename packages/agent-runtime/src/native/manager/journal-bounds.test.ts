@@ -281,6 +281,7 @@ test('a host crash closes cleanly idle standalone sessions and fails interrupted
     for (const id of ['running', 'waiting', 'queued', 'worker']) {
       assert.equal(after(id).state, 'failed', id);
       assert.match(after(id).recovery!, /Native host stopped\. Verify/, id);
+      assert.ok(Date.parse(after(id).hostStoppedAt!) <= Date.now(), id);
     }
   } finally {
     rmSync(state.root, { recursive: true, force: true });

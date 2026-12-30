@@ -171,6 +171,43 @@ test('a review error leaves the live reviewer and the slot, blocked on a card', 
   );
 });
 
+test('a reviewer whose start stayed unconfirmed is put to the operator, not left reconciling', async () => {
+  const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
+  run = failingRun(S.REVIEW);
+  stepFailure = new NativeWorkerOperationUncertainError(
+    'delivery',
+    'Native worker task acceptance is unconfirmed: fetch failed',
+    new Error('fetch failed'),
+  );
+  run.agentContexts = [
+    agent('fix-bug', 'fix-bug', 'complete'),
+    {
+      ...agent('review-2', 'review', 'waiting'),
+      nativeSession: {
+        sessionId: 'session',
+        leaseId: 'lease',
+        generation: 'g1',
+        commandId: 'command',
+        executionNodeId: 'local',
+        ownerPrincipalId: 'owner',
+      },
+    },
+  ];
+
+  await startRun(run.id);
+
+  assert.deepEqual(released, []);
+  assert.equal(run.status, 'blocked');
+  const card = run.decisions.find((decision) => !decision.resolvedAt);
+  assert.equal(card?.type, WORKER_LEFT_RUNNING_DECISION);
+  assert.match(card?.actions[0]?.description ?? '', /Reattach to this reviewer/);
+  assert.equal(
+    run.steps.find((step) => step.name === S.REVIEW)?.outputs?.nativeWorkerOperationUncertain,
+    'delivery',
+    'its replay finds the reviewer by this mark',
+  );
+});
+
 test('a fix delivery restart recovery could not confirm keeps its worker, blocked on a card', async () => {
   run = failingRun(S.REVIEW);
   stepFailure = new ReviewFixDeliveryError('Review-fix prompt delivery remained unconfirmed');

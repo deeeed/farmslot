@@ -36,7 +36,12 @@ import {
   withMachineEnv,
   withProjectMachineEnv,
 } from '../../core/index.js';
-import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
+import {
+  resolveTmuxSession,
+  shellQuote,
+  TMUX_SERVER_CWD,
+  tmuxShellSnippet,
+} from '../../core/tmux.js';
 import { isOptionalFixtureAbsence } from '../../fleet/fixture-absence.js';
 import { loadFleetStatus } from '../../fleet/state.js';
 import { slotFilesReadInProcess } from '../../host-services/slot-files.js';
@@ -1010,6 +1015,7 @@ async function checkTmux(vars: SlotVars): Promise<CheckStep> {
       tmuxShellSnippet(
         `new-session -d -s ${shellQuote(session)} -c ${shellQuote(vars.remoteRepo)}`,
       ),
+      { cwd: TMUX_SERVER_CWD },
     );
     return { name: 'tmux', status: 'pass', detail: `tmux session ${session} created` };
   } catch {

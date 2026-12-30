@@ -182,6 +182,38 @@ test('resuming a blocked review-fix returns to review without replaying the prim
   assert.equal(ack.status, 'reviewing');
 });
 
+test('a run held for its stopped native host is resumed in place', async (t) => {
+  const run = createRun({ flowType: 'dev', project: 'example', ticketOrPr: 'PROJ-HOST-LOSS' });
+  t.after(() => cleanupRun(run.id));
+  const resume = (nudged: string[]) =>
+    runResumeTransitionLocked(
+      { runId: run.id },
+      () => {},
+      {},
+      { ...refuseDeps, nudgeMonitor: async (held) => void nudged.push(held.id) },
+    );
+  updateRun(run.id, { status: 'monitoring' });
+  await assert.rejects(resume([]), /monitoring/);
+
+  updateRun(run.id, {
+    waitingForOperator: {
+      who: 'operator',
+      reason: 'Native host stopped.',
+      since: '2026-12-01T00:00:00.000Z',
+      contextId: 'worker',
+      attemptId: 'attempt',
+      cause: 'native-host-stopped',
+      resumeBy: '2026-12-01T00:15:00.000Z',
+    },
+  });
+  const nudged: string[] = [];
+  const ack = await resume(nudged);
+  assert.deepEqual(nudged, [run.id]);
+  assert.equal(ack.stepName, 'monitor');
+  assert.equal(ack.status, 'monitoring');
+  assert.equal(ack.generation, ack.previousGeneration, 'its running monitor is kept');
+});
+
 test('a blocked-run resume reports the step the replay actually starts at', async (t) => {
   const run = createRun({ flowType: 'dev', project: 'example', ticketOrPr: 'PROJ-REROUTE' });
   t.after(() => cleanupRun(run.id));

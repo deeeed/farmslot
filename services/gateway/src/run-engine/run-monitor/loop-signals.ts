@@ -106,6 +106,10 @@ export function recordOperatorWait(ctx: MonitorLoopContext, alive: boolean): boo
     return false;
   }
   const context = currentMonitorContext(ctx);
+  if (alive) {
+    ctx.hostLossWait = undefined;
+    ctx.hostLossPolledAt = undefined;
+  }
   const ownedSignal = resolveOwnedWaitSignal(ctx, current, context);
   const policyWait =
     isLightweightInteractiveDevRun(current) && context?.id
@@ -115,10 +119,10 @@ export function recordOperatorWait(ctx: MonitorLoopContext, alive: boolean): boo
           since: new Date(ctx.state.startedAt).toISOString(),
         }
       : undefined;
-  const wait = ownedSignal?.waitingForOperator ?? policyWait;
+  const wait = ctx.hostLossWait ?? ownedSignal?.waitingForOperator ?? policyWait;
   const inActivePhase = ['monitoring', 'reviewing', 'fixing'].includes(current.status);
   const waiting =
-    alive && inActivePhase && context?.id && wait
+    (alive || ctx.hostLossWait) && inActivePhase && context?.id && wait
       ? {
           ...wait,
           contextId: context.id,

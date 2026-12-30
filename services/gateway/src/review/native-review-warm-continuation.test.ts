@@ -1534,3 +1534,79 @@ test('transient snapshot failure before claiming retained warm session preserves
   assert.equal(resumedResult.reviewerSessionId, first.reviewerSessionId);
   assert.equal(resumedResult.session?.continuity, 'resumed');
 });
+
+test('a replayed review takes the verdict of the reviewer whose start stayed unconfirmed', async (t) => {
+  const run = await prePublishRun(t);
+  const first = await review(run.id);
+  resumeFailure = 'delivery';
+  await assert.rejects(reReview(run.id), NativeWorkerOperationUncertainError);
+  resumeFailure = null;
+  const reviewer = reviewers(run.id).at(-1)!;
+  const priorReviewers = reviewers(run.id).map((context) => context.id);
+  // What the replay commits: a new generation, and the reviewer it reattaches to.
+  updateRun(run.id, {
+    engineState: {
+      ...getRun(run.id)!.engineState,
+      generation: (getRun(run.id)!.engineState?.generation ?? 0) + 1,
+    },
+    steps: getRun(run.id)!.steps.map((step) =>
+      step.name === 'review'
+        ? { ...step, inputs: { ...step.inputs, adoptReviewerContextId: reviewer.id } }
+        : step,
+    ),
+  });
+  resetWarmReviewerSessionsForTest();
+
+  feedbackPass = true;
+  const result = await reReview(run.id);
+  assert.equal(result.verdict, 'pass');
+  assert.equal(result.reviewerSessionId, first.reviewerSessionId);
+  // The host dedupes a delivery by its lease and command: both are the reviewer's own.
+  assert.equal(dispatches.at(-1)!.contextId, reviewer.id);
+  assert.equal(
+    reviewers(run.id).at(-1)!.nativeSession!.commandId,
+    reviewer.nativeSession!.commandId,
+  );
+  assert.deepEqual(
+    reviewers(run.id).map((context) => context.id),
+    priorReviewers,
+    'no second reviewer',
+  );
+  assert.equal(reviewers(run.id).at(-1)!.status, 'complete');
+});
+
+test('a replay whose session is gone reviews the delta since the last verdict in a fresh one', async (t) => {
+  const run = await prePublishRun(t);
+  const first = await review(run.id);
+  const [prior] = reviewers(run.id);
+  assert.equal(prior!.deliveryBaselineRef, head);
+  // What the replay commits after an interrupted handoff released that session.
+  updateRun(run.id, {
+    agentContexts: getRun(run.id)!.agentContexts!.map((context) =>
+      context.id === prior!.id
+        ? {
+            ...context,
+            nativeSession: { ...context.nativeSession!, releasedAt: new Date().toISOString() },
+          }
+        : context,
+    ),
+    steps: getRun(run.id)!.steps.map((step) =>
+      step.name === 'review'
+        ? { ...step, inputs: { ...step.inputs, rereviewOfContextId: prior!.id } }
+        : step,
+    ),
+  });
+  resetWarmReviewerSessionsForTest();
+  currentHead = 'b'.repeat(40);
+  feedbackPass = true;
+  const result = await executeReview(run.id, vars.slotId, {
+    reviewRunner: 'claude',
+    model: 'opus',
+    mode: 'warm',
+    validationDepth: 'static-code',
+  });
+  assert.equal(result.reviewId, first.reviewId, 'the lineage continues');
+  assert.notEqual(result.reviewerSessionId, first.reviewerSessionId);
+  assert.ok(result.session?.fallback, 'the trace says why a fresh session reviewed');
+  assert.deepEqual(result.session.fallback.comparedRanges, [`${head}..${currentHead}`]);
+});
