@@ -9,9 +9,13 @@ import { test, type TestContext } from 'node:test';
 import { nodeLinkCapabilities } from '@farmslot/protocol';
 
 import { createTerminalInputWriter } from '../commands/terminal-input.js';
-import { createPaneInputSequenceTracker } from '../commands/terminal-input-tracker.js';
+import {
+  createPaneInputSequenceTracker,
+  sharedPaneInputSequenceTracker,
+} from '../commands/terminal-input-tracker.js';
 
 import { openNodeLinkTerminal } from './terminal.js';
+import { supportsPaneModeChangedEvents } from './tmux-control-pipe.js';
 import { createTmuxControlWriter, parseTmuxAttachArgv } from './tmux-control-writer.js';
 
 test('nodeLinkCapabilities preserves terminalWrite=1 through node.connect handshake', () => {
@@ -401,4 +405,62 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   assert.equal((log0.match(/SEQ_SEVEN/g) ?? []).length, 1);
   assert.equal(log1.includes('ONLY_PANE_ZERO'), false);
   assert.equal(log1.includes('SYNC_PANE_ZERO_ONLY'), false);
+});
+
+test('a session attach types on the fast path, brackets a repaint, and shares its pane binding with tmux.send', async (t) => {
+  const sandbox = await startTmuxSandbox(t);
+  if (!sandbox) return;
+  const { logDir, runTmux } = sandbox;
+  const session = `farmslot_attach_${process.pid}_${Date.now()}`;
+  t.after(() => runTmux(['kill-session', '-t', session]).catch(() => undefined));
+  const program = path.join(logDir, 'repaint.cjs');
+  await writeFile(
+    program,
+    `process.stdin.once('data', () => process.stdout.write(
+      '\\x1b[?2026h\\x1b[2J\\x1b[H' + 'FRAME\\r\\n'.repeat(20) + 'END\\x1b[?2026l'));`,
+  );
+  await runTmux([
+    ...['new-session', '-d', '-s', session, '-x', '80', '-y', '24'],
+    `exec '${process.execPath}' '${program}'`,
+  ]);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  let output = '';
+  let ended = false;
+  const terminal = await openNodeLinkTerminal(
+    {
+      argv: ['tmux', 'attach-session', '-t', `=${session}`],
+      cwd: logDir,
+      timeoutMs: 8000,
+      maxOutputBytes: 256 * 1024,
+      terminal: { cols: 80, rows: 24 },
+    },
+    controller.signal,
+    async (update) => void (output += update.text),
+  );
+  void terminal.result.then(() => (ended = true));
+  const seen = async (pattern: RegExp) => {
+    for (let i = 0; !pattern.test(output); i += 1) {
+      assert.ok(!ended && i < 160, `no ${pattern} (ended=${ended}): ${JSON.stringify(output)}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  await seen(/\x1b\[/);
+  // Refused with TERMINAL_FALLBACK when tmux finds no pane for the attached session.
+  const stream = `attach-${session}`;
+  assert.equal(await terminal.write('\r', { stream, n: 1 }), true);
+  await seen(/END/);
+  if (supportsPaneModeChangedEvents(await runTmux(['-V']))) {
+    await seen(/END[^]*\x1b\[\?2026l/);
+    const begin = output.lastIndexOf('\x1b[?2026h', output.indexOf('FRAME'));
+    assert.ok(begin >= 0, 'the repaint starts inside a synchronized update');
+    assert.ok(!output.slice(begin, output.indexOf('END')).includes('\x1b[?2026l'));
+  }
+  // The stream stays with the pane it first typed into, whichever path types next.
+  await runTmux(['split-window', '-t', session, 'exec cat']);
+  const fallbackSend = createTerminalInputWriter(runTmux, Date.now, sharedPaneInputSequenceTracker);
+  await assert.rejects(
+    () => fallbackSend(session, 'x', false, { stream, n: 2 }, true),
+    /target pane changed/,
+  );
 });

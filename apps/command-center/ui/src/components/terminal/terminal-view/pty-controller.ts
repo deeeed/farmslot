@@ -274,7 +274,11 @@ export async function commitInitialPtySize(
 }
 
 /** Asks for a PTY size and remembers it, so that the same size is not asked for again. */
-async function requestPtySize(host: TerminalViewHost, cols: number, rows: number) {
+export async function requestPtySize(
+  host: TerminalViewHost,
+  cols: number,
+  rows: number,
+): Promise<boolean> {
   const attachment = host._attachment;
   if (attachment) Object.assign(attachment, { cols, rows });
   try {

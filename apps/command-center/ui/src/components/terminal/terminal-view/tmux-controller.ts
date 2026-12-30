@@ -10,6 +10,7 @@ import { gateway } from '../../../gateway-client.js';
 import type { TmuxActionMethod, TmuxWindowSummary } from '../terminal-view-renderers.js';
 
 import { copyToClipboard } from './clipboard-and-attachments.js';
+import { requestPtySize } from './pty-controller.js';
 import { type TerminalViewHost, TMUX_LIST_ERROR_BACKOFF_MS, TMUX_LIST_POLL_MS } from './types.js';
 
 export function handleSendInput(host: TerminalViewHost): void {
@@ -190,26 +191,10 @@ export function toggleSelectMode(host: TerminalViewHost): void {
     clearTimeout(host._selectionCopyTimer);
     // Re-enable: bounce the PTY size so tmux does a full redraw and re-sends mouse mode.
     // A same-size resize is a no-op, so shrink by 1 col then restore.
-    const cols = host._terminal.cols;
-    const rows = host._terminal.rows;
-    gateway
-      .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
-        ...host._targetParams(),
-        cols: cols - 1,
-        rows,
-      })
-      .then(() => {
-        setTimeout(() => {
-          gateway
-            .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
-              ...host._targetParams(),
-              cols,
-              rows,
-            })
-            .catch((err) => host._warn('resize restore', err));
-        }, 50);
-      })
-      .catch((err) => host._warn('resize shrink', err));
+    const { cols, rows } = host._terminal;
+    void requestPtySize(host, cols - 1, rows).then((shrunk) => {
+      if (shrunk) setTimeout(() => void requestPtySize(host, cols, rows), 50);
+    });
   }
   host._terminal.focus();
 }

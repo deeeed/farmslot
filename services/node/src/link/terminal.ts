@@ -209,12 +209,18 @@ function createTerminalWriter(
 ) {
   const attach = parseTmuxAttachArgv(argv);
   if (!attach) return createTerminalDirectWriter(client, isClosed);
+  const tracker = sharedPaneInputSequenceTracker;
   return createTmuxControlWriter({
     ...attach,
     // tmux finds no pane for `=name`; `=name:` is the active pane of that exact session.
     target: /^=[^:]+$/u.test(attach.target) ? `${attach.target}:` : attach.target,
     env,
-    tracker: sharedPaneInputSequenceTracker,
+    // Pane bindings stay under the name that `tmux.send` uses for the same terminal.
+    tracker: {
+      ...tracker,
+      getBinding: (_target, stream) => tracker.getBinding(attach.target, stream),
+      remember: (_target, pane, stream, n) => tracker.remember(attach.target, pane, stream, n),
+    },
   });
 }
 
