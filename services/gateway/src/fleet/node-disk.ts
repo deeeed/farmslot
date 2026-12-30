@@ -3,7 +3,6 @@
 import {
   DISK_GB,
   type DiskAlertLevel,
-  diskAlertLevel,
   DISPATCH_DISK_FLOOR_DEFAULT_GB,
   machineDiskAlertText,
   machineDiskStatus,
@@ -31,14 +30,48 @@ export function dispatchDiskFloorBytes(
 }
 
 const LEVEL_RANK = { ok: 0, warn: 1, critical: 2 } as const;
-/** Free space a node must regain above a threshold before its alert level drops again. */
+/**
+ * Free space a volume must regain above a threshold before its alert level drops again: 5 GB, or
+ * 5% of a volume under 100 GB, whose limits can be a share of its size.
+ */
 const DISK_ALERT_HYSTERESIS_BYTES = 5 * DISK_GB;
+const DISK_ALERT_HYSTERESIS_RATIO = 0.05;
 /** Last alerted level per machine; survives offline flaps so a reconnect does not re-alert. */
 const alertedLevels = new Map<string, DiskAlertLevel>();
 
+/** The alert level `next` would have with every volume short of the hysteresis margin. */
+function settledDiskLevel(next: MachineHealth): DiskAlertLevel {
+  const { system } = next;
+  if (!system) return 'ok';
+  const less = (freeBytes: number, totalBytes: number) =>
+    Math.max(
+      0,
+      freeBytes - Math.min(DISK_ALERT_HYSTERESIS_BYTES, totalBytes * DISK_ALERT_HYSTERESIS_RATIO),
+    );
+  const { diskFreeBytes, diskTotalBytes, diskVolumes } = system;
+  const reduced: MachineHealth = {
+    ...next,
+    system: {
+      ...system,
+      ...(diskFreeBytes !== undefined && diskTotalBytes !== undefined
+        ? { diskFreeBytes: less(diskFreeBytes, diskTotalBytes) }
+        : {}),
+      ...(diskVolumes
+        ? {
+            diskVolumes: diskVolumes.map((volume) => ({
+              ...volume,
+              freeBytes: less(volume.freeBytes, volume.totalBytes),
+            })),
+          }
+        : {}),
+    },
+  };
+  return machineDiskStatus(reduced)?.level ?? 'ok';
+}
+
 /**
  * Stamp the dispatch floor and warn once each time `next` rises into a worse disk alert level.
- * The level only drops back once free space clears its threshold by the hysteresis margin.
+ * The level only drops back once every volume clears its own limit by the hysteresis margin.
  */
 export function applyDiskAlert(next: MachineHealth): void {
   const floor = dispatchDiskFloorBytes();
@@ -47,7 +80,7 @@ export function applyDiskAlert(next: MachineHealth): void {
   if (!disk) return;
   const alerted = alertedLevels.get(next.machine) ?? 'ok';
   if (LEVEL_RANK[disk.level] < LEVEL_RANK[alerted]) {
-    const settled = diskAlertLevel(Math.max(0, disk.freeBytes - DISK_ALERT_HYSTERESIS_BYTES));
+    const settled = settledDiskLevel(next);
     if (LEVEL_RANK[settled] < LEVEL_RANK[alerted]) alertedLevels.set(next.machine, settled);
     return;
   }

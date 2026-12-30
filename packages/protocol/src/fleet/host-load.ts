@@ -8,6 +8,8 @@
  */
 import type { MachineHealth, SlotEntity, SlotStatus } from '../contracts/slots.js';
 
+import { dispatchDiskFreeBytes } from './disk-space.js';
+
 /**
  * Map SlotEntity[] → SlotStatus[] by re-attaching hostLoad from the machines array.
  *
@@ -28,6 +30,7 @@ export function reattachHostLoad(
   return entities.map((entity) => {
     const mh = machineMap.get(entity.machine);
     if (!mh?.system) return entity;
+    const diskFreeBytes = dispatchDiskFreeBytes(mh.system);
     return {
       ...entity,
       hostLoad: {
@@ -35,9 +38,7 @@ export function reattachHostLoad(
         memoryPercent: mh.system.memoryPercent,
         diskPercent: mh.system.diskPercent,
         headroom: mh.headroom,
-        ...(mh.system.diskFreeBytes !== undefined
-          ? { diskFreeBytes: mh.system.diskFreeBytes }
-          : {}),
+        ...(diskFreeBytes !== undefined ? { diskFreeBytes } : {}),
         ...(mh.diskFloorBytes ? { diskFloorBytes: mh.diskFloorBytes } : {}),
       },
     };

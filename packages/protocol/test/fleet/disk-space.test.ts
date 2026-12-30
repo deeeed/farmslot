@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { MachineHealth, SlotStatus } from '../../src/contracts/slots.js';
 import {
   diskAlertLevel,
+  dispatchDiskFreeBytes,
   machineDiskAlertText,
   machineDiskStatus,
   slotDiskFloorBlocker,
@@ -108,4 +109,30 @@ test('reattached host load carries free bytes and the floor, and the floor block
     [machine('old', undefined)],
   );
   assert.equal(slotDiskFloorBlocker(unknown), null);
+});
+
+test('the dispatch floor is held against the workload volume, not a small root beside it', () => {
+  const volume = (path: string, freeGb: number, totalGb: number) => ({
+    path,
+    freeBytes: freeGb * GB,
+    totalBytes: totalGb * GB,
+    usedPercent: 50,
+  });
+  const blocker = (...volumes: ReturnType<typeof volume>[]) => {
+    const tightest = Math.min(...volumes.map(({ freeBytes }) => freeBytes)) / GB;
+    const base = machine('goku', tightest);
+    const health = { ...base, system: { ...base.system!, diskVolumes: volumes } };
+    const [slot] = reattachHostLoad([{ slot: 's1', machine: 'goku' } as SlotStatus], [health]);
+    assert.equal(slot.hostLoad?.diskFreeBytes, dispatchDiskFreeBytes(health.system));
+    return slotDiskFloorBlocker(slot);
+  };
+  assert.equal(blocker(volume('/', 16, 40), volume('/home', 224, 230)), null);
+  // A root that only warns still leaves the workload volume in charge.
+  assert.equal(blocker(volume('/', 8, 40), volume('/home', 224, 230)), null);
+  assert.match(blocker(volume('/', 16, 40), volume('/home', 30, 230)) ?? '', /has 30 GB free/);
+  // A nearly full root breaks every run on the host.
+  assert.match(blocker(volume('/', 2, 40), volume('/home', 224, 230)) ?? '', /has 2\.0 GB free/);
+  // A root that holds the workload keeps the byte floor at any size.
+  assert.match(blocker(volume('/', 16, 40)) ?? '', /has 16 GB free/);
+  assert.match(blocker(volume('/', 45, 995), volume('/data', 400, 500)) ?? '', /has 45 GB free/);
 });

@@ -43,6 +43,26 @@ function sample(freeGb: number | undefined): NodeMetricsSample {
   };
 }
 
+/** goku: a 40 GB root beside the /home volume that holds the farm. */
+function smallRootSample(rootFreeGb: number, homeFreeGb = 224): NodeMetricsSample {
+  const volume = (path: string, freeGb: number, totalGb: number) => ({
+    path,
+    freeBytes: freeGb * GB,
+    totalBytes: totalGb * GB,
+    usedPercent: Math.round((1 - freeGb / totalGb) * 100),
+  });
+  const volumes = [volume('/', rootFreeGb, 40), volume('/home', homeFreeGb, 230)].sort(
+    (a, b) => a.freeBytes - b.freeBytes,
+  );
+  return {
+    ...sample(undefined),
+    diskFreeBytes: volumes[0].freeBytes,
+    diskTotalBytes: volumes[0].totalBytes,
+    diskUsedPercent: volumes[0].usedPercent,
+    diskVolumes: volumes,
+  };
+}
+
 const slot = (id: string, machine: string, enabled = true) =>
   ({
     slot: id,
@@ -124,6 +144,50 @@ test('find-slot refuses a pinned or fully low-disk run with an infra reason befo
     if (previous === undefined) delete process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB;
     else process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB = previous;
   }
+});
+
+test('a small root beside a roomy workload volume does not refuse dispatch', () => {
+  const previous = process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB;
+  process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB = '50';
+  try {
+    const slots = [slot('small-root-1', 'small-root')];
+    updateMachineMetrics('small-root', smallRootSample(16));
+    assert.doesNotThrow(() => assertDispatchDiskRoom(slots, 'small-root-1'));
+    assert.doesNotThrow(() => assertDispatchDiskRoom(slots, undefined));
+    assert.equal(withMachineRunCaps(slots as SlotStatus[], undefined, true)?.size ?? 0, 0);
+    updateMachineMetrics('small-root', smallRootSample(16, 30));
+    assert.match(machineDiskFloorBlocker('small-root') ?? '', /has 30 GB free, under the 50 GB/);
+    updateMachineMetrics('small-root', smallRootSample(2));
+    assert.match(machineDiskFloorBlocker('small-root') ?? '', /has 2\.0 GB free/);
+  } finally {
+    if (previous === undefined) delete process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB;
+    else process.env.FARMSLOT_DISPATCH_DISK_FLOOR_GB = previous;
+  }
+});
+
+test('a small root alert lowers by its free share, with the same hysteresis', () => {
+  const alerts = () =>
+    getRecentEvents().filter(
+      (event) => event.type === 'node.disk-space' && event.summary.includes('root-alert'),
+    ).length;
+  const after = (rootFreeGb: number) => {
+    updateMachineMetrics('root-alert', smallRootSample(rootFreeGb));
+    return alerts();
+  };
+  assert.equal(after(16), 0);
+  assert.equal(after(5), 1);
+  // 17.5% free is only a warning, but not by the margin: hovering does not re-alert.
+  assert.equal(after(7), 1);
+  assert.equal(after(5), 1);
+  // 22.5% clears critical by the margin, so the next critical drop alerts again.
+  assert.equal(after(9), 1);
+  assert.equal(after(5), 2);
+  // Clear of critical, 26% free is ok but not by the margin; back to 24% is no new warning.
+  assert.equal(after(10.4), 2);
+  assert.equal(after(9.6), 2);
+  // Full recovery, then a new warning.
+  assert.equal(after(16), 2);
+  assert.equal(after(9), 3);
 });
 
 test('disk alerts fire once per rise, survive offline flaps and clear only with hysteresis', () => {

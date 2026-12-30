@@ -149,6 +149,7 @@ export interface SlotStatus {
     memoryPercent: number;
     diskPercent: number;
     headroom: string;
+    /** Free bytes the dispatch disk floor is held against (`dispatchDiskFreeBytes`). */
     diskFreeBytes?: number;
     diskFloorBytes?: number;
   };
