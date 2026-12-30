@@ -12,6 +12,7 @@ const store = await import('../runs/store.js');
 const { cancelledSlotReplayRefusal } = await import('./cancelled-slot-reclaim.js');
 const { HELD_RECLAIM_MIN_MS, reclaimHeldSlots, resetHeldSlotReclaimState } =
   await import('./held-slot-reclaim.js');
+const { retryOccupiedRunSlot } = await import('./slot-teardown.js');
 await store.loadAllRuns();
 
 const HOUR = 3_600_000;
@@ -225,4 +226,45 @@ test('active runs, other holds and absent nodes are left alone', async () => {
   await attempt(async (slotId) => (slotId === 'absent' ? 'node' : null));
   assert.deepEqual(await farm.statusRow('active'), before);
   assert.equal(await lifecycle('absent'), 'held');
+});
+
+test('a cancelled run whose teardown failed gets its dirty checkout reset by the cleanup retry', async () => {
+  const repo = farm.addCheckout('cancelled-cleanup');
+  const baseline = head('cancelled-cleanup');
+  farm.git(repo, 'checkout', '-qb', 'feat/eval-trial');
+  await farm.commitFile(repo, 'trial.txt', 'trial work\n');
+  await writeFile(path.join(repo, 'leftover.txt'), 'dirty eval file\n');
+  const run = cancelledRun('cancelled-cleanup', 0, {
+    completionPolicy: 'artifact-only',
+    worktreeHeadAtDispatch: baseline,
+    branch: 'feat/eval-trial',
+  });
+  // What a cancel leaves when its resource shutdown could not run on the node.
+  await farm.writeFleet({
+    'cancelled-cleanup': {
+      lifecycle: 'held',
+      phase: 'occupied',
+      held_reason: 'dev-server: node support bundle still being delivered after 5000ms',
+      cleanup_run_id: run.id,
+    },
+  });
+  // The first return cannot fetch: the hold stays instead of a ready slot with a dirty checkout.
+  const origin = farm.git(repo, 'remote', 'get-url', 'origin');
+  farm.git(repo, 'remote', 'set-url', 'origin', path.join(farm.root, 'absent.git'));
+  assert.equal(await retryOccupiedRunSlot('cancelled-cleanup'), false);
+  const kept = await farm.statusRow('cancelled-cleanup');
+  assert.equal(kept.lifecycle, 'held');
+  assert.equal(kept.cleanup_run_id, run.id);
+  assert.ok(existsSync(path.join(repo, 'leftover.txt')));
+  farm.git(repo, 'remote', 'set-url', 'origin', origin);
+  assert.equal(await retryOccupiedRunSlot('cancelled-cleanup'), true);
+  const row = await farm.statusRow('cancelled-cleanup');
+  assert.equal(row.lifecycle, 'ready');
+  assert.equal(row.cleanup_run_id ?? null, null);
+  assert.equal(row.current_run_id ?? null, null);
+  assert.equal(farm.git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  assert.equal(status('cancelled-cleanup'), '');
+  assert.equal(existsSync(path.join(repo, 'leftover.txt')), false);
+  assert.notEqual(farm.parkedRefs(repo), '', 'the trial work was saved before the reset');
+  assert.equal(store.getRun(run.id)?.slotTeardownSkipped, undefined);
 });

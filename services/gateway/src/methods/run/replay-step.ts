@@ -189,7 +189,7 @@ export async function continuePRCompletionStep(
     const result = await replayRunStepCoalesced(
       { runId, stepName, triggeredBy: 'operator' },
       emit,
-      {},
+      { continuesRetainedWorker: stepName === 'monitor' },
       true,
     );
     return { run: getRun(runId) ?? result.run, continued: true };

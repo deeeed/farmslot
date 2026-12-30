@@ -201,6 +201,7 @@ export function normalizeReplayPrerequisites(
  * reinstalled. An adopted task signal proves the original worker is live and
  * already running on a prepared slot; rerouting it to prepare would reset the
  * dispatch step and launch a second worker over it. Adoption therefore wins.
+ * A completion send-back or operator message to the retained worker is the same case.
  */
 export function shouldRerouteEvalReplayToPrepare(input: {
   evalExperiment: boolean;
