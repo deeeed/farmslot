@@ -546,6 +546,17 @@ export function createLocalVoiceDictationSession(
     }
   }
 
+  async function transcribeWithGateway(
+    result: DictationRecordingResult | null | undefined,
+  ): Promise<DictationTranscriptResult> {
+    if (deps.transcribeGateway) return deps.transcribeGateway(result);
+    return {
+      status: 'error',
+      transcript: '',
+      message: 'Gateway voice transcription is unavailable.',
+    };
+  }
+
   async function finishRecording(
     autoSend: boolean,
     preStoppedRecording?: DictationRecordingResult | null,
@@ -587,13 +598,7 @@ export function createLocalVoiceDictationSession(
 
       const result =
         pinnedMode === 'gateway'
-          ? deps.transcribeGateway
-            ? await deps.transcribeGateway(resultRecording)
-            : {
-                status: 'error' as const,
-                transcript: '',
-                message: 'Gateway voice transcription is unavailable.',
-              }
+          ? await transcribeWithGateway(resultRecording)
           : await deps.transcribe(resultRecording, pinnedModelId, abort.signal);
       if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
         if (opId === operationId && !disposed) {

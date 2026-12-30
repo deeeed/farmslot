@@ -45,6 +45,40 @@ async function smokeTestVoiceModel(modelId: string): Promise<string> {
   return formatVoiceAsrSmokeTestResult(result);
 }
 
+/** A finished test replaces the model's own message with what the model heard. */
+function hasVoiceModelNews(
+  state: VoiceAsrModelState,
+  message: string | null,
+  failed: boolean,
+): boolean {
+  return state.status !== 'ready' || failed || (message !== null && message !== state.message);
+}
+
+/** Each engine has its own native library, so the runtime state follows the selected model. */
+function useVoiceRuntimeState(modelId: string): VoiceCopilotRuntimeState | null {
+  const [runtimeState, setRuntimeState] = useState<VoiceCopilotRuntimeState | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    setRuntimeState(null);
+    getVoiceCopilotRuntimeState(modelId)
+      .then((state) => {
+        if (!disposed) setRuntimeState(state);
+      })
+      .catch((error: unknown) => {
+        if (!disposed) {
+          setRuntimeState({
+            available: false,
+            message: `Voice runtime check failed: ${formatSettingsError(error)}`,
+          });
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [modelId]);
+  return runtimeState;
+}
+
 export interface UseVoiceSettingsControllerInput {
   connected: boolean;
   gatewayVoiceStt: GatewayVoiceSttCapability | null;
@@ -62,7 +96,7 @@ export function useVoiceSettingsController({
   const [voiceEngineError, setVoiceEngineError] = useState<string | null>(null);
   const [selectedVoiceModelId, setSelectedVoiceModelId] = useState(getPreferredVoiceAsrModelId);
   const [voiceModelState, setVoiceModelState] = useState<VoiceAsrModelState | null>(null);
-  const [voiceRuntimeState, setVoiceRuntimeState] = useState<VoiceCopilotRuntimeState | null>(null);
+  const voiceRuntimeState = useVoiceRuntimeState(selectedVoiceModelId);
   const [isDownloadingVoiceModel, setIsDownloadingVoiceModel] = useState(false);
   const [isResettingVoiceModel, setIsResettingVoiceModel] = useState(false);
   const [isTestingVoiceAsr, setIsTestingVoiceAsr] = useState(false);
@@ -104,10 +138,7 @@ export function useVoiceSettingsController({
         : colors.statusWarn;
   const showVoiceModelStatusDetail = Boolean(
     voiceModelState &&
-    (voiceModelState.status !== 'ready' ||
-      voiceModelMessageFailed ||
-      // A finished test, with what the model heard.
-      (voiceModelMessage !== null && voiceModelMessage !== voiceModelState.message) ||
+    (hasVoiceModelNews(voiceModelState, voiceModelMessage, voiceModelMessageFailed) ||
       isDownloadingVoiceModel ||
       isResettingVoiceModel ||
       isTestingVoiceAsr),
@@ -173,27 +204,6 @@ export function useVoiceSettingsController({
       );
     }
   };
-
-  useEffect(() => {
-    let disposed = false;
-    // Each engine has its own native library.
-    setVoiceRuntimeState(null);
-    getVoiceCopilotRuntimeState(selectedVoiceModelId)
-      .then((state) => {
-        if (!disposed) setVoiceRuntimeState(state);
-      })
-      .catch((error: unknown) => {
-        if (!disposed) {
-          setVoiceRuntimeState({
-            available: false,
-            message: `Voice runtime check failed: ${formatSettingsError(error)}`,
-          });
-        }
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [selectedVoiceModelId]);
 
   useEffect(() => {
     let disposed = false;
