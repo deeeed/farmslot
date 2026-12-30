@@ -19,7 +19,7 @@ import type {
   RunListEngineState,
   RunListRow,
 } from './list-row.js';
-import { reviewRetryCount } from './review-retries.js';
+import { reviewRetryCount, reviewRoundSettlementsForRun } from './review-retries.js';
 
 const SETTLED_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>(['done', 'cancelled']);
 
@@ -380,6 +380,11 @@ export function settledSummaryRow(row: RunListRow): RunListRow {
   const explainsFailure = Boolean(
     row.agentContexts?.some(({ role, status }) => role === 'review' && status === 'failed'),
   );
+  // Settled here: an older run's verdicts are read from the reviewer contexts dropped below.
+  const settlements =
+    explainsFailure || row.reviewRoundAdmissions?.length
+      ? reviewRoundSettlementsForRun(row)
+      : undefined;
   const experiment = row.engineState?.evalExperiment;
   return {
     ...kept,
@@ -392,9 +397,7 @@ export function settledSummaryRow(row: RunListRow): RunListRow {
       : {}),
     // Eval trials are matched by the base they started from.
     ...(startRef && experiment && !experiment.blind?.baseSha ? { startRef } : {}),
-    ...(reviewRoundSettlements && (explainsFailure || row.reviewRoundAdmissions?.length)
-      ? { reviewRoundSettlements }
-      : {}),
+    ...(settlements ? { reviewRoundSettlements: settlements } : {}),
     // Its evidence summary counts the files; only a before/after pair is previewed from the output.
     ...(output && (row.error || output.artifactManifest.length) ? { output } : {}),
     ...(repeatReviewContext

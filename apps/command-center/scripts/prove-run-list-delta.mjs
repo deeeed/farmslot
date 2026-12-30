@@ -48,7 +48,9 @@ async function watchRunLists(page) {
     if (!read || read.bytes) return;
     read.bytes = Buffer.byteLength(text(event));
     read.ms = Math.round((event.timestamp - read.at) * 1000);
-    read.rows = JSON.parse(text(event)).payload?.runs?.length;
+    const rows = JSON.parse(text(event)).payload?.runs ?? [];
+    read.rows = rows.length;
+    read.tagged = rows.filter(({ tags }) => tags?.includes(CHANGED_TAG)).map((run) => run.id);
   });
   /** Runs `act` and returns the finished reads it caused. */
   return async (name, act) => {
@@ -125,6 +127,12 @@ async function proveReads(context) {
     refresh.seen.flatMap(({ asked }) => asked ?? []),
     [changed],
     'only the changed row is read again',
+  );
+  assert.equal(refresh.rows, 1);
+  assert.deepEqual(
+    refresh.seen.flatMap(({ tagged }) => tagged),
+    [changed],
+    'its new tag comes with it',
   );
   return measured;
 }

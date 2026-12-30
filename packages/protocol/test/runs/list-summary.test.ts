@@ -16,6 +16,7 @@ import {
   type PendingDecision,
   resolveRunSlotId,
   reviewPublicationPending,
+  reviewRoundAdmissionId,
   type Run,
   runHasTrimmedDetail,
   runLinkedTicketRefs,
@@ -348,9 +349,19 @@ test('agent contexts leave host paths and prompts out of a summary row', () => {
     runnerSessionPath: '/host/session.jsonl',
     ciFixPrompt: 'Fix the failing check',
     executionLocation: { machine: 'node-1', checkoutPath: '/host/checkout' },
+    nativeSession: {
+      sessionId: 'worker-session',
+      executionNodeId: 'node-1',
+      ownerPrincipalId: 'owner-1',
+      leaseId: 'lease-1',
+      commandId: 'command-1',
+      stateDirectory: '/host/state',
+      recovery: { fromGeneration: 'g1', commandId: 'command-2', text: 'Fix the failing check' },
+    },
   };
   const row = runListSummaryRow({ ...makeRichRun(), agentContexts: [context] });
   assert.equal(row.agentContexts?.[0]?.effort, 'high');
+  assert.equal(row.agentContexts?.[0]?.nativeSession?.recovery?.commandId, 'command-2');
   assert.doesNotMatch(JSON.stringify(row.agentContexts), /\/host\/|Fix the failing/);
 });
 
@@ -374,6 +385,28 @@ test('finished work reads the same in the live plan from its summary row', () =>
   const awaiting = plan(done);
   assert.match(awaiting.inFlight[0]?.detail ?? '', /review round 1\/5/);
   assert.deepEqual(plan(runListSummaryRow(done)), awaiting);
+
+  // An older run has the verdict only on its reviewer's context.
+  const startedAt = '2026-12-09T08:00:00.000Z';
+  const derived: Run = {
+    ...done,
+    reviewRoundAdmissions: [reviewRoundAdmissionId('review-1', 1, startedAt)],
+    reviewRoundSettlements: undefined,
+    agentContexts: [
+      {
+        id: 'review-1',
+        role: 'review',
+        label: 'Reviewer',
+        status: 'complete',
+        slotId: null,
+        runId: done.id,
+        startedAt,
+        reviewResultValidatedAt: at,
+      },
+    ],
+  };
+  assert.match(plan(derived).inFlight[0]?.detail ?? '', /review round 1\/5/);
+  assert.deepEqual(plan(runListSummaryRow(derived)), plan(derived));
 
   const merged = { ...done, mergedAt: at };
   assert.equal(plan(merged).shippedToday.count, 1);
