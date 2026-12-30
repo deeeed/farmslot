@@ -1,0 +1,2 @@
+- Acceptance criteria written as `AC-1. …`, `AC-1) …` or `AC-1 - …` lines are read like `AC-1: …`, so a blind eval run checks each one instead of a single wrong criterion.
+- A blind eval problem that lists no criteria is named by its task, not by an opening isolation paragraph.

@@ -1,22 +1,44 @@
-import { evalTitleText, type FlowType, type RunTicketData } from '@farmslot/protocol';
+import {
+  BLIND_EVAL_ISOLATION_OPENING,
+  evalTitleText,
+  type FlowType,
+  type RunTicketData,
+} from '@farmslot/protocol';
 
 import { acceptanceCriteriaFromMarkdown } from '../../external/ticket-markdown.js';
 
-/**
- * The criterion of a problem that lists none: its opening headings and first paragraph as
- * authored, so the ledger and the episode name this case instead of a generic sentence.
- */
-function problemStatement(problem: string): string {
+const HEADING = /^\s{0,3}#{1,6}(?:\s+(.*))?$/;
+
+/** The lines without an opening paragraph of isolation rules. */
+function taskLines(lines: string[]): string[] {
+  const start = lines.findIndex((line) => line.trim() && !HEADING.test(line));
+  if (start < 0 || !BLIND_EVAL_ISOLATION_OPENING.test(lines[start].trim())) return lines;
+  const length = lines.slice(start).findIndex((line) => !line.trim() || HEADING.test(line));
+  return [...lines.slice(0, start), ...(length < 0 ? [] : lines.slice(start + length))];
+}
+
+/** The opening headings and first paragraph as authored. */
+function openingText(lines: string[]): string {
   const statement: string[] = [];
   let inParagraph = false;
-  for (const line of problem.split(/\r?\n/)) {
-    const heading = line.match(/^\s{0,3}#{1,6}(?:\s+(.*))?$/);
+  for (const line of lines) {
+    const heading = line.match(HEADING);
     if (inParagraph && (heading || !line.trim())) break;
     inParagraph ||= !heading && line.trim() !== '';
     const text = (heading ? (heading[1] ?? '') : line).trim();
     if (text) statement.push(text);
   }
   return statement.join('\n');
+}
+
+/**
+ * The criterion of a problem that lists none: its opening text past any isolation rules, so the
+ * ledger and the episode name this case instead of a generic sentence. A problem that has nothing
+ * but those rules keeps them.
+ */
+function problemStatement(problem: string): string {
+  const lines = problem.split(/\r?\n/);
+  return openingText(taskLines(lines)) || openingText(lines);
 }
 
 export function buildBlindTicketData(

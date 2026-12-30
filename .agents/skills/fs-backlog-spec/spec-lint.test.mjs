@@ -126,9 +126,20 @@ test('grouped criteria with authored AC labels parse to the criteria alone', () 
   assert.match(runCli([grouped]).stdout, /: 14 acceptance criteria/);
 });
 
+test('a deeper indented fence line stays code, as in the gateway', () => {
+  const text =
+    '## Acceptance Criteria\n```md\n    ```\n- AC-1: Example\n```\n- AC-2: Built\n## Notes\nKept';
+  assert.deepEqual(gatewayExtract(text), ['Built']);
+  assert.deepEqual(
+    parseAcceptanceCriteria(text).criteria.map((ac) => ac.text),
+    ['Built'],
+  );
+});
+
 test('AC label and structure stripping agrees with the gateway', () => {
   for (const [line, expected] of [
     ['- [ ] **AC-1:** A', 'A'],
+    ['- AC-1) A', 'A'],
     ['* __AC-1__: A', 'A'],
     ['ac-2. A', 'A'],
     ['AC-3 — A', 'A'],

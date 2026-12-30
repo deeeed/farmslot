@@ -5,7 +5,7 @@
 // ticket as written and sections such as "Acceptance criteria" can be found by
 // heading whatever format the ticket was authored in.
 
-import { stripCriterionLabel } from '../backlog/spec.js';
+import { codeLines, stripCriterionLabel } from '../backlog/spec.js';
 
 import {
   fencedLines,
@@ -455,6 +455,21 @@ function trimBlankLines(lines: string[]): string {
   return lines.slice(start, end).join('\n');
 }
 
+const AC_NUMBER_LINE = /^\s{0,3}AC-?\d/i;
+// `AC-1 - AC-3 are covered` names a range; `AC-2 - AC-3 error text is announced` is a criterion.
+const AC_RANGE =
+  /^\s*AC-?(\d+)\s+[-–—]\s+AC-?(\d+)(?:\s+(?:all|are|both|have|were)\b|\s*[.,;:]?\s*$)/i;
+
+/** The text of a criterion authored as its own `AC-1: …` line, or '' for any other line. */
+function labeledCriterion(line: string): string {
+  if (!AC_NUMBER_LINE.test(line)) return '';
+  const range = AC_RANGE.exec(line);
+  if (range && Number(range[1]) < Number(range[2])) return '';
+  const text = line.trim();
+  const criterion = stripCriterionLabel(text);
+  return criterion === text ? '' : criterion;
+}
+
 const AUTHORED_CRITERIA_SECTIONS = ['acceptance criteria', 'added acceptance criteria'];
 const CRITERIA_SECTIONS = [
   ...AUTHORED_CRITERIA_SECTIONS,
@@ -489,13 +504,13 @@ export function acceptanceCriteriaFromMarkdown(
   if (section !== undefined) return sectionItems(section.body, stripCriterionLabel);
 
   const lines = markdown.split(/\r?\n/);
-  const fenced = fencedLines(lines);
+  const fenced = codeLines(lines);
   const criteria: string[][] = [];
   let current: string[] | null = null;
   lines.forEach((line, index) => {
-    const label = !fenced[index] && line.match(/^\s{0,3}AC-?\d+:\s*(\S.*)$/i);
-    if (label) {
-      current = [label[1]];
+    const criterion = fenced[index] ? '' : labeledCriterion(line);
+    if (criterion) {
+      current = [criterion];
       criteria.push(current);
     } else if (
       current &&

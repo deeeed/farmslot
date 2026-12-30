@@ -7,21 +7,45 @@ const AC_PROSE_HEADING =
 
 // A fence can open on a list item's own line ("- ```sh"); its closing line never has a marker.
 // Such a fence also ends with its item, at the next line not indented past the item's marker.
+// A closing line sits at most 3 spaces past the fence; a deeper one is code.
 const FENCE_OPEN = /^(\s*)((?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*)(`{3,}(?!.*`)|~{3,})/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 // `### Library` groups criteria and `---` or `- - -` separates them; neither is a criterion.
 // A heading stays one when it is indented or sits on a list item's line (`- ### Library`).
 const AC_STRUCTURE_LINE =
   /^(?:\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?#{2,6}\s+.*| {0,3}([-*_])\s*(?:\1\s*){2,})$/;
-// An authored `AC-1:`, `AC1:`, `AC-1.`, `AC-1 -` or bold `**AC-1:**` label. Criteria are numbered by
-// position, so keeping it renders `AC-2 AC-1: …`. A separator is required: `AC-1 and AC-2 agree`
-// is prose. A list number before the label and bold that continues past it are kept.
+// An authored `AC-1:`, `AC1:`, `AC-1.`, `AC-1)`, `AC-1 -` or bold `**AC-1:**` label. Criteria are
+// numbered by position, so keeping it renders `AC-2 AC-1: …`. A separator is required: `AC-1 and
+// AC-2 agree` is prose. A list number before the label and bold that continues past it are kept.
 const AC_ID_LABEL =
-  /^((?:\d+[.)]\s+)?)(?:(\*\*|__)AC-?\d+(?:(?::|\.|\s+[-–—])\s*\2|\2(?::|(?:\.|\s+[-–—])(?=\s|$)))|(\*\*|__)?AC-?\d+(?::|(?:\.|\s+[-–—])(?=\s|$)))\s*/i;
+  /^((?:\d+[.)]\s+)?)(?:(\*\*|__)AC-?\d+(?:(?::|[.)]|\s+[-–—])\s*\2|\2(?::|(?:[.)]|\s+[-–—])(?=\s|$)))|(\*\*|__)?AC-?\d+(?::|(?:[.)]|\s+[-–—])(?=\s|$)))\s*/i;
 
 /** A criterion without its authored `AC-N` label. */
 export function stripCriterionLabel(criterion: string): string {
   return criterion.replace(AC_ID_LABEL, '$1$3');
+}
+
+/** Which lines are fenced code, fence lines included, also when a list item's own line opens it. */
+export function codeLines(lines: string[]): boolean[] {
+  let fence: { marker: string; itemIndent: number; closeIndent: number } | null = null;
+  return lines.map((line) => {
+    if (fence !== null) {
+      const closed =
+        line.search(/\S/) <= fence.closeIndent &&
+        FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
+      const itemEnded = line.trim() !== '' && line.search(/\S/) <= fence.itemIndent;
+      if (closed || itemEnded) fence = null;
+      if (closed || !itemEnded) return true;
+    }
+    const opening = FENCE_OPEN.exec(line);
+    if (!opening) return false;
+    fence = {
+      marker: opening[3],
+      itemIndent: opening[2] ? opening[1].length : -1,
+      closeIndent: opening[1].length + opening[2].length + 3,
+    };
+    return true;
+  });
 }
 
 interface AcceptanceCriteriaSection {
@@ -42,19 +66,9 @@ interface AcceptanceCriteriaSection {
 function acceptanceCriteriaSections(lines: string[]): AcceptanceCriteriaSection[] {
   const sections: AcceptanceCriteriaSection[] = [];
   let open: AcceptanceCriteriaSection | null = null;
-  let fence: { marker: string; itemIndent: number } | null = null;
+  const code = codeLines(lines);
   for (const [i, line] of lines.entries()) {
-    if (fence !== null) {
-      const closed = FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
-      const itemEnded = line.trim() !== '' && line.search(/\S/) <= fence.itemIndent;
-      if (closed || itemEnded) fence = null;
-      if (closed || !itemEnded) continue;
-    }
-    const opening = FENCE_OPEN.exec(line);
-    if (opening) {
-      fence = { marker: opening[3], itemIndent: opening[2] ? opening[1].length : -1 };
-      continue;
-    }
+    if (code[i]) continue;
     if (!/^#{1,2}\s+\S/.test(line) && !/^Backlog (?:notes|source):/i.test(line)) {
       open?.body.push(line);
       continue;

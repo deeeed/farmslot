@@ -643,6 +643,78 @@ test('labeled AC paragraphs preserve authored order and stop before unrelated pr
   );
 });
 
+test('labeled AC lines accept a colon, period, parenthesis or spaced dash', () => {
+  for (const separator of [':', '.', ')', ' -', ' –', ' —'])
+    assert.deepEqual(
+      acceptanceCriteriaFromMarkdown(
+        `Fix the row.\n\nAC-1${separator} Show the token.\nStack the price.\nAC2${separator} Show the balance.`,
+      ),
+      ['Show the token.\nStack the price.', 'Show the balance.'],
+      separator,
+    );
+  assert.deepEqual(acceptanceCriteriaFromMarkdown('## Acceptance criteria\n- AC-1) Works.'), [
+    'Works.',
+  ]);
+});
+
+test('a labeled criterion can open with a reference to another one', () => {
+  assert.deepEqual(
+    acceptanceCriteriaFromMarkdown(
+      'AC-1. Show an error.\nAC-2 - AC-3 error text is announced.\nAC-3. Show a second error.',
+    ),
+    ['Show an error.', 'AC-3 error text is announced.', 'Show a second error.'],
+  );
+  for (const text of ["AC-1's error is announced.", 'AC-1 error text is announced.', 'AC-3’s too.'])
+    assert.deepEqual(acceptanceCriteriaFromMarkdown(`AC-1. Show an error.\nAC-2 - ${text}`), [
+      'Show an error.',
+      text,
+    ]);
+});
+
+test('a deeper indented fence line inside a code block does not close it', () => {
+  assert.deepEqual(
+    acceptanceCriteriaFromMarkdown(
+      '```md\n    ```\nAC-1: Example only.\n```\n\nAC-2: Real criterion.',
+    ),
+    ['Real criterion.'],
+  );
+  assert.deepEqual(
+    acceptanceCriteriaFromMarkdown(
+      '- Steps\n  - ```md\n    AC-1: Example only.\n    ```\n\nAC-2: Real criterion.',
+    ),
+    ['Real criterion.'],
+  );
+});
+
+test('code in a list item cannot introduce or hide labeled criteria', () => {
+  for (const fence of ['```', '~~~'])
+    assert.deepEqual(
+      acceptanceCriteriaFromMarkdown(
+        `- ${fence}text\n  AC-1. Example only.\n  ${fence}\n\nAC-2. Real criterion.`,
+      ),
+      ['Real criterion.'],
+    );
+  assert.deepEqual(
+    acceptanceCriteriaFromMarkdown('- ```text\n  AC-1. Unclosed.\nAC-2. Real criterion.'),
+    ['Real criterion.'],
+  );
+});
+
+test('prose that mentions an AC number is not a criterion', () => {
+  for (const prose of [
+    'AC-1 says the row stacks.',
+    'AC-1 is covered.',
+    'AC-1, AC-2 and AC-3 agree.',
+    'AC-1 - AC-3 are covered.',
+    'AC-12 - AC-14 are covered.',
+    'AC-1.5 is a draft.',
+    'AC-1-style rows stack.',
+    'The row follows AC-1. Then it stacks.',
+    '```text\nAC-1. A code example.\nAC-2) Another.\n```',
+  ])
+    assert.deepEqual(acceptanceCriteriaFromMarkdown(prose), [], prose);
+});
+
 test('an explicit acceptance section wins over other labeled paragraphs', () => {
   assert.deepEqual(
     acceptanceCriteriaFromMarkdown(

@@ -49,6 +49,46 @@ test('a problem that lists no criteria is its own criterion, never a generic sen
   assert.deepEqual(criteria('# Keep rows in volume order'), ['Keep rows in volume order']);
 });
 
+const ISOLATION =
+  'This run is an isolated blind eval task. Work only in the assigned checkout\nat its prepared base.';
+
+test('a brief that opens with isolation rules keeps every labeled criterion', () => {
+  const problem = [
+    ISOLATION,
+    '',
+    'The token table is cramped in narrow layouts.',
+    '',
+    'AC-1. Below 42rem of table width, show Token, Price and Balance. Stack the 24h change below the price in each row.',
+    'AC-2. At 42rem and above, show Token, Price, 24h change and Balance separately.',
+    'AC-3. Resize across the boundary and vary the side navigation width.',
+  ].join('\n');
+  const ticket = buildBlindTicketData(problem);
+  assert.deepEqual(ticket.acceptanceCriteria, [
+    'Below 42rem of table width, show Token, Price and Balance. Stack the 24h change below the price in each row.',
+    'At 42rem and above, show Token, Price, 24h change and Balance separately.',
+    'Resize across the boundary and vary the side navigation width.',
+  ]);
+  assert.equal(ticket.description, problem);
+});
+
+test('a problem without criteria is named by its task, not its isolation rules', () => {
+  const criteria = (problem: string) => buildBlindTicketData(problem).acceptanceCriteria;
+  const task = 'The token table is cramped.\n\nMore detail.';
+  assert.deepEqual(criteria(`${ISOLATION}\n\n${task}`), ['The token table is cramped.']);
+  assert.deepEqual(criteria(`${ISOLATION}\n\n${task}`.replaceAll('\n', '\r\n')), [
+    'The token table is cramped.',
+  ]);
+  assert.deepEqual(criteria(`# Fix the table\n\n${ISOLATION}\n\n${task}`), [
+    'Fix the table\nThe token table is cramped.',
+  ]);
+  assert.deepEqual(criteria(`${ISOLATION}\n## Problem\n${task}`), [
+    'Problem\nThe token table is cramped.',
+  ]);
+  // Nothing else to name the case by: a criterion is never empty.
+  assert.deepEqual(criteria(ISOLATION), [ISOLATION]);
+  assert.deepEqual(criteria(`${ISOLATION}\n\n##\n`), [ISOLATION]);
+});
+
 test('frozen proof criteria take precedence and are copied', () => {
   const criteria = ['Observe the supplied implementation.', 'Retain its proof.'];
   const ticket = buildBlindTicketData('Acceptance criteria:\n- A different criterion.', criteria);

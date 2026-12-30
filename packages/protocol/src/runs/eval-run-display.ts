@@ -10,9 +10,12 @@ import { evalRunDisplay, evalSourceTitle, evalTitleText } from './run-title.js';
 
 const SUMMARY_MAX_CHARS = 200;
 
+/** The sentence that opens the isolation rules of a blind eval brief. */
+export const BLIND_EVAL_ISOLATION_OPENING = /^This run is an isolated blind eval task\b/i;
+
 /** Lines of a problem statement that set the trial's rules instead of naming its task. */
 const BOILERPLATE_LINES = [
-  /^This run is an isolated blind eval task\b/i,
+  BLIND_EVAL_ISOLATION_OPENING,
   /^Work only in the assigned checkout\b/i,
   /^Use \w+_LIBRARIES=/,
   /^Blind eval isolation$/i,
