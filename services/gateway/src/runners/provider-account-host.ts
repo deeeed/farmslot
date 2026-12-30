@@ -21,6 +21,7 @@ import { shellQuote } from '../core/tmux.js';
 import { farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { nodeExecArgv } from '../fleet/node-rpc.js';
+import { pendingDeliveryErrorOf } from '../node-support/delivery-wait.js';
 
 import { selectEligibleProviderAccount } from './provider-account-select.js';
 import {
@@ -169,6 +170,9 @@ async function runHostCli(
     selectNodeSupport: false,
     ...(extraFarmRoots ? { extraFarmRoots } : {}),
   });
+  // The support bundle was still on its way, so the CLI never ran and printed nothing to parse.
+  const pending = pendingDeliveryErrorOf(result);
+  if (pending) throw pending;
   let parsed: Record<string, unknown>;
   try {
     parsed = parseJsonLine(result.stdout || result.stderr || '');

@@ -34,6 +34,7 @@ import {
   type BottomSheetScrollContextValue,
 } from './BottomSheetScrollView';
 import { ModalFeedbackSlot } from './modal-feedback-slot';
+import { screenDim } from './screen-dim';
 import { useBottomSheetGestures } from './use-bottom-sheet-gestures';
 import {
   useBottomSheetLifecycle,
@@ -224,7 +225,7 @@ function SheetBackdrop({
         importantForAccessibility={dismissible ? 'auto' : 'no-hide-descendants'}
         accessibilityState={{ disabled: !dismissible }}
         disabled={!dismissible}
-        style={[StyleSheet.absoluteFill, styles.backdrop, sheet.backdropStyle]}
+        style={[styles.backdrop, sheet.backdropStyle]}
         onPress={onPress}
       />
     </Animated.View>
@@ -433,6 +434,7 @@ const styles = StyleSheet.create({
     elevation: 20,
   },
   backdrop: {
+    ...screenDim,
     backgroundColor: 'rgba(4, 6, 12, 0.56)',
   },
   sheetAligner: {

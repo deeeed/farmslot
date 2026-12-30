@@ -15,6 +15,8 @@ import { runSupersededSince } from './run-generation.js';
 
 /** Bounded backoff schedule for transient pre-admission capacity / bundle-delivery errors inside a step. */
 export const TRANSIENT_STEP_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000, 10_000];
+/** Waits before a launch reads its account again; a dispatch step also retries around them. */
+const PENDING_NODE_SUPPORT_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000];
 const INTERRUPTIBLE_SLEEP_SLICE_MS = 100;
 
 const RETRYABLE_PRE_BRANCH_STEPS: ReadonlySet<string> = new Set([
@@ -93,6 +95,26 @@ export function canRetryTransientStepFailure(
     !primary?.promptDeliveryStartedAt &&
     !primary?.nativeSession?.launchRequestedAt
   );
+}
+
+/**
+ * Repeat a read whose command never ran because the node support bundle was still being
+ * delivered. For launches inside steps that cannot be retried whole, such as REVIEW.
+ */
+export async function retryPendingNodeSupport<T>(
+  read: () => Promise<T>,
+  delaysMs: readonly number[] = PENDING_NODE_SUPPORT_RETRY_DELAYS_MS,
+): Promise<T> {
+  for (const delayMs of delaysMs) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!errorChain(error).some((item) => item instanceof NodeSupportPendingError)) throw error;
+      console.warn(`[node-support] ${(error as Error).message}; retrying in ${delayMs}ms`);
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return read();
 }
 
 export interface TransientStepRetryHooks<T> {

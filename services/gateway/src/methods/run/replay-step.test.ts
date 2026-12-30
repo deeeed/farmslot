@@ -56,6 +56,7 @@ import {
   blockedMonitorProofReady,
   blockedReviewFixTaskFile,
   canAdoptTaskSignalAfterUncertainDispatch,
+  continuePRCompletionStep,
   freshBlockedWorkerAttempt,
   freshDispatchEngineStateForReplay,
   normalizeReplayPrerequisites,
@@ -762,6 +763,57 @@ test('an adopted live worker keeps an eval replay at monitor instead of prepare'
     shouldRerouteEvalReplayToPrepare({ ...base, evalExperiment: false, adoptedLiveWorker: false }),
     false,
   );
+});
+
+test('a completion send-back keeps an eval run on its retained worker', async (t) => {
+  const priorDisable = process.env.FARMSLOT_DISABLE_RUN_ENGINE_START;
+  process.env.FARMSLOT_DISABLE_RUN_ENGINE_START = '1';
+  const created = createRun({
+    flowType: 'dev',
+    project: 'farmslot-farm',
+    ticketOrPr: `PROJ-${Date.now()}`,
+    slotId: 'macwork-ff-4',
+  });
+  t.after(async () => {
+    if (priorDisable === undefined) delete process.env.FARMSLOT_DISABLE_RUN_ENGINE_START;
+    else process.env.FARMSLOT_DISABLE_RUN_ENGINE_START = priorDisable;
+    await evictTestRun(created.id, 'failed');
+  });
+  const run = updateRun(created.id, {
+    status: 'completing',
+    steps: created.steps.map((step, index, steps) => ({
+      ...step,
+      status: index < steps.findIndex(({ name }) => name === 'complete') ? 'done' : 'pending',
+    })),
+    engineState: {
+      evalExperiment: {
+        experimentId: 'experiment',
+        experimentKey: 'key',
+        experimentManifestPath: '/gateway/experiment.json',
+        packagePath: '/gateway/candidate.json',
+        candidateStrategyFingerprint: 'fingerprint',
+        trialId: created.id,
+      },
+    },
+  });
+  await holdOnlySlot(t, 'macwork-ff-4', {
+    lifecycle: 'busy',
+    phase: 'working',
+    current_run_id: run.id,
+    slot_epoch: 3,
+  });
+  const { continued } = await continuePRCompletionStep(
+    run.id,
+    'monitor',
+    () => {},
+    async () => true,
+  );
+  assert.equal(continued, true);
+  const after = getRun(run.id)!;
+  assert.equal(after.recoveryAttempts?.at(-1)?.stepName, 'monitor');
+  assert.equal(after.status, 'monitoring');
+  for (const name of ['prepare', 'dispatch'])
+    assert.equal(after.steps.find((step) => step.name === name)?.status, 'done', name);
 });
 
 test('a requested fresh dispatch never adopts a signal, readable or not', async (t) => {

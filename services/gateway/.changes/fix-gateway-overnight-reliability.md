@@ -1,0 +1,3 @@
+- A review launch waits for a node support bundle that is still being delivered instead of failing with `is not valid JSON`.
+- The cleanup retry of a cancelled eval run returns its dirty checkout to idle and frees the slot instead of repeating every minute.
+- An eval run sent back to its worker, for example for stale CI receipts, goes on monitoring that worker instead of preparing the slot again over its changes.
