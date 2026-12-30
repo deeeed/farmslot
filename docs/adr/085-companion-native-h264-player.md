@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-30
 **Owner:** Arthur / Farmslot
-**Approval:** Arthur approved all three questions, and later the two amendments, on 2026-12-30. See [Approval](#approval).
+**Approval:** Arthur approved all three questions, then the two amendments and three Phase 2 details, on 2026-12-30. See [Approval](#approval).
 **Amended:** 2026-12-30, after Phase 0. Arthur approved two iOS changes. See [Phase 0 result](#phase-0-result).
 **Delivery:** Targets Companion `0.20.0`. Phase 0 passed. Phases 1 and 2 are built, with the player off by default. Phase 3 turns it on.
 **Extends:** [ADR-012](012-device-screen-streaming.md), which owns H.264 capture and binary WebSocket delivery
@@ -372,11 +372,11 @@ Arthur approved these on 2026-12-30:
 3. **Phase 0 as a kill gate.** The phone baseline comes before any player code ships. If it shows no worthwhile gain, the project stops there. It passed.
 4. **The two iOS amendments after Phase 0.** Enqueue on decode, and confirm a new layer by notification.
 
-Three details came up while building Phase 2. They are for Arthur to confirm in its review:
+Arthur approved three details from building Phase 2 on the same day:
 
-- Live frames queued behind a replay are exempt from the backlog count, not only the replay itself.
-- `PlayerStats` also reports `discontinuities` and `seqGaps`.
-- Android's codec gets access units without their in-band parameter sets.
+5. **Live frames queued behind a replay are exempt from the backlog count**, not only the replay itself. The 8 MiB byte limit still bounds them.
+6. **`PlayerStats` also reports `discontinuities` and `seqGaps`.**
+7. **Android's codec gets access units without their in-band parameter sets.**
 
 [codec]: https://developer.android.com/reference/android/media/MediaCodec
 [rendered]: https://developer.android.com/reference/android/media/MediaCodec.OnFrameRenderedListener
