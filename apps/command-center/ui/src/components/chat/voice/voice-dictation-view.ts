@@ -1,23 +1,19 @@
-// The Voice button, engine buttons and status bar of the chat composers.
+// The microphone button and status bar of the chat composers.
 import { html, LitElement, nothing, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import './local-voice-model.js';
 
-import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
+import { shortcutHint } from '../../../utils/keyboard-shortcuts-live.js';
+import { navigateHash } from '../../../utils/url-state.js';
+import { renderMicrophoneGlyph, renderStopGlyph } from '../../shared/voice-icons.js';
 import type {
   VoiceDictationController,
   VoiceDictationTarget,
 } from '../voice-dictation-controller.js';
 
 import { openMicrophoneSettings } from './microphone-problem.js';
-import {
-  saveVoiceEngineChoice,
-  selectVoiceEngine,
-  VOICE_ENGINE_LABELS,
-  type VoiceEngine,
-  type VoiceEngineId,
-} from './voice-engine.js';
+import { selectVoiceEngine, VOICE_ENGINE_LABELS, type VoiceEngine } from './voice-engine.js';
 
 /** Format milliseconds as M:SS for the live recording indicator. */
 export function formatVoiceElapsed(elapsedMs: number): string {
@@ -69,11 +65,6 @@ export class VoiceDictationTimerElement extends LitElement {
   }
 }
 
-const ENGINE_HINTS: Readonly<Record<VoiceEngineId, string>> = {
-  local: 'Transcribe in this browser, English only',
-  gateway: 'Send the recording to the speech-to-text service of the gateway',
-};
-
 interface VoiceButtonParams {
   engines: readonly VoiceEngine[];
   controller: VoiceDictationController;
@@ -83,66 +74,48 @@ interface VoiceButtonParams {
   onStart: (engine: VoiceEngine) => void;
 }
 
-const ENGINE_IDS: readonly VoiceEngineId[] = ['local', 'gateway'];
-
-function renderEngineButtons(params: VoiceButtonParams, value: VoiceEngineId) {
-  return renderChoiceButtons<VoiceEngineId>({
-    options: ENGINE_IDS,
-    value,
-    unavailable: ENGINE_IDS.filter((id) => !params.engines.some((engine) => engine.id === id)),
-    labels: VOICE_ENGINE_LABELS,
-    titles: ENGINE_HINTS,
-    ariaLabel: 'Voice dictation engine',
-    testId: `${params.testId}-engine`,
-    keys: true,
-    disabled: params.disabled,
-    onSelect: (id) => void saveVoiceEngineChoice(id),
-  });
+function buttonTooltip(engine: VoiceEngine | undefined, isRecording: boolean): string {
+  const hint = shortcutHint('chat.voiceRecord');
+  const what = isRecording
+    ? 'Stop recording and transcribe'
+    : `Voice dictation: ${engine ? VOICE_ENGINE_LABELS[engine.id] : 'On device does not run here'}`;
+  return hint ? `${what} (${hint})` : what;
 }
 
+/** One microphone button. Which engine it uses is chosen in Settings → Chat composer. */
 export function renderVoiceDictationButton(
   params: VoiceButtonParams,
 ): TemplateResult | typeof nothing {
-  if (params.engines.length === 0) return nothing;
-  const engine = selectVoiceEngine(params.engines);
-  // On device was chosen and does not run here now: only a new choice may use the gateway.
-  if (!engine) return renderEngineButtons(params, 'local');
-  const isTarget = params.controller.target === params.target;
-  const isRecording = isTarget && params.controller.phase === 'recording';
+  const { controller, engines, target } = params;
+  if (engines.length === 0) return nothing;
+  const engine = selectVoiceEngine(engines);
+  const isTarget = controller.target === target;
+  const isRecording = isTarget && controller.phase === 'recording';
   const isBusy =
-    params.controller.phase === 'requesting_mic' ||
-    params.controller.phase === 'stopping' ||
-    (params.controller.phase === 'recording' && !isTarget);
-
-  const button = html`<button
+    controller.phase === 'requesting_mic' ||
+    controller.phase === 'stopping' ||
+    (controller.phase === 'recording' && !isTarget);
+  const press = () => {
+    if (isRecording) return void controller.stop();
+    // On device was chosen and does not run here now: only a new choice may use the gateway.
+    if (!engine) return controller.explainEngine(target);
+    // The choice may have changed elsewhere since this button was drawn; show it instead.
+    if (selectVoiceEngine(engines)?.id === engine.id) params.onStart(engine);
+    else controller.showChoice();
+  };
+  return html`<button
     type="button"
     class="voice-btn ${isRecording ? 'voice-btn--recording' : ''}"
     data-testid=${params.testId}
-    aria-label=${isRecording
-      ? 'Stop voice dictation'
-      : engine.id === 'local'
-        ? 'Dictate message on this device, English only'
-        : 'Dictate message via gateway'}
-    data-tooltip=${isRecording
-      ? 'Stop recording and transcribe'
-      : engine.id === 'local'
-        ? 'Dictate in English, transcribed in this browser'
-        : 'Dictate compressed voice clip via gateway'}
+    data-engine=${engine?.id ?? 'none'}
+    aria-label="Voice dictation"
+    aria-pressed=${String(isRecording)}
+    data-tooltip=${buttonTooltip(engine, isRecording)}
     ?disabled=${params.disabled || isBusy}
-    @click=${() => {
-      if (isRecording) {
-        void params.controller.stop();
-      } else {
-        // The choice may have changed elsewhere since this button was drawn; show it instead.
-        if (selectVoiceEngine(params.engines)?.id === engine.id) params.onStart(engine);
-        else params.controller.showChoice();
-      }
-    }}
+    @click=${press}
   >
-    ${isRecording ? 'Stop voice' : 'Voice'}
+    ${isRecording ? renderStopGlyph() : renderMicrophoneGlyph()}
   </button>`;
-  if (params.engines.length < 2 || params.controller.active) return button;
-  return html`${button}${renderEngineButtons(params, engine.id)}`;
 }
 
 export function renderVoiceDictationBar(params: {
@@ -233,14 +206,23 @@ export function renderVoiceDictationBar(params: {
             Open System Settings
           </button>`
         : nothing}
-      <button
-        type="button"
-        class="primary"
-        data-testid="native-voice-try-again"
-        @click=${() => controller.retry()}
-      >
-        Try again
-      </button>
+      ${problem?.kind === 'engine-unavailable'
+        ? html`<button
+            type="button"
+            class="primary"
+            data-testid="native-voice-engine-settings"
+            @click=${() => navigateHash('#config/settings?section=chat-composer')}
+          >
+            Open Settings
+          </button>`
+        : html`<button
+            type="button"
+            class="primary"
+            data-testid="native-voice-try-again"
+            @click=${() => controller.retry()}
+          >
+            Try again
+          </button>`}
       <button
         type="button"
         data-testid="native-voice-dismiss"

@@ -131,6 +131,7 @@ import { NativeSessionViewState } from './native-session-view/native-session-vie
 import { handleSubagentSwitchKey } from './native-session-view/native-session-view-subagent-effects.js';
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
+import { handleVoiceShortcut } from './native-session-view/native-session-view-voice-shortcut.js';
 import {
   createSessionWorkbench,
   openDropAlone,
@@ -230,6 +231,7 @@ export class NativeSessionView extends NativeSessionViewState {
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
     const analytics = this.session ? resolveCachedSessionAnalytics(this, this.session) : null;
     if (handleSubagentSwitchKey(this, event, analytics)) return;
+    if (handleVoiceShortcut(this, event)) return;
     handleWindowKeyDown(this, event);
   };
   private readonly onQuickAsksChanged = (event: CustomEvent<QuickAsksChangedDetail>) => {

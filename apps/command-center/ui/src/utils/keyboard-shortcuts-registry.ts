@@ -255,6 +255,14 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     terminal: 'all',
   },
   {
+    id: 'chat.voiceRecord',
+    group: 'sessions',
+    label: 'Start or stop voice dictation in the open chat',
+    defaults: ['Mod+Alt+V'],
+    customizable: true,
+    editable: true,
+  },
+  {
     id: 'sessions.workspaceBeside',
     group: 'sessions',
     label: 'Workspace beside the chat',

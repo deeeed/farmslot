@@ -16,7 +16,7 @@ import '../shared/review-dispatch-picker.js';
 import './voice-dictation-settings.js';
 
 import { gateway } from '../../gateway-client.js';
-import { colors, fonts, radii } from '../../styles/theme-tokens.js';
+import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import {
   type ComposerDelivery,
   type ComposerShortcut,
@@ -320,6 +320,34 @@ export class DispatchPreferencesSection extends LitElement {
         }
         dispatch-preferences-section voice-dictation-settings {
           display: block;
+        }
+        dispatch-preferences-section .voice-microphones {
+          flex: 0 1 auto;
+          flex-wrap: wrap;
+          max-width: 60%;
+        }
+        dispatch-preferences-section .cp-feature-row:has(> .voice-microphones) > :first-child {
+          flex: 1 1 0;
+          min-width: 200px;
+        }
+        /* The settings after these are siblings of the element around them. */
+        dispatch-preferences-section voice-dictation-settings > .cp-feature-row:last-child {
+          margin-bottom: ${spacing.md};
+          padding-bottom: ${spacing.md};
+          border-bottom: 1px solid ${colors.bgCard};
+        }
+        dispatch-preferences-section voice-dictation-settings a {
+          color: ${configText.accent};
+        }
+        dispatch-preferences-section voice-dictation-settings kbd {
+          flex-shrink: 0;
+          padding: 1px 6px;
+          border: 1px solid ${colors.bgCardHover};
+          border-radius: ${radii.sm};
+          background: ${colors.bgInput};
+          color: ${colors.textPrimary};
+          font: inherit;
+          font-size: ${fonts.sizeXs};
         }
         dispatch-preferences-section local-voice-model {
           display: flex;
