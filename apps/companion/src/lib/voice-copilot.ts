@@ -430,7 +430,7 @@ async function transcribeSherpaFile(
   } catch (releaseError) {
     const cause = transcriptionError ? `${getErrorMessage(transcriptionError)} ` : '';
     throw new Error(`${cause}Release failed: ${getErrorMessage(releaseError)}`, {
-      cause: transcriptionError ?? releaseError,
+      cause: releaseError,
     });
   }
   if (transcriptionError) throw transcriptionError;

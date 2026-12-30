@@ -241,3 +241,17 @@ test('a build without the TinyASR library is reported without touching Sherpa', 
   assert.equal(state.available, false);
   assert.match(state.message, /TinyASR native runtime is unavailable: library missing/);
 });
+
+test('a recording URI with one slash, as Android returns it, reaches TinyASR as a file:// URI', async () => {
+  const { transcribeVoiceInstructionFile } = await voice;
+  installFiles();
+  const sources: unknown[] = [];
+  transcribe = async (source) => {
+    sources.push(source);
+    return { text: 'Heard.' };
+  };
+  for (const uri of ['file:/data/clip.wav', 'file:///data/clip.wav', '/data/clip.wav']) {
+    await transcribeVoiceInstructionFile(uri, 'tinyasr-en-ru-uk');
+  }
+  assert.deepEqual(sources, ['file:///data/clip.wav', 'file:///data/clip.wav', '/data/clip.wav']);
+});

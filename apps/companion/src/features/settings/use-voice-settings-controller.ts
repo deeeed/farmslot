@@ -106,6 +106,8 @@ export function useVoiceSettingsController({
     voiceModelState &&
     (voiceModelState.status !== 'ready' ||
       voiceModelMessageFailed ||
+      // A finished test, with what the model heard.
+      (voiceModelMessage !== null && voiceModelMessage !== voiceModelState.message) ||
       isDownloadingVoiceModel ||
       isResettingVoiceModel ||
       isTestingVoiceAsr),

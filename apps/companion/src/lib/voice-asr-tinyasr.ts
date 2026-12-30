@@ -123,6 +123,11 @@ export async function deleteTinyAsrModel(model: TinyVoiceAsrModel): Promise<void
   );
 }
 
+/** Android recordings come as `file:/data/…`; TinyASR reads `file:///data/…` and plain paths. */
+function withFileAuthority(uri: string): string {
+  return uri.replace(/^file:\/(?!\/)/, 'file:///');
+}
+
 export async function transcribeTinyAsrFile(
   model: TinyVoiceAsrModel,
   fileUri: string,
@@ -130,7 +135,10 @@ export async function transcribeTinyAsrFile(
 ): Promise<string> {
   const loaded = await loadTinyAsrModel(model, unpackedName);
   try {
-    const { text } = await loaded.transcribeFile(fileUri, { language: model.language, signal });
+    const { text } = await loaded.transcribeFile(withFileAuthority(fileUri), {
+      language: model.language,
+      signal,
+    });
     return text;
   } finally {
     await loaded.unload();
