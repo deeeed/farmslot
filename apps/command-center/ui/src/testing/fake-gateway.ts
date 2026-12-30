@@ -50,6 +50,16 @@ export interface FakeGateway {
   restart(): void;
 }
 
+/** The resource capability of the `auth.connect` reply, once the test names an epoch. */
+const resourceChanges = ({
+  resourceEpoch: epoch,
+  versionLists = false,
+  summaryRows,
+}: FakeGateway) =>
+  epoch
+    ? { resourceChanges: { version: 1, epoch, versionLists, summaryRows, observedReads: 1 } }
+    : {};
+
 const GLOBAL_KEYS = [
   'window',
   'localStorage',
@@ -126,17 +136,7 @@ export function installFakeGateway(t: AfterHookHost, principalId = 'operator'): 
                 ...(fake.resourceEpoch ? { authMode: 'token' } : {}),
                 capabilities: {
                   workspaceAccess: 'farm',
-                  ...(fake.resourceEpoch
-                    ? {
-                        resourceChanges: {
-                          version: 1,
-                          epoch: fake.resourceEpoch,
-                          versionLists: fake.versionLists ?? false,
-                          ...(fake.summaryRows ? { summaryRows: fake.summaryRows } : {}),
-                          observedReads: 1,
-                        },
-                      }
-                    : {}),
+                  ...resourceChanges(fake),
                 },
                 principal: {
                   id: fake.principalId,
