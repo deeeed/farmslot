@@ -1,8 +1,20 @@
-import type { NativeWorkerSessionBinding, Run } from '@farmslot/protocol';
+import {
+  isNativeHostNotReadyError,
+  isNativeHostVersionSkewError,
+} from '@farmslot/agent-runtime/native/host-unavailable';
+import {
+  Methods,
+  type NativeSessionListResult,
+  type NativeWorkerSessionBinding,
+  primaryRoleForFlow,
+  type Run,
+} from '@farmslot/protocol';
 
+import { selectAgentContext } from '../../agents/contexts.js';
 import { type SlotVars } from '../../core/config.js';
 import { slotFileExists } from '../../core/slot-io.js';
 import { taskReceiptAdmitted } from '../../host-services/task-receipt-check.js';
+import { routeNativeExecution } from '../../runners/native/node.js';
 import { verifyHostedTaskOnSlot } from '../../tasks/hosted-task-init.js';
 
 /**
@@ -27,24 +39,44 @@ export async function admitRetainedTask(
 }
 
 /**
- * The verification a worker reservation still owes. A gateway that stopped between reserving the
- * worker and launching it forgot what `admitRetainedTask` returned, so the retry owes it again. A
- * worker that accepted its task was verified before it started and is only reconciled. The one task
- * a dispatch admits with no receipt, a session older than receipts, is admitted here as well.
+ * Admits the task of a worker that is already reserved. A gateway that stopped between reserving
+ * the worker and launching it forgot what `admitRetainedTask` returned, so the retry checks the
+ * receipt and owes the verification again. A worker that accepted its task is only reconciled while
+ * its host still holds the session; a host that lost it would launch another, which owes it too.
  */
-export function verificationOwedByReservation(
+export async function admitReservedTask(
   vars: SlotVars,
   taskDir: string,
-  binding: Pick<NativeWorkerSessionBinding, 'acceptedAt'> | undefined,
-  run: Pick<Run, 'metrics'>,
-): (() => Promise<void>) | undefined {
-  if (binding?.acceptedAt) return undefined;
+  run: Run,
+  step: (name: string, detail: string) => void,
+): Promise<(() => Promise<void>) | undefined> {
+  // The one task a dispatch admits with no receipt: a session older than receipts.
+  if (
+    run.metrics.runnerSessionId &&
+    !(await slotFileExists(vars, `${taskDir}/artifacts/harness-provenance.json`))
+  )
+    return undefined;
+  const binding = selectAgentContext(run, {
+    role: primaryRoleForFlow(run.flowType),
+  })?.nativeSession;
+  if (!binding?.acceptedAt) return admitRetainedTask(vars, taskDir, true, step);
   return async () => {
-    if (
-      run.metrics.runnerSessionId &&
-      !(await slotFileExists(vars, `${taskDir}/artifacts/harness-provenance.json`))
-    )
-      return;
-    await verifyHostedTaskOnSlot(vars, taskDir);
+    if (!(await hostHoldsSession(binding))) await verifyHostedTaskOnSlot(vars, taskDir);
   };
+}
+
+async function hostHoldsSession(binding: NativeWorkerSessionBinding): Promise<boolean> {
+  try {
+    const listed = (await routeNativeExecution(
+      binding.ownerPrincipalId,
+      Methods.NATIVE_SESSION_LIST,
+      { executionNodeId: binding.executionNodeId },
+    )) as NativeSessionListResult;
+    return listed.sessions.some((session) => session.id === binding.sessionId);
+  } catch (error) {
+    // The launch waits for a restarting host itself. Until one answers nothing proves the session
+    // is there, and the caller then verifies the task.
+    if (isNativeHostNotReadyError(error) || isNativeHostVersionSkewError(error)) return false;
+    throw error;
+  }
 }

@@ -14,6 +14,7 @@ import { type FlowType, Methods, primaryRoleForFlow } from '@farmslot/protocol';
 import '../../core/hermetic-git.test-support.js';
 
 import {
+  checkTaskExecutionReceipt,
   retainTaskExecution,
   verifyTaskExecutionProvenanceAsync,
 } from '../../../../../packages/agent-runtime/src/task-init/execution-provenance.js';
@@ -92,14 +93,41 @@ mock.module('../../runners/native/worker-launch.js', {
   },
 });
 const calls: string[] = [];
+/** Whether the native host still holds the reserved session. */
+let hostHolds = false;
 const node = await import('../../runners/native/node.js');
 mock.module('../../runners/native/node.js', {
   namedExports: {
     ...node,
     routeNativeExecution: async (_owner: string, method: string) => {
       calls.push(method);
-      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [] };
+      if (method === Methods.NATIVE_SESSION_LIST)
+        return { sessions: hostHolds ? [{ id: 'pending-session' }] : [] };
       throw new Error(`Fixture stops at ${method}`);
+    },
+  },
+});
+let blindTrialSteps = 0;
+const trialBrowser = await import('../../evals/blind-trial-browser.js');
+mock.module('../../evals/blind-trial-browser.js', {
+  namedExports: {
+    ...trialBrowser,
+    verifyBlindTrialWorkerForDispatch: async () => void blindTrialSteps++,
+  },
+});
+// The real check runs in a node process on the slot; its own test does that.
+const receipts = await import('../../host-services/task-receipt-check.js');
+mock.module('../../host-services/task-receipt-check.js', {
+  namedExports: {
+    ...receipts,
+    taskReceiptAdmitted: async (_vars: unknown, taskDir: string) => {
+      try {
+        checkTaskExecutionReceipt(taskDir);
+        return true;
+      } catch {
+        // As on the slot: any refusal means the full verification runs instead.
+        return false;
+      }
     },
   },
 });
@@ -142,10 +170,12 @@ const { createRun, deleteRun, getRun, persistRunNow, updateRun } =
 async function retry(
   t: TestContext,
   flowType: FlowType,
-  options: { tamper: boolean; accepted?: boolean },
+  options: { tamper?: boolean; accepted?: boolean; hostHolds?: boolean; editReceipt?: boolean },
 ): Promise<string> {
   calls.length = 0;
   verified.length = 0;
+  blindTrialSteps = 0;
+  hostHolds = options.hostHolds ?? false;
   const flowDir = path.join(root, 'tasks', flowType);
   const gatewayTask = path.join(flowDir, 'proof');
   mkdirSync(gatewayTask, { recursive: true });
@@ -186,7 +216,9 @@ async function retry(
           commandId: 'command',
           stateDirectory: '/owned/state',
           safetyTier: 'sandboxed',
-          ...(options.accepted ? { acceptedAt: new Date().toISOString() } : {}),
+          ...(options.accepted
+            ? { acceptedAt: new Date().toISOString(), generation: 'generation' }
+            : {}),
         },
       },
     ],
@@ -241,7 +273,11 @@ async function retry(
     chmodSync(file, 0o644);
     writeFileSync(file, 'Tampered template\n');
   }
-  assert.ok(getRun(run.id)?.agentContexts?.[0]?.nativeSession);
+  if (options.editReceipt)
+    writeFileSync(
+      path.join(taskDir, 'artifacts/harness-provenance.json'),
+      JSON.stringify({ ...receipt, entrySha256: '0'.repeat(64) }),
+    );
   return dispatchExecute(
     {
       slotId: vars.slotId,
@@ -280,8 +316,21 @@ test('a retried reservation with an intact pin is verified once and launches', a
   assert.deepEqual(launched(), [NATIVE_WORKER_ENSURE], message);
 });
 
-test('a worker that accepted its task is reconciled without another verification', async (t) => {
-  const message = await retry(t, 'review-pr', { tamper: true, accepted: true });
+test('a retried reservation with an edited receipt stops before the blind-trial steps', async (t) => {
+  const message = await retry(t, 'review-pr', { editReceipt: true });
+  assert.equal(verified.length, 1, message);
+  assert.equal(blindTrialSteps, 0, message);
+  assert.deepEqual(calls, []);
+});
+
+test('an accepted worker its host still holds is reconciled without another verification', async (t) => {
+  const message = await retry(t, 'review-pr', { tamper: true, accepted: true, hostHolds: true });
   assert.deepEqual(verified, [], message);
-  assert.ok(calls.length > 0, message);
+  assert.deepEqual(launched(), [NATIVE_WORKER_ENSURE], message);
+});
+
+test('an accepted worker its host lost is not launched again over a tampered pin', async (t) => {
+  const message = await retry(t, 'review-pr', { tamper: true, accepted: true });
+  assert.equal(verified.length, 1, message);
+  assert.deepEqual(launched(), [], message);
 });
