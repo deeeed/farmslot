@@ -57,7 +57,11 @@ test('video crosses a compressed socket with RSV1 clear while JSON stays deflate
       capturePtsUs: 1,
     });
     server.send(json);
-    while (viewer.frames.length < 3) await new Promise((resolve) => setImmediate(resolve));
+    const deadline = Date.now() + 2_000;
+    while (viewer.frames.length < 3) {
+      assert.ok(Date.now() < deadline, `only ${viewer.frames.length} of 3 frames arrived`);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
 
     assert.deepEqual(
       viewer.frames.map(({ compressed }) => compressed),
