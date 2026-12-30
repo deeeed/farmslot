@@ -53,7 +53,7 @@ delete process.env.ANDROID_SDK_ROOT;
 
 const { readDeviceReach, readMachine } = await import('./device-fleet-inventory.js');
 const { directSlotDevice } = await import('../device-control/slot-devices.js');
-const { readDeviceInventory } = await import('./device-inventory.js');
+const { assertTargetInInventory, readDeviceInventory } = await import('./device-inventory.js');
 // The production registry; its store is a file of this test process, and holds no lease.
 await import('../methods/runtime-capabilities.js');
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -181,6 +181,14 @@ test('a phone has the name and state devicectl gives it, and a simulator is list
       ['My iPhone', 'connected', true, undefined],
     ],
   );
+  // A run cannot be sent to a phone, so neither the picker nor its check may accept one.
+  const inventory = await readDeviceInventory('phone', { refresh: true });
+  assert.equal(inventory.phones?.length, 2);
+  assert.deepEqual(
+    inventory.devices.filter(({ platform }) => platform === 'ios'),
+    [],
+  );
+  assert.equal((await assertTargetInInventory('phone', { udid: phone }))?.identity, phone);
 });
 
 test('a slot keeps its fence over its device; only a free one is reached directly', async () => {

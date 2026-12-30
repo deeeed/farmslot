@@ -169,28 +169,32 @@ export async function quiesceSlot(
   return run?.id;
 }
 
-/**
- * Another slot configured on the same device. A person asked for this one's, so the other's work
- * is never stopped for them: it must already be over, and the fence keeps it from starting again.
- */
-export async function assertSlotQuiet(
+/** What still works on a slot, or null when nothing does. It looks and stops nothing. */
+export async function slotBusyReason(
   slotId: string,
   timeoutMs = QUIESCE_TIMEOUT_MS,
-): Promise<void> {
+): Promise<string | null> {
   const deadline = Date.now() + timeoutMs;
-  const busy = (what: string) => failed(`${slotId} is configured on the same device, and ${what}.`);
-  if (activeReruns.has(slotId)) throw busy('its recipe is running');
+  if (activeReruns.has(slotId)) return 'its recipe is running';
   const row = await readSlotRow(slotId);
   const run = typeof row?.current_run_id === 'string' ? getRun(row.current_run_id) : undefined;
   if (run) {
     const name = `its run ${run.id.slice(0, 8)}`;
     if (ACTIVE_RUN_STATUSES.includes(run.status)) {
-      throw busy(`${name} is ${run.status}: pause it first`);
+      return `${name} is ${run.status}: pause it first`;
     }
-    if (!(await readsIdle(run.id, deadline))) throw busy(`the worker of ${name} is not idle`);
+    if (!(await readsIdle(run.id, deadline))) return `the worker of ${name} is not idle`;
   } else if (row?.agent === 'working') {
-    throw busy('it has a working agent');
+    return 'it has a working agent';
   }
-  const left = await workLeftBehind(slotId, deadline);
-  if (left) throw busy(left);
+  return workLeftBehind(slotId, deadline);
+}
+
+/**
+ * Another slot configured on the same device. A person asked for this one's, so the other's work
+ * is never stopped for them: it must already be over, and the fence keeps it from starting again.
+ */
+export async function assertSlotQuiet(slotId: string): Promise<void> {
+  const busy = await slotBusyReason(slotId);
+  if (busy) throw failed(`${slotId} is configured on the same device, and ${busy}.`);
 }

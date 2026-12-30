@@ -24,7 +24,7 @@ import { isLocal } from '../core/exec.js';
 import { expandTemplate } from '../core/hooks.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { slotFileExists, slotReadFile } from '../core/slot-io.js';
-import { directFenceConflict } from '../device-control/direct-fence.js';
+import { directFenceRefusal } from '../device-control/direct-fence.js';
 import { probeResourceProcess } from '../fleet/resource-process.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { capabilityResourceChanges } from '../resources/capability-changes.js';
@@ -437,7 +437,8 @@ const deviceConflict = (
   machine: string,
   slotId: string,
 ): string | null =>
-  directFenceConflict(machine, slotId, target) ?? crossSlotTargetConflict(target, holders, machine);
+  directFenceRefusal(machine, slotId, target)?.reason ??
+  crossSlotTargetConflict(target, holders, machine);
 
 async function pressureFor(
   slotId: string,

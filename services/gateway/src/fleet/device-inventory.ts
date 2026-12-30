@@ -62,6 +62,7 @@ interface CacheEntry {
   collectedAt: string;
   expiresAt: number;
   devices: DeviceInventoryEntry[];
+  phones: DeviceInventoryEntry[];
   sources: DeviceInventorySource[];
 }
 
@@ -379,6 +380,7 @@ export async function readDeviceInventory(
       machine,
       slotId,
       devices: cached.devices,
+      phones: cached.phones,
       sources: cached.sources,
       collectedAt: cached.collectedAt,
       cached: true,
@@ -418,7 +420,12 @@ export async function readDeviceInventory(
     }),
   );
   const sources = answers.map((answer) => answer.source);
-  const devices = answers.flatMap((answer) => answer.devices);
+  const listedBy = (phones: boolean) =>
+    answers
+      .filter(({ source }) => (source.tool === 'devicectl') === phones)
+      .flatMap((answer) => answer.devices);
+  const devices = listedBy(false);
+  const phones = listedBy(true);
 
   const owners = await configuredSlots(machine, deps);
   const labelled = devices.map((device) => {
@@ -437,10 +444,11 @@ export async function readDeviceInventory(
     collectedAt,
     expiresAt: deps.now() + DEVICE_INVENTORY_TTL_MS,
     devices: labelled,
+    phones,
     sources,
   };
   if (era === cacheEra) cache.set(key, read);
-  return { machine, slotId, devices: labelled, sources, collectedAt, cached: false };
+  return { machine, slotId, devices: labelled, phones, sources, collectedAt, cached: false };
 }
 
 /**

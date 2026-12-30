@@ -137,9 +137,9 @@ test('only a device no slot can mean is offered and accepted directly', () => {
     directDeviceOwners(directSlotDevice({ slotId: 'direct@m', resourceId })!, entries, configured)
       ?.slotIds;
   assert.deepEqual(owners('udid=FREE'), []);
-  assert.deepEqual(owners('simulator=Spare'), []);
   assert.deepEqual(owners('udid=OWNED'), ['s1']);
-  assert.deepEqual(owners('simulator=iPhone A'), ['s1']);
+  // A name can come to mean another simulator, so it is no address.
+  assert.equal(directSlotDevice({ slotId: 'direct@m', resourceId: 'simulator=Spare' }), undefined);
   assert.deepEqual(owners('udid=TWIN-1'), ['s2']);
   assert.deepEqual(owners('adb_serial=emulator-5556'), ['s3']);
   assert.equal(owners('udid=GONE'), undefined);

@@ -7,7 +7,8 @@ import type { DeviceIdentity } from './device-control.js';
 import type { DeviceInventoryPlatform } from './device-inventory.js';
 
 const PREFIX = 'direct@';
-const RESOURCE = /^(udid|simulator|adb_serial)=(.+)$/s;
+/** Never a simulator's name: two can share it, and which one it means changes as they boot. */
+const RESOURCE = /^(udid|adb_serial)=(.+)$/s;
 
 export interface DirectDevice {
   machine: string;
@@ -35,7 +36,5 @@ export function parseDirectDevice(
   const [, key, value] = RESOURCE.exec(resourceId ?? '') ?? [];
   if (!machine || !value) return null;
   if (key === 'adb_serial') return { machine, platform: 'android', identity: { key, value } };
-  if (key === 'udid' || key === 'simulator')
-    return { machine, platform: 'ios', identity: { key, value } };
-  return null;
+  return { machine, platform: 'ios', identity: { key: 'udid', value } };
 }

@@ -18,7 +18,15 @@ import {
   Methods,
 } from '@farmslot/protocol';
 
-import { ended, IDLE_RUN, person, refuses, TAP, until } from './device-control-people.mts';
+import {
+  ended,
+  IDLE_RUN,
+  person,
+  refuses,
+  TAP,
+  unprovenWorker,
+  until,
+} from './device-control-people.mts';
 import { connect, MACHINE, SLOT, startDeviceStack } from './device-control-stack.mts';
 
 const udid = process.env.FARMSLOT_DEVICE_PROOF_UDID ?? '';
@@ -124,6 +132,23 @@ test(
       assert.equal((await owner.release(held.session.controlId)).released, true);
     });
 
+    await step('a tool that ends after control was released does not bring it back', async () => {
+      const first = await owner.takeOver(DIRECT);
+      // Settled into a value, so its refusal cannot surface before it is checked.
+      const late = owner.host(first.session.controlId, { tool: 'boot' }).then(
+        () => 'it answered',
+        (error: unknown) => String(error),
+      );
+      assert.equal((await owner.release(first.session.controlId)).released, true);
+      const next = await other.takeOver(DIRECT);
+      assert.match(await late, /CONTROL_NOT_HELD/);
+      const light = { tool: 'dark-mode', enabled: false };
+      assert.equal((await other.tool(DIRECT, next.session.controlId, light)).ok, true);
+      const { session } = await other.host(next.session.controlId, { tool: 'boot' });
+      assert.equal(session?.inputCapability, 'ready', session?.inputDetail);
+      await other.release(next.session.controlId);
+    });
+
     await step('a slot device still stops its run, and only with consent', async () => {
       for (const slotId of [SLOT.a, SLOT.b])
         stack.updateRun(stack.runs[slotId]!, { status: 'paused' });
@@ -147,6 +172,12 @@ test(
       assert.equal(taken.quiescedRunId, undefined);
       assert.equal(await records(), before);
       await owner.release(taken.session.controlId);
+      // The run is over, but nobody can tell that of its worker: that takes consent again.
+      const runId = stack.runs[SLOT.alias]!;
+      const { steps } = await owner.run(SLOT.alias);
+      stack.updateRun(runId, { ...unprovenWorker(runId, steps), status: 'done' });
+      await refuses(owner.takeOver({ ...ALIAS, expectIdle: true }), 'DEVICE_IN_USE');
+      assert.equal(await records(), before);
     });
 
     await step('a slot that starts to use the device ends direct control and video', async () => {

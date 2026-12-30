@@ -13,6 +13,7 @@ import { loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { isPathInside } from '../core/path.js';
 import { relistDevices } from '../fleet/device-fleet-inventory.js';
+import { resourceRevisions } from '../resources/revisions.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 
 import {
@@ -21,6 +22,7 @@ import {
   type ControlCaller,
   endControl,
   type HeldControl,
+  isHeld,
   requireControl,
 } from './control-sessions.js';
 import { runNodeTool, sendNodeInput, startNodeControl, stopNodeControl } from './node-control.js';
@@ -95,11 +97,21 @@ export async function runUiTool(
   return runNodeTool(control.node, control.device, action);
 }
 
+function assertHeld(control: HeldControl): void {
+  if (isHeld(control)) return;
+  throw new DeviceControlRefusal('CONTROL_NOT_HELD', 'control ended while the tool was running.');
+}
+
 /** Booting or reinstalling replaces what input was attached to, so it is attached again. */
 async function reattach(control: HeldControl): Promise<void> {
   const { controlId } = control.session;
+  // It took a while, and the person may have let go: someone else can hold the device by now.
+  assertHeld(control);
   await stopNodeControl(control.node, controlId);
+  assertHeld(control);
   const grant = await startNodeControl(control.node, controlId, control.device);
+  if (!isHeld(control)) await stopNodeControl(control.node, controlId);
+  assertHeld(control);
   control.session = {
     ...control.session,
     inputCapability: grant.inputCapability,
@@ -218,7 +230,10 @@ export async function runHostTool(
     if (result.ok) await reattach(control);
   } finally {
     // A boot or shutdown also reaches the device list every client shows.
-    if (switched) announce(caller.broadcast, control.session.target, { held: true });
+    if (switched) {
+      if (isHeld(control)) announce(caller.broadcast, control.session.target, { held: true });
+      else resourceRevisions.advance({ family: 'capabilities' });
+    }
   }
   return { ...result, session: control.session };
 }

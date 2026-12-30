@@ -24,7 +24,7 @@ import {
 import { liftDeviceFence, raiseDeviceFence } from './fence.js';
 import { endIntervention, recordIntervention } from './human-interventions.js';
 import { startNodeControl, stopNodeControl } from './node-control.js';
-import { assertSlotQuiet, quiesceSlot } from './quiesce.js';
+import { assertSlotQuiet, quiesceSlot, slotBusyReason } from './quiesce.js';
 import { slotAutomation } from './slot-automation.js';
 import { type ResolvedDeviceTarget, resolveDeviceTarget } from './target.js';
 
@@ -95,8 +95,12 @@ async function claimWindow(
 async function assertNoAutomation({ slotId, windowId }: CanonicalDeviceTarget): Promise<void> {
   const row = await readSlotRow(slotId);
   const runId = typeof row?.current_run_id === 'string' ? row.current_run_id : undefined;
-  if (!windowId && !slotAutomation(slotId, runId, String(row?.agent))) return;
-  throw new DeviceControlRefusal('DEVICE_IN_USE', `a run on ${slotId} uses this device.`);
+  if (windowId || slotAutomation(slotId, runId, String(row?.agent))) {
+    throw new DeviceControlRefusal('DEVICE_IN_USE', `a run on ${slotId} uses this device.`);
+  }
+  // A finished run can still have a worker or a command at work.
+  const busy = await slotBusyReason(slotId);
+  if (busy) throw new DeviceControlRefusal('DEVICE_IN_USE', `${slotId} is not idle: ${busy}.`);
 }
 
 /** Between the first check and the grant the world moved for seconds: look again. */
@@ -150,17 +154,17 @@ export async function takeOverDevice(
     if (params.expectIdle && slotIds.length) await assertNoAutomation(resolved.target);
     await claimWindow(resolved, controlId, reason, takenAt, caller, undo);
     for (const other of slotIds) if (other !== slotId) await assertSlotQuiet(other);
-    // A device no slot owns has nothing automated to stop; its fence still keeps others out.
-    const quiesced = slotIds.length
-      ? await quiesceSlot(slotId, {
-          broadcast: caller.broadcast,
-          paused: (id) => {
-            paused = id;
-          },
-        })
-      : undefined;
-    // Nothing was running, so nothing was stopped: a finished run keeps the proofs it has.
-    const runId = params.expectIdle ? undefined : quiesced;
+    // A device no slot owns has nothing automated to stop, nor has a slot that was found idle:
+    // the fence keeps others out, and a finished run keeps the proofs it has.
+    const runId =
+      slotIds.length && !params.expectIdle
+        ? await quiesceSlot(slotId, {
+            broadcast: caller.broadcast,
+            paused: (id) => {
+              paused = id;
+            },
+          })
+        : undefined;
     await assertUnchanged(resolved, caller);
     undo.push(['input on the node', () => stopNodeControl(node, controlId)]);
     const grant = await startNodeControl(node, controlId, device);

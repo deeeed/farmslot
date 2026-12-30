@@ -37,7 +37,6 @@ export type DeviceInventoryTool = (typeof DEVICE_INVENTORY_TOOLS)[number];
 /** Which tool answers for a given identity key. */
 export const DEVICE_INVENTORY_KEY_TOOL: Record<DeviceInventoryKey, DeviceInventoryTool> = {
   simulator: 'simctl',
-  // `devicectl` lists phones by udid too, but only those this host was paired with.
   udid: 'simctl',
   avd: 'emulator',
   adb_serial: 'adb',
@@ -106,6 +105,8 @@ export interface DeviceInventoryResult {
   machine: string;
   slotId: string;
   devices: DeviceInventoryEntry[];
+  /** Physical iPhones and iPads: shown to people, but never a device a run can be sent to. */
+  phones?: DeviceInventoryEntry[];
   sources: DeviceInventorySource[];
   /** When this inventory was collected. A cached read repeats the original time. */
   collectedAt: string;
@@ -120,7 +121,8 @@ export interface DeviceInventoryResult {
  * instead of reprinting a sentence.
  */
 export interface DeviceInventoryRefusal {
-  code: 'device-not-in-inventory';
+  /** The second one exists, but a person holds it without a slot. */
+  code: 'device-not-in-inventory' | 'device-controlled-by-person';
   machine: string;
   key: DeviceInventoryKey;
   identity: string;

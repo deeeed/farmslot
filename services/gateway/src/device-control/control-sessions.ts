@@ -124,6 +124,9 @@ export async function endControl(control: HeldControl, endedBy?: EndedBy): Promi
   return true;
 }
 
+export const isHeld = (control: HeldControl): boolean =>
+  held.get(control.session.controlId) === control;
+
 function endSoon(control: HeldControl, endedBy: EndedBy): void {
   endControl(control, endedBy).catch((error: unknown) => {
     console.error(`[device-control] ending control failed: ${errorText(error)}`);

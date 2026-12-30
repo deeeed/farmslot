@@ -36,6 +36,7 @@ const { assertDirectDevice, directUseEnded, readDeviceReach, readMachine } =
   await import('./device-fleet-inventory.js');
 const { directSlotDevice } = await import('../device-control/slot-devices.js');
 const { liftDeviceFence, raiseDeviceFence } = await import('../device-control/fence.js');
+const { directFenceRefusal } = await import('../device-control/direct-fence.js');
 const { guardDirectCapture } = await import('../runtime/direct-capture-guard.js');
 const { resourceRevisions } = await import('../resources/revisions.js');
 const { assertDeviceTargetAvailable } = await import('../methods/runtime-capabilities.js');
@@ -59,6 +60,7 @@ const SIMULATOR: RuntimeCapabilityCatalogEntry = {
   provenance: { project: 'app', providerId: 'ios-simulator', version: '1', digest: 'd' },
   availability: { state: 'available' },
 };
+let stopFails = false;
 const registry = new RuntimeCapabilityRegistry({
   store: new RuntimeCapabilityStore(path.join(root, 'leases.json')),
   catalogForSlot: async (slotId) => ({
@@ -67,7 +69,9 @@ const registry = new RuntimeCapabilityRegistry({
     machine: 'fixture',
     capabilities: [SIMULATOR],
   }),
-  runAction: async () => ({ ok: true }),
+  runAction: async (_slotId, ref) => ({
+    ok: !(stopFails && ref.kind === 'slot-action' && ref.actionId === 'stop'),
+  }),
   assertTargetAvailable: (input) => assertDeviceTargetAvailable(input),
 });
 registerRuntimeCapabilityRegistry(registry);
@@ -123,12 +127,25 @@ test('a run sent to a device no slot configures keeps people off it until it end
   assert.deepEqual(await offered(), ['SPARE']);
 });
 
+test('a device whose cleanup failed stays with its run until the cleanup succeeds', async () => {
+  assert.equal((await sendRunToSpare()).ok, true);
+  stopFails = true;
+  await registry.release({ slotId: 'ios', ownerRunId: 'run-1', keepWarm: false });
+  assert.deepEqual(await offered(), []);
+  stopFails = false;
+  await registry.release({ slotId: 'ios', ownerRunId: 'run-1', keepWarm: false });
+  assert.deepEqual(await offered(), ['SPARE']);
+});
+
 test('a run is not sent to a device a person controls directly', async () => {
   const { deviceKey, slotIds, direct } = await readDeviceReach(SPARE);
   raiseDeviceFence({ controlId: 'c1', deviceKey, slotIds, direct });
   try {
     const refused = await sendRunToSpare();
     assert.equal(refused.ok, false);
+    // The same answer before a run lets go of the device it has.
+    assert.equal(directFenceRefusal('fixture', 'ios', { udid: 'SPARE' })?.identity, 'SPARE');
+    assert.equal(directFenceRefusal('fixture', 'ios', { udid: 'OWN' }), null);
     assert.match(JSON.stringify(refused), /DEVICE_FENCED_FOR_HUMAN: a person controls sim-SPARE/);
   } finally {
     liftDeviceFence('c1');

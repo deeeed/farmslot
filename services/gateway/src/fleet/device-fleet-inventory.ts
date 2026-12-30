@@ -3,6 +3,7 @@ import {
   type DeviceInventoryEntry,
   type DeviceInventoryFleetParams,
   type DeviceInventoryFleetResult,
+  type DeviceInventoryResult,
   type DeviceInventorySource,
   type DeviceInventoryTool,
   directDeviceMachine,
@@ -28,7 +29,7 @@ import {
   slotDevices,
 } from '../device-control/slot-devices.js';
 import { getCachedRunWithArchived, getRun } from '../runs/store.js';
-import { runsProvider } from '../runtime-capabilities/registry/lease-predicates.js';
+import { holdsClaim } from '../runtime-capabilities/registry/lease-predicates.js';
 import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 import { resolveWorkbenchPrincipalScope } from '../workbench/principal-scope.js';
@@ -79,7 +80,7 @@ async function configuredDevices(slotIds: readonly string[]) {
 async function leasedDevices(machine: string, slotIds: readonly string[]): Promise<SlotDevice[]> {
   const { leases } = await getRuntimeCapabilityRegistry().snapshot();
   return leases
-    .filter((lease) => runsProvider(lease) && slotIds.includes(lease.slotId))
+    .filter((lease) => holdsClaim(lease) && slotIds.includes(lease.slotId))
     .flatMap(({ id, slotId, parameters }) =>
       leaseDevices({ slotId, machine, resourceId: `lease:${id}` }, parameters),
     );
@@ -131,7 +132,7 @@ export async function readMachine(
     const offered = new Map(
       problems.length || unread.length
         ? []
-        : buildFleetDevices(machine, inventory.devices, claims).map(({ device }) => [
+        : buildFleetDevices(machine, listed(inventory), claims).map(({ device }) => [
             device.id,
             directBinding(device, claims),
           ]),
@@ -145,7 +146,7 @@ export async function readMachine(
         sources: machineSources(inventory.sources, configured),
         ...(problems.length ? { detail: problems.join('; ') } : {}),
       },
-      devices: buildFleetDevices(machine, inventory.devices, configured).map((entry) => {
+      devices: buildFleetDevices(machine, listed(inventory), configured).map((entry) => {
         const direct = offered.get(entry.device.id);
         return direct ? { ...entry, device: { ...entry.device, direct } } : entry;
       }),
@@ -165,6 +166,9 @@ export async function readMachine(
     };
   }
 }
+
+/** Phones are listed for people; only the rest can be the target of a run. */
+const listed = ({ devices, phones = [] }: DeviceInventoryResult) => [...devices, ...phones];
 
 const PLATFORM_TOOL = { ios: 'simctl', android: 'adb' } as const;
 
@@ -193,7 +197,7 @@ export async function readDeviceReach(
 ): Promise<DeviceReach & { direct?: { machine: string; entry: DeviceInventoryEntry } }> {
   if (directDeviceMachine(target.slotId) === undefined) {
     const { inventory, configured } = await readTargetMachine(target, true);
-    return deviceReach(target, inventory.devices, configured);
+    return deviceReach(target, listed(inventory), configured);
   }
   const { device, entry, slotIds } = await readDirectDeviceOwners(target, true);
   assertUnassigned(target, slotIds);
@@ -245,7 +249,7 @@ async function readDirectDeviceOwners(target: SlotDevice, refresh: boolean) {
     }
     return {
       cached: inventory.cached,
-      found: directDeviceOwners(target, inventory.devices, configured),
+      found: directDeviceOwners(target, listed(inventory), configured),
     };
   };
   let { cached, found } = await read(refresh);
