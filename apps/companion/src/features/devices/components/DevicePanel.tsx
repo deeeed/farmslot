@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 
 import {
@@ -148,6 +148,14 @@ export function DevicePanel({
   const slotIds = [...new Set(device.slots.map(({ slotId }) => slotId))];
   // A drag on the live stage belongs to the device, so the panel holds still until it ends.
   const [touching, setTouching] = useState(false);
+  const { setTouching: tellVideo } = video;
+  const onTouching = useCallback(
+    (down: boolean) => {
+      setTouching(down);
+      tellVideo(down);
+    },
+    [tellVideo],
+  );
   return (
     // The stage takes the spare height, so this scrolls only when large text or many pills need it.
     <ScrollView
@@ -210,13 +218,13 @@ export function DevicePanel({
               {unseen}
             </Text>
           ) : (
-            <DeviceStage video={video} control={control} onTouching={setTouching} />
+            <DeviceStage video={video} control={control} onTouching={onTouching} />
           )}
           <View style={styles.bar}>
             <ControlBar screen={screen} device={device} />
           </View>
           {streams && state.toolsOpen ? (
-            <DeviceTools device={device} control={control} painted={video.live.painted} />
+            <DeviceTools device={device} control={control} painted={video.inputFrame} />
           ) : null}
         </>
       )}

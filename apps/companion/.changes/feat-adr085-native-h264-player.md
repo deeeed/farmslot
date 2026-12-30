@@ -1,0 +1,2 @@
+- Add a native H.264 player for device video on iOS 17.4 and later and on Android 8 and later. It is off in this version, so device video still plays in the web player.
+- Show which player runs the live video on the device stage, and why when it is a fallback.

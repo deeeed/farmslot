@@ -245,6 +245,27 @@ test('a touch on a letterbox bar sends nothing, and a refusal ends the gesture',
   assert.equal(refusals.length, 1);
 });
 
+test('a finger lifts from the picture it touched when another one replaces it', async () => {
+  const point = { u: 0.5, v: 0.5 };
+  // Nothing rendered in between, so only the gesture can notice.
+  for (const next of [
+    { ...painted, captureGen: painted.captureGen + 1 },
+    { ...painted, geometryTrusted: false },
+  ]) {
+    const sent: DeviceInputPacket[] = [];
+    const gesture = new DeviceGesture(async (packet) => void sent.push(packet), unexpected);
+    gesture.down(painted, point);
+    gesture.move(next, { u: 0.6, v: 0.5 });
+    gesture.up(next, { u: 0.7, v: 0.5 });
+    await settled();
+    assert.deepEqual(phases(sent), [
+      ['down', 0.5],
+      ['cancel', 0.5],
+    ]);
+    assert.ok(sent.every(({ captureGeneration }) => captureGeneration === painted.captureGen));
+  }
+});
+
 test('a stalled player stops receiving, then resumes on a keyframe', () => {
   const gate = new FrameGate();
   for (let frame = 0; frame < 30; frame++) assert.equal(gate.admit(frame === 0), 'send');

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { type GestureResponderEvent, Image, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 
+import { deviceVideoView } from '@farmslot/mobile-device-video';
 import { pointerToVideoFraction } from '@farmslot/protocol';
 
 import { PLAYER_DOCUMENT, PLAYER_HTML, PLAYER_ORIGIN } from '../device-player-html';
@@ -37,6 +38,23 @@ function DevicePlayer({ video, page }: { video: DeviceVideo; page: number }) {
   );
 }
 
+function LivePlayer({ video }: { video: DeviceVideo }) {
+  const { player, nativePlayer } = video.live;
+  if (player === 'native') {
+    const NativeView = deviceVideoView();
+    return (
+      <NativeView
+        testID="device-player"
+        player={nativePlayer ?? null}
+        pointerEvents="none"
+        style={styles.player}
+      />
+    );
+  }
+  // Each attempt gets its own page, and none once the attempt is over.
+  return video.page === null ? null : <DevicePlayer video={video} page={video.page} />;
+}
+
 interface DeviceStageProps {
   video: DeviceVideo;
   control: DeviceControl;
@@ -47,19 +65,16 @@ interface DeviceStageProps {
 /** Touches over the video, mapped on the frame the operator sees. */
 function TouchLayer({ video, control, onTouching }: DeviceStageProps) {
   const { gesture } = control;
-  const painted = video.live.painted;
+  const painted = video.inputFrame;
   const size = useRef({ width: 0, height: 0 });
-  const geometry = painted?.geomGen;
-  const lastPainted = useRef(painted);
-  lastPainted.current = painted;
 
-  // A rotation under the finger, losing live video or leaving the screen lifts it.
+  // Another picture under the finger, losing live video or leaving the screen lifts it.
   useEffect(
     () => () => {
-      if (lastPainted.current) gesture.cancel(lastPainted.current);
+      gesture.cancel();
       onTouching(false);
     },
-    [gesture, geometry, onTouching],
+    [gesture, painted, onTouching],
   );
 
   if (!painted) return null;
@@ -93,7 +108,7 @@ function TouchLayer({ video, control, onTouching }: DeviceStageProps) {
       }}
       onResponderTerminate={() => {
         onTouching(false);
-        gesture.cancel(painted);
+        gesture.cancel();
       }}
     />
   );
@@ -104,7 +119,9 @@ function stageLabel({ live, snapshot }: DeviceVideo): string {
   if (live.phase === 'snapshot')
     return ['Snapshot, 1 FPS', live.reason, snapshot.error].filter(Boolean).join(' · ');
   const size = live.painted ? ` · ${live.painted.width}×${live.painted.height}` : '';
-  return `Live · ${live.fps} FPS${live.effectiveTier ? ` · ${live.effectiveTier}` : ''}${size}`;
+  const refused = live.nativeRefused ? ` (native: ${live.nativeRefused})` : '';
+  const player = live.player === 'native' ? 'native player' : `web player${refused}`;
+  return `Live · ${player} · ${live.fps} FPS${live.effectiveTier ? ` · ${live.effectiveTier}` : ''}${size}`;
 }
 
 export function DeviceStage({ video, control, onTouching }: DeviceStageProps) {
@@ -121,8 +138,8 @@ export function DeviceStage({ video, control, onTouching }: DeviceStageProps) {
             style={styles.player}
           />
         ) : null
-      ) : video.page === null ? null : (
-        <DevicePlayer video={video} page={video.page} />
+      ) : (
+        <LivePlayer video={video} />
       )}
       <Text testID="device-stage-label" style={styles.stageLabel}>
         {stageLabel(video)}
