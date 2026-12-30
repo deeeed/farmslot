@@ -5,6 +5,7 @@ import {
 } from '@farmslot/protocol';
 
 import { isMachineDraining } from '../../core/gateway-drain.js';
+import { hostEgressBlocker } from '../../fleet/egress-gate.js';
 import { slotCapabilityBlocker } from '../../run-engine/slot-capability-requirements.js';
 import { machineDiskFloorBlocker } from '../disk-floor.js';
 import type { AutomaticSlotLoad } from '../pressure-admission.js';
@@ -125,8 +126,8 @@ export function compareDispatchPriority(
  * Add each machine whose busy slots reach its `maxConcurrentRuns` to the automatic
  * load exclusions, so a capped machine is skipped, waited for and exempted for pins
  * exactly like a node under CPU load. A machine under a pre-restart drain is excluded the
- * same way, and so is a machine under the dispatch disk floor. `slots` must be the whole
- * fleet: the cap counts busy slots of every project on the machine.
+ * same way, and so is a machine under the dispatch disk floor or without outbound network.
+ * `slots` must be the whole fleet: the cap counts busy slots of every project on the machine.
  */
 export function withMachineRunCaps(
   slots: readonly SlotStatus[],
@@ -145,11 +146,16 @@ export function withMachineRunCaps(
       busy.set(slot.machine, (busy.get(slot.machine) ?? 0) + 1);
   }
   const capped = [...caps].filter(([machine, cap]) => (busy.get(machine) ?? 0) >= cap);
-  const lowDisk = [...new Set(slots.map((slot) => slot.machine))].flatMap((machine) => {
-    const reason = machineDiskFloorBlocker(machine);
-    return reason ? [[machine, reason] as const] : [];
-  });
-  if (capped.length === 0 && draining.size === 0 && lowDisk.length === 0) return loads;
+  const machines = [...new Set(slots.map((slot) => slot.machine))];
+  const blockedBy = (blocker: (machine: string) => string | null) =>
+    machines.flatMap((machine) => {
+      const reason = blocker(machine);
+      return reason ? [[machine, reason] as const] : [];
+    });
+  const lowDisk = blockedBy(machineDiskFloorBlocker);
+  const offline = blockedBy((machine) => hostEgressBlocker(machine));
+  if (![capped, [...draining], lowDisk, offline].some((blocked) => blocked.length > 0))
+    return loads;
   const merged = new Map(loads);
   const skip = (machine: string, reason: string, skipped: boolean) => {
     const load = loads?.get(machine);
@@ -175,6 +181,9 @@ export function withMachineRunCaps(
   // it ends, instead of claiming a slot whose node refuses new work.
   for (const machine of draining)
     skip(machine, `Machine ${machine} is draining for a restart; waiting for it to end.`, true);
+  // Nor does a pin reach the model API from a host with no network: the run waits for it.
+  for (const [machine, reason] of offline)
+    skip(machine, `Dispatch waits for the network: ${reason}.`, true);
   // No pin overrides the disk floor; find-slot refuses a pinned run instead of waiting.
   for (const [machine, reason] of lowDisk)
     skip(machine, `Dispatch refused (infra): ${reason}.`, true);

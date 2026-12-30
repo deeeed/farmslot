@@ -131,7 +131,6 @@ import {
   prepareSilenceNotice,
   runPrepareCommand,
 } from './prepare-command.js';
-import { checkPrepareDevice } from './prepare-device.js';
 import { openDevServerLogTailWindow, resolveDevServerLogPath } from './prepare-devserver-log.js';
 import { createPrepareGitMutations } from './prepare-git-mutations.js';
 import { createPrepareGitTimer } from './prepare-git-timing.js';
@@ -819,14 +818,6 @@ async function slotPrepareInner(
     'profile',
     `Prepare profile '${prepareProfile.name}' — phases: ${[...prepareProfile.phases].join(', ')}`,
   );
-
-  // 1c. Device inventory errors must retain their cause, not look like missing devices.
-  const device = vars.resourceVars.simulator || vars.resourceVars.avd;
-  if (!blindReview && device && (vars.platform === 'ios' || vars.platform === 'android')) {
-    step('device', `Checking device ${device}...`);
-    const detail = await checkPrepareDevice(vars);
-    if (detail) step('device', detail);
-  }
 
   let fixturesSynced = false;
   // Fixtures are framework file materialization (template render + copy), not a

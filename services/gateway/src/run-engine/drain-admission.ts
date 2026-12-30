@@ -6,8 +6,10 @@ import { Events, PipelineSteps as S } from '@farmslot/protocol';
 import { loadSlotVars } from '../core/config.js';
 import { admitDisruptiveStep, isDisruptiveStep } from '../core/gateway-drain.js';
 import { isGatewayShuttingDown } from '../core/gateway-shutdown.js';
+import { hostEgressBlocker } from '../fleet/egress-gate.js';
 import { getRun, updateRunStep } from '../runs/store.js';
 
+import { holdForHostEgress } from './host-egress-hold.js';
 import { runSupersededSince } from './run-generation.js';
 
 const releaseNothing = () => {};
@@ -63,7 +65,10 @@ export async function withStepDrainAdmission<T>(
 ): Promise<T> {
   if (!isDisruptiveStep(step)) return work();
   const machine = await runMachine(runId);
-  const release = await admitOnMachine(runId, step, machine, generation, broadcast);
+  const release =
+    step === S.DISPATCH
+      ? await admitWithEgress(runId, step, machine, generation, broadcast)
+      : await admitOnMachine(runId, step, machine, generation, broadcast);
   if (!release) return abandoned;
   const admission: StepAdmission = {
     ...{ runId, step, generation, broadcast, machine, release },
@@ -157,6 +162,26 @@ export async function whileDrainAdmits<T>(
 
 function stepStillWanted(runId: string, generation: number): boolean {
   return !isGatewayShuttingDown() && !runSupersededSince(getRun(runId), generation);
+}
+
+/**
+ * Admit a worker launch on a host with outbound network. The outage is waited out outside the
+ * census, so it never keeps a drain from finishing, and asked again after a drain was.
+ */
+async function admitWithEgress(
+  runId: string,
+  step: string,
+  machine: string | undefined,
+  generation: number,
+  broadcast: Broadcast,
+): Promise<(() => void) | null> {
+  const wanted = () => stepStillWanted(runId, generation);
+  while (await holdForHostEgress(runId, step, machine, broadcast, wanted)) {
+    const release = await admitOnMachine(runId, step, machine, generation, broadcast);
+    if (!release || !machine || !hostEgressBlocker(machine)) return release;
+    release();
+  }
+  return null;
 }
 
 async function admitOnMachine(

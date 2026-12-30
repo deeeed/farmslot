@@ -23,14 +23,15 @@ import {
   resourceKeyId,
 } from '@farmslot/protocol/client-cache';
 import { collectDiskMetrics, farmDiskPaths } from '@farmslot/protocol/node/disk-volumes';
-import { collectTcpMetrics, formatTcpSnapshotDetail } from '@farmslot/protocol/node/tcp-metrics';
+import { readEgressHealth } from '@farmslot/protocol/node/egress-probe';
+import { collectTcpMetrics } from '@farmslot/protocol/node/tcp-metrics';
 
-import { reportGatewayWarning } from '../chat/copilot-observer.js';
 import { execFileArgv } from '../core/exec.js';
 import { entityVersionHash } from '../resources/entity-version-hash.js';
 import { type EntitySnapshot, resourceRevisions } from '../resources/revisions.js';
 
 import { applyDiskAlert } from './node-disk.js';
+import { applyNetworkAlerts } from './node-network.js';
 import { loadPressureHistory, savePressureHistory } from './pressure-history-store.js';
 import { getCachedFleet } from './state.js';
 
@@ -142,17 +143,9 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
           : headroom,
   };
   applyDiskAlert(next);
+  applyNetworkAlerts(next, existing?.system);
   healthMap.set(machine, next);
   publishMachineObservation(machine);
-  const tcp = metrics.tcp;
-  if (tcp && tcp.severity !== 'ok' && tcp.severity !== existing?.system?.tcp?.severity) {
-    const detail = tcp.severity === 'unknown' ? tcp.error : formatTcpSnapshotDetail(tcp);
-    reportGatewayWarning(
-      'node.tcp-pressure',
-      `Node ${machine} TCP ${tcp.severity}: ${detail}`,
-      tcp.severity === 'critical' ? 'error' : 'warn',
-    );
-  }
 }
 
 function updateProcessInventory(machine: string, incoming: NodeProcessInventory | undefined): void {
@@ -466,6 +459,7 @@ export async function collectLocalMetrics(): Promise<NodeSystemMetrics> {
     },
     thermalPressure,
     tcp,
+    egress: readEgressHealth(),
     collectedAt: new Date().toISOString(),
   };
 }

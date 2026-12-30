@@ -3,12 +3,12 @@ import { mock, test } from 'node:test';
 
 import type { ExecResult } from '@farmslot/protocol';
 
-import type { SlotVars } from '../../core/index.js';
+import type { SlotVars } from '../core/index.js';
 
 let result: ExecResult;
 let cwd: string | undefined;
-const core = await import('../../core/index.js');
-mock.module('../../core/index.js', {
+const core = await import('../core/index.js');
+mock.module('../core/index.js', {
   namedExports: {
     ...core,
     execArgvOnSlot: async (_vars: unknown, _argv: string[], opts: { cwd?: string }) => {

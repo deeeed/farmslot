@@ -98,6 +98,7 @@ import {
   statusRowLifecycle,
 } from '../fleet/state.js';
 import { verifySkillsOverrideForSlot } from '../host-services/skills-override-placement.js';
+import { SlotDeviceMissingError } from '../prepare/prepare-device.js';
 import {
   assertSlotNotOperatorRoot,
   reprobeSlotRepoBlocker,
@@ -154,6 +155,7 @@ import { canReplayBranchAffinityDecision, findLatestResolvedDecision } from './d
 import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-policy.js';
 import { whileDrainAdmits } from './drain-admission.js';
 import { BlockedRunError } from './errors.js';
+import { assertSlotDevice, findMissingDevices } from './find-slot-devices.js';
 import { recordHostLoadSelection } from './find-slot-host-load.js';
 import {
   collectBranchAffinityNudgeCandidates,
@@ -478,6 +480,7 @@ async function claimSelectedSlot(
     const slotRunner = (await readSlotRow(slotId))?.runner;
     assertNativeRunForSlot(run, typeof slotRunner === 'string' ? slotRunner : undefined);
   }
+  await assertSlotDevice(run, slotId);
   if (phase === 'preparing') await waitForPrepareGuard(runId, generation, slotId);
   // The gate for every claim, before source admission and the claim itself. Paths
   // that may change a slot before claiming it (safe reuse, takeovers, picks) asked
@@ -980,13 +983,41 @@ function slotClaimRefusedError(slotId: string, holder: string, conflict = false)
   );
 }
 
-function slotClaimConflict(error: unknown): { slotId: string; holder: string } | undefined {
-  const conflict = (error as { claimConflict?: { slotId: string; holder: string } } | null)
-    ?.claimConflict;
-  return isSlotClaimRefusedError(error) ? conflict : undefined;
+type SlotClaimConflict = { slotId: string; holder: string };
+
+/**
+ * The lost claim that sends the run back to selection, and whether the run is pinned to that slot
+ * (an operator's pick in this attempt pins it like a requested slot). A slot without its simulator
+ * or AVD counts as lost too, except to a pin: waiting creates no simulator, so the pin fails.
+ */
+function slotClaimConflict(
+  error: unknown,
+  runId: string,
+  conflictPinned: boolean,
+): (SlotClaimConflict & { pinned: boolean }) | undefined {
+  const missingDevice = error instanceof SlotDeviceMissingError;
+  const conflict = missingDevice
+    ? { slotId: error.slotId, holder: error.message }
+    : isSlotClaimRefusedError(error)
+      ? (error as { claimConflict?: SlotClaimConflict }).claimConflict
+      : undefined;
+  const current = getRun(runId);
+  if (!conflict || !current) return undefined;
+  const pinned = conflictPinned || operatorPickedSlot(current) === conflict.slotId;
+  return pinned && missingDevice ? undefined : { ...conflict, pinned };
 }
 
 const SLOT_CLAIM_CONFLICT_POLL_MS = 5_000;
+
+/** A plan carries its own allowlist into the preview, so a slot selection dropped loses its plan. */
+function plansOfSlots<Plan>(
+  plans: ReadonlyMap<string, Plan> | undefined,
+  slotIds: readonly string[] | undefined,
+): ReadonlyMap<string, Plan> | undefined {
+  return plans && slotIds
+    ? new Map([...plans].filter(([slotId]) => slotIds.includes(slotId)))
+    : plans;
+}
 
 /** The attempt lost the run (cancel, pause, replay); it never owned the slot. */
 function runChangedError(runId: string, slotId: string): Error {
@@ -1347,10 +1378,9 @@ export async function executeFindSlotStep(
         run = getRun(runId)!;
         continue;
       }
-      const conflict = slotClaimConflict(error);
+      const conflict = slotClaimConflict(error, runId, conflictPinned);
       if (!conflict || runSupersededSince(getRun(runId), generation)) throw error;
-      // An operator's pick in this attempt pins it like a requested slot.
-      const pinned = conflictPinned || operatorPickedSlot(getRun(runId)!) === conflict.slotId;
+      const { pinned } = conflict;
       // Another run claimed the slot first (two dispatches picked it together). Selection runs
       // again instead of failing the run; a pinned run waits until its slot can be claimed.
       slotClaimWaitReason = `${pinned ? 'Waiting for' : 'Lost'} slot ${conflict.slotId}: ${conflict.holder}`;
@@ -1854,9 +1884,11 @@ async function findSlotAttempt(
   // never lands the run on a machine the user just excluded via the global filter bar.
   const allowSet =
     run.allowedSlots && run.allowedSlots.length > 0 ? new Set(run.allowedSlots) : null;
-  const projectSlots = fleet.slots.filter(
+  const allowedProjectSlots = fleet.slots.filter(
     (s) => s.project === run.project && (!allowSet || allowSet.has(s.slot)),
   );
+  const missingDevices = await findMissingDevices(run, allowedProjectSlots, inputs);
+  const projectSlots = allowedProjectSlots.filter((slot) => !missingDevices.has(slot.slot));
   if (sourcePlans && projectSlots.length > 0 && projectSlots.every((slot) => !optionsFor(slot))) {
     const reasons = projectSlots.map((slot) => {
       const plan = sourcePlans.get(slot.slot);
@@ -1909,6 +1941,7 @@ async function findSlotAttempt(
     if (
       affinitySlot &&
       !slotGuarded(affinitySlot.slot) &&
+      !missingDevices.has(affinitySlot.slot) &&
       affinitySlotReusable(affinitySlot, eligibleFreeSlots, fleet.slots, selectionOptions)
     ) {
       console.log(
@@ -1948,7 +1981,10 @@ async function findSlotAttempt(
       const busyMatching = selectBranchAffinityRefreshSlots(automaticProjectSlots);
       if (busyMatching.length > 0) await refreshBranches(busyMatching, { force: true });
       const nudgeCandidates = await collectBranchAffinityNudgeCandidates(
-        fleet.slots.filter((slot) => !automaticSlotLoadBlocker(slot, selectionOptions)),
+        fleet.slots.filter(
+          (slot) =>
+            !missingDevices.has(slot.slot) && !automaticSlotLoadBlocker(slot, selectionOptions),
+        ),
         run.project,
         run.ticketOrPr,
         {
@@ -2353,7 +2389,10 @@ async function findSlotAttempt(
 
     const desc =
       reason === 'no_free_slots'
-        ? noFreeSlotsDescription(run.project, guardedFreeSlots, queue)
+        ? [
+            noFreeSlotsDescription(run.project, guardedFreeSlots, queue),
+            ...[...missingDevices.values()].map(({ message }) => `${message}.`),
+          ].join(' ')
         : reason === 'missing_required_resources'
           ? `No free slots for **${run.project}** have the isolated simulator resources required by **${requiredPrepareProfile}**. Selection resumes automatically when an allowed resource slot is ready.`
           : !skipPrepare
@@ -2516,7 +2555,7 @@ async function findSlotAttempt(
   // a guarded slot that still ranks first would lose its claim and be picked again.
   const previewSlots = reusableSlotId
     ? [reusableSlotId]
-    : !run.slotId && guardedFreeSlots.length > 0
+    : !run.slotId && guardedFreeSlots.length + missingDevices.size > 0
       ? projectSlots.map(({ slot }) => slot).filter((slotId) => !guardedFreeSlots.includes(slotId))
       : undefined;
   let result: DispatchPreviewResult;
@@ -2547,7 +2586,7 @@ async function findSlotAttempt(
             candidateTemplate: run.engineState?.evalExperiment?.candidateTemplate,
             skillsSourceOverride: run.skillsSourceOverride,
             automaticLoadPinned,
-            sourcePlans,
+            sourcePlans: plansOfSlots(sourcePlans, previewSlots),
             ...capabilitySelection,
           },
         ),

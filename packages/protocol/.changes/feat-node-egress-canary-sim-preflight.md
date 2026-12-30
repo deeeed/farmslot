@@ -1,0 +1,1 @@
+- `NodeSystemMetrics.egress` reports whether a host can reach the internet: `ok`, `degraded` or `down`, with the stage and error code of each failed probe. `@farmslot/protocol/node/egress-probe` runs the check, and a host that is not `ok` counts as needing attention in Fleet.

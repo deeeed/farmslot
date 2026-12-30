@@ -3,6 +3,7 @@ import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { getProjectField, type ProjectVars, type SlotVars } from '../../core/index.js';
 import { isBlindReviewRun } from '../../evals/trial-policy.js';
+import { checkPrepareDevice } from '../../prepare/prepare-device.js';
 import {
   assertExecutionReadiness,
   needsExecutionReadiness,
@@ -77,8 +78,11 @@ export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<voi
       signal,
       onStep: (detail) => stream.step('readiness', detail),
     });
-  // The project's prerequisites are those of its toolchain and runtime.
+  // A blind review boots no device and needs neither the project's toolchain nor its runtime.
   if (blindReview) return;
+  // An inventory error keeps its own cause; it must not look like a missing device.
+  const device = params.bindRunId && params.bindOnly ? null : await checkPrepareDevice(vars);
+  if (device) stream.step('device', device);
   const prerequisites = await checkProjectPrerequisites(
     vars,
     projectJson,
