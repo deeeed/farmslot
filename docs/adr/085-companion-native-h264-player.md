@@ -14,7 +14,7 @@ Source comments cite ADR-081 for the v2 stream. That record is not in `docs/adr/
 
 Companion decodes and displays device video in a local Expo module, `farmslot-device-video`. Frames go from the `farmslot-websocket` native socket to the native decoder. No video byte enters JavaScript.
 
-- **iOS:** `VTDecompressionSession` decodes, and `AVSampleBufferDisplayLayer` displays the decoded pixel buffers.
+- **iOS 17.4 and later:** `VTDecompressionSession` decodes, and `AVSampleBufferDisplayLayer` displays the decoded pixel buffers. Older iOS keeps the WebView player.
 - **Android:** `MediaCodec` decodes straight onto a `SurfaceView`.
 - **JavaScript** keeps authentication, subscription, quality, control and fallback. It receives state changes and one statistics event a second.
 - **The WebView player stays** as the first fallback. One-per-second snapshots stay as the last.
@@ -136,6 +136,8 @@ export function openVideoSocket(url: string): VideoSocket | null;
 ```ts
 type NativePlayerEvents = {
   painted: (frame: PaintedFrame) => void;
+  /** The picture is changing generation. Ignore touches until the next `painted`. */
+  inputSuspended: () => void;
   progress: (stats: PlayerStats) => void; // once a second
   needKeyframe: () => void;
   decodeError: (error: { message: string; code: number }) => void;
@@ -168,7 +170,7 @@ interface DeviceVideoViewProps extends ViewProps {
 export function deviceVideo(): { contractVersion: 1; supported: boolean } | null;
 ```
 
-The player is an Expo `SharedObject`, so one attempt owns one decoder and `release()` ends it. Events match today's `PlayerMessage` cases, which keeps `DeviceLiveSession` as the single state owner. `FrameGate` stays on the WebView path only, because the native path injects nothing.
+The player is an Expo `SharedObject`, so one attempt owns one decoder and `release()` ends it. Most events match today's `PlayerMessage` cases, and `DeviceLiveSession` stays the single state owner. `FrameGate` stays on the WebView path only, because the native path injects nothing.
 
 ### Attempt sequence
 
@@ -198,8 +200,10 @@ Text messages, including the gateway's farm broadcasts, still reach JavaScript a
 
 Every touch names the `captureGen` and `geomGen` of the frame the operator saw, and the gateway refuses a stale one. Reporting `painted` early would let a tap aimed at the old picture carry the new generation. So:
 
-- `painted` is emitted after display, never at decode.
-- It is emitted only when the generations, trust flag or size change.
+- When a decoded frame has a new generation, trust flag or size, the player emits `inputSuspended` before showing it. `DeviceLiveSession` records that, the stage cancels any gesture against the last painted frame, and touches and typing stop.
+- A touch already in flight still names the old generation, so the gateway refuses it.
+- `painted` resumes input. It is emitted only after the platform confirms a frame of the new generation, as described below. A timer or a display tick is not confirmation.
+- Without confirmation, input stays suspended. The player asks for a keyframe once a second, and after three tries it falls back to the WebView player.
 - Width and height are the decoder's cropped output, not the header hint.
 - The view centres the picture with the same contain rule as `pointerToVideoFraction`. `TouchLayer` keeps its layout and code.
 
@@ -207,7 +211,7 @@ Every touch names the `captureGen` and `geomGen` of the frame the operator saw, 
 
 `AVSampleBufferDisplayLayer` can decode compressed samples itself. This design decodes first, for three reasons:
 
-1. The layer does not say when a given frame was decoded or shown. `isReadyForDisplay` covers only the first frame and needs iOS 17.4. The `painted` rule needs frame identity.
+1. The layer does not say which frame it decoded or showed. The `painted` rule needs frame identity.
 2. `VTDecompressionSession` returns a status per frame, so a bad frame is counted at once.
 3. Late frames can be decoded for reference and never enqueued.
 
@@ -216,8 +220,9 @@ Details:
 - Set `kVTDecompressionPropertyKey_RealTime`. Decode asynchronously and do not request temporal processing, so output follows decode order.
 - Request IOSurface-backed NV12 video-range buffers, matching the capture format. Pixels are not copied on the CPU.
 - Wrap each `CVPixelBuffer` in a sample buffer marked [`DisplayImmediately`][immediate] and set `videoGravity = .resizeAspect`.
-- On iOS 17 and later, enqueue through `sampleBufferRenderer`. Older versions use the layer's own `enqueue`, which is deprecated from iOS 18. Expo's minimum is iOS 16.4.
-- A `CADisplayLink` takes the newest decoded frame at each refresh and enqueues it. `painted` goes out on the following tick, if the renderer has not failed. The link pauses when nothing is pending.
+- Enqueue through `sampleBufferRenderer`. The layer's own `enqueue` is deprecated from iOS 18.
+- A `CADisplayLink` takes the newest decoded frame at each refresh and enqueues it. The link pauses when nothing is pending.
+- **Use a new display layer for each such change.** Remove the old layer and add the new one in one `CATransaction`, so the old picture cannot outlive the switch. Emit `painted` when the new layer's [`isReadyForDisplay`][ready] becomes true. That property needs iOS 17.4, which sets the native minimum. Companion itself still supports iOS 16.4.
 - When `requiresFlushToResumeDecoding` is set or the status is failed, flush, rebuild the session and wait for a keyframe.
 
 ### Android
@@ -226,9 +231,9 @@ Details:
 - Prefer a hardware decoder. Set `KEY_PRIORITY` to 0, and set `KEY_LOW_LATENCY` on API 30 and later when the codec reports `FEATURE_LowLatency`. Retry once without optional keys if configuration fails.
 - Set `KEY_MAX_INPUT_SIZE` from the coded size. A larger access unit is a decode error, never a truncated write.
 - When several output buffers are ready, release all but the newest with `render = false`.
-- Confirm display with [`OnFrameRenderedListener`][rendered]. Android may delay or batch it, and before Android 14 may omit it. If it has not fired, use the second `Choreographer` callback after the release.
+- Confirm a new generation only with [`OnFrameRenderedListener`][rendered]. Android may delay or batch it, and before Android 14 may omit it. Any later frame of the same generation also confirms it.
 - `SurfaceView` stretches its content, so size it to the contained rectangle. On a size change, hold the first new frame until `surfaceChanged` reports the new size, for at most 100 ms.
-- In `surfaceDestroyed`, stop rendering to the surface before returning. Wait at most 500 ms for the codec thread, then rely on the epoch check.
+- **Detach before `surfaceDestroyed` returns.** Every call that renders to or changes the surface holds one lock. The callback takes that lock, marks the surface gone and moves the codec to a player-owned placeholder with `setOutputSurface`. If that has not finished in 500 ms, a watchdog thread releases the codec. The callback returns only after one of the two completes, because an epoch check cannot stop rendering already in progress. A codec that hangs in both calls would block the main thread, so the lifecycle tests inject that delay.
 
 `SurfaceView` beats `TextureView` here because it skips an extra GPU copy and can use a hardware overlay. The label and touch layer still draw above it. It cannot follow arbitrary view transforms, which this screen does not use.
 
@@ -236,28 +241,29 @@ Phase 0 must check the SPS that scrcpy's encoder sends. If it lacks `max_num_reo
 
 ## Recovery and lifecycle
 
-| Event                                                            | Response                                                                                                  |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Start, backlog overflow or decoder rebuild                       | Drop deltas until a keyframe. Emit `needKeyframe` at most once a second, the gateway's own limit          |
-| Discontinuity flag                                               | It arrives on a keyframe. Decode normally and count it                                                    |
-| Source cannot produce a keyframe (passive Android)               | The gateway replays its cached GOP marked catch-up. Decode all of it and show only the newest frame       |
-| Decode error                                                     | Drop the decoder, emit `decodeError`, wait for a keyframe                                                 |
-| Third decode error in 10 seconds                                 | End the native attempt and start the WebView player                                                       |
-| Android transient codec error                                    | Retry once after 100 ms, then treat it as a decode error                                                  |
-| Frames arrive but none is painted for 3 seconds after a keyframe | Treat it as a native player failure and start the WebView player                                          |
-| Socket closes, or no frame arrives in 20 seconds                 | Snapshots. Another decoder would not help                                                                 |
-| App becomes inactive, or the screen loses focus                  | As today: `DeviceLiveSession` closes the socket and releases control. Returning starts a new attempt      |
-| App enters the background before JavaScript reacts               | Native code stops decoding on its own lifecycle callback. Errors caused by the suspension are not counted |
-| Thermal `serious` / Android `SEVERE`                             | Cap quality at `grid` through the existing `retier` call                                                  |
-| Thermal `critical` / Android `CRITICAL` or worse                 | Snapshots, with the reason on the stage label                                                             |
+| Event                                                            | Response                                                                                                                                                                   |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start, backlog overflow or decoder rebuild                       | Drop deltas until a keyframe. Emit `needKeyframe` at most once a second, the gateway's own limit                                                                           |
+| Discontinuity flag                                               | It arrives on a keyframe. Decode normally and count it                                                                                                                     |
+| Source cannot produce a keyframe (passive Android)               | The gateway replays its cached GOP marked catch-up. Decode all of it. The normal newest-frame rule applies at each refresh, so no end marker or later live frame is needed |
+| Decode error                                                     | Drop the decoder, emit `decodeError`, wait for a keyframe                                                                                                                  |
+| Third decode error in 10 seconds                                 | End the native attempt and start the WebView player                                                                                                                        |
+| Android transient codec error                                    | Retry once after 100 ms, then treat it as a decode error                                                                                                                   |
+| Frames arrive but none is painted for 3 seconds after a keyframe | Treat it as a native player failure and start the WebView player                                                                                                           |
+| Socket closes, or the first frame does not arrive in 20 seconds  | Snapshots. Another decoder would not help                                                                                                                                  |
+| No frames after the first paint                                  | Normal for a static screen. Keep the picture and start no timer                                                                                                            |
+| App becomes inactive, or the screen loses focus                  | As today: `DeviceLiveSession` closes the socket and releases control. Returning starts a new attempt                                                                       |
+| App enters the background before JavaScript reacts               | Native code stops decoding on its own lifecycle callback. Errors caused by the suspension are not counted                                                                  |
+| Thermal `serious` / Android `SEVERE`                             | Request `grid` through the existing `retier` call. If the effective tier is still `focus` after 5 seconds, use snapshots                                                   |
+| Thermal `critical` / Android `CRITICAL` or worse                 | Snapshots, with the reason on the stage label                                                                                                                              |
 
-JavaScript owns the thermal policy, because quality is already its decision. It removes the `grid` cap after 30 seconds at nominal. While a finger is down it waits, since a tier change restarts scrcpy and changes the generation under the gesture. Android thermal callbacks need API 29. Older versions report nominal.
+JavaScript owns the thermal policy, because quality is already its decision. A request may not lower the delivered tier: another `focus` viewer or a recording can hold the shared encoder there. It removes the `grid` cap after 30 seconds at nominal. While a finger is down it waits, since a tier change restarts scrcpy and changes the generation under the gesture. Android thermal callbacks need API 29. Older versions report nominal.
 
 ### Fallback order
 
 1. **Native.** Used when `deviceVideo()` returns contract version 1 and `supported`.
-2. **WebView.** Used when native is missing, unsupported, blocked by App Transport Security, or failed to decode.
-3. **Snapshot.** Used as today when the WebView also fails, the transport fails, or the node is too old for v2.
+2. **WebView.** Used when native is missing, unsupported (including iOS before 17.4), blocked by App Transport Security, or failed to decode.
+3. **Snapshot.** Used as today when the WebView also fails, the transport fails, or the gateway does not negotiate viewer protocol 2. An old node alone does not cause this, because the gateway lifts its v1 frames into `0xDE`.
 
 Each attempt moves down only. The operator's existing retry action starts again at the top. The stage label names the player and the reason, so a silent fallback cannot look like native success.
 
@@ -287,7 +293,7 @@ Queued data makes it worse. The gateway starts dropping a viewer's frames above 
 
 ## Rollout
 
-**Phase 0: baseline and spike.** Measure the current player in a release build on one iPhone and one Android phone, on LAN and cellular. Record p50 and p95 latency, CPU, energy and frame rate over 60 seconds at each tier. Capture the SPS from a simulator, an emulator and a physical Android device. Prove decode-to-layer on iOS and the simulator. Stop here if the baseline shows no worthwhile gain.
+**Phase 0: baseline and spike.** Measure the current player in a release build on one iPhone and one Android phone, on LAN and cellular. Record p50 and p95 latency, CPU, energy and frame rate over 60 seconds at each tier. Capture the SPS from a simulator, an emulator and a physical Android device. Prove the layer switch and `isReadyForDisplay` on an iPhone and the simulator, and frame confirmation on Android before and after 14. Stop here if the baseline shows no worthwhile gain.
 
 **Phase 1: transport.** Add the binary sink and `openVideoSocket`. Send `0xDE` frames with `{ compress: false }` from the gateway. That second change is needed because `farmslot-websocket` negotiates compression on iOS, where the current video socket has none.
 
@@ -301,18 +307,18 @@ The implementation is one PR unless Arthur asks for a split.
 
 ## Test plan
 
-| Layer            | Proof                                                                                                                                                                                                                  |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Parsers          | Swift and Kotlin read golden `0xDE` vectors generated by `encodeStreamFrameV2`. Cases: every flag, truncation, trailing bytes, both start codes, missing PPS, zero-length NAL, oversize SPS. Add a time-boxed fuzz run |
-| Decoder          | Decode recorded clips from capture-helper and scrcpy on a simulator, emulator and phone. Compare frame count and final size. Include rotation, corrupt delta, and corrupt keyframe                                     |
-| Admission race   | A scripted gateway sends the keyframe in the same write as the subscribe response, 100 times. Every attempt must paint without a keyframe request                                                                      |
-| Backpressure     | Pause the decode queue for 100 ms: no dropped frames and no keyframe request. Pause for 2 seconds: memory stays under the byte limit, one request goes out, and video resumes                                          |
-| JavaScript stall | Block the JavaScript thread for 500 ms during `focus` video. Native `painted` keeps counting                                                                                                                           |
-| Touch safety     | Rotate during a drag. No accepted input may carry a generation newer than the displayed frame. Compare tap positions with the WebView player at all four corners, within one device pixel of rounding                  |
-| Lifecycle        | Background, lock, Control Center, call, split view and 50 open/close cycles. No leaked decoder, socket or thread                                                                                                       |
-| Fallback         | Force each row in the fallback order and check the stage label                                                                                                                                                         |
-| Thermal          | Inject native thermal states in a debug build. Check the cap, the 30-second recovery and the gesture delay                                                                                                             |
-| Performance      | Repeat Phase 0 on the same phones, build type and network. Report both players side by side                                                                                                                            |
+| Layer            | Proof                                                                                                                                                                                                                                                                                                 |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parsers          | Swift and Kotlin read golden `0xDE` vectors generated by `encodeStreamFrameV2`. Cases: every flag, truncation, trailing bytes, both start codes, missing PPS, zero-length NAL, oversize SPS. Add a time-boxed fuzz run                                                                                |
+| Decoder          | Decode recorded clips from capture-helper and scrcpy on a simulator, emulator and phone. Compare frame count and final size. Include rotation, corrupt delta, and corrupt keyframe                                                                                                                    |
+| Admission race   | A scripted gateway sends the keyframe in the same write as the subscribe response, 100 times. Every attempt must paint without a keyframe request                                                                                                                                                     |
+| Backpressure     | Pause the decode queue for 100 ms: no dropped frames and no keyframe request. Pause for 2 seconds: memory stays under the byte limit, one request goes out, and video resumes                                                                                                                         |
+| JavaScript stall | Block the JavaScript thread for 500 ms during `focus` video. Native `painted` keeps counting                                                                                                                                                                                                          |
+| Touch safety     | Rotate during a drag, and separately withhold the display confirmation. Input must stay suspended in the second case. No accepted input may carry a generation newer than the displayed frame. Compare tap positions with the WebView player at all four corners, within one device pixel of rounding |
+| Lifecycle        | Background, lock, Control Center, call, split view and 50 open/close cycles. No leaked decoder, socket or thread. Leave a static screen for 60 seconds: no fallback. Delay the codec during `surfaceDestroyed`                                                                                        |
+| Fallback         | Force each row in the fallback order and check the stage label                                                                                                                                                                                                                                        |
+| Thermal          | Inject native thermal states in a debug build. Check the cap, the snapshot fallback while a second viewer holds `focus`, the 30-second recovery and the gesture delay                                                                                                                                 |
+| Performance      | Repeat Phase 0 on the same phones, build type and network. Report both players side by side                                                                                                                                                                                                           |
 
 The device recipe keeps using `device-player`, `device-touch-layer` and `device-stage-label`. Each new recipe step must be seen failing once with its feature broken.
 
@@ -338,9 +344,10 @@ The device recipe keeps using `device-player`, `device-touch-layer` and `device-
 ## Approval questions
 
 1. **Approve the local native module?** Companion allows no new native dependency without Arthur's approval. This one adds a `link:` entry and uses platform frameworks only. Recommended: yes.
-2. **Approve decoding with VideoToolbox before the display layer on iOS?** Recommended: yes, for the stale-touch rule.
+2. **Approve iOS 17.4 as the native player's minimum?** Earlier versions keep the WebView player, because they cannot confirm that a new picture is ready. Recommended: yes.
 3. **Is Phase 0 allowed to cancel the project?** Recommended: yes. No phone measurement exists yet.
 
 [codec]: https://developer.android.com/reference/android/media/MediaCodec
 [rendered]: https://developer.android.com/reference/android/media/MediaCodec.OnFrameRenderedListener
+[ready]: https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayer/isreadyfordisplay
 [immediate]: https://developer.apple.com/documentation/coremedia/kcmsampleattachmentkey_displayimmediately
