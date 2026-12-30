@@ -8,7 +8,9 @@ import path from 'node:path';
 import test, { after, beforeEach, mock } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { NO_SIGN_IN, type VoiceClipOwner } from './voice-clip';
+import { decodeVoiceTranscriptionContext } from '@farmslot/protocol/voice';
+
+import { NO_SIGN_IN, type VoiceClipOwner, voiceClipStageLabel } from './voice-clip';
 import type { VoiceClipStoreDeps } from './voice-clip-store';
 import { flush, TEST_CLIP_OWNER, TEST_RECORDING } from './voice-clips.fixtures';
 
@@ -49,6 +51,7 @@ const fileSystem = {
         }).catch((cause: unknown) => {
           throw new Error(`Failed to connect to ${new URL(url).host}`, { cause });
         });
+        onProgress({ totalBytesSent: body.length / 4, totalBytesExpectedToSend: body.length });
         onProgress({ totalBytesSent: body.length, totalBytesExpectedToSend: body.length });
         return { status: response.status, body: await response.text() };
       },
@@ -71,7 +74,12 @@ mock.module('@siteed/audio-studio', {
   },
 });
 
-const localRequests: Array<{ uri: string; existed: boolean; model: unknown }> = [];
+const localRequests: Array<{
+  uri: string;
+  existed: boolean;
+  model: unknown;
+  context: unknown;
+}> = [];
 let localResult = { status: 'transcript_ready', transcript: 'said on the device', message: '' };
 mock.module('../../lib/voice-copilot', {
   namedExports: {
@@ -82,8 +90,13 @@ mock.module('../../lib/voice-copilot', {
       modelId: currentModelId,
     }),
     downloadVoiceAsrModel: async () => undefined,
-    transcribeVoiceInstructionFile: async (uri: string, model: unknown) => {
-      localRequests.push({ uri, existed: existsSync(fileURLToPath(uri)), model });
+    transcribeVoiceInstructionFile: async (
+      uri: string,
+      model: unknown,
+      _signal: AbortSignal,
+      context: unknown,
+    ) => {
+      localRequests.push({ uri, existed: existsSync(fileURLToPath(uri)), model, context });
       return localResult;
     },
   },
@@ -110,6 +123,7 @@ mock.module('../../store/connection', {
 let server: Server | undefined;
 let port = 0;
 const uploads: Array<{ authorization?: string; bytes: number }> = [];
+const uploadUrls: string[] = [];
 async function startGateway(answer: RequestListener = answerWith('ship the fix')) {
   server = createServer(answer);
   await new Promise<void>((resolve) => server!.listen(port, '127.0.0.1', resolve));
@@ -128,6 +142,7 @@ function answerWith(text: string): RequestListener {
     let bytes = 0;
     request.on('data', (chunk: Buffer) => (bytes += chunk.length));
     request.on('end', () => {
+      uploadUrls.push(request.url ?? '');
       uploads.push({ authorization: request.headers.authorization, bytes });
       response.end(JSON.stringify({ text }));
     });
@@ -191,6 +206,7 @@ beforeEach(async () => {
   rmSync(documents, { recursive: true, force: true });
   await fs.mkdir(documents);
   uploads.length = 0;
+  uploadUrls.length = 0;
   enginePreference = null;
   conversions.length = 0;
   localRequests.length = 0;
@@ -215,7 +231,7 @@ test('an upload refused during a gateway restart succeeds on the retry, with no 
   store.subscribe(() => errors.push(store.getSnapshot()[0]?.error ?? null));
   const ready = stagesUntil(store, 'ready');
   await store.add(record());
-  assert.deepEqual(await ready, ['uploading', 'retrying', 'transcribing', 'ready']);
+  assert.deepEqual(await ready, ['uploading', 'retrying', 'uploading', 'transcribing', 'ready']);
   assert.deepEqual(waits, [1_000, 2_500]);
   assert.ok(errors.every((error) => error === null));
   assert.deepEqual(uploads, [{ authorization: 'Bearer token', bytes: 12 }]);
@@ -324,6 +340,27 @@ test('a missing voice model is offered as a download that then transcribes', asy
   store.transcribeLocally(id, { download: true });
   assert.deepEqual(await ready, ['transcribing', 'downloading', 'transcribing', 'ready']);
   assert.equal(store.get(id)?.transcript, 'after the download');
+});
+
+test('the names of the session go along with a recording and correct its text', async () => {
+  const context = { keywords: ['macwork'] };
+  await startGateway(answerWith('restart mac work'));
+  const store = await createStore();
+  const labels: string[] = [];
+  store.subscribe(() => {
+    const [clip] = store.getSnapshot();
+    if (clip) labels.push(voiceClipStageLabel(clip));
+  });
+  const { owner, ...recording } = record();
+  await store.claim({ ...recording, id: 'spoken', owner, context });
+  const ready = stagesUntil(store, 'ready');
+  const id = await store.add({ ...recording, owner, id: 'spoken' });
+  await ready;
+  assert.equal(store.get(id)?.transcript, 'restart macwork');
+  const { searchParams } = new URL(uploadUrls[0]!, 'http://gateway.test');
+  assert.deepEqual(decodeVoiceTranscriptionContext(searchParams.get('context')), context);
+  assert.ok(labels.includes('Uploading 25%'), labels.join(' | '));
+  assert.ok(labels.includes('Transcribing…'), labels.join(' | '));
 });
 
 test('Discard stops a retry that is waiting and deletes the recording', async () => {

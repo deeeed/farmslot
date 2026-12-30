@@ -76,8 +76,8 @@ let failGateway = true;
 const { store } = createTestVoiceClips({
   transcribeOnGateway: async () =>
     failGateway
-      ? { status: 'error', transcript: '', message: 'Failed to connect' }
-      : { status: 'transcript_ready', transcript: 'from the gateway', message: '' },
+      ? { status: 'error', text: '', message: 'Failed to connect' }
+      : { status: 'transcript_ready', text: 'from the gateway', message: '' },
 });
 mock.module('./voice-clips', { namedExports: { voiceClips: store } });
 

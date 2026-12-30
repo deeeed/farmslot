@@ -1,0 +1,2 @@
+- Voice recordings show their upload percentage, and dictation spells the names of your repositories, branches, nodes and slots.
+- Voice settings show the speech-to-text model of the gateway.

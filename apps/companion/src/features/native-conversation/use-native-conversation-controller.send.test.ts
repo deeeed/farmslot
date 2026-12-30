@@ -669,7 +669,7 @@ const spokenClip = (sessionId: string, change: Partial<VoiceClip> = {}): VoiceCl
   transcript: 'and run the tests',
   error: null,
   modelMissing: false,
-  downloadProgress: null,
+  progress: null,
   unsaved: false,
   outboxKeys: [],
   textAdded: false,

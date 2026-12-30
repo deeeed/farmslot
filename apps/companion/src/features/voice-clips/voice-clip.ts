@@ -2,6 +2,7 @@ import type {
   ComposerPaste,
   ComposerReplyTarget,
 } from '@farmslot/protocol/native-session-models/composer-extras';
+import type { VoiceTranscriptionContext } from '@farmslot/protocol/voice';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
 
@@ -78,7 +79,10 @@ export interface VoiceClip extends VoiceClipOwner {
   error: string | null;
   /** On-device transcription failed because its model is not downloaded. */
   modelMissing: boolean;
-  downloadProgress: number | null;
+  /** Of the upload or the model download, from 0 to 1; null while it is not known. */
+  progress: number | null;
+  /** The names its speaker was likely to say. Absent on clips of older versions. */
+  context?: VoiceTranscriptionContext;
   /** Its record could not be written, so it lasts only until the app closes. */
   unsaved: boolean;
 }
@@ -135,18 +139,19 @@ export function nextVoiceClipToDeliver(clips: readonly VoiceClip[]): VoiceClip |
   return first?.stage === 'ready' ? first : undefined;
 }
 
+const percent = (label: string, progress: number | null) =>
+  progress === null ? `${label}…` : `${label} ${Math.round(progress * 100)}%`;
+
 export function voiceClipStageLabel(clip: VoiceClip): string {
   switch (clip.stage) {
     case 'recording':
       return 'Recording…';
     case 'uploading':
-      return 'Uploading…';
+      return percent('Uploading', clip.progress);
     case 'retrying':
       return 'Retrying gateway…';
     case 'downloading':
-      return clip.downloadProgress === null
-        ? 'Downloading voice model…'
-        : `Downloading voice model ${Math.round(clip.downloadProgress * 100)}%`;
+      return percent('Downloading voice model', clip.progress);
     case 'transcribing':
       return clip.engine === 'device' ? 'Transcribing on device…' : 'Transcribing…';
     case 'ready':

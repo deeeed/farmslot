@@ -1,4 +1,10 @@
 import type { GatewayVoiceSttCapability, VoiceTranscribeResult } from '@farmslot/protocol';
+import {
+  encodeVoiceTranscriptionContext,
+  VOICE_TRANSCRIBE_PATH,
+  voiceRefusal,
+  type VoiceTranscriptionContext,
+} from '@farmslot/protocol/voice';
 
 import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 
@@ -101,6 +107,8 @@ export interface GatewayVoiceTranscribeParams {
   gatewayWsUrl: string;
   authHeaders?: GatewayHttpAuthHeaders;
   capability?: GatewayVoiceSttCapability | null;
+  /** What the speaker was likely to say. */
+  context?: VoiceTranscriptionContext;
   uploadBinary: GatewayBinaryUploadFn;
   getFileSize?: (fileUri: string) => Promise<number | null>;
 }
@@ -117,9 +125,6 @@ export interface GatewayVoiceTranscribeOutcome {
 
 /** The request went out and nothing came back. Repeating it at once would only wait again. */
 export class GatewayUploadTimeoutError extends Error {}
-
-/** Answers of a running gateway that no retry changes, although it sends them as 503. */
-const SETTLED_VOICE_ERROR_CODES = new Set(['VOICE_STT_DISABLED', 'VOICE_STT_MISCONFIGURED']);
 
 type EngineListener = (engine: VoiceDictationEngine) => void;
 const engineListeners = new Set<EngineListener>();
@@ -224,7 +229,7 @@ export function gatewayVoiceTranscribeUrl(gatewayWsUrl: string): string | null {
   let httpBase = trimmed.replace(/^ws:\/\//i, 'http://').replace(/^wss:\/\//i, 'https://');
   httpBase = httpBase.replace(/\/ws\/?$/i, '').replace(/\/+$/u, '');
   if (!/^https?:\/\//i.test(httpBase)) return null;
-  return `${httpBase}/api/voice/transcribe`;
+  return `${httpBase}${VOICE_TRANSCRIBE_PATH}`;
 }
 
 /** Pick the compressed audio URI and MIME type from an `@siteed/audio-studio` stop result. */
@@ -311,7 +316,9 @@ export async function transcribeAudioViaGateway(
 
   let response: BinaryUploadResult;
   try {
-    response = await params.uploadBinary(endpointUrl, asset.fileUri, {
+    const context = encodeVoiceTranscriptionContext(params.context ?? {});
+    const url = context ? `${endpointUrl}?context=${context}` : endpointUrl;
+    response = await params.uploadBinary(url, asset.fileUri, {
       ...(params.authHeaders ?? {}),
       'Content-Type': asset.mimeType,
     });
@@ -326,23 +333,7 @@ export async function transcribeAudioViaGateway(
   }
 
   if (response.status < 200 || response.status >= 300) {
-    let errorMessage = `Gateway voice transcription failed (HTTP ${response.status}).`;
-    let retryable = response.status === 502 || response.status === 503;
-    try {
-      const parsed = JSON.parse(response.body) as { message?: string; error?: string };
-      if (typeof parsed?.message === 'string' && parsed.message.trim()) {
-        errorMessage = parsed.message.trim();
-      }
-      if (SETTLED_VOICE_ERROR_CODES.has(parsed?.error ?? '')) retryable = false;
-    } catch {
-      // Keep status-based fallback copy.
-    }
-    return {
-      status: 'error',
-      transcript: '',
-      message: errorMessage,
-      retryable,
-    };
+    return { status: 'error', transcript: '', ...voiceRefusal(response.status, response.body) };
   }
 
   let payload: VoiceTranscribeResult;
@@ -388,10 +379,11 @@ export function formatGatewayVoiceSttStatus(input: {
   }
   if (input.gatewayVoiceStt?.enabled) {
     const maxSec = input.gatewayVoiceStt.maxDurationSec;
-    const provider = input.gatewayVoiceStt.provider ? ` (${input.gatewayVoiceStt.provider})` : '';
+    const { model, provider } = input.gatewayVoiceStt;
+    const engine = [model, provider && `(${provider})`].filter(Boolean).join(' ');
     return {
       label: 'gateway ready',
-      detail: `Gateway STT enabled${provider} · up to ${maxSec}s compressed audio, no local model needed.`,
+      detail: `Gateway STT${engine ? `: ${engine}` : ' enabled'} · up to ${maxSec}s compressed audio, no local model needed.`,
       ready: true,
     };
   }

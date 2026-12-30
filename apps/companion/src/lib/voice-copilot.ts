@@ -2,6 +2,8 @@ import SherpaOnnx, { ASR } from '@siteed/sherpa-onnx.rn';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 
+import type { VoiceTranscriptionContext } from '@farmslot/protocol/voice';
+
 import {
   DEFAULT_SHERPA_VOICE_ASR_MODEL_ID,
   DEFAULT_VOICE_ASR_MODEL_ID,
@@ -394,11 +396,19 @@ async function transcribeSherpaFile(
   model: SherpaVoiceAsrModel,
   modelDir: string,
   fileUri: string,
+  { keywords }: VoiceTranscriptionContext,
 ): Promise<string> {
   let transcriptionError: unknown = null;
   let transcript = '';
   try {
-    const init = await ASR.initialize({ ...model.asrConfig, modelDir });
+    const init = await ASR.initialize({
+      ...model.asrConfig,
+      modelDir,
+      // The one engine in the catalog that can be told which names to expect.
+      ...(model.asrConfig.modelType === 'qwen3' && keywords?.length
+        ? { hotwords: keywords.join(',') }
+        : {}),
+    });
     if (!init.success) {
       throw new Error(init.error || `Failed to initialize ${model.name}.`);
     }
@@ -425,6 +435,7 @@ export async function transcribeVoiceInstructionFile(
   fileUri: string,
   modelId?: string | null,
   signal?: AbortSignal,
+  context: VoiceTranscriptionContext = {},
 ): Promise<VoiceTranscriptResult> {
   const { model, modelDir, message } = await getVoiceAsrModelState(modelId);
   if (!modelDir) {
@@ -441,7 +452,7 @@ export async function transcribeVoiceInstructionFile(
       if (signal?.aborted) throw new Error('The transcription was cancelled.');
       return model.engine === 'tinyasr'
         ? transcribeTinyAsrFile(model, fileUri, signal)
-        : transcribeSherpaFile(model, modelDir, fileUri);
+        : transcribeSherpaFile(model, modelDir, fileUri, context);
     });
     const transcript = text.trim();
     if (!transcript) throw new Error(`${model.name} returned no transcript.`);

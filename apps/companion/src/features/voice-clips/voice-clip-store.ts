@@ -1,4 +1,13 @@
 import {
+  applyVoiceGlossary,
+  VOICE_RETRY_DELAYS_MS,
+  type VoiceTranscriber,
+  type VoiceTranscription,
+  type VoiceTranscriptionContext,
+  type VoiceTranscriptionProgress,
+} from '@farmslot/protocol/voice';
+
+import {
   type VoiceClip,
   type VoiceClipEngine,
   type VoiceClipHeldDraft,
@@ -6,17 +15,13 @@ import {
   type VoiceClipOwner,
 } from './voice-clip';
 
-/** A gateway that restarts drops connections for a moment: these waits usually outlast it. */
-export const VOICE_CLIP_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_500];
-
 const RECORDING_MESSAGE = 'The app closed while this was recorded.';
 const INTERRUPTED_MESSAGE = 'Interrupted when the app closed. Your recording is safe.';
 const UNSENT_MESSAGE = 'Transcribed, but not sent before the app closed.';
 const MISSING_FILE_MESSAGE = 'The recording file is missing from this device.';
 
-export interface VoiceClipTranscription {
+export interface VoiceClipTranscription extends VoiceTranscription {
   status: 'transcript_ready' | 'model_unavailable' | 'error';
-  transcript: string;
   message: string;
   /** The gateway was unreachable or restarting, so the same request may work in a moment. */
   retryable?: boolean;
@@ -36,15 +41,9 @@ export interface VoiceClipRecords {
 
 export interface VoiceClipStoreDeps {
   records: VoiceClipRecords;
-  transcribeOnGateway: (
-    clip: VoiceClip,
-    options: { signal: AbortSignal; onUploaded: () => void },
-  ) => Promise<VoiceClipTranscription>;
-  /** `modelId` null: the model selected now. */
-  transcribeOnDevice: (
-    clip: VoiceClip,
-    options: { modelId: string | null; signal: AbortSignal },
-  ) => Promise<VoiceClipTranscription>;
+  transcribeOnGateway: VoiceTranscriber<VoiceClip, VoiceClipTranscription>;
+  /** The clip's `modelId` null: the model selected now. */
+  transcribeOnDevice: VoiceTranscriber<VoiceClip, VoiceClipTranscription>;
   downloadModel: (onProgress: (progress: number | null) => void) => Promise<void>;
   /** Rejects when `signal` aborts. */
   wait: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -57,7 +56,7 @@ export interface VoiceClipStoreDeps {
 export type VoiceClipClaim = Pick<
   NewVoiceClip,
   'owner' | 'engine' | 'modelId' | 'field' | 'fileUri'
-> & { id: string };
+> & { id: string; context?: VoiceTranscriptionContext };
 
 export interface NewVoiceClip {
   /** The claim this recording was started with. */
@@ -92,7 +91,8 @@ export class VoiceClipStore {
   private readonly writes = new Map<string, Promise<void>>();
   private restoring: Promise<void> | null = null;
   private damagedRecords = 0;
-  private readonly claims = new Set<string>();
+  /** Recordings that are running, with what their speakers were likely to say. */
+  private readonly claims = new Map<string, VoiceTranscriptionContext | undefined>();
 
   constructor(private readonly deps: VoiceClipStoreDeps) {}
 
@@ -130,8 +130,8 @@ export class VoiceClipStore {
    * Records whose recording this will be, before the microphone opens. If the app dies before `add`,
    * the next launch finds the file by it. Rejects when it cannot be written: do not record then.
    */
-  async claim({ id, owner, field, ...recording }: VoiceClipClaim): Promise<void> {
-    this.claims.add(id);
+  async claim({ id, owner, field, context, ...recording }: VoiceClipClaim): Promise<void> {
+    this.claims.set(id, context);
     const clip = this.newClip(id, { owner, field, ...recording, mimeType: '', durationMs: 0 });
     try {
       await this.enqueueWrite(id, () =>
@@ -256,6 +256,7 @@ export class VoiceClipStore {
       id,
       intent: intent ?? 'draft',
       createdAt: this.deps.now(),
+      context: this.claims.get(id),
       commandId: `mobile-voice-${id}`,
       held: held ?? null,
       field: field ?? null,
@@ -269,7 +270,7 @@ export class VoiceClipStore {
       transcript: null,
       error: interruption ?? null,
       modelMissing: false,
-      downloadProgress: null,
+      progress: null,
       unsaved: false,
     };
   }
@@ -312,7 +313,7 @@ export class VoiceClipStore {
       stage: engine === 'gateway' ? 'uploading' : 'transcribing',
       error: null,
       modelMissing: false,
-      downloadProgress: null,
+      progress: null,
     });
     try {
       const result =
@@ -320,7 +321,7 @@ export class VoiceClipStore {
           ? await this.runOnGateway(id, abort.signal)
           : await this.runOnDevice(id, modelId, download, abort.signal);
       if (abort.signal.aborted) return;
-      const transcript = result.transcript.trim();
+      const transcript = applyVoiceGlossary(result.text, this.get(id)?.context).trim();
       if (result.status === 'transcript_ready' && transcript) {
         this.patch(id, { stage: 'ready', transcript, error: null });
       } else {
@@ -343,15 +344,17 @@ export class VoiceClipStore {
     for (let attempt = 0; ; attempt += 1) {
       const clip = this.get(id);
       if (!clip) throw new Error('The recording was discarded.');
-      const result = await this.deps.transcribeOnGateway(clip, {
-        signal,
-        onUploaded: () => {
-          if (!signal.aborted) this.patch(id, { stage: 'transcribing' });
-        },
-      });
-      const delay = VOICE_CLIP_RETRY_DELAYS_MS[attempt];
+      const onProgress = (progress: VoiceTranscriptionProgress) => {
+        if (signal.aborted) return;
+        if (progress.stage === 'transcribing')
+          this.patch(id, { stage: 'transcribing', progress: null });
+        else this.patch(id, { stage: 'uploading', progress: progress.fraction });
+      };
+      const context = clip.context ?? {};
+      const result = await this.deps.transcribeOnGateway(clip, context, onProgress, signal);
+      const delay = VOICE_RETRY_DELAYS_MS[attempt];
       if (!result.retryable || delay === undefined || signal.aborted) return result;
-      this.patch(id, { stage: 'retrying' });
+      this.patch(id, { stage: 'retrying', progress: null });
       await this.deps.wait(delay, signal);
     }
   }
@@ -364,14 +367,19 @@ export class VoiceClipStore {
   ): Promise<VoiceClipTranscription> {
     if (download) {
       this.patch(id, { stage: 'downloading' });
-      await this.deps.downloadModel((downloadProgress) => {
-        if (!signal.aborted) this.patch(id, { downloadProgress });
+      await this.deps.downloadModel((progress) => {
+        if (!signal.aborted) this.patch(id, { progress });
       });
-      if (!signal.aborted) this.patch(id, { stage: 'transcribing', downloadProgress: null });
+      if (!signal.aborted) this.patch(id, { stage: 'transcribing', progress: null });
     }
     const clip = this.get(id);
     if (!clip) throw new Error('The recording was discarded.');
-    return this.deps.transcribeOnDevice(clip, { modelId, signal });
+    return this.deps.transcribeOnDevice(
+      { ...clip, modelId },
+      clip.context ?? {},
+      undefined,
+      signal,
+    );
   }
 
   private patch(id: string, change: Partial<VoiceClip>): void {
@@ -425,7 +433,7 @@ function restoredClip(clip: VoiceClip, fileUri: string | null): VoiceClip {
   const base = {
     ...clip,
     fileUri: fileUri ?? clip.fileUri,
-    downloadProgress: null,
+    progress: null,
     unsaved: false,
   };
   if (clip.transcript !== null) {
