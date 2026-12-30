@@ -7,6 +7,7 @@ const AC_PROSE_HEADING =
 
 // A fence can open on a list item's own line ("- ```sh"); its closing line never has a marker.
 // Such a fence also ends with its item, at the next line not indented past the item's marker.
+// A closing line sits at most 3 spaces past the fence; a deeper one is code.
 const FENCE_OPEN = /^(\s*)((?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*)(`{3,}(?!.*`)|~{3,})/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 // `### Library` groups criteria and `---` or `- - -` separates them; neither is a criterion.
@@ -26,17 +27,23 @@ export function stripCriterionLabel(criterion: string): string {
 
 /** Which lines are fenced code, fence lines included, also when a list item's own line opens it. */
 export function codeLines(lines: string[]): boolean[] {
-  let fence: { marker: string; itemIndent: number } | null = null;
+  let fence: { marker: string; itemIndent: number; closeIndent: number } | null = null;
   return lines.map((line) => {
     if (fence !== null) {
-      const closed = FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
+      const closed =
+        line.search(/\S/) <= fence.closeIndent &&
+        FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
       const itemEnded = line.trim() !== '' && line.search(/\S/) <= fence.itemIndent;
       if (closed || itemEnded) fence = null;
       if (closed || !itemEnded) return true;
     }
     const opening = FENCE_OPEN.exec(line);
     if (!opening) return false;
-    fence = { marker: opening[3], itemIndent: opening[2] ? opening[1].length : -1 };
+    fence = {
+      marker: opening[3],
+      itemIndent: opening[2] ? opening[1].length : -1,
+      closeIndent: opening[1].length + opening[2].length + 3,
+    };
     return true;
   });
 }

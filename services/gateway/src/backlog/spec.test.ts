@@ -203,6 +203,13 @@ test('a fence opened on a list item closes before the next criterion and section
   }
 });
 
+test('a fence line indented past its block is code, not the closing line', () => {
+  const markdown =
+    '## Acceptance Criteria\n```md\n    ```\n- AC-1: Example\n```\n- AC-2: Built\n## Notes\nKept';
+  assert.deepEqual(extractBacklogAcceptanceCriteria(markdown), ['Built']);
+  assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), '## Notes\nKept');
+});
+
 test('an unclosed fence on a list item ends with that item', () => {
   const markdown =
     '## Acceptance Criteria\n- AC-1: Passes\n- ```sh\n  yarn build\n\n  # comment\n- AC-2: Built\n## Notes\nKept';

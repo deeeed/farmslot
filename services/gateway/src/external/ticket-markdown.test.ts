@@ -658,11 +658,32 @@ test('labeled AC lines accept a colon, period, parenthesis or spaced dash', () =
 });
 
 test('a labeled criterion can open with a reference to another one', () => {
+  assert.deepEqual(
+    acceptanceCriteriaFromMarkdown(
+      'AC-1. Show an error.\nAC-2 - AC-3 error text is announced.\nAC-3. Show a second error.',
+    ),
+    ['Show an error.', 'AC-3 error text is announced.', 'Show a second error.'],
+  );
   for (const text of ["AC-1's error is announced.", 'AC-1 error text is announced.', 'AC-3’s too.'])
     assert.deepEqual(acceptanceCriteriaFromMarkdown(`AC-1. Show an error.\nAC-2 - ${text}`), [
       'Show an error.',
       text,
     ]);
+});
+
+test('a deeper indented fence line inside a code block does not close it', () => {
+  assert.deepEqual(
+    acceptanceCriteriaFromMarkdown(
+      '```md\n    ```\nAC-1: Example only.\n```\n\nAC-2: Real criterion.',
+    ),
+    ['Real criterion.'],
+  );
+  assert.deepEqual(
+    acceptanceCriteriaFromMarkdown(
+      '- Steps\n  - ```md\n    AC-1: Example only.\n    ```\n\nAC-2: Real criterion.',
+    ),
+    ['Real criterion.'],
+  );
 });
 
 test('code in a list item cannot introduce or hide labeled criteria', () => {

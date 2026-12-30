@@ -16,6 +16,7 @@ const AC_PROSE_HEADING =
 
 // A fence can open on a list item's own line ("- ```sh"); its closing line never has a marker.
 // Such a fence also ends with its item, at the next line not indented past the item's marker.
+// A closing line sits at most 3 spaces past the fence; a deeper one is code.
 const FENCE_OPEN = /^(\s*)((?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)*)(`{3,}(?!.*`)|~{3,})/;
 const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
 // `### Library` groups criteria and `---` or `- - -` separates them; neither is a criterion.
@@ -44,14 +45,20 @@ export function parseAcceptanceCriteria(markdown) {
   let fence = null;
   for (const [i, line] of markdown.split(/\r?\n/).entries()) {
     if (fence !== null) {
-      const closed = FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
+      const closed =
+        line.search(/\S/) <= fence.closeIndent &&
+        FENCE_CLOSE.exec(line)?.[1].startsWith(fence.marker);
       const itemEnded = line.trim() !== '' && line.search(/\S/) <= fence.itemIndent;
       if (closed || itemEnded) fence = null;
       if (closed || !itemEnded) continue;
     }
     const opening = FENCE_OPEN.exec(line);
     if (opening) {
-      fence = { marker: opening[3], itemIndent: opening[2] ? opening[1].length : -1 };
+      fence = {
+        marker: opening[3],
+        itemIndent: opening[2] ? opening[1].length : -1,
+        closeIndent: opening[1].length + opening[2].length + 3,
+      };
       continue;
     }
     if (/^#{1,2}\s+\S/.test(line) || /^Backlog (?:notes|source):/i.test(line)) {
