@@ -16,7 +16,7 @@ const flush = async () => {
   for (let i = 0; i < 6; i++) await new Promise<void>((resolve) => setImmediate(resolve));
 };
 
-function mount(voice: Record<string, unknown>) {
+function mount(voice: Record<string, unknown>, savePreference = async () => undefined) {
   const calls: string[] = [];
   const hook = mountHook<[{ connected: boolean; gatewayVoiceStt: null }]>(
     new URL('./use-voice-settings-controller.ts', import.meta.url),
@@ -43,7 +43,10 @@ function mount(voice: Record<string, unknown>) {
       './settings-storage': {
         readStoredVoiceModelId: async () => null,
         readVoiceDictationEnginePreference: async () => 'device',
-        saveStoredVoiceModelId: async (id: string) => calls.push(`save ${id}`),
+        saveStoredVoiceModelId: async (id: string) => {
+          calls.push(`save ${id}`);
+          await savePreference();
+        },
       },
       './settings-summary-model': { summarizeVoiceAsrRow: () => ({ label: '', tone: 'ok' }) },
       './use-microphone-permission': {
@@ -85,6 +88,41 @@ test('a running model test blocks switching and reset, so its result stays with 
   assert.equal(done.selectedVoiceModelId, 'tiny');
   assert.equal(done.voiceModelMessage, 'Test OK: heard it');
   assert.equal(done.showVoiceModelStatusDetail, true);
+});
+
+test('a model that is still being selected cannot be tested, so no result lands on it', async () => {
+  let saved: () => void = () => undefined;
+  let tests = 0;
+  const { render } = mount(
+    {
+      getVoiceAsrModelState: async (id: string): Promise<ModelState> => ({
+        model: MODELS.find((model) => model.id === id)!,
+        status: 'ready',
+        message: 'Ready.',
+      }),
+      smokeTestVoiceAsrModelFile: async () => void tests++,
+    },
+    () => new Promise((resolve) => (saved = () => resolve(undefined))),
+  );
+  assert.equal(render().voiceModelBusy, true, 'the stored choice is still loading');
+  await flush();
+  assert.equal(render().voiceModelBusy, false);
+
+  render().onSelectVoiceModel('whisper');
+  render().onTestVoiceModel();
+  await flush();
+  assert.equal(tests, 0);
+
+  saved();
+  await flush();
+  render();
+  await flush();
+  const switched = render();
+  assert.equal(switched.selectedVoiceModelId, 'whisper');
+  assert.equal(switched.voiceModelMessage, 'Ready.');
+  switched.onTestVoiceModel();
+  await flush();
+  assert.equal(tests, 1);
 });
 
 test('a failed setup shows what is left on disk instead of the last progress', async () => {

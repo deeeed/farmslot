@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import { mountHook } from '../../hooks/hook-harness.fixtures';
 
+import type { useTerminalVoiceRuntime } from './use-terminal-voice-runtime';
+
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test('selecting a model whose engine works clears the warning of the one that did not', async () => {
@@ -27,18 +29,29 @@ test('selecting a model whose engine works clears the warning of the one that di
       },
     },
   );
-  const render = (modelId: string) => hook.render(modelId, setWarning, setMessage);
+  const render = (modelId: string) =>
+    hook.render(modelId, setWarning, setMessage) as ReturnType<typeof useTerminalVoiceRuntime>;
 
-  assert.equal(render('tiny'), null);
+  assert.equal(render('tiny').ready, null);
   await flush();
-  assert.equal(render('tiny'), false);
+  const failed = render('tiny');
+  assert.equal(failed.ready, false);
   assert.equal(warning, 'Rebuild the app.');
   assert.equal(message, 'Rebuild the app.');
 
-  render('whisper');
-  assert.equal(render('whisper'), null, 'the old engine result must not stand in for the new one');
+  // Tapping the mic replaces the warning with a shorter one about the same engine.
+  failed.showModelWarning('Voice runtime is unavailable.');
+  assert.equal(warning, 'Voice runtime is unavailable.');
+
+  assert.equal(render('whisper').ready, null, 'the old engine must not answer for the new one');
   assert.equal(warning, null);
   assert.equal(message, 'Voice ready');
   await flush();
-  assert.equal(render('whisper'), true);
+  assert.equal(render('whisper').ready, true);
+
+  render('tiny');
+  await flush();
+  setWarning('Send failed: offline');
+  render('whisper');
+  assert.equal(warning, 'Send failed: offline', 'a warning from elsewhere stays');
 });

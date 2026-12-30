@@ -196,7 +196,7 @@ export function TerminalPane({
   const [voiceWarning, setVoiceWarning] = useState<string | null>(null);
   const [voiceModelState, setVoiceModelState] = useState<VoiceAsrModelState | null>(null);
   const [selectedVoiceModelId, setSelectedVoiceModelId] = useState(getPreferredVoiceAsrModelId);
-  const voiceRuntimeReady = useTerminalVoiceRuntime(
+  const { ready: voiceRuntimeReady, showModelWarning } = useTerminalVoiceRuntime(
     selectedVoiceModelId,
     setVoiceWarning,
     setVoiceMessage,
@@ -700,7 +700,7 @@ export function TerminalPane({
     setVoiceComposerOpen(true);
     if (voiceRuntimeReady !== true || voiceModelNeedsSetup) {
       setVoiceStatus('idle');
-      setVoiceWarning(
+      showModelWarning(
         voiceRuntimePending
           ? 'Waiting for voice runtime check. You can type the nudge now.'
           : voiceModelNeedsSetup
@@ -737,6 +737,7 @@ export function TerminalPane({
   }, [
     isPreparingVoiceRecorder,
     promptOpenMicrophoneSettings,
+    showModelWarning,
     voiceModelNeedsSetup,
     voiceRecorder,
     voiceRuntimePending,

@@ -1,50 +1,76 @@
-import { type Dispatch, type SetStateAction, useEffect, useState } from 'react';
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { getVoiceCopilotAvailability, getVoiceCopilotRuntimeState } from '../../lib/voice-copilot';
 
-/**
- * Whether the selected model's engine works in this build; null while it is being checked. A
- * failure is shown to the user until another model, with its own engine, is selected.
- */
+interface TerminalVoiceRuntime {
+  /** Whether the selected model's engine works in this build; null while it is being checked. */
+  ready: boolean | null;
+  /** Shows a warning that only holds for the selected model, and goes away with it. */
+  showModelWarning: (message: string) => void;
+}
+
 export function useTerminalVoiceRuntime(
   modelId: string,
   setWarning: Dispatch<SetStateAction<string | null>>,
   setMessage: Dispatch<SetStateAction<string>>,
-): boolean | null {
-  const [ready, setReady] = useState<boolean | null>(null);
+): TerminalVoiceRuntime {
+  const [checked, setChecked] = useState<{ modelId: string; ready: boolean } | null>(null);
+  const shownWarning = useRef<string | null>(null);
+
+  const showModelWarning = useCallback(
+    (message: string) => {
+      shownWarning.current = message;
+      setWarning(message);
+    },
+    [setWarning],
+  );
 
   useEffect(() => {
     let disposed = false;
-    let shown: string | null = null;
+    let shownMessage: string | null = null;
+    // Newer warnings from other sources stay.
+    const clearModelWarning = () => {
+      const shown = shownWarning.current;
+      shownWarning.current = null;
+      if (shown !== null) setWarning((current) => (current === shown ? null : current));
+    };
     const fail = (message: string) => {
-      shown = message;
-      setReady(false);
+      shownMessage = message;
+      setChecked({ modelId, ready: false });
+      shownWarning.current = message;
       setWarning(message);
       setMessage(message);
     };
-    setReady(null);
     getVoiceCopilotRuntimeState(modelId)
       .then((state) => {
         if (disposed) return;
-        if (state.available) setReady(true);
-        else fail(state.message);
+        if (!state.available) {
+          fail(state.message);
+          return;
+        }
+        clearModelWarning();
+        setChecked({ modelId, ready: true });
       })
       .catch((error: unknown) => {
-        if (!disposed)
-          fail(
-            `Voice runtime check failed: ${error instanceof Error ? error.message : String(error)}`,
-          );
+        const cause = error instanceof Error ? error.message : String(error);
+        if (!disposed) fail(`Voice runtime check failed: ${cause}`);
       });
     return () => {
       disposed = true;
-      if (shown === null) return;
-      // Newer messages from other sources stay.
-      setWarning((current) => (current === shown ? null : current));
+      clearModelWarning();
+      if (shownMessage === null) return;
       setMessage((current) =>
-        current === shown ? getVoiceCopilotAvailability().message : current,
+        current === shownMessage ? getVoiceCopilotAvailability().message : current,
       );
     };
   }, [modelId, setMessage, setWarning]);
 
-  return ready;
+  return { ready: checked?.modelId === modelId ? checked.ready : null, showModelWarning };
 }

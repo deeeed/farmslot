@@ -116,6 +116,8 @@ export function useVoiceSettingsController({
   const [isDownloadingVoiceModel, setIsDownloadingVoiceModel] = useState(false);
   const [isResettingVoiceModel, setIsResettingVoiceModel] = useState(false);
   const [isTestingVoiceAsr, setIsTestingVoiceAsr] = useState(false);
+  // True until the stored choice is loaded, and while a new choice is being saved.
+  const [isSelectingVoiceModel, setIsSelectingVoiceModel] = useState(true);
   const [voiceModelMessage, setVoiceModelMessage] = useState<string | null>(null);
   const [voiceModelMessageFailed, setVoiceModelMessageFailed] = useState(false);
 
@@ -124,7 +126,8 @@ export function useVoiceSettingsController({
   const voiceRuntimePending = !voiceRuntimeState;
   const voiceRuntimeUnavailable = voiceRuntimeState?.available === false;
   // One action at a time, on one model: its result must not land on another model's status.
-  const voiceModelBusy = isDownloadingVoiceModel || isResettingVoiceModel || isTestingVoiceAsr;
+  const voiceModelWorking = isDownloadingVoiceModel || isResettingVoiceModel || isTestingVoiceAsr;
+  const voiceModelBusy = voiceModelWorking || isSelectingVoiceModel;
   const voiceModelActionBlocked = voiceModelBusy || voiceRuntimePending || voiceRuntimeUnavailable;
   const selectedVoiceModel =
     voiceModelState?.model ??
@@ -152,7 +155,7 @@ export function useVoiceSettingsController({
   const showVoiceModelStatusDetail = Boolean(
     voiceModelState &&
     (hasVoiceModelNews(voiceModelState, voiceModelMessage, voiceModelMessageFailed) ||
-      voiceModelBusy),
+      voiceModelWorking),
   );
 
   const gatewayVoiceSttStatus = useMemo(
@@ -241,6 +244,9 @@ export function useVoiceSettingsController({
           );
           setVoiceModelMessageFailed(true);
         }
+      })
+      .finally(() => {
+        if (!disposed) setIsSelectingVoiceModel(false);
       });
     return () => {
       disposed = true;
@@ -271,6 +277,7 @@ export function useVoiceSettingsController({
 
   const handleSelectVoiceModel = async (modelId: string) => {
     if (voiceModelSelectionLocked || voiceModelBusy) return;
+    setIsSelectingVoiceModel(true);
     try {
       await saveStoredVoiceModelId(modelId);
       setSelectedVoiceModelId(modelId);
@@ -279,6 +286,8 @@ export function useVoiceSettingsController({
     } catch (error) {
       setVoiceModelMessage(`Failed to save voice model preference: ${formatSettingsError(error)}`);
       setVoiceModelMessageFailed(true);
+    } finally {
+      setIsSelectingVoiceModel(false);
     }
   };
 
