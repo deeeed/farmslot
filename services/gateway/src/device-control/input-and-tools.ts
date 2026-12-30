@@ -211,14 +211,14 @@ export async function runHostTool(
   const control = requireControl(controlId, caller.clientId, caller.principal);
   await assertStillBound(control);
   const result = await runHostAction(control, action);
+  const switched = action.tool !== 'install-build';
+  // First, because it waits for a machine that is still busy booting to answer again.
+  if (switched) await relistDevices(control.device);
   try {
     if (result.ok) await reattach(control);
   } finally {
     // A boot or shutdown also reaches the device list every client shows.
-    if (action.tool !== 'install-build') {
-      await relistDevices(control.device);
-      announce(caller.broadcast, control.session.target, { held: true });
-    }
+    if (switched) announce(caller.broadcast, control.session.target, { held: true });
   }
   return { ...result, session: control.session };
 }
