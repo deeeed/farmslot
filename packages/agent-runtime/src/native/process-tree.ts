@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile, execFileSync } from 'node:child_process';
 
+import { censusKilled, columns, observeCensus, parseProcesses } from './process-census.js';
 import {
   alive,
   processGroupAlive,
@@ -16,34 +17,9 @@ export interface ProcessIdentity {
   identity: string;
 }
 
-const columns = 'pid=,ppid=,pgid=,lstart=';
 // The standalone supervisor retains its synchronous startup boundary.
 // Gateway launch registration and cleanup use asynchronous censuses below.
 const censusTimeoutMs = 5_000;
-// The shared observer census runs off the event loop. A slow `ps` on a loaded
-// machine is not lost ownership, so observers fail only past this deadline
-// (ADR-057 Amendment 3).
-const observerCensusDeadlineMs = 30_000;
-// One load spike can outlast even that deadline, and the next `ps` still shows the same processes.
-// Observers fail once this many deadlines pass in a row without an answer.
-const observerCensusMissLimit = 2;
-// Launch and stop take fresh snapshots. Background observers
-// share one census per second instead of spawning a full ps every 100 ms.
-const observerCensusIntervalMs = 1_000;
-function parseProcesses(output: string): Map<number, ProcessIdentity> {
-  const result = new Map<number, ProcessIdentity>();
-  for (const line of output.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (match)
-      result.set(Number(match[1]), {
-        pid: Number(match[1]),
-        parent: Number(match[2]),
-        group: Number(match[3]),
-        identity: match[4]!,
-      });
-  }
-  return result;
-}
 const launchCensusOptions = {
   maxBuffer: 16 * 1024 * 1024,
   timeout: censusTimeoutMs,
@@ -60,23 +36,6 @@ function missingProcess(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
     throw error;
-  }
-}
-/**
- * `ps` was killed before it answered: its timeout sends SIGKILL, as does macOS under memory
- * pressure. That says nothing about ownership, unlike a `ps` that ran and reported an error.
- */
-function censusKilled(error: unknown): boolean {
-  const { code, signal } = error as { code?: unknown; signal?: unknown };
-  return signal === 'SIGKILL' && (code === null || code === undefined);
-}
-/** Reads once more after a killed `ps`. A second kill, or any other error, is the caller's. */
-async function retryKilledCensus<T>(read: () => Promise<T>): Promise<T> {
-  try {
-    return await read();
-  } catch (error) {
-    if (!censusKilled(error)) throw error;
-    return read();
   }
 }
 function processes(pid?: number): Map<number, ProcessIdentity> {
@@ -204,91 +163,6 @@ async function cleanupProcesses(pids?: number[]): Promise<Map<number, ProcessIde
   }
 }
 
-type Observer = { apply(snapshot: Map<number, ProcessIdentity>): void; failed(error: Error): void };
-const observers = new Map<symbol, Observer>();
-let censusTimer: NodeJS.Timeout | undefined;
-let scanning = false;
-let stalledCensus: Error | undefined;
-let missedCensuses = 0;
-/** Counts a census that got no answer; true once observers must fail. */
-function censusMissed(): boolean {
-  missedCensuses++;
-  return missedCensuses >= observerCensusMissLimit;
-}
-function scheduleCensus(): void {
-  if (!observers.size || censusTimer || scanning) return;
-  censusTimer = setTimeout(() => {
-    censusTimer = undefined;
-    scanning = true;
-    const participants = [...observers.entries()];
-    let expired = false;
-    let deadline: NodeJS.Timeout | undefined;
-    const child = execFile(
-      'ps',
-      ['-axo', columns],
-      {
-        encoding: 'utf8',
-        timeout: observerCensusDeadlineMs,
-        killSignal: 'SIGKILL',
-        maxBuffer: 16 * 1024 * 1024,
-      },
-      (error, output) => {
-        clearTimeout(deadline);
-        scanning = false;
-        stalledCensus = undefined;
-        if (expired) {
-          // A late callback cannot rehabilitate the snapshot that missed its deadline.
-          scheduleCensus();
-          return;
-        }
-        if (error && censusKilled(error) && !censusMissed()) {
-          // Tolerated: every tree keeps its last observation, and the next census decides.
-          scheduleCensus();
-          return;
-        }
-        if (!error) missedCensuses = 0;
-        const snapshot = error ? undefined : parseProcesses(output);
-        for (const [token, observer] of participants) {
-          // A scan started before registration or disposal cannot update that tree.
-          if (observers.get(token) !== observer) continue;
-          if (error) observer.failed(error);
-          else {
-            try {
-              observer.apply(snapshot!);
-            } catch (observationError) {
-              // Journal failures stop this owner through its failure path.
-              // They must not escape the census callback or starve other trees.
-              observer.failed(
-                observationError instanceof Error
-                  ? observationError
-                  : new Error(String(observationError)),
-              );
-            }
-          }
-        }
-        scheduleCensus();
-      },
-    );
-    const expire = () => {
-      expired = true;
-      child.kill('SIGKILL');
-      if (!censusMissed()) {
-        // Tolerated: the next census decides once this child exits. A child that survives
-        // SIGKILL for another deadline is the second miss.
-        deadline = setTimeout(expire, observerCensusDeadlineMs);
-        deadline.unref();
-        return;
-      }
-      stalledCensus = new Error('Native process census exceeded its deadline');
-      // execFile's timeout waits for child/pipe closure before its callback. Fail
-      // ownership observation now, keeping this scan reserved until it really exits.
-      for (const observer of [...observers.values()]) observer.failed(stalledCensus);
-    };
-    deadline = setTimeout(expire, observerCensusDeadlineMs);
-    deadline.unref();
-  }, observerCensusIntervalMs);
-  censusTimer.unref();
-}
 function signal(
   identity: ProcessIdentity,
   kind: NodeJS.Signals,
@@ -306,6 +180,7 @@ function signal(
 export class NativeProcessTree {
   private owned = new Map<number, ProcessIdentity>();
   private readonly detachedGroups = new Map<number, string | undefined>();
+  private spareCensus = true;
   private readonly rootIdentity: string;
   private readonly rootObservation: ProcessIdentity;
   /**
@@ -333,15 +208,32 @@ export class NativeProcessTree {
     root: number,
     { gated = false }: { gated?: boolean } = {},
   ): Promise<NativeProcessTree> {
-    return new NativeProcessTree(root, {
-      gated,
-      snapshot: gated
-        ? await processesAsync(root)
-        : await retryKilledCensus(() => processesAsync()),
+    const read = () => processesAsync(gated ? root : undefined);
+    let spareCensus = true;
+    const snapshot = await read().catch((error: unknown) => {
+      if (gated || !censusKilled(error)) throw error;
+      spareCensus = false;
+      return read();
     });
+    const tree = new NativeProcessTree(root, { gated, snapshot });
+    tree.spareCensus = spareCensus;
+    return tree;
+  }
+  /**
+   * A full cleanup census. Each tree may read once more after a killed `ps`, so one load spike
+   * does not leave its cleanup unconfirmed; the stop deadlines in host-runtime.ts count that read.
+   */
+  private async census(): Promise<Map<number, ProcessIdentity>> {
+    try {
+      return await cleanupProcesses();
+    } catch (error) {
+      if (!this.spareCensus || !censusKilled(error)) throw error;
+      this.spareCensus = false;
+      return cleanupProcesses();
+    }
   }
   async capture(): Promise<Map<number, ProcessIdentity>> {
-    const snapshot = await retryKilledCensus(() => cleanupProcesses());
+    const snapshot = await this.census();
     this.applySnapshot(snapshot);
     return snapshot;
   }
@@ -349,30 +241,13 @@ export class NativeProcessTree {
     failed: (error: Error) => void,
     observed?: (snapshot: ProcessIdentity[]) => void,
   ): () => void {
-    const token = Symbol('native-process-census');
-    observers.set(token, {
+    return observeCensus({
       apply: (snapshot) => {
         this.applySnapshot(snapshot);
         observed?.(this.snapshot());
       },
       failed,
     });
-    if (stalledCensus) {
-      const error = stalledCensus;
-      queueMicrotask(() => {
-        if (observers.has(token)) failed(error);
-      });
-    }
-    scheduleCensus();
-    return () => {
-      observers.delete(token);
-      if (!observers.size) {
-        clearTimeout(censusTimer);
-        censusTimer = undefined;
-        // Later observers start their own run of misses.
-        missedCensuses = 0;
-      }
-    };
   }
   private applySnapshot(
     snapshot: Map<number, ProcessIdentity>,
@@ -486,7 +361,7 @@ export class NativeProcessTree {
       );
   }
   async empty({ includeDetachedGroups = false } = {}): Promise<boolean> {
-    const snapshot = await retryKilledCensus(() => cleanupProcesses());
+    const snapshot = await this.census();
     this.applySnapshot(snapshot);
     if (this.owned.size > 0) return false;
     return ![...snapshot.values()].some(

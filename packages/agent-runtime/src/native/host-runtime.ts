@@ -266,10 +266,13 @@ export function stopIdleSessionsNativeHost(
   );
 }
 
-/** How long a host's own cleanup may take, and how much longer each live runner adds. */
-const NATIVE_HOST_CLEANUP_MS = 10_000;
+/**
+ * How long a host's own cleanup may take, and how much longer each live runner adds. Both include
+ * the one 5 s census a process tree may repeat.
+ */
+const NATIVE_HOST_CLEANUP_MS = 15_000;
 /** Each runner's cleanup takes a process-tree census and two captures, each allowed 5 s. */
-const NATIVE_RUNNER_CLEANUP_MS = 15_000;
+const NATIVE_RUNNER_CLEANUP_MS = 20_000;
 
 /** The cleanup wait for a stop with live runners: the supervisor stops them one by one. */
 export function nativeIdleStopCleanupMs(runners: number): number {

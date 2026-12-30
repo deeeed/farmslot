@@ -98,6 +98,27 @@ test('an answered census ends a run of misses', async (t) => {
   assert.deepEqual(errors, []);
 });
 
+test('a miss that a retired owner started does not count against the next owner', async (t) => {
+  const fixture = loadedPs(t);
+  const tree = await NativeProcessTree.create(process.pid, { gated: true });
+  const errors: Error[] = [];
+  fixture.kill(process.pid, 2);
+  const retire = tree.observe((error) => errors.push(error));
+  // The first owner leaves once its census is dead but before the killed scan is reported.
+  while (fixture.killed(process.pid) < 1) await new Promise((resolve) => setImmediate(resolve));
+  retire();
+  let observed = 0;
+  t.after(
+    tree.observe(
+      (error) => errors.push(error),
+      () => observed++,
+    ),
+  );
+  await until(() => observed > 0);
+  assert.equal(fixture.killed(process.pid), 2);
+  assert.deepEqual(errors, []);
+});
+
 test('censuses that keep being killed stop the host and leave cleanup unknown', async (t) => {
   const { fixture, client, supervisor, host } = await hostWithTurn(t);
   fixture.killAll();
@@ -117,13 +138,13 @@ test('cleanup reads once more after a killed census, and only once', async (t) =
     },
   );
   const exited = once(root, 'exit');
+  const unread = await NativeProcessTree.create(root.pid!);
   const tree = await NativeProcessTree.create(root.pid!);
   fixture.kill(process.pid, 2);
-  await assert.rejects(tree.stop(), { signal: 'SIGKILL' });
+  await assert.rejects(unread.stop(), { signal: 'SIGKILL' });
   assert.ok(alive(root.pid!), 'an unread process was signalled');
   fixture.kill(process.pid, 1);
   await tree.stop();
   await exited;
-  fixture.kill(process.pid, 1);
   assert.equal(await tree.empty(), true);
 });
