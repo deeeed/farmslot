@@ -242,49 +242,143 @@ async function cancelAndErrors(context) {
   await drive.click(MIC);
   const denied = await drive.reach((s) => /denied/.test(s.bar), 'a refused microphone');
   await drive.shot('5-denied');
+  const heldMb = await modelIsReleased(context, 'after a refused microphone');
   await drive.click(ID('native-voice-dismiss'));
   await grant(browser, 'granted');
-  return { denied: denied.bar };
+  return { denied: denied.bar, heldMb };
 }
 
-/** Another tab changes the choice or deletes the model while this one shows or uses them. */
-async function otherTabs(context) {
-  const { browser, page, drive } = context;
+/** The bytes of the model that the page still holds: far less than its 35 MB once it is done. */
+async function modelIsReleased({ page }, when) {
+  await page.session.call('HeapProfiler.collectGarbage');
+  const { backingStorageSize } = await page.session.call('Runtime.getHeapUsage');
+  assert.ok(backingStorageSize < 25e6, `${when}, ${backingStorageSize} bytes are still held`);
+  return Math.round(backingStorageSize / 1e6);
+}
+
+/** Works with a second tab of the same browser, which shares the storage and the locks. */
+async function withOtherTab({ browser }, work) {
   const { targetId } = await browser.call('Target.createTarget', { url: `${origin}/health` });
   const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
   const other = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
   try {
-    const model = 'farmslot-voice-model';
     await until(
       () => other.evaluate('location.pathname==="/health"').catch(() => false),
       'the other tab',
     );
-    const before = (await drive.state()).draft;
-    await speak(context);
-    const deleted = `navigator.locks.request('${model}',()=>caches.delete('${model}'))`;
-    assert.equal(await other.evaluate(deleted), true);
-    await press(page, 'native-voice-stop');
-    const kept = await drive.reach((s) => s.draft !== before && !s.bar, 'the held recording');
-    assert.match(kept.draft.slice(before.length), HEARD);
-    await drive.click(MIC);
-    await drive.reach((s) => s.model === 'missing', 'the model request again');
-    await drive.click(ID('local-voice-download'));
-    await drive.reach((s) => s.model === 'ready', 'the model again', 180_000);
-    // Damage the saved model: it is refused and removed, not loaded.
-    await other.evaluate(`(async()=>{const c=await caches.open('${model}');
-      const [k]=await c.keys();await c.put(k,new Response(new Uint8Array(33400935)));return true;})()`);
-    await drive.click(ID('native-voice-model-close'));
-    await drive.click(MIC);
-    const damaged = await drive.reach((s) => s.modelError, 'a damaged model');
-    assert.match(damaged.modelError, /damaged/);
-    await drive.click(ID('local-voice-download'));
-    await drive.reach((s) => s.model === 'ready', 'the repaired model', 180_000);
-    await drive.click(ID('native-voice-model-close'));
-    return { deletedWhileRecording: 'kept', damaged: damaged.modelError };
+    return await work(other);
   } finally {
     other.session.close();
     await browser.call('Target.closeTarget', { targetId });
   }
+}
+
+const MODEL = 'farmslot-voice-model';
+
+/** Another tab holds the lock when this one has downloaded the model and wants to save it. */
+async function heldDownload({ drive }, other) {
+  await drive.click(ID('local-voice-download'));
+  await drive.reach((s) => s.received > 0, 'progress');
+  await other.evaluate(
+    `void navigator.locks.request('${MODEL}',()=>new Promise(r=>window.free=r))`,
+  );
+  await drive.reach((s) => s.received === 35_337_796, 'a download that waits', 180_000);
+}
+
+async function modelInOtherTabs(context, other) {
+  const { page, drive } = context;
+  const before = (await drive.state()).draft;
+  await other.evaluate(`(async()=>{const c=await caches.open('${MODEL}');
+      window.copy=await Promise.all((await c.keys()).map(async k=>[k.url,await (await c.match(k)).blob()]));return true;})()`);
+  await speak(context);
+  const deleted = `navigator.locks.request('${MODEL}',()=>caches.delete('${MODEL}'))`;
+  assert.equal(await other.evaluate(deleted), true);
+  await press(page, 'native-voice-stop');
+  const kept = await drive.reach((s) => s.draft !== before && !s.bar, 'the held recording');
+  assert.match(kept.draft.slice(before.length), HEARD);
+  await drive.click(MIC);
+  await drive.reach((s) => s.model === 'missing', 'the model request again');
+  await heldDownload(context, other);
+  await drive.click(ID('local-voice-download-cancel'));
+  await drive.reach((s) => s.model === 'missing', 'a stopped download');
+  await other.evaluate('window.free()');
+  await delay(1_000);
+  assert.equal((await drive.state()).model, 'missing', 'a stopped download stays stopped');
+  assert.deepEqual((await cached(page))[MODEL] ?? [], []);
+  // The other tab saves the model first, and this one has no room for a second copy.
+  await heldDownload(context, other);
+  await page.evaluate(
+    "Cache.prototype.put=async()=>{throw new DOMException('full','QuotaExceededError')}",
+  );
+  await other.evaluate(`(async()=>{const c=await caches.open('${MODEL}');
+      for(const [url,blob] of window.copy)await c.put(url,new Response(blob));window.free();return true;})()`);
+  await drive.reach((s) => s.model === 'ready', 'the model of the other tab');
+  assert.equal((await cached(page))[MODEL].length, 2, 'the other copy is kept');
+  await reload(context); // Brings the real put() back.
+  await drive.reach((s) => s.mic && !s.micDisabled, 'the Mic button', 60_000);
+  await drive.click(MIC);
+  await drive.reach((s) => s.recording, 'recording');
+  await press(page, 'native-voice-cancel');
+  await drive.reach((s) => !s.bar && s.mic === 'Mic', 'a cancelled recording');
+  // Damage the saved model: it is refused and removed, not loaded.
+  await other.evaluate(`(async()=>{const c=await caches.open('${MODEL}');
+      const [k]=await c.keys();await c.put(k,new Response(new Uint8Array(33400935)));return true;})()`);
+  await drive.click(MIC);
+  const damaged = await drive.reach((s) => s.modelError, 'a damaged model');
+  assert.match(damaged.modelError, /damaged/);
+  await drive.click(ID('local-voice-download'));
+  await drive.reach((s) => s.model === 'ready', 'the repaired model', 180_000);
+  await drive.click(ID('native-voice-model-close'));
+  return { deletedWhileRecording: 'kept', damaged: damaged.modelError };
+}
+
+/** On device is chosen in another tab while this one is about to use, or uses, the gateway. */
+async function choiceInOtherTab(context, other) {
+  const { page, drive, uploads } = context;
+  const choose = (id) => other.evaluate(`localStorage.setItem('farmslot.cc.voiceEngine','${id}')`);
+  const chosen = (id) => drive.reach((s) => s.engines.includes(`${id}*`), `${id} chosen`);
+  const stopped = async (when) => {
+    const { bar } = await drive.reach((s) => /On device was chosen/.test(s.bar), when);
+    await delay(500);
+    assert.equal((await drive.state()).recording, false, when);
+    assert.deepEqual(uploads, [], `${when}: nothing is sent`);
+    await drive.click(ID('native-voice-dismiss'));
+    await chosen('local');
+    await choose('gateway');
+    await chosen('gateway');
+    return bar;
+  };
+  uploads.length = 0;
+  await page.evaluate(`void (()=>{const media=navigator.mediaDevices,open=media.getUserMedia.bind(media);
+    window.realOpen=open;media.getUserMedia=async(c)=>{await new Promise(r=>window.allow=r);return open(c);};
+  })()`);
+  await drive.click(MIC);
+  await until(() => page.evaluate('!!window.allow'), 'the permission request');
+  await choose('local');
+  await drive.reach((s) => /On device was chosen/.test(s.bar), 'a stopped request');
+  await page.evaluate('void window.allow()');
+  const message = await stopped('waiting for permission');
+  await page.evaluate('void (navigator.mediaDevices.getUserMedia=window.realOpen)');
+  await speak(context);
+  await choose('local');
+  await stopped('recording');
+  // The event of the other tab can arrive late, so Stop and Mic look at the choice themselves.
+  await speak(context);
+  await page.evaluate('void (window.deaf=true)');
+  await choose('local');
+  await press(page, 'native-voice-stop');
+  await drive.reach((s) => /On device was chosen/.test(s.bar), 'a recording that is not sent');
+  await page.evaluate('void (window.deaf=false)');
+  await stopped('before the event');
+  await page.evaluate('void (window.deaf=true)');
+  await choose('local');
+  await chosen('gateway');
+  await drive.click(MIC);
+  const { bar } = await chosen('local');
+  assert.equal(bar || null, null, 'Mic only shows the new choice');
+  await page.evaluate('void (window.deaf=false)');
+  assert.deepEqual(uploads, [], 'nothing is sent');
+  return message;
 }
 
 /** Calls the page's own engine module on a long clip. */
@@ -331,12 +425,18 @@ async function gatewaySpeech(context) {
   });
   await startGateway();
   context.errors.length = 0; // The page's socket failed while the gateway was away.
+  // Listeners on the window run in order, so this one can hold back an event from the app.
+  await page.session.call('Page.addScriptToEvaluateOnNewDocument', {
+    source: `window.addEventListener('storage',e=>{if(window.deaf)e.stopImmediatePropagation();})`,
+  });
   await reload(context);
   await drive.reach((s) => s.engines.length === 2 && !s.micDisabled, 'both engines', 60_000);
   assert.deepEqual((await drive.state()).engines, ['local', 'gateway*'], 'the gateway stays first');
   const gateway = await dictate(context, /The gateway wrote this\./);
   assert.ok(provider.received > 1_000, 'the gateway sent the recording on');
   await drive.shot('6-both-engines');
+  await page.evaluate("localStorage.setItem('farmslot.cc.voiceEngine','gateway')");
+  const switched = await withOtherTab(context, (other) => choiceInOtherTab(context, other));
   // On device was chosen but does not run here any more: nothing may go to the gateway unasked.
   const without = await page.session.call('Page.addScriptToEvaluateOnNewDocument', {
     source: `delete window.DecompressionStream;localStorage.setItem('farmslot.cc.voiceEngine','local')`,
@@ -358,15 +458,15 @@ async function gatewaySpeech(context) {
   await resize(page, 390, 844, true);
   await drive.shot('7-both-engines-390');
   await resize(page, 1440, 900, false);
-  await page.evaluate(`void (location.hash='#config/settings?setting=chat.voice.engine')`);
+  await page.evaluate(`void (location.hash='#config/settings?section=chat-composer')`);
   await drive.click(ID('cc-voice-engine-gateway'));
   await page.evaluate(`void (location.hash=${JSON.stringify(chat)})`);
   await drive.reach((s) => s.engines[1] === 'gateway*', 'the choice made in Settings', 30_000);
-  return { gateway: gateway.draft, local: local.draft };
+  return { gateway: gateway.draft, local: local.draft, switched };
 }
 
 async function settings({ page, drive }) {
-  await page.evaluate(`void (location.hash='#config/settings?setting=chat.voice.engine')`);
+  await page.evaluate(`void (location.hash='#config/settings?section=chat-composer')`);
   await drive.click(ID('local-voice-test'));
   const { test } = await drive.reach((s) => s.test, 'the test result', 30_000);
   assert.match(test, /^Works\./);
@@ -415,6 +515,7 @@ async function prove({ create, token }) {
     await reload(context);
     await drive.reach((s) => s.mic && !s.micDisabled, 'the Mic button', 60_000);
     results.afterReload = await step('dictation after two reloads', (c) => dictate(c, HEARD));
+    results.heldMb = await modelIsReleased(context, 'after a dictation');
     results.caches = Object.fromEntries(
       Object.entries(await cached(page)).map(([name, files]) => [
         name,
@@ -429,7 +530,10 @@ async function prove({ create, token }) {
       'the shell worker keeps the engine served by the gateway',
     );
     results.errors = await step('cancel and refusals', cancelAndErrors);
-    results.races = await step('other tabs', otherTabs);
+    assert.deepEqual(downloads, [], 'a reload does not download the model again');
+    results.races = await step('model in other tabs', (c) =>
+      withOtherTab(c, (other) => modelInOtherTabs(c, other)),
+    );
     results.long = await step('long clip', longClip);
     downloads.length = 0; // The repaired model.
     results.gateway = await step('gateway speech', gatewaySpeech);

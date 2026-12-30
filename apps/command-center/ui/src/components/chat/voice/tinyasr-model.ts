@@ -31,8 +31,8 @@ export const TINYASR_ENGLISH_SIZE = `${Math.round(TINYASR_ENGLISH_BYTES / 1e6)} 
 const CACHE = 'farmslot-voice-model';
 
 /** One tab at a time reads, saves or deletes the files, so a check never acts on another's copy. */
-async function withCacheLock<T>(work: () => Promise<T>): Promise<T> {
-  return await navigator.locks.request(CACHE, work);
+async function withCacheLock<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return await navigator.locks.request(CACHE, { signal }, work);
 }
 
 const isHeld = async (cache: Cache): Promise<boolean> =>
@@ -134,17 +134,19 @@ class LocalVoiceModel {
         files.push({ url: file.url, bytes });
         finished += file.bytes;
       }
-      abort.signal.throwIfAborted();
-      // Both or neither: half a model would take space that Delete does not offer to free.
       await withCacheLock(async () => {
+        const cache = await caches.open(CACHE);
+        // Another tab was faster: its checked copy is not put at risk.
+        if (await isHeld(cache)) return;
+        // Both or neither: half a model would take space that Delete does not offer to free.
         try {
-          const cache = await caches.open(CACHE);
           for (const { url, bytes } of files) await cache.put(url, new Response(bytes));
+          abort.signal.throwIfAborted();
         } catch (error) {
           await caches.delete(CACHE);
           throw error;
         }
-      });
+      }, abort.signal);
     } catch (error) {
       next = abort.signal.aborted
         ? { status: 'missing' }

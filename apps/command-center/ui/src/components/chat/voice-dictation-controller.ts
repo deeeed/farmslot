@@ -1,6 +1,7 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 import {
+  readVoiceEngineChoice,
   subscribeVoiceEngineChoice,
   type TranscribeVoice,
   type VoiceEngine,
@@ -79,8 +80,19 @@ export class VoiceDictationController<
     this.stopChoice = subscribeVoiceEngineChoice(() => {
       // The request for a model belongs to the engine that was chosen before.
       if (this.phase === 'needs_model') this.cancel();
+      this.stopUnwantedUpload();
       this.updateHost();
     });
+  }
+
+  /** On device was chosen, here or in another tab, after this dictation began with the gateway. */
+  private stopUnwantedUpload(): boolean {
+    if (this.engineId !== 'gateway' || readVoiceEngineChoice() !== 'local') return false;
+    const { target } = this;
+    this.cancel();
+    this.target = target;
+    this.fail('Dictation stopped because On device was chosen. Press Mic to start again.');
+    return true;
   }
 
   hostDisconnected(): void {
@@ -137,6 +149,7 @@ export class VoiceDictationController<
   }
 
   private fail(message: string): void {
+    this.transcribe = null; // It holds the on-device model.
     this.phase = 'error';
     this.error = message;
     this.updateHost();
@@ -300,6 +313,8 @@ export class VoiceDictationController<
       return;
     }
 
+    if (this.stopUnwantedUpload()) return;
+
     const abortController = new AbortController();
     this.abortController = abortController;
     try {
@@ -309,6 +324,7 @@ export class VoiceDictationController<
         this.fail('No speech detected. Try again.');
         return;
       }
+      this.transcribe = null;
       this.phase = 'idle';
       this.startedAtMs = 0;
       this.target = null;
