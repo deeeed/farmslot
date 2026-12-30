@@ -9,8 +9,6 @@ import { after, test } from 'node:test';
 import { CredentialStoreRuntime, CredentialStoreWriter } from '@farmslot/credential-store';
 import type { Run } from '@farmslot/protocol';
 
-import { makeRun } from '../methods/run/test-fixtures.js';
-
 const root = await mkdtemp(path.join(os.tmpdir(), 'orphan-foreign-owner-'));
 for (const dir of ['scripts', 'services/gateway', 'pool', 'projects', 'runs', 'home'])
   await mkdir(path.join(root, dir), { recursive: true });
@@ -39,6 +37,7 @@ const node = writer.createPrincipal(
 process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = owner.id;
 
 const state = await import('../core/state.js');
+const { makeRun } = await import('../methods/run/test-fixtures.js');
 const { assertNativeRunOwner } = await import('../security/native-worker-owner.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const { reconcileOrphanedSlots } = await import('./recovery.js');
