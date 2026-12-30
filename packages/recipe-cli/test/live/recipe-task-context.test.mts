@@ -104,7 +104,7 @@ try {
       command: 'task',
     },
     async (host) => {
-      retainTaskExecution(task, {
+      await retainTaskExecution(task, {
         ...(await projectTaskExecution(host, {
           executable: cli,
           packageRoot: path.join(repo, 'packages/cli'),

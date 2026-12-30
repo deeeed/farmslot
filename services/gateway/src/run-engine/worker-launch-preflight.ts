@@ -97,6 +97,7 @@ function probeResult(raw: string): WorkerSourceProbeResult {
     ...(typeof value.runnerObservabilityHash === 'string'
       ? { runnerObservabilityHash: value.runnerObservabilityHash }
       : {}),
+    ...(value.taskVerified === true ? { taskVerified: true } : {}),
   };
 }
 
@@ -141,6 +142,11 @@ export interface WorkerLaunchPreflightInput {
   /** Current bundle synchronized before the read-only launch checks. */
   supportDir?: string;
   environment?: { set: Record<string, string>; unset: string[] };
+  /**
+   * The full check of the retained task's pin, when the caller left it to this preflight. The code
+   * probe does it; this runs only if the probe could not, and its refusal stops the launch.
+   */
+  verifyTask?: () => Promise<void>;
 }
 
 /** A node that cannot take stdin stays that way until it is updated: retrying only delays launch. */
@@ -153,6 +159,27 @@ async function execProbe(
     if (!(error instanceof NodeStdinUnsupportedError)) throw error;
     return { status: 'unverified', detail: error.message, retry: false };
   }
+}
+
+async function verifyOwedTask(
+  input: Pick<WorkerLaunchPreflightInput, 'verifyTask'>,
+  taskVerified: boolean,
+  assertCurrent: () => Promise<void>,
+): Promise<void> {
+  if (taskVerified || !input.verifyTask) return;
+  await input.verifyTask();
+  await assertCurrent();
+}
+
+function nodePeerMismatch(machine: string): LaunchProbeResult | undefined {
+  const node = getNode(machine);
+  if (node?.versionMatch !== false) return undefined;
+  return {
+    status: 'mismatch',
+    detail:
+      node.compatibilityReason ??
+      `${machine} node declares an incompatible protocol/runtime peer. Update the peer below its supported minimum, then retry.`,
+  };
 }
 
 /** Returns the same binding fence for the launch owner's final irreversible boundary. */
@@ -262,20 +289,15 @@ export async function admitWorkerLaunch(
       getRunnerDefinition(initial.metrics.runner).usesObservabilityBundle,
     );
   const probeDetails = new Map<string, string>();
+  let taskVerified = false;
   await runLaunchPreflight(
     [
       {
         name: 'code',
         requireVerified: requiresBundle,
         inspect: async (signal, timeout) => {
-          const node = getNode(input.vars.machine);
-          if (node?.versionMatch === false)
-            return {
-              status: 'mismatch',
-              detail:
-                node.compatibilityReason ??
-                `${input.vars.machine} node declares an incompatible protocol/runtime peer. Update the peer below its supported minimum, then retry.`,
-            };
+          const incompatible = nodePeerMismatch(input.vars.machine);
+          if (incompatible) return incompatible;
           const sources = currentProjectSources() ?? project.sourceContext;
           if (sources) {
             try {
@@ -311,6 +333,7 @@ export async function admitWorkerLaunch(
           const result = await execute(command, signal, timeout);
           if (typeof result !== 'string') return result;
           const observed = probeResult(result);
+          taskVerified = observed.taskVerified === true;
           if (
             runnerObservability &&
             (!('runnerObservabilityHash' in observed) ||
@@ -410,5 +433,6 @@ export async function admitWorkerLaunch(
       },
     },
   );
+  await verifyOwedTask(input, taskVerified, assertCurrent);
   return assertCurrent;
 }

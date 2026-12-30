@@ -78,12 +78,9 @@ if [ -n "${SLOT_ID}" ]; then
   echo "  repo:     ${REMOTE_REPO}"
   echo "  project:  ${PROJECT_NAME}"
 
-  # Reuse a single SSH connection across every ssh/scp/rsync for remote slots.
-  # Without this, each per-file copy spawns a fresh TCP+TLS handshake to the
-  # node (~2-3s cold on WAN); the prepare-fixture step has ~40 SSH round trips
-  # and used to tip past the gateway's fixtures timeout. ControlPersist keeps
-  # the master around for follow-up phases (deps, preflight) that re-enter this
-  # script with the same target.
+  # Reuse a single SSH connection across every ssh/rsync for remote slots.
+  # Without this, each directory and file transfer spawns a fresh TCP+TLS handshake
+  # to the node (~2-3s cold on WAN).
   SSH_MUX_OPTS=()
   SSH_MUX_E=""
   if [ "$is_local_slot" != true ]; then
@@ -103,121 +100,27 @@ if [ -n "${SLOT_ID}" ]; then
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
   }
 
-  # Helper: copy file to slot (preserves exec bit on *.sh, preserves restrictive 0600
-  # permissions on private overrides, and refuses symlinks escaping REMOTE_REPO).
-  copy_to_slot() {
-    local src="$1" dst="$2"
-    local is_private=0
-    if python3 -I -c 'import os,sys; sys.exit(0 if (os.stat(sys.argv[1]).st_mode & 0o077) == 0 else 1)' "$src"; then
-      is_private=1
-    fi
+  # Install every planned file in one step: a single tar stream into lib/fixture-install.py, which
+  # runs where the checkout is (over one ssh call for a remote slot). It refuses destinations that
+  # leave the checkout before it writes any file, and keeps private 0600/0700 files private.
+  #
+  # A fixture laid over a tracked upstream file is marked `skip-worktree`, so the forced patch
+  # doesn't show up in `git status` during the worker session, and is reported as a
+  # `[WARN] forced fixture patch` line. Forced patches are intentional (e.g. layering CLAUDE.md on
+  # top of upstream); slot.prepare clears every such flag before its reset chain (see PR #26).
+  install_fixture_files() {
+    local manifest="$1" installer="${SCRIPT_DIR}/lib/fixture-install.py" count
+    count=$(awk -F '\t' '$1 != ""' "$manifest" | wc -l | tr -d ' ')
+    [ "$count" -gt 0 ] || return 0
     if [ "$is_local_slot" = true ]; then
-      python3 -I -c '
-import os, sys
-repo = os.path.realpath(sys.argv[1])
-dst = sys.argv[2]
-parent = os.path.dirname(dst)
-cur = parent
-while cur and not os.path.exists(cur):
-    nxt = os.path.dirname(cur)
-    if nxt == cur:
-        break
-    cur = nxt
-real_cur = os.path.realpath(cur)
-if real_cur != repo and not real_cur.startswith(repo + os.sep):
-    print(f"[FAIL] Fixture destination parent escapes checkout {repo}: {dst}", file=sys.stderr)
-    sys.exit(1)
-if os.path.islink(dst):
-    real_dst = os.path.realpath(dst)
-    if real_dst != repo and not real_dst.startswith(repo + os.sep):
-        print(f"[FAIL] Fixture destination symlink escapes checkout {repo}: {dst}", file=sys.stderr)
-        sys.exit(1)
-' "$REMOTE_REPO" "$dst"
-      mkdir -p "$(dirname "$dst")"
-      if [ "$is_private" -eq 1 ]; then
-        rm -f "$dst"
-        if [[ "$dst" == *.sh ]]; then
-          install -m 700 "$src" "$dst"
-        else
-          install -m 600 "$src" "$dst"
-        fi
-      else
-        cp "$src" "$dst"
-        if [[ "$dst" == *.sh ]]; then chmod +x "$dst"; fi
-      fi
+      python3 -I "$installer" pack "$manifest" | python3 -I "$installer" install "$REMOTE_REPO" "$count"
     else
-      local q_dir q_dst
-      q_dir="$(sh_quote "$(dirname "$dst")")"
-      q_dst="$(sh_quote "$dst")"
       # Don't redirect ssh stderr — swallowing it has hidden 255-class failures
       # (e.g. ControlPath > 104 bytes) for hours of debugging. Let real errors
       # land in the prepare log.
-      ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "mkdir -p ${q_dir}"
-      if [ "$is_private" -eq 1 ]; then
-        ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "rm -f ${q_dst} && umask 077 && : > ${q_dst}"
-      fi
-      scp -q "${SSH_MUX_OPTS[@]}" "$src" "${SSH_TARGET}:${dst}"
-      if [ "$is_private" -eq 1 ]; then
-        if [[ "$dst" == *.sh ]]; then
-          ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "chmod 700 ${q_dst}"
-        else
-          ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "chmod 600 ${q_dst}"
-        fi
-      elif [[ "$dst" == *.sh ]]; then
-        ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "chmod +x ${q_dst}"
-      fi
-    fi
-  }
-
-  # Helper: when a fixture dst is a tracked-upstream file, mark it
-  # `skip-worktree` so the forced fixture patch doesn't show up in `git status`
-  # during the worker session, and emit a `[WARN] forced fixture patch` line
-  # so the project author sees what happened. Forced patches are intentional
-  # (e.g. layering CLAUDE.md on top of upstream) but used to brick the next
-  # prepare because the flag persisted across runs and broke
-  # `git reset --hard <ref>` ("Entry not uptodate. Cannot merge.").
-  # That part is now handled at the prepare side: slot.prepare clears every
-  # skip-worktree / assume-unchanged flag before its reset chain (see PR #26).
-  #
-  # SSH path uses a TRACKED/UNTRACKED sentinel and checks the ssh exit code
-  # separately so an infra failure (ssh / cd / git missing) is never silently
-  # treated as "not tracked".
-  mark_forced_patch_if_tracked() {
-    local dst="$1"
-    if [ "$is_local_slot" = true ]; then
-      if git -C "$REMOTE_REPO" ls-files --error-unmatch "$dst" >/dev/null 2>&1; then
-        if ! git -C "$REMOTE_REPO" update-index --skip-worktree "$dst"; then
-          echo "[FAIL] Could not set skip-worktree on '${dst}' in ${REMOTE_REPO}." >&2
-          exit 1
-        fi
-        echo "  [WARN] forced fixture patch onto tracked upstream file '${dst}' — visible to worker, reset by next prepare." >&2
-      fi
-    else
-      local result q_repo q_dst
-      q_repo="$(sh_quote "$REMOTE_REPO")"
-      q_dst="$(sh_quote "$dst")"
-      if ! result=$(ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "cd ${q_repo} && (git ls-files --error-unmatch -- ${q_dst} >/dev/null 2>&1 && echo TRACKED || echo UNTRACKED)" 2>&1); then
-        echo "[FAIL] SSH check for fixture dst '${dst}' failed on ${SSH_TARGET}: ${result}" >&2
-        exit 1
-      fi
-      # UNTRACKED must come first — it is a superstring of TRACKED, so the
-      # reverse order would treat every untracked file as tracked and run
-      # update-index --skip-worktree against paths git doesn't know (exit 128).
-      case "$result" in
-        *UNTRACKED*) ;;
-        *TRACKED*)
-          local mark
-          if ! mark=$(ssh -n "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" "cd ${q_repo} && git update-index --skip-worktree -- ${q_dst}" 2>&1); then
-            echo "[FAIL] Could not set skip-worktree on '${dst}' in ${REMOTE_REPO} on ${SSH_TARGET}: ${mark}" >&2
-            exit 1
-          fi
-          echo "  [WARN] forced fixture patch onto tracked upstream file '${dst}' on ${SSH_TARGET} — visible to worker, reset by next prepare." >&2
-          ;;
-        *)
-          echo "[FAIL] Unexpected SSH response checking fixture dst '${dst}' on ${SSH_TARGET}: ${result}" >&2
-          exit 1
-          ;;
-      esac
+      python3 -I "$installer" pack "$manifest" |
+        ssh "${SSH_MUX_OPTS[@]}" -o BatchMode=yes "${SSH_TARGET}" \
+          "python3 -I -c $(sh_quote "$(cat "$installer")") install $(sh_quote "$REMOTE_REPO") ${count} $(sh_quote "$SSH_TARGET")"
     fi
   }
 
@@ -227,8 +130,8 @@ if os.path.islink(dst):
   # (~0.3s each, ~40 on the largest packs). The plan renders each destination
   # into a stage file and lists "<dst>\t<staged-file>" in the manifest; the
   # remote copy + skip-worktree marking below stay shell edges. The plan streams
-  # [PLAN]/[SKIP]/[WARN] lines; [OK] is printed here, after each copy lands, so a
-  # failed scp/update-index never leaves a log claiming a file was installed.
+  # [PLAN]/[SKIP]/[WARN] lines; [OK] is printed only after the copies land, so a
+  # failed copy or update-index never leaves a log claiming a file was installed.
   # The gateway's slot check, reopen, and preflight read the instance-scoped record to judge
   # fixtures in the context this sync installed them in. One sync per slot at a time per farm
   # instance, so a record always describes the bytes of the sync that wrote it. The lock is a
@@ -424,14 +327,8 @@ os.replace(tmp, target)
   fi
 
   # Apply planned templates and slot overrides last so explicit overrides always win.
-  while IFS=$'\t' read -r TPL_DST STAGED_FILE; do
-    [ -z "$TPL_DST" ] && continue
-    copy_to_slot "$STAGED_FILE" "${REMOTE_REPO}/${TPL_DST}"
-    mark_forced_patch_if_tracked "$TPL_DST"
-    # set -e aborts before this on any copy/mark failure, so [OK] only prints
-    # once the file is actually installed.
-    echo "  [OK] ${TPL_DST}"
-  done < "$FIXTURE_MANIFEST"
+  # set -e aborts here on any copy or mark failure, so [OK] lines only print for installed files.
+  install_fixture_files "$FIXTURE_MANIFEST"
 
   write_fixture_sync_record applied
 

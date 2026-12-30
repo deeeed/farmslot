@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 
-import { removeTaskPinTreeSync, retainTaskInput, taskInputDigest } from './pin.js';
+import { taskInputDigest } from './input-digest.js';
+import { removeTaskPinTreeSync, retainTaskInput } from './pin.js';
 
 /**
  * A writable directory on another filesystem than os.tmpdir(), where a rename from the temp
@@ -31,7 +32,7 @@ const crossDevice = crossDeviceRoot();
 test(
   'retainTaskInput pins into a store on another volume than the system temp directory',
   { skip: crossDevice ? false : 'no writable directory on another filesystem than TMPDIR' },
-  (t) => {
+  async (t) => {
     const source = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'task-pin-source-')));
     const store = fs.realpathSync(fs.mkdtempSync(path.join(crossDevice!, 'task-pin-store-')));
     t.after(() => {
@@ -44,7 +45,7 @@ test(
     fs.symlinkSync('bin/cli.js', path.join(source, 'cli'));
     const destination = path.join(store, '.staging-pin', 'cli');
 
-    const retained = retainTaskInput(source, destination);
+    const retained = await retainTaskInput(source, destination);
 
     assert.equal(retained.path, destination);
     assert.equal(retained.sha256, taskInputDigest(destination));
@@ -102,14 +103,14 @@ for (const volumes of ['one volume', 'simulated volumes', 'real volumes'] as con
   test(
     `retainTaskInput pins a read-only tree on ${volumes} and leaves no staging`,
     { skip: volumes === 'real volumes' && !crossDevice },
-    (t) => {
+    async (t) => {
       const { source, temp, store, destination } = readOnlyFixture(
         t,
         volumes === 'real volumes' ? crossDevice : undefined,
       );
       const renames = volumes === 'simulated volumes' ? simulateCrossDevice(t, temp) : undefined;
 
-      const retained = retainTaskInput(source, destination);
+      const retained = await retainTaskInput(source, destination);
 
       // The staged copy was refused once, then the sibling copy moved into place.
       if (renames) assert.equal(renames.mock.callCount(), 2);
@@ -127,22 +128,24 @@ for (const volumes of ['one volume', 'simulated volumes', 'real volumes'] as con
     },
   );
 
-for (const [failing, name] of [
-  [1, 'staging'],
-  [2, 'sibling'],
-] as const)
-  test(`a copy that fails after writing read-only directories leaves no ${name} tree`, (t) => {
+for (const name of ['staging', 'sibling'] as const)
+  test(`a copy that fails after writing read-only directories leaves no ${name} tree`, async (t) => {
     const { source, temp, store, destination } = readOnlyFixture(t);
     simulateCrossDevice(t, temp);
-    const copy = fs.cpSync;
-    let copies = 0;
-    t.mock.method(fs, 'cpSync', (from: string, to: string, options: fs.CopySyncOptions) => {
-      copies++;
-      copy(copies === failing ? source : from, to, options);
-      if (copies === failing) throw new Error('disk full');
-    });
+    // The staged copy writes files one by one; the sibling copy on the store's volume is one call.
+    if (name === 'staging')
+      t.mock.method(fs.promises, 'copyFile', async () => {
+        throw new Error('disk full');
+      });
+    else {
+      const copy = fs.cpSync;
+      t.mock.method(fs, 'cpSync', (from: string, to: string, options: fs.CopySyncOptions) => {
+        copy(from, to, options);
+        throw new Error('disk full');
+      });
+    }
 
-    assert.throws(() => retainTaskInput(source, destination), /disk full/);
+    await assert.rejects(() => retainTaskInput(source, destination), /disk full/);
 
     assert.deepEqual(fs.readdirSync(temp), []);
     assert.deepEqual(fs.readdirSync(store), []);

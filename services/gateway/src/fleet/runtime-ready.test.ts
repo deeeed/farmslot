@@ -48,7 +48,13 @@ mock.module('../core/state.js', {
 mock.module('../core/config.js', {
   namedExports: {
     ...realConfig,
-    loadSlotVars: async () => ({ projectName: 'proof', resourceVars: {} }),
+    loadSlotVars: async () => ({
+      slotId: 'slot',
+      machine: 'boot-host',
+      platform: 'ios',
+      projectName: 'proof',
+      resourceVars: {},
+    }),
     loadProjectVars: async () => ({
       projectJson: {
         timeouts: { prepare_preflight_s: prepareSeconds, build_compile_s: compileSeconds },
@@ -127,6 +133,8 @@ mock.module('./resource-manager.js', {
   },
 });
 const { ensureRunRuntimeReady } = await import('./runtime-ready.js');
+const { createSubStepCollector } = await import('../run-engine/sub-step-collector.js');
+const { acquireHostHeavyPermit } = await import('../methods/slot/host-heavy-gate.js');
 function resource(id: string, type: SlotResource['definition']['type']): SlotResource {
   return {
     id,
@@ -423,3 +431,87 @@ for (const change of [
     assert.equal(cleanupWrites, 0);
     assert.deepEqual(calls, []);
   });
+
+const holdHost = () =>
+  acquireHostHeavyPermit({
+    vars: { slotId: 'other', machine: 'boot-host', platform: 'web' },
+    phase: 'preflight',
+    signal: new AbortController().signal,
+    onStep: (detail) => assert.fail(`the host is still held: ${detail}`),
+  });
+const queued = async () => {
+  for (
+    const end = Date.now() + 2_000;
+    !details.some((detail) => detail?.includes('other running preflight'));
+  ) {
+    if (Date.now() > end) assert.fail('the launch did not queue');
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+};
+test('a boot queues for its host, and a runtime that came up meanwhile is not booted', async () => {
+  states = { browser: ['stopped', 'running'], server: ['stopped', 'running'] };
+  const release = await holdHost();
+  const launch = ready();
+  await queued();
+  assert.deepEqual(calls, ['probe:server'], 'nothing boots while another slot is busy');
+  release();
+  await launch;
+  assert.deepEqual(calls, [
+    'probe:server',
+    'probe:server',
+    'probe:browser',
+    'pressure',
+    'boot:browser',
+    'probe:browser',
+  ]);
+  (await holdHost())();
+});
+test('a queued boot is its own substep that says what held the host', async () => {
+  const release = await holdHost();
+  const collector = createSubStepCollector();
+  const step = (name: string, detail: string) => collector.emit('dispatch.step', { name, detail });
+  step('runtime', 'Starting the run runtime...');
+  const launch = ensureRunRuntimeReady('slot', 'run', async () => {}, undefined, {
+    pollMs: 1,
+    step,
+  });
+  await queued();
+  release();
+  await launch;
+  const substeps = collector.finish();
+  assert.deepEqual(
+    substeps.map(({ name }) => name),
+    ['runtime', 'host-permit', 'runtime'],
+  );
+  assert.match(
+    substeps[1]!.detail!,
+    /^Acquired boot-host .*queued behind other running preflight$/,
+  );
+});
+test('a healthy runtime, and a blind review, never wait for the host', async () => {
+  const release = await holdHost();
+  states = { browser: ['running'], server: ['running'] };
+  await ready();
+  run.engineState = blindTrial(true);
+  await ready();
+  release();
+  assert.equal(
+    details.some((detail) => detail?.includes('Waiting to run')),
+    false,
+  );
+});
+test('a launch that loses its slot while queued leaves the queue and boots nothing', async () => {
+  const release = await holdHost();
+  const launch = ready();
+  await queued();
+  row.current_run_id = 'successor';
+  await assert.rejects(launch, /ownership changed/);
+  assert.deepEqual(calls, ['probe:server']);
+  release();
+  (await holdHost())();
+});
+test('a failed boot gives the host back', async () => {
+  controlOk = false;
+  await assert.rejects(ready(), /failed to boot/);
+  (await holdHost())();
+});

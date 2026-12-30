@@ -22,7 +22,7 @@ import {
   retainTaskExecution,
   verifyTaskExecutionProvenance,
 } from '../../../../packages/agent-runtime/src/task-init/execution-provenance.js';
-import { taskInputDigest } from '../../../../packages/agent-runtime/src/task-init/pin.js';
+import { taskInputDigest } from '../../../../packages/agent-runtime/src/task-init/input-digest.js';
 import { makeRun } from '../methods/run/test-fixtures.js';
 import {
   readTaskPins,
@@ -92,7 +92,8 @@ async function realPins(t: test.TestContext) {
     inputs: [provider],
   };
   const tasks = [path.join(home, 'tasks', 'a'), path.join(home, 'tasks', 'b')];
-  const receipts = tasks.map((task) => retainTaskExecution(task, input));
+  const receipts: Awaited<ReturnType<typeof retainTaskExecution>>[] = [];
+  for (const task of tasks) receipts.push(await retainTaskExecution(task, input));
   const root = path.dirname(receipts[0]!.pin);
   return { home, root, tasks, receipts };
 }
@@ -107,7 +108,7 @@ async function chmodTree(dir: string): Promise<void> {
   }
 }
 
-function verifiesExactly(task: string, receipt: ReturnType<typeof retainTaskExecution>) {
+function verifiesExactly(task: string, receipt: Awaited<ReturnType<typeof retainTaskExecution>>) {
   assert.deepEqual(verifyTaskExecutionProvenance(task, null), receipt);
   // The executed entry and the package tree still hash to the receipt's recorded bytes.
   assert.equal(sha256(receipt.resolvedExecutable), receipt.entrySha256);

@@ -165,7 +165,7 @@ for (const providerSelection of [
     writePool(providers[0]!);
     await withProjectRecipeHost(options, async (host) => {
       assert.equal(host.context.project?.provider.version, '0.94.1');
-      retainTaskExecution(
+      await retainTaskExecution(
         f.taskDir,
         await projectTaskExecution(host, {
           executable: path.join(f.installed, 'farmslot'),
@@ -323,15 +323,17 @@ for (const providerSelection of [
 
 test('a retained task keeps its checkout and receipts while a run targets a separate app checkout', async (t) => {
   const f = fixture(t);
-  await withProjectRecipeHost(f.options, async (host) =>
-    retainTaskExecution(
-      f.taskDir,
-      await projectTaskExecution(host, {
-        executable: path.join(f.installed, 'farmslot'),
-        packageRoot: f.installed,
-        distributionRoot: f.installed,
-      }),
-    ),
+  await withProjectRecipeHost(
+    f.options,
+    async (host) =>
+      await retainTaskExecution(
+        f.taskDir,
+        await projectTaskExecution(host, {
+          executable: path.join(f.installed, 'farmslot'),
+          packageRoot: f.installed,
+          distributionRoot: f.installed,
+        }),
+      ),
   );
   const before = fs.readFileSync(path.join(f.taskDir, 'artifacts/harness-provenance.json'));
   const app = path.join(f.root, 'separate-app');
@@ -377,7 +379,7 @@ test('retained provider gates survive a provider update and ordinary source edit
       packageRoot: f.installed,
       distributionRoot: f.installed,
     });
-    retainTaskExecution(f.taskDir, execution);
+    await retainTaskExecution(f.taskDir, execution);
   });
   fs.writeFileSync(path.join(f.checkout, 'product.ts'), 'ordinary product edit');
   fs.writeFileSync(
@@ -454,15 +456,17 @@ test('retained provider gates survive a provider update and ordinary source edit
 
 test('a mark hashes its retained tooling once', async (t) => {
   const f = fixture(t);
-  await withProjectRecipeHost(f.options, async (host) =>
-    retainTaskExecution(
-      f.taskDir,
-      await projectTaskExecution(host, {
-        executable: path.join(f.installed, 'farmslot'),
-        packageRoot: f.installed,
-        distributionRoot: f.installed,
-      }),
-    ),
+  await withProjectRecipeHost(
+    f.options,
+    async (host) =>
+      await retainTaskExecution(
+        f.taskDir,
+        await projectTaskExecution(host, {
+          executable: path.join(f.installed, 'farmslot'),
+          packageRoot: f.installed,
+          distributionRoot: f.installed,
+        }),
+      ),
   );
   fs.writeFileSync(path.join(f.taskDir, 'allowed'), 'yes');
   const { pin } = verifySelectedTask(f.taskDir);
@@ -536,7 +540,7 @@ test('a shared library checkout moved during the run leaves the task on its pinn
       distributionRoot: f.installed,
     });
   });
-  const receipt = retainTaskExecution(f.taskDir, execution);
+  const receipt = await retainTaskExecution(f.taskDir, execution);
   const bound = receipt.bindingIdentity!.libraries.find((library) => library.name === 'shared')!;
   assert.ok(
     bound.path?.startsWith(`${receipt.pin}${path.sep}`),
@@ -565,12 +569,14 @@ test('a shared library checkout moved during the run leaves the task on its pinn
   const raced = path.join(path.dirname(f.taskDir), 'raced');
   fs.mkdirSync(raced, { recursive: true });
   assert.deepEqual(
-    retainTaskExecution(raced, execution).librarySources?.find(({ name }) => name === 'shared'),
+    (await retainTaskExecution(raced, execution)).librarySources?.find(
+      ({ name }) => name === 'shared',
+    ),
     { name: 'shared', revision, dirty: true },
     'a source that moved before the copy is never recorded as a clean commit',
   );
   assert.equal(verifySelectedTask(f.taskDir).pin, receipt.pin);
-  const rerun = retainTaskExecution(f.taskDir, execution);
+  const rerun = await retainTaskExecution(f.taskDir, execution);
   assert.equal(rerun.pin, receipt.pin, 'a rerun keeps the pin');
   assert.deepEqual(rerun.librarySources, receipt.librarySources);
   await withTaskProjectHost(
@@ -636,7 +642,7 @@ test('a library selection binds only its libraries, whatever the environment add
     delete process.env.RECIPE_LIBRARY_SELECTION;
   }
 
-  const receipt = retainTaskExecution(f.taskDir, await bind(['kept']));
+  const receipt = await retainTaskExecution(f.taskDir, await bind(['kept']));
   assert.deepEqual(receipt.bindingIdentity!.libraries.map((entry) => entry.name).sort(), [
     'example',
     'kept',
@@ -727,7 +733,7 @@ test('retained installed providers keep hoisted dependencies after installation 
           packageRoot: f.installed,
           distributionRoot: f.installed,
         });
-        const receipt = retainTaskExecution(f.taskDir, execution);
+        const receipt = await retainTaskExecution(f.taskDir, execution);
         const dependencies = receipt.retainedInputs.find(
           (entry) => entry.source === dependencyRoot,
         );
@@ -921,7 +927,7 @@ test('the selected action manifest is retained with its configuration', async (t
   fs.writeFileSync(path.join(f.pack, 'project.json'), JSON.stringify(selected));
   const options = { ...f.options, projects: [{ root: f.pack, config: selected }] };
   await withProjectRecipeHost(options, async (host) => {
-    retainTaskExecution(
+    await retainTaskExecution(
       f.taskDir,
       await projectTaskExecution(host, {
         executable: path.join(f.installed, 'farmslot'),
@@ -962,7 +968,7 @@ test('retained hosts preserve recipe runtime, farm runtime and declared conforma
     freshRecipe = host.context.project?.runtimeDir;
     freshFarm = host.context.project?.farmRuntimeDir;
     assert.notEqual(freshRecipe, freshFarm);
-    retainTaskExecution(
+    await retainTaskExecution(
       f.taskDir,
       await projectTaskExecution(host, {
         executable: path.join(f.installed, 'farmslot'),
@@ -1006,7 +1012,7 @@ test('external providers retain the owning workspace without widening their reci
       packageRoot: f.installed,
       distributionRoot: f.installed,
     });
-    retainTaskExecution(f.taskDir, execution);
+    await retainTaskExecution(f.taskDir, execution);
   });
   fs.rmSync(f.pack, { recursive: true, force: true });
   await withTaskProjectHost(f.options, f.taskDir, async (host) => {
@@ -1026,7 +1032,7 @@ test('project retention excludes task history while preserving tooling source', 
       packageRoot: f.installed,
       distributionRoot: f.installed,
     });
-    const receipt = retainTaskExecution(f.taskDir, execution);
+    const receipt = await retainTaskExecution(f.taskDir, execution);
     const pack = receipt.retainedInputs.find((input) => input.source === f.pack);
     assert.ok(pack);
     assert.equal(fs.existsSync(path.join(pack.path, 'provider.mjs')), true);
@@ -1069,7 +1075,7 @@ test('nested app retention excludes app-relative recipe runtime output', async (
         packageRoot: f.installed,
         distributionRoot: f.installed,
       });
-      const receipt = retainTaskExecution(f.taskDir, execution);
+      const receipt = await retainTaskExecution(f.taskDir, execution);
       const retainedApp = receipt.retainedInputs.find((input) => input.source === app);
       assert.ok(retainedApp);
       assert.equal(fs.existsSync(path.join(retainedApp.path, 'recipe/provider.mjs')), true);
@@ -1114,7 +1120,10 @@ async function checkoutProviderTask(t: TestContext) {
   await withProjectRecipeHost(
     { ...options, tokens: ['--project', 'example', '--app', 'apps/web'] },
     async (host) => {
-      const receipt = retainTaskExecution(f.taskDir, await projectTaskExecution(host, install));
+      const receipt = await retainTaskExecution(
+        f.taskDir,
+        await projectTaskExecution(host, install),
+      );
       fs.writeFileSync(path.join(f.taskDir, 'mark'), shim(receipt.resolvedExecutable));
     },
   );
@@ -1206,7 +1215,7 @@ async function legacyProviderTask(t: TestContext) {
     packageRoot: f.installed,
     distributionRoot: f.installed,
   };
-  const previous = retainTaskExecution(taskDir, {
+  const previous = await retainTaskExecution(taskDir, {
     ...install,
     bindingIdentity: null,
     inputs: [],

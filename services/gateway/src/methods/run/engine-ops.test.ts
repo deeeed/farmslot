@@ -218,7 +218,7 @@ async function retainedTask(t: TestContext, slotId = 'move-b', originSlot = 'mov
     path.join(distributionRoot, 'package.json'),
     JSON.stringify({ name: '@farmslot/cli', version: '1.0.0' }),
   );
-  const receipt = retainTaskExecution(origin, {
+  const receipt = await retainTaskExecution(origin, {
     executable,
     packageRoot: distributionRoot,
     distributionRoot,

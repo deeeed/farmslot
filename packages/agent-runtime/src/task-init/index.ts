@@ -74,6 +74,7 @@ export * from './artifact-only-guard.js';
 export * from './branch-update.js';
 export * from './discover.js';
 export {
+  checkTaskExecutionReceipt,
   retainedPathFor,
   retainedSourceFor,
   type TaskExecutionInput,
@@ -83,6 +84,7 @@ export {
   type TaskRepinDocuments,
   type TaskRetainedInput,
   verifyTaskExecutionProvenance,
+  verifyTaskExecutionProvenanceAsync,
 } from './execution-provenance.js';
 export { isBindingIdentity } from './receipt-validation.js';
 export * from './required-skills.js';
@@ -396,7 +398,7 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
   if (frozenRequiredSkills) handoffMetadata.requiredSkills = frozenRequiredSkills;
 
   const executionProvenance = spec.execution
-    ? retainTaskExecution(
+    ? await retainTaskExecution(
         spec.taskDir,
         spec.execution,
         [templateRoot],
@@ -430,14 +432,14 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
  * point the generated marker at its CLI. The caller verified `previous` and the
  * selection change. Documents, checklist state, acceptance identity and evidence stay.
  */
-export function repinTask(
+export async function repinTask(
   taskDir: string,
   execution: TaskExecutionInput,
   previous: TaskExecutionProvenance,
   checkoutRoot: string,
   documents?: TaskRepinDocuments,
-): TaskExecutionProvenance {
-  const receipt = repinTaskExecution(taskDir, execution, previous, checkoutRoot, documents);
+): Promise<TaskExecutionProvenance> {
+  const receipt = await repinTaskExecution(taskDir, execution, previous, checkoutRoot, documents);
   followRepinnedMarker(taskDir, previous, receipt);
   return receipt;
 }

@@ -142,13 +142,13 @@ function writeMemo(file: string, source: string, fingerprint: string, sha256: st
  * its content against the receipt. Undefined when the tree cannot be cloned or changed meanwhile:
  * the caller discards whatever is at `copy` and makes the filtered copy.
  */
-export function cloneInputTree(
+export async function cloneInputTree(
   source: string,
   copy: string,
   isExcluded: (file: string) => boolean,
-  digest: (root: string) => string,
+  digest: (root: string) => Promise<string>,
   memoFile: string,
-): string | undefined {
+): Promise<string | undefined> {
   if (process.platform !== 'darwin') return undefined;
   if (fs.statSync(source).dev !== fs.statSync(path.dirname(copy)).dev) return undefined;
   const tree = readSourceTree(source, isExcluded);
@@ -171,7 +171,7 @@ export function cloneInputTree(
   if (!tree.links.every((link) => fs.existsSync(path.join(copy, link)))) return undefined;
   const known = readMemo(memoFile, source, tree.fingerprint);
   if (known) return known;
-  const sha256 = digest(copy);
+  const sha256 = await digest(copy);
   writeMemo(memoFile, source, tree.fingerprint, sha256);
   return sha256;
 }

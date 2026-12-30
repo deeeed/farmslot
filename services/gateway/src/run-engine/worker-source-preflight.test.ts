@@ -111,9 +111,11 @@ export function verifyTaskExecutionProvenance(taskDir, binding) {
     assert.match(result.detail, /protocol package resolved 0.77.2; expected 0.77.1/);
     if (validReceipt) {
       assert.equal(result.status, 'verified');
+      assert.equal(result.taskVerified, true);
       assert.match(result.detail, /retained pack\/template\/library bytes match/);
     } else {
       assert.equal(result.status, 'mismatch');
+      assert.equal(result.taskVerified, undefined);
       assert.match(result.detail, /TASK_PROVENANCE_INVALID/);
     }
   });

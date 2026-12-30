@@ -413,14 +413,19 @@ export async function initializeHostedTaskOnSlot(
         producedTaskFiles,
         run,
       );
-    for (const file of producedTaskFiles) {
-      const remote = path.posix.join(input.task.taskDir, file);
-      if (
-        ['CHECKLIST.md', 'inputs/bug-input.json'].includes(file) &&
-        !(await slotFileExists(slot, remote))
-      )
-        continue;
-      const bytes = await slotReadFile(slot, remote);
+    // Every read is a round trip to the slot, and none depends on another.
+    const produced = await Promise.all(
+      producedTaskFiles.map(async (file) => {
+        const remote = path.posix.join(input.task.taskDir, file);
+        const optional = ['CHECKLIST.md', 'inputs/bug-input.json'].includes(file);
+        return {
+          file,
+          bytes: await (optional ? slotReadFileIfExists : slotReadFile)(slot, remote),
+        };
+      }),
+    );
+    for (const { file, bytes } of produced) {
+      if (bytes === null) continue;
       const local = path.join(gatewayTaskDir, file);
       await mkdir(path.dirname(local), { recursive: true });
       await writeFile(local, bytes, 'utf8');

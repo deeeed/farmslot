@@ -152,7 +152,6 @@ import { resolveStrictAccountDispatchModel } from '../../runners/visible-models.
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { clearWorkerSignalsForDispatch } from '../../tasks/checklist-target.js';
 import { initializeAuthoredTaskOnSlot } from '../../tasks/existing-runtime.js';
-import { verifyHostedTaskOnSlot } from '../../tasks/hosted-task-init.js';
 import { pinnedTaskLibraries } from '../../tasks/pinned-libraries.js';
 import { copyPreparedTaskRootSidecars, copyTaskDirSubdirectories } from '../../tasks/sidecars.js';
 import { watchContext, watchSlot } from '../../tasks/watcher.js';
@@ -199,6 +198,7 @@ import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js'
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
 
 import { unlockForBlindWorker } from './pre-worker-unlock.js';
+import { admitReservedTask, admitRetainedTask } from './retained-task.js';
 
 /**
  * Wait between the pre-clear (C-c C-u) and post-clear in the launch prelude
@@ -1166,6 +1166,7 @@ export async function dispatchExecute(
   );
   const taskDirName = resolveProjectTaskDirName(projectJson);
   const workerTaskDir = `${taskDirName}/${flowSubdir}/${taskFolderId}`;
+  const workerTaskAbs = `${vars.remoteRepo}/${workerTaskDir}`;
   const priorReviewRun = currentRun?.repeatReviewContext?.priorRunId
     ? ((await getRunWithArchived(currentRun.repeatReviewContext.priorRunId)) ?? null)
     : null;
@@ -1237,7 +1238,8 @@ export async function dispatchExecute(
       projectDefaultRaw: projectJson.default_safety_tier,
     }) ?? runnerDefaultSafetyTier(runner);
   const startRuntime = (runId: string) =>
-    ensureRunRuntimeReady(params.slotId, runId, runPressureGate, options.assertCurrent);
+    ensureRunRuntimeReady(params.slotId, runId, runPressureGate, options.assertCurrent, { step });
+  let verifyTask: (() => Promise<void>) | undefined;
   const launchNative = async () => {
     if (!currentRun) throw new Error('Native dispatch requires a persisted run');
     const result = await dispatchNativeWorker({
@@ -1265,6 +1267,7 @@ export async function dispatchExecute(
         await options.onLaunchAttempt?.();
       },
       assertCurrent: options.assertCurrent,
+      verifyTask,
       emit,
     });
     if (primaryReviewId)
@@ -1295,6 +1298,7 @@ export async function dispatchExecute(
     // Re-copying TASK.md here would erase progress written while the gateway was away.
     await prepareRetainedRunCapabilities(currentRun.id);
     try {
+      verifyTask = await admitReservedTask(vars, workerTaskAbs, currentRun, step);
       // The capsule is rechecked here as on every retained dispatch; a worker that never launched
       // must also still have an untouched checkout.
       await verifyBlindTrialWorkerForDispatch(
@@ -1559,7 +1563,6 @@ export async function dispatchExecute(
 
   // 3. Copy task to worker
   step('copy', 'Copying task files...');
-  const workerTaskAbs = `${vars.remoteRepo}/${workerTaskDir}`;
 
   if (!currentRun && !existsSync(path.join(taskDir, 'artifacts/harness-provenance.json'))) {
     await initializeAuthoredTaskOnSlot(vars, {
@@ -1572,8 +1575,8 @@ export async function dispatchExecute(
   }
   const retainedReceipt = `${workerTaskAbs}/artifacts/harness-provenance.json`;
   if (await slotFileExists(vars, retainedReceipt)) {
-    await verifyHostedTaskOnSlot(vars, workerTaskAbs);
-    step('copy', 'Retained task verified; task documents and evidence preserved');
+    const verifiedAtLaunch = transport === 'native' && Boolean(currentRun);
+    verifyTask = await admitRetainedTask(vars, workerTaskAbs, verifiedAtLaunch, step);
   } else {
     if (
       existsSync(path.join(taskDir, 'artifacts/harness-provenance.json')) ||
@@ -1628,6 +1631,7 @@ export async function dispatchExecute(
   }
 
   if (currentRun) {
+    step('task-audit', 'Checking the task and its trial inputs...');
     await auditBlindTrialTask(currentRun, workerTaskAbs, vars);
     await verifyBlindTrialWorkerForDispatch(
       currentRun,
@@ -1666,6 +1670,7 @@ export async function dispatchExecute(
       flowType: currentRun.flowType,
       mode: currentRun.mode,
     });
+    step('native-launch', 'Preparing the native worker launch...');
     return launchNative();
   }
 

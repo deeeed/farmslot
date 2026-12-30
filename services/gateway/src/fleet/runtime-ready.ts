@@ -7,6 +7,7 @@ import { runtimeBootTimeoutMs } from '../core/project-timeouts.js';
 import { hasSupersededSlotCleanup, readSlotRow, updateSlotStatusIf } from '../core/state.js';
 import { isBlindReviewRun } from '../evals/trial-policy.js';
 import { getRuntimeCapabilityRegistry } from '../methods/runtime-capabilities.js';
+import { acquireHostHeavyPermit } from '../methods/slot/host-heavy-gate.js';
 import { getRun, updateRunStep } from '../runs/store.js';
 import { withSlotSources } from '../sources/runtime.js';
 
@@ -19,6 +20,7 @@ import {
 import { probeResourceProcess } from './resource-process.js';
 
 const HEALTH_POLL_MS = 2_000;
+const OWNER_POLL_MS = 1_000;
 
 /** The fresh-launch boundary, independent of the prepare profile's health phase. */
 export async function ensureRunRuntimeReady(
@@ -26,7 +28,7 @@ export async function ensureRunRuntimeReady(
   runId: string,
   beforeBoot: () => Promise<void>,
   assertCurrent?: () => void,
-  options: { pollMs?: number } = {},
+  options: { pollMs?: number; step?: (name: string, detail: string) => void } = {},
 ): Promise<void> {
   return withSlotSources(slotId, async () => {
     const initial = await readSlotRow(slotId);
@@ -98,22 +100,71 @@ export async function ensureRunRuntimeReady(
       shownDetail = detail;
       updateRunStep(runId, step.name, { detail });
     };
-    for (const resource of resources) {
-      await ensureResourceReady(slotId, runId, resource.id, beforeBoot, assertOwner, {
-        ...options,
-        bootTimeoutMs,
-        showDetail,
-      });
+    // Taken once something has to boot, and held until everything this launch needs is healthy.
+    let releasePermit: (() => void) | undefined;
+    const admitBoot = async () => {
+      let waited = false;
+      const onStep = (detail: string) => {
+        waited = true;
+        showDetail(detail);
+        options.step?.('host-permit', detail);
+      };
+      releasePermit ??= await whileOwned(assertOwner, (signal) =>
+        acquireHostHeavyPermit({ vars, phase: 'runtime boot', signal, onStep }),
+      );
+      // The wait is its own substep; the boot after it counts as the runtime's again.
+      if (waited) options.step?.('runtime', 'Starting the run runtime...');
+      return waited;
+    };
+    try {
+      for (const resource of resources) {
+        await ensureResourceReady(slotId, runId, resource.id, beforeBoot, assertOwner, {
+          ...options,
+          bootTimeoutMs,
+          showDetail,
+          admitBoot,
+        });
+      }
+    } finally {
+      releasePermit?.();
     }
     showDetail(stepDetail);
     await assertOwner();
   });
 }
 
+/** Runs a wait that ends as soon as the launch no longer owns its slot. */
+async function whileOwned<T>(
+  assertOwner: () => Promise<void>,
+  wait: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const lost = new AbortController();
+  let settled = false;
+  const watch = async () => {
+    while (!settled) {
+      await timers.setTimeout(OWNER_POLL_MS, undefined, { ref: false });
+      if (!settled) await assertOwner().catch((error: unknown) => lost.abort(error));
+      if (lost.signal.aborted) return;
+    }
+  };
+  void watch();
+  try {
+    return await wait(lost.signal);
+  } catch (error) {
+    // The refusal that ended the wait says more than the cancelled wait does.
+    if (lost.signal.aborted) throw lost.signal.reason;
+    throw error;
+  } finally {
+    settled = true;
+  }
+}
+
 export interface ResourceReadinessOptions {
   bootTimeoutMs?: number;
   pollMs?: number;
   showDetail?(detail: string): void;
+  /** Called once a boot is needed; resolves when the host has room, true if that took a wait. */
+  admitBoot?(): Promise<boolean>;
 }
 
 /** Shared boot, ownership fencing and health polling for fresh and retained workers. */
@@ -131,8 +182,13 @@ export async function ensureResourceReady(
     runtimeBootTimeoutMs((await loadProjectVars(vars.projectName)).projectJson);
   const showDetail = (detail: string) => options.showDetail?.(detail);
   await assertOwner();
-  const observed = await probeResourceStatus(slotId, resourceId);
+  let observed = await probeResourceStatus(slotId, resourceId);
   await assertOwner();
+  if (observed.status === 'stopped' && (await options.admitBoot?.())) {
+    // It may have come up while this launch queued.
+    observed = await probeResourceStatus(slotId, resourceId);
+    await assertOwner();
+  }
   if (observed.status === 'running') return;
   if (observed.status !== 'stopped')
     throw new Error(

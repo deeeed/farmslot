@@ -12,7 +12,7 @@ import {
   retainTaskExecution,
   verifyTaskExecutionProvenance,
 } from './execution-provenance.js';
-import { taskInputDigest } from './pin.js';
+import { taskInputDigest } from './input-digest.js';
 
 /** Files of the pin store itself, not pins or their staging. */
 const storeBookkeeping = [SPOTLIGHT_EXCLUDE_FILENAME, '.cli-digest.json'];
@@ -56,7 +56,7 @@ function fixture(t: TestContext) {
   };
 }
 
-test('retained tooling copies content, modes and links without timestamp work', (t) => {
+test('retained tooling copies content, modes and links without timestamp work', async (t) => {
   const { taskDir, input } = fixture(t);
   const oldTime = new Date('2001-01-01T00:00:00Z');
   fs.chmodSync(input.executable, 0o755);
@@ -64,7 +64,7 @@ test('retained tooling copies content, modes and links without timestamp work', 
   fs.symlinkSync('bin/farmslot.mjs', path.join(input.distributionRoot, 'entry-link'));
   const original = fs.statSync(input.executable);
   const utimes = t.mock.method(fs, 'utimesSync');
-  const receipt = retainTaskExecution(taskDir, input);
+  const receipt = await retainTaskExecution(taskDir, input);
   const retained = fs.statSync(receipt.resolvedExecutable);
   assert.equal(utimes.mock.callCount(), 0);
   assert.equal(retained.mode & 0o111, original.mode & 0o111);
@@ -77,25 +77,25 @@ test('retained tooling copies content, modes and links without timestamp work', 
   });
 });
 
-test('a second task pins an unchanged standalone installation without hashing it', (t) => {
+test('a second task pins an unchanged standalone installation without hashing it', async (t) => {
   if (process.platform !== 'darwin') return t.skip('directory clones need macOS');
   const { root, taskDir, input } = fixture(t);
   fs.writeFileSync(path.join(input.distributionRoot, 'library.mjs'), 'export default 2;\n');
-  const first = retainTaskExecution(taskDir, input);
+  const first = await retainTaskExecution(taskDir, input);
   const readFileSync = fs.readFileSync;
   let reads = 0;
   t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFileSync>) => {
     if (path.basename(String(args[0])) === 'library.mjs') reads++;
     return readFileSync(...args);
   });
-  const second = retainTaskExecution(path.join(root, 'task-2'), input);
+  const second = await retainTaskExecution(path.join(root, 'task-2'), input);
   assert.equal(reads, 0);
   assert.equal(second.packageTreeSha256, first.packageTreeSha256);
   assert.deepEqual(verifyTaskExecutionProvenance(path.join(root, 'task-2'), null), second);
   assert.ok(reads > 0, 'verifying still reads every file');
 });
 
-test('a failed pin that already copied a read-only input leaves no staging behind', (t) => {
+test('a failed pin that already copied a read-only input leaves no staging behind', async (t) => {
   const { root, taskDir, provider, input } = fixture(t);
   const nested = path.join(provider, 'dev');
   fs.mkdirSync(nested);
@@ -113,7 +113,9 @@ test('a failed pin that already copied a read-only input leaves no staging behin
     JSON.stringify({ name: 'not-the-cli', version: '1.0.0' }),
   );
   try {
-    assert.throws(() => retainTaskExecution(taskDir, input), { code: 'TASK_INSTALL_UNSUPPORTED' });
+    await assert.rejects(() => retainTaskExecution(taskDir, input), {
+      code: 'TASK_INSTALL_UNSUPPORTED',
+    });
   } finally {
     fs.chmodSync(nested, 0o700);
   }
@@ -125,7 +127,7 @@ test('a failed pin that already copied a read-only input leaves no staging behin
   );
 });
 
-test('a tilde FARMSLOT_HOME retains tooling under the home directory, not the checkout', (t) => {
+test('a tilde FARMSLOT_HOME retains tooling under the home directory, not the checkout', async (t) => {
   const { root, taskDir, input } = fixture(t);
   const home = path.join(root, 'home');
   const checkout = path.join(root, 'checkout');
@@ -141,16 +143,16 @@ test('a tilde FARMSLOT_HOME retains tooling under the home directory, not the ch
   process.env.HOME = home;
   process.env.FARMSLOT_HOME = '~/.farmslot-dev';
   process.chdir(checkout);
-  const receipt = retainTaskExecution(taskDir, input);
+  const receipt = await retainTaskExecution(taskDir, input);
   assert.equal(path.dirname(receipt.pin), path.join(home, '.farmslot-dev', 'task-pins'));
   assert.deepEqual(fs.readdirSync(checkout), []);
   assert.deepEqual(verifyTaskExecutionProvenance(taskDir, null), receipt);
 });
 
-test('task tooling survives install pruning and provider/library updates', (t) => {
+test('task tooling survives install pruning and provider/library updates', async (t) => {
   const { root, taskDir, provider, library, input } = fixture(t);
   fs.symlinkSync(input.executable, path.join(input.distributionRoot, 'entry-link'));
-  const receipt = retainTaskExecution(taskDir, input);
+  const receipt = await retainTaskExecution(taskDir, input);
   fs.rmSync(input.distributionRoot, { recursive: true });
   fs.writeFileSync(path.join(provider, 'action.mjs'), 'export default 2;\n');
   fs.writeFileSync(path.join(library, 'action.mjs'), 'export default 3;\n');
@@ -162,7 +164,7 @@ test('task tooling survives install pruning and provider/library updates', (t) =
   );
 });
 
-test('scripted tasks reuse the installed CLI and detect mutations', (t) => {
+test('scripted tasks reuse the installed CLI and detect mutations', async (t) => {
   const { root, taskDir, input } = fixture(t);
   const previous = process.env.FARMSLOT_ENABLE_SCRIPTED_SCENARIOS;
   process.env.FARMSLOT_ENABLE_SCRIPTED_SCENARIOS = '1';
@@ -174,9 +176,9 @@ test('scripted tasks reuse the installed CLI and detect mutations', (t) => {
   t.mock.method(fs, 'cpSync', () => {
     throw new Error('Scripted initialization must not copy installed inputs');
   });
-  const first = retainTaskExecution(taskDir, shared);
+  const first = await retainTaskExecution(taskDir, shared);
   const secondTask = path.join(root, 'second-task');
-  const second = retainTaskExecution(secondTask, shared);
+  const second = await retainTaskExecution(secondTask, shared);
   assert.notEqual(first.pin, second.pin);
   assert.equal(fs.realpathSync(first.resolvedExecutable), fs.realpathSync(input.executable));
   assert.equal(fs.realpathSync(second.resolvedExecutable), fs.realpathSync(input.executable));
@@ -185,21 +187,21 @@ test('scripted tasks reuse the installed CLI and detect mutations', (t) => {
   fs.writeFileSync(input.executable, 'mutated installation');
   assert.throws(() => verifyTaskExecutionProvenance(taskDir, null), { code: 'TASK_INPUT_CHANGED' });
   delete process.env.FARMSLOT_ENABLE_SCRIPTED_SCENARIOS;
-  assert.throws(() => retainTaskExecution(path.join(root, 'third-task'), shared), {
+  await assert.rejects(() => retainTaskExecution(path.join(root, 'third-task'), shared), {
     code: 'TASK_INSTALL_UNSUPPORTED',
   });
 });
 
-test('a repin replaces the selection and receipt; the previous pin keeps the original', (t) => {
+test('a repin replaces the selection and receipt; the previous pin keeps the original', async (t) => {
   const { root, taskDir, provider, input } = fixture(t);
-  const previous = retainTaskExecution(taskDir, {
+  const previous = await retainTaskExecution(taskDir, {
     ...input,
     selectedConfiguration: '{"identity":null}',
   });
   const pins = path.dirname(previous.pin);
   // Equal retained bytes refuse before a pin exists, whatever moved outside the tooling.
   fs.writeFileSync(path.join(root, 'product.ts'), 'ordinary product change');
-  assert.throws(() => repinTaskExecution(taskDir, input, previous, root), {
+  await assert.rejects(repinTaskExecution(taskDir, input, previous, root), {
     code: 'TASK_REPIN_UNCHANGED',
   });
   assert.deepEqual(
@@ -213,7 +215,7 @@ test('a repin replaces the selection and receipt; the previous pin keeps the ori
   assert.deepEqual(verifyTaskExecutionProvenance(taskDir, null), previous);
   fs.writeFileSync(path.join(provider, 'action.mjs'), 'export default 2;\n');
   const changed = { ...input, selectedConfiguration: '{"identity":null,"repinned":true}' };
-  assert.throws(() =>
+  await assert.rejects(
     repinTaskExecution(
       taskDir,
       { ...changed, inputs: [...input.inputs, path.join(root, 'missing')] },
@@ -225,7 +227,7 @@ test('a repin replaces the selection and receipt; the previous pin keeps the ori
   assert.deepEqual(fs.readdirSync(path.join(taskDir, 'inputs')), ['recipe-binding.json']);
   assert.deepEqual(fs.readdirSync(path.join(taskDir, 'artifacts')), ['harness-provenance.json']);
 
-  const receipt = repinTaskExecution(taskDir, changed, previous, root);
+  const receipt = await repinTaskExecution(taskDir, changed, previous, root);
   assert.notEqual(receipt.pin, previous.pin);
   assert.deepEqual(verifyTaskExecutionProvenance(taskDir, null), receipt);
   assert.equal(
@@ -257,9 +259,9 @@ test('a repin replaces the selection and receipt; the previous pin keeps the ori
   assert.deepEqual(fs.readdirSync(path.join(taskDir, 'inputs')), ['recipe-binding.json']);
 });
 
-test('changed retained dependency refuses without changing the receipt', (t) => {
+test('changed retained dependency refuses without changing the receipt', async (t) => {
   const { taskDir, input } = fixture(t);
-  const receipt = retainTaskExecution(taskDir, input);
+  const receipt = await retainTaskExecution(taskDir, input);
   const file = path.join(taskDir, 'artifacts/harness-provenance.json');
   const before = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(path.join(receipt.retainedInputs[1]!.path, 'action.mjs'), 'changed');
@@ -267,9 +269,9 @@ test('changed retained dependency refuses without changing the receipt', (t) => 
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
 
-test('legacy receipt refuses without rewriting its marker or evidence', (t) => {
+test('legacy receipt refuses without rewriting its marker or evidence', async (t) => {
   const { taskDir, input } = fixture(t);
-  retainTaskExecution(taskDir, input);
+  await retainTaskExecution(taskDir, input);
   const file = path.join(taskDir, 'artifacts/harness-provenance.json');
   const legacy = '{"schemaVersion":1,"resolvedExecutable":"original"}\n';
   fs.writeFileSync(file, legacy);
@@ -279,18 +281,18 @@ test('legacy receipt refuses without rewriting its marker or evidence', (t) => {
   assert.equal(fs.readFileSync(file, 'utf8'), legacy);
 });
 
-test('an external dependency cannot remain linked to a mutable install', (t) => {
+test('an external dependency cannot remain linked to a mutable install', async (t) => {
   const { root, taskDir, input } = fixture(t);
   const outside = path.join(root, 'mutable-dependency');
   fs.mkdirSync(outside);
   fs.symlinkSync(outside, path.join(input.distributionRoot, 'external'));
-  assert.throws(() => retainTaskExecution(taskDir, input), /outside its installation/);
+  await assert.rejects(() => retainTaskExecution(taskDir, input), /outside its installation/);
   assert.equal(fs.existsSync(path.join(taskDir, 'artifacts/harness-provenance.json')), false);
 });
 
-test('rewriting task-owned hashes cannot authorize a different executable', (t) => {
+test('rewriting task-owned hashes cannot authorize a different executable', async (t) => {
   const { taskDir, input } = fixture(t);
-  const receipt = retainTaskExecution(taskDir, input);
+  const receipt = await retainTaskExecution(taskDir, input);
   const file = path.join(taskDir, 'artifacts/harness-provenance.json');
   fs.writeFileSync(file, JSON.stringify({ ...receipt, entrySha256: '0'.repeat(64) }));
   assert.throws(() => verifyTaskExecutionProvenance(taskDir, null), {
@@ -347,7 +349,7 @@ test('owning workspace keeps sibling imports and declared local dependencies aft
   fs.symlinkSync(dependency, path.join(workspace, 'node_modules', 'local'));
   fs.mkdirSync(path.join(workspace, 'node_modules', 'ambient'));
   fs.writeFileSync(path.join(workspace, 'node_modules', 'ambient', 'unused'), 'not declared');
-  const receipt = retainTaskExecution(taskDir, {
+  const receipt = await retainTaskExecution(taskDir, {
     ...input,
     inputs: [workspace],
     dependencyRoots: [workspace],
@@ -370,13 +372,13 @@ test('owning workspace keeps sibling imports and declared local dependencies aft
   assert.deepEqual(verifyTaskExecutionProvenance(taskDir, null), receipt);
 });
 
-test('missing declared dependency refuses before a receipt can authorize a marker', (t) => {
+test('missing declared dependency refuses before a receipt can authorize a marker', async (t) => {
   const { taskDir, provider, input } = fixture(t);
   fs.writeFileSync(
     path.join(provider, 'package.json'),
     JSON.stringify({ private: true, dependencies: { absent: '1.0.0' } }),
   );
-  assert.throws(
+  await assert.rejects(
     () =>
       retainTaskExecution(taskDir, { ...input, inputs: [provider], dependencyRoots: [provider] }),
     /Declared task dependency absent is not installed/,
@@ -411,7 +413,7 @@ for (const physicalPeer of [false, true]) {
     writePackage(workspacePeer, { name: 'peer', version: '2' }, 'export default 2;');
     if (physicalPeer)
       writePackage(installedPeer, { name: 'peer', version: '1' }, 'export default 1;');
-    const receipt = retainTaskExecution(taskDir, {
+    const receipt = await retainTaskExecution(taskDir, {
       ...input,
       inputs: [provider],
       dependencyRoots: [provider],
@@ -433,7 +435,7 @@ for (const physicalPeer of [false, true]) {
 }
 
 for (const optionalPeer of [false, true]) {
-  test(`workspace peer lookup cannot repair a missing dependency${optionalPeer ? ' also declared as an optional peer' : ''}`, (t) => {
+  test(`workspace peer lookup cannot repair a missing dependency${optionalPeer ? ' also declared as an optional peer' : ''}`, async (t) => {
     const { root, provider, taskDir, input } = fixture(t);
     const hoisted = path.join(root, 'node_modules', 'hoisted');
     const ambient = path.join(provider, 'node_modules', 'ambient');
@@ -455,7 +457,7 @@ for (const optionalPeer of [false, true]) {
       }),
     );
     fs.writeFileSync(path.join(ambient, 'package.json'), JSON.stringify({ name: 'ambient' }));
-    assert.throws(
+    await assert.rejects(
       () =>
         retainTaskExecution(taskDir, { ...input, inputs: [provider], dependencyRoots: [provider] }),
       /Declared task dependency ambient is not installed/,
@@ -464,9 +466,9 @@ for (const optionalPeer of [false, true]) {
   });
 }
 
-test('a relocated receipt refuses with the original bytes preserved', (t) => {
+test('a relocated receipt refuses with the original bytes preserved', async (t) => {
   const { root, taskDir, input } = fixture(t);
-  retainTaskExecution(taskDir, input);
+  await retainTaskExecution(taskDir, input);
   const relocated = path.join(root, 'relocated');
   fs.cpSync(taskDir, relocated, { recursive: true });
   const before = fs.readFileSync(path.join(relocated, 'artifacts/harness-provenance.json'), 'utf8');
@@ -479,10 +481,10 @@ test('a relocated receipt refuses with the original bytes preserved', (t) => {
   );
 });
 
-test('verification reads overlapping retained tooling content once per call', (t) => {
+test('verification reads overlapping retained tooling content once per call', async (t) => {
   const { taskDir, input } = fixture(t);
   fs.writeFileSync(path.join(input.packageRoot, 'shared.dat'), 'unchanged retained bytes');
-  const receipt = retainTaskExecution(taskDir, input);
+  const receipt = await retainTaskExecution(taskDir, input);
   const sharedFile = path.join(receipt.source.packageRoot, 'shared.dat');
   const original = fs.readFileSync;
   let reads = 0;
@@ -498,9 +500,9 @@ test('verification reads overlapping retained tooling content once per call', (t
   });
 });
 
-test('repin migration documents recover after the receipt swap without replacing task evidence', (t) => {
+test('repin migration documents recover after the receipt swap without replacing task evidence', async (t) => {
   const { root, taskDir, provider, input } = fixture(t);
-  const previous = retainTaskExecution(taskDir, {
+  const previous = await retainTaskExecution(taskDir, {
     ...input,
     selectedConfiguration: '{"identity":null}',
   });
@@ -509,7 +511,7 @@ test('repin migration documents recover after the receipt swap without replacing
     checklist: '- [x] Original\n- [ ] Configured CI check\n',
     terminalContract: '{"requireSignal":true}',
   };
-  const receipt = repinTaskExecution(
+  const receipt = await repinTaskExecution(
     taskDir,
     { ...input, selectedConfiguration: '{"identity":null,"new":true}' },
     previous,
@@ -534,9 +536,9 @@ test('repin migration documents recover after the receipt swap without replacing
   );
 });
 
-test('a pin retention released refuses by name, never with a bare missing-file error', (t) => {
+test('a pin retention released refuses by name, never with a bare missing-file error', async (t) => {
   const { taskDir, input } = fixture(t);
-  const receipt = retainTaskExecution(taskDir, input);
+  const receipt = await retainTaskExecution(taskDir, input);
   // Run retention released the pin with its run (ADR-039 Amendment 12); the task dir remains.
   fs.rmSync(receipt.pin, { recursive: true, force: true });
   for (const [runId, prefix] of [
@@ -558,16 +560,16 @@ test('a pin retention released refuses by name, never with a bare missing-file e
   }
   // Re-retaining the same task (a replay's task init) refuses the same way, naming its run,
   // instead of pinning the current tooling.
-  assert.throws(() => retainTaskExecution(taskDir, input, [], { runId: 'run-released-1' }), {
+  await assert.rejects(() => retainTaskExecution(taskDir, input, [], { runId: 'run-released-1' }), {
     code: 'TASK_PIN_RELEASED',
     message: /^Run run-released-1: this task's installation pin /,
   });
   assert.equal(fs.existsSync(receipt.pin), false, 'no silent re-pin');
 });
 
-test('a receipt naming a pin outside the store is invalid before it is called released', (t) => {
+test('a receipt naming a pin outside the store is invalid before it is called released', async (t) => {
   const { root, taskDir, input } = fixture(t);
-  retainTaskExecution(taskDir, input);
+  await retainTaskExecution(taskDir, input);
   const file = path.join(taskDir, 'artifacts/harness-provenance.json');
   const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ ...receipt, pin: path.join(root, 'elsewhere', 'gone') }));

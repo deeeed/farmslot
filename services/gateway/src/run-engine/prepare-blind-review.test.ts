@@ -1,5 +1,5 @@
 // A blind review's worker only reads code, so its prepare is the built-in one, Git and JS
-// dependencies: the project's runtime phases, its slot's device and its host's browser permit stay
+// dependencies: the project's runtime phases, its slot's device and its host's heavy-phase permit stay
 // out of it.
 // Real slot.prepare over real checkouts; only the project's hook commands and fixture sync are stubbed.
 import assert from 'node:assert/strict';
@@ -51,7 +51,7 @@ const { mockFixtureSync, mockPrepareCommand, needsTmuxSandbox, slotPrepare, stac
   await import('./stack-base-prepare.test-support.js');
 const { createRun, deleteRun, persistRunNow, updateRun } = await import('../runs/store.js');
 const { claimSlotStatusIf } = await import('../core/state.js');
-const { acquireBrowserPreparePermit } = await import('../methods/slot/browser-prepare-gate.js');
+const { acquireHostHeavyPermit } = await import('../methods/slot/host-heavy-gate.js');
 
 const sha = 'a'.repeat(40);
 const reviewInput: EvalBlindTrial['reviewInput'] = {
@@ -145,7 +145,7 @@ async function trialFixture(t: TestContext, label: string, trial: Trial) {
         if (event !== 'slot.prepare.step') return;
         steps.push(JSON.stringify(payload));
         // Queued behind a permit nobody releases: fail now instead of hanging.
-        if (steps.at(-1)!.includes('browser-permit')) queued.abort();
+        if (steps.at(-1)!.includes('host-permit')) queued.abort();
       },
       queued.signal,
       {
@@ -242,7 +242,7 @@ test(
 );
 
 test(
-  "a blind review neither waits for nor takes its host's browser permit",
+  "a blind review neither waits for nor takes its host's heavy-phase permit",
   needsTmuxSandbox,
   async (t) => {
     const slot = await trialFixture(t, 'browser', {
@@ -250,20 +250,20 @@ test(
       install: 'true',
       slot: { platform: 'chrome-extension' },
     });
-    const release = await acquireBrowserPreparePermit({
+    const release = await acquireHostHeavyPermit({
       vars: {
         slotId: 'another-slot',
         machine: os.hostname(),
         platform: 'chrome-extension',
         machineEnv: {},
       },
-      params: {},
+      phase: 'preflight',
       signal: new AbortController().signal,
       onStep: () => {},
     });
     t.after(release);
     assert.equal((await slot.prepare()).prepared, true);
-    assert.doesNotMatch(slot.steps.join('\n'), /browser-permit/);
+    assert.doesNotMatch(slot.steps.join('\n'), /host-permit/);
   },
 );
 
