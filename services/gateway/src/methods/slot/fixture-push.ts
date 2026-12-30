@@ -151,6 +151,7 @@ export async function pushFixtures(
       const generation = `${String(Date.now()).padStart(15, '0')}-${randomUUID()}`;
       // An installer of an earlier sync may still run; only another installer can shut it out.
       const { kind: previous } = await readFixtureSyncRecordFile(options.slotId);
+      const settled = previous === 'applied' || previous === 'missing';
       const record = (state: FixtureSyncRecord['state']) => {
         const { nodeSupportDir } = options;
         const value: FixtureSyncRecord = {
@@ -162,7 +163,7 @@ export async function pushFixtures(
         );
       };
       let installed: ExecResult = { exitCode: 0, stdout: '', stderr: '' };
-      if (entries.length === 0 && previous !== 'applying') {
+      if (entries.length === 0 && settled) {
         await record('applying');
         signal.throwIfAborted();
       } else {

@@ -261,8 +261,9 @@ test('a cancelled sync ends as cancelled, and one sync runs per slot at a time',
   const { repo, sync } = await remoteSlot(t);
   await assert.rejects(sync({ signal: AbortSignal.abort() }), /failed \(exit 130\)/u);
   assert.equal(await readFile(path.join(repo, 'GUIDE.md'), 'utf8'), 'upstream\n');
-  const [first, second] = await Promise.allSettled([sync(), sync()]);
-  assert.equal(first.status, 'fulfilled');
-  assert.ok(second.status === 'rejected');
-  assert.match(String(second.reason), /Another fixture sync for slot/u);
+  // Either may take the lock first.
+  const outcomes = await Promise.allSettled([sync(), sync()]);
+  const refused = outcomes.filter((outcome) => outcome.status === 'rejected');
+  assert.equal(refused.length, 1, refused.map(({ reason }) => String(reason)).join('\n'));
+  assert.match(String(refused[0].reason), /Another fixture sync for slot/u);
 });
