@@ -1,4 +1,7 @@
+import type { NativeWorkerSessionBinding, Run } from '@farmslot/protocol';
+
 import { type SlotVars } from '../../core/config.js';
+import { slotFileExists } from '../../core/slot-io.js';
 import { taskReceiptAdmitted } from '../../host-services/task-receipt-check.js';
 import { verifyHostedTaskOnSlot } from '../../tasks/hosted-task-init.js';
 
@@ -21,4 +24,27 @@ export async function admitRetainedTask(
   await verifyHostedTaskOnSlot(vars, taskDir);
   step('copy', 'Retained task verified; task documents and evidence preserved');
   return undefined;
+}
+
+/**
+ * The verification a worker reservation still owes. A gateway that stopped between reserving the
+ * worker and launching it forgot what `admitRetainedTask` returned, so the retry owes it again. A
+ * worker that accepted its task was verified before it started and is only reconciled. The one task
+ * a dispatch admits with no receipt, a session older than receipts, is admitted here as well.
+ */
+export function verificationOwedByReservation(
+  vars: SlotVars,
+  taskDir: string,
+  binding: Pick<NativeWorkerSessionBinding, 'acceptedAt'> | undefined,
+  run: Pick<Run, 'metrics'>,
+): (() => Promise<void>) | undefined {
+  if (binding?.acceptedAt) return undefined;
+  return async () => {
+    if (
+      run.metrics.runnerSessionId &&
+      !(await slotFileExists(vars, `${taskDir}/artifacts/harness-provenance.json`))
+    )
+      return;
+    await verifyHostedTaskOnSlot(vars, taskDir);
+  };
 }

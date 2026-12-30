@@ -198,7 +198,7 @@ import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js'
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
 
 import { unlockForBlindWorker } from './pre-worker-unlock.js';
-import { admitRetainedTask } from './retained-task.js';
+import { admitRetainedTask, verificationOwedByReservation } from './retained-task.js';
 
 /**
  * Wait between the pre-clear (C-c C-u) and post-clear in the launch prelude
@@ -1295,6 +1295,12 @@ export async function dispatchExecute(
   ) {
     // Reconcile the existing reservation before preparation, slot claims or task copies.
     // Re-copying TASK.md here would erase progress written while the gateway was away.
+    verifyTask = verificationOwedByReservation(
+      vars,
+      `${vars.remoteRepo}/${workerTaskDir}`,
+      existingNativeBinding,
+      currentRun,
+    );
     await prepareRetainedRunCapabilities(currentRun.id);
     try {
       // The capsule is rechecked here as on every retained dispatch; a worker that never launched

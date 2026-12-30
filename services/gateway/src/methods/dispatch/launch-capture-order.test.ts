@@ -102,9 +102,9 @@ const provider = await import('../../llm/auth-preflight.js');
 mock.module('../../llm/auth-preflight.js', {
   namedExports: { ...provider, assertDispatchProviderAuth: () => undefined },
 });
-const hosted = await import('../../tasks/hosted-task-init.js');
-mock.module('../../tasks/hosted-task-init.js', {
-  namedExports: { ...hosted, verifyHostedTaskOnSlot: async () => undefined },
+const retainedTask = await import('./retained-task.js');
+mock.module('./retained-task.js', {
+  namedExports: { ...retainedTask, admitRetainedTask: async () => undefined },
 });
 const ack = await import('../../runners/prompt-delivery-evidence.js');
 mock.module('../../runners/prompt-delivery-evidence.js', {
