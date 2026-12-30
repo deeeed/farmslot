@@ -8,6 +8,7 @@ struct DecoderError: Error {
 }
 
 /// One `VTDecompressionSession`, bound to one pair of parameter sets.
+@available(iOS 17.4, macOS 14.4, *)
 final class H264Decoder {
   struct Output {
     let status: OSStatus

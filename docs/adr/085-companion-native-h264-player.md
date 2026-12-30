@@ -62,7 +62,7 @@ What the numbers say:
 
 1. **Base64 arithmetic is not the main cost for an average frame.** Keyframes are the exception. The larger costs are thread and process hops, frame-callback waits and exposure to a busy JavaScript thread.
 2. **The two-frame decode queue is fragile.** The page painted 106 of 600 `focus` frames. The harness never answered keyframe requests, so each time the queue passed two, the picture froze until the next scheduled keyframe. This count is not a frame rate, but it shows the price of dropping one compressed delta.
-3. **Reorder metadata matters.** A test clip whose SPS did not declare zero reordering made WebCodecs hold about eight frames: 143 ms at 60 fps and 552 ms at 15 fps. Capture-helper's hardware encoder declares `max_num_reorder_frames = 0`. The scrcpy encoders on Android devices are unchecked.
+3. **Reorder metadata matters.** A test clip whose SPS did not declare zero reordering made WebCodecs hold about eight frames: 143 ms at 60 fps and 552 ms at 15 fps. Capture-helper's hardware encoder declares `max_num_reorder_frames = 0`. So did every SPS that Phase 0 captured, including scrcpy's on Android devices.
 4. **The gateway compressed video for nothing.** `ws-limits.ts` sets deflate level 6 with threshold 0, and `deliverScreenFrame` did not opt out until the change that accepted this ADR. H.264 came out at 0.999 times its size for about 0.22 ms of CPU a frame.
 
 ## Wire contract

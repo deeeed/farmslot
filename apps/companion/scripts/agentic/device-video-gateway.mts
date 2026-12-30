@@ -3,9 +3,9 @@
  * Puts one scripted device in front of a sandbox gateway, for live proofs of the video player.
  * Every other request passes through unchanged.
  *
- *   tsx device-video-gateway.mts --port 8995 --gateway ws://127.0.0.1:8994 --clip a.h264 --clip b.h264
+ *   tsx device-video-gateway.mts --port 8995 --gateway ws://127.0.0.1:8994 --clip a.h264:498x1080 --clip b.h264:1080x498
  *
- * A clip is an Annex B file with one slice a frame, as `adb screenrecord --output-format=h264` and
+ * A clip is an Annex B file and its picture size, with one slice a frame, as `adb screenrecord --output-format=h264` and
  * capture-helper write. Commands go over HTTP to the same port:
  *
  *   GET  /state         what the viewers asked for and which inputs arrived
@@ -70,7 +70,11 @@ function accessUnits(file: string): AccessUnit[] {
 
 const DEVICE = { slotId: 'video-proof', resourceId: 'scripted' };
 const RESOURCE_INDEX = 3;
-const clips = values.clip.map(accessUnits);
+const clips = values.clip.map((clip) => {
+  const [, file, width, height] = /^(.+):(\d+)x(\d+)$/.exec(clip) ?? [];
+  if (!file) throw new Error(`--clip ${clip} needs its size, as in clip.h264:498x1080`);
+  return { units: accessUnits(file), width: Number(width), height: Number(height) };
+});
 const state = {
   subscribes: 0,
   tiers: [] as string[],
@@ -120,10 +124,10 @@ class Viewer {
   }
 
   message(): Buffer {
-    const clip = clips[state.clip]!;
-    if (this.seen !== state.geomGen || this.at >= clip.length) this.at = 0;
+    const { units, width, height } = clips[state.clip]!;
+    if (this.seen !== state.geomGen || this.at >= units.length) this.at = 0;
     this.seen = state.geomGen;
-    const unit = clip[this.at++]!;
+    const unit = units[this.at++]!;
     let payload = Uint8Array.from(unit.bytes);
     if (unit.key && corrupt > 0) {
       corrupt--;
@@ -139,8 +143,8 @@ class Viewer {
         captureGen: 1,
         geomGen: state.geomGen,
         seq: this.seq++,
-        width: 0,
-        height: 0,
+        width,
+        height,
         capturePtsUs: Math.round(performance.now() * 1000),
         resourceIndex: RESOURCE_INDEX,
         payload,

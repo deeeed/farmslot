@@ -63,11 +63,13 @@ final class VideoEngineTests: XCTestCase {
     try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
   }
 
-  /// Sends at about 60 fps.
+  /// Sends at 60 fps by the clock: a busy host's sleeps run long.
   private func stream(_ clip: Clip, frames: Int, _ header: Clip.Header = .init()) async throws {
-    for _ in 0..<frames {
+    let start = ProcessInfo.processInfo.systemUptime
+    for sent in 1...frames {
       engine.receive(try clip.message(key: false, header))
-      try await pause(1 / 60)
+      let next = start + Double(sent) / 60
+      try await pause(max(0, next - ProcessInfo.processInfo.systemUptime))
     }
   }
 

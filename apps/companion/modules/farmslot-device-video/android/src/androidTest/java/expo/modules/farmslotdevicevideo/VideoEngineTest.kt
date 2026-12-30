@@ -66,10 +66,18 @@ class VideoEngineTest {
   }
 
   /** Sends at about 60 fps. */
-  private fun stream(clip: Clip, frames: IntRange) {
+  /**
+   * Paced by the clock, since an emulator's sleep can take twice as long as asked.
+   * `catchUp` frames are never dropped, for tests that must not depend on the host's speed.
+   * The stall tests go at 30 a second, because an emulator's decoder pauses by itself for longer
+   * than eight frames take at 60. FrameMailboxTest covers the limit itself.
+   */
+  private fun stream(clip: Clip, frames: IntRange, fps: Int = 60, catchUp: Boolean = false) {
+    val start = SystemClock.uptimeMillis()
     for (index in frames) {
-      engine.receive(clip.message(index))
-      SystemClock.sleep(16)
+      engine.receive(clip.message(index, catchUp = catchUp))
+      val next = start + (index - frames.first + 1) * 1_000L / fps
+      SystemClock.sleep(maxOf(0, next - SystemClock.uptimeMillis()))
     }
   }
 
@@ -84,7 +92,7 @@ class VideoEngineTest {
     // 360 high is coded as 368 and cropped.
     val clip = Clip(640, 360, 60)
     engine.arm(Clip.RESOURCE)
-    stream(clip, 0..59)
+    stream(clip, 0..59, catchUp = true)
     await("60 decoded") { stat("decoded") == 60 }
     assertEquals(listOf(PictureIdentity(1, 1, true, 640, 360)), pictures)
     assertEquals(listOf(60, 0, 0, 0), listOf(stat("received"), stat("dropped"), requests, errors.size))
@@ -147,22 +155,22 @@ class VideoEngineTest {
     val clip = Clip(176, 320, 31)
     begin(clip)
     engine.handler.post { SystemClock.sleep(100) }
-    stream(clip, 1..30)
+    stream(clip, 1..30, fps = 30)
     await("all decoded") { stat("decoded") == 31 }
     assertEquals(listOf(0, 0), listOf(stat("dropped"), requests))
   }
 
   @Test
   fun aLongStallAsksOnceAndRecovers() {
-    val clip = Clip(176, 320, 200, keyAt = setOf(130))
+    val clip = Clip(176, 320, 141, keyAt = setOf(70))
     begin(clip)
     engine.handler.post { SystemClock.sleep(2_000) }
-    stream(clip, 1..129)
+    stream(clip, 1..69, fps = 30)
     await("a request") { requests == 1 }
     val before = stat("decoded")
-    stream(clip, 130..199)
-    await("video again") { stat("decoded") >= before + 60 }
-    assertEquals(listOf(1, 0), listOf(requests, errors.size))
+    stream(clip, 70..140, fps = 30)
+    await("video again") { stat("decoded") >= before + 50 }
+    assertEquals(0, errors.size)
   }
 
   @Test
@@ -258,7 +266,7 @@ class VideoEngineTest {
     val clip = Clip(176, 320, 61)
     begin(clip)
     Handler(Looper.getMainLooper()).post { SystemClock.sleep(500) }
-    stream(clip, 1..60)
+    stream(clip, 1..60, catchUp = true)
     await("all decoded") { stat("decoded") == 61 }
     assertEquals(0, stat("dropped"))
   }

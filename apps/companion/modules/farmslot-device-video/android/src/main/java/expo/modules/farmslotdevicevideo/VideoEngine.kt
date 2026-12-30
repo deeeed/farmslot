@@ -308,10 +308,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     val lost = decoding.headMap(ptsUs)
     lost.values.forEach { mailbox.finished(it.item) }
     lost.clear()
-    if (done == null) {
-      guarded { decoder?.codec?.releaseOutputBuffer(index, false) }
-      return
-    }
+    if (done == null) return skip(index)
     mailbox.finished(done.item)
     stats.decoded(System.nanoTime() - done.submittedAt)
     everDecoded = true
@@ -338,7 +335,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   /** The gateway answers one request a second; the tick repeats one that came too early. */
   private fun askKeyframe() {
     val now = System.nanoTime()
-    if (now - askedAt < KEYFRAME_INTERVAL_MS * NS_PER_MS) return
+    if (now - askedAt < KEYFRAME_LIMIT_MS * NS_PER_MS) return
     askedAt = now
     emit(VideoEvent.NeedKeyframe)
   }
@@ -350,7 +347,7 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     val newest = ready.removeLastOrNull() ?: return
     val skipped = ready.toList()
     ready.clear()
-    skipped.forEach(::skip)
+    skipped.forEach { skip(it.index) }
     when {
       !hosted -> hold(newest)
       newest.identity != identity -> beginSwitch(newest)
@@ -360,12 +357,13 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
   }
 
   private fun hold(picture: Picture) {
-    held?.let(::skip)
+    held?.let { skip(it.index) }
     held = picture
   }
 
-  private fun skip(picture: Picture) {
-    guarded { decoder?.codec?.releaseOutputBuffer(picture.index, false) ?: Unit }
+  /** Gives a buffer back without showing it. */
+  private fun skip(index: Int) {
+    guarded { decoder?.codec?.releaseOutputBuffer(index, false) ?: Unit }
   }
 
   /** Touches stop before the new picture can appear, and resume when the system confirms it. */
@@ -462,6 +460,8 @@ internal class VideoEngine(private val emit: (VideoEvent) -> Unit) {
     const val NS_PER_MS = 1_000_000L
     const val TICK_MS = 1_000L
     /** The gateway ignores a request within a second of the last, so stay clear of timer jitter. */
+    const val KEYFRAME_LIMIT_MS = 1_020L
+    /** Above the limit: a Handler counts whole milliseconds and can fire just under its delay. */
     const val KEYFRAME_INTERVAL_MS = 1_050L
     const val PAINT_LIMIT_MS = 3_000L
     const val TRANSIENT_RETRY_MS = 100L
