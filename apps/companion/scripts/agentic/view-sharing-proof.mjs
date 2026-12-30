@@ -91,7 +91,10 @@ try {
       do {
         screen = await device.capture.snapshot({ ...selection, raw: true, depth: 40 });
         const field = screen.nodes.find((node) => node.identifier === 'worker-voice-instruction');
-        const busy = screen.nodes.some((node) => node.identifier === 'worker-voice-progress');
+        const busy = screen.nodes.some(
+          (node) =>
+            node.identifier === 'worker-voice-progress' || node.identifier === 'companion-voice-clip',
+        );
         editorReady = field?.enabled === true && !busy;
         if (editorReady) break;
         assert(
