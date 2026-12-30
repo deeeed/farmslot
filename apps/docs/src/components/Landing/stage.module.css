@@ -439,6 +439,18 @@
   }
 }
 
+/* A phone on its side: one line for the badge, so the story stays readable below the stage. */
+@media (max-width: 860px) and (max-height: 500px) {
+  .frame > p > span {
+    display: none;
+  }
+
+  .stage {
+    margin: 0.5rem auto 0;
+    max-width: calc((100vh - 13rem) / 0.92);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .machine,
   .agent,

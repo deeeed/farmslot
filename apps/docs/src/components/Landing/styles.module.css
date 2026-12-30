@@ -548,3 +548,9 @@
     margin-left: 0;
   }
 }
+
+@media (max-width: 860px) and (max-height: 500px) {
+  .stageColumn > div {
+    max-width: none;
+  }
+}
