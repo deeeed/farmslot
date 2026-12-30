@@ -1,6 +1,6 @@
 // Manual source-owner regression: two real loader processes exceed the default five-second test budget.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -45,19 +45,23 @@ test('actual retained-template byte drift refuses without changing a source sele
   // Exercise the real source verifier without rebuilding shared dist under readers.
   const runtime = path.join(temp, 'runtime');
   mkdirSync(path.join(runtime, 'dist'), { recursive: true });
-  writeFileSync(path.join(runtime, 'package.json'), '{"type":"module"}');
+  writeFileSync(
+    path.join(runtime, 'package.json'),
+    readFileSync(path.join(root, 'packages/agent-runtime/package.json')),
+  );
   const verifier = pathToFileURL(
     path.join(root, 'packages/agent-runtime/src/task-init/execution-provenance.ts'),
   ).href;
   writeFileSync(
     path.join(runtime, 'dist/index.js'),
-    `export { verifyTaskExecutionProvenance } from ${JSON.stringify(verifier)};`,
+    `export { verifyTaskExecutionProvenanceAsync, verifyTaskExecutionProvenance } from ${JSON.stringify(verifier)};`,
   );
   value.runtimeScript = path.join(runtime, 'scripts/task-init-cli.mjs');
   process.env.NODE_OPTIONS =
     `${previousNodeOptions ?? ''} --import ${import.meta.resolve('tsx')}`.trim();
   const original = await probe(value);
   assert.equal(original.status, 'verified', original.detail);
+  assert.equal(original.taskVerified, true);
   const retained = receipt.retainedInputs.find((entry) => entry.source.endsWith('/template'));
   assert.ok(retained);
   const file = path.join(retained.path, 'worker.md');
@@ -65,5 +69,6 @@ test('actual retained-template byte drift refuses without changing a source sele
   writeFileSync(file, 'Wrong selected template bytes\n');
   const result = await probe(value);
   assert.equal(result.status, 'mismatch');
+  assert.equal(result.taskVerified, undefined);
   assert.match(result.detail, /TASK_INPUT_CHANGED/);
 });
