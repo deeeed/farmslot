@@ -1,1 +1,1 @@
-- Disk alerts judge each volume by its own size: a volume is low only when it is under 100 GB and 25% free (critical: 50 GB and 15%). A small Linux root partition no longer marks a host critical while `/home` has room, and a full workload partition is no longer hidden behind it.
+- A volume smaller than 100 GB alerts by its free share: a warning under 25%, critical under 15%. Larger volumes keep the 100 GB and 50 GB limits. A small Linux root partition no longer marks a host critical while `/home` has room, and a full workload partition is no longer hidden behind it.

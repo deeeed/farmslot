@@ -38,7 +38,7 @@ export const TRIPWIRE_LIMITS = {
   diskDropRatio: 0.05,
   /** Alert when the window's rate would use up the rest of the volume this soon. */
   diskFullWithinMs: 60 * MINUTE_MS,
-  /** The same tripwire stays quiet this long after it alerted, even if it cleared meanwhile. */
+  /** A tripwire that cleared stays quiet this long after its last alert. */
   repeatAfterMs: 60 * MINUTE_MS,
 } as const;
 
@@ -170,8 +170,9 @@ export class SloTripwires {
         'event-loop',
         `the event loop stalled over ${TRIPWIRE_LIMITS.loopLagSeconds}s in ${percent(loop)}% of seconds`,
       );
-    const waiters =
-      (current.nodeWaitSeconds - base.nodeWaitSeconds) / (TRIPWIRE_LIMITS.rpcWindowMs / 1000);
+    // Spread over a whole window at least, and longer when polls came late.
+    const spanMs = Math.max(TRIPWIRE_LIMITS.rpcWindowMs, now - base.at);
+    const waiters = (current.nodeWaitSeconds - base.nodeWaitSeconds) / (spanMs / 1000);
     if (waiters >= TRIPWIRE_LIMITS.nodeWaiters)
       queue.set(
         'node-wait',
@@ -226,13 +227,15 @@ export class SloTripwires {
     now: number,
     summary: (list: string) => string,
   ): void {
+    for (const [key, at] of this.alertedAt)
+      if (now - at >= TRIPWIRE_LIMITS.repeatAfterMs) this.alertedAt.delete(key);
     const fresh: string[] = [];
     for (const [subject, text] of breaches) {
       const key = `${type}:${subject}`;
       if (this.tripped.has(key)) continue;
+      // Still inside the quiet hour: not tripped yet, so a breach that lasts alerts after it.
+      if (this.alertedAt.has(key)) continue;
       this.tripped.add(key);
-      const last = this.alertedAt.get(key);
-      if (last !== undefined && now - last < TRIPWIRE_LIMITS.repeatAfterMs) continue;
       this.alertedAt.set(key, now);
       fresh.push(text);
     }

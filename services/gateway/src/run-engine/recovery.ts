@@ -59,6 +59,7 @@ import { withSourcePlanning } from '../sources/runtime.js';
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
 import * as orphanHold from './orphan-owner-hold.js';
+import { REFUSED_TRIAL_CLEANUP_OWED } from './orphan-owner-hold.js';
 import { logOrphanReset, resetOrphanedSlot } from './orphan-slot-reset.js';
 import { pinnedDispatchRefusal } from './pinned-prepare.js';
 import {
@@ -1672,6 +1673,7 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
         : undefined;
     if (activeSlotIds.has(slot.slot) && !blockedOwner && !(await heldOnlyForPendingPins(slot)))
       continue;
+    if (await orphanHold.foreignWorkerOnSlot(deps, slot.slot)) continue;
     const workspaceRecovery = await deps.readSlotField(slot.slot, 'workspace_recovery');
     if (workspaceRecovery && typeof workspaceRecovery === 'object') {
       // Restart turns a live recovery fence into a failed hold and never advertises an
@@ -1961,8 +1963,7 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
     const { ownerId, owner, hold } = await orphanHold.resolveOrphanSlotHold(deps, slot.slot);
     if (hold) {
       console.log(`[run-engine] reconcile: ${slot.slot} ${hold}`);
-      if (owner && hold === orphanHold.REFUSED_TRIAL_CLEANUP_OWED)
-        deps.finishRefusedTrialCleanup?.(owner);
+      if (owner && hold === REFUSED_TRIAL_CLEANUP_OWED) deps.finishRefusedTrialCleanup?.(owner);
       continue;
     }
     logOrphanReset(slot, await resetOrphanedSlot(deps, slot, ownerId));

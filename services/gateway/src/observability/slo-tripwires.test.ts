@@ -96,8 +96,8 @@ test('a runaway list payload alerts once, clears, and waits before it may alert 
   poll(20, respond(31 * MIB));
   assert.equal(alerts.length, 1);
 
-  poll(120, respond(2 * MIB));
-  poll(5, respond(31 * MIB));
+  // It never stopped: once the quiet hour ends it alerts again, once.
+  poll(120, respond(31 * MIB));
   assert.equal(alerts.length, 2);
 });
 
@@ -109,7 +109,7 @@ test('slow reads alert by share of calls; slow commands and client reports do no
       { method, action_class: 'interactive-read', ...extra },
       seconds,
     );
-  poll(10, () => {
+  poll(15, () => {
     call('slot.release', 60, { action_class: 'gate-action' });
     call('fleet.status', 9, { side: 'companion' });
     // One slow call in ten stays under the share.
@@ -143,6 +143,17 @@ test('event-loop stalls and requests waiting for a node share one queue alert', 
       'Gateway under queue pressure in the last 5 minutes: the event loop stalled over 0.5s in 50% of seconds, on average 5.0 requests waited for a node to reconnect',
     ],
   ]);
+});
+
+test('late polls spread node waits over the time that really passed', () => {
+  const metrics = new PerformanceRecorder('gateway');
+  const alerts: string[] = [];
+  const tripwires = new SloTripwires(metrics, (_type, summary) => alerts.push(summary));
+  tripwires.checkRpc(0);
+  // Two requests waiting on average, over ten minutes between polls.
+  metrics.increment('farmslot_node_wait_seconds_total', { kind: 'node' }, 1200);
+  tripwires.checkRpc(10 * 60_000);
+  assert.deepEqual(alerts, []);
 });
 
 test('a reset recorder starts a new baseline', async () => {

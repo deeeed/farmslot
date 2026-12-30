@@ -10,21 +10,25 @@ export const DISK_WARN_FREE_BYTES = 100 * DISK_GB;
 /** Free space under which a node shows a critical disk alert. */
 export const DISK_CRITICAL_FREE_BYTES = 50 * DISK_GB;
 /**
- * The same limits as a share of the volume. A volume alerts only when it is low by both
- * measures, so a small root partition is judged by its own size.
+ * Limits for a volume too small to ever reach the byte limits, like a separate Linux root
+ * partition: the free share of its own size.
  */
-export const DISK_WARN_FREE_RATIO = 0.25;
-export const DISK_CRITICAL_FREE_RATIO = 0.15;
+export const SMALL_DISK_WARN_FREE_RATIO = 0.25;
+export const SMALL_DISK_CRITICAL_FREE_RATIO = 0.15;
 /** Free space a node keeps before it takes a new dispatch, unless the gateway configures another floor. */
 export const DISPATCH_DISK_FLOOR_DEFAULT_GB = 50;
 
 export type DiskAlertLevel = 'ok' | 'warn' | 'critical';
 
-/** Without a volume size only the absolute limits apply. */
+const isSmallVolume = (totalBytes: number) => totalBytes < DISK_WARN_FREE_BYTES;
+
+/** Without a volume size the byte limits apply. */
 export function diskAlertLevel(freeBytes: number, totalBytes = Infinity): DiskAlertLevel {
-  if (freeBytes < Math.min(DISK_CRITICAL_FREE_BYTES, totalBytes * DISK_CRITICAL_FREE_RATIO))
-    return 'critical';
-  if (freeBytes < Math.min(DISK_WARN_FREE_BYTES, totalBytes * DISK_WARN_FREE_RATIO)) return 'warn';
+  const [warn, critical] = isSmallVolume(totalBytes)
+    ? [totalBytes * SMALL_DISK_WARN_FREE_RATIO, totalBytes * SMALL_DISK_CRITICAL_FREE_RATIO]
+    : [DISK_WARN_FREE_BYTES, DISK_CRITICAL_FREE_BYTES];
+  if (freeBytes < critical) return 'critical';
+  if (freeBytes < warn) return 'warn';
   return 'ok';
 }
 
@@ -43,11 +47,6 @@ export interface MachineDiskStatus {
 
 const LEVEL_RANK = { ok: 0, warn: 1, critical: 2 } as const;
 
-/** Too small for the absolute limits to mean anything, like a separate Linux root partition. */
-function isSmallVolume(volume: NodeDiskVolume): boolean {
-  return volume.totalBytes < DISK_WARN_FREE_BYTES;
-}
-
 /**
  * The volume a machine's disk status describes: the worst alert first. At the same level a
  * workload-sized volume comes before a small system partition, then the least free one.
@@ -58,7 +57,7 @@ function reportedVolume(volumes: readonly NodeDiskVolume[]): NodeDiskVolume | un
   return [...volumes].sort(
     (a, b) =>
       rank(b) - rank(a) ||
-      Number(isSmallVolume(a)) - Number(isSmallVolume(b)) ||
+      Number(isSmallVolume(a.totalBytes)) - Number(isSmallVolume(b.totalBytes)) ||
       a.freeBytes - b.freeBytes,
   )[0];
 }

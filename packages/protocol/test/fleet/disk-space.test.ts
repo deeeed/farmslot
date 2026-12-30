@@ -20,10 +20,12 @@ test('disk alert thresholds: warn under 100 GB, critical under 50 GB', () => {
   assert.equal(diskAlertLevel(0), 'critical');
 });
 
-test('a volume alerts only when it is low by bytes and by share', () => {
+test('a small volume is judged by share, every other one by free bytes', () => {
   // A 995 GB macOS volume keeps the absolute limits.
   assert.equal(diskAlertLevel(51 * GB, 995 * GB), 'warn');
   assert.equal(diskAlertLevel(45 * GB, 995 * GB), 'critical');
+  // Any volume that could hold the byte limits keeps them, matching the dispatch floor.
+  assert.equal(diskAlertLevel(40 * GB, 150 * GB), 'critical');
   // A 42 GB Linux root is judged by its own size.
   assert.equal(diskAlertLevel(16 * GB, 42 * GB), 'ok');
   assert.equal(diskAlertLevel(9 * GB, 42 * GB), 'warn');
