@@ -9,7 +9,7 @@
 // the memory on a longer clip, and cancels one half way.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -19,7 +19,8 @@ const cdpPort = Number((process.env.FARMSLOT_CDP_PORT ??= '9391'));
 const longWav = process.env.DICTATION_LONG_WAV;
 const here = import.meta.dirname;
 const clip = path.join(here, '../ui/src/assets/voice-test.wav');
-const HEARD = /please report current status/i;
+/** Said twice, so the text cannot come from the clip that Settings tests with. */
+const HEARD = /please report current status\W+please report current status/i;
 const FROM_GATEWAY = 'The gateway wrote this.';
 
 const { CdpSession, CdpWebPage } =
@@ -29,6 +30,14 @@ const { driver, env, inPage, log, resize, runProof, startGateway, stopGateway, u
 const origin = url.replace('ws:', 'http:');
 
 const profile = mkdtempSync(path.join(tmpdir(), 'dictation-chrome-'));
+const microphone = path.join(profile, 'microphone.wav');
+const wav = readFileSync(clip);
+const data = wav.indexOf('data');
+const speech = wav.subarray(data + 8);
+const header = Buffer.from(wav.subarray(0, data + 8));
+header.writeUInt32LE(speech.length * 2, data + 4);
+header.writeUInt32LE(header.length + speech.length * 2 - 8, 4);
+writeFileSync(microphone, Buffer.concat([header, speech, speech]));
 const chrome = spawn(
   process.env.FARMSLOT_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   [
@@ -38,7 +47,7 @@ const chrome = spawn(
     '--no-first-run',
     '--use-fake-device-for-media-stream',
     // Plays once from the start for every recording, then silence.
-    `--use-file-for-fake-audio-capture=${clip}%noloop`,
+    `--use-file-for-fake-audio-capture=${microphone}%noloop`,
     // Chrome's sandboxed audio process cannot read that file and would record silence.
     '--disable-features=AudioServiceSandbox,AudioServiceOutOfProcess',
     '--host-resolver-rules=MAP cdn.jsdelivr.net ~NOTFOUND',
@@ -67,6 +76,7 @@ async function openPage() {
   const page = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
   const errors = [];
   const downloads = [];
+  const uploads = [];
   for (const domain of ['Runtime', 'Log', 'Network', 'Page'])
     await page.session.call(`${domain}.enable`);
   await page.session.call('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -82,8 +92,9 @@ async function openPage() {
   });
   page.session.on('Network.requestWillBeSent', ({ request }) => {
     if (request.url.includes('huggingface.co')) downloads.push(request.url);
+    if (request.url.includes('/api/voice/')) uploads.push(request.url);
   });
-  return { browser, page, errors, downloads, drive: driver(page, STATE) };
+  return { browser, page, errors, downloads, uploads, drive: driver(page, STATE) };
 }
 
 const STATE = `const composer=id('native-message');
@@ -134,7 +145,7 @@ async function press(page, name) {
 async function speak({ drive }) {
   await drive.click(MIC);
   await drive.reach((s) => s.recording, 'recording');
-  await delay(2_600);
+  await delay(4_300);
 }
 
 async function dictate(context, wanted) {
@@ -236,6 +247,46 @@ async function cancelAndErrors(context) {
   return { denied: denied.bar };
 }
 
+/** Another tab changes the choice or deletes the model while this one shows or uses them. */
+async function otherTabs(context) {
+  const { browser, page, drive } = context;
+  const { targetId } = await browser.call('Target.createTarget', { url: `${origin}/health` });
+  const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+  const other = await CdpWebPage.connectToTarget(targets.find((target) => target.id === targetId));
+  try {
+    const model = 'farmslot-voice-model';
+    await until(
+      () => other.evaluate('location.pathname==="/health"').catch(() => false),
+      'the other tab',
+    );
+    const before = (await drive.state()).draft;
+    await speak(context);
+    const deleted = `navigator.locks.request('${model}',()=>caches.delete('${model}'))`;
+    assert.equal(await other.evaluate(deleted), true);
+    await press(page, 'native-voice-stop');
+    const kept = await drive.reach((s) => s.draft !== before && !s.bar, 'the held recording');
+    assert.match(kept.draft.slice(before.length), HEARD);
+    await drive.click(MIC);
+    await drive.reach((s) => s.model === 'missing', 'the model request again');
+    await drive.click(ID('local-voice-download'));
+    await drive.reach((s) => s.model === 'ready', 'the model again', 180_000);
+    // Damage the saved model: it is refused and removed, not loaded.
+    await other.evaluate(`(async()=>{const c=await caches.open('${model}');
+      const [k]=await c.keys();await c.put(k,new Response(new Uint8Array(33400935)));return true;})()`);
+    await drive.click(ID('native-voice-model-close'));
+    await drive.click(MIC);
+    const damaged = await drive.reach((s) => s.modelError, 'a damaged model');
+    assert.match(damaged.modelError, /damaged/);
+    await drive.click(ID('local-voice-download'));
+    await drive.reach((s) => s.model === 'ready', 'the repaired model', 180_000);
+    await drive.click(ID('native-voice-model-close'));
+    return { deletedWhileRecording: 'kept', damaged: damaged.modelError };
+  } finally {
+    other.session.close();
+    await browser.call('Target.closeTarget', { targetId });
+  }
+}
+
 /** Calls the page's own engine module on a long clip. */
 async function longClip({ browser, page }) {
   if (!longWav) return null;
@@ -254,12 +305,14 @@ async function longClip({ browser, page }) {
   await page.evaluate(`void (window.longClip=(async()=>{
     const name=performance.getEntriesByType('resource').map(e=>e.name).find(n=>/tinyasr-runtime-.*js$/.test(n));
     const engine=Object.values(await import(name)).find(v=>typeof v==='function');
+    const cache=await caches.open('farmslot-voice-model');
+    const [model,vad]=await Promise.all((await cache.keys()).map(async k=>new Uint8Array(await (await cache.match(k)).arrayBuffer())));
     const wav=new Blob([Uint8Array.from(atob(${JSON.stringify(readFileSync(longWav).toString('base64'))}),c=>c.charCodeAt(0))]);
-    const result=await engine(wav);
+    const result=await engine({model,vad},wav);
     const abort=new AbortController();
     setTimeout(()=>abort.abort(),result.loadMs+result.processingMs/3);
     const since=performance.now();
-    const cancelled=await engine(wav,abort.signal).then(()=>'finished',e=>e.message);
+    const cancelled=await engine({model,vad},wav,abort.signal).then(()=>'finished',e=>e.message);
     return {...result,cancelled,cancelledAfterMs:performance.now()-since};
   })().then(r=>window.longResult=r,e=>window.longResult={error:String(e)}))`);
   const result = await until(() => page.evaluate('window.longResult'), 'the long clip', 90_000);
@@ -284,13 +337,24 @@ async function gatewaySpeech(context) {
   const gateway = await dictate(context, /The gateway wrote this\./);
   assert.ok(provider.received > 1_000, 'the gateway sent the recording on');
   await drive.shot('6-both-engines');
+  // On device was chosen but does not run here any more: nothing may go to the gateway unasked.
+  const without = await page.session.call('Page.addScriptToEvaluateOnNewDocument', {
+    source: `delete window.DecompressionStream;localStorage.setItem('farmslot.cc.voiceEngine','local')`,
+  });
+  await reload(context);
+  const stuck = await drive.reach((s) => s.engines.length === 2, 'a choice to make', 60_000);
+  assert.deepEqual([stuck.mic, stuck.engines], [null, ['local*', 'gateway']]);
+  await page.session.call('Page.removeScriptToEvaluateOnNewDocument', without);
+  await page.evaluate("localStorage.removeItem('farmslot.cc.voiceEngine')");
+  await reload(context);
+  await drive.reach((s) => s.engines[1] === 'gateway*' && !s.micDisabled, 'both engines', 60_000);
   await drive.click(ID('native-voice-dictate-engine-local'));
   await drive.reach((s) => s.engines[0] === 'local*', 'the on-device engine');
   await reload(context);
   await drive.reach((s) => s.engines[0] === 'local*' && !s.micDisabled, 'the kept choice', 60_000);
-  provider.received = 0;
+  context.uploads.length = 0;
   const local = await dictate(context, HEARD);
-  assert.equal(provider.received, 0, 'on-device audio is not sent');
+  assert.deepEqual(context.uploads, [], 'on-device audio is not sent');
   await resize(page, 390, 844, true);
   await drive.shot('7-both-engines-390');
   await resize(page, 1440, 900, false);
@@ -365,7 +429,9 @@ async function prove({ create, token }) {
       'the shell worker keeps the engine served by the gateway',
     );
     results.errors = await step('cancel and refusals', cancelAndErrors);
+    results.races = await step('other tabs', otherTabs);
     results.long = await step('long clip', longClip);
+    downloads.length = 0; // The repaired model.
     results.gateway = await step('gateway speech', gatewaySpeech);
     assert.deepEqual(downloads, [], 'the model is never downloaded again');
     results.settings = await step('settings', settings);

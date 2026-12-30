@@ -449,8 +449,7 @@ export function renderNewSessionView(host: NativeSessionViewState) {
         target: 'new-prompt',
         disabled: host.busy || !host.connected,
         testId: 'native-new-voice-dictate',
-        onStart: (engine) => void startVoiceDictation(host, 'new-prompt', engine),
-        onEngineChosen: () => host.requestUpdate(),
+        onStart: (engine) => startVoiceDictation(host, 'new-prompt', engine),
       })}
     </div>
   </section>`;

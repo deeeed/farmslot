@@ -340,8 +340,7 @@ function renderComposerActions(
       target: 'draft',
       disabled: composerDisabled,
       testId: 'native-voice-dictate',
-      onStart: (engine) => void startVoiceDictation(host, 'draft', engine),
-      onEngineChosen: () => host.requestUpdate(),
+      onStart: (engine) => startVoiceDictation(host, 'draft', engine),
     })}
     ${canClose
       ? html`<button

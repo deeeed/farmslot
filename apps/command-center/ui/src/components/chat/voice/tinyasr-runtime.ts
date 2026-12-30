@@ -1,7 +1,7 @@
 // The TinyASR engine. Import it only with `import()`: it brings the worker source along.
 import TinyAsr, { configureTinyAsrWeb, TinyAsrError } from '@siteed/tinyasr.rn';
 
-import { localVoiceModel } from './tinyasr-model.js';
+import type { LocalVoiceModelFiles } from './tinyasr-model.js';
 
 declare const __FARMSLOT_TINYASR_WASM_DIR__: string;
 
@@ -16,23 +16,22 @@ configureTinyAsrWeb({
 
 export interface OnDeviceTranscription {
   text: string;
-  /** Reading, checking, unpacking and loading the model. */
+  /** Unpacking and loading the model. */
   loadMs: number;
   audioMs: number;
   processingMs: number;
 }
 
 /**
- * Loads the model, reads `audio` or the address it names, transcribes and unloads it, so its memory is only held while it is used. The
+ * Loads the model from its files, reads `audio` or the address it names, transcribes and unloads it, so its memory is only held while it is used. The
  * worker stops an aborted transcription; an abort while loading takes effect once that ends.
  */
 export async function transcribeOnDevice(
+  files: LocalVoiceModelFiles,
   audio: Blob | string,
   signal?: AbortSignal,
 ): Promise<OnDeviceTranscription> {
   const started = performance.now();
-  const files = await localVoiceModel.read();
-  signal?.throwIfAborted();
   try {
     const model = await TinyAsr.loadModel(files);
     const loadMs = performance.now() - started;

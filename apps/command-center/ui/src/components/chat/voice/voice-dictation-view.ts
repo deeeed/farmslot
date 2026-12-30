@@ -73,17 +73,39 @@ const ENGINE_HINTS: Readonly<Record<VoiceEngineId, string>> = {
   gateway: 'Send the recording to the speech-to-text service of the gateway',
 };
 
-export function renderVoiceDictationButton(params: {
+interface VoiceButtonParams {
   engines: readonly VoiceEngine[];
   controller: VoiceDictationController;
   target: VoiceDictationTarget;
   disabled: boolean;
   testId: string;
   onStart: (engine: VoiceEngine) => void;
-  onEngineChosen: () => void;
-}): TemplateResult | typeof nothing {
+}
+
+const ENGINE_IDS: readonly VoiceEngineId[] = ['local', 'gateway'];
+
+function renderEngineButtons(params: VoiceButtonParams, value: VoiceEngineId) {
+  return renderChoiceButtons<VoiceEngineId>({
+    options: ENGINE_IDS,
+    value,
+    unavailable: ENGINE_IDS.filter((id) => !params.engines.some((engine) => engine.id === id)),
+    labels: VOICE_ENGINE_LABELS,
+    titles: ENGINE_HINTS,
+    ariaLabel: 'Voice dictation engine',
+    testId: `${params.testId}-engine`,
+    keys: true,
+    disabled: params.disabled,
+    onSelect: (id) => void saveVoiceEngineChoice(id),
+  });
+}
+
+export function renderVoiceDictationButton(
+  params: VoiceButtonParams,
+): TemplateResult | typeof nothing {
+  if (params.engines.length === 0) return nothing;
   const engine = selectVoiceEngine(params.engines);
-  if (!engine) return nothing;
+  // On device was chosen and does not run here now: only a new choice may use the gateway.
+  if (!engine) return renderEngineButtons(params, 'local');
   const isTarget = params.controller.target === params.target;
   const isRecording = isTarget && params.controller.phase === 'recording';
   const isBusy =
@@ -110,7 +132,9 @@ export function renderVoiceDictationButton(params: {
       if (isRecording) {
         void params.controller.stop();
       } else {
-        params.onStart(engine);
+        // The choice may have changed elsewhere since this button was drawn; show it instead.
+        if (selectVoiceEngine(params.engines)?.id === engine.id) params.onStart(engine);
+        else params.controller.showChoice();
       }
     }}
   >
@@ -121,22 +145,7 @@ export function renderVoiceDictationButton(params: {
         : 'Mic'}
   </button>`;
   if (params.engines.length < 2 || params.controller.active) return button;
-  return html`${button}${renderChoiceButtons<VoiceEngineId>({
-    options: params.engines.map(({ id }) => id),
-    value: engine.id,
-    labels: VOICE_ENGINE_LABELS,
-    titles: ENGINE_HINTS,
-    ariaLabel: 'Voice dictation engine',
-    testId: `${params.testId}-engine`,
-    keys: true,
-    disabled: params.disabled,
-    onSelect: (id) => {
-      saveVoiceEngineChoice(id);
-      // The model request belongs to the engine that was chosen before.
-      if (params.controller.phase === 'needs_model') params.controller.cancel();
-      params.onEngineChosen();
-    },
-  })}`;
+  return html`${button}${renderEngineButtons(params, engine.id)}`;
 }
 
 export function renderVoiceDictationBar(params: {

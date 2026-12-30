@@ -36,7 +36,9 @@ export class LocalVoiceModelElement extends LitElement {
     this.testResult = null;
     try {
       const { transcribeOnDevice } = await import('./tinyasr-runtime.js');
-      const heard = await transcribeOnDevice(TEST_CLIP_URL);
+      const files = await localVoiceModel.read();
+      if (!files) return; // The model's own state now says what is wrong.
+      const heard = await transcribeOnDevice(files, TEST_CLIP_URL);
       const ok = words(heard.text) === words(TEST_CLIP_TEXT);
       const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
       this.testResult = {

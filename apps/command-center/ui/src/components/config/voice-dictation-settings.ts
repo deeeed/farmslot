@@ -9,6 +9,7 @@ import {
   isLocalVoiceSupported,
   saveVoiceEngineChoice,
   selectVoiceEngine,
+  subscribeVoiceEngineChoice,
   VOICE_ENGINE_LABELS,
   type VoiceEngineId,
 } from '../chat/voice/voice-engine.js';
@@ -20,6 +21,7 @@ const ENGINE_IDS: readonly VoiceEngineId[] = ['local', 'gateway'];
 export class VoiceDictationSettings extends LitElement {
   @state() private error = '';
   private stopConnection?: () => void;
+  private stopChoice?: () => void;
 
   // Light DOM so the config panel styles apply.
   protected override createRenderRoot() {
@@ -30,18 +32,19 @@ export class VoiceDictationSettings extends LitElement {
     super.connectedCallback();
     // The gateway names its speech-to-text when it connects.
     this.stopConnection = gateway.onConnectionChange(() => this.requestUpdate());
+    this.stopChoice = subscribeVoiceEngineChoice(() => this.requestUpdate());
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.stopConnection?.();
+    this.stopChoice?.();
   }
 
   private choose(id: VoiceEngineId): void {
     this.error = saveVoiceEngineChoice(id)
       ? ''
       : 'This browser blocks storage, so the choice was not saved.';
-    this.requestUpdate();
   }
 
   protected override render() {

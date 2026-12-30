@@ -248,13 +248,14 @@ test('VoiceDictationController surfaces gateway errors cleanly and cancel stops 
   assert.equal(harness.getStoppedTracks(), 2);
 });
 
-test('the chosen engine is used, then the one that works; no choice keeps the gateway', () => {
+test('an on-device choice never falls back to the gateway; no choice keeps the gateway', () => {
   const gateway = gatewayVoiceEngine(ENABLED_CAPABILITY);
   const both = [localVoiceEngine, gateway];
   assert.equal(selectVoiceEngine(both, null), gateway);
   assert.equal(selectVoiceEngine(both, 'local'), localVoiceEngine);
   assert.equal(selectVoiceEngine([localVoiceEngine], 'gateway'), localVoiceEngine);
   assert.equal(selectVoiceEngine([localVoiceEngine], null), localVoiceEngine);
+  assert.equal(selectVoiceEngine([gateway], 'local'), undefined, 'never sent away unasked');
   assert.equal(selectVoiceEngine([], 'local'), undefined);
 });
 

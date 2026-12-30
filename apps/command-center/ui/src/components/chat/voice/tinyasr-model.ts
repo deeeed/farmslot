@@ -30,6 +30,19 @@ export const TINYASR_ENGLISH_SIZE = `${Math.round(TINYASR_ENGLISH_BYTES / 1e6)} 
 /** Not a `farmslot-shell:` name: the shell worker drops those with every build. */
 const CACHE = 'farmslot-voice-model';
 
+/** One tab at a time reads, saves or deletes the files, so a check never acts on another's copy. */
+async function withCacheLock<T>(work: () => Promise<T>): Promise<T> {
+  return await navigator.locks.request(CACHE, work);
+}
+
+const isHeld = async (cache: Cache): Promise<boolean> =>
+  (await Promise.all(FILES.map((file) => cache.match(file.url)))).every(Boolean);
+
+export interface LocalVoiceModelFiles {
+  model: Uint8Array;
+  vad: Uint8Array;
+}
+
 export type LocalVoiceModelState =
   | { status: 'checking' }
   | { status: 'missing'; error?: string }
@@ -93,22 +106,16 @@ class LocalVoiceModel {
   }
 
   /** Looks in the cache again: another tab or the browser may have changed it. */
-  async refresh(): Promise<boolean> {
-    if (this.abort) return false;
-    let held: boolean;
+  async refresh(): Promise<void> {
+    let next: LocalVoiceModelState;
     try {
-      const cache = await caches.open(CACHE);
-      const matches = await Promise.all(FILES.map((file) => cache.match(file.url)));
-      held = matches.every(Boolean);
+      const held = await withCacheLock(async () => isHeld(await caches.open(CACHE)));
+      next = { status: held ? 'ready' : 'missing' };
     } catch (error) {
-      if (!this.abort) this.set({ status: 'missing', error: storageProblem(error) });
-      return false;
+      next = { status: 'missing', error: storageProblem(error) };
     }
-    if (this.abort) return false;
-    // Keeps the reason a download failed on screen.
-    if (held) this.set({ status: 'ready' });
-    else if (this.current.status !== 'missing') this.set({ status: 'missing' });
-    return held;
+    // A download that started meanwhile reports for itself, and the reason one failed stays.
+    if (!this.abort && next.status !== this.current.status) this.set(next);
   }
 
   async download(): Promise<void> {
@@ -118,18 +125,26 @@ class LocalVoiceModel {
     this.set({ status: 'downloading', receivedBytes: 0 });
     let next: LocalVoiceModelState = { status: 'ready' };
     try {
-      const cache = await caches.open(CACHE);
+      const files: { url: string; bytes: Uint8Array<ArrayBuffer> }[] = [];
       let finished = 0;
       for (const file of FILES) {
-        if (!(await cache.match(file.url))) {
-          const bytes = await fetchPinned(file, abort.signal, (received) =>
-            this.set({ status: 'downloading', receivedBytes: finished + received }),
-          );
-          abort.signal.throwIfAborted();
-          await cache.put(file.url, new Response(bytes));
-        }
+        const bytes = await fetchPinned(file, abort.signal, (received) =>
+          this.set({ status: 'downloading', receivedBytes: finished + received }),
+        );
+        files.push({ url: file.url, bytes });
         finished += file.bytes;
       }
+      abort.signal.throwIfAborted();
+      // Both or neither: half a model would take space that Delete does not offer to free.
+      await withCacheLock(async () => {
+        try {
+          const cache = await caches.open(CACHE);
+          for (const { url, bytes } of files) await cache.put(url, new Response(bytes));
+        } catch (error) {
+          await caches.delete(CACHE);
+          throw error;
+        }
+      });
     } catch (error) {
       next = abort.signal.aborted
         ? { status: 'missing' }
@@ -146,30 +161,42 @@ class LocalVoiceModel {
   async remove(): Promise<void> {
     if (this.abort) return;
     try {
-      await caches.delete(CACHE);
+      await withCacheLock(() => caches.delete(CACHE));
       this.set({ status: 'missing' });
     } catch (error) {
       this.set({ status: 'missing', error: storageProblem(error) });
     }
   }
 
-  /** The packed files, checked against their pins again because storage can be damaged. */
-  async read(): Promise<{ model: Uint8Array; vad: Uint8Array }> {
-    const cache = await caches.open(CACHE);
-    const read = async (file: PinnedFile): Promise<Uint8Array> => {
-      const held = await cache.match(file.url);
-      const bytes = held && new Uint8Array(await held.arrayBuffer());
-      if (bytes && (await matchesPin(bytes, file))) return bytes;
-      await cache.delete(file.url);
-      const error = 'The English voice model is missing or damaged. Download it again.';
-      this.set({ status: 'missing', error });
-      throw new Error(error);
-    };
-    const [model, vad] = await Promise.all([
-      read(TINYASR_ENGLISH_FILES.model),
-      read(TINYASR_ENGLISH_FILES.vad),
-    ]);
-    return { model, vad };
+  /**
+   * The packed files, checked against their pins again because storage can be damaged. `null` when
+   * they must be downloaded; the state then says why.
+   */
+  async read(): Promise<LocalVoiceModelFiles | null> {
+    if (this.abort) return null;
+    const files = await withCacheLock(async () => {
+      const cache = await caches.open(CACHE);
+      if (!(await isHeld(cache))) return null;
+      const read = async (file: PinnedFile): Promise<Uint8Array | null> => {
+        const bytes = new Uint8Array((await (await cache.match(file.url))?.arrayBuffer()) ?? []);
+        return (await matchesPin(bytes, file)) ? bytes : null;
+      };
+      const [model, vad] = await Promise.all([
+        read(TINYASR_ENGLISH_FILES.model),
+        read(TINYASR_ENGLISH_FILES.vad),
+      ]);
+      if (model && vad) return { model, vad };
+      await caches.delete(CACHE);
+      return 'damaged' as const;
+    });
+    if (files && files !== 'damaged') return files;
+    if (files === 'damaged')
+      this.set({
+        status: 'missing',
+        error: 'The saved voice model is damaged. Download it again.',
+      });
+    else if (!this.abort && this.current.status !== 'missing') this.set({ status: 'missing' });
+    return null;
   }
 }
 

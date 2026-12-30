@@ -1,6 +1,10 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
-import type { VoiceEngine } from './voice/voice-engine.js';
+import {
+  subscribeVoiceEngineChoice,
+  type TranscribeVoice,
+  type VoiceEngine,
+} from './voice/voice-engine.js';
 import {
   type MediaRecorderLike,
   type MediaStreamLike,
@@ -59,6 +63,8 @@ export class VoiceDictationController<
   private chunks: Blob[] = [];
   private activeMimeType = 'audio/webm';
   private activeEngine: VoiceEngine | null = null;
+  private transcribe: TranscribeVoice | null = null;
+  private stopChoice?: () => void;
   private activeOnTranscript: ((text: string) => void) | null = null;
   private maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
   private abortController: AbortController | null = null;
@@ -69,9 +75,16 @@ export class VoiceDictationController<
     host.addController(this);
   }
 
-  hostConnected(): void {}
+  hostConnected(): void {
+    this.stopChoice = subscribeVoiceEngineChoice(() => {
+      // The request for a model belongs to the engine that was chosen before.
+      if (this.phase === 'needs_model') this.cancel();
+      this.updateHost();
+    });
+  }
 
   hostDisconnected(): void {
+    this.stopChoice?.();
     this.cancel();
   }
 
@@ -84,6 +97,11 @@ export class VoiceDictationController<
   /** The engine of the running dictation. */
   get engineId(): VoiceEngine['id'] | null {
     return this.active ? (this.activeEngine?.id ?? null) : null;
+  }
+
+  /** Draws the engine that is chosen now. */
+  showChoice(): void {
+    this.updateHost();
   }
 
   private updateHost(): void {
@@ -118,15 +136,6 @@ export class VoiceDictationController<
     this.stream = null;
   }
 
-  /** Asks for the on-device model before anything is recorded. */
-  requestModel(target: VoiceDictationTarget): void {
-    if (this.active) return;
-    this.phase = 'needs_model';
-    this.target = target;
-    this.error = null;
-    this.updateHost();
-  }
-
   private fail(message: string): void {
     this.phase = 'error';
     this.error = message;
@@ -156,6 +165,22 @@ export class VoiceDictationController<
     this.activeOnTranscript = onTranscript;
     this.chunks = [];
     this.updateHost();
+
+    let transcribe: TranscribeVoice | null;
+    try {
+      transcribe = await engine.prepare();
+    } catch (err) {
+      if (currentOp !== this.opId) return;
+      this.fail(`Could not start dictation: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    if (currentOp !== this.opId) return;
+    if (!transcribe) {
+      this.phase = 'needs_model';
+      this.updateHost();
+      return;
+    }
+    this.transcribe = transcribe;
 
     let opened: Awaited<ReturnType<typeof capture.open>>;
     try {
@@ -213,12 +238,12 @@ export class VoiceDictationController<
   }
 
   async stop(): Promise<void> {
-    if (this.phase !== 'recording' || !this.recorder || !this.activeEngine) return;
+    const { transcribe, activeEngine: engine } = this;
+    if (this.phase !== 'recording' || !this.recorder || !engine || !transcribe) return;
 
     const currentOp = this.opId;
     const recorder = this.recorder;
     const stream = this.stream;
-    const engine = this.activeEngine;
     const onTranscript = this.activeOnTranscript;
 
     this.clearTimers();
@@ -278,7 +303,7 @@ export class VoiceDictationController<
     const abortController = new AbortController();
     this.abortController = abortController;
     try {
-      const text = (await engine.transcribe(blob, abortController.signal)).trim();
+      const text = (await transcribe(blob, abortController.signal)).trim();
       if (currentOp !== this.opId) return;
       if (!text) {
         this.fail('No speech detected. Try again.');
@@ -308,6 +333,7 @@ export class VoiceDictationController<
     this.chunks = [];
     this.activeOnTranscript = null;
     this.activeEngine = null;
+    this.transcribe = null;
     const changed =
       this.phase !== 'idle' ||
       this.error !== null ||
