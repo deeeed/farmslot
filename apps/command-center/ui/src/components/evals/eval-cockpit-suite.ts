@@ -57,17 +57,16 @@ export abstract class EvalCockpitSuite extends EvalCockpitArms {
 
   protected _loadEvalPackageForRun(run: RunListRow): void {
     if (this.mock) return;
-    const link = run.engineState?.evalExperiment;
-    if (!link?.packagePath) return;
-    const revision = `${run.id}:${run.updatedAt}:${link.packagePath}`;
-    const cached = this._evalPackageSnapshots.get(link.packagePath);
+    if (!run.engineState?.evalExperiment) return;
+    const revision = `${run.id}:${run.updatedAt}`;
+    const cached = this._evalPackageSnapshots.get(run.id);
     if (cached?.revision === revision) return;
     if (this._evalPackageLoads.has(revision)) return;
     this._evalPackageLoads.add(revision);
     const suite = this._suiteRevision;
     const applyStored = (result: EvalTrialResultGetResult) => {
       if (suite !== this._suiteRevision) return;
-      this._evalPackageSnapshots.set(result.candidatePackagePath, {
+      this._evalPackageSnapshots.set(run.id, {
         revision,
         pkg: result.candidatePackage,
         packagePath: result.candidatePackagePath,

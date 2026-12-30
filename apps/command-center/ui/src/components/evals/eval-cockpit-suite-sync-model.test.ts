@@ -201,7 +201,7 @@ test('syncEvalSuiteCellsFromRuns hydrates cached package cells and reports match
     cells: [makeCell({ cellId: 'matched' }), unchanged],
     runs: [matchingRun, unrelatedRun],
     packageSnapshots: new Map([
-      ['/tmp/package-1.json', { revision: 'rev-1', pkg, packagePath: '/tmp/package-1.json' }],
+      ['run-a', { revision: 'rev-1', pkg, packagePath: '/tmp/package-1.json' }],
     ]),
   });
 

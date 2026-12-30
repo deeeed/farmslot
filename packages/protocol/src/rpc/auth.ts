@@ -35,6 +35,8 @@ export interface GatewayResourceChangesCapability {
   version: 1;
   epoch: string;
   versionLists: boolean;
+  /** The `RUN_LIST_SUMMARY_REVISION` of its summary rows; absent before revision 2. */
+  summaryRows?: number;
   /** Advertise only once the named read stamps, collector writers and admission work together. */
   upstreamObservers?: ResourceObserversCapability;
   /**

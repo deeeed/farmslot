@@ -35,6 +35,7 @@ import {
   type PendingRead,
   type QueryEntry,
   type ReadReply,
+  runListRowView,
   stampCovers,
 } from './types.js';
 
@@ -102,7 +103,7 @@ function executeRead(
   }
   if (
     entry.query.method === Methods.RUN_LIST &&
-    state.options.runListRowView === 'summary' &&
+    runListRowView(state) === 'summary' &&
     entry.query.params &&
     typeof entry.query.params === 'object' &&
     Reflect.get(entry.query.params, 'view') === undefined

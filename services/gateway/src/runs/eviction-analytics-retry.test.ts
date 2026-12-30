@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mock, test, type TestContext } from 'node:test';
 
-import { type Run, trimRunForList } from '@farmslot/protocol';
+import { type Run, RUN_LIST_SUMMARY_REVISION, trimRunForList } from '@farmslot/protocol';
 import { canonicalResourceJson } from '@farmslot/protocol/client-cache';
 
 await import('../runtime/mock-pty.test-support.js');
@@ -28,7 +28,9 @@ const { runListVersions } = await import('./list-version.js');
 
 const servedVersion = (run: Run) =>
   createHash('sha256')
-    .update(canonicalResourceJson(trimRunForList(run)))
+    .update(
+      canonicalResourceJson({ ...trimRunForList(run), summaryRows: RUN_LIST_SUMMARY_REVISION }),
+    )
     .digest('hex');
 const listedVersion = (id: string) => runListVersions([getRun(id)!])[0]!.version;
 

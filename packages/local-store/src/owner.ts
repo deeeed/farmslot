@@ -26,6 +26,8 @@ export interface ResourceCacheOwnerOptions {
   contentBudgetBytes?: number;
   maxInactiveEntries?: number;
   runListRowView?: RunListViewMode;
+  /** Reads full rows from a gateway whose summary rows are older than this revision. */
+  runListSummaryRevision?: number;
   conversationRuntime: NativeConversationRuntimeSource;
   identities(gatewayUrl: string, profileId?: string): ResourceIdentityStorage;
   openStore(
@@ -146,6 +148,7 @@ export class ResourceCacheOwner {
       contentBudgetBytes: this.options.contentBudgetBytes,
       maxInactiveEntries: this.options.maxInactiveEntries,
       runListRowView: this.options.runListRowView,
+      runListSummaryRevision: this.options.runListSummaryRevision,
       conversationRuntime: this.options.conversationRuntime,
     };
   }
