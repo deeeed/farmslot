@@ -88,7 +88,7 @@ async function sendRelease(client: GatewayClient, controlId: string): Promise<vo
   await client.request(Methods.DEVICE_CONTROL_RELEASE, params);
 }
 
-const BOOT: DeviceAction = { via: 'host', action: { tool: 'boot' } };
+export const BOOT_SIMULATOR: DeviceAction = { via: 'host', action: { tool: 'boot' } };
 
 /** Without `consent` to stop a run, the gateway refuses instead of stopping one. */
 function sendTakeOver(
@@ -239,7 +239,7 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
       if (result.quiescedRunId) setNotice(RUN_PAUSED);
       if (!boot) return;
       setNotice('Booting the simulator…');
-      await perform(client, on, BOOT, undefined);
+      await perform(client, on, BOOT_SIMULATOR, undefined);
     });
 
   const release = () =>
@@ -263,9 +263,6 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
         await perform(client, { slotId, resourceId }, chosen, painted);
     });
 
-  /** Starts a simulator that is already under control: one whose run was stopped first. */
-  const boot = () => runTool(BOOT, undefined);
-
   return {
     session,
     busy,
@@ -274,7 +271,6 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
     image,
     gesture,
     takeOver,
-    boot,
     release,
     runTool,
     closeImage: () => setImage(undefined),

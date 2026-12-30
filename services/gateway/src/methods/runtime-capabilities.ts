@@ -427,11 +427,17 @@ export async function assertDeviceTargetAvailable(
       control: true,
     });
   }
-  return (
-    directFenceConflict(machine, input.slotId, effective) ??
-    crossSlotTargetConflict(effective, holders, machine)
-  );
+  return deviceConflict(effective, holders, machine, input.slotId);
 }
+
+/** Held by a person without a slot, or by another slot's run. */
+const deviceConflict = (
+  target: Record<string, unknown>,
+  holders: readonly DeviceHolder[],
+  machine: string,
+  slotId: string,
+): string | null =>
+  directFenceConflict(machine, slotId, target) ?? crossSlotTargetConflict(target, holders, machine);
 
 async function pressureFor(
   slotId: string,

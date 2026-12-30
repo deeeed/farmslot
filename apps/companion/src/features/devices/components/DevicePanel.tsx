@@ -17,6 +17,7 @@ import { showConfirm } from '../../../lib/feedback';
 import { colors } from '../../../lib/theme';
 import { quarantineReason } from '../device-fleet-model';
 import { deviceStyles as styles } from '../styles/device-styles';
+import { BOOT_SIMULATOR } from '../use-device-control';
 import type { DevicesScreenModel } from '../use-devices-controller';
 
 import { DeviceButton } from './DeviceButton';
@@ -74,7 +75,7 @@ function ControlBar({
                 label={busy ? 'Working…' : 'Boot simulator'}
                 primary
                 disabled={busy}
-                onPress={() => void control.boot()}
+                onPress={() => void control.runTool(BOOT_SIMULATOR, undefined)}
               />
             ) : null}
             <DeviceButton
