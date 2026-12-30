@@ -115,14 +115,14 @@ function cliChecks(health: MachineHealth | undefined): FleetHealthCheck[] {
 function nodeLoad(health: MachineHealth | undefined): FleetNodeLoad | undefined {
   const system = health?.online ? health.system : undefined;
   if (!system) return undefined;
+  const disk = machineDiskStatus(health);
   return {
     cpuPercent: system.cpuPercent,
     memoryPercent: system.memoryPercent,
-    diskPercent: system.diskUsedPercent ?? system.diskPercent,
-    ...(system.diskFreeBytes === undefined ? {} : { diskFreeBytes: system.diskFreeBytes }),
-    ...(system.diskTotalBytes === undefined ? {} : { diskTotalBytes: system.diskTotalBytes }),
+    diskPercent: disk?.usedPercent ?? system.diskPercent,
+    ...(disk ? { diskFreeBytes: disk.freeBytes, diskTotalBytes: disk.totalBytes } : {}),
     headroom: health!.headroom,
-    diskLevel: machineDiskStatus(health)?.level ?? 'ok',
+    diskLevel: disk?.level ?? 'ok',
     ...(system.tcp ? { tcpSeverity: system.tcp.severity } : {}),
     collectedAt: system.collectedAt,
   };

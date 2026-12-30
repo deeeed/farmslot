@@ -53,11 +53,12 @@ import {
 import { runDecisionWaitingStatus, type RunProgressObservation } from '../runners/run-progress.js';
 import { runnerSessionContextPatch } from '../runners/session-record.js';
 import { isLeakedGatewayTestRun } from '../runs/test-run-leak.js';
+import { runWithSystemOriginator } from '../security/work-originator.js';
 import { withSourcePlanning } from '../sources/runtime.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
-import { REFUSED_TRIAL_CLEANUP_OWED, resolveOrphanSlotHold } from './orphan-owner-hold.js';
+import * as orphanHold from './orphan-owner-hold.js';
 import { logOrphanReset, resetOrphanedSlot } from './orphan-slot-reset.js';
 import { pinnedDispatchRefusal } from './pinned-prepare.js';
 import {
@@ -1619,8 +1620,10 @@ type OrphanRecoveryCollaborators = Pick<
 >;
 
 export function reconcileOrphanedSlots(deps: OrphanRecoveryCollaborators): Promise<void> {
-  // Startup, reconnect and interval triggers share one pass and the same slot fences.
-  orphanReconcileInFlight ??= reconcileOrphanedSlotsOnce(deps).finally(() => {
+  // Startup, reconnect and interval triggers share one pass and the same slot fences. A reconnect
+  // arrives in the node's own session; the pass acts for the gateway, never for that node.
+  const pass = () => reconcileOrphanedSlotsOnce(deps);
+  orphanReconcileInFlight ??= runWithSystemOriginator(pass).finally(() => {
     orphanReconcileInFlight = undefined;
   });
   return orphanReconcileInFlight;
@@ -1697,7 +1700,7 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
       continue;
     }
     if (slot.lifecycle === 'held' && slot.phase === 'occupied') {
-      await (deps.reconcileOccupiedHold ?? deps.retryOccupiedRunSlot)(slot.slot);
+      await orphanHold.retryUnlessForeign(slot.slot, deps, true);
       continue;
     }
     // A terminal run's slot is NOT orphaned while its teardown is still
@@ -1906,7 +1909,7 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
             ? `[run-engine] reconcile: ${slot.slot} run cleanup interrupted by a gateway restart; retrying it`
             : `[run-engine] reconcile: ${slot.slot} release fence moved while reopening; left alone`,
         );
-        if (reopened) await deps.retryOccupiedRunSlot(slot.slot);
+        if (reopened) await orphanHold.retryUnlessForeign(slot.slot, deps);
         continue;
       }
       if (stalledFor < STALE_RELEASE_RECLAIM_MS) {
@@ -1955,10 +1958,11 @@ async function reconcileOrphanedSlotsOnce(deps: OrphanRecoveryCollaborators): Pr
     // A closed output run retains ownership until explicit cleanup succeeds.
     // This persisted guard also survives restart, unlike the in-flight registry.
     // Releasing fences above still use their existing bounded recovery path.
-    const { ownerId, owner, hold } = await resolveOrphanSlotHold(deps, slot.slot);
+    const { ownerId, owner, hold } = await orphanHold.resolveOrphanSlotHold(deps, slot.slot);
     if (hold) {
       console.log(`[run-engine] reconcile: ${slot.slot} ${hold}`);
-      if (owner && hold === REFUSED_TRIAL_CLEANUP_OWED) deps.finishRefusedTrialCleanup?.(owner);
+      if (owner && hold === orphanHold.REFUSED_TRIAL_CLEANUP_OWED)
+        deps.finishRefusedTrialCleanup?.(owner);
       continue;
     }
     logOrphanReset(slot, await resetOrphanedSlot(deps, slot, ownerId));

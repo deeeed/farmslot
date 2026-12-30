@@ -20,6 +20,40 @@ test('disk alert thresholds: warn under 100 GB, critical under 50 GB', () => {
   assert.equal(diskAlertLevel(0), 'critical');
 });
 
+test('a volume alerts only when it is low by bytes and by share', () => {
+  // A 995 GB macOS volume keeps the absolute limits.
+  assert.equal(diskAlertLevel(51 * GB, 995 * GB), 'warn');
+  assert.equal(diskAlertLevel(45 * GB, 995 * GB), 'critical');
+  // A 42 GB Linux root is judged by its own size.
+  assert.equal(diskAlertLevel(16 * GB, 42 * GB), 'ok');
+  assert.equal(diskAlertLevel(9 * GB, 42 * GB), 'warn');
+  assert.equal(diskAlertLevel(4 * GB, 42 * GB), 'critical');
+});
+
+test('disk status picks the volume that matters, not the one with the fewest bytes', () => {
+  const volume = (path: string, freeGb: number, totalGb: number) => ({
+    path,
+    freeBytes: freeGb * GB,
+    totalBytes: totalGb * GB,
+    usedPercent: Math.round((1 - freeGb / totalGb) * 100),
+  });
+  const host = (volumes: ReturnType<typeof volume>[]) => {
+    const base = machine('goku', volumes[0].freeBytes / GB);
+    return { ...base, system: { ...base.system!, diskVolumes: volumes } };
+  };
+  const roomy = host([volume('/', 16, 42), volume('/home', 196, 230)]);
+  assert.equal(machineDiskAlertText(roomy), null);
+  assert.equal(machineDiskStatus(roomy)?.path, '/home');
+  // A full workload partition alerts even though the healthy root has fewer bytes free.
+  const fullHome = host([volume('/', 16, 42), volume('/home', 30, 230)]);
+  assert.equal(machineDiskAlertText(fullHome), 'disk critical: 30 GB free of 230 GB (87% used)');
+  assert.equal(machineDiskStatus(fullHome)?.path, '/home');
+  // A nearly full root still alerts beside a roomy home.
+  const fullRoot = host([volume('/', 2, 42), volume('/home', 196, 230)]);
+  assert.equal(machineDiskStatus(fullRoot)?.level, 'critical');
+  assert.equal(machineDiskStatus(fullRoot)?.path, '/');
+});
+
 function machine(name: string, freeGb: number | undefined, online = true): MachineHealth {
   return {
     machine: name,

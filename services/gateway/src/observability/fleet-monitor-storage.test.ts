@@ -54,6 +54,7 @@ mock.method(background.backgroundHost, 'request', async (operation: string) => {
   assert.equal(operation, 'decisions.scan');
   return [];
 });
+const { gatewayPerformance } = await import('./performance.js');
 const { startMonitor, stopMonitor } = await import('./fleet-monitor.js');
 
 test('fleet storage alerts survive a stalled fleet read, dedupe, and rearm after remount', async (t) => {
@@ -113,4 +114,63 @@ test('starting the monitor with unavailable bundle storage alerts immediately', 
   });
   assert.equal(alerts.length, before + 1);
   assert.equal(alerts.at(-1)?.type, 'storage.unavailable');
+});
+
+test('each poll checks RPC limits before the fleet read and disk trends after it', async (t) => {
+  unavailable = false;
+  const timer = setInterval(() => {}, 60_000);
+  timer.unref();
+  t.after(async () => {
+    clearInterval(timer);
+    await stopMonitor();
+  });
+  let tick: (() => Promise<void>) | undefined;
+  t.mock.method(globalThis, 'setInterval', (callback: () => unknown) => {
+    tick ??= async () => {
+      await callback();
+    };
+    return timer;
+  });
+  let freeBytes = 60e9;
+  readFleet = async () => ({
+    fleet: {
+      ...emptyFleet,
+      machines: [
+        {
+          machine: 'mac',
+          online: true,
+          headroom: 'green',
+          system: {
+            cpuPercent: 1,
+            memoryPercent: 1,
+            memoryUsedGb: 1,
+            memoryTotalGb: 8,
+            diskPercent: 95,
+            diskVolumes: [{ path: '/', freeBytes, totalBytes: 995e9, usedPercent: 95 }],
+            loadAvg1: 0,
+            loadAvg5: 0,
+            collectedAt: new Date().toISOString(),
+          },
+        },
+      ],
+    },
+  });
+  startMonitor({
+    onFleetUpdated() {},
+    onDecisionNew() {},
+    onViolation() {},
+    onPublicationGateStall() {},
+  });
+  assert(tick);
+  await tick();
+  const before = alerts.length;
+  for (let i = 0; i < 3; i++)
+    gatewayPerformance.observe('farmslot_rpc_response_bytes', { method: 'run.list' }, 31e6);
+  freeBytes = 40e9;
+  await tick();
+  await tick();
+  assert.deepEqual(
+    alerts.slice(before).map(({ type }) => type),
+    ['rpc.payload', 'node.disk-trend'],
+  );
 });

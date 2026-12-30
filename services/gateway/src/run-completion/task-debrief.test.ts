@@ -178,6 +178,7 @@ const {
   prepareDebriefForAcceptedResult,
   readTaskDebriefSidecar,
   resolveTaskDebriefPolicy,
+  resumeAcceptedTaskDebriefs,
 } = await import('./task-debrief.js');
 
 type SettledTaskDebrief = Exclude<ManagedTaskDebrief, { status: 'preparing' }>;
@@ -663,6 +664,31 @@ test('legacy journals without frozenPolicy replay with legacy defaults under cha
   const curated = await currentTaskDebriefForCuration(currentRun);
   assert.ok(curated);
   assert.equal(curated.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
+});
+
+test('a debrief whose retained bundle left the store is skipped with one line and stays pending', async (t) => {
+  const projectDir = mkdtempSync(path.join(tempRoot, 'missing-bundle-'));
+  const { bundleRef } = await seedCleanRun({ id: 'run-missing-bundle', projectDir });
+  await prepareDebriefForAcceptedResult(currentRun);
+  const prepared = currentRun.taskDebrief;
+  assert.equal(prepared?.status, 'prepared');
+  rmSync(path.join(storeRoot, 'sha256', bundleRef.bundleDigest), { recursive: true });
+
+  const warned = t.mock.method(console, 'warn', () => {});
+  const logged = t.mock.method(console, 'log', () => {});
+  const skipped = () =>
+    logged.mock.calls
+      .map(({ arguments: [line] }) => String(line))
+      .filter((line) => line.startsWith('[debrief]'));
+  resumeAcceptedTaskDebriefs();
+  const deadline = Date.now() + 4_000;
+  while (!skipped().length && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(skipped(), [
+    '[debrief] skipped 1 whose retained bundle is no longer stored: run-miss',
+  ]);
+  assert.equal(warned.mock.callCount(), 0);
+  assert.deepEqual(currentRun.taskDebrief, prepared, 'a restored bundle can still settle');
 });
 
 async function settleForRunner(

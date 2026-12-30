@@ -30,6 +30,7 @@ import {
   type TaskDebrief,
 } from '@farmslot/protocol';
 import {
+  MissingRetainedBundleError,
   readRetainedRunBundle,
   readRunBundleDebrief,
   resolveRetainedRunBundleRef,
@@ -52,6 +53,7 @@ import {
   ranOnHostLogin,
   resolveDebriefProvider,
 } from './debrief-provider.js';
+import { reportMissingDebriefBundle } from './missing-debrief-bundles.js';
 import { resumePostFreezeDebriefs } from './post-freeze-debrief.js';
 import { retentionPolicyFor, runBundleRootFor, runBundleStoreFor } from './retained-artifacts.js';
 
@@ -539,6 +541,7 @@ function continueTaskDebrief(runId: string, recoverRelease: boolean): void {
   })()
     .catch((error: unknown) => {
       // Keep the durable intent available for reconciliation and leave completion alone.
+      if (error instanceof MissingRetainedBundleError) return reportMissingDebriefBundle(runId);
       console.warn(`[debrief] settlement failed for ${runId}: ${(error as Error).message}`);
     })
     .finally(() => {

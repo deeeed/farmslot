@@ -303,6 +303,18 @@ export class CorruptRetainedManifestError extends Error {
   }
 }
 
+/** The store holds no bundle under this digest. Keeps `ENOENT` for callers that match the code. */
+export class MissingRetainedBundleError extends Error {
+  readonly code = 'ENOENT';
+  constructor(
+    readonly bundleDigest: string,
+    options?: ErrorOptions,
+  ) {
+    super(`Retained bundle ${bundleDigest} is not in its store.`, options);
+    this.name = 'MissingRetainedBundleError';
+  }
+}
+
 export function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
