@@ -11,7 +11,7 @@ import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
 import { clampTerminalScrollLines, type TerminalScrollDirection } from '@farmslot/protocol';
 
-import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from '../generated/xterm-assets';
+import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS, XTERM_LICENSES } from '../generated/xterm-assets';
 import { useTerminalInspections } from '../hooks/useTerminalInspections';
 import { useTextChunkBatcher } from '../hooks/useTextChunkBatcher';
 import {
@@ -211,7 +211,7 @@ export function terminalHtml(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <style>${XTERM_CSS}</style>
+  <!-- ${XTERM_LICENSES} --><style>${XTERM_CSS}</style>
   <style>
     html, body, #terminal {
       width: 100%;

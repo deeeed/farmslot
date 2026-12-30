@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test, { mock } from 'node:test';
 
-import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS } from '../generated/xterm-assets';
+import { XTERM_CSS, XTERM_FIT_JS, XTERM_JS, XTERM_LICENSES } from '../generated/xterm-assets';
 
 mock.module('react-native', {
   namedExports: { StyleSheet: { create: (sheet: unknown) => sheet }, View: () => null },
@@ -11,26 +11,27 @@ mock.module('react-native-webview', { defaultExport: () => null });
 
 const page = async () => (await import('./XtermTerminalView')).terminalHtml();
 
-/** URLs inside xterm's own files that name something and are never fetched. */
-const INERT_URLS = new Set([
-  'http://www.w3.org/1999/xhtml',
-  'http://www.w3.org/2000/svg',
-  'https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts',
-  'http://bellard.org/jslinux/',
-  'https://github.com/chjj/term.js',
-]);
-
 test('the terminal page loads no remote script, style or other resource', async () => {
-  const html = await page();
-  assert.doesNotMatch(html, /<script[^>]*\ssrc\s*=/i);
-  assert.doesNotMatch(html, /<(?:link|img|iframe|base|object|embed)\b/i);
-  assert.doesNotMatch(html, /@import|url\(\s*["']?(?:https?:)?\/\//i);
-  assert.doesNotMatch(html, /jsdelivr|unpkg|cdnjs/i);
-  const urls = html.match(/https?:\/\/[^\s"'`)<]+/g) ?? [];
-  assert.deepEqual(
-    urls.filter((url) => !INERT_URLS.has(url)),
-    [],
+  let own = await page();
+  // xterm's files and licenses name URLs they never fetch (SVG namespace, credits). They are pinned
+  // by hash below, so the rest of the page may name none at all.
+  for (const vendored of [XTERM_LICENSES, XTERM_CSS, XTERM_JS, XTERM_FIT_JS]) {
+    assert.ok(own.includes(vendored));
+    own = own.replace(vendored, '');
+  }
+  assert.doesNotMatch(own, /https?:|\/\/[\w-]+\.[\w-]+/i);
+  assert.doesNotMatch(
+    own,
+    /<script[^>]*\ssrc\s*=|<(?:link|img|iframe|base|object|embed)\b|@import/i,
   );
+});
+
+test('the terminal page carries both license notices', async () => {
+  const [, notice] = /<!--([^]*?)-->/.exec(await page()) ?? [];
+  assert.ok(notice);
+  for (const holder of ['2017-2019, The xterm.js', 'SourceLair', 'Jeffrey', '2019, The xterm.js'])
+    assert.ok(notice.includes(holder), holder);
+  assert.equal(notice.match(/Permission is hereby granted/g)?.length, 2);
 });
 
 test('the terminal page embeds the published xterm 6.0.0 and fit addon 0.11.0 files', async () => {
