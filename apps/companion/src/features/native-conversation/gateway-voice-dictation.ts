@@ -26,7 +26,7 @@ export const VOICE_DICTATION_ENGINE_OPTIONS: readonly VoiceDictationEngineOption
   {
     id: 'auto',
     label: 'Auto',
-    description: 'Use gateway STT when connected & enabled, otherwise on-device Sherpa',
+    description: 'Use gateway STT when connected & enabled, otherwise the on-device model',
   },
   {
     id: 'gateway',
@@ -36,7 +36,7 @@ export const VOICE_DICTATION_ENGINE_OPTIONS: readonly VoiceDictationEngineOption
   {
     id: 'device',
     label: 'On-device',
-    description: 'Always transcribe locally using downloaded Sherpa-ONNX model',
+    description: 'Always transcribe locally using the downloaded model',
   },
 ] as const;
 
@@ -159,7 +159,7 @@ export function resolveEffectiveVoiceDictationEngine(input: {
     };
   }
 
-  // 'auto' seamlessly falls back to on-device Sherpa-ONNX when offline or gateway STT is disabled.
+  // 'auto' seamlessly falls back to the on-device model when offline or gateway STT is disabled.
   return { mode: 'device', unavailableReason: null };
 }
 
@@ -370,7 +370,7 @@ export function formatGatewayVoiceSttStatus(input: {
   if (!input.connected) {
     return {
       label: 'offline',
-      detail: 'Gateway disconnected — Auto mode falls back to on-device Sherpa-ONNX.',
+      detail: 'Gateway disconnected — Auto mode falls back to the on-device model.',
       ready: false,
     };
   }
@@ -386,7 +386,7 @@ export function formatGatewayVoiceSttStatus(input: {
   return {
     label: 'gateway off',
     detail:
-      'Gateway STT is disabled on this server (set FARMSLOT_VOICE_STT_ENABLED=1). Auto uses on-device Sherpa.',
+      'Gateway STT is disabled on this server (set FARMSLOT_VOICE_STT_ENABLED=1). Auto uses the on-device model.',
     ready: false,
   };
 }

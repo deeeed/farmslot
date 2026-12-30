@@ -1,5 +1,5 @@
 import { Asset } from 'expo-asset';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { GatewayVoiceSttCapability } from '@farmslot/protocol';
 
@@ -45,6 +45,56 @@ async function smokeTestVoiceModel(modelId: string): Promise<string> {
   return formatVoiceAsrSmokeTestResult(result);
 }
 
+/** A finished test replaces the model's own message with what the model heard. */
+function hasVoiceModelNews(
+  state: VoiceAsrModelState,
+  message: string | null,
+  failed: boolean,
+): boolean {
+  return state.status !== 'ready' || failed || (message !== null && message !== state.message);
+}
+
+/** Each engine has its own native library, so the runtime state follows the selected model. */
+function useVoiceRuntimeState(modelId: string): VoiceCopilotRuntimeState | null {
+  const [runtimeState, setRuntimeState] = useState<VoiceCopilotRuntimeState | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    setRuntimeState(null);
+    getVoiceCopilotRuntimeState(modelId)
+      .then((state) => {
+        if (!disposed) setRuntimeState(state);
+      })
+      .catch((error: unknown) => {
+        if (!disposed) {
+          setRuntimeState({
+            available: false,
+            message: `Voice runtime check failed: ${formatSettingsError(error)}`,
+          });
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [modelId]);
+  return runtimeState;
+}
+
+/** A failed setup may have removed files, so the last progress snapshot no longer holds. */
+async function inspectFailedSetup(
+  modelId: string,
+  error: unknown,
+): Promise<{ state: VoiceAsrModelState | null; message: string }> {
+  const message = `Model setup failed: ${formatSettingsError(error)}`;
+  try {
+    return { state: await getVoiceAsrModelState(modelId), message };
+  } catch (inspectError) {
+    return {
+      state: null,
+      message: `${message} The model could not be checked: ${formatSettingsError(inspectError)}`,
+    };
+  }
+}
+
 export interface UseVoiceSettingsControllerInput {
   connected: boolean;
   gatewayVoiceStt: GatewayVoiceSttCapability | null;
@@ -62,10 +112,12 @@ export function useVoiceSettingsController({
   const [voiceEngineError, setVoiceEngineError] = useState<string | null>(null);
   const [selectedVoiceModelId, setSelectedVoiceModelId] = useState(getPreferredVoiceAsrModelId);
   const [voiceModelState, setVoiceModelState] = useState<VoiceAsrModelState | null>(null);
-  const [voiceRuntimeState, setVoiceRuntimeState] = useState<VoiceCopilotRuntimeState | null>(null);
+  const voiceRuntimeState = useVoiceRuntimeState(selectedVoiceModelId);
   const [isDownloadingVoiceModel, setIsDownloadingVoiceModel] = useState(false);
   const [isResettingVoiceModel, setIsResettingVoiceModel] = useState(false);
   const [isTestingVoiceAsr, setIsTestingVoiceAsr] = useState(false);
+  // True until the stored choice is loaded, and while a new choice is being saved.
+  const [isSelectingVoiceModel, setIsSelectingVoiceModel] = useState(true);
   const [voiceModelMessage, setVoiceModelMessage] = useState<string | null>(null);
   const [voiceModelMessageFailed, setVoiceModelMessageFailed] = useState(false);
 
@@ -73,12 +125,10 @@ export function useVoiceSettingsController({
 
   const voiceRuntimePending = !voiceRuntimeState;
   const voiceRuntimeUnavailable = voiceRuntimeState?.available === false;
-  const voiceModelActionBlocked =
-    isDownloadingVoiceModel ||
-    isResettingVoiceModel ||
-    isTestingVoiceAsr ||
-    voiceRuntimePending ||
-    voiceRuntimeUnavailable;
+  // One action at a time, on one model: its result must not land on another model's status.
+  const voiceModelWorking = isDownloadingVoiceModel || isResettingVoiceModel || isTestingVoiceAsr;
+  const voiceModelBusy = voiceModelWorking || isSelectingVoiceModel;
+  const voiceModelActionBlocked = voiceModelBusy || voiceRuntimePending || voiceRuntimeUnavailable;
   const selectedVoiceModel =
     voiceModelState?.model ??
     VOICE_ASR_MODELS.find((model) => model.id === selectedVoiceModelId) ??
@@ -104,11 +154,8 @@ export function useVoiceSettingsController({
         : colors.statusWarn;
   const showVoiceModelStatusDetail = Boolean(
     voiceModelState &&
-    (voiceModelState.status !== 'ready' ||
-      voiceModelMessageFailed ||
-      isDownloadingVoiceModel ||
-      isResettingVoiceModel ||
-      isTestingVoiceAsr),
+    (hasVoiceModelNews(voiceModelState, voiceModelMessage, voiceModelMessageFailed) ||
+      voiceModelWorking),
   );
 
   const gatewayVoiceSttStatus = useMemo(
@@ -134,23 +181,6 @@ export function useVoiceSettingsController({
       voiceRuntimePending,
       voiceRuntimeState?.available,
     ],
-  );
-
-  const refreshVoiceModelState = useCallback(
-    async (modelId = selectedVoiceModelId) => {
-      try {
-        const state = await getVoiceAsrModelState(modelId);
-        setVoiceModelState(state);
-        setVoiceModelMessage(state.message);
-        setVoiceModelMessageFailed(state.status !== 'ready');
-      } catch (error) {
-        setVoiceModelMessage(
-          `Failed to inspect transcription model: ${formatSettingsError(error)}`,
-        );
-        setVoiceModelMessageFailed(true);
-      }
-    },
-    [selectedVoiceModelId],
   );
 
   useEffect(() => {
@@ -191,25 +221,6 @@ export function useVoiceSettingsController({
 
   useEffect(() => {
     let disposed = false;
-    getVoiceCopilotRuntimeState()
-      .then((state) => {
-        if (!disposed) setVoiceRuntimeState(state);
-      })
-      .catch((error: unknown) => {
-        if (!disposed) {
-          setVoiceRuntimeState({
-            available: false,
-            message: `Voice runtime check failed: ${formatSettingsError(error)}`,
-          });
-        }
-      });
-    return () => {
-      disposed = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    let disposed = false;
     readStoredVoiceModelId()
       .then(async (storedModelId) => {
         if (disposed || !storedModelId || configuredVoiceModelId) return;
@@ -233,6 +244,9 @@ export function useVoiceSettingsController({
           );
           setVoiceModelMessageFailed(true);
         }
+      })
+      .finally(() => {
+        if (!disposed) setIsSelectingVoiceModel(false);
       });
     return () => {
       disposed = true;
@@ -240,11 +254,30 @@ export function useVoiceSettingsController({
   }, [configuredVoiceModelId]);
 
   useEffect(() => {
-    void refreshVoiceModelState(selectedVoiceModelId);
-  }, [refreshVoiceModelState, selectedVoiceModelId]);
+    // The stored preference can replace the default while its state is still loading.
+    let disposed = false;
+    getVoiceAsrModelState(selectedVoiceModelId)
+      .then((state) => {
+        if (disposed) return;
+        setVoiceModelState(state);
+        setVoiceModelMessage(state.message);
+        setVoiceModelMessageFailed(state.status !== 'ready');
+      })
+      .catch((error: unknown) => {
+        if (disposed) return;
+        setVoiceModelMessage(
+          `Failed to inspect transcription model: ${formatSettingsError(error)}`,
+        );
+        setVoiceModelMessageFailed(true);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [selectedVoiceModelId]);
 
   const handleSelectVoiceModel = async (modelId: string) => {
-    if (voiceModelSelectionLocked || isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (voiceModelSelectionLocked || voiceModelBusy) return;
+    setIsSelectingVoiceModel(true);
     try {
       await saveStoredVoiceModelId(modelId);
       setSelectedVoiceModelId(modelId);
@@ -253,13 +286,15 @@ export function useVoiceSettingsController({
     } catch (error) {
       setVoiceModelMessage(`Failed to save voice model preference: ${formatSettingsError(error)}`);
       setVoiceModelMessageFailed(true);
+    } finally {
+      setIsSelectingVoiceModel(false);
     }
   };
 
   const handleDownloadVoiceModel = async () => {
-    if (isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (voiceModelBusy) return;
     if (!voiceRuntimeState) {
-      setVoiceModelMessage('Checking Sherpa native runtime before downloading.');
+      setVoiceModelMessage('Checking the voice runtime before downloading.');
       setVoiceModelMessageFailed(true);
       return;
     }
@@ -281,7 +316,9 @@ export function useVoiceSettingsController({
       setVoiceModelMessage(`Download OK. Test ${smokeTestSummary}`);
       setVoiceModelMessageFailed(false);
     } catch (error) {
-      setVoiceModelMessage(`Model setup failed: ${formatSettingsError(error)}`);
+      const failure = await inspectFailedSetup(selectedVoiceModelId, error);
+      if (failure.state) setVoiceModelState(failure.state);
+      setVoiceModelMessage(failure.message);
       setVoiceModelMessageFailed(true);
     } finally {
       setIsDownloadingVoiceModel(false);
@@ -289,7 +326,7 @@ export function useVoiceSettingsController({
   };
 
   const handleResetVoiceModel = async () => {
-    if (isDownloadingVoiceModel || isResettingVoiceModel || !voiceModelState) return;
+    if (voiceModelBusy || !voiceModelState) return;
     setIsResettingVoiceModel(true);
     setVoiceModelMessageFailed(false);
     try {
@@ -306,9 +343,9 @@ export function useVoiceSettingsController({
   };
 
   const handleTestVoiceModel = async () => {
-    if (isTestingVoiceAsr || isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (voiceModelBusy) return;
     if (!voiceRuntimeState) {
-      setVoiceModelMessage('Checking Sherpa native runtime before testing.');
+      setVoiceModelMessage('Checking the voice runtime before testing.');
       setVoiceModelMessageFailed(true);
       return;
     }
@@ -341,6 +378,7 @@ export function useVoiceSettingsController({
     voiceModelStatusColor,
     voiceModelSelectionLocked,
     voiceRuntimePending,
+    voiceModelBusy,
     voiceModelActionBlocked,
     isDownloadingVoiceModel,
     isResettingVoiceModel,

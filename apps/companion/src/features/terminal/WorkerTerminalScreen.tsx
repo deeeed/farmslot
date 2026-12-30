@@ -68,7 +68,6 @@ import {
   getPreferredVoiceAsrModelId,
   getVoiceAsrModelState,
   getVoiceCopilotAvailability,
-  getVoiceCopilotRuntimeState,
   resolveVoiceAsrModelPreference,
   transcribeVoiceInstruction,
   VOICE_MODEL_STORAGE_KEY,
@@ -106,6 +105,7 @@ import { WindowPickerModal, WorkerTmuxShortcutPanel } from './components/worker-
 import { workerTerminalStyles as styles } from './styles/worker-terminal.styles';
 import { buildTerminalVoiceWaveform } from './terminal-voice-waveform';
 import { useTerminalTailLines } from './use-terminal-tail-lines';
+import { useTerminalVoiceRuntime } from './use-terminal-voice-runtime';
 import { useWorkerTerminalInput } from './use-worker-terminal-input';
 
 const TERMINAL_DATA_EVENT = 'terminal.data';
@@ -194,9 +194,13 @@ export function TerminalPane({
   const [voiceDraft, setVoiceDraft] = useState('');
   const [voiceContext, setVoiceContext] = useState('');
   const [voiceWarning, setVoiceWarning] = useState<string | null>(null);
-  const [voiceRuntimeReady, setVoiceRuntimeReady] = useState<boolean | null>(null);
   const [voiceModelState, setVoiceModelState] = useState<VoiceAsrModelState | null>(null);
   const [selectedVoiceModelId, setSelectedVoiceModelId] = useState(getPreferredVoiceAsrModelId);
+  const { ready: voiceRuntimeReady, showModelWarning } = useTerminalVoiceRuntime(
+    selectedVoiceModelId,
+    setVoiceWarning,
+    setVoiceMessage,
+  );
   const [isPreparingVoiceRecorder, setIsPreparingVoiceRecorder] = useState(false);
   const [isFormattingVoice, setIsFormattingVoice] = useState(false);
   const [voiceComposerOpen, setVoiceComposerOpen] = useState(Boolean(draftParam));
@@ -362,28 +366,6 @@ export function TerminalPane({
       });
     };
   }, [appendTerminalTail, client, proof, requestFailed, status, worker]);
-
-  useEffect(() => {
-    let disposed = false;
-    getVoiceCopilotRuntimeState()
-      .then((state) => {
-        if (disposed) return;
-        setVoiceRuntimeReady(state.available);
-        if (!state.available) {
-          setVoiceWarning(state.message);
-          setVoiceMessage(state.message);
-        }
-      })
-      .catch((err: Error) => {
-        if (disposed) return;
-        setVoiceRuntimeReady(false);
-        setVoiceWarning(`Sherpa native runtime check failed: ${err.message}`);
-        setVoiceMessage('Sherpa native runtime check failed. Rebuild the development app.');
-      });
-    return () => {
-      disposed = true;
-    };
-  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -718,7 +700,7 @@ export function TerminalPane({
     setVoiceComposerOpen(true);
     if (voiceRuntimeReady !== true || voiceModelNeedsSetup) {
       setVoiceStatus('idle');
-      setVoiceWarning(
+      showModelWarning(
         voiceRuntimePending
           ? 'Waiting for voice runtime check. You can type the nudge now.'
           : voiceModelNeedsSetup
@@ -755,6 +737,7 @@ export function TerminalPane({
   }, [
     isPreparingVoiceRecorder,
     promptOpenMicrophoneSettings,
+    showModelWarning,
     voiceModelNeedsSetup,
     voiceRecorder,
     voiceRuntimePending,

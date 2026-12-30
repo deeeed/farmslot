@@ -241,7 +241,7 @@ export function useLocalVoiceDictation({
       getModelState: (modelId) => getVoiceAsrModelState(modelId),
       downloadModel: (modelId, onState) => downloadVoiceAsrModel(modelId, onState),
       ensurePermission: ensureMicrophonePermission,
-      transcribe: async (recording, modelId) => {
+      transcribe: async (recording, modelId, signal) => {
         if (!recording?.fileUri) {
           return {
             status: 'error',
@@ -249,7 +249,7 @@ export function useLocalVoiceDictation({
             message: 'Recording stopped without producing an audio file.',
           };
         }
-        return transcribeVoiceInstructionFile(recording.fileUri, modelId);
+        return transcribeVoiceInstructionFile(recording.fileUri, modelId, signal);
       },
       transcribeGateway: async (recording) => {
         const { gatewayUrl: currentUrl, authHeaders, capability } = gatewayRef.current;

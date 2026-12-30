@@ -1,16 +1,29 @@
 import type { AsrModelConfig } from '@siteed/sherpa-onnx.rn';
 
-export interface VoiceAsrModel {
+interface VoiceAsrModelBase {
   id: string;
   name: string;
   description: string;
   recommendedUse: string;
-  downloadProfile: 'quick-default' | 'quality-heavy';
+  downloadProfile: 'recommended' | 'quick' | 'quality-heavy';
   compressedSizeBytes: number;
+}
+
+export interface SherpaVoiceAsrModel extends VoiceAsrModelBase {
+  engine: 'sherpa';
   url: string;
   archiveRoot: string;
   asrConfig: Omit<AsrModelConfig, 'modelDir'>;
 }
+
+export interface TinyVoiceAsrModel extends VoiceAsrModelBase {
+  engine: 'tinyasr';
+  /** A pack of the `@siteed/tinyasr.rn` catalog, which pins its files. */
+  packId: string;
+  language: string;
+}
+
+export type VoiceAsrModel = SherpaVoiceAsrModel | TinyVoiceAsrModel;
 
 export type VoiceAsrModelSource = 'configured' | 'managed';
 
@@ -79,17 +92,32 @@ export function formatVoiceAsrSmokeTestResult(result: VoiceAsrSmokeTestResult): 
   return `heard: “${result.transcript}” (expected: “${result.expectedText}”)`;
 }
 
-export const DEFAULT_VOICE_ASR_MODEL_ID = 'whisper-tiny-en';
+export const DEFAULT_VOICE_ASR_MODEL_ID = 'tinyasr-en-ru-uk';
+/** For a configured Sherpa model directory whose path does not name its model. */
+export const DEFAULT_SHERPA_VOICE_ASR_MODEL_ID = 'whisper-tiny-en';
 
 const QWEN3_DEFAULT_TOKENIZER_FILES = ['vocab.json', 'merges.txt', 'tokenizer_config.json'];
 
 export const VOICE_ASR_MODELS: VoiceAsrModel[] = [
   {
+    id: 'tinyasr-en-ru-uk',
+    engine: 'tinyasr',
+    name: 'TinyASR English',
+    description: 'Small, fast on-device model with punctuation; 38.6 MB on disk.',
+    recommendedUse: 'Everyday dictation and voice instructions.',
+    downloadProfile: 'recommended',
+    // The packed recognizer and voice activity model.
+    compressedSizeBytes: 33_400_935 + 1_936_861,
+    packId: 'en-ru-uk',
+    language: 'en',
+  },
+  {
     id: 'whisper-tiny-en',
+    engine: 'sherpa',
     name: 'Whisper Tiny English',
     description: 'Small offline Whisper model for quick on-device command dictation tests.',
     recommendedUse: 'Fast setup and command dictation smoke tests.',
-    downloadProfile: 'quick-default',
+    downloadProfile: 'quick',
     compressedSizeBytes: 113 * 1024 * 1024,
     url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2',
     archiveRoot: 'sherpa-onnx-whisper-tiny.en',
@@ -111,6 +139,7 @@ export const VOICE_ASR_MODELS: VoiceAsrModel[] = [
   },
   {
     id: 'qwen3-asr-0.6B-int8-2026-03-25',
+    engine: 'sherpa',
     name: 'Qwen3-ASR 0.6B INT8',
     description: 'Large multilingual offline model; higher quality but a heavy download.',
     recommendedUse:
@@ -221,18 +250,20 @@ export function getVoiceAsrModelIdFromDirectory(
   if (!normalizedPath) return null;
   const pathSegments = normalizedPath.split('/').filter(Boolean);
   const matchedModel = VOICE_ASR_MODELS.find(
-    (model) => pathSegments.includes(model.id) || pathSegments.includes(model.archiveRoot),
+    (model) =>
+      model.engine === 'sherpa' &&
+      (pathSegments.includes(model.id) || pathSegments.includes(model.archiveRoot)),
   );
   return matchedModel?.id ?? null;
 }
 
-export function getVoiceAsrArchiveFileName(model: VoiceAsrModel): string {
+export function getVoiceAsrArchiveFileName(model: SherpaVoiceAsrModel): string {
   const fileName = model.url.split('/').pop()?.trim();
   if (!fileName) throw new Error(`Voice ASR model '${model.id}' has no archive file name.`);
   return fileName;
 }
 
-export function getVoiceAsrRequiredRelativePaths(model: VoiceAsrModel): string[] {
+export function getVoiceAsrRequiredRelativePaths(model: SherpaVoiceAsrModel): string[] {
   const requiredPaths = Object.values(model.asrConfig.modelFiles ?? {}).filter(
     (path): path is string => typeof path === 'string' && path.trim().length > 0,
   );
@@ -267,7 +298,8 @@ export function getVoiceAsrStorageRequirementLabel(model: VoiceAsrModel): string
 }
 
 export function getVoiceAsrModelBadge(model: VoiceAsrModel): string {
-  if (model.downloadProfile === 'quick-default') return 'Quick default';
+  if (model.downloadProfile === 'recommended') return 'Recommended';
+  if (model.downloadProfile === 'quick') return 'Quick setup';
   return 'Quality heavy';
 }
 
