@@ -1,0 +1,1 @@
+- The native host and its sessions survive one process census that times out under heavy load. Two missed censuses in a row, or a `ps` that reports an error, still stop the host. Host cleanup also reads the process list a second time when a `ps` is killed by its timeout.

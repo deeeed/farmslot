@@ -71,9 +71,13 @@ test('a stalled census fails observation before child closure and cannot start o
     t.mock.timers.tick(29_999);
     assert.equal(errors.length, 0, 'a slow census failed its observers before its deadline');
     t.mock.timers.tick(1);
+    assert.deepEqual(signals, ['SIGKILL']);
+    t.mock.timers.tick(29_999);
+    assert.equal(errors.length, 0, 'one missed deadline failed its observers');
+    t.mock.timers.tick(1);
     assert.equal(errors.length, 1);
     assert.match(errors[0]!.message, /deadline/);
-    assert.deepEqual(signals, ['SIGKILL']);
+    assert.deepEqual(signals, ['SIGKILL', 'SIGKILL']);
     const nextErrors: Error[] = [];
     stopNext = tree.observe((error) => nextErrors.push(error));
     await Promise.resolve();
