@@ -18,7 +18,6 @@ import {
 } from '../artifact-validation.js';
 import { isPathWithin } from '../paths.js';
 import { countRecipeNodes } from '../run-engine.js';
-import { weakenedCheckWarnings } from '../weakened-checks.js';
 
 import { renderRecipeTranscript } from './transcript.js';
 
@@ -26,6 +25,8 @@ export interface TaskArtifactsMarkdownInput {
   taskDir: string;
   /** Exact package already selected by the caller; never reselect an attempt here. */
   artifactDir?: string;
+  /** What validation warned about in that package, shown above the folded output. */
+  warnings?: readonly string[];
   /** Invocation displayed above the retained run log. */
   command?: string;
   /** Put the selected attempt's transcript above its full output. */
@@ -113,7 +114,11 @@ function trimEnd(lines: string[]): string[] {
 }
 
 /** What identifies the selected attempt, then what a reviewer must check in it. */
-async function attemptProvenance(artifactDir: string): Promise<string[]> {
+async function attemptProvenance({
+  artifactDir,
+  warnings = [],
+}: TaskArtifactsMarkdownInput): Promise<string[]> {
+  if (!artifactDir) return [];
   const provenance: string[] = [];
   const summary = await readContainedJsonArtifact<unknown>(
     artifactDir,
@@ -143,9 +148,7 @@ async function attemptProvenance(artifactDir: string): Promise<string[]> {
     typeof resolution.root.digest === 'string'
   )
     provenance.push(`Recipe digest: ${escapeHtml(resolution.root.digest)}`);
-  for (const warning of weakenedCheckWarnings(artifactDir))
-    provenance.push(`> ⚠️ ${escapeHtml(warning)}`);
-  return provenance;
+  return [...provenance, ...warnings.map((warning) => `> ⚠️ ${escapeHtml(warning)}`)];
 }
 
 /** Render authored PR prose and existing evidence without executing or publishing it. */
@@ -163,7 +166,7 @@ export async function renderTaskArtifactsMarkdown(
   const report = await optionalText(reportRoot, 'report.md');
   if (input.artifactDir && (recipeText === undefined || report === undefined))
     throw new Error('Selected artifact package must contain its captured recipe and report.');
-  const provenance = input.artifactDir ? await attemptProvenance(input.artifactDir) : [];
+  const provenance = await attemptProvenance(input);
   const transcript =
     input.transcript && input.artifactDir
       ? await renderRecipeTranscript({
@@ -337,6 +340,12 @@ async function writeArtifactsMarkdown(
   await writeContainedArtifact(path.dirname(out), path.basename(out), body, 'Markdown output');
 }
 
+/** An attempt inside its task shows as a path from it. */
+const displayedDir = (artifactDir: string, taskDir: string | undefined) =>
+  taskDir && isPathWithin(taskDir, artifactDir)
+    ? path.relative(taskDir, artifactDir) || '.'
+    : artifactDir;
+
 /**
  * Select, validate and render a task's or artifact package's Markdown, writing it only to a
  * safe `out`. `result` is the `recipe artifacts --json` document; `body` is the Markdown.
@@ -403,6 +412,7 @@ export async function renderRetainedArtifactsMarkdown(
     ? await renderTaskArtifactsMarkdown({
         taskDir,
         artifactDir,
+        warnings: checked?.warnings,
         command: input.command,
         transcript: input.transcript,
       })
@@ -411,10 +421,7 @@ export async function renderRetainedArtifactsMarkdown(
     transcriptOnly && artifactDir
       ? await renderRecipeTranscript({
           artifactDir,
-          displayDir:
-            taskDir && isPathWithin(taskDir, artifactDir)
-              ? path.relative(taskDir, artifactDir) || '.'
-              : artifactDir,
+          displayDir: displayedDir(artifactDir, taskDir),
           ...(taskDir ? { runLedgerDir: path.join(taskDir, 'artifacts') } : {}),
         })
       : undefined;

@@ -17,7 +17,12 @@ import {
 import { harnessAdapter } from './adapters.js';
 import { harnessHost } from './host.js';
 import { isRecord } from './parse-args.js';
-import { reviewWeakenedChecks, type WeakenedCheck, weakenedCheckLines } from './weakened-checks.js';
+import {
+  reviewWeakenedChecks,
+  type WeakenedCheck,
+  weakenedCheckLines,
+  type WeakenedCheckReview,
+} from './weakened-checks.js';
 
 export interface RunReport {
   path: string;
@@ -26,8 +31,18 @@ export interface RunReport {
   fields: { reportPath: string; weakenedChecks?: WeakenedCheck[] };
 }
 
-export function writeRunReport(context: RecipeArtifactFinalization): RunReport {
-  const weakened = reviewWeakenedChecks(context.artifactsDir, context);
+/** The report of a finished run, compared with the earlier attempts of its task. */
+export async function writeReviewedRunReport(
+  context: RecipeArtifactFinalization,
+): Promise<RunReport> {
+  const { artifactsDir, summary, trace } = context;
+  return writeRunReport(context, await reviewWeakenedChecks(artifactsDir, { summary, trace }));
+}
+
+export function writeRunReport(
+  context: RecipeArtifactFinalization,
+  weakened: WeakenedCheckReview = { checks: [], unread: [] },
+): RunReport {
   const weakenedChecks = weakened.checks.length > 0 ? { weakenedChecks: weakened.checks } : {};
   context.annotateSummary(weakenedChecks);
   const lines = renderRunReport(

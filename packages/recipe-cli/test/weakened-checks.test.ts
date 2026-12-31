@@ -9,13 +9,14 @@ import { RECIPE_ACTION_MANIFEST_SCHEMA_URL } from '@farmslot/protocol';
 import { createRecipeRunner, createStandardCoreAdapters } from '@farmslot/recipe-runner';
 
 import { validateRecipeArtifactDirectory } from '../src/harness/artifact-validation.js';
-import { renderRetainedArtifactsMarkdown } from '../src/harness/commands/artifacts-markdown.js';
-import { type RunReport, writeRunReport } from '../src/harness/run-report.js';
 import {
+  type AttemptDocuments,
   type CheckAttempt,
-  findWeakenedChecks,
-  reviewWeakenedChecks,
-} from '../src/harness/weakened-checks.js';
+  checkAttempt,
+} from '../src/harness/check-attempt.js';
+import { renderRetainedArtifactsMarkdown } from '../src/harness/commands/artifacts-markdown.js';
+import { type RunReport, writeReviewedRunReport } from '../src/harness/run-report.js';
+import { findWeakenedChecks, reviewWeakenedChecks } from '../src/harness/weakened-checks.js';
 
 const { actions } = JSON.parse(
   fs.readFileSync(new URL('./fixtures/proof.action-manifest.json', import.meta.url), 'utf8'),
@@ -70,7 +71,7 @@ function task(t: TestContext) {
           workflow: { entry: 'read', nodes: workflowNodes },
         },
         finalizeArtifacts: async (context) => {
-          report = writeRunReport(context);
+          report = await writeReviewedRunReport(context);
         },
       });
       return { result, artifactsDir, report: report! };
@@ -154,11 +155,15 @@ test('only earlier attempts of the same proof in the same task compare', async (
   assert.equal(other.report.fields.weakenedChecks, undefined);
   const passed = await f.run('third', nodes({ ...command('x'), next: 'done' }));
   assert.equal(passed.report.fields.weakenedChecks?.length, 1);
-  assert.deepEqual(reviewWeakenedChecks(failed.artifactsDir), { checks: [], unread: [] });
+  assert.deepEqual(await reviewWeakenedChecks(failed.artifactsDir), { checks: [], unread: [] });
   // The same folders under another name are unrelated runs.
   const elsewhere = path.join(f.root, 'runs');
   fs.renameSync(f.attempts, elsewhere);
-  assert.deepEqual(reviewWeakenedChecks(path.join(elsewhere, 'third')), { checks: [], unread: [] });
+  const moved = path.join(elsewhere, 'third');
+  const summary = JSON.parse(fs.readFileSync(path.join(moved, 'summary.json'), 'utf8'));
+  delete summary.weakenedChecks;
+  fs.writeFileSync(path.join(moved, 'summary.json'), JSON.stringify(summary));
+  assert.deepEqual(await reviewWeakenedChecks(moved), { checks: [], unread: [] });
 });
 
 test('an attempt that cannot be read is named and does not stop the run', async (t) => {
@@ -171,6 +176,46 @@ test('an attempt that cannot be read is named and does not stop the run', async 
     passed.report.preview[0]!,
     /^REVIEW Not compared with run first: its package could not be read \(SyntaxError\)$/,
   );
+});
+
+test('a finding outlives the attempt it was found in', async (t) => {
+  const f = task(t);
+  const failed = await f.run('first', nodes(command('blank'), { check: check('1 BADNEG') }));
+  const passed = await f.run('second', nodes(command('blank'), { check: check('blank') }));
+  const before = await validateRecipeArtifactDirectory(passed.artifactsDir, {});
+  assert.equal(before.warnings?.length, 1);
+  fs.rmSync(failed.artifactsDir, { recursive: true });
+  const after = await validateRecipeArtifactDirectory(passed.artifactsDir, {});
+  assert.deepEqual(after.warnings, before.warnings);
+});
+
+test('a damaged package is reported, never followed outside its folder', async (t) => {
+  const f = task(t);
+  const failed = await f.run('first', nodes(command('blank'), { check: check('1 BADNEG') }));
+  const passed = await f.run('second', nodes({ ...command('x'), next: 'done' }));
+  const unread = async () => (await reviewWeakenedChecks(passed.artifactsDir)).unread;
+  assert.deepEqual(await unread(), []);
+
+  const resolution = path.join(failed.artifactsDir, 'recipe-resolution.json');
+  const intact = fs.readFileSync(resolution, 'utf8');
+  const outside = path.join(f.root, 'outside.json');
+  fs.writeFileSync(outside, '{}');
+  fs.writeFileSync(
+    resolution,
+    JSON.stringify({ dependencies: [{ ref: 'home', digest: '../../../outside.json' }] }),
+  );
+  assert.deepEqual(await unread(), ['first: its package could not be read (INVALID_DIGEST)']);
+  fs.writeFileSync(resolution, intact);
+
+  const recipe = path.join(failed.artifactsDir, 'recipe.json');
+  fs.renameSync(recipe, outside);
+  fs.symlinkSync(outside, recipe);
+  assert.deepEqual(await unread(), ['first: its package could not be read (Error)']);
+
+  fs.writeFileSync(path.join(passed.artifactsDir, 'summary.json'), '{"status":');
+  const validation = await validateRecipeArtifactDirectory(passed.artifactsDir, {});
+  assert.equal(validation.status, 'fail');
+  assert.equal(validation.checks.find(({ id }) => id === 'file.summary.json')?.status, 'fail');
 });
 
 const attempt = (id: string, extra: Partial<CheckAttempt>): CheckAttempt => ({
@@ -199,10 +244,10 @@ test('a changed parameter weakens the check inside the recipe it is passed to', 
     findWeakenedChecks(attempt('2', { ...after, trace: passed }), [
       attempt('1', { ...before, status: 'fail', trace: failed }),
     ]);
-  assert.deepEqual(compare(called('1 BADNEG'), called('Token'))[0]?.fields, ['params.rows']);
+  assert.deepEqual(compare(called('1 BADNEG'), called('Token'))[0]?.fields, ['text']);
   assert.deepEqual(compare(called('1 BADNEG'), called('1 BADNEG')), []);
   const templated = (row: string) => called('{{params.row}}', { row });
-  assert.deepEqual(compare(templated('1 BADNEG'), templated('Token'))[0]?.fields, ['params.row']);
+  assert.deepEqual(compare(templated('1 BADNEG'), templated('Token'))[0]?.fields, ['text']);
 });
 
 test('dropping the claim is flagged; a longer timeout or a failure of the target is not', () => {
@@ -235,4 +280,164 @@ test('a passing run that branches around the failed check is flagged; a run that
   });
   assert.equal(findWeakenedChecks(attempt('2', { nodes }), [failed])[0]?.change, 'skipped');
   assert.deepEqual(findWeakenedChecks(attempt('2', { nodes, status: 'fail' }), [failed]), []);
+});
+
+type Nodes = Record<string, Node & { action: string }>;
+const ran = (
+  id: string,
+  workflowNodes: Nodes,
+  failed?: string,
+  extra: Partial<CheckAttempt> = {},
+) =>
+  attempt(id, {
+    status: failed ? 'fail' : 'pass',
+    nodes: new Map(Object.entries(workflowNodes)),
+    trace: Object.keys(workflowNodes).map((nodeId) => ({
+      nodeId,
+      ok: nodeId !== failed,
+      ...(nodeId === failed ? { cause_class: 'subject' } : {}),
+    })),
+    ...extra,
+  });
+const changes = (after: CheckAttempt, ...before: CheckAttempt[]) =>
+  findWeakenedChecks(after, before).map(({ nodeId, change, fields }) => [
+    nodeId,
+    change,
+    ...(fields ?? []),
+  ]);
+
+test('a check that expects the same as the failed one does not stand in for it', () => {
+  const row = wait('1 BADNEG');
+  const failed = ran('1', { before: row, after: row }, 'after');
+  const weak = wait('BADNEG');
+  assert.deepEqual(changes(ran('2', { before: row, after: weak }), failed), [
+    ['after', 'changed', 'text'],
+  ]);
+  assert.deepEqual(changes(ran('2', { renamed: row, after: weak }), failed), [
+    ['after', 'changed', 'text'],
+  ]);
+  assert.deepEqual(changes(ran('2', { before: row }), failed), [['after', 'removed']]);
+  assert.deepEqual(changes(ran('2', { before: row, after: row }), failed), []);
+  assert.deepEqual(changes(ran('2', { before: row, renamed: row }), failed), []);
+  assert.deepEqual(changes(ran('2', { one: row, two: row }), failed), []);
+});
+
+test("a called recipe's default counts, and only the part of a parameter a check uses", () => {
+  const home = (row: string) => ({
+    recipes: new Map([['home', { paramsSchema: { properties: { row: { default: row } } } }]]),
+  });
+  const called: Nodes = {
+    home: { action: 'call', ref: 'home' },
+    'home/row': wait('{{params.row}}'),
+  };
+  const byDefault = ran('1', called, 'home/row', home('1 BADNEG'));
+  assert.deepEqual(changes(ran('2', called, undefined, home('BADNEG')), byDefault), [
+    ['home/row', 'changed', 'text'],
+  ]);
+  assert.deepEqual(changes(ran('2', called, undefined, home('1 BADNEG')), byDefault), []);
+
+  const fixture = (row: string, theme: string) => ({ params: { fixture: { row, theme } } });
+  const used: Nodes = { row: wait('{{params.fixture.row}}') };
+  const failed = ran('1', used, 'row', fixture('1 BADNEG', 'dark'));
+  assert.deepEqual(changes(ran('2', used, undefined, fixture('1 BADNEG', 'light')), failed), []);
+  assert.deepEqual(changes(ran('2', used, undefined, fixture('BADNEG', 'dark')), failed), [
+    ['row', 'changed', 'text'],
+  ]);
+  // The same value written in place of the parameter.
+  assert.deepEqual(changes(ran('2', { row: wait('1 BADNEG') }), failed), []);
+});
+
+test('an expectation is followed to the output that decides it and to a templated source', () => {
+  const byOutput = (cmd: string): Nodes => ({
+    expected: { action: 'command', cmd },
+    row: { action: 'assert_output', source: 'read', contains: 'Row {{outputs.expected.stdout}}' },
+  });
+  const failed = ran('1', byOutput('printf "1 BADNEG"'), 'row');
+  assert.deepEqual(changes(ran('2', byOutput('printf BADNEG')), failed), [
+    ['row', 'changed', 'contains'],
+  ]);
+  assert.deepEqual(changes(ran('2', byOutput('printf "1 BADNEG"')), failed), []);
+
+  const bySource: Nodes = {
+    real: { action: 'command', cmd: 'cat balance.txt' },
+    fixture: { action: 'command', cmd: 'printf "1 BADNEG"' },
+    row: { action: 'assert_output', source: '{{params.read}}', contains: '1 BADNEG' },
+  };
+  const reading = (read: string) => ({ params: { read } });
+  assert.deepEqual(
+    changes(
+      ran('2', bySource, undefined, reading('fixture')),
+      ran('1', bySource, 'row', reading('real')),
+    ),
+    [['row', 'changed', 'source']],
+  );
+
+  // The output of a node inside a called recipe, read through a parameter of another call.
+  const throughCalls = (cmd: string): Nodes => ({
+    setup: { action: 'call', ref: 'setup' },
+    'setup/expected': { action: 'command', cmd },
+    home: {
+      action: 'call',
+      ref: 'home',
+      params: { row: '{{outputs.setup.outputs.expected.stdout}}' },
+    },
+    'home/row': wait('{{params.row}}'),
+  });
+  const nested = ran('1', throughCalls('printf "1 BADNEG"'), 'home/row');
+  assert.deepEqual(changes(ran('2', throughCalls('printf BADNEG')), nested), [
+    ['home/row', 'changed', 'text'],
+  ]);
+  assert.deepEqual(changes(ran('2', throughCalls('printf "1 BADNEG"')), nested), []);
+});
+
+test('nodes that read each other in a loop compare', () => {
+  const loop = (cmd: string): Nodes => ({
+    a: { action: 'command', cmd: `${cmd} {{outputs.b.stdout}}` },
+    b: { action: 'command', cmd: 'echo {{outputs.a.stdout}}' },
+    row: { action: 'assert_output', source: 'b', contains: '1' },
+  });
+  const failed = ran('1', loop('x'), 'row');
+  assert.deepEqual(changes(ran('2', loop('x')), failed), []);
+  assert.deepEqual(changes(ran('2', loop('y')), failed), [['row', 'changed', 'source']]);
+});
+
+test('binding the claim of a called recipe to another claim is flagged', () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const claim = (id: string) => ({ id, claim: `Claim ${id}.` });
+  const documents = (call: string, bound: string, ok: boolean): AttemptDocuments => ({
+    summary: { status: ok ? 'pass' : 'fail', startedAt: ok ? '2' : '1' },
+    trace: [{ nodeId: `${call}/row`, ok, ...(ok ? {} : { cause_class: 'subject' }) }],
+    recipe: {
+      proofTargets: [claim('AC-1'), claim('AC-2')],
+      workflow: {
+        entry: call,
+        nodes: { [call]: { action: 'call', ref: 'home', claimBindings: { row: bound } } },
+      },
+    },
+    recipeResolution: { dependencies: [{ ref: 'home', digest }] },
+    resolvedRecipes: {
+      [digest]: {
+        proofTargets: [claim('row')],
+        workflow: {
+          entry: 'open',
+          nodes: {
+            open: { action: 'ui.press', test_id: 'open', next: 'row' },
+            row: wait('1 BADNEG', { proves: ['row'] }),
+          },
+        },
+      },
+    },
+  });
+  const failed = checkAttempt('1', documents('home', 'AC-1', false))!;
+  const after = (call: string, bound: string) => checkAttempt('2', documents(call, bound, true))!;
+  assert.deepEqual(changes(after('home', 'AC-2'), failed), [['home/row', 'changed', 'proves']]);
+  assert.deepEqual(changes(after('home', 'AC-1'), failed), []);
+  assert.deepEqual(changes(after('again', 'AC-1'), failed), []);
+});
+
+test('a removed test command is flagged when its trace predates the test marker', () => {
+  const failed = ran('1', { unit: { action: 'command', cmd: 'yarn test' } }, 'unit');
+  assert.deepEqual(changes(ran('2', {}), failed), [['unit', 'removed']]);
+  const build = ran('1', { unit: { action: 'command', cmd: 'yarn build' } }, 'unit');
+  assert.deepEqual(changes(ran('2', {}), build), []);
 });

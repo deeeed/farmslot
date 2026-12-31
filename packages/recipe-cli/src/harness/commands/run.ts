@@ -84,7 +84,7 @@ import { recipeRunOptionsFromCli } from '../run-options.js';
 import {
   indexProductProvenanceArtifact,
   type RunReport,
-  writeRunReport,
+  writeReviewedRunReport,
   writeViolationReport,
 } from '../run-report.js';
 import { checkoutBusyOut, EXIT, usageOut, writeInteractiveProgress } from '../shared.js';
@@ -681,7 +681,7 @@ async function handleRunInner<TMutation, TAllowlist extends ConsoleAllowlist>(
         indexProductProvenanceArtifact(context, target, adapter, evidence.browser ?? null);
         report = runHealViolation(context.result, target, state)
           ? writeViolationReport(context)
-          : writeRunReport(context);
+          : await writeReviewedRunReport(context);
       };
       try {
         executionResult = await executeWithHealBounds(
