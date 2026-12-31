@@ -139,12 +139,15 @@ export function compareStoredClaims(
 /**
  * A completed `call` keeps its trace and media but no recipe, so it states no claims to verify.
  * Its trace has to agree: the one node `call`, which ran the action the summary names, with
- * nothing beside it but the end and HUD steps. A run stripped of its claims does not qualify.
+ * nothing beside it but the end and HUD steps. A run stripped of its claims does not qualify:
+ * its summary has no call timings, and what is left of it still indexes a run's own records.
  */
 function isSingleActionCall(input: RecordedEvidencePackageInput): boolean {
   if (!isRecord(input.summary) || !isRecord(input.summary.call)) return false;
-  const { action } = input.summary.call;
+  const { action, timings } = input.summary.call;
   if (typeof action !== 'string' || !action || input.summary.recipeSelection) return false;
+  if (!isRecord(timings) || typeof timings.wallMs !== 'number' || indexesRunRecords(input.manifest))
+    return false;
   if (input.recipe || input.recipeResolution || input.claims || input.invocation) return false;
   const steps = (recipeTraceEntries(input.trace) ?? [])
     .filter(isRecord)
@@ -152,6 +155,25 @@ function isSingleActionCall(input: RecordedEvidencePackageInput): boolean {
       (entry) => entry.nodeId === 'call' || !['end', 'app.hud'].includes(String(entry.action)),
     );
   return steps.length > 0 && steps.every((e) => e.nodeId === 'call' && e.action === action);
+}
+
+/** Files a run indexes about itself; a trimmed call has none, and an action's own file names its node. */
+const RUN_RECORDS: ReadonlySet<unknown> = new Set([
+  'recipe.json',
+  'recipe-resolution.json',
+  'recipe-invocation.json',
+  'execution-provenance.json',
+  'evidence-manifest.json',
+]);
+
+function indexesRunRecords(manifest: unknown): boolean {
+  return (
+    isRecord(manifest) &&
+    Array.isArray(manifest.artifacts) &&
+    manifest.artifacts.some(
+      (entry) => isRecord(entry) && entry.nodeId === undefined && RUN_RECORDS.has(entry.path),
+    )
+  );
 }
 
 /** Whether a capture's `ac` is a claim of its package; a single-action call has none to check. */
@@ -166,7 +188,9 @@ export function missingClaims(
   indexed: readonly Record<string, unknown>[],
   recipeRunId: string | undefined,
 ): Pick<RecipeValidationFinding, 'message' | 'severity'> | undefined {
-  const indexesClaims = indexed.some((artifact) => artifact.path === 'acceptance-status.json');
+  const indexesClaims = indexed.some(
+    ({ path, nodeId }) => path === 'acceptance-status.json' && nodeId === undefined,
+  );
   if (recipeRunId && !indexesClaims && isSingleActionCall(input)) return undefined;
   return indexesClaims || recipeRunId
     ? {
