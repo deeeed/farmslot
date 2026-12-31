@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { nextCensusInterval } from './process-census.js';
 import { NativeProcessTree } from './process-tree.js';
 import { alive, processStartIdentity } from './storage.js';
 
@@ -41,7 +42,7 @@ test('a failed persistence observer reports failure without starving another own
   assert.match(errors[0]!.message, /Journal write failed/);
 });
 
-test('a stalled census fails observation before child closure and cannot start overlapping scans', async (t) => {
+test('a stalled census keeps its owners, warns, and cannot start overlapping scans', async (t) => {
   const tree = new NativeProcessTree(process.pid);
   const before = tree.snapshot();
   type ExecFile = typeof childProcess.execFile;
@@ -60,44 +61,80 @@ test('a stalled census fails observation before child closure and cannot start o
   });
   syncBuiltinESMExports();
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const census = before
+    .map((entry) => `${entry.pid} ${entry.parent} ${entry.group} ${entry.identity}`)
+    .join('\n');
+  const warnings: string[] = [];
+  const stderr = t.mock.method(process.stderr, 'write', (line: string) => {
+    warnings.push(line);
+    return true;
+  });
   const errors: Error[] = [];
-  const stop = tree.observe((error) => errors.push(error));
+  let observed = 0;
+  const stop = tree.observe(
+    (error) => errors.push(error),
+    () => observed++,
+  );
   let stopNext: (() => void) | undefined;
   try {
     t.mock.timers.tick(1000);
     assert.equal(scans, 1);
     assert.equal(mock.mock.calls[0]?.arguments[2]?.timeout, 30_000);
-    // A census slower than 5 s on a loaded machine still owns its observers (ADR-057 Amendment 3).
     t.mock.timers.tick(29_999);
-    assert.equal(errors.length, 0, 'a slow census failed its observers before its deadline');
+    assert.deepEqual(signals, []);
     t.mock.timers.tick(1);
     assert.deepEqual(signals, ['SIGKILL']);
-    t.mock.timers.tick(29_999);
-    assert.equal(errors.length, 0, 'one missed deadline failed its observers');
-    t.mock.timers.tick(1);
-    assert.equal(errors.length, 1);
-    assert.match(errors[0]!.message, /deadline/);
+    // Still not closed after the kill: owners old and new wait for it, and no second scan joins it.
+    t.mock.timers.tick(30_000);
     assert.deepEqual(signals, ['SIGKILL', 'SIGKILL']);
-    const nextErrors: Error[] = [];
-    stopNext = tree.observe((error) => nextErrors.push(error));
-    await Promise.resolve();
-    assert.equal(nextErrors.length, 1, 'New owner waited silently behind a stalled census');
-    t.mock.timers.tick(10000);
+    stopNext = tree.observe(
+      (error) => errors.push(error),
+      () => observed++,
+    );
+    t.mock.timers.tick(10_000);
     assert.equal(scans, 1, 'Expired scan was replaced before its child closed');
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0]!, /degraded: ps exceeded 30000 ms; missed 1 in a row/);
+    assert.match(warnings[1]!, /degraded: ps has not exited after SIGKILL; missed 2 in a row/);
     complete!(null, '', '');
     assert.deepEqual(
       tree.snapshot(),
       before,
       'Expired snapshot changed tracked process identities',
     );
-    assert.equal(errors.length, 1);
+    // Two missed deadlines back off: the next scan waits longer than the normal second.
+    t.mock.timers.tick(1999);
+    assert.equal(scans, 1, 'A missed census was retried at the normal interval');
+    t.mock.timers.tick(1);
+    assert.equal(scans, 2);
+    complete!(null, census, '');
+    assert.equal(observed, 2, 'A closed census did not resume observation for every owner');
+    assert.match(warnings[2]!, /recovered after 2 missed/);
+    t.mock.timers.tick(1000);
+    assert.equal(scans, 3, 'A quick answer did not restore the normal interval');
+    complete!(null, census, '');
+    assert.deepEqual(errors, []);
   } finally {
     stop();
     stopNext?.();
+    stderr.mock.restore();
     mock.mock.restore();
     syncBuiltinESMExports();
     t.mock.timers.reset();
   }
+});
+
+test('the census interval backs off while ps is slow or missed and resets on a quick answer', () => {
+  const quick = { answered: true, elapsedMs: 200 };
+  const slow = { answered: true, elapsedMs: 5_000 };
+  const killed = { answered: false, elapsedMs: 10 };
+  assert.equal(nextCensusInterval(1_000, quick), 1_000);
+  assert.equal(nextCensusInterval(1_000, slow), 5_000, 'a slow ps runs at most half the time');
+  assert.equal(nextCensusInterval(5_000, slow), 10_000);
+  assert.equal(nextCensusInterval(1_000, killed), 2_000);
+  assert.equal(nextCensusInterval(20_000, killed), 30_000);
+  assert.equal(nextCensusInterval(30_000, { answered: false, elapsedMs: 60_000 }), 30_000);
+  assert.equal(nextCensusInterval(30_000, quick), 1_000);
 });
 
 test('periodic scans are shared and an in-flight failure does not reach replaced subscribers', async (t) => {

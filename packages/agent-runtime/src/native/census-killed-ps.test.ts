@@ -119,12 +119,38 @@ test('a miss that a retired owner started does not count against the next owner'
   assert.deepEqual(errors, []);
 });
 
-test('censuses that keep being killed stop the host and leave cleanup unknown', async (t) => {
-  const { fixture, client, supervisor, host } = await hostWithTurn(t);
+const hostLog = (root: string) => readFileSync(join(root, 'host.log'), 'utf8');
+
+test('a host survives censuses that keep being killed, and its own exit still fails closed', async (t) => {
+  const { fixture, client, session, supervisor, host } = await hostWithTurn(t);
+  const { root } = fixture;
   fixture.killAll();
-  await until(() => !alive(supervisor) && !alive(host));
-  assert.equal(readJson<{ state: string }>(join(fixture.root, 'cleanup.json')).state, 'unknown');
+  // Two misses in a row used to stop the host.
+  await until(() =>
+    [supervisor, host].every((pid) =>
+      new RegExp(`\\(pid ${pid}\\) degraded: .*missed 2 in a row`).test(hostLog(root)),
+    ),
+  );
+  assert.ok(alive(supervisor) && alive(host), 'missed censuses stopped a live host');
+  await fixture.completeTurn();
+  await until(async () => (await client.read('owner', session.id)).session.state === 'idle');
+  // Its exit is noticed without a census. Cleanup cannot read one, so it claims nothing.
+  process.kill(host, 'SIGKILL');
+  await until(() => !alive(supervisor));
+  assert.equal(readJson<{ state: string }>(join(root, 'cleanup.json')).state, 'unknown');
   await assert.rejects(client.list('owner'), /Native host unavailable/);
+});
+
+test('a host that exits after its census recovered has its runner confirmed stopped', async (t) => {
+  const { fixture, session, supervisor, host } = await hostWithTurn(t);
+  const { root } = fixture;
+  fixture.kill(supervisor, 2);
+  await until(() => hostLog(root).includes(`(pid ${supervisor}) recovered after 2 missed`));
+  assert.ok(alive(host) && alive(session.processPid!));
+  process.kill(host, 'SIGKILL');
+  await until(() => !alive(supervisor));
+  assert.equal(alive(session.processPid!), false);
+  assert.equal(readJson<{ state: string }>(join(root, 'cleanup.json')).state, 'complete');
 });
 
 test('cleanup reads once more after a killed census, and only once', async (t) => {

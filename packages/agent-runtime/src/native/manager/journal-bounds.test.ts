@@ -251,7 +251,15 @@ test('a host crash closes cleanly idle standalone sessions and fails interrupted
     // Idle, but nothing recorded its process tree: its stop is unconfirmed.
     const orphan = leftRunning('orphan', { state: 'idle' });
     delete orphan.processes;
-    for (const record of [idle, running, waiting, queued, worker, orphan]) {
+    const unconfirmed = leftRunning('unconfirmed', { state: 'running' });
+    delete unconfirmed.processes;
+    // The previous supervisor already confirmed this one's stop.
+    const confirmed = leftRunning('confirmed', { state: 'running', processStopped: true });
+    // Only whoever set its environment can resume it.
+    const withEnv = leftRunning('withEnv', { state: 'running', processStopped: true });
+    withEnv.context = { ...withEnv.context, sessionEnvDigest: 'digest' };
+    const all = [idle, running, waiting, queued, worker, orphan, unconfirmed, confirmed, withEnv];
+    for (const record of all) {
       state.sessions.set(record.info.id, record);
       persistRecord(state, record);
     }
@@ -278,11 +286,26 @@ test('a host crash closes cleanly idle standalone sessions and fails interrupted
     assert.equal(after('orphan').state, 'closed');
     assert.match(after('orphan').recovery!, /Verify its old process group is stopped/);
     // A worker's run decides what happens to it, idle or not.
-    for (const id of ['running', 'waiting', 'queued', 'worker']) {
+    for (const id of all
+      .map(({ info }) => info.id)
+      .filter((id) => !['idle', 'orphan'].includes(id))) {
       assert.equal(after(id).state, 'failed', id);
-      assert.match(after(id).recovery!, /Native host stopped\. Verify/, id);
       assert.ok(Date.parse(after(id).hostStoppedAt!) <= Date.now(), id);
     }
+    // A message resumes these in place, and nothing about their old process is left to verify.
+    for (const id of ['running', 'waiting', 'queued', 'confirmed']) {
+      assert.deepEqual([after(id).processStopped, after(id).resumesOnInput], [true, true], id);
+      assert.match(after(id).recovery!, /confirmed stopped\. Send a message to resume/, id);
+      assert.equal(after(id).error, 'Native host stopped mid-turn.', id);
+    }
+    for (const id of ['worker', 'unconfirmed', 'withEnv'])
+      assert.match(after(id).recovery!, /Native host stopped\. Verify/, id);
+    assert.equal(after('worker').resumesOnInput, undefined);
+    assert.equal(after('withEnv').resumesOnInput, undefined);
+    assert.equal(after('unconfirmed').processStopped, undefined);
+    // Closed for good, it no longer resumes on a message.
+    stopped.cancel(after('confirmed').ownerPrincipalId, 'confirmed');
+    assert.match(after('confirmed').recovery!, /Native host stopped\. Verify/);
     // A host that dies before the resume succeeded leaves the time of the first stop.
     const first = '2026-12-17T00:00:00.000Z';
     const resuming = leftRunning('resuming', {
