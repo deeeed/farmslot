@@ -3,7 +3,13 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { NativeSessionEvent, NativeSessionResponse } from '@farmslot/protocol';
 
 import { VoiceTextInput } from '../../../components/VoiceTextInput';
-import { pickOption, useCardDraft, withEntry } from '../card-drafts';
+import {
+  pickedOptions,
+  pickOption,
+  requestAnswers,
+  useRequestDraft,
+  withEntry,
+} from '../card-drafts';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 export function NativeRequestCard({
@@ -18,15 +24,10 @@ export function NativeRequestCard({
   respond: (requestId: string, response: NativeSessionResponse) => void;
 }) {
   const request = event.request;
-  const { draft, updateDraft } = useCardDraft(`request:${request?.id ?? ''}`);
+  const { draft, updateDraft } = useRequestDraft(event);
   if (!request) return null;
   const questions = request.questions ?? [];
-  const submittedAnswers = Object.fromEntries(
-    questions.map((question) => {
-      const custom = draft.customInputs?.get(question.id)?.trim();
-      return [question.id, custom ? [custom] : (draft.selectedOptions?.get(question.id) ?? [])];
-    }),
-  );
+  const submittedAnswers = requestAnswers(questions, draft);
   const locked = disabled || attempted || event.responseState === 'unknown';
   return (
     <View style={styles.card} testID={`companion-native-request-${request.id}`}>
@@ -64,9 +65,7 @@ export function NativeRequestCard({
             <View key={question.id} style={styles.card}>
               <Text style={styles.text}>{question.prompt}</Text>
               {question.options.map((option) => {
-                const selected = (draft.selectedOptions?.get(question.id) ?? []).includes(
-                  option.label,
-                );
+                const selected = pickedOptions(draft, question.id).includes(option.label);
                 return (
                   <Pressable
                     key={option.label}

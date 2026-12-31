@@ -147,6 +147,25 @@ function useViewport() {
   return { viewport, distanceFromEnd };
 }
 
+/** Scrolling to the end, and whether that scroll is still on its way. */
+function useScrollToLatest(
+  listRef: RefObject<FlashListRef<NativeTranscriptItem> | null>,
+  viewport: RefObject<{ offset: number; height: number }>,
+) {
+  const autoScrolling = useRef(false);
+  const scrollToLatest = useCallback((contentHeight: number) => {
+    const { offset, height } = viewport.current;
+    autoScrolling.current = nativeAwayFromEnd(contentHeight - offset - height);
+    // Not the list's own scrollToEnd: that one works for several frames before it moves, and lands
+    // on a reader who began to scroll away meanwhile. Rows measured after this pin again.
+    listRef.current?.scrollToOffset({
+      offset: Math.max(0, contentHeight - height),
+      animated: false,
+    });
+  }, []);
+  return { autoScrolling, scrollToLatest };
+}
+
 /** FlashList follow/auto-scroll tracking: new output keeps a reader at the end in view. */
 export function useTranscriptFollowScroll(params: {
   cardSessionScope: string;
@@ -162,25 +181,13 @@ export function useTranscriptFollowScroll(params: {
   const { viewport, distanceFromEnd } = useViewport();
   const layoutHeight = useRef(0);
   const disclosedRef = useRef(false);
-  const autoScrolling = useRef(false);
+  const { autoScrolling, scrollToLatest } = useScrollToLatest(listRef, viewport);
   const reportRef = useRef(params.reportFollow);
   reportRef.current = params.reportFollow;
 
   const disclose = useCallback(() => {
     disclosedRef.current = true;
   }, []);
-  const scrollToLatest = useCallback((contentHeight: number) => {
-    autoScrolling.current = nativeAwayFromEnd(
-      contentHeight - viewport.current.offset - viewport.current.height,
-    );
-    // Not the list's own scrollToEnd: that one works for several frames before it moves, and lands
-    // on a reader who began to scroll away meanwhile. Rows measured after this pin again.
-    listRef.current?.scrollToOffset({
-      offset: Math.max(0, contentHeight - viewport.current.height),
-      animated: false,
-    });
-  }, []);
-
   const reportFollow = useCallback(
     (state: NativeFollow) =>
       reportRef.current({ ...state, distanceFromEnd: distanceFromEnd(viewport.current.content) }),

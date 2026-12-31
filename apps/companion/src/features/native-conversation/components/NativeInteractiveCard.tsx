@@ -34,7 +34,14 @@ import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
-import { pickOption, useCardDraft, withEntry, withoutEntry } from '../card-drafts';
+import {
+  dispatchFields,
+  pickedOptions,
+  pickOption,
+  useCardDraft,
+  withEntry,
+  withoutEntry,
+} from '../card-drafts';
 
 import { ClientSettingCard } from './ClientSettingCard';
 import {
@@ -129,12 +136,10 @@ export function NativeInteractiveCard({
   const { draft, updateDraft, clearDraft } = useCardDraft(cardIdentity);
   const { selectedOptions, customInputs, gateNote = '', confirmNote = '' } = draft;
   const { submitting = false, error = '' } = draft;
-  const seed = card.kind === 'dispatch' ? card : undefined;
-  const project = draft.project ?? seed?.project ?? '';
-  const task = draft.task ?? seed?.task ?? '';
-  const flow = draft.flow ?? seed?.flow ?? '';
-  const machine = draft.machine ?? seed?.machine ?? '';
-  const slot = draft.slot ?? seed?.slot ?? '';
+  const { project, task, flow, machine, slot } = dispatchFields(
+    card.kind === 'dispatch' ? card : undefined,
+    draft,
+  );
 
   const mountedIdentityRef = useRef<string | null>(cardIdentity);
   mountedIdentityRef.current = cardIdentity;
@@ -1124,7 +1129,7 @@ export function NativeInteractiveCard({
         {card.detail ? <Text style={cardStyles.detail}>{card.detail}</Text> : null}
 
         {card.questions.map((question, qIndex) => {
-          const picked = selectedOptions?.get(question.id) ?? [];
+          const picked = pickedOptions(draft, question.id);
           return (
             <View key={question.id} style={cardStyles.questionBlock}>
               <Text style={cardStyles.questionPrompt}>{question.prompt}</Text>

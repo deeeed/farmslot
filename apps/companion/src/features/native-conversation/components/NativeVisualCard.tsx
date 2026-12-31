@@ -20,9 +20,11 @@ import {
 
 import { VoiceTextInput } from '../../../components/VoiceTextInput';
 import {
+  draftWithoutSent,
   type PendingVisualSelection,
   type TrackedVisualAnnotation,
   useCardDraft,
+  visualDraft,
 } from '../card-drafts';
 
 import { visualCardStyles as styles } from './NativeVisualCard.styles';
@@ -54,8 +56,6 @@ export function buildVisualBridgeSyncScript(
   return `window.__fsVisualBridge && (window.__fsVisualBridge.setAnnotate(${annotateEnabled ? 'true' : 'false'}), window.__fsVisualBridge.syncPins(${safePins})); true;`;
 }
 
-const NO_ANNOTATIONS: readonly TrackedVisualAnnotation[] = [];
-
 export function NativeVisualCard({
   card,
   cardKey,
@@ -76,8 +76,8 @@ export function NativeVisualCard({
   );
   const [expanded, setExpanded] = useState(false);
   const { draft, readDraft, updateDraft } = useCardDraft(cardIdentity);
-  const { annotateMode = false, pendingSelection = null, pendingNote = '' } = draft;
-  const annotations = draft.annotations ?? NO_ANNOTATIONS;
+  const { annotateMode, pendingSelection, pendingNote, annotations, lastAnnotationId } =
+    visualDraft(draft);
 
   const inlineWebViewRef = useRef<WebView<object>>(null);
   const modalWebViewRef = useRef<WebView<object>>(null);
@@ -159,7 +159,7 @@ export function NativeVisualCard({
   const handlePinNote = () => {
     const note = pendingNote.trim();
     if (!pendingSelection || !note) return;
-    const localId = (draft.lastAnnotationId ?? 0) + 1;
+    const localId = lastAnnotationId + 1;
     const nextList: TrackedVisualAnnotation[] = [
       ...annotations,
       {
@@ -201,15 +201,11 @@ export function NativeVisualCard({
     const summary = summarizeVisualAnnotations(snapshot);
     const ok = onSendAnnotations ? await onSendAnnotations(replyText, summary) : true;
     if (ok !== false) {
-      const latest = readDraft();
-      const remaining = (latest.annotations ?? []).filter((entry) => !sentIds.has(entry.localId));
-      const pending = latest.pendingSelection ?? null;
-      const hasUnsentWork = remaining.length > 0 || pending !== null;
-      const nextAnnotate = hasUnsentWork && (latest.annotateMode ?? false);
-      updateDraft({ annotations: remaining, annotateMode: nextAnnotate });
+      const { unsent, ...rest } = draftWithoutSent(readDraft(), sentIds);
+      updateDraft(rest);
       if (seededIdentityRef.current !== cardIdentity) return;
-      if (!hasUnsentWork) setExpanded(false);
-      syncWebViews(nextAnnotate, remaining, pending);
+      if (!unsent) setExpanded(false);
+      syncWebViews(rest.annotateMode, rest.annotations, rest.pendingSelection);
     }
   };
 

@@ -7,7 +7,11 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { VisualCardAnnotation } from '@farmslot/protocol';
+import type {
+  InteractiveDispatchCard,
+  NativeSessionEvent,
+  VisualCardAnnotation,
+} from '@farmslot/protocol';
 import type { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import { nativeSessionScope } from './native-conversation-controller-helpers';
@@ -149,4 +153,63 @@ export function withoutEntry<T>(
   const next = new Map(entries);
   next.delete(key);
   return next;
+}
+
+/** The fields of a dispatch card: what the reader entered, or what the card proposes. */
+export function dispatchFields(card: InteractiveDispatchCard | undefined, draft: CardDraft) {
+  const field = (name: 'project' | 'task' | 'flow' | 'machine' | 'slot') =>
+    draft[name] ?? card?.[name] ?? '';
+  return {
+    project: field('project'),
+    task: field('task'),
+    flow: field('flow'),
+    machine: field('machine'),
+    slot: field('slot'),
+  };
+}
+
+type RequestQuestions = NonNullable<NonNullable<NativeSessionEvent['request']>['questions']>;
+
+/** The picked options of one question. */
+export function pickedOptions(draft: CardDraft, questionId: string): readonly string[] {
+  return draft.selectedOptions?.get(questionId) ?? [];
+}
+
+const NO_ANNOTATIONS: readonly TrackedVisualAnnotation[] = [];
+
+/** What the reader entered in a visual card, with what they did not touch filled in. */
+export function visualDraft(draft: CardDraft) {
+  return {
+    annotateMode: draft.annotateMode ?? false,
+    pendingSelection: draft.pendingSelection ?? null,
+    pendingNote: draft.pendingNote ?? '',
+    annotations: draft.annotations ?? NO_ANNOTATIONS,
+    lastAnnotationId: draft.lastAnnotationId ?? 0,
+  };
+}
+
+/** The answers in progress to a runner's request. */
+export function useRequestDraft({ generation, request }: NativeSessionEvent) {
+  return useCardDraft(`request:${generation}:${request?.id}`);
+}
+
+/** The answers to a runner's questions, by question ID: a typed one replaces the picked ones. */
+export function requestAnswers(
+  questions: RequestQuestions,
+  { selectedOptions, customInputs }: CardDraft,
+): Record<string, string[]> {
+  return Object.fromEntries(
+    questions.map(({ id }) => {
+      const custom = customInputs?.get(id)?.trim();
+      return [id, custom ? [custom] : (selectedOptions?.get(id) ?? [])];
+    }),
+  );
+}
+
+/** A visual card's draft once some pins were sent: later pins stay, and annotating with them. */
+export function draftWithoutSent(draft: CardDraft, sentIds: ReadonlySet<number>) {
+  const { pendingSelection, annotateMode, ...rest } = visualDraft(draft);
+  const annotations = rest.annotations.filter(({ localId }) => !sentIds.has(localId));
+  const unsent = annotations.length > 0 || pendingSelection !== null;
+  return { annotations, pendingSelection, annotateMode: unsent && annotateMode, unsent };
 }
