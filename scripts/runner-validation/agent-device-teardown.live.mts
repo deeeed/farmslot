@@ -17,7 +17,6 @@ import { promisify } from 'node:util';
 import {
   daemonStopRefusal,
   type DeviceClaim,
-  main as freeSimulator,
   readDeviceClaims,
   stopDaemon,
 } from '@farmslot/agent-runtime/scripts/agent-device-claims.mjs';
@@ -83,10 +82,29 @@ async function claim(): Promise<DeviceClaim | undefined> {
   return claims.find((entry) => entry?.deviceId === udid);
 }
 
+interface RunnerLease {
+  ownerPid: number;
+  ownerStateDir?: string;
+  runnerPid: number | null;
+  xctestrunPath: string;
+}
+
+/** The runner agent-device last recorded for the simulator, by any client. */
+async function readLease(): Promise<RunnerLease | undefined> {
+  const file = path.join(os.homedir(), '.agent-device/apple-runner/leases', `${udid}.json`);
+  try {
+    return JSON.parse(await readFile(file, 'utf8')) as RunnerLease;
+  } catch (error) {
+    // No runner was recorded, or the daemon removed the record with its runner.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 /** The live xcodebuild that `ownerPid` recorded for the simulator. */
 async function runnerOf(ownerPid: number): Promise<number> {
-  const file = path.join(os.homedir(), '.agent-device/apple-runner/leases', `${udid}.json`);
-  const lease = JSON.parse(await readFile(file, 'utf8')) as { ownerPid: number; runnerPid: number };
+  const lease = await readLease();
+  assert(lease?.runnerPid, 'a runner is recorded');
   assert.equal(lease.ownerPid, ownerPid, 'the canary daemon owns the runner lease');
   const { stdout } = await run('ps', ['-ww', '-p', String(lease.runnerPid), '-o', 'command=']);
   assert.match(stdout, /xcodebuild test-without-building/, 'the runner is xcodebuild');
@@ -124,6 +142,51 @@ function alive(pid: number) {
   }
 }
 
+/**
+ * Stop what the clients with a state directory under `roots` left, and shut the simulator down.
+ * When any other client holds the simulator it throws first, with nothing signalled.
+ */
+async function cleanUp(roots: string[]) {
+  const ours = (dir?: string) => roots.some((root) => dir?.startsWith(`${root}${path.sep}`));
+  // Also a daemon whose `open` failed after it claimed the simulator, found by its state directory.
+  let claims = await readDeviceClaims(cli);
+  for (let read = 1; !claims?.every(Boolean) && read < 10; read += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    claims = await readDeviceClaims(cli);
+  }
+  // Without them a leftover daemon could go unseen, so its state directory is kept to find it by.
+  assert(
+    claims?.every(Boolean),
+    `the claims cannot be read; state directories: ${roots.join(', ')}`,
+  );
+  const held = claims.filter((entry) => entry?.deviceId === udid);
+  const foreign = held.find((entry) => !ours(entry?.stateDir));
+  assert(!foreign, `another client holds the simulator: daemon ${foreign?.pid}`);
+  for (const left of held) {
+    if (!left) continue;
+    daemons.add(left.pid);
+    const refusal = await daemonStopRefusal(claims, left);
+    if (refusal) log(`left running: ${refusal}`);
+    else await stopDaemon(left.pid);
+  }
+  // Also a runner whose `snapshot` failed after it started. Its xctestrun path is unique to it.
+  const pid = (await readLease())?.runnerPid;
+  if (pid && alive(pid)) {
+    const { stdout } = await run('ps', ['-ww', '-p', String(pid), '-o', 'command=']);
+    // Read last: a client that adopted the runner has rewritten the lease.
+    const lease = await readLease();
+    if (lease?.runnerPid === pid && stdout.includes(lease.xctestrunPath)) {
+      assert(ours(lease.ownerStateDir), `another client owns runner ${pid}`);
+      runners.add(pid);
+      await stopDaemon(pid);
+    }
+  }
+  if ((await state()) !== 'Shutdown') await simctl('shutdown', udid!);
+  assert.deepEqual([...daemons, ...runners].filter(alive), [], 'no canary process is left');
+  assert.equal(await state(), 'Shutdown');
+}
+
+const otherClient = await mkdtemp(path.join(os.tmpdir(), 'agent-device-other-client-'));
 assert.equal(await state(), 'Shutdown', 'the simulator is idle');
 assert.equal(await claim(), undefined, 'the simulator is unclaimed');
 try {
@@ -146,29 +209,15 @@ try {
   assert(!alive(orphan.pid), 'the orphaned owner was stopped');
   assert(!alive(gone.runnerPid), 'its detached xcodebuild was stopped');
   assert.equal(await claim(), undefined);
-  log('PASS: deleted-state-dir claim cleared');
+  log('deleted-state-dir claim cleared');
+
+  const other = await open(path.join(otherClient, 'live'));
+  await assert.rejects(cleanUp([home]), /another client holds the simulator/);
+  assert(alive(other.pid) && alive(other.runnerPid), "the other client's processes still run");
+  assert.equal(await state(), 'Booted');
+  log("PASS: cleanup leaves another client's simulator alone");
 } finally {
-  // Also a daemon whose `open` failed after it claimed the simulator, found by its state directory.
-  let claims = await readDeviceClaims(cli);
-  for (let read = 1; !claims?.every(Boolean) && read < 10; read += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    claims = await readDeviceClaims(cli);
-  }
-  // Without them a leftover daemon could go unseen, so its state directory is kept to find it by.
-  assert(claims?.every(Boolean), `the claims cannot be read; state directories are in ${home}`);
-  for (const left of claims) {
-    if (left?.deviceId !== udid || !left.stateDir.startsWith(`${home}${path.sep}`)) continue;
-    daemons.add(left.pid);
-    const refusal = await daemonStopRefusal(claims, left);
-    if (refusal) log(`left running: ${refusal}`);
-    else await stopDaemon(left.pid);
-  }
-  // Also a runner whose `snapshot` failed after it started. It signals only a verified, detached one.
-  const freed = await freeSimulator({ simulator: udid, providerRoot });
-  if (freed.outcome !== 'free') log(`left on the simulator: ${freed.detail}`);
-  if ((await state()) !== 'Shutdown') await simctl('shutdown', udid);
-  assert.deepEqual([...daemons, ...runners].filter(alive), [], 'no canary process is left');
-  assert.equal(await state(), 'Shutdown');
-  await rm(home, { recursive: true, force: true });
-  log('cleaned up: simulator shut down, no canary daemon left');
+  await cleanUp([home, otherClient]);
+  for (const dir of [home, otherClient]) await rm(dir, { recursive: true, force: true });
+  log('cleaned up: simulator shut down, no canary process left');
 }
