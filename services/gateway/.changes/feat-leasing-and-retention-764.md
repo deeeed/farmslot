@@ -1,0 +1,4 @@
+- Serve the next run waiting for a shared simulator or phone when a queued run ends, is cancelled or its slot is reset.
+- Count failed runs as settled, so retention sweeps their storage without archiving them first.
+- Delete run storage archived longer than `archiveRetentionDays` (default 30), hourly and from `run.cleanup`; runs still in use, tagged `keep` or on an open PR keep theirs.
+- Collect the bundles only a deleted run used when `run.delete` asks for it.

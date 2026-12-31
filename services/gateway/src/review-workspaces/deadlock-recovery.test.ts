@@ -22,7 +22,8 @@ mock.module('../runtime/workspace-terminal.js', {
 });
 
 const { createRun, getAllRunsWithArchived, getRun, updateRun } = await import('../runs/store.js');
-const { runArchive, runBulkDelete, runDelete } = await import('../methods/run/admin.js');
+const { runArchive } = await import('../methods/run/admin.js');
+const { runBulkDelete, runDelete } = await import('../methods/run/delete.js');
 const { runCancel } = await import('../methods/run/lifecycle-control.js');
 const { REVIEW_WORKSPACE_SCRIPT } = await import('./workspace-node.js');
 
@@ -268,7 +269,9 @@ test('runDelete, runBulkDelete, and runArchive clean normal allocated checkouts 
       bulkEvents.push((p as { runId: string }).runId);
     },
   );
-  assert.deepEqual(bulk, { deleted: 1 });
+  assert.equal(bulk.deleted, 1);
+  assert.deepEqual(bulk.deletedRunIds, [bulkClean.run.id]);
+  assert.match(bulk.skipped?.[0]?.reason ?? '', /refusing to discard/);
   assert.deepEqual(bulkEvents, [bulkClean.run.id]);
   assert.equal(getRun(bulkClean.run.id), undefined);
   assert.equal(fs.existsSync(path.join(bulkClean.workspaceDir, 'source')), false);

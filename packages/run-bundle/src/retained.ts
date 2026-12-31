@@ -29,6 +29,7 @@ export {
   type AcquisitionTaskDirClassifier,
   type AcquisitionTaskDirToken,
   type BundleLockHold,
+  DEFAULT_ARCHIVE_RETENTION_DAYS,
   DEFAULT_RUN_BUNDLE_RETENTION,
   DEFAULT_RUN_BUNDLE_SPOOL_BYTES,
   DEFAULT_RUN_RETENTION_DAYS,

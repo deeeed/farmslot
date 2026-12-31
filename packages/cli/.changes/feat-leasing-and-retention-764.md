@@ -1,0 +1,1 @@
+- Add `farmslot run delete <runId...>` with `--dry-run` and `--yes`: it permanently deletes ended runs and the retained bundles only they used.

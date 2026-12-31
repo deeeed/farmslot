@@ -52,14 +52,12 @@ import {
 } from '../../runs/store.js';
 import { pinTaskDirs } from '../../runs/task-pin-owners.js';
 
+import { retentionContext, RUN_RETENTION_DEPS, runRetentionPass } from './retention.js';
 import {
   formatRunRetention,
-  retentionContext,
   retentionTurn,
-  RUN_RETENTION_DEPS,
-  runRetentionPass,
   sharedStoreRetentionPass,
-} from './retention.js';
+} from './retention-schedule.js';
 import { makeRun } from './test-fixtures.js';
 
 const NOW = Date.parse('2026-10-20T12:00:00.000Z');
@@ -162,11 +160,8 @@ test('retention archives settled run storage only after 7 days with nothing open
     runRetentionHold({ ...done, status: 'failed', archivedAt: settled }, context()),
     undefined,
   );
-  for (const status of ['monitoring', 'human-gating', 'blocked', 'failed'] as const)
-    assert.equal(
-      runRetentionHold({ ...done, status }, context()),
-      'not done, cancelled or archived',
-    );
+  for (const status of ['monitoring', 'human-gating', 'blocked'] as const)
+    assert.equal(runRetentionHold({ ...done, status }, context()), 'not ended or archived');
   const recent = new Date(NOW - RUN_RETENTION_AGE_MS + 60_000).toISOString();
   assert.equal(
     runRetentionHold({ ...done, completedAt: recent }, context()),
@@ -398,7 +393,7 @@ test('an unsettled follow-up keeps the family it inherits from', async () => {
   const other: Run = { ...parent, id: 'other', familyId: 'other' };
   assert.deepEqual(await holdsFor([parent, child, other]), {
     parent: 'inherited by an unsettled follow-up',
-    child: 'not done, cancelled or archived',
+    child: 'not ended or archived',
     other: undefined,
   });
   const settledChild = { ...child, status: 'done' as const, completedAt: ago(8) };
@@ -432,7 +427,7 @@ test('an in-flight review keeps the prior it recorded', async () => {
     'recorded-prior': 'prior of an in-flight review',
     'session-prior': 'prior of an in-flight review',
     unrelated: undefined,
-    'in-flight': 'not done, cancelled or archived',
+    'in-flight': 'not ended or archived',
   });
   const done = { ...inFlight, status: 'done' as const, completedAt: ago(8) };
   assert.equal((await holdsFor([prior('recorded-prior'), done]))['recorded-prior'], undefined);
@@ -578,7 +573,7 @@ test('a retention plan lists only storage that removable runs alone own on this 
   );
 
   assert.deepEqual(plan.runs, ['removable', 'remote']);
-  assert.deepEqual(plan.held, { 'not done, cancelled or archived': 1, 'holds its slot': 1 });
+  assert.deepEqual(plan.held, { 'not ended or archived': 1, 'holds its slot': 1 });
   assert.deepEqual(plan.paths['task-dirs'], [own], 'not the shared one or the slot copy');
   assert.deepEqual(plan.paths['review-workspaces'], [localWorkspace]);
   assert.deepEqual(plan.paths['native-sessions'].sort(), [native, workspaceNative].sort());

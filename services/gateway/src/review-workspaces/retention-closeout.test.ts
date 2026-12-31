@@ -142,7 +142,8 @@ for (const alreadyStopped of [false, true]) {
   });
 }
 
-const { runArchive, runBulkDelete, runDelete } = await import('../methods/run/admin.js');
+const { runArchive } = await import('../methods/run/admin.js');
+const { runBulkDelete, runDelete } = await import('../methods/run/delete.js');
 const { isRunArchiving } = await import('../run-lifecycle/archive-fence.js');
 let archivePr = 50;
 function retainedArchiveRun(
@@ -592,7 +593,11 @@ test('bulk delete cleans terminal review runs and skips one whose cleanup fails'
   const result = await runBulkDelete({ runIds: [failing.id, cleanable.id] }, (_e, payload) => {
     deletedIds.push((payload as { runId: string }).runId);
   });
-  assert.deepEqual(result, { deleted: 1 });
+  assert.deepEqual(result, {
+    deleted: 1,
+    deletedRunIds: [cleanable.id],
+    skipped: [{ runId: failing.id, reason: 'checkout dirty' }],
+  });
   assert.deepEqual(deletedIds, [cleanable.id]);
   assert.ok(getRun(failing.id));
   assert.equal(getRun(failing.id)?.reviewWorkspace?.cleanedAt, undefined);

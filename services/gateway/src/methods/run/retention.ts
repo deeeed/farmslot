@@ -5,22 +5,12 @@ import type { Run } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { runBundleRetentionSettings, withRunBundleStoreLock } from '@farmslot/run-bundle';
 
-import { reportGatewayWarning } from '../../chat/copilot-observer.js';
 import { projectTaskRoots } from '../../core/config.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../../core/index.js';
 import { isFollowUpFlow, resolveFamilyIdentity } from '../../family-observability/context.js';
 import { loadProjectConfig } from '../../fleet/state.js';
-import {
-  nodeJournalRetentionDeps,
-  nodeJournalRetentionPass,
-} from '../../host-services/node-native-journals.js';
-import {
-  NODE_PIN_RETENTION_DEPS,
-  nodeTaskPinRetentionPass,
-} from '../../host-services/node-task-pins.js';
 import { github } from '../../integrations/github-client.js';
 import { reviewPRIdentity } from '../../review/session-mode.js';
-import { cleanupReviewWorkspaceCaches } from '../../review-workspaces/cache-cleanup.js';
 import { reclaimReviewWorkspaceStorage } from '../../review-workspaces/storage-use.js';
 import {
   archiveRunArtifactHousekeeping,
@@ -30,13 +20,7 @@ import {
   warnRunBundleCapacity,
 } from '../../run-completion/retained-artifacts.js';
 import { captureMissingRunEpisodes } from '../../run-completion/run-episode.js';
-import { parkedWorkRetentionPass } from '../../run-lifecycle/parked-work-retention.js';
 import { nativeSessionManager } from '../../runners/native/manager.js';
-import { journalRetentionFile } from '../../runs/native-journal-retention.js';
-import {
-  archiveOrphanSlotScaffolding,
-  type OrphanScaffoldingResult,
-} from '../../runs/orphan-scaffolding.js';
 import {
   countsAsRetentionEntry,
   DAY_MS,
@@ -45,13 +29,13 @@ import {
   readTaskPins,
   RetentionPathOwners,
   retentionStoreAction,
-  runIsSettled,
   type RunPrState,
   type RunRetentionContext,
   runRetentionHold,
   type RunRetentionPlan,
   type RunRetentionRoots,
   type RunRetentionStore,
+  runStillReads,
 } from '../../runs/retention.js';
 import {
   assertArchiveRoot,
@@ -82,8 +66,6 @@ import { taskPinRelease } from '../../runs/task-pin-owners.js';
 import { indexTaskDirOwners, keptTaskStorage, releasablePins } from './retention-pins.js';
 
 type Emit = (event: string, payload: unknown) => void;
-const RUN_RETENTION_FIRST_PASS_MS = 10 * 60 * 1000;
-const RUN_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 const OPEN_PR_PAGE = 1000;
 
 export async function gatewayRetentionRoots(): Promise<RunRetentionRoots> {
@@ -187,21 +169,24 @@ export async function retentionContext(
     if (state === 'open' || (state === 'unknown' && familyStates.get(family) !== 'open'))
       familyStates.set(family, state);
   }
-  const activeSources = activeSourceHolds(runs, runs);
+  const ageMs = read.retentionDays() * DAY_MS;
+  const activeSources = activeSourceHolds(runs, runs, { now, ageMs });
   return {
     now,
-    ageMs: read.retentionDays() * DAY_MS,
+    ageMs,
     activeSource: (run) => activeSources.get(run.id),
     prState: (run) => familyStates.get(resolveFamilyIdentity(run).familyId) ?? ownState(run),
   };
 }
 
-/** Index the family and explicit prior references made by unsettled runs. */
-function indexActiveSources(live: readonly Run[]) {
+type ReadWindow = Pick<RunRetentionContext, 'now' | 'ageMs'>;
+
+/** Index the family and explicit prior references made by runs that may still read them. */
+function indexActiveSources(live: readonly Run[], window: ReadWindow) {
   const followUps = new Map<string, Set<string>>();
   const reviewPriors = new Map<string, string>();
   for (const run of live) {
-    if (runIsSettled(run)) continue;
+    if (!runStillReads(run, window)) continue;
     if (run.parentRunId && isFollowUpFlow(run.flowType)) {
       const { familyId } = resolveFamilyIdentity(run);
       const family = followUps.get(familyId);
@@ -226,8 +211,12 @@ function indexActiveSources(live: readonly Run[]) {
 }
 
 /** Runs whose task artifacts an unsettled follow-up or review still reads. */
-export function activeSourceHolds(live: readonly Run[], members: Run[]): Map<string, string> {
-  const { reviewPriors, inherited } = indexActiveSources(live);
+export function activeSourceHolds(
+  live: readonly Run[],
+  members: Run[],
+  window: ReadWindow,
+): Map<string, string> {
+  const { reviewPriors, inherited } = indexActiveSources(live, window);
   for (const run of members)
     if (inherited(run)) reviewPriors.set(run.id, 'inherited by an unsettled follow-up');
   return reviewPriors;
@@ -237,14 +226,14 @@ export function activeSourceHolds(live: readonly Run[], members: Run[]): Map<str
  * The hold right before a candidate moves: the pass's context, plus what runs dispatched since
  * the pass started now read.
  */
-function currentRetentionHold(
+export function currentRetentionHold(
   run: Run,
   context: RunRetentionContext,
   snapshot?: ReturnType<typeof indexActiveSources>,
 ): string | undefined {
   const hold = runRetentionHold(run, context);
   if (hold) return hold;
-  const { reviewPriors, inherited } = snapshot ?? indexActiveSources(getAllRuns());
+  const { reviewPriors, inherited } = snapshot ?? indexActiveSources(getAllRuns(), context);
   return inherited(run) ? 'inherited by an unsettled follow-up' : reviewPriors.get(run.id);
 }
 
@@ -466,7 +455,7 @@ export async function runRetentionPass(
             const latest = getCachedRunWithArchived(run.id);
             if (!latest) return false;
             const liveNow = getAllRuns();
-            const sources = indexActiveSources(liveNow);
+            const sources = indexActiveSources(liveNow, context);
             if (currentRetentionHold(latest, context, sources)) return false;
             const current = owners.view(() => liveNow, keeps);
             const eligible = current.owned(run, (file) => selected.has(file));
@@ -560,135 +549,10 @@ export async function currentRetentionSplit(
   const fresh = await getAllRunsWithArchived();
   const live = getAllRuns();
   // currentRetentionHold for every run at once: the live runs' reads are mapped one time.
-  const sources = activeSourceHolds(live, [...fresh, ...live]);
+  const sources = activeSourceHolds(live, [...fresh, ...live], context);
   for (const run of fresh) {
     const hold = runRetentionHold(run, context) ?? sources.get(run.id);
     (hold || (await deps.holdsSlot(run)) ? held : released).push(run);
   }
   return { released, held };
-}
-
-/** The review execution caches, as `run.cleanup` and the hourly pass both clean them. */
-export function cleanGatewayReviewCaches(dryRun: boolean): Promise<string[]> {
-  const paths = currentFarmPaths('gateway');
-  return cleanupReviewWorkspaceCaches(dryRun, {
-    runs: getAllRunsWithArchived,
-    runsDir: runsDirectory(),
-    ...(paths.layout === 2 ? { supportRoot: paths.state.reviewWorkspaceSupport } : {}),
-    nativeRoot: nativeSessionManager.root,
-  });
-}
-
-export interface SharedStoreRetentionDeps {
-  cleanReviewCaches: () => Promise<string[]>;
-  archiveScaffolding: () => Promise<OrphanScaffoldingResult>;
-  warn: (type: string, summary: string) => void;
-}
-
-export const SHARED_STORE_RETENTION_DEPS: SharedStoreRetentionDeps = {
-  cleanReviewCaches: () => cleanGatewayReviewCaches(false),
-  archiveScaffolding: async () =>
-    archiveOrphanSlotScaffolding({
-      scaffoldingRoot: path.join(runsDirectory(), 'slot-scaffolding'),
-      archiveRoot: runArchiveRoot(),
-      maxAgeMs: RUN_RETENTION_DEPS.retentionDays() * DAY_MS,
-    }),
-  warn: reportGatewayWarning,
-};
-
-/**
- * ADR-039 Amendment 9: stores no run owns. Each step runs whatever the other or the run pass
- * did; an unavailable archive root skips the scaffolding move and reports it.
- */
-export async function sharedStoreRetentionPass(
-  deps: SharedStoreRetentionDeps = SHARED_STORE_RETENTION_DEPS,
-): Promise<{ reviewCaches?: string[]; scaffolding?: OrphanScaffoldingResult }> {
-  const result: { reviewCaches?: string[]; scaffolding?: OrphanScaffoldingResult } = {};
-  try {
-    result.reviewCaches = await deps.cleanReviewCaches();
-    if (result.reviewCaches.length)
-      console.log(`[run-retention] removed ${result.reviewCaches.length} review cache dir(s)`);
-  } catch (error) {
-    console.error(`[run-retention] review cache cleanup failed: ${(error as Error).message}`);
-  }
-  try {
-    const scaffolding = await deps.archiveScaffolding();
-    result.scaffolding = scaffolding;
-    const bytes = scaffolding.archived.reduce((total, entry) => total + entry.bytes, 0);
-    if (scaffolding.archived.length)
-      console.log(
-        `[run-retention] archived ${scaffolding.archived.length} orphan scaffolding collection(s) (${(bytes / 1e9).toFixed(2)} GB)`,
-      );
-    if (scaffolding.skipped)
-      deps.warn(
-        'run-retention.scaffolding-archive-skipped',
-        `${scaffolding.pending} orphan slot scaffolding collection(s) stay on local disk: ${scaffolding.skipped}`,
-      );
-    for (const failure of scaffolding.failed)
-      console.error(`[run-retention] scaffolding archive failed; source retained: ${failure}`);
-  } catch (error) {
-    console.error(`[run-retention] orphan scaffolding pass failed: ${(error as Error).message}`);
-  }
-  return result;
-}
-
-export function formatRunRetention(plan: RunRetentionPlan): string {
-  const stores = Object.entries(plan.stores)
-    .map(
-      ([store, { entries, bytes }]) =>
-        `${store} ${retentionStoreAction(store)} ${entries} (${(bytes / 1e9).toFixed(2)} GB)`,
-    )
-    .join(', ');
-  return `${plan.runs.length} run(s): ${stores}`;
-}
-
-/** One hourly turn: the run pass, then the stores no run owns, whatever the run pass did. */
-export async function retentionTurn(
-  runPass: () => Promise<void>,
-  sharedPass: () => Promise<unknown> = () => sharedStoreRetentionPass(),
-): Promise<void> {
-  try {
-    await runPass();
-  } catch (err) {
-    console.error(
-      `[run-retention] ARCHIVE FAILED; source storage retained: ${(err as Error).stack}`,
-    );
-  }
-  await sharedPass();
-}
-
-/** The gateway itself checks its archive access, including removable-volume privacy, before every pass. */
-export function startRunRetention(emit: Emit): void {
-  if (process.env.FARMSLOT_SANDBOX_HOME) return;
-  let running = false;
-  const pass = () => {
-    if (running) return;
-    running = true;
-    void retentionTurn(async () => {
-      const plan = await runRetentionPass({
-        apply: true,
-        emit,
-        nodeJournals: (released, held) =>
-          nodeJournalRetentionPass(
-            released,
-            held,
-            nodeJournalRetentionDeps(journalRetentionFile(runArchiveRoot())),
-          ),
-        nodeTaskPins: (now, ageMs, split) =>
-          nodeTaskPinRetentionPass(now, ageMs, { ...NODE_PIN_RETENTION_DEPS, split }),
-      });
-
-      await parkedWorkRetentionPass();
-      if (plan.runs.length) console.log(`[run-retention] ${formatRunRetention(plan)}`);
-    }).finally(() => {
-      running = false;
-    });
-  };
-  assertArchiveRoot(runArchiveRoot())
-    .then(() => console.log(`[run-retention] gateway archive root writable: ${runArchiveRoot()}`))
-    .catch((err) =>
-      console.error(`[run-retention] ARCHIVE ROOT UNAVAILABLE: ${(err as Error).stack}`),
-    );
-  setTimeout(pass, RUN_RETENTION_FIRST_PASS_MS).unref();
-  setInterval(pass, RUN_RETENTION_INTERVAL_MS).unref();
 }

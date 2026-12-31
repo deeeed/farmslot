@@ -5,7 +5,7 @@ import type { RuntimeCapabilityStoreSnapshot } from '../store.js';
 
 import { claimsHeldByLease, claimStillHeld } from './claims.js';
 import type { RegistryContext } from './core.js';
-import { claimQueueOrder, isClaimReservation } from './lease-predicates.js';
+import { claimQueueOrder, holdsClaim, isClaimReservation } from './lease-predicates.js';
 import type { RuntimeCapabilityCatalogContext } from './types.js';
 
 /**
@@ -114,6 +114,25 @@ export function drainFreedClaims(
   options: DrainOptions = {},
 ): void {
   drainClaimIds(ctx, snapshot, collectFreedClaimIds(releasedLeases, catalog), options);
+}
+
+/**
+ * The claims whose queue `leases` stand in, read BEFORE they are released. Leaving a queue frees no
+ * claim, yet the run that left may have been the blocked head everyone behind it was waiting for:
+ * pass these to {@link drainClaimIds} once the release is done. A claim whose recorded blocker still
+ * holds is left out: that lease may predate `claims`, which the drain's own re-check cannot see.
+ */
+export function queuedClaimIds(
+  snapshot: RuntimeCapabilityStoreSnapshot,
+  leases: readonly RuntimeCapabilityLease[],
+): string[] {
+  return leases.flatMap(({ wait, ...lease }) =>
+    wait?.kind === 'scoped-claim' &&
+    lease.state === 'queued' &&
+    !snapshot.leases.some((other) => other.id === wait.blockingLeaseId && holdsClaim(other))
+      ? [wait.claimId]
+      : [],
+  );
 }
 
 export interface DrainOptions {

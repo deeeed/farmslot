@@ -32,8 +32,9 @@ import {
 import { type SlotReleasePreflight, slotReleasePreflight } from '../slot/release.js';
 import { detachRunsForReleasedSlot } from '../slot/release-run-ownership.js';
 
-import { type ArchiveSlotRelease, runArchive, runDelete } from './admin.js';
+import { type ArchiveSlotRelease, runArchive } from './admin.js';
 import { runAdopt } from './adopt.js';
+import { runDelete } from './delete.js';
 import { rebindReleasedSlot, runReplayStep } from './replay-step.js';
 
 // The real-release case resolves the committed demo pool's slot.

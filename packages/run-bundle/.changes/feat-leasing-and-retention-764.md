@@ -1,0 +1,1 @@
+- Add `runBundleRetention.archiveRetentionDays` (default 30, `0` keeps archives forever), and let bundle collection be limited to named bundles.

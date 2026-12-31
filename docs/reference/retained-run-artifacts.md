@@ -148,13 +148,15 @@ legacy layout. A bundle-store migration rewrites the same file.
     "maxStoreBytes": 25769803776,
     "metadataReserveBytes": 536870912,
     "mediaRetentionDays": 30,
-    "runRetentionDays": 7
+    "runRetentionDays": 7,
+    "archiveRetentionDays": 30
   }
 }
 ```
 
 This example explicitly sets a 24 GiB store budget; the default remains 20 GiB.
-`runRetentionDays` sets the settled-run retention age (see below).
+`runRetentionDays` sets the settled-run retention age and `archiveRetentionDays`
+how long archived storage is kept (see below).
 Inventory existing gateway acquisition trees before rollout and set the deployment
 budget against their full physical size and available disk headroom. Historical
 copies remain charged, including preserved unique media of deleted runs. Do not
@@ -271,17 +273,19 @@ next pass.
 
 An unsettled run holds what it still reads, whatever the PR state. A follow-up
 (`review-pr`, `pr-complete` or `update-branch` with a `parentRunId`) that is not
-done, cancelled or archived holds every run of its family, as `getFamilyRuns` lists
+done, failed, cancelled or archived holds every run of its family, as `getFamilyRuns` lists
 it: the parent, the family root and the other members it may inherit task artifacts
 from. An in-flight `review-pr` run holds `repeatReviewContext.priorRunId` and
 `repeatReviewContext.session.priorRunId`. The pass computes these at its start and
 again from the current runs just before it moves each run, so a follow-up or review
-dispatched during the pass keeps its sources. Once the reader settles, its sources
+dispatched during the pass keeps its sources. A failed reader that is not archived
+can be replayed, so it holds them until its own retention age. Once the reader settles, its sources
 follow the age rule again. A follow-up dispatched later than that reads the bundle of
 every family member with a live run record: the root, the parent and the others.
 Members whose record was archived are skipped. If any live member's storage is
 archived, writing its task fails and dispatch is refused until the storage of every
-such member is restored from its archive manifest (below).
+such member is restored from its archive manifest (below). Storage purged by
+[archive expiry](#archive-expiry) cannot be restored, so that dispatch stays refused.
 
 Eligible task directories, task pins, session archives, local review workspaces,
 local native sessions and run bundles MUST move to `FARMSLOT_RUN_ARCHIVE_ROOT`.
@@ -303,6 +307,36 @@ MUST be archived intact, including its restoration metadata, never purged.
 Gateway startup and capture MUST NOT invoke destructive bundle/media GC. Capacity
 admission retains its current budget checks. Another node's storage and slot
 checkouts remain outside this pass. Automated restore is not part of this change.
+
+### Archive expiry
+
+ADR-039 Amendment 13 (Proposed). Each hourly turn, after the run pass, MUST delete
+run storage and orphan slot scaffolding archived more than
+`runBundleRetention.archiveRetentionDays` ago. The default is 30; `0` keeps archives
+forever; any other value below 0 makes every reader of the file refuse. `run.cleanup`
+runs the same purge, and its `dryRun` lists what would go (`archivePurge.purged`, with
+bytes) and why the rest stays (`archivePurge.held`):
+
+```sh
+farmslot rpc run.cleanup '{"dryRun":true}'
+```
+
+The deletion is permanent. An expired archive MUST stay while:
+
+- its run is held by the rules above: unsettled, `keep` tag, open or unknown PR, read
+  by an unsettled run, or holding its slot. This is checked again right before deletion;
+- a held run references the same storage; or
+- the run store has no record of its run, unless `run.delete` removed that run and left
+  a `run-deleted` note beside the manifest.
+
+The manifest MUST stay, with each purged entry marked `purged` and `purgedAt`. Paths are
+built from the archive root in use, never from a recorded destination. Bundle media,
+bundle records, housekeeping and native journals under the same root MUST NOT be touched.
+Sandbox gateways and isolated test run stores never purge.
+
+`farmslot run delete <runId...>` removes ended runs that are not archived, and the retained
+bundles only they used. `--dry-run` lists them and changes nothing; without a terminal it
+needs `--yes`.
 
 ### Stores no run owns
 

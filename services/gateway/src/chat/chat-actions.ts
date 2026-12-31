@@ -19,7 +19,7 @@ import {
 import { getCachedFleet } from '../fleet/state.js';
 import { decisionList, decisionResolve } from '../methods/decisions.js';
 import { assertDuplicateRunAllowed, runCreate, runResolveDecision } from '../methods/run.js';
-import { runDelete } from '../methods/run/admin.js';
+import { runDelete } from '../methods/run/delete.js';
 import { runCancel } from '../methods/run/lifecycle-control.js';
 import { runReplayStep } from '../methods/run/replay-step.js';
 import { slotPrepare, slotRelease } from '../methods/slot.js';
