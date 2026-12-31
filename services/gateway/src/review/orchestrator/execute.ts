@@ -9,6 +9,7 @@ import { withNativeReviewMutation, withNativeReviewOperation } from '../native-r
 import { initReviewProgress } from '../progress.js';
 import { liveNativeReviewer, type ReviewAgentResult, runReviewAgent } from '../review-agent.js';
 import { recordReviewedInputs } from '../reviewed-inputs.js';
+import { incompleteReviewReason } from '../round-outcome.js';
 import {
   invalidateWarmReviewerSessions,
   invalidateWarmReviewerSessionsForSlot,
@@ -16,7 +17,6 @@ import {
 } from '../session-mode.js';
 import { debugReviewLog, reviewAttemptFromResult } from '../snapshots.js';
 import {
-  incompleteReviewReason,
   isRecoverableReviewInfrastructureError,
   isRecoverableReviewStartupError,
   isReviewerCapacityError,

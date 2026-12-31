@@ -10,8 +10,8 @@ import { fixContextStatusForSignal } from '../../agents/contexts.js';
 import { runSupersededSince } from '../../run-engine/run-generation.js';
 import { captureSessionAtEnd } from '../../run-traces/session-capture.js';
 import { reReviewContinuation, type ReviewAgentResult } from '../review-agent.js';
+import { incompleteReviewReason } from '../round-outcome.js';
 import { debugReviewLog, durationBetween, reviewAttemptFromResult } from '../snapshots.js';
-import { incompleteReviewReason } from '../terminal-result.js';
 import { UncommittedReviewFixError } from '../uncommitted-fix-error.js';
 
 import { blockedReviewAttempt, completeReviewFix, fixDeltaIsKnownEmpty } from './fix-completion.js';

@@ -123,7 +123,6 @@ import {
 import { type ReviewBaseOverride, reviewBaseRef, reviewRange } from './review-base.js';
 import {
   admitReviewRound,
-  recordReviewRoundVerdict,
   reviewLaunchStartedAt,
   reviewPolicyRound,
   reviewRoundAdmissionId,
@@ -131,6 +130,7 @@ import {
 } from './review-round-budget.js';
 import { noteReviewInputsAtLaunch } from './reviewed-inputs.js';
 import { ReviewerProgressClock } from './reviewer-progress.js';
+import { settleReviewRoundOutcome } from './round-outcome.js';
 import {
   claimWarmReviewerSession,
   invalidateWarmReviewerSessions,
@@ -153,7 +153,6 @@ import {
 import { expandReviewTemplate } from './templates.js';
 import {
   classifyNativeReviewerCommandFailure,
-  incompleteReviewReason,
   isRecoverableReviewInfrastructureError,
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
@@ -1252,9 +1251,7 @@ async function runNativeReviewAttempt(
       ),
     );
     await persistRunNow(getRun(runId)!, 'native reviewer result validated');
-    if (feedback.incomplete)
-      await settleReviewRoundNoVerdict(runId, roundId, incompleteReviewReason(feedback));
-    else await recordReviewRoundVerdict(runId, roundId, context);
+    await settleReviewRoundOutcome(runId, roundId, feedback, context);
     await stopSettledReviewer(runId, contextId);
     // ADR-039 Amendment 10: this round's reviewer session is archived when the round settles.
     captureSessionAtEnd({ runId, contextId, vars, round: loopNumber });

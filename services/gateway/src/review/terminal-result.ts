@@ -474,10 +474,6 @@ export function isSuccessfulTerminalReviewSignal(
   return signal?.status === 'complete' || signal?.status === 'done';
 }
 
-/** Why a review without a verdict ended, as its round, run and eval trial report it. */
-export const incompleteReviewReason = (review: { incompleteReason?: string }): string =>
-  review.incompleteReason ?? 'no-feedback-file';
-
 export function terminalReviewArtifactErrorForCompletion(
   reviewerContextId: string,
   terminalInvalidReason: string | undefined,
