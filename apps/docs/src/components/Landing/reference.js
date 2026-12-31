@@ -6,6 +6,7 @@ import sceneStyles from './styles.module.css';
 
 const AUDIOLAB_URL = 'https://github.com/deeeed/audiolab';
 const BENCHMARK_URL = `${AUDIOLAB_URL}/tree/main/benchmarks/stt`;
+const AUDIOLAB_SITE = 'https://deeeed.github.io/audiolab';
 
 /** Marks anything that shows AudioLab, the project Farmslot works on in the demos. */
 export function ReferenceBadge({ children }) {
@@ -143,17 +144,21 @@ const CASES = [
     status: 'Released',
     body: 'Speech recognition that runs on the device, on npm as @siteed/tinyasr.rn. A benchmark compares it with other engines, with 40 results from two phones, a Mac and Chrome.',
     links: [
+      {
+        to: `${AUDIOLAB_SITE}/docs/performance/speech-to-text/`,
+        label: 'See the benchmark results',
+      },
       { to: `${AUDIOLAB_URL}/pull/588`, label: 'Read the benchmark pull request' },
       { to: `${AUDIOLAB_URL}/pull/592`, label: 'See the package release' },
     ],
   },
   {
     title: 'Playground app',
-    status: 'Merged',
-    body: 'New screens try TinyASR and run the speech benchmark on a phone. The live web app is an older build without them.',
+    status: 'Live',
+    body: 'Try TinyASR, run the speech benchmark and open the updated Files tab in your browser.',
     links: [
       { to: `${AUDIOLAB_URL}/pull/588`, label: 'See what merged' },
-      { to: 'https://deeeed.github.io/audiolab/playground/', label: 'Open the live app' },
+      { to: `${AUDIOLAB_SITE}/playground/`, label: 'Open the live app' },
     ],
   },
 ];
