@@ -137,6 +137,7 @@ mock.module('../methods/dispatch/slot-file-write.js', {
     },
   },
 });
+let terminalSignal: { status: 'blocked'; reason: string } | null = null;
 mock.module('../run-engine/run-monitor.js', {
   namedExports: {
     probeWorkerSignalForRun: async (_runId: string, _slotId: string, context: AgentContext) =>
@@ -144,7 +145,7 @@ mock.module('../run-engine/run-monitor.js', {
         ? { ok: false, code: 'artifact_contract', message: 'the review result has open subtasks' }
         : commandFailed || (context.status === 'failed' && !resumed.includes(context.id))
           ? { ok: false, code: 'missing', message: 'review never started' }
-          : { ok: true },
+          : { ok: true, signal: terminalSignal ?? undefined },
   },
 });
 mock.module('../run-engine/stack-base.js', { namedExports: { stackPrBase: async () => null } });
@@ -334,12 +335,10 @@ mock.module('./worker-lifecycle.js', {
 mock.module('./progress.js', {
   namedExports: { ...progress, startProgressWatcher: () => ({ stop() {} }) },
 });
-let terminalSignal: { status: 'blocked'; reason: string } | null = null;
 mock.module('./review-agent.js', {
   namedExports: {
     ...reviewAgent,
     persistReviewOutputArtifacts: async () => ({ artifactPaths: [] }),
-    readTerminalReviewSignal: async () => terminalSignal,
   },
 });
 mock.module('./reviewed-inputs.js', {

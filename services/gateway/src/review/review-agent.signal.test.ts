@@ -66,6 +66,27 @@ test('a reviewer that closes blocked after writing its findings reports the bloc
   });
 });
 
+test('a block before the result file was written reports the block, not the missing artifact', () => {
+  const missing = parseStructuredReviewFeedback('', 'artifacts/review-result.json');
+  assert.ok(missing.terminalInvalidReason);
+  const blocked = parseTerminalReviewSignal(
+    JSON.stringify({
+      status: 'blocked',
+      outcome: 'partial',
+      disposition: 'blocked',
+      reason: 'quota',
+    }),
+  );
+  const result = applyTerminalReviewSignal(missing, blocked);
+  assert.equal(result.incompleteReason, 'review-blocked: quota');
+  assert.equal(result.terminalInvalidReason, undefined);
+  // The same file is still fatal once the reviewer says it finished.
+  const done = parseTerminalReviewSignal(
+    JSON.stringify({ status: 'done', outcome: 'success', disposition: 'fixed' }),
+  );
+  assert.ok(applyTerminalReviewSignal(missing, done).terminalInvalidReason);
+});
+
 test('terminal done reviewer signal preserves its parsed verdict', () => {
   const signal = parseTerminalReviewSignal(
     JSON.stringify({ status: 'done', outcome: 'success', disposition: 'fixed' }),

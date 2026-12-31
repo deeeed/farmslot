@@ -14,7 +14,12 @@ import { reReviewOfStatus } from '../session-mode.js';
 import { captureFixDeltaSnapshot, reviewAttemptFromResult } from '../snapshots.js';
 import { UncommittedReviewFixError } from '../uncommitted-fix-error.js';
 
-import { blockedReviewAttempt, completeReviewFix, fixDeltaIsKnownEmpty } from './fix-completion.js';
+import {
+  blockedReviewAttempt,
+  completeReviewFix,
+  fixDeltaIsKnownEmpty,
+  partialBlockReason,
+} from './fix-completion.js';
 import { type RecoveredFixState } from './fix-recovery-state.js';
 import { PRODUCTION_DEPS } from './retry-deps.js';
 import { runReviewRetryLoop } from './retry-loop.js';
@@ -279,7 +284,7 @@ async function runRecoveredReReviewAgentPass(
       priorAttempts,
       recheckLoop,
       fixDelta,
-      workerBlockReason,
+      workerBlockReason: partialBlockReason(workerBlockReason, retryResult),
       validationDepth: opts.validationDepth,
       recoveredRetryCount: opts.recoveredRetryCount,
       maxRetries: opts.maxRetries,

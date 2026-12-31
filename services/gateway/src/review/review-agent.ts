@@ -118,10 +118,13 @@ export function applyTerminalReviewSignal(
     : feedback;
   if (isSuccessfulTerminalReviewSignal(signal)) return withTiming;
   // The reviewer closed the review itself, whatever files it wrote: its own reason is the cause.
+  // An unfinished or broken result file is part of that, not a separate failure.
+  const { terminalInvalidReason: _unfinished, ...rest } = withTiming;
   const incompleteReason = `review-${signal.status}${signal.reason ? `: ${signal.reason}` : ''}`;
-  return { ...withTiming, verdict: 'pass', issues: [], incomplete: true, incompleteReason };
+  return { ...rest, verdict: 'pass', issues: [], incomplete: true, incompleteReason };
 }
 
+/** The signal that ended the wait. A failed second read must not let a draft result stand. */
 export async function readTerminalReviewSignal(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,
@@ -133,7 +136,9 @@ export async function readTerminalReviewSignal(
       `cat ${shellQuote(slotTaskRelPath(vars, taskDir, signalBasename))} 2>/dev/null`,
     )
   ).stdout.trim();
-  return parseTerminalReviewSignal(raw);
+  const signal = parseTerminalReviewSignal(raw);
+  if (!signal) throw new Error(`Reviewer signal ${signalBasename} could not be read again`);
+  return signal;
 }
 
 export const LEGACY_REVIEW_FEEDBACK_REL_PATH = 'artifacts/review-feedback.md';
@@ -1084,7 +1089,7 @@ async function recoverRunningReviewAgent(params: {
           startedAt,
           completedAt,
           durationMs: durationBetween(startedAt, completedAt),
-          verdict: feedback.verdict === 'pass' ? 'pass' : 'issues',
+          verdict: feedback.incomplete ? 'skipped' : feedback.verdict,
           unresolvedCount: feedback.verdict === 'pass' ? 0 : feedback.issues.length,
           artifactPaths: [...reviewSnapshot.artifactPaths, ...persisted.artifactPaths],
         },

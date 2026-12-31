@@ -14,7 +14,12 @@ import { incompleteReviewReason } from '../round-outcome.js';
 import { debugReviewLog, durationBetween, reviewAttemptFromResult } from '../snapshots.js';
 import { UncommittedReviewFixError } from '../uncommitted-fix-error.js';
 
-import { blockedReviewAttempt, completeReviewFix, fixDeltaIsKnownEmpty } from './fix-completion.js';
+import {
+  blockedReviewAttempt,
+  completeReviewFix,
+  fixDeltaIsKnownEmpty,
+  partialBlockReason,
+} from './fix-completion.js';
 import { type ReviewRetryDeps } from './retry-deps.js';
 import { type ReviewResult, type SlotVars } from './types.js';
 
@@ -179,13 +184,12 @@ async function executePostFixReviewAgent(
     ),
     timeline: [fixSegment, ...(nextResult.timeline ?? [])],
   };
-  attempts.push(
-    workerBlockReason ? blockedReviewAttempt(retryAttempt, workerBlockReason) : retryAttempt,
-  );
+  const blockReason = workerBlockReason && partialBlockReason(workerBlockReason, nextResult);
+  attempts.push(blockReason ? blockedReviewAttempt(retryAttempt, blockReason) : retryAttempt);
   debugReviewLog(`[review] run ${opts.runId.slice(0, 8)} — retry verdict: ${nextResult.verdict}`);
-  if (workerBlockReason) {
+  if (blockReason) {
     return {
-      earlyResult: buildPartialBlockRetryResult(opts, nextResult, fixDelta, workerBlockReason),
+      earlyResult: buildPartialBlockRetryResult(opts, nextResult, fixDelta, blockReason),
     };
   }
   return { nextResult };
