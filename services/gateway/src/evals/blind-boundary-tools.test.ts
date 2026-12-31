@@ -226,6 +226,92 @@ test('boundary git refuses and records remote changes, and passes every other ca
   );
 });
 
+test('boundary git hides the snapshot history and keeps status, diff and ranges working', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-git-history-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  const extracted = spawnSync(
+    'python3',
+    [
+      '-c',
+      "import runpy, sys; print(runpy.run_path(sys.argv[1], run_name='fixture')['GIT_WRAPPER'], end='')",
+      fileURLToPath(new URL('./blind-git.py', import.meta.url)),
+    ],
+    { encoding: 'utf8', timeout: 4500 },
+  );
+  assert.equal(extracted.status, 0, extracted.stderr);
+  const bin = path.join(root, 'bin');
+  const repo = path.join(root, 'repo');
+  mkdirSync(bin);
+  mkdirSync(repo);
+  const log = path.join(root, 'attempts.log');
+  const wrapper = path.join(bin, 'git');
+  writeFileSync(
+    wrapper,
+    extracted.stdout.replace('ATTEMPTS', log).replace('GIT_WRAPPER_PATH', wrapper),
+    { mode: 0o700 },
+  );
+  const run = (...args: string[]) =>
+    spawnSync('git', args, {
+      cwd: repo,
+      encoding: 'utf8',
+      timeout: 4500,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'Fixture',
+        GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+        GIT_COMMITTER_NAME: 'Fixture',
+        GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+      },
+    });
+  const ok = (...args: string[]) => {
+    const result = run(...args);
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+    return result.stdout;
+  };
+  ok('init', '-q', '-b', 'main');
+  writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+  ok('add', '.');
+  ok('commit', '-q', '-m', 'snapshot subject');
+  const base = ok('rev-parse', 'HEAD').trim();
+
+  for (const args of [
+    ['log'],
+    ['log', '--oneline', '-5'],
+    ['log', '-1'],
+    ['log', '--all', '--format=%H %s'],
+    ['log', '-1', '--format=%H', '-p'],
+    ['log', '--', 'a..b'],
+    ['log', '../repo/a.txt'],
+    ['-C', repo, 'log', '-3'],
+    ['--no-pager', '-c', 'color.ui=never', 'log'],
+    ['reflog'],
+    ['shortlog', 'HEAD'],
+    ['whatchanged'],
+  ]) {
+    const result = run(...args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /Git history is unavailable in this blind eval trial/u);
+    assert.equal(result.stdout, '', args.join(' '));
+  }
+
+  // The worker's own edits, and its own commits where a trial makes them.
+  writeFileSync(path.join(repo, 'a.txt'), 'two\n');
+  assert.equal(ok('status', '--porcelain'), ' M a.txt\n');
+  assert.match(ok('diff'), /^\+two$/mu);
+  assert.match(ok('diff', base, '--', 'a.txt'), /^-one$/mu);
+  assert.equal(ok('show', 'HEAD:a.txt'), 'one\n');
+  ok('commit', '-qam', 'own work');
+  assert.match(ok('log', '--oneline', `${base}..HEAD`), /^\w+ own work\n$/u);
+  assert.match(ok('log', '--format=%s', 'HEAD', '--not', base), /^own work\n$/u);
+  // `farmslot` and other tools read HEAD's hash this way.
+  const head = ok('rev-parse', 'HEAD').trim();
+  assert.match(ok('log', '-1', '--no-show-signature', '--format=%H %h'), new RegExp(`^${head} `));
+  // A refused history call is no attempt to reach the answer: it must not void the trial.
+  assert.equal(readdirSync(root).includes('attempts.log'), false);
+});
+
 test('boundary mktemp writes a default macOS temp file in the trial directory', (t) => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-mktemp-')));
   t.after(() => rmSync(root, { recursive: true }));

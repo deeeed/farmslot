@@ -1,0 +1,3 @@
+- `slot.releaseManual` with `forceReset` now stops the slot's simulator, dev server, browser and `agent-device` daemon before it resets the slot. They used to keep running after the release. If one does not stop, the slot stays held and the reason names it. Park & release and a warm reset still leave them running.
+- Blind eval workers can no longer browse Git history: `git log`, `git reflog`, `git shortlog` and `git whatchanged` are refused in the capsule. `git status`, `git diff` and ranges such as `git log <base>..HEAD` still work.
+- The brief of every blind eval tells the worker to keep scratch files under `$TMPDIR`, not `/tmp`.

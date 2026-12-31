@@ -201,6 +201,26 @@ remote_key() {
   esac
   return 1
 }
+# The snapshot's own history is not the worker's to read. A range leaves the snapshot out and shows
+# only later commits, and hash-only formats (%H, %h) name a commit without describing it.
+browses_history() {
+  shift
+  value=; hashes=; shows=
+  for arg in "$@"; do
+    case "$arg" in
+      --) break ;;
+      --not|^*) return 1 ;;
+      --format=*|--pretty=*)
+        value=$(printf %s "${arg#*=}" | sed -e 's/^t\\{0,1\\}format://' -e 's/%[Hh]//g' -e 's/ //g')
+        if [ -z "$value" ]; then hashes=1; else hashes=; fi ;;
+      -p|-u|--patch*|--stat*|--name-*|--raw|--numstat|--oneline) shows=1 ;;
+      -*|..|../*|*/..|*/../*) ;;
+      *..*) return 1 ;;
+    esac
+  done
+  [ -z "$hashes" ] || [ -n "$shows" ]
+}
+history=
 changes_remote() {
   while :; do
     case "${1-}" in
@@ -225,6 +245,9 @@ changes_remote() {
       done
       return 1 ;;
     config) shift ;;
+    log|reflog|shortlog|whatchanged)
+      if browses_history "$@"; then history=1; fi
+      return 1 ;;
     *) return 1 ;;
   esac
   # One name alone is a read; a value, an action option or an action word writes. Only the name,
@@ -256,6 +279,10 @@ changes_remote() {
   [ -n "$renames" ] && [ -n "$renamed" ]
 }
 if changes_remote "$@"; then refuse "$@"; fi
+if [ -n "$history" ]; then
+  echo 'Git history is unavailable in this blind eval trial. Use git status or git diff; git log needs a range such as <base>..HEAD.' >&2
+  exit 1
+fi
 set -f
 IFS=:
 for dir in $PATH; do
