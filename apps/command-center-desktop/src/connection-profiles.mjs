@@ -10,6 +10,8 @@ const MAX_PROFILES = 32;
 const MAX_NAME_LENGTH = 80;
 /** The id a single connection saved by an older build takes, the same on every load. */
 const MIGRATED_PROFILE_ID = 'default';
+/** The window slot whose browser storage the app has always had. */
+const PRIMARY_SLOT = 1;
 
 export function validateProfileName(value) {
   const name = typeof value === 'string' ? value.trim() : '';
@@ -38,16 +40,63 @@ function storableConnection(value) {
 function parseProfile(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid saved gateway.');
-  const { id, name, ...connection } = value;
+  const { id, name, windowLogins = {}, ...saved } = value;
   if (typeof id !== 'string' || !id || id.length > 64) throw new Error('Invalid saved gateway.');
-  return { id, name: validateProfileName(name), connection: storableConnection(connection) };
+  const connection = storableConnection(saved);
+  if (!windowLogins || typeof windowLogins !== 'object' || Array.isArray(windowLogins))
+    throw new Error('Invalid saved gateway.');
+  return {
+    id,
+    name: validateProfileName(name),
+    connection,
+    windowLogins: Object.fromEntries(
+      Object.entries(windowLogins).map(([slot, login]) => {
+        if (!/^[1-9]\d*$/.test(slot)) throw new Error('Invalid saved gateway.');
+        return [slot, storableConnection({ ...login, url: connection.url })];
+      }),
+    ),
+  };
 }
+
+/** The saved shape of a profile, without the window logins that must not be remembered. */
+function serializeProfile({ id, name, connection, windowLogins }) {
+  const remembered = Object.entries(windowLogins).filter(([, login]) => login.rememberMe);
+  return {
+    id,
+    name,
+    ...connection,
+    ...(remembered.length > 0 ? { windowLogins: Object.fromEntries(remembered) } : {}),
+  };
+}
+
+/**
+ * The gateway as one window opens it. A device session is bound to a key that never leaves the
+ * browser storage of the window that signed in, so each window slot has a login of its own: the
+ * first slot in `connection`, the others in `windowLogins`. Only a service token works anywhere.
+ */
+function connectionIn({ connection, windowLogins }, slot) {
+  if (slot === PRIMARY_SLOT) return connection;
+  const login = windowLogins[slot];
+  if (login) return login;
+  const { personSession: _boundToFirstSlot, ...shared } = connection;
+  return shared;
+}
+
+const withConnection = (profile, slot, connection) =>
+  slot === PRIMARY_SLOT
+    ? { ...profile, connection }
+    : { ...profile, windowLogins: { ...profile.windowLogins, [slot]: connection } };
 
 function parseState(value) {
   // Before named profiles the file held one connection.
   if (value && typeof value === 'object' && !Array.isArray(value) && 'url' in value) {
     const connection = storableConnection(value);
-    const profile = { id: MIGRATED_PROFILE_ID, name: defaultName(connection.url), connection };
+    const profile = {
+      id: MIGRATED_PROFILE_ID,
+      name: defaultName(connection.url),
+      connection,
+      windowLogins: {},
+    };
     return { activeProfileId: profile.id, profiles: [profile] };
   }
   if (!Array.isArray(value?.profiles) || value.profiles.length > MAX_PROFILES)
@@ -87,7 +136,7 @@ function createProfileFile(directory, encryption) {
         activeProfileId: remembered.some(({ id }) => id === next.activeProfileId)
           ? next.activeProfileId
           : null,
-        profiles: remembered.map(({ id, name, connection }) => ({ id, name, ...connection })),
+        profiles: remembered.map(serializeProfile),
       }),
     );
     await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -134,7 +183,7 @@ function requireProfile(profiles, id) {
 function append(profiles, name, connection) {
   if (profiles.length >= MAX_PROFILES)
     throw new Error(`Remove a gateway first. You can save up to ${MAX_PROFILES}.`);
-  const profile = { id: randomUUID(), name, connection };
+  const profile = { id: randomUUID(), name, connection, windowLogins: {} };
   return { profile, profiles: [...profiles, profile] };
 }
 
@@ -165,10 +214,10 @@ export function createConnectionStore(directory, encryption) {
       };
     },
     /**
-     * Saves a verified connection on its gateway's profile and, unless `activate` is false, makes
-     * that profile the one the next launch opens.
+     * Saves a verified connection as the login of window `slot` on its gateway's profile and,
+     * unless `activate` is false, makes that profile the one the next launch opens.
      */
-    save(value, { activate = true } = {}) {
+    save(value, { activate = true, slot = PRIMARY_SLOT } = {}) {
       return file.change(({ activeProfileId, profiles }) => {
         const connection = storableConnection(value);
         const saved = profiles.find((profile) => profile.connection.url === connection.url);
@@ -176,28 +225,38 @@ export function createConnectionStore(directory, encryption) {
           return {
             next: {
               activeProfileId: activate ? saved.id : activeProfileId,
-              profiles: replace(profiles, { ...saved, connection }),
+              profiles: replace(profiles, withConnection(saved, slot, connection)),
             },
             value: connection,
           };
-        const added = append(profiles, defaultName(connection.url), connection);
+        const { url, rememberMe } = connection;
+        const added = append(profiles, defaultName(url), { url, rememberMe });
         return {
           next: {
             activeProfileId: activate ? added.profile.id : activeProfileId,
-            profiles: added.profiles,
+            profiles: replace(added.profiles, withConnection(added.profile, slot, connection)),
           },
           value: connection,
         };
       });
     },
-    /** A late credential refresh of a gateway that is no longer active: never reactivates it. */
-    updateInactive(value) {
+    /**
+     * A late credential refresh of a gateway that window `slot` already left: it only renews the
+     * device session that slot has there, and never reactivates the gateway.
+     */
+    updateInactive(value, slot = PRIMARY_SLOT) {
       return file.change(({ activeProfileId, profiles }) => {
         const connection = storableConnection(value);
         const saved = profiles.find((profile) => profile.connection.url === connection.url);
         if (!saved) throw new Error('That gateway is no longer saved.');
+        const session = connection.personSession?.session.id;
+        if (!session || connectionIn(saved, slot).personSession?.session.id !== session)
+          throw new Error('This window is no longer signed in to that gateway.');
         return {
-          next: { activeProfileId, profiles: replace(profiles, { ...saved, connection }) },
+          next: {
+            activeProfileId,
+            profiles: replace(profiles, withConnection(saved, slot, connection)),
+          },
         };
       });
     },
@@ -218,8 +277,15 @@ export function createConnectionStore(directory, encryption) {
         };
       });
     },
-    /** The connection of a saved gateway, credential included, without making it active. */
-    get: (id) => requireProfile(file.current().profiles, id).connection,
+    /** A saved gateway as window `slot` opens it, credential included, without making it active. */
+    get: (id, slot = PRIMARY_SLOT) =>
+      connectionIn(requireProfile(file.current().profiles, id), slot),
+    /** The extra window slots that are signed in to the gateway, lowest first. */
+    loginSlots: (id) =>
+      Object.entries(requireProfile(file.current().profiles, id).windowLogins)
+        .filter(([, { personSession, token }]) => personSession || token)
+        .map(([slot]) => Number(slot))
+        .sort((a, b) => a - b),
     activate(id) {
       return file.change(({ profiles }) => {
         const { connection } = requireProfile(profiles, id);

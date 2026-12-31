@@ -8,6 +8,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -20,6 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { CredentialStoreRuntime, CredentialStoreWriter } from '@farmslot/credential-store';
 import WebSocket from 'ws';
 
 import { startReviewInterfaceServers } from './e2e-static-review-interface.mts';
@@ -55,6 +57,18 @@ function isolatedEnv(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(kept), ...extra };
 }
 
+/** A person's credential: signing in with it starts a device session bound to the page's key. */
+function personToken(home: string): string {
+  const writer = new CredentialStoreWriter(
+    new CredentialStoreRuntime({ FARMSLOT_HOME: home }),
+    true,
+  );
+  const person = writer.createPrincipal({ type: 'person', displayName: 'proof-owner' }, [
+    { role: 'admin', scope: { kind: 'global' } },
+  ]);
+  return writer.issueCredential(person.id, 'gateway-switcher').secret;
+}
+
 async function startGateway(name: string): Promise<Gateway> {
   const home = path.join(root, name);
   const farm = path.join(home, 'farmslot');
@@ -68,7 +82,8 @@ async function startGateway(name: string): Promise<Gateway> {
     writeFileSync(path.join(home, 'bin', command), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   const [port, uiPort] = [await freePort(), await freePort()];
   const url = `ws://127.0.0.1:${port}/ws`;
-  const token = testGatewayIdentity(path.join(home, 'home'), url);
+  testGatewayIdentity(path.join(home, 'home'), url);
+  const token = personToken(path.join(home, 'home'));
   const servers = startReviewInterfaceServers({
     root: checkout,
     evidence: path.join(home, 'logs'),
@@ -335,12 +350,32 @@ async function desktop(): Promise<void> {
       inspector,
       `return electron.BrowserWindow.getAllWindows().map((window)=>window.getTitle()).sort();`,
     );
+  /** Fails when the saved login did not survive: a page without one asks for it. */
+  const signedInAlready = async (view: ProofPage, name: string) => {
+    await connected(view);
+    await pillShows(view, name);
+    const session = await view.evaluate<string | undefined>(
+      'return (await window.farmslotDesktop.loadConnection()).personSession?.session.id;',
+    );
+    assert(session, `${name} is on a device session`);
+    return session;
+  };
+  const pickGateway = async (view: ProofPage, url: string, control: string) => {
+    await view.click('connection-host-pill');
+    await clickInRow(view, url, control);
+  };
+  const closeWindow = (name: string, left: number) =>
+    native(
+      inspector,
+      `electron.BrowserWindow.getAllWindows().find((window)=>window.getTitle().startsWith('${name}')).close();`,
+    ).then(() => waitFor(`${left} window(s)`, async () => (await titles()).length === left));
   const gatewayOf = (view: ProofPage) =>
     view.evaluate<string>('return (await window.farmslotDesktop.loadConnection()).url;');
   const views: ProofPage[] = [];
 
-  let child = await launch();
+  let child: ChildProcess | undefined;
   try {
+    child = await launch();
     const first = await attach((url) => url.includes('/settings'));
     views.push(first);
     await first.type('#gateway-url', dev.url);
@@ -354,11 +389,45 @@ async function desktop(): Promise<void> {
     await first.shot('switcher-open');
     step('the first window is on macpro dev');
 
-    await clickInRow(first, mini.url, 'gateway-open-window');
-    const second = await attach((url) => !url.startsWith(origin));
+    // Sign in to both from the first window, so the new one meets a login it has no key for.
+    const devSession = await signedInAlready(first, DEV);
+    await clickInRow(first, mini.url, 'gateway-switch');
+    await signIn(first, mini, 'used');
+    const miniSession = await signedInAlready(first, MINI);
+    await pickGateway(first, dev.url, 'gateway-switch');
+    assert.equal(await signedInAlready(first, DEV), devSession);
+    step('the first window switches between two signed-in gateways');
+
+    await pickGateway(first, mini.url, 'gateway-open-window');
+    let second = await attach((url) => !url.startsWith(origin));
     views.push(second);
     await signIn(second, mini, 'new');
-    await pillShows(second, MINI);
+    const secondSession = await signedInAlready(second, MINI);
+    assert.notEqual(secondSession, miniSession, 'the new window has a login of its own');
+
+    await closeWindow(MINI, 1);
+    await pickGateway(first, mini.url, 'gateway-switch');
+    assert.equal(await signedInAlready(first, MINI), miniSession, 'the first login still works');
+    await pickGateway(first, dev.url, 'gateway-switch');
+    assert.equal(await signedInAlready(first, DEV), devSession);
+    await pickGateway(first, mini.url, 'gateway-open-window');
+    assert.deepEqual(second.errors, [], 'console or page errors');
+    second.detach();
+    second = await attach((url) => !url.startsWith(origin));
+    views[1] = second;
+    assert.equal(await signedInAlready(second, MINI), secondSession, 'its own login came back');
+    step('each window keeps its own login of a gateway, also after it closed');
+
+    const saved = path.join(root, 'download.txt');
+    await native(
+      inspector,
+      `electron.session.fromPartition('persist:command-center-window-2',{cache:false}).once('will-download',(_event,item)=>item.setSavePath('${saved}'));`,
+    );
+    await second.evaluate(
+      `const link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['kept']));link.download='download.txt';link.click();`,
+    );
+    await waitFor('the download', async () => existsSync(saved));
+    step('a window on storage used before still downloads');
     await connected(first);
     await waitFor('a title with each gateway name', async () => {
       const [a, b] = await titles();
@@ -405,11 +474,7 @@ async function desktop(): Promise<void> {
     assert.equal(await first.evaluate('return location.hash;'), before);
     step('Switch Gateway in the menu moves only the window used last');
 
-    await native(
-      inspector,
-      `electron.BrowserWindow.getAllWindows().find((window)=>window.getTitle().startsWith('Droplet')).close();`,
-    );
-    await waitFor('one window', async () => (await titles()).length === 1);
+    await closeWindow('Droplet', 1);
     assert.deepEqual([...first.errors, ...second.errors], [], 'console or page errors');
     second.detach();
     first.detach();
@@ -427,7 +492,7 @@ async function desktop(): Promise<void> {
     throw error;
   } finally {
     for (const view of views) view.detach();
-    if (child.exitCode === null) await quit(child);
+    if (child?.exitCode === null) await quit(child);
   }
 }
 

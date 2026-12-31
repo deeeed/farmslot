@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 import { toast } from '../../lib/feedback';
 import type { GatewayProfile } from '../../lib/gateway-profiles';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
@@ -46,16 +48,25 @@ export function useCurrentGateway() {
 }
 
 /** The saved gateways and the one-tap switch, with the checks and reset Settings uses. */
-export function useGatewaySwitcherController(onSwitched: () => void) {
+export function useGatewaySwitcherController(visible: boolean, onSwitched: () => void) {
   const profiles = useConnectionStore((s) => s.profiles);
   const activeProfileId = useConnectionStore((s) => s.activeProfileId);
   const signedOut = useConnectionStore((s) => s.signedOut);
+  // Closing the sheet drops a switch still being checked: it must not undo a later choice.
+  const abandoned = useRef(false);
+  useEffect(() => {
+    abandoned.current = !visible;
+    return () => {
+      abandoned.current = true;
+    };
+  }, [visible]);
   const { activateProfile, connectionTestsInProgress, profileConnectionTests } =
     useGatewayProfileController({
       ...NO_FORM,
       profiles,
       displayedProfiles: profiles,
       activeProfile: profiles.find(({ id }) => id === activeProfileId),
+      isAbandoned: () => abandoned.current,
     });
 
   const select = async (profile: GatewayProfile) => {

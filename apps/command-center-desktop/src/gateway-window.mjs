@@ -2,7 +2,7 @@
 // storage, the page server with its security policy, the synced UI and the attention counts.
 import { join } from 'node:path';
 
-import { BrowserWindow, Menu, screen, session, shell } from 'electron';
+import { BrowserWindow, screen, session, shell } from 'electron';
 
 import { attachHistoryNavigation } from './navigation-history.mjs';
 import { restoreBounds, savedRoute, validateAttention } from './preferences.mjs';
@@ -49,6 +49,7 @@ export class GatewayWindow {
   #recovery = null;
   #lastServedUiCsp = null;
   #disposed = null;
+  #releaseSession;
 
   constructor(app, { slot, primary, connection, view }) {
     this.#app = app;
@@ -67,7 +68,7 @@ export class GatewayWindow {
   static async create(app, options) {
     const created = new GatewayWindow(app, options);
     await created.#openStorage();
-    guardSession(created.#clientSession, {
+    created.#releaseSession = guardSession(created.#clientSession, {
       origin: created.#server.origin,
       developmentUrl: app.developmentUrl,
       microphone: app.microphone,
@@ -176,10 +177,13 @@ export class GatewayWindow {
     return this.#connection ? this.#loadUi(this.getRoute()) : this.openPage('/settings');
   }
 
-  /** A new document for a gateway chosen outside the page; the old one keeps nothing alive. */
-  async openFresh() {
-    // From the same address the UI would only change its fragment.
+  /** Ends the page: nothing of its gateway runs, or may ask for anything, after this. */
+  async leavePage() {
     await this.#window.loadURL('about:blank');
+  }
+
+  /** A new document for the gateway this window switched to, with no way back to the last one. */
+  async openFresh() {
     if (await this.#loadUi(this.#view.route)) this.#contents()?.navigationHistory.clear();
     this.#window?.show();
   }
@@ -425,7 +429,7 @@ export class GatewayWindow {
       if (!this.primary && !this.#isQuitting())
         this.dispose().catch((error) => this.#reportError('Could not close the window', error));
     });
-    attachHistoryNavigation(this.#window, () => Menu.getApplicationMenu());
+    attachHistoryNavigation(this.#window, () => this.#app.menuFor(this));
   }
 
   async #createWindow() {
@@ -465,6 +469,7 @@ export class GatewayWindow {
       this.updates.stop();
       this.#app.onDisposed(this);
       if (this.#contents()) this.#window.destroy();
+      this.#releaseSession();
       await this.#server.close();
       this.#app.onReleased(this);
     })();

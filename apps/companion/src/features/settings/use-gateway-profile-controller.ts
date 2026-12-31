@@ -48,6 +48,8 @@ interface GatewayProfileControllerOptions {
   setAuthMode: (mode: GatewayProfileAuthMode) => void;
   setPairingImportMessage: (message: string | null) => void;
   setRecentImportedProfiles: (profiles: GatewayProfile[]) => void;
+  /** Whether a switch still has a screen to answer to; asked after the gateway was checked. */
+  isAbandoned?: () => boolean;
 }
 
 const PAIRING_CONNECT_TIMEOUT_MS = 3_500;
@@ -163,6 +165,7 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
     }));
     const result = await testProfileConnection(profile);
     setProfileConnectionTests((current) => ({ ...current, [profile.id]: result }));
+    if (options.isAbandoned?.()) return;
     if (result.status !== 'healthy') {
       toast.warn('Profile not activated', `${result.message}\n\nThe current profile is unchanged.`);
       return;

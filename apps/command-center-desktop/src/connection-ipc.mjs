@@ -30,7 +30,7 @@ async function connectionChanged(window, previousUrl) {
 
 /**
  * Which gateway each window is on. Every window has a connection of its own, and a gateway is open
- * in one window at most: two pages refreshing one device session would sign each other out.
+ * in one window at most, so a link, a decision or a login has one place to go.
  *
  * `windows()` lists the open windows. The primary one also decides which gateway the next launch
  * opens; the others never change that.
@@ -54,28 +54,26 @@ export function createConnections({ store, windows, createWindow, onProfilesChan
 
   /**
    * The page of a gateway this window just left finished a token refresh. Keep the rotated
-   * credential with that gateway, and stay on the current one.
+   * credential with that gateway, and stay on the current one. A session that ended just as late
+   * says so again when the gateway is next opened.
    */
-  async function keepLateRefresh(candidate) {
-    const holder = holderOf(candidate.url);
-    const session = holder?.getConnection().personSession?.session.id;
-    // The window that has the gateway now signed in again: its credential is the newer one.
-    if (holder && session !== candidate.personSession?.session.id) return;
-    await store.updateInactive(candidate);
-    holder?.setConnection(candidate);
+  async function keepLateRefresh(window, candidate) {
+    if (candidate.personSession !== null) await store.updateInactive(candidate, window.slot.number);
   }
 
   /** Saves or holds the connection; false when it belongs to a gateway this window already left. */
   async function applyConnection(window, candidate, previous) {
     if (!candidate.pending && previous && candidate.url !== previous.url) {
-      await keepLateRefresh(candidate);
+      await keepLateRefresh(window, candidate);
       return false;
     }
     if (candidate.pending && previous?.personSession && candidate.url === previous.url)
       throw new Error('Sign out this device before switching accounts.');
     refuseOpenElsewhere(window, candidate.url);
     window.setConnection(
-      candidate.pending ? candidate : await store.save(candidate, { activate: window.primary }),
+      candidate.pending
+        ? candidate
+        : await store.save(candidate, { activate: window.primary, slot: window.slot.number }),
     );
     return true;
   }
@@ -124,23 +122,25 @@ export function createConnections({ store, windows, createWindow, onProfilesChan
     },
     async switchTo(window, id) {
       await exclusive(async () => {
-        const connection = store.get(id);
-        refuseOpenElsewhere(window, connection.url);
-        window.setConnection(window.primary ? await store.activate(id) : connection);
+        refuseOpenElsewhere(window, store.get(id).url);
+        if (window.primary) await store.activate(id);
+        // The page of the gateway being left may be that gateway's own build. It is gone before
+        // this window holds the credential of the next one.
+        await window.leavePage();
+        window.setConnection(store.get(id, window.slot.number));
+        window.forgetRoute();
+        await window.resetUi({ reload: false });
       });
-      // The caller loads a new document, so nothing of the previous gateway stays in memory.
-      window.forgetRoute();
-      await window.resetUi({ reload: false });
       onProfilesChanged();
+      await window.openFresh();
       window.checkUiUpdate();
     },
     /** Opens the gateway in a window of its own, or shows the window that already has it. */
     async open(id) {
       // The gateway is taken once the window exists; loading its page must not block other changes.
       const { holder, created } = await exclusive(async () => {
-        const connection = store.get(id);
-        const existing = holderOf(connection.url);
-        return existing ? { holder: existing } : { created: await createWindow(connection) };
+        const existing = holderOf(store.get(id).url);
+        return existing ? { holder: existing } : { created: await createWindow(id) };
       });
       await (holder ? holder.show() : created.start());
     },

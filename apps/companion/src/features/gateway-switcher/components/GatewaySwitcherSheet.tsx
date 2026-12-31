@@ -21,7 +21,7 @@ export function GatewaySwitcherSheet({
   onManage: () => void;
   onDismiss: () => void;
 }) {
-  const { rows, switching, select } = useGatewaySwitcherController(onClose);
+  const { rows, switching, select } = useGatewaySwitcherController(visible, onClose);
   return (
     <BottomSheet
       visible={visible}

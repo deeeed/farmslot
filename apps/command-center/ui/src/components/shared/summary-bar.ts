@@ -48,7 +48,8 @@ export class FleetSummaryBar extends LitElement {
     });
   }
 
-  private async loadGatewayName(): Promise<void> {
+  /** Also on focus: the gateway may have been renamed in another window or tab. */
+  private readonly loadGatewayName = async (): Promise<void> => {
     try {
       const saved = await gatewayProfiles()?.list();
       this.gatewayName = saved?.profiles.find(({ id }) => id === saved.activeProfileId)?.name ?? '';
@@ -56,7 +57,7 @@ export class FleetSummaryBar extends LitElement {
       // The pill still names the gateway by its address, and the switcher shows the error.
       this.gatewayName = '';
     }
-  }
+  };
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
     if (changed.has('gatewayUrl')) void this.loadGatewayName();
@@ -74,12 +75,14 @@ export class FleetSummaryBar extends LitElement {
     super.connectedCallback();
     document.addEventListener('pointerdown', this.onDocumentPointerDown);
     document.addEventListener('keydown', this.onDocumentKeyDown);
+    window.addEventListener('focus', this.loadGatewayName);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     document.removeEventListener('pointerdown', this.onDocumentPointerDown);
     document.removeEventListener('keydown', this.onDocumentKeyDown);
+    window.removeEventListener('focus', this.loadGatewayName);
   }
 
   static styles = css`

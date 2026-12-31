@@ -354,7 +354,6 @@ function gatewayMenu(window) {
     switchTo: (id) =>
       attempt('Could not switch gateway', async () => {
         await connections.switchTo(window, id);
-        await window.openFresh();
       })(),
     openWindow: (id) => attempt('Could not open gateway', () => connections.open(id))(),
   });
@@ -480,6 +479,8 @@ const windowHost = {
   refreshTray: updateTray,
   reportError,
   updateCopyLink,
+  /** The menu shows the state of one window: a page loading in another leaves it alone. */
+  menuFor: (window) => (windows.current() === window ? Menu.getApplicationMenu() : null),
   onFocus(window) {
     if (windows.current() === window) return;
     windows.focus(window);
@@ -492,8 +493,20 @@ const windowHost = {
   onReleased: windows.release,
 };
 
-const addWindow = (options) =>
-  windows.add((slot) => GatewayWindow.create(windowHost, { slot, ...options }));
+const createWindow = (options) => GatewayWindow.create(windowHost, options);
+
+/** An extra window, on the storage that is already signed in to the gateway when that is free. */
+const addGatewayWindow = (profileId) =>
+  windows.add(
+    (slot) =>
+      createWindow({
+        slot,
+        primary: false,
+        connection: store.get(profileId, slot.number),
+        view: secondaryView(),
+      }),
+    store.loginSlots(profileId),
+  );
 
 async function loadSavedConnection() {
   try {
@@ -536,12 +549,17 @@ function registerIpc() {
     uiSync: window.updates.getState(),
     appUpdate: appUpdates.getState(),
   }));
-  handle('desktop:save-development', (_window, value, event) => {
+  handle('desktop:save-development', (window, value, event) => {
     if (!profile.development) throw new Error('Use Farmslot Dev for the Development UI.');
     if (new URL(event.senderFrame.url).pathname !== '/settings')
       throw new Error('Change Development UI from Connection Settings.');
     savePreferences({ development: validateDevelopmentSource(value) });
     updateTray();
+    // The settings page opens the new UI itself. The other windows still show the old one, whose
+    // address no longer counts as the app's own.
+    for (const other of windows.all())
+      if (other !== window && other.getBrowserWindow())
+        attempt('Could not open Command Center', () => other.openUi())();
   });
   // Acknowledged before navigation replaces the settings frame.
   handle('desktop:open-ui', (window) =>
@@ -590,17 +608,16 @@ async function start() {
   connections = createConnections({
     store,
     windows: windows.all,
-    createWindow: (connection) => addWindow({ primary: false, connection, view: secondaryView() }),
+    createWindow: addGatewayWindow,
     onProfilesChanged() {
       for (const window of windows.all()) window.refreshTitle();
       refresh();
     },
   });
-  const primary = await addWindow({
-    primary: true,
-    connection: await loadSavedConnection(),
-    view: primaryView,
-  });
+  const connection = await loadSavedConnection();
+  const primary = await windows.add((slot) =>
+    createWindow({ slot, primary: true, connection, view: primaryView }),
+  );
   if (earlyRoute) primary.openRoute(earlyRoute);
   app.dock?.setIcon(join(root, 'build', profile.icon));
   createTray();

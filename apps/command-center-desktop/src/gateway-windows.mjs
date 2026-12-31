@@ -48,11 +48,12 @@ export function createGatewayWindows(userData) {
       if (windows.includes(window)) current = window;
     },
     /**
-     * Creates a window on the lowest free slot. The slot is taken before anything loads, so two
-     * windows opened together never share storage; a failed one gives it back.
+     * Creates a window on the first free slot of `preferred`, else on the lowest free one. The slot
+     * is taken before anything loads, so two windows opened together never share storage; a failed
+     * one gives it back.
      */
-    async add(create) {
-      let number = 1;
+    async add(create, preferred = []) {
+      let number = preferred.find((slot) => !reserved.has(slot)) ?? 1;
       while (reserved.has(number)) number += 1;
       reserved.add(number);
       try {

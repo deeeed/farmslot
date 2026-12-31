@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+
+import { installMinimalDom } from '../../components/minimal-dom.fixtures';
 import type { GatewayProfile } from '../../lib/gateway-profiles';
 
 import { currentGatewayName, isCurrentGateway } from './gateway-switcher-model';
@@ -38,6 +42,12 @@ mock.module('expo-secure-store', {
 mock.module('../../lib/notifications', {
   namedExports: { notifyRunCompleted: async () => undefined, notifyViolation: () => undefined },
 });
+
+// Opens the native database, and only the pill's status label reads it.
+mock.module('../../lib/use-workspace-render-access', {
+  namedExports: { useWorkspaceRenderAccess: () => 'farm' },
+});
+Object.assign(globalThis, { __DEV__: false, IS_REACT_ACT_ENVIRONMENT: true });
 
 const profile = (id: string): GatewayProfile => ({
   id,
@@ -95,4 +105,65 @@ test('switching keeps nothing of the gateway being left, credential included', a
   assert.deepEqual(useFilterStore.getState().filters, { projects: [], machines: [] });
   assert.notEqual(useDecisionStore.getState().decisions, decisionsOfDev);
   assert.doesNotMatch(JSON.stringify([...asyncStore]), /token-of/);
+});
+
+test('closing the sheet drops a switch that is still being checked', async () => {
+  // Only the network check is replaced, so the test decides when a gateway answers.
+  const answers = new Map<string, () => void>();
+  const actual = await import('../../lib/gateway-client');
+  mock.module('../../lib/gateway-client', {
+    namedExports: {
+      ...actual,
+      testGatewayConnection: (url: string) =>
+        new Promise((resolve) => answers.set(url, () => resolve({ latencyMs: 1 }))),
+    },
+  });
+  mock.module('../../lib/feedback', {
+    namedExports: {
+      toast: { warn: assert.fail, error: assert.fail, success: () => undefined },
+      confirmAction: async () => false,
+      showConfirm: () => undefined,
+    },
+  });
+  const { useGatewaySwitcherController } = await import('./use-gateway-switcher-controller');
+  const { useConnectionStore } = await import('../../store/connection');
+  const [dev, slow, quick] = ['dev', 'slow', 'quick'].map(profile);
+  for (const { id } of [dev, slow, quick]) secureStore.set(`secret-${id}`, `token-of-${id}`);
+  useConnectionStore.setState({ profiles: [dev, slow, quick], connect: () => undefined });
+  await useConnectionStore.getState().setActiveProfile(dev.id);
+
+  const { container, restore } = installMinimalDom();
+  const openSheet = async () => {
+    let sheet: ReturnType<typeof useGatewaySwitcherController> | undefined;
+    const Sheet = () => {
+      sheet = useGatewaySwitcherController(true, () => undefined);
+      return null;
+    };
+    const root = createRoot(container);
+    await act(async () => root.render(React.createElement(Sheet)));
+    assert.ok(sheet);
+    return { select: sheet.select, close: () => act(async () => root.unmount()) };
+  };
+  const answer = async (url: string) => {
+    while (!answers.has(url)) await new Promise(setImmediate);
+    answers.get(url)?.();
+  };
+  try {
+    const first = await openSheet();
+    const abandoned = first.select(slow);
+    await first.close();
+    const second = await openSheet();
+    await act(async () => {
+      const chosen = second.select(quick);
+      await answer(quick.url);
+      await chosen;
+    });
+    assert.equal(useConnectionStore.getState().activeProfileId, quick.id);
+    await answer(slow.url);
+    await abandoned;
+    assert.equal(useConnectionStore.getState().activeProfileId, quick.id);
+    await second.close();
+  } finally {
+    restore();
+  }
 });

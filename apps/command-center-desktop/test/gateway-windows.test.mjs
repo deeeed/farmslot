@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { buildGatewayMenuItem } from '../src/app-menus.mjs';
 import { combineAttention, createGatewayWindows, windowSlot } from '../src/gateway-windows.mjs';
 import { assertTrustedSender, contentSecurityPolicyForConnection } from '../src/security.mjs';
 import { startUiServer } from '../src/server.mjs';
+import { guardSession } from '../src/session-guard.mjs';
 
 const ORIGIN = 'http://127.0.0.1:4100';
 
@@ -146,4 +148,44 @@ test('with one saved gateway the Gateway menu only says how to add another', () 
   });
   assert.equal(submenu.length, 1);
   assert.equal(submenu[0].enabled, false);
+});
+
+test('a window opens on the free storage that is already signed in to its gateway', async () => {
+  const windows = createGatewayWindows('/data');
+  const create = async (slot) => ({ slot });
+  await windows.add(create);
+  const third = await windows.add(create, [3]);
+  assert.equal(third.slot.number, 3);
+  assert.equal((await windows.add(create, [3])).slot.number, 2);
+  assert.equal((await windows.add(create, [3])).slot.number, 4);
+  windows.remove(third);
+  windows.release(third);
+  assert.equal((await windows.add(create, [3])).slot.number, 3);
+});
+
+test('a closed window stops deciding the downloads of the next one on its storage', () => {
+  const session = Object.assign(new EventEmitter(), { webRequest: { onHeadersReceived() {} } });
+  const origin = 'http://127.0.0.1:5000';
+  const guard = (page) =>
+    guardSession(session, {
+      origin,
+      developmentUrl: () => null,
+      microphone: { guard() {} },
+      reportError: assert.ifError,
+      getWindow: () => page && { webContents: page },
+      getConnection: () => ({ url: 'ws://127.0.0.1:7777/ws' }),
+      contentSecurityPolicy: () => '',
+    });
+  const download = (page) => {
+    let allowed = true;
+    const item = { getURL: () => `blob:${origin}/file`, once() {} };
+    session.emit('will-download', { preventDefault: () => (allowed = false) }, item, page);
+    return allowed;
+  };
+  const release = guard(null);
+  release();
+  const page = {};
+  guard(page);
+  assert.equal(download(page), true);
+  assert.equal(download({}), false);
 });

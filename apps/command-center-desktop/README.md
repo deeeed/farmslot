@@ -103,7 +103,9 @@ uses a disposable repository and an isolated Electron profile to verify the real
 
 Each window has its own gateway, and its title starts with that gateway's name. Click the gateway name in the top bar to switch the window, or choose **Open in New Window** to keep both open. The **Gateway** menu does the same: `Ctrl+Cmd+1` to `9` switches the current window, `Ctrl+Option+Cmd+1` to `9` opens a new window.
 
-A gateway is open in one window at a time, because two windows on one signed-in session would sign each other out. Opening it again shows the window it already has.
+A gateway is open in one window at a time. Opening it again shows the window it already has.
+
+Each window signs in for itself, because a device sign-in is tied to a key that cannot leave the window's browser storage. The first time you open a gateway in a new window it asks you to sign in, even when the first window is signed in to it. Both sign-ins are kept: a new window takes the storage that is already signed in to its gateway when that is free. A service token works in every window.
 
 The first window keeps its data where it always was. Each extra window has its own browser storage, UI port and view state under `windows/<number>` in the settings directory. Extra windows are not reopened at the next launch; the first window's gateway is. The Dock badge and menu bar count decisions across all open windows. A `farmslot://` link opens in the window used last and never changes its gateway.
 
