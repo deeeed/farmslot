@@ -54,6 +54,23 @@ export function loadPinnedSidebarExtras(host: Pick<AppShellHost, 'requestUpdate'
   return extrasLoad;
 }
 
+let runPipelineLoad: Promise<void> | undefined;
+
+/**
+ * The step bar of a pinned run brings the review and checklist models with it, so it stays off the
+ * cold-start chunk. A slot or run pin asks for it before its run arrives, so the card does not grow
+ * later. A failed load leaves the rest of the card usable and retries on a later render.
+ */
+function loadPinnedRunPipeline(): void {
+  runPipelineLoad ??= import('../runs/run-pipeline-mini.js').then(
+    () => undefined,
+    (error: unknown) => {
+      runPipelineLoad = undefined;
+      console.warn('[pinned-slots] run pipeline load failed:', error);
+    },
+  );
+}
+
 const NO_LANE_LIST: readonly Lane[] = [];
 
 /** A × click's write; the pin edit module is shared with pin buttons and loads on first use. */
@@ -222,6 +239,7 @@ export function renderPinnedSlotShortcut(
     return renderPinnedNativeSessionShortcut(host, pin);
   }
   const view = resolvePinnedSlotShortcutView(host, pin);
+  loadPinnedRunPipeline();
   const ariaCurrent = pinnedAriaCurrent(view.selected, view.href, host.route);
   return guard(
     [

@@ -66,6 +66,7 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'conformance.ts',
   'diff-apply.ts',
   'execution-plan.ts',
+  'fleet-pr-worktrees.ts',
   'index.ts',
   'live-plan-field.ts',
   'live-plan-graph-rows.ts',
@@ -87,6 +88,7 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'native-conversation.ts',
   'native-history.ts',
   'native-history-read.ts',
+  'native-message-origin.ts',
   'native-profile-read-issue.ts',
   'native-session-bookmarks.ts',
   'native-session-chapters.ts',
@@ -96,6 +98,7 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'native-session-terms.ts',
   'native-subagent-coalesce.ts',
   'native-turn-usage-equal.ts',
+  'pending-dispatches.ts',
   'prefetch-state.ts',
   'prefetch.ts',
   'session-control-plane-view.ts',
@@ -108,6 +111,7 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'work-graph-dismiss.ts',
   'work-graph-goal-form.ts',
   'work-graph-node-views.ts',
+  'work-panel-field.ts',
 ];
 
 export default defineConfig({
