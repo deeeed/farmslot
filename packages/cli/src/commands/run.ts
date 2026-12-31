@@ -74,6 +74,12 @@ import { collectRunCreatePlan } from '../wizard/run-create-wizard.js';
 import { dispatchBacklogItem, resolveItem } from './backlog.js';
 import { addQaOptions, buildQaDispatchParams } from './qa-options.js';
 import { createRunOrQueueReview } from './run-create-queue.js';
+import {
+  addInteractiveCreateOptions,
+  type InteractiveCreateOptions,
+  withInteractiveFlow,
+  withInteractiveParams,
+} from './run-interactive.js';
 import { registerRunOperatorExitCommands } from './run-operator-exits.js';
 import * as runSources from './run-source-selections.js';
 import { watchRunLifecycle } from './run-watch.js';
@@ -283,7 +289,10 @@ export async function executeRunCreate(
   emit: ReturnType<typeof createEmitter>,
   opts: RunCreateCliOptions,
 ): Promise<void> {
-  const params = { ...buildRunCreateParams(opts), ...(await runSources.runSourceParams(opts)) };
+  const params = await withInteractiveParams(ctx.client, opts, {
+    ...buildRunCreateParams(withInteractiveFlow(opts)),
+    ...(await runSources.runSourceParams(opts)),
+  });
   const result = await createRunOrQueueReview(ctx, emit, params);
   if (!result) return;
   if (emit.machine) {
@@ -435,7 +444,8 @@ export function parseTaskPath(taskFile: string): {
   return { project, flowType, ticketOrPr, relativePath: relative };
 }
 
-export interface RunCreateCliOptions extends runSources.RunSourceCliOptions {
+export interface RunCreateCliOptions
+  extends runSources.RunSourceCliOptions, InteractiveCreateOptions {
   freshReviewChain?: boolean;
   publishReview?: boolean;
   reviewTeam?: string;
@@ -642,7 +652,9 @@ const buildCreateAdmissionParams = (opts: RunCreateCliOptions) => ({
 const REPLACE_OPTION_HELP = 'Archive a failed run on this ticket/PR first';
 /** `run create` options: QA, source pins and `--replace` for a failed run on this ticket/PR. */
 const addCreateOptions = (command: Command) =>
-  runSources.addRunSourceOptions(addQaOptions(command)).option('--replace', REPLACE_OPTION_HELP);
+  addInteractiveCreateOptions(
+    runSources.addRunSourceOptions(addQaOptions(command)).option('--replace', REPLACE_OPTION_HELP),
+  );
 
 export function buildRunCreateParams(opts: RunCreateCliOptions): Record<string, unknown> {
   if (opts.reviewTeam && opts.team && opts.reviewTeam !== opts.team)

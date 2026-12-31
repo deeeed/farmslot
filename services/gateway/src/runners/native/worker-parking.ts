@@ -35,6 +35,7 @@ import { unwatchContext, watchContext } from '../../tasks/watcher.js';
 import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../launch-command.js';
 import { runnerSupportsNativeTaskReuse } from '../registry.js';
 
+import { leadDrivenNativeRole } from './lead-driven-launch.js';
 import { routeNativeExecution } from './node.js';
 import { cancelNativeWorkerContext } from './worker.js';
 import { nativeWorkerLiveStatus, readNativeWorkerSnapshot } from './worker-control.js';
@@ -196,6 +197,7 @@ export async function rehomeNativeParkHandle(
     taskLibraries: runTaskLibraries(run),
     ...trialLibraryBindings(run, vars, owner.context.role),
     ...blindNativeRole(run, owner.context.role),
+    ...leadDrivenNativeRole(run, owner.context.role),
     project: projectVars.projectJson,
     projectVars,
     runner: handle.runnerId,

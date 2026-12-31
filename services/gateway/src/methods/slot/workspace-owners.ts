@@ -143,13 +143,16 @@ export async function readWorkspaceOwners(
 /**
  * Whether an owner keeps an inspection from reading publication. With `settledHold`, a hold whose
  * run has ended (a cancelled owner, or a finished run's adoptable cleanup) is read anyway, so
- * automatic reclaim can tell merged work from unmerged work; it grants no ownership.
+ * automatic reclaim can tell merged work from unmerged work; it grants no ownership. With
+ * `ownerRunId`, the run that holds the slot reads its own work.
  */
 export function ownerBlocksPublicationRead(
   row: SlotRow,
   work: SlotWorkspace,
-  options: { fetch?: boolean; settledHold?: boolean },
+  options: { fetch?: boolean; settledHold?: boolean; ownerRunId?: string },
 ): boolean {
+  if (options.ownerRunId && work.currentRunId === options.ownerRunId)
+    return !!work.handoffRunId || (!!work.cleanupRunId && work.cleanupRunId !== options.ownerRunId);
   if (
     options.settledHold &&
     row.lifecycle === 'held' &&

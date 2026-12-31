@@ -358,6 +358,7 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `run.cancel`                            | admin                |                                                                                    |
 | `run.ciWatch.poke`                      | admin                |                                                                                    |
 | `run.cleanup`                           | admin                |                                                                                    |
+| `run.close`                             | admin                |                                                                                    |
 | `run.contextBundle`                     | admin                |                                                                                    |
 | `run.create`                            | admin                |                                                                                    |
 | `run.createNative`                      | admin                |                                                                                    |
@@ -390,6 +391,7 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `run.rereviewLatestHead`                | admin                |                                                                                    |
 | `run.resolveDecision`                   | admin                |                                                                                    |
 | `run.resume`                            | admin                |                                                                                    |
+| `run.review`                            | admin                |                                                                                    |
 | `run.reviewVisualClaim`                 | admin                |                                                                                    |
 | `run.searchArtifacts`                   | admin                | reads retained run artifact contents                                               |
 | `run.sessionCommand`                    | admin                |                                                                                    |

@@ -371,6 +371,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'run.cancel': { classification: 'admin' },
   'run.ciWatch.poke': { classification: 'admin' },
   'run.cleanup': { classification: 'admin' },
+  'run.close': { classification: 'admin' },
   'run.contextBundle': { classification: 'admin' },
   'run.create': { classification: 'admin' },
   'run.createNative': { classification: 'admin' },
@@ -403,6 +404,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'run.rereviewLatestHead': { classification: 'admin' },
   'run.resolveDecision': { classification: 'admin' },
   'run.resume': { classification: 'admin' },
+  'run.review': { classification: 'admin' },
   'run.reviewVisualClaim': { classification: 'admin' },
   'run.searchArtifacts': {
     classification: 'admin',

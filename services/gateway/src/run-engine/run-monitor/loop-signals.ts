@@ -3,6 +3,8 @@ import {
   type AgentContext,
   Events,
   isLightweightInteractiveDevRun,
+  type LeadDrivenRunState,
+  leadDrivenState,
   type Run,
   type WorkerSignal,
   type WorkerSignalProbeResult,
@@ -15,6 +17,7 @@ import {
   artifactContractWorkerInstruction,
   artifactTerminalCommandForSignal,
 } from '../../tasks/worker-terminal-contract.js';
+import { leadWaitMs } from '../lead-driven-state.js';
 import { operatorWaitDurationMs } from '../operator-wait.js';
 
 import {
@@ -99,6 +102,34 @@ function updateOperatorWaitTimings(
   }
 }
 
+/** A lead-driven run pauses its clocks only on the lead's turn (ADR-088). */
+function interactivePolicyWait(run: Run, state: MonitorState) {
+  const lead = leadDrivenState(run);
+  if (lead)
+    return lead.waitingOn === 'lead' && lead.waitingSince
+      ? { who: 'lead' as const, reason: 'Waiting on the lead', since: lead.waitingSince }
+      : undefined;
+  return isLightweightInteractiveDevRun(run)
+    ? {
+        who: 'operator' as const,
+        reason: 'Interactive development is operator-driven',
+        since: new Date(state.startedAt).toISOString(),
+      }
+    : undefined;
+}
+
+function updateLeadWaitTimings(
+  state: MonitorState,
+  alive: boolean,
+  lead: Partial<LeadDrivenRunState>,
+): void {
+  if (!alive) return;
+  state.operatorWaitMs = leadWaitMs(lead);
+  // Inactivity is measured from the message that ended the wait.
+  if (lead.waitingOn === 'worker' && lead.waitingSince)
+    state.operatorResumedAt = Math.max(state.operatorResumedAt, Date.parse(lead.waitingSince));
+}
+
 // The monitor owns this projection; the raw signal alone never establishes health.
 export function recordOperatorWait(ctx: MonitorLoopContext, alive: boolean): boolean {
   const current = getRun(ctx.runId);
@@ -112,14 +143,7 @@ export function recordOperatorWait(ctx: MonitorLoopContext, alive: boolean): boo
     ctx.state.hostLoss = undefined;
   }
   const ownedSignal = resolveOwnedWaitSignal(ctx, current, context);
-  const policyWait =
-    isLightweightInteractiveDevRun(current) && context?.id
-      ? {
-          who: 'operator' as const,
-          reason: 'Interactive development is operator-driven',
-          since: new Date(ctx.state.startedAt).toISOString(),
-        }
-      : undefined;
+  const policyWait = context?.id ? interactivePolicyWait(current, ctx.state) : undefined;
   const wait = ctx.hostLossWait ?? ownedSignal?.waitingForOperator ?? policyWait;
   const inActivePhase = ['monitoring', 'reviewing', 'fixing'].includes(current.status);
   const waiting =
@@ -130,7 +154,9 @@ export function recordOperatorWait(ctx: MonitorLoopContext, alive: boolean): boo
           attemptId: ownedSignal?.attemptId ?? context.nativeSession?.leaseId ?? current.id,
         }
       : undefined;
-  updateOperatorWaitTimings(ctx.state, alive, ownedSignal, Boolean(policyWait));
+  const lead = leadDrivenState(current);
+  if (lead && !ownedSignal?.waitingForOperator) updateLeadWaitTimings(ctx.state, alive, lead);
+  else updateOperatorWaitTimings(ctx.state, alive, ownedSignal, Boolean(policyWait));
   if (
     JSON.stringify(current.waitingForOperator) !== JSON.stringify(waiting) ||
     (waiting && current.waitingForOperator !== ctx.projectedWait)

@@ -20,6 +20,7 @@ import {
   contextIdFor,
   isTerminalRunStatus,
   Methods,
+  type NativeDispatchTimings,
   type NativeSessionInfo,
   type NativeSessionReadResult,
   type NativeSessionSendResult,
@@ -63,6 +64,7 @@ import {
   ensureNativeWorkerWithHostWait,
   transferNativeWorkerWithSkewWait,
 } from './host-skew-launch.js';
+import { dispatchStopwatch, leadDrivenNativeRole } from './lead-driven-launch.js';
 import { routeNativeExecution } from './node.js';
 import { nativeReviewerOwner } from './review-owner.js';
 import {
@@ -569,7 +571,8 @@ export async function dispatchNativeWorker(input: {
   /** The retained task's full verification, still owed when dispatch only checked its receipt. */
   verifyTask?: () => Promise<void>;
   emit: (event: string, payload: unknown) => void;
-}): Promise<{ dispatched: boolean }> {
+}): Promise<{ dispatched: boolean; timings?: NativeDispatchTimings }> {
+  const { timings, mark } = dispatchStopwatch();
   const vars = { ...input.vars, remoteRepo: await slotRealpath(input.vars, input.vars.remoteRepo) };
   const runGeneration = getRun(input.runId)?.engineState?.generation ?? 0;
   const checkRun = () => {
@@ -816,6 +819,7 @@ export async function dispatchNativeWorker(input: {
     taskLibraries: runTaskLibraries(run),
     ...trialLibraryBindings(run, vars, input.role),
     ...blindNativeRole(run, input.role),
+    ...leadDrivenNativeRole(run, input.role),
     taskDir: path.posix.dirname(input.taskFile),
     leaseId: binding.leaseId,
     sessionId: binding.sessionId,
@@ -854,6 +858,7 @@ export async function dispatchNativeWorker(input: {
       await persistRunNow(ownedRun(run.id), 'native worker account selection');
     },
   });
+  mark('admissionMs');
   if (
     !binding.profile &&
     !binding.launchDigest &&
@@ -870,6 +875,7 @@ export async function dispatchNativeWorker(input: {
     });
     await admission();
   }
+  mark('authCheckMs');
   if (input.role !== 'review') {
     const { admitWorkerLaunch } = await import('../../run-engine/worker-launch-preflight.js');
     assertPreflightCurrent = await admitWorkerLaunch({
@@ -1140,8 +1146,13 @@ export async function dispatchNativeWorker(input: {
       reasoningReceipt: undefined,
     },
   );
+  mark('launchMs');
   if (!binding.acceptedAt) {
     try {
+      if (leadDrivenNativeRole(run, input.role).leadDrivenRunId) {
+        const { bindLeadDrivenWorker } = await import('../../native-control/lead-driven-worker.js');
+        bindLeadDrivenWorker(run.id, info);
+      }
       const existing = (await routeNativeExecution(
         binding.ownerPrincipalId,
         Methods.NATIVE_SESSION_READ,
@@ -1221,6 +1232,7 @@ export async function dispatchNativeWorker(input: {
       );
     }
   }
+  mark('firstPromptMs');
   await admission();
   const working = await save(
     { ...binding, acceptedAt: binding.acceptedAt ?? new Date().toISOString() },
@@ -1272,5 +1284,5 @@ export async function dispatchNativeWorker(input: {
       model: input.model,
     });
   });
-  return { dispatched: true };
+  return { dispatched: true, timings };
 }

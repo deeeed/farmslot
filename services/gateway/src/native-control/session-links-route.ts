@@ -4,6 +4,7 @@ import {
   applyNativeSessionLinksUpdate,
   isNativeSessionId,
   Methods,
+  type NativeSessionHierarchy,
   type NativeSessionInfo,
   type NativeSessionLinksUpdateResult,
   type NativeSessionListResult,
@@ -20,6 +21,7 @@ import { publishNativeSessionChange } from '../resources/native-session-changes.
 import { noteNativeSessionAnalytics } from '../runs/analytics-session.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
+import { noteLeadDrivenInput, resolveRunTarget } from './lead-driven-worker.js';
 import { ownedSessionRecord } from './owned-session-record.js';
 import {
   assertParentInScope,
@@ -56,6 +58,47 @@ function objectParams(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** Refuses a run whose lead is unknown or belongs to another principal (ADR-088). */
+export async function assertRunLead(value: unknown, principal: Principal): Promise<void> {
+  if (!value || typeof value !== 'object' || !('parentSession' in value)) return;
+  const lead = value.parentSession;
+  if (lead === undefined) return;
+  if (!lead || typeof lead !== 'object')
+    throw new GatewayMethodError('INVALID_PARAMS', 'parentSession must name a session');
+  const { executionNodeId = 'local', sessionId } = lead as Record<string, unknown>;
+  if (!isNativeSessionId(sessionId) || typeof executionNodeId !== 'string')
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'parentSession needs a lowercase session UUID and an execution node',
+    );
+  await assertParent(
+    { parentSessionId: sessionId, parentExecutionNodeId: executionNodeId },
+    principal,
+  );
+}
+
+async function assertParent(
+  hierarchy: NativeSessionHierarchy,
+  principal: Principal,
+  emit: Emit = () => {},
+  childSessionId?: unknown,
+): Promise<void> {
+  await assertParentInScope(
+    hierarchy,
+    (node) => nativeRouteOwner(principal, node),
+    async (node) =>
+      (
+        (await nativeSessionRoute(
+          Methods.NATIVE_SESSION_LIST,
+          { executionNodeId: node },
+          principal,
+          emit,
+        )) as NativeSessionListResult
+      ).sessions,
+    childSessionId,
+  );
+}
+
 async function launchWithLinks(
   method: string,
   value: unknown,
@@ -68,21 +111,7 @@ async function launchWithLinks(
   if (!hierarchy.ok) throw new GatewayMethodError('INVALID_PARAMS', hierarchy.error);
   const workLinks = normalizeNativeSessionWorkLinks(rawLinks, new Date().toISOString());
   if (!workLinks.ok) throw new GatewayMethodError('INVALID_PARAMS', workLinks.error);
-  if (hierarchy.value)
-    await assertParentInScope(
-      hierarchy.value,
-      (node) => nativeRouteOwner(actingPrincipal, node),
-      async (node) =>
-        (
-          (await nativeSessionRoute(
-            Methods.NATIVE_SESSION_LIST,
-            { executionNodeId: node },
-            actingPrincipal,
-            emit,
-          )) as NativeSessionListResult
-        ).sessions,
-      params.sessionId,
-    );
+  if (hierarchy.value) await assertParent(hierarchy.value, actingPrincipal, emit, params.sessionId);
   const result = await nativeSessionRoute(method, params, actingPrincipal, emit);
   const session = (result as { session?: NativeSessionInfo }).session;
   // Hosts mint lowercase UUIDs; an id that cannot name a record keeps the session unlinked.
@@ -156,6 +185,46 @@ export function prepareNativeSendWithSender(value: unknown, actingPrincipal: Pri
   return params;
 }
 
+/** Turn state of a lead-driven run, for input to its pinned worker from any client. */
+function noteWorkerInput(params: Record<string, unknown>, principal: Principal): () => void {
+  const { worker, sessionId, delivery } = params;
+  if (!worker || typeof sessionId !== 'string') return () => {};
+  const { claim } = takeClaim(params);
+  const sender = claim && verifySessionClaim(principal, claim).verified ? claim : undefined;
+  const title = sender && sessionLinks().store.get(sender)?.title?.trim();
+  return noteLeadDrivenInput(
+    {
+      executionNodeId:
+        typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local',
+      sessionId,
+    },
+    {
+      speaker: sender ? title || sender.sessionId.slice(0, 8) : principal.subject.displayName,
+      ...(sender ? { sessionId: sender.sessionId } : {}),
+      steer: delivery === 'steer',
+    },
+  );
+}
+
+async function respondWithLinks(
+  value: unknown,
+  actingPrincipal: Principal,
+  emit: Emit,
+): Promise<unknown> {
+  const undoInput = noteWorkerInput(objectParams(value), actingPrincipal);
+  try {
+    return await nativeSessionRoute(
+      Methods.NATIVE_SESSION_RESPOND,
+      takeClaim(value).params,
+      actingPrincipal,
+      emit,
+    );
+  } catch (error) {
+    undoInput();
+    throw error;
+  }
+}
+
 async function sendWithLinks(
   value: unknown,
   actingPrincipal: Principal,
@@ -171,6 +240,7 @@ async function sendWithLinks(
     sessionId: params.sessionId,
   };
   const reported = claim && (await saveParentReport(claim, objectParams(forwarded)));
+  let undoInput = () => {};
   let result: unknown;
   try {
     if (
@@ -178,6 +248,8 @@ async function sendWithLinks(
       sessionLinks().store.get(ref)?.ownerPrincipalId === nativeRouteOwner(actingPrincipal, node)
     )
       await noteChildSessionInput(ref);
+    // After the turn before it is settled, whose message names that turn's own speaker.
+    undoInput = noteWorkerInput(objectParams(addressed), actingPrincipal);
     result = await nativeSessionRoute(
       Methods.NATIVE_SESSION_SEND,
       forwarded,
@@ -185,10 +257,12 @@ async function sendWithLinks(
       emit,
     );
   } catch (error) {
+    undoInput();
     reported?.(failedReportOutcome(error));
     if (claim) noteChildSessionReport(claim);
     throw error;
   }
+  if (reportOutcomeOf(result) === 'refused') undoInput();
   reported?.(reportOutcomeOf(result));
   // The send succeeded under this owner, so only that owner's record takes the snippet.
   if (ref) noteOpeningPrompt(ref, nativeRouteOwner(actingPrincipal, node), params.text);
@@ -197,15 +271,18 @@ async function sendWithLinks(
 
 export async function nativeSessionLinksRoute(
   method: string,
-  value: unknown,
+  addressed: unknown,
   actingPrincipal: Principal,
   emit: Emit = () => {},
 ): Promise<unknown> {
+  const value = resolveRunTarget(method, addressed);
   if (method === Methods.NATIVE_SESSION_LINKS_UPDATE)
     return updateNativeSessionLinks(value, actingPrincipal, emit);
   if (method === Methods.NATIVE_SESSION_CREATE || method === Methods.NATIVE_SESSION_ENSURE)
     return launchWithLinks(method, value, actingPrincipal, emit);
   if (method === Methods.NATIVE_SESSION_SEND) return sendWithLinks(value, actingPrincipal, emit);
+  if (method === Methods.NATIVE_SESSION_RESPOND)
+    return respondWithLinks(value, actingPrincipal, emit);
   const result = await nativeSessionRoute(method, value, actingPrincipal, emit);
   const renamed = (result as { session?: NativeSessionInfo }).session;
   if (method === Methods.NATIVE_SESSION_RENAME && renamed) noteSessionTitle(renamed);

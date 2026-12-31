@@ -403,6 +403,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `run.cancel`                            | run              | bounded-write | —                                  | —                                  | Run Cancel gateway method.                            |
 | `run.ciWatch.poke`                      | run              | bounded-write | —                                  | —                                  | Run CiWatch Poke gateway method.                      |
 | `run.cleanup`                           | run              | bounded-write | —                                  | —                                  | Run Cleanup gateway method.                           |
+| `run.close`                             | run              | bounded-write | —                                  | —                                  | Run Close gateway method.                             |
 | `run.contextBundle`                     | run              | bounded-write | —                                  | —                                  | Run ContextBundle gateway method.                     |
 | `run.create`                            | run              | bounded-write | —                                  | —                                  | Run Create gateway method.                            |
 | `run.createNative`                      | run              | bounded-write | —                                  | —                                  | Run CreateNative gateway method.                      |
@@ -435,6 +436,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `run.rereviewLatestHead`                | run              | bounded-write | —                                  | —                                  | Run RereviewLatestHead gateway method.                |
 | `run.resolveDecision`                   | run              | high-impact   | —                                  | —                                  | Run ResolveDecision gateway method.                   |
 | `run.resume`                            | run              | lifecycle     | —                                  | —                                  | Run Resume gateway method.                            |
+| `run.review`                            | run              | bounded-write | —                                  | —                                  | Run Review gateway method.                            |
 | `run.reviewVisualClaim`                 | run              | bounded-write | —                                  | —                                  | Run ReviewVisualClaim gateway method.                 |
 | `run.searchArtifacts`                   | run              | read-only     | `RunArtifactSearchParams`          | `RunArtifactSearchResult`          | Run SearchArtifacts gateway method.                   |
 | `run.sessionCommand`                    | run              | bounded-write | —                                  | —                                  | Run SessionCommand gateway method.                    |

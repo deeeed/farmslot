@@ -156,6 +156,24 @@ export function buildDepsSentinelWriteCommand(repo: string, runtimeDir: string):
   ].join(' && ');
 }
 
+/**
+ * A lead-driven run installs nothing (ADR-088), so its worker may start on dependencies from an
+ * older lockfile. Undefined when they match, or when no install was ever recorded to compare.
+ */
+export async function staleDepsWarning(
+  vars: SlotVars,
+  runtimeDir: string,
+  exec: typeof execOnSlot = execOnSlot,
+): Promise<string | undefined> {
+  const { stdout } = await exec(
+    vars,
+    `${buildDepsFingerprintCommand(vars.remoteRepo)}; echo; cat ${shellQuote(depsSentinelPath(runtimeDir))} 2>/dev/null`,
+  );
+  const [current, recorded] = stdout.split('\n').filter((line) => line.trim() !== '');
+  if (!current || !recorded || current.trim() === recorded.trim()) return undefined;
+  return 'WARNING: package.json or the lockfile changed since the last install in this checkout. Nothing was installed; ask the worker to install if it needs the new dependencies';
+}
+
 /** Makes deps_current fail until a full deps phase records its install again. */
 export function buildDepsSentinelRemoveCommand(repo: string, runtimeDir: string): string {
   return `cd ${shellQuote(repo)} && rm -f ${shellQuote(depsSentinelPath(runtimeDir))}`;

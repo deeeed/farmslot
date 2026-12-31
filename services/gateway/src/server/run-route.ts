@@ -32,6 +32,7 @@ import {
   type RunCancelParams,
   type RunCIWatchPokeParams,
   type RunCleanupParams,
+  type RunCloseParams,
   type RunContextBundleParams,
   type RunCreateParams,
   type RunDeleteParams,
@@ -61,6 +62,7 @@ import {
   type RunRereviewLatestHeadParams,
   type RunResolveDecisionParams,
   type RunResumeParams,
+  type RunReviewParams,
   type RunSessionCommandParams,
   type RunTagsSetParams,
   type SlotRunHistoryParams,
@@ -131,6 +133,8 @@ import {
   runRefreshReviewGate,
 } from '../methods/run/engine-ops.js';
 import { runExtendReviewBudget } from '../methods/run/extend-review-budget.js';
+import { runClose } from '../methods/run/lead-close.js';
+import { runReview } from '../methods/run/lead-review.js';
 import {
   runCancel,
   runForceComplete,
@@ -400,6 +404,10 @@ export async function routeRunMethod(
       return handled(runRehydratePrNumber(p as RunRehydratePrNumberParams, emit));
     case Methods.RUN_INTERACTIVE_DEV_RESOLVE:
       return handled(runInteractiveDevResolve(p as RunInteractiveDevResolveParams, emit));
+    case Methods.RUN_REVIEW:
+      return handled(runReview(p as RunReviewParams));
+    case Methods.RUN_CLOSE:
+      return handled(runClose(p as RunCloseParams, emit));
     case Methods.RUN_GRADE:
       return handled(runGrade(p as RunGradeParams, emit));
     case Methods.RUN_GRADE_EXTERNAL_RECORD: {

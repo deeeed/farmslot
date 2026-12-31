@@ -4,6 +4,7 @@ import {
   detectNativeSnapshotContextTooLarge,
   Events,
   FLOW_STEPS,
+  leadDrivenState,
   MONITOR_CONTEXT_TOO_LARGE_DECISION_TYPE,
   type MonitorViolation,
   PipelineSteps,
@@ -86,6 +87,7 @@ export function shouldSkipMonitorNudge(
   agentStatus: AgentLiveStatus,
 ): boolean {
   if (runHasOpenHumanGate(run) || agentStatus === 'unknown') return true;
+  if (leadDrivenState(run)?.waitingOn === 'lead') return true;
   if (
     run.decisions?.some(
       (decision) =>

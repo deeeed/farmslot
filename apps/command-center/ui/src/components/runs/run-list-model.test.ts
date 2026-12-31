@@ -396,6 +396,11 @@ test('run progress shows a validated operator and clears it on resume', () => {
     },
   });
   assert.equal(summarize(waiting, now).text, 'Waiting on operator: fixture-operator');
+  const onLead = { ...waiting.waitingForOperator!, who: 'lead' };
+  assert.equal(
+    summarize({ ...waiting, waitingForOperator: onLead }, now).text,
+    'Waiting on the lead',
+  );
   assert.notEqual(
     summarize({ ...waiting, waitingForOperator: undefined }, now).text,
     'Waiting on operator: fixture-operator',

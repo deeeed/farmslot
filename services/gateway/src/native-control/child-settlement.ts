@@ -58,6 +58,8 @@ export interface SettlementPorts {
   getRecords: () => readonly SessionLinksRecord[];
   getRecord: (ref: SessionRef) => SessionLinksRecord | undefined;
   putRecord: (record: SessionLinksRecord) => void;
+  /** Extra facts for a child that leads a run's work, such as who spoke to it last. */
+  notes?: (record: SessionLinksRecord) => string[];
   readSession: (
     owner: string,
     node: string,
@@ -120,10 +122,12 @@ export function formatSettlementMessage(
   child: SettledChild,
   outcome: ChildOutcome,
   prUrls: readonly string[] = [],
+  notes: readonly string[] = [],
 ): string {
   const error = child.error?.replace(/\s+/gu, ' ').trim().slice(0, ERROR_MAX);
   const body = [
-    VERDICT[outcome],
+    notes.length && outcome === 'idle' ? 'finished its turn' : VERDICT[outcome],
+    ...notes,
     outcome === 'failed' && error ? `Error: ${error}` : undefined,
     child.lastTurnText ? `Last message: "${child.lastTurnText}"` : undefined,
     workProgress(child.observableWork),
@@ -199,6 +203,17 @@ export class ChildSettlementTracker {
     if (record && isOpen(record)) this.follow(record);
   }
 
+  /** Queues one message to the child's parent; the same command ID is queued once. */
+  queue(ref: SessionRef, commandId: string, text: string): void {
+    const record = this.ports.getRecord(ref);
+    if (!record || !notifiesParent(record)) return;
+    const wakes = record.settlement?.wakes ?? [];
+    if (wakes.some((wake) => wake.commandId === commandId)) return;
+    const wake = { commandId, text, at: new Date(this.now()).toISOString() };
+    this.save(ref, { wakes: [...wakes, wake].slice(-WAKES_MAX) });
+    this.follow(record);
+  }
+
   /** Without `waits` the children's host is out of reach: only saved messages go out. */
   async settle(
     node: string,
@@ -271,14 +286,15 @@ export class ChildSettlementTracker {
       wakes,
     };
     const reported = reports.some((report) => [turn, UNREAD_TURN].includes(report.turn));
+    // A run speaks for its worker, unless a lead drives it.
+    const silent = child.workerManaged && !record.leadDriven;
     // A turn from before this gateway followed the child is not news.
     const known = openTurn !== undefined || settledTurn !== undefined;
-    if (!turn || !known || turn === settledTurn || reported || child.workerManaged)
-      return this.save(ref, seen);
+    if (!turn || !known || turn === settledTurn || reported || silent) return this.save(ref, seen);
     const urls = visibleSessionPrs(record).map(({ url }) => url);
     const wake = {
       commandId: settlementCommandId(ref, turn),
-      text: formatSettlementMessage(child, outcome, urls),
+      text: formatSettlementMessage(child, outcome, urls, this.ports.notes?.(record)),
       at: new Date(this.now()).toISOString(),
     };
     this.save(ref, { ...seen, wakes: [...wakes, wake].slice(-WAKES_MAX) });

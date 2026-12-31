@@ -45,6 +45,7 @@ import {
   ROLE_FIX_CHECKLISTS,
   withParentCiFallback,
 } from './deterministic-parent-ci.js';
+import { leadDrivenTerminalOptions } from './lead-driven-terminal.js';
 import { completingParentSignal, subtaskTerminalRefusal } from './subtasks.js';
 import { isNoCodeTerminalDisposition, releasedNoChangeChecks } from './worker-signals.js';
 
@@ -67,6 +68,7 @@ const {
       proofMeasurement?: true;
       scriptedCommand?: true;
       noRecipes?: true;
+      devInteractiveProfile?: string;
     },
   ) => WorkerTerminalContractDocument;
   isProofMeasurementContract: (contract: unknown) => boolean;
@@ -608,7 +610,7 @@ export async function loadTerminalContractForRun(
   const fallback = resolveWorkerTerminalContract(
     readWorkerTerminalProjectConfig(projectVars.projectJson as Record<string, unknown>),
     run.flowType,
-    { mode: run.mode ?? undefined },
+    { mode: run.mode ?? undefined, ...leadDrivenTerminalOptions(run) },
   );
   if (!run.taskFile) return fallback;
 

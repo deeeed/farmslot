@@ -74,6 +74,8 @@ export interface SessionLinksRecord extends SessionRef {
   cardReceipts?: SessionCardReceipts;
   /** Last progress the execution node reported for the attached task (ADR-080 A4.1). */
   task?: NativeSessionTaskProgress;
+  /** Set on the worker of a lead-driven run (ADR-088). Every other run worker stays silent. */
+  leadDriven?: { runId: string };
   /** Turn bookkeeping for telling the parent; never projected. */
   settlement?: ChildSettlement;
   updatedAt: string;

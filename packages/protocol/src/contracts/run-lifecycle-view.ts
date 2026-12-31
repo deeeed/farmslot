@@ -257,7 +257,12 @@ export function deriveRunLifecycleView(
       : input.status === 'blocked'
         ? { activityLabel: blockedReason ? `Blocked: ${blockedReason}` : labels.blocked }
         : input.waitingForOperator && ['monitoring', 'reviewing', 'fixing'].includes(input.status)
-          ? { activityLabel: `Waiting on operator: ${input.waitingForOperator.who}` }
+          ? {
+              activityLabel:
+                input.waitingForOperator.who === 'lead'
+                  ? 'Waiting on the lead'
+                  : `Waiting on operator: ${input.waitingForOperator.who}`,
+            }
           : ['fixing', 'review-failed', 'reconciling', 'needs-decision'].includes(input.status)
             ? { activityLabel: labels[input.status] }
             : {}),

@@ -23,6 +23,7 @@ const { onNativeSessionChange } = await import('../resources/native-session-chan
 const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const links = await import('./session-links.js');
+const drops = await import('./session-drop-push.js');
 await import('./session-drop-changes.js');
 const { SessionLinksIndex, SessionLinksStore } = await import('./session-links-store.js');
 const { searchSessionLinks } = await import('./session-links-search.js');
@@ -321,13 +322,13 @@ test('drop.push rejects a claim on another principal session and links an owned 
   const claim = { sessionId: PARENT, executionNodeId: 'local' };
   assert.throws(
     () =>
-      as(mallory, () => links.attributedDropPush(mallory, { text: 'spoof', nativeSession: claim })),
+      as(mallory, () => drops.attributedDropPush(mallory, { text: 'spoof', nativeSession: claim })),
     rejectsWith('AUTH_FORBIDDEN'),
   );
   assert.equal(dropList().drops.length, 0);
 
   const owned = as(alice, () =>
-    links.attributedDropPush(alice, { text: 'report', nativeSession: claim }),
+    drops.attributedDropPush(alice, { text: 'report', nativeSession: claim }),
   );
   assert.equal(owned.drop.principalId, 'alice');
   assert.equal('nativeSession' in owned.drop, false);
@@ -337,7 +338,7 @@ test('drop.push rejects a claim on another principal session and links an owned 
   ]);
 
   const unknown = as(alice, () =>
-    links.attributedDropPush(alice, { text: 'unlinked', nativeSession: { sessionId: OTHER } }),
+    drops.attributedDropPush(alice, { text: 'unlinked', nativeSession: { sessionId: OTHER } }),
   );
   assert.equal(unknown.nativeSession?.verified, false);
   assert.equal(links.sessionLinks().store.get(local(OTHER)), undefined);

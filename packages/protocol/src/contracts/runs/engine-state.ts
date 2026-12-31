@@ -246,5 +246,5 @@ export interface RunEngineState {
     initialContext?: string;
     checklist?: string[];
     terminalActions?: DevInteractiveActionRecord[];
-  };
+  } & Partial<import('./lead-driven.js').LeadDrivenRunState>;
 }

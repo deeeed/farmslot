@@ -2,7 +2,6 @@
 import path from 'node:path';
 
 import {
-  type DropPushResult,
   emptyNativeSessionWorkLinks,
   mergeNativeSessionAutoLinks,
   Methods,
@@ -16,7 +15,6 @@ import {
   type NativeSessionSummary,
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
-  parseGitHubPrWorkLinkFromUrl,
   parseNativeSessionAttributionClaim,
   type Principal,
   type Run,
@@ -26,7 +24,6 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { dropPush } from '../methods/clip.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
 import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
@@ -382,7 +379,7 @@ export async function assertParentInScope(
   ensureSessionLinksRecord(parent);
 }
 
-// Principal-checked session attribution for `drop.push` and `run.create`.
+// Principal-checked session attribution for `run.create`; `drop.push` is in session-drop-push.ts.
 interface ClaimedParams {
   params: unknown;
   claim?: NativeSessionAttributionClaim;
@@ -396,23 +393,6 @@ export function takeClaim(value: unknown): ClaimedParams {
   const claim = parseNativeSessionAttributionClaim(nativeSession);
   if (!claim.ok) throw new GatewayMethodError('INVALID_PARAMS', claim.error);
   return { params, ...(claim.value ? { claim: claim.value } : {}) };
-}
-
-/**
- * The authenticated principal is resolved by the route before this runs and is the drop's
- * `principalId`; the session claim is checked against it and only then linked to the session.
- */
-export function attributedDropPush(principal: Principal, value: unknown): DropPushResult {
-  const { params, claim } = takeClaim(value);
-  const verified = claim ? verifySessionClaim(principal, claim).verified : false;
-  const result = dropPush(principal, params);
-  if (!claim) return result;
-  if (verified) {
-    const pr =
-      result.drop.kind === 'link' ? parseGitHubPrWorkLinkFromUrl(result.drop.text) : undefined;
-    attachAfterCommit(claim, { dropIds: [result.drop.id], ...(pr ? { prs: [pr] } : {}) });
-  }
-  return { ...result, nativeSession: { ...claim, verified } };
 }
 
 const UNAVAILABLE_SESSION_ERROR_CODES = new Set([

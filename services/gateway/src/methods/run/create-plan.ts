@@ -37,6 +37,7 @@ import {
   type RunCreateInternalOptions,
   type RunCreationPlan,
 } from './create-types.js';
+import { withLeadDrivenRequest } from './lead-driven-create.js';
 
 async function assertProjectSourcesDispatchPrompt(params: RunCreateParams): Promise<void> {
   if (!currentProjectSources() || params.runner === 'none') return;
@@ -63,6 +64,7 @@ export async function planRunCreation(
   params.ticketOrPr = normalizeTicketRef(params.ticketOrPr);
 
   const projectConfig = await loadProjectConfig(params.project);
+  params = withLeadDrivenRequest(params, projectConfig, options.origin);
   await assertProjectSourcesDispatchPrompt(params);
   if (PR_BOUND_FLOW_TYPES.has(params.flowType))
     params.ticketOrPr = await resolvePrBoundTicketRef(

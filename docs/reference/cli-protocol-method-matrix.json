@@ -1327,6 +1327,10 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "run.close": {
+      "surface": "typed-command",
+      "command": "farmslot run close"
+    },
     "run.contextBundle": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -1455,6 +1459,10 @@
     "run.resume": {
       "surface": "typed-command",
       "command": "farmslot run resume"
+    },
+    "run.review": {
+      "surface": "typed-command",
+      "command": "farmslot run review"
     },
     "run.reviewVisualClaim": {
       "surface": "typed-command",

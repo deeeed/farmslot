@@ -76,6 +76,8 @@ interface NativeWorkerLaunchInput {
   selectedLibraries?: SelectedRecipeLibraries;
   /** The run's capsule (blindTrialWorkerBoundary); its worker starts inside it or not at all. */
   blind?: BlindTrialWorkerBoundary;
+  /** Set for the worker of a lead-driven run, which is told its run and task directory. */
+  leadDrivenRunId?: string;
   /** Values a blind trial's reviewer gets outside the capsule (blindReviewerEnvironment). */
   blindReviewer?: Record<string, string>;
 }
@@ -263,12 +265,20 @@ export async function prepareNativeWorkerLaunch(
   // Bind FARMSLOT_TASK_DIR when @farmslot/pi-extension is active. Keeping it in `environment.set`
   // hashes it into the launch digest, ensuring a live pi-farmslot-v1 process fails closed instead
   // of silently reusing a stale task directory across a handoff to a different task.
-  if (isPiFarmslotHarnessProfileId(explicitPiProfileId) && input.taskDir.trim()) {
+  // A lead-driven worker gets it for any runner, together with its run (ADR-088).
+  if (
+    (isPiFarmslotHarnessProfileId(explicitPiProfileId) || input.leadDrivenRunId) &&
+    input.taskDir.trim()
+  ) {
     const resolvedTaskDir = path.posix.isAbsolute(input.taskDir)
       ? input.taskDir
       : path.posix.join(vars.remoteRepo, input.taskDir);
     environment.set.FARMSLOT_TASK_DIR = resolvedTaskDir;
     environment.unset = environment.unset.filter((name) => name !== 'FARMSLOT_TASK_DIR');
+  }
+  if (input.leadDrivenRunId) {
+    environment.set.FARMSLOT_RUN_ID = input.leadDrivenRunId;
+    environment.unset = environment.unset.filter((name) => name !== 'FARMSLOT_RUN_ID');
   }
 
   return {

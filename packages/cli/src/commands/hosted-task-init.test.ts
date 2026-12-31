@@ -741,6 +741,7 @@ function hostedNode(
       scripted = false,
       libraries?: string[],
       authored?: HostedTaskInitRequest['task']['authored'],
+      runMode?: HostedTaskInitRequest['task']['runMode'],
     ) {
       attempt += 1;
       const taskDir = path.join(checkout, 'tasks', `${flow}-${attempt}`);
@@ -759,6 +760,7 @@ function hostedNode(
           handoff: { surface: 'farmslot', project: 'fixture', attemptId: `run-${attempt}` },
           terminalContract,
           ...(authored ? { authored } : {}),
+          ...(runMode ? { runMode } : {}),
         },
         template: {
           sourceId: 'project:fixture',
@@ -774,9 +776,17 @@ function hostedNode(
   };
 }
 
+type NodeContractOptions = {
+  mode?: string;
+  proofMeasurement?: true;
+  scriptedCommand?: true;
+  noRecipes?: true;
+  devInteractiveProfile?: string;
+};
+
 function nodeContract(
   flow: string,
-  options: { proofMeasurement?: true; scriptedCommand?: true; noRecipes?: true } = {},
+  options: NodeContractOptions = {},
 ): WorkerTerminalContractDocument {
   const { resolveWorkerTerminalContract } = createRequire(import.meta.url)(
     '@farmslot/agent-runtime/scripts/worker-terminal-contract.cjs',
@@ -784,7 +794,7 @@ function nodeContract(
     resolveWorkerTerminalContract: (
       config: unknown,
       flow: string,
-      options: { proofMeasurement?: true; scriptedCommand?: true; noRecipes?: true },
+      options: NodeContractOptions,
     ) => WorkerTerminalContractDocument;
   };
   return resolveWorkerTerminalContract({ acceptance: { require: true } }, flow, options);
@@ -830,6 +840,22 @@ test('the node accepts a waived acceptance ledger only from a no-recipe trial', 
     node.init('qa', contract, false, undefined, authored).result;
   await assert.rejects(init(waived), policyRefused);
   await assert.rejects(init(nodeContract('qa')), policyAccepted);
+});
+
+test('the node accepts a lead-settled contract only for interactive dev', async (t) => {
+  const node = hostedNode(t);
+  const options = { mode: 'interactive', devInteractiveProfile: 'lightweight' };
+  const leadSettled = nodeContract('dev', options);
+  assert.equal(leadSettled.leadSettles, true);
+  await assert.rejects(
+    node.init('dev', leadSettled, false, undefined, undefined, 'interactive').result,
+    policyAccepted,
+  );
+  await assert.rejects(
+    node.init('dev', leadSettled, false, undefined, undefined, 'autonomous').result,
+    policyRefused,
+  );
+  await assert.rejects(node.init('dev', leadSettled).result, policyRefused);
 });
 
 test('a QA proof measurement passes the node policy and keeps its stamps', async (t) => {

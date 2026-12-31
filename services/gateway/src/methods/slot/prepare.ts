@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import {
   DEFAULT_BRANCH,
+  INTERACTIVE_PREPARE_PROFILE,
   isTerminalRunStatus,
   nativeWorkerBindingIsHeld,
   type PreparePhase,
@@ -152,6 +153,7 @@ import {
   expandPrepareProfileHook,
   type ResolvedPrepareProfile,
   selectPrepareProfile,
+  staleDepsWarning,
 } from './prepare-profile.js';
 import { assertRunMatchesSlotProject, withRunPrepareContext } from './prepare-run-context.js';
 import { syncPrepareFixtures } from './prepare-runtime-context.js';
@@ -1773,6 +1775,10 @@ async function slotPrepareInner(
     );
   if (!phaseEnabled('deps')) {
     step('deps', `Deps install skipped (profile ${profileName()})`);
+    const stale =
+      prepareProfile?.name === INTERACTIVE_PREPARE_PROFILE &&
+      (await staleDepsWarning(vars, runtimeDir));
+    if (stale) step('deps', stale);
   } else {
     const installCmd = expandPrepareHook('post_merge_install') || 'yarn install --frozen-lockfile';
     // A run on an existing PR branch must start even when that branch's lockfile drifted: fixing

@@ -279,6 +279,8 @@ for (const [name, actual, expected] of [
       rehydratePrNumber: Methods.RUN_REHYDRATE_PR_NUMBER,
       adoptPublishedPr: Methods.RUN_ADOPT_PUBLISHED_PR,
       interactiveDevResolve: Methods.RUN_INTERACTIVE_DEV_RESOLVE,
+      review: Methods.RUN_REVIEW,
+      close: Methods.RUN_CLOSE,
       forSlot: Methods.RUN_FOR_SLOT,
       probeWorkerSignal: Methods.RUN_PROBE_WORKER_SIGNAL,
       sessionCommand: Methods.RUN_SESSION_COMMAND,

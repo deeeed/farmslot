@@ -5,6 +5,7 @@
   "type": "monorepo",
   "default_branch": "main",
   "default_safety_tier": "dangerous",
+  "default_lead_run_mode": "interactive",
   "artifacts_repo": "deeeed/farmslot-artifacts",
   "slot_tracking_branch": "wt/{{session}}",
   "apps": ["command-center", "companion"],

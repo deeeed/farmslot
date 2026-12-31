@@ -292,7 +292,11 @@ function replaceDrops(dir: string, next: DropItem[]): void {
   for (const listener of changeListeners) listener(changed);
 }
 
-function pushDropItem(principal: Principal, params: unknown): DropItem {
+function pushDropItem(
+  principal: Principal,
+  params: unknown,
+  runLink: Pick<DropItem, 'runId'>,
+): DropItem {
   const dir = ensureLoaded();
   const input = (params ?? {}) as Record<string, unknown>;
   const hasArtifact = input.artifact !== undefined && input.artifact !== null;
@@ -388,6 +392,7 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
     ...(source ? { source } : {}),
     ...(sourceKind ? { sourceKind } : {}),
     ...(tags ? { tags } : {}),
+    ...runLink,
     ...(slug ? { slug } : {}),
     visibility,
     ...(artifactMeta ? { artifact: artifactMeta } : {}),
@@ -409,8 +414,9 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
   return drop;
 }
 
-export function dropPush(principal: Principal, params: unknown): DropPushResult {
-  return { drop: pushDropItem(principal, params) };
+/** `runId` is the gateway's own finding, never the caller's word. */
+export function dropPush(principal: Principal, params: unknown, runId?: string): DropPushResult {
+  return { drop: pushDropItem(principal, params, runId ? { runId } : {}) };
 }
 
 /** Newest first. */

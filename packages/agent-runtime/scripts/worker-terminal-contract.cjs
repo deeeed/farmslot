@@ -15,6 +15,7 @@ const {
   shouldAssertRecipeAttemptSelected,
   shouldEnforceRecipeContract,
 } = require('./pr-complete-recipe-policy.cjs');
+const { relaxForLead } = require('./lead-settled-contract.cjs');
 
 /** @typedef {'complete' | 'no-change' | 'blocked'} WorkerTerminalCommand */
 
@@ -226,7 +227,7 @@ function normalizeCommandLayer(layer) {
 /**
  * @param {WorkerTerminalProjectConfig | null | undefined} projectConfig
  * @param {string} flowType
- * @param {{ mode?: string | null, now?: string, proofMeasurement?: true, scriptedCommand?: true, noRecipes?: true }} [options]
+ * @param {{ mode?: string | null, now?: string, proofMeasurement?: true, scriptedCommand?: true, noRecipes?: true, devInteractiveProfile?: string }} [options]
  * @returns {WorkerTerminalContractDocument}
  */
 function resolveWorkerTerminalContract(projectConfig, flowType, options = {}) {
@@ -314,7 +315,7 @@ function resolveWorkerTerminalContract(projectConfig, flowType, options = {}) {
     ? { ...configuredAcceptance, require: false }
     : configuredAcceptance;
 
-  return {
+  const contract = {
     schemaVersion: 1,
     flowType: flowKey,
     ...(proofMeasurement ? { proofMeasurement: true } : {}),
@@ -328,6 +329,7 @@ function resolveWorkerTerminalContract(projectConfig, flowType, options = {}) {
     resolvedAt: now,
     source: projectConfig ? 'project' : 'builtin',
   };
+  return relaxForLead(contract, options.devInteractiveProfile);
 }
 
 /** @param {string} content */

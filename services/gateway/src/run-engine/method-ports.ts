@@ -11,6 +11,7 @@ import type {
   DispatchPreviewResult,
   FlowType,
   HarnessProfile,
+  NativeDispatchTimings,
   NativeWorkerSessionBinding,
   ProviderAccountsSnapshotParams,
   ProviderAccountsSnapshotResult,
@@ -130,7 +131,7 @@ export interface RunEngineMethodPorts {
     params: DispatchExecuteParams,
     emit: EventEmitter,
     options?: RunEngineDispatchExecuteOptions,
-  ): Promise<{ dispatched: boolean; launchCommand?: string }>;
+  ): Promise<{ dispatched: boolean; launchCommand?: string; timings?: NativeDispatchTimings }>;
   nudgeDispatch(
     params: RunEngineNudgeDispatchParams,
     emit: EventEmitter,

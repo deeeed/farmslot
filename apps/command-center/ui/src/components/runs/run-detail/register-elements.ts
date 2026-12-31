@@ -1,4 +1,5 @@
 import '../native-worker-history.js';
+import '../lead-run-panel.js';
 import '../failure-triage-panel.js';
 import '../decision-advice-panel.js';
 import '../step-inspector.js';

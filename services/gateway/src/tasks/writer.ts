@@ -32,6 +32,7 @@ import {
   humanGateEnabled,
   isArtifactOnlyScriptedCommandRun,
   isBranchUpdateStrategy,
+  isLeadDrivenRun,
   isLightweightInteractiveDevRun,
   type PlanningContextProjection,
   releaseAtLeast,
@@ -136,6 +137,7 @@ import {
   initializeHostedTaskOnSlot,
   syncHostedTaskSidecars,
 } from './hosted-task-init.js';
+import { leadDrivenTerminalOptions } from './lead-driven-terminal.js';
 import {
   buildPlanningContextSection,
   resolveRunPlanningContext,
@@ -468,11 +470,17 @@ const INTERACTIVE_DEV_CHECKLIST = [
   'After explicit publication approval, create/push the PR and hand off with mark complete; otherwise wait for the operator completion action',
 ] as const;
 
+// A lead steers by message, so there is no gate to stop at and no check the run must record.
+const LEAD_DRIVEN_CHECKLIST = [
+  'Read the request and the repository context',
+  'Do what the lead asks, then end the turn with what changed and how it was checked',
+] as const;
+
 export function checklistForInteractiveDev(run: Run): string[] {
   const configured =
     run.engineState?.interactiveDev?.checklist?.map((item) => item.trim()).filter(Boolean) ?? [];
   if (configured.length > 0) return configured;
-  return [...INTERACTIVE_DEV_CHECKLIST];
+  return [...(isLeadDrivenRun(run) ? LEAD_DRIVEN_CHECKLIST : INTERACTIVE_DEV_CHECKLIST)];
 }
 
 async function writeInteractiveDevSidecars(
@@ -1512,6 +1520,7 @@ export async function writeTaskFile(
     ...(run.engineState?.evalExperiment?.blind?.proof ? { proofMeasurement: true } : {}),
     ...(scriptedCommand ? { scriptedCommand: true } : {}),
     ...noRecipeTerminalOptions(run),
+    ...leadDrivenTerminalOptions(run),
   });
   if (
     run.flowType === 'review-pr' &&

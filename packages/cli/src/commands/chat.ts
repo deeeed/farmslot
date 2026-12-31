@@ -1,7 +1,6 @@
 // chat.ts — `farmslot chat` interactive TUI and structured native session driver (ADR-074).
 // All state lives in the gateway; exiting the terminal client never stops a runner session.
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 
 import type { Command } from 'commander';
@@ -54,6 +53,7 @@ import {
   createdChatNotes,
   hierarchyFlags,
 } from './chat-hierarchy.js';
+import { parsePositiveIntOption, resolveMessageInput } from './chat-input.js';
 import {
   buildChatSessionList,
   chatSessionScopeKey,
@@ -75,6 +75,7 @@ import {
   summarizeChatSession,
   summarizePendingRequests,
 } from './chat-model.js';
+import { assertRunTarget, RUN_TARGET_OPTION, sendToRun } from './chat-run.js';
 import { registerChatSearch } from './chat-search.js';
 import {
   assertSendTarget,
@@ -84,6 +85,7 @@ import {
 } from './chat-sender.js';
 import { registerChatWatch } from './chat-watch.js';
 export type { ChatSendOptions };
+export { parsePositiveIntOption, resolveMessageInput };
 import { summarizeQueuedMessages } from './chat-summary.js';
 import { projectRecentChat } from './chat-turns.js';
 
@@ -93,59 +95,6 @@ const MAX_READ_PAGES = 2000;
 
 function writeLine(output: OutputContext, text: string): void {
   output.write(`${text}\n`);
-}
-
-export function parsePositiveIntOption(
-  raw: string | undefined,
-  name: string,
-  fallback: number,
-): number {
-  if (raw === undefined) return fallback;
-  const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw Object.assign(new Error(`${name} must be a positive integer.`), {
-      code: 'INVALID_PARAMS',
-      userAction: `Pass a positive integer for ${name} (for example, ${name} ${fallback}).`,
-    });
-  }
-  return parsed;
-}
-
-export function resolveMessageInput(options: { message?: string; messageFile?: string }): string {
-  const hasMessage = options.message !== undefined;
-  const hasFile = options.messageFile !== undefined;
-  if (hasMessage === hasFile) {
-    throw Object.assign(new Error('Supply exactly one of --message or --message-file.'), {
-      code: 'INVALID_PARAMS',
-      userAction: 'Pass --message "<text>" or --message-file <path>.',
-    });
-  }
-  let text: string;
-  if (hasFile) {
-    const filePath = options.messageFile!;
-    try {
-      text = filePath === '-' ? readFileSync(0, 'utf8') : readFileSync(filePath, 'utf8');
-    } catch (err) {
-      throw Object.assign(
-        new Error(
-          `Failed to read --message-file '${filePath}': ${err instanceof Error ? err.message : String(err)}`,
-        ),
-        {
-          code: 'INVALID_PARAMS',
-          userAction: 'Check that the message file exists and is readable.',
-        },
-      );
-    }
-  } else {
-    text = options.message!;
-  }
-  if (!text.trim()) {
-    throw Object.assign(new Error('Message text must not be empty.'), {
-      code: 'INVALID_PARAMS',
-      userAction: 'Provide non-empty text via --message or --message-file.',
-    });
-  }
-  return text;
 }
 
 async function loadSlotScopeMap(client: Pick<GatewayClient, 'call'>): Promise<Map<string, string>> {
@@ -420,16 +369,21 @@ export async function renameChatSession(
 
 export async function readChatSession(
   client: Pick<GatewayClient, 'call'>,
-  target: string,
-  options: { last?: number; node?: string } = {},
+  target: string | undefined,
+  options: { last?: number; node?: string; run?: string } = {},
 ): Promise<ChatReadResult> {
   const [inventory, slotMap, copilot] = await Promise.all([
     fetchSessions(client, options.node),
     loadSlotScopeMap(client),
-    isCopilotTargetAlias(target) ? resolveCopilotForAlias(client) : Promise.resolve(undefined),
+    target !== undefined && isCopilotTargetAlias(target)
+      ? resolveCopilotForAlias(client)
+      : Promise.resolve(undefined),
   ]);
-  let targetRef: { sessionId: string; executionNodeId: string };
-  if (isCopilotTargetAlias(target) && copilot) {
+  let targetRef: { sessionId: string; executionNodeId: string } | { runId: string };
+  if (target === undefined) {
+    if (!options.run) throw new Error('Name the session to read');
+    targetRef = { runId: options.run };
+  } else if (isCopilotTargetAlias(target) && copilot) {
     assertCopilotNodeMatch(copilot, options.node);
     const copilotNode = copilotExecutionNodeId(copilot);
     const unavailable = inventory.unavailableExecutionNodes?.find(
@@ -467,8 +421,7 @@ export async function readChatSession(
   let latestPage: NativeSessionReadResult | undefined;
   for (let pageIndex = 0; pageIndex < MAX_READ_PAGES; pageIndex++) {
     const page = await client.call<NativeSessionReadResult>(Methods.NATIVE_SESSION_READ, {
-      sessionId: targetRef.sessionId,
-      executionNodeId: targetRef.executionNodeId,
+      ...targetRef,
       ...(after !== undefined ? { after } : {}),
       ...(latestPage && latestPage.totalTurns === undefined ? { limit: 500 } : { lastTurns: last }),
     });
@@ -479,7 +432,7 @@ export async function readChatSession(
     after = page.cursor;
   }
   if (!latestPage) {
-    throw new Error(`Unable to read session ${targetRef.sessionId}`);
+    throw new Error(`Unable to read ${target ?? `run ${options.run}`}`);
   }
   const analytics = deriveNativeSessionAnalytics({
     session: latestPage.session,
@@ -1040,12 +993,53 @@ function registerChatNewCommand(chat: Command): void {
   hierarchyFlags(newCmd);
 }
 
+/** `--run` for send and steer: one message to the run's current worker. */
+async function runSendAction(
+  ctx: CommandContext,
+  emit: ReturnType<typeof createEmitter>,
+  runId: string,
+  text: string,
+  opts: {
+    steer?: boolean;
+    queue?: boolean;
+    senderTag?: boolean;
+    wait?: boolean;
+    waitTimeout?: string;
+  },
+  signal?: AbortSignal,
+): Promise<void> {
+  const timeoutSec = parsePositiveIntOption(
+    opts.waitTimeout,
+    '--wait-timeout',
+    DEFAULT_WAIT_TIMEOUT_SEC,
+  );
+  const sent = await sendToRun(ctx.client, runId, text, {
+    ...(opts.steer ? { delivery: 'steer' } : {}),
+    queue: opts.queue,
+    noSenderTag: opts.senderTag === false,
+  });
+  const wait = opts.wait
+    ? await waitForChatTurn(ctx.client, sent.worker, {
+        commandId: sent.commandId,
+        timeoutSec,
+        signal,
+      })
+    : undefined;
+  if (emit.machine) return emit.ok({ ...sent, ...(wait ? { wait } : {}) });
+  writeLine(
+    ctx.output,
+    `${green('Sent')} command ${dim(sent.commandId.slice(0, 8))} to run ${bold(runId.slice(0, 8))} (${describeSendReceipt(sent.receipt)})`,
+  );
+  if (wait) writeLine(ctx.output, renderChatWait(wait, true));
+}
+
 function registerChatSendCommand(chat: Command): void {
   chat
     .command('send')
     .description('Deliver a prompt atomically to a Farmslot Chat session')
     .argument('[target]', 'Session name, UUID, or unique UUID prefix')
     .option('--parent', 'Queue it to the parent of this chat session, in place of a target')
+    .option('--run <runId>', RUN_TARGET_OPTION)
     .option('--message <text>', 'Prompt text to send')
     .option('--message-file <path>', 'Read prompt text from file (or - for stdin)')
     .option('--wait', 'Wait over native.conversation.subscribe until the turn settles or blocks')
@@ -1060,6 +1054,7 @@ function registerChatSendCommand(chat: Command): void {
         target: string | undefined,
         opts: {
           parent?: boolean;
+          run?: string;
           message?: string;
           messageFile?: string;
           wait?: boolean;
@@ -1076,8 +1071,11 @@ function registerChatSendCommand(chat: Command): void {
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);
         try {
-          assertSendTarget(target, { ...opts, node: selectedNodeOption(cmd) });
+          const node = selectedNodeOption(cmd);
+          if (opts.run) assertRunTarget(target, { ...opts, node });
+          else assertSendTarget(target, { ...opts, node });
           const text = resolveMessageInput(opts);
+          if (opts.run) return await runSendAction(ctx, emit, opts.run, text, opts, abort.signal);
           if (target === undefined) {
             const sent = await sendToParent(ctx.client, text);
             if (emit.machine) emit.ok(sent);
@@ -1238,15 +1236,23 @@ export function registerChatCommand(program: Command): void {
   chat
     .command('steer')
     .description('Steer an active turn mid-flight via native.session.send (delivery=steer)')
-    .argument('<target>', 'Session name, UUID, or unique UUID prefix')
+    .argument('[target]', 'Session name, UUID, or unique UUID prefix')
+    .option('--run <runId>', RUN_TARGET_OPTION)
     .option('--message <text>', 'Steer prompt text')
     .option('--message-file <path>', 'Read steer prompt text from file (or - for stdin)')
     .action(
-      async (target: string, opts: { message?: string; messageFile?: string }, cmd: Command) => {
+      async (
+        target: string | undefined,
+        opts: { run?: string; message?: string; messageFile?: string },
+        cmd: Command,
+      ) => {
         const ctx = resolveContext(cmd);
         const emit = createEmitter(ctx.output, cmd);
         try {
+          assertRunTarget(target, { ...opts, node: selectedNodeOption(cmd) });
           const text = resolveMessageInput(opts);
+          if (target === undefined)
+            return await runSendAction(ctx, emit, opts.run!, text, { steer: true });
           const result = await sendChatMessage(ctx.client, target, text, {
             delivery: 'steer',
             node: selectedNodeOption(cmd),
@@ -1302,26 +1308,31 @@ export function registerChatCommand(program: Command): void {
   chat
     .command('read')
     .description('Read recent turns, queued messages, tool calls, and pending requests')
-    .argument('<target>', 'Session name, UUID, or unique UUID prefix')
+    .argument('[target]', 'Session name, UUID, or unique UUID prefix')
+    .option('--run <runId>', RUN_TARGET_OPTION)
     .option('--last <n>', `Number of recent turns to return (default: ${DEFAULT_READ_LAST_TURNS})`)
-    .action(async (target: string, opts: { last?: string }, cmd: Command) => {
-      const ctx = resolveContext(cmd);
-      const emit = createEmitter(ctx.output, cmd);
-      try {
-        const last = parsePositiveIntOption(opts.last, '--last', DEFAULT_READ_LAST_TURNS);
-        const result = await readChatSession(ctx.client, target, {
-          last,
-          node: selectedNodeOption(cmd),
-        });
-        if (emit.machine) {
-          emit.ok(result);
-          return;
+    .action(
+      async (target: string | undefined, opts: { last?: string; run?: string }, cmd: Command) => {
+        const ctx = resolveContext(cmd);
+        const emit = createEmitter(ctx.output, cmd);
+        try {
+          assertRunTarget(target, { ...opts, node: selectedNodeOption(cmd) });
+          const last = parsePositiveIntOption(opts.last, '--last', DEFAULT_READ_LAST_TURNS);
+          const result = await readChatSession(ctx.client, target, {
+            last,
+            run: opts.run,
+            node: selectedNodeOption(cmd),
+          });
+          if (emit.machine) {
+            emit.ok(result);
+            return;
+          }
+          writeLine(ctx.output, renderReadTranscript(result));
+        } catch (err) {
+          emit.fail(err);
         }
-        writeLine(ctx.output, renderReadTranscript(result));
-      } catch (err) {
-        emit.fail(err);
-      }
-    });
+      },
+    );
 
   chat
     .command('wait')
