@@ -311,7 +311,7 @@ export function registerAuthCommands(program: Command): void {
       const profile = profiles.gateways[name];
       const hadSecret = Boolean(profile.secret || profile.personSession);
       const sessionId = profile.personSession?.session.id;
-      let revoked = true;
+      let revoked: boolean | undefined;
       if (profile.personSession) {
         if (!opts.yes) {
           if (!process.stdin.isTTY || output.json)
@@ -336,9 +336,14 @@ export function registerAuthCommands(program: Command): void {
       delete profile.authMode;
       saveProfiles(profiles);
       removeDeviceKey(sessionId, deviceKeysPath(profilesPath()));
-      if (output.json) output.writeJson({ profile: name, loggedOut: hadSecret, revoked });
+      if (output.json)
+        output.writeJson({
+          profile: name,
+          loggedOut: hadSecret,
+          ...(sessionId ? { revoked } : {}),
+        });
       else {
-        if (!revoked)
+        if (revoked === false)
           output.write(
             `${name}: the gateway did not confirm this sign-out. Revoke the device under Signed-in devices.\n`,
           );

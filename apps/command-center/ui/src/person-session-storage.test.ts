@@ -89,4 +89,18 @@ test('Desktop 0.2.5 dropping keyBound does not unbind the session', async (t) =>
   await initializeDesktopConnection();
   assert.equal(stored.personSession?.session.keyBound, undefined);
   assert.equal((await new CommandCenterPersonSessionStorage([url]).load())?.session.keyBound, true);
+
+  // Another saved gateway binds its own session; switching back must not unbind the first.
+  const first = stored;
+  const id = 'c'.repeat(32);
+  const other = {
+    refreshToken: `fsr_${id}_${'d'.repeat(43)}`,
+    session: { ...auth.session, id, keyBound: true },
+  };
+  stored = { url: 'ws://localhost:7802/ws' };
+  await initializeDesktopConnection();
+  await new CommandCenterPersonSessionStorage([stored.url]).save(other);
+  stored = first;
+  await initializeDesktopConnection();
+  assert.equal((await new CommandCenterPersonSessionStorage([url]).load())?.session.keyBound, true);
 });

@@ -71,8 +71,14 @@ export function samePersonSessionAuthority(
 
 export class PersonSessionEndedError extends Error {
   readonly code = 'AUTH_SESSION_ENDED';
-  /** `details` is the gateway's own refusal, which names the ways to sign in again. */
-  constructor(readonly details?: unknown) {
+  /**
+   * `details` is the gateway's own refusal, which names the ways to sign in again. `confirmed` is
+   * false when the session ended only for this device and the gateway may still have it.
+   */
+  constructor(
+    readonly details?: unknown,
+    readonly confirmed = true,
+  ) {
     super('Your device sign-in has ended. Sign in again.');
     this.name = 'PersonSessionEndedError';
   }
@@ -231,14 +237,18 @@ export class PersonSessionClient {
         const session = await this.latestBinding(expected);
         const keys = await this.keys(session);
         grant = await keys?.refresh(refreshToken, session.keyBound === true);
-        // Never for a bound session: hiding the key routes must not make it show its token.
-        if (!grant && session.keyBound) throw new PersonSessionKeyError();
+        // Never for a bound session: hiding the key routes must not make it show its token. Read
+        // again, because another tab may have bound it while the gateway was asked.
+        if (!grant && (await this.latestBinding(expected)).keyBound)
+          throw new PersonSessionKeyError();
         grant ??= await this.options.request(Methods.AUTH_SESSION_REFRESH, { refreshToken });
       } catch (error) {
         this.assertCurrent(generation);
         if (!hasAuthErrorCode(error, 'AUTH_SESSION_ENDED')) throw error;
         await this.clear(generation);
-        throw new PersonSessionEndedError(isRecord(error) ? error.details : undefined);
+        throw error instanceof PersonSessionEndedError
+          ? error
+          : new PersonSessionEndedError(isRecord(error) ? error.details : undefined);
       }
       const accepted = await this.adopt(grant, generation, expected);
       return accepted.accessToken;
@@ -317,6 +327,7 @@ export class PersonSessionClient {
       }
       // A rejected refresh already cleared this confirmed expired/revoked session.
       if (!(error instanceof PersonSessionEndedError)) throw error;
+      return error.confirmed;
     }
     return true;
   }

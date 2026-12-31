@@ -335,9 +335,13 @@ export async function verifyAndSavePersonExchange(
   delete profile.secret;
   const keysPath = deviceKeysPath(profilesPath());
   const { id } = staged.personSession.session;
+  let keyStored = false;
   try {
     // The key first: a saved session without its key could not be used.
-    if (staged.bound) saveDeviceKey(id, staged.bound.key, keysPath);
+    if (staged.bound) {
+      saveDeviceKey(id, staged.bound.key, keysPath);
+      keyStored = true;
+    }
     saveFn(profiles);
   } catch (error) {
     if (previousSession !== undefined) profile.personSession = previousSession;
@@ -346,7 +350,6 @@ export async function verifyAndSavePersonExchange(
     else delete profile.authMode;
     if (previousSecret !== undefined) profile.secret = previousSecret;
     else delete profile.secret;
-    if (staged.bound) removeDeviceKey(id, keysPath);
     const reason = error instanceof Error ? error.message : String(error);
     try {
       await staged.discard();
@@ -357,6 +360,8 @@ export async function verifyAndSavePersonExchange(
           discardError instanceof Error ? discardError.message : String(discardError)
         }`,
       );
+    } finally {
+      if (keyStored) removeDeviceKey(id, keysPath);
     }
     throw error;
   }

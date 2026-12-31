@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, openSync, readFileSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -167,6 +167,12 @@ export class TicketFarm {
     this.host.reaper.group(child.pid);
     const [code] = (await once(child, 'exit')) as [number | null];
     return code;
+  }
+
+  /** How many tickets the running gateway has accepted. */
+  tickets(): number {
+    const log = path.join(this.host.evidence, `${this.name}-${this.starts}.log`);
+    return readFileSync(log, 'utf8').split('authenticated using ticket').length - 1;
   }
 
   /** One frame on a socket of its own, or on `socket`. */

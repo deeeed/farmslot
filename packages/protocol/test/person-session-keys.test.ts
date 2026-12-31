@@ -39,6 +39,7 @@ function boundGrant(): PersonSessionGrant {
 interface Reply {
   status?: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 const discovery: Reply = {
@@ -62,8 +63,8 @@ async function fixture(
   const server = createServer((req, res) => {
     req.resume();
     seen.push(`${req.url} ${req.headers.authorization ?? ''}`.trim());
-    const { status = 200, body } = answer(req);
-    res.writeHead(status, { 'Content-Type': 'application/json' });
+    const { status = 200, body, headers } = answer(req);
+    res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -149,13 +150,18 @@ test('one socket gets the ticket of the refresh; a refused ticket is replaced on
 });
 
 test('a key the gateway does not know for this session ends it here', async (t) => {
-  const { client, saved } = await fixture(t, (req) =>
-    req.url === '/api/auth/dpop'
-      ? discovery
-      : { status: 401, body: { code: 'AUTH_DPOP_KEY_MISMATCH', message: 'Another key.' } },
-  );
+  const mismatch = () =>
+    fixture(t, (req) =>
+      req.url === '/api/auth/dpop'
+        ? discovery
+        : { status: 401, body: { code: 'AUTH_DPOP_KEY_MISMATCH', message: 'Another key.' } },
+    );
+  const { client, saved } = await mismatch();
   await assert.rejects(client.accessToken(), PersonSessionEndedError);
   assert.equal(saved(), null);
+  const leaving = await mismatch();
+  assert.equal(await leaving.client.signOut(), false, 'the gateway still has the session');
+  assert.equal(leaving.saved(), null);
 });
 
 test('a gateway answer cannot take the key off a bound session', async (t) => {
@@ -188,10 +194,14 @@ test('a passing HTTP failure neither drops a bound session nor starts an unbound
     assert(bound.saved(), 'the login is kept for another try');
     await assert.rejects(bound.client.exchange(params), /Try later/);
     assert.deepEqual(bound.requests, [], 'nothing was sent over the WebSocket');
-    const later = await fixture(t, down);
-    await later.client.exchange(params);
-    assert.deepEqual(later.requests, ['auth.session.exchange'], 'its next refresh binds it');
+    const other = await fixture(t, down);
+    await assert.rejects(other.client.exchange(params), /Try later/);
+    assert.deepEqual(other.requests, []);
   }
+  // What a proxy that forwards only /ws may answer. The next refresh of this session binds it.
+  const proxied = await fixture(t, () => ({ status: 502, body: '' }));
+  await proxied.client.exchange(params);
+  assert.deepEqual(proxied.requests, ['auth.session.exchange']);
 });
 
 test('a session that another tab bound is not refreshed by its token', async (t) => {
@@ -202,4 +212,28 @@ test('a session that another tab bound is not refreshed by its token', async (t)
   store({ session, refreshToken });
   await assert.rejects(client.accessToken(true), PersonSessionKeyError);
   assert.deepEqual(requests, []);
+
+  // The other tab may also finish while this one waits for the gateway.
+  const during = await fixture(t, () => {
+    during.store({ session, refreshToken });
+    return { body: '<!doctype html>' };
+  });
+  during.store({ session: { ...session, keyBound: false }, refreshToken });
+  await assert.rejects(during.client.accessToken(), PersonSessionKeyError);
+  assert.deepEqual(during.requests, []);
+});
+
+test('a long Retry-After is kept, so reconnects do not ask again', async (t) => {
+  const { client, seen } = await fixture(t, (req) =>
+    req.url === '/api/auth/dpop'
+      ? discovery
+      : {
+          status: 503,
+          headers: { 'Retry-After': '45' },
+          body: { code: 'AUTH_DPOP_BUSY', message: 'Busy.' },
+        },
+  );
+  for (let attempt = 0; attempt < 3; attempt += 1)
+    await assert.rejects(client.accessToken(), { code: 'AUTH_DPOP_BUSY' });
+  assert.equal(seen.filter((entry) => entry.startsWith('/api/auth/session/refresh')).length, 1);
 });

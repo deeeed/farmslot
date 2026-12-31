@@ -27,6 +27,10 @@ const EXPIRY_MARGIN_MS = 5_000;
 /** Longest wait the gateway may ask for that a request sits out by itself. */
 const BUSY_WAIT_MS = 5_000;
 const BUSY_RETRIES = 2;
+/** Longest wait that is remembered: a proof stays in the gateway's replay cache for 130 s. */
+const BUSY_LIMIT_MS = 130_000;
+/** A gateway or proxy that answers with these is there, only not now. */
+const TRY_LATER = [408, 429, 503];
 
 export interface GatewayPersonKeysOptions {
   /** The gateway's `ws://` or `wss://` URL; the HTTP routes are on the same origin. */
@@ -35,8 +39,8 @@ export interface GatewayPersonKeysOptions {
   signer: DpopSigner;
   fetch?: typeof fetch;
   /**
-   * Refuses a sign-in while the gateway's HTTP side fails, instead of starting an unbound session.
-   * For a client that would not bind that session later.
+   * Refuses a sign-in on every failure of the gateway's HTTP side, also one that an older gateway
+   * could cause, instead of starting an unbound session. For a client that would not bind it later.
    */
   bindOrFail?: boolean;
 }
@@ -74,6 +78,8 @@ export class GatewayPersonKeys implements PersonSessionKeys {
   private nonce: { value: string; expiresAt: number } | null = null;
   private nonceLifetime = 0;
   private held: HeldTicket | null = null;
+  /** Routes the gateway asked to leave alone for longer than a request waits. */
+  private readonly busy = new Map<string, { until: number; error: Error }>();
 
   constructor(private readonly options: GatewayPersonKeysOptions) {
     this.origin = new URL(options.url.replace(/^ws/iu, 'http')).origin;
@@ -83,7 +89,7 @@ export class GatewayPersonKeys implements PersonSessionKeys {
 
   /** Starts a session bound to this key, or an unbound one where the gateway takes no proof. */
   async exchange<T>(send: (proof: { dpop?: string }) => Promise<T>): Promise<T> {
-    if (!(await this.supported(this.options.bindOrFail === true))) return send({});
+    if (!(await this.supported(this.options.bindOrFail === true, true))) return send({});
     const dpop = () => this.socketProof(Methods.AUTH_SESSION_EXCHANGE);
     try {
       return await send({ dpop: await dpop() });
@@ -107,7 +113,7 @@ export class GatewayPersonKeys implements PersonSessionKeys {
     } catch (error) {
       if (!hasAuthErrorCode(error, 'AUTH_DPOP_KEY_MISMATCH')) throw error;
       // This device lost the key the session is bound to, so the session is over here.
-      throw new PersonSessionEndedError();
+      throw new PersonSessionEndedError(undefined, false);
     }
     const grant = isRecord(body) ? body.grant : undefined;
     const ticket = parseGatewayWsTicket(body);
@@ -185,11 +191,12 @@ export class GatewayPersonKeys implements PersonSessionKeys {
   }
 
   /**
-   * Whether the gateway takes key-bound sign-ins, with a usable nonce as a side effect. A failure
-   * that may pass (no answer, 408, 429, 5xx) throws when `strict`; otherwise the gateway is treated
-   * like an older one, because a browser cannot tell the two apart across origins.
+   * Whether the gateway takes key-bound sign-ins, with a usable nonce as a side effect. No answer
+   * or a 5xx throws only when `strict`: across origins a browser gets no answer from an older
+   * gateway either, and a proxy that forwards only `/ws` may answer 502. `refusals` throws on an
+   * answer that says to try later.
    */
-  private async supported(strict: boolean): Promise<boolean> {
+  private async supported(strict: boolean, refusals = strict): Promise<boolean> {
     if (this.nonce && Date.now() < this.nonce.expiresAt) return true;
     this.nonce = null;
     let reply: GatewayReply;
@@ -201,7 +208,7 @@ export class GatewayPersonKeys implements PersonSessionKeys {
       return false;
     }
     const { status } = reply.response;
-    if (strict && (status >= 500 || status === 408 || status === 429)) throw refusal(reply);
+    if ((strict && status >= 500) || (refusals && TRY_LATER.includes(status))) throw refusal(reply);
     const discovery = reply.response.ok ? parseGatewayDpopDiscovery(reply.body) : null;
     if (!discovery) return false;
     this.nonceLifetime = discovery.nonceExpiresInMs;
@@ -219,6 +226,8 @@ export class GatewayPersonKeys implements PersonSessionKeys {
     credential: string,
     headers: Record<string, string> = {},
   ): Promise<unknown> {
+    const resting = this.busy.get(path);
+    if (resting && Date.now() < resting.until) throw resting.error;
     for (let renewed = false, busy = 0; ; ) {
       const proof = await this.proof({ htm: 'POST', htu: this.origin + path, credential });
       const reply = await this.request(path, {
@@ -235,7 +244,12 @@ export class GatewayPersonKeys implements PersonSessionKeys {
       else if (wait > 0 && wait <= BUSY_WAIT_MS && busy < BUSY_RETRIES) {
         busy += 1;
         await new Promise((resolve) => setTimeout(resolve, wait));
-      } else throw error;
+      } else {
+        // Reconnects come faster than this, so they get the same answer without a request.
+        if (wait > 0)
+          this.busy.set(path, { until: Date.now() + Math.min(wait, BUSY_LIMIT_MS), error });
+        throw error;
+      }
     }
   }
 
