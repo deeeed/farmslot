@@ -27,7 +27,9 @@ export async function reconcileCheckoutFence(slotId: string): Promise<string | n
   return clearEndedFence(slotId, fence);
 }
 
-export async function assertCheckoutSettled(slotId: string): Promise<void> {
+/** Given a run, another run's fence is not its concern: the slot was handed on. */
+export async function assertCheckoutSettled(slotId: string, runId?: string): Promise<void> {
+  if (runId && (await readSlotRow(slotId))?.close_fence?.run_id !== runId) return;
   const standing = await reconcileCheckoutFence(slotId);
   if (standing) throw new GatewayMethodError('INVALID_STATE', standing);
 }

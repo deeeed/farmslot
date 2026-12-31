@@ -3,9 +3,10 @@ import { UNLOCK_STALE_INDEX_LOCK_COMMAND } from '../prepare/stale-index-lock.js'
 /**
  * ADR-088: the Git side of a lead-driven run's checkout. Runs as one owned slot command.
  *
- * `read` names what is in the checkout as Git trees. The file tree also holds ignored files that
- * the commits left behind would no longer ignore: once the ignore rule is gone they look like
- * anybody's untracked files, and the next cleanup deletes them.
+ * `read` names what is in the checkout as Git trees. It lists the ignored paths apart: those whose
+ * ignore rule the close would take away, or that it would write over. They are never saved or
+ * deleted, because an ignored file can hold credentials, so a close refuses while there are any.
+ * `unrecorded` lists what an interrupted close did not record and Git did not do itself.
  * `settle` deletes the files that tree recorded, and no others.
  * `probe` says whether the settle command of a fence token still runs. A token whose command never
  * started is revoked, so a late one cannot start either.
@@ -15,11 +16,11 @@ export const LEAD_SETTLE_TIMEOUT_MS = 120_000;
 export const LEAD_CHECKOUT_PROGRAM = String.raw`
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), cp = require('node:child_process');
 const input = JSON.parse(process.argv[1]);
-const MAX_HIDDEN = 1000;
 const UNLOCK_STALE_INDEX_LOCK = ${JSON.stringify(UNLOCK_STALE_INDEX_LOCK_COMMAND)};
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'farm-lead-'));
 process.on('exit', () => fs.rmSync(temporary, { recursive: true, force: true }));
-const CONFIG = ['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','gc.auto=0','-c','maintenance.auto=false','-c','submodule.recurse=false'];
+// One checkout worker: a killed Git then leaves at most one file missing.
+const CONFIG = ['-c','checkout.workers=1','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','gc.auto=0','-c','maintenance.auto=false','-c','submodule.recurse=false'];
 class Refused extends Error {}
 function git(args, { index, stdin, allow = [] } = {}) {
   let source = 'ignore';
@@ -74,13 +75,15 @@ function exposedBy(tree, ignored) {
     own = own.filter(file => still.has(file));
     still = ignoredUnder(directory, ignored);
   }
-  const open = ignored.filter(file => !still.has(file)), opened = open.filter(file => file.endsWith('/'));
-  // Part of a directory can stay ignored when the rule for all of it goes.
-  const inside = opened.length ? list(['--literal-pathspecs','ls-files','--others','--ignored','--exclude-standard','-z','--',...opened]) : [];
-  const kept = ignoredUnder(directory, inside);
-  return [...open.filter(file => !file.endsWith('/')), ...inside.filter(file => !kept.has(file))];
+  return ignored.filter(file => !still.has(file)).flatMap(entry => {
+    if (!entry.endsWith('/')) return [entry];
+    // Part of a directory can stay ignored when the rule for all of it goes.
+    const inside = list(['--literal-pathspecs','ls-files','--others','--ignored','--exclude-standard','-z','--',entry]);
+    const kept = ignoredUnder(directory, inside);
+    return kept.size ? inside.filter(file => !kept.has(file)) : [entry];
+  });
 }
-// Files Git does not show today that the checkout would lose once it is on one of the trees.
+// Ignored paths that one of the trees would no longer ignore, or would write over.
 function hiddenFiles(trees, workTree) {
   const hidden = new Set();
   const changesRules = trees.filter(tree => list(['diff','--no-renames','--name-only','-z',workTree,tree,'--',':(glob)**/.gitignore']).length);
@@ -95,10 +98,7 @@ function hiddenFiles(trees, workTree) {
     const covered = over.filter(file => !shown.has(fold(file)));
     if (covered.length) for (const file of list(['--literal-pathspecs','ls-files','--others','-z','--',...covered])) hidden.add(file);
   }
-  // A nested repository keeps its own files; Git cleanup leaves it alone.
-  const files = [...hidden].filter(file => !file.endsWith('/')).sort();
-  if (files.length > MAX_HIDDEN) throw new Refused(files.length + ' ignored files, such as ' + files[0] + ', would no longer be ignored once the run leaves its .gitignore behind. Commit the .gitignore change to the default branch, or move or delete those files, then close again.');
-  return files;
+  return [...hidden].sort();
 }
 function treeOfIndex(index) {
   const tree = git(['write-tree'], { index, allow: [1,128] });
@@ -113,13 +113,8 @@ function readFiles(trees) {
   // Read from the copy: a lock that a killed Git left on the real index must not change the answer.
   const indexTree = treeOfIndex(index);
   git(['add','-A'], { index });
-  let workTree = text(['write-tree'], { index });
-  const hidden = hiddenFiles(trees, workTree);
-  if (hidden.length) {
-    git(['--literal-pathspecs','add','-f','--pathspec-from-file=-','--pathspec-file-nul'], { index, stdin: joined(hidden) });
-    workTree = text(['write-tree'], { index });
-  }
-  return { workTree, hidden, indexTree };
+  const workTree = text(['write-tree'], { index });
+  return { workTree, hidden: hiddenFiles(trees, workTree), indexTree };
 }
 function read() {
   const headSha = text(['rev-parse','HEAD']);
@@ -127,11 +122,29 @@ function read() {
   const trees = input.settles ? ['HEAD^{tree}', ...(targetSha ? [targetSha + '^{tree}'] : [])] : [];
   return {
     headSha, targetSha,
+    ...(targetSha ? { targetTree: text(['rev-parse',targetSha + '^{tree}']) } : {}),
     branch: text(['symbolic-ref','--short','-q','HEAD'], { allow: [1] }),
     headTree: text(['rev-parse','HEAD^{tree}']),
     ...readFiles(trees),
     status: git(['status','--porcelain=v1','-z','--untracked-files=all']).stdout,
   };
+}
+
+const indexLock = () => path.resolve(text(['rev-parse','--git-path','index'])) + '.lock';
+// Paths in the checkout that are not as the close recorded them, and not as Git leaves them when it
+// is killed on the way from there to HEAD and to the target.
+function unrecorded() {
+  const { recorded, headTree, workTree, targetTree } = input;
+  const changed = (from, to) => new Set(list(['diff','--no-renames','--name-only','-z',from,to]));
+  const known = [headTree, recorded.workTree, ...(targetTree ? [targetTree] : [])];
+  const differs = known.map(tree => changed(tree, workTree));
+  const odd = [...differs[0]].filter(file => differs.every(files => files.has(file)));
+  // Git deletes a file right before it writes the new version, under its index lock. Without that
+  // lock, or for a file Git had no reason to write, somebody else deleted it.
+  if (odd.length !== 1 || lstat(odd[0]) || !lstat(indexLock())) return odd;
+  const indexed = git(['cat-file','-t',recorded.indexTree], { allow: [1,128] }).stdout.trim() === 'tree';
+  const rewritten = [...known, ...(indexed ? [recorded.indexTree] : [])].some(tree => changed(headTree, tree).has(odd[0]));
+  return rewritten ? [] : odd;
 }
 
 const lockFile = token => path.join(gitDir, 'farmslot-close-' + token + '.json');
@@ -181,7 +194,7 @@ function dropFiles(headTree, workTree) {
 // A cleanup killed halfway leaves Git's index lock behind. It is removed once it is old enough to
 // prove that nobody holds it.
 function waitForIndex() {
-  const lock = path.resolve(text(['rev-parse','--git-path','index'])) + '.lock', found = lstat(lock);
+  const lock = indexLock(), found = lstat(lock);
   if (!found) return;
   const unlockAt = found.mtimeMs + 31000, until = Math.max(Date.now(), unlockAt) + 15000;
   while (lstat(lock)) {
@@ -199,6 +212,7 @@ function settle() {
   waitForIndex();
   const now = readFiles(['HEAD^{tree}', ...(leave ? [leave.targetSha + '^{tree}'] : [])]);
   if (text(['rev-parse','HEAD']) !== expect.headSha || now.workTree !== expect.workTree || now.indexTree !== expect.indexTree) throw new Refused('The checkout changed since it was read');
+  if (now.hidden.length) throw new Refused('Ignored files would lose their ignore rule: ' + now.hidden.slice(0, 50).join(', '));
   if (leave?.keepAs) {
     const ref = 'refs/heads/' + leave.keepAs, at = text(['rev-parse','--verify','--quiet',ref], { allow: [1] });
     if (at && at !== expect.headSha) throw new Refused('Branch ' + leave.keepAs + ' is at ' + at + ', but this close recorded ' + expect.headSha + '. Nothing was changed. Rename that branch, then close again.');
@@ -213,6 +227,6 @@ function settle() {
   }
   return {};
 }
-try { process.stdout.write(JSON.stringify({ read, settle, probe }[input.op]())); }
+try { process.stdout.write(JSON.stringify({ read, unrecorded, settle, probe }[input.op]())); }
 catch (error) { process.stderr.write(error instanceof Refused ? error.message : error.stack); process.exitCode = 1; }
 `;

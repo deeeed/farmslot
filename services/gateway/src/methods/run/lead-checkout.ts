@@ -33,12 +33,15 @@ export interface LeadCheckout extends RunUnsavedWork {
   headSha: string;
   /** The slot assignment this was read under. */
   slotEpoch: number;
-  /** Git trees of the commit, of every file a close would remove, and of what is staged. */
+  /** Git trees of the commit, of the files that are not ignored, and of what is staged. */
   headTree: string;
   workTree: string;
   indexTree: string;
   /** The published commit a close without a PR leaves the checkout on. */
   targetSha?: string;
+  targetTree?: string;
+  /** Ignored paths that would lose their ignore rule in the close, or be written over. */
+  hidden: string[];
   /** The branch that holds the run's work. Absent on a detached HEAD or an idle branch. */
   branch?: string;
 }
@@ -62,15 +65,16 @@ async function git(checkout: Pick<LeadCheckout, 'vars'>, script: string, timeout
 /** Paths a person or worker changed; the farm's own files are not work. */
 function changedPaths(porcelain: string, project: ProjectVars): string[] {
   const entries = porcelain.split('\0');
-  const files: string[] = [];
+  // A staged deletion of a file that is still there has two entries.
+  const files = new Set<string>();
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
     if (!entry) continue;
-    if (hasUserSlotChanges(entry, project.projectJson)) files.push(entry.slice(3));
+    if (hasUserSlotChanges(entry, project.projectJson)) files.add(entry.slice(3));
     // A rename or copy is followed by its old path.
     if (/^[RC]|^.[RC]/.test(entry)) index++;
   }
-  return files;
+  return [...files];
 }
 
 /** The slot assignment the run holds. Another run's hold, handoff or cleanup is a refusal. */
@@ -98,9 +102,13 @@ export type LeadCheckoutEnd = 'branch' | 'default';
 
 /**
  * Reads the run's own checkout. A slot that another run holds is never touched. A close names where
- * it will leave the checkout, so ignored files it would expose there count as the run's files too.
+ * it will leave the checkout; one that was interrupted also names the commit it was going to.
  */
-export async function readLeadCheckout(run: Run, end?: LeadCheckoutEnd): Promise<LeadCheckout> {
+export async function readLeadCheckout(
+  run: Run,
+  end?: LeadCheckoutEnd,
+  targetSha?: string,
+): Promise<LeadCheckout> {
   const slotEpoch = await heldSlotEpoch(run);
   const vars = await loadSlotVars(run.slotId!);
   const project = await loadProjectVars(run.project);
@@ -109,11 +117,11 @@ export async function readLeadCheckout(run: Run, end?: LeadCheckoutEnd): Promise
   const [read, linked] = await Promise.all([
     runLeadCheckoutProgram(vars, 'read', {
       settles: Boolean(end),
-      ...(end === 'default' ? { target: `origin/${defaultBranch}` } : {}),
+      ...(end === 'default' ? { target: targetSha ?? `origin/${defaultBranch}` } : {}),
     }),
     detectLinkedWorktree(vars),
   ]);
-  const { branch, status, hidden, ...trees } = read;
+  const { branch, status, ...trees } = read;
   const tracking = resolveSlotTrackingBranchFromProject(project.projectJson, vars, project, linked);
   const commits = await git(
     { vars },
@@ -126,7 +134,7 @@ export async function readLeadCheckout(run: Run, end?: LeadCheckoutEnd): Promise
     slotEpoch,
     ...trees,
     ...(branch && !isSlotIdleBranch(branch, tracking, defaultBranch, linked) ? { branch } : {}),
-    files: changedPaths(status + hidden.map((file) => `?? ${file}\0`).join(''), project),
+    files: changedPaths(status, project),
     commits: commits
       .split('\n')
       .filter(Boolean)
@@ -186,36 +194,25 @@ export function sameWork(
 }
 
 /**
- * Whether an interrupted close may go on here. Every change still in the checkout must be one the
- * close recorded, or the checkout must already have left for published work.
+ * Paths an interrupted close did not record and Git did not change for it. Empty when the close may
+ * go on; null when the checkout is on another commit than the two the close knows.
  */
-export async function onlyRecordedWork(
+export async function unrecordedWork(
   checkout: LeadCheckout,
-  recorded: { headSha?: string; workTree?: string; indexTree?: string },
-): Promise<boolean> {
-  if (checkout.headSha !== recorded.headSha) {
-    if (checkout.branch || checkout.files.length) return false;
-    const published = `git merge-base --is-ancestor HEAD ${shellQuote(`origin/${checkout.defaultBranch}`)}`;
-    return (await git(checkout, `if ${published}; then echo yes; fi`)).trim() === 'yes';
-  }
-  if (!checkout.files.length) return true;
-  if (!recorded.workTree) return false;
-  if (![recorded.indexTree, checkout.headTree].includes(checkout.indexTree)) return false;
-  const changed = async (from: string, filter = '') =>
-    (
-      await git(
-        checkout,
-        `git diff --no-renames ${filter} --name-only -z ${shellQuote(from)} ${shellQuote(checkout.workTree)}`,
-      )
-    )
-      .split('\0')
-      .filter(Boolean);
-  const [left, unrecorded] = await Promise.all([
-    changed(checkout.headTree),
-    // Git killed halfway through a restore leaves files missing. Those hold no work to lose.
-    changed(recorded.workTree, '--diff-filter=d'),
-  ]);
-  return !left.some((file) => unrecorded.includes(file));
+  recorded: { headSha?: string; targetSha?: string; workTree?: string; indexTree?: string },
+): Promise<string[] | null> {
+  const { headSha, headTree, workTree, indexTree, targetTree, files } = checkout;
+  if (headSha !== recorded.headSha)
+    return headSha === recorded.targetSha && !checkout.branch ? files : null;
+  if (!files.length) return [];
+  if (!recorded.workTree || !recorded.indexTree) return files;
+  if (![recorded.indexTree, headTree, targetTree].includes(indexTree)) return files;
+  return runLeadCheckoutProgram(checkout.vars, 'unrecorded', {
+    recorded: { workTree: recorded.workTree, indexTree: recorded.indexTree },
+    headTree,
+    workTree,
+    ...(targetTree ? { targetTree } : {}),
+  });
 }
 
 /** Writes the difference between `base` and the files as they were read, new ones included. */

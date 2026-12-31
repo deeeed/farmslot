@@ -13,6 +13,7 @@ interface LeadCheckoutOps {
     output: {
       headSha: string;
       targetSha?: string;
+      targetTree?: string;
       /** Empty on a detached HEAD. */
       branch: string;
       headTree: string;
@@ -20,9 +21,18 @@ interface LeadCheckoutOps {
       indexTree: string;
       /** `git status --porcelain=v1 -z`. */
       status: string;
-      /** Ignored files that the close would leave without their ignore rule. */
+      /** Ignored paths that would lose their ignore rule or be written over. */
       hidden: string[];
     };
+  };
+  unrecorded: {
+    input: {
+      recorded: { workTree: string; indexTree: string };
+      headTree: string;
+      workTree: string;
+      targetTree?: string;
+    };
+    output: string[];
   };
   settle: {
     input: {

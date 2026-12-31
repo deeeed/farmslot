@@ -98,6 +98,8 @@ export interface LeadDrivenRunState {
     closedAt?: string;
     /** The checkout is as the close wants it; only the run itself is left to end. */
     checkoutSettled?: true;
+    /** The commit the checkout is left on. Absent when it stays on its branch for a PR. */
+    targetSha?: string;
     /** Git trees of the files and the index the choice was made about. */
     workTree?: string;
     indexTree?: string;

@@ -75,64 +75,52 @@ function checkout(t: TestContext) {
   return { repo, env, git, write, argv, call, must, read, settleInput, has };
 }
 
-test('a file whose new ignore rule goes with the close is recorded before it is dropped', (t) => {
-  const { git, write, read, must, settleInput, has } = checkout(t);
+test('an ignored file whose rule goes with the close is named and never saved', (t) => {
+  const { repo, git, write, read, call, settleInput } = checkout(t);
   write('node_modules/dep/index.js', 'installed\n');
-  write('.gitignore', 'node_modules/\nnotes.txt\nout/*\n');
-  write('notes.txt', 'the only copy\n');
+  write('.gitignore', 'node_modules/\n.env.local\nout/\nlogs/*\n');
+  write('.env.local', 'TOKEN=not-for-anyone\n');
   write('out/deep/result.txt', 'result\n');
+  write('logs/today', 'log\n');
   write('.husky/_/.gitignore', '*\n');
   write('.husky/_/h', 'hook\n');
   const seen = read();
-  assert.deepEqual(seen.hidden, ['notes.txt', 'out/deep/result.txt']);
-  assert.match(git('diff', 'HEAD', seen.workTree), /\+the only copy/);
-  must('settle', settleInput(seen));
-  assert.equal(git('status', '--porcelain'), '');
-  assert(!has('notes.txt') && !has('out'));
-  assert(has('node_modules/dep/index.js') && has('.husky/_/h'), 'still ignored, so still there');
+  assert.deepEqual(seen.hidden, ['.env.local', 'logs/today', 'out/'], 'still ignored: the rest');
+  assert.doesNotMatch(git('diff', 'HEAD', seen.workTree), /not-for-anyone/);
+  const refused = call('settle', settleInput(seen));
+  assert(!refused.ok);
+  assert.match(refused.error, /would lose their ignore rule: \.env\.local, logs\/today, out\//);
+  assert.equal(readFileSync(path.join(repo, '.env.local'), 'utf8'), 'TOKEN=not-for-anyone\n');
+  assert.match(git('diff'), /\+\.env\.local/, 'the rule is still there');
+});
+
+test('a directory that stays partly ignored names only the files that would show', (t) => {
+  const { write, read } = checkout(t);
+  write('.gitignore', 'node_modules/\nout/\n');
+  write('out/node_modules/x.js', 'installed\n');
+  write('out/report.txt', 'report\n');
+  assert.deepEqual(read().hidden, ['out/report.txt']);
 });
 
 test('a committed ignore rule counts only when the close leaves its branch', (t) => {
-  const { git, write, read, must, settleInput, has } = checkout(t);
+  const { repo, git, write, read, must, settleInput, has } = checkout(t);
   git('checkout', '-q', '-b', 'feat');
   write('.gitignore', 'node_modules/\nnotes.txt\n');
   git('commit', '-qam', 'ignore');
-  write('notes.txt', 'the only copy\n');
+  write('notes.txt', 'mine\n');
   assert.deepEqual(read().hidden, []);
-  const seen = read('main');
-  assert.deepEqual(seen.hidden, ['notes.txt']);
-  must('settle', settleInput(seen, {}));
+  assert.deepEqual(read('main').hidden, ['notes.txt']);
+  rmSync(path.join(repo, 'notes.txt'));
+  must('settle', settleInput(read('main'), {}));
   assert(!has('notes.txt'));
   assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'main'));
 });
 
-test('an ignored file that a commit still tracks is recorded, not overwritten', (t) => {
-  const { git, write, read } = checkout(t);
-  git('rm', '-q', '--cached', 'app.txt');
-  write('.gitignore', 'node_modules/\napp.txt\n');
-  write('app.txt', 'edited since\n');
-  const seen = read();
-  assert.deepEqual(seen.hidden, ['app.txt']);
-  assert.match(git('diff', 'HEAD', seen.workTree), /\+edited since/);
-});
-
-test('a path that only this clone ignores is recorded when the commit tracks it', (t) => {
+test('an ignored file that a commit still tracks is named, not overwritten', (t) => {
   const { git, write, read } = checkout(t);
   git('rm', '-q', '--cached', 'app.txt');
   write('.git/info/exclude', 'app.txt\n');
   assert.deepEqual(read().hidden, ['app.txt']);
-});
-
-test('too many files to save is a refusal that names the way out', (t) => {
-  const { write, call } = checkout(t);
-  write('.gitignore', '');
-  for (let n = 0; n < 1001; n++) write(`node_modules/${n}.js`, '');
-  write('.gitignore', 'node_modules/\ncache/\n');
-  for (let n = 0; n < 1001; n++) write(`cache/${n}`, '');
-  const refused = call('read', { settles: true });
-  assert(!refused.ok);
-  assert.match(refused.error, /1001 ignored files, such as cache\/0, would no longer be ignored/);
-  assert(call('read', { settles: false }).ok, 'a review leaves the checkout as it is');
 });
 
 test('a file written after the read stops the cleanup before it deletes anything', (t) => {
@@ -236,4 +224,75 @@ test('a cleanup that had not started when it was given up can never start', (t) 
   assert(!late.ok);
   assert.match(late.error, /given up before its cleanup started/);
   assert.equal(readFileSync(path.join(repo, 'loose.txt'), 'utf8'), 'loose\n');
+});
+
+/** A branch that differs from main in a.txt and b.txt, whose close Git was killed in. */
+async function killedSwitch(t: TestContext) {
+  const lab = checkout(t);
+  const { repo, env, git, write, argv, read, settleInput } = lab;
+  for (const file of ['a.txt', 'b.txt', 'other.txt']) write(file, 'main\n');
+  git('add', '.');
+  git('commit', '-qm', 'files');
+  git('checkout', '-q', '-b', 'feat');
+  for (const file of ['a.txt', 'b.txt']) write(file, 'feat\n');
+  git('commit', '-qam', 'feat');
+  const recorded = read('main');
+  const reached = path.join(repo, '.git', 'reached');
+  git('config', 'filter.slow.smudge', `touch '${reached}'; sleep 30; cat`);
+  git('config', 'filter.slow.clean', 'cat');
+  write('.git/info/attributes', 'b.txt filter=slow\n');
+  const cleanup = spawn(process.execPath, argv('settle', settleInput(recorded, {})), {
+    cwd: repo,
+    env,
+    detached: true,
+  });
+  const exited = once(cleanup, 'exit');
+  await until(() => existsSync(reached));
+  process.kill(-cleanup.pid!, 'SIGKILL');
+  await exited;
+  const left = () => {
+    const now = read(recorded.targetSha);
+    const { headTree, workTree, targetTree } = now;
+    return { now, files: lab.must('unrecorded', { recorded, headTree, workTree, targetTree }) };
+  };
+  return { ...lab, recorded, left };
+}
+
+test('files that a killed switch already changed do not stop the retry', async (t) => {
+  const { repo, git, must, settleInput, recorded, left, has } = await killedSwitch(t);
+  assert.equal(git('rev-parse', 'HEAD'), recorded.headSha, 'still on the branch');
+  assert.equal(readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'main\n');
+  assert(!has('b.txt'));
+  const { now, files } = left();
+  assert.deepEqual(files, []);
+  git('config', 'filter.slow.smudge', 'cat');
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(path.join(repo, '.git', 'index.lock'), old, old);
+  must('settle', { ...settleInput(now, {}), token: 'close-2' });
+  assert.equal(git('rev-parse', 'HEAD'), recorded.targetSha);
+  assert.equal(git('status', '--porcelain'), '');
+});
+
+test('a tracked file deleted after the interruption is reported, not restored', async (t) => {
+  const { repo, write, left } = await killedSwitch(t);
+  rmSync(path.join(repo, 'other.txt'));
+  assert.deepEqual(left().files, ['b.txt', 'other.txt']);
+  write('b.txt', 'main\n');
+  assert.deepEqual(left().files, ['other.txt'], 'Git had no reason to write this one');
+  rmSync(path.join(repo, 'b.txt'));
+  rmSync(path.join(repo, '.git', 'index.lock'));
+  assert.deepEqual(left().files, ['b.txt', 'other.txt'], 'no lock: Git was not killed');
+});
+
+test('a deletion before the cleanup began is never taken for the work of Git', (t) => {
+  const { repo, git, write, read, must } = checkout(t);
+  git('checkout', '-q', '-b', 'feat');
+  write('app.txt', 'feat\n');
+  git('commit', '-qam', 'feat');
+  write('loose.txt', 'loose\n');
+  const recorded = read('main');
+  rmSync(path.join(repo, 'app.txt'));
+  const { headTree, workTree, targetTree } = read('main');
+  const files = must('unrecorded', { recorded, headTree, workTree, targetTree });
+  assert.deepEqual(files, ['app.txt']);
 });

@@ -21,7 +21,7 @@ import {
 import { decideLeadClose } from '../../run-engine/lead-close-decision.js';
 import { leadCloseEndedRun } from '../../run-engine/lead-driven-state.js';
 import { bumpRunGeneration, cancelRunEngine } from '../../run-engine/orchestrator.js';
-import { withCheckoutFence } from '../../run-lifecycle/lead-close-fence.js';
+import { assertCheckoutSettled, withCheckoutFence } from '../../run-lifecycle/lead-close-fence.js';
 import { withRunTransition } from '../../run-lifecycle/transition-coordinator.js';
 import { getRun, persistRunNow } from '../../runs/store.js';
 import { assertOwnNativeRun } from '../../security/native-worker-owner.js';
@@ -31,10 +31,10 @@ import {
   assertStillHeld,
   type LeadCheckout,
   type LeadCheckoutEnd,
-  onlyRecordedWork,
   readLeadCheckout,
   sameWork,
   settleCheckout,
+  unrecordedWork,
   verifyPublication,
   writeCheckoutDiff,
   writeStagedDiff,
@@ -111,6 +111,8 @@ async function closeRun(params: RunCloseParams, emit: RunEmit): Promise<RunClose
         ),
       );
   if (!settled.ok) return settled;
+  // A gateway that died, or a check that failed, right after the cleanup can leave the fence up.
+  await assertCheckoutSettled(run.slotId, run.id);
   const resolved = await runInteractiveDevResolve(
     prRef
       ? { runId: run.id, action: 'link-pr-and-ci-watch', prRef, reason: `Closed with ${prRef}` }
@@ -141,6 +143,7 @@ async function finishClose(
   const {
     workTree: _work,
     indexTree: _index,
+    targetSha: _target,
     checkoutSettled: _settled,
     ...kept
   }: RecordedClose = record;
@@ -182,6 +185,22 @@ function recordedIntent(choice: CloseChoice): CloseIntent | undefined {
   return headSha && workTree && indexTree ? { ...choice, headSha, workTree, indexTree } : undefined;
 }
 
+/**
+ * Ignored files can hold credentials, so a close neither saves nor deletes them. It refuses while it
+ * would leave one without its ignore rule, where the next cleanup of the checkout deletes it.
+ */
+function ignoredFilesRefusal(checkout: LeadCheckout, end: LeadCheckoutEnd) {
+  const { hidden, defaultBranch } = checkout;
+  if (!hidden.length) return undefined;
+  const more = hidden.length - LISTED_FILES;
+  const named = [...hidden.slice(0, LISTED_FILES), ...(more > 0 ? [`and ${more} more`] : [])];
+  const home = end === 'default' ? `origin/${defaultBranch}` : "the run's branch";
+  return {
+    ok: false as const,
+    reason: `Closing would take away the ignore rule of these paths, or write over them. A close saves and deletes no ignored files, so the checkout was left as it is. Move or delete them, or get the rule onto ${home}, then close again:\n${named.map((file) => `  ${file}`).join('\n')}`,
+  };
+}
+
 /** Decides, stops the worker, saves what was asked for, and only then changes the checkout. */
 async function settleWork(run: Run, choice: CloseChoice, token: string): Promise<SettledWork> {
   const { prRef } = choice;
@@ -189,7 +208,10 @@ async function settleWork(run: Run, choice: CloseChoice, token: string): Promise
   const read = async () => verifyPublication(await readLeadCheckout(run, end), run.id);
   let intent = recordedIntent(choice);
   if (!intent) {
-    const { files, commits, ...before } = await read();
+    const seen = await read();
+    const refusal = ignoredFilesRefusal(seen, end);
+    if (refusal) return refusal;
+    const { files, commits, ...before } = seen;
     const asked = decideLeadClose(
       { files, commits, ...before },
       choice.unsavedWork,
@@ -204,6 +226,8 @@ async function settleWork(run: Run, choice: CloseChoice, token: string): Promise
   // The worker could still write until it stopped. Nobody decided about that work, and nobody can
   // ask the worker for it any more, so it is kept.
   const checkout = await read();
+  const refusal = ignoredFilesRefusal(checkout, end);
+  if (refusal) return refusal;
   const late = intent.unsavedWork === 'discard' && !sameWork(intent, checkout);
   let unsavedWork = late ? 'keep' : intent.unsavedWork;
   let decision = decideLeadClose(checkout, unsavedWork, Boolean(prRef));
@@ -222,6 +246,7 @@ async function settleWork(run: Run, choice: CloseChoice, token: string): Promise
   const record: RecordedClose = {
     workTree: checkout.workTree,
     indexTree: checkout.indexTree,
+    ...(checkout.targetSha ? { targetSha: checkout.targetSha } : {}),
     ...(await saveEvidence(run, checkout, decision.savePatch)),
     outcome: prRef ? 'pr' : 'no-pr',
     ...(prRef ? { prRef } : {}),
@@ -246,13 +271,19 @@ async function settleWork(run: Run, choice: CloseChoice, token: string): Promise
 /** Carries out what an interrupted close recorded. It never decides or saves again. */
 async function resumeClose(run: Run, record: RecordedClose, token: string): Promise<SettledWork> {
   await stopWorker(run);
-  const checkout = await readLeadCheckout(run, record.outcome === 'pr' ? 'branch' : 'default');
-  if (!(await onlyRecordedWork(checkout, record)))
+  const end = record.outcome === 'pr' ? 'branch' : 'default';
+  const checkout = await readLeadCheckout(run, end, record.targetSha);
+  const newer = await unrecordedWork(checkout, record);
+  if (!newer || newer.length) {
+    const where = newer ? `: ${newer.slice(0, LISTED_FILES).join(', ')}` : '';
     return {
       ok: false,
-      reason: `The checkout changed after the close stopped halfway. Look at ${checkout.vars.remoteRepo} on ${run.slotId}, save what matters, and clean it before closing again.`,
+      reason: `The checkout changed after the close stopped halfway${where}. Look at ${checkout.vars.remoteRepo} on ${run.slotId}, save what matters, and clean it before closing again.`,
       unsaved: { files: checkout.files, commits: checkout.commits },
     };
+  }
+  const refusal = ignoredFilesRefusal(checkout, end);
+  if (refusal) return refusal;
   return applyClose(run, checkout, record, token);
 }
 

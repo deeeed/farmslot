@@ -2,8 +2,8 @@
 // recorded one, not decide again on the half-changed checkout.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { chmod, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { chmod, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Run, RunCloseRecord } from '../../../packages/protocol/src/index.js';
@@ -49,27 +49,40 @@ async function proveStagedOnlyKeep(proof: CloseProof, slot: string) {
   return record;
 }
 
-const HIDE_NOTES = 'echo notes.txt >> .gitignore && echo the-only-copy > notes.txt';
-
 /**
- * Work that `git status` or a plain diff does not show: a deletion that is only staged, and a file
- * whose ignore rule goes away with the close.
+ * A deletion that is only staged is work that a plain diff does not show. An ignored file whose
+ * ignore rule goes away with the close is never saved or deleted: the close refuses.
  */
 async function proveHiddenWork(proof: CloseProof, slot: string, repo: string) {
+  const STAGE_DELETION = 'git rm -q --cached app.txt';
   const keep = await proof.begin(slot, 'Hide some work');
-  await proof.ask(keep.id, `git rm -q --cached app.txt && ${HIDE_NOTES}`);
-  await assert.rejects(proof.close(keep.id), /Closing would lose \d uncommitted files/);
+  await proof.ask(
+    keep.id,
+    `${STAGE_DELETION} && echo .env.local >> .gitignore && echo TOKEN=not-for-anyone > .env.local`,
+  );
+  const secret = path.join(repo, '.env.local');
+  const before = git(repo, 'status', '--porcelain');
+  for (const flags of [[], ['--keep'], ['--discard']])
+    await assert.rejects(
+      proof.close(keep.id, ...flags),
+      /ignore rule of these paths[^]*\.env\.local/,
+    );
+  assert.equal(await readFile(secret, 'utf8'), 'TOKEN=not-for-anyone\n');
+  assert.equal(git(repo, 'status', '--porcelain'), before, 'the checkout is as it was');
+  await proof.ask(keep.id, 'rm .env.local');
   const kept = await proof.close(keep.id, '--keep');
   const closed = await proof.getRun(keep.id);
   assert.match(await saved(closed, kept.stagedPatchPath), /deleted file mode[^]*-hello/);
-  assert.match(await saved(closed, kept.patchPath), /\+the-only-copy/);
+  const taskDir = path.dirname(closed.taskFile!);
+  for (const file of await readdir(path.join(taskDir, 'artifacts')))
+    if (/\.(diff|patch|txt)$/.test(file))
+      assert.doesNotMatch(await saved(closed, `artifacts/${file}`), /not-for-anyone/);
   await proof.idle(slot);
 
-  const drop = await proof.begin(slot, 'Hide it and drop it');
-  await proof.ask(drop.id, HIDE_NOTES);
+  const drop = await proof.begin(slot, 'Drop a staged deletion');
+  await proof.ask(drop.id, STAGE_DELETION);
   const { discardedFiles } = await proof.close(drop.id, '--discard');
-  assert.deepEqual(discardedFiles, { count: 2, paths: ['.gitignore', 'notes.txt'] });
-  assert(!existsSync(path.join(repo, 'notes.txt')));
+  assert.deepEqual(discardedFiles, { count: 1, paths: ['app.txt'] });
   await proof.idle(slot);
   return { kept, discardedFiles };
 }
@@ -284,9 +297,12 @@ async function proveInterruptedClose(proof: CrashProof): Promise<RunCloseRecord>
   await leftAlone();
   await otherChoice();
 
-  await cutOff('the checkout to be settled', [], (run) =>
-    Boolean(leadState(run)?.close?.checkoutSettled),
-  );
+  // On disk, so the retry has only the run left to end. The fence is still up at that moment.
+  const fixture = path.dirname(path.dirname(path.dirname(proof.projectFile)));
+  const runFile = path.join(fixture, 'runs', `${runId}.json`);
+  const settled = () => readFileSync(runFile, 'utf8').includes('"checkoutSettled"');
+  await cutOff('the checkout to be settled', [], settled);
+  assert.equal((await fenceOf())?.run_id, runId, 'the gateway died before it cleared the fence');
   const finished = await close();
   assert.doesNotMatch(await readFile(gatewayLog, 'utf8'), /starting run/);
   assert(finished.ok, finished.error);
@@ -297,6 +313,8 @@ async function proveInterruptedClose(proof: CrashProof): Promise<RunCloseRecord>
   assert.equal(git(repo, 'rev-parse', 'feat/crash'), head, 'the kept branch is still there');
   const run = await getRun();
   assert.equal(run.status, 'done');
+  await proof.idle(proof.run.slotId!);
+  assert.equal(await fenceOf(), null, 'the slot is free again');
   const patch = await saved(run, record.patchPath);
   for (const line of [/\+loose/, /\+stuck/, /\+\{"name":"edited"\}/]) assert.match(patch, line);
   assert.match(await saved(run, record.stagedPatchPath), /\+only-staged/);
