@@ -122,12 +122,12 @@ async function readPackage(
 ): Promise<RecordedEvidencePackageReadResult> {
   const checks: RecordedEvidencePackageReadCheck[] = [];
   const availablePaths = await io.listPaths();
-  const { summary, manifest, artifactPathSet } = await readPackageIndex(io, availablePaths);
+  const { artifactPathSet, ...index } = await readPackageIndex(io, availablePaths);
   const consumedPaths = new Set(['artifact-manifest.json']);
   const reads = {
-    summary,
+    summary: index.summary,
     trace: await readArtifactJsonIfPresent(io, 'trace.json'),
-    manifest,
+    manifest: index.manifest,
     recipe: artifactPathSet.has('recipe.json')
       ? await readArtifactJsonIfPresent(io, 'recipe.json')
       : { value: undefined },
