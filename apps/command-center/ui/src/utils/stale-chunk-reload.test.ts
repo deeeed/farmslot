@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createStaleChunkReloadHandler, STALE_CHUNK_RELOAD_KEY } from './stale-chunk-reload.js';
 
 const OLD_ASSET = '/cc/assets/index-OLD111.js';
+const FAILURE = { defaultPrevented: false };
 
 function served(entry: string): typeof fetch {
   return async () =>
@@ -31,11 +32,11 @@ function setup(entry: string) {
 
 test('reloads once when a newer build is live, then never again for that build', async () => {
   const { handler, store, reloads } = setup('/cc/assets/index-NEW222.js');
-  assert.equal(await handler(), true);
+  assert.equal(await handler(FAILURE), true);
   assert.equal(store.get(STALE_CHUNK_RELOAD_KEY), 'assets/index-OLD111.js');
   // The reload landed on the same stale build (cached index.html): no loop.
-  assert.equal(await handler(), false);
-  assert.equal(await handler(), false);
+  assert.equal(await handler(FAILURE), false);
+  assert.equal(await handler(FAILURE), false);
   assert.equal(reloads(), 1);
 });
 
@@ -57,15 +58,27 @@ test('the document loaded after the reload reads the stamp and refuses a second 
       fetchImpl: served('/cc/assets/index-NEW222.js'),
       indexUrl: '/cc/index.html',
     });
-  assert.equal(await documentHandler()?.(), true);
+  assert.equal(await documentHandler()?.(FAILURE), true);
   // The reload landed back on build OLD (stale cache): a fresh document, same stamp.
-  assert.equal(await documentHandler()?.(), false);
+  assert.equal(await documentHandler()?.(FAILURE), false);
   assert.equal(reloads, 1);
+});
+
+test('stays on the page when the caller goes on without the chunk', async () => {
+  const { handler, store, reloads } = setup('/cc/assets/index-NEW222.js');
+  const failure = { defaultPrevented: false };
+  const reloaded = handler(failure);
+  // A listener added later hears the same event after this handler, while it asks for the build.
+  failure.defaultPrevented = true;
+  assert.equal(await reloaded, false);
+  assert.equal(store.size, 0);
+  assert.equal(await handler(FAILURE), true, 'a later failure still reloads');
+  assert.equal(reloads(), 1);
 });
 
 test('keeps the error UI when the served build is the loaded one', async () => {
   const { handler, store, reloads } = setup(OLD_ASSET);
-  assert.equal(await handler(), false);
+  assert.equal(await handler(FAILURE), false);
   assert.equal(store.size, 0);
   assert.equal(reloads(), 0);
 });
@@ -83,7 +96,7 @@ test('does not reload without a session stamp', async () => {
     fetchImpl: served('/cc/assets/index-NEW222.js'),
   });
   assert.ok(handler);
-  assert.equal(await handler(), false);
+  assert.equal(await handler(FAILURE), false);
   assert.equal(reloads, 0);
 });
 

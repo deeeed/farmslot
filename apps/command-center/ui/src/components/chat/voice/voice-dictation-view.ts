@@ -137,6 +137,7 @@ export function renderVoiceDictationBar(params: {
         .startedAtMs=${controller.startedAtMs}
         .maxDurationSec=${controller.maxDurationSec}
       ></voice-dictation-timer>
+      <voice-waveform .stream=${controller.stream}></voice-waveform>
       <div class="voice-bar-actions">
         <button
           type="button"

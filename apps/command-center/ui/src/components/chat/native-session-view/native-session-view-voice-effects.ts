@@ -19,6 +19,19 @@ export function voiceClipScope(
     : host.sessionKey(`draft:${host.selectedId}`);
 }
 
+/** The waveform of the recording bar. */
+async function loadVoiceWaveform(): Promise<void> {
+  // Offline, or replaced by a newer build: the recording works the same without its waveform.
+  // Prevented, the failure neither throws nor reloads the page, which would lose the recording.
+  const goOn = (failure: Event) => failure.preventDefault();
+  window.addEventListener('vite:preloadError', goOn);
+  try {
+    await import('../voice/voice-waveform.js');
+  } finally {
+    window.removeEventListener('vite:preloadError', goOn);
+  }
+}
+
 export function startVoiceDictation(
   host: NativeSessionViewState,
   target: VoiceDictationTarget,
@@ -30,6 +43,7 @@ export function startVoiceDictation(
     target === 'draft' ? host.session : undefined,
     getState().fleet?.slots,
   );
+  void loadVoiceWaveform();
   void host.voiceDictation.start(engine, target, (recording) => {
     voiceClips.add({ ...recording, ...owner, context });
   });

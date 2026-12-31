@@ -57,6 +57,17 @@ export const voiceStyles = css`
   .voice-timer {
     font-family: ${unsafeCSS(fonts.mono)};
   }
+  /* Fills the bar between the time and the buttons, also before its file is loaded. */
+  voice-waveform {
+    position: relative;
+    display: flex;
+    flex: 1 1 110px;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    height: 26px;
+    overflow: hidden;
+  }
   .voice-bar local-voice-model {
     display: flex;
     flex: 1;

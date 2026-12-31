@@ -20,7 +20,8 @@ export interface StaleChunkReloadOptions {
  * newer entry asset, keeping the URL and hash, and resolves `true` when it
  * reloaded. The session stamp holds the build that failed, so a reload that
  * lands on the same build cannot loop; any other case keeps the lazy-view
- * error UI. Returns `null` for dev builds without a fingerprinted entry.
+ * error UI. So does a load whose event was prevented, by any listener: its caller
+ * goes on without the chunk. Returns `null` for dev builds without a fingerprinted entry.
  */
 export function createStaleChunkReloadHandler({
   currentAsset,
@@ -28,11 +29,13 @@ export function createStaleChunkReloadHandler({
   reload = () => window.location.reload(),
   fetchImpl,
   indexUrl,
-}: StaleChunkReloadOptions): (() => Promise<boolean>) | null {
+}: StaleChunkReloadOptions):
+  | ((failure: Pick<Event, 'defaultPrevented'>) => Promise<boolean>)
+  | null {
   const build = normalizeEntryAssetKey(currentAsset);
   if (!build) return null;
   let checking = false;
-  return async () => {
+  return async (failure) => {
     if (checking) return false;
     try {
       if (getStorage().getItem(STALE_CHUNK_RELOAD_KEY) === build) return false;
@@ -43,7 +46,7 @@ export function createStaleChunkReloadHandler({
     checking = true;
     const result = await checkForUiBundleUpdate({ currentAsset, fetchImpl, indexUrl });
     checking = false;
-    if (result.status !== 'update-available') return false;
+    if (result.status !== 'update-available' || failure.defaultPrevented) return false;
     try {
       getStorage().setItem(STALE_CHUNK_RELOAD_KEY, build);
     } catch {
@@ -59,7 +62,7 @@ export function createStaleChunkReloadHandler({
 export function installStaleChunkReload(): void {
   const handler = createStaleChunkReloadHandler({ currentAsset: getCurrentLoadedEntryAsset() });
   if (!handler) return;
-  window.addEventListener('vite:preloadError', () => {
-    void handler();
+  window.addEventListener('vite:preloadError', (failure) => {
+    void handler(failure);
   });
 }

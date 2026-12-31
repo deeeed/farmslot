@@ -6,6 +6,7 @@ import {
   diagnoseMicrophone,
   readMicrophoneSurroundings,
 } from '../chat/voice/microphone-problem.js';
+import type { listenToStream, SoundSignal } from '../chat/voice/sound-level.js';
 import { voiceClipPlayer } from '../chat/voice/voice-clip-player.js';
 import {
   type OpenedMicrophone,
@@ -46,19 +47,10 @@ const STYLES = html`<style>
   }
 </style>`;
 
-const SAMPLE_MS = 100;
-/** Holds more sound than passes between two samples, so none is missed. */
-const FFT_SIZE = 8192;
-/** Of a full scale of 1. Speech is far above the first; a muted or idle virtual input is under the second. */
-const HEARD_PEAK = 0.01;
-const FLAT_PEAK = 0.001;
-const QUIET_AFTER_MS = 2_500;
 const CLIP_MS = 5_000;
 const CLIP_ID = 'microphone-test';
 
-type Signal = 'waiting' | 'heard' | 'faint' | 'flat';
-
-const SIGNAL_TEXT: Record<Signal, string> = {
+const SIGNAL_TEXT: Record<SoundSignal, string> = {
   waiting: 'Listening. Say something.',
   heard: 'Sound detected. This microphone works.',
   faint: 'Only faint sound. Say something, move closer, or raise the input volume.',
@@ -70,8 +62,7 @@ const meterLevel = (peak: number) =>
   peak > 0 ? Math.min(1, Math.max(0, 1 + Math.log10(peak) / 3)) : 0;
 
 interface RunningTest extends OpenedMicrophone<MediaStream> {
-  context: AudioContext;
-  timer: ReturnType<typeof setInterval>;
+  stopListening: () => void;
 }
 
 /** Opens the microphone as dictation does, and shows what it hears. */
@@ -81,7 +72,7 @@ export class MicrophoneTest extends LitElement {
   @property({ attribute: false }) microphone = '';
   @state() private opening = false;
   @state() private running: RunningTest | null = null;
-  @state() private signal: Signal = 'waiting';
+  @state() private signal: SoundSignal = 'waiting';
   @state() private level = 0;
   @state() private recording = false;
   @state() private clip: Blob | null = null;
@@ -132,8 +123,11 @@ export class MicrophoneTest extends LitElement {
       const capture = resolveVoiceCapture();
       const mimeType = capture?.selectMimeType();
       if (!capture || !mimeType) return await this.explain(null, isCurrent);
+      // Imported here, the bundle that opens the app does not have to name this file.
+      const { listenToStream } = await import('../chat/voice/sound-level.js');
+      if (!isCurrent()) return;
       opened = await capture.open(mimeType, isCurrent);
-      if (opened) this.listen(opened);
+      if (opened) this.listen(opened, listenToStream);
     } catch (cause) {
       stopMediaStream(opened?.stream ?? null);
       await this.explain(cause, isCurrent);
@@ -147,44 +141,18 @@ export class MicrophoneTest extends LitElement {
     if (isCurrent()) this.error = message;
   }
 
-  private listen(opened: OpenedMicrophone<MediaStream>): void {
-    const context = new AudioContext();
-    let analyser: AnalyserNode;
-    try {
-      analyser = new AnalyserNode(context, { fftSize: FFT_SIZE });
-      context.createMediaStreamSource(opened.stream).connect(analyser);
-    } catch (cause) {
-      void context.close();
-      throw cause;
-    }
-    const samples = new Float32Array(analyser.fftSize);
-    let heardAt = performance.now();
-    let faintAt = heardAt;
-    const sample = () => {
-      const now = performance.now();
-      if (context.state !== 'running') {
-        // It hears nothing now, which is not silence.
-        heardAt = faintAt = now;
-        this.level = 0;
-        this.signal = 'waiting';
-        return;
-      }
-      analyser.getFloatTimeDomainData(samples);
-      const peak = samples.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+  private listen(opened: OpenedMicrophone<MediaStream>, listen: typeof listenToStream): void {
+    const stopListening = listen(opened.stream, ({ peak, signal }) => {
       this.level = meterLevel(peak);
-      if (peak >= HEARD_PEAK) heardAt = now;
-      if (peak >= FLAT_PEAK) faintAt = now;
-      if (heardAt === now) this.signal = 'heard';
-      else if (now - heardAt >= QUIET_AFTER_MS)
-        this.signal = now - faintAt >= QUIET_AFTER_MS ? 'flat' : 'faint';
-    };
+      this.signal = signal;
+    });
     for (const track of opened.stream.getTracks())
       track.onended = () => {
         this.stop();
         this.error = 'The microphone went away. Connect it, then test again.';
       };
     this.signal = 'waiting';
-    this.running = { ...opened, context, timer: setInterval(sample, SAMPLE_MS) };
+    this.running = { ...opened, stopListening };
   }
 
   /** Releases the microphone. A clip that is recorded stays playable. */
@@ -197,13 +165,12 @@ export class MicrophoneTest extends LitElement {
     const { running } = this;
     if (!running) return;
     this.running = null;
-    clearInterval(running.timer);
+    running.stopListening();
     running.recorder.ondataavailable = null;
     running.recorder.onstop = null;
     running.recorder.onerror = null;
     for (const track of running.stream.getTracks()) track.onended = null;
     stopMediaStream(running.stream);
-    void running.context.close();
   }
 
   private recordClip(): void {

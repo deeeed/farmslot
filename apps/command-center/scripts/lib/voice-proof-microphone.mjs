@@ -36,11 +36,14 @@ export function fakeMicrophone(directory) {
   return { heardFile, hear };
 }
 
-/** Every stream and audio context the page opens from now on, to see that each is released. */
+/**
+ * Every stream, and every audio context that listens to one, from now on, to see that each is
+ * released. The app's notification sound opens contexts of its own.
+ */
 export const WATCH_OPEN = `void (()=>{const m=navigator.mediaDevices,open=m.getUserMedia.bind(m),Context=window.AudioContext;
   window.tracks=[];window.contexts=[];window.played=[];
   m.getUserMedia=async(c)=>{const s=await open(c);window.tracks.push(...s.getTracks());return s;};
-  window.AudioContext=class extends Context{constructor(...a){super(...a);window.contexts.push(this);}};
+  window.AudioContext=class extends Context{createMediaStreamSource(s){window.contexts.push(this);return super.createMediaStreamSource(s);}};
   const play=HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play=function(){this.addEventListener('ended',()=>window.played.push(this.currentTime||this.duration));return play.call(this);};})()`;
 const OPEN = `({tracks:window.tracks.map(t=>t.readyState),contexts:window.contexts.map(c=>c.state)})`;
