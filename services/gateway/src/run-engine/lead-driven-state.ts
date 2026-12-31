@@ -1,5 +1,10 @@
 // ADR-088: whose turn it is on a lead-driven run. Pure transitions over the stored state.
-import type { LeadDrivenRunState, RunWaitingOn } from '@farmslot/protocol';
+import {
+  type LeadDrivenRunState,
+  leadDrivenState,
+  type Run,
+  type RunWaitingOn,
+} from '@farmslot/protocol';
 
 type State = Partial<LeadDrivenRunState>;
 
@@ -28,7 +33,7 @@ function waitingOn(state: State, next: RunWaitingOn, now: number): State {
 
 export function afterLeadInput(
   state: State,
-  input: { speaker: string; sessionId?: string; steer?: boolean },
+  input: { speaker: string; sessionId?: string },
   now = Date.now(),
 ): State {
   const at = new Date(now).toISOString();
@@ -41,7 +46,29 @@ export function afterLeadInput(
       at,
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     },
-    ...(input.steer ? { steerCount: (state.steerCount ?? 0) + 1 } : {}),
+  };
+}
+
+export function afterSteer(state: State, commandId: string): State {
+  if (state.lastSteerId === commandId) return state;
+  return { ...state, lastSteerId: commandId, steerCount: (state.steerCount ?? 0) + 1 };
+}
+
+/** Counts the turns that ended by this observation: the one seen running, and the last one. */
+function countEndedTurns(state: State, turn: string | undefined, running: boolean): State {
+  const { openTurnId, lastTurnId = '' } = state;
+  const ended = [
+    ...(openTurnId && openTurnId !== turn ? [openTurnId] : []),
+    ...(turn && !running ? [turn] : []),
+  ].filter((id) => id > lastTurnId);
+  const open = running ? turn : undefined;
+  if (!ended.length && open === openTurnId) return state;
+  return {
+    ...state,
+    openTurnId: open,
+    ...(ended.length
+      ? { lastTurnId: ended.at(-1), turnCount: (state.turnCount ?? 0) + ended.length }
+      : {}),
   };
 }
 
@@ -51,19 +78,35 @@ export function afterWorkerObservation(
   pendingRequests: number,
   now = Date.now(),
 ): State {
-  if (pendingRequests > 0) return waitingOn(state, 'lead', now);
-  if (worker.state === 'running' || worker.queuedCount) return waitingOn(state, 'worker', now);
+  const running = pendingRequests > 0 || worker.state === 'running';
   // A stopped worker belongs to run recovery, which decides who acts next.
-  if (worker.state !== 'idle') return state;
+  if (!running && worker.state !== 'idle') return state;
+  // A turn is named by when it started, so an older name is an answer that arrived late.
   const turn = worker.lastTurnStartedAt;
-  if (turn && turn !== state.lastTurnId)
-    return {
-      ...waitingOn(state, 'lead', now),
-      lastTurnId: turn,
-      turnCount: (state.turnCount ?? 0) + 1,
-    };
+  if (turn && turn < (state.openTurnId ?? state.lastTurnId ?? '')) return state;
+  const next = countEndedTurns(state, turn, running);
+  if (pendingRequests > 0) return waitingOn(next, 'lead', now);
+  // Queued input starts the next turn at once.
+  if (running || worker.queuedCount) return waitingOn(next, 'worker', now);
+  if (next.lastTurnId !== state.lastTurnId) return waitingOn(next, 'lead', now);
   const early = now - Date.parse(state.waitingSince ?? '') < INPUT_TTL_MS;
-  return state.waitingOn === 'worker' && early ? state : waitingOn(state, 'lead', now);
+  return state.waitingOn === 'worker' && early ? next : waitingOn(next, 'lead', now);
+}
+
+/** The run itself already ended, or resumed with its PR, as the recorded close asked. */
+export function leadCloseEndedRun(run: Run): boolean {
+  if (leadDrivenState(run)?.close?.outcome !== 'pr') return run.status === 'done';
+  return Boolean(
+    run.engineState?.interactiveDev?.terminalActions?.some(
+      ({ action }) => action === 'link-pr-and-ci-watch',
+    ),
+  );
+}
+
+/** A close stopped halfway. Its worker is gone, and moving on would free a checkout with work in it. */
+export function leadCloseInterrupted(run: Run): boolean {
+  const state = leadDrivenState(run);
+  return Boolean(state?.closeStartedAt && !state.close?.closedAt && !leadCloseEndedRun(run));
 }
 
 /** Total time spent on the lead, the current wait included. */

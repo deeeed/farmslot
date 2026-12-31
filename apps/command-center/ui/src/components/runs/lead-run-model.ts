@@ -40,15 +40,16 @@ function closeFacts(close: NonNullable<LeadDrivenRunState['close']>): string[] {
 
 /** Null for a run no lead drives. */
 export function leadRunView(
-  run: Pick<Run, 'status' | 'engineState'>,
+  run: Pick<Run, 'status' | 'engineState' | 'completedAt'>,
   now: number,
 ): LeadRunView | null {
   const lead = leadDrivenState(run);
   if (!lead) return null;
   const { close, leadSession, lastSpeaker } = lead;
   const ended = Boolean(close?.closedAt) || isTerminalRunStatus(run.status);
+  const until = ended ? Date.parse(close?.closedAt ?? run.completedAt ?? '') : now;
   const onLead = !ended && lead.waitingOn === 'lead';
-  const waited = ended ? 0 : waitedFor(lead.waitingSince, now);
+  const waited = waitedFor(lead.waitingSince, until);
   const since = waited >= 1000 ? ` for ${formatDuration(waited)}` : '';
   const headline = close?.closedAt
     ? close.outcome === 'pr'
@@ -66,7 +67,7 @@ export function leadRunView(
     onLead,
     turns: lead.turnCount ?? 0,
     steers: lead.steerCount ?? 0,
-    leadWaitMs: (lead.leadWaitMs ?? 0) + (onLead ? waited : 0),
+    leadWaitMs: (lead.leadWaitMs ?? 0) + (lead.waitingOn === 'lead' ? waited : 0),
     ...(lastSpeaker
       ? {
           lastInput: `Last input from ${lastSpeaker.label} at ${new Date(lastSpeaker.at).toLocaleString()}`,

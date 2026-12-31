@@ -302,7 +302,7 @@
     "packages/protocol/src/recipes/step-io.ts": 547,
     "packages/protocol/src/rpc/native-session.ts": 726,
     "packages/protocol/src/rpc/registry.ts": 537,
-    "packages/protocol/src/rpc/run.ts": 1103,
+    "packages/protocol/src/rpc/run.ts": 1104,
     "packages/protocol/src/surfaces/view-links.ts": 692,
     "packages/protocol/src/task-layout.ts": 770,
     "packages/protocol/src/transport/events.ts": 509,

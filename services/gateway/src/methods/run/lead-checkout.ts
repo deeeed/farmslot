@@ -29,6 +29,10 @@ export interface LeadCheckout extends RunUnsavedWork {
   project: ProjectVars;
   defaultBranch: string;
   headSha: string;
+  /** The slot assignment this was read under. */
+  slotEpoch: number;
+  /** A file is staged and changed again since, so one patch cannot hold both versions. */
+  restaged: boolean;
   /** The branch that holds the run's work. Absent on a detached HEAD or an idle branch. */
   branch?: string;
 }
@@ -63,13 +67,29 @@ function changedPaths(porcelain: string, project: ProjectVars): string[] {
   return files;
 }
 
-/** Reads the run's own checkout. A slot that another run holds is never touched. */
-export async function readLeadCheckout(run: Run): Promise<LeadCheckout> {
+/** The slot assignment the run holds. Another run's hold, handoff or cleanup is a refusal. */
+async function heldSlotEpoch(run: Run): Promise<number> {
   if (!run.slotId) throw new GatewayMethodError('INVALID_STATE', 'The run has no checkout yet');
   const row = await readSlotRow(run.slotId);
-  if (row?.current_run_id !== run.id)
+  if (
+    row?.current_run_id !== run.id ||
+    row.handoff_run_id ||
+    (row.cleanup_run_id && row.cleanup_run_id !== run.id)
+  )
     throw new GatewayMethodError('INVALID_STATE', `${run.slotId} no longer belongs to this run`);
-  const vars = await loadSlotVars(run.slotId);
+  return Number(row.slot_epoch) || 0;
+}
+
+/** Asked again right before the checkout changes: saving its evidence takes seconds. */
+export async function assertStillHeld(run: Run, checkout: LeadCheckout): Promise<void> {
+  if ((await heldSlotEpoch(run)) !== checkout.slotEpoch)
+    throw new GatewayMethodError('INVALID_STATE', `${run.slotId} was assigned again`);
+}
+
+/** Reads the run's own checkout. A slot that another run holds is never touched. */
+export async function readLeadCheckout(run: Run): Promise<LeadCheckout> {
+  const slotEpoch = await heldSlotEpoch(run);
+  const vars = await loadSlotVars(run.slotId!);
   const project = await loadProjectVars(run.project);
   await excludeSlotScaffolding(vars, project.projectJson);
   const defaultBranch = getProjectField(project.projectJson, 'default_branch') || DEFAULT_BRANCH;
@@ -91,6 +111,11 @@ export async function readLeadCheckout(run: Run): Promise<LeadCheckout> {
     project,
     defaultBranch,
     headSha,
+    slotEpoch,
+    restaged: rest
+      .join('\n')
+      .split('\0')
+      .some((entry) => /^[MADRCT][MDT] /.test(entry)),
     ...(branch && !isSlotIdleBranch(branch, tracking, defaultBranch, linked) ? { branch } : {}),
     files: changedPaths(rest.join('\n'), project),
     commits: commits
@@ -153,25 +178,43 @@ export async function writeCheckoutDiff(
   );
 }
 
+/** Writes the staged version of the files, for those changed again after staging. */
+export async function writeStagedDiff(checkout: LeadCheckout, target: string): Promise<void> {
+  await git(
+    checkout,
+    `mkdir -p "$(dirname ${shellQuote(target)})" && git diff --cached --binary HEAD > ${shellQuote(target)}`,
+    120_000,
+  );
+}
+
+/** Runs in the same shell as the change: another commit means it is not the checkout we read. */
+const atReadCommit = ({ headSha }: LeadCheckout) =>
+  `{ [ "$(git rev-parse HEAD)" = ${shellQuote(headSha)} ] || { echo 'The checkout moved' >&2; exit 1; }; }`;
+
 /** Puts the checkout back on the commit it holds. Ignored files such as node_modules stay. */
 export async function dropUncommittedFiles(checkout: LeadCheckout): Promise<void> {
-  await git(checkout, 'git reset -q --hard HEAD && git clean -fdq', 120_000);
+  await git(
+    checkout,
+    `${atReadCommit(checkout)} && git reset -q --hard HEAD && git clean -fdq`,
+    120_000,
+  );
 }
 
 /** Leaves the run's branch for the default branch, then deletes or names the work left behind. */
 export async function leaveRunBranch(
   checkout: LeadCheckout,
-  options: { keepAs?: string; deleteBranch?: string },
+  options: { keepAs?: string; deleteBranch?: { name: string; headSha: string } },
 ): Promise<void> {
   const steps = [
+    atReadCommit(checkout),
     ...(options.keepAs
       ? [`git branch -f ${shellQuote(options.keepAs)} ${shellQuote(checkout.headSha)}`]
       : []),
     `git checkout -q --detach ${shellQuote(`origin/${checkout.defaultBranch}`)}`,
-    // A repeated close finds the branch already gone.
+    // Only the commit the close recorded: a repeat finds the branch gone, a moved branch stays.
     ...(options.deleteBranch
       ? [
-          `{ ! git show-ref --verify --quiet ${shellQuote(`refs/heads/${options.deleteBranch}`)} || git branch -q -D ${shellQuote(options.deleteBranch)}; }`,
+          `{ [ "$(git rev-parse -q --verify ${shellQuote(`refs/heads/${options.deleteBranch.name}`)})" != ${shellQuote(options.deleteBranch.headSha)} ] || git branch -q -D ${shellQuote(options.deleteBranch.name)}; }`,
         ]
       : []),
   ];

@@ -120,7 +120,7 @@ import {
   scopeReviewFeedbackPath,
   workingTreeReviewScope,
 } from './review-agent.js';
-import { type ReviewBaseOverride, reviewBaseRef } from './review-base.js';
+import { type ReviewBaseOverride, reviewBaseRef, reviewRange } from './review-base.js';
 import {
   admitReviewRound,
   recordReviewRoundVerdict,
@@ -505,7 +505,7 @@ async function runNativeReviewAttempt(
         ? await readPersistedReviewSnapshot(vars, taskDir, loopNumber, artifactScope)
         : (delta ??
           (await captureReviewSnapshot(vars, taskDir, loopNumber, artifactScope, {
-            mode: input.mode,
+            ...reviewRange(input),
             baseRef,
             lastReviewedHeadSha: retained?.lastReviewedHeadSha,
             ...(original.engineState?.evalExperiment?.blind?.firstOutput

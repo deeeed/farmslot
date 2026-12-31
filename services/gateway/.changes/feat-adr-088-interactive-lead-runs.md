@@ -1,5 +1,5 @@
 - Run lead-driven interactive `dev` runs (ADR-088). The checkout uses a built-in `interactive` prepare profile that only runs Git and warns when dependencies are older than the lockfile. A pack opts in for lead sessions with `default_lead_run_mode: "interactive"`.
 - The lead gets one message when its worker ends a turn, asks a question or reports it is done, with the name of whoever spoke to the worker last. The stall timer stops while the run waits on the lead, and the lead gets one reminder after 4 hours.
-- Add `run.review` and `run.close`. Close saves the final diff, a patch of uncommitted files and the cost, then frees the slot. The branch SHA of discarded work is recorded on the run.
+- Add `run.review` and `run.close`. Close saves the final diff, a patch of uncommitted files and the cost, then frees the slot. The branch SHA of discarded work is recorded on the run. A close interrupted by a gateway stop finishes when you run it again.
 - A worker of a lead-driven run gets `FARMSLOT_RUN_ID` and `FARMSLOT_TASK_DIR`; no launch option can override them.
 - Dispatch records how long admission, the auth check, launch and the first prompt took.

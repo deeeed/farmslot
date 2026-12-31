@@ -21,7 +21,11 @@ import { publishNativeSessionChange } from '../resources/native-session-changes.
 import { noteNativeSessionAnalytics } from '../runs/analytics-session.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
-import { noteLeadDrivenInput, resolveRunTarget } from './lead-driven-worker.js';
+import {
+  noteLeadDrivenInput,
+  noteLeadDrivenSteer,
+  resolveRunTarget,
+} from './lead-driven-worker.js';
 import { ownedSessionRecord } from './owned-session-record.js';
 import {
   assertParentInScope,
@@ -36,6 +40,7 @@ import {
   verifySessionClaim,
 } from './session-links.js';
 import { withVisibleLinks } from './session-links-projection.js';
+import type { SessionRef } from './session-links-store.js';
 import {
   failedReportOutcome,
   reportOutcomeOf,
@@ -187,7 +192,7 @@ export function prepareNativeSendWithSender(value: unknown, actingPrincipal: Pri
 
 /** Turn state of a lead-driven run, for input to its pinned worker from any client. */
 function noteWorkerInput(params: Record<string, unknown>, principal: Principal): () => void {
-  const { worker, sessionId, delivery } = params;
+  const { worker, sessionId } = params;
   if (!worker || typeof sessionId !== 'string') return () => {};
   const { claim } = takeClaim(params);
   const sender = claim && verifySessionClaim(principal, claim).verified ? claim : undefined;
@@ -201,9 +206,14 @@ function noteWorkerInput(params: Record<string, unknown>, principal: Principal):
     {
       speaker: sender ? title || sender.sessionId.slice(0, 8) : principal.subject.displayName,
       ...(sender ? { sessionId: sender.sessionId } : {}),
-      steer: delivery === 'steer',
     },
   );
+}
+
+function noteConfirmedSteer(ref: SessionRef, result: unknown): void {
+  if (!result || typeof result !== 'object' || !('steered' in result) || !result.steered) return;
+  if ('commandId' in result && typeof result.commandId === 'string')
+    noteLeadDrivenSteer(ref, result.commandId);
 }
 
 async function respondWithLinks(
@@ -263,6 +273,7 @@ async function sendWithLinks(
     throw error;
   }
   if (reportOutcomeOf(result) === 'refused') undoInput();
+  else if (ref) noteConfirmedSteer(ref, result);
   reported?.(reportOutcomeOf(result));
   // The send succeeded under this owner, so only that owner's record takes the snippet.
   if (ref) noteOpeningPrompt(ref, nativeRouteOwner(actingPrincipal, node), params.text);

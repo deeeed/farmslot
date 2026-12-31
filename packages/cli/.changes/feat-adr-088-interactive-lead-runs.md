@@ -1,5 +1,5 @@
 - `farmslot run create --interactive` starts a `dev` run that answers to the current session: a clean checkout, no install and no pipeline review. `--base`, `--parent` and `--no-parent` adjust it, and flags that contradict it are refused by name.
-- `farmslot chat send`, `steer` and `read` take `--run <id>` for a lead-driven run. Every other run refuses them.
+- `farmslot chat send`, `steer` and `read` take `--run <id>` for a lead-driven run. Every other run refuses them. `--wait` does not combine with `--run`, because the lead gets a message when the turn ends.
 - `farmslot run review <id>` reviews the run's commits and sends the findings to the lead only. It refuses uncommitted files.
 - `farmslot run close <id>` ends the run and frees its slot. It refuses unsaved work unless you pass `--keep` or `--discard`; it never deletes a remote branch.
 - `farmslot drop` from a lead-driven worker links the drop to its run.

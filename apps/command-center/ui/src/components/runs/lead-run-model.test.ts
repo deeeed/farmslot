@@ -50,6 +50,7 @@ test('a discarded branch names the commit that brings it back', () => {
   });
   assert.equal(closed?.headline, 'Closed without a pull request');
   assert.equal(closed?.onLead, false);
+  assert.equal(closed?.leadWaitMs, 60_000, 'the last wait counts up to the close');
   assert.deepEqual(closed?.closeFacts, [
     'Branch feat/x was discarded. Its last commit was abc123.',
   ]);

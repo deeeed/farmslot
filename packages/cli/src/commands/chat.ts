@@ -1003,34 +1003,18 @@ async function runSendAction(
     steer?: boolean;
     queue?: boolean;
     senderTag?: boolean;
-    wait?: boolean;
-    waitTimeout?: string;
   },
-  signal?: AbortSignal,
 ): Promise<void> {
-  const timeoutSec = parsePositiveIntOption(
-    opts.waitTimeout,
-    '--wait-timeout',
-    DEFAULT_WAIT_TIMEOUT_SEC,
-  );
   const sent = await sendToRun(ctx.client, runId, text, {
     ...(opts.steer ? { delivery: 'steer' } : {}),
     queue: opts.queue,
     noSenderTag: opts.senderTag === false,
   });
-  const wait = opts.wait
-    ? await waitForChatTurn(ctx.client, sent.worker, {
-        commandId: sent.commandId,
-        timeoutSec,
-        signal,
-      })
-    : undefined;
-  if (emit.machine) return emit.ok({ ...sent, ...(wait ? { wait } : {}) });
+  if (emit.machine) return emit.ok({ ...sent });
   writeLine(
     ctx.output,
     `${green('Sent')} command ${dim(sent.commandId.slice(0, 8))} to run ${bold(runId.slice(0, 8))} (${describeSendReceipt(sent.receipt)})`,
   );
-  if (wait) writeLine(ctx.output, renderChatWait(wait, true));
 }
 
 function registerChatSendCommand(chat: Command): void {
@@ -1075,7 +1059,7 @@ function registerChatSendCommand(chat: Command): void {
           if (opts.run) assertRunTarget(target, { ...opts, node });
           else assertSendTarget(target, { ...opts, node });
           const text = resolveMessageInput(opts);
-          if (opts.run) return await runSendAction(ctx, emit, opts.run, text, opts, abort.signal);
+          if (opts.run) return await runSendAction(ctx, emit, opts.run, text, opts);
           if (target === undefined) {
             const sent = await sendToParent(ctx.client, text);
             if (emit.machine) emit.ok(sent);

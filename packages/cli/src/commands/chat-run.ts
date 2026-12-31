@@ -23,7 +23,7 @@ function refused(message: string, userAction: string): Error {
 /** Exactly one address, and with `--run` nothing that picks a session another way. */
 export function assertRunTarget(
   target: string | undefined,
-  options: { run?: string; parent?: boolean; node?: string },
+  options: { run?: string; parent?: boolean; node?: string; wait?: boolean },
 ): void {
   if (!options.run) {
     if (target === undefined)
@@ -38,6 +38,11 @@ export function assertRunTarget(
     throw refused(
       `--run cannot be combined with ${conflict}`,
       'The gateway finds the worker itself: pass only --run <runId>.',
+    );
+  if (options.wait)
+    throw refused(
+      '--run cannot be combined with --wait',
+      'The lead gets a message when the turn ends. Read it sooner with: chat read --run <runId>.',
     );
 }
 

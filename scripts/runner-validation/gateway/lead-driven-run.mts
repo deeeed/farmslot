@@ -33,9 +33,12 @@ import {
   proofEnv,
   proofFailure,
   proofTmuxServer,
+  leadDrivenGatewayEnv,
   proveAutonomousRefusals,
   writeLeadDrivenFixture,
 } from '../lib/lead-driven-fixture.mjs';
+
+import { crashGateway, proveInterruptedClose } from '../lib/lead-driven-interrupted-close.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const args = process.argv.slice(2);
@@ -71,7 +74,7 @@ const cleanup = cleanupOnExit(async () => {
   reaper.done();
 });
 
-const slots = ['lead-1', 'lead-2', 'lead-3', 'auto-1'];
+const slots = ['lead-1', 'lead-2', 'lead-3', 'lead-4', 'auto-1'];
 const repoOf = (slot: string) => checkoutOf(fixture, slot);
 const remote = path.join(fixture, 'remote.git');
 
@@ -88,24 +91,9 @@ try {
     statusFile,
     slots,
   });
-  const stack = await startIsolatedStack(
-    {
-      root,
-      evidence,
-      env,
-      fixture,
-      reaper,
-      gatewayEnv: {
-        NODE_TEST_CONTEXT: '1',
-        // Callbacks and the run monitor are what this proves, on this fixture's pool only.
-        FARMSLOT_DISABLE_ORCHESTRATION: '0',
-        FARMSLOT_TEST_STATUS_FILE: statusFile,
-        FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
-        FARMSLOT_NATIVE_STATE_DIR: path.join(fixture, 'native'),
-      },
-    },
-    parts,
-  );
+  const gatewayEnv = leadDrivenGatewayEnv(fixture, statusFile);
+  const stackOptions = { root, evidence, env, fixture, reaper, gatewayEnv };
+  const stack = await startIsolatedStack(stackOptions, parts);
   const { connection } = stack;
   token = stack.token;
   const url = `ws://127.0.0.1:${stack.port}`;
@@ -115,7 +103,7 @@ try {
     FARMSLOT_HOME: path.join(fixture, 'home'),
     TSX_TSCONFIG_PATH: path.join(root, 'packages/cli/tsconfig.json'),
   };
-  const { must, refused } = proofCli(root, cliArgv, cliEnv);
+  const { cli, must, refused } = proofCli(root, cliArgv, cliEnv);
   const getRun = async (runId: string) =>
     (await connection.call<{ run: Run }>('run.get', { runId })).run;
   const state = (run: Run) => run.engineState?.interactiveDev;
@@ -198,7 +186,11 @@ try {
 
   // 1. Start: a git-only checkout, and where the dispatch time went.
   const first = await create('lead-1', 'Greet politely');
-  const started = await waitsOnLead(first.id, 1);
+  await waitsOnLead(first.id, 1);
+  // A short first turn can end before the dispatch step is written down.
+  const started = await until(first.id, 'dispatch to finish', (run) =>
+    Boolean(run.steps.find((step) => step.name === 'dispatch')?.completedAt),
+  );
   const prepare = started.steps.find((step) => step.name === 'prepare')!;
   const dispatch = started.steps.find((step) => step.name === 'dispatch')!;
   const timings = (dispatch.outputs as { timings?: Record<string, number> }).timings;
@@ -353,9 +345,9 @@ try {
     );
     // `touch <evidence>/poke` gives the page one more turn to show without a reload.
     await holdForBrowser({ ...browser, runId: first.id, phase: 'open' }, () =>
-      ask(first.id, 'echo live > live-change.txt'),
+      ask(first.id, 'echo live > live-change.txt; echo t > live.test.ts'),
     );
-    await ask(first.id, 'git checkout -q app.txt; rm -f notes.txt live-change.txt');
+    await ask(first.id, 'git checkout -q app.txt; rm -f notes.txt live-change.txt live.test.ts');
   }
 
   // 8. Close refuses to lose work and leaves the worker alive, then keeps or discards on request.
@@ -469,6 +461,21 @@ try {
   assert(git(remote, 'rev-parse', 'feat/pushed'));
   await idle('lead-3');
   proven.cleanClose = clean;
+
+  turns = 1;
+  const fourth = await create('lead-4', 'Survive a crash');
+  await waitsOnLead(fourth.id, 1);
+  proven.interruptedClose = await proveInterruptedClose({
+    run: fourth,
+    repo: repoOf('lead-4'),
+    gatewayLog: path.join(evidence, 'gateway.log'),
+    ask: (command) => ask(fourth.id, command),
+    getRun: async () =>
+      (await parts.connection!.call<{ run: Run }>('run.get', { runId: fourth.id })).run,
+    close: (...flags) => cli(['run', 'close', fourth.id, ...flags], asLead),
+    crash: () => crashGateway(parts),
+    restart: () => startIsolatedStack({ ...stackOptions, resume: stack }, parts),
+  });
 
   await json(path.join(evidence, 'result.json'), { pass: true, ...proven });
 } catch (error) {

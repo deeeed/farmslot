@@ -191,6 +191,13 @@ export function inheritableParentOwner(
   return readCredentialStoreSnapshot().retiredPrincipalIds?.includes(owner) ? undefined : owner;
 }
 
+/** For what only the run's own principal may do: an admin's supervision does not reach it. */
+export function assertOwnNativeRun(run: Parameters<typeof assertNativeRunOwner>[0]): void {
+  assertNativeRunOwner(run);
+  if (nativeControlOwner(run.nativeOwnerPrincipalId) !== run.nativeOwnerPrincipalId)
+    throw new GatewayMethodError('AUTH_FORBIDDEN', 'This run belongs to another principal');
+}
+
 export function assertNativeRunOwner(
   run: Pick<Run, 'transport' | 'nativeOwnerPrincipalId' | 'agentContexts'> &
     Pick<Partial<Run>, 'reviewWorkspaceTarget'>,

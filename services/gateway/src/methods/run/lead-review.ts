@@ -18,14 +18,13 @@ import {
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { tellLead, updateLeadState } from '../../native-control/lead-driven-worker.js';
-import { runNativeReviewAgent } from '../../review/native-review-agent.js';
 import { resolveReviewRunnerModel } from '../../review/orchestrator/policy.js';
 import { DEFAULT_REVIEW_TIMEOUT_MIN } from '../../review/orchestrator/types.js';
 import type { ReviewAgentResult } from '../../review/review-agent.js';
 import { getReviewConfig, resolveWorkerTaskDir } from '../../review/templates.js';
 import { normalizeRunner } from '../../runners/registry.js';
 import { getRun, persistRunNow } from '../../runs/store.js';
-import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
+import { assertOwnNativeRun } from '../../security/native-worker-owner.js';
 
 import { readLeadCheckout } from './lead-checkout.js';
 
@@ -36,7 +35,7 @@ const active = new Set<string>();
 function reviewable(runId: string): Run {
   const run = getRun(runId);
   if (!run) throw new GatewayMethodError('NOT_FOUND', `Run not found: ${runId}`);
-  assertNativeRunOwner(run);
+  assertOwnNativeRun(run);
   const state = leadDrivenState(run);
   if (!state)
     throw new GatewayMethodError(
@@ -123,6 +122,7 @@ export async function runReview(params: RunReviewParams): Promise<RunLeadReviewR
     active.delete(review.id);
     throw new GatewayMethodError('INVALID_STATE', 'The run changed before its review started');
   }
+  const { runNativeReviewAgent } = await import('../../review/native-review-agent.js');
   void runNativeReviewAgent({
     vars: checkout.vars,
     runner: reviewer.runner,
@@ -137,6 +137,7 @@ export async function runReview(params: RunReviewParams): Promise<RunLeadReviewR
     mode: 'cold',
     reviewId: review.id,
     baseRef: baseSha,
+    commits: { baseSha, headSha: checkout.headSha },
   })
     .then(
       async (result) => {

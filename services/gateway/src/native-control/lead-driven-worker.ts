@@ -19,13 +19,14 @@ import { resolveNativeContext } from '../agents/native-context.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import {
   afterLeadInput,
+  afterSteer,
   afterWorkerObservation,
   leadReminderDue,
   type ObservedWorker,
 } from '../run-engine/lead-driven-state.js';
 import { broadcastMonitorEvent } from '../run-engine/run-monitor/runtime.js';
 import { getRun, updateRun } from '../runs/store.js';
-import { assertNativeRunOwner } from '../security/native-worker-owner.js';
+import { assertOwnNativeRun } from '../security/native-worker-owner.js';
 
 import { extractOpenPendingRequests } from './child-session-message.js';
 import {
@@ -36,7 +37,12 @@ import {
 } from './session-links.js';
 import type { SessionLinksRecord, SessionRef } from './session-links-store.js';
 
-type LeadMessenger = (worker: SessionRef, commandId: string, text: string) => void;
+interface LeadMessenger {
+  /** Queues one message from the worker to its lead. */
+  queue: (worker: SessionRef, commandId: string, text: string) => void;
+  /** Follows the worker's open turn until its end is told. */
+  follow: (worker: SessionRef) => void;
+}
 let messenger: LeadMessenger | undefined;
 
 /** The waiting escalation owns delivery to parents; it registers itself here while it runs. */
@@ -116,15 +122,15 @@ export function bindLeadDrivenWorker(runId: string, session: NativeSessionInfo):
     },
     updatedAt: new Date().toISOString(),
   });
-  attachAutoLinks(
-    { executionNodeId: session.executionNodeId, sessionId: session.id },
-    {
-      runIds: [run.id],
-      project: run.project,
-      familyId: run.familyId,
-      ...(run.branch ? { branch: run.branch } : {}),
-    },
-  );
+  const ref = { executionNodeId: session.executionNodeId, sessionId: session.id };
+  // The first turn can end before any sweep sees it run.
+  messenger?.follow(ref);
+  attachAutoLinks(ref, {
+    runIds: [run.id],
+    project: run.project,
+    familyId: run.familyId,
+    ...(run.branch ? { branch: run.branch } : {}),
+  });
 }
 
 const RUN_TARGET_METHODS: readonly string[] = [
@@ -148,7 +154,7 @@ export function resolveRunTarget(method: string, value: unknown): unknown {
     throw new GatewayMethodError('INVALID_PARAMS', 'Address a run or a session, not both');
   const run = getRun(runId);
   if (!run) throw new GatewayMethodError('NOT_FOUND', `Run not found: ${runId}`);
-  assertNativeRunOwner(run);
+  assertOwnNativeRun(run);
   if (!leadDrivenState(run))
     throw new GatewayMethodError(
       'AUTH_FORBIDDEN',
@@ -195,12 +201,18 @@ export function noteLeadDrivenInput(
   };
 }
 
+/** The host confirmed that a steer joined the running turn. A repeated command counts once. */
+export function noteLeadDrivenSteer(ref: SessionRef, commandId: string): void {
+  const run = leadDrivenRunOf(sessionLinks().store.get(ref));
+  if (run) updateLeadState(run.id, (state) => afterSteer(state, commandId));
+}
+
 /** Queues one message to the lead; `key` makes a repeat the same command. */
 export function tellLead(runId: string, key: string, status: string, body: string): void {
   const run = getRun(runId);
   const worker = run && leadDrivenBinding(run);
   if (!worker) return;
-  messenger?.(
+  messenger?.queue(
     refOf(worker.binding),
     `lead-run-${runId}-${key}`,
     `[from: run ${shortId(runId)} | ${status}] ${body}`,

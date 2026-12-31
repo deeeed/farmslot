@@ -58,6 +58,7 @@ import { withSourcePlanning } from '../sources/runtime.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import { pendingReviewContinuation } from './gate-policy.js';
+import { leadCloseInterrupted } from './lead-driven-state.js';
 import * as orphanHold from './orphan-owner-hold.js';
 import { REFUSED_TRIAL_CLEANUP_OWED } from './orphan-owner-hold.js';
 import { logOrphanReset, resetOrphanedSlot } from './orphan-slot-reset.js';
@@ -410,11 +411,10 @@ export function prepareSubstepsShowCompletion(prepareStep: RunStep | undefined):
 }
 
 /**
- * What startup recovery does with an active run. A held result decision waits for a person:
- * restart never resumes its engine or reconciles its runtime, only re-presents it (ADR-065
- * Amendment 7). The hold behind the engine's own send-back continues that send-back instead.
- * A retained refused completion is never re-entered either; a failed one is
- * re-projected when it delivered. Any other failed run has ended (a rerun claimed its slot again).
+ * What startup recovery does with an active run. A held result decision is only re-presented: a
+ * restart never resumes its engine or runtime (ADR-065 Amendment 7). The hold behind the engine's
+ * own send-back continues it. A retained refused completion or interrupted lead close is never
+ * re-entered; a failed one is re-projected when it delivered. Any other failed run has ended.
  */
 export function restartDisposition(
   run: Run,
@@ -423,7 +423,7 @@ export function restartDisposition(
   if (isHeldForResultDecision(run)) return 'present-decision';
   if (isCompletionPrerequisiteFailure(run))
     return run.status === 'failed' ? 'present-decision' : 'retain';
-  return run.status === 'failed' ? 'retain' : 'recover';
+  return run.status === 'failed' || leadCloseInterrupted(run) ? 'retain' : 'recover';
 }
 
 /**

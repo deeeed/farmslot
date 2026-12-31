@@ -52,6 +52,8 @@ export interface RunCloseRecord {
   branchKept: boolean;
   /** Patch of the uncommitted files, relative to the run's task directory. */
   patchPath?: string;
+  /** The staged versions, when a staged file changed again before the close. */
+  stagedPatchPath?: string;
   /** Final diff against the dispatch baseline, relative to the run's task directory. */
   finalDiffPath?: string;
 }
@@ -66,15 +68,25 @@ export interface LeadDrivenRunState {
   leadWaitMs: number;
   turnCount: number;
   steerCount: number;
-  /** Turn whose end was last counted, so a repeated observation counts once. */
+  /** Start of the turn whose end was last counted, so a repeated observation counts once. */
   lastTurnId?: string;
+  /** Start of the turn last seen running. */
+  openTurnId?: string;
+  /** Command of the steer last counted. */
+  lastSteerId?: string;
   /** Who sent the worker its last message. */
   lastSpeaker?: { label: string; at: string; sessionId?: string };
   /** The one reminder sent for the current wait. */
   leadReminderAt?: string;
   reviews?: RunLeadReview[];
+  /** Set before a close stops the worker. From then on only the close moves the run. */
+  closeStartedAt?: string;
   /** Without `closedAt`, a close that stopped before it finished. */
-  close?: Omit<RunCloseRecord, 'closedAt'> & { closedAt?: string };
+  close?: Omit<RunCloseRecord, 'closedAt'> & {
+    closedAt?: string;
+    /** The checkout is as the close wants it; only the run itself is left to end. */
+    checkoutSettled?: true;
+  };
 }
 
 /** Built-in prepare profile: the git phase only. A pack may declare its own under this name. */

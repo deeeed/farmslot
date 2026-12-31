@@ -8,6 +8,13 @@ import type {
   RunUnsavedWorkChoice,
 } from '../contracts/index.js';
 
+import { Methods } from './registry.js';
+
+export const RunLeadMethods = {
+  review: Methods.RUN_REVIEW,
+  close: Methods.RUN_CLOSE,
+} as const;
+
 export interface RunLeadCreateParams {
   /**
    * Start a lead-driven run (ADR-088). Fills in dev, interactive, lightweight, native and the

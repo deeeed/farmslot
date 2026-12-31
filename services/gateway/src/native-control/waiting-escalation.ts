@@ -428,7 +428,10 @@ export function initNativeWaitingEscalation(enabled: boolean): void {
   activeMonitor = enabled ? new NativeWaitingEscalationMonitor() : undefined;
   activeMonitor?.start();
   setLeadMessenger(
-    activeMonitor && ((ref, id, text) => activeMonitor?.queueParentMessage(ref, id, text)),
+    activeMonitor && {
+      queue: (ref, id, text) => activeMonitor?.queueParentMessage(ref, id, text),
+      follow: noteChildSessionReport,
+    },
   );
 }
 

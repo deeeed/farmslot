@@ -36,6 +36,15 @@ export function proofEnv(paths: {
   };
 }
 
+/** Callbacks and the run monitor are what the proof is about, on its own pool only. */
+export const leadDrivenGatewayEnv = (fixture: string, statusFile: string): NodeJS.ProcessEnv => ({
+  NODE_TEST_CONTEXT: '1',
+  FARMSLOT_DISABLE_ORCHESTRATION: '0',
+  FARMSLOT_TEST_STATUS_FILE: statusFile,
+  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
+  FARMSLOT_NATIVE_STATE_DIR: path.join(fixture, 'native'),
+});
+
 /** The private tmux server of the autonomous run; it outlives its socket directory unless stopped. */
 export function proofTmuxServer(tmuxDir: string) {
   const socket = path.join(tmuxDir, `tmux-${userInfo().uid}`, 'default');
@@ -182,7 +191,7 @@ export function proofCli(root: string, cliArgv: string[], cliEnv: NodeJS.Process
     assert.match(result.error, expected);
     return result.error.match(expected)![0];
   };
-  return { must, refused };
+  return { cli, must, refused };
 }
 
 /** An autonomous worker takes no messages by run, and `run review` and `run close` refuse its run. */

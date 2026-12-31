@@ -1,5 +1,5 @@
 // ADR-088: a lead-driven run in its detail page: whose turn it is, what changed, and how it ended.
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { css, html, LitElement, nothing, type PropertyValues, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
@@ -19,6 +19,7 @@ import '../diff-viewer/diff-review.js';
 
 import { fetchRunArtifactBytes } from '../../content-prefetch.js';
 import { colors, radii, spacing } from '../../styles/theme-tokens.js';
+import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 import { runArtifactUrl } from '../workspace/workspace-artifacts.js';
 
@@ -87,7 +88,7 @@ export class LeadRunPanel extends LitElement {
 
   @property({ attribute: false }) run?: Run;
   @state() private openFiles: ReadonlySet<string> = new Set();
-  @state() private savedDiff?: { path: string; text?: string; error?: string };
+  @state() private savedDiff?: { runId: string; path: string; text?: string; error?: string };
   @state() private now = Date.now();
 
   private readonly liveDiff = new ResourceQueryController<GitDiffResult>(this, () =>
@@ -96,6 +97,7 @@ export class LeadRunPanel extends LitElement {
   private readonly drops = new ResourceQueryController<DropListResult>(this, () =>
     this.requestUpdate(),
   );
+  private readonly testFilter = new DiffTestFilterController(this);
   private clock?: ReturnType<typeof setInterval>;
   private readTurn?: string;
 
@@ -109,10 +111,12 @@ export class LeadRunPanel extends LitElement {
     clearInterval(this.clock);
   }
 
-  protected override willUpdate(changed: Map<string, unknown>): void {
+  protected override willUpdate(changed: PropertyValues<this>): void {
     const run = this.run;
     if (!changed.has('run') || !run) return;
     const lead = leadDrivenState(run);
+    const before = changed.get('run');
+    if (before && before.id !== run.id) this.openFiles = new Set();
     this.now = Date.now();
     this.drops.setQuery(resourceQuery<DropListResult>(Methods.DROP_LIST, {}));
     const base = run.worktreeHeadAtDispatch;
@@ -133,18 +137,21 @@ export class LeadRunPanel extends LitElement {
     if (this.readTurn !== undefined && this.readTurn !== turn && open) void this.liveDiff.retry();
     this.readTurn = turn;
     const saved = lead?.close?.finalDiffPath;
-    if (saved && this.savedDiff?.path !== saved) void this.readSavedDiff(run.id, saved);
+    const shown = this.savedDiff;
+    if (shown && shown.runId !== run.id) this.savedDiff = undefined;
+    if (saved && (shown?.runId !== run.id || shown.path !== saved))
+      void this.readSavedDiff(run.id, saved);
   }
 
   private async readSavedDiff(runId: string, path: string): Promise<void> {
-    this.savedDiff = { path };
+    this.savedDiff = { runId, path };
     let read: { text?: string; error?: string };
     try {
       read = { text: new TextDecoder().decode(await fetchRunArtifactBytes({ runId, path })) };
     } catch (error) {
       read = { error: error instanceof Error ? error.message : String(error) };
     }
-    if (this.run?.id === runId) this.savedDiff = { path, ...read };
+    if (this.run?.id === runId) this.savedDiff = { runId, path, ...read };
   }
 
   private toggleFile(path: string, open: boolean): void {
@@ -160,8 +167,12 @@ export class LeadRunPanel extends LitElement {
     const failure = view.close ? this.savedDiff?.error : readFailureText(this.liveDiff);
     if (view.close && !view.close.finalDiffPath) return nothing;
     const files = text ? splitUnifiedDiff(text).files : [];
+    const listed = this.testFilter.split(files);
     return html`<section data-testid="lead-run-diff">
-      <h4>${view.close ? 'Final changes' : 'Changes since the start'}</h4>
+      <div class="row">
+        <h4>${view.close ? 'Final changes' : 'Changes since the start'}</h4>
+        ${this.testFilter.renderControls(listed.summary)}
+      </div>
       ${failure ? html`<div role="alert">Could not read the changes. ${failure}</div>` : nothing}
       ${text === undefined && !failure
         ? html`<div class="muted">Reading the changes…</div>`
@@ -169,7 +180,7 @@ export class LeadRunPanel extends LitElement {
       ${text !== undefined && !files.length
         ? html`<div class="muted">No file has changed.</div>`
         : nothing}
-      ${files.map(
+      ${listed.visible.map(
         (file) =>
           html`<details
             ?open=${this.openFiles.has(file.path)}
@@ -188,6 +199,13 @@ export class LeadRunPanel extends LitElement {
           </details>`,
       )}
     </section>`;
+  }
+
+  private renderPatch(runId: string, path: string | undefined, label: string) {
+    if (!path) return nothing;
+    return html`<li>
+      <a href=${runArtifactUrl(runId, { path })} target="_blank" rel="noopener">${label}</a>
+    </li>`;
   }
 
   private renderReview(runId: string, review: RunLeadReview) {
@@ -231,16 +249,12 @@ export class LeadRunPanel extends LitElement {
       ${view.close
         ? html`<ul data-testid="lead-run-close">
             ${view.closeFacts.map((fact) => html`<li>${fact}</li>`)}
-            ${view.close.patchPath
-              ? html`<li>
-                  <a
-                    href=${runArtifactUrl(run.id, { path: view.close.patchPath })}
-                    target="_blank"
-                    rel="noopener"
-                    >Uncommitted files, as a patch</a
-                  >
-                </li>`
-              : nothing}
+            ${this.renderPatch(run.id, view.close.patchPath, 'Uncommitted files, as a patch')}
+            ${this.renderPatch(
+              run.id,
+              view.close.stagedPatchPath,
+              'Their staged versions, as a patch',
+            )}
           </ul>`
         : nothing}
       ${view.reviews.length
