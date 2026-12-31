@@ -1,9 +1,10 @@
 import { NODE_LINK_LIMITS } from '@farmslot/protocol';
 
 const { streamBytes, streamWindowMinBytes } = NODE_LINK_LIMITS;
-/** A round trip this much above the shortest one means the bytes wait in a queue. */
-const QUEUED_ROUND_TRIP_FACTOR = 2;
+/** A round trip above twice the shortest one by this much means the bytes wait in a queue. */
 const QUEUED_ROUND_TRIP_MS = 10;
+/** Output may wait on the link this long at most: keys and heartbeats share the socket. */
+const MAX_QUEUE_MS = 60;
 /** The shortest round trip is measured again after this long: the route may have changed. */
 const MIN_ROUND_TRIP_MAX_AGE_MS = 10_000;
 
@@ -17,8 +18,9 @@ interface SentFrame {
 
 /**
  * How many unacknowledged bytes one stream may have on the link: twice the measured
- * bandwidth-delay product, within the negotiated bounds. A link that keeps a sender waiting gets a
- * larger window each round trip; one that only queues the bytes gets a smaller one.
+ * bandwidth-delay product, but at most 60 ms of queue, within the negotiated bounds. A link that
+ * keeps a sender waiting gets a larger window each round trip; one that only queues the bytes gets
+ * a smaller one.
  */
 export class NodeLinkStreamWindow {
   private readonly frames: SentFrame[] = [];
@@ -79,8 +81,10 @@ export class NodeLinkStreamWindow {
     }
     if (now - this.adjustedAt < this.minRoundTrip) return;
     const rate = (this.delivered - frame.delivered) / roundTrip;
-    const target = 2 * rate * this.minRoundTrip;
-    const queued = roundTrip > QUEUED_ROUND_TRIP_FACTOR * this.minRoundTrip + QUEUED_ROUND_TRIP_MS;
+    const target = rate * (this.minRoundTrip + Math.min(this.minRoundTrip, MAX_QUEUE_MS));
+    const queued =
+      roundTrip - this.minRoundTrip >
+      Math.min(this.minRoundTrip + QUEUED_ROUND_TRIP_MS, MAX_QUEUE_MS);
     if (this.blocked && !queued && target > this.window)
       this.window = Math.min(this.maxBytes, 2 * this.window, target);
     else if (queued && target < this.window)

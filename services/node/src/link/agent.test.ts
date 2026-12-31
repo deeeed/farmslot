@@ -288,7 +288,8 @@ test('large streamed process output (> 256 KB) stays byte-exact in order under d
   for (let i = 0; i < 9_000; i++) {
     lines.push(`line-${String(i).padStart(5, '0')}: — café ✓ payload-padding-${i % 97}\n`);
   }
-  const payloadText = lines.join('');
+  // Characters that grow most in JSON must not make a frame that holds up the socket.
+  const payloadText = `${lines.join('')}${'\x1b'.repeat(50_000)}${'界'.repeat(40_000)}${'😀'.repeat(20_000)}`;
   assert(Buffer.byteLength(payloadText) > 350_000, 'fixture must exceed 256 KB streamBytes limit');
   const fixtureFile = path.join(root, 'large-diff.txt');
   await writeFile(fixtureFile, payloadText, 'utf8');
@@ -296,12 +297,15 @@ test('large streamed process output (> 256 KB) stays byte-exact in order under d
   const receivedChunks: string[] = [];
   let ackChain: Promise<unknown> = Promise.resolve();
   let cmd!: NodeLinkCommand;
+  let largestFrame = 0;
   const agent = new NodeLinkAgent(
     path.join(root, 'receipts'),
     'fixture',
     principal,
     () => true,
-    (event) => {
+    (event, encoded) => {
+      assert.equal(encoded, JSON.stringify(event));
+      largestFrame = Math.max(largestFrame, Buffer.byteLength(encoded ?? ''));
       const payload = event.payload as
         | {
             kind: 'frame';
@@ -373,6 +377,7 @@ test('large streamed process output (> 256 KB) stays byte-exact in order under d
     'streamed chunks must reassemble in exact byte order without interleaving',
   );
   assert.equal(reassembled, payloadText);
+  assert.ok(largestFrame > 32 * 1024 && largestFrame <= 48 * 1024, `${largestFrame} bytes`);
 });
 
 test('pre-admission STALE_AUTHORITY and POLICY_REFUSED set admitted:false only when command was never admitted', async (t) => {

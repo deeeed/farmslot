@@ -43,6 +43,15 @@ test('a stream window opens on a long fast link and closes when the bytes only q
   assert.ok(slow.bytes >= streamWindowMinBytes);
 });
 
+test('a long link never holds more than 60 ms of queued output', () => {
+  const clock = { now: 0 };
+  const window = new NodeLinkStreamWindow(NODE_LINK_LIMITS.streamWindowMaxBytes, () => clock.now);
+  const link = { bytesPerMs: 1_500, delayMs: 150 };
+  saturate(window, clock, link, 400);
+  const queueMs = window.bytes / link.bytesPerMs - link.delayMs;
+  assert.ok(queueMs > 0 && queueMs <= 60 + (2 * FRAME) / link.bytesPerMs, `${queueMs} ms`);
+});
+
 test('a peer that did not negotiate a window never gets more than the fixed credit', () => {
   const clock = { now: 0 };
   const window = new NodeLinkStreamWindow(undefined, () => clock.now);

@@ -1,0 +1,2 @@
+- Open a terminal's tmux input channel beside the attach, so a key typed at once waits less.
+- Keep every terminal stream frame within 48 KiB as sent, whatever characters it holds, and at most 60 ms of output queued on a slow link, so keys and heartbeats get through during a burst.

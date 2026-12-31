@@ -16,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 
 import { NodeLinkExecutor } from './executor.js';
+import { frameTextEnd } from './frame-split.js';
 import {
   NODE_LINK_CAPABILITIES,
   parseNodeLinkCommandRequest,
@@ -25,12 +26,9 @@ import {
 } from './operations.js';
 import type { ProcessStream, ProcessUpdate } from './process-stream.js';
 import { NodeLinkQueue } from './queue.js';
-import { NodeLinkReplay } from './replay.js';
+import { NodeLinkReplay, resetPayload } from './replay.js';
 import { parseNodeLinkSettle, settleNodeLinkResource } from './resource-settle.js';
 import { NodeLinkStreamWindow } from './stream-window.js';
-
-/** Every character escaped is still well inside a peer's 256 KiB stream window. */
-const MAX_FRAME_CHARACTERS = 32 * 1024;
 
 /** What `{"kind":"frame","frame":...}` adds: the gateway counts the whole payload. */
 const FRAME_PAYLOAD_OVERHEAD = 25;
@@ -412,8 +410,7 @@ export class NodeLinkAgent {
     }
     const { stream, text: data } = update;
     for (let offset = 0; offset < data.length; ) {
-      let end = Math.min(data.length, offset + MAX_FRAME_CHARACTERS);
-      if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--;
+      const end = frameTextEnd(data, offset);
       const text = data.slice(offset, end);
       const combined = source.tail + text;
       source.omitted += Math.max(0, combined.length - 8000);
@@ -460,13 +457,13 @@ export class NodeLinkAgent {
     if (this.retired) return;
     const next = source.journal.after(source.sent);
     if (!Array.isArray(next)) {
-      const payload = { commandId: source.command.commandId, ...next };
-      const bytes = Buffer.byteLength(JSON.stringify(payload));
-      if (this.publish({ type: 'event', event: 'node.link.stream', payload })) {
-        source.sent = next.cursor;
+      const { payload, json, bytes } = resetPayload(source.command.commandId, next);
+      const encoded = `{"type":"event","event":"node.link.stream","payload":${json}}`;
+      if (this.publish({ type: 'event', event: 'node.link.stream', payload }, encoded)) {
+        source.sent = payload.cursor;
         this.delivered(source);
         source.window.reset();
-        source.window.sent(next.cursor.offset, bytes);
+        source.window.sent(payload.cursor.offset, bytes);
       } else this.schedule();
       return;
     }

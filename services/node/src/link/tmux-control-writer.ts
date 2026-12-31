@@ -305,7 +305,7 @@ async function deliverControlWrite(
 
 export interface TmuxControlWriter {
   write(text: string, seq?: TerminalInputSequence, expectedPaneId?: string): Promise<boolean>;
-  /** Opens the control channel and resolves the target pane ahead of the first write, once. */
+  /** Opens the control channel and resolves the target pane ahead of the first write. Two tries. */
   prewarm(): void;
   close(): void;
 }
@@ -372,7 +372,8 @@ export function createTmuxControlWriter(options: {
   let readyPromise: Promise<ControlPipe> | undefined;
   let closed = false;
   let controlModeUnsupported = false;
-  let prewarmed = false;
+  let prewarming = false;
+  let prewarmsLeft = 2;
   let queue: Promise<unknown> = Promise.resolve();
 
   const ensurePipe = (): Promise<ControlPipe> => {
@@ -458,9 +459,11 @@ export function createTmuxControlWriter(options: {
       return next;
     },
     prewarm() {
-      if (prewarmed) return;
-      prewarmed = true;
+      if (prewarming || prewarmsLeft === 0) return;
+      prewarming = true;
+      prewarmsLeft -= 1;
       queue = queue.then(prepare).catch((error: unknown) => {
+        prewarming = false;
         // No input is lost: the first write opens the channel again and reports its own failure.
         if (!closed) console.warn(`[node-link] terminal input not prewarmed: ${String(error)}`);
       });

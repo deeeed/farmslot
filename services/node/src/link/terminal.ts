@@ -204,6 +204,7 @@ function createTerminalDirectWriter(
   };
 }
 
+/** The input channel opens beside the attach, so a key typed at once does not wait for it. */
 function createTerminalWriter(
   client: pty.IPty,
   argv: string[],
@@ -213,7 +214,7 @@ function createTerminalWriter(
   const attach = parseTmuxAttachArgv(argv);
   if (!attach) return createTerminalDirectWriter(client, isClosed);
   const tracker = sharedPaneInputSequenceTracker;
-  return createTmuxControlWriter({
+  const writer = createTmuxControlWriter({
     ...attach,
     // tmux finds no pane for `=name`; `=name:` is the active pane of that exact session.
     target: /^=[^:]+$/u.test(attach.target) ? `${attach.target}:` : attach.target,
@@ -225,6 +226,8 @@ function createTerminalWriter(
       remember: (_target, pane, stream, n) => tracker.remember(attach.target, pane, stream, n),
     },
   });
+  writer.prewarm();
+  return writer;
 }
 
 function buildTerminalEnv(
@@ -335,7 +338,7 @@ export async function openNodeLinkTerminal(
     const data = client.onData((text) => {
       if (stopped) return;
       flow.push(text);
-      // The first screen is on its way: get the input channel ready before the first key.
+      // Only a channel that failed to open beside the attach is opened again here.
       writer.prewarm();
     });
     const exit = client.onExit(({ exitCode }) => {
