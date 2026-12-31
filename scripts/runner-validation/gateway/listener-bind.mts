@@ -9,7 +9,7 @@
 //
 // LISTENER_PROOF_CASE=<name> runs one case.
 import assert from 'node:assert/strict';
-import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
@@ -34,9 +34,7 @@ import { registerServiceSubcommands } from '../../../packages/cli/src/commands/g
 import type { GatewayConnection } from '../../../packages/cli/src/gateway-client.js';
 import {
   gatewayPlistPath,
-  gatewayServiceLabel,
   renderGatewayPlist,
-  type ServiceHost,
   systemServiceHost,
 } from '../../../packages/cli/src/gateway-service.js';
 import { gatewayListenChecks } from '../../../packages/cli/src/onboarding/doctor-gateway-listen.js';
@@ -51,6 +49,7 @@ import {
   startReaper,
   stopProcess,
 } from '../lib/isolated-stack.mjs';
+import { type ProofLaunchd, proofLaunchd } from '../lib/proof-launchd.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 assert(process.argv[2], 'Pass a new evidence directory');
@@ -81,12 +80,10 @@ const reaper = startReaper();
 reaper.path(fixture);
 const gateways: ChildProcess[] = [];
 const connections: GatewayConnection[] = [];
-const PROOF_LABEL = 'com.farmslot.gateway.listener-proof';
-const proofJob = `gui/${process.getuid?.()}/${PROOF_LABEL}`;
-let launchdUsed = false;
+let launchd: ProofLaunchd | undefined;
 const cleanup = cleanupOnExit(async () => {
   await Promise.allSettled(connections.map((connection) => connection.close()));
-  if (launchdUsed) spawnSync('launchctl', ['bootout', proofJob]);
+  launchd?.bootout();
   const stopped = await Promise.allSettled(gateways.map(stopProcess));
   await rm(fixture, { recursive: true, force: true });
   reaper.done();
@@ -392,35 +389,14 @@ async function takenPort() {
   return { exitCode: code };
 }
 
-/** `gateway install` over a plist with hand-added values, through launchd under PROOF_LABEL. */
+/** `gateway install` over a plist with hand-added values, through real launchd. */
 async function reinstall() {
-  assert.notEqual(
-    spawnSync('launchctl', ['print', proofJob]).status,
-    0,
-    `${proofJob} is already loaded, by another run of this proof`,
-  );
   const dir = path.join(fixture, 'install');
   const dirs = await isolatedDirs(dir);
   const home = path.join(dir, 'home');
   testGatewayIdentity(home);
-  const system = systemServiceHost();
-  const label = gatewayServiceLabel('dev');
-  const host: ServiceHost = {
-    ...system,
-    launchAgentsDir: path.join(dir, 'LaunchAgents'),
-    launchctl: (args) => {
-      // `enable` would leave the throwaway label in launchd's database; a new label is enabled.
-      if (args[0] === 'enable') return { status: 0, stdout: '', stderr: '' };
-      if (args[0] !== 'bootstrap')
-        return system.launchctl(args.map((arg) => arg.replace(label, PROOF_LABEL)));
-      launchdUsed = true;
-      reaper.command(['launchctl', 'bootout', proofJob], baseEnv);
-      const job = path.join(dir, `${PROOF_LABEL}.plist`);
-      execFileSync('cp', [args[2] ?? '', job]);
-      execFileSync('plutil', ['-replace', 'Label', '-string', PROOF_LABEL, job]);
-      return system.launchctl(['bootstrap', args[1] ?? '', job]);
-    },
-  };
+  launchd = proofLaunchd(dir, 'com.farmslot.gateway.listener-proof', reaper);
+  const { host } = launchd;
   const port = await freePort();
   const secret = randomBytes(16).toString('hex');
   const plist = gatewayPlistPath(host, 'dev');
@@ -474,7 +450,7 @@ async function reinstall() {
   assert(!printed.includes(secret), 'values are never printed');
   assert.equal(env.GATEWAY_HOST, remote);
   assert.equal(env.FARMSLOT_GATEWAY_TLS_CERT, undefined, 'a removed certificate is dropped');
-  const job = system.launchctl(['print', proofJob]).stdout;
+  const job = launchd.print();
   assert(job.includes('FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS => 1'), 'launchd has the value');
   const listen = await health('127.0.0.1', port);
   assert.deepEqual(states(listen.listeners), ['ws 127.0.0.1 listening', `ws ${remote} listening`]);
