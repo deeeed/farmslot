@@ -1,0 +1,7 @@
+- Add `farmslot project import`, `update`, `status` and `export`. Import and update show the exact commits, scripts and files first, then install that same content.
+- Record the installed commit, ref and submodule commits of every pack, and report available updates in `project status --check` and `doctor`.
+- Keep `auto_recovery` and `backlog` settings in `project.json` when a pack syncs. They were dropped before.
+- Keep local edits that do not conflict when a pack updates. `farmslot update` holds a pack with conflicts or active runs and exits 1.
+- Refuse pack URLs that carry credentials or use `http://` or `git://`, and remove credentials older installs saved in `state.json`.
+- Refuse a product `repo_url` that carries credentials, and a project link that points outside the pack's projects.
+- Re-read the pool file before each slot is added, so a change made meanwhile is kept.

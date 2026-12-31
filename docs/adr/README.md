@@ -96,6 +96,7 @@ Reference: [Product Roadmap](../ROADMAP.md) | [ADR implementation status](../ref
 | [086](086-retire-runtime-ssh.md)                                    | Retire SSH from Live Operations                                                     | Accepted |
 | [087](087-device-key-bound-person-sessions.md)                      | Device-Key-Bound Person Sessions and Single-Use WebSocket Tickets                   | Accepted |
 | [088](088-interactive-lead-driven-runs.md)                          | Interactive Lead-Driven Runs                                                        | Accepted |
+| [089](089-farm-import-export-sync.md)                               | Farm Import, Export and Stale-Config Detection                                      | Accepted |
 
 ADR-071 has an Accepted [persistent client store amendment](071-gateway-change-notifications.md#amendment-1-2026-10-20-persistent-client-store)
 and a Proposed [offline-first reads amendment](071-gateway-change-notifications.md#amendment-2-2026-11-02-offline-first-reads).

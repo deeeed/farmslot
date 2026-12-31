@@ -46,6 +46,9 @@ export function registerUpdateCommand(program: Command): void {
             `\n${bold('update complete')} ${dim(`${result.branch} @ ${result.commit}`)}\n` +
               `  migrations: ${result.migrationsApplied.length ? result.migrationsApplied.join(', ') : 'none'}\n` +
               `  packs re-synced: ${result.packsSynced.length ? result.packsSynced.join(', ') : 'none'}\n` +
+              result.packsHeld
+                .map(({ pack, reason }) => `  ${red('[HELD]')} pack ${pack}: ${reason}\n`)
+                .join('') +
               `  services restarted: ${result.restarted.length ? result.restarted.join(', ') : 'none'}\n` +
               result.pending.map((note) => `  ${dim(`pending: ${note}`)}\n`).join(''),
           );
@@ -65,7 +68,7 @@ export function registerUpdateCommand(program: Command): void {
               : `${red('doctor: checks failed')}\n`,
           );
         }
-        if (!report.ok) process.exit(1);
+        if (!report.ok || result.packsHeld.length > 0) process.exit(1);
       } catch (err) {
         output.error(err instanceof Error ? err.message : String(err));
         process.exit(1);

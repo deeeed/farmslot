@@ -7,6 +7,7 @@ import { onboardingWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
 import { registerProjectMaturitySubcommand } from './project-maturity.js';
+import { registerProjectPackCommands, writeDoctorFailures } from './project-packs.js';
 
 interface ProjectAddCliOptions {
   // Commander stores `--no-setup` as `setup: false` (negated-boolean convention),
@@ -119,20 +120,7 @@ export function registerProjectCommand(program: Command): void {
             output.write(`\n${bold('Next steps')}\n${result.pack.action_sheet}\n`);
           }
           output.write(`\n${bold('doctor')}\n`);
-          for (const section of report.sections) {
-            for (const check of section.checks) {
-              if (!check.ok) {
-                output.write(
-                  `${red('[FAIL]')} ${section.title}: ${check.name}${check.detail ? dim(`  ${check.detail}`) : ''}\n`,
-                );
-              }
-            }
-          }
-          output.write(
-            report.ok
-              ? `${green('doctor: all checks passed')}\n`
-              : `${red('doctor: checks failed')}\n`,
-          );
+          writeDoctorFailures(output, report);
         }
         // A partial install must exit non-zero even if doctor passes: a failure
         // after the slot was registered in the pool leaves doctor's slot-in-pool
@@ -144,5 +132,6 @@ export function registerProjectCommand(program: Command): void {
       }
     });
 
+  registerProjectPackCommands(project);
   registerProjectMaturitySubcommand(project);
 }

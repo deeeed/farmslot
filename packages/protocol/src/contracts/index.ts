@@ -49,6 +49,7 @@ export * from './pr-rules.js';
 export * from './pressure-admission.js';
 export * from './privacy-tier.js';
 export * from './project-integration.js';
+export * from './project-packs.js';
 export * from './provider-accounts.js';
 export * from './provider-fleet-accounts.js';
 export * from './provider-quota-view.js';

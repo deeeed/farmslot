@@ -12,7 +12,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -25,24 +24,15 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
-import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
-import { isGitPackSource, resolvePackCheckoutDir } from '@farmslot/protocol/node/farmslot-home';
 import {
   listPackOwnedEntries,
   packEntryLinkTarget,
 } from '@farmslot/protocol/node/pack-portability';
-import {
-  effectiveSlotMode,
-  ORCHESTRATOR_TASK_DIR,
-  parseProjectRequires,
-  scaffoldRequiredFiles,
-} from '@farmslot/slot-config';
+import { ORCHESTRATOR_TASK_DIR } from '@farmslot/slot-config';
 
-import { packCloneTarget, runGitClone } from './clone-progress.js';
 import { gitOriginUrl } from './git-probe.js';
 import {
   decideAddAction,
@@ -54,25 +44,59 @@ import {
   projectShortName,
   validatePackDir,
 } from './pack.js';
+import { AddError, PackOperationError } from './pack-error.js';
+import {
+  assertInstallable,
+  FARM_DIRS,
+  keepInstalledBase,
+  LEARNINGS_DIR,
+  markProjectReplacing,
+  type OverwritePolicy,
+  type ProjectResolution,
+  readInstalledBase,
+  readPackSnapshot,
+  requiredFiles,
+  resolveAccepted,
+  resolveProject,
+  writeInstalledBase,
+} from './pack-files.js';
+import { assertNotSourceBound, withoutUrlCredentials } from './pack-source.js';
+import {
+  installStagedPack,
+  nextOrigin,
+  openStaging,
+  type StagedPack,
+  stagePackSource,
+} from './pack-stage.js';
 import {
   prepareSlotRepos,
   resolveCloneConcurrency,
   sameRepo,
   sameRepoUrl,
 } from './parallel-clone.js';
+import { platformResourceKeys, type PoolConfig, readPool } from './pool-config.js';
 import {
-  backfillMetroPort,
-  defaultDevServerResource,
-  defaultResources,
-  platformResourceKeys,
-  readPool,
-  registerSlot,
-  writePool,
-} from './pool-config.js';
-import { planProjectJson } from './project-defaults.js';
+  assertNoCollisions,
+  PACK_SYNC_BACKUPS,
+  readPreserved,
+  recoverInterruptedSync,
+  replaceWithLink,
+  replayInterruptedStages,
+  retirePreservedStage,
+  stageBeforeReplace,
+  writeFileAtomic,
+} from './project-recovery.js';
+import {
+  childStdio,
+  installSlot,
+  type RegisteredProject,
+  run,
+  scaffoldProjectFiles,
+} from './slot-install.js';
 import { resolveProjectSlotSizing } from './slot-sizing.js';
 import {
   initWorkspaceState,
+  type PackState,
   readState,
   withWorkspaceLockAsync,
   type Workspace,
@@ -109,100 +133,19 @@ export interface ProjectAddOptions {
   reference?: string;
   /** New slot repos cloned at once per project (default 3, `>= 1`). */
   cloneConcurrency?: number;
+  /** Branch, tag or full commit id of a Git pack; recorded, and followed by later updates. */
+  ref?: string;
+  /** Content an accepted plan already fetched and validated. */
+  staged?: StagedPack;
+  /** Which local edits the pack may replace; default all, each backed up. */
+  overwrite?: OverwritePolicy;
+  /** Recorded for the update check; default keeps the previous choice, else off. */
+  autoCheckUpdates?: boolean;
   /** How long to wait for another onboarding command's lock (default 10 minutes). */
   lockWaitMs?: number;
 }
 
-/** spawnSync stdio config honoring the JSON-mode stdout contract. */
-function childStdio(progress: AddProgress): 'inherit' | [number, number, number] {
-  return progress.childOutputToStderr ? [0, 2, 2] : 'inherit';
-}
-
-export class AddError extends Error {}
-
-function run(
-  cmd: string,
-  args: string[],
-  opts: { cwd: string; env?: Record<string, string>; stdio?: 'inherit' | [number, number, number] },
-): void {
-  const result = spawnSync(cmd, args, {
-    cwd: opts.cwd,
-    env: { ...process.env, ...opts.env },
-    stdio: opts.stdio ?? 'inherit',
-  });
-  if (result.error) throw new AddError(`${cmd} failed to start: ${result.error.message}`);
-  if (result.status !== 0) {
-    throw new AddError(`${cmd} ${args.join(' ')} exited ${result.status} (cwd ${opts.cwd})`);
-  }
-}
-
-function updatePackSubmodules(
-  dest: string,
-  ws: Workspace,
-  stdio: 'inherit' | [number, number, number],
-): void {
-  run('git', ['-C', dest, 'submodule', 'sync', '--recursive', '--quiet'], {
-    cwd: ws.root,
-    stdio,
-  });
-  try {
-    run(
-      'git',
-      ['-C', dest, 'submodule', 'update', '--init', '--recursive', '--remote', '--quiet'],
-      {
-        cwd: ws.root,
-        stdio,
-      },
-    );
-  } catch (err) {
-    throw new AddError(
-      `${err instanceof Error ? err.message : String(err)} — submodule update failed in ${dest}; fix submodule access (SSH keys) or remove that clone and re-run project add`,
-    );
-  }
-}
-
-/** Resolve a pack source (local dir or git URL) to a local pack directory. */
-export function resolvePackSource(
-  source: string,
-  ws: Workspace,
-  stdio: 'inherit' | [number, number, number] = 'inherit',
-  info?: (msg: string) => void,
-): string {
-  if (isGitPackSource(source)) {
-    const dest = resolvePackCheckoutDir(ws.root, source);
-    if (existsSync(join(dest, '.git'))) {
-      // Same-named packs from different remotes must not silently share a clone.
-      const origin = gitOriginUrl(dest);
-      if (!sameRepoUrl(origin, source)) {
-        throw new AddError(
-          `pack clone ${dest} tracks ${origin || '(no origin remote)'}, not ${source} — remove it or rename one pack repo`,
-        );
-      }
-      run('git', ['-C', dest, 'fetch', 'origin', '--quiet'], { cwd: ws.root, stdio });
-      // Track the remote's CURRENT default branch, not the one cached at clone time.
-      run('git', ['-C', dest, 'remote', 'set-head', 'origin', '--auto'], { cwd: ws.root, stdio });
-      run('git', ['-C', dest, 'reset', '--hard', '--quiet', 'origin/HEAD'], {
-        cwd: ws.root,
-        stdio,
-      });
-      // reset --hard moves submodule POINTERS but not their working trees —
-      // sync+update or the pack would keep serving stale project content.
-      updatePackSubmodules(dest, ws, stdio);
-    } else {
-      mkdirSync(join(ws.root, 'packs'), { recursive: true });
-      // Clone the pack shell, then init/update submodules at each project's
-      // tracked branch (usually main) — not the stale gitlink in the pack commit.
-      runGitClone(stdio, packCloneTarget(source, dest), ws.root, run, info);
-      updatePackSubmodules(dest, ws, stdio);
-    }
-    return dest;
-  }
-  const dir = resolve(source);
-  if (!existsSync(dir)) {
-    throw new AddError(`pack source not found: ${dir} (expected a local directory or git URL)`);
-  }
-  return dir;
-}
+export { AddError, childStdio, PACK_SYNC_BACKUPS };
 
 function hookEnv(ws: Workspace): Record<string, string> {
   return {
@@ -212,7 +155,7 @@ function hookEnv(ws: Workspace): Record<string, string> {
   };
 }
 
-function runPackHook(
+export function runPackHook(
   pack: PackJson,
   hook: keyof NonNullable<PackJson['hooks']>,
   packDir: string,
@@ -223,17 +166,6 @@ function runPackHook(
   if (!cmd) return;
   progress.info(`running pack hook ${hook}: ${cmd}`);
   run('bash', ['-c', cmd], { cwd: packDir, env: hookEnv(ws), stdio: childStdio(progress) });
-}
-
-interface RegisteredProject {
-  name: string;
-  short: string;
-  platform: string;
-  repoUrl: string;
-  defaultBranch: string;
-  runtimeDir: string;
-  preflight?: string;
-  slots: number;
 }
 
 /**
@@ -323,7 +255,7 @@ export function operatorAddedFiles(dest: string, src: string): string[] {
   };
   walk('');
   const ignored = packIgnoredFiles(src, candidates);
-  const required = requiredProjectFiles(src);
+  const required = requiredProjectFiles(src, dest);
   // A declared required file belongs to the operator even when the pack also ships that path:
   // the installed copy (filled in after scaffolding) wins over the pack's.
   const shipped = [...required].filter(
@@ -335,27 +267,10 @@ export function operatorAddedFiles(dest: string, src: string): string[] {
 }
 
 /** Project-relative paths a pack project's `requires.files` declares. */
-function requiredProjectFiles(src: string): Set<string> {
+function requiredProjectFiles(src: string, dest: string): Set<string> {
   const projectJson = join(src, 'project.json');
-  if (!existsSync(projectJson)) return new Set();
-  const config = JSON.parse(readFileSync(projectJson, 'utf-8')) as { requires?: unknown };
-  const { requires } = parseProjectRequires(config.requires);
-  return new Set(
-    (requires?.files ?? [])
-      .map((file) => normalize(file.path))
-      .filter((rel) => !isAbsolute(rel) && !rel.startsWith('~') && !rel.startsWith('..')),
-  );
+  return new Set(existsSync(projectJson) ? requiredFiles(readFileSync(projectJson), dest) : []);
 }
-
-/** Where a pack sync copies the files it replaced or removed, under the farmslot clone. */
-export const PACK_SYNC_BACKUPS = '.pack-sync-backups';
-/** Hand-curated project learnings: the farm's notes, not pack content. */
-const LEARNINGS_DIR = 'learnings';
-/**
- * Dirs the farm writes inside a project: the gateway's run task root (every run's retained task
- * inputs and evidence) and the learnings.
- */
-const FARM_DIRS = [ORCHESTRATOR_TASK_DIR, LEARNINGS_DIR];
 
 /**
  * A real project dir keeps its farm-owned dirs across a pack replace; a
@@ -370,45 +285,6 @@ function keepsFarmDirs(dest: string): boolean {
  * content (or link target) differs from what registration installs. Farm-owned dirs stay in
  * place, `.git`/`node_modules` are not compared, and `restored` files come back after the copy.
  */
-/** lstat that also reads a path under a non-directory (the pack turned a dir into a file) as absent. */
-function lstatIfPresent(file: string): ReturnType<typeof lstatSync> | undefined {
-  try {
-    return lstatSync(file, { throwIfNoEntry: false });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOTDIR') return undefined;
-    throw error;
-  }
-}
-
-function filesPackReplaces(
-  dest: string,
-  src: string,
-  installed: (rel: string) => Buffer,
-  restored: Set<string>,
-): string[] {
-  const lost: string[] = [];
-  const walk = (rel: string): void => {
-    for (const entry of readdirSync(join(dest, rel))) {
-      if (entry === '.git' || entry === 'node_modules') continue;
-      if (!rel && FARM_DIRS.includes(entry)) continue;
-      const childRel = rel ? join(rel, entry) : entry;
-      const stat = lstatSync(join(dest, childRel));
-      if (stat.isDirectory()) {
-        walk(childRel);
-        continue;
-      }
-      if (restored.has(childRel)) continue;
-      const shipped = lstatIfPresent(join(src, childRel));
-      const same = stat.isSymbolicLink()
-        ? shipped?.isSymbolicLink() &&
-          readlinkSync(join(src, childRel)) === readlinkSync(join(dest, childRel))
-        : shipped?.isFile() && installed(childRel).equals(readFileSync(join(dest, childRel)));
-      if (!same) lost.push(childRel);
-    }
-  };
-  walk('');
-  return lost;
-}
 
 function projectPaths(proj: PackProject, packDir: string, ws: Workspace) {
   const name = projectName(proj);
@@ -462,57 +338,6 @@ export function repairRegisteredProjectLinks(
   return repaired;
 }
 
-const PRESERVED_STAGE = '-preserved';
-
-/**
- * Write `content` to a private sibling temp file, apply `mode`, then atomically rename over
- * `target` so restored files never appear with umask-default permissions or truncated bytes.
- */
-function writeFileAtomic(target: string, content: Buffer, mode: number): void {
-  const perms = mode & 0o7777;
-  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temporary, content, { flag: 'wx', mode: 0o600 });
-    chmodSync(temporary, perms);
-    renameSync(temporary, target);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
-/**
- * Retire a published stage atomically out of the `*-preserved` namespace before removing its
- * files, so a crash mid-delete cannot leave a partially deleted stage eligible for replay.
- */
-function retirePreservedStage(stage: string): void {
-  if (!existsSync(stage)) return;
-  const retiring = join(dirname(stage), `.${basename(stage)}.${randomUUID()}.deleting`);
-  try {
-    renameSync(stage, retiring);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
-  }
-  rmSync(retiring, { recursive: true, force: true });
-}
-
-/**
- * Why writing `rel` under `root` would leave `root`: a component that is a link, or a parent that
- * is not a directory. Undefined when the write stays inside.
- */
-function pathCollision(root: string, rel: string): string | undefined {
-  const parts = rel.split(sep);
-  for (let i = 1; i <= parts.length; i++) {
-    const sub = parts.slice(0, i).join(sep);
-    const stat = lstatIfPresent(join(root, sub));
-    if (!stat) return undefined;
-    if (stat.isSymbolicLink()) return `a link at ${sub}`;
-    if (i < parts.length && !stat.isDirectory()) return `a file at ${sub}`;
-    if (i === parts.length && !stat.isFile()) return `a directory at ${sub}`;
-  }
-  return undefined;
-}
-
 /**
  * Refuse a project.json the pack ships as a link: checked on the pack copy before any stage, delete
  * or copy, and on the installed copy, which `content` then replaces instead of writing through.
@@ -523,162 +348,56 @@ function guardProjectJson(path: string, packName: string, content?: Buffer): voi
   if (content) writeFileAtomic(path, content, shipped.mode);
 }
 
-/** Copy every file of each `*-preserved` stage into `dest`, oldest first; returns the stages. */
-function replayInterruptedStages(
-  backups: string,
-  dest: string,
-  name: string,
-  progress: AddProgress,
-): string[] {
-  const stages = existsSync(backups)
-    ? readdirSync(backups)
-        .filter((entry) => entry.endsWith(PRESERVED_STAGE))
-        .sort()
-        .map((entry) => join(backups, entry))
-    : [];
-  if (stages.length === 0) return [];
-  const destStat = lstatIfPresent(dest);
-  if (destStat?.isSymbolicLink()) {
-    throw new AddError(
-      `an interrupted sync left operator files of projects/${name} in ${stages[0]}, but projects/${name} is now a symlink; copy them back by hand, remove ${stages[0]}, then re-add`,
-    );
-  }
-  if (destStat && !destStat.isDirectory()) {
-    throw new AddError(
-      `an interrupted sync left operator files of projects/${name} in ${stages[0]}, but projects/${name} is not a directory; copy them back by hand, remove ${stages[0]}, then re-add`,
-    );
-  }
-  for (const stage of stages) {
-    const files: string[] = [];
-    const walk = (rel: string): void => {
-      for (const entry of readdirSync(join(stage, rel))) {
-        const childRel = rel ? join(rel, entry) : entry;
-        if (lstatSync(join(stage, childRel)).isDirectory()) walk(childRel);
-        else files.push(childRel);
-      }
-    };
-    walk('');
-    for (const rel of files) {
-      const collision = pathCollision(dest, rel);
-      if (collision) {
-        throw new AddError(
-          `an interrupted sync left operator files of projects/${name} in ${stage}, but projects/${name} now has ${collision}; copy them back by hand, remove ${stage}, then re-add`,
-        );
-      }
-    }
-    for (const rel of files) {
-      const stagedFile = join(stage, rel);
-      const target = join(dest, rel);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileAtomic(target, readFileSync(stagedFile), statSync(stagedFile).mode);
-    }
-    progress.info(
-      `restored ${files.length} operator file(s) in projects/${name} from an interrupted sync (${stage})`,
-    );
-  }
-  return stages;
-}
-
-export function registerProject(
+/** Resolution for a caller that has no installed base: the pack wins, settings and backups aside. */
+function resolveWithoutBase(
   proj: PackProject,
   packDir: string,
   ws: Workspace,
-  state: WorkspaceState,
   packName: string,
+): ProjectResolution {
+  const pack: PackJson = { name: packName, projects: [proj] };
+  return resolveProject(proj, packDir, ws, undefined, readPackSnapshot(packDir, pack, ws));
+}
+
+function reportKeptSettings(
+  name: string,
+  { keptKeys }: ProjectResolution,
   progress: AddProgress,
-): RegisteredProject {
-  const { name, src, dest } = projectPaths(proj, packDir, ws);
-  assertProjectOwnership(name, packName, state, dest);
-  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name);
-  // A sync interrupted after deleting the tree left the installed copy at pack defaults and the
-  // operator's files only in its stage: put them back before anything below reads the tree.
-  const interrupted = replayInterruptedStages(backups, dest, name, progress);
-  const installedJson = planProjectJson(proj, src, dest, ws, progress.info);
-  // Snapshot operator-added files (filled fixture secrets etc.) — the pack
-  // ships only .sample templates, so the real files exist only here and would
-  // be lost by the full-replace. Capture content + mode (secrets are 0600).
-  const preserved = operatorAddedFiles(dest, src).map((rel) => ({
-    rel,
-    content: readFileSync(join(dest, rel)),
-    mode: statSync(join(dest, rel)).mode,
-  }));
-  // Restoring writes through the new pack copy: a link there would send the bytes elsewhere.
-  for (const { rel } of preserved) {
-    const collision = pathCollision(src, rel);
-    if (collision) {
-      throw new AddError(
-        `pack ${packName} now ships ${collision} where projects/${name} keeps the operator file ${rel}; move that file aside, then re-add`,
-      );
-    }
+): void {
+  const nested = new Map<string, string[]>();
+  for (const key of keptKeys) {
+    const [top, ...rest] = key.split('.');
+    nested.set(top, [...(nested.get(top) ?? []), ...(rest.length > 0 ? [rest.join('.')] : [])]);
   }
-  guardProjectJson(join(src, 'project.json'), packName);
-  // Full replace: packs own their project dirs — files deleted from the pack
-  // must disappear here too, not survive as stale hooks/fixtures. Farm-owned
-  // dirs are not pack content: the run task root holds every run's retained
-  // task inputs and evidence, and learnings are curated by hand. They stay in
-  // place; a pack copy of the task root is always skipped, and one of the
-  // learnings whenever the project already has its own.
-  const keepFarmDirs = keepsFarmDirs(dest);
-  const keptLearnings =
-    keepFarmDirs && lstatSync(join(dest, LEARNINGS_DIR), { throwIfNoEntry: false }) !== undefined;
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  // The preserved files are deleted with the rest of the tree below. Build a complete copy in a
-  // private temp dir first, and publish it into `*-preserved` atomically only right before the
-  // destructive delete begins so an incomplete stage can never overwrite an intact original.
-  let staging: string | undefined;
-  if (keepFarmDirs) {
-    let stagingTmp: string | undefined;
-    const staged = [...preserved, ...installedJson.stage];
-    if (staged.length > 0) {
-      mkdirSync(backups, { recursive: true, mode: 0o700 });
-      stagingTmp = join(backups, `.${stamp}-${randomUUID()}-staging`);
-      mkdirSync(stagingTmp, { mode: 0o700 });
-    }
-    try {
-      if (stagingTmp) {
-        for (const file of staged) {
-          const to = join(stagingTmp, file.rel);
-          mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-          writeFileAtomic(to, file.content, file.mode);
-        }
-      }
-      // Anything else the replace would overwrite or delete (a local edit, or a file the pack does
-      // not ship) is copied aside first, so a pack sync never loses it outright.
-      const lost = filesPackReplaces(
-        dest,
-        src,
-        (rel) => (rel === 'project.json' ? installedJson.content : readFileSync(join(src, rel))),
-        new Set(preserved.map((file) => file.rel)),
-      );
-      if (lost.length > 0) {
-        const backup = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name, stamp);
-        for (const rel of lost) {
-          const from = join(dest, rel);
-          const to = join(backup, rel);
-          mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-          // A link is kept as a link: copying would follow it (a dir, or nothing when it dangles).
-          if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
-          else cpSync(from, to);
-        }
-        progress.info(
-          `backed up ${lost.length} file(s) the pack sync replaced or removed in projects/${name} to ${PACK_SYNC_BACKUPS}/${name}/${stamp}`,
-        );
-      }
-      if (stagingTmp) {
-        const published = join(backups, `${stamp}-${randomUUID().slice(0, 8)}${PRESERVED_STAGE}`);
-        renameSync(stagingTmp, published);
-        stagingTmp = undefined;
-        staging = published;
-      }
-    } finally {
-      if (stagingTmp) rmSync(stagingTmp, { recursive: true, force: true });
-    }
-    for (const entry of readdirSync(dest)) {
-      if (!FARM_DIRS.includes(entry)) rmSync(join(dest, entry), { recursive: true, force: true });
-    }
-  } else {
-    rmSync(dest, { recursive: true, force: true });
+  for (const [top, keys] of nested) {
+    const what = keys.length > 0 ? `${top} for ${keys.join(', ')}` : top;
+    progress.info(
+      `kept operator ${what} in projects/${name}/project.json: the pack ships different or no ${top}`,
+    );
   }
+}
+
+/**
+ * Untracked files of a pack clone that the accepted content does not have. A plan never showed
+ * them, so they are not installed. Ignored files are what an operator provisions in the clone.
+ */
+function strayFiles(src: string, shipped: ReadonlySet<string>): string[] {
+  // Lists a submodule by its own index, which a plain `ls-files --others` of the pack does not.
+  return listPackOwnedEntries(src).flatMap(({ rel }) => (shipped.has(rel) ? [] : [rel]));
+}
+
+/** Copy the pack's project over `dest`, except the farm-owned directories `dest` keeps. */
+function copyPackProject(
+  { name, src, dest }: { name: string; src: string; dest: string },
+  keptLearnings: boolean,
+  shipped: ReadonlySet<string>,
+  progress: AddProgress,
+): void {
+  const unreviewed = new Set(strayFiles(src, shipped).map((rel) => join(src, rel)));
+  if (unreviewed.size > 0)
+    progress.info(
+      `left out ${unreviewed.size} untracked file(s) in ${src}: the pack does not ship them`,
+    );
   const packTaskRoot = join(src, ORCHESTRATOR_TASK_DIR);
   if (lstatSync(packTaskRoot, { throwIfNoEntry: false })) {
     progress.info(
@@ -696,21 +415,83 @@ export function registerProject(
   cpSync(src, dest, {
     recursive: true,
     verbatimSymlinks: true,
-    filter: (source) => source !== packTaskRoot && !(skipPackLearnings && source === packLearnings),
+    filter: (source) =>
+      source !== packTaskRoot &&
+      !(skipPackLearnings && source === packLearnings) &&
+      !unreviewed.has(source),
   });
+}
+
+export function registerProject(
+  proj: PackProject,
+  packDir: string,
+  ws: Workspace,
+  state: WorkspaceState,
+  packName: string,
+  progress: AddProgress,
+  planned?: ProjectResolution,
+): RegisteredProject {
+  const { name, src, dest } = projectPaths(proj, packDir, ws);
+  assertProjectOwnership(name, packName, state, dest);
+  const backups = join(ws.farmslotDir, PACK_SYNC_BACKUPS, name);
+  // A sync interrupted after deleting the tree left the installed copy at pack defaults and the
+  // operator's files only in its stage: put them back before anything below reads the tree.
+  const interrupted = replayInterruptedStages(backups, dest, name, progress);
+  guardProjectJson(join(src, 'project.json'), packName);
+  const resolution = planned ?? resolveWithoutBase(proj, packDir, ws, packName);
+  reportKeptSettings(name, resolution, progress);
+  // Snapshot operator-added files (filled fixture secrets etc.) — the pack
+  // ships only .sample templates, so the real files exist only here and would
+  // be lost by the full-replace. Capture content + mode (secrets are 0600).
+  const preserved = readPreserved(dest, [
+    ...new Set([...operatorAddedFiles(dest, src), ...resolution.keep]),
+  ]);
+  assertNoCollisions(preserved, src, name, packName);
+  // Full replace: packs own their project dirs — files deleted from the pack
+  // must disappear here too, not survive as stale hooks/fixtures. Farm-owned
+  // dirs are not pack content: the run task root holds every run's retained
+  // task inputs and evidence, and learnings are curated by hand. They stay in
+  // place; a pack copy of the task root is always skipped, and one of the
+  // learnings whenever the project already has its own.
+  const keepFarmDirs = keepsFarmDirs(dest);
+  const keptLearnings =
+    keepFarmDirs && lstatSync(join(dest, LEARNINGS_DIR), { throwIfNoEntry: false }) !== undefined;
+  let staging: string | undefined;
+  let finishReplacing = () => {};
+  if (keepFarmDirs) {
+    const { mode } = statSync(join(src, 'project.json'));
+    staging = stageBeforeReplace(
+      { name, src, dest },
+      backups,
+      preserved,
+      { content: resolution.projectJson, mode, customized: resolution.customized },
+      progress,
+    );
+    finishReplacing = markProjectReplacing(ws, name, resolution.drop);
+    for (const entry of readdirSync(dest)) {
+      if (!FARM_DIRS.includes(entry)) rmSync(join(dest, entry), { recursive: true, force: true });
+    }
+  } else {
+    rmSync(dest, { recursive: true, force: true });
+  }
+  copyPackProject({ name, src, dest }, keptLearnings, resolution.shipped, progress);
   // Restore preserved operator files on top of the fresh pack copy.
-  for (const file of preserved) {
+  for (const file of preserved.files) {
     const target = join(dest, file.rel);
     mkdirSync(dirname(target), { recursive: true });
     writeFileAtomic(target, file.content, file.mode);
   }
+  for (const { rel, target } of preserved.links) replaceWithLink(join(dest, rel), target);
+  for (const rel of resolution.drop) rmSync(join(dest, rel), { force: true });
   const projectJsonPath = join(dest, 'project.json');
-  guardProjectJson(projectJsonPath, packName, installedJson.content);
+  guardProjectJson(projectJsonPath, packName, resolution.projectJson);
+  finishReplacing();
   for (const stage of [...(staging ? [staging] : []), ...interrupted]) {
     retirePreservedStage(stage);
   }
-  if (preserved.length > 0) {
-    progress.info(`preserved ${preserved.length} operator file(s) in projects/${name}`);
+  const kept = preserved.files.length + preserved.links.length;
+  if (kept > 0) {
+    progress.info(`preserved ${kept} operator file(s) in projects/${name}`);
   }
 
   const projectJson = JSON.parse(readFileSync(projectJsonPath, 'utf-8')) as {
@@ -868,87 +649,6 @@ export function assertTakeoverSafe(
   if (other) refuse(`slot ${other.id} already uses it`);
 }
 
-/** Copy missing required files from their samples; existing files are never touched. */
-function scaffoldProjectFiles(name: string, ws: Workspace, progress: AddProgress): void {
-  const projectDir = join(ws.projectsDir, name);
-  const config = JSON.parse(readFileSync(join(projectDir, 'project.json'), 'utf-8')) as {
-    requires?: unknown;
-  };
-  const { requires } = parseProjectRequires(config.requires);
-  if (!requires) return;
-  const { created, existing } = scaffoldRequiredFiles(projectDir, requires);
-  for (const file of created)
-    progress.step({ label: `scaffolded ${name} file from sample`, detail: file });
-  if (existing.length > 0) {
-    progress.info(`kept ${existing.length} existing required file(s) in projects/${name}`);
-  }
-}
-
-function numericResourcePort(
-  slot: { resources?: Record<string, Record<string, unknown>> } | undefined,
-  resource: string,
-  field = 'port',
-): number | null {
-  const port = slot?.resources?.[resource]?.[field];
-  return typeof port === 'number' ? port : null;
-}
-
-function isSlotDisabled(slot: { enabled?: boolean; mode?: string } | undefined): boolean {
-  if (!slot) return false;
-  const mode =
-    slot.mode === 'dispatch' || slot.mode === 'custom' || slot.mode === 'disabled'
-      ? slot.mode
-      : undefined;
-  return effectiveSlotMode({ enabled: slot.enabled, mode }) === 'disabled';
-}
-
-function writeBaselineRuntimeContext(
-  ws: Workspace,
-  registered: RegisteredProject,
-  slotId: string,
-  machine: string,
-  repoPath: string,
-  gatewayPort: number | null,
-  metroPort: number | null,
-  progress: AddProgress,
-): void {
-  const writer = join(ws.farmslotDir, 'scripts', 'write-runtime-context.sh');
-  if (!existsSync(writer)) return;
-  const runtimeContextPath = join(repoPath, registered.runtimeDir, 'agentic-runtime.json');
-  if (existsSync(runtimeContextPath)) {
-    progress.info(`slot ${slotId} runtime context preserved`);
-    return;
-  }
-  const args = [
-    writer,
-    '--repo',
-    repoPath,
-    '--project',
-    registered.name,
-    '--slot-id',
-    slotId,
-    '--machine',
-    machine,
-    '--runtime-owner',
-    'farmslot',
-    '--platform',
-    registered.platform,
-    '--runtime-dir',
-    registered.runtimeDir,
-    '--strict',
-    'true',
-  ];
-  if (gatewayPort !== null) {
-    const value = String(gatewayPort);
-    args.push('--watcher-port', value, '--dev-server-port', value);
-  }
-  if (metroPort !== null) {
-    args.push('--metro-port', String(metroPort));
-  }
-  run('bash', args, { cwd: ws.farmslotDir, stdio: childStdio(progress) });
-  progress.step({ label: `slot ${slotId} runtime context wrote`, detail: registered.runtimeDir });
-}
-
 export interface AddResult {
   pack: PackJson;
   action: 'add' | 'noop' | 'repair';
@@ -957,24 +657,6 @@ export interface AddResult {
   failures: string[];
   /** True when setup/build/preflight were intentionally deferred. */
   deferredSetup: boolean;
-}
-
-/**
- * Re-copy a pack's project dirs into the workspace (no slot work). Used by
- * `farmslot update` so content-only pack changes (hooks, fixtures, templates)
- * are applied when the hash is stamped; structural gaps (new slots/repos) are
- * caught by findMissingState on the next `project add`.
- */
-export function syncPackProjects(
-  pack: PackJson,
-  packDir: string,
-  ws: Workspace,
-  state: WorkspaceState,
-  progress: AddProgress,
-): void {
-  for (const proj of pack.projects) {
-    registerProject(proj, packDir, ws, state, pack.name, progress);
-  }
 }
 
 /** Read an already-registered project's metadata without re-copying the pack dir. */
@@ -1047,7 +729,7 @@ function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values));
 }
 
-function filterPackProjects(pack: PackJson, selectors: string[] | undefined): PackJson {
+export function filterPackProjects(pack: PackJson, selectors: string[] | undefined): PackJson {
   const requested = selectors?.map((s) => s.trim()).filter(Boolean) ?? [];
   if (requested.length === 0) return pack;
   const wanted = new Set(requested);
@@ -1064,15 +746,6 @@ function filterPackProjects(pack: PackJson, selectors: string[] | undefined): Pa
   return { ...pack, projects };
 }
 
-function lifecycleEnvironment(ws: Workspace, state: WorkspaceState): Record<string, string> {
-  const paths = resolveFarmPaths({ role: 'gateway', checkoutRoot: ws.farmslotDir });
-  return {
-    FARMSLOT_HOME: paths.home,
-    FARMSLOT_POOL_DIR: workspacePoolDir(ws, state),
-    FARMSLOT_PROJECTS_DIR: paths.projects,
-  };
-}
-
 /** One add at a time per workspace: state.json and the pool are read, changed and rewritten. */
 export function projectAdd(
   source: string,
@@ -1087,35 +760,81 @@ export function projectAdd(
   });
 }
 
-async function projectAddLocked(
+/** {@link projectAdd} for a caller that holds the workspace lock. */
+export async function projectAddLocked(
   source: string,
   ws: Workspace,
   progress: AddProgress,
   options: ProjectAddOptions,
 ): Promise<AddResult> {
-  const cloneConcurrency = resolveCloneConcurrency(
-    options.cloneConcurrency,
-    (message) => new AddError(message),
-  );
-  let state = readState(ws);
-  if (!state) {
-    // Any initialized FARMSLOT_HOME or workspace can take packs; install.sh is not required.
-    state = initWorkspaceState(ws, { source: { mode: 'local', path: ws.farmslotDir } }).state;
-    progress.step({ label: 'workspace state initialized', detail: ws.statePath });
+  if (options.staged) return addStagedPack(options.staged, ws, progress, options);
+  const staging = openStaging();
+  try {
+    const ref = options.ref ?? recordedRef(readState(ws), source);
+    const staged = stagePackSource(source, ref, ws, staging, childStdio(progress), progress.info);
+    return await addStagedPack(staged, ws, progress, options);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
   }
+}
 
-  const packDir = resolvePackSource(source, ws, childStdio(progress), progress.info);
-  const { pack, errors } = validatePackDir(packDir, workspacePoolDir(ws, state));
-  if (!pack) {
-    throw new AddError(`invalid pack at ${packDir}:\n  - ${errors.join('\n  - ')}`);
-  }
+/** The ref an earlier install of the same repository follows. */
+function recordedRef(state: WorkspaceState | null, source: string): string | undefined {
+  return Object.values(state?.packs ?? {}).find((pack) =>
+    sameRepoUrl(withoutUrlCredentials(pack.source), source),
+  )?.origin?.ref;
+}
+
+/** Parse and validate a pack directory, or refuse with every validator message. */
+export function requireValidPack(packDir: string, poolDir: string): PackJson {
+  const { pack, errors } = validatePackDir(packDir, poolDir);
+  if (!pack)
+    throw new PackOperationError(
+      'PACK_INVALID',
+      `invalid pack at ${packDir}:\n  - ${errors.join('\n  - ')}`,
+    );
+  return pack;
+}
+
+/** An unchanged pack is not copied again; only links an older release broke are repaired. */
+function verifyRegisteredProject(
+  proj: PackProject,
+  packDir: string,
+  ws: Workspace,
+  state: WorkspaceState,
+  packName: string,
+  progress: AddProgress,
+): RegisteredProject {
+  const repaired = repairRegisteredProjectLinks(proj, packDir, ws, state, packName);
+  if (repaired) progress.info(`restored ${repaired} relative pack link(s) in ${projectName(proj)}`);
+  return readRegisteredProject(proj, ws);
+}
+
+/** What one add installs: the selected projects with their slot counts, and the checkouts to use. */
+interface AddSelection {
+  pack: PackJson;
+  selected: PackJson;
+  slotSizing: ReturnType<typeof resolveProjectSlotSizing>;
+  reference?: string;
+  adopted: Map<string, string>;
+  slots: string[];
+}
+
+function selectProjects(
+  packDir: string,
+  ws: Workspace,
+  state: WorkspaceState,
+  pool: PoolConfig,
+  options: ProjectAddOptions,
+): AddSelection {
+  const pack = requireValidPack(packDir, workspacePoolDir(ws, state));
   const filteredPack = filterPackProjects(pack, options.projects);
   const slotSizing = resolveProjectSlotSizing(
     filteredPack.projects,
     { slots: options.slots, activeSlots: options.activeSlots },
     (message) => new AddError(message),
   );
-  const selectedPack: PackJson = {
+  const selected: PackJson = {
     ...filteredPack,
     projects: filteredPack.projects.map((proj) => {
       const sizing = slotSizing.get(projectName(proj));
@@ -1126,86 +845,53 @@ async function projectAddLocked(
   if (reference && !existsSync(join(reference, '.git'))) {
     throw new AddError(`--reference ${reference}: not a git checkout`);
   }
-  const hash = hashPackDir(packDir);
-  let action = decideAddAction(state.packs[pack.name]?.hash, hash);
+  return {
+    pack,
+    selected,
+    slotSizing,
+    reference,
+    adopted: matchAdoptedCheckouts(options.adopt ?? [], selected, packDir, ws, pool),
+    slots: selected.projects.flatMap((proj) => {
+      const short = projectShortName(proj);
+      return Array.from({ length: proj.slots }, (_, n) => `${pool.machine}-${short}-${n + 1}`);
+    }),
+  };
+}
 
-  const poolPath = workspacePoolFile(ws, state);
-  const pool = readPool(poolPath);
-  const adopted = matchAdoptedCheckouts(options.adopt ?? [], selectedPack, packDir, ws, pool);
-
-  // An unchanged pack is verify-only — one-time setup must not rerun. Anything
-  // missing (deleted repo, edited pool, lost project dir) escalates to repair.
-  if (action === 'noop') {
-    const missing = findMissingState(selectedPack, pool, ws);
-    for (const proj of selectedPack.projects) {
-      const dir = adopted.get(projectName(proj));
-      const slot = pool.slots.find((s) => s.id === `${pool.machine}-${projectShortName(proj)}-1`);
-      if (dir && slot?.repo !== dir) missing.push(`slot ${projectShortName(proj)}-1 not adopted`);
-    }
-    if (missing.length > 0) {
-      progress.info(`pack unchanged but state incomplete — repairing: ${missing.join('; ')}`);
-      action = 'repair';
-    }
+/**
+ * An unchanged pack is verify-only: one-time setup must not rerun. Anything missing (deleted repo,
+ * edited pool, lost project dir) escalates to repair.
+ */
+function chooseAddAction(
+  { pack, selected, adopted }: AddSelection,
+  hash: string,
+  pool: PoolConfig,
+  ws: Workspace,
+  state: WorkspaceState,
+  progress: AddProgress,
+): AddResult['action'] {
+  const action = decideAddAction(state.packs[pack.name]?.hash, hash);
+  if (action !== 'noop') return action;
+  const missing = findMissingState(selected, pool, ws);
+  for (const proj of selected.projects) {
+    const dir = adopted.get(projectName(proj));
+    const slot = pool.slots.find((s) => s.id === `${pool.machine}-${projectShortName(proj)}-1`);
+    if (dir && slot?.repo !== dir) missing.push(`slot ${projectShortName(proj)}-1 not adopted`);
   }
-  const mutate = action !== 'noop';
-  progress.step({
-    label: `pack ${pack.name} validated`,
-    detail: `${packDir} (${action}${options.noSetup ? ', setup deferred' : ''})`,
-  });
+  if (missing.length === 0) return action;
+  progress.info(`pack unchanged but state incomplete — repairing: ${missing.join('; ')}`);
+  return 'repair';
+}
 
-  // Ownership is authoritative against the PRE-claim state — the claim below
-  // would make every project look owned and disarm the unowned-dir guard.
-  if (mutate) {
-    for (const proj of selectedPack.projects) {
-      const name = projectName(proj);
-      assertProjectOwnership(name, pack.name, state, join(ws.projectsDir, name));
-    }
-  }
-
-  // Claim ownership BEFORE mutating: a failed add must leave a state where the
-  // re-run repairs (empty hash never matches → repair) instead of rejecting the
-  // half-created project dirs as unowned.
-  let claimedState = state;
-  if (mutate) {
-    claimedState = {
-      ...state,
-      packs: {
-        ...state.packs,
-        [pack.name]: {
-          source: isGitPackSource(source) ? source : resolve(source),
-          hash: '',
-          projects: uniqueStrings([
-            ...(state.packs[pack.name]?.projects ?? []),
-            ...selectedPack.projects.map(projectName),
-          ]),
-          slots: state.packs[pack.name]?.slots ?? [],
-        },
-      },
-    };
-    writeState(ws, claimedState);
-  }
-
-  if (mutate) runPackHook(pack, 'pre_add', packDir, ws, progress);
-
-  // Resilient install: a failure building one project's slots (e.g. the iOS
-  // mobile build on a machine without Xcode) must NOT block the remaining
-  // projects in the pack. Failures are collected per project, surfaced at the
-  // end, and left for the repair path to retry — they never abort the pack.
-  const projects = selectedPack.projects.map(projectName);
-  const allSlots = selectedPack.projects.flatMap((proj) => {
-    const short = projectShortName(proj);
-    return Array.from({ length: proj.slots }, (_, i) => `${pool.machine}-${short}-${i + 1}`);
-  });
-  const failures: string[] = [];
-
-  // Slot-id ownership conflicts are config errors the resilient loop must NOT
-  // swallow as a per-project failure (repair can't heal them) — fail fast here,
-  // before any mutation, so they abort the whole add with a clear message.
-  for (const proj of selectedPack.projects) {
+/**
+ * Slot-id ownership conflicts are config errors the resilient loop must NOT swallow as a
+ * per-project failure (repair can't heal them): abort the whole add with a clear message.
+ */
+function assertSlotOwnership(pack: PackJson, pool: PoolConfig): void {
+  for (const proj of pack.projects) {
     const name = projectName(proj);
-    const short = projectShortName(proj);
     for (let n = 1; n <= proj.slots; n++) {
-      const slotId = `${pool.machine}-${short}-${n}`;
+      const slotId = `${pool.machine}-${projectShortName(proj)}-${n}`;
       const existing = pool.slots.find((s) => s.id === slotId);
       if (existing && existing.project !== name) {
         throw new AddError(
@@ -1214,206 +900,210 @@ async function projectAddLocked(
       }
     }
   }
+}
 
-  for (const proj of selectedPack.projects) {
-    const projName = projectName(proj);
+/**
+ * Claim ownership BEFORE mutating: a failed add must leave a state where the re-run repairs (empty
+ * hash never matches → repair) instead of rejecting the half-created project dirs as unowned.
+ */
+function claimProjects(
+  { pack, selected }: AddSelection,
+  staged: StagedPack,
+  ws: Workspace,
+  state: WorkspaceState,
+): WorkspaceState {
+  const previous = state.packs[pack.name];
+  const claimed: WorkspaceState = {
+    ...state,
+    packs: {
+      ...state.packs,
+      [pack.name]: {
+        ...previous,
+        source: staged.source,
+        hash: '',
+        projects: uniqueStrings([
+          ...(previous?.projects ?? []),
+          ...selected.projects.map(projectName),
+        ]),
+        slots: previous?.slots ?? [],
+      },
+    },
+  };
+  writeState(ws, claimed);
+  return claimed;
+}
+
+/**
+ * Pack-level finalization assumes every project installed; skip it (and the smoke gate) on a
+ * partial install so hooks never run against missing slots and one project's failure doesn't fail
+ * the smoke check for the others.
+ */
+function finishPack(
+  pack: PackJson,
+  packDir: string,
+  ws: Workspace,
+  progress: AddProgress,
+  outcome: { mutate: boolean; noSetup: boolean; subset: boolean; failures: number },
+): boolean {
+  if (outcome.noSetup) {
+    progress.info(
+      `pack ${pack.name}: setup deferred — skipped post_add/smoke; run without --no-setup to build and validate slots`,
+    );
+    return false;
+  }
+  if (outcome.subset) {
+    progress.info(
+      `pack ${pack.name}: project subset installed — skipped post_add/smoke; remaining projects still need setup`,
+    );
+    return false;
+  }
+  if (outcome.failures > 0) {
+    progress.info(
+      `pack ${pack.name}: ${outcome.failures} project(s) failed — skipped post_add/smoke; re-run \`farmslot project add\` to retry the failed slots`,
+    );
+    return false;
+  }
+  if (outcome.mutate) runPackHook(pack, 'post_add', packDir, ws, progress);
+  if (pack.hooks?.smoke) {
+    runPackHook(pack, 'smoke', packDir, ws, progress);
+    progress.step({ label: `pack ${pack.name} smoke check passed` });
+  }
+  return true;
+}
+
+function recordInstall(
+  { pack, selected, slots }: AddSelection,
+  origin: Pick<PackState, 'origin'>,
+  ws: Workspace,
+  claimedState: WorkspaceState,
+  content: Pick<PackState, 'source' | 'hash'>,
+): void {
+  const claimed = claimedState.packs[pack.name];
+  const entry: PackState = {
+    ...origin,
+    ...content,
+    projects: uniqueStrings([...(claimed?.projects ?? []), ...selected.projects.map(projectName)]),
+    slots: uniqueStrings([...(claimed?.slots ?? []), ...slots]),
+  };
+  writeState(ws, { ...claimedState, packs: { ...claimedState.packs, [pack.name]: entry } });
+}
+
+async function addStagedPack(
+  staged: StagedPack,
+  ws: Workspace,
+  progress: AddProgress,
+  options: ProjectAddOptions,
+): Promise<AddResult> {
+  const concurrency = resolveCloneConcurrency(
+    options.cloneConcurrency,
+    (message) => new AddError(message),
+  );
+  let state = readState(ws);
+  if (!state) {
+    // Any initialized FARMSLOT_HOME or workspace can take packs; install.sh is not required.
+    state = initWorkspaceState(ws, { source: { mode: 'local', path: ws.farmslotDir } }).state;
+    progress.step({ label: 'workspace state initialized', detail: ws.statePath });
+  }
+  const poolPath = workspacePoolFile(ws, state);
+  const pool = readPool(poolPath);
+  const selection = selectProjects(staged.dir, ws, state, pool, options);
+  const { pack, selected } = selection;
+  const hash = hashPackDir(staged.dir);
+  const action = chooseAddAction(selection, hash, pool, ws, state, progress);
+  const mutate = action !== 'noop';
+  progress.step({
+    label: `pack ${pack.name} validated`,
+    detail: `${staged.checkout} (${action}${options.noSetup ? ', setup deferred' : ''})`,
+  });
+
+  // Checked against the PRE-claim state — the claim below would make every
+  // project look owned and disarm the unowned-dir guard.
+  for (const name of mutate ? selected.projects.map(projectName) : [])
+    assertProjectOwnership(name, pack.name, state, join(ws.projectsDir, name));
+  assertSlotOwnership(selected, pool);
+  if (mutate) assertNotSourceBound(selected.projects.map(projectName));
+
+  const upstream = readPackSnapshot(staged.dir, pack, ws);
+  assertInstallable(upstream, selected.projects);
+  if (mutate)
+    for (const proj of selected.projects) recoverInterruptedSync(projectName(proj), ws, progress);
+  // Read before the staged content replaces the clone, which is an older install's only base.
+  const base = readInstalledBase(ws, pack.name, state.packs[pack.name]);
+  keepInstalledBase(ws, pack.name, base);
+  installStagedPack(staged, ws, progress.info);
+  const packDir = staged.checkout;
+  const claimedState = mutate ? claimProjects(selection, staged, ws, state) : state;
+  if (mutate) runPackHook(pack, 'pre_add', packDir, ws, progress);
+
+  // Resilient install: a failure building one project's slots (e.g. the iOS
+  // mobile build on a machine without Xcode) must NOT block the remaining
+  // projects in the pack. Failures are collected per project, surfaced at the
+  // end, and left for the repair path to retry — they never abort the pack.
+  const failures: string[] = [];
+  const synced = new Set<string>();
+  const installProject = async (proj: PackProject): Promise<void> => {
+    const name = projectName(proj);
+    // Compared here, not before the loop: an earlier project's setup can take minutes, and a
+    // setting saved meanwhile must stay.
+    const resolve = () => resolveAccepted(proj, packDir, ws, base, upstream, options.overwrite);
+    const registered = mutate
+      ? registerProject(proj, packDir, ws, claimedState, pack.name, progress, resolve())
+      : verifyRegisteredProject(proj, packDir, ws, claimedState, pack.name, progress);
+    writeInstalledBase(ws, pack.name, upstream, [proj]);
+    synced.add(name);
+    // Before fixture sync, so slots receive the scaffolded files.
+    scaffoldProjectFiles(name, ws, progress);
+    const repoPaths = await prepareSlotRepos(registered, pool, ws.reposDir, progress, {
+      mutate,
+      adoptedRepo: selection.adopted.get(name),
+      reference: selection.reference,
+      concurrency,
+      stdio: childStdio(progress),
+    });
+    const activeSlots = selection.slotSizing.get(name)?.activeSlots ?? registered.slots;
+    const noSetup = Boolean(options.noSetup);
+    const context = { ws, state: claimedState, poolPath, pool, progress, activeSlots, noSetup };
+    for (let n = 1; n <= registered.slots; n++)
+      installSlot(context, registered, n, repoPaths[n - 1], mutate);
+  };
+  for (const proj of selected.projects) {
     try {
-      if (!mutate) {
-        const repaired = repairRegisteredProjectLinks(proj, packDir, ws, state, pack.name);
-        if (repaired) progress.info(`restored ${repaired} relative pack link(s) in ${projName}`);
-      }
-      const registered = mutate
-        ? registerProject(proj, packDir, ws, claimedState, pack.name, progress)
-        : readRegisteredProject(proj, ws);
-      // Before fixture sync, so slots receive the scaffolded files.
-      scaffoldProjectFiles(registered.name, ws, progress);
-      const adoptedRepo = adopted.get(registered.name);
-      const activeSlots = slotSizing.get(registered.name)?.activeSlots ?? registered.slots;
-
-      const repoPaths = await prepareSlotRepos(registered, pool, ws.reposDir, progress, {
-        mutate,
-        adoptedRepo,
-        reference,
-        concurrency: cloneConcurrency,
-        stdio: childStdio(progress),
-      });
-
-      for (let n = 1; n <= registered.slots; n++) {
-        const slotId = `${pool.machine}-${registered.short}-${n}`;
-        const session = `${registered.short}-${n}`;
-        const slotInitiallyDisabled = n > activeSlots;
-        // Conflicts were already rejected by the pre-pass above; here `existing`
-        // is this project's own slot (re-add/repair) or absent.
-        const existing = pool.slots.find((s) => s.id === slotId);
-        const repoPath = repoPaths[n - 1];
-
-        if (mutate) {
-          const added = registerSlot(pool, {
-            id: slotId,
-            project: registered.name,
-            platform: registered.platform,
-            ...(slotInitiallyDisabled ? { enabled: false } : {}),
-            repo: repoPath,
-            session,
-            branch: registered.defaultBranch,
-            resources: {
-              'dev-server': defaultDevServerResource(pool),
-              ...defaultResources(registered.platform, registered.short, n, pool),
-            },
-          });
-          if (added) {
-            writePool(poolPath, pool);
-            progress.step({
-              label: slotInitiallyDisabled
-                ? `slot ${slotId} registered (disabled)`
-                : `slot ${slotId} registered`,
-              detail: state.pool_file,
-            });
-          } else if (existing) {
-            // Backfill platform resources missing on slots created before
-            // defaultResources existed. Merge-only: user-edited values win.
-            const metroPort = backfillMetroPort(pool, existing);
-            const defaults = defaultResources(registered.platform, registered.short, n, pool);
-            const backfill = Object.fromEntries(
-              Object.entries(defaults).filter(([key]) => !existing.resources?.[key]),
-            );
-            if (Object.keys(backfill).length > 0 || metroPort !== null) {
-              existing.resources = { ...backfill, ...existing.resources };
-              writePool(poolPath, pool);
-              progress.step({
-                label: `slot ${slotId} resources backfilled`,
-                detail: [
-                  ...(metroPort === null ? [] : ['dev-server.metro_port']),
-                  ...Object.keys(backfill),
-                ].join(', '),
-              });
-            } else {
-              progress.info(`slot ${slotId} already in pool — left untouched`);
-            }
-          }
-
-          const slot = pool.slots.find((s) => s.id === slotId);
-          if (isSlotDisabled(slot)) {
-            writeBaselineRuntimeContext(
-              ws,
-              registered,
-              slotId,
-              pool.machine,
-              repoPath,
-              numericResourcePort(slot, 'dev-server'),
-              numericResourcePort(slot, 'dev-server', 'metro_port'),
-              progress,
-            );
-            progress.info(`slot ${slotId} disabled — skipped fixtures/setup/preflight`);
-          } else {
-            // Existing lifecycle scripts own fixtures and hook expansion; never
-            // reimplement them. `--no-setup` stops before build/preflight so teams
-            // can register farms quickly and prepare one project later.
-            run('bash', ['scripts/sync-fixtures.sh', '--slot', slotId], {
-              cwd: ws.farmslotDir,
-              env: lifecycleEnvironment(ws, state),
-              stdio: childStdio(progress),
-            });
-            progress.step({ label: `slot ${slotId} fixtures synced` });
-            writeBaselineRuntimeContext(
-              ws,
-              registered,
-              slotId,
-              pool.machine,
-              repoPath,
-              numericResourcePort(slot, 'dev-server'),
-              numericResourcePort(slot, 'dev-server', 'metro_port'),
-              progress,
-            );
-            if (options.noSetup) {
-              progress.info(`slot ${slotId} setup/preflight deferred (--no-setup)`);
-            } else {
-              run('bash', ['scripts/setup-slot.sh', slotId, registered.defaultBranch], {
-                cwd: ws.farmslotDir,
-                env: lifecycleEnvironment(ws, state),
-                stdio: childStdio(progress),
-              });
-              progress.step({ label: `slot ${slotId} setup complete` });
-
-              if (registered.preflight) {
-                run('bash', ['scripts/run-project-hook.sh', slotId, 'preflight'], {
-                  cwd: ws.farmslotDir,
-                  env: lifecycleEnvironment(ws, state),
-                  stdio: childStdio(progress),
-                });
-                progress.step({ label: `slot ${slotId} preflight hook ran` });
-              }
-            }
-          }
-        }
-
-        const currentSlot = pool.slots.find((s) => s.id === slotId);
-        if (!options.noSetup && !isSlotDisabled(currentSlot)) {
-          run('bash', ['scripts/preflight-slot.sh', slotId], {
-            cwd: ws.farmslotDir,
-            env: lifecycleEnvironment(ws, state),
-            stdio: childStdio(progress),
-          });
-          progress.step({ label: `slot ${slotId} validated (preflight + health)` });
-        }
-      }
+      await installProject(proj);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       // failures[] feeds a one-line-per-project CLI summary — keep it scannable;
       // the full (possibly multi-line) error goes to progress.info below.
-      failures.push(`${projName}: ${detail.split('\n')[0]}`);
-      progress.info(`project ${projName} failed — continuing with remaining projects: ${detail}`);
+      failures.push(`${projectName(proj)}: ${detail.split('\n')[0]}`);
+      progress.info(
+        `project ${projectName(proj)} failed — continuing with remaining projects: ${detail}`,
+      );
     }
   }
 
-  const fullPackSelected = selectedPack.projects.length === pack.projects.length;
-  const completedFullPack = failures.length === 0 && !options.noSetup && fullPackSelected;
-  const preserveCurrentHash = action === 'noop' && state.packs[pack.name]?.hash === hash;
+  const complete = finishPack(pack, packDir, ws, progress, {
+    mutate,
+    noSetup: Boolean(options.noSetup),
+    subset: selected.projects.length !== pack.projects.length,
+    failures: failures.length,
+  });
 
-  // Pack-level finalization assumes every project installed; skip it (and the
-  // smoke gate) on a partial install so hooks never run against missing slots
-  // and one project's failure doesn't fail the smoke check for the others.
-  if (completedFullPack) {
-    if (mutate) runPackHook(pack, 'post_add', packDir, ws, progress);
-    if (pack.hooks?.smoke) {
-      runPackHook(pack, 'smoke', packDir, ws, progress);
-      progress.step({ label: `pack ${pack.name} smoke check passed` });
-    }
-  } else if (options.noSetup) {
-    progress.info(
-      `pack ${pack.name}: setup deferred — skipped post_add/smoke; run without --no-setup to build and validate slots`,
-    );
-  } else if (!fullPackSelected) {
-    progress.info(
-      `pack ${pack.name}: project subset installed — skipped post_add/smoke; remaining projects still need setup`,
-    );
-  } else {
-    progress.info(
-      `pack ${pack.name}: ${failures.length} project(s) failed — skipped post_add/smoke; re-run \`farmslot project add\` to retry the failed slots`,
-    );
-  }
-
-  // Leave the content hash empty on a partial install so the next add is a full
-  // repair (re-runs preflight for the failed slots) instead of a verify-only
-  // no-op. A clean install stamps the real hash so re-runs stay verify-only.
-  const newState: WorkspaceState = {
-    ...claimedState,
-    packs: {
-      ...claimedState.packs,
-      [pack.name]: {
-        source: isGitPackSource(source) ? source : resolve(source),
-        hash: completedFullPack || preserveCurrentHash ? hash : '',
-        projects: uniqueStrings([...(claimedState.packs[pack.name]?.projects ?? []), ...projects]),
-        slots: uniqueStrings([...(claimedState.packs[pack.name]?.slots ?? []), ...allSlots]),
-      },
-    },
-  };
-  writeState(ws, newState);
-
+  const entry = nextOrigin(
+    state.packs[pack.name],
+    staged,
+    !mutate || claimedState.packs[pack.name].projects.every((name) => synced.has(name)),
+    options.autoCheckUpdates,
+  );
+  recordInstall(selection, entry, ws, claimedState, {
+    source: staged.source,
+    // Leave the content hash empty on a partial install so the next add is a full
+    // repair (re-runs preflight for the failed slots) instead of a verify-only
+    // no-op. A clean install stamps the real hash so re-runs stay verify-only.
+    hash: complete || !mutate ? hash : '',
+  });
   return {
-    pack: selectedPack,
+    pack: selected,
     action,
-    slots: allSlots,
+    slots: selection.slots,
     failures,
     deferredSetup: Boolean(options.noSetup),
   };
