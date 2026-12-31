@@ -21,6 +21,8 @@ export interface AcceptanceClaimListActions {
   busy?: boolean;
   drafts?: CriterionDraftActions;
   feedback?: VisualJudgmentFeedback;
+  /** The run the reasons are written for. */
+  reviewScope?: string;
   reviewReason?: (id: string) => string;
   changeReviewReason?: (id: string, reason: string) => void;
   recordReview?: (id: string, verdict: 'confirmed' | 'rejected') => void;
@@ -172,6 +174,7 @@ export function renderAcceptanceClaimList(
               row: claim.judgment,
               busy: actions.busy || !actions.recordReview,
               feedback: actions.feedback,
+              reviewScope: actions.reviewScope,
               reason: actions.reviewReason?.(claim.id) ?? '',
               changeReason: (reason) => actions.changeReviewReason?.(claim.id, reason),
               record: (verdict) => actions.recordReview?.(claim.id, verdict),

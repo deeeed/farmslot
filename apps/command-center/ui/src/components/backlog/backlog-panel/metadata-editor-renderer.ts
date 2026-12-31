@@ -1,5 +1,7 @@
 import { html, nothing } from 'lit';
 
+import '../../shared/voice-field.js';
+
 import { renderPlanningBadge } from '../../shared/planning-badges.js';
 import { renderChoiceButtons } from '../../shared/planning-choice-buttons.js';
 
@@ -65,6 +67,7 @@ export function renderMetadataEditor(
   onChange: (patch: Partial<BacklogMetadataDraft>) => void,
   testId: string,
   dispatchScopeDisabled = false,
+  subject = testId,
 ) {
   const commandsReady = host._backlogQuery.ready;
   return html`<div class="create-grid" data-testid=${testId}>
@@ -126,12 +129,15 @@ export function renderMetadataEditor(
     </label>
     <label class="wide notes-field">
       Task context markdown
-      <textarea
-        data-testid=${`${testId}-notes`}
-        placeholder="Task context, constraints, and acceptance criteria"
-        .value=${draft.notes}
-        @input=${(event: Event) => onChange({ notes: (event.target as HTMLTextAreaElement).value })}
-      ></textarea>
+      <voice-field .subject=${subject}>
+        <textarea
+          data-testid=${`${testId}-notes`}
+          placeholder="Task context, constraints, and acceptance criteria"
+          .value=${draft.notes}
+          @input=${(event: Event) =>
+            onChange({ notes: (event.target as HTMLTextAreaElement).value })}
+        ></textarea>
+      </voice-field>
       <span class="meta">Used as the title when both Title and ref are blank.</span>
     </label>
     <label class="span-2">

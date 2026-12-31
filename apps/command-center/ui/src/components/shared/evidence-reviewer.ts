@@ -72,7 +72,7 @@ export interface EvidenceReviewerSelection {
 /** The gate's verdicts on criteria, recorded from the review. */
 export interface EvidenceReviewerJudgments extends Pick<
   AcceptanceClaimListActions,
-  'busy' | 'feedback' | 'reviewReason' | 'changeReviewReason' | 'recordReview'
+  'busy' | 'feedback' | 'reviewScope' | 'reviewReason' | 'changeReviewReason' | 'recordReview'
 > {
   rows: readonly AcceptanceClaimRow[];
 }
@@ -913,9 +913,9 @@ export class EvidenceReviewer extends LitElement {
     if (!judgments || !judgment || judgment.claim.status?.proofMode === 'state') return nothing;
     return html`<div class="verdict">
       ${renderVisualClaimJudgment({
+        ...judgments,
         row: judgment,
         busy: judgments.busy || !judgments.recordReview,
-        feedback: judgments.feedback,
         reason: judgments.reviewReason?.(claim.id) ?? '',
         changeReason: (reason) => judgments.changeReviewReason?.(claim.id, reason),
         record: (verdict) => judgments.recordReview?.(claim.id, verdict),

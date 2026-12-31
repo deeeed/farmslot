@@ -7,6 +7,7 @@ import { navigateHash } from '../../../utils/url-state.js';
 import { LocalVoiceModelController, TINYASR_ENGLISH_SIZE } from './tinyasr-model.js';
 import { type VoiceClip, voiceClipStageLabel } from './voice-clip.js';
 import { voiceClipPlayer } from './voice-clip-player.js';
+import type { VoiceClipStore } from './voice-clip-store.js';
 import { voiceClips } from './voice-clips.js';
 import { formatVoiceElapsed } from './voice-dictation-view.js';
 import { isLocalVoiceSupported, readVoiceEngineChoice } from './voice-engine.js';
@@ -15,6 +16,8 @@ import { isLocalVoiceSupported, readVoiceEngineChoice } from './voice-engine.js'
 @customElement('voice-clip-bubble')
 export class VoiceClipBubble extends LitElement {
   @property({ attribute: false }) clip!: VoiceClip;
+  /** Who owns the clip. */
+  @property({ attribute: false }) store: VoiceClipStore = voiceClips;
   private readonly model = new LocalVoiceModelController(this);
   private stopPlayer?: () => void;
 
@@ -73,17 +76,17 @@ export class VoiceClipBubble extends LitElement {
   private renderRecovery() {
     const { id, transcript } = this.clip;
     if (transcript)
-      return this.button('voice-clip-add', 'Add to message', () => voiceClips.addUnsaved(id), true);
+      return this.button('voice-clip-add', 'Add to message', () => this.store.addUnsaved(id), true);
     const download = this.model.state.status !== 'ready';
     const gateway = readVoiceEngineChoice() !== 'local';
     return html`${gateway
-      ? this.button('voice-clip-retry', 'Retry Gateway', () => voiceClips.retryGateway(id), true)
+      ? this.button('voice-clip-retry', 'Retry Gateway', () => this.store.retryGateway(id), true)
       : nothing}
     ${isLocalVoiceSupported()
       ? this.button(
           'voice-clip-local',
           download ? `Download ${TINYASR_ENGLISH_SIZE} & Transcribe Locally` : 'Transcribe Locally',
-          () => voiceClips.transcribeLocally(id, { download }),
+          () => this.store.transcribeLocally(id, { download }),
           !gateway,
         )
       : nothing}
@@ -123,13 +126,17 @@ export class VoiceClipBubble extends LitElement {
         : nothing}
       <div class="voice-bar-actions">
         ${failed ? this.renderRecovery() : nothing}
-        ${this.button('voice-clip-discard', 'Discard', () => voiceClips.discard(clip.id))}
+        ${this.button('voice-clip-discard', 'Discard', () => this.store.discard(clip.id))}
       </div>`;
   }
 }
 
 /** The recordings of one composer, oldest first. */
-export function renderVoiceClips(clips: readonly VoiceClip[], scope: string) {
+export function renderVoiceClips(
+  clips: readonly VoiceClip[],
+  scope: string,
+  store: VoiceClipStore = voiceClips,
+) {
   const own = clips.filter((clip) => clip.scope === scope);
   if (!own.length) return nothing;
   return html`<div class="voice-clips" data-testid="native-voice-clips">
@@ -137,7 +144,11 @@ export function renderVoiceClips(clips: readonly VoiceClip[], scope: string) {
       own,
       (clip) => clip.id,
       (clip) =>
-        html`<voice-clip-bubble data-testid="voice-clip" .clip=${clip}></voice-clip-bubble>`,
+        html`<voice-clip-bubble
+          data-testid="voice-clip"
+          .clip=${clip}
+          .store=${store}
+        ></voice-clip-bubble>`,
     )}
   </div>`;
 }

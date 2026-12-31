@@ -7,6 +7,8 @@ import {
   type InteractiveNavigateCard,
 } from '@farmslot/protocol';
 
+import '../../shared/voice-field.js';
+
 import { resolveChoiceAnswers } from './native-interactive-card-choice-model.js';
 import { submitOnEnter } from './native-interactive-card-keyboard.js';
 import { renderCardLinks } from './native-interactive-card-shared-renderers.js';
@@ -94,22 +96,25 @@ function renderChoiceQuestion(
       })}
     </div>
     ${question.allowCustom !== false
-      ? html`<input
-          type="text"
-          class="custom-input"
-          data-testid="interactive-choice-custom"
-          aria-label=${`Custom answer: ${question.prompt}`}
-          placeholder="Or type a custom answer…"
-          .value=${customValue}
+      ? html`<voice-field
+          .subject=${`${host.cardKey}:${card.id}:${question.id}`}
           ?disabled=${host.locked}
-          @input=${(event: Event) =>
-            host.updateCustomInput(question, (event.target as HTMLInputElement).value)}
-          @keydown=${submitOnEnter(
-            host,
-            () => host.submitChoice(card),
-            () => host.canSubmitChoice(card),
-          )}
-        />`
+          ><input
+            type="text"
+            class="custom-input"
+            data-testid="interactive-choice-custom"
+            aria-label=${`Custom answer: ${question.prompt}`}
+            placeholder="Or type a custom answer…"
+            .value=${customValue}
+            ?disabled=${host.locked}
+            @input=${(event: Event) =>
+              host.updateCustomInput(question, (event.target as HTMLInputElement).value)}
+            @keydown=${submitOnEnter(
+              host,
+              () => host.submitChoice(card),
+              () => host.canSubmitChoice(card),
+            )}
+        /></voice-field>`
       : nothing}
   </div>`;
 }

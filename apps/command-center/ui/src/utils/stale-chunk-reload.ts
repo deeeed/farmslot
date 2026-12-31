@@ -12,6 +12,11 @@ export interface ChunkFailure extends Event {
   held?: boolean;
 }
 
+/** A `vite:preloadError` listener for as long as a reload would lose what the user made. */
+export const keepPage = (failure: ChunkFailure): void => {
+  failure.held = true;
+};
+
 export interface StaleChunkReloadOptions {
   currentAsset: string | null;
   getStorage?: () => Pick<Storage, 'getItem' | 'setItem'>;

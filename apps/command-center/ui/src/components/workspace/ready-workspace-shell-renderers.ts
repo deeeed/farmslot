@@ -85,6 +85,7 @@ export function renderReadyTopBar(input: {
       retry: input.retry,
       claims: input.claims,
       judgmentRows: input.judgmentRows,
+      reviewScope: input.run?.id,
       reviewReason: input.reviewReason,
       changeReviewReason: input.changeReviewReason,
       recordReview: input.recordReview,

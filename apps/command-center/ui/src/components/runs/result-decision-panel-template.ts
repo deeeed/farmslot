@@ -6,6 +6,8 @@ import {
   type ResultDecisionView,
 } from '@farmslot/review-dispatch';
 
+import '../shared/voice-field.js';
+
 import { viewDetails } from '../../utils/view-state.js';
 
 export interface ResultDecisionPanelInput {
@@ -27,13 +29,15 @@ function renderAction(action: ResultDecisionActionView, input: ResultDecisionPan
     !input.blocked && !input.blockedReason && resultDecisionActionReady(action, input.reason);
   return html`<div class="rd-action" data-testid=${`result-action-${action.id}`}>
     ${action.available && action.requiresReason
-      ? html`<textarea
-          data-testid="result-accept-reason"
-          aria-label="Why accept this result"
-          placeholder="Why accept this result"
-          .value=${input.reason}
-          @input=${(event: Event) => input.onReason((event.target as HTMLTextAreaElement).value)}
-        ></textarea>`
+      ? html`<voice-field .subject=${input.view.decisionId}>
+          <textarea
+            data-testid="result-accept-reason"
+            aria-label="Why accept this result"
+            placeholder="Why accept this result"
+            .value=${input.reason}
+            @input=${(event: Event) => input.onReason((event.target as HTMLTextAreaElement).value)}
+          ></textarea>
+        </voice-field>`
       : nothing}
     <button
       class=${action.style}

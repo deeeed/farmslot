@@ -9,6 +9,7 @@ import { gateway } from '../../gateway-client.js';
 import { PanelViewBindings, viewBinding } from '../../utils/view-state.js';
 import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
 
+import { renderPrCommentEditor } from './pr-comment-editor.js';
 import { prCommentsPanelStyles } from './pr-comments-panel-styles.js';
 
 // Configure marked for compact output
@@ -351,20 +352,15 @@ export class PRCommentsPanel extends LitElement {
         <div class="review-header">
           <span class="review-label">Review Summary (COMMENT only)</span>
         </div>
-        <textarea
-          class="review-input"
-          placeholder="Leave a general comment on this PR..."
-          .value=${this._reviewBody}
-          @input=${(e: InputEvent) => {
-            this._reviewBody = (e.target as HTMLTextAreaElement).value;
-          }}
-          @keydown=${(e: KeyboardEvent) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) this._submitReview();
-            if (e.key === 'Escape') {
-              this._showReviewForm = false;
-            }
-          }}
-        ></textarea>
+        ${renderPrCommentEditor({
+          subject: `${this.repo}#${this.pr}`,
+          className: 'review-input',
+          placeholder: 'Leave a general comment on this PR...',
+          value: this._reviewBody,
+          change: (value) => (this._reviewBody = value),
+          submit: () => void this._submitReview(),
+          cancel: () => (this._showReviewForm = false),
+        })}
         <div class="reply-actions">
           <button
             class="reply-cancel"
@@ -393,18 +389,15 @@ export class PRCommentsPanel extends LitElement {
         <div class="new-comment-header">
           New comment on <strong>${this._newCommentPath}</strong> line ${this._newCommentLine}
         </div>
-        <textarea
-          class="new-comment-input"
-          placeholder="Write a review comment..."
-          .value=${this._newCommentText}
-          @input=${(e: InputEvent) => {
-            this._newCommentText = (e.target as HTMLTextAreaElement).value;
-          }}
-          @keydown=${(e: KeyboardEvent) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) this._submitNewComment();
-            if (e.key === 'Escape') this._cancelNewComment();
-          }}
-        ></textarea>
+        ${renderPrCommentEditor({
+          subject: `${this.repo}#${this.pr}:${this._newCommentPath}:${this._newCommentLine}`,
+          className: 'new-comment-input',
+          placeholder: 'Write a review comment...',
+          value: this._newCommentText,
+          change: (value) => (this._newCommentText = value),
+          submit: () => void this._submitNewComment(),
+          cancel: () => this._cancelNewComment(),
+        })}
         <div class="reply-actions">
           <button class="reply-cancel" @click=${this._cancelNewComment}>Cancel</button>
           <button
@@ -507,6 +500,17 @@ export class PRCommentsPanel extends LitElement {
     `;
   }
 
+  private _renderEditText(commentId: PRReviewThread['comments'][number]['id']) {
+    return renderPrCommentEditor({
+      subject: String(commentId),
+      className: 'edit-input',
+      value: this._editText,
+      change: (value) => (this._editText = value),
+      submit: () => void this._submitEdit(),
+      cancel: () => this._cancelEdit(),
+    });
+  }
+
   private _renderThread(thread: PRReviewThread) {
     const first = thread.comments[0];
     if (!first) return nothing;
@@ -532,17 +536,7 @@ export class PRCommentsPanel extends LitElement {
         ${this._editingComment === first.id
           ? html`
               <div class="edit-form">
-                <textarea
-                  class="edit-input"
-                  .value=${this._editText}
-                  @input=${(e: InputEvent) => {
-                    this._editText = (e.target as HTMLTextAreaElement).value;
-                  }}
-                  @keydown=${(e: KeyboardEvent) => {
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) this._submitEdit();
-                    if (e.key === 'Escape') this._cancelEdit();
-                  }}
-                ></textarea>
+                ${this._renderEditText(first.id)}
                 <div class="reply-actions">
                   <button class="reply-cancel" @click=${this._cancelEdit}>Cancel</button>
                   <button
@@ -574,18 +568,7 @@ export class PRCommentsPanel extends LitElement {
                           ${this._editingComment === c.id
                             ? html`
                                 <div class="edit-form">
-                                  <textarea
-                                    class="edit-input"
-                                    .value=${this._editText}
-                                    @input=${(e: InputEvent) => {
-                                      this._editText = (e.target as HTMLTextAreaElement).value;
-                                    }}
-                                    @keydown=${(e: KeyboardEvent) => {
-                                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey))
-                                        this._submitEdit();
-                                      if (e.key === 'Escape') this._cancelEdit();
-                                    }}
-                                  ></textarea>
+                                  ${this._renderEditText(c.id)}
                                   <div class="reply-actions">
                                     <button class="reply-cancel" @click=${this._cancelEdit}>
                                       Cancel
@@ -633,18 +616,14 @@ export class PRCommentsPanel extends LitElement {
                 ${this._replyingTo === thread.id
                   ? html`
                       <div class="reply-form">
-                        <textarea
-                          class="reply-input"
-                          placeholder="Write a reply..."
-                          .value=${this._replyText}
-                          @input=${(e: InputEvent) => {
-                            this._replyText = (e.target as HTMLTextAreaElement).value;
-                          }}
-                          @keydown=${(e: KeyboardEvent) => {
-                            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey))
-                              this._submitReply(thread);
-                          }}
-                        ></textarea>
+                        ${renderPrCommentEditor({
+                          subject: String(thread.id),
+                          className: 'reply-input',
+                          placeholder: 'Write a reply...',
+                          value: this._replyText,
+                          change: (value) => (this._replyText = value),
+                          submit: () => void this._submitReply(thread),
+                        })}
                         <div class="reply-actions">
                           <button
                             class="reply-cancel"

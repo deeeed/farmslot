@@ -5,23 +5,14 @@
 //   node --import tsx apps/command-center/ui/scripts/prove-voice-composer.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const cdpPort = Number((process.env.FARMSLOT_CDP_PORT ??= '9371'));
-process.env.WORKBENCH_PROOF_GATEWAY_PORT ??= '8871';
-process.env.WORKBENCH_PROOF_UI_PORT ??= '5871';
 // First: it names the ports before the stack reads them.
-const { env, log, resize, runProof, stopGateway, ui, until } =
+const { runVoiceProof } = await import('../../scripts/lib/voice-proof-stack.mjs');
+const { log, resize, stopGateway, until } =
   await import('../../scripts/lib/sessions-proof-stack.mjs');
-const { fakeMicrophone, released, WATCH_OPEN } =
-  await import('../../scripts/lib/voice-proof-microphone.mjs');
+const { released, WATCH_OPEN } = await import('../../scripts/lib/voice-proof-microphone.mjs');
 const { staleBuild, waveform } = await import('../../scripts/lib/voice-proof-waveform.mjs');
-const { CdpSession } = await import('../../../../packages/recipe-runner/src/runtime/cdp.ts');
 
 const SPOKEN = 'The gateway wrote this.';
 const SETTINGS = '#config/settings?section=chat-composer';
@@ -58,18 +49,6 @@ const STATE = `const composer=id('native-message'),mic=${MIC},keys=id('shortcut-
     shortcut:text(id('cc-voice-shortcut')),
     keys:keys?text(keys):null,
   };`;
-
-const profile = mkdtempSync(path.join(tmpdir(), 'voice-composer-chrome-'));
-const { heardFile, hear } = fakeMicrophone(profile);
-let spoken = SPOKEN;
-
-/** The gateway's speech service, as an OpenAI-compatible server. */
-const provider = createServer((request, response) => {
-  request.resume().on('end', () => {
-    response.setHeader('Content-Type', 'text/event-stream');
-    response.end(`data: ${JSON.stringify({ type: 'transcript.text.done', text: spoken })}\n\n`);
-  });
-});
 
 async function press(page, chord, { repeats = 0 } = {}) {
   const send = (type, more) =>
@@ -184,7 +163,7 @@ async function microphones(context) {
 
 /** Settings names the microphone that really opens, tells sound from silence and plays a clip. */
 async function microphoneTest(context) {
-  const { page, drive, chat } = context;
+  const { page, drive, chat, hear } = context;
   const TEST = ID('cc-microphone-test');
   await page.evaluate(WATCH_OPEN);
   hear(0.5);
@@ -277,9 +256,9 @@ async function microphoneTest(context) {
 
 /** A silent recording names its microphone, and leads to the Settings that can test it. */
 async function silentClip(context) {
-  const { page, drive, chat } = context;
+  const { page, drive, chat, hear, say } = context;
   hear(0);
-  spoken = '';
+  say('');
   await go(context, chat);
   await drive.reach(ready, 'the microphone', 30_000);
   await drive.click(MIC);
@@ -312,7 +291,7 @@ async function silentClip(context) {
   await drive.click(ID('voice-clip-discard'));
   await drive.reach((s) => !s.clips, 'a discarded clip');
   hear(0.5);
-  spoken = SPOKEN;
+  say(SPOKEN);
   return { ...failure, hash };
 }
 
@@ -396,74 +375,20 @@ async function unavailable(context) {
   return bar;
 }
 
-async function prove({ create, page, drive }) {
+async function prove({ create, ...stack }) {
   const { session } = await until(() => create({}), 'a chat session', 60_000);
-  const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
-  const browser = await CdpSession.connect(version.webSocketDebuggerUrl);
-  const { targetInfo } = await page.session.call('Target.getTargetInfo');
-  const grant = (setting) =>
-    browser.call('Browser.setPermission', {
-      origin: ui,
-      permission: { name: 'microphone' },
-      setting,
-      browserContextId: targetInfo.browserContextId,
-    });
   const chat = `#native?sessionId=${session.id}&executionNodeId=${session.executionNodeId}`;
-  const context = { page, drive, grant, chat, hear, spoken: SPOKEN };
+  const context = { ...stack, chat, spoken: SPOKEN };
   const results = {};
-  try {
-    await page.session.call('Page.enable');
-    await grant('granted');
-    await resize(page, 1440, 900, false);
-    await go(context, chat);
-    const settings = [microphones, microphoneTest, rebind];
-    const recordings = [waveform, silentClip, unavailable, staleBuild, interrupted];
-    for (const step of [composer, shortcut, ...settings, ...recordings]) {
-      results[step.name] = await step(context);
-      log(step.name, JSON.stringify(results[step.name]));
-    }
-    return results;
-  } finally {
-    browser.close();
+  await resize(context.page, 1440, 900, false);
+  await go(context, chat);
+  const settings = [microphones, microphoneTest, rebind];
+  const recordings = [waveform, silentClip, unavailable, staleBuild, interrupted];
+  for (const step of [composer, shortcut, ...settings, ...recordings]) {
+    results[step.name] = await step(context);
+    log(step.name, JSON.stringify(results[step.name]));
   }
+  return results;
 }
 
-hear(0.5);
-await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
-Object.assign(env, {
-  FARMSLOT_VOICE_STT_ENABLED: '1',
-  FARMSLOT_VOICE_STT_URL: `http://127.0.0.1:${provider.address().port}`,
-  FARMSLOT_VOICE_STT_MODEL: 'proof-transcribe',
-});
-const chrome = spawn(
-  process.env.FARMSLOT_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  [
-    '--headless=new',
-    `--remote-debugging-port=${cdpPort}`,
-    `--user-data-dir=${profile}`,
-    '--no-first-run',
-    '--use-fake-device-for-media-stream',
-    `--use-file-for-fake-audio-capture=${heardFile}`,
-    // The sandboxed audio service could not read that file.
-    '--disable-features=AudioServiceSandbox',
-    'about:blank',
-  ],
-  { stdio: 'ignore' },
-);
-try {
-  const up = () =>
-    fetch(`http://127.0.0.1:${cdpPort}/json/version`).then(
-      (response) => response.ok,
-      () => false,
-    );
-  await until(up, 'Chrome');
-  await runProof('apps/command-center/scripts/launch-memory-proof-seed.mts', STATE, prove, {
-    built: true,
-  });
-} finally {
-  provider.close();
-  const exited = new Promise((resolve) => chrome.once('exit', resolve));
-  chrome.kill('SIGTERM');
-  await exited;
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
-}
+await runVoiceProof(STATE, SPOKEN, prove);

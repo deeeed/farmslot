@@ -281,6 +281,7 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
       judgmentRows: this._evidenceModel?.judgmentRows(gateway.authenticatedPrincipal) ?? [],
       busy: this._acting || this._refreshingPackage || this._actionsPaused,
       feedback: this._visualJudgmentFeedback,
+      reviewScope: this.runId,
       reviewReason: (id: string) => this._visualReviewReasons[id] ?? '',
       changeReviewReason: (id: string, reason: string) => {
         this._visualReviewReasons = { ...this._visualReviewReasons, [id]: reason };
@@ -1042,6 +1043,7 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
     if (!model) return undefined;
     const controls = this._visualReviewControls();
     return {
+      ...controls,
       rows: acceptanceClaimRows({
         criterionDrafts: this._gateDecision?.resolvedAt ? [] : this._criterionDrafts.entries,
         attestationReason: this._evidenceAttestationReason,
@@ -1053,11 +1055,6 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
         pendingVisualClaimIds: model.pendingVisualClaimIds,
         recording: model.recording,
       }),
-      busy: controls.busy,
-      feedback: controls.feedback,
-      reviewReason: controls.reviewReason,
-      changeReviewReason: controls.changeReviewReason,
-      recordReview: controls.recordReview,
     };
   }
 

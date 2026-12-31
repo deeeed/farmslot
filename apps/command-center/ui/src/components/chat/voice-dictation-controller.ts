@@ -90,16 +90,16 @@ interface ActiveRecording {
   timer: ReturnType<typeof setTimeout>;
 }
 
-/** The one dictation under way on this page: every chat has its own controller. */
+/** The one dictation under way on this page: every chat and text field has its own controller. */
 let current: Pick<VoiceDictationController, 'active' | 'stop' | 'leave'> | null = null;
 
 export function activeDictation(): typeof current {
   return current?.active ? current : null;
 }
 
-/** Ends and keeps the dictation of another chat before this one begins. */
+/** Ends and keeps the dictation of another chat or field before this one begins. */
 function takeOver(dictation: NonNullable<typeof current>): void {
-  activeDictation()?.leave('Recording stopped when another chat began one. It is safe.');
+  activeDictation()?.leave('Recording stopped when another one began. It is safe.');
   current = dictation;
 }
 
@@ -133,7 +133,8 @@ export class VoiceDictationController<
   hostConnected(): void {
     this.stopChoice = subscribeVoiceEngineChoice(() => {
       // The request for a model belongs to the engine that was chosen before.
-      if (this.phase === 'needs_model' || this.problem === ENGINE_UNAVAILABLE) this.cancel();
+      if (this.phase === 'needs_model' || this.problem?.kind === 'engine-unavailable')
+        this.cancel();
       if (this.gatewayUnwanted()) this.leave(CHOSE_ON_DEVICE);
       this.host.requestUpdate();
     });
@@ -169,12 +170,12 @@ export class VoiceDictationController<
   }
 
   /** The chosen engine does not run here, and only the user may choose the other. */
-  explainEngine(target: VoiceDictationTarget): void {
+  explainEngine(target: VoiceDictationTarget, problem = ENGINE_UNAVAILABLE): void {
     if (this.active) return;
     this.opId += 1;
     this.target = target;
     this.lastStart = null;
-    this.settle('error', ENGINE_UNAVAILABLE);
+    this.settle('error', problem);
   }
 
   private settle(
@@ -332,6 +333,9 @@ export class VoiceDictationController<
     if (this.phase === 'error') this.settle('idle');
   }
 }
+
+/** What a view uses of a controller, whichever recorder is behind it. */
+export type VoiceDictationControls = Pick<VoiceDictationController, keyof VoiceDictationController>;
 
 /** Resolves once the recorder has given its last data, with what went wrong if anything did. */
 async function stopRecorder(recorder: MediaRecorderLike): Promise<string | undefined> {
