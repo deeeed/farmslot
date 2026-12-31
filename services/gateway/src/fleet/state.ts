@@ -17,7 +17,9 @@ import {
   isScriptedCommandRuntime,
   normalizeProjectPRRepairGuardrails,
   normalizeProjectWorkflowDefaults,
+  parseComputerUsePolicy,
   parsePrivacyTier,
+  parseProjectComputerUse,
   parseProjectVisualClaimReviewPolicy,
   type PoolConfig,
   type ProjectConfig,
@@ -1419,6 +1421,10 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
           path.join(directory, file),
         );
         const dispatch = normalizeRawMachineDispatch(raw, path.join(directory, file));
+        const computerUsePolicy = parseComputerUsePolicy(
+          raw.computer_use,
+          `${path.join(directory, file)}: computer_use`,
+        );
         const pool: PoolConfig = deepFreeze({
           machine: raw.machine,
           project: raw.project,
@@ -1428,6 +1434,7 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
           sshUser: raw.ssh_user,
           ...(tmuxWorkers ? { tmuxWorkers } : {}),
           ...(reviewWorkspaces ? { reviewWorkspaces } : {}),
+          ...(raw.computer_use !== undefined ? { computerUse: { policy: computerUsePolicy } } : {}),
           ...(dispatch ? { dispatch } : {}),
           ...(raw.registration ? { registration: raw.registration } : {}),
           slots: (raw.slots || []).map((s: any) => ({
@@ -1535,6 +1542,14 @@ function extractProjectPRRepairField(
 ): { prRepair?: import('@farmslot/protocol').PRRepairResourceGuardrails } {
   const prRepair = normalizeProjectPRRepairGuardrails(raw.prRepair ?? raw.pr_repair, configPath);
   return prRepair ? { prRepair } : {};
+}
+
+function computerUseField(
+  raw: { computer_use?: unknown },
+  configPath: string,
+): Pick<ProjectConfig, 'computerUse'> {
+  const computerUse = parseProjectComputerUse(raw.computer_use, `${configPath}: computer_use`);
+  return computerUse ? { computerUse } : {};
 }
 
 const leadRunMode = (value: unknown): Pick<ProjectConfig, 'defaultLeadRunMode'> =>
@@ -1722,6 +1737,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
           ...(recipeRunSupportsPlaybackSlow ? { recipeRunSupportsPlaybackSlow: true } : {}),
           ...(recipeRunSupportsVideoRecording ? { recipeRunSupportsVideoRecording: true } : {}),
           ...(runtimeCapabilities ? { runtimeCapabilities } : {}),
+          ...computerUseField(raw, configPath),
           ...extractProjectPRRepairField(raw, configPath),
           ...(staticReview ? { staticReview } : {}),
           ...(raw.traces ? { traces: { enabled: raw.traces.enabled !== false } } : {}),

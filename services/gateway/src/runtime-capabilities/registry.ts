@@ -89,6 +89,11 @@ export class RuntimeCapabilityRegistry {
     return this.ctx.initialize();
   }
 
+  /** Resolves once every change that was waiting when this was called is done. */
+  async settled(): Promise<void> {
+    return this.ctx.waitMutationTail();
+  }
+
   async list(slotId: string): Promise<RuntimeCapabilityListResult> {
     return listCapabilities(this.ctx, slotId);
   }

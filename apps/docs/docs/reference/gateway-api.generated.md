@@ -103,6 +103,9 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `chat.sessionPin`                       | chat             | bounded-write | —                                  | —                                  | Chat SessionPin gateway method.                       |
 | `chat.sessions`                         | chat             | bounded-write | —                                  | —                                  | Chat Sessions gateway method.                         |
 | `chat.sessionsBulkDelete`               | chat             | bounded-write | —                                  | —                                  | Chat SessionsBulkDelete gateway method.               |
+| `computerUse.approve`                   | computerUse      | bounded-write | —                                  | —                                  | ComputerUse Approve gateway method.                   |
+| `computerUse.install`                   | computerUse      | bounded-write | —                                  | —                                  | ComputerUse Install gateway method.                   |
+| `computerUse.revoke`                    | computerUse      | bounded-write | —                                  | —                                  | ComputerUse Revoke gateway method.                    |
 | `config.externalFiles.get`              | config           | read-only     | —                                  | —                                  | Config ExternalFiles Get gateway method.              |
 | `config.externalFiles.set`              | config           | bounded-write | —                                  | —                                  | Config ExternalFiles Set gateway method.              |
 | `config.githubAccounts`                 | config           | bounded-write | —                                  | —                                  | Config GithubAccounts gateway method.                 |

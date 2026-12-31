@@ -12,6 +12,7 @@ import {
 } from '@farmslot/protocol';
 
 import { restartBranchWatchesForMachine } from '../../automation/branch-watcher.js';
+import { forgetComputerUse, reconcileComputerUse } from '../../computer-use/health.js';
 import { GatewayMethodError } from '../../core/method-error.js';
 import {
   type ConnectedNode,
@@ -208,6 +209,7 @@ export function schedulePostConnectSubscriptions(
   broadcast: (frame: EventFrame) => void,
   nextEventSeq: () => number,
 ): void {
+  forgetComputerUse(machine);
   if (state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(
       JSON.stringify({
@@ -255,6 +257,9 @@ function startMachineSlotObservations(
       );
     });
   }
+  reconcileComputerUse(machine).catch((err) => {
+    console.warn(`[server] computer-use probe on ${machine} failed: ${(err as Error).message}`);
+  });
   retryRuntimeCapabilityCleanupOnNode(machine).catch((err) => {
     console.log(
       `[server] failed to retry capability cleanup for ${machine}: ${(err as Error).message}`,

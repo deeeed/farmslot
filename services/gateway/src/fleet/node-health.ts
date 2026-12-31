@@ -6,6 +6,7 @@ import {
   DEFAULT_PRESSURE_STALE_AFTER_MS,
   type Headroom,
   type MachineHealth,
+  type NodeComputerUseHealth,
   type NodeMetricsSample,
   type NodePressureHistoryFreshness,
   type NodePressureHistorySample,
@@ -32,6 +33,7 @@ import { type EntitySnapshot, resourceRevisions } from '../resources/revisions.j
 
 import { applyDiskAlert } from './node-disk.js';
 import { applyNetworkAlerts } from './node-network.js';
+import { isNormalizedPressure, normalizedPressure } from './node-pressure-ratios.js';
 import { loadPressureHistory, savePressureHistory } from './pressure-history-store.js';
 import { getCachedFleet } from './state.js';
 
@@ -124,6 +126,7 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
     machine,
     online: true,
     ...(existing?.capabilities ? { capabilities: existing.capabilities } : {}),
+    ...(existing?.computerUse ? { computerUse: existing.computerUse } : {}),
     system,
     providerCliHealth: providers,
     workerCliHealth: worker,
@@ -148,6 +151,13 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
   publishMachineObservation(machine);
 }
 
+/** The node's own report; it pushes one after every probe and every lease change. */
+export function setComputerUseHealth(machine: string, health?: NodeComputerUseHealth): void {
+  const existing = healthMap.get(machine) ?? { machine, online: true, headroom: 'green' };
+  healthMap.set(machine, { ...existing, computerUse: health });
+  publishMachineObservation(machine);
+}
+
 function updateProcessInventory(machine: string, incoming: NodeProcessInventory | undefined): void {
   if (!incoming) return;
   processSamplerHealthMap.set(machine, incoming.health);
@@ -161,31 +171,6 @@ function updateProcessInventory(machine: string, incoming: NodeProcessInventory 
   }
   if (incoming.failed || (incoming.processes.length === 0 && incoming.health.lastError)) return;
   processInventoryMap.set(machine, incoming);
-}
-
-function normalizedPressure(metrics: NodeSystemMetrics, cpuCores: number): NodePressureRatios {
-  if (metrics.pressure) return metrics.pressure;
-  const rounded = (value: number) => Math.round(value * 1_000) / 1_000;
-  return {
-    cpu: rounded(metrics.cpuPercent / 100),
-    memory: rounded(metrics.memoryPercent / 100),
-    disk: rounded(metrics.diskPercent / 100),
-    ...(cpuCores > 0
-      ? {
-          load1: rounded(metrics.loadAvg1 / cpuCores),
-          load5: rounded(metrics.loadAvg5 / cpuCores),
-        }
-      : {}),
-  };
-}
-
-function isNormalizedPressure(value: NodePressureRatios): boolean {
-  const boundedRatios = [value.cpu, value.memory, value.disk];
-  const loadRatios = [value.load1, value.load5];
-  return (
-    boundedRatios.every((ratio) => Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) &&
-    loadRatios.every((ratio) => ratio === undefined || (Number.isFinite(ratio) && ratio >= 0))
-  );
 }
 
 /** Reject malformed live samples before they can mark a rehydrated ring as
@@ -318,6 +303,8 @@ export function markMachineOffline(machine: string): void {
   const existing = healthMap.get(machine);
   if (existing) {
     existing.online = false;
+    // A node that lost its link ended its lease; it reports again when it is back.
+    delete existing.computerUse;
     existing.headroom = 'red';
   } else {
     healthMap.set(machine, { machine, online: false, headroom: 'red' });

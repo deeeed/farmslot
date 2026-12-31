@@ -1,4 +1,5 @@
 import {
+  COMPUTER_USE_CLAIM_ID,
   isRuntimeCapabilityClaimScope,
   RUNTIME_CAPABILITY_AFFECTED_OWNERSHIPS,
   RUNTIME_CAPABILITY_AFFECTED_RELEASE_EFFECTS,
@@ -59,7 +60,68 @@ export function validateCapabilityActionRef(
     }
     return;
   }
-  throw new Error(`${projectConfig}: ${field}.kind must be resource or slot-action`);
+  if (ref.kind === 'node-tool') {
+    if (ref.tool !== COMPUTER_USE_CLAIM_ID) {
+      throw new Error(`${projectConfig}: ${field}.tool must be ${COMPUTER_USE_CLAIM_ID}`);
+    }
+    const profiles = projectJson.computer_use;
+    if (
+      typeof ref.profile !== 'string' ||
+      !isPlainObject(profiles) ||
+      !Object.hasOwn(profiles, ref.profile)
+    ) {
+      throw new Error(`${projectConfig}: ${field}.profile must name a computer_use profile`);
+    }
+    return;
+  }
+  throw new Error(`${projectConfig}: ${field}.kind must be resource, slot-action, or node-tool`);
+}
+
+const NODE_TOOL_ACTIONS = { acquire: 'start', health: 'status', release: 'stop' } as const;
+
+/**
+ * A computer-use provider drives the Mac's one real screen, so its three actions belong
+ * together, it holds the machine exclusively, and it never stays warm after release.
+ */
+export function validateNodeToolProvider(
+  provider: RawRuntimeCapabilityProvider,
+  field: string,
+  projectConfig: string,
+): void {
+  const refs = Object.keys(NODE_TOOL_ACTIONS).map(
+    (slot) => [slot, provider.actions?.[slot as keyof typeof NODE_TOOL_ACTIONS]] as const,
+  );
+  if (!refs.some(([, ref]) => ref?.kind === 'node-tool')) return;
+  const profiles = new Set<unknown>();
+  for (const [slot, ref] of refs) {
+    const action = NODE_TOOL_ACTIONS[slot as keyof typeof NODE_TOOL_ACTIONS];
+    if (ref?.kind !== 'node-tool' || ref.action !== action) {
+      throw new Error(`${projectConfig}: ${field}.actions.${slot} must be node-tool "${action}"`);
+    }
+    profiles.add(ref.profile);
+  }
+  if (profiles.size !== 1) {
+    throw new Error(`${projectConfig}: ${field}.actions must use one computer_use profile`);
+  }
+  const claimed = provider.cost?.resources?.some(
+    (resource) =>
+      resource.id === COMPUTER_USE_CLAIM_ID &&
+      resource.access === 'exclusive' &&
+      resource.scope === 'machine' &&
+      resource.binding === undefined,
+  );
+  if (!claimed) {
+    throw new Error(
+      `${projectConfig}: ${field}.cost.resources must claim "${COMPUTER_USE_CLAIM_ID}" with exclusive access, machine scope and no binding`,
+    );
+  }
+  // A shared provider lets a second run join without asking the node, or a person, again.
+  if (provider.share_policy !== 'exclusive') {
+    throw new Error(`${projectConfig}: ${field}.share_policy must be exclusive`);
+  }
+  if (provider.keep_warm_ms) {
+    throw new Error(`${projectConfig}: ${field}.keep_warm_ms must be absent or 0`);
+  }
 }
 
 export function validateCapabilityCostResource(

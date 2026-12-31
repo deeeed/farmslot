@@ -91,6 +91,14 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `chat.context`            | na       |             |     | Command Center chat surface (web UI).                                      |
 | `chat.sessionContext`     | na       |             |     | Command Center chat surface (web UI).                                      |
 
+## computerUse.\*
+
+| Method                | Surface  | CLI command | TUI | Note                                                                                                                                               |
+| --------------------- | -------- | ----------- | --- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `computerUse.install` | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center computer-use panel. |
+| `computerUse.approve` | na       |             |     | A person allows one run on an attended Mac in Command Center; a command line could not tell a person from a worker.                                |
+| `computerUse.revoke`  | rpc-only |             |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. Also used by the Command Center computer-use panel. |
+
 ## config.\*
 
 | Method                               | Surface       | CLI command                          | TUI | Note                                                                                                 |

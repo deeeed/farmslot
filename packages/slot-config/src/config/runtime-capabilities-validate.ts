@@ -8,6 +8,7 @@ import {
   validateCapabilityActionRef,
   validateCapabilityAffectedResources,
   validateCapabilityCostResource,
+  validateNodeToolProvider,
 } from './runtime-capabilities-actions.js';
 import { isPlainObject } from './validation-helpers.js';
 
@@ -99,6 +100,7 @@ function validateCapabilityProvider(
     projectJson,
     projectConfig,
   );
+  validateNodeToolProvider(provider, field, projectConfig);
   validateCapabilityAffectedResources(
     provider.affected_resources,
     field,

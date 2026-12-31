@@ -134,3 +134,9 @@ Fixtures such as `ci-parity` run pack scripts after prepare. They used `{{farmsl
 - CLI: `scripts/sync-fixtures.sh --node-support-dir <path>` and `farmslot internal fixture-plan --node-support-dir <path>` are internal plumbing the gateway calls. Direct callers that omit it render `farmslot_dir`. No public `farmslot` command or flag changes.
 - SDK: no new export.
 - Harnesses and packs: consumers are the Mobile, Extension, Core and Terminal packs' `fixtures/ci-parity` and Mobile's `pr-complete` worker template. Harnesses inherit the value through fixtures and need no change.
+
+## Amendment 2: Large signed tools live beside the bundles (2026-12-31)
+
+**Status:** Accepted (Arthur, 2026-12-31, with [ADR-090](090-bounded-computer-use.md))
+
+A tool that a person approves in macOS System Settings, or that is too large to hold in gateway memory, does not travel in a bundle. The bundle carries its pin and installer. The installer puts the tool at `code/tools/<tool>/<sha256>` beside `code/support`, where bundle pruning never reaches it. A project that declares `computer_use` gets `scripts/computer-use` in its bundle without listing it.

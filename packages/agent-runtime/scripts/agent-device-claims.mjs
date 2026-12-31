@@ -14,12 +14,16 @@ const execFileAsync = promisify(execFile);
 const CLI_TIMEOUT_MS = 30_000;
 /** A slot teardown has less time in total than an open that recovers its device. */
 const TEARDOWN_READ_TIMEOUT_MS = 10_000;
-/** A daemon closes its sessions and its XCTest runner before it exits. */
+/** A daemon closes its sessions before it exits, and hands a healthy XCTest runner off alive. */
 const EXIT_WAIT_MS = 10_000;
+/** A detached xcodebuild exits well within a second of SIGTERM. */
+const RUNNER_EXIT_WAIT_MS = 3_000;
 const CLAIM_READS = 3;
 /** Node running the daemon script itself, as agent-device starts it: no options, no arguments. */
 const DAEMON_COMMAND =
   /^(?:\/\S*\/)?node[\d.]*\s+\/\S*\/agent-device\/dist\/src\/(?:internal\/)?daemon\.js$/u;
+/** agent-device spawns its XCTest runner as xcodebuild itself; the path may contain spaces. */
+const RUNNER_COMMAND = /^(?:\/.*\/)?xcodebuild\s+test-without-building\s/u;
 /** Owners that may still run. Of these, agent-device itself releases only a superseded one. */
 const RUNNING_OWNER = new Set(['live', 'owner-state-dir-gone', 'owner-daemon-superseded']);
 
@@ -79,25 +83,33 @@ export async function readDeviceClaims(cliPath, timeout) {
   return [...stale.claims, ...others.claims].map(parseClaim);
 }
 
-/** Whether the claim's pid is still the detached agent-device daemon that recorded the claim. */
-async function isDetachedDaemon(claim) {
+/** The process at `pid`, its start time in the form agent-device records on macOS. */
+async function processAt(pid) {
   let stdout;
   try {
     ({ stdout } = await execFileAsync(
       'ps',
-      ['-ww', '-p', String(claim.pid), '-o', 'ppid=,lstart=,command='],
+      ['-ww', '-p', String(pid), '-o', 'ppid=,lstart=,command='],
       { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
     ));
   } catch (error) {
-    // ps exits 1 without output when the process is gone; there is nothing to stop then.
-    if (error instanceof Error && 'code' in error && error.code === 1) return false;
+    // ps exits 1 without output when the process is gone.
+    if (error instanceof Error && 'code' in error && error.code === 1) return undefined;
     throw error;
   }
   const match = /^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+(.+)$/u.exec(stdout.trim());
-  if (!match || match[1] !== '1' || !DAEMON_COMMAND.test(match[3])) return false;
+  if (!match) throw new Error(`ps printed no readable row for process ${pid}`);
+  return { ppid: match[1], startTime: `posix:${Date.parse(match[2])}`, command: match[3] };
+}
+
+/** Whether the claim's pid is still the detached agent-device daemon that recorded the claim. */
+async function isDetachedDaemon(claim) {
+  const found = await processAt(claim.pid);
   // The start time rules out a reused pid. Linux claims record boot id and clock ticks, which ps
   // does not print: without a comparable start time nothing is stopped.
-  return claim.startTime === `posix:${Date.parse(match[2])}`;
+  return (
+    found?.ppid === '1' && DAEMON_COMMAND.test(found.command) && claim.startTime === found.startTime
+  );
 }
 
 /** Why the owner of `claim` must be left running; undefined when stopping it ends only its device. */
@@ -110,9 +122,9 @@ export async function daemonStopRefusal(claims, claim) {
   return undefined;
 }
 
-/** SIGTERM and a bounded wait. False when the daemon is still running after it. */
-export async function stopDaemon(pid) {
-  const deadline = Date.now() + EXIT_WAIT_MS;
+/** SIGTERM and a bounded wait. False when the process is still running after it. */
+export async function stopDaemon(pid, waitMs = EXIT_WAIT_MS) {
+  const deadline = Date.now() + waitMs;
   let signal = 'SIGTERM';
   for (;;) {
     try {
@@ -200,10 +212,46 @@ async function stopOwner(claims, claim, stopped) {
   return undefined;
 }
 
+/** The XCTest runner agent-device last recorded for the simulator. A handoff keeps this record. */
+async function readRunnerLease(udid) {
+  const file = path.join(os.homedir(), '.agent-device/apple-runner/leases', `${udid}.json`);
+  const text = await readFile(file, 'utf8').catch(absent);
+  return text === undefined ? undefined : JSON.parse(text);
+}
+
+/**
+ * Stop the xcodebuild a gone daemon left on the simulator. `before` is the stopped daemon's lease,
+ * for an exit that removed it. `left` says why a runner may still be there.
+ */
+async function stopDetachedRunner(udid, before) {
+  const lease = (await readRunnerLease(udid)) ?? before;
+  if (!lease?.runnerPid) return {};
+  const { ownerPid, ownerStartTime, runnerPid, runnerStartTime } = lease;
+  const comparable = (startTime) => /^posix:\d+$/u.test(startTime ?? '');
+  const runner = await processAt(runnerPid);
+  if (!runner || (comparable(runnerStartTime) && runnerStartTime !== runner.startTime)) return {};
+  const isRunner = RUNNER_COMMAND.test(runner.command);
+  if (!comparable(runnerStartTime))
+    return isRunner ? { left: `xcodebuild ${runnerPid} cannot be verified as its runner` } : {};
+  if (!isRunner) return { left: `its runner ${runnerPid} is not xcodebuild` };
+  const owner = await processAt(ownerPid);
+  if (owner && (!comparable(ownerStartTime) || ownerStartTime === owner.startTime))
+    return { left: `xcodebuild ${runnerPid} belongs to running daemon ${ownerPid}` };
+  // A daemon adopts a detached runner by rewriting its lease, so nothing runs between this read and
+  // the signal. agent-device's own lease lock is private to it, and it leaves stale ones behind.
+  const current = await readRunnerLease(udid);
+  if (current && (current.ownerPid !== ownerPid || current.runnerPid !== runnerPid))
+    return { left: `daemon ${current.ownerPid} took over the runner lease` };
+  if (!(await stopDaemon(runnerPid, RUNNER_EXIT_WAIT_MS)))
+    return { left: `detached xcodebuild ${runnerPid} still runs after SIGTERM` };
+  return { stopped: `stopped detached xcodebuild ${runnerPid}` };
+}
+
 /**
  * Free `request.simulator` of agent-device claims: stop the detached daemon that holds it and no
- * other device, then let agent-device settle the claim. `outcome` is `free` when no claim on it is
- * left, `held` when one is, and `skipped` when claims could not be inspected here.
+ * other device, let agent-device settle the claim, and stop the XCTest runner that daemon detached.
+ * `outcome` is `free` when no claim and no runner is left, `held` when one is, and
+ * `skipped` when claims could not be inspected here.
  */
 export async function main(request) {
   const stopped = [];
@@ -220,6 +268,7 @@ export async function main(request) {
   const heldBy = (claims) =>
     claims.filter((claim) => claim?.deviceId.toLowerCase() === udid.toLowerCase());
   if (!claims) return answer('held', 'the device claims kept changing while they were read');
+  const lease = await readRunnerLease(udid);
   const reasons = [];
   for (const claim of heldBy(claims)) {
     const refusal = await stopOwner(claims, claim, stopped);
@@ -236,7 +285,11 @@ export async function main(request) {
       reasons.push(`agent-device release failed: ${messageOf(error).split('\n')[0]}`);
     }
   }
+  const claimed = heldBy(claims).some(({ pid }) => pid === lease?.ownerPid);
+  const runner = await stopDetachedRunner(udid, claimed ? lease : undefined);
+  if (runner.left) reasons.push(runner.left);
   const left = heldBy(claims).length ? await settledClaims(cliPath) : claims;
-  if (left?.every(Boolean) && !heldBy(left).length) return answer('free');
+  if (!runner.left && left?.every(Boolean) && !heldBy(left).length)
+    return answer('free', runner.stopped);
   return answer('held', reasons.join('; ') || 'a device claim could not be read or was left');
 }

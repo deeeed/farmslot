@@ -1,0 +1,1 @@
+- `farmslot doctor --nodes` lists what still blocks computer use on each Mac that allows it.

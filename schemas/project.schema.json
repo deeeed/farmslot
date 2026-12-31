@@ -288,6 +288,14 @@
         }
       }
     },
+    "computer_use": {
+      "type": "object",
+      "description": "ADR-090: apps and tools a recipe may drive on a Mac, by profile id. A runtime capability provider names one profile through a node-tool action.",
+      "patternProperties": {
+        "^[a-z][a-z0-9-]*$": { "$ref": "#/$defs/computer_use_profile" }
+      },
+      "additionalProperties": false
+    },
     "runtime_capabilities": {
       "type": "object",
       "description": "Project-owned proof resources discoverable and leaseable after core prepare.",
@@ -2430,8 +2438,107 @@
         }
       }
     },
+    "computer_use_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed_apps", "allowed_tools", "expires_after", "idle_timeout"],
+      "properties": {
+        "allowed_apps": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The only apps this profile may launch, read or send input to.",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["bundle_id"],
+                "properties": {
+                  "bundle_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["executable"],
+                "properties": {
+                  "executable": {
+                    "type": "string",
+                    "pattern": "^\\{\\{repo\\}\\}/.+\\.app/Contents/MacOS/[^/]+$",
+                    "description": "An app this project builds, inside the slot checkout."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "allowed_tools": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "launch_app",
+              "list_windows",
+              "get_window_state",
+              "click",
+              "type_text",
+              "press_key",
+              "set_value",
+              "scroll",
+              "kill_app"
+            ]
+          }
+        },
+        "desktop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "display": { "const": false } }
+        },
+        "expires_after": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,4}(s|m)$",
+          "description": "Longest one lease may run. The machine's own limit (15m dedicated, 5m attended) still applies."
+        },
+        "idle_timeout": { "type": "string", "pattern": "^[1-9][0-9]{0,4}(s|m)$" },
+        "preconditions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "audio_input": {
+              "type": "boolean",
+              "description": "Refuse the lease when the Mac has no audio input device."
+            },
+            "microphone": {
+              "type": "boolean",
+              "description": "The app needs Microphone permission. The node cannot read that grant, so it is reported and not enforced."
+            }
+          }
+        }
+      }
+    },
     "runtime_capability_action_ref": {
       "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "tool", "profile", "action"],
+          "properties": {
+            "kind": {
+              "const": "node-tool"
+            },
+            "tool": {
+              "const": "computer-use"
+            },
+            "profile": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "action": {
+              "enum": ["start", "status", "stop"]
+            }
+          }
+        },
         {
           "type": "object",
           "additionalProperties": false,

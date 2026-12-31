@@ -352,6 +352,9 @@ export const Methods = {
   RESOURCE_DEVICE_INVENTORY: 'resource.device.inventory',
   // Interactive device control (ADR-081)
   DEVICE_INVENTORY_FLEET: 'device.inventory.fleet',
+  COMPUTER_USE_INSTALL: 'computerUse.install',
+  COMPUTER_USE_APPROVE: 'computerUse.approve',
+  COMPUTER_USE_REVOKE: 'computerUse.revoke',
   DEVICE_CONTROL_TAKE_OVER: 'device.control.takeOver',
   DEVICE_CONTROL_RELEASE: 'device.control.release',
   DEVICE_INPUT: 'device.input',

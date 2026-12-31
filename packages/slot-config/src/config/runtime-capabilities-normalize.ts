@@ -25,6 +25,14 @@ function normalizeCapabilityActionRef(ref: RawRuntimeCapabilityActionRef) {
       action: ref.action as 'boot' | 'health' | 'shutdown' | 'relaunch',
     };
   }
+  if (ref.kind === 'node-tool') {
+    return {
+      kind: 'node-tool' as const,
+      tool: 'computer-use' as const,
+      profile: ref.profile!,
+      action: ref.action as 'start' | 'status' | 'stop',
+    };
+  }
   return {
     kind: 'slot-action' as const,
     actionId: 'action_id' in ref ? ref.action_id! : '',

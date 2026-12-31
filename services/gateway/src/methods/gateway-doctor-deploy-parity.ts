@@ -193,6 +193,27 @@ export function captureStreamChecks(reports: readonly NodeParityReport[]): Gatew
   });
 }
 
+/** Whether a Mac whose pool allows computer use can take a lease (ADR-090). */
+export function computerUseChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
+  return reports.flatMap(({ machine }) => {
+    const health = getMachineHealth(machine)?.computerUse;
+    if (!health || health.policy === 'off') return [];
+    const detail = health.blockers.length
+      ? health.blockers.join(' ')
+      : `cua-driver ${health.version}, ${health.policy}`;
+    return [
+      {
+        // The CLI reads the machine from the id, as for `probe:<machine>`.
+        id: `computer-use:${machine}`,
+        label: 'Computer use',
+        ok: true,
+        ...(health.status === 'ready' ? {} : { warn: true }),
+        detail: `${machine}: ${health.status}: ${detail}`,
+      },
+    ];
+  });
+}
+
 /** Why this node's provider is not an installed, versioned package, or undefined when it is. */
 function providerPinProblem(machine: string, probed: ProviderRootProbe): string | undefined {
   const { request, fact } = probed;

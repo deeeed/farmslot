@@ -5,6 +5,7 @@ export * from './auth-github.js';
 export * from './backlog.js';
 export * from './chat.js';
 export * from './clip.js';
+export * from './computer-use.js';
 export * from './config.js';
 export * from './copilot.js';
 export * from './copilot-persona.js';

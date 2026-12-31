@@ -8,6 +8,8 @@ import WebSocket from 'ws';
 import { expandTilde } from '@farmslot/capabilities/fs-watch';
 import {
   type Frame,
+  NODE_COMPUTER_USE_CHANGED,
+  NODE_COMPUTER_USE_METHODS,
   NODE_DEVICE_METHODS,
   NODE_LINK_LIMITS,
   type NodeFsChangedPayload,
@@ -88,6 +90,7 @@ import {
   stopAllWorkspaceWatches,
   stopWorkspaceWatch,
 } from './commands/workspace-watch.js';
+import { computerUseHome, ComputerUseRpc } from './computer-use/rpc.js';
 import { NodeLinkAgent } from './link/agent.js';
 import { offersNodeLink } from './link/offer.js';
 import { NODE_LINK_CAPABILITIES } from './link/operations.js';
@@ -129,6 +132,23 @@ const sendTerminalInputOnce = createTerminalInputWriter(
   sharedPaneInputSequenceTracker,
 );
 const scrollTerminalPane = createTerminalScroller(tmux.tmuxOutput);
+
+const computerUse = new ComputerUseRpc(computerUseHome(farmPaths), (health) => {
+  if (ws?.readyState !== WebSocket.OPEN) return;
+  const payload = { machine: MACHINE_NAME, health };
+  ws.send(JSON.stringify({ type: 'event', event: NODE_COMPUTER_USE_CHANGED, payload }));
+});
+
+/** Requests whose own module reads the parameters. */
+const toolRpc = new Map<
+  string,
+  (method: string, params: Record<string, unknown>) => Promise<unknown>
+>([
+  ...Object.values(NODE_DEVICE_METHODS).map((method) => [method, handleDeviceRpc] as const),
+  ...Object.values(NODE_COMPUTER_USE_METHODS).map(
+    (method) => [method, computerUse.handle.bind(computerUse)] as const,
+  ),
+]);
 
 const drain = new NodeDrain();
 const execConnections = new Map<WebSocket, ExecRequests>();
@@ -262,6 +282,9 @@ function connect(): void {
     stopAllWorkspaceWatches();
     stopMetricsSubscription();
     void stopAllDeviceControl();
+    computerUse
+      .abandon('link-lost')
+      .catch((error: Error) => console.error(`[computer-use] ${error.message}`));
     stopAllCaptures();
     stopAllResourceWatches();
     stopStorageWatch();
@@ -1033,13 +1056,6 @@ async function handleRequest(
         sendResponse(frame.id, true, await handleScreenRpc(frame.method, params, screenTransport));
         break;
 
-      case NODE_DEVICE_METHODS.start:
-      case NODE_DEVICE_METHODS.input:
-      case NODE_DEVICE_METHODS.stop:
-      case NODE_DEVICE_METHODS.tool:
-        sendResponse(frame.id, true, await handleDeviceRpc(frame.method, params));
-        break;
-
       case 'resource.watch.start': {
         const slotId = requireString(params, 'slotId');
         const count = watchResourcesFor(slotId, params.resources as WatchInstruction[]);
@@ -1071,8 +1087,11 @@ async function handleRequest(
         break;
       }
 
-      default:
-        sendResponse(frame.id, false, undefined, `Unknown method: ${frame.method}`);
+      default: {
+        const handler = toolRpc.get(frame.method);
+        if (handler) sendResponse(frame.id, true, await handler(frame.method, params));
+        else sendResponse(frame.id, false, undefined, `Unknown method: ${frame.method}`);
+      }
     }
   } catch (err) {
     const error = err as NodeJS.ErrnoException & { details?: unknown };
@@ -1104,6 +1123,9 @@ async function shutdown(): Promise<void> {
   await Promise.all([...execConnections.values()].map((requests) => requests.close()));
   stopScreenControlServer();
   await stopAllDeviceControl();
+  await computerUse
+    .abandon('node-stopped')
+    .catch((error: Error) => console.error(`[computer-use] ${error.message}`));
   stopAllCaptures();
   // The service manager leaves this process group alone (AbandonProcessGroup, KillMode=process):
   // capture helpers must have exited, by SIGTERM or the SIGKILL after their grace, before we do.
@@ -1135,6 +1157,11 @@ sweepOwnedScrcpyForwards().then(
       `[screen] scrcpy-forward-sweep-failed ${err instanceof Error ? err.message : String(err)}`,
     ),
 );
+
+// A driver this service started before a crash is still running: macOS launched it, not us.
+await computerUse
+  .sweep()
+  .catch((error: Error) => console.error(`[computer-use] startup sweep: ${error.message}`));
 
 await nativeSessions.prepareRuntime();
 connect();

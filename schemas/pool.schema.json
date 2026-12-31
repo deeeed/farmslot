@@ -154,6 +154,18 @@
         }
       }
     },
+    "computer_use": {
+      "type": "object",
+      "description": "ADR-090: what runs may do with this Mac's screen. Omit for off.",
+      "additionalProperties": false,
+      "required": ["policy"],
+      "properties": {
+        "policy": {
+          "enum": ["dedicated", "attended", "off"],
+          "description": "dedicated: any run may lease the screen for up to 15 minutes. attended: a person approves each interactive run, up to 5 minutes. off: never."
+        }
+      }
+    },
     "dispatch_priority": {
       "type": "integer",
       "minimum": -9007199254740991,

@@ -33,6 +33,7 @@ import {
 import {
   buildShaChecks,
   captureStreamChecks,
+  computerUseChecks,
   gatewayNativeHostChecks,
   nativeHostSkewChecks,
   providerRootChecks,
@@ -472,6 +473,7 @@ export async function nodeParitySection(
             ...workerCliChecks(reports),
             ...nativeHostSkewChecks(reports),
             ...captureStreamChecks(reports),
+            ...computerUseChecks(reports),
           ]
         : [
             {

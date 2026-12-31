@@ -1,6 +1,9 @@
 // resources.ts — Resources, machine pause, runtime capabilities/posture, and recipe routes
 
 import {
+  type ComputerUseApproveParams,
+  type ComputerUseInstallParams,
+  type ComputerUseRevokeParams,
   type DeviceInventoryParams,
   type MachinePauseExecuteParams,
   type MachinePausePreviewParams,
@@ -29,6 +32,11 @@ import {
   type RuntimePostureStatusParams,
 } from '@farmslot/protocol';
 
+import {
+  computerUseApprove,
+  computerUseInstall,
+  computerUseRevoke,
+} from '../../computer-use/methods.js';
 import {
   machinePauseExecute,
   machinePausePreview,
@@ -65,6 +73,7 @@ import {
   runtimePosturePreview,
   runtimePostureStatus,
 } from '../../methods/runtime-posture.js';
+import { personAuthority } from '../../security/person-request.js';
 import { currentSessionPrincipal } from '../../security/work-originator.js';
 
 import type { DomainRouteTable } from './types.js';
@@ -104,6 +113,14 @@ export const resourcesRoutes: DomainRouteTable = {
   [Methods.RUNTIME_POSTURE_STATUS]: (p) => runtimePostureStatus(p as RuntimePostureStatusParams),
   [Methods.RUNTIME_POSTURE_PREVIEW]: (p) => runtimePosturePreview(p as RuntimePosturePreviewParams),
   [Methods.RUNTIME_POSTURE_APPLY]: (p) => runtimePostureApply(p as RuntimePostureApplyParams),
+
+  // Computer use (ADR-090)
+  [Methods.COMPUTER_USE_INSTALL]: (p) => computerUseInstall(p as ComputerUseInstallParams),
+  [Methods.COMPUTER_USE_APPROVE]: (p, ctx) => {
+    personAuthority(ctx.authRuntime, ctx.state, 'allow computer use');
+    return computerUseApprove(p as ComputerUseApproveParams);
+  },
+  [Methods.COMPUTER_USE_REVOKE]: (p) => computerUseRevoke(p as ComputerUseRevokeParams),
 
   // Recipes
   [Methods.RECIPE_RERUN]: (p, { emit }) => recipeRerun(p as RecipeRerunParams, emit),

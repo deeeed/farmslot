@@ -73,6 +73,11 @@
       "import": "./dist/runtime/cdp-trace.js",
       "default": "./dist/runtime/cdp-trace.js"
     },
+    "./runtime/computer-use": {
+      "types": "./dist/runtime/computer-use.d.ts",
+      "import": "./dist/runtime/computer-use.js",
+      "default": "./dist/runtime/computer-use.js"
+    },
     "./runtime/react-native-bridge": {
       "types": "./dist/runtime/react-native-bridge.d.ts",
       "import": "./dist/runtime/react-native-bridge.js",

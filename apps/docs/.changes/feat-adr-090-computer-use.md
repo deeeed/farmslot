@@ -1,0 +1,1 @@
+- The gateway API reference lists `computerUse.install`, `computerUse.approve` and `computerUse.revoke`.

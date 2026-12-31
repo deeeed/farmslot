@@ -8,17 +8,16 @@ import {
   type NativeSourceReceipt,
   NativeSourceUnavailable,
 } from '@farmslot/agent-runtime/native/observation';
-import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
 import {
   type AuthenticationRef,
   chatActionRejectCode,
-  decodeNodeFrameV2,
   DeviceControlRefusal,
   type EventFrame,
   Events,
   type FleetStatus,
   type GatewayAuthConnectParams,
   Methods,
+  NODE_COMPUTER_USE_CHANGED,
   NODE_FRAME_MAGIC,
   NODE_FRAME_V2_MAGIC,
   NodeLinkFailure,
@@ -43,6 +42,7 @@ import {
 import { tryDispatchNext } from './backlog/dispatch-queue.js';
 import { autoDispatchBacklogReady, listBacklogItems } from './backlog/store.js';
 import { ChatActionRejectError } from './chat/chat-actions.js';
+import { acceptComputerUseHealth } from './computer-use/health.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
 import { endControlOfSocket } from './device-control/control-sessions.js';
@@ -124,11 +124,10 @@ import {
 import { handleReviewFsChanged } from './review/orchestrator.js';
 import { invalidateReviewProgressForMachine } from './review/progress.js';
 import { resolveNativeExecutionNode } from './runners/native/node.js';
+import { handleNodeBinaryFrame } from './runtime/node-binary-frame.js';
 import { onPtyExit, unsubscribeAllPty } from './runtime/pty-stream.js';
 import {
   cleanupAgentScreenSessions,
-  ingestNodeFrame,
-  ingestNodeFrameV2,
   startScreenReaper,
   startScreenRelaunchWatcher,
 } from './runtime/screen-session.js';
@@ -206,6 +205,7 @@ const nodePushEvents = new Map<string, (ws: WebSocket, payload: unknown) => void
   ['node.resource.changed', acceptNodeResourceChange],
   ['node.tmux.workers.changed', acceptWorkerObservation],
   ['node.storage.changed', acceptNodeStorageEvent],
+  [NODE_COMPUTER_USE_CHANGED, acceptComputerUsePush],
   ['node.native.host', acceptNodeHostState],
 ]);
 let activeAuthRuntime: GatewayAuthRuntime | null = null;
@@ -677,7 +677,14 @@ function admitNodeFrame(
 }
 
 function acceptMetricsPush(ws: WebSocket, payload: unknown): void {
-  const machine = acceptNodeMetrics(ws, payload as Parameters<typeof acceptNodeMetrics>[1]);
+  broadcastMachineHealth(acceptNodeMetrics(ws, payload as Parameters<typeof acceptNodeMetrics>[1]));
+}
+
+function acceptComputerUsePush(ws: WebSocket, payload: unknown): void {
+  broadcastMachineHealth(acceptComputerUseHealth(ws, payload));
+}
+
+function broadcastMachineHealth(machine: string | undefined): void {
   if (machine === undefined) return;
   broadcast({
     type: 'event',
@@ -685,19 +692,6 @@ function acceptMetricsPush(ws: WebSocket, payload: unknown): void {
     payload: { machine, health: getMachineHealth(machine) },
     seq: ++eventSeq,
   });
-}
-
-function handleNodeBinaryFrame(raw: Buffer, source: WebSocket): void {
-  // Envelopes decoded by the shared codecs — the same source of truth the node encodes with.
-  if (raw[0] === NODE_FRAME_V2_MAGIC) {
-    const frame = decodeNodeFrameV2(raw);
-    if (frame) ingestNodeFrameV2(frame, source);
-    return;
-  }
-  const decoded = decodeNodeFrame(raw);
-  if (!decoded) return;
-  const { slotId, payload, keyFrame, width, height } = decoded;
-  ingestNodeFrame(slotId, payload, keyFrame, width, height, source);
 }
 
 /** The connection is admitted. Clients read the fleet themselves; nothing reads this payload. */

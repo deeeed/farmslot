@@ -389,6 +389,8 @@ export interface MachineHealth {
   machine: string;
   providerCliHealth?: ProviderCliHealth[];
   workerCliHealth?: WorkerCliHealth;
+  /** Absent until the node was probed; `policy: off` machines are never probed. */
+  computerUse?: import('./computer-use.js').NodeComputerUseHealth;
   online: boolean;
   capabilities?: RecipeRuntimeCapabilityDeclaration[];
   system?: NodeSystemMetrics;

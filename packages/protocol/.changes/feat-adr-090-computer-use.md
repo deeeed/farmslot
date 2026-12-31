@@ -1,0 +1,2 @@
+- Projects can declare `computer_use` profiles, a pool file can set `computer_use.policy`, and `MachineHealth.computerUse` reports whether a Mac's screen can be used, by whom and what blocks it (ADR-090).
+- New admin methods `computerUse.install`, `computerUse.approve` and `computerUse.revoke`, and a `node-tool` action kind for runtime capability providers.
