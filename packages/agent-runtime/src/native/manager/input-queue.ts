@@ -112,7 +112,7 @@ export function readSessionAttachment(
   if (info.workerManaged) {
     if (!worker) throw new Error('A worker attachment is read through its pinned run context');
     assertWorkerLease(state, owner, id, worker.generation, worker.leaseId);
-    const waiting = [...commands.values()].some(
+    const waiting = [...commands.queuedValues()].some(
       (command) =>
         command.leaseId === worker.leaseId &&
         isNativeReceiptActivelyQueued(command) &&
