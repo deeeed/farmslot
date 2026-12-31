@@ -15,6 +15,7 @@ test('package exports expose stable public harness subpaths', async () => {
   const appLifecycle = await dynamicImport('@farmslot/recipe-runner/adapters/app-lifecycle');
   const cdp = await dynamicImport('@farmslot/recipe-runner/runtime/cdp');
   const cdpTrace = await dynamicImport('@farmslot/recipe-runner/runtime/cdp-trace');
+  const computerUse = await dynamicImport('@farmslot/recipe-runner/runtime/computer-use');
   const cli = await dynamicImport('@farmslot/recipe-runner/cli');
   const cliSupport = await dynamicImport('@farmslot/recipe-runner/cli/support');
 
@@ -35,6 +36,7 @@ test('package exports expose stable public harness subpaths', async () => {
   ]) {
     assert.equal(typeof cdpTrace[helper], 'function', helper);
   }
+  assert.equal(typeof computerUse.createComputerUseTransport, 'function');
   assert.equal(typeof cli.runRecipeRunnerCli, 'function');
   assert.equal(typeof cliSupport.validateRecipeCliInput, 'function');
   assert.equal(root.runRecipeRunnerCli, undefined);

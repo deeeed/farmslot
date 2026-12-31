@@ -1,0 +1,1 @@
+- `@farmslot/recipe-runner/runtime/computer-use` exports `createComputerUseTransport`: the standard `ui.*` actions on a native Mac app, through the run's computer-use lease. It writes `computer-use.json` with the driver hash, each action and the focus result.
