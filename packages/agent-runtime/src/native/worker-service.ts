@@ -49,6 +49,11 @@ function decodeWorkerRequest(method: string, owner: string, params: Record<strin
   }
 }
 
+function requiredEvalCapsule(version: unknown): number | undefined {
+  if (version === undefined || typeof version === 'number') return version;
+  throw new NativeSessionMethodError('INVALID_PARAMS', 'Expected an eval capsule version');
+}
+
 /** Private execution-node operation. The gateway derives launch settings from its run/slot config. */
 export async function routeNativeWorkerSession(
   client: NativeSessionClient,
@@ -76,9 +81,7 @@ export async function routeNativeWorkerSession(
     };
   }
   const request = decodeWorkerRequest(method, owner, params);
-  const evalCapsule = params.evalCapsuleVersion;
-  if (evalCapsule !== undefined && typeof evalCapsule !== 'number')
-    throw new NativeSessionMethodError('INVALID_PARAMS', 'Expected an eval capsule version');
+  const evalCapsule = requiredEvalCapsule(params.evalCapsuleVersion);
   try {
     if (request.method === NATIVE_WORKER_COMPACT)
       return await client.compact(
