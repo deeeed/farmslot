@@ -205,12 +205,19 @@ async function selectWindow(
   for (let check = 1; ; check += 1) {
     const windows = await findWindows(host.path, device.name, signal);
     const states: MirrorState[] = [];
+    let failure: unknown;
     for (const window of windows) {
       const target: WindowTarget = { kind: 'window-id', windowId: window.id };
       const mirror = windowMirror(host.path, target, device.id, signal);
-      const state = await mirror();
-      if (state === 'live') return { kind: 'window', target, recorder: host.recorder, mirror };
-      states.push(state);
+      try {
+        const state = await mirror();
+        if (state === 'live') return { kind: 'window', target, recorder: host.recorder, mirror };
+        states.push(state);
+      } catch (error) {
+        if (signal?.aborted || error instanceof SimulatorScreenError) throw error;
+        // This window may have closed since it was listed; another one can still be live.
+        failure ??= error;
+      }
     }
     const [window] = windows;
     if (!window)
@@ -218,6 +225,7 @@ async function selectWindow(
         kind: 'native',
         reason: 'The selected simulator has no visible capture window.',
       };
+    if (!states.length) throw failure;
     const dead = !states.includes('unclear');
     if (!forRecording || check === MIRROR_CHECKS)
       return {
@@ -262,6 +270,7 @@ async function mirrorLoss(
   active: ActiveVideoRecording,
 ): Promise<string | undefined> {
   let last: MirrorState | Error = 'unclear';
+  let dead = false;
   for (let check = 1; check <= MIRROR_CHECKS; check += 1) {
     if (check > 1) await delay(MIRROR_RECHECK_MS / 2);
     try {
@@ -271,10 +280,12 @@ async function mirrorLoss(
       last = error instanceof Error ? error : new Error(String(error));
     }
     if (last === 'live') return undefined;
+    // Only a live window afterwards disproves a loss that was seen.
+    dead ||= last === 'dead';
     // Each unanswered screenshot already waited for its full timeout.
     if (last instanceof SimulatorScreenError && check > 1) break;
   }
-  if (last === 'dead')
+  if (dead)
     return "the simulator's window no longer showed the simulator's screen when the recording ended";
   if (last instanceof SimulatorScreenError)
     return `the recorded window could not be checked when the recording ended: ${last.message}`;

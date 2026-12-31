@@ -42,6 +42,12 @@ for (const [name, bottom] of [
     assert.equal(mirrorState(window, screen), 'unclear');
   });
 
+test('does not trust a frozen window that still shows a list the simulator no longer has', () => {
+  const { width, height, data } = image('screen-text');
+  data.fill(242, 217 * width * 4, 455 * width * 4);
+  assert.equal(mirrorState(image('window-live-text'), { width, height, data }), 'unclear');
+});
+
 for (const [name, [left, top, across, down]] of [
   ['footer block', [0, 325, 1206, 2297]],
   ['full-height panel', [52, 0, 1102, 2622]],

@@ -32,6 +32,8 @@ const DEAD = 0.3;
 const LIVE_BAND = 0.25;
 /** Share of a band's pixels with detail from which the band counts. */
 const DETAILED_BAND = 0.03;
+/** Share of a band's width left out at each side when looking for detail. */
+const SIDE_SHARE = 0.04;
 /** Luminance difference (0-255) that counts as detail. */
 const DETAIL = 4;
 /** The screen needs detail in this many cells of a grid: a lone logo or panel fits many windows. */
@@ -204,22 +206,35 @@ function hasDetail(screen: Gray): boolean {
   return cells.size >= MIN_DETAILED_CELLS;
 }
 
-/** Lowest correlation among the bands of the screen that have detail. */
+/**
+ * Lowest correlation among the bands where the screen or the window has detail: content that only
+ * one of them shows makes its band 0.
+ */
 function weakestBand(image: Gray, template: Gray, { x, y }: Placement): number {
   const { width } = template;
   let weakest = 1;
   for (let band = 0; band < GRID.rows; band += 1) {
     const top = Math.round((band * template.height) / GRID.rows);
     const bottom = Math.round(((band + 1) * template.height) / GRID.rows);
-    const data = template.data.subarray(top * width, bottom * width);
-    const detailed = data.reduce((count, value) => count + (Math.abs(value) >= DETAIL ? 1 : 0), 0);
-    if (detailed < data.length * DETAILED_BAND) continue;
-    weakest = Math.min(
-      weakest,
-      correlation(image, { data, width, height: bottom - top }, x, y + top),
-    );
+    const part = {
+      data: template.data.subarray(top * width, bottom * width),
+      width,
+      height: bottom - top,
+    };
+    if (!detailedBand(part, 0, 0, part) && !detailedBand(image, x, y + top, part)) continue;
+    weakest = Math.min(weakest, correlation(image, part, x, y + top));
   }
   return weakest;
+}
+
+/** Whether the area of `size` at x, y has detail, leaving out its sides, where the window's bezel may show. */
+function detailedBand(image: Gray, x: number, y: number, size: Gray): boolean {
+  const inset = Math.round(size.width * SIDE_SHARE);
+  let detailed = 0;
+  for (let row = y; row < y + size.height; row += 1)
+    for (let column = x + inset; column < x + size.width - inset; column += 1)
+      if (Math.abs(image.data[row * image.width + column]!) >= DETAIL) detailed += 1;
+  return detailed >= (size.width - 2 * inset) * size.height * DETAILED_BAND;
 }
 
 function search(

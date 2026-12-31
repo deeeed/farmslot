@@ -6,6 +6,8 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { PNG } from 'pngjs';
+
 import { clearSimctlListings } from '../src/devices.js';
 import { createIosSimulatorVideoRecorder } from '../src/simctl-video-recorder.js';
 
@@ -23,8 +25,11 @@ interface FixtureOptions {
   ignoreInterrupt?: boolean;
   noFirstFrame?: boolean;
   invalidInventory?: boolean;
-  /** What each window shows at every capture, by window ID; the last image repeats. Default: live. */
+  /** What each window shows at every capture, by window ID; the last image repeats and a missing
+   * one fails the capture. Default: live. */
   frames?: Record<number, string[]>;
+  /** What the simulator shows at each screenshot; the last image repeats. */
+  screens?: string[];
   /** Screenshots the simulator gives before it stops answering. */
   screenshots?: number;
   devices?: { udid: string; name: string; state: string }[];
@@ -63,7 +68,7 @@ setTimeout(()=>process.exit(90),15000);
     `#!${process.execPath}\n${common}
 if(args.includes('list')){if(cfg.invalidInventory){console.log('invalid inventory');process.exit(0)}let devices=cfg.devices??[{udid:'sim-1',name:'Own',state:'Booted'},{udid:'other',name:'Own-other',state:'Booted'}];if(args.includes('booted'))devices=devices.filter(d=>d.state==='Booted');console.log(JSON.stringify({devices:{test:devices}}));process.exit(0)}
 if(args.includes('getenv')){console.log('sim-1');process.exit(0)}
-if(args.includes('screenshot')){if(count('screenshots')>=(cfg.screenshots??Infinity))process.exit(1);fs.copyFileSync(path.join(${JSON.stringify(images)},'screen-text.png'),args.at(-1));process.exit(0)}
+if(args.includes('screenshot')){const taken=count('screenshots'),screens=cfg.screens??['screen-text'];if(taken>=(cfg.screenshots??Infinity))process.exit(1);fs.copyFileSync(path.resolve(${JSON.stringify(images)},screens[Math.min(taken,screens.length-1)]+'.png'),args.at(-1));process.exit(0)}
 if(!args.includes('recordVideo'))process.exit(8);
 if(cfg.nativeBusy){console.error('A recording is already in progress');process.exit(16)}
 fs.writeFileSync(path.join(dir,'native.pid'),String(process.pid));
@@ -406,4 +411,32 @@ test('a run cancelled during the window check starts no recording', darwin, asyn
   abort.abort();
   await assert.rejects(started);
   assert.equal(fs.existsSync(f.request.outputPath), false);
+});
+
+test('a loss that was seen still counts when the last check is unclear', darwin, async (t) => {
+  const f = fixture(t, {
+    windows: [hub],
+    frames: { 42: ['window-live-text', 'window-connecting'] },
+    screens: ['screen-text', 'screen-text', 'screen-text', 'blank'],
+  });
+  fs.writeFileSync(
+    path.join(f.dir, 'blank.png'),
+    PNG.sync.write(new PNG({ width: 230, height: 500 })),
+  );
+  const config = path.join(f.dir, 'config.json');
+  const text = fs.readFileSync(config, 'utf8');
+  fs.writeFileSync(config, text.replace('"blank"', JSON.stringify(path.join(f.dir, 'blank'))));
+  const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+  const result = await active.stop();
+  assert.match(String(result.interruption?.cause), /no longer showed/u);
+});
+
+test('a window that closes during the check does not hide the live one', darwin, async (t) => {
+  const f = fixture(t, {
+    windows: [hub, { ...hub, id: 43 }],
+    frames: { 42: ['closed'] },
+  });
+  const active = await createIosSimulatorVideoRecorder('sim-1').start(f.request);
+  const result = await active.stop();
+  assert.equal(result.segments[0]?.recorder?.mirrorWindowId, '43');
 });
