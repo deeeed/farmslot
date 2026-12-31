@@ -154,6 +154,18 @@ Recording defaults to `--max-size 1440 --max-fps 30`; explicit values override
 either default. `capture` and `stream` keep their lower-bandwidth defaults of
 `--max-size 720 --max-fps 15`.
 
+On macOS, `record` captures at the display's backing resolution, up to `--max-size`,
+and encodes H.264 High (then Main, then Baseline). A Simulator.app or DeviceHub.app
+window is cropped to the device screen, including in session snapshots. Finding the
+screen needs Accessibility permission; without it, or when the screen cannot be
+identified within about 1.5 seconds, the whole window is recorded. `--crop window` always records the whole
+window. The crop follows a resize or rotation within about a second, fitted into the
+MP4's first frame size.
+
+`record_start` reports `crop` (`content` or `window`), `geometryTrusted` and, when a
+simulator window could not be cropped, `untrustedReason`. A `geometry` event with the
+same trust fields follows each later crop change.
+
 `record --framed` keeps the MP4 writer running and accepts stdin control commands. This lets automation capture still-image proof from the same ScreenCaptureKit stream instead of starting a second capture against the same window.
 
 ```bash

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import CoreVideo
 import Foundation
@@ -267,6 +268,34 @@ final class StreamV2UnitTests: XCTestCase {
     }
 
     /// Frames read from a live Device Hub window (Xcode 27.2, iPhone 17, 438x946 pt).
+    func testRecordingCropIsInWindowPointsAtBackingResolution() throws {
+        // A tiled Device Hub window: 256x514 pt on a 2x display, screen at (18.5, 18.5) 219x477 pt.
+        let content = try XCTUnwrap(contentPixelRect(
+            contentPoints: CGRect(x: 18, y: 18, width: 219, height: 477), scale: 2, windowPixelWidth: 512, windowPixelHeight: 1028
+        ))
+        let geometry = SlotGeometry.make(windowPixelWidth: 512, windowPixelHeight: 1028, contentPixels: content, maxLongEdge: 1080)
+        XCTAssertEqual([geometry.outputWidth, geometry.outputHeight], [438, 954])
+        let rect = try XCTUnwrap(geometry.sourceRect(windowSize: CGSize(width: 256, height: 514)))
+        XCTAssertEqual(rect.minX, 18, accuracy: 0.001)
+        XCTAssertEqual(rect.minY, 18, accuracy: 0.001)
+        XCTAssertEqual(rect.width, 219, accuracy: 0.001)
+        XCTAssertEqual(rect.height, 477, accuracy: 0.001)
+        XCTAssertNil(SlotGeometry.make(windowPixelWidth: 512, windowPixelHeight: 1028, contentPixels: nil, maxLongEdge: 1080)
+            .sourceRect(windowSize: CGSize(width: 256, height: 514)))
+    }
+
+    func testRecordingBitRateHasATextFloorAndACeiling() {
+        XCTAssertEqual(recordingBitRate(width: 220, height: 514), 2_000_000)
+        XCTAssertEqual(recordingBitRate(width: 496, height: 1080), 5_356_800)
+        XCTAssertEqual(recordingBitRate(width: 4096, height: 4096), 16_000_000)
+    }
+
+    func testRecordCropFlagParsing() {
+        XCTAssertNil(parseArgs(["capture-helper", "record", "--window-id", "1"]).recordCropMode)
+        XCTAssertEqual(parseArgs(["capture-helper", "record", "--crop", "window"]).recordCropMode, CropMode.none)
+        XCTAssertEqual(parseArgs(["capture-helper", "record", "--crop", "content"]).recordCropMode, .content)
+    }
+
     func testDeviceHubContentIsTheScreenGroupOnly() {
         let window = CGSize(width: 438, height: 946)
         let iphone17 = 2622.0 / 1206.0
@@ -422,6 +451,80 @@ final class StreamV2UnitTests: XCTestCase {
         let p95 = percentile(Array(timings.dropFirst(3)), 95) ?? 0
         print("FrameCropper 1290x2796 -> \(plan.outputWidth)x\(plan.outputHeight) p50=\(percentile(timings, 50) ?? 0)ms p95=\(p95)ms")
         XCTAssertLessThan(p95, 100)
+    }
+
+    func testRecordingFallsBackToTheFirstProfileThatEncodes() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString).mp4")
+        let refusingHigh: ([String: Any], URL) async -> Bool = { settings, url in
+            let compression = settings[AVVideoCompressionPropertiesKey] as? [String: Any]
+            guard compression?[AVVideoProfileLevelKey] as? String != H264Profile.high.profileLevel as String else { return false }
+            return await encodesRecordingFrame(settings, at: url)
+        }
+        let fallback = try await encodableRecordingProfile(outputURL: url, width: 320, height: 640, maxFps: 30, encodes: refusingHigh)
+        XCTAssertEqual(fallback, .main)
+        let preferred = try await encodableRecordingProfile(outputURL: url, width: 320, height: 640, maxFps: 30)
+        XCTAssertEqual(preferred, .high)
+        // The file format accepts this size; the encoder does not.
+        let tooWide = recordingVideoSettings(width: 20_000, height: 64, maxFps: 30, profile: .high)
+        let encodesTooWide = await encodesRecordingFrame(tooWide, at: url)
+        XCTAssertFalse(encodesTooWide)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testEncoderProbeKeepsADirectoryAtTheOutputPath() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let snapshot = directory.appendingPathComponent("frame.png")
+        try Data("snapshot".utf8).write(to: snapshot)
+        let settings = recordingVideoSettings(width: 320, height: 640, maxFps: 30, profile: .high)
+        let encodes = await encodesRecordingFrame(settings, at: directory)
+        XCTAssertFalse(encodes)
+        do {
+            _ = try await encodableRecordingProfile(outputURL: directory, width: 320, height: 640, maxFps: 30)
+            XCTFail("a directory is not a recording path")
+        } catch {
+            XCTAssertTrue("\(error)".contains("cannot create"), "\(error)")
+        }
+        XCTAssertEqual(try Data(contentsOf: snapshot), Data("snapshot".utf8))
+    }
+
+    func testRecordingWaitsForTheDeviceScreenBeforeItStarts() async throws {
+        let moved = CGRect(x: 0, y: 0, width: 550, height: 400)
+        func start(lookups: [String?]) async throws -> (geometry: SlotGeometry, used: Int, frame: CGRect) {
+            var inputs = GeometryInputs(
+                scale: 2, cropMode: .content, udid: nil, device: nil, pid: 0, bundleIdentifier: nil,
+                windowFrame: CGRect(x: 0, y: 0, width: 100, height: 100)
+            )
+            var used = 0
+            let geometry = try await settledRecordGeometry(
+                &inputs, attempts: lookups.count, interval: .zero, windowFrame: { moved }
+            ) { _ in
+                defer { used += 1 }
+                return SlotGeometry.make(
+                    windowPixelWidth: 1100, windowPixelHeight: 800, contentPixels: nil, maxLongEdge: 1440,
+                    untrustedReason: lookups[used]
+                )
+            }
+            return (geometry, used, inputs.windowFrame)
+        }
+        let late = try await start(lookups: ["ax_frame_mismatch", "content_aspect_mismatch", nil, nil])
+        XCTAssertTrue(late.geometry.trusted)
+        XCTAssertEqual(late.used, 3)
+        XCTAssertEqual(late.frame, moved)
+        let never = try await start(lookups: ["ax_frame_mismatch", "ax_frame_mismatch"])
+        XCTAssertEqual(never.geometry.untrustedReason, "ax_frame_mismatch")
+        let denied = try await start(lookups: [DoctorCode.accessibilityNotTrusted, nil])
+        XCTAssertEqual(denied.used, 1)
+    }
+
+    func testResizeReplacesTheCropAtOnce() {
+        XCTAssertTrue(shouldApplyRecordCrop(changed: true, trusted: false, resized: true, missedLookups: 1))
+        // The same relative crop covers other window points once the size changes.
+        XCTAssertTrue(shouldApplyRecordCrop(changed: false, trusted: true, resized: true, missedLookups: 0))
+        XCTAssertFalse(shouldApplyRecordCrop(changed: true, trusted: false, resized: false, missedLookups: 1))
+        XCTAssertTrue(shouldApplyRecordCrop(changed: true, trusted: false, resized: false, missedLookups: 2))
+        XCTAssertFalse(shouldApplyRecordCrop(changed: false, trusted: true, resized: false, missedLookups: 0))
     }
 
     private func makeNV12(width: Int, height: Int, luma: (Int, Int) -> UInt8) throws -> CVPixelBuffer {

@@ -533,12 +533,8 @@
       "lines": 167,
       "complexity": 13
     },
-    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._renderVideoMarkers": {
-      "lines": 127,
-      "complexity": 8
-    },
     "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox.render": {
-      "lines": 326,
+      "lines": 321,
       "complexity": 42
     },
     "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox.updated": {
@@ -4154,7 +4150,7 @@
       "complexity": 77
     },
     "services/gateway/src/run-completion/output.ts::captureRunOutputNow": {
-      "lines": 193,
+      "lines": 191,
       "complexity": 31
     },
     "services/gateway/src/run-completion/output.ts::verifyRunOutputReview": {
@@ -4170,8 +4166,8 @@
       "complexity": 82
     },
     "services/gateway/src/run-completion/publication-artifacts.ts::postProcessPRBody": {
-      "lines": 140,
-      "complexity": 39
+      "lines": 125,
+      "complexity": 35
     },
     "services/gateway/src/run-completion/published-evidence-refresh.ts::refreshPublishedEvidenceLocked": {
       "lines": 184,

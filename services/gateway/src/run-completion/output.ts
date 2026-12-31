@@ -308,7 +308,7 @@ async function captureRunOutputNow(
     );
   else mirrorOptions.onEmptySource?.();
   const scanned = await timeCompletePhase('capture.scan', () =>
-    scanArtifacts(path.dirname(taskFile)),
+    scanArtifacts(path.dirname(taskFile), { acquiredMedia: acquisition.media }),
   );
   // A retried release must not replace what an earlier final retention kept (media can be
   // acquired straight into that bundle and its staging copy removed) with a capture of a
@@ -334,9 +334,7 @@ async function captureRunOutputNow(
       `Final result artifacts were not retained: ${unretained.map((artifact) => artifact.path).join(', ')} remain in the gateway task after an earlier final retention`,
     );
   }
-  const artifactsByPath = new Map(
-    [...scanned, ...acquisition.media].map((artifact) => [artifact.path, artifact]),
-  );
+  const artifactsByPath = new Map(scanned.map((artifact) => [artifact.path, artifact]));
   if (workerFinished || options.forPublication) {
     let selection: Awaited<ReturnType<typeof resolvePublicationManifest>> = null;
     try {

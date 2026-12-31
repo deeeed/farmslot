@@ -61,6 +61,16 @@ import {
   type MediaLightboxTextPreviewKind,
 } from './media-lightbox-preview-model.js';
 import { MD_CACHE_LIMIT, MediaLightboxState } from './media-lightbox-state.js';
+import {
+  type LightboxStep,
+  mediaLightboxStepStyles,
+  renderStepBookmarks,
+  renderStepControls,
+  renderStepPicker,
+  renderStepSubtitle,
+  renderStepTimeline,
+  videoLightboxSteps,
+} from './media-lightbox-steps.js';
 import { mediaLightboxStyles } from './media-lightbox-styles.js';
 import type { LightboxItem, LightboxPair, LightboxSelection } from './media-lightbox-types.js';
 
@@ -112,6 +122,11 @@ export class MediaLightbox extends MediaLightboxState {
   private _timelineAbort?: AbortController;
   private _resumeEvidencePlayback = false;
   @state() private _videoPlayError = '';
+  @state() private _subtitles = true;
+  /** The button last pressed with a pointer; `:focus-visible` turns on for it at the next key. */
+  private _clickedButton?: EventTarget;
+  /** The steps behind the clicked spot, while the viewer chooses one. */
+  @state() private _stepChoice: { itemUrl?: string; steps: LightboxStep[] } | null = null;
   private _pendingSeek?: { ms: number; itemUrl?: string; pause: boolean };
   private readonly _videoItemUrls = new WeakMap<HTMLVideoElement, string>();
 
@@ -304,6 +319,7 @@ export class MediaLightbox extends MediaLightboxState {
   }
 
   private _onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') this._clickedButton = undefined;
     if (e.defaultPrevented || !this.open || (this.embedded && !this.ownsKeys && !this._fullscreen))
       return;
     if (
@@ -346,22 +362,35 @@ export class MediaLightbox extends MediaLightboxState {
       e.preventDefault();
       this._imageCompareLayout = toggleBlinkCompareLayout(this._imageCompareLayout);
     } else if (e.key === ' ' || e.code === 'Space') {
-      if (this.mode === 'compare') {
-        const pair = this.pairs[this.pairIndex];
-        if (pair?.kind === 'image' && this._imageCompareLayout === 'blink') {
-          e.preventDefault();
-          this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
-          return;
-        }
-        if (!pair || pair.kind !== 'video') return;
-      } else {
-        const item = this.items[this.selectedIndex];
-        if (!item || !isVideoLightboxItem(item)) return;
-      }
-      e.preventDefault();
-      this._toggleVideoPlayback();
+      this._onSpace(e);
     }
   };
+
+  private _onModalClick(e: MouseEvent): void {
+    e.stopPropagation();
+    // A click made with the keyboard has no click count.
+    this._clickedButton = e.detail ? e.composedPath()[0] : undefined;
+  }
+
+  private _onSpace(e: KeyboardEvent): void {
+    // A button reached with the keyboard keeps its own Space; after a click, Space still plays.
+    const [target] = e.composedPath();
+    if (target instanceof HTMLButtonElement && target !== this._clickedButton) return;
+    if (this.mode === 'compare') {
+      const pair = this.pairs[this.pairIndex];
+      if (pair?.kind === 'image' && this._imageCompareLayout === 'blink') {
+        e.preventDefault();
+        this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
+        return;
+      }
+      if (!pair || pair.kind !== 'video') return;
+    } else {
+      const item = this.items[this.selectedIndex];
+      if (!item || !isVideoLightboxItem(item)) return;
+    }
+    e.preventDefault();
+    this._toggleVideoPlayback();
+  }
 
   private _zoomBy(delta: number) {
     this._zoom = Math.max(1, Math.min(4, Number((this._zoom + delta).toFixed(2))));
@@ -911,126 +940,88 @@ export class MediaLightbox extends MediaLightboxState {
     if (!state?.data)
       return html`<p class="ml-count">${state?.error ?? 'Loading recording frame index…'}</p>`;
     const timing = state.data;
-    const mediaDuration = this._primaryVideo()?.duration;
-    const mediaDurationMs =
-      Number.isFinite(mediaDuration) && mediaDuration && mediaDuration > 0
-        ? mediaDuration * 1000
-        : timing.durationMs;
-    const groups = state.model?.timelineGroups(timing.videoPath, undefined, mediaDurationMs) ?? [];
-    const uncertainty = timing.clock.latestZeroUnixMs - timing.clock.earliestZeroUnixMs;
-    return html`<details class="ml-video-markers" data-testid="video-markers" open>
-      <summary>Timeline (${groups.length} groups)</summary>
-      ${groups.map((group) => {
-        const expanded = this._timelineGroupOpen.get(group.id) ?? group.defaultOpen;
-        return html`<details
-          class="ml-marker-group ${group.failed ? 'failed' : ''}"
-          ?open=${expanded}
-          @toggle=${(event: Event) => {
-            const element = event.currentTarget;
-            if (!(element instanceof HTMLDetailsElement)) return;
-            const initial = !this._timelineGroupOpen.has(group.id);
-            this._timelineGroupOpen.set(group.id, element.open);
-            this.requestUpdate();
-            if (initial && element.open && group.firstFailureTraceIndex !== null)
-              void this.updateComplete.then(() =>
-                element
-                  .querySelector(`[data-marker-trace-index="${group.firstFailureTraceIndex}"]`)
-                  ?.scrollIntoView({ block: 'nearest' }),
-              );
-          }}
-        >
-          <summary>
-            <button
-              class="ml-btn"
-              data-testid="video-marker-group"
-              ?disabled=${group.startMs === null}
-              @click=${(event: Event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                const effect = state.model?.selectTimelineGroup(
-                  timing.videoPath,
-                  group.id,
-                  mediaDurationMs,
-                );
-                if (effect?.seekMs === null || effect?.seekMs === undefined) return;
-                this._appliedVideoMarker = this._evidenceCueKey();
-                this._pauseVideoPlayback();
-                this._scrubVideo(String(effect.seekMs / 1000));
-              }}
-            >
-              ${group.summary}
-            </button>
-            <small>${expanded ? 'Hide nodes' : 'Show nodes'}</small>
-          </summary>
-          <div class="ml-marker-list">
-            ${group.markers.map(
-              (marker) =>
-                html`<div
-                  class="ml-marker ${marker.ok ? '' : 'failed'}"
-                  data-marker-trace-index=${marker.traceIndex}
-                >
-                  <span
-                    >${marker.intent ?? marker.nodeId}<small
-                      >${marker.nodeId} ·
-                      ${marker.action}${marker.proves?.length
-                        ? ` · ${marker.proves.join(', ')}`
-                        : ''}</small
-                    ></span
-                  >
-                  ${(['start', 'end'] as const).map((phase) => {
-                    const bounds = phase === 'start' ? marker.startRangeMs : marker.endRangeMs;
-                    const seekMs =
-                      state.model?.markerSeekMs(
-                        timing.videoPath,
-                        marker.traceIndex,
-                        phase,
-                        mediaDurationMs,
-                      ) ?? null;
-                    const outside = seekMs === null;
-                    const frame = outside
-                      ? null
-                      : (state.model?.displayedFrameRangeMs(
-                          timing.videoPath,
-                          seekMs,
-                          mediaDurationMs,
-                        ) ?? null);
-                    return html`<button
-                      class="ml-btn"
-                      data-testid="video-marker"
-                      data-trace-index=${marker.traceIndex}
-                      data-phase=${phase}
-                      ?disabled=${outside}
-                      title=${outside
-                        ? 'Outside recorded footage'
-                        : `Action clock window ${bounds[0].toFixed(1)}–${bounds[1].toFixed(1)} ms. The displayed frame may precede the action result.`}
-                      @click=${() => this._seekMarker(marker, phase)}
-                    >
-                      ${phase}
-                      ${outside ? 'unrecorded' : formatEvidenceReviewVideoTime(seekMs / 1000)}
-                      ${frame
-                        ? html`<small
-                            >frame held
-                            ${formatEvidenceReviewVideoTime(
-                              frame[0] / 1000,
-                            )}–${formatEvidenceReviewVideoTime(frame[1] / 1000)}</small
-                          >`
-                        : nothing}
-                    </button>`;
-                  })}
-                </div>`,
-            )}
-          </div>
-        </details>`;
-      })}
-      <details class="ml-timing-info">
-        <summary>Timing details</summary>
-        <p class="ml-count">
-          ${timing.framesMs.length} decoded frames · clock calibration window
-          ${Math.ceil(uncertainty)} ms. Frame hold intervals describe visual sampling, separately
-          from clock precision.
-        </p>
-      </details>
-    </details>`;
+    const mediaDurationMs = this._mediaDurationMs(timing);
+    return renderStepTimeline({
+      model: state.model,
+      timing,
+      mediaDurationMs,
+      groupOpen: this._timelineGroupOpen,
+      onGroupToggle: (group, element) => {
+        const initial = !this._timelineGroupOpen.has(group.id);
+        this._timelineGroupOpen.set(group.id, element.open);
+        this.requestUpdate();
+        if (initial && element.open && group.firstFailureTraceIndex !== null)
+          void this.updateComplete.then(() =>
+            element
+              .querySelector(`[data-marker-trace-index="${group.firstFailureTraceIndex}"]`)
+              ?.scrollIntoView({ block: 'nearest' }),
+          );
+      },
+      onGroupSelect: (group) => {
+        const effect = state.model?.selectTimelineGroup(
+          timing.videoPath,
+          group.id,
+          mediaDurationMs,
+        );
+        if (effect?.seekMs === null || effect?.seekMs === undefined) return;
+        this._appliedVideoMarker = this._evidenceCueKey();
+        this._pauseVideoPlayback();
+        this._scrubVideo(String(effect.seekMs / 1000));
+      },
+      onMarkerSelect: (marker, phase) => this._seekMarker(marker, phase),
+    });
+  }
+
+  private _mediaDurationMs(timing: RecipeRecordingTimelineDocument): number {
+    const duration = this._primaryVideo()?.duration;
+    return Number.isFinite(duration) && duration ? duration * 1000 : timing.durationMs;
+  }
+
+  private _recordedSteps(): LightboxStep[] {
+    const { data: timing, model } = this._timelineState() ?? {};
+    if (!timing || !model) return [];
+    return videoLightboxSteps(model, timing, this._mediaDurationMs(timing), this.confine);
+  }
+
+  /** One bookmark under the pointer jumps; several ask which one. */
+  private _pickStep(steps: LightboxStep[]): void {
+    const [only] = steps;
+    if (steps.length === 1 && only) this._jumpToStep(only);
+    else this._stepChoice = { itemUrl: this._activeVideoItem()?.url, steps };
+  }
+
+  private _renderStepPicker() {
+    const choice = this._stepChoice;
+    const steps = choice?.itemUrl === this._activeVideoItem()?.url ? choice?.steps : undefined;
+    return renderStepPicker(steps ?? [], (step) => this._jumpToStep(step));
+  }
+
+  /** Jumps like a scrub: playback goes on past the step unless a criterion confines it. */
+  private _jumpToStep(step: LightboxStep): void {
+    this._stepChoice = null;
+    const model = this._timelineState()?.model;
+    if (this.confine && model?.selection?.claimId) {
+      this._seekMarker(step.marker, step.phase);
+      return;
+    }
+    if (this.confine && model?.selection) {
+      model.clearSelection();
+      const item = this._activeVideoItem();
+      this._appliedVideoMarker = `${item?.url}:${item?.initialTraceIndex}:${item?.initialTracePhase}`;
+    }
+    this._scrubVideo(String(step.seekMs / 1000));
+  }
+
+  private _renderSubtitle() {
+    return this._subtitles
+      ? renderStepSubtitle(this._recordedSteps(), this._videoTime * 1000, this._videoPaused)
+      : nothing;
+  }
+
+  /** The picture has stopped on a moment, by pausing or by landing a seek. */
+  private _settleVideo(event: Event): void {
+    this._syncVideoState(event.currentTarget as HTMLVideoElement);
+    this._reportMoment(event.currentTarget as HTMLVideoElement);
   }
 
   private _scrubVideo(value: string): void {
@@ -1066,6 +1057,14 @@ export class MediaLightbox extends MediaLightboxState {
     const RATES = [0.25, 0.5, 1, 2];
     const timeline = this._timelineState();
     const hasFrameIndex = Boolean(timeline?.data);
+    const steps = this._recordedSteps();
+    const jump = (step: LightboxStep) => this._jumpToStep(step);
+    const subtitles = {
+      shown: this._subtitles,
+      toggle: () => {
+        this._subtitles = !this._subtitles;
+      },
+    };
     const bands =
       duration > 0 && timeline?.data
         ? (timeline.model?.selection?.clips ?? []).filter(
@@ -1111,6 +1110,7 @@ export class MediaLightbox extends MediaLightboxState {
               </button>
             `,
           )}
+          ${renderStepControls(steps, time * 1000, compare ? null : subtitles, jump)}
           ${compare ? nothing : this._renderZoomToolbar()}
         </div>
         <div class="ml-video-scrub-row">
@@ -1136,10 +1136,14 @@ export class MediaLightbox extends MediaLightboxState {
               @input=${(event: Event) => this._scrubVideo((event.target as HTMLInputElement).value)}
               aria-label="Video timeline"
             />
+            ${renderStepBookmarks(steps, time * 1000, duration * 1000, (hit) =>
+              this._pickStep(hit),
+            )}
           </div>
           <span class="ml-count">
             ${formatEvidenceReviewVideoTime(time)} / ${formatEvidenceReviewVideoTime(duration)}
           </span>
+          ${this._renderStepPicker()}
         </div>
         ${this.hideTimeline ? this._renderVideoProblems() : this._renderVideoMarkers()}
       </div>
@@ -1182,7 +1186,7 @@ export class MediaLightbox extends MediaLightboxState {
           : `ml-backdrop ${this._maximized || this._fullscreen ? 'maximized' : ''}`}
         @click=${() => !this.embedded && this._close()}
       >
-        <div class="ml-modal" tabindex="0" @click=${(e: Event) => e.stopPropagation()}>
+        <div class="ml-modal" tabindex="0" @click=${this._onModalClick}>
           <div class="ml-header">
             <div>
               <div class="ml-purpose-row">
@@ -1351,16 +1355,10 @@ export class MediaLightbox extends MediaLightboxState {
                                 this._syncVideoState(event.currentTarget as HTMLVideoElement)}
                               @play=${(event: Event) =>
                                 this._syncVideoState(event.currentTarget as HTMLVideoElement)}
-                              @pause=${(event: Event) => {
-                                this._syncVideoState(event.currentTarget as HTMLVideoElement);
-                                this._reportMoment(event.currentTarget as HTMLVideoElement);
-                              }}
+                              @pause=${(event: Event) => this._settleVideo(event)}
                               @ratechange=${(event: Event) =>
                                 this._syncVideoState(event.currentTarget as HTMLVideoElement)}
-                              @seeked=${(event: Event) => {
-                                this._syncVideoState(event.currentTarget as HTMLVideoElement);
-                                this._reportMoment(event.currentTarget as HTMLVideoElement);
-                              }}
+                              @seeked=${(event: Event) => this._settleVideo(event)}
                               @ended=${(event: Event) =>
                                 this._finishEvidencePlayback(
                                   event.currentTarget as HTMLVideoElement,
@@ -1368,6 +1366,7 @@ export class MediaLightbox extends MediaLightboxState {
                               @error=${() => this._markVideoBroken(selectedIdx, item.url)}
                             ></video>`,
                           )}
+                          ${this._renderSubtitle()}
                         </div>
                         ${this._renderVideoControls(false)}
                       </div>
@@ -1484,7 +1483,7 @@ export class MediaLightbox extends MediaLightboxState {
         class=${`ml-backdrop ${this._maximized ? 'maximized' : ''}`}
         @click=${() => this._close()}
       >
-        <div class="ml-modal" tabindex="0" @click=${(e: Event) => e.stopPropagation()}>
+        <div class="ml-modal" tabindex="0" @click=${this._onModalClick}>
           <div class="ml-header">
             <div>
               <div class="ml-purpose">COMPARE · ${pair.kind.toUpperCase()}</div>
@@ -2161,7 +2160,12 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
     `;
   }
 
-  static styles = [mediaLightboxStyles, mediaLightboxHtmlStyles, acceptancePanelStyles];
+  static styles = [
+    mediaLightboxStyles,
+    mediaLightboxStepStyles,
+    mediaLightboxHtmlStyles,
+    acceptancePanelStyles,
+  ];
 }
 
 declare global {

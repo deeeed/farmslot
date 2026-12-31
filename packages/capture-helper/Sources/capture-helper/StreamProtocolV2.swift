@@ -62,7 +62,7 @@ enum FramedHeader {
     }
 }
 
-enum CropMode: String, Equatable {
+enum CropMode: String, Codable, Equatable {
     case content
     case none
 }

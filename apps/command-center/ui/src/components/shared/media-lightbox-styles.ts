@@ -374,7 +374,7 @@ export const mediaLightboxStyles = css`
     align-items: center;
   }
   .ml-video-shell .ml-video {
-    max-height: 68vh;
+    max-height: max(240px, calc(92vh - 345px));
     background: #000;
   }
   .ml-video-markers {

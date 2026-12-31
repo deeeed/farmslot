@@ -1,0 +1,1 @@
+- A recipe recording retained straight from its slot keeps its step timeline, so the viewer no longer reports "No verified recording timeline is available." Output captured before this change gets it on its next capture.
