@@ -26,6 +26,7 @@ import { reviewTmuxOperation, reviewTmuxSession } from '../runners/review-tmux.j
 import { getRun } from '../runs/store.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
 
+import type { PtyAttachOptions } from './pty-stream.js';
 import { type PaneInputRecord, tmuxPaneInputRecord } from './terminal-input-sequence.js';
 import {
   assertTmuxExitCopyModeResult,
@@ -34,6 +35,7 @@ import {
   tmuxExitCopyModeShellCommand,
   tmuxScrollShellCommand,
 } from './terminal-scroll.js';
+import { assertTerminalLinked } from './terminal-transport.js';
 
 export function isWorkspaceTerminal(
   params: Pick<SlotAgentTargetParams, 'slotId' | 'runId'>,
@@ -76,6 +78,23 @@ export async function resolveWorkspaceTerminal(params: SlotAgentTargetParams) {
     key: workspaceTerminalKey(run.id),
     session: run.transport === 'tmux' ? reviewTmuxSession(run) : reviewWorkspaceShellSession(run),
     local,
+  };
+}
+
+/** Attaches to a workspace terminal on its node, for as long as it stays the one resolved here. */
+export function linkedWorkspacePty(
+  params: SlotAgentTargetParams,
+  { run, session }: { run: Run; session: string },
+): PtyAttachOptions {
+  const { machine, workspaceId } = run.reviewWorkspace!;
+  return {
+    nodeId: machine,
+    assertCurrent: async () => {
+      assertTerminalLinked(machine);
+      const current = await resolveWorkspaceTerminal(params);
+      if (current.run.reviewWorkspace?.workspaceId !== workspaceId || current.session !== session)
+        throw new GatewayMethodError('STALE_AUTHORITY', 'Review workspace terminal changed');
+    },
   };
 }
 

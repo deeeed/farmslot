@@ -428,6 +428,7 @@ test('a connected node with its link turned off fails the program probe and term
   const { probeRemotePath } = await import('../run-engine/remote-probes.js');
   const terminal = await import('./terminal.js');
   const { terminalWorkerScroll, terminalWorkerSubscribe } = await import('./terminal-worker.js');
+  const { getLinkedPtyTarget } = await import('../runtime/pty-stream.js');
   const view = screen();
   const roleTerminal = { slotId: SLOT, interactive: true, cols: 80, rows: 24 };
   const opened = await withoutSsh(() => terminal.terminalSubscribe(roleTerminal, view.emit));
@@ -444,6 +445,11 @@ test('a connected node with its link turned off fails the program probe and term
     await terminal.terminalScroll({ slotId: SLOT, ...scroll });
   });
   assert.equal(paneMode(SLOT), '1');
+  // What an open terminal checks before each step and each output it delivers.
+  const authorities = [SLOT, `${worker.nodeId}:${worker.target}`].map(
+    (key) => getLinkedPtyTarget(key)!.assertCurrent!,
+  );
+  for (const assertCurrent of authorities) await assertCurrent();
   const poolFile = path.join(root, 'pool', `${MACHINE}.json`);
   const pool = JSON.parse(await readFile(poolFile, 'utf8'));
   await writeFile(poolFile, JSON.stringify({ ...pool, env: { FARMSLOT_NODE_LINK_ENABLED: '0' } }));
@@ -458,6 +464,7 @@ test('a connected node with its link turned off fails the program probe and term
       () => terminal.terminalScroll({ slotId: SLOT, bareSession: true, ...scroll }),
       () => terminalWorkerSubscribe({ worker, ...size }, () => undefined),
       () => terminalWorkerScroll({ worker, ...scroll }),
+      ...authorities.map((assertCurrent) => async () => assertCurrent()),
     ])
       await assert.rejects(attempt, { code: 'NODE_LINK_DISABLED' });
     // Nothing refused moved the scrolled pane.

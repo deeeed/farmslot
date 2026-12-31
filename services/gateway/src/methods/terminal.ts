@@ -75,11 +75,13 @@ import {
   tmuxResolvePaneIdShellCommand,
   tmuxScrollShellCommand,
 } from '../runtime/terminal-scroll.js';
+import { requireTerminalTransport, usableTerminalKey } from '../runtime/terminal-transport.js';
 import { sendKeys, snapshot, subscribe, unsubscribe } from '../runtime/tmux-stream.js';
 import { scrollWorkerTerminal } from '../runtime/worker-terminal-stream.js';
 import {
   exitWorkspaceCopyModeIfActive,
   isWorkspaceTerminal,
+  linkedWorkspacePty,
   resolveWorkspaceTerminal,
   scrollWorkspaceTerminal,
   workspacePaneInputRecord,
@@ -97,11 +99,6 @@ import {
   resolveLinkedSlotInputLanding,
   workspaceNodeLinkLanding,
 } from './terminal-linked.js';
-import {
-  linkedWorkspacePty,
-  requireTerminalTransport,
-  usableTerminalKey,
-} from './terminal-transport.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
 type HasPtyFn = (key: string) => boolean;
@@ -362,7 +359,7 @@ export async function terminalSubscribe(
       ptyHandler,
       params.cols,
       params.rows,
-      linked ? linkedWorkspacePty(run, session, () => resolveWorkspaceTerminal(params)) : {},
+      linked ? linkedWorkspacePty(params, { run, session }) : {},
     );
     emit('terminal.mode', {
       ...identity,

@@ -60,6 +60,12 @@ import {
   tmuxScrollShellCommand,
 } from '../runtime/terminal-scroll.js';
 import {
+  assertTerminalLinked,
+  requireTerminalTransport,
+  terminalLinkDisabled,
+  usableTerminalKey,
+} from '../runtime/terminal-transport.js';
+import {
   captureWorkerTerminal,
   resizeWorkerTerminal,
   scrollWorkerTerminal,
@@ -70,12 +76,6 @@ import {
 
 import { terminalDataPayload } from './terminal-frame.js';
 import { isLinkedPtyAuthorityCurrent, linkedPtyMatchesTarget } from './terminal-linked.js';
-import {
-  assertTerminalLinked,
-  requireTerminalTransport,
-  terminalLinkDisabled,
-  usableTerminalKey,
-} from './terminal-transport.js';
 import { assertTmuxWorkerControlAllowed } from './tmux-workers.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
@@ -144,9 +144,7 @@ function buildLinkedWorkerPtyOptions(worker: TmuxWorkerRef, pool: PoolConfig): P
   return {
     nodeId: worker.nodeId,
     assertCurrent: () => {
-      if (!usesNodeLink(worker.nodeId)) {
-        throw new GatewayMethodError('STALE_AUTHORITY', 'Worker terminal transport changed');
-      }
+      assertTerminalLinked(worker.nodeId);
       const currentNode = getNode(worker.nodeId);
       if (!currentNode || currentNode !== initialNode || !currentNode.observationAuthority?.()) {
         throw new NodeLinkFailure('STALE_SOCKET', 'Worker terminal node connection changed');
@@ -342,9 +340,9 @@ export async function terminalWorkerScroll(
   return runScrollInOrder(scrollScope, async () => {
     await assertTmuxWorkerControlAllowed(params.worker);
     const { nodeId } = params.worker;
-    const linked = usesNodeLink(nodeId);
     // A node without a pool file may scroll; one whose file the loader rejects keeps its setting.
     const pool = resolveMachinePoolConfig(await loadPoolConfigs(), nodeId);
+    const linked = usesNodeLink(nodeId);
     const local = !linked && pool !== null && isLocal(pool.host, pool.machine);
     if (pool || nodeLinkTurnedOff(nodeId)) requireTerminalTransport(nodeId, local, linked);
     let outcome: TerminalScrollOutcome;

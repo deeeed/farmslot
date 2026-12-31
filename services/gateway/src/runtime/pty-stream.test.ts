@@ -77,7 +77,19 @@ mock.module('node-pty', {
     },
   },
 });
-const { subscribePty, unsubscribePty, reinitTmuxSession } = await import('./pty-stream.js');
+/** Each PTY opened over the node link, and whether it was closed. */
+const linked: Array<{ nodeId: string; closed: boolean }> = [];
+mock.module('../fleet/node-link-terminal.js', {
+  namedExports: {
+    openLinkedPty: async ({ nodeId }: { nodeId: string }) => {
+      const opened = { nodeId, closed: false };
+      linked.push(opened);
+      return { pid: 0, kill: () => void (opened.closed = true) };
+    },
+  },
+});
+const { getLinkedPtyTarget, hasPty, onPtyExit, reinitTmuxSession, subscribePty, unsubscribePty } =
+  await import('./pty-stream.js');
 const importCommands = tmuxCommands.map((args) => [...args]);
 
 test('import sends no tmux server command', () => {
@@ -175,4 +187,52 @@ test('a detached slot PTY still reuses its linger window', async (t) => {
   unsubscribePty(key, handler);
   assert.equal((await subscribePty(key, 'slot-session', () => undefined)).joined, true);
   assert.equal(spawned, attached);
+});
+
+test('a viewer whose authority ended meanwhile does not join a running PTY', async () => {
+  const key = 'slot:authority';
+  const first = () => undefined;
+  const second = () => undefined;
+  const node = { nodeId: 'node-a', assertCurrent: () => undefined };
+  await subscribePty(key, 'slot-session', first, 90, 25, node);
+  const refuse = () => {
+    throw new Error('link turned off');
+  };
+  await assert.rejects(
+    subscribePty(key, 'slot-session', second, 90, 25, { ...node, assertCurrent: refuse }),
+    /link turned off/u,
+  );
+  assert.deepEqual([hasPty(key, first), hasPty(key, second)], [true, false]);
+  assert.equal((await subscribePty(key, 'slot-session', second, 90, 25, node)).joined, true);
+});
+
+test('a PTY on the other transport ends when a viewer opens the terminal again', async (t) => {
+  t.after(() => exits.splice(0).forEach((exit) => exit()));
+  const ended: string[] = [];
+  t.after(onPtyExit((key) => void ended.push(key)));
+  const node = { nodeId: 'node-a', assertCurrent: () => undefined };
+  const viewers = [() => undefined, () => undefined, () => undefined];
+  for (const [key, worker] of [
+    ['slot:switched', {}],
+    ['worker-node:%44', { workerPaneId: '%44', selectTarget: '=proof-session:0.0' }],
+  ] as const) {
+    ended.length = 0;
+    const open = (viewer: number, options: object) =>
+      subscribePty(key, 'proof-session', viewers[viewer]!, 90, 25, { ...worker, ...options });
+    await open(0, {});
+    // The link is turned on: the second viewer's input goes over the node, so its screen does too.
+    assert.equal((await open(1, node)).joined, false, key);
+    assert.equal(getLinkedPtyTarget(key)?.nodeId, 'node-a');
+    assert.deepEqual([hasPty(key, viewers[0]), hasPty(key, viewers[1])], [false, true]);
+    assert.deepEqual(ended, [key]);
+    // And off again.
+    assert.equal((await open(2, {})).joined, false, key);
+    assert.equal(getLinkedPtyTarget(key), undefined);
+    assert.equal(linked.at(-1)!.closed, true);
+    assert.deepEqual(ended, [key, key]);
+    // Nobody watches a detached PTY, so nobody is told that it ended.
+    unsubscribePty(key, viewers[2]!);
+    await open(1, node);
+    assert.deepEqual(ended, [key, key]);
+  }
 });

@@ -141,6 +141,11 @@ export async function subscribePty(
   rows?: number,
   opts?: PtyAttachOptions,
 ): Promise<{ joined: boolean }> {
+  // An attach checks its authority itself; joining a running PTY would not.
+  if (ptySessions.has(key)) await opts?.assertCurrent?.();
+  const running = ptySessions.get(key);
+  // Input follows the transport of a new terminal, so a PTY on the other one makes room for it.
+  if (running && running.linkedTarget?.nodeId !== opts?.nodeId) endPty(key, running);
   let ps = reusablePty(key, session, opts);
   // tmux does not redraw for a viewer joining a running PTY; the caller asks for one (redrawPty).
   const joined = ps !== undefined;
@@ -161,6 +166,13 @@ export async function subscribePty(
   ps.handlers.add(handler);
   log('subscribe', key, `session=${session} cols=${cols} rows=${rows}`);
   return { joined };
+}
+
+/** Detaches a PTY and tells the viewers it still has that their terminal ended. */
+function endPty(key: string, ps: PtySession): void {
+  const watched = ps.handlers.size > 0;
+  detachPty(key);
+  if (watched) for (const exited of exitHandlers) exited(key, 0);
 }
 
 export function unsubscribePty(key: string, handler: PtyDataHandler): void {

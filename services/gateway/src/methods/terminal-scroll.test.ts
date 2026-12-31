@@ -62,6 +62,7 @@ let poolLocal = true;
 let onResolveTarget: (() => void) | null = null;
 let onNativeExec: (() => void) | null = null;
 let onWorkerCheck: (() => void) | null = null;
+let onLoadPools: (() => void) | null = null;
 let linkTurnedOff = false;
 /** Every terminal opened: the node it runs on, or this machine. */
 const attaches: string[] = [];
@@ -126,7 +127,13 @@ mock.module('../core/config.js', {
 
 const fleetModule = await import('../fleet/state.js');
 mock.module('../fleet/state.js', {
-  namedExports: { ...fleetModule, loadPoolConfigs: async () => [pool] },
+  namedExports: {
+    ...fleetModule,
+    loadPoolConfigs: async () => {
+      onLoadPools?.();
+      return [pool];
+    },
+  },
 });
 
 const nodeRpcModule = await import('../fleet/node-rpc.js');
@@ -385,6 +392,7 @@ function resetFixtures() {
   onResolveTarget = null;
   onNativeExec = null;
   onWorkerCheck = null;
+  onLoadPools = null;
   linkTurnedOff = false;
   attaches.length = 0;
   workerControlAllowedError = null;
@@ -552,14 +560,26 @@ test('a remote terminal never opens on this machine when its link setting change
   const opened = await terminalWorkerSubscribe({ worker }, () => undefined);
   assert.deepEqual([attaches, opened.inputDelivery], [['local'], 'pty']);
 
-  // The loader rejects this machine's pool file, and the file still turns the link off.
-  resetFixtures();
-  linkTurnedOff = true;
-  await assert.rejects(
-    terminalWorkerScroll({ worker: { ...worker, nodeId: 'rejected' }, direction: 'up', lines: 3 }),
-    { code: 'NODE_LINK_DISABLED' },
-  );
-  assert.equal(nodeScrollCalls.length, 0);
+  // The loader returns no pool for this machine, whose own setting turns the link off: before the
+  // request, or while it reads the pools.
+  const rejected = {
+    worker: { ...worker, nodeId: 'rejected' },
+    direction: 'up',
+    lines: 3,
+  } as const;
+  for (const setting of ['before', 'meanwhile']) {
+    resetFixtures();
+    if (setting === 'before') linkTurnedOff = true;
+    else {
+      nodeLinkEnabled = true;
+      onLoadPools = () => {
+        nodeLinkEnabled = false;
+        linkTurnedOff = true;
+      };
+    }
+    await assert.rejects(terminalWorkerScroll(rejected), { code: 'NODE_LINK_DISABLED' }, setting);
+    assert.equal(nodeScrollCalls.length, 0, setting);
+  }
 });
 
 test('an open terminal whose link was turned off refuses input and leaves copy mode alone', async () => {
