@@ -99,6 +99,26 @@ test('a deleted file stays deleted wherever a replace was interrupted', async (t
   assert.equal(existsSync(template(farm, 'review')), false);
 });
 
+test('a deleted required file stays deleted, however the pack spells its path', async (t) => {
+  const farm = await packFarm(t);
+  const product = farm.remote('product', { 'README.md': 'product\n' });
+  const requires = { files: [{ path: 'fixtures/key' }, { path: 'fixtures/pin/' }] };
+  const pack = farm.remote('team-pack', {
+    ...packFiles(product.url),
+    'projects/app-farm/project.json': { ...PROJECT_JSON, repo_url: product.url, requires },
+    'projects/app-farm/fixtures/key': 'shipped\n',
+    'projects/app-farm/fixtures/pin': 'shipped\n',
+  });
+  await projectAdd(pack.url, farm.ws, farm.progress, NO_SETUP);
+  const files = ['key', 'pin'].map((name) => join(farm.project(), 'fixtures', name));
+  assert.deepEqual(files.map(existsSync), [true, true]);
+  for (const file of files) rmSync(file);
+  pack.push({ 'projects/app-farm/templates/worker.md': 'v2\n' });
+  await update(farm);
+  assert.equal(readFileSync(template(farm), 'utf-8'), 'v2\n');
+  assert.deepEqual(files.map(existsSync), [false, false]);
+});
+
 test('an older install keeps its base through a failed update', async (t) => {
   const { farm, pack } = await installed(t);
   rmSync(join(farm.ws.root, 'packs', '.installed'), { recursive: true });

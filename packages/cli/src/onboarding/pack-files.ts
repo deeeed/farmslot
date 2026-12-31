@@ -375,9 +375,12 @@ export function resolveProject(
     extras.map((rel) => `${proj.dir}/${rel}`),
   );
   const ignored = new Set(extras.filter((rel) => ignoredPaths.has(`${proj.dir}/${rel}`)));
+  // A required file is the operator's while it is there. Once deleted it is compared like any other
+  // file, so the pack's copy does not come back on its own.
+  const operatorFiles = new Set(installed.filter((rel) => required.has(rel)));
   for (const tree of [theirs, was])
     for (const rel of [...(tree?.keys() ?? [])])
-      if (required.has(rel) || FARM_DIRS.includes(rel.split('/')[0])) tree?.delete(rel);
+      if (operatorFiles.has(rel) || FARM_DIRS.includes(rel.split('/')[0])) tree?.delete(rel);
   // Ignored files can be large (run output), so only compared files are read.
   const mine = readTree(
     dest,
@@ -398,7 +401,7 @@ export function resolveProject(
     files: [...(json.file ? [json.file] : []), ...trees.files],
     // Ignored files registration cannot see for itself: a pack that is not a clone has no Git index.
     // Required files stay whatever they are: a link to a secret outside the project stays a link.
-    keep: [...trees.keep, ...ignored, ...installed.filter((rel) => required.has(rel))],
+    keep: [...trees.keep, ...ignored, ...operatorFiles],
     drop: trees.drop,
     projectJson: json.projectJson,
     customized: json.customized,
