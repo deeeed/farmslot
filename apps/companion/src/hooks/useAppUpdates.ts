@@ -66,6 +66,38 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The server offered an update, but everything it holds is already here. */
+function settleWithoutNewBundle(hasDownloadedUpdate: boolean): OtaCheckOutcome {
+  const store = useAppUpdatesStore.getState();
+  if (hasDownloadedUpdate) {
+    store.setStatusAndMessage('downloaded', 'Update already downloaded. Tap Restart to apply.');
+    return 'ready';
+  }
+  store.setCheckedUpToDate(true);
+  store.setStatusAndMessage('idle', 'No newer OTA bundle was downloaded.');
+  return 'up-to-date';
+}
+
+function settleFailedOtaCheck(
+  error: unknown,
+  { silent, hasDownloadedUpdate }: { silent: boolean; hasDownloadedUpdate: boolean },
+): OtaCheckOutcome {
+  console.warn('[app-updates] OTA update check failed:', error);
+  const errorDetail = `Update check failed: ${getErrorMessage(error)}`;
+  const store = useAppUpdatesStore.getState();
+  store.setLastError(errorDetail);
+  if (silent) {
+    // Silent background checks fail softly without raising a red Settings badge.
+    store.setManualStatus(hasDownloadedUpdate ? 'downloaded' : 'idle');
+  } else if (hasDownloadedUpdate) {
+    store.setStatusAndMessage('downloaded', errorDetail);
+  } else {
+    store.setCheckedUpToDate(false);
+    store.setStatusAndMessage('error', errorDetail);
+  }
+  return hasDownloadedUpdate ? 'ready' : 'error';
+}
+
 /** Narrow status-only hook for navigation chrome (e.g. tab badges) without subscribing to banner/message fields. */
 export function useAppUpdateStatus(): AppUpdateStatus {
   const manualStatus = useAppUpdatesStore((s) => s.manualStatus);
@@ -348,33 +380,12 @@ export function useAppUpdates(): AppUpdatesState {
           return 'ready';
         }
 
-        const idleStore = useAppUpdatesStore.getState();
-        if (hasDownloadedUpdate) {
-          idleStore.setStatusAndMessage(
-            'downloaded',
-            'Update already downloaded. Tap Restart to apply.',
-          );
-        } else {
-          // Everything the server offers is already here.
-          idleStore.setCheckedUpToDate(true);
-          idleStore.setStatusAndMessage('idle', 'No newer OTA bundle was downloaded.');
-        }
-        return hasDownloadedUpdate ? 'ready' : 'up-to-date';
+        return settleWithoutNewBundle(hasDownloadedUpdate);
       } catch (error) {
-        console.warn('[app-updates] OTA update check failed:', error);
-        const errorDetail = `Update check failed: ${getErrorMessage(error)}`;
-        const errorStore = useAppUpdatesStore.getState();
-        errorStore.setLastError(errorDetail);
-        if (options.silent) {
-          // Silent background checks fail softly without raising a red Settings badge.
-          errorStore.setManualStatus(hasDownloadedUpdate ? 'downloaded' : 'idle');
-        } else if (hasDownloadedUpdate) {
-          errorStore.setStatusAndMessage('downloaded', errorDetail);
-        } else {
-          errorStore.setCheckedUpToDate(false);
-          errorStore.setStatusAndMessage('error', errorDetail);
-        }
-        return hasDownloadedUpdate ? 'ready' : 'error';
+        return settleFailedOtaCheck(error, {
+          silent: Boolean(options.silent),
+          hasDownloadedUpdate,
+        });
       } finally {
         useAppUpdatesStore.getState().setInFlightCheck(false);
       }
