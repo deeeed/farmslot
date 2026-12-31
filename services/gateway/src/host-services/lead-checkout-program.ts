@@ -38,6 +38,15 @@ function git(args, { index, stdin, allow = [] } = {}) {
 const text = (args, options) => git(args, options).stdout.trim();
 const nul = value => value.split('\0').filter(Boolean);
 const list = (args, options) => nul(git(args, options).stdout);
+// One Git command for all the paths, unless they are too long for one command line.
+function listAt(args, paths) {
+  const found = [];
+  for (let from = 0, to = 0; from < paths.length; from = to) {
+    for (let size = 0; to < paths.length && (to === from || size + Buffer.byteLength(paths[to]) < 100_000); to++) size += Buffer.byteLength(paths[to]) + 1;
+    for (const file of list(['--literal-pathspecs',...args,'--',...paths.slice(from, to)])) found.push(file);
+  }
+  return found;
+}
 const joined = files => files.map(file => file + '\0').join('');
 function lstat(file) {
   try { return fs.lstatSync(file); }
@@ -75,13 +84,32 @@ function exposedBy(tree, ignored) {
     own = own.filter(file => still.has(file));
     still = ignoredUnder(directory, ignored);
   }
-  return ignored.filter(file => !still.has(file)).flatMap(entry => {
-    if (!entry.endsWith('/')) return [entry];
-    // Part of a directory can stay ignored when the rule for all of it goes.
-    const inside = list(['--literal-pathspecs','ls-files','--others','--ignored','--exclude-standard','-z','--',entry]);
-    const kept = ignoredUnder(directory, inside);
-    return kept.size ? inside.filter(file => !kept.has(file)) : [entry];
-  });
+  const exposed = ignored.filter(file => !still.has(file));
+  // Part of a directory can stay ignored when the rule for all of it goes.
+  const inside = new Map(exposed.filter(entry => entry.endsWith('/')).map(entry => [entry, []]));
+  const files = listAt(['ls-files','--others','--ignored','--exclude-standard','-z'], [...inside.keys()]);
+  for (const file of files) {
+    let end = file.indexOf('/');
+    while (end !== -1 && !inside.has(file.slice(0, end + 1))) end = file.indexOf('/', end + 1);
+    if (end !== -1) inside.get(file.slice(0, end + 1)).push(file);
+  }
+  const kept = ignoredUnder(directory, files);
+  return exposed.flatMap(entry => inside.get(entry)?.some(file => kept.has(file)) ? inside.get(entry).filter(file => !kept.has(file)) : [entry]);
+}
+// What a checkout of each file would write over: the file, or a file that stands where one of its
+// directories has to go.
+function inTheWay(files) {
+  const folders = new Map(), found = new Set();
+  for (const file of files) {
+    let at = file;
+    for (let end = file.indexOf('/'); end !== -1; end = file.indexOf('/', end + 1)) {
+      const folder = file.slice(0, end);
+      if (!folders.has(folder)) folders.set(folder, lstat(folder));
+      if (!folders.get(folder)?.isDirectory()) { at = folder; break; }
+    }
+    if (at === file ? lstat(file) : folders.get(at)) found.add(at);
+  }
+  return [...found];
 }
 // Ignored paths that one of the trees would no longer ignore, or would write over.
 function hiddenFiles(trees, workTree) {
@@ -90,13 +118,13 @@ function hiddenFiles(trees, workTree) {
   const ignored = changesRules.length ? ignoredNow() : [];
   if (ignored.length) for (const tree of changesRules) for (const file of exposedBy(tree, ignored)) hidden.add(file);
   // A tree that tracks an ignored path would write over the file.
-  const over = [...new Set(trees.flatMap(tree => list(['diff','--no-renames','--diff-filter=A','--name-only','-z',workTree,tree])))].filter(lstat);
+  const over = inTheWay(new Set(trees.flatMap(tree => list(['diff','--no-renames','--diff-filter=A','--name-only','-z',workTree,tree]))));
   if (over.length) {
     // On a disk that ignores letter case, a renamed file still answers to its old name.
     const fold = text(['config','--type=bool','--get','core.ignoreCase'], { allow: [1] }) === 'true' ? file => file.toLowerCase() : file => file;
     const shown = new Set(list(['ls-tree','-r','-z','--name-only',workTree]).map(fold));
     const covered = over.filter(file => !shown.has(fold(file)));
-    if (covered.length) for (const file of list(['--literal-pathspecs','ls-files','--others','-z','--',...covered])) hidden.add(file);
+    for (const file of listAt(['ls-files','--others','-z'], covered)) hidden.add(file);
   }
   return [...hidden].sort();
 }
@@ -109,7 +137,14 @@ function treeOfIndex(index) {
 function readFiles(trees) {
   const index = path.join(temporary, 'index');
   const source = text(['rev-parse','--git-path','index']);
-  if (lstat(source)) fs.copyFileSync(source, index);
+  const found = lstat(source);
+  if (found) {
+    fs.copyFileSync(source, index);
+    // Git rereads a file whose time is not older than the index. A copy with a newer time would hide
+    // an edit made in the second the index was written. Whole seconds: never newer than the source.
+    const second = Math.floor(found.mtimeMs / 1000);
+    fs.utimesSync(index, second, second);
+  }
   // Read from the copy: a lock that a killed Git left on the real index must not change the answer.
   const indexTree = treeOfIndex(index);
   git(['add','-A'], { index });

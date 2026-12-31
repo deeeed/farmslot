@@ -1,0 +1,3 @@
+- Closing a lead-driven run again after an interrupted close no longer fails at random with "The checkout changed since it was read", and no longer misses an edit made in the same second as the last Git command.
+- Closing a lead-driven run refuses, and names the file, when an ignored file stands where a tracked directory has to be restored. It was deleted before.
+- Closing a lead-driven run runs the same number of Git commands however many directories lose their ignore rule.

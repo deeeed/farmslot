@@ -123,6 +123,57 @@ test('an ignored file that a commit still tracks is named, not overwritten', (t)
   assert.deepEqual(read().hidden, ['app.txt']);
 });
 
+test('an ignored file standing where a tracked directory goes is named, not deleted', (t) => {
+  const { repo, git, write, read, call, settleInput } = checkout(t);
+  write('secrets/example.json', '{}\n');
+  git('add', '.');
+  git('commit', '-qm', 'secrets');
+  rmSync(path.join(repo, 'secrets'), { recursive: true });
+  write('.git/info/exclude', 'secrets\n');
+  write('secrets', 'TOKEN=not-for-anyone\n');
+  const seen = read();
+  const refused = call('settle', settleInput(seen));
+  assert.equal(readFileSync(path.join(repo, 'secrets'), 'utf8'), 'TOKEN=not-for-anyone\n');
+  assert.deepEqual(seen.hidden, ['secrets']);
+  assert(!refused.ok);
+  assert.match(refused.error, /: secrets$/);
+});
+
+test('more directories that lose their ignore rule take no more Git commands', (t) => {
+  const { repo, env, write, read } = checkout(t);
+  const trace = path.join(path.dirname(repo), 'trace');
+  write('.gitignore', 'node_modules/\nout-*/\n');
+  const commandsFor = (count: number) => {
+    const reports: string[] = [];
+    for (let n = 1; n <= count; n++) {
+      write(`out-${n}/node_modules/x.js`, 'installed\n');
+      write(`out-${n}/report.txt`, 'report\n');
+      reports.push(`out-${n}/report.txt`);
+    }
+    writeFileSync(trace, '');
+    Object.assign(env, { GIT_TRACE: trace });
+    assert.deepEqual(read().hidden, reports);
+    return readFileSync(trace, 'utf8').match(/trace: built-in: git /g)?.length;
+  };
+  const one = commandsFor(1);
+  assert.equal(commandsFor(8), one);
+});
+
+test('an edit in the second the index was written is seen, however late the read', (t) => {
+  const { repo, git, write, read } = checkout(t);
+  // Leaves Git the time and the size of a file to go by, as when an inode number is reused.
+  git('config', 'core.checkStat', 'minimal');
+  git('config', 'core.trustctime', 'false');
+  const second = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000);
+  const age = (file: string) => utimesSync(path.join(repo, file), second, second);
+  age('app.txt');
+  git('update-index', '--refresh');
+  write('app.txt', 'HELLO\n');
+  age('app.txt');
+  age('.git/index');
+  assert.equal(git('show', `${read().workTree}:app.txt`), 'HELLO');
+});
+
 test('a file written after the read stops the cleanup before it deletes anything', (t) => {
   const { write, read, call, settleInput, has } = checkout(t);
   write('loose.txt', 'seen\n');
