@@ -174,14 +174,20 @@ export class FieldDictation implements ReactiveController {
     if (this.controller.active || this.own().length) failure.held = true;
   };
 
+  private inClosedDisclosure(): boolean {
+    return this.host.field?.matches('details:not([open]) *') ?? false;
+  }
+
   /** Nobody sees the recording or its Cancel in a closed disclosure, so it ends there. */
   private readonly folded = (): void => {
-    if (this.host.field?.matches('details:not([open]) *'))
+    if (this.inClosedDisclosure())
       this.controller.leave('Recording stopped when its field was closed. It is safe.');
   };
 
   press(): void {
     if (this.recording) return void this.controller.stop();
+    // The first press waits for this file, and the disclosure may have closed meanwhile.
+    if (this.inClosedDisclosure()) return;
     const engine = selectVoiceEngine(this.engines());
     if (engine) void this.controller.start(engine, 'draft', this.keep);
     else

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 // First: it names the ports before the stack reads them.
 const { runVoiceProof } = await import('./voice-proof-stack.mjs');
-const { log, resize, until } = await import('../../scripts/lib/sessions-proof-stack.mjs');
+const { log, reload, resize, until } = await import('../../scripts/lib/sessions-proof-stack.mjs');
 const { released, WATCH_OPEN } = await import('../../scripts/lib/voice-proof-microphone.mjs');
 
 const SPOKEN = 'Only the login screens.';
@@ -155,12 +155,15 @@ async function handoff(context) {
   return { card: moved.custom.clip, reason: done.reason.value };
 }
 
-/** A disclosure that closes over its field ends the recording, which waits for a choice. */
-async function folding({ page, drive }) {
-  await page.evaluate(`void (()=>{const d=document.createElement('details');d.open=true;d.id='fold';
+const showDisclosure = (page) =>
+  page.evaluate(`void (()=>{const d=document.createElement('details');d.open=true;d.id='fold';
     d.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:99999;padding:12px;background:#12121a';
     d.innerHTML='<summary>Issue</summary><voice-field><textarea data-testid="fold-reason"></textarea></voice-field>';
     document.body.append(d);})()`);
+
+/** A disclosure that closes over its field ends the recording, which waits for a choice. */
+async function folding({ page, drive }) {
+  await showDisclosure(page);
   await drive.click(MIC('fold-reason'));
   await drive.reach((s) => s.fold?.bar, 'a recording in the disclosure');
   await delay(500);
@@ -172,6 +175,29 @@ async function folding({ page, drive }) {
   assert.equal(await page.evaluate(live), 0, 'a closed microphone');
   await page.evaluate(`document.getElementById('fold').remove()`);
   return { clip: closed.fold.clip };
+}
+
+/** It closes on a fresh page while the first press still loads the recorder: nothing records. */
+async function foldedWhileLoading(context) {
+  const { page, drive } = context;
+  await reload(context);
+  await go(context, '#dev/interactive-cards');
+  await drive.reach((s) => s.custom, 'the cards again', 60_000);
+  await page.evaluate(WATCH_OPEN);
+  const mic = `document.querySelector('#fold voice-field').shadowRoot?.querySelector('.mic')`;
+  const loaded = async () => (await page.evaluate(VOICE_FILES)).join();
+  assert.doesNotMatch(await loaded(), /field-dictation/);
+  await showDisclosure(page);
+  await until(() => page.evaluate(`Boolean(${mic})`), 'its microphone');
+  await page.evaluate(`void (${mic}.click(),document.getElementById('fold').open=false)`);
+  await until(async () => /field-dictation/.test(await loaded()), 'the recorder');
+  await until(() => page.evaluate(`!${mic}.disabled`), 'the end of the load');
+  await delay(500);
+  const { bars, fold } = await drive.state();
+  const opened = await page.evaluate('window.tracks?.length ?? 0');
+  assert.deepEqual([bars, fold.pressed, opened], [0, 'false', 0]);
+  await page.evaluate(`document.getElementById('fold').remove()`);
+  return { opened };
 }
 
 /** Two planning prompts at both widths, on their own pages. */
@@ -204,7 +230,7 @@ async function planning(context) {
 await runVoiceProof(STATE, SPOKEN, async (context) => {
   await resize(context.page, 1440, 900, false);
   const results = {};
-  for (const step of [customAnswer, handoff, folding, planning]) {
+  for (const step of [customAnswer, handoff, folding, planning, foldedWhileLoading]) {
     results[step.name] = await step(context);
     log(step.name, JSON.stringify(results[step.name]));
   }

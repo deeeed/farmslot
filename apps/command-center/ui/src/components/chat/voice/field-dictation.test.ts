@@ -239,6 +239,15 @@ test('a recording ends when its field is folded away, and waits there', async ()
   field.leave();
 });
 
+test('a field that was folded away while its dictation loaded records nothing', async () => {
+  const field = dictatedField(clipStore(), 'unseen');
+  field.fold();
+  mostLive = 0;
+  field.dictation.press();
+  await settled();
+  assert.deepEqual([mostLive, activeDictation()], [0, null]);
+});
+
 test('cancel closes the microphone and keeps nothing', async () => {
   const clips = clipStore();
   const field = dictatedField(clips, 'never');
