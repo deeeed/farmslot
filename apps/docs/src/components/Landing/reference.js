@@ -119,7 +119,7 @@ export function Cost() {
       </ul>
       <p className={sceneStyles.note}>
         Writing a recipe costs tokens, and so does an agent that reads the result. You save when you
-        reuse it.
+        reuse it. A replay uses a model only if you put a command in the recipe that calls one.
       </p>
     </section>
   );
@@ -183,8 +183,8 @@ export function Reference() {
         ))}
       </ul>
       <p className={sceneStyles.note}>
-        The benchmark checks itself too. It publishes a result only if the word errors are within
-        1.5 points of the reference. The{' '}
+        The benchmark checks itself too. It publishes a result only if the word error rate is within
+        1.5 percentage points of the reference. The{' '}
         <Link to={BENCHMARK_URL}>clip list, scorer and results</Link> are public, so you can run it
         yourself.
       </p>
