@@ -16,7 +16,8 @@ No `.xcframework`, `.a` or `.so` is in Git. `apps/companion/scripts/install-ghos
 them and checks each SHA-256. The podspec, Gradle and the EAS pre-install hook run it, and a mismatch or
 a failed download stops the native build. `yarn install` never fetches them.
 
-- iOS: the official `ghostty-vt-1.0.2.xcframework.zip`.
+- iOS: the official `ghostty-vt-1.0.2.xcframework.zip`, without its macOS library. That one has another
+  file name, and CocoaPods refuses an XCFramework that mixes names.
 - Android: `arm64-v8a` and `armeabi-v7a` from T3 Code at the commit above, plus the C headers in the
   official archive. `x86` and `x86_64` are dropped: an x86 build has no native terminal and keeps the web one.
 

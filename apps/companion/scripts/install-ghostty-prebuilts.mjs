@@ -35,8 +35,8 @@ export const PREBUILTS = [
     url: 'https://release.files.ghostty.org/libghostty-vt/1.0.2/ghostty-vt-1.0.2.xcframework.zip',
     sha256: '15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6',
     target: 'Vendor/libghostty-vt/ghostty-vt.xcframework',
-    /** Digest of the unpacked folder, see `treeSha256`. */
-    treeSha256: 'daeab12f8c4e27c6fa91d0b3ab4e2665996536070efe16bbda45e3bdcd15e151',
+    /** Digest of the unpacked folder without its macOS library, see `stripMacos`. */
+    treeSha256: 'db33f7bbc0b119d4c935e3fffc74b1af5f1d0f5a5edbaef49404d99edf20e956',
   },
   t3codeLibrary('arm64-v8a', '7edf957f50a9942b902470797981bbbab890dbc097d0e7a67dfbd8d29bde8988'),
   t3codeLibrary('armeabi-v7a', '0b25e0e702d84e9b4316b03fc3b41264dffbe75adb097fda9f82867699fd927e'),
@@ -54,6 +54,28 @@ export function treeSha256(root) {
     .sort(([a], [b]) => (a < b ? -1 : 1));
   for (const [name, file] of files) digest.update(`${name}\0${sha256(readFileSync(file))}\n`);
   return digest.digest('hex');
+}
+
+/**
+ * Removes the macOS library, which Companion never links. Its file name differs from the iOS ones,
+ * and CocoaPods refuses an XCFramework whose static libraries have different names.
+ * Edits the plist as text because Android builds run this on Linux, which has no `plutil`.
+ */
+export function stripMacos(xcframework) {
+  const plist = path.join(xcframework, 'Info.plist');
+  const slices = [];
+  const stripped = readFileSync(plist, 'utf8').replace(
+    // A dict with no dict inside it, so one library and never the whole plist.
+    /[ \t]*<dict>(?:(?!<dict>)[\s\S])*?<\/dict>\n/g,
+    (library) => {
+      if (!/<key>SupportedPlatform<\/key>\s*<string>macos<\/string>/.test(library)) return library;
+      slices.push(/<key>LibraryIdentifier<\/key>\s*<string>([\w-]+)<\/string>/.exec(library)[1]);
+      return '';
+    },
+  );
+  if (slices.length === 0) throw new Error(`No macOS library in ${plist}`);
+  writeFileSync(plist, stripped);
+  for (const slice of slices) rmSync(path.join(xcframework, slice), { recursive: true });
 }
 
 function installed(prebuilt, target) {
@@ -97,7 +119,8 @@ async function install(prebuilt, target) {
       if (unzip.error) throw unzip.error;
       if (unzip.status !== 0) throw new Error(`unzip failed for ${prebuilt.url}`);
       ready = path.join(scratch, path.basename(target));
-      assertSha256(treeSha256(ready), prebuilt.treeSha256, `the files in ${prebuilt.url}`);
+      stripMacos(ready);
+      assertSha256(treeSha256(ready), prebuilt.treeSha256, `the files kept from ${prebuilt.url}`);
     }
     rmSync(target, { recursive: true, force: true });
     renameSync(ready, target);

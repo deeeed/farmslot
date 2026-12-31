@@ -1,0 +1,1 @@
+- Fixed iOS builds failing at `pod install` because the native terminal library also shipped an unused macOS copy.
