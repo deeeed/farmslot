@@ -5,7 +5,8 @@ import type { CliOptions } from '@farmslot/recipe-cli/harness';
 import { errorEnvelope } from '../envelope.js';
 import { OutputContext } from '../output.js';
 
-import { projectRecipeHostOptions, recipeProjectOptions } from './recipe-project.js';
+import { projectRecipeHostOptions } from './recipe-project.js';
+import { recipeProjectOptions } from './recipe-project-options.js';
 import { taskHelperArgv } from './task.js';
 
 export function registerReviewCommand(program: Command): void {

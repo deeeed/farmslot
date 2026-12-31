@@ -12,13 +12,13 @@ import type { RecipeLibrarySource } from '@farmslot/recipe-runner';
 
 import { fuzzyResolveActions, resolveActionCapabilityRefusal } from '../../action-catalog.js';
 import { harnessAdapter } from '../adapters.js';
-import { compactCallArtifacts } from '../call-artifacts.js';
 import {
-  CallTimingRecorder,
-  formatCallTimings,
-  withCallTimings,
-  writeCallTimings,
-} from '../call-timings.js';
+  CALL_ARTIFACTS_HELP,
+  callScreenshots,
+  readCallOutput,
+  settleCallArtifacts,
+} from '../call-artifacts.js';
+import { CallTimingRecorder, formatCallTimings, withCallTimings } from '../call-timings.js';
 import {
   actionExampleCommand,
   actionLibraryContextArgs,
@@ -53,11 +53,7 @@ import {
 import { resolveCommandManifest } from '../recipe-library.js';
 import { validateRecipeAdapterAware } from '../recipe-validation.js';
 import { recordingUnsupported } from '../recording-target.js';
-import {
-  type ConsoleAllowlist,
-  formatRunDiagnosticsForHuman,
-  readRunDiagnosticsDocument,
-} from '../run-diagnostics.js';
+import { type ConsoleAllowlist, formatRunDiagnosticsForHuman } from '../run-diagnostics.js';
 import {
   activateRecipeRuntimeEnvironment,
   emitHealViolation,
@@ -92,13 +88,6 @@ import {
 /** Why a call without --record records no video: a recipe run is the recorded proof. */
 export const CALL_RECORDING_OFF_REASON =
   'A single action call records video only with --record-video=full-run.';
-
-/** Where a call's files go, printed under every `call --help`. */
-export const CALL_ARTIFACTS_HELP =
-  'Artifacts: omit --artifacts-dir for exploratory calls. Each call then writes to its own\n' +
-  'calls/<action>-<uuid> directory, which publication leaves out. A directory you pass is\n' +
-  'published with the task and counts toward its file cap; pass one only for evidence to\n' +
-  'publish, or to rerun a call with --approve-plan.';
 
 export interface CallCommandOptions<TMutation, TAllowlist extends ConsoleAllowlist> {
   engine: RecipeEngine<TMutation, TAllowlist>;
@@ -664,23 +653,13 @@ async function runCall<TMutation, TAllowlist extends ConsoleAllowlist>(
         throw error;
       }
       const { violation } = executionResult;
-      timings.phase('report');
-      const callTimings = timings.snapshot(readCallNodeMs(executionResult.result.tracePath));
       const safeArgs = safeCallArgs(args, describedAction);
-      const diagnosticsDocument = readRunDiagnosticsDocument(
-        executionResult.result.diagnosticsPath,
+      const { result, callTimings, diagnosticsDocument } = settleCallArtifacts(
+        executionResult.result,
+        timings,
+        { action: resolvedAction, args: safeArgs },
+        requestedRuntimeOptions.recordVideo === 'full-run',
       );
-      // A recorded call, and one that runs another recipe, keep the full proof package.
-      const keepsPackage =
-        requestedRuntimeOptions.recordVideo === 'full-run' || resolvedAction === 'call';
-      if (keepsPackage) writeCallTimings(artifactsDir, callTimings);
-      const result = keepsPackage
-        ? executionResult.result
-        : compactCallArtifacts(executionResult.result, {
-            action: resolvedAction,
-            args: safeArgs,
-            timings: callTimings,
-          });
       if (violation !== null) {
         const conciseFailure = violation.originalError
           ? conciseFailureForHuman(violation.originalError)
@@ -939,55 +918,6 @@ function renderDefaultsUsed(defaults: Record<string, unknown>, stream: NodeJS.Wr
 export function callArtifactsLayout(action: string): RecipeArtifactsLayout {
   const own = path.join('calls', `${action.replace(/[^a-zA-Z0-9._-]/gu, '_')}-${randomUUID()}`);
   return { fresh: own, taskSubdir: own };
-}
-
-function readCallOutput(tracePath: string): unknown {
-  const entry = readCallTraceEntry(tracePath);
-  return entry && Object.prototype.hasOwnProperty.call(entry, 'output') ? entry.output : undefined;
-}
-
-// The action node's own duration, so the timing line separates it from the call's overhead.
-function readCallNodeMs(tracePath: string): number | undefined {
-  const durationMs = readCallTraceEntry(tracePath)?.durationMs;
-  return typeof durationMs === 'number' ? durationMs : undefined;
-}
-
-function readCallTraceEntry(tracePath: string): Record<string, unknown> | undefined {
-  try {
-    const trace = JSON.parse(fs.readFileSync(tracePath, 'utf8'));
-    const entries = Array.isArray(trace)
-      ? trace
-      : isRecord(trace) && Array.isArray(trace.entries)
-        ? trace.entries
-        : [];
-    const entry = entries.find((item: unknown) => isRecord(item) && item.nodeId === 'call');
-    return isRecord(entry) ? entry : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-// Absolute paths of the screenshots the call wrote, so an agent never guesses where they are.
-// Stills taken from a recording (metadata.recordedEvidence) are not the call's own screenshots.
-function callScreenshots(manifestPath: string): string[] {
-  try {
-    const manifest: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const entries =
-      isRecord(manifest) && Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
-    return entries.flatMap((entry: unknown) => {
-      if (
-        !isRecord(entry) ||
-        entry.type !== 'screenshot' ||
-        typeof entry.path !== 'string' ||
-        (isRecord(entry.metadata) && entry.metadata.recordedEvidence !== undefined)
-      )
-        return [];
-      const absolute = path.resolve(path.dirname(manifestPath), entry.path);
-      return fs.existsSync(absolute) ? [absolute] : [];
-    });
-  } catch {
-    return [];
-  }
 }
 
 function formatCallOutput(value: unknown): string {

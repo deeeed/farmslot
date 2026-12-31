@@ -10,12 +10,8 @@ import type { CliOptions } from '@farmslot/recipe-cli/harness';
 import { errorEnvelope } from '../envelope.js';
 import { OutputContext } from '../output.js';
 
-import {
-  collectRecipeOption,
-  projectCommandInvocation,
-  projectRecipeHostOptions,
-  recipeProjectOptions,
-} from './recipe-project.js';
+import { projectCommandInvocation, projectRecipeHostOptions } from './recipe-project.js';
+import { collectRecipeOption, recipeProjectOptions } from './recipe-project-options.js';
 
 const hostOnly = new Set([
   '--target',
