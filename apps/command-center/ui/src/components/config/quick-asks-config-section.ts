@@ -8,7 +8,6 @@ import {
   QUICK_ASK_CONTEXTS,
   QUICK_ASK_MAX_CUSTOM_PRESETS,
   QUICK_ASK_MAX_LABEL_LENGTH,
-  QUICK_ASK_MAX_PROMPT_LENGTH,
   type QuickAskConfig,
   type QuickAskContext,
 } from '@farmslot/protocol';
@@ -28,6 +27,7 @@ import {
 } from '../../utils/quick-asks.js';
 
 import { configText } from './config-contrast.js';
+import { renderQuickAskPromptField } from './quick-ask-prompt-field.js';
 import { SettingSpotlightController } from './setting-spotlight.js';
 
 type QuickAskFilterId =
@@ -542,20 +542,16 @@ export class QuickAsksConfigSection extends LitElement {
                       }}
                     />
                   </label>
-                  <label class="qa-field">
-                    <span>Prompt</span>
-                    <textarea
-                      class="qa-textarea"
-                      data-testid="cc-quick-asks-new-prompt"
-                      maxlength=${QUICK_ASK_MAX_PROMPT_LENGTH}
-                      placeholder="Prompt text sent when clicked..."
-                      .value=${this._newPrompt}
-                      @input=${(e: Event) => {
-                        this._newPrompt = (e.target as HTMLTextAreaElement).value;
-                        this._formError = '';
-                      }}
-                    ></textarea>
-                  </label>
+                  ${renderQuickAskPromptField({
+                    subject: 'new',
+                    testId: 'cc-quick-asks-new-prompt',
+                    placeholder: 'Prompt text sent when clicked...',
+                    value: this._newPrompt,
+                    change: (value) => {
+                      this._newPrompt = value;
+                      this._formError = '';
+                    },
+                  })}
                   <div class="qa-field">
                     <span>Contexts</span>
                     ${this._renderContextSelector(
@@ -617,19 +613,15 @@ export class QuickAsksConfigSection extends LitElement {
                                 }}
                               />
                             </label>
-                            <label class="qa-field">
-                              <span>Prompt</span>
-                              <textarea
-                                class="qa-textarea"
-                                data-testid=${`cc-quick-ask-edit-prompt-${preset.id}`}
-                                maxlength=${QUICK_ASK_MAX_PROMPT_LENGTH}
-                                .value=${this._editPrompt}
-                                @input=${(e: Event) => {
-                                  this._editPrompt = (e.target as HTMLTextAreaElement).value;
-                                  this._formError = '';
-                                }}
-                              ></textarea>
-                            </label>
+                            ${renderQuickAskPromptField({
+                              subject: preset.id,
+                              testId: `cc-quick-ask-edit-prompt-${preset.id}`,
+                              value: this._editPrompt,
+                              change: (value) => {
+                                this._editPrompt = value;
+                                this._formError = '';
+                              },
+                            })}
                             <div class="qa-field">
                               <span>Contexts</span>
                               ${this._renderContextSelector(

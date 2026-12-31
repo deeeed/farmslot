@@ -8,6 +8,7 @@ import {
 import { publicationGateCssVariables, skeletonTokens } from '@farmslot/theme';
 
 import '../shared/skeleton.js';
+import '../shared/voice-field.js';
 
 import { fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import {
@@ -25,6 +26,8 @@ export interface PublicationGatePanelInput extends PublicationGateInput {
   showClaims?: boolean;
   inlineBlockers?: boolean;
   feedback?: import('@farmslot/review-dispatch').VisualJudgmentFeedback;
+  /** The run the reasons are written for. */
+  reviewScope?: string;
   reviewReason?: (id: string) => string;
   changeReviewReason?: (id: string, reason: string) => void;
   recordReview?: (id: string, verdict: 'confirmed' | 'rejected') => void;
@@ -37,6 +40,22 @@ export interface PublicationGatePanelInput extends PublicationGateInput {
   focusClaim?: (id: string) => void | Promise<void>;
   invoke: (id: string) => void;
   requestReview: () => void;
+}
+
+function renderGateReason(input: PublicationGatePanelInput, testId: string, label: string) {
+  const disabled = input.busy || Boolean(input.pausedReason);
+  return html`<label
+    >${label}
+    <voice-field .subject=${`${input.reviewScope ?? ''}:${testId}`} ?disabled=${disabled}>
+      <textarea
+        data-testid=${testId}
+        aria-label=${label}
+        .value=${input.attestationReason ?? ''}
+        ?disabled=${disabled}
+        @input=${(event: Event) => input.changeReason((event.target as HTMLTextAreaElement).value)}
+      ></textarea>
+    </voice-field>
+  </label>`;
 }
 
 export function renderPublicationGatePanel(input: PublicationGatePanelInput) {
@@ -73,17 +92,11 @@ export function renderPublicationGatePanel(input: PublicationGatePanelInput) {
       : nothing}
     ${view.attestation && view.attesting
       ? html`<section class="gate-attestation" aria-label="Evidence attestation">
-          <label
-            >Reason for evidence policy attestation
-            <textarea
-              data-testid="evidence-attestation-reason"
-              aria-label="Reason for evidence policy attestation"
-              .value=${input.attestationReason ?? ''}
-              ?disabled=${disabled}
-              @input=${(event: Event) =>
-                input.changeReason((event.target as HTMLTextAreaElement).value)}
-            ></textarea>
-          </label>
+          ${renderGateReason(
+            input,
+            'evidence-attestation-reason',
+            'Reason for evidence policy attestation',
+          )}
         </section>`
       : nothing}
     ${view.acceptFindings && view.approval?.id === view.acceptFindings.id
@@ -106,21 +119,13 @@ export function renderPublicationGatePanel(input: PublicationGatePanelInput) {
                 </ul>
               </section>`
             : nothing}
-          <label
-            >${view.combinedApproval
+          ${renderGateReason(
+            input,
+            'accept-findings-reason',
+            view.combinedApproval
               ? 'Reason for accepting findings and attesting evidence'
-              : 'Reason for accepting these findings'}
-            <textarea
-              data-testid="accept-findings-reason"
-              aria-label=${view.combinedApproval
-                ? 'Reason for accepting findings and attesting evidence'
-                : 'Reason for accepting these findings'}
-              .value=${input.attestationReason ?? ''}
-              ?disabled=${disabled}
-              @input=${(event: Event) =>
-                input.changeReason((event.target as HTMLTextAreaElement).value)}
-            ></textarea>
-          </label>
+              : 'Reason for accepting these findings',
+          )}
         </section>`
       : nothing}
     ${input.resolved

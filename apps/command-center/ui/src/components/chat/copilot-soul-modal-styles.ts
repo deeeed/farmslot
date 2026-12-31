@@ -162,6 +162,11 @@ const COPILOT_SOUL_MODAL_CSS = `
     copilot-soul-modal .csm-budget-fill--over {
       background: #ef4444;
     }
+    copilot-soul-modal voice-field {
+      display: flex;
+      flex: 1 0 auto;
+      flex-direction: column;
+    }
     copilot-soul-modal .csm-editor {
       width: 100%;
       min-height: 180px;

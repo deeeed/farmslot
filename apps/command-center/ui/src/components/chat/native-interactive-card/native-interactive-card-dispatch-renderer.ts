@@ -3,6 +3,8 @@ import { html, nothing } from 'lit';
 import type { InteractiveDispatchCard } from '@farmslot/protocol';
 import { createSeededDispatchPicker } from '@farmslot/review-dispatch';
 
+import '../../shared/voice-field.js';
+
 import { navigateHash } from '../../../utils/url-state.js';
 import type { SleekSelectChangeDetail } from '../../shared/sleek-select.js';
 
@@ -119,19 +121,20 @@ function renderDispatchFields(host: NativeInteractiveCardHost, card: Interactive
     </label>
     <label class="field field--wide">
       <span class="field-label">Task / Ticket / PR</span>
-      <input
-        type="text"
-        class="field-input"
-        data-testid="dispatch-card-task"
-        placeholder="Ticket ID, PR #123, or task summary"
-        .value=${host.task}
-        ?disabled=${host.locked}
-        @input=${(event: Event) => {
-          host.task = (event.target as HTMLInputElement).value;
-          host.error = '';
-        }}
-        @keydown=${submitOnEnter(host, () => host.confirmDispatchInChat(card))}
-      />
+      <voice-field .subject=${`${host.cardKey}:${card.id}`} ?disabled=${host.locked}
+        ><input
+          type="text"
+          class="field-input"
+          data-testid="dispatch-card-task"
+          placeholder="Ticket ID, PR #123, or task summary"
+          .value=${host.task}
+          ?disabled=${host.locked}
+          @input=${(event: Event) => {
+            host.task = (event.target as HTMLInputElement).value;
+            host.error = '';
+          }}
+          @keydown=${submitOnEnter(host, () => host.confirmDispatchInChat(card))}
+      /></voice-field>
     </label>
     <label class="field">
       <span class="field-label">Machine (optional)</span>

@@ -5,11 +5,12 @@ import { customElement, property, state } from 'lit/decorators.js';
 import './local-voice-model.js';
 
 import { shortcutHint } from '../../../utils/keyboard-shortcuts-live.js';
-import type { ChunkFailure } from '../../../utils/stale-chunk-reload.js';
+import { keepPage } from '../../../utils/stale-chunk-reload.js';
 import { navigateHash } from '../../../utils/url-state.js';
 import { renderMicrophoneGlyph, renderStopGlyph } from '../../shared/voice-icons.js';
 import type {
   VoiceDictationController,
+  VoiceDictationControls,
   VoiceDictationTarget,
 } from '../voice-dictation-controller.js';
 
@@ -24,11 +25,6 @@ export function formatVoiceElapsed(elapsedMs: number): string {
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
-
-/** A missing file of a replaced build reloads the page, which would lose the recording. */
-const keepPage = (failure: ChunkFailure): void => {
-  failure.held = true;
-};
 
 async function loadVoiceWaveform(): Promise<void> {
   try {
@@ -58,7 +54,7 @@ export class VoiceDictationTimerElement extends LitElement {
     super.connectedCallback();
     this.syncElapsed();
     this.timer = setInterval(() => this.syncElapsed(), 250);
-    // This element is there as long as a recording runs.
+    // This element is there as long as a recording runs, which a reload would lose.
     window.addEventListener('vite:preloadError', keepPage);
     void loadVoiceWaveform();
   }
@@ -138,7 +134,7 @@ export function renderVoiceDictationButton(
 }
 
 export function renderVoiceDictationBar(params: {
-  controller: VoiceDictationController;
+  controller: VoiceDictationControls;
   target: VoiceDictationTarget;
 }): TemplateResult | typeof nothing {
   const { controller, target } = params;

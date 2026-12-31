@@ -3,7 +3,7 @@ import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { gatewayTranscriber } from './gateway-transcriber.js';
 import { downloadLocalModel, localTranscriber } from './local-transcriber.js';
 import { voiceClipRecords } from './voice-clip-records.js';
-import { VoiceClipStore } from './voice-clip-store.js';
+import { VoiceClipStore, type VoiceClipStoreDeps } from './voice-clip-store.js';
 import { readVoiceEngineChoice, subscribeVoiceEngineChoice } from './voice-engine.js';
 
 function abortableWait(ms: number, signal: AbortSignal): Promise<void> {
@@ -23,9 +23,7 @@ function abortableWait(ms: number, signal: AbortSignal): Promise<void> {
 
 const gatewayAllowed = () => readVoiceEngineChoice() !== 'local';
 
-/** This page's recordings. One instance: every conversation shares it. */
-export const voiceClips = new VoiceClipStore({
-  records: voiceClipRecords,
+const deps: Omit<VoiceClipStoreDeps, 'records'> = {
   gateway: gatewayTranscriber(),
   local: localTranscriber(),
   downloadModel: downloadLocalModel,
@@ -35,8 +33,19 @@ export const voiceClips = new VoiceClipStore({
   createId: () => crypto.randomUUID(),
   now: () => Date.now(),
   warn: (message, cause) => console.warn(message, cause),
+};
+
+/** This page's recordings. One instance: every conversation shares it. */
+export const voiceClips = new VoiceClipStore({ ...deps, records: voiceClipRecords });
+
+/** Recordings for text fields. Their drafts are not saved in the browser, so neither are these. */
+export const fieldVoiceClips = new VoiceClipStore({
+  ...deps,
+  records: { load: async () => [], save: async () => {}, remove: async () => {} },
 });
 
 subscribeVoiceEngineChoice(() => {
-  if (!gatewayAllowed()) voiceClips.stopUploads();
+  if (gatewayAllowed()) return;
+  voiceClips.stopUploads();
+  fieldVoiceClips.stopUploads();
 });

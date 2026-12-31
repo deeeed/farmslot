@@ -8,6 +8,8 @@ import {
   resolveConfirmCardLabels,
 } from '@farmslot/protocol';
 
+import '../../shared/voice-field.js';
+
 import { submitOnEnter } from './native-interactive-card-keyboard.js';
 import { renderMediaLightbox, renderMediaStrip } from './native-interactive-card-media-renderer.js';
 import {
@@ -150,22 +152,23 @@ export function renderReviewGateCard(
         })
       : nothing}
 
-    <input
-      type="text"
-      class="custom-input"
-      data-testid="interactive-gate-note"
-      aria-label="Optional review gate note"
-      placeholder="Optional note for Co-Pilot…"
-      .value=${host.gateNote}
-      ?disabled=${host.locked}
-      @input=${(event: Event) => {
-        host.gateNote = (event.target as HTMLInputElement).value;
-        host.error = '';
-      }}
-      @keydown=${primaryAction
-        ? submitOnEnter(host, () => host.submitReviewGateAction(card, primaryAction))
-        : nothing}
-    />
+    <voice-field .subject=${`${host.cardKey}:${card.id}`} ?disabled=${host.locked}
+      ><input
+        type="text"
+        class="custom-input"
+        data-testid="interactive-gate-note"
+        aria-label="Optional review gate note"
+        placeholder="Optional note for Co-Pilot…"
+        .value=${host.gateNote}
+        ?disabled=${host.locked}
+        @input=${(event: Event) => {
+          host.gateNote = (event.target as HTMLInputElement).value;
+          host.error = '';
+        }}
+        @keydown=${primaryAction
+          ? submitOnEnter(host, () => host.submitReviewGateAction(card, primaryAction))
+          : nothing}
+    /></voice-field>
 
     ${renderCardLinks(host, card, card.links)}
     ${host.error ? html`<div class="error" role="alert">${host.error}</div>` : nothing}
@@ -217,20 +220,21 @@ export function renderConfirmCard(host: NativeInteractiveCardHost, card: Interac
         </ol>`
       : nothing}
     ${card.allowEdit
-      ? html`<input
-          type="text"
-          class="custom-input"
-          data-testid="interactive-confirm-note"
-          aria-label="Optional note or modification"
-          placeholder="Optional note or modification…"
-          .value=${host.confirmNote}
-          ?disabled=${host.locked}
-          @input=${(event: Event) => {
-            host.confirmNote = (event.target as HTMLInputElement).value;
-            host.error = '';
-          }}
-          @keydown=${submitOnEnter(host, () => host.submitConfirm(card, 'confirm'))}
-        />`
+      ? html`<voice-field .subject=${`${host.cardKey}:${card.id}`} ?disabled=${host.locked}
+          ><input
+            type="text"
+            class="custom-input"
+            data-testid="interactive-confirm-note"
+            aria-label="Optional note or modification"
+            placeholder="Optional note or modification…"
+            .value=${host.confirmNote}
+            ?disabled=${host.locked}
+            @input=${(event: Event) => {
+              host.confirmNote = (event.target as HTMLInputElement).value;
+              host.error = '';
+            }}
+            @keydown=${submitOnEnter(host, () => host.submitConfirm(card, 'confirm'))}
+        /></voice-field>`
       : nothing}
     ${renderCardLinks(host, card, card.links)}
     ${host.error ? html`<div class="error" role="alert">${host.error}</div>` : nothing}

@@ -38,6 +38,13 @@ export const ENGINE_UNAVAILABLE: MicrophoneProblem = {
     'On device is chosen for voice dictation, and it does not run here. Choose Gateway in Settings → Chat composer to send recordings there.',
 };
 
+/** Neither engine runs, and the user made no choice that explains it. */
+export const VOICE_UNAVAILABLE: MicrophoneProblem = {
+  kind: 'engine-unavailable',
+  message:
+    'Voice dictation needs a gateway with a speech service, or a browser that can run the on-device model over HTTPS. Neither is available here.',
+};
+
 const SYSTEM_SETTINGS = 'System Settings → Privacy & Security → Microphone';
 
 const nameOf = (cause: unknown) => (cause instanceof Error ? cause.name : '');

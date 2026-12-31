@@ -56,6 +56,7 @@ export function renderReadyTopBar(input: {
   confirmAction: (actionId: string) => void;
   claims?: readonly PublicationGateClaim[];
   judgmentRows?: readonly EvidenceReviewJudgmentRow[];
+  reviewScope?: string;
   reviewReason?: (id: string) => string;
   changeReviewReason?: (id: string, reason: string) => void;
   recordReview?: (id: string, verdict: 'confirmed' | 'rejected') => void;
@@ -85,6 +86,7 @@ export function renderReadyTopBar(input: {
       retry: input.retry,
       claims: input.claims,
       judgmentRows: input.judgmentRows,
+      reviewScope: input.reviewScope,
       reviewReason: input.reviewReason,
       changeReviewReason: input.changeReviewReason,
       recordReview: input.recordReview,

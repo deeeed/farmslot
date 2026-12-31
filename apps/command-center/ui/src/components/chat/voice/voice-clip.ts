@@ -60,7 +60,7 @@ export function voiceClipStageLabel(clip: VoiceClip): string {
     case 'transcribing':
       return clip.engine === 'local' ? 'Transcribing on this device…' : 'Transcribing…';
     case 'ready':
-      return 'Adding to your message…';
+      return 'Adding your text…';
     case 'failed':
       return clip.error ?? 'Voice transcription failed.';
   }

@@ -5,10 +5,14 @@ import { validVisualJudgmentReason } from '@farmslot/protocol';
 import { type VisualJudgmentFeedback } from '@farmslot/review-dispatch';
 import { publicationGateCssVariables } from '@farmslot/theme';
 
+import '../shared/voice-field.js';
+
 export interface VisualClaimJudgmentInput {
   row: EvidenceReviewJudgmentRow;
   busy?: boolean;
   feedback?: VisualJudgmentFeedback;
+  /** The run and evidence it belongs to: criteria of different runs share their ids. */
+  reviewScope?: string;
   reason: string;
   changeReason: (reason: string) => void;
   record: (verdict: 'confirmed' | 'rejected') => void;
@@ -23,13 +27,15 @@ export function renderVisualClaimJudgment(input: VisualClaimJudgmentInput) {
   const delegated = row.reviewKind === 'lead-agent-reviewed';
   const rationale = html`<label
     >Reason
-    <textarea
-      aria-label=${`Issue reason for ${row.claim.id}`}
-      .value=${input.reason}
-      ?disabled=${input.busy}
-      @input=${(event: Event) =>
-        input.changeReason((event.currentTarget as HTMLTextAreaElement).value)}
-    ></textarea>
+    <voice-field .subject=${`${input.reviewScope ?? ''}:${row.claim.id}`} ?disabled=${input.busy}>
+      <textarea
+        aria-label=${`Issue reason for ${row.claim.id}`}
+        .value=${input.reason}
+        ?disabled=${input.busy}
+        @input=${(event: Event) =>
+          input.changeReason((event.currentTarget as HTMLTextAreaElement).value)}
+      ></textarea>
+    </voice-field>
   </label>`;
   // A criterion a person can judge: it asks for a visual review or waits for one.
   const judgeable = Boolean(row.reviewKind || row.pending);
@@ -95,6 +101,7 @@ export function visualClaimJudgmentStyles() {
   return `
     .visual-claim-judgment { ${publicationGateCssVariables('dark', 'judgment')} display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--judgment-text); }
     @media (prefers-color-scheme: light) { .visual-claim-judgment { ${publicationGateCssVariables('light', 'judgment')} } }
+    .visual-claim-judgment voice-field { min-width: min(260px, 100%); }
     .gate-judgment-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: start; }
     .gate-issue summary, .gate-change > summary, .visual-claim-judgment button { box-sizing: border-box; min-height: 44px; min-width: 44px; padding: 12px 16px; cursor: pointer; font: inherit; }
     .gate-change > summary { color: var(--judgment-text); }

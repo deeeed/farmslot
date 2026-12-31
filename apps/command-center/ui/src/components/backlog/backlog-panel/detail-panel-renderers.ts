@@ -250,6 +250,7 @@ export function renderSelectedItemPanel(host: BacklogPanelHost) {
           (patch) => updateMetadataDraft(host, item, patch),
           'backlog-edit-metadata',
           !dispatchEditable,
+          item.id,
         )
       : nothing}
     ${mode === 'edit' && dispatchEditable
