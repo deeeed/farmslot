@@ -104,7 +104,7 @@ function buildFleetTable(slots: SlotStatus[]): string {
   table
     .addColumn('SLOT')
     .addColumn('MACHINE')
-    .addColumn('SSH')
+    .addColumn('LINK')
     .addColumn('DEV')
     .addColumn('DEVSRV')
     .addColumn('CDP')
