@@ -7,6 +7,6 @@
     "A lead session can drive an interactive `dev` run turn by turn, then review and close it",
     "One run at a time can use a Mac's screen. On an `attended` Mac, a signed-in person must allow each interactive run",
     "Rate-limited chats can resume once their limit resets, and banked Codex resets can be used from Settings",
-    "A drain no longer waits for a run whose worker is applying review fixes. The re-review starts after the drain or restart"
+    "When a host loses its outbound network, the gateway warns once. New runs go to another host or wait until the network is back"
   ]
 }

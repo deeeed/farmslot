@@ -19,7 +19,7 @@
 - Importing, updating and exporting project packs.
 - Lead-driven interactive runs.
 - Computer use on Macs. Each Mac also needs an updated node.
-- Previews of files queued from another client. The machine that runs the session also needs an updated node.
+- Previews of files queued from another client. If the session runs on another machine, its node needs the update too.
 
 ## 0.2.5 - 2026-12-30
 
