@@ -52,7 +52,8 @@ export function useWorkerTerminalStream(
         if (proof) proof.current.stream = 'live';
         eventsRef.current.onLive();
       } catch (error) {
-        eventsRef.current.onError(error);
+        // A subscription that was replaced or closed has no screen left to report to.
+        if (mounted) eventsRef.current.onError(error);
       }
     };
     let last = subscribe();

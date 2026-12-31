@@ -43,7 +43,8 @@ function mountStream() {
   const repaint = hook.render(client, true, worker, events) as () => void;
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   const data = (text: string) => emit?.({ worker, data: text });
-  return { sent, replies, output, errors, hook, repaint, flush, data };
+  const reconnect = () => hook.render({ ...client }, true, worker, events);
+  return { sent, replies, output, errors, hook, repaint, reconnect, flush, data };
 }
 
 test('an engine change subscribes again without unsubscribing, and keeps the output', async () => {
@@ -80,4 +81,15 @@ test('a screen that closed does not subscribe again', async () => {
   stream.repaint();
   await stream.flush();
   assert.deepEqual(stream.sent, [SUBSCRIBE, UNSUBSCRIBE]);
+});
+
+test('a late failure of a replaced subscription is not shown on the new one', async () => {
+  const stream = mountStream();
+  stream.reconnect();
+  stream.replies[1].resolve();
+  await stream.flush();
+  stream.replies[0].reject(new Error('old connection'));
+  await stream.flush();
+  assert.deepEqual(stream.errors, []);
+  stream.hook.cleanup();
 });
