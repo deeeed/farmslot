@@ -1,0 +1,1 @@
+- The agent runtime reference says a slow or timed-out process census no longer stops the native host, and describes how the census backs off.
