@@ -1,4 +1,4 @@
-import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
+import { type EvidenceReviewModel, withoutAgentPreviews } from '@farmslot/adapter-sdk/evidence';
 import type {
   FamilyObservabilityArtifact,
   RecipeRunArtifactGroup,
@@ -45,8 +45,12 @@ export function visualEvidenceFor(
   const held = selected.get(host);
   if (held && key.every((value, index) => value === held.inputs[index])) return held.evidence;
   const evidence = selectRunVisualEvidence({
-    runArtifacts: artifacts(),
-    recipeRuns: host._recipeRuns,
+    runArtifacts: withoutAgentPreviews(artifacts(), ({ path }) => path),
+    recipeRuns: host._recipeRuns.map((group) => ({
+      ...group,
+      artifactManifest:
+        group.artifactManifest && withoutAgentPreviews(group.artifactManifest, ({ path }) => path),
+    })),
     selectedRecipeRunId: host._evidenceGroupId,
     model,
     snapshotOnly,

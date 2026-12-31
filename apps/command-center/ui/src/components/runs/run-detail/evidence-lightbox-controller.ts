@@ -172,6 +172,11 @@ export function openEvidenceLightbox(
             : item,
         )
       : selection.items;
+  const model = host.evidenceModel;
+  if (model)
+    host._evidenceLightboxItems = host._evidenceLightboxItems.map((item) =>
+      item.evidenceModel ? item : { ...item, screenshot: model.screenshotCaption(item.path) },
+    );
   host._evidenceLightboxIndex = selection.index;
   host._evidenceLightboxScope = selection.scope;
   host._evidenceLightboxCriterionId = selection.criterionId;

@@ -1,4 +1,4 @@
-import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
+import type { EvidenceReviewModel, ScreenshotCaption } from '@farmslot/adapter-sdk/evidence';
 import type { ReviewDiffSnapshot } from '@farmslot/protocol';
 
 /** A child proof traversal replaces the gallery and its selected file together. */
@@ -13,6 +13,8 @@ export interface LightboxItem {
   path: string;
   purpose: string;
   caption?: string;
+  /** A screenshot's title and step facts, when the gallery knows more than its filename says. */
+  screenshot?: ScreenshotCaption | null;
   /** Exact report bytes verified against the retained output snapshot before opening. */
   verifiedText?: string;
   /** Expected `reviewSnapshot.diffHash` for saved publication-gate diffs (fail closed on mismatch). */

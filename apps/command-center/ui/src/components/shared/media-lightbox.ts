@@ -40,6 +40,13 @@ import { DiffTestFilterController } from './diff-test-filter-controller.js';
 import { GatewayMediaDocument, gatewayMediaSrc, gatewayVideoSrc } from './gateway-media-src.js';
 import { loadLightboxEvidence } from './media-lightbox-evidence-source.js';
 import {
+  lightboxScreenshotCaption,
+  lightboxShownIndices,
+  renderLightboxFilmstrip,
+  renderLightboxPairFilmstrip,
+  renderPairScreenshotBars,
+} from './media-lightbox-filmstrip.js';
+import {
   clearTextPreviewCacheEntry,
   mediaLightboxHtmlStyles,
   renderHtmlLightboxItem,
@@ -73,6 +80,7 @@ import {
 } from './media-lightbox-steps.js';
 import { mediaLightboxStyles } from './media-lightbox-styles.js';
 import type { LightboxItem, LightboxPair, LightboxSelection } from './media-lightbox-types.js';
+import { renderScreenshotBar, screenshotBarStyles } from './screenshot-caption.js';
 
 interface LightboxEvidenceState {
   data?: RecipeRecordingTimelineDocument;
@@ -261,12 +269,13 @@ export class MediaLightbox extends MediaLightboxState {
   }
 
   private _visibleIndices(): number[] {
-    if (this._kindFilter === 'all') return this.items.map((_, i) => i);
+    const shown = lightboxShownIndices(this.items, this.selectedIndex);
     const want = this._kindFilter;
-    return this.items
-      .map((item, i) => ({ i, kind: artifactKind(item.path, item.purpose, item.evidenceModel) }))
-      .filter(({ kind }) => kind === want)
-      .map(({ i }) => i);
+    if (want === 'all') return shown;
+    return shown.filter((i) => {
+      const { path, purpose, evidenceModel } = this.items[i]!;
+      return artifactKind(path, purpose, evidenceModel) === want;
+    });
   }
 
   private _setKindFilter(next: ArtifactKind | 'all') {
@@ -1166,7 +1175,8 @@ export class MediaLightbox extends MediaLightboxState {
         : visible[0];
     const item = this.items[selectedIdx];
     if (!item) return nothing;
-    const hasMultiple = this.items.length > 1 && !this.embedded;
+    const shownCount = lightboxShownIndices(this.items, this.selectedIndex).length;
+    const hasMultiple = shownCount > 1 && !this.embedded;
     const broken = this._broken.has(selectedIdx);
     const FILTER_CHIPS: { label: string; value: ArtifactKind | 'all' }[] = [
       { label: 'All', value: 'all' },
@@ -1174,7 +1184,7 @@ export class MediaLightbox extends MediaLightboxState {
       { label: 'After', value: 'after' },
       { label: 'Setup', value: 'setup' },
     ];
-    const showFilter = this.items.length > 4 && !this.embedded;
+    const showFilter = shownCount > 4 && !this.embedded;
     const scoped = Boolean(this.scopeLabel);
     const totalItems = this.totalItems || this.items.length;
     const fileType = mediaLightboxFileType(item);
@@ -1228,8 +1238,8 @@ export class MediaLightbox extends MediaLightboxState {
               ${hasMultiple
                 ? html`<div class="ml-count">
                     ${this._kindFilter === 'all'
-                      ? `${selectedIdx + 1} / ${this.items.length}`
-                      : `${visible.indexOf(selectedIdx) + 1} / ${visible.length} (${this._kindFilter}) · ${this.items.length} total`}
+                      ? `${visible.indexOf(selectedIdx) + 1} / ${shownCount}`
+                      : `${visible.indexOf(selectedIdx) + 1} / ${visible.length} (${this._kindFilter}) · ${shownCount} total`}
                     · ← → to navigate
                   </div>`
                 : nothing}
@@ -1317,6 +1327,7 @@ export class MediaLightbox extends MediaLightboxState {
                         @pointercancel=${(e: PointerEvent) => this._onPointerUp(e)}
                       />
                     </div>
+                    ${renderScreenshotBar(lightboxScreenshotCaption(item))}
                   </div>`
                 : fileType === 'video'
                   ? html`
@@ -1394,78 +1405,9 @@ export class MediaLightbox extends MediaLightboxState {
                               </div>`}
           </div>
           ${hasMultiple
-            ? html`
-                <div class="ml-filmstrip">
-                  ${visible.map((i) => {
-                    const candidate = this.items[i];
-                    return html`
-                      <button
-                        class="ml-film-item ${i === selectedIdx ? 'selected' : ''}"
-                        @click=${() =>
-                          this.dispatchEvent(
-                            new CustomEvent('lightbox-navigate', { detail: { index: i } }),
-                          )}
-                        title=${candidate.path}
-                      >
-                        ${mediaLightboxFileType(candidate) === 'image'
-                          ? html`<div class="ml-film-thumb-wrap">
-                              <img
-                                class="ml-film-thumb"
-                                src=${gatewayMediaSrc(candidate.url)}
-                                alt=${candidate.path}
-                                loading="lazy"
-                              /><span class="ml-film-type">IMAGE</span>
-                            </div>`
-                          : mediaLightboxFileType(candidate) === 'video'
-                            ? html`<div class="ml-film-thumb-wrap">
-                                <video
-                                  class="ml-film-thumb"
-                                  src=${gatewayVideoSrc(candidate.url)}
-                                  muted
-                                  preload="metadata"
-                                ></video
-                                ><span class="ml-film-type">VIDEO</span>
-                              </div>`
-                            : mediaLightboxFileType(candidate) === 'markdown'
-                              ? html`<div class="ml-film-thumb-wrap">
-                                  <div class="ml-film-thumb ml-film-md">
-                                    MD<br /><span
-                                      >${(candidate.path.split('/').pop() ?? '').replace(
-                                        /\.[^.]+$/,
-                                        '',
-                                      )}</span
-                                    >
-                                  </div>
-                                  <span class="ml-film-type">MD</span>
-                                </div>`
-                              : mediaLightboxFileType(candidate) === 'json'
-                                ? html`<div class="ml-film-thumb-wrap">
-                                    <div class="ml-film-thumb ml-film-md">
-                                      JSON<br /><span
-                                        >${(candidate.path.split('/').pop() ?? '').replace(
-                                          /\.[^.]+$/,
-                                          '',
-                                        )}</span
-                                      >
-                                    </div>
-                                    <span class="ml-film-type">JSON</span>
-                                  </div>`
-                                : html`<div class="ml-film-thumb-wrap">
-                                    <div class="ml-film-thumb ml-film-fallback">
-                                      ${candidate.purpose}
-                                    </div>
-                                    <span class="ml-film-type"
-                                      >${mediaLightboxFileTypeBadge(
-                                        mediaLightboxFileType(candidate),
-                                      )}</span
-                                    >
-                                  </div>`}
-                        <span class="ml-film-idx">${i + 1}</span>
-                      </button>
-                    `;
-                  })}
-                </div>
-              `
+            ? renderLightboxFilmstrip(this.items, visible, selectedIdx, (index) =>
+                this.dispatchEvent(new CustomEvent('lightbox-navigate', { detail: { index } })),
+              )
             : nothing}
         </div>
       </div>
@@ -1555,54 +1497,14 @@ export class MediaLightbox extends MediaLightboxState {
           <div class="ml-body ml-cmp-body">
             ${pair.kind === 'image' ? this._renderImagePair(pair) : this._renderVideoPair(pair)}
           </div>
+          ${renderPairScreenshotBars(pair)}
           ${hasMultiple
-            ? html`
-                <div class="ml-filmstrip">
-                  ${this.pairs.map(
-                    (p, i) => html`
-                      <button
-                        class="ml-film-item ml-film-pair ${i === this.pairIndex ? 'selected' : ''}"
-                        @click=${() => {
-                          this.pairIndex = i;
-                          this.dispatchEvent(
-                            new CustomEvent('lightbox-pair-navigate', { detail: { index: i } }),
-                          );
-                        }}
-                        title=${p.stem}
-                      >
-                        <div class="ml-film-pair-row">
-                          ${p.kind === 'image'
-                            ? html`<img
-                                  class="ml-film-thumb ml-film-half"
-                                  src=${gatewayMediaSrc(p.before.url)}
-                                  alt=${p.before.path}
-                                  loading="lazy"
-                                />
-                                <img
-                                  class="ml-film-thumb ml-film-half"
-                                  src=${gatewayMediaSrc(p.after.url)}
-                                  alt=${p.after.path}
-                                  loading="lazy"
-                                />`
-                            : html`<video
-                                  class="ml-film-thumb ml-film-half"
-                                  src=${gatewayVideoSrc(p.before.url)}
-                                  muted
-                                  preload="metadata"
-                                ></video>
-                                <video
-                                  class="ml-film-thumb ml-film-half"
-                                  src=${gatewayVideoSrc(p.after.url)}
-                                  muted
-                                  preload="metadata"
-                                ></video>`}
-                        </div>
-                        <span class="ml-film-idx">${p.stem.slice(0, 18)}</span>
-                      </button>
-                    `,
-                  )}
-                </div>
-              `
+            ? renderLightboxPairFilmstrip(this.pairs, this.pairIndex, (index) => {
+                this.pairIndex = index;
+                this.dispatchEvent(
+                  new CustomEvent('lightbox-pair-navigate', { detail: { index } }),
+                );
+              })
             : nothing}
         </div>
       </div>
@@ -2165,6 +2067,7 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
     mediaLightboxStepStyles,
     mediaLightboxHtmlStyles,
     acceptancePanelStyles,
+    screenshotBarStyles,
   ];
 }
 

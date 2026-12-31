@@ -45,6 +45,7 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { viewDetails } from '../../utils/view-state.js';
 import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
 import { reasonSheetStyles, renderReasonSheet } from '../shared/reason-sheet.js';
+import { evidenceLabel } from '../shared/screenshot-caption.js';
 
 import {
   type AcceptanceClaimListActions,
@@ -67,10 +68,6 @@ export interface AcceptanceClaimOverrideEditor {
 }
 
 /** Evidence path shown in a row: the basename, with the full path as the tooltip. */
-export function evidenceLabel(evidencePath: string): string {
-  return evidencePath.split('/').pop() || evidencePath;
-}
-
 const AC_BORDER = '1px';
 const AC_SUMMARY_HEIGHT = '44px';
 const AC_SUMMARY_PADDING_Y = '4px';
@@ -897,7 +894,7 @@ export function renderAcceptancePanel(
             const assertionCount = row.view.occurrences.length;
             return html`
               ${visibleShots.map(({ shot, url }) => {
-                const label = evidenceLabel(shot.artifactPath);
+                const label = evidenceLabel(shot.artifactPath, model);
                 const thumb = html`<img
                     class="ac-proof-thumb-img"
                     src=${gatewayMediaSrc(url)}

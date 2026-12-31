@@ -1,5 +1,6 @@
 import { html, nothing } from 'lit';
 
+import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import type { FamilyObservabilityArtifact } from '@farmslot/protocol';
 import {
   previewRunVisuals,
@@ -11,6 +12,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
+import { captionFor, captionStatusText } from '../shared/screenshot-caption.js';
 
 export type RunDetailVisual = RunVisual<FamilyObservabilityArtifact>;
 
@@ -26,6 +28,8 @@ export interface RunVisualProofContext {
   onToggleExpanded: () => void;
   url: (visual: RunDetailVisual) => string;
   open: (visual: RunDetailVisual) => void;
+  /** The open evidence package, which knows a screenshot's step and intent. */
+  model?: Pick<EvidenceReviewModel, 'screenshotCaption'> | null;
   /** Opens a pair in its criterion's review, on the side that was chosen. */
   openPair: (pair: RunVisualPair<FamilyObservabilityArtifact>, visual: RunDetailVisual) => void;
 }
@@ -38,6 +42,8 @@ function renderTile(
 ) {
   const url = ctx.url(visual);
   const video = visual.kind === 'video';
+  const caption = video ? null : captionFor(visual.key, ctx.model);
+  const label = caption?.title ?? visual.label;
   return html`<button
     type="button"
     class="visual-tile"
@@ -45,7 +51,7 @@ function renderTile(
     data-kind=${visual.kind}
     data-path=${visual.key}
     title=${visual.key}
-    aria-label=${`${video ? 'Play video' : 'Open screenshot'} ${side ? `${side}: ` : ''}${visual.label}`}
+    aria-label=${`${video ? 'Play video' : 'Open screenshot'} ${side ? `${side}: ` : ''}${label}`}
     @click=${open}
   >
     <span class="visual-media"
@@ -54,9 +60,8 @@ function renderTile(
             ><span class="visual-play" aria-hidden="true">▶</span>`
         : html`<img src=${gatewayMediaSrc(url)} alt="" loading="lazy" />`}</span
     >
-    <span class="visual-label"
-      >${side ? html`<strong>${side}</strong> ` : nothing}${visual.label}</span
-    >
+    <span class="visual-label">${side ? html`<strong>${side}</strong> ` : nothing}${label}</span>
+    ${caption ? html`<span class="visual-step">${captionStatusText(caption)}</span>` : nothing}
   </button>`;
 }
 

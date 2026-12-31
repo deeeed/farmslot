@@ -26,7 +26,6 @@ import {
   renderVisualClaimJudgment,
   visualClaimJudgmentStyles,
 } from '../workspace/visual-claim-judgment.js';
-import { workspaceArtifactBasename } from '../workspace/workspace-artifacts.js';
 
 import {
   evidenceRecordingPin,
@@ -43,6 +42,7 @@ import { gatewayMediaSrc } from './gateway-media-src.js';
 import type { MediaLightbox } from './media-lightbox.js';
 import { isVideoLightboxItem } from './media-lightbox-model.js';
 import type { LightboxItem } from './media-lightbox-types.js';
+import { evidenceLabel, screenshotItem } from './screenshot-caption.js';
 
 /** What the review opens on: a criterion, its run's evidence, and the file the user chose. */
 export interface EvidenceReviewerSelection {
@@ -550,8 +550,7 @@ export class EvidenceReviewer extends LitElement {
     if (!resolve) return [];
     return (this.model?.claimMedia(claim.id).screenshots ?? []).map(({ artifact, inspection }) => ({
       url: resolve(artifact.artifactPath),
-      path: artifact.artifactPath,
-      purpose: 'screenshot',
+      ...screenshotItem(artifact.artifactPath, this.model),
       ...(inspection ? { caption: INSPECTION_CONTEXT_CAPTION } : {}),
     }));
   }
@@ -1141,7 +1140,7 @@ export class EvidenceReviewer extends LitElement {
             title=${item.caption ? `${item.caption}: ${item.path}` : item.path}
             @click=${() => this.showStill(item)}
           >
-            <img src=${gatewayMediaSrc(item.url)} alt=${workspaceArtifactBasename(item.path)} />
+            <img src=${gatewayMediaSrc(item.url)} alt=${evidenceLabel(item.path, this.model)} />
             ${item.caption ? html`<span class="muted">Inspection · not AC-bound</span>` : nothing}
           </button>`,
       )}

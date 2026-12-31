@@ -98,6 +98,12 @@ export type {
   RunEvidenceViewRun,
 } from './run-evidence-view.js';
 export { RUN_EVIDENCE_VIEW_VERSION, runEvidenceView } from './run-evidence-view.js';
+export type { ScreenshotCaption } from './screenshot-captions.js';
+export {
+  screenshotCaption,
+  screenshotCaptionDetail,
+  withoutAgentPreviews,
+} from './screenshot-captions.js';
 export type { RecipeValidationResult, RecordedEvidencePackageInput } from '@farmslot/protocol';
 export type { RecordedClaimSource } from '@farmslot/recipe-runner/evidence';
 export {

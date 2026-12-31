@@ -33,6 +33,8 @@ export interface Shot {
   bytes: Buffer;
   /** Criterion and role the capture step recorded; absent on an untagged screenshot. */
   capture?: { ac: string; role: 'before' | 'after'; sourceCommit: string };
+  /** What the step shows. With it, the manifest records the step's HUD facts for the screenshot. */
+  intent?: string;
 }
 
 /** One checked recipe execution on disk, optionally retaining a baseline for comparison. */
@@ -66,7 +68,7 @@ export async function writePackage(
     ...shots.map((shot, index) => ({
       id: `shot-${index + 1}`,
       shot,
-      node: { action: 'screenshot', intent: `Capture ${path.basename(shot.file)}` },
+      node: { action: 'screenshot', intent: shot.intent ?? `Capture ${path.basename(shot.file)}` },
     })),
     { id: 'done', node: { action: 'end', status } },
   ];
@@ -158,6 +160,20 @@ export async function writePackage(
                   path: shot.file,
                   type: 'screenshot',
                   label: path.basename(shot.file, '.png'),
+                  ...(shot.intent
+                    ? {
+                        hud: {
+                          traceIndex,
+                          stepIndex: traceIndex + 1,
+                          stepTotal: steps.length,
+                          nodeId: id,
+                          intent: shot.intent,
+                          ok: true,
+                          durationMs: 1_240,
+                          ...(shot.capture ? { criteria: [shot.capture.ac] } : {}),
+                        },
+                      }
+                    : {}),
                   ...(shot.capture
                     ? {
                         capture: {

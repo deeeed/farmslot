@@ -104,6 +104,7 @@ export function renderRunDetailVisualProof(host: RunDetailHost, run: Run): unkno
       host.requestUpdate();
     },
     url: urlOf,
+    model: host.evidenceModel,
     open,
     openPair: (pair, visual) => openPair(host, pair, visual, () => open(visual)),
   });
