@@ -297,8 +297,10 @@ export class VoiceDictationController<
     this.host.requestUpdate();
     const { recorder, engine, transcribe, chunks } = recording;
     const durationMs = (this.deps.now ?? Date.now)() - recording.startedAtMs;
-    const failure = await stopRecorder(recorder);
+    const stopped = stopRecorder(recorder);
+    // At once, as another field may open the microphone next. The recorder has all its sound.
     stopMediaStream(recording.stream);
+    const failure = await stopped;
     if (op !== this.opId) return; // Cancelled while the recorder wrote its last sound.
     const audio = new Blob(chunks, { type: recording.mimeType });
     if (audio.size > 0) {

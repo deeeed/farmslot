@@ -11,7 +11,7 @@ export interface VisualClaimJudgmentInput {
   row: EvidenceReviewJudgmentRow;
   busy?: boolean;
   feedback?: VisualJudgmentFeedback;
-  /** The run it belongs to: criteria of different runs share their ids. */
+  /** The run and evidence it belongs to: criteria of different runs share their ids. */
   reviewScope?: string;
   reason: string;
   changeReason: (reason: string) => void;

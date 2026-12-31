@@ -127,9 +127,23 @@ export class VoiceClipStore {
   }
 
   discard(id: string): void {
-    this.running.get(id)?.abort();
-    this.publish(this.clips.filter((clip) => clip.id !== id));
-    this.forget(id);
+    this.drop((clip) => clip.id === id);
+  }
+
+  /** All of one composer's at once, so no text of its is delivered between two of them. */
+  discardScope(scope: string): void {
+    this.drop((clip) => clip.scope === scope);
+  }
+
+  private drop(unwanted: (clip: VoiceClip) => boolean): void {
+    const dropped = this.clips.filter(unwanted);
+    if (!dropped.length) return;
+    for (const { id } of dropped) {
+      this.running.get(id)?.abort();
+      this.running.delete(id);
+    }
+    this.publish(this.clips.filter((clip) => !dropped.includes(clip)));
+    for (const { id } of dropped) this.forget(id);
   }
 
   private forget(id: string): void {

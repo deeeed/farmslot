@@ -390,7 +390,7 @@ export class PRCommentsPanel extends LitElement {
           New comment on <strong>${this._newCommentPath}</strong> line ${this._newCommentLine}
         </div>
         ${renderPrCommentEditor({
-          subject: `${this.repo}#${this.pr}:${this._newCommentPath}:${this._newCommentLine}`,
+          subject: `${this.repo}#${this.pr}:${this._newCommentCommitId}:${this._newCommentPath}:${this._newCommentLine}`,
           className: 'new-comment-input',
           placeholder: 'Write a review comment...',
           value: this._newCommentText,

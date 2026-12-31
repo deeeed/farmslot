@@ -4,7 +4,7 @@ import { css, html, LitElement, nothing, type PropertyValues, unsafeCSS } from '
 import { customElement, property, state } from 'lit/decorators.js';
 
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
-import { keepPage } from '../../utils/stale-chunk-reload.js';
+import { type ChunkFailure, keepPage } from '../../utils/stale-chunk-reload.js';
 import type { FieldDictation } from '../chat/voice/field-dictation.js';
 
 import { renderMicrophoneGlyph, renderStopGlyph } from './voice-icons.js';
@@ -86,8 +86,10 @@ export class VoiceField extends LitElement {
       const { subject } = this;
       this.loading = true;
       this.loadError = '';
-      // A reload for a newer build would lose what is typed here.
-      window.addEventListener('vite:preloadError', keepPage);
+      // A reload for a newer build would lose what is typed here. Its own listener: the browser
+      // keeps one of each, and a recording elsewhere may hold the page with `keepPage` too.
+      const hold = (failure: ChunkFailure) => keepPage(failure);
+      window.addEventListener('vite:preloadError', hold);
       try {
         const { FieldDictation } = await loadFieldDictation();
         this.dictation ??= new FieldDictation(this);
@@ -96,7 +98,7 @@ export class VoiceField extends LitElement {
         this.loadError = 'Voice dictation did not load. Check the connection, or reload the page.';
         return;
       } finally {
-        window.removeEventListener('vite:preloadError', keepPage);
+        window.removeEventListener('vite:preloadError', hold);
         this.loading = false;
       }
       // The user went elsewhere while it loaded.

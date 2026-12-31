@@ -100,7 +100,7 @@ export function buildComparisonContext(
     reviewer: gateway.authenticatedPrincipal,
     reviewing: host._visualReviewBusy,
     feedback: host._visualReviewFeedback,
-    reviewScope: host.run?.id,
+    reviewScope: host._visualReviewScope,
     reviewReason: (id) => host._visualReviewReasons[id] ?? '',
     changeReviewReason: (id, reason) => {
       host._visualReviewReasons = { ...host._visualReviewReasons, [id]: reason };

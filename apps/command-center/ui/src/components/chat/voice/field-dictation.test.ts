@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { ReactiveController } from 'lit';
 
@@ -35,23 +36,37 @@ function clipStore(): VoiceClipStore {
   });
 }
 
-/** A field with its own fake microphone. Its transcript waits until `speak` when `slow`. */
+/** The most microphones that were open at the same moment, over every field. */
+let live = 0;
+let mostLive = 0;
+
+/** A field with its own fake microphone. Each transcript waits for its `answer`. */
 function dictatedField(
   clips: VoiceClipStore,
   transcript: string,
-  { value = '', maxLength = -1 } = {},
+  { value = '', maxLength = -1, slowRecorder = false } = {},
 ) {
   let openTracks = 0;
-  let answer = () => {};
-  const answered = new Promise<void>((resolve) => (answer = resolve));
+  let folded = false;
+  const answers = [0, 1].map(() => {
+    let give = () => {};
+    const given = new Promise<void>((resolve) => (give = resolve));
+    return { given, give };
+  });
+  let recordings = 0;
   const heard: string[] = [];
-  const field = Object.assign(new EventTarget(), { value, maxLength, matches: () => false });
+  const root = new EventTarget();
+  const field = Object.assign(new EventTarget(), {
+    value,
+    maxLength,
+    matches: (selectors: string) => selectors.startsWith('details') && folded,
+    getRootNode: () => root,
+  });
   field.addEventListener('input', () => heard.push(field.value));
   const controllers: ReactiveController[] = [];
   const host: DictationFieldHost & { disabled: boolean } = {
     disabled: false,
-    // Only what the dictation uses of the element.
-    field: field as EventTarget as HTMLTextAreaElement,
+    field,
     addController(controller: ReactiveController) {
       controllers.push(controller);
       controller.hostConnected?.();
@@ -64,7 +79,7 @@ function dictatedField(
     id: 'local',
     maxDurationSec: 30,
     prepare: async () => async () => {
-      await answered;
+      await answers[(recordings += 1) - 1]?.given;
       return { text: transcript, language: 'en', durationMs: 1 };
     },
   };
@@ -80,8 +95,12 @@ function dictatedField(
       start: () => void (state = 'recording'),
       stop() {
         state = 'inactive';
-        fake.ondataavailable?.({ data: new Blob(['sound']) });
-        fake.onstop?.();
+        const finish = () => {
+          fake.ondataavailable?.({ data: new Blob(['sound']) });
+          fake.onstop?.();
+        };
+        if (slowRecorder) setTimeout(finish, 20);
+        else finish();
       },
     };
     return fake;
@@ -93,7 +112,16 @@ function dictatedField(
       new VoiceDictationController(owner, {
         getUserMedia: async () => {
           openTracks += 1;
-          return { getTracks: () => [{ label: 'Fake', stop: () => void (openTracks -= 1) }] };
+          live += 1;
+          mostLive = Math.max(mostLive, live);
+          let open = true;
+          const stop = () => {
+            if (!open) return;
+            open = false;
+            openTracks -= 1;
+            live -= 1;
+          };
+          return { getTracks: () => [{ label: 'Fake', stop }] };
         },
         recorderFactory: { create: recorder },
         microphoneChoice: () => '',
@@ -104,7 +132,12 @@ function dictatedField(
     host,
     field,
     heard,
-    answer,
+    /** Finishes the transcription of the recording with this number. */
+    answer: (index = 0) => answers[index]?.give(),
+    fold() {
+      folded = true;
+      root.dispatchEvent(new Event('toggle'));
+    },
     openTracks: () => openTracks,
     leave: () => controllers.forEach((controller) => controller.hostDisconnected?.()),
     update: () => controllers.forEach((controller) => controller.hostUpdated?.()),
@@ -157,6 +190,53 @@ test('one field at a time has the microphone, and the first keeps its recording'
   assert.deepEqual([first.field.value, second.field.value], ['', 'second']);
   first.leave();
   second.leave();
+});
+
+test('a slow recorder still gives up the microphone before the next field opens it', async () => {
+  const clips = clipStore();
+  const first = dictatedField(clips, 'first', { slowRecorder: true });
+  const second = dictatedField(clips, 'second');
+  mostLive = 0;
+  first.dictation.press();
+  await settled();
+  second.dictation.press();
+  await settled();
+  assert.deepEqual([second.dictation.recording, live, mostLive], [true, 1, 1]);
+  await delay(40);
+  assert.equal(clips.snapshot[0]?.audio.size, 5, 'the end of the first recording is kept');
+  first.leave();
+  second.leave();
+});
+
+test('no text reaches the field while its recordings are dropped', async () => {
+  const clips = clipStore();
+  const field = dictatedField(clips, 'for the old record');
+  for (let i = 0; i < 4; i += 1) {
+    field.dictation.press();
+    await settled();
+  }
+  field.answer(1);
+  await settled();
+  assert.deepEqual(
+    clips.snapshot.map(({ stage }) => stage),
+    ['transcribing', 'ready'],
+  );
+  field.dictation.drop();
+  field.answer(0);
+  await settled();
+  assert.deepEqual([clips.snapshot.length, field.heard], [0, []]);
+});
+
+test('a recording ends when its field is folded away, and waits there', async () => {
+  const clips = clipStore();
+  const field = dictatedField(clips, 'unseen');
+  field.dictation.press();
+  await settled();
+  field.fold();
+  await settled();
+  assert.deepEqual([field.openTracks(), field.field.value], [0, '']);
+  assert.match(clips.snapshot[0]?.error ?? '', /its field was closed/);
+  field.leave();
 });
 
 test('cancel closes the microphone and keeps nothing', async () => {

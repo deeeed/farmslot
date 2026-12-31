@@ -21,7 +21,7 @@ const STATE = `const field=n=>{const f=id(n),v=f?.closest('voice-field'),m=v?.sh
     return f?{value:f.value,pressed:m?.getAttribute('aria-pressed'),disabled:m?.disabled,
       bar:Boolean(v.shadowRoot.querySelector('.voice-bar--recording')),
       clip:text(v.shadowRoot.querySelector('[data-testid="voice-clip-stage"]')),}:null;};
-  return {custom:field('${CUSTOM}'),reason:field('${REASON}'),
+  return {custom:field('${CUSTOM}'),reason:field('${REASON}'),fold:field('fold-reason'),
     plan:field('plan-prompt-input'),quickAsk:field('cc-quick-asks-new-prompt'),
     addQuickAsk:Boolean(id('cc-quick-asks-add')),bars:ids('native-voice-bar').length,
     ready:id('result-action-accept-result')?.querySelector('button')?.disabled===false,
@@ -155,6 +155,25 @@ async function handoff(context) {
   return { card: moved.custom.clip, reason: done.reason.value };
 }
 
+/** A disclosure that closes over its field ends the recording, which waits for a choice. */
+async function folding({ page, drive }) {
+  await page.evaluate(`void (()=>{const d=document.createElement('details');d.open=true;d.id='fold';
+    d.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:99999;padding:12px;background:#12121a';
+    d.innerHTML='<summary>Issue</summary><voice-field><textarea data-testid="fold-reason"></textarea></voice-field>';
+    document.body.append(d);})()`);
+  await drive.click(MIC('fold-reason'));
+  await drive.reach((s) => s.fold?.bar, 'a recording in the disclosure');
+  await delay(500);
+  await drive.click(`document.querySelector('#fold summary')`);
+  const closed = await drive.reach((s) => !s.bars, 'a recording that ended');
+  assert.match(closed.fold.clip, /its field was closed/);
+  assert.equal(closed.fold.value, '');
+  const live = `window.tracks.filter(t=>t.readyState==='live').length`;
+  assert.equal(await page.evaluate(live), 0, 'a closed microphone');
+  await page.evaluate(`document.getElementById('fold').remove()`);
+  return { clip: closed.fold.clip };
+}
+
 /** Two planning prompts at both widths, on their own pages. */
 async function planning(context) {
   const { page, drive, say } = context;
@@ -185,7 +204,7 @@ async function planning(context) {
 await runVoiceProof(STATE, SPOKEN, async (context) => {
   await resize(context.page, 1440, 900, false);
   const results = {};
-  for (const step of [customAnswer, handoff, planning]) {
+  for (const step of [customAnswer, handoff, folding, planning]) {
     results[step.name] = await step(context);
     log(step.name, JSON.stringify(results[step.name]));
   }

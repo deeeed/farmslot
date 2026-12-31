@@ -28,9 +28,18 @@ import {
 } from './voice-engine.js';
 import { voiceStyles } from './voice-styles.js';
 
+/** What dictation uses of an input or a textarea. */
+export interface DictatedField {
+  value: string;
+  readonly maxLength: number;
+  matches(selectors: string): boolean;
+  getRootNode(): EventTarget;
+  dispatchEvent(event: Event): boolean;
+}
+
 /** The element around the field. */
 export interface DictationFieldHost extends ReactiveControllerHost {
-  readonly field: HTMLInputElement | HTMLTextAreaElement | null;
+  readonly field: DictatedField | null;
   readonly disabled: boolean;
 }
 
@@ -86,7 +95,7 @@ const gatewayEngines = () =>
   availableVoiceEngines(gateway.authenticatedConnection?.capabilities?.voiceStt);
 
 /** Adds the text at the end of the field, cut at its limit as a paste is, and tells its owner. */
-function insertDictatedText(field: HTMLInputElement | HTMLTextAreaElement, text: string): void {
+function insertDictatedText(field: DictatedField, text: string): void {
   const merged = mergeDictatedText(field.value, text);
   field.value = field.maxLength >= 0 ? merged.slice(0, field.maxLength) : merged;
   field.dispatchEvent(
@@ -111,6 +120,7 @@ export class FieldDictation implements ReactiveController {
   private readonly engines: () => VoiceEngine[];
   private readonly controller: VoiceDictationControls;
   private stopClips?: () => void;
+  private root?: EventTarget;
 
   constructor(
     private readonly host: DictationFieldHost,
@@ -129,12 +139,16 @@ export class FieldDictation implements ReactiveController {
       this.host.requestUpdate();
     });
     window.addEventListener('vite:preloadError', this.keepPage);
+    // A toggle does not bubble, so it is caught on its way down.
+    this.root = this.host.field?.getRootNode();
+    this.root?.addEventListener('toggle', this.folded, true);
   }
 
   hostDisconnected(): void {
     this.drop();
     this.stopClips?.();
     window.removeEventListener('vite:preloadError', this.keepPage);
+    this.root?.removeEventListener('toggle', this.folded, true);
   }
 
   /** The field may take text again. */
@@ -160,6 +174,12 @@ export class FieldDictation implements ReactiveController {
     if (this.controller.active || this.own().length) failure.held = true;
   };
 
+  /** Nobody sees the recording or its Cancel in a closed disclosure, so it ends there. */
+  private readonly folded = (): void => {
+    if (this.host.field?.matches('details:not([open]) *'))
+      this.controller.leave('Recording stopped when its field was closed. It is safe.');
+  };
+
   press(): void {
     if (this.recording) return void this.controller.stop();
     const engine = selectVoiceEngine(this.engines());
@@ -174,7 +194,7 @@ export class FieldDictation implements ReactiveController {
   /** Forgets everything spoken for this field so far. */
   drop(): void {
     this.controller.cancel();
-    for (const { id } of this.own()) this.clips.discard(id);
+    this.clips.discardScope(this.scope);
   }
 
   private readonly keep = (recording: RecordedVoice): void => {

@@ -281,7 +281,7 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
       judgmentRows: this._evidenceModel?.judgmentRows(gateway.authenticatedPrincipal) ?? [],
       busy: this._acting || this._refreshingPackage || this._actionsPaused,
       feedback: this._visualJudgmentFeedback,
-      reviewScope: this.runId,
+      reviewScope: this._evidenceScope,
       reviewReason: (id: string) => this._visualReviewReasons[id] ?? '',
       changeReviewReason: (id: string, reason: string) => {
         this._visualReviewReasons = { ...this._visualReviewReasons, [id]: reason };
