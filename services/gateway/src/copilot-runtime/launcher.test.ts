@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   clearGatewayListenAddressForTests,
   setGatewayListenAddress,
+  setGatewayListeners,
 } from '../core/listen-address.js';
 import { getRunnerDefinition } from '../runners/registry.js';
 
@@ -105,6 +106,14 @@ test('copilotLocalGatewayUrl derives from actual listen snapshot and copilotCliE
 
   setGatewayListenAddress('192.168.1.42', 7892);
   assert.equal(copilotLocalGatewayUrl(), 'ws://192.168.1.42:7892');
+
+  const loopback = { host: '127.0.0.1', port: 7892, tls: false, scope: 'loopback' } as const;
+  const remote = { host: '192.168.1.42', port: 7892, tls: false, scope: 'interface' } as const;
+  setGatewayListeners(false, [
+    { ...loopback, state: 'listening' },
+    { ...remote, state: 'waiting' },
+  ]);
+  assert.equal(copilotLocalGatewayUrl(), 'ws://127.0.0.1:7892');
 
   setGatewayListenAddress('fd00::10', 7893);
   assert.equal(copilotLocalGatewayUrl(), 'ws://[fd00::10]:7893');

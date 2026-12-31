@@ -1,16 +1,10 @@
 import net from 'node:net';
 
-import type { TlsCertSans } from '@farmslot/protocol';
+import type { GatewayListener, GatewayListenInfo } from '@farmslot/protocol';
 
 import { coveredTlsCertSans, type TlsCertCoverage } from './gateway-tls.js';
 
-export interface GatewayListenSnapshot {
-  host: string;
-  port: number;
-  remotePairingAllowed: boolean;
-  tlsPort?: number;
-  tlsCertSans?: TlsCertSans;
-}
+export type GatewayListenSnapshot = GatewayListenInfo;
 
 const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
 const TRUSTED_PROXY_PEERS_ENV = 'FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS';
@@ -91,6 +85,28 @@ export function setGatewayListenAddress(host: string | undefined, port: number):
   };
 }
 
+/**
+ * Records every socket of one transport, replacing what that transport had. The last one is the
+ * configured bind: for ws:// it also names the snapshot's host, port and remote pairing, which
+ * stays allowed while that socket waits for its address.
+ */
+export function setGatewayListeners(tls: boolean, listeners: readonly GatewayListener[]): void {
+  if (!listenSnapshot) return;
+  const others = (listenSnapshot.listeners ?? []).filter((listener) => listener.tls !== tls);
+  const bind = listeners.at(-1);
+  listenSnapshot = {
+    ...listenSnapshot,
+    ...(bind && !tls
+      ? {
+          host: bind.host,
+          port: bind.port,
+          remotePairingAllowed: isRemoteGatewayListenAllowed(bind.host),
+        }
+      : {}),
+    listeners: tls ? [...others, ...listeners] : [...listeners, ...others],
+  };
+}
+
 export function setGatewayTlsListenPort(
   port: number | undefined,
   certs?: readonly TlsCertCoverage[],
@@ -136,11 +152,16 @@ export function isLoopbackGatewayHost(host: string): boolean {
   return false;
 }
 
+/** Who can reach a socket bound to `host`: this machine, one interface's network, or everyone. */
+export function listenerScope(host: string): GatewayListener['scope'] {
+  const normalized = normalizeListenHost(host);
+  if (['0.0.0.0', '::', '[::]'].includes(normalized)) return 'all';
+  return isLoopbackGatewayHost(normalized) ? 'loopback' : 'interface';
+}
+
 /** True when the gateway accepts connections from non-loopback peers (LAN/Tailscale pairing). */
 export function isRemoteGatewayListenAllowed(host: string): boolean {
-  const normalized = normalizeListenHost(host);
-  if (normalized === '0.0.0.0' || normalized === '::' || normalized === '[::]') return true;
-  return !isLoopbackGatewayHost(normalized);
+  return listenerScope(host) !== 'loopback';
 }
 
 export function remotePairingBlockedHint(host: string, port: number): string {

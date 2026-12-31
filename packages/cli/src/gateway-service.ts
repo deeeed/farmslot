@@ -26,6 +26,7 @@ import { dirname, join, resolve } from 'node:path';
 import { gatewayLogPath } from '@farmslot/protocol/node/service-log';
 
 import { alive, parseLsofListeners, processStartTime } from './gateway-host-probes.js';
+import { carriedEnvironment, plistString, xml } from './plist-xml.js';
 import { compiledEntryPath, serviceBuildState } from './prod-runtime.js';
 
 export type GatewayInstance = 'prod' | 'dev';
@@ -90,6 +91,8 @@ export interface GatewayServiceStatus {
   installed: boolean;
   loaded: boolean;
   pid: number | null;
+  /** Names (never values) of the environment an install kept from the previous plist. */
+  keptEnv?: string[];
 }
 
 export class GatewayServiceError extends Error {}
@@ -108,29 +111,10 @@ export const probeAddress = (address: string): string =>
       ? '::1'
       : address;
 
-const xml = (value: string): string =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-const unxml = (value: string): string =>
-  value
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number(dec)))
-    .replace(/&apos;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&gt;/g, '>')
-    .replace(/&lt;/g, '<')
-    .replace(/&amp;/g, '&');
-
 export const sameRealPath = (a: string, b: string): boolean => {
   const real = (p: string) => (existsSync(p) ? realpathSync(p) : resolve(p));
   return real(a) === real(b);
 };
-
-/** A `<key>key</key><string>…</string>` value of a launchd plist (this module's or deploy-node's). */
-export function plistString(text: string, key: string): string | undefined {
-  const match = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(text);
-  return match ? unxml(match[1]) : undefined;
-}
 
 /** Read back a job definition renderGatewayPlist wrote; null for any other plist. */
 export function parseGatewayPlist(text: string): InstalledGateway | null {
@@ -147,11 +131,9 @@ export function parseGatewayPlist(text: string): InstalledGateway | null {
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** The launchd job definition (pure). */
-export function renderGatewayPlist(config: GatewayServiceConfig): string {
-  const label = gatewayServiceLabel(config.instance);
-  const log = gatewayLogPath(config.home);
-  const env: Record<string, string> = {
+/** Every environment value the install command sets itself. */
+function serviceEnvironment(config: GatewayServiceConfig): Record<string, string> {
+  return {
     GATEWAY_PORT: String(config.port),
     GATEWAY_HOST: config.host,
     FARMSLOT_PIN_GATEWAY_HOST: '1',
@@ -167,7 +149,13 @@ export function renderGatewayPlist(config: GatewayServiceConfig): string {
     ].join(':'),
     ...config.env,
   };
-  const envXml = Object.entries(env)
+}
+
+/** The launchd job definition (pure). */
+export function renderGatewayPlist(config: GatewayServiceConfig): string {
+  const label = gatewayServiceLabel(config.instance);
+  const log = gatewayLogPath(config.home);
+  const envXml = Object.entries(serviceEnvironment(config))
     .map(
       ([key, value]) => `        <key>${xml(key)}</key>\n        <string>${xml(value)}</string>\n`,
     )
@@ -345,7 +333,10 @@ export class GatewayService {
     return this.withLabelClaim(() => this.replace(config));
   }
 
-  private async replace(config: GatewayServiceConfig): Promise<GatewayServiceStatus> {
+  private async replace(requested: GatewayServiceConfig): Promise<GatewayServiceStatus> {
+    const previous = existsSync(this.plist) ? readFileSync(this.plist, 'utf8') : null;
+    const carried = carriedEnvironment(previous, serviceEnvironment(requested));
+    const config = { ...requested, env: { ...carried, ...requested.env } };
     const build = serviceBuildState(config.root, 'gateway');
     if (build !== 'current')
       throw new GatewayServiceError(
@@ -371,7 +362,6 @@ export class GatewayService {
           `${sibling.label} is already installed for ${siblingDef.root}; refusing to run two gateways against the same checkout run store. Uninstall ${sibling.label} or use a separate checkout`,
         );
     }
-    const previous = existsSync(this.plist) ? readFileSync(this.plist, 'utf8') : null;
     const own = this.pid();
     const wasRunning = own !== null;
     const foreign = [
@@ -403,7 +393,7 @@ export class GatewayService {
     try {
       const status = await this.startUnlocked();
       rmSync(kept, { force: true });
-      return status;
+      return { ...status, keptEnv: Object.keys(carried) };
     } catch (error) {
       try {
         await this.stopUnlocked();

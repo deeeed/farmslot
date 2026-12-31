@@ -12,12 +12,17 @@ import {
   loadGatewayTlsMaterial,
 } from './gateway-tls.js';
 import { setGatewayTlsListenPort } from './listen-address.js';
+import { bindListeners } from './listener-bind.js';
 
-export async function startGatewayTlsListener(
-  requestHandler: RequestListener,
-  attachWebSocket: (server: HttpsServer) => void,
-  host: string | undefined,
-): Promise<void> {
+export interface GatewayTlsListenerOptions {
+  requestHandler: RequestListener;
+  attachWebSocket: (server: HttpsServer) => void;
+  host: string | undefined;
+  signal: AbortSignal;
+}
+
+export async function startGatewayTlsListener(options: GatewayTlsListenerOptions): Promise<void> {
+  const { requestHandler, attachWebSocket, host, signal } = options;
   try {
     const tls = loadGatewayTlsMaterial();
     if (!tls) {
@@ -26,20 +31,28 @@ export async function startGatewayTlsListener(
       );
       return;
     }
-    const httpsServer = createHttpsServer(gatewayTlsServerOptions(tls), requestHandler);
-    attachWebSocket(httpsServer);
-    await new Promise<void>((resolveTls, reject) => {
-      httpsServer.once('error', reject);
-      httpsServer.listen(tls.port, host, () => {
-        httpsServer.off('error', reject);
-        resolveTls();
-      });
+    const createTlsServer = () => {
+      const server = createHttpsServer(gatewayTlsServerOptions(tls), requestHandler);
+      attachWebSocket(server);
+      return server;
+    };
+    const reportRemoteFailure = (error: unknown) =>
+      console.error(
+        `[tls] wss:// serves 127.0.0.1 only; ${host} did not open: ${(error as Error).message}. ` +
+          'Fix the TLS config and restart the gateway.',
+      );
+    const { port, remoteError } = await bindListeners({
+      server: createTlsServer(),
+      createLoopbackServer: createTlsServer,
+      host,
+      port: tls.port,
+      tls: true,
+      signal,
+      onLateFailure: reportRemoteFailure,
     });
-    const bound = httpsServer.address();
-    const boundTlsPort = bound && typeof bound === 'object' ? bound.port : tls.port;
-    setGatewayTlsListenPort(boundTlsPort, gatewayTlsCertCoverage(tls));
-    console.log(`Gateway TLS listening on wss://${host ?? '0.0.0.0'}:${boundTlsPort}`);
-    console.log(`Health check (TLS): https://localhost:${boundTlsPort}/health`);
+    setGatewayTlsListenPort(port, gatewayTlsCertCoverage(tls));
+    if (remoteError) reportRemoteFailure(remoteError);
+    console.log(`Health check (TLS): https://localhost:${port}/health`);
     if (tls.sni) console.log(`[tls] SNI cert ${tls.sni.certPath} serves its own names`);
   } catch (err) {
     console.error(

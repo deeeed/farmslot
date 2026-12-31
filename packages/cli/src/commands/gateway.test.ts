@@ -6,8 +6,9 @@ import test from 'node:test';
 
 import { Command } from 'commander';
 
-import { gatewayPlistPath, parseGatewayPlist, plistString } from '../gateway-service.js';
+import { gatewayPlistPath, parseGatewayPlist } from '../gateway-service.js';
 import { fakeLaunchd } from '../gateway-service.test-support.js';
+import { plistString } from '../plist-xml.js';
 import { fixtureCheckout } from '../prod-runtime.test-support.js';
 
 import { isGatewayHomeActivated, redactProfile, registerServiceSubcommands } from './gateway.js';

@@ -240,6 +240,7 @@ async function main(): Promise<void> {
   let stopUpstreamInterest = (): void => {};
   let stopWorkGraphBackgroundTick = (): void => {};
   let stopDetachedCiWatch = (): void => {};
+  const listenerWait = new AbortController();
   let stopGatewayUpdateCollection = async (): Promise<void> => {};
   let stopGitHubAccountsCollection = async (): Promise<void> => {};
   let stopPRDetailCollection = async (): Promise<void> => {};
@@ -260,6 +261,7 @@ async function main(): Promise<void> {
   const shutdown = async (code: number): Promise<void> => {
     if (isGatewayShuttingDown()) return;
     beginGatewayShutdown();
+    listenerWait.abort();
     stopDetachedCiWatch();
     stopWorkGraphBackgroundTick();
     stopIdleDevServerSweep();
@@ -1014,6 +1016,11 @@ async function main(): Promise<void> {
     attachWebSocket: (server) => createWebSocketServer(server, gatewayAuthRuntime),
     host,
     port: PORT,
+    signal: listenerWait.signal,
+    onFatalError: (error) => {
+      console.error('Gateway listener failed:', error);
+      void shutdown(1);
+    },
   });
 
   // Resume improvement analyses interrupted by the restart — the persisted
