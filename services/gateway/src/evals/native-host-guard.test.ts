@@ -254,7 +254,7 @@ test('a host that went stale after admission is refused at dispatch, a worker it
           executionNodeId: 'local',
           commandId: 'command',
           sessionId: 'session',
-          leaseId: 'lease',
+          leaseId: '00000000-0000-4000-8000-000000000000',
           ...saved,
         },
       },
@@ -364,7 +364,48 @@ test('a trial records the host that started its worker process', async () => {
   await recordTrialNativeHost(seed.id, role, resumed);
   assert.deepEqual(recorded(), resumed.nativeHost);
 
-  // Another process on a host nobody named: no record, rather than the previous host.
-  await recordTrialNativeHost(seed.id, role, { generation: 'three' });
+  // Facts about another process, or malformed ones, are not recorded as this worker's.
+  await recordTrialNativeHost(seed.id, role, { ...reply('one', true), generation: 'three' });
   assert.equal(recorded(), undefined);
+  const partial = reply('four', false);
+  partial.nativeHost.hostRuntimeBuild = 'dev build';
+  await recordTrialNativeHost(seed.id, role, partial);
+  assert.deepEqual(recorded(), {
+    workerGeneration: 'four',
+    hostEvalCapsuleVersion: 1,
+    hostUpdatePending: false,
+  });
+
+  // Another process on a host nobody named: no record, rather than the previous host.
+  await recordTrialNativeHost(seed.id, role, { generation: 'five' });
+  assert.equal(recorded(), undefined);
+});
+
+test("the gateway's own native client passes the version a trial worker's host must have", async (t) => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  const sent: unknown[] = [];
+  for (const method of ['ensureWorker', 'resumeWorker'] as const)
+    t.mock.method(NativeSessionClient.prototype, method, async (...args: unknown[]) => {
+      sent.push(args[3]);
+    });
+  const { routeNativeWorkerSession } =
+    await import('@farmslot/agent-runtime/native/worker-service');
+  const { NATIVE_WORKER_ENSURE, NATIVE_WORKER_RESUME } =
+    await import('@farmslot/agent-runtime/native/worker-launch');
+  for (const method of [NATIVE_WORKER_ENSURE, NATIVE_WORKER_RESUME])
+    await routeNativeWorkerSession(nativeSessionManager, 'operator', method, {
+      sessionId: 'session',
+      resumeSessionId: method === NATIVE_WORKER_RESUME ? 'conversation' : undefined,
+      generation: 'one',
+      commandId: 'command',
+      runner: 'claude',
+      cwd: '/work',
+      launch: {
+        leaseId: '00000000-0000-4000-8000-000000000000',
+        safetyTier: 'sandboxed',
+        environment: { set: {}, unset: [] },
+      },
+      evalCapsuleVersion: 1,
+    });
+  assert.deepEqual(sent, [1, 1]);
 });

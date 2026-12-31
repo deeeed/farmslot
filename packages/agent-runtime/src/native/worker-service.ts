@@ -76,6 +76,9 @@ export async function routeNativeWorkerSession(
     };
   }
   const request = decodeWorkerRequest(method, owner, params);
+  const evalCapsule = params.evalCapsuleVersion;
+  if (evalCapsule !== undefined && typeof evalCapsule !== 'number')
+    throw new NativeSessionMethodError('INVALID_PARAMS', 'Expected an eval capsule version');
   try {
     if (request.method === NATIVE_WORKER_COMPACT)
       return await client.compact(
@@ -112,9 +115,13 @@ export async function routeNativeWorkerSession(
         resumeCommandId: request.resumeCommandId,
       });
     if (request.method === NATIVE_WORKER_ENSURE)
-      return { session: await client.ensureWorker(owner, request.params, request.launch) };
+      return {
+        session: await client.ensureWorker(owner, request.params, request.launch, evalCapsule),
+      };
     if (request.method === NATIVE_WORKER_RESUME)
-      return { session: await client.resumeWorker(owner, request.params, request.launch) };
+      return {
+        session: await client.resumeWorker(owner, request.params, request.launch, evalCapsule),
+      };
     if (
       request.method === NATIVE_WORKER_SEND ||
       request.method === NATIVE_WORKER_STEER ||

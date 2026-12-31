@@ -167,12 +167,14 @@ export type HostRequest =
       owner: string;
       params: NativeSessionEnsureParams;
       launch: NativeWorkerLaunch;
+      evalCapsuleVersion?: number; // client-side: see eval-worker-host.ts
     }
   | {
       method: typeof NATIVE_WORKER_RESUME;
       owner: string;
       params: NativeWorkerResumeParams;
       launch: NativeWorkerLaunch;
+      evalCapsuleVersion?: number; // client-side: see eval-worker-host.ts
     }
   | {
       method: typeof NATIVE_WORKER_TRANSFER;

@@ -36,13 +36,14 @@ import type { SwitchSessionProfileTarget } from './manager/profile-switch.js';
 import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
 import type { NativeAttachmentPiece } from './attachment-read.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
-import { missingHostSupport, withBlindWorkerHost } from './blind-worker-host.js';
 import {
   NATIVE_ADMISSION_METHODS,
   NATIVE_REFRESH_BUSY_REUSE_MS,
   NATIVE_WORK_METHODS,
 } from './client-methods.js';
 import { subscribeHost } from './conversation-ipc.js';
+import { requestWork, type WorkerLaunchArgs, workerLaunchRequest } from './eval-worker-host.js';
+import { missingNativeHostCapability } from './host-capabilities.js';
 import {
   annotateSkewedConversationUpdate,
   annotateSkewedReadOrList,
@@ -663,7 +664,7 @@ export class NativeSessionClient {
       host = await this.host();
       if (!nativeHostRunsCurrentRuntime(host)) {
         const compat = checkNativeHostCompatibility(host);
-        const missing = await missingHostSupport(request, host);
+        const missing = missingNativeHostCapability(request, host);
         if (policy) {
           if (requestPolicy && waited) {
             if (!compat.compatible || missing) throw this.skew(host, [STALE_RELEASE_LIST], missing);
@@ -678,7 +679,7 @@ export class NativeSessionClient {
         }
         if (!nativeHostRunsCurrentRuntime(host)) {
           const after = checkNativeHostCompatibility(host);
-          const afterMissing = await missingHostSupport(request, host);
+          const afterMissing = missingNativeHostCapability(request, host);
           if (!after.compatible || afterMissing) throw this.skew(host, busy, afterMissing);
         }
       }
@@ -708,14 +709,14 @@ export class NativeSessionClient {
     host: HostIdentity,
     busy: readonly string[],
   ): Promise<T> {
-    const missing = await missingHostSupport(request, host);
+    const missing = missingNativeHostCapability(request, host);
     if (NATIVE_ADMISSION_METHODS.includes(request.method) && !nativeHostRunsCurrentRuntime(host)) {
       const compat = checkNativeHostCompatibility(host);
       if (!compat.compatible || missing) throw this.skew(host, busy, missing);
       console.warn(formatNativeHostDriftWarning(compat, busy));
     }
     if (missing) throw new Error(missing);
-    const result = await requestHost<T>(host, request).catch((error: unknown) => {
+    const result = await requestWork<T>(host, request, busy).catch((error: unknown) => {
       connectionLost(error, this.confirmed);
       throw error;
     });
@@ -727,8 +728,7 @@ export class NativeSessionClient {
       )
         throw new Error('Native host returned a different account profile binding');
     }
-    const reported = withBlindWorkerHost(request, host, result);
-    return annotateSkewedReadOrList(request.method, reported, !nativeHostRunsCurrentRuntime(host));
+    return annotateSkewedReadOrList(request.method, result, !nativeHostRunsCurrentRuntime(host));
   }
   continueWorker(request: WorkerContinuation) {
     return this.call<NativeSessionInfo & { reused?: boolean }>(request);
@@ -763,15 +763,15 @@ export class NativeSessionClient {
         : {}),
     });
   }
-  ensureWorker(owner: string, params: NativeSessionEnsureParams, launch: NativeWorkerLaunch) {
-    if (params.executionNodeId !== undefined && params.executionNodeId !== this.executionNodeId)
-      throw new Error('Native worker targets another execution node');
-    return this.call<NativeSessionInfo>({ method: NATIVE_WORKER_ENSURE, owner, params, launch });
+  ensureWorker(...args: WorkerLaunchArgs<NativeSessionEnsureParams>) {
+    return this.call<NativeSessionInfo>(
+      workerLaunchRequest(NATIVE_WORKER_ENSURE, this.executionNodeId, args),
+    );
   }
-  resumeWorker(owner: string, params: NativeWorkerResumeParams, launch: NativeWorkerLaunch) {
-    if (params.executionNodeId !== undefined && params.executionNodeId !== this.executionNodeId)
-      throw new Error('Native worker targets another execution node');
-    return this.call<NativeSessionInfo>({ method: NATIVE_WORKER_RESUME, owner, params, launch });
+  resumeWorker(...args: WorkerLaunchArgs<NativeWorkerResumeParams>) {
+    return this.call<NativeSessionInfo>(
+      workerLaunchRequest(NATIVE_WORKER_RESUME, this.executionNodeId, args),
+    );
   }
   private workerTarget(target: NativeWorkerTarget) {
     if (target.executionNodeId !== undefined && target.executionNodeId !== this.executionNodeId)

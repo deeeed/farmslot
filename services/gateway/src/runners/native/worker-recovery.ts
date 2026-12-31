@@ -30,7 +30,7 @@ import { acquireNativeWorkerRecovery } from '../../core/native-worker-exclusion.
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
 import { blindNativeRole } from '../../evals/blind-git.js';
-import { recordTrialNativeHost } from '../../evals/trial-native-host.js';
+import { recordTrialNativeHost, trialHostRequirement } from '../../evals/trial-native-host.js';
 import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { getRun, persistRunNow, updateRun } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
@@ -528,6 +528,7 @@ async function resumeNativeWorkerExclusive(
       resultSchema: binding.resultSchema,
       cwd: vars.remoteRepo,
       launch,
+      ...trialHostRequirement(run, context.role),
       ...change?.resumeParams,
       ...(options?.purpose === 'parking' && options.relocation
         ? { relocation: options.relocation }

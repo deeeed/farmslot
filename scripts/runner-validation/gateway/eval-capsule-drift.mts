@@ -75,7 +75,8 @@ const cleanup = cleanupOnExit(async () => {
 
 try {
   const machine = 'drift-node';
-  const [busySlot, ...trialSlots] = [1, 2, 3].map((n) => `${PIPE_PROJECT}-${n}`) as [
+  const [busySlot, ...trialSlots] = [1, 2, 3, 4].map((n) => `${PIPE_PROJECT}-${n}`) as [
+    string,
     string,
     string,
     string,
@@ -213,7 +214,7 @@ try {
       objective: 'Change the exported value.\n\nAcceptance criteria:\n- The value is changed.',
     },
   );
-  const start = (trialId: string, slotId: string) =>
+  const start = (trialId: string, slotId: string, isolation: 'capsule' | 'exposed') =>
     stack.call<EvalTrialStartResult>('eval.trial.start', {
       project: PIPE_PROJECT,
       experimentManifestPath,
@@ -221,15 +222,19 @@ try {
       runner: 'claude',
       model: 'haiku',
       transport: 'native',
-      isolation: 'capsule',
+      isolation,
       review: false,
       slotId,
       allowedSlots: [slotId],
       trialId,
     });
   /** Starts a trial and waits until its worker took the task. */
-  const dispatched = async (trialId: string, slotId: string): Promise<Run> => {
-    const { run } = await start(trialId, slotId);
+  const dispatched = async (
+    trialId: string,
+    slotId: string,
+    isolation: 'capsule' | 'exposed' = 'capsule',
+  ): Promise<Run> => {
+    const { run } = await start(trialId, slotId, isolation);
     assert.ok(run, 'the trial created its run');
     return poll(
       `${trialId} dispatched`,
@@ -256,11 +261,14 @@ try {
   })) {
     const reported = await leaveHost(change);
     assert.equal(reported.nativeHostEvalCapsuleIncompatible, true, name);
-    await assert.rejects(start('refused', trialSlots[0]!), (error: Error & { code?: string }) => {
-      assert.equal(error.code, 'EVAL_NATIVE_HOST_STALE', error.message);
-      refusals[name] = error.message;
-      return true;
-    });
+    await assert.rejects(
+      start('refused', trialSlots[0]!, 'capsule'),
+      (error: Error & { code?: string }) => {
+        assert.equal(error.code, 'EVAL_NATIVE_HOST_STALE', error.message);
+        refusals[name] = error.message;
+        return true;
+      },
+    );
     await log(`refused: ${name}`, { message: refusals[name] });
   }
 
@@ -274,11 +282,19 @@ try {
     hostEvalCapsuleVersion: 1,
     hostUpdatePending: true,
   });
-  assert.equal(readHost().pid, current.pid, 'the trial ran on the host that was draining');
+  // A trial on a normal slot has no capsule boundary; its host is recorded all the same.
+  const exposed = await dispatched('exposed', trialSlots[2]!, 'exposed');
+  await log('a normal-slot trial on the draining host', { nativeHost: nativeHost(exposed) });
+  assert.deepEqual(nativeHost(exposed), {
+    ...nativeHost(drifted),
+    workerGeneration: workerGeneration(exposed),
+  });
+  assert.equal(readHost().pid, current.pid, 'the trials ran on the host that was draining');
   assert.equal((await node())?.nativeHostSkew, true, 'the refresh is still pending');
 
   // Nothing holds the host any more: it refreshes by itself, as before this rule.
-  await stack.call('run.cancel', { runId: drifted.id, reason: 'proof recorded' });
+  for (const { id: runId } of [drifted, exposed])
+    await stack.call('run.cancel', { runId, reason: 'proof recorded' });
   rmSync(path.join(cwd, HOLD));
   const refreshed = await poll(
     'the host refreshes once idle',

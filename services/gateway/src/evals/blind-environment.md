@@ -439,9 +439,10 @@ recorded when it started:
   `EVAL_NATIVE_HOST_STALE`, naming the machine and the host's runtime version.
 
 The gateway compares the version with its own, so a node on another release is refused
-too when the versions differ, even if its host needs no refresh. The node then checks
-the host each blind launch or resume reaches, since that can be another host than the
-one admitted. It refuses with `NATIVE_HOST_VERSION_SKEW` before anything starts, and
+too when the versions differ, even if its host needs no refresh. Each launch or resume
+of a trial's worker then carries that version, and the node checks it on the host it
+selected, since that can be another host, or another release, than the one admitted. It
+refuses with `NATIVE_HOST_VERSION_SKEW` before anything starts, and
 the launch waits for the refresh within its usual budget. A worker the host already has
 is reconciled there.
 

@@ -53,7 +53,7 @@ export interface NativeSessionHostReport
   extends NativeSessionGrowth, NativeSessionActiveSubagents, NativeSessionTurnReport {
   /** Started with operator-given environment values, which the host never reports. */
   customEnvironment?: true;
-  /** Only in the reply to a blind eval trial's worker launch or resume. */
+  /** Only in the reply to a native eval trial's worker launch or resume. */
   nativeHost?: EvalTrialNativeHost;
 }
 
