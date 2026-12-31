@@ -140,6 +140,11 @@ export async function readWorkspaceOwners(
   if (work.cleanupRunId) work.terminalCleanupOwner = await isTerminalCleanupOwner(row);
 }
 
+/** A handoff or another run's cleanup still outranks the run that holds the slot. */
+function otherOwnerWaits(work: SlotWorkspace, ownerRunId: string): boolean {
+  return Boolean(work.handoffRunId || (work.cleanupRunId && work.cleanupRunId !== ownerRunId));
+}
+
 /**
  * Whether an owner keeps an inspection from reading publication. With `settledHold`, a hold whose
  * run has ended (a cancelled owner, or a finished run's adoptable cleanup) is read anyway, so
@@ -152,7 +157,7 @@ export function ownerBlocksPublicationRead(
   options: { fetch?: boolean; settledHold?: boolean; ownerRunId?: string },
 ): boolean {
   if (options.ownerRunId && work.currentRunId === options.ownerRunId)
-    return !!work.handoffRunId || (!!work.cleanupRunId && work.cleanupRunId !== options.ownerRunId);
+    return otherOwnerWaits(work, options.ownerRunId);
   if (
     options.settledHold &&
     row.lifecycle === 'held' &&
