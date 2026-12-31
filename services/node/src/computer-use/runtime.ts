@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   COMPUTER_USE_BROKER_SOCKET,
@@ -15,33 +16,28 @@ import {
   type ComputerUseEvidenceAction,
   type ComputerUsePolicy,
   type ComputerUseStopReason,
+  type ComputerUseTool,
   type NodeComputerUseHealth,
   type NodeComputerUseProbeParams,
   type NodeComputerUseStartParams,
   type NodeComputerUseStopResult,
 } from '@farmslot/protocol';
 
-import { isInside, resolveApps, type ResolvedApps } from './apps.js';
+import { resolveApps, type ResolvedApps } from './apps.js';
 import { type Broker, openBroker } from './broker.js';
+import { issueCredential, type LeaseCredential } from './credential.js';
 import {
   callDriver,
   driverPaths,
   type DriverReply,
   requireTelemetryOff,
-  runningDrivers,
   startDriver,
+  watchDriver,
 } from './driver.js';
 import { describeHealth } from './health.js';
-import { consoleLocked, endProcess, focusChanges, processIdentity, runningPids } from './host.js';
-import {
-  claimLease,
-  type LeaseRecord,
-  openRuntimeDir,
-  ownerAlive,
-  readLease,
-  thisProcess,
-  updateLease,
-} from './lease-file.js';
+import { consoleLocked, focusChanges, runningPids } from './host.js';
+import { adoptApp, endApp } from './launched-apps.js';
+import { type LeaseRecord, openRuntimeDir, thisProcess, updateLease } from './lease-file.js';
 import { renderCapabilityManifest } from './manifest.js';
 import {
   type ComputerUseHome,
@@ -50,21 +46,32 @@ import {
   inspectHost,
   permissionBlockers,
 } from './readiness.js';
-import { APP_EXIT_GRACE_MS, endLease } from './teardown.js';
+import {
+  clearStaleLease,
+  endAnyLease,
+  endOwnLease,
+  type StaleCleanup,
+  takeMac,
+} from './teardown.js';
 
 /** How long the driver may live when it only reads its permissions. */
 const PROBE_LEASE_MS = 30_000;
+/** How long a teardown lets an app launch finish before it stops the driver under it. */
+const LAUNCH_GRACE_MS = 5_000;
 
 interface ActiveLease {
   record: LeaseRecord;
   session: string;
-  slotRepo: string;
   profile: NodeComputerUseStartParams['profile'];
   apps: ResolvedApps;
   /** The focus-change count when the lease began; any later change ends the lease. */
   focusCount: string;
   evidence: ComputerUseEvidence;
+  credential: LeaseCredential;
+  /** App launches and quits under way: each may still change the lease's record. */
+  appWork: Set<Promise<unknown>>;
   broker?: Broker;
+  unwatch?: () => void;
   expiry?: NodeJS.Timeout;
   idle?: NodeJS.Timeout;
   ending?: Promise<boolean>;
@@ -106,8 +113,7 @@ export class ComputerUseRuntime {
     this.pin = params.pin;
     this.policy = params.policy;
     this.host = await inspectHost(this.home, params.pin);
-    if (!this.host.sha256 || this.host.sha256 !== params.pin.executableSha256)
-      this.permissions = null;
+    if (!this.host.trusted) this.permissions = null;
     return this.host;
   }
 
@@ -115,10 +121,8 @@ export class ComputerUseRuntime {
   probe(params: NodeComputerUseProbeParams): Promise<NodeComputerUseHealth> {
     return this.exclusive(async () => {
       const host = await this.inspect(params);
-      if (!this.active && host.sha256 === params.pin.executableSha256) {
-        const directory = await openRuntimeDir();
-        if (await this.clearStale(directory)) await this.readPermissions(directory, host.app);
-      }
+      if (!this.active && host.trusted)
+        await this.readPermissions(await openRuntimeDir(), host.app);
       return this.report();
     });
   }
@@ -133,7 +137,7 @@ export class ComputerUseRuntime {
   private async readPermissions(directory: string, app: string): Promise<void> {
     const paths = driverPaths(directory);
     const record = await this.newRecord({ runId: 'probe', slotId: 'probe' }, PROBE_LEASE_MS);
-    await claimLease(directory, record);
+    if (!this.noteCleanup(await takeMac(directory, record))) return;
     try {
       await requireTelemetryOff(app);
       await writeFile(
@@ -152,7 +156,7 @@ export class ComputerUseRuntime {
       await updateLease(directory, record);
       this.permissions = await this.askPermissions(paths.socket);
     } finally {
-      await this.endRecorded(directory, record);
+      this.leftover = await endOwnLease(directory, record);
     }
   }
 
@@ -178,30 +182,18 @@ export class ComputerUseRuntime {
     };
   }
 
-  /** Whether nothing survived. */
-  private async endRecorded(
-    directory: string,
-    record: Pick<LeaseRecord, 'apps'>,
-  ): Promise<boolean> {
-    this.leftover = await endLease(directory, record);
-    return this.leftover === null;
-  }
-
-  /** End a lease whose node service is gone. False while another live service holds the Mac. */
-  private async clearStale(directory: string): Promise<boolean> {
-    const record = await readLease(directory);
-    // The lease file is written before a driver starts, so a driver without one is an orphan.
-    if (!record) return this.endRecorded(directory, { apps: [] });
-    if (record.owner.pid !== process.pid && (await ownerAlive(record))) return false;
-    const clean = await this.endRecorded(directory, record);
-    if (record.runId !== 'probe') this.noteStop(record.leaseId, 'node-crashed', clean);
-    return clean;
+  /** Record what was cleaned up. Whether this service may use the Mac now. */
+  private noteCleanup({ held, leftover, ended }: StaleCleanup): boolean {
+    if (!held) this.leftover = leftover;
+    if (ended && ended.runId !== 'probe')
+      this.noteStop(ended.leaseId, 'node-crashed', leftover === null);
+    return !held && leftover === null;
   }
 
   /** At service start: a crashed service's driver outlives it, because macOS launched it. */
   sweep(): Promise<void> {
     return this.exclusive(async () => {
-      await this.clearStale(await openRuntimeDir());
+      this.noteCleanup(await clearStaleLease(await openRuntimeDir()));
     });
   }
 
@@ -233,13 +225,7 @@ export class ComputerUseRuntime {
         throw new ComputerUseRefusedError('COMPUTER_USE_BLOCKED', host.blockers.join(' '));
       const slotRepo = await realpath(params.slotRepo);
       const apps = await resolveApps(params.profile.allowedApps, slotRepo);
-      const directory = await openRuntimeDir();
-      if (!(await this.clearStale(directory)))
-        throw new ComputerUseRefusedError(
-          'COMPUTER_USE_BUSY',
-          this.leftover ?? 'Another node service on this Mac holds the screen.',
-        );
-      await this.open(params, params.policy, host, slotRepo, apps, directory);
+      await this.open(params, params.policy, host, slotRepo, apps, await openRuntimeDir());
       return this.report();
     });
   }
@@ -262,7 +248,12 @@ export class ComputerUseRuntime {
       idleTimeoutMs: profile.idleTimeoutMs,
     });
     const record = await this.newRecord(params, durationMs);
-    await claimLease(directory, record);
+    if (!this.noteCleanup(await takeMac(directory, record)))
+      throw new ComputerUseRefusedError(
+        'COMPUTER_USE_BUSY',
+        this.leftover ?? 'Another node service on this Mac holds the screen.',
+      );
+    let lease: ActiveLease | undefined;
     try {
       await requireTelemetryOff(host.app);
       await writeFile(paths.manifest, manifest, { mode: 0o600 });
@@ -276,13 +267,14 @@ export class ComputerUseRuntime {
       const session = `farmslot-${record.leaseId}`;
       const opened = await callDriver(paths.socket, 'start_session', { session });
       if (!opened.ok) throw new Error(`start_session: ${opened.message}`);
-      const lease: ActiveLease = {
+      const opening: ActiveLease = {
         record,
         session,
-        slotRepo,
         profile,
         apps,
         focusCount,
+        credential: await issueCredential(slotRepo),
+        appWork: new Set(),
         evidence: {
           version: 1,
           leaseId: record.leaseId,
@@ -293,16 +285,29 @@ export class ComputerUseRuntime {
           teardown: 'active',
         },
       };
-      lease.broker = await openBroker(path.join(directory, COMPUTER_USE_BROKER_SOCKET), (request) =>
-        this.answer(lease, request),
+      lease = opening;
+      opening.broker = await openBroker(
+        path.join(directory, COMPUTER_USE_BROKER_SOCKET),
+        (request) => this.answer(opening, request),
       );
-      lease.expiry = setTimeout(() => this.endLater(lease, 'expired'), durationMs);
-      this.touch(lease);
-      this.active = lease;
+      opening.unwatch = watchDriver(paths.socket, () => this.endLater(opening, 'driver-exited'));
+      opening.expiry = setTimeout(() => this.endLater(opening, 'expired'), durationMs);
+      this.touch(opening);
+      this.active = opening;
     } catch (error) {
-      await this.endRecorded(directory, record);
+      await this.shut(lease);
+      this.leftover = await endOwnLease(directory, record);
       throw error;
     }
+  }
+
+  /** Stop listening for recipes and for the driver. */
+  private async shut(lease: ActiveLease | undefined): Promise<void> {
+    clearTimeout(lease?.expiry);
+    clearTimeout(lease?.idle);
+    lease?.unwatch?.();
+    await lease?.broker?.close();
+    await lease?.credential.remove();
   }
 
   private touch(lease: ActiveLease): void {
@@ -320,13 +325,13 @@ export class ComputerUseRuntime {
   /** Teardown, once per lease whoever asks first. Resolves to whether nothing survived. */
   private end(lease: ActiveLease, reason: ComputerUseStopReason): Promise<boolean> {
     lease.ending ??= (async () => {
-      clearTimeout(lease.expiry);
-      clearTimeout(lease.idle);
       let clean = false;
       try {
-        const directory = await openRuntimeDir();
-        await lease.broker?.close();
-        clean = await this.endRecorded(directory, lease.record);
+        await this.shut(lease);
+        const settled = () => Promise.allSettled(lease.appWork);
+        await Promise.race([settled(), sleep(LAUNCH_GRACE_MS, undefined, { ref: false })]);
+        this.leftover = await endOwnLease(await openRuntimeDir(), lease.record, settled);
+        clean = this.leftover === null;
       } finally {
         lease.evidence.teardown = { reason, clean };
         this.active = null;
@@ -355,14 +360,12 @@ export class ComputerUseRuntime {
         return { stopped: true };
       }
       if (reason !== 'revoked' && !this.leftover) return { stopped: false };
-      const directory = await openRuntimeDir();
-      const record = await readLease(directory);
-      const running = (await runningDrivers(driverPaths(directory))).length > 0;
-      if (!record && !running) return { stopped: false };
-      const clean = await this.endRecorded(directory, record ?? { apps: [] });
-      this.noteStop(record?.leaseId ?? 'none', reason, clean);
+      const ended = await endAnyLease(await openRuntimeDir());
+      if (!ended) return { stopped: false };
+      this.leftover = ended.leftover;
+      this.noteStop(ended.record?.leaseId ?? 'none', reason, ended.leftover === null);
       this.report();
-      if (!clean) throw new Error(this.leftover ?? 'computer-use teardown is not confirmed');
+      if (ended.leftover) throw new Error(ended.leftover);
       return { stopped: true };
     });
   }
@@ -371,12 +374,11 @@ export class ComputerUseRuntime {
     lease: ActiveLease,
     request: ComputerUseBrokerRequest,
   ): Promise<ComputerUseBrokerReply> {
-    const root = await realpath(request.projectRoot);
-    if (root !== lease.slotRepo && !isInside(lease.slotRepo, root))
+    if (!lease.credential.matches(request.credential))
       return {
         ok: false,
         code: 'COMPUTER_USE_NOT_LEASED',
-        message: 'Another slot holds this Mac. Ask for the computer-use capability first.',
+        message: 'This recipe belongs to another lease. Ask for the computer-use capability first.',
       };
     if (request.op === 'status')
       return {
@@ -412,24 +414,45 @@ export class ComputerUseRuntime {
     if (refusal) return { ok: false, ...refusal };
     const before = await this.screenRefusal(lease);
     if (before) return before;
-    if (tool === 'kill_app') return this.endApp(lease, Number(args.pid));
-    const pids = tool === 'launch_app' ? await runningPids() : null;
+    // The lease may have ended while the screen was read.
+    if (lease.ending) return this.endedReply(lease);
+    if (tool === 'kill_app') return this.appWork(lease, () => endApp(lease, Number(args.pid)));
     let reply: DriverReply;
     try {
-      reply = await callDriver(driverPaths(await openRuntimeDir()).socket, tool, {
-        ...args,
-        ...(COMPUTER_USE_INPUT_TOOLS.has(tool) && tool !== 'set_value'
-          ? { delivery_mode: 'background' }
-          : {}),
-        session: lease.session,
-      });
+      reply = await (tool === 'launch_app'
+        ? this.appWork(lease, async () => {
+            const before = await runningPids();
+            const opened = await this.callTool(lease, tool, args);
+            return opened.ok ? adoptApp(lease, args, opened, before) : opened;
+          })
+        : this.callTool(lease, tool, args));
     } catch (error) {
       if (lease.ending) return this.endedReply(lease);
       await this.end(lease, 'driver-exited');
       return { ok: false, code: 'DRIVER_EXITED', message: (error as Error).message };
     }
-    if (pids && reply.ok) reply = await this.adoptApp(lease, args, reply, pids);
     return (await this.screenRefusal(lease)) ?? reply;
+  }
+
+  private async callTool(
+    lease: ActiveLease,
+    tool: ComputerUseTool,
+    args: Record<string, unknown>,
+  ): Promise<DriverReply> {
+    return callDriver(driverPaths(await openRuntimeDir()).socket, tool, {
+      ...args,
+      ...(COMPUTER_USE_INPUT_TOOLS.has(tool) && tool !== 'set_value'
+        ? { delivery_mode: 'background' }
+        : {}),
+      session: lease.session,
+    });
+  }
+
+  /** Work that changes which apps the lease owns; a teardown waits for it. */
+  private appWork(lease: ActiveLease, work: () => Promise<DriverReply>): Promise<DriverReply> {
+    const running = work().finally(() => lease.appWork.delete(running));
+    lease.appWork.add(running);
+    return running;
   }
 
   private async endedReply(lease: ActiveLease): Promise<DriverReply> {
@@ -455,46 +478,5 @@ export class ComputerUseRuntime {
       code: 'FOCUS_MOVED',
       message: 'Another app came to the front, so the lease was ended.',
     };
-  }
-
-  /** Remember an app this lease launched, and refuse a copy that is not this slot's build. */
-  private async adoptApp(
-    lease: ActiveLease,
-    args: Record<string, unknown>,
-    reply: Extract<DriverReply, { ok: true }>,
-    before: ReadonlySet<number>,
-  ): Promise<DriverReply> {
-    const pid = Number(reply.result.pid);
-    const app = Number.isSafeInteger(pid) && pid > 0 ? await processIdentity(pid) : null;
-    if (!app)
-      return { ok: false, code: 'APP_NOT_RUNNING', message: 'The app exited right after launch.' };
-    if (!before.has(pid)) {
-      lease.record.apps.push(app);
-      await updateLease(await openRuntimeDir(), lease.record);
-    }
-    const build = lease.apps.builds.get(String(args.bundle_id));
-    if (build === undefined || build === app.executable) return reply;
-    if (!before.has(pid)) await this.endApp(lease, pid);
-    return {
-      ok: false,
-      code: 'WRONG_APP_BUILD',
-      message: `macOS opened ${app.executable}, not this slot's build ${build}.`,
-    };
-  }
-
-  /** End an app this lease launched. One that was already open belongs to someone else. */
-  private async endApp(lease: ActiveLease, pid: number): Promise<DriverReply> {
-    const app = lease.record.apps.find((entry) => entry.pid === pid);
-    if (!app)
-      return {
-        ok: false,
-        code: 'APP_NOT_LAUNCHED_HERE',
-        message: `This lease did not launch process ${pid}.`,
-      };
-    if (!(await endProcess(app, APP_EXIT_GRACE_MS)))
-      return { ok: false, code: 'APP_STILL_RUNNING', message: `Process ${pid} did not exit.` };
-    lease.record.apps = lease.record.apps.filter((entry) => entry !== app);
-    await updateLease(await openRuntimeDir(), lease.record);
-    return { ok: true, result: { pid, terminated: true } };
   }
 }

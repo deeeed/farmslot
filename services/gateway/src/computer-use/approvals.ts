@@ -15,6 +15,12 @@ export function isApproved(machine: string, runId: string, now = Date.now()): bo
   return (approvals.get(key(machine, runId)) ?? 0) > now;
 }
 
+/** A person stopped this Mac: nobody keeps an unused yes. */
+export function dropApprovals(machine: string): void {
+  for (const entry of approvals.keys())
+    if (entry.startsWith(key(machine, ''))) approvals.delete(entry);
+}
+
 export function useApproval(machine: string, runId: string): void {
   approvals.delete(key(machine, runId));
 }

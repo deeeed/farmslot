@@ -9,13 +9,18 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import type { NodeComputerUseHealth, NodeHealthAllResult } from '@farmslot/protocol';
+import {
+  computerUseRuntimeDir,
+  type NodeComputerUseHealth,
+  type NodeHealthAllResult,
+} from '@farmslot/protocol';
 
 import { GatewayClient, type GatewayConnection } from '../../../packages/cli/src/gateway-client.js';
 
 import {
   cleanupOnExit,
   issueNodeCredential,
+  listProcesses,
   poll,
   startReaper,
   stopProcess,
@@ -69,6 +74,16 @@ const projectJson = (bundleIds: string[]) => ({
     },
   },
 });
+
+const DRIVER = '/CuaDriver.app/Contents/MacOS/cua-driver';
+/** Drivers serving this user's socket, whoever started them; not a shell that mentions one. */
+export const runningDrivers = () => {
+  const socket = path.join(computerUseRuntimeDir(process.getuid?.() ?? 0), 'driver.sock');
+  return listProcesses().filter(({ command }) => {
+    const [executable, args] = command.split(' serve ');
+    return executable.endsWith(DRIVER) && !executable.includes(' ') && args?.includes(socket);
+  });
+};
 
 export interface ComputerUseStack {
   root: string;

@@ -14,11 +14,10 @@ import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
 import { getRun } from '../runs/store.js';
-import { currentSessionPrincipal } from '../security/work-originator.js';
 
-import { approveRun } from './approvals.js';
+import { approveRun, dropApprovals } from './approvals.js';
 import { computerUseLeases, releaseComputerUseLease } from './health.js';
-import { askNode, computerUsePolicy, driverPin } from './node.js';
+import { askNode, computerUsePolicy, countStop, driverPin } from './node.js';
 
 const INSTALL_TIMEOUT_MS = 11 * 60_000;
 const REVOKE_TIMEOUT_MS = 60_000;
@@ -51,13 +50,11 @@ export async function computerUseInstall({
   return { machine, health: health as NodeComputerUseHealth };
 }
 
+/** The route admits only a signed-in person: a gateway without accounts cannot tell one from a worker. */
 export async function computerUseApprove({
   runId,
   machine,
 }: ComputerUseApproveParams): Promise<ComputerUseApproveResult> {
-  const subject = currentSessionPrincipal()?.subject.type;
-  if (subject !== undefined && subject !== 'person')
-    throw new GatewayMethodError('PERSON_REQUIRED', 'Only a person may approve computer use.');
   if ((await computerUsePolicy(machine)) !== 'attended')
     throw new GatewayMethodError('INVALID_PARAMS', `${machine} is not an attended Mac.`);
   const run = getRun(runId);
@@ -74,6 +71,8 @@ export async function computerUseApprove({
 export async function computerUseRevoke({
   machine,
 }: ComputerUseRevokeParams): Promise<ComputerUseRevokeResult> {
+  countStop(machine);
+  dropApprovals(machine);
   for (const lease of await computerUseLeases(machine, ({ state }) => state === 'queued'))
     await releaseComputerUseLease(lease);
   const held = await computerUseLeases(machine, ({ state }) => state !== 'released');

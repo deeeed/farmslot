@@ -1,5 +1,6 @@
 // provider-action.ts: the lease broker's start, status and stop for a node-tool provider.
 import {
+  isTerminalRunStatus,
   type NodeComputerUseHealth,
   parseProjectComputerUse,
   type RuntimeCapabilityNodeToolRef,
@@ -11,7 +12,7 @@ import { getRun } from '../runs/store.js';
 import type { RuntimeCapabilityActionResult } from '../runtime-capabilities/registry.js';
 
 import { isApproved, useApproval } from './approvals.js';
-import { askNode, computerUsePolicy, driverPin } from './node.js';
+import { askNode, computerUsePolicy, driverPin, stopCount } from './node.js';
 
 const START_TIMEOUT_MS = 45_000;
 const STATUS_TIMEOUT_MS = 10_000;
@@ -26,6 +27,18 @@ function attendedRefusal(machine: string, runId: string): string | null {
   return null;
 }
 
+/** Only a run that is working in this very slot may lease the Mac for it. */
+function ownsSlot(runId: string, slotId: string, project: string): boolean {
+  const run = getRun(runId);
+  return (
+    !!run &&
+    run.slotId === slotId &&
+    run.project === project &&
+    run.status !== 'paused' &&
+    !isTerminalRunStatus(run.status)
+  );
+}
+
 async function start(
   slotId: string,
   ref: RuntimeCapabilityNodeToolRef,
@@ -34,6 +47,9 @@ async function start(
   if (!runId) return { ok: false, detail: 'Computer use needs a run that owns the lease.' };
   const vars = await loadSlotVars(slotId);
   const { machine } = vars;
+  if (!ownsSlot(runId, slotId, vars.projectName))
+    return { ok: false, detail: `Run ${runId} is not working in ${slotId}.` };
+  const stopsBefore = stopCount(machine);
   const policy = await computerUsePolicy(machine);
   if (policy === 'off') return { ok: false, detail: `Computer use is off on ${machine}.` };
   const refusal = policy === 'attended' ? attendedRefusal(machine, runId) : null;
@@ -49,6 +65,8 @@ async function start(
     slotRepo: vars.remoteRepo,
     profile,
   };
+  if (stopCount(machine) !== stopsBefore)
+    return { ok: false, detail: `A person stopped computer use on ${machine}.` };
   await askNode(machine, 'start', request, START_TIMEOUT_MS);
   if (policy === 'attended') useApproval(machine, runId);
   return { ok: true, detail: `cua-driver holds ${machine} for ${slotId}` };

@@ -35,11 +35,11 @@ export function computerUseHome(farmPaths: NodeFarmPaths): ComputerUseHome {
   return {
     toolsDir,
     receiptPath,
-    lockedScreenCommand: (app) =>
+    lockedScreenCommand: (app, pin) =>
       [
         quote(process.execPath),
         ...(script.endsWith('.ts') ? ['--import tsx'] : []),
-        ...[script, app, receiptPath].map(quote),
+        ...[script, app, receiptPath, pin.executableSha256, pin.teamId].map(quote),
       ].join(' '),
   };
 }

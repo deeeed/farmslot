@@ -28,6 +28,8 @@ Computer use is a node capability that a project opts into. The node owns the dr
 | `attended`      | One interactive run at a time, each allowed by a person in Command Center | 5 minutes     |
 | `dedicated`     | Any run                                                                   | 15 minutes    |
 
+Approving takes a signed-in person session. A gateway without accounts cannot tell a person from a worker, so nobody can approve there, and an `attended` Mac stays closed. A run may lease a Mac only for the slot it is working in.
+
 ### Readiness
 
 `MachineHealth.computerUse` reports the measured driver hash, the two macOS permissions, the audio inputs, the current lease, how the last one ended, and every blocker in words. A Mac is `ready` only when all of these hold:
@@ -37,7 +39,7 @@ Computer use is a node capability that a project opts into. The node owns the dr
 - the screen is unlocked;
 - the locked-screen test has passed for this driver and this macOS build.
 
-A person has to run the locked-screen test, because someone has to lock and unlock the Mac. It checks that a read, a click and a key press are all refused. The blocker prints the exact command. A new driver version or macOS build clears the result. The code ships before that test: an untested Mac stays blocked.
+A person has to run the locked-screen test, because someone has to lock and unlock the Mac. It checks that a read, a click and a key press each work unlocked and are each refused as `screen_locked`. The blocker prints the exact command. A new driver version or macOS build clears the result. The code ships before that test: an untested Mac stays blocked.
 
 ### Project profile
 
@@ -64,7 +66,7 @@ A runtime capability provider names the profile through `node-tool` actions and 
 
 ### Recipes
 
-The standard `ui.*` and `app.*` actions work unchanged. `createComputerUseTransport` maps `test_id` to the app's accessibility identifier, and `createMacosAppAdapter` wraps it as a project runtime. The transport reaches the driver through a private socket that the node opens only while a lease is held, and only for recipes in the slot that holds it. A recipe run outside Farmslot has no lease and is refused.
+The standard `ui.*` and `app.*` actions work unchanged. `createComputerUseTransport` maps `test_id` to the app's accessibility identifier, and `createMacosAppAdapter` wraps it as a project runtime. The transport reaches the driver through a private socket that the node opens only while a lease is held, and only for recipes that carry the lease's secret. The node writes a new secret to the leased checkout's git directory for each lease, so a recipe left over from an earlier lease is refused. A recipe run outside Farmslot has no lease and is refused.
 
 Each recipe writes `computer-use.json`: the driver and manifest hashes, each action with its element identifier and role, and the focus result. It never holds labels or typed text. `teardown` reads `active`, because the driver stops when the lease is released, after the recipe. The result then appears as `lastStop` in the node's health, with the same lease id.
 
@@ -72,13 +74,13 @@ Each recipe writes `computer-use.json`: the driver and manifest hashes, each act
 
 Stopping means: revoke every session, stop the driver, confirm the process is gone, end only the apps this lease launched, and remove the socket. `revoke --all` alone leaves the driver running.
 
-| Event                                                       | Who tears down                                                                                                           |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Recipe or run ends, fails or is cancelled                   | Lease release                                                                                                            |
-| Time limit, idle limit, locked screen, another app in front | The node, which reports it so that the next run gets the Mac                                                             |
-| Gateway link drops, node service stops                      | The node                                                                                                                 |
-| Node service crashes                                        | The next node start. macOS owns the driver process, so it outlives the service; the manifest's own limits bound that gap |
-| A person presses "Stop computer use"                        | `computerUse.revoke`, with or without a lease record. Waiting runs lose their place                                      |
+| Event                                                                     | Who tears down                                                                                                           |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Recipe or run ends, fails or is cancelled                                 | Lease release                                                                                                            |
+| Driver exits, time limit, idle limit, locked screen, another app in front | The node, which reports it so that the next run gets the Mac                                                             |
+| Gateway link drops, node service stops                                    | The node                                                                                                                 |
+| Node service crashes                                                      | The next node start. macOS owns the driver process, so it outlives the service; the manifest's own limits bound that gap |
+| A person presses "Stop computer use"                                      | `computerUse.revoke`, with or without a lease record. Waiting runs lose their place and unused approvals lapse           |
 
 ## Safety rules
 

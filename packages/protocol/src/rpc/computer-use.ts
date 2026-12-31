@@ -100,10 +100,10 @@ export interface NodeComputerUseChangedPayload {
 // ─── Recipe → node broker (local Unix socket, only while a lease is held) ───
 
 export type ComputerUseBrokerRequest =
-  | { op: 'status'; projectRoot: string }
+  | { op: 'status'; credential: string }
   | {
       op: 'call';
-      projectRoot: string;
+      credential: string;
       tool: ComputerUseTool;
       args: Record<string, unknown>;
       /** Identifies the element in the proof file; never a label or typed text. */
@@ -132,3 +132,8 @@ export function computerUseRuntimeDir(uid: number): string {
   return `/tmp/farmslot-computer-use-${uid}`;
 }
 export const COMPUTER_USE_BROKER_SOCKET = 'broker.sock';
+/**
+ * The secret of the current lease, in the git directory of the leased checkout. Every broker
+ * request carries it, so a recipe of another checkout or of an earlier lease is refused.
+ */
+export const COMPUTER_USE_CREDENTIAL_FILE = 'farmslot-computer-use.key';

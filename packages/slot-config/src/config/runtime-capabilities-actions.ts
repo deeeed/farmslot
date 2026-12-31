@@ -107,12 +107,17 @@ export function validateNodeToolProvider(
     (resource) =>
       resource.id === COMPUTER_USE_CLAIM_ID &&
       resource.access === 'exclusive' &&
-      resource.scope === 'machine',
+      resource.scope === 'machine' &&
+      resource.binding === undefined,
   );
   if (!claimed) {
     throw new Error(
-      `${projectConfig}: ${field}.cost.resources must claim "${COMPUTER_USE_CLAIM_ID}" with exclusive access and machine scope`,
+      `${projectConfig}: ${field}.cost.resources must claim "${COMPUTER_USE_CLAIM_ID}" with exclusive access, machine scope and no binding`,
     );
+  }
+  // A shared provider lets a second run join without asking the node, or a person, again.
+  if (provider.share_policy !== 'exclusive') {
+    throw new Error(`${projectConfig}: ${field}.share_policy must be exclusive`);
   }
   if (provider.keep_warm_ms) {
     throw new Error(`${projectConfig}: ${field}.keep_warm_ms must be absent or 0`);

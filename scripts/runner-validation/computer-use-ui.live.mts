@@ -14,11 +14,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { computerUseRuntimeDir, type RuntimeCapabilityAcquireResult } from '@farmslot/protocol';
+import type { RuntimeCapabilityAcquireResult } from '@farmslot/protocol';
 
 import { startProofBrowser, watchPageErrors } from './lib/command-center-proof-browser.mjs';
-import { CAPABILITY, MACHINE, SLOTS, startComputerUseStack } from './lib/computer-use-stack.mjs';
-import { listProcesses, poll, writeJson } from './lib/isolated-stack.mjs';
+import {
+  CAPABILITY,
+  MACHINE,
+  runningDrivers,
+  SLOTS,
+  startComputerUseStack,
+} from './lib/computer-use-stack.mjs';
+import { poll, writeJson } from './lib/isolated-stack.mjs';
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, archive: { type: 'string' } } });
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -26,12 +32,7 @@ const out = path.resolve(root, values.out ?? `temp/computer-use-ui/${Date.now()}
 await mkdir(out, { recursive: true });
 // The stack clears every FARMSLOT_ variable of this process.
 const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? '9323');
-const runtimeDir = computerUseRuntimeDir(process.getuid?.() ?? 0);
-const drivers = () =>
-  listProcesses().filter(
-    ({ command }) => command.includes('cua-driver') && command.includes(runtimeDir),
-  );
-assert.deepEqual(drivers(), [], 'no other computer-use lease may be active on this Mac');
+assert.deepEqual(runningDrivers(), [], 'no other computer-use lease may be active on this Mac');
 
 interface Seen {
   status: string;
@@ -148,7 +149,7 @@ try {
   assert.match(JSON.stringify(early), /a person must approve run/);
   await assert.rejects(
     stack.gateway.call('computerUse.approve', { machine: MACHINE, runId: stack.runs.a }),
-    /Only a person may approve/,
+    /Sign in as a person to allow computer use/,
     'an automation account cannot allow a run',
   );
   await click('approve');
@@ -160,11 +161,11 @@ try {
   assert.ok(held.text.includes(stack.runs.a), 'the page names the run that holds the screen');
   assert.ok(!held.buttons.includes('Allow this run once'));
   assert.equal(held.outcome, '', 'the used approval is no longer offered');
-  assert.equal(drivers().length, 1);
+  assert.equal(runningDrivers().length, 1);
 
   await click('revoke');
   await see('confirm', ({ buttons }) => buttons.includes('Press again to stop'));
-  assert.equal(drivers().length, 1, 'one press stops nothing');
+  assert.equal(runningDrivers().length, 1, 'one press stops nothing');
   await click('revoke');
   await see(
     'stopped',
@@ -173,11 +174,20 @@ try {
       text.includes('Held by nobody') &&
       text.includes('a person stopped it'),
   );
-  assert.deepEqual(drivers(), [], 'the stop button ends the driver');
+  assert.deepEqual(runningDrivers(), [], 'the stop button ends the driver');
   assert.equal((await acquire()).ok, false, 'the approval covered one lease only');
 
   page.resize(375, 812);
   await see('narrow', ({ status }) => status === 'ready');
+  await click('approve');
+  await see('narrow-allowed', ({ outcome }) => outcome.startsWith('This run may use'));
+  await click('revoke');
+  await see('narrow-confirm', ({ buttons }) => buttons.includes('Press again to stop'));
+  await click('revoke');
+  await see('narrow-stopped', ({ outcome }) => outcome.startsWith('Nothing was controlling'));
+  const cancelled = await acquire();
+  assert.equal(cancelled.ok, false, 'a stop also cancels an approval nobody used yet');
+  assert.match(JSON.stringify(cancelled), /a person must approve run/);
   assert.deepEqual(page.errors, [], 'no page errors');
   await writeJson(path.join(out, 'result.json'), { pass: true, steps });
   console.log(`PASS; screenshots in ${out}`);

@@ -30,6 +30,7 @@ import {
   CAPABILITY,
   type ComputerUseStack,
   MACHINE,
+  runningDrivers,
   SLOTS,
   startComputerUseStack,
 } from './lib/computer-use-stack.mjs';
@@ -38,6 +39,7 @@ import { listProcesses, poll, writeJson } from './lib/isolated-stack.mjs';
 const CHECKS = [
   'receipt',
   'queue',
+  'wrong-run',
   'driver',
   'other-app',
   'sum',
@@ -46,6 +48,7 @@ const CHECKS = [
   'link-drop',
   'evidence',
   'node-crash',
+  'driver-exit',
   'revoke',
 ] as const;
 type Check = (typeof CHECKS)[number];
@@ -99,19 +102,27 @@ function proveBreaks(): void {
 const uid = process.getuid?.() ?? 0;
 const runtimeDir = computerUseRuntimeDir(uid);
 const driverSocket = path.join(runtimeDir, 'driver.sock');
-/** Driver processes of this user's runtime directory, whoever started them. */
-const drivers = () =>
-  listProcesses().filter(
-    ({ command }) => command.includes('cua-driver') && command.includes(runtimeDir),
-  );
 const calculators = () =>
   listProcesses().filter(({ command }) => command.includes('Calculator.app/Contents/MacOS/'));
 
 function assertNothingLeft(): void {
-  assert.deepEqual(drivers(), [], 'no driver process is left');
+  assert.deepEqual(runningDrivers(), [], 'no driver process is left');
   assert.equal(existsSync(driverSocket), false, 'the driver socket is gone');
   assert.equal(existsSync(path.join(runtimeDir, COMPUTER_USE_BROKER_SOCKET)), false);
   assert.deepEqual(calculators(), [], 'the launched Calculator is gone');
+}
+
+/** A failed check can leave its lease behind. End the processes that lease recorded, no others. */
+async function endLeftLease(): Promise<void> {
+  const file = path.join(runtimeDir, 'lease.json');
+  if (!existsSync(file)) return;
+  const { driver, apps } = JSON.parse(await readFile(file, 'utf8')) as {
+    driver?: { pid: number };
+    apps: Array<{ pid: number }>;
+  };
+  const alive = new Set([...runningDrivers(), ...calculators()].map(({ pid }) => pid));
+  for (const { pid } of [...(driver ? [driver] : []), ...apps])
+    if (alive.has(pid)) process.kill(pid, 'SIGKILL');
 }
 
 const timings: Partial<Record<Check, number>> = {};
@@ -126,11 +137,11 @@ async function check(name: Check, work: () => Promise<void>): Promise<void> {
   console.log(`ok ${name} ${ms} ms${budget ? ` (target ${budget})` : ''}`);
 }
 
-function acquire(stack: ComputerUseStack, slot: 'a' | 'b') {
+function acquire(stack: ComputerUseStack, slot: 'a' | 'b', run = stack.runs[slot]) {
   return stack.gateway.call<RuntimeCapabilityAcquireResult>('runtime.capability.acquire', {
     slotId: SLOTS[slot],
     capabilityId: CAPABILITY,
-    ownerRunId: stack.runs[slot],
+    ownerRunId: run,
     proofRequirement: {
       capabilityId: CAPABILITY,
       reason: 'computer-use canary',
@@ -168,6 +179,15 @@ async function canary(stack: ComputerUseStack): Promise<void> {
     await stack.writeReceipt();
   });
 
+  await check('wrong-run', async () => {
+    for (const run of [stack.runs.b, 'no-such-run']) {
+      const refused = await acquire(stack, 'a', broken === 'wrong-run' ? stack.runs.a : run);
+      assert.equal(refused.ok, false, `run ${run} may not lease slot A's Mac`);
+      assert.match(JSON.stringify(refused), /is not working in/);
+    }
+    assert.deepEqual(runningDrivers(), [], 'no driver was started');
+  });
+
   // The lease's acquire starts the driver, so its time is counted under `driver`.
   const restorePin = broken === 'driver' ? await stack.breakPin() : undefined;
   await check('driver', async () => {
@@ -186,7 +206,7 @@ async function canary(stack: ComputerUseStack): Promise<void> {
     ) as { executableSha256: string };
     assert.equal(health.sha256, pin.executableSha256, 'the running driver is the pinned one');
     assert.equal(health.lease?.slotId, SLOTS.a);
-    assert.equal(drivers().length, 1);
+    assert.equal(runningDrivers().length, 1);
     const opened = await runAppRecipe(stack, calculator, 'open', { open: launch });
     assert.equal(opened.result.status, 'pass', opened.detail);
     assert.equal(calculators().length, 1, 'Calculator is open');
@@ -261,7 +281,7 @@ async function canary(stack: ComputerUseStack): Promise<void> {
     if (broken !== 'link-drop') stack.dropNodeLink();
     await poll(
       'the driver to stop after the link dropped',
-      async () => (drivers().length === 0 && !existsSync(driverSocket)) || undefined,
+      async () => (runningDrivers().length === 0 && !existsSync(driverSocket)) || undefined,
       2000,
       20,
     );
@@ -284,25 +304,47 @@ async function canary(stack: ComputerUseStack): Promise<void> {
     const opened = await runAppRecipe(stack, calculator, 'crash', { open: launch });
     assert.equal(opened.result.status, 'pass', opened.detail);
     await stack.killNode();
-    assert.equal(drivers().length, 1, 'macOS keeps the driver when the node service dies');
+    assert.equal(runningDrivers().length, 1, 'macOS keeps the driver when the node service dies');
     if (broken !== 'node-crash') await stack.startNode();
     assertNothingLeft();
   });
 
-  await check('revoke', async () => {
-    await poll(
-      'the crashed lease to be released',
+  const leaseAgain = () =>
+    poll(
+      'the ended lease to be released',
       async () => ((await acquire(stack, 'a')).ok ? true : undefined),
       10_000,
       200,
     );
+  await check('driver-exit', async () => {
+    await leaseAgain();
+    const opened = await runAppRecipe(stack, calculator, 'driver-exit', { open: launch });
+    assert.equal(opened.result.status, 'pass', opened.detail);
+    // Between two calls, when nothing would ask the driver anything.
+    if (broken !== 'driver-exit')
+      for (const { pid } of runningDrivers()) process.kill(pid, 'SIGKILL');
+    await poll(
+      'the lease to end with its driver',
+      async () => (await stack.health())?.lastStop?.reason === 'driver-exited' || undefined,
+      5000,
+      20,
+    );
+    assertNothingLeft();
+  });
+
+  await check('revoke', async () => {
+    await leaseAgain();
     if (broken !== 'revoke') {
+      // While an app is opening: the stop must not leave it behind.
+      const opening = runAppRecipe(stack, calculator, 'revoked', { open: launch });
+      await poll('the app to open', async () => calculators().length > 0 || undefined, 5000, 5);
       const revoked = await stack.gateway.call<{ stopped: boolean; releasedLeaseIds: string[] }>(
         'computerUse.revoke',
         { machine: MACHINE },
       );
       assert.equal(revoked.stopped, true);
       assert.equal(revoked.releasedLeaseIds.length, 1);
+      await opening;
     }
     assertNothingLeft();
     assert.equal((await stack.health())?.lastStop?.reason, 'revoked');
@@ -318,7 +360,7 @@ function stealFocus(node: string): void {
 async function main(): Promise<void> {
   await mkdir(out, { recursive: true });
   assert.equal(process.platform, 'darwin', 'this canary needs a Mac');
-  assert.deepEqual(drivers(), [], 'no other computer-use lease may be active on this Mac');
+  assert.deepEqual(runningDrivers(), [], 'no other computer-use lease may be active on this Mac');
   assert.deepEqual(calculators(), [], 'close Calculator first: the canary opens its own');
   const stack = await startComputerUseStack({
     root,
@@ -347,8 +389,7 @@ async function main(): Promise<void> {
     throw error;
   } finally {
     await stack.cleanup();
-    // Only a failed crash check leaves these; neither existed when the canary started.
-    for (const { pid } of [...drivers(), ...calculators()]) process.kill(pid, 'SIGKILL');
+    await endLeftLease();
   }
 }
 

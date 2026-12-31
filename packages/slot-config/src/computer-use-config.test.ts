@@ -51,6 +51,14 @@ test('a computer-use provider holds the whole machine and stops at release', () 
     [{ actions: { ...actions, release: ref('status') } }, /release must be node-tool "stop"/],
     [{ cost: { class: 'medium', resources: [{ ...claim, scope: 'slot' }] } }, /machine scope/],
     [{ cost: { class: 'medium', resources: [] } }, /machine scope/],
+    [{ share_policy: 'shared' }, /share_policy must be exclusive/],
+    [
+      {
+        parameters: { type: 'object' },
+        cost: { class: 'medium', resources: [{ ...claim, binding: 'recording-target' }] },
+      },
+      /no binding/,
+    ],
     [{ keep_warm_ms: 1000 }, /keep_warm_ms must be absent or 0/],
   ] as const)
     assert.throws(validate(change), message);

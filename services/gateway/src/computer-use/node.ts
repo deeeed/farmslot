@@ -26,6 +26,13 @@ export async function computerUsePolicy(machine: string): Promise<ComputerUsePol
   return (await loadPoolConfig(machine))?.computerUse?.policy ?? 'off';
 }
 
+const stops = new Map<string, number>();
+/** How often a person stopped this Mac. A start that began before the last stop must not go on. */
+export const stopCount = (machine: string): number => stops.get(machine) ?? 0;
+export const countStop = (machine: string): void => {
+  stops.set(machine, stopCount(machine) + 1);
+};
+
 export function askNode(
   machine: string,
   method: keyof typeof NODE_COMPUTER_USE_METHODS,

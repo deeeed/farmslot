@@ -48,7 +48,10 @@ export class ComputerUseStatus extends LitElement {
   }
 
   protected willUpdate(changed: Map<string, unknown>): void {
-    if (!changed.has('slotId')) return;
+    // Once a run holds the screen, "may use it once" is no longer true, also after it lets go.
+    if (this.outcome?.action === 'approve' && this.health?.lease?.runId === this.runId)
+      this.outcome = null;
+    if (!changed.has('slotId') && !changed.has('runId')) return;
     this.outcome = null;
     this.confirmTimer.clear();
   }
@@ -118,9 +121,6 @@ export class ComputerUseStatus extends LitElement {
     if (!machine) return nothing;
     const view = computerUseView(health);
     const busy = this.busy !== null;
-    // Once a run holds the screen, "may use it once" is no longer true.
-    const used = this.outcome?.action === 'approve' && !view.needsApproval;
-    const outcome = used ? null : this.outcome;
     return html`
       <section
         data-testid="computer-use-status"
@@ -138,13 +138,13 @@ export class ComputerUseStatus extends LitElement {
               ${view.blockers.map((blocker) => html`<li>${blocker}</li>`)}
             </ul>`
           : nothing}
-        ${outcome
+        ${this.outcome
           ? html`<p
-              class=${outcome.failed ? 'failed' : 'done'}
-              role=${outcome.failed ? 'alert' : 'status'}
+              class=${this.outcome.failed ? 'failed' : 'done'}
+              role=${this.outcome.failed ? 'alert' : 'status'}
               data-testid="computer-use-outcome"
             >
-              ${outcome.text}
+              ${this.outcome.text}
             </p>`
           : nothing}
         <div class="actions">

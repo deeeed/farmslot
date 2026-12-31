@@ -18,14 +18,14 @@ function record(value: unknown): Record<string, unknown> {
 
 function parseRequest(line: string): ComputerUseBrokerRequest {
   const raw = record(JSON.parse(line));
-  const { op, projectRoot, tool } = raw;
-  if (typeof projectRoot !== 'string') throw new Error('projectRoot is required');
-  if (op === 'status') return { op, projectRoot };
+  const { op, credential, tool } = raw;
+  if (typeof credential !== 'string') throw new Error('credential is required');
+  if (op === 'status') return { op, credential };
   if (op !== 'call' || !isComputerUseTool(tool)) throw new Error('unknown computer-use request');
   const element = raw.element === undefined ? undefined : record(raw.element);
   return {
     op,
-    projectRoot,
+    credential,
     tool,
     args: record(raw.args),
     ...(element

@@ -3,19 +3,15 @@
 // The broker socket exists only while a run holds the machine's computer-use lease, so a
 // recipe run outside Farmslot has nothing to connect to and is refused.
 import { mkdir, writeFile } from 'node:fs/promises';
-import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
-  COMPUTER_USE_BROKER_SOCKET,
   type ComputerUseBrokerReply,
-  type ComputerUseBrokerRequest,
   type ComputerUseBrokerStatus,
   computerUseCallRefusal,
   computerUseDeliveryRefusal,
   type ComputerUseEvidence,
-  computerUseRuntimeDir,
   type ComputerUseTool,
   type RecipeArtifactManifestEntry,
 } from '@farmslot/protocol';
@@ -25,7 +21,10 @@ import { RecipeExecutionError } from '../core/failure.js';
 import { asNumber, asOptionalString, asString, isRecord } from '../core/json.js';
 import type { ActionExecutionContext } from '../core/types.js';
 
-const CALL_TIMEOUT_MS = 30_000;
+import { askBroker, failure, leaseStatus, readCredential } from './computer-use-broker.js';
+
+export { computerUseLeaseStatus } from './computer-use-broker.js';
+
 const WAIT_TIMEOUT_MS = 5_000;
 const POLL_MS = 100;
 /** One wheel notch, the unit the driver scrolls by. */
@@ -59,69 +58,6 @@ interface UiElement {
 }
 
 type ElementRef = { automationId?: string; role?: string };
-
-/** The recipe asked for something the rules forbid; everything else is the Mac's state. */
-const HARNESS_CODES = new Set([
-  'TOOL_NOT_ALLOWED',
-  'LOCKED_INPUT_FORBIDDEN',
-  'FOREGROUND_FORBIDDEN',
-  'WINDOW_TARGET_REQUIRED',
-  'ARGUMENT_NOT_ALLOWED',
-  'DRIVER_REFUSED',
-  'bounded_resource_outside_manifest',
-]);
-
-function failure(code: string, message: string): RecipeExecutionError {
-  const cause = HARNESS_CODES.has(code) ? 'harness' : 'environment';
-  return new RecipeExecutionError(cause, `computer use: ${code}: ${message}`, { code });
-}
-
-function askBroker(
-  request: ComputerUseBrokerRequest,
-  signal?: AbortSignal,
-): Promise<ComputerUseBrokerReply> {
-  const uid = process.getuid?.();
-  if (process.platform !== 'darwin' || uid === undefined)
-    throw failure('COMPUTER_USE_UNSUPPORTED', 'this recipe needs a Mac.');
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const socket = net.connect({
-      path: path.join(computerUseRuntimeDir(uid), COMPUTER_USE_BROKER_SOCKET),
-      ...(signal ? { signal } : {}),
-    });
-    socket.setTimeout(CALL_TIMEOUT_MS, () =>
-      socket.destroy(failure('COMPUTER_USE_TIMEOUT', 'the node service did not answer.')),
-    );
-    socket.once('connect', () => socket.write(`${JSON.stringify(request)}\n`));
-    socket.on('data', (chunk) => chunks.push(chunk));
-    socket.once('error', (error: NodeJS.ErrnoException) =>
-      reject(
-        error.code === 'ENOENT' || error.code === 'ECONNREFUSED'
-          ? failure(
-              'COMPUTER_USE_NOT_LEASED',
-              'no run holds this Mac. Run the recipe through Farmslot with its computer-use capability.',
-            )
-          : error,
-      ),
-    );
-    socket.once('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as ComputerUseBrokerReply);
-      } catch (error) {
-        reject(new Error('the node service sent an unreadable answer', { cause: error }));
-      }
-    });
-  });
-}
-
-export async function computerUseLeaseStatus(
-  projectRoot: string,
-): Promise<ComputerUseBrokerStatus> {
-  const reply = await askBroker({ op: 'status', projectRoot });
-  if (!reply.ok) throw failure(reply.code, reply.message);
-  if (!('status' in reply)) throw new Error('the node service answered a different question');
-  return reply.status;
-}
 
 function parseElement(value: unknown): UiElement[] {
   if (!isRecord(value) || typeof value.element_token !== 'string') return [];
@@ -186,6 +122,8 @@ class ComputerUseSession {
   private app: ComputerUseWindow | null = null;
   private evidence: ComputerUseEvidence | null = null;
   private written = '';
+  /** Read once: a recipe that outlives its lease must not move on to the next one. */
+  private credential?: Promise<string>;
 
   constructor(private readonly options: CreateComputerUseTransportOptions) {}
 
@@ -201,7 +139,7 @@ class ComputerUseSession {
     if (refusal) throw failure(refusal.code, refusal.message);
     const request = {
       op: 'call',
-      projectRoot,
+      credential: await this.leaseCredential(projectRoot),
       tool,
       args,
       ...(element ? { element } : {}),
@@ -211,6 +149,14 @@ class ComputerUseSession {
     if (!reply.ok) throw failure(reply.code, reply.message);
     if (!('result' in reply)) throw new Error('the node service answered a different question');
     return reply;
+  }
+
+  private leaseCredential(projectRoot: string): Promise<string> {
+    return (this.credential ??= readCredential(projectRoot));
+  }
+
+  async status(projectRoot: string): Promise<ComputerUseBrokerStatus> {
+    return leaseStatus(await this.leaseCredential(projectRoot));
   }
 
   async window(projectRoot: string, signal?: AbortSignal): Promise<ComputerUseWindow> {
@@ -443,7 +389,7 @@ async function perform(
     case 'ui.screenshot':
       return screenshot(session, node, context);
     case 'app.status': {
-      const lease = await computerUseLeaseStatus(context.projectRoot);
+      const lease = await session.status(context.projectRoot);
       const app = await session.window(context.projectRoot, context.signal);
       return { ...app, leaseId: lease.leaseId, expiresAt: lease.expiresAt };
     }

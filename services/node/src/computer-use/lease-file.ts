@@ -1,5 +1,6 @@
 // lease-file.ts: which node process holds this Mac's screen, on disk so a crash can be cleaned up.
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { computerUseRuntimeDir, type NodeComputerUseLease } from '@farmslot/protocol';
@@ -31,6 +32,38 @@ export async function openRuntimeDir(): Promise<string> {
 
 const leasePath = (directory: string) => path.join(directory, 'lease.json');
 
+/** `O_EXLOCK` of macOS: open(2) takes the kernel lock, and closing or dying gives it back. */
+const O_EXLOCK = 0x20;
+const LOCK_TIMEOUT_MS = 10_000;
+const LOCK_RETRY_MS = 50;
+
+/**
+ * Run `work` while no other node service, nor the locked-screen test, may clean up or claim.
+ * Without it one of them could take a stale record for its own turn and delete a newer lease.
+ */
+export async function withMacLock<T>(directory: string, work: () => Promise<T>): Promise<T> {
+  const flags = constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | O_EXLOCK;
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    const file = await open(path.join(directory, 'claim.lock'), flags, 0o600).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EAGAIN') throw error;
+        return null;
+      },
+    );
+    if (file) {
+      try {
+        return await work();
+      } finally {
+        await file.close();
+      }
+    }
+    if (Date.now() > deadline)
+      throw new Error('another node service on this Mac is busy with the screen');
+    await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+  }
+}
+
 export async function readLease(directory: string): Promise<LeaseRecord | null> {
   try {
     return JSON.parse(await readFile(leasePath(directory), 'utf8')) as LeaseRecord;
@@ -45,7 +78,10 @@ export async function claimLease(directory: string, record: LeaseRecord): Promis
   await writeFile(leasePath(directory), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
 }
 
+/** Save changes to a lease that still stands; one that was ended meanwhile is never written back. */
 export async function updateLease(directory: string, record: LeaseRecord): Promise<void> {
+  if ((await readLease(directory))?.leaseId !== record.leaseId)
+    throw new Error(`lease ${record.leaseId} was ended`);
   const next = `${leasePath(directory)}.next`;
   await writeFile(next, JSON.stringify(record), { mode: 0o600 });
   await rename(next, leasePath(directory));

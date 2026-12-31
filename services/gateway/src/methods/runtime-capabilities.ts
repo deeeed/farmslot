@@ -14,7 +14,7 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
-import { computerUsePolicy } from '../computer-use/node.js';
+import { computerUseUnavailable } from '../computer-use/health.js';
 import {
   loadProjectVars,
   loadSlotVars,
@@ -217,15 +217,14 @@ async function catalogForSlot(slotId: string): Promise<RuntimeCapabilityCatalogC
   const { slot } = await resolveSlot(slotId);
   const configured = normalizeRawRuntimeCapabilities(projectVars.projectJson.runtime_capabilities);
   const providers = configured?.providers ?? {};
-  const computerUse = await computerUsePolicy(slotVars.machine);
+  const nodeToolUnavailable = await computerUseUnavailable(slotVars.machine, providers);
   const capabilities: RuntimeCapabilityCatalogEntry[] = Object.entries(providers)
     .map(([id, provider]) => {
       const digest = runtimeCapabilityProviderDigest(provider);
       let unavailableReason: string | undefined;
       for (const ref of Object.values(provider.actions)) {
         if (ref.kind === 'node-tool') {
-          if (computerUse === 'off')
-            unavailableReason = `Computer use is off on ${slotVars.machine}`;
+          unavailableReason = nodeToolUnavailable;
           continue;
         }
         if (ref.kind === 'resource') {

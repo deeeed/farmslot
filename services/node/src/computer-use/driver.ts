@@ -65,7 +65,10 @@ export async function measureDriver(app: string): Promise<string | null> {
 }
 
 /** Throws unless the whole app is signed by the pinned team. */
-export async function verifyDriverSignature(app: string, pin: ComputerUseDriverPin): Promise<void> {
+export async function verifyDriverSignature(
+  app: string,
+  pin: Pick<ComputerUseDriverPin, 'teamId'>,
+): Promise<void> {
   await run('/usr/bin/codesign', [
     '--verify',
     '--strict',
@@ -228,25 +231,57 @@ export async function startDriver(
   return identity;
 }
 
+/** Calls `exited` once when the driver goes away: it keeps this connection open until then. */
+export function watchDriver(socketPath: string, exited: () => void): () => void {
+  const socket = net.connect(socketPath);
+  // `close` follows every error and says the same thing.
+  socket.on('error', (error) => console.warn(`[computer-use] driver watch: ${error.message}`));
+  socket.once('close', exited);
+  return () => {
+    socket.off('close', exited);
+    socket.destroy();
+  };
+}
+
+const DRIVER_IN_APP = '/CuaDriver.app/Contents/MacOS/cua-driver';
+
 /**
- * Every driver serving our socket, found by its command line: a driver whose start failed
- * half way, or whose node service crashed, may have no usable pid file.
+ * Every driver serving our socket. A driver whose start failed half way, or whose node service
+ * crashed, may have no usable pid file, so its own executable and arguments identify it. A shell
+ * or a search that only mentions them is another executable and does not match.
  */
 export async function runningDrivers(paths: DriverPaths): Promise<ProcessIdentity[]> {
   const listed = await run('/bin/ps', ['-axww', '-o', 'pid=,args=']);
-  const pids = listed
-    .split('\n')
-    .filter((line) => line.includes(`cua-driver serve --socket ${paths.socket} `))
-    .map((line) => Number(line.trim().split(/\s+/, 1)[0]));
-  const found = await Promise.all(pids.map(processIdentity));
+  const serving = `${DRIVER_IN_APP} serve --socket ${paths.socket} --pid-file ${paths.pidFile} `;
+  const found = await Promise.all(
+    listed
+      .split('\n')
+      .filter((line) => line.includes(serving))
+      .map(async (line) => {
+        const [, pid, args] = /^\s*(\d+)\s(.*)$/.exec(line) ?? [];
+        const identity = await processIdentity(Number(pid));
+        const executable = identity?.executable;
+        return executable?.endsWith(DRIVER_IN_APP) &&
+          args.startsWith(`${executable}${serving.slice(DRIVER_IN_APP.length)}`)
+          ? identity
+          : null;
+      }),
+  );
   return found.filter((entry) => entry !== null);
 }
 
 /**
  * Revoke, then stop, then confirm the exit. `revoke --all` alone leaves the process running.
- * A driver that ignores both is killed. True once it is gone.
+ * A driver that ignores both is killed. True once it is gone. Only the driver a lease recorded
+ * is asked through its own executable; any other one is just ended.
  */
-export async function stopDriver(driver: ProcessIdentity, paths: DriverPaths): Promise<boolean> {
+export async function stopDriver(
+  driver: ProcessIdentity,
+  paths: DriverPaths,
+  recorded: ProcessIdentity | undefined,
+): Promise<boolean> {
+  if (driver.pid !== recorded?.pid || driver.start !== recorded.start)
+    return endProcess(driver, STOP_TIMEOUT_MS);
   if (await isSameProcess(driver)) {
     const steps = [
       ['revoke', '--all', '--socket', paths.socket],
