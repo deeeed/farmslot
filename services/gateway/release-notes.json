@@ -2,11 +2,11 @@
   "version": "0.47.0",
   "date": "2026-12-31",
   "items": [
-    "Breaking: run checks and terminals on remote machines use only the node link, with no SSH fallback. Remove `FARMSLOT_NODE_LINK_ENABLED=\"0\"` from pool settings on the gateway and the node, then restart the node",
-    "Import, update and export project packs. The gateway looks for updates about every six hours without installing them",
+    "Breaking: remote machines use their node link by default, with no SSH fallback, so keep each node running. Remove `FARMSLOT_NODE_LINK_ENABLED=\"0\"` from pool settings on the gateway and the node, then restart the node",
+    "Import, update and export project packs. For packs from Git, the gateway can look for updates about every six hours without installing them",
     "A lead session can drive an interactive `dev` run turn by turn, then review and close it",
     "One run at a time can use a Mac's screen. On an `attended` Mac, a signed-in person must allow each interactive run",
     "Rate-limited chats can resume once their limit resets, and banked Codex resets can be used from Settings",
-    "A gateway restart or drain no longer fails a run whose worker is applying review fixes"
+    "A drain no longer waits for a run whose worker is applying review fixes. The re-review starts after the drain or restart"
   ]
 }
